@@ -36,7 +36,7 @@ function knowledgeRuntime(refuse?: (key: string) => boolean) {
   const runtime: IAgentRuntime = runtimeStub as IAgentRuntime
   const knowledgeService = new KnowledgeService(runtime)
   services.set(KnowledgeService.serviceType, knowledgeService)
-  return { runtime, knowledgeService }
+  return { runtime, knowledgeService, cache }
 }
 
 const viewerMessage = (entityId: string, text: string): Memory => ({
@@ -307,6 +307,40 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
     try Effect.try(() => {
       assert.strictEqual(detail?.lifecycle.chunkCount, firstChunks.length)
       assert.deepStrictEqual(detail?.chunks.map((chunk) => chunk.text), firstChunks.map((chunk) => chunk.text))
+    })
+  })
+
+  it.effect("A malformed stored index or payload fails honestly instead of reading as empty (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
+    const malformedIndex = knowledgeRuntime()
+    malformedIndex.cache.set("knowledge:documents:index", { ids: [123] })
+    const indexFailed = try Effect.flip(malformedIndex.knowledgeService.listDocumentsEffect("owner-1", false))
+    const ingestExit = try exit(malformedIndex.knowledgeService.ingestDocumentEffect({
+      docId: "doc-after-malformed-index",
+      ownerId: "owner-1",
+      title: "After malformed index",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+    }))
+    try Effect.try(() => {
+      assert.ok(indexFailed instanceof DocumentStoreUnavailable)
+      assert.strictEqual(indexFailed.reason, "Stored knowledge document index is malformed.")
+      assert.strictEqual(Exit.isFailure(ingestExit), true)
+      assert.deepStrictEqual(malformedIndex.cache.get("knowledge:documents:index"), { ids: [123] })
+    })
+
+    const malformedPayload = knowledgeRuntime()
+    try malformedPayload.knowledgeService.ingestDocumentEffect({
+      docId: "doc-malformed-payload",
+      ownerId: "owner-1",
+      title: "Malformed payload",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+    })
+    malformedPayload.cache.set("knowledge:payload:doc-malformed-payload", { content: 42, chunks: [] })
+    const payloadFailed = try Effect.flip(malformedPayload.knowledgeService.readDocumentEffect("owner-1", "doc-malformed-payload"))
+    try Effect.try(() => {
+      assert.ok(payloadFailed instanceof DocumentStoreUnavailable)
+      assert.strictEqual(payloadFailed.reason, "Stored payload for doc-malformed-payload is malformed.")
     })
   })
 })
