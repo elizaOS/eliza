@@ -1058,6 +1058,9 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
 
     const wavBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, 0, 0])
     assert.strictEqual(detectAudioMimeType(wavBytes), "audio/wav")
+    const adtsBytes = new Uint8Array([0xff, 0xf1, 0x50, 0x80, 0, 0, 0, 0, 0, 0, 0, 0])
+    assert.strictEqual(detectAudioMimeType(adtsBytes), "application/octet-stream")
+    assert.strictEqual(detectAudioMimeType(new Uint8Array([0xff, 0xfb, 0x90, 0, 0, 0, 0, 0, 0, 0, 0, 0])), "audio/mpeg")
     assert.strictEqual(normalizeAudioMimeType("audio/x-m4a; codecs=aac"), "audio/mp4")
     assert.strictEqual(getFilenameForMimeType("audio/wav"), "recording.wav")
 
@@ -1065,6 +1068,16 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     assert.strictEqual(jsonTx, "json transcript")
     const textTx = await handleTranscription(rt, { audio: wavBytes, responseFormat: "text" })
     assert.strictEqual(textTx, "plain transcript")
+
+    const requestsBeforeAdts = srv.requests.length
+    let adtsErr: unknown
+    try {
+      await handleTranscription(rt, adtsBytes)
+    } catch (err) {
+      adtsErr = err
+    }
+    assert.ok(adtsErr instanceof OpenAiFailure && adtsErr.retryable === false)
+    assert.strictEqual(srv.requests.length, requestsBeforeAdts)
 
     let emptyUrlErr: unknown
     try {
