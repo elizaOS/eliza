@@ -142,9 +142,16 @@ export effect function observeCanvasTouch(frame: () => CanvasFrame, canvasId: st
       const event = parsed.value
       if (!Number.isFinite(event.timestamp) || event.timestamp < 0) return
       if (!event.touches.every((touch) => Number.isFinite(touch.x) && Number.isFinite(touch.y))) return
+      // A gesture can only begin on the current canvas: drop start touches
+      // outside its frame. Later move/end/cancel points may legitimately
+      // leave the frame while completing a gesture that began inside it.
+      const touches = event.type === "start"
+        ? event.touches.filter((touch) => touch.x >= 0 && touch.x <= current.widthPx && touch.y >= 0 && touch.y <= current.heightPx)
+        : event.touches
+      if (touches.length === 0) return
       forward({
         type: event.type,
-        touches: event.touches.map((touch) => ({ ...touch })),
+        touches: touches.map((touch) => ({ ...touch })),
         timestamp: event.timestamp,
       })
     })), (listener) => effect {
