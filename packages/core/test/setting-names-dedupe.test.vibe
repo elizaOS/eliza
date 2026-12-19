@@ -1,0 +1,29 @@
+// spec/kinds/setting.md, "A setting is a key, its aliases, whether it is a credential and whether the process may supply it"
+import { assert, describe, it } from "@effect/vitest"
+import { settingNames } from "../src/kinds/setting.vibe"
+
+describe("settingNames", () => {
+  it("names a setting once however its key and aliases repeat it", () => {
+    assert.deepStrictEqual(
+      settingNames({
+        key: " API_KEY ",
+        aliases: ["API_KEY", "api_key", "", "  ", "API_KEY"],
+        secret: true,
+        fromProcess: false,
+      }),
+      ["API_KEY", "api_key"],
+    )
+  })
+
+  it("still lists distinct names in declaration order", () => {
+    assert.deepStrictEqual(
+      settingNames({
+        key: "MODEL",
+        aliases: ["model_name", "MODEL_NAME"],
+        secret: false,
+        fromProcess: true,
+      }),
+      ["MODEL", "model_name", "MODEL_NAME"],
+    )
+  })
+})
