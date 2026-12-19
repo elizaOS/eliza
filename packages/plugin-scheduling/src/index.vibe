@@ -181,17 +181,17 @@ export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): Trigg
   }
   if (spec.kind === "interval") {
     const next = nextIntervalFireAt(spec.lastFiredAt ?? 0, spec.intervalMs, nowMs)
-    return { due, nextFireAtMs: next > 0 ? next : null }
+    return { due, nextFireAtMs: next > 0 && Number.isFinite(next) ? next : null }
   }
   if (spec.kind === "once") {
-    return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs ? spec.atMs : null }
+    return { due, nextFireAtMs: (spec.lastFiredAt ?? 0) === 0 && spec.atMs > nowMs && Number.isFinite(spec.atMs) ? spec.atMs : null }
   }
   if (spec.kind === "relative_to_anchor") {
     const target = spec.anchorTimeMs > 0 ? spec.anchorTimeMs + spec.offsetMs : null
-    return { due, nextFireAtMs: target !== null && target > nowMs ? target : null }
+    return { due, nextFireAtMs: target !== null && target > nowMs && Number.isFinite(target) ? target : null }
   }
   if (spec.kind === "during_window") {
-    return { due, nextFireAtMs: nowMs < spec.windowStartMs ? spec.windowStartMs : null }
+    return { due, nextFireAtMs: nowMs < spec.windowStartMs && Number.isFinite(spec.windowStartMs) ? spec.windowStartMs : null }
   }
   return { due, nextFireAtMs: null }
 }
