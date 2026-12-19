@@ -1,0 +1,28 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+import { assert, it } from "@effect/vitest"
+import { embeddingLogDimensionId, embeddingLogDimensionText, embeddingLogDimensionValue } from "../src/config.vibe"
+
+it("blank-rendering text reads as unset", () => {
+  assert.strictEqual(embeddingLogDimensionText("\u200b"), undefined)
+  assert.strictEqual(embeddingLogDimensionText("\u2800"), undefined)
+  assert.strictEqual(embeddingLogDimensionText("\uFFFC"), undefined)
+  assert.strictEqual(embeddingLogDimensionText("\u{16FE4}"), undefined)
+  assert.strictEqual(embeddingLogDimensionText("\u11A7"), undefined)
+  assert.strictEqual(embeddingLogDimensionText("\u11FF"), undefined)
+  assert.strictEqual(embeddingLogDimensionText("\u0301"), undefined)
+  assert.strictEqual(embeddingLogDimensionText("\uFFFF"), undefined)
+  assert.strictEqual(embeddingLogDimensionText("\uD800"), undefined)
+  assert.strictEqual(embeddingLogDimensionText("\uE000"), undefined)
+  assert.strictEqual(embeddingLogDimensionText("\u0378"), undefined)
+  assert.strictEqual(embeddingLogDimensionText("e\u0301"), "e\u0301")
+  assert.strictEqual(embeddingLogDimensionText("report\u200b"), "report")
+  assert.strictEqual(embeddingLogDimensionText("Ana \u0301"), "Ana")
+})
+
+it("log no blank-rendering embedding dimension", () => {
+  assert.strictEqual(embeddingLogDimensionValue("1536"), "1536")
+  assert.strictEqual(embeddingLogDimensionValue("15\u200b36"), "1536")
+  assert.strictEqual(embeddingLogDimensionValue("\u200b"), undefined)
+  assert.strictEqual(embeddingLogDimensionId("1536"), "1536")
+  assert.strictEqual(embeddingLogDimensionId("15\u200b36"), undefined)
+})
