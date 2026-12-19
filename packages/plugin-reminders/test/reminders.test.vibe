@@ -9,7 +9,7 @@ import { importReminder, overdueReminders, reminderRecordsStore, ReminderRecords
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
-import { createItem, createList, emptyReminders } from "../src/document.vibe"
+import { createItem, createList, emptyReminders, listColorOf, listIconOf, priorityOf, recurrenceOf } from "../src/document.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -775,5 +775,12 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
   try Effect.try(() => assert.deepStrictEqual(
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
+  ))
+})
+
+it.effect("A reminder choice is read however its case or padding names it (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  try Effect.try(() => assert.deepStrictEqual(
+    [recurrenceOf(" Weekly "), priorityOf("HIGH"), listColorOf(" Blue"), listIconOf("HOME "), recurrenceOf("sometimes"), priorityOf(42)],
+    ["weekly", "high", "blue", "home", undefined, undefined],
   ))
 })
