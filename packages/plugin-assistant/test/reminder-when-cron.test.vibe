@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import type { TaskRow } from "../src/host.vibe"
+import { reminderWhen } from "../src/reminders.vibe"
+
+const task = (expression: string): TaskRow => ({
+  taskId: "t1", kind: "personal-assistant.reminder", promptInstructions: "x",
+  trigger: { kind: "cron", expression, tz: "UTC" }, metadata: {}, status: "Scheduled", revision: 1,
+})
+
+it("a reminder schedule is described only as its cron expression states, never at NaN:NaN", () => {
+  assert.strictEqual(reminderWhen(task("*/15 * * * *"), "UTC"), "every 15 minutes")
+  assert.strictEqual(reminderWhen(task("0 9 * * *"), "UTC"), "every day at 09:00")
+  for (const bad of ["5,20,35,50 * * * *", "0 9,17 * * *", "1-30/2 * * * *", "0 9-17/2 * * *"]) {
+    const said = reminderWhen(task(bad), "UTC")
+    assert.isFalse(said.includes("NaN"))
+    assert.strictEqual(said, "on a repeating schedule")
+  }
+})
