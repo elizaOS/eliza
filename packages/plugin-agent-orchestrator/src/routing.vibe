@@ -86,7 +86,9 @@ export class SubAgentRouter extends Service {
   }
 
   recordOriginResult(originId: string, text: string): void {
-    this.originBestResults.set(originId, sanitizeCompletionRelay(text))
+    const sanitized = sanitizeCompletionRelay(text)
+    if (sanitized === "") return
+    this.originBestResults.set(originId, sanitized)
   }
 
   bestResultFor(originId: string): string | undefined {
