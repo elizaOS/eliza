@@ -38,9 +38,11 @@ function checklistBodyToPlainText(body: string): string | null {
     if (!isObjectRecord(raw) || typeof raw.content !== "string") continue
     const content = raw.content.trim()
     if (!content) continue
-    const glyph = typeof raw.status === "string"
-      && Object.hasOwn(CHECKLIST_STATUS_GLYPHS, raw.status)
-      ? CHECKLIST_STATUS_GLYPHS[raw.status]
+    const statusKey = typeof raw.status === "string"
+      ? raw.status.trim().toLowerCase().replace(/[\s-]+/g, "_")
+      : ""
+    const glyph = Object.hasOwn(CHECKLIST_STATUS_GLYPHS, statusKey)
+      ? CHECKLIST_STATUS_GLYPHS[statusKey]
       : CHECKLIST_STATUS_GLYPHS.pending
     lines.push(`- ${glyph} ${content}`)
   }
