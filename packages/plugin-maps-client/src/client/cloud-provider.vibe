@@ -129,6 +129,19 @@ function pauseOf(failure: CloudFailure, now: number): number {
 }
 
 const changed = () => new MapsFailure({ code: "cancelled", message: "Maps connection changed." })
+
+// Both Cloud providers echo the requested endpoints verbatim in a route's
+// from/to; this bounded margin only absorbs coordinate rounding or a provider
+// snapping an endpoint to the road network, never a different place.
+const routeEndpointToleranceMeters = 100
+
+function sameEndpoint(a: Coordinate, b: Coordinate): boolean {
+  const radians = Math.PI / 180
+  const lat = (b.latitude - a.latitude) * radians
+  const lon = (b.longitude - a.longitude) * radians
+  const h = Math.sin(lat / 2) ** 2 + Math.cos(a.latitude * radians) * Math.cos(b.latitude * radians) * Math.sin(lon / 2) ** 2
+  return 2 * Math.asin(Math.min(1, Math.sqrt(h))) * 6_371_000 <= routeEndpointToleranceMeters
+}
 const placeIdPattern = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$/
 
 function identities() {
@@ -213,9 +226,13 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
       const start = try coordinate(from)
       const end = try coordinate(to)
       const answer = try read((client, signal) => client.mapsRoutes({ from: start, to: end, mode, ...(alternatives ? { alternatives: true } : {}) }, { signal }))
-      if (answer.routes.length > (alternatives ? 3 : 1)) throw new MapsFailure({ code: "invalid-response", message: "The Maps route response is invalid." })
+      if (answer.providerId !== providerId || answer.routes.length > (alternatives ? 3 : 1)) throw new MapsFailure({ code: "invalid-response", message: "The Maps route response is invalid." })
       const planned: Route[] = []
-      for (const item of answer.routes) planned.push(try route(item, providerId))
+      for (const item of answer.routes) {
+        const checked = try route(item, providerId)
+        if (checked.mode !== mode || !sameEndpoint(checked.from, start) || !sameEndpoint(checked.to, end)) throw new MapsFailure({ code: "invalid-response", message: "The Maps route response is invalid." })
+        if (!planned.some((kept) => kept.id === checked.id)) planned.push(checked)
+      }
       return planned
     }
     return {
@@ -227,6 +244,7 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
         if (text.length > 300) throw new MapsFailure({ code: "unsupported", message: "Search text is too long." })
         const near = options?.near === undefined ? undefined : try coordinate(options.near)
         const answer = try read((client, signal) => client.mapsPlacesSearch({ query: text, ...(near === undefined ? {} : { near }) }, { signal }))
+        if (answer.providerId !== providerId) throw new MapsFailure({ code: "invalid-response", message: "The place identity or provenance is invalid." })
         const places: Place[] = []
         for (const item of answer.places) places.push(try place(item, providerId))
         return places
@@ -234,7 +252,11 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
       detail: effect (id) => {
         if (!placeIdPattern.test(id)) return null
         const answer = try read((client, signal) => client.mapsPlaceDetails({ id }, { signal }))
-        return answer.place === null ? null : try place(answer.place, providerId)
+        if (answer.providerId !== providerId) throw new MapsFailure({ code: "invalid-response", message: "The place identity or provenance is invalid." })
+        if (answer.place === null) return null
+        const found = try place(answer.place, providerId)
+        if (found.id !== id) throw new MapsFailure({ code: "invalid-response", message: "The place identity or provenance is invalid." })
+        return found
       },
       route: effect (from, to, mode) => {
         const [first] = try routes(from, to, mode, false)
@@ -329,6 +351,7 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
     if (tiles === undefined || state.phase !== "PublishedCoverage") return undefined
     const owner = state.publisher
     const generation = state.generation
+    const providerId = coverage?.providerId
     return {
       kind: "cloud-raster", attribution: tiles.attribution, minZoom: tiles.minZoom, maxZoom: tiles.maxZoom, tileSize: tiles.tileSize,
       tile: effect (z, x, y) => {
@@ -341,7 +364,7 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
         const answer = try fenced("ProviderOperation", owner, generation, (client, signal) => client.mapsViewport({
           zoom: Math.max(0, Math.min(22, Math.round(view.zoom))), north: view.north, south: view.south, east: view.east, west: view.west,
         }, { signal }))
-        return boundedText(answer.copyright, 500) ? answer.copyright : tiles.attribution
+        return answer.providerId === providerId && boundedText(answer.copyright, 500) ? answer.copyright : tiles.attribution
       },
     }
   }
