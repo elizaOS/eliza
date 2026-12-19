@@ -131,9 +131,9 @@ pure val competitorValues = Set({ epoch: 0, capturedPeer: NoPeer, settledPeer: O
 
 ### Bounded local records and malformed numbers do not substitute for peer authority
 
-A recorded bind refreshes the binding's insertion order. The host holds at most sixteen binding keys and removes the oldest on overflow. A numbered fence write refreshes the task's fence order, retaining at most sixty-four fences. Evicting a fence removes that task's remaining binding entries. Dropping a binding alone retains its fence. Stop clears every binding, preserves fences, asks both peers to stop, and waits for both outcomes without propagating stop failure or fabricating revoke receipts. A pending bind can still settle after stop under the same numeric fence if its peer reports acceptance.
+A recorded bind makes the binding task the key's owner, removes the key from the task that owned it before so only the current owner can dispatch on it, and refreshes the binding's insertion order. The host holds at most sixteen binding keys and removes the oldest on overflow. A numbered fence write refreshes the task's fence order, retaining at most sixty-four fences. Evicting a fence removes that task's remaining binding entries. Dropping a binding alone retains its fence. Stop clears every binding, preserves fences, asks both peers to stop, and waits for both outcomes without propagating stop failure or fabricating revoke receipts. A pending bind can still settle after stop under the same numeric fence if its peer reports acceptance.
 
-An invalid epoch is sent to the peer for its own decision without creating or moving a numeric fence, and the host's handling of it is never evidence that a peer accepted. After an accepted unnumbered bind the host removes older local bindings, and on an unnumbered revoke it removes older or equal ones before the peer results.
+An invalid epoch is sent to the peer for its own decision without creating or moving a numeric fence, and the host's handling of it is never evidence that a peer accepted. After an accepted unnumbered bind the host removes older local bindings, and on an unnumbered revoke it removes older or equal ones that the revoking task owns before the peer results; an unnumbered revoke by a task that does not own the key removes no local binding record, so the owner's record stays even when a peer accepts that revoke and the owner's next dispatch surfaces the peer's answer.
 
 ```quint
 pure def refreshKey(order: List[str], key: str): List[str] = order.select(held => held != key).append(key)
@@ -148,6 +148,16 @@ pure def malformedRemovesBinding(revoked: bool, less: bool, equal: bool, peerAcc
   if (revoked) less or equal else peerAccepted and less
 pure def lawUnacceptedMalformedBindDoesNotRemove(revoked: bool, less: bool, equal: bool): bool =
   not(revoked) implies not(malformedRemovesBinding(revoked, less, equal, false))
+pure def recordBindingOwner(owners: str -> str, key: str, task: str): str -> str = owners.put(key, task)
+pure def bindingOwnerOf(owners: str -> str, key: str): str = if (owners.keys().contains(key)) owners.get(key) else ""
+pure def malformedRevokeRemovesOwnedBinding(owners: str -> str, key: str, task: str, less: bool, equal: bool): bool =
+  bindingOwnerOf(owners, key) == task and malformedRemovesBinding(true, less, equal, false)
+pure def lawRecordedBindTransfersOwnership(owners: str -> str, key: str, task: str): bool =
+  bindingOwnerOf(recordBindingOwner(owners, key, task), key) == task
+pure def lawNonOwnerMalformedRevokeRemovesNothing(owners: str -> str, key: str, task: str, less: bool, equal: bool): bool =
+  bindingOwnerOf(owners, key) != task implies not(malformedRevokeRemovesOwnedBinding(owners, key, task, less, equal))
+pure val ownersValues = Set(Map(), Map("a" -> "task-a"), Map("a" -> "task-b", "b" -> "task-a"))
+pure val taskValues = Set("task-a", "task-b")
 pure val orderValues = Set(List(), List("a"), List("a", "b"), List("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"))
 pure val keyValues = Set("a", "b", "new")
 pure val capacityValues = Set(0, 1, 16, 64)

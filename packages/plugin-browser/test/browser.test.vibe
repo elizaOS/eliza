@@ -687,6 +687,7 @@ it.effect('Arbitrate visible embedded and owned browsers with monotonic epoch fe
   try rebound.revokeTask("task-a", "bind-shared", -1)
   const reboundKeys = try rebound.bindingKeys()
   const currentOwnerDispatch = try rebound.dispatchOperation("task-b", "bind-shared", { op: "click" }, { cleanup: true })
+  try rebound.stopAll()
   try arbitrator.stopAll()
   const afterStopBindings = (try arbitrator.bindingKeys()).length
   const afterStopFence = (try arbitrator.stateFor("task-1")).fence.revokedThrough

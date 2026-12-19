@@ -322,6 +322,9 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     if (isNumberedArbitrationEpoch(epoch)) {
       try step(taskKey, { type: "revokeBrowser", epoch })
     } else if (malformedArbitrationRemovesBinding(true, false, true, false) && bindingOwner.get(bindingKey) === taskKey) {
+      // Only the owning task's unnumbered revoke drops the local record; a
+      // non-owner's leaves it in place even if a peer accepts the revoke, so
+      // the owner's next dispatch surfaces the peer's answer.
       entry.bindings.delete(bindingKey)
       bindingOwner.delete(bindingKey)
       bindingOrder = bindingOrder.filter((key) => key !== bindingKey)
