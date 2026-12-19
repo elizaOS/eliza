@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { createRoutine } from "../src/routines.vibe"
+import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
+
+it.effect("a routine whose idempotency key names an object member is created once, not read as already known", effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const first = try createRoutine({ idempotencyKey: "constructor", title: "Stretch", windows: ["afternoon"] })
+    const repeat = try createRoutine({ idempotencyKey: "constructor", title: "Stretch", windows: ["afternoon"] })
+    assert.strictEqual(first.created, true)
+    assert.ok(first.routine !== undefined)
+    assert.strictEqual(repeat.created, false)
+    assert.strictEqual(repeat.routine?.id, first.routine?.id)
+    assert.strictEqual(rowsOf(seen, "personal-assistant.routine").length, 1)
+  }
+})

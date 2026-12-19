@@ -93,7 +93,7 @@ effect function routineState(routineId: string) {
 
 export effect function createRoutine(input: RoutineCreate) {
   const index = try routineIndex()
-  const known = index.keys[input.idempotencyKey]
+  const known = Object.hasOwn(index.keys, input.idempotencyKey) ? index.keys[input.idempotencyKey] : undefined
   const routineId = known ?? `routine-${try Effect.orDie(Effect.try(() => stringToUuid(input.idempotencyKey)))}`
   if (known === undefined) {
     const crons = routineCrons(input)
@@ -128,7 +128,7 @@ effect function offerTemplate(templateKey: string) {
 }
 
 effect function seedStarter(templateKey: string) {
-  const template = starterRoutines[templateKey]
+  const template = Object.hasOwn(starterRoutines, templateKey) ? starterRoutines[templateKey] : undefined
   if (template === undefined) return undefined
   if (!(try offerTemplate(templateKey))) return undefined
   return try createRoutine({ idempotencyKey: `template:${templateKey}`, title: template.title, windows: [...template.windows] })
