@@ -18,7 +18,17 @@ module node {
 
   /** @throws {never} */
   export function nextDate(date: string, days: number): string {
-    return civilDate(Date.parse(`${date}T12:00:00Z`) + days * 86_400_000, "UTC")
+    const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date)
+    if (day === null || !Number.isSafeInteger(days)) return date
+    const start = new Date(Date.UTC(2000, Number(day[2]) - 1, Number(day[3]), 12))
+    start.setUTCFullYear(Number(day[1]))
+    const noon = start.getTime()
+    if (!matchesCalendarDay(noon, date)) return date
+    const shifted = noon + days * 86_400_000
+    if (!Number.isFinite(shifted) || Math.abs(shifted) > 8.64e15) return date
+    const out = new Date(shifted)
+    const year = out.getUTCFullYear()
+    return year >= 0 && year <= 9999 ? out.toISOString().slice(0, 10) : civilDate(shifted, "UTC")
   }
 
   function wallMinute(date: string, time: string): number | undefined {
