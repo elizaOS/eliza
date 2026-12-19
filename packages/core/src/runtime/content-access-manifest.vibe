@@ -19,12 +19,71 @@ export interface DeriveCompactionContentManifestsOptions {
 
 error InvalidTimestamp { message: string }
 
-effect function canonicalTimestamp(value: string, label: string): string!InvalidTimestamp {
+effect function canonicalTimestamp(value: unknown, label: string): string!InvalidTimestamp {
+  if (typeof value !== "string") {
+    throw new InvalidTimestamp({ message: `${label} must be an ISO-8601 UTC timestamp` })
+  }
   const epoch = Date.parse(value)
   if (!Number.isFinite(epoch) || new Date(epoch).toISOString() !== value) {
     throw new InvalidTimestamp({ message: `${label} must be an ISO-8601 UTC timestamp` })
   }
   return value
+}
+
+function earliestTimestamp(first: string | undefined, second: string | undefined): string | undefined {
+  if (first === undefined) return second
+  if (second === undefined) return first
+  return Date.parse(first) <= Date.parse(second) ? first : second
+}
+
+function buildSyncedReference(
+  base: ContentReference,
+  revision: string | undefined,
+  expiresAt: string | undefined,
+): ContentReference {
+  const synced: ContentReference = { ...base }
+  if (revision !== undefined) {
+    synced.revision = revision
+  } else {
+    delete synced.revision
+  }
+  if (expiresAt !== undefined) {
+    synced.expiresAt = expiresAt
+  } else {
+    delete synced.expiresAt
+  }
+  return synced
+}
+
+function compareText(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+effect function readSafely<T>(fn: () => T): ({ ok: true; value: T } | { ok: false })!! {
+  return map(
+    Effect.try({ try: fn, catch: () => undefined }),
+    (value) => ({ ok: true as const, value }),
+  ) catch effect () => ({ ok: false as const })
+}
+
+effect function snapshotPlainRecord(
+  value: object,
+): ({ record: Record<string, unknown>; values: unknown[]; complete: boolean } | undefined)!! {
+  const keysResult = try readSafely(() => Object.keys(value))
+  if (!keysResult.ok) return undefined
+  const record: Record<string, unknown> = {}
+  const values: unknown[] = []
+  let complete = true
+  for (const key of keysResult.value) {
+    const propResult = try readSafely(() => (value as Record<string, unknown>)[key])
+    if (!propResult.ok) {
+      complete = false
+      continue
+    }
+    record[key] = propResult.value
+    values.push(propResult.value)
+  }
+  return { record, values, complete }
 }
 
 function referenceKey(reference: ContentReference): string {
@@ -53,14 +112,15 @@ effect function collectRestartSafeContentEntries(
     const key = referenceKey(reference)
     let entry = entries.get(key)
     if (!entry) {
+      const normalized = buildSyncedReference(reference, reference.revision, reference.expiresAt)
       entry = {
-        reference,
-        ...(reference.revision ? { revision: reference.revision } : {}),
+        reference: normalized,
+        ...(normalized.revision !== undefined ? { revision: normalized.revision } : {}),
         reason,
         rangesUsed: [],
         lastUsedAt,
         retained: true,
-        ...(reference.expiresAt ? { expiresAt: reference.expiresAt } : {}),
+        ...(normalized.expiresAt !== undefined ? { expiresAt: normalized.expiresAt } : {}),
         rangeKeys: new Set(),
       }
       entries.set(key, entry)
@@ -80,9 +140,17 @@ effect function collectRestartSafeContentEntries(
           },
         )
       }
-      if (existingRevision === undefined && incomingRevision !== undefined) {
-        entry.reference = reference
-        entry.revision = incomingRevision
+      const mergedRevision = existingRevision ?? incomingRevision
+      const mergedExpiresAt = earliestTimestamp(
+        entry.expiresAt ?? entry.reference.expiresAt,
+        reference.expiresAt,
+      )
+      entry.reference = buildSyncedReference(entry.reference, mergedRevision, mergedExpiresAt)
+      if (mergedRevision !== undefined) {
+        entry.revision = mergedRevision
+      }
+      if (mergedExpiresAt !== undefined) {
+        entry.expiresAt = mergedExpiresAt
       }
     }
     if (!range) return
@@ -97,37 +165,106 @@ effect function collectRestartSafeContentEntries(
     const visited = new WeakSet<object>()
     while (pending.length > 0) {
       const current = pending.pop()
-      if (!current) continue
-      if (isReadView(current)) {
-        try addReference(current.reference, reason, {
-          unit: current.slice.range.unit,
-          start: current.slice.range.start,
-          end: current.slice.range.end,
-        })
-        continue
-      }
-      if (isContentReference(current)) {
-        try addReference(current, reason)
-        continue
-      }
       if (current === null || typeof current !== "object") {
         continue
       }
       if (visited.has(current)) continue
       visited.add(current)
-      for (
-        const child of Array.isArray(current)
-          ? current
-          : Object.values(current as Record<string, unknown>)
-      ) {
-        pending.push(child)
+
+      const opaqueResult = try readSafely(
+        () =>
+          ArrayBuffer.isView(current)
+          || current instanceof ArrayBuffer
+          || current instanceof Date
+          || current instanceof RegExp,
+      )
+      if (!opaqueResult.ok || opaqueResult.value) {
+        continue
+      }
+
+      const arrayResult = try readSafely(() => Array.isArray(current))
+      if (!arrayResult.ok) {
+        continue
+      }
+      if (arrayResult.value) {
+        const lenResult = try readSafely(() => (current as readonly unknown[]).length)
+        if (!lenResult.ok) continue
+        for (let index = lenResult.value - 1; index >= 0; index--) {
+          const itemResult = try readSafely(() => (current as readonly unknown[])[index])
+          if (itemResult.ok) {
+            pending.push(itemResult.value)
+          }
+        }
+        continue
+      }
+
+      const snap = try snapshotPlainRecord(current)
+      if (!snap) continue
+
+      if (snap.complete) {
+        const candidate = snap.record
+        if (
+          typeof candidate.reference === "object"
+          && candidate.reference !== null
+          && typeof candidate.slice === "object"
+          && candidate.slice !== null
+        ) {
+          const refSnap = try snapshotPlainRecord(candidate.reference as object)
+          const sliceSnap = try snapshotPlainRecord(candidate.slice as object)
+          if (
+            refSnap?.complete
+            && sliceSnap?.complete
+            && typeof sliceSnap.record.range === "object"
+            && sliceSnap.record.range !== null
+          ) {
+            const rangeSnap = try snapshotPlainRecord(sliceSnap.record.range as object)
+            if (rangeSnap?.complete) {
+              const viewCandidate = {
+                ...candidate,
+                reference: refSnap.record,
+                slice: { ...sliceSnap.record, range: rangeSnap.record },
+              }
+              if (isReadView(viewCandidate)) {
+                const effectiveReference =
+                  viewCandidate.reference.revision === undefined
+                  && viewCandidate.slice.revision !== undefined
+                    ? buildSyncedReference(
+                      viewCandidate.reference,
+                      viewCandidate.slice.revision,
+                      viewCandidate.reference.expiresAt,
+                    )
+                    : viewCandidate.reference
+                try addReference(effectiveReference, reason, {
+                  unit: viewCandidate.slice.range.unit,
+                  start: viewCandidate.slice.range.start,
+                  end: viewCandidate.slice.range.end,
+                })
+                continue
+              }
+            }
+          }
+        }
+        if (isContentReference(candidate)) {
+          try addReference(candidate, reason)
+          continue
+        }
+      }
+
+      for (let index = snap.values.length - 1; index >= 0; index--) {
+        pending.push(snap.values[index])
       }
     }
   }
 
-  for (const step of [...trajectory.archivedSteps, ...trajectory.steps]) {
-    if (!step.result) continue
-    const reason = `tool:${step.toolCall?.name ?? "unknown"}`
+  const archivedSteps = Array.isArray(trajectory?.archivedSteps) ? trajectory.archivedSteps : []
+  const steps = Array.isArray(trajectory?.steps) ? trajectory.steps : []
+  for (const step of [...archivedSteps, ...steps]) {
+    if (!step || typeof step !== "object" || !step.result) continue
+    const rawToolName = step.toolCall?.name
+    const toolName = typeof rawToolName === "string" && rawToolName.trim().length > 0
+      ? rawToolName.trim()
+      : "unknown"
+    const reason = `tool:${toolName}`
     if (step.result.data !== undefined) try visit(step.result.data, reason)
     if (step.result.promptData !== undefined) {
       try visit(step.result.promptData, reason)
@@ -135,7 +272,7 @@ effect function collectRestartSafeContentEntries(
   }
   return Array.from(entries.values(), ({ rangeKeys: _rangeKeys, ...entry }) => {
     entry.rangesUsed.sort(
-      (a, b) => a.unit.localeCompare(b.unit) || a.start - b.start || a.end - b.end,
+      (a, b) => compareText(a.unit, b.unit) || a.start - b.start || a.end - b.end,
     )
     return entry
   })
@@ -154,7 +291,7 @@ effect function deriveCompactionContentManifests(
   trajectory: Pick<PlannerTrajectory, "steps" | "archivedSteps">,
   options: DeriveCompactionContentManifestsOptions,
 ): CompactionContentManifest[]!(ElizaError | InvalidTimestamp | InvalidContentManifest | InvalidContentContract) {
-  const lastUsedAt = try canonicalTimestamp(options.lastUsedAt, "lastUsedAt")
+  const lastUsedAt = try canonicalTimestamp(options?.lastUsedAt, "lastUsedAt")
   const entries = (try collectRestartSafeContentEntries(trajectory, lastUsedAt)).flatMap((entry) => {
     if (entry.rangesUsed.length === 0) return [entry]
     const chunks: CompactionContentEntry[] = []
