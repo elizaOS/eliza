@@ -81,6 +81,16 @@ describe('Slack client screen machine, deep links, sections, and agent HTTP clie
     )
     assert.deepStrictEqual(
       [
+        slackConversationDeepLink("T/1", "C?x=1#frag", "1700/1"),
+        slackDraftDeepLink("draft/1?x"),
+      ],
+      [
+        "/slack/conversations/T%2F1/C%3Fx%3D1%23frag/1700%2F1",
+        "/slack/drafts/draft%2F1%3Fx",
+      ],
+    )
+    assert.deepStrictEqual(
+      [
         slackIsDirect("SlackPublicChannel"),
         slackIsDirect("SlackPrivateChannel"),
         slackIsDirect("SlackDirectChannel"),
