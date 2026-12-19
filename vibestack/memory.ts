@@ -149,12 +149,15 @@ export function limitOf(dir: string, readFile: (file: string) => string | undefi
 
 /** Pure. What a program that peaked at `peaks` before is expected to take: a fifth more, never past the limit; the prior when it never ran. */
 export function estimateFor(learned: number | undefined, limit: number): number {
-  return Math.min(limit, learned === undefined ? PRIOR_BYTES : learned * 1.2);
+  const expected = learned === undefined || !Number.isFinite(learned) || learned <= 0 ? PRIOR_BYTES : learned * 1.2;
+  return Number.isFinite(limit) ? Math.min(limit, expected) : expected;
 }
 
 /** Pure. A program's learned peak after a run that peaked at `peak`: up at once, down a little at a time. */
 export function learnedAfter(previous: number | undefined, peak: number): number {
-  return Math.round(Math.max(peak, (previous ?? 0) * 0.85));
+  const safePeak = Number.isFinite(peak) && peak > 0 ? peak : 0;
+  const safePrevious = previous !== undefined && Number.isFinite(previous) && previous > 0 ? previous : 0;
+  return Math.round(Math.max(safePeak, safePrevious * 0.85));
 }
 
 interface ProcStatus { ppid: number; rss: number; swap: number }
