@@ -1,0 +1,14 @@
+// spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery"
+import { assert, it } from "@effect/vitest"
+import { reminderPresentationAuthority, reminderPresentationValid } from "../src/reminder-presentation.vibe"
+
+it.effect("a saved reminder is issued by the words its padding names (spec/assistant/reminderPresentation.md, \"Story: Carry an exact saved reminder to its delivery\")", () => effect {
+  assert.isTrue(reminderPresentationValid(" Take vitamins ", "Take vitamins (9:00 AM)", " Reminder "))
+  assert.isTrue(reminderPresentationValid("Take vitamins", "  Take vitamins (9:00 AM)", "Reminder"))
+  assert.isFalse(reminderPresentationValid("   ", "Take vitamins", "Reminder"))
+  const authority = try reminderPresentationAuthority()
+  const issued = try authority.issue("rem-padded-1445", " Take vitamins ", " Take vitamins (9:00 AM) ", " Reminder ")
+  assert.strictEqual(issued.body, "Take vitamins")
+  assert.strictEqual(issued.title, "Reminder")
+  assert.isTrue(try authority.matches("rem-padded-1445", "Take vitamins (9:00 AM)"))
+})
