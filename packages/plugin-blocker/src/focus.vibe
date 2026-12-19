@@ -34,6 +34,8 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
     effect clear(block) {
       const current = try nativeFocusStatus(block.blockKind, app, website)
       if (!current.active) return true
+      const seen = new Set(current.targets)
+      if (!block.targets.some((target) => seen.has(target))) return true
       if (!matchesTargets(current.targets, block.targets)) return false
       const result = try tryPromise({
         try: () => block.blockKind === "ApplicationBlock" ? app.unblockApps() : website.stopBlock(),
