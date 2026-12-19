@@ -1,0 +1,11 @@
+// spec/core/security.md, "Story: Admit content and outbound data"; spec/core/security.md, "A secret never appears in a log line"
+import { assert, describe, it } from "@effect/vitest"
+import { redactSensitiveText } from "../src/security/redact.vibe"
+
+describe("redactSensitiveText", () => {
+  it("falls back to the default patterns when no custom pattern compiles", () => {
+    const text = "Authorization: Bearer abcdefghijklmnopqrstuv"
+    assert.notInclude(redactSensitiveText(text, { patterns: ["["] }), "abcdefghijklmnopqrstuv")
+    assert.notInclude(redactSensitiveText(text, { patterns: ["[", "("] }), "abcdefghijklmnopqrstuv")
+  })
+})
