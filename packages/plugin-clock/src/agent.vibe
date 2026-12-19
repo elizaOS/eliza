@@ -23,6 +23,7 @@ export const clockContext: ContextDefinition = {
 module wall {
   /** @throws {never} */
   export function clockTime(now: number, timeZone: string): string {
+    if (!Number.isFinite(now) || Math.abs(now) > 8_640_000_000_000_000) return "unknown time"
     try {
       return new Intl.DateTimeFormat("en-US", { timeZone, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(new Date(now))
     } catch {
