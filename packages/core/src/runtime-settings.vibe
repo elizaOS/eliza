@@ -15,16 +15,20 @@ export function flattenRuntimeSettings(
   const settings = character.settings && typeof character.settings === "object"
     ? character.settings
     : {}
+  const scalar = (value: unknown): string | undefined =>
+    typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+      ? String(value)
+      : undefined
   for (const [key, value] of Object.entries(settings)) {
-    if (value === undefined || value === null) continue
-    if (key === "secrets" && typeof value === "object") continue
-    out[key] = String(value)
+    const flat = scalar(value)
+    if (flat !== undefined) out[key] = flat
   }
 
   for (const secrets of [settings.secrets, character.secrets]) {
     if (!secrets || typeof secrets !== "object") continue
     for (const [key, value] of Object.entries(secrets)) {
-      if (value !== undefined && value !== null) out[key] = String(value)
+      const flat = scalar(value)
+      if (flat !== undefined) out[key] = flat
     }
   }
 
