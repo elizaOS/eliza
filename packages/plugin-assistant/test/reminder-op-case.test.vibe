@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeReminderOp } from "../src/reminders.vibe"
+
+it("a reminder op spelled with capitals or padding runs as the op it names", () => {
+  assert.strictEqual(normalizeReminderOp("Create"), "create")
+  assert.strictEqual(normalizeReminderOp(" list "), "list")
+  assert.strictEqual(normalizeReminderOp("RETRACT"), "retract")
+  assert.strictEqual(normalizeReminderOp("create"), "create")
+  assert.strictEqual(normalizeReminderOp(undefined), undefined)
+})
