@@ -330,6 +330,17 @@ journey(`Import alarms, timers and cities from a snapshot once, and keep what ch
   const third = await imported()
   assert.deepStrictEqual(third.world.cities, [])
   assert.deepStrictEqual(third.alarms.items.map((alarm) => alarm.id), [1, 3])
+
+  keep(dir, "clock-import.json", JSON.stringify({
+    version: 7, updatedAtMs: morning,
+    alarms: [{ id: "alarm-1a2b", hour: 7, minute: 0, daysMask: 62, label: "Gym", sound: "chime", vibrate: true, enabled: true, snoozeMinutes: 9, phase: "idle", fireAtMs: Date.UTC(2026, 11, 1, 7, 0), snoozeUntilMs: null, missed: false, revision: 3, updatedAtMs: morning }],
+    timers: [], world: [], deletedAlarmIds: [], deletedTimerIds: [],
+  }))
+  keepIn(dir, "clock", "alarms.json", "{")
+  const partial = await imported()
+  assert.deepStrictEqual(partial.alarms.items, [])
+  assert.deepStrictEqual(partial.timers.items.map((timer) => timer.label), ["Bread", "Pasta", "Kettle"])
+  assert.deepStrictEqual(partial.world.cities, [])
 })
 
 journey(`Imported alarms schedule missing idle times and keep ringing, snoozed, and disabled behavior (${stories.manage}; ${stories.ring})`, async (dir) => {
