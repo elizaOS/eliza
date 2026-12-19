@@ -10,4 +10,8 @@ it("Name no different day for a day the calendar does not hold (spec/assistant/r
   assert.strictEqual(nextDate("2026-01-31", 1), "2026-02-01")
   assert.strictEqual(nextDate("2026-03-01", -1), "2026-02-28")
   assert.strictEqual(nextDate("2028-02-28", 1), "2028-02-29")
+  assert.strictEqual(nextDate("0099-01-15", 1), "0099-01-16")
+  assert.strictEqual(nextDate("0099-12-31", 1), "0100-01-01")
+  assert.strictEqual(nextDate("0000-02-28", 1), "0000-02-29")
+  assert.strictEqual(nextDate("0099-02-30", 1), "0099-02-30")
 })
