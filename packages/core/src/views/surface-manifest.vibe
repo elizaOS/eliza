@@ -52,7 +52,12 @@ export function resolveSurfaceManifest(
     isolation: surface?.isolation ?? "in-process",
     lifecycle: surface?.lifecycle ?? "ephemeral",
     layout: surface?.layout
-      ? { topology: "framed", ...surface.layout }
+      ? {
+        topology: "framed",
+        ...surface.layout,
+        gutter: surface.layout.gutter
+          ?? (surface.layout.kind === "immersive" ? "none" : "standard"),
+      } as PageLayoutManifest
       : DEFAULT_PAGE_LAYOUT_MANIFEST,
     capabilities,
   }

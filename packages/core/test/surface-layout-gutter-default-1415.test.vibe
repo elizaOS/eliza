@@ -1,0 +1,22 @@
+// spec/core/views.md, "Story: Deliver a completed action to the intended view"
+import { assert, it } from "@effect/vitest"
+import { resolveSurfaceManifest } from "../src/views/surface-manifest.vibe"
+
+it("a resolved surface layout carries its default gutter (spec/core/views.md, \"Story: Deliver a completed action to the intended view\")", () => {
+  const content = resolveSurfaceManifest({
+    surface: { layout: { kind: "content", width: "wide", scroll: "shell" } },
+  })
+  assert.deepStrictEqual(content.layout, {
+    kind: "content",
+    width: "wide",
+    scroll: "shell",
+    topology: "framed",
+    gutter: "standard",
+  })
+
+  const immersive = resolveSurfaceManifest({
+    surface: { layout: { kind: "immersive", width: "full", scroll: "view", gutter: "none" } },
+  })
+  assert.strictEqual(immersive.layout.gutter, "none")
+  assert.strictEqual(resolveSurfaceManifest(undefined).layout.gutter, "standard")
+})
