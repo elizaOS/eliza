@@ -16,8 +16,10 @@ import {
   type DriveUploadChunkResult, type DriveUser, type GoogleDriveConnection,
 } from "../drive/types.vibe"
 import {
-  assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
-  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
+  assertValidDriveId, chooseDriveUploadMode, isDriveContentResponseValid, isDriveDownloadResponseValid,
+  isDriveExportResponseOversized, isDriveExportResponseValid, isDrivePageResponseValid, isExportPairSupported,
+  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, previewKindForWire,
+  validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
   DriveAboutWire, DriveAccessProposalsListWire, DriveAccountsWire, DriveBinaryPayloadWire, DriveCommentEnvelopeWire,
@@ -397,6 +399,10 @@ function driveAccountAndReadMethods(call: DriveCall) {
       mimeType: target,
       sourceMimeType: options.sourceMimeType,
     })}`, { method: "GET" }))
+    if (isDriveExportResponseOversized(raw.size, raw.dataBase64)) {
+      throw new DriveProtocolFailed({ code: "http", status: 413, errorCode: "content_too_large", reason: "export_size_limit_exceeded" })
+    }
+    if (!isDriveExportResponseValid(target, raw)) throw invalidResponse("invalid_export_payload")
     return {
       fileId: raw.fileId,
       sourceMimeType: raw.sourceMimeType ?? null,
@@ -405,6 +411,26 @@ function driveAccountAndReadMethods(call: DriveCall) {
       dataBase64: raw.dataBase64,
       sha256: raw.sha256,
     }
+  }
+
+  effect function downloadWorkspaceFile(
+    fileId: string,
+    options: { readonly mimeType?: string; readonly revisionId?: string } = {},
+    scope?: DriveScopeContext,
+  ): DriveDownloadPayload!DriveFailure {
+    const id = try assertValidDriveId("fileId", fileId)
+    if (options.revisionId !== undefined) try assertValidDriveId("revisionId", options.revisionId)
+    const target = options.mimeType === undefined ? undefined : try present("mimeType", options.mimeType)
+    const raw = try decoded(DriveDownloadPayloadWire, try call(`${driveBase}/files/${id}/download`, {
+      method: "POST",
+      body: {
+        ...scopeBody(scope),
+        ...(target === undefined ? {} : { mimeType: target }),
+        ...(options.revisionId === undefined ? {} : { revisionId: options.revisionId }),
+      },
+    }))
+    if (!isDriveDownloadResponseValid(target, raw)) throw invalidResponse("invalid_download_payload")
+    return raw
   }
 
   return {
@@ -484,36 +510,26 @@ function driveAccountAndReadMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DriveBinaryPayload!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
+      if (options.previewKind !== undefined && previewKindForWire(options.previewKind) === undefined) {
+        throw new DriveValidationFailed({ field: "previewKind", detail: "previewKind must be one of pdf, html, text, agent_text, image, media_blob" })
+      }
       const headers = options.rangeStart !== undefined && options.rangeEnd !== undefined
         ? { Range: `bytes=${options.rangeStart}-${options.rangeEnd}` }
         : undefined
-      return try decoded(DriveBinaryPayloadWire, try call(`${driveBase}/files/${id}/content${query({
+      const raw = try decoded(DriveBinaryPayloadWire, try call(`${driveBase}/files/${id}/content${query({
         ...scopeQuery(scope),
         acknowledgeAbuse: options.acknowledgeAbuse === true ? "true" : undefined,
         rangeStart: options.rangeStart === undefined ? undefined : String(options.rangeStart),
         rangeEnd: options.rangeEnd === undefined ? undefined : String(options.rangeEnd),
         previewKind: options.previewKind,
       })}`, { method: "GET", ...(headers === undefined ? {} : { headers }) }))
+      if (!isDriveContentResponseValid(options, raw)) throw invalidResponse("invalid_content_payload")
+      return raw
     },
 
     exportFile,
 
-    effect downloadWorkspaceFile(
-      fileId: string,
-      options: { readonly mimeType?: string; readonly revisionId?: string } = {},
-      scope?: DriveScopeContext,
-    ): DriveDownloadPayload!DriveFailure {
-      const id = try assertValidDriveId("fileId", fileId)
-      if (options.revisionId !== undefined) try assertValidDriveId("revisionId", options.revisionId)
-      return try decoded(DriveDownloadPayloadWire, try call(`${driveBase}/files/${id}/download`, {
-        method: "POST",
-        body: {
-          ...scopeBody(scope),
-          ...(options.mimeType === undefined ? {} : { mimeType: options.mimeType }),
-          ...(options.revisionId === undefined ? {} : { revisionId: options.revisionId }),
-        },
-      }))
-    },
+    downloadWorkspaceFile,
 
     effect exportWorkspaceWithFallback(
       fileId: string,
@@ -527,12 +543,8 @@ function driveAccountAndReadMethods(call: DriveCall) {
         return { fileId, mimeType, size, dataBase64, sha256 }
       }
       if (!isDriveExportTooLarge(exported.failure)) throw exported.failure
-      const id = try assertValidDriveId("fileId", fileId)
       const target = try present("mimeType", mimeType)
-      return try decoded(DriveDownloadPayloadWire, try call(`${driveBase}/files/${id}/download`, {
-        method: "POST",
-        body: { ...scopeBody(scope), mimeType: target },
-      }))
+      return try downloadWorkspaceFile(fileId, { mimeType: target }, scope)
     },
   }
 }

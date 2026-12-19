@@ -305,3 +305,98 @@ export function isPermissionTargetValid(input: {
     ownerConfirmed: true,
   })
 }
+
+function normalizedMimeType(mimeType: string): string {
+  return (mimeType.split(";")[0] ?? "").trim().toLowerCase()
+}
+
+export function isWholeByteCount(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0
+}
+
+export function base64DecodedByteLength(dataBase64: string): number | null {
+  const clean = dataBase64.replace(/\s+/g, "")
+  if (clean === "") return 0
+  if (clean.length % 4 !== 0) return null
+  const padding = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0
+  const body = padding === 0 ? clean : clean.slice(0, -padding)
+  if (!/^[A-Za-z0-9+/]+$/.test(body)) return null
+  return (clean.length / 4) * 3 - padding
+}
+
+export function isDriveExportResponseOversized(size: number, dataBase64: string): boolean {
+  if (isWholeByteCount(size) && size > DRIVE_WORKSPACE_EXPORT_MAX_BYTES) return true
+  const decoded = base64DecodedByteLength(dataBase64)
+  return decoded !== null && decoded > DRIVE_WORKSPACE_EXPORT_MAX_BYTES
+}
+
+export function isDriveExportResponseValid(requestedMimeType: string, raw: {
+  readonly sourceMimeType?: string | null
+  readonly mimeType: string
+  readonly size: number
+  readonly dataBase64: string
+}): boolean {
+  if (!isWholeByteCount(raw.size) || raw.size > DRIVE_WORKSPACE_EXPORT_MAX_BYTES) return false
+  if (base64DecodedByteLength(raw.dataBase64) !== raw.size) return false
+  if (normalizedMimeType(raw.mimeType) !== normalizedMimeType(requestedMimeType)) return false
+  if (raw.sourceMimeType !== undefined && raw.sourceMimeType !== null && !isExportPairSupported(raw.sourceMimeType, raw.mimeType)) return false
+  return true
+}
+
+export function isDriveDownloadResponseValid(requestedMimeType: string | undefined, raw: {
+  readonly mimeType: string
+  readonly size: number
+  readonly dataBase64: string
+}): boolean {
+  if (!isWholeByteCount(raw.size)) return false
+  if (base64DecodedByteLength(raw.dataBase64) !== raw.size) return false
+  if (requestedMimeType !== undefined && normalizedMimeType(raw.mimeType) !== normalizedMimeType(requestedMimeType)) return false
+  return true
+}
+
+const previewKindWireMap: Readonly<Record<string, PreviewKind>> = {
+  pdf: "PreviewPdf",
+  html: "PreviewHtml",
+  text: "PreviewText",
+  agent_text: "PreviewAgentText",
+  image: "PreviewImage",
+  media_blob: "PreviewMediaBlob",
+}
+
+export function previewKindForWire(rawKind: string): PreviewKind | undefined {
+  return Object.hasOwn(previewKindWireMap, rawKind) ? previewKindWireMap[rawKind] : undefined
+}
+
+export function isDriveContentResponseValid(request: {
+  readonly rangeStart?: number
+  readonly rangeEnd?: number
+  readonly previewKind?: string
+}, raw: {
+  readonly size: number
+  readonly totalBytes: number
+  readonly rangeStart: number
+  readonly rangeEnd: number
+  readonly partial: boolean
+  readonly dataBase64: string
+}): boolean {
+  if (!isWholeByteCount(raw.size) || !isWholeByteCount(raw.totalBytes) || !isWholeByteCount(raw.rangeStart) || !isWholeByteCount(raw.rangeEnd)) return false
+  if (raw.size > raw.totalBytes) return false
+  if (base64DecodedByteLength(raw.dataBase64) !== raw.size) return false
+  if (raw.size === 0) {
+    if (raw.totalBytes !== 0 || raw.rangeStart !== 0 || raw.rangeEnd !== 0) return false
+  } else if (raw.rangeEnd - raw.rangeStart + 1 !== raw.size) {
+    return false
+  }
+  const kind = request.previewKind === undefined ? "PreviewMediaBlob" : previewKindForWire(request.previewKind)
+  if (kind === undefined || !isPreviewSizeAllowed(kind, raw.size)) return false
+  const ranged = request.rangeStart !== undefined && request.rangeEnd !== undefined
+  if (ranged) {
+    if (raw.rangeStart !== request.rangeStart || raw.rangeEnd > (request.rangeEnd ?? 0)) return false
+    if (raw.size === 0) return false
+    if (!isByteRangeValid(raw.rangeStart, raw.rangeEnd, raw.totalBytes)) return false
+  } else if (raw.rangeStart !== 0 || raw.size !== raw.totalBytes || raw.partial) {
+    return false
+  }
+  if (!raw.partial && raw.size !== raw.totalBytes) return false
+  return true
+}
