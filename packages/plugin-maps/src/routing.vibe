@@ -44,8 +44,14 @@ export function openChoice(runtime: IAgentRuntime, message: Memory, choice: Plac
   openQuestions(runtime).set(conversationOf(message), { choice, askedBy: message.id, answeredBy: undefined })
 }
 
+const placeKeyLetters: Readonly<Record<string, string>> = {
+  "ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "đ": "d", "ð": "d", "ł": "l", "þ": "th",
+}
+
 export function placeKey(value: string): string {
-  return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/&/g, " and ").replace(/['’`]/g, "")
+  return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase()
+    .replace(/[ßæœøđðłþ]/gu, (letter) => placeKeyLetters[letter] ?? letter)
+    .replace(/&/g, " and ").replace(/['’`]/g, "")
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/^the\s+/u, "")
 }
 
