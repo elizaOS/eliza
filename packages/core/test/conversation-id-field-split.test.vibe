@@ -1,0 +1,23 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, describe, it } from "@effect/vitest"
+import { conversationClientUserMemoryIdOrThrow } from "../src/conversation-chat-marker.vibe"
+
+describe("conversationClientUserMemoryId", () => {
+  it("keeps ids apart however scope and message id are split", () => {
+    assert.notStrictEqual(
+      conversationClientUserMemoryIdOrThrow("room:a", "msg"),
+      conversationClientUserMemoryIdOrThrow("room", "a:msg"),
+    )
+    assert.notStrictEqual(
+      conversationClientUserMemoryIdOrThrow("room", "a:b"),
+      conversationClientUserMemoryIdOrThrow("room:a", "b"),
+    )
+  })
+
+  it("is stable for the same scope and message id", () => {
+    assert.strictEqual(
+      conversationClientUserMemoryIdOrThrow("room", "msg"),
+      conversationClientUserMemoryIdOrThrow("room", "msg"),
+    )
+  })
+})
