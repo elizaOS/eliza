@@ -1,0 +1,21 @@
+// spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"
+import { assert, describe, it } from "@effect/vitest"
+import { attachmentSelection } from "../src/google-read.vibe"
+
+const selection = (query: string) => attachmentSelection(new URLSearchParams(query))
+
+describe("attachmentSelection", () => {
+  it("selects an attachment only by ids that can name one", () => {
+    assert.deepStrictEqual(
+      selection("messageId=msg_1&partId=1.2&historyId=42"),
+      { messageId: "msg_1", partId: "1.2", historyId: "42" },
+    )
+    assert.strictEqual(selection("messageId=../msg&partId=1&historyId=42"), undefined)
+    assert.strictEqual(selection("messageId=msg_1&partId=1..2&historyId=42"), undefined)
+    assert.strictEqual(selection("messageId=msg_1&partId=.&historyId=42"), undefined)
+    assert.strictEqual(
+      selection("messageId=msg_1&messageId=msg_2&partId=1&historyId=42"),
+      undefined,
+    )
+  })
+})
