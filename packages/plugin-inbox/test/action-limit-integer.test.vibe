@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { positiveIntLimit } from "../src/agent/inbox-action.vibe"
+
+it("inbox items are listed only up to a whole limit, never floored to a false empty list", () => {
+  assert.strictEqual(positiveIntLimit(0.5, 20), 20)
+  assert.strictEqual(positiveIntLimit(1.9, 25), 25)
+  assert.strictEqual(positiveIntLimit(Number.NaN, 20), 20)
+  assert.strictEqual(positiveIntLimit(undefined, 25), 25)
+  assert.strictEqual(positiveIntLimit(5, 20), 5)
+  assert.strictEqual(positiveIntLimit(999, 20), 50)
+})
