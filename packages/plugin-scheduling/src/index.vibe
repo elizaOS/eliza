@@ -357,9 +357,17 @@ export class SchedulingService extends Service {
     const epoch = this.spine.tickEpoch
     let hooksExecuted = 0
     try {
-      for (const hook of this.tickHooks.values()) {
-        await hook.onTick({ epoch, nowMs })
-        hooksExecuted += 1
+      // Snapshot first: a hook registering (or replacing) another hook
+      // mid-tick must not change who runs in this tick. Isolate failures
+      // per hook so one throwing hook cannot skip the rest or lose the
+      // TickSummary for the hooks that did run.
+      for (const hook of [...this.tickHooks.values()]) {
+        try {
+          await hook.onTick({ epoch, nowMs })
+          hooksExecuted += 1
+        } catch {
+          // A failed hook is not counted as executed; later hooks still run.
+        }
       }
       return { epoch, hooksExecuted }
     } finally {
