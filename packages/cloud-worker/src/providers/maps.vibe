@@ -214,7 +214,7 @@ function lineOf(decoded: ReadonlyArray<Coordinate>, distanceMeters: number, from
   }
 }
 
-function decodePolyline(encoded: string): Coordinate[] | undefined {
+export function decodePolyline(encoded: string): Coordinate[] | undefined {
   const points: Coordinate[] = []
   const position = { index: 0, latitude: 0, longitude: 0 }
   const next = (): number | undefined => {
@@ -233,6 +233,7 @@ function decodePolyline(encoded: string): Coordinate[] | undefined {
     if (latitude === undefined || longitude === undefined) return undefined
     position.latitude += latitude
     position.longitude += longitude
+    if (Math.abs(position.latitude) > 9_000_000 || Math.abs(position.longitude) > 18_000_000) return undefined
     points.push({ latitude: position.latitude / 1e5, longitude: position.longitude / 1e5 })
   }
   return points
