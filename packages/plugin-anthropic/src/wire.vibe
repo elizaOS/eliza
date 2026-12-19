@@ -443,11 +443,15 @@ export function resolveSystemAndMessages(options: {
   const baseSystem = resolveEffectiveSystemPrompt({ params, fallback: fallbackSystem })
   const dedupedMessages = dropDuplicateLeadingSystemMessage(params.messages, baseSystem)
 
-  const extraSystemParts = (dedupedMessages ?? []).flatMap((message) =>
-    (message.role === "system" || message.role === "developer") && typeof message.content === "string"
-      ? [message.content.trim()]
-      : [],
-  ).filter((part) => part.length > 0 && part !== baseSystem?.trim())
+  const extraSystemParts = (dedupedMessages ?? []).flatMap((message) => {
+    if (message.role !== "system" && message.role !== "developer") return []
+    if (typeof message.content === "string") return [message.content.trim()]
+    if (!Array.isArray(message.content)) return []
+    return message.content.flatMap((part) => {
+      if (!isRecord(part) || part.type !== "text" || typeof part.text !== "string") return []
+      return [part.text.trim()]
+    })
+  }).filter((part) => part.length > 0 && part !== baseSystem?.trim())
 
   const combinedSystem = [baseSystem, ...extraSystemParts]
     .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
