@@ -45,9 +45,10 @@ function resolvePatterns(value?: string[]): readonly RegExp[] {
   if (!value?.length) {
     return DEFAULT_REDACT_REGEXPS
   }
-  return value
+  const compiled = value
     .map(compileSensitiveTextPattern)
     .filter((re): re is RegExp => re !== null)
+  return compiled.length > 0 ? compiled : DEFAULT_REDACT_REGEXPS
 }
 
 function maskToken(tokenInput: string): string {
