@@ -74,7 +74,7 @@ const healthBase: MobileSignalsHealthSnapshot = {
   sleep: { available: true, isSleeping: true, asleepAt: 3500, awakeAt: null, durationMinutes: 60, stage: "deep" },
   biometrics: { sampleAt: 3900, heartRateBpm: 58, restingHeartRateBpm: 54, heartRateVariabilityMs: 62, respiratoryRate: 14, bloodOxygenPercent: 98 },
   warnings: [],
-  metadata: {},
+  metadata: { reason: "health" },
 }
 
 const screenTimeSignal: MobileSignalsHealthSnapshot = {
@@ -155,6 +155,9 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
     let combinedSeenUnderSingleGrant = -1
     let screenTimeSnapshotWithHealthData = ""
     let healthAllowedWhenUnlocked = false
+    let healthSnapHasScreenTime = false
+    let healthSnapHasMetadata = false
+    let healthOnlyReadWithScreenTimeData = ""
     let deviceSnapshotOk = false
 
     try Effect.scoped(effect {
@@ -185,6 +188,12 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
 
       const healthSnap = try readMobileSignalSnapshot(() => grants, "HealthSignal", port)
       healthAllowedWhenUnlocked = healthSnap.source === "mobile_health"
+      healthSnapHasScreenTime = Object.keys(healthSnap).includes("screenTime") && JSON.stringify(healthSnap).includes('"reportAvailable":true')
+      healthSnapHasMetadata = Object.keys(healthSnap).includes("metadata") && JSON.stringify(healthSnap).includes('"reason":"health"')
+      grants = { deviceAllowed: true, screenTimeAllowed: false, healthAllowed: true, protectedDataAvailable: true }
+      const healthOnlyResult = readMobileSignalSnapshot(() => grants, "HealthSignal", port) catch (error) => error instanceof MobileObservationRefused ? "screen-time-denied" : "other"
+      healthOnlyReadWithScreenTimeData = typeof healthOnlyResult === "string" ? healthOnlyResult : "unexpected"
+      grants = { deviceAllowed: true, screenTimeAllowed: true, healthAllowed: true, protectedDataAvailable: true }
       const deviceSnap = try readMobileSignalSnapshot(() => grants, "DeviceBattery", port)
       deviceSnapshotOk = deviceSnap.source === "mobile_device"
     })
@@ -206,6 +215,9 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       combinedSeenUnderSingleGrant,
       screenTimeSnapshotWithHealthData,
       healthAllowedWhenUnlocked,
+      healthSnapHasScreenTime,
+      healthSnapHasMetadata,
+      healthOnlyReadWithScreenTimeData,
       deviceSnapshotOk,
       afterRunning: afterStop.running,
       afterGeneration: afterStop.generation,
@@ -219,6 +231,9 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       combinedSeenUnderSingleGrant: 3,
       screenTimeSnapshotWithHealthData: "health-denied",
       healthAllowedWhenUnlocked: true,
+      healthSnapHasScreenTime: true,
+      healthSnapHasMetadata: true,
+      healthOnlyReadWithScreenTimeData: "screen-time-denied",
       deviceSnapshotOk: true,
       afterRunning: false,
       afterGeneration: 1,
