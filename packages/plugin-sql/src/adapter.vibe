@@ -1015,9 +1015,10 @@ module node {
       for (const p of participants) {
         await client.query(
           `UPDATE eliza_participants
-           SET user_state = COALESCE($1, user_state), metadata = COALESCE($2::jsonb, metadata)
-           WHERE tenant_id = $3 AND agent_id = $4 AND room_id = $5 AND entity_id = $6`,
+           SET user_state = CASE WHEN $1 THEN $2 ELSE user_state END, metadata = COALESCE($3::jsonb, metadata)
+           WHERE tenant_id = $4 AND agent_id = $5 AND room_id = $6 AND entity_id = $7`,
           [
+            p.updates.roomState !== undefined,
             p.updates.roomState !== undefined ? p.updates.roomState : null,
             p.updates.metadata !== undefined ? JSON.stringify(p.updates.metadata) : null,
             this.actor.tenantId,

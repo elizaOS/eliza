@@ -42,6 +42,12 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
     ])
     await adapter.createRoomParticipants([ENTITY_1, ENTITY_2], ROOM_1)
     assert.deepStrictEqual(await adapter.areRoomParticipants([{ roomId: ROOM_1, entityId: ENTITY_1 }]), [true])
+    await adapter.updateParticipants([{ roomId: ROOM_1, entityId: ENTITY_1, updates: { roomState: "MUTED" } }])
+    assert.deepStrictEqual(await adapter.getParticipantUserStates([{ roomId: ROOM_1, entityId: ENTITY_1 }]), ["MUTED"])
+    await adapter.updateParticipants([{ roomId: ROOM_1, entityId: ENTITY_1, updates: { metadata: { note: "keep state" } } }])
+    assert.deepStrictEqual(await adapter.getParticipantUserStates([{ roomId: ROOM_1, entityId: ENTITY_1 }]), ["MUTED"])
+    await adapter.updateParticipants([{ roomId: ROOM_1, entityId: ENTITY_1, updates: { roomState: null } }])
+    assert.deepStrictEqual(await adapter.getParticipantUserStates([{ roomId: ROOM_1, entityId: ENTITY_1 }]), [null])
 
     await adapter.ensureEmbeddingDimension(3)
     await adapter.createMemories([
