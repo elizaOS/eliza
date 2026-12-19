@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -10,6 +10,7 @@ import { openSignalAccount } from "../src/account/service.vibe"
 import { openSignalAgent } from "../src/account/agent.vibe"
 import { signalAccountRoutes } from "../src/account/routes.vibe"
 import { SignalWireError } from "../src/account/wire.ts"
+import { wipePersistedState } from "../src/account/backend-shared.ts"
 
 const OWNER_UUID = "11111111-2222-3333-4444-555555555555"
 const PEER_UUID = "550e8400-e29b-41d4-a716-446655440000"
@@ -1083,4 +1084,22 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.ok(linkErr instanceof SignalWireError)
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
+})
+
+it('wiping persisted Signal state also removes an orphaned staging copy (spec/signal/account.md, "Restoring on restart, revocation and sign-out maintain session durability and wipe secrets cleanly")', async () => {
+  const dir = mkdtempSync(join(tmpdir(), "signal-wipe-"))
+  try {
+    const stateFile = join(dir, "state.json")
+    const orphan = `${stateFile}.abcdef012345.tmp`
+    const keep = join(dir, "keep.txt")
+    writeFileSync(stateFile, "{}")
+    writeFileSync(orphan, "{\"secret\":\"plaintext\"}")
+    writeFileSync(keep, "x")
+    await wipePersistedState({ stateFile })
+    assert.strictEqual(existsSync(stateFile), false)
+    assert.strictEqual(existsSync(orphan), false)
+    assert.strictEqual(existsSync(keep), true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
