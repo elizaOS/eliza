@@ -9,9 +9,14 @@
 // "filesTrash" was refused as naming no operation at all, and a
 // filter for "PDF" or "Image." was refused instead of showing the
 // files it named. Words are folded for case, camel-case humps,
-// padding, separators, trailing stops and fullwidth spellings
-// before the table lookup; invisible characters neither hide a
-// word nor invent one. Only a spelling of a word already named
+// padding, a surrounding quote pair, fullwidth spellings, the
+// separators "-" and "_" and whitespace between the parts of a
+// word, and a trailing stop, before the table lookup; invisible
+// characters neither hide a word nor invent one. Nothing else is
+// stripped: a slash, plus, apostrophe or internal stop inside a
+// word ("files/trash", "files+trash", "file's_trash",
+// "f.i.l.e.s_trash"), or brackets around it ("[files_share]"),
+// names nothing. Only a spelling of a word already named
 // reads as that word: no synonym or plural is widened in ("trash",
 // "delete", "images" and "documents" still name nothing), a negated
 // or unknown word still names nothing, and a body naming an unknown
@@ -37,9 +42,7 @@ function cleanWord(value: string): string {
       || (unquoted.startsWith("'") && unquoted.endsWith("'"))
       || (unquoted.startsWith("`") && unquoted.endsWith("`"))
       || (unquoted.startsWith("“") && unquoted.endsWith("”"))
-      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
-      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
-      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’")))
   return (pair ? unquoted.slice(1, -1) : unquoted).trim()
 }
 
@@ -49,7 +52,8 @@ export function foldFilesWord(value: unknown): string {
     .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
     .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
     .toLowerCase()
-    .replace(/[-_\s'/+.]+/gu, "")
+    .replace(/[-_\s]+/gu, "")
+    .replace(/\.+$/gu, "")
 }
 
 function tableOf<T extends string>(words: readonly T[]): ReadonlyMap<string, T> {
