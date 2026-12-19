@@ -2813,3 +2813,28 @@ it.effect('Output artifacts are bounded per runtime: the oldest lease is evicted
     assert.strictEqual(otherRuntime.ok, false)
   })
 })
+
+it.effect('The output artifact cap holds under concurrent persists: slots are reserved before any await (spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration")', effect () => {
+  const runtime = {}
+  const artifacts = try tryPromise(() => Promise.all(
+    Array.from({ length: 140 }, (_, i) => persistShellOutputArtifact({
+      runtime,
+      conversationId: "room-artifact-cap-concurrent",
+      stdout: `out-${i}`,
+      stderr: "",
+    })),
+  ))
+  const readable: boolean[] = []
+  for (const artifact of artifacts) {
+    const page = try tryPromise(() => readShellOutputArtifactPage({
+      runtime, conversationId: "room-artifact-cap-concurrent", handle: artifact.handle, stream: "stdout",
+    }))
+    readable.push(page.ok)
+  }
+  try check(() => {
+    assert.strictEqual(readable.filter(Boolean).length, 128)
+    assert.strictEqual(readable[11], false)
+    assert.strictEqual(readable[12], true)
+    assert.strictEqual(readable[139], true)
+  })
+})
