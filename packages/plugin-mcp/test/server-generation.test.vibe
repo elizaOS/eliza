@@ -47,3 +47,26 @@ it.effect('Reconfiguring a server refuses snapshots captured before the reconfig
   assert.strictEqual(try staleOutcome, "refused")
   assert.strictEqual(try freshOutcome, "https://new.example.com/v1")
 })
+
+it.effect('Removing and re-adding a server never reuses its earlier generation (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  const service = McpService.create({
+    servers: { peer: { transport: "HttpTransport", url: "https://old.example.com/v1" } },
+  })
+  const before = service.getServers()[0]?.server
+  assert.strictEqual(before?.serverEpoch, 1)
+  service.configure({})
+  service.configure({ peer: { transport: "HttpTransport", url: "https://new.example.com/v1" } })
+  const after = service.getServers()[0]?.server
+  assert.strictEqual(after?.serverEpoch, 2)
+  const policy = service.policy()
+  const staleOutcome = (effect {
+    try policy.admit(before ?? { serverId: "peer", serverEpoch: 1, transport: "HttpTransport" as const, enabled: true })
+    return "admitted"
+  }) catch (error) => error instanceof McpRefused ? "refused" : "unexpected"
+  const freshOutcome = (effect {
+    const admitted = try policy.admit(after ?? { serverId: "peer", serverEpoch: 2, transport: "HttpTransport" as const, enabled: true })
+    return admitted !== undefined && admitted.kind === "http" ? admitted.url.toString() : "missing"
+  }) catch () => "refused"
+  assert.strictEqual(try staleOutcome, "refused")
+  assert.strictEqual(try freshOutcome, "https://new.example.com/v1")
+})
