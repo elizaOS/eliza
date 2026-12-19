@@ -15,7 +15,375 @@ function unparsable(cause: unknown): UnparsableModelJson {
 }
 
 function parseJson5(source: string) {
-  return Effect.try({ try: (): unknown => JSON5.parse(source.trim()), catch: unparsable })
+  return Effect.try({ try: (): unknown => parseJson5WithRepairs(source.trim()), catch: unparsable })
+}
+
+// Model output can carry two defects at once: cut off mid-object
+// (token limit, stream drop) and missing the comma between two
+// entries ({a:1 b:2, [1 2). The JSON5 path returned null for those
+// payloads even when every complete member was readable. This repair
+// chains the two sibling repairs: it inserts a comma only at a token
+// boundary between a complete value and a token that can only start
+// the next entry -- a key in an object, an element in an array --
+// and then appends only what the open structure requires -- a closing
+// quote, a comment terminator, closing brackets -- never content
+// characters. It fires only when both defects are present: at least
+// one comma was inserted and the structure was left open by the cut.
+// A source with only missing commas keeps the missing-comma repair's
+// treatment, and a source that is only truncated keeps the truncation
+// repair's, so the three firing partitions stay disjoint. Insertions
+// never split merged tokens: a number, literal, or identifier
+// directly against a number or literal value with no whitespace or
+// comment between (1-2, 1true, {a:1b:2}) stays unrepaired, while
+// string and bracket boundaries are unambiguous. Inside strings and
+// comments commas are content and are copied verbatim. The repair
+// runs only after the raw parse fails, so any source JSON5 already
+// accepts keeps its exact value. It refuses when the cut lands
+// somewhere ambiguous -- inside an escape or hex sequence, mid-number
+// ("1.", "1e", "-", "0x"), on a partial literal ("tru", "Infinit"),
+// after a key or colon (closing would invent the member value), or
+// on a mismatched closer -- and on anything that is not one of the
+// two defects: alternate separators, doubled commas, a missing
+// colon, a number after an object value, malformed strings, comments,
+// or numbers, and trailing junk after the root.
+function parseJson5WithRepairs(source: string): unknown {
+  try {
+    return JSON5.parse(source)
+  } catch (error) {
+    for (const candidate of repairedJson5Sources(source)) {
+      try {
+        return JSON5.parse(candidate)
+      } catch {
+        // fall through to the next repair candidate
+      }
+    }
+    throw error
+  }
+}
+
+function repairedJson5Sources(source: string): string[] {
+  const candidates: string[] = []
+  const chained = repairJson5TruncationWithMissingCommas(source)
+  if (chained !== source) candidates.push(chained)
+  return candidates
+}
+
+function repairJson5TruncationWithMissingCommas(raw: string): string {
+  type TruncationMissingCommaFrame = {
+    object: boolean
+    state: "key" | "colon" | "value" | "afterValue"
+    afterComma: boolean
+  }
+  const brace = raw.indexOf("{")
+  const bracket = raw.indexOf("[")
+  const start = brace < 0 ? bracket : bracket < 0 ? brace : Math.min(brace, bracket)
+  if (start < 0) return raw
+
+  const isWhitespace = (char: string): boolean =>
+    char === " " || char === "\t" || char === "\n" || char === "\r"
+    || char === "\v" || char === "\f" || char === "\u00a0"
+    || char === "\ufeff" || char === "\u2028" || char === "\u2029"
+  const isDigit = (char: string | undefined): boolean =>
+    char !== undefined && char >= "0" && char <= "9"
+  const isHex = (char: string | undefined): boolean =>
+    char !== undefined && /^[0-9A-Fa-f]$/.test(char)
+  const isIdentStart = (char: string): boolean =>
+    char !== "" && (/^[A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+  const isIdentChar = (char: string): boolean =>
+    char !== "" && (/^[0-9A-Za-z_$]$/.test(char) || char.charCodeAt(0) >= 0x80)
+
+  const stack: TruncationMissingCommaFrame[] = []
+  let rootClosed = false
+  let insertions = 0
+  let lastValueKind: "number" | "literal" | "other" | null = null
+  let sawSeparator = false
+  let output = raw.slice(0, start)
+  let index = start
+
+  const closers = (): string =>
+    stack.slice().reverse().map((frame) => frame.object ? "}" : "]").join("")
+  const salvageAtEof = (prefix: string): string => {
+    const frame = stack[stack.length - 1]
+    if (!frame || insertions === 0) return raw
+    return frame.state === "afterValue" || frame.afterComma
+      ? `${output}${prefix}${closers()}`
+      : raw
+  }
+
+  // Insert a comma between the complete value just read (frame in
+  // "afterValue") and a token that can only start the next entry.
+  // Returns false when the adjacency is a merged token, which stays
+  // unrepaired.
+  const insertCommaIfNeeded = (frame: TruncationMissingCommaFrame | undefined, tokenClass: string): boolean => {
+    if (!frame || frame.state !== "afterValue") return true
+    const eligible = frame.object
+      ? tokenClass === "string" || tokenClass === "ident"
+      : true
+    if (!eligible) return false
+    if (
+      (tokenClass === "number" || tokenClass === "literal" || tokenClass === "ident")
+      && (lastValueKind === "number" || lastValueKind === "literal")
+      && !sawSeparator
+    ) {
+      return false
+    }
+    output += ","
+    insertions++
+    frame.state = frame.object ? "key" : "value"
+    frame.afterComma = false
+    return true
+  }
+
+  // "closed": index past the closing quote. "cut": end of input
+  // inside the string, salvageable. "bad": malformed or cut inside
+  // an escape, so no closing quote can repair it.
+  const scanString = (): "closed" | "cut" | "bad" => {
+    const quote = raw[index] ?? ""
+    index++
+    let hexLeft = 0
+    while (index < raw.length) {
+      const char = raw[index] ?? ""
+      if (hexLeft > 0) {
+        if (!isHex(char)) return "bad"
+        hexLeft--
+        index++
+        continue
+      }
+      if (char === "\\") {
+        const next = raw[index + 1]
+        if (next === undefined) return "bad"
+        if (next === "u") {
+          hexLeft = 4
+          index += 2
+          continue
+        }
+        if (next === "x") {
+          hexLeft = 2
+          index += 2
+          continue
+        }
+        index += next === "\r" && raw[index + 2] === "\n" ? 3 : 2
+        continue
+      }
+      if (char === quote) {
+        index++
+        return "closed"
+      }
+      if (char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029") return "bad"
+      index++
+    }
+    return hexLeft > 0 ? "bad" : "cut"
+  }
+
+  // "complete": index past the number. "cutComplete": end of input
+  // on a whole number. "cutIncomplete": end of input mid-number.
+  // "bad": malformed at a delimiter.
+  const scanNumber = (): "complete" | "cutComplete" | "cutIncomplete" | "bad" => {
+    if (raw[index] === "+" || raw[index] === "-") index++
+    if (raw.startsWith("Infinity", index)) {
+      index += 8
+      return index >= raw.length ? "cutComplete" : "complete"
+    }
+    if (raw.startsWith("NaN", index)) {
+      index += 3
+      return index >= raw.length ? "cutComplete" : "complete"
+    }
+    if (index >= raw.length) return "cutIncomplete"
+    if (raw[index] === "0" && (raw[index + 1] === "x" || raw[index + 1] === "X")) {
+      index += 2
+      let hexDigits = 0
+      while (index < raw.length && isHex(raw[index])) {
+        index++
+        hexDigits++
+      }
+      if (hexDigits === 0) return index >= raw.length ? "cutIncomplete" : "bad"
+      return index >= raw.length ? "cutComplete" : "complete"
+    }
+    let digits = 0
+    while (index < raw.length && isDigit(raw[index])) {
+      index++
+      digits++
+    }
+    if (index < raw.length && raw[index] === ".") {
+      index++
+      let fraction = 0
+      while (index < raw.length && isDigit(raw[index])) {
+        index++
+        fraction++
+      }
+      if (fraction === 0 && digits === 0) return index >= raw.length ? "cutIncomplete" : "bad"
+      // "1." is a whole JSON5 number at a delimiter, but at end of
+      // input it may be cut from "1.5", so only a fraction salvages.
+      if (index >= raw.length) return fraction > 0 ? "cutComplete" : "cutIncomplete"
+      digits += fraction
+    }
+    if (digits === 0) return index >= raw.length ? "cutIncomplete" : "bad"
+    if (index < raw.length && (raw[index] === "e" || raw[index] === "E")) {
+      index++
+      if (index < raw.length && (raw[index] === "+" || raw[index] === "-")) index++
+      let exponent = 0
+      while (index < raw.length && isDigit(raw[index])) {
+        index++
+        exponent++
+      }
+      if (exponent === 0) return index >= raw.length ? "cutIncomplete" : "bad"
+      return index >= raw.length ? "cutComplete" : "complete"
+    }
+    return index >= raw.length ? "cutComplete" : "complete"
+  }
+
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+    if (isWhitespace(char)) {
+      output += char
+      sawSeparator = true
+      index++
+      continue
+    }
+    if (char === "/" && raw[index + 1] === "/") {
+      const begin = index
+      while (index < raw.length && raw[index] !== "\n" && raw[index] !== "\r" && raw[index] !== "\u2028" && raw[index] !== "\u2029") index++
+      output += raw.slice(begin, index)
+      sawSeparator = true
+      if (index >= raw.length) return rootClosed ? raw : salvageAtEof("\n")
+      continue
+    }
+    if (char === "/" && raw[index + 1] === "*") {
+      const end = raw.indexOf("*/", index + 2)
+      if (end < 0) {
+        output += raw.slice(index)
+        return rootClosed ? raw : salvageAtEof("*/")
+      }
+      output += raw.slice(index, end + 2)
+      sawSeparator = true
+      index = end + 2
+      continue
+    }
+    if (rootClosed) return raw
+    const frame = stack[stack.length - 1]
+    if (char === "{" || char === "[") {
+      if (frame && frame.state === "afterValue") {
+        // An opening bracket starts the next element only in an
+        // array; in an object the next entry must start with a key.
+        if (!insertCommaIfNeeded(frame, "open")) return raw
+      } else if (frame && frame.state !== "value") return raw
+      stack.push({ object: char === "{", state: char === "{" ? "key" : "value", afterComma: false })
+      output += char
+      index++
+      lastValueKind = null
+      sawSeparator = false
+      continue
+    }
+    if (char === "}" || char === "]") {
+      if (!frame || frame.object !== (char === "}")) return raw
+      // Closing is legal after a complete value, after a trailing
+      // comma, or on an empty container. An object in "value" state
+      // just read a colon (closing would invent the member value)
+      // and "colon" state just read a key: both refuse.
+      if (frame.state === "colon") return raw
+      if (frame.object && frame.state === "value") return raw
+      stack.pop()
+      output += char
+      index++
+      if (stack.length === 0) {
+        rootClosed = true
+        continue
+      }
+      const parent = stack[stack.length - 1]
+      if (parent) {
+        parent.state = "afterValue"
+        parent.afterComma = false
+      }
+      lastValueKind = "other"
+      sawSeparator = false
+      continue
+    }
+    if (!frame) return raw
+    if (char === ",") {
+      if (frame.state !== "afterValue") return raw
+      frame.state = frame.object ? "key" : "value"
+      frame.afterComma = true
+      output += char
+      index++
+      lastValueKind = null
+      sawSeparator = false
+      continue
+    }
+    if (char === ":") {
+      if (!frame.object || frame.state !== "colon") return raw
+      frame.state = "value"
+      output += char
+      index++
+      lastValueKind = null
+      sawSeparator = false
+      continue
+    }
+    if (char === "'" || char === '"') {
+      if (frame.state === "afterValue" && !insertCommaIfNeeded(frame, "string")) return raw
+      const asKey = frame.object && frame.state === "key"
+      if (!asKey && frame.state !== "value") return raw
+      const begin = index
+      const result = scanString()
+      if (result === "bad") return raw
+      output += raw.slice(begin, index)
+      if (result === "cut") {
+        if (asKey || insertions === 0) return raw
+        frame.state = "afterValue"
+        frame.afterComma = false
+        return `${output}${char}${closers()}`
+      }
+      frame.state = asKey ? "colon" : "afterValue"
+      frame.afterComma = false
+      lastValueKind = asKey ? null : "other"
+      sawSeparator = false
+      continue
+    }
+    if (isDigit(char) || char === "+" || char === "-" || char === ".") {
+      if (frame.state === "afterValue" && !insertCommaIfNeeded(frame, "number")) return raw
+      if (frame.state !== "value") return raw
+      const begin = index
+      const result = scanNumber()
+      if (result === "bad" || result === "cutIncomplete") return raw
+      output += raw.slice(begin, index)
+      frame.state = "afterValue"
+      frame.afterComma = false
+      lastValueKind = "number"
+      sawSeparator = false
+      if (result === "cutComplete") return insertions > 0 ? `${output}${closers()}` : raw
+      continue
+    }
+    if (isIdentStart(char)) {
+      const begin = index
+      while (index < raw.length && isIdentChar(raw[index] ?? "")) index++
+      const word = raw.slice(begin, index)
+      const isLiteral = word === "true" || word === "false" || word === "null" || word === "Infinity" || word === "NaN"
+      if (frame.state === "afterValue") {
+        const tokenClass = frame.object ? "ident" : "literal"
+        if (!insertCommaIfNeeded(frame, tokenClass)) return raw
+      }
+      const asKey = frame.object && frame.state === "key"
+      if (!asKey && frame.state !== "value") return raw
+      output += word
+      if (asKey) {
+        if (index >= raw.length) return raw
+        frame.state = "colon"
+        frame.afterComma = false
+        lastValueKind = null
+        sawSeparator = false
+        continue
+      }
+      if (!isLiteral) return raw
+      frame.state = "afterValue"
+      frame.afterComma = false
+      lastValueKind = "literal"
+      sawSeparator = false
+      if (index >= raw.length) return insertions > 0 ? `${output}${closers()}` : raw
+      continue
+    }
+    return raw
+  }
+  if (rootClosed || stack.length === 0) return raw
+  return salvageAtEof("")
 }
 
 function isContainer(value: unknown, allowArray: boolean): value is JsonContainer {
