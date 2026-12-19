@@ -99,3 +99,15 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(meetingsEventId("a\u200Bb"), undefined)
   assert.strictEqual(meetingsEventId("\uFE0F"), undefined)
 })
+
+it("embedded invisible characters make a visible identity non-canonical and suppress its status", () => {
+  assert.strictEqual(meetingsEventStatus({ id: "ses\u200bsion-1" }), false)
+  assert.strictEqual(meetingsEventStatus({ id: "session-1", status: "act\u200bive" }), false)
+  assert.strictEqual(meetingsEventStatus({ id: "session-1", transcriptId: "trans\u200bcript-1" }), false)
+  assert.strictEqual(meetingsEventStatus({ id: "session-1", status: "active" }), true)
+  const sent: object[] = []
+  const emitter = new MeetingEventEmitter({ services: new Map([["connector-setup", [{ broadcastWs: (event: object) => { sent.push(event) } }]]]) } as never)
+  emitter.emitStatus({ id: "ses\u200bsion-1" } as never)
+  emitter.emitStatus({ id: "session-1", status: "act\u200bive" } as never)
+  assert.strictEqual(sent.length, 0)
+})
