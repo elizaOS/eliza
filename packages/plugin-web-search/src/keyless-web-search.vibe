@@ -58,7 +58,10 @@ module node {
     "Return each article's own title, original publication date and opening article header. Preserve conflicting dates. Do not substitute modified, retrieval or related-article dates."
 
   function boundedOption(value: number | undefined, fallback: number): number {
-    return value !== undefined && Number.isFinite(value) && value > 0 ? value : fallback
+    if (value === undefined || !Number.isFinite(value) || value <= 0) return fallback
+    // Timer-safe: AbortSignal.timeout rejects fractional and >2^32-1 delays and
+    // collapses >2^31-1 to 1 ms, so floor and clamp into [1, 2147483647].
+    return Math.min(2147483647, Math.max(1, Math.floor(value)))
   }
 
   export class KeylessWebSearchUnavailableError extends Error {

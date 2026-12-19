@@ -374,6 +374,13 @@ describe("Keyless search and public article fetch transport", () => {
       maxResponseBytes: Number.POSITIVE_INFINITY,
     })
     expect(nanTimeout?.text).toBe("bounded")
+    for (const timeoutMs of [15000.5, 4294967296, 2147483648]) {
+      const timerSafe = await searchKeylessWeb("timer safe", {
+        fetchImpl: async () => mcpResponse("bounded"),
+        timeoutMs,
+      })
+      expect(timerSafe?.text).toBe("bounded")
+    }
 
     const unicode = await searchKeylessWeb("unicode", {
       fetchImpl: async () => mcpResponse(`${"x".repeat(19)}🤖${"y".repeat(20)}`),
