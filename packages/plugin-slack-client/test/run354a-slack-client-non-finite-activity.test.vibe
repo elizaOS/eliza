@@ -8,7 +8,7 @@ module node {
   export function mockHttp() {
     const sent: string[] = []
     const client = HttpClient.make((request, url) => {
-      sent.push(`${url.origin}${url.pathname}`)
+      sent.push(`${url.origin}${url.pathname}${url.search}`)
       return Effect.succeed(HttpClientResponse.fromWeb(
         request,
         new Response(JSON.stringify({ accounts: [], signIn: "available" }), {
@@ -26,11 +26,15 @@ describe("slackAgent non-finite activity cursor", () => {
   it.effect("asks Slack for no activity after a time that cannot hold", effect () => {
     const api = mockHttp()
     const client = slackAgent({ base: "http://agent.local" }, api.layer)
-    const refused = client.activity(Infinity) catch (error) =>
-      error instanceof SlackAgentFailed ? "refused" : "unexpected"
+    for (const after of [Infinity, -Infinity, -1, 1.5, NaN]) {
+      const refused = client.activity(after) catch (error) =>
+        error instanceof SlackAgentFailed ? "refused" : "unexpected"
+      try Effect.try(() => assert.strictEqual(refused, "refused"))
+    }
+    try Effect.try(() => assert.deepStrictEqual(api.sent, []))
+    try client.activity(123, { accountId: " acct ", channel: "  " })
     try Effect.try(() => {
-      assert.strictEqual(refused, "refused")
-      assert.deepStrictEqual(api.sent, [])
+      assert.deepStrictEqual(api.sent, ["http://agent.local/api/slack/activity?after=123&account=acct"])
     })
   })
 })

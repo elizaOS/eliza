@@ -108,7 +108,7 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
       if (!Number.isSafeInteger(after) || after < 0) {
         throw new SlackAgentFailed({ status: 0, code: "SLACK_INVALID_AFTER", message: "The activity cursor could not be read." })
       }
-      return try call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId, channel: shown?.channel })}`, SlackActivityPageWire)
+      return try call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId.trim(), channel: shown?.channel.trim() })}`, SlackActivityPageWire)
     },
   }
 }
