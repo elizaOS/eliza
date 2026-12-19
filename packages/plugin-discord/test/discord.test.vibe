@@ -689,6 +689,46 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     })
   })
 
+  it.effect("Draft stream retries a failed edit on an identical update and cancel queues behind an in-flight send", () => effect {
+    const calls: string[] = []
+    let failEdit = true
+    const draft = createDraftStreamController({
+      sendInitial: async (t) => { calls.push(`init:${t}`); return "draft-1" },
+      editMessage: async (_id, t) => { calls.push(`edit:${t}`); if (failEdit) { failEdit = false; throw new Error("edit failed") } },
+      minIntervalMs: 250,
+    })
+    try promise(() => draft.update("a"))
+    try promise(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    try promise(() => draft.update("b").catch(() => undefined))
+    try promise(() => new Promise((resolve) => setTimeout(resolve, 300)))
+    // Identical text, but "b" was never displayed: the edit is retried.
+    try promise(() => draft.update("b"))
+    // Now displayed: an identical update is a no-op.
+    try promise(() => draft.update("b"))
+
+    let releaseSend: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => { releaseSend = resolve })
+    const cancelling = createDraftStreamController({
+      sendInitial: async (t) => { calls.push(`slow-init:${t}`); await gate; calls.push("slow-init-done"); return "draft-2" },
+      editMessage: async (_id, t) => { calls.push(`edit:${t}`) },
+    })
+    const inFlight = cancelling.update("x")
+    let cancelDone = false
+    const cancellingDone = cancelling.cancel().then(() => { cancelDone = true })
+    try promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    const cancelWaited = !cancelDone
+    releaseSend()
+    try promise(() => inFlight)
+    try promise(() => cancellingDone)
+    try promise(() => cancelling.update("y"))
+
+    try Effect.try(() => {
+      assert.deepStrictEqual(calls, ["init:a", "edit:b", "edit:b", "slow-init:x", "slow-init-done"])
+      assert.isTrue(cancelWaited)
+      assert.isTrue(cancelDone)
+    })
+  })
+
   it.effect("Clips command and option descriptions at 100 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
     const payload = try Effect.try(() => transformCommandToDiscordApi({
       name: "ask",
