@@ -50,10 +50,10 @@ export function mergeCharacterSecrets(
   character: Character,
   secrets: Record<string, string>,
 ): Character {
-  const merged: CharacterSecrets = { ...secrets }
+  let merged: CharacterSecrets = { ...secrets }
   for (const [key, value] of Object.entries(characterSecrets(character))) {
     if (value && typeof value === "string") {
-      merged[key] = value
+      merged = { ...merged, [key]: value }
     }
   }
   return withSecrets(character, merged)
