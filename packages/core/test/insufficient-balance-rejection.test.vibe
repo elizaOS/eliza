@@ -1,0 +1,33 @@
+// spec/core/diagnostics.md, "Story: Observe a failure without failing the reporting path"
+import { assert, describe, it } from "@effect/vitest"
+import { shouldIgnoreUnhandledRejection } from "../src/error-classification.vibe"
+
+describe("shouldIgnoreUnhandledRejection", () => {
+  it("ignores a provider rejection that names an insufficient balance", () => {
+    assert.strictEqual(
+      shouldIgnoreUnhandledRejection(new Error("AI_APICallError: Insufficient Balance")),
+      true,
+    )
+    assert.strictEqual(
+      shouldIgnoreUnhandledRejection(new Error("AI_APICallError: insufficient funds")),
+      true,
+    )
+    assert.strictEqual(
+      shouldIgnoreUnhandledRejection(
+        new Error("AI_APICallError: Your credit balance is too low to access the API"),
+      ),
+      true,
+    )
+  })
+
+  it("still surfaces a provider rejection that is not about the balance", () => {
+    assert.strictEqual(
+      shouldIgnoreUnhandledRejection(new Error("AI_APICallError: insufficient disk space")),
+      false,
+    )
+    assert.strictEqual(
+      shouldIgnoreUnhandledRejection(new Error("Insufficient Balance")),
+      false,
+    )
+  })
+})
