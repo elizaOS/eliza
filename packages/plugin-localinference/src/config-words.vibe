@@ -1,0 +1,42 @@
+// spec/localInference/textAndEmbeddings.md, "The operator's embedding endpoint wins, then the hosted service when chosen, then the device"; spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+
+function foldConfigWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'/.+!?]+/gu, "")
+}
+
+// One table for every word a switch setting is written with: the canonical
+// spellings (true/false, 1/0, yes/no) and the plain names for each side
+// (on/off, enable/disable, enabled/disabled, activate/deactivate,
+// active/inactive). A word that names neither side reads as nothing, so the
+// caller keeps its own default or fallthrough exactly as before.
+const SWITCH_WORDS: Readonly<Record<string, boolean>> = {
+  "1": true, true: true, yes: true, on: true,
+  enable: true, enabled: true, activate: true, activated: true, active: true,
+  "0": false, false: false, no: false, off: false,
+  disable: false, disabled: false, deactivate: false, deactivated: false, inactive: false,
+}
+
+export function readLocalSwitch(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value
+  if (typeof value !== "string") return undefined
+  const folded = foldConfigWord(value)
+  return folded.length > 0 && Object.hasOwn(SWITCH_WORDS, folded)
+    ? SWITCH_WORDS[folded]
+    : undefined
+}
+
+// One table for every word the embedding provider setting names this device
+// with: the canonical word (local), this plugin's own provider name
+// (eliza-local-inference) and the plain names (on-device, device, local
+// inference). An empty setting names no operator either. Any other word
+// names an operator's provider, as before.
+const LOCAL_PROVIDER_WORDS: Readonly<Record<string, true>> = {
+  local: true, ondevice: true, device: true,
+  localinference: true, elizalocalinference: true,
+}
+
+export function namesLocalEmbeddingProvider(value: unknown): boolean {
+  if (typeof value !== "string") return true
+  const folded = foldConfigWord(value)
+  return folded.length === 0 || Object.hasOwn(LOCAL_PROVIDER_WORDS, folded)
+}
