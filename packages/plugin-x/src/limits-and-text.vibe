@@ -70,7 +70,9 @@ export function countTwitterWeightedLength(text: string): number {
 }
 
 export function quoteTweetText(text: string, quotedTweetId: string): string {
-  return `${text} https://twitter.com/i/status/${quotedTweetId}`
+  const link = `https://twitter.com/i/status/${quotedTweetId.trim()}`
+  const trimmed = text.trim()
+  return trimmed.length > 0 ? `${trimmed} ${link}` : link
 }
 
 export function quoteThreadFirstChunkMaxLength(
@@ -105,14 +107,35 @@ function splitTokenToBudget(token: string, limit: number): string[] {
     current += piece
     weight += pieceWeight
   }
-  for (const ch of segmentGraphemes(token)) {
-    const scalars = Array.from(ch).map((cp) => ({ cp, w: codePointWeight(cp.codePointAt(0) ?? 0) }))
-    const chWeight = scalars.reduce((sum, s) => sum + s.w, 0)
-    if (chWeight > limit) {
+  const pieces: { text: string; weight: number }[] = []
+  const pushGraphemes = (text: string) => {
+    for (const ch of segmentGraphemes(text)) {
+      const weight = Array.from(ch).reduce(
+        (sum, cp) => sum + codePointWeight(cp.codePointAt(0) ?? 0),
+        0,
+      )
+      pieces.push({ text: ch, weight })
+    }
+  }
+  let cursor = 0
+  URL_PATTERN.lastIndex = 0
+  for (const match of token.matchAll(URL_PATTERN)) {
+    const start = match.index ?? 0
+    if (start > cursor) pushGraphemes(token.slice(cursor, start))
+    const urlLength = urlMatchLength(match[0])
+    pieces.push({ text: match[0].slice(0, urlLength), weight: URL_WEIGHT })
+    if (urlLength < match[0].length) pushGraphemes(match[0].slice(urlLength))
+    cursor = start + match[0].length
+  }
+  if (cursor < token.length) pushGraphemes(token.slice(cursor))
+  for (const piece of pieces) {
+    if (piece.weight > limit) {
       flush()
-      for (const s of scalars) append(s.cp, s.w)
+      for (const cp of Array.from(piece.text)) {
+        append(cp, codePointWeight(cp.codePointAt(0) ?? 0))
+      }
     } else {
-      append(ch, chWeight)
+      append(piece.text, piece.weight)
     }
   }
   flush()
@@ -242,10 +265,25 @@ export function isDuplicateTweetText(candidate: string, recentPosts: readonly st
     const earlierTrimmed = earlier.trim()
     if (trimmed === earlierTrimmed) return true
     const earlierWords = normalizeTweetWords(earlierTrimmed)
-    if (candidateWords.length === 0 || earlierWords.length === 0) continue
+    if (candidateWords.length === 0 || earlierWords.length === 0) {
+      const canonical = (value: string) =>
+        value.toLowerCase().replace(/[\s\p{P}]+/gu, "")
+      const candidateCanonical = canonical(trimmed)
+      if (
+        candidateCanonical.length > 0 &&
+        candidateCanonical === canonical(earlierTrimmed)
+      ) {
+        return true
+      }
+      continue
+    }
+    const coverage =
+      Math.min(candidateWords.length, earlierWords.length) /
+      Math.max(candidateWords.length, earlierWords.length)
     if (
-      containsWordSubsequence(candidateWords, earlierWords) ||
-      containsWordSubsequence(earlierWords, candidateWords)
+      coverage >= 0.9 &&
+      (containsWordSubsequence(candidateWords, earlierWords) ||
+        containsWordSubsequence(earlierWords, candidateWords))
     ) {
       return true
     }
