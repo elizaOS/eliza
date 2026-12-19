@@ -1,0 +1,24 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal, decodeHealthConnectorPayload, screenBreakdown } from "../src/index.vibe"
+
+describe("screen event identity", () => {
+  it.effect("keeps screen events that differ only by the process they name", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "dwm.exe", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "editor", foreground: true },
+        { subjectId: ownerId, sourceId: "windows", fromMs: 1000, untilMs: 4000, platform: "windows", processName: "editor", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 2)
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[0]), "InactivityPlaceholder")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[1]), "ForegroundUse")
+    assert.strictEqual(batch.observations.length, 1)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.InactivityPlaceholder, 1)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+    assert.strictEqual(breakdown.activeMs, 3000)
+    assert.strictEqual(breakdown.excludedCount, 1)
+  })
+})
