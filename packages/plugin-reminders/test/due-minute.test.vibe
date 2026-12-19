@@ -1,0 +1,12 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
+import { assert, it } from "@effect/vitest"
+import { dueMinuteOf } from "../src/manage.vibe"
+
+it("a present but impossible due minute is refused instead of silently dropped (spec/reminders/lists.md)", () => {
+  assert.strictEqual(dueMinuteOf({ dueMinute: 540 }), 540)
+  assert.strictEqual(dueMinuteOf({}), undefined)
+  assert.strictEqual(dueMinuteOf({ dueMinute: null }), null)
+  for (const bad of [Number.POSITIVE_INFINITY, Number.NaN, "540", true, 90.5, 1500]) {
+    assert.strictEqual(dueMinuteOf({ dueMinute: bad }), "invalid")
+  }
+})
