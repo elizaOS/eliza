@@ -815,6 +815,18 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
       rawBody: "x".repeat(256 * 1024 + 1),
     })
     assert.strictEqual(localWebhookTooLarge.status, 413)
+    const localSendBadBody = await imessageLocalRoutes(() => service).find((r) => r.path === "/api/imessage/messages" && r.method === "POST")!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { to: 123, text: "hi" },
+    })
+    assert.strictEqual(localSendBadBody.status, 400)
+    const localSendBadMaxBytes = await imessageLocalRoutes(() => service).find((r) => r.path === "/api/imessage/messages" && r.method === "POST")!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { to: "+15551234567", text: "hi", maxBytes: 0 },
+    })
+    assert.strictEqual(localSendBadMaxBytes.status, 400)
     let routeJson: unknown = null
     const routeMatched = await handleIMessageRoute(
       { url: "/api/imessage/status" },
