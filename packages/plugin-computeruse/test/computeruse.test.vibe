@@ -875,10 +875,13 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
 
       const mcpServer = createComputerUseMcpServer(service)
       const listResp = try promise(() => mcpServer.handleJsonRpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }))
+      const pingResp = try promise(() => mcpServer.handleJsonRpc({ jsonrpc: "2.0", id: 2, method: "ping" }))
       const mcpBatch = try promise(() => dispatchComputerUseMcpTool(service, "computer_get_cursor_position", {}))
       try Effect.try(() => {
         const tools = (listResp.result as { readonly tools: unknown[] }).tools
         assert.ok(tools.length >= 25)
+        assert.strictEqual(pingResp.error, undefined)
+        assert.deepStrictEqual(pingResp.result, {})
         assert.strictEqual(mcpBatch.success, true)
       })
 
