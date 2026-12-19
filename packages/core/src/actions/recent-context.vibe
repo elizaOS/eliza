@@ -10,6 +10,9 @@ function sameMemoryData(left: unknown, right: unknown): boolean {
   const visiting = new Set<object>()
   const equal = (a: unknown, b: unknown): boolean => {
     if (Object.is(a, b)) return true
+    if (a instanceof Date || b instanceof Date) {
+      return a instanceof Date && b instanceof Date && Object.is(a.getTime(), b.getTime())
+    }
     if (!a || !b || typeof a !== "object" || typeof b !== "object") {
       return false
     }
