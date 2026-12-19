@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { deterministicSample, getDeterministicNames } from "../src/utils/deterministic.vibe"
+
+it("deterministic names and samples answer a count that cannot hold with no entries", () => {
+  assert.deepStrictEqual({
+    infiniteNames: getDeterministicNames(Number.POSITIVE_INFINITY, "seed"),
+    nanNames: getDeterministicNames(Number.NaN, "seed"),
+    fractionalNames: getDeterministicNames(2.9, "seed").length,
+    fractionalSample: deterministicSample([1, 2, 3], 1.9, "seed").length,
+    nanSample: deterministicSample([1, 2, 3], Number.NaN, "seed"),
+  }, {
+    infiniteNames: [],
+    nanNames: [],
+    fractionalNames: 2,
+    fractionalSample: 1,
+    nanSample: [],
+  })
+})
