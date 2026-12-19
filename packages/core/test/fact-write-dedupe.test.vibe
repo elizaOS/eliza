@@ -1,6 +1,6 @@
 // spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"
 import { assert, it } from "@effect/vitest"
-import { mergeStrongerFactMetadata } from "../src/runtime/fact-write-dedupe.vibe"
+import { findEquivalentFact, mergeStrongerFactMetadata } from "../src/runtime/fact-write-dedupe.vibe"
 import { stringToUuid, type Memory } from "../src/index.vibe"
 
 const factWithEvidence = (evidence: unknown): Memory => ({
@@ -76,4 +76,24 @@ it('A merge reports no upgrade when the incoming source revisions repeat the sto
     mergedRevisions(stored, factWithRevisions(["evidence-a"], { src1: "r2" })),
     { src1: "r2" },
   )
+})
+
+const scopedFact = (id: string, agent: string, scope: string): Memory => ({
+  id: stringToUuid(id),
+  entityId: stringToUuid("fact-write-dedupe-entity"),
+  agentId: stringToUuid(agent),
+  roomId: stringToUuid("fact-write-dedupe-room"),
+  content: { text: "User likes tea" },
+  metadata: { type: "custom", scope } as Memory["metadata"],
+})
+
+it.effect('An equivalent fact is only the same fact in the same agent and scope (spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact")', effect () => {
+  const stored = scopedFact("fact-stored", "agent-one", "user-private")
+  const runtime = { getMemories: async () => [stored] }
+  const shared = try findEquivalentFact(runtime, scopedFact("fact-incoming", "agent-two", "shared"))
+  assert.strictEqual(shared, null)
+  const sameScopeOtherAgent = try findEquivalentFact(runtime, scopedFact("fact-incoming", "agent-two", "user-private"))
+  assert.strictEqual(sameScopeOtherAgent, null)
+  const same = try findEquivalentFact(runtime, scopedFact("fact-incoming", "agent-one", "user-private"))
+  assert.strictEqual(same?.id, stored.id)
 })
