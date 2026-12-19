@@ -1,0 +1,17 @@
+// spec/assistant/routines.md, "Story: Keep my habits on their cadence"
+import { assert, describe, it } from "@effect/vitest"
+import { routineTimes } from "../src/routines.vibe"
+
+describe("routineTimes", () => {
+  it("says each routine time and day once", () => {
+    assert.strictEqual(
+      routineTimes({ windows: ["morning", "morning"], times: ["07:30", "07:30"], days: ["mon", "mon", "fri"] }),
+      "morning (09:00), 07:30 on Mon, Fri",
+    )
+    assert.strictEqual(routineTimes({ windows: [], times: [], days: [] }), "every day")
+    assert.strictEqual(
+      routineTimes({ windows: ["evening"], times: [], days: [] }),
+      "evening (18:00) every day",
+    )
+  })
+})
