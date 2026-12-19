@@ -454,7 +454,6 @@ export class VideoService extends Service {
   readonly #configuredCacheDir: string | undefined
   readonly #allowedLocalRoot: string | undefined
   #ephemeralCacheDir: string | undefined
-  readonly #committedBytes = new Map<string, Uint8Array>()
   readonly #inFlight = new Map<string, Promise<Uint8Array>>()
   readonly #sessions = new Map<string, VideoRunSession>()
 
@@ -487,9 +486,6 @@ export class VideoService extends Service {
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
     const key = artifactCacheKey(sourceRef, job, formatName)
-    const inMemory = this.#committedBytes.get(key)
-    if (inMemory !== undefined) return Uint8Array.from(inMemory)
-
     const cacheDir = await this.#resolveCacheDir()
     const onDisk = await readCachedBytes(cacheDir, key)
     if (onDisk !== undefined && onDisk.byteLength > 0) {
@@ -500,7 +496,6 @@ export class VideoService extends Service {
         await recovered.publish({ sourceRef, job, formatName, artifactRef: key, verified: true })
         this.#sessions.set(key, recovered)
       }
-      this.#committedBytes.set(key, onDisk)
       return Uint8Array.from(onDisk)
     }
 
@@ -536,7 +531,6 @@ export class VideoService extends Service {
     this.#inFlight.set(key, execution)
     try {
       const committed = await execution
-      this.#committedBytes.set(key, committed)
       return Uint8Array.from(committed)
     } finally {
       this.#inFlight.delete(key)
@@ -643,7 +637,6 @@ export class VideoService extends Service {
       await session.dispose()
     }
     this.#sessions.clear()
-    this.#committedBytes.clear()
     this.#inFlight.clear()
     if (this.#ephemeralCacheDir !== undefined) {
       await removePath(this.#ephemeralCacheDir)
