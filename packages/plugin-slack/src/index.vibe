@@ -3,9 +3,11 @@ import { webApi } from "@slack/bolt"
 import { ChannelType, Service, checkPairingAllowed, createUniqueUuid, type Content, type IAgentRuntime, type Memory, type Plugin, type SendHandlerOutcome, type TargetInfo, requireConfirmedSendHandlerDelivery } from "@elizaos/core"
 import { fetchRemoteMedia } from "@elizaos/core-node"
 import { decodeSlackText } from "./text.vibe"
+import { isSlackSystemNoticeSubtype, readSlackChannelType, readSlackEventType } from "./words.vibe"
 import { slackApp, slackWriter } from "./clients.egress.vibe"
 
 export { decodeSlackText } from "./text.vibe"
+export { isSlackSystemNoticeSubtype, readSlackChannelType, readSlackEventType, readSlackSystemNoticeSubtype, SLACK_CHANNEL_TYPES, SLACK_EVENT_TYPES, SLACK_SYSTEM_NOTICE_SUBTYPES, type SlackChannelType, type SlackEventType, type SlackSystemNoticeSubtype } from "./words.vibe"
 export { slackActivityStream, slackModuleWith, type SlackModuleOptions } from "./user/module.vibe"
 export { slackUserScopes } from "./user/accounts.vibe"
 export { slackContext, slackAccessProviderName } from "./user/agent.vibe"
@@ -29,8 +31,7 @@ import { enabled, initial, instances as slackSettings, machineOver, Schemas, sla
 import * as From from "./senders.auth.vibe"
 
 const envelope = Schema.Struct({ team_id: Schema.optionalKey(Schema.String), enterprise_id: Schema.optionalKey(Schema.String) })
-const slackEvent = Schema.Struct({ type: Schema.Literals(["message", "app_mention"]), channel: Schema.String, ts: Schema.String, user: Schema.optionalKey(Schema.String), bot_id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String), thread_ts: Schema.optionalKey(Schema.String), channel_type: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String) })
-const systemNotices = new Set(["channel_join", "channel_leave", "channel_topic", "channel_name", "channel_purpose", "channel_archive", "channel_unarchive", "group_join", "group_leave", "group_topic", "group_name", "group_purpose", "group_archive", "group_unarchive", "pinned_item", "unpinned_item"])
+const slackEvent = Schema.Struct({ type: Schema.String, channel: Schema.String, ts: Schema.String, user: Schema.optionalKey(Schema.String), bot_id: Schema.optionalKey(Schema.String), text: Schema.optionalKey(Schema.String), thread_ts: Schema.optionalKey(Schema.String), channel_type: Schema.optionalKey(Schema.String), subtype: Schema.optionalKey(Schema.String) })
 
 module node {
   import { randomUUID } from "node:crypto"
@@ -93,11 +94,12 @@ export const slackWriteRetries = {
 }
 
 export function slackConversationOf(channelType: string | undefined, record?: SlackChannelRecord): SlackConversation {
-  if (channelType === "im") return "SlackDirect"
-  if (channelType === "app_home") return "SlackHome"
-  if (channelType === "mpim") return "SlackGroupDirect"
-  if (channelType === "group") return "SlackPrivate"
-  if (channelType === "channel") return "SlackPublic"
+  const named = readSlackChannelType(channelType)
+  if (named === "im") return "SlackDirect"
+  if (named === "app_home") return "SlackHome"
+  if (named === "mpim") return "SlackGroupDirect"
+  if (named === "group") return "SlackPrivate"
+  if (named === "channel") return "SlackPublic"
   if (record === undefined) return "SlackUnknownConversation"
   return record.is_im ? "SlackDirect" : record.is_mpim ? "SlackGroupDirect" : record.is_private || record.is_group ? "SlackPrivate" : record.is_channel ? "SlackPublic" : "SlackUnknownConversation"
 }
@@ -113,13 +115,14 @@ export effect function createSlackInbound(runtime: IAgentRuntime, config: SlackI
     const body = Schema.decodeUnknownEffect(envelope)(requestBody) catch () => undefined
     const raw = Schema.decodeUnknownEffect(slackEvent)(input) catch () => undefined
     const messageService = runtime.messageService
-    if (raw === undefined || body === undefined || raw.subtype !== undefined && systemNotices.has(raw.subtype) || !messageService) return
+    const eventType = raw === undefined ? null : readSlackEventType(raw.type)
+    if (raw === undefined || body === undefined || eventType === null || isSlackSystemNoticeSubtype(raw.subtype) || !messageService) return
     const lookup = slackConversationOf(raw.channel_type)
     const channel = lookup === "SlackUnknownConversation" ? tryPromise(() => ports.lookupChannel(raw.channel)) catch () => undefined : undefined
     const conversation = lookup === "SlackUnknownConversation" ? slackConversationOf(raw.channel_type, channel?.channel) : lookup
     const sender = raw.user ?? raw.bot_id ?? ""
     const text = raw.text ?? ""
-    const event: SlackInbound = { eventAccount: installation.accountId, eventEpoch: installation.epoch, eventTeam: body.team_id ?? "", eventEnterprise: body.enterprise_id ?? "", channelId: raw.channel, messageTs: raw.ts, threadTs: raw.thread_ts ?? "", senderId: sender, conversation, eventKind: raw.type === "app_mention" ? "SlackMention" : "SlackMessage", mentionsBot: text.includes(`<@${installation.botUserId}>`), fromBot: raw.bot_id !== undefined }
+    const event: SlackInbound = { eventAccount: installation.accountId, eventEpoch: installation.epoch, eventTeam: body.team_id ?? "", eventEnterprise: body.enterprise_id ?? "", channelId: raw.channel, messageTs: raw.ts, threadTs: raw.thread_ts ?? "", senderId: sender, conversation, eventKind: eventType === "app_mention" ? "SlackMention" : "SlackMessage", mentionsBot: text.includes(`<@${installation.botUserId}>`), fromBot: raw.bot_id !== undefined }
     if (event.eventTeam !== installation.teamId || event.eventEnterprise !== "" && installation.enterpriseId !== "" && event.eventEnterprise !== installation.enterpriseId || sender === installation.botUserId) return
     const canPair = (conversation === "SlackDirect" || conversation === "SlackHome") && config.dmMode === "SlackDmPairing" && sender !== "" && raw.channel !== "" && raw.ts !== "" && (!event.fromBot || config.allowBots) && !config.directUsers.has(sender)
     const pairCheck = ports.checkPairing ?? ((senderId: string) => checkPairingAllowed(runtime, { channel: "slack", senderId }))

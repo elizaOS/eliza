@@ -1,0 +1,107 @@
+// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"
+//
+// One reader for the words a Slack inbound event names. The event
+// type was matched exactly by the schema literals ("message",
+// "app_mention"), the channel type exactly against "im",
+// "app_home", "mpim", "group" and "channel", and the system-notice
+// subtype exactly against its sixteen words -- so an event naming
+// "App_Mention" was refused as naming nothing, a channel naming
+// "IM" or "Channel" fell through to an unknown conversation (and
+// a needless channel lookup), and a notice naming "Channel_Join"
+// was admitted as if a member had typed it. All three families
+// are folded for case, camel-case humps, padding, separators,
+// trailing stops, quotes and fullwidth spellings before the table
+// lookup; invisible characters neither hide a word nor invent
+// one. Only a spelling of a word already named reads as that
+// word: no synonym or plural is widened in ("mention", "dm",
+// "private" and "channel_joins" still name nothing) and a negated
+// or unknown word still names nothing, so an unknown event type
+// is still refused, an unknown channel type still resolves
+// through the channel record, and an unknown subtype is still
+// read as a member message. Team, enterprise, sender, pairing,
+// mention and channel-allowlist checks all still apply to the
+// canonical words this reader returns.
+
+export const SLACK_EVENT_TYPES = ["message", "app_mention"] as const
+
+export type SlackEventType = (typeof SLACK_EVENT_TYPES)[number]
+
+export const SLACK_CHANNEL_TYPES = ["im", "app_home", "mpim", "group", "channel"] as const
+
+export type SlackChannelType = (typeof SLACK_CHANNEL_TYPES)[number]
+
+export const SLACK_SYSTEM_NOTICE_SUBTYPES = [
+  "channel_join",
+  "channel_leave",
+  "channel_topic",
+  "channel_name",
+  "channel_purpose",
+  "channel_archive",
+  "channel_unarchive",
+  "group_join",
+  "group_leave",
+  "group_topic",
+  "group_name",
+  "group_purpose",
+  "group_archive",
+  "group_unarchive",
+  "pinned_item",
+  "unpinned_item",
+] as const
+
+export type SlackSystemNoticeSubtype = (typeof SLACK_SYSTEM_NOTICE_SUBTYPES)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldSlackWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+function tableOf<T extends string>(words: readonly T[]): ReadonlyMap<string, T> {
+  return new Map(words.map((word) => [foldSlackWord(word), word] as const))
+}
+
+const eventWords = tableOf(SLACK_EVENT_TYPES)
+const channelWords = tableOf(SLACK_CHANNEL_TYPES)
+const noticeWords = tableOf(SLACK_SYSTEM_NOTICE_SUBTYPES)
+
+// An event type however it is written; anything else names no
+// inbound event at all and is refused exactly as before.
+export function readSlackEventType(value: unknown): SlackEventType | null {
+  return eventWords.get(foldSlackWord(value)) ?? null
+}
+
+// A channel type however it is written; anything else names no
+// conversation kind and still resolves through the channel record.
+export function readSlackChannelType(value: unknown): SlackChannelType | null {
+  return channelWords.get(foldSlackWord(value)) ?? null
+}
+
+// A system-notice subtype however it is written; anything else is
+// not a system notice and is still read as a member message.
+export function readSlackSystemNoticeSubtype(value: unknown): SlackSystemNoticeSubtype | null {
+  return noticeWords.get(foldSlackWord(value)) ?? null
+}
+
+export function isSlackSystemNoticeSubtype(value: unknown): boolean {
+  return readSlackSystemNoticeSubtype(value) !== null
+}

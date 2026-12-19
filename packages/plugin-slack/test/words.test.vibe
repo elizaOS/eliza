@@ -1,0 +1,101 @@
+// spec/slack/index.md, "Slack events need the installed team and compatible enterprise identity"; spec/slack/index.md, "A public or private mention takes the app-mention lane and replies to the captured thread"
+import { assert, describe, it } from "@effect/vitest"
+import { slackConversationOf } from "../src/index.vibe"
+import { isSlackSystemNoticeSubtype, readSlackChannelType, readSlackEventType, readSlackSystemNoticeSubtype, SLACK_SYSTEM_NOTICE_SUBTYPES } from "../src/words.vibe"
+
+describe("One reader for Slack event, channel and system-notice words", () => {
+  it("reads an event type however it is written", () => {
+    for (const [value, expected] of [
+      ["message", "message"],
+      ["Message", "message"],
+      ["MESSAGE", "message"],
+      [" message ", "message"],
+      ["message.", "message"],
+      ["\"message\"", "message"],
+      ["ｍｅｓｓａｇｅ", "message"],
+      ["mes​sage", "message"],
+      ["app_mention", "app_mention"],
+      ["App_Mention", "app_mention"],
+      ["app-mention", "app_mention"],
+      ["appMention", "app_mention"],
+      ["app mention", "app_mention"],
+      ["APP_MENTION", "app_mention"],
+      ["app_mention.", "app_mention"],
+      ["“app_mention”", "app_mention"],
+      ["ａｐｐ＿ｍｅｎｔｉｏｎ", "app_mention"],
+      ["app​_mention", "app_mention"],
+    ] as const) {
+      assert.strictEqual(readSlackEventType(value), expected, value)
+    }
+    // No synonym or plural is widened in and a negated or
+    // unknown type still names no inbound event, so it is
+    // refused exactly as before.
+    for (const value of ["mention", "app_mentions", "messages", "not-message", "reaction_added", "constructor", "", " ", undefined, null, 3]) {
+      assert.strictEqual(readSlackEventType(value), null, String(value))
+    }
+  })
+
+  it("reads a channel type however it is written, into the same conversation", () => {
+    for (const [value, expected, conversation] of [
+      ["im", "im", "SlackDirect"],
+      ["IM", "im", "SlackDirect"],
+      [" im ", "im", "SlackDirect"],
+      ["im.", "im", "SlackDirect"],
+      ["app_home", "app_home", "SlackHome"],
+      ["App_Home", "app_home", "SlackHome"],
+      ["app-home", "app_home", "SlackHome"],
+      ["appHome", "app_home", "SlackHome"],
+      ["mpim", "mpim", "SlackGroupDirect"],
+      ["MPIM", "mpim", "SlackGroupDirect"],
+      [" mpim ", "mpim", "SlackGroupDirect"],
+      ["group", "group", "SlackPrivate"],
+      ["Group", "group", "SlackPrivate"],
+      ["GROUP", "group", "SlackPrivate"],
+      ["channel", "channel", "SlackPublic"],
+      ["Channel", "channel", "SlackPublic"],
+      [" channel ", "channel", "SlackPublic"],
+      ["ｃｈａｎｎｅｌ", "channel", "SlackPublic"],
+    ] as const) {
+      assert.strictEqual(readSlackChannelType(value), expected, value)
+      assert.strictEqual(slackConversationOf(value), conversation, value)
+    }
+    // A synonym still names no conversation kind, so it still
+    // resolves through the channel record exactly as before.
+    for (const value of ["dm", "direct", "private", "public", "home", "channels", "not-channel", "constructor", "", " "]) {
+      assert.strictEqual(readSlackChannelType(value), null, value)
+      assert.strictEqual(slackConversationOf(value), "SlackUnknownConversation", value)
+    }
+    assert.strictEqual(readSlackChannelType(undefined), null)
+    assert.strictEqual(slackConversationOf(undefined, { is_channel: true }), "SlackPublic")
+    assert.strictEqual(slackConversationOf("dm", { is_im: true }), "SlackDirect")
+  })
+
+  it("reads a system-notice subtype however it is written", () => {
+    for (const value of SLACK_SYSTEM_NOTICE_SUBTYPES) {
+      assert.strictEqual(readSlackSystemNoticeSubtype(value), value, value)
+      assert.strictEqual(isSlackSystemNoticeSubtype(value), true, value)
+    }
+    for (const [value, expected] of [
+      ["Channel_Join", "channel_join"],
+      ["channel-join", "channel_join"],
+      ["channelJoin", "channel_join"],
+      ["CHANNEL_LEAVE", "channel_leave"],
+      ["group-topic", "group_topic"],
+      ["Group_Name", "group_name"],
+      ["pinned-item", "pinned_item"],
+      ["Pinned_Item", "pinned_item"],
+      ["unpinnedItem", "unpinned_item"],
+      ["channel​_archive", "channel_archive"],
+      ["ｃｈａｎｎｅｌ＿ｊｏｉｎ", "channel_join"],
+    ] as const) {
+      assert.strictEqual(readSlackSystemNoticeSubtype(value), expected, value)
+      assert.strictEqual(isSlackSystemNoticeSubtype(value), true, value)
+    }
+    // A member subtype still names no system notice, so it is
+    // still read as a member message exactly as before.
+    for (const value of ["bot_message", "thread_broadcast", "channel_joins", "join", "pinned", "not-pinned-item", "constructor", "", " ", undefined, null, 3]) {
+      assert.strictEqual(readSlackSystemNoticeSubtype(value), null, String(value))
+      assert.strictEqual(isSlackSystemNoticeSubtype(value), false, String(value))
+    }
+  })
+})
