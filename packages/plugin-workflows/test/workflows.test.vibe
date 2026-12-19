@@ -1606,6 +1606,27 @@ it.live('Turn on generated code only after review and resume it without repeatin
   try check(() => assert.deepStrictEqual([reflected.status, drafts], ["failed", 1]))
 })
 
+it.live('Ask approval for a long target whole, however long its shown form is cut', effect () => {
+  const rig = try harness({ draft: () => "Your summary" })
+  const source = `import type { WorkflowContext } from "eliza-workflow"
+export default async function (ctx: WorkflowContext) {
+  const approved = await ctx.approval("review", { title: "Pay", summary: "Pay the invoice", operation: "Pay", target: "x".repeat(1500) + "pay Alice", account: "This agent" })
+  return approved ? "approved" : "declined"
+}
+`
+  const created = try rig.request("/api/workflow/workflows", { name: "Long approval", description: "Pays an invoice", source, mutationId: "66666666-6666-4666-8666-666666666666" })
+  const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  try rig.request(`/api/workflow/workflows/${receipt.workflowId}/review`, { expectedVersionId: receipt.versionId, sourceDigest: receipt.sourceDigest })
+  const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
+  const run = try rig.client.run(receipt.workflowId, on.versionId, () => succeed(undefined))
+  const asking = try settled(rig.client, run, (found) => found.status === "waiting-approval")
+  const approval = (try rig.client.approvals(asking))?.approvals[0]
+  if (approval === undefined) return try die(new Error("The long approval was not requested"))
+  try rig.client.decideApproval(asking, approval, true)
+  const done = try settled(rig.client, asking)
+  try check(() => assert.deepStrictEqual([done.status, approval.target.length], ["finished", 1000], done.error))
+})
+
 it.live('Send every generate and generateBatch prompt to the model whole, however long', effect () => {
   const prompts: string[] = []
   const rig = try harness({ draft: (prompt) => { prompts.push(prompt); return "Your summary" } })
