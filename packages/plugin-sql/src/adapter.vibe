@@ -584,6 +584,21 @@ module node {
     return typeof value === "string" && sqlRecordId(value) === value.trim() ? value.trim() : undefined
   }
 
+  function sqlRecordFilterValue(expected: unknown, depth: number): boolean {
+    if (typeof expected === "string") {
+      return expected === "" || sqlRecordExactId(expected) === expected.trim()
+    }
+    if (Array.isArray(expected)) {
+      return depth < 32 && expected.every((item) => sqlRecordFilterValue(item, depth + 1))
+    }
+    if (typeof expected === "object" && expected !== null) {
+      return depth < 32 && Object.entries(expected as Record<string, unknown>).every(([key, value]) =>
+        sqlRecordExactId(key) !== undefined && sqlRecordExactId(key) === key
+        && sqlRecordFilterValue(value, depth + 1))
+    }
+    return true
+  }
+
   export function sqlRecordFilter(record: unknown, filter: unknown): boolean {
     if (filter === undefined) return true
     if (typeof record !== "object" || record === null || Array.isArray(record)) return false
@@ -591,7 +606,7 @@ module node {
     const row = record as Record<string, unknown>
     return Object.entries(filter as Record<string, unknown>).every(([key, expected]) => {
       if (sqlRecordExactId(key) === undefined || sqlRecordExactId(key) !== key) return false
-      if (typeof expected === "string" && expected !== "" && sqlRecordText(expected) === undefined) return false
+      if (!sqlRecordFilterValue(expected, 0)) return false
       return JSON.stringify(row[key]) === JSON.stringify(expected)
     })
   }
