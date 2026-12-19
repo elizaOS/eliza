@@ -330,6 +330,23 @@ it.live(`A command delivered to an offer that is then replaced is abandoned rath
     { carried: { kind: "stop" }, stopped: "stopped", abandoned: "MAPS_DEVICE_UNAVAILABLE", late: "Navigation request retired" }))
 })
 
+it.live('A retired or never-opened navigation relay scope is forgotten, not kept for the life of the relay (spec/maps/relay.md, "A queued command waits for the phone\'s current offer and survives a new offer it never reached")', effect () => {
+  const relay = try mapsNavigationRelay({ leaseMs: 1_000, commandMs: 3_000, liveMs: 2_000, idleMs: 30_000, pollMs: 20 })
+  const conversationId = "11111111-2222-4333-8444-555555555555"
+  const first = "aaaaaaaa-2222-4333-8444-555555555555"
+  const second = "bbbbbbbb-2222-4333-8444-555555555555"
+  const message = (offerId: string, phase: string) => ({ phase, conversationId, offerId })
+  try relay.handle("phone-a", message(first, "open"))
+  assert.equal((try relay.state("phone-a")).offer, 1)
+  try relay.handle("phone-a", message(first, "retire"))
+  try relay.handle("phone-b", message(second, "retire"))
+  assert.equal((try relay.state("phone-a")).offer, 0)
+  assert.equal((try relay.state("phone-b")).offer, 0)
+  assert.equal(relay.scopeFor(conversationId), undefined)
+  try relay.handle("phone-a", message(second, "open"))
+  assert.equal((try relay.state("phone-a")).offer, 1)
+})
+
 it.effect('Move on to the next step only when I have really passed the turn (spec/maps/guidanceRecovery.md, "Story: Move on to the next step only when I have really passed the turn")', effect () => {
   const start = { latitude: 37.7946, longitude: -122.3999 }
   const turn = { latitude: 37.7986, longitude: -122.3999 }
