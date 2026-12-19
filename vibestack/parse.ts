@@ -419,8 +419,10 @@ export function expandListHelpers(text: string): string {
  * first rewrite, shifted after the last, and undefined inside a rewrite, where no column of the original matches.
  */
 export function originalColumn(tangled: string, qnt: string, line: number, col: number): number | undefined {
-  const was = tangled.split("\n")[line] ?? "";
+  if (!Number.isInteger(line) || !Number.isInteger(col) || line < 0 || col < 0) return undefined;
+  const was = tangled.split("\n")[line];
   const is = qnt.split("\n")[line] ?? "";
+  if (was === undefined || col > is.length) return undefined;
   if (was === is) return col;
   let head = 0;
   while (head < was.length && head < is.length && was[head] === is[head]) head++;
