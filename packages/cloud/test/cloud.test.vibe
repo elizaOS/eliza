@@ -383,7 +383,7 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
     entitlement: [entitlement.plan.id, entitlement.services, entitlement.allowance?.remaining, nextRefreshDelay(now, entitlement.expiresAt) > 0, parseEntitlementKeys(keyDoc)?.length],
     entitlementChecks: [wrongSubject, wrongOrg, expired, unknownKey, malformed, tooLong],
     decoders: [review.review.kind, command.kind, payment.url, checkoutOpen.status, checkoutDone.status, redeemed.kind, redeemedEnded.kind],
-    grantCodes: [normalizeSubscriptionCode(" i l o 0 - ß 1 2 3 4 5 6 7 8 9 a "), normalizeSubscriptionCode("short"), fromDraws, grantCodeFromDraws([1, 2])],
+    grantCodes: [normalizeSubscriptionCode(" i l o 0 - ß 1 2 3 4 5 6 7 8 9 a "), normalizeSubscriptionCode("short"), fromDraws, grantCodeFromDraws([1, 2]), grantCodeFromDraws([0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]), grantCodeFromDraws([Number.NaN, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])],
     redeemFailures: [
       redeemFailureForStatus(new CloudError({ failure: { tag: "CloudRefused", code: "SubscriptionGrantAlreadyRedeemed", reason: "NoReason" }, cause: "" }))?.kind,
       redeemFailureForStatus(new CloudError({ failure: { tag: "CloudRefused", code: "SubscriptionGrantPaidPlanActive", reason: "NoReason" }, cause: "" }))?.kind,
@@ -400,7 +400,7 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
     entitlement: ["plus_monthly", ["inference", "speech", "maps"], 20_000_000, true, 1],
     entitlementChecks: ["WrongSubject", "WrongOrganization", "Expired", "UnknownKey", "Malformed", "TooLong"],
     decoders: ["upgrade_estimate", "upgrade", "https://billing.stripe.com/pay/1", "open", "completed", "redeemed", "ended"],
-    grantCodes: ["1100SS123456789A", null, "0123456789ABCDEF".slice(0, 15) + "Z", null],
+    grantCodes: ["1100SS123456789A", null, "0123456789ABCDEF".slice(0, 15) + "Z", null, null, null],
     redeemFailures: ["AlreadyRedeemed", "PaidPlanActive", "CodeInvalid", "AccountRefused", "RateLimited", undefined, "Unavailable"],
   })
 })

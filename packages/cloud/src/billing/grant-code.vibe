@@ -28,5 +28,9 @@ export function normalizeSubscriptionCode(text: unknown): string | null {
 }
 
 export function grantCodeFromDraws(draws: ReadonlyArray<number>): string | null {
+  // Draws are bytes. Reject non-byte numbers here so an invalid draw
+  // follows the same null contract as a wrong-length draw instead of
+  // throwing from the integer schema below.
+  if (draws.length !== 16 || draws.some((draw) => !Number.isInteger(draw) || draw < 0 || draw > 255)) return null
   return canonical(declassifyCanonicalGrantCode(encodeGrantCodeDraws(secretUnits(draws))))
 }
