@@ -71,17 +71,32 @@ effect function withClient<A, E, R>(server: McpServer, run: (client: Client) => 
   })
 }
 
+effect function listAllTools(server: McpServer, client: Client) {
+  const tools: Awaited<ReturnType<Client["listTools"]>>["tools"] = []
+  const seenCursors = new Set<string>()
+  let cursor: string | undefined
+  do {
+    const page = try tryPromise({
+      try: () => client.listTools(cursor === undefined ? undefined : { cursor }),
+      catch: () => new McpUnavailable({ serverId: server.serverId, operation: "list tools" }),
+    })
+    tools.push(...page.tools)
+    cursor = page.nextCursor
+    if (cursor !== undefined) {
+      if (seenCursors.has(cursor)) throw new McpUnavailable({ serverId: server.serverId, operation: "list tools" })
+      seenCursors.add(cursor)
+    }
+  } while (cursor !== undefined)
+  return { tools }
+}
+
 export effect function listMcpTools(server: McpServer) {
-  return try withClient(server, effect (client) =>
-    try tryPromise({ try: () => client.listTools(), catch: () => new McpUnavailable({ serverId: server.serverId, operation: "list tools" }) }))
+  return try withClient(server, effect (client) => try listAllTools(server, client))
 }
 
 export effect function callMcpTool(server: McpServer, toolName: string, argumentsToTry: readonly Readonly<Record<string, unknown>>[]) {
   return try withClient(server, effect (client) => {
-    const listed = try tryPromise({
-      try: () => client.listTools(),
-      catch: () => new McpUnavailable({ serverId: server.serverId, operation: "list tools" }),
-    })
+    const listed = try listAllTools(server, client)
     const matches = listed.tools.filter((tool) => tool.name === toolName)
     const tool = matches[0]
     if (matches.length !== 1 || tool === undefined) throw new McpRefused({ serverId: server.serverId, reason: "unknown or ambiguous tool" })
