@@ -1,6 +1,8 @@
 // spec/files/shownTargets.md, "Story: Name what Files shows without leaking or guessing a file"; spec/files/shownTargets.md, "A Files card is reviewed, and a direct filter or open runs, only on the unlocked phone, and a change only with Files on screen"
 import { assert, describe, it } from "@effect/vitest"
+import { isFilesOperation } from "../src/contract.vibe"
 import {
+  FILES_OPERATION_TYPES,
   readFilesOperationType,
   readFilterKind,
   withCanonicalFilesWords,
@@ -20,6 +22,8 @@ describe("One reader for Files operation and filter kind words", () => {
       ["files_move", "files_move"],
       ["\"files_move\"", "files_move"],
       ["files_trash", "files_trash"],
+      ["files_trash.", "files_trash"],
+      ["'files_open'", "files_open"],
       ["Files_Trash", "files_trash"],
       ["files-trash", "files_trash"],
       ["filesTrash", "files_trash"],
@@ -32,8 +36,19 @@ describe("One reader for Files operation and filter kind words", () => {
       assert.strictEqual(readFilesOperationType(value), expected, value)
     }
     // No synonym is widened in and a negated or unknown operation
-    // still names nothing, so it is refused exactly as before.
+    // still names nothing, so it is refused exactly as before. Only
+    // "-", "_" and whitespace separate the parts of a word and only a
+    // trailing stop is dropped, so a slash, plus, apostrophe or
+    // internal stop inside it, or brackets around it, names nothing.
     for (const value of [
+      "files/trash",
+      "files+trash",
+      "f.i.l.e.s_trash",
+      "files.trash",
+      ".files_trash",
+      "file's_trash",
+      "(files_trash)",
+      "[files_share]",
       "trash",
       "delete",
       "file_trash",
@@ -74,8 +89,12 @@ describe("One reader for Files operation and filter kind words", () => {
       assert.strictEqual(readFilterKind(value), expected, value)
     }
     // No plural or synonym is widened in: the category words name
-    // no filter kind, exactly as before.
+    // no filter kind, exactly as before, and neither does a kind
+    // written with internal stops or wrapped in brackets.
     for (const value of [
+      "p.d.f",
+      "(pdf)",
+      "[pdf]",
       "images",
       "videos",
       "documents",
@@ -116,5 +135,46 @@ describe("One reader for Files operation and filter kind words", () => {
     assert.strictEqual(withCanonicalFilesWords(absent), absent)
     assert.strictEqual(withCanonicalFilesWords("files_trash"), "files_trash")
     assert.strictEqual(withCanonicalFilesWords(null), null)
+  })
+
+  it("admits only a canonical type through isFilesOperation", () => {
+    // The guard's predicate promises a canonical FilesOperationType,
+    // so whenever it admits a value the type must already be a
+    // member a caller can key or switch on.
+    const candidates: readonly unknown[] = [
+      ...FILES_OPERATION_TYPES.map((type) => ({ type })),
+      { type: "Files_Trash" },
+      { type: "files-trash" },
+      { type: "filesTrash" },
+      { type: " files open " },
+      { type: "\"files_move\"" },
+      { type: "ｆｉｌｅｓ＿ｔｒａｓｈ" },
+      { type: "files/trash" },
+      { type: "trash" },
+      { type: 3 },
+      {},
+      null,
+      "files_trash",
+    ]
+    for (const value of candidates) {
+      if (isFilesOperation(value)) {
+        assert.isTrue(
+          (FILES_OPERATION_TYPES as readonly string[]).includes(value.type),
+          value.type,
+        )
+      }
+    }
+    for (const type of FILES_OPERATION_TYPES) {
+      assert.isTrue(isFilesOperation({ type }), type)
+    }
+    // A variant spelling is refused by the guard and enters only
+    // through the decode's canonicalisation, after which the guard
+    // admits the canonical body.
+    for (const type of ["Files_Trash", "files-trash", "filesTrash"]) {
+      assert.isFalse(isFilesOperation({ type }), type)
+    }
+    const canonical = withCanonicalFilesWords({ type: "Files_Trash" })
+    assert.deepStrictEqual(canonical, { type: "files_trash" })
+    assert.isTrue(isFilesOperation(canonical))
   })
 })
