@@ -446,6 +446,15 @@ it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismat
   assert.isFalse(badRangeEdit?.success)
   assert.equal(server.state.calls.length, 0)
 
+  for (const valuesJson of [JSON.stringify([["a", "b"], ["c", "d"]]), JSON.stringify([["a", "b", "c"]])]) {
+    const oversizedValuesEdit = try promise(() => Promise.resolve(driveEditAction.handler(runtime, unconfirmedMsg, {} as State, {
+      parameters: { action: "edit_sheet", fileId: "file_2", range: "Sheet1!A1:B1", valuesJson },
+    })))
+    assert.isFalse(oversizedValuesEdit?.success)
+    assert.isUndefined(oversizedValuesEdit?.data?.approvalRequired)
+  }
+  assert.equal(server.state.calls.length, 0)
+
   const unscopedShare = try promise(() => Promise.resolve(driveShareAction.handler(runtime, unscopedBoolMsg, {} as State, {
     parameters: { action: "share_file", fileId: "file_1", permType: "anyone", role: "reader" },
   })))
