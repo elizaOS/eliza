@@ -838,28 +838,39 @@ effect function runEndpointWithRetries(args: {
     target.isOpenRouter ? requestedModel : target.specEndpoint.modelId,
     target.isOpenRouter,
   )
+  const bounded = (value: number | undefined, low: number, high: number): number | undefined =>
+    value !== undefined && Number.isFinite(value) && value >= low && value <= high ? value : undefined
+  const wireTemperature = bounded(params.temperature, 0, 2)
+  const wireTopP = bounded(params.topP, 0, 1)
+  const wireFrequencyPenalty = bounded(params.frequencyPenalty, -2, 2)
+  const wirePresencePenalty = bounded(params.presencePenalty, -2, 2)
+  const wireSeed = params.seed !== undefined && Number.isSafeInteger(params.seed) ? params.seed : undefined
+  const validMaxTokens =
+    params.maxTokens !== undefined && Number.isSafeInteger(params.maxTokens) && params.maxTokens > 0
+      ? params.maxTokens
+      : undefined
   const effectiveMaxTokens = lease
-    ? (params.maxTokens !== undefined ? Math.min(params.maxTokens, lease.maxOutputTokens) : lease.maxOutputTokens)
+    ? (validMaxTokens !== undefined ? Math.min(validMaxTokens, lease.maxOutputTokens) : lease.maxOutputTokens)
     : params.omitMaxTokens
     ? undefined
-    : params.maxTokens
+    : validMaxTokens
 
   const payload: Record<string, unknown> = {
     model: target.specEndpoint.modelId,
     messages,
     stream: wantsStream,
     ...(wantsStream ? { stream_options: { include_usage: true } } : {}),
-    ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
-    ...(params.topP !== undefined ? { top_p: params.topP } : {}),
-    ...(params.frequencyPenalty !== undefined ? { frequency_penalty: params.frequencyPenalty } : {}),
-    ...(params.presencePenalty !== undefined ? { presence_penalty: params.presencePenalty } : {}),
+    ...(wireTemperature !== undefined ? { temperature: wireTemperature } : {}),
+    ...(wireTopP !== undefined ? { top_p: wireTopP } : {}),
+    ...(wireFrequencyPenalty !== undefined ? { frequency_penalty: wireFrequencyPenalty } : {}),
+    ...(wirePresencePenalty !== undefined ? { presence_penalty: wirePresencePenalty } : {}),
     ...(effectiveMaxTokens !== undefined ? { max_completion_tokens: effectiveMaxTokens } : {}),
     ...(params.stopSequences !== undefined && params.stopSequences.length > 0 ? { stop: params.stopSequences } : {}),
     ...(normalizedTools.tools !== undefined ? { tools: normalizedTools.tools } : {}),
     ...(params.toolChoice !== undefined
       ? { tool_choice: normalizeWireToolChoice(params.toolChoice, normalizedTools.toolNameMap) }
       : {}),
-    ...(params.seed !== undefined ? { seed: params.seed } : {}),
+    ...(wireSeed !== undefined ? { seed: wireSeed } : {}),
     ...(params.user !== undefined ? { user: params.user } : {}),
     ...(preparedFormat.wireFormat !== undefined ? { response_format: preparedFormat.wireFormat } : {}),
     ...extraWire,
