@@ -1,0 +1,37 @@
+// spec/agent/host/launch.md, "Story: Start the agent from one launch document"
+import { assert, it } from "@effect/vitest"
+import { decodeLaunchDocument } from "../src/host/launch.schema.vibe"
+
+function launch(environment: Record<string, string>): string {
+  return JSON.stringify({
+    schema: 1,
+    character: { name: "Agent", system: "Help." },
+    policy: { actions: { allowed: ["reply"] }, plugins: { load: [] } },
+    model: { backend: "none" },
+    embeddings: "none",
+    callerRole: "owner",
+    environment,
+  })
+}
+
+it.live("launch environment keeps ordinary plugin settings and refuses spawn-hijack keys", () => effect {
+  const accepted = try Effect.exit(decodeLaunchDocument(launch({ EMBEDDING_PROVIDER: "local" })))
+  assert.strictEqual(accepted._tag, "Success")
+  for (const name of [
+    "DYLD_INSERT_LIBRARIES",
+    "DYLD_LIBRARY_PATH",
+    "PYTHONPATH",
+    "PYTHONSTARTUP",
+    "RUBYOPT",
+    "BASH_ENV",
+    "GIT_SSH_COMMAND",
+    "GIT_CONFIG_GLOBAL",
+    "OPENSSL_CONF",
+    "SSL_CERT_FILE",
+    "HTTPS_PROXY",
+    "SHELL",
+  ]) {
+    const refused = try Effect.exit(decodeLaunchDocument(launch({ [name]: "value" })))
+    assert.strictEqual(refused._tag, "Failure", name)
+  }
+})
