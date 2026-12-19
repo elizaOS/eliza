@@ -47,7 +47,7 @@ const AGENT_HOST = {
 
 const RESIDENT_HOST = {
   tree: {
-    [MAIN]: manifest(["INTERNET", "ACCESS_WIFI_STATE", "CAMERA"]),
+    [MAIN]: `<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name='android.permission.ACCESS_WIFI_STATE'/><uses-permission android:name="android.permission.CAMERA"/><application/></manifest>\n`,
     "check.mjs": "",
     "android/java/constructor/Selected.java": "final class Selected {}\n",
     "android/kotlin/toString/Selected.kt": "class Selected\n",
