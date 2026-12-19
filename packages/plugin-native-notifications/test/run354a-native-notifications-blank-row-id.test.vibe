@@ -18,8 +18,12 @@ describe("actOnMirroredNotification blank-rendering row identity", () => {
     const refused = actOnMirroredNotification(
       { row: row as never, action: "open", context: { unlocked: true, foreground: true } }, device as never,
     ) catch (error) => error instanceof MirrorActionRefused ? "refused" : "unexpected"
+    const blankSource = actOnMirroredNotification(
+      { row: { ...row, id: "row-1", source: "\u00ad\u2800" } as never, action: "open", context: { unlocked: true, foreground: true } }, device as never,
+    ) catch (error) => error instanceof MirrorActionRefused ? "refused" : "unexpected"
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
+      assert.strictEqual(blankSource, "refused")
       assert.strictEqual(opens, 0)
     })
   })
