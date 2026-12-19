@@ -56,6 +56,7 @@ export interface ScreenTimeBreakdown {
 const lockedAppIds = new Set([
   "com.apple.springboard.lockscreen",
   "com.apple.loginwindow",
+  "loginwindow",
   "com.apple.screenlock",
   "com.android.systemui.keyguard",
   "com.android.keyguard",
@@ -90,6 +91,7 @@ const inactivityAppIds = new Set([
   "system_idle",
   "system_idle_process",
   "desktop_window_manager",
+  "dwm",
   "dwm.exe",
   "inactivity",
   "inactivity_placeholder",
