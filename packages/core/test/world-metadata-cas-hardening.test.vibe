@@ -1,0 +1,211 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { describe, expect, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  WORLD_METADATA_REVISION_KEY,
+  WORLD_METADATA_ROLE_AUDIT_KEY,
+  advanceWorldMetadataRevisionOrThrow,
+  appendWorldMetadataRoleAuditOrThrow,
+  getWorldMetadataRevision,
+  initializeWorldMetadataRevisionOrThrow,
+  mergeWorldMetadataForUncheckedWriteOrThrow,
+  requireFreshWorldMetadataRevisionOrThrow,
+  worldMetadataValueEquals,
+} from "../src/database/world-metadata-cas.vibe"
+import type { Metadata } from "../src/types/primitives.vibe"
+
+function catchElizaError(run: () => unknown): ElizaError | null {
+  try {
+    run()
+    return null
+  } catch (error) {
+    return error instanceof ElizaError ? error : null
+  }
+}
+
+describe("world-metadata-cas hardening", () => {
+  it("distinguishes sparse array holes, treats NaN as equal, handles cycles, and reads object getters once", () => {
+    const sparseTwo = new Array(2)
+    expect(worldMetadataValueEquals(sparseTwo, ["ADMIN", "OWNER"])).toBe(false)
+    expect(worldMetadataValueEquals(["ADMIN", "OWNER"], sparseTwo)).toBe(false)
+    const oneHole = new Array(1)
+    expect(worldMetadataValueEquals(oneHole, [undefined])).toBe(false)
+    expect(worldMetadataValueEquals([undefined], oneHole)).toBe(false)
+
+    const holeThenOneA = new Array(2)
+    holeThenOneA[1] = 1
+    const holeThenOneB = new Array(2)
+    holeThenOneB[1] = 1
+    expect(worldMetadataValueEquals(holeThenOneA, holeThenOneB)).toBe(true)
+
+    expect(worldMetadataValueEquals(Number.NaN, Number.NaN)).toBe(true)
+    expect(worldMetadataValueEquals({ score: Number.NaN, items: [Number.NaN] }, { score: Number.NaN, items: [Number.NaN] })).toBe(true)
+    expect(worldMetadataValueEquals({ score: Number.NaN }, { score: 0 })).toBe(false)
+
+    const cyclicA: Record<string, unknown> = { tag: "a" }
+    cyclicA.self = cyclicA
+    const cyclicB: Record<string, unknown> = { tag: "a" }
+    cyclicB.self = cyclicB
+    const cyclicDiff: Record<string, unknown> = { tag: "b" }
+    cyclicDiff.self = cyclicDiff
+    expect(worldMetadataValueEquals(cyclicA, cyclicB)).toBe(true)
+    expect(worldMetadataValueEquals(cyclicA, cyclicDiff)).toBe(false)
+
+    const cyclicArrA: unknown[] = []
+    cyclicArrA.push(cyclicArrA)
+    const cyclicArrB: unknown[] = []
+    cyclicArrB.push(cyclicArrB)
+    expect(worldMetadataValueEquals(cyclicArrA, cyclicArrB)).toBe(true)
+
+    let reads = 0
+    const tracked: Record<string, unknown> = {}
+    Object.defineProperty(tracked, "role", {
+      enumerable: true,
+      get() {
+        reads += 1
+        return "ADMIN"
+      },
+    })
+    expect(worldMetadataValueEquals(tracked, { role: "ADMIN" })).toBe(true)
+    expect(reads).toBe(1)
+  })
+
+  it("rejects non-plain metadata and inherited revisions in getWorldMetadataRevision and requireFreshWorldMetadataRevision", () => {
+    expect(getWorldMetadataRevision(undefined)).toBe(0)
+    expect(getWorldMetadataRevision(null as unknown as Metadata)).toBeNull()
+    expect(getWorldMetadataRevision([] as unknown as Metadata)).toBeNull()
+    expect(getWorldMetadataRevision("corrupt" as unknown as Metadata)).toBeNull()
+    expect(getWorldMetadataRevision(42 as unknown as Metadata)).toBeNull()
+    expect(getWorldMetadataRevision(new Date() as unknown as Metadata)).toBeNull()
+
+    const negZero = getWorldMetadataRevision({ [WORLD_METADATA_REVISION_KEY]: -0 } as Metadata)
+    expect(Object.is(negZero, 0)).toBe(true)
+
+    const proto = { [WORLD_METADATA_REVISION_KEY]: 7 }
+    const inherited = Object.create(proto) as Metadata
+    expect(getWorldMetadataRevision(inherited)).toBeNull()
+
+    const descriptor = Object.getOwnPropertyDescriptor(Object.prototype, WORLD_METADATA_REVISION_KEY)
+    Object.defineProperty(Object.prototype, WORLD_METADATA_REVISION_KEY, {
+      configurable: true,
+      writable: true,
+      value: 99,
+    })
+    try {
+      expect(getWorldMetadataRevision({} as Metadata)).toBe(0)
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(Object.prototype, WORLD_METADATA_REVISION_KEY, descriptor)
+      } else {
+        delete (Object.prototype as Record<string, unknown>)[WORLD_METADATA_REVISION_KEY]
+      }
+    }
+
+    const staleNonPlain = catchElizaError(() =>
+      requireFreshWorldMetadataRevisionOrThrow([] as unknown as Metadata, {} as Metadata, "world-1")
+    )
+    expect(staleNonPlain?.code).toBe("WORLD_METADATA_STALE_WRITE")
+  })
+
+  it("prevents stored revision TOCTOU and rejects non-plain inputs in mergeWorldMetadataForUncheckedWrite", () => {
+    let revReads = 0
+    const flappyStored: Record<string, unknown> = {
+      roles: { u1: "OWNER" },
+      roleSources: { u1: "owner" },
+      [WORLD_METADATA_ROLE_AUDIT_KEY]: [{ actor: "u1" }],
+    }
+    Object.defineProperty(flappyStored, WORLD_METADATA_REVISION_KEY, {
+      enumerable: true,
+      get() {
+        revReads += 1
+        return revReads === 1 ? 2 : "corrupt"
+      },
+    })
+
+    const merged = mergeWorldMetadataForUncheckedWriteOrThrow(
+      flappyStored as Metadata,
+      { label: "safe", roles: { u1: "GUEST" } } as Metadata,
+      "world-toctou",
+    )
+    expect(revReads).toBe(1)
+    expect(merged[WORLD_METADATA_REVISION_KEY]).toBe(2)
+    expect(merged.roles).toEqual({ u1: "OWNER" })
+    expect(merged.label).toBe("safe")
+
+    const badStored = catchElizaError(() =>
+      mergeWorldMetadataForUncheckedWriteOrThrow([] as unknown as Metadata, { label: "x" } as Metadata, "world-bad-stored")
+    )
+    expect(badStored?.code).toBe("WORLD_METADATA_STALE_WRITE")
+
+    const badIncomingArray = catchElizaError(() =>
+      mergeWorldMetadataForUncheckedWriteOrThrow(
+        { [WORLD_METADATA_REVISION_KEY]: 1 } as Metadata,
+        ["evil"] as unknown as Metadata,
+        "world-bad-incoming",
+      )
+    )
+    expect(badIncomingArray?.code).toBe("WORLD_METADATA_INVALID")
+
+    const badIncomingString = catchElizaError(() =>
+      mergeWorldMetadataForUncheckedWriteOrThrow(
+        { [WORLD_METADATA_REVISION_KEY]: 1 } as Metadata,
+        "evil" as unknown as Metadata,
+        "world-bad-incoming-str",
+      )
+    )
+    expect(badIncomingString?.code).toBe("WORLD_METADATA_INVALID")
+  })
+
+  it("refuses mismatched embedded revisions and non-plain metadata in advanceWorldMetadataRevision", () => {
+    const mismatched = catchElizaError(() =>
+      advanceWorldMetadataRevisionOrThrow({ [WORLD_METADATA_REVISION_KEY]: 1, label: "stale" } as Metadata, 3)
+    )
+    expect(mismatched?.code).toBe("WORLD_METADATA_STALE_WRITE")
+
+    const omittedOnNonZero = catchElizaError(() =>
+      advanceWorldMetadataRevisionOrThrow({ label: "missing-rev" } as Metadata, 2)
+    )
+    expect(omittedOnNonZero?.code).toBe("WORLD_METADATA_STALE_WRITE")
+
+    const malformedEmbedded = catchElizaError(() =>
+      advanceWorldMetadataRevisionOrThrow({ [WORLD_METADATA_REVISION_KEY]: "bad" } as Metadata, 0)
+    )
+    expect(malformedEmbedded?.code).toBe("WORLD_METADATA_STALE_WRITE")
+
+    const nonPlain = catchElizaError(() =>
+      advanceWorldMetadataRevisionOrThrow([] as unknown as Metadata, 0)
+    )
+    expect(nonPlain?.code).toBe("WORLD_METADATA_INVALID")
+
+    const advanced = advanceWorldMetadataRevisionOrThrow({ [WORLD_METADATA_REVISION_KEY]: 2, label: "ok" } as Metadata, 2)
+    expect(advanced[WORLD_METADATA_REVISION_KEY]).toBe(3)
+    expect(advanced.label).toBe("ok")
+
+    const fromUndefined = advanceWorldMetadataRevisionOrThrow(undefined, -0)
+    expect(fromUndefined[WORLD_METADATA_REVISION_KEY]).toBe(1)
+  })
+
+  it("rejects non-plain inputs in appendWorldMetadataRoleAudit and initializeWorldMetadataRevision", () => {
+    const badAuditMeta = catchElizaError(() =>
+      appendWorldMetadataRoleAuditOrThrow([] as unknown as Metadata, { actor: "u1" })
+    )
+    expect(badAuditMeta?.code).toBe("WORLD_METADATA_INVALID")
+
+    const badAuditEntry = catchElizaError(() =>
+      appendWorldMetadataRoleAuditOrThrow({} as Metadata, "not-an-object" as unknown as Record<string, unknown>)
+    )
+    expect(badAuditEntry?.code).toBe("WORLD_METADATA_INVALID")
+
+    const badInit = catchElizaError(() =>
+      initializeWorldMetadataRevisionOrThrow([] as unknown as Metadata)
+    )
+    expect(badInit?.code).toBe("WORLD_METADATA_INVALID")
+
+    const initialized = initializeWorldMetadataRevisionOrThrow({ label: "fresh" } as Metadata)
+    expect(initialized[WORLD_METADATA_REVISION_KEY]).toBe(0)
+    expect(initialized.label).toBe("fresh")
+
+    const audited = appendWorldMetadataRoleAuditOrThrow(initialized, { actor: "owner-1", role: "ADMIN" })
+    expect(audited[WORLD_METADATA_ROLE_AUDIT_KEY]).toEqual([{ actor: "owner-1", role: "ADMIN" }])
+  })
+})
