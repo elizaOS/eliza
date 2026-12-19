@@ -31,7 +31,7 @@ export function scanSpec(text: string): { text: string; kind: LineKind }[] {
  * comment early. No source needs NUL.
  */
 export function plainText(file: string, text: string): string {
-  const plain = text.replace(/\r\n/g, "\n");
+  const plain = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
   const lineOf = (at: number) => plain.slice(0, at).split("\n").length;
   const nul = plain.indexOf("\0");
   if (nul >= 0) throw new Error(`${file}:${lineOf(nul)}: NUL characters are not allowed`);
