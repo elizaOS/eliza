@@ -33,6 +33,9 @@ it("resolve no native meeting browser by a blank-rendering environment value", (
   assert.strictEqual(hasDisplay("linux", { DISPLAY: ":0" }), true)
   assert.strictEqual(resolveHeadlessMode({ ELIZA_MEETINGS_HEADLESS: "\u200b", DISPLAY: ":0" }, "linux"), false)
   assert.strictEqual(isMobileHostEnv({ CAPACITOR_PLATFORM: "\u200b" }), false)
+  assert.strictEqual(isMobileHostEnv({ CAPACITOR_PLATFORM: "ios" }), true)
+  assert.strictEqual(resolveHeadlessMode({ ELIZA_MEETINGS_HEADLESS: "true", DISPLAY: ":0" }, "linux"), true)
+  assert.strictEqual(meetingsNativeEnv("/Applications/\uE000Chrome"), undefined)
   assert.strictEqual(meetingsNativeValue(" owner "), "owner")
 })
 

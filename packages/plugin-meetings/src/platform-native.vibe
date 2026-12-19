@@ -316,7 +316,10 @@ module node {
         break
       }
     }
-    if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
+    if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && (anchored(extenderIndex)
+      || (base !== undefined && cleaned !== "" && extenderIndex > suffixStart
+        && chars.slice(suffixStart, extenderIndex).every(isSelector)
+        && /^\p{Me}$/u.test(chars[extenderEnd] ?? "")))) {
       const extender = chars.slice(extenderIndex, extenderEnd).join("")
       let enclosing = ""
       let keptEnclosing = false
