@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { words } from "../src/index.vibe"
+
+const header = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+const row = (left: string) => `5\t1\t1\t1\t1\t1\t${left}\t20\t80\t16\t95\tSubmit`
+
+it("OCR text is placed only at the decimal coordinates its row states, never at a corner an empty field implies", () => {
+  assert.deepStrictEqual(words([header, row("10")].join("\n")), [{ left: 10, top: 20, width: 80, height: 16, text: "Submit" }])
+  for (const bad of ["", "0x10", "1e2", "0b101", "+5", " 5"]) {
+    assert.deepStrictEqual(words([header, row(bad)].join("\n")), [])
+  }
+})
