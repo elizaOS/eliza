@@ -115,7 +115,7 @@ module node {
             const batchRequests = isBatch ? request.requests.map((item) => ({ prompt: item.prompt, ...(item.fast === true ? { fast: true } : {}) })) : []
             const { digest, entry } = await enter(call, isBatch ? ["generateBatch", call, batchRequests] : ["generate", call, singlePrompt, ...(singleFast ? [true] : [])])
             if (entry !== undefined) {
-              if (isBatch) return Array.isArray(entry.value) ? value(entry.value) : { kind: "failed", message: "The text model could not draft this batch call" }
+              if (isBatch) return Array.isArray(entry.value) && entry.value.length === batchRequests.length ? value(entry.value) : { kind: "failed", message: "The text model could not draft this batch call" }
               return typeof entry.value === "string" ? value(entry.value) : { kind: "failed", message: "The text model could not draft this call" }
             }
             if (isBatch) await io.send({ type: "needsEffectBatch", call, digest, requests: batchRequests })
@@ -126,7 +126,7 @@ module node {
               throw stopped
             }
             if (answer.type === "effectFailed") return { kind: "failed", message: answer.message }
-            if (isBatch) return answer.type === "effectBatch" ? value(answer.texts) : { kind: "failed", message: "The batch effect answer did not match its call" }
+            if (isBatch) return answer.type === "effectBatch" && answer.texts.length === batchRequests.length ? value(answer.texts) : { kind: "failed", message: "The batch effect answer did not match its call" }
             return answer.type === "effect" ? value(answer.text) : { kind: "failed", message: "The effect answer did not match its call" }
           }
           case "approval": {
