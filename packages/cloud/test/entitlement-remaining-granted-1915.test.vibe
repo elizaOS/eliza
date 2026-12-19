@@ -1,0 +1,61 @@
+// spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"
+import { assert, describe, it } from "@effect/vitest"
+import { checkEntitlement, EntitlementInvalid, type EntitlementKey } from "../src/client/entitlement.vibe"
+
+module node {
+  export async function signEntitlementFixture(
+    header: Readonly<Record<string, unknown>>,
+    claims: Readonly<Record<string, unknown>>,
+    kid = "ent-k1",
+  ): Promise<{ readonly token: string; readonly key: { readonly kid: string; readonly x: string; readonly y: string } }> {
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])
+    const pub = await crypto.subtle.exportKey("jwk", pair.publicKey)
+    const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url")
+    const head = b64(new TextEncoder().encode(JSON.stringify(header)))
+    const body = b64(new TextEncoder().encode(JSON.stringify(claims)))
+    const input = `${head}.${body}`
+    const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(input)))
+    return {
+      token: `${input}.${b64(sig)}`,
+      key: { kid, x: pub.x ?? "", y: pub.y ?? "" },
+    }
+  }
+}
+import { signEntitlementFixture } from node
+
+describe("checkEntitlement plan allowance", () => {
+  it.effect("refuses an allowance whose remaining exceeds its grant", effect () => {
+    const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+    const claims = {
+      iss: "https://api.example.com",
+      aud: "cloud-subscription",
+      sub: "user_1",
+      org: "org_1",
+      jti: "jti_1",
+      iat: Math.floor(now / 1000) - 60,
+      exp: Math.floor(now / 1000) + 1800,
+      ver: 3,
+      plan: { id: "plus_monthly", name: "Plus", status: "active" },
+      plan_ends_at: Math.floor((now + 86_400_000) / 1000),
+      services: ["inference"],
+      plan_allowance: {
+        unit: "usd_micros",
+        granted: 100,
+        remaining: 250,
+        periodStart: Math.floor((now - 86_400_000) / 1000),
+        resetsAt: Math.floor((now + 86_400_000) / 1000),
+      },
+    }
+    const signed = try Effect.promise(() => signEntitlementFixture({ alg: "ES256", typ: "eliza-entitlement+jwt", kid: "ent-k1" }, claims))
+    const keys: ReadonlyArray<EntitlementKey> = [{ kid: signed.key.kid, kty: "EC", crv: "P-256", x: signed.key.x, y: signed.key.y }]
+    const check = try Effect.promise(() => checkEntitlement(signed.token, {
+      keys,
+      issuer: "https://api.example.com",
+      audience: "cloud-subscription",
+      userId: "user_1",
+      organizationId: "org_1",
+      now,
+    }).then(() => "ok", (err: unknown) => err instanceof EntitlementInvalid ? err.check : "other"))
+    assert.strictEqual(check, "BadClaims")
+  })
+})
