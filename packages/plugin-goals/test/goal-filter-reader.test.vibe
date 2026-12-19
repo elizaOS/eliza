@@ -40,6 +40,14 @@ describe("One reader for the filter word a goals list is asked with", () => {
     assert.strictEqual(readGoalFilter("\u200b"), "AllGoals")
     assert.strictEqual(readGoalFilter("\"\""), "AllGoals")
     assert.strictEqual(readGoalFilter("active"), "ActiveGoals")
+    // Separator- or punctuation-only words are not blank: they name
+    // no group and are refused, never the unfiltered default.
+    assert.strictEqual(readGoalFilter("---"), undefined)
+    assert.strictEqual(readGoalFilter("..."), undefined)
+    assert.strictEqual(readGoalFilter("///"), undefined)
+    assert.strictEqual(readGoalFilter("()"), undefined)
+    assert.strictEqual(readGoalFilter("."), undefined)
+    assert.strictEqual(readGoalFilter("-"), undefined)
     assert.strictEqual(readGoalFilter("invalid"), undefined)
     assert.strictEqual(readGoalFilter("not-archived"), undefined)
   })

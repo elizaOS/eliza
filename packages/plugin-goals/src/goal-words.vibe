@@ -56,10 +56,27 @@ export function readGoalFilterWord(value: unknown): GoalViewFilter | undefined {
   return filterWords.get(foldGoalWord(value))
 }
 
+// Blankness is decided before the separator fold: a word of only
+// separators or wrapper punctuation ("---", "...", "///", "()")
+// is not blank, it names no group, and the route refuses it rather
+// than silently returning the unfiltered list. Only a missing word,
+// or one empty after invisible characters, padding and one matched
+// quote pair are taken off, keeps the unfiltered default.
+function isBlankFilter(value: string): boolean {
+  const cleaned = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const pair = cleaned.length >= 2
+    && ((cleaned.startsWith("\"") && cleaned.endsWith("\""))
+      || (cleaned.startsWith("'") && cleaned.endsWith("'"))
+      || (cleaned.startsWith("`") && cleaned.endsWith("`"))
+      || (cleaned.startsWith("“") && cleaned.endsWith("”"))
+      || (cleaned.startsWith("‘") && cleaned.endsWith("’")))
+  return (pair ? cleaned.slice(1, -1) : cleaned).trim() === ""
+}
+
 // The route's reading of its filter query: a missing or blank word
 // keeps the unfiltered default, a word naming a known group selects
 // it, and any other word names nothing so the route refuses it.
 export function readGoalFilter(value: string | undefined): GoalViewFilter | undefined {
-  if (value === undefined || foldGoalWord(value) === "") return "AllGoals"
+  if (value === undefined || isBlankFilter(value)) return "AllGoals"
   return readGoalFilterWord(value)
 }
