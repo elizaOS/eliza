@@ -288,10 +288,13 @@ module node {
     search: (
       query: string,
     ) => Promise<{ provider: string; text: string; truncated: boolean } | null | undefined>,
-    options: { signal?: AbortSignal } = {},
+    options: { signal?: AbortSignal; numResults?: number } = {},
   ): Promise<ActionResult> {
     const normalizedQuery = query.trim()
     if (!normalizedQuery) return fail("A web search query is required.")
+    if (options.numResults !== undefined && (!Number.isSafeInteger(options.numResults) || options.numResults < 1)) {
+      return fail("Web search numResults must be a positive whole number.", normalizedQuery)
+    }
     if ([...normalizedQuery].length > MAX_WEB_SEARCH_QUERY_CODE_POINTS) {
       return fail(`Web search queries cannot exceed ${MAX_WEB_SEARCH_QUERY_CODE_POINTS} characters.`, normalizedQuery)
     }
@@ -339,7 +342,11 @@ module node {
       }
     }
     const evidence = webSearchSourceEvidence(result.text)
-    const digest = compactWebSearchDigest(normalizedQuery, result.provider, result.text, evidence)
+    const cap = Math.min(options.numResults ?? MAX_COMPACT_SNIPPETS, MAX_COMPACT_SNIPPETS)
+    const digest = compactWebSearchDigest(normalizedQuery, result.provider, result.text, evidence, cap)
+    const orderedUrls = [...new Set([...evidence.sources.map((source) => source.url), ...evidence.sourceUrls])]
+    const keptUrls = options.numResults === undefined ? evidence.sourceUrls : orderedUrls.slice(0, options.numResults)
+    const kept = new Set(keptUrls)
     return {
       success: true,
       text: result.text,
@@ -348,10 +355,10 @@ module node {
         query: normalizedQuery,
         provider: result.provider,
         observedAt,
-        sourceUrls: evidence.sourceUrls,
-        sources: result.provider === "browser" ? [] : evidence.sources,
+        sourceUrls: keptUrls,
+        sources: result.provider === "browser" ? [] : evidence.sources.filter((source) => kept.has(source.url)),
         evidenceOverflowed: evidence.overflowed,
-        truncated: result.truncated,
+        truncated: result.truncated || keptUrls.length < evidence.sourceUrls.length,
         value: result.text,
       },
       promptData: {
@@ -379,7 +386,7 @@ module node {
     if (admitEdgeProvider(toProviderChoice(options.provider), false) !== "AdmitDefault") {
       return fail("The alternate search provider requires a host-authorized runner.")
     }
-    return runWebSearchWith(query, (value) => searchKeylessWeb(value, { signal: options.signal }), options)
+    return runWebSearchWith(query, (value) => searchKeylessWeb(value, { signal: options.signal }), { signal: options.signal, numResults: options.numResults })
   }
 
   export interface WebSearchActionTold {

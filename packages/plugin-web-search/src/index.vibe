@@ -7,7 +7,7 @@ export error WebSearchFailed { reason: string }
 
 export const webSearchAction: Action = createWebSearchAction(
   (runtime) => (query, runOpts) =>
-    runWebSearchWith(query, (value) => searchBrowserFirstWeb(runtime, value, { signal: runOpts?.signal }), { signal: runOpts?.signal }),
+    runWebSearchWith(query, (value) => searchBrowserFirstWeb(runtime, value, { signal: runOpts?.signal }), { signal: runOpts?.signal, numResults: runOpts?.numResults }),
   {
     override: true,
     description:
