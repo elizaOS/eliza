@@ -317,16 +317,6 @@ export async function addContact(input: NewContactInput): Promise<string | null>
 
 export async function updateContact(personId: string, patch: ContactPatch): Promise<boolean> {
   if (!isValidIMessageContactId(personId)) return false
-  if (
-    patch.firstName === undefined &&
-    patch.lastName === undefined &&
-    (patch.addPhones?.length ?? 0) === 0 &&
-    (patch.removePhones?.length ?? 0) === 0 &&
-    (patch.addEmails?.length ?? 0) === 0 &&
-    (patch.removeEmails?.length ?? 0) === 0
-  ) {
-    return true
-  }
   const response = await callContactsBridge("updateContact", (b) => b.updateContact(personId, JSON.stringify(patch)))
   return response !== null
 }
