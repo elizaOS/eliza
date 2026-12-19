@@ -67,3 +67,27 @@ it("blocks octal, hex, and shorthand IPv4 embedded in non-canonical IPv6 mapped 
   assert.strictEqual(lookupCalled, false)
   assert.ok(caught instanceof SsrfBlockedError)
 })
+
+it("blocks documentation and discard addresses that are never public endpoints (spec/core/media.md, \"Fetching requires a screened endpoint and finishing requires complete bounded bytes\")", () => {
+  for (const privateAddr of [
+    "192.0.2.1",
+    "198.51.100.1",
+    "203.0.113.1",
+    "::ffff:192.0.2.1",
+    "2001:db8::1",
+    "2001:db8:85a3::8a2e:370:7334",
+    "100::1",
+    "100:0:0:0:ffff::1",
+  ]) {
+    assert.strictEqual(isPrivateIpAddress(privateAddr), true, `${privateAddr} must be classified as private`)
+  }
+  for (const publicAddr of [
+    "192.0.3.1",
+    "198.51.101.1",
+    "203.0.114.1",
+    "2001:4860:4860::8888",
+    "101::1",
+  ]) {
+    assert.strictEqual(isPrivateIpAddress(publicAddr), false, `${publicAddr} must remain public`)
+  }
+})
