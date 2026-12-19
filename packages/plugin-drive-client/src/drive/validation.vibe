@@ -165,6 +165,13 @@ export function isByteRangeValid(rangeStart: number, rangeEnd: number, totalByte
   return rangeValid({ rangeStart, rangeEnd, totalBytes })
 }
 
+export effect function assertDriveContentRange(rangeStart: number | undefined, rangeEnd: number | undefined): void!DriveValidationFailed {
+  if (rangeStart === undefined && rangeEnd === undefined) return
+  if (rangeStart === undefined || rangeEnd === undefined || !Number.isSafeInteger(rangeStart) || !Number.isSafeInteger(rangeEnd) || rangeStart < 0 || rangeEnd < rangeStart || rangeEnd - rangeStart + 1 > DRIVE_RANGE_CHUNK_MAX_BYTES) {
+    throw new DriveValidationFailed({ field: "range", detail: `Byte range must give both bounds as whole counts with 0 <= rangeStart <= rangeEnd and a span of at most ${DRIVE_RANGE_CHUNK_MAX_BYTES} bytes` })
+  }
+}
+
 export function isPreviewSizeAllowed(kind: PreviewKind, bytes: number): boolean {
   return previewFits(kind, bytes)
 }
