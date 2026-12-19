@@ -1,0 +1,29 @@
+// spec/browser/screen/reading.md, "Story: Review an excerpt to ask about"; spec/browser/screen/address.md, "Back and forward move through the tab's own pages"; spec/browser/screen/library.md, "A page that commits in a normal tab is counted in history, which keeps the newest hundred"
+import { assert, it } from "@effect/vitest"
+import { WebFrames, readingLabelOf } from "../src/screen/index.vibe"
+
+it.effect('A page label reads as the title is shown (spec/browser/screen/reading.md, "Story: Review an excerpt to ask about")', () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(readingLabelOf("Hello\nWorld", "https://example.com/"), "Hello World")
+    assert.strictEqual(readingLabelOf("   ", "https://example.com/"), "https://example.com/")
+    assert.strictEqual(readingLabelOf("\u202EHello\u200B\u0085World", "https://example.com/"), "Hello World")
+    assert.strictEqual(readingLabelOf("Example", "https://example.com/"), "Example")
+  })
+})
+
+it.effect('Going to the shown page again does not stack it in tab history (spec/browser/screen/address.md, "Back and forward move through the tab\'s own pages")', () => effect {
+  const frames = new WebFrames(() => undefined)
+  frames.create("tab-1", false)
+  frames.navigate("tab-1", 1, "https://example.com/a")
+  frames.navigate("tab-1", 2, "https://example.com/b")
+  frames.navigate("tab-1", 3, "https://example.com/b")
+  frames.restore("tab-2", "https://example.org/", "  Example\n News ")
+  frames.restore("tab-3", "https://example.net/", "   ")
+  try Effect.try(() => {
+    assert.strictEqual(frames.address("tab-1"), "https://example.com/b")
+    assert.strictEqual(frames.move("tab-1", 4, "Backward"), true)
+    assert.strictEqual(frames.address("tab-1"), "https://example.com/a")
+    assert.deepStrictEqual(frames.info("tab-2"), { url: "https://example.org/", title: "Example News" })
+    assert.deepStrictEqual(frames.info("tab-3"), { url: "https://example.net/" })
+  })
+})
