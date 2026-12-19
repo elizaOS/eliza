@@ -53,9 +53,11 @@ function serializedContains(value: unknown, needle: string): boolean {
 function attachMissingImageRefs(state: DecisionJsonValue, missingRefs: readonly string[]): DecisionJsonValue {
   if (missingRefs.length === 0) return state
   if (typeof state === "object" && state !== null && !Array.isArray(state)) {
+    const existing = state._decision_images
+    const kept = Array.isArray(existing) ? existing : []
     return {
       ...state,
-      _decision_images: [...missingRefs],
+      _decision_images: [...kept, ...missingRefs.filter((ref) => !kept.includes(ref))],
     }
   }
   return {
