@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
+import { internedSourceNumbers, observationSourceNumberLimit } from "../src/client/observation.vibe"
 import { savedPlaces } from "../src/client/saved-places.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
@@ -751,4 +752,18 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it.effect('Search-source numbers stay bounded however many sources are published (spec/maps/observation.md, "A search observation validates only against the source it captured")', effect () => {
+  const numbered = internedSourceNumbers()
+  const first = numbered("run474-query:first")
+  let recent = 0
+  for (let index = 0; index < observationSourceNumberLimit + 8; index += 1) {
+    recent = numbered(`run474-results:${index}`)
+  }
+  assert.equal(numbered(`run474-results:${observationSourceNumberLimit + 7}`), recent)
+  const firstAgain = numbered("run474-query:first")
+  assert.isTrue(firstAgain > recent)
+  assert.notEqual(firstAgain, first)
+  assert.equal(numbered(""), 0)
 })
