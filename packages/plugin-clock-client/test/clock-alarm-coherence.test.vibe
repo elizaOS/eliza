@@ -39,6 +39,9 @@ it.effect('Clock snapshot alarms arm and snooze only in the states that name it 
   const snoozed = try decodeSnapshot(withAlarm(alarm({ phase: "Snoozed", fireAt: NOW, snoozeUntil: NOW + 600_000 })))
   const awaiting = try decodeSnapshot(withAlarm(alarm({ daysMask: 62, fireAt: 0, missed: true })))
   const importedRinging = try decodeSnapshot(withAlarm(alarm({ phase: "Ringing", fireAt: 0, missed: true })))
+  const hiddenDisabledArmed = try Effect.flip(decodeSnapshot(withUndo(true, { holding: "Held", until: NOW + 30_000 }, alarm({ enabled: false }))))
+  const hiddenIdleSnoozed = try Effect.flip(decodeSnapshot(withUndo(true, { holding: "Held", until: NOW + 30_000 }, alarm({ snoozeUntil: NOW + 600_000 }))))
+  const hiddenHeld = try decodeSnapshot(withUndo(true, { holding: "Held", until: NOW + 30_000 }, alarm()))
   try Effect.try(() => {
     assert.strictEqual(disabledArmed.reason, "alarms")
     assert.strictEqual(disabledSnoozed.reason, "alarms")
@@ -48,5 +51,8 @@ it.effect('Clock snapshot alarms arm and snooze only in the states that name it 
     assert.strictEqual(snoozed.alarms.items[0]?.phase, "Snoozed")
     assert.strictEqual(awaiting.alarms.items[0]?.fireAt, 0)
     assert.strictEqual(importedRinging.alarms.items[0]?.phase, "Ringing")
+    assert.strictEqual(hiddenDisabledArmed.reason, "alarms")
+    assert.strictEqual(hiddenIdleSnoozed.reason, "alarms")
+    assert.strictEqual(hiddenHeld.alarms.hidden.enabled, true)
   })
 })

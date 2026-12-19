@@ -60,6 +60,6 @@ export effect function decodeSnapshot(body: unknown) {
   const alarms = decodeAlarms(frame.alarms) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "alarms" }) }
   const timers = decodeTimers(frame.timers) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "timers" }) }
   const world = decodeWorld(frame.world) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "world" }) }
-  if (alarms.items.some((entry) => (!entry.enabled && (entry.fireAt !== 0 || entry.snoozeUntil !== 0)) || (entry.phase !== "Snoozed" && entry.snoozeUntil !== 0))) throw new ClockSnapshotUnreadable({ reason: "alarms" })
+  if ([...alarms.items, alarms.hidden].some((entry) => (!entry.enabled && (entry.fireAt !== 0 || entry.snoozeUntil !== 0)) || (entry.phase !== "Snoozed" && entry.snoozeUntil !== 0))) throw new ClockSnapshotUnreadable({ reason: "alarms" })
   return { now: frame.now, zone: frame.zone, alarms, timers, world } satisfies ClockSnapshot
 }
