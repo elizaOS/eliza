@@ -305,3 +305,29 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
   })
 })
+
+it.effect('A status reconcile during an in-flight enable waits for the device apply instead of failing the block it is applying (spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation")', effect () => {
+  let releaseApply = () => {}
+  const gate = new Promise<void>((resolve) => { releaseApply = resolve })
+  const backend: FocusBackend.Shape = {
+    effect apply() { try tryPromise(() => gate); return true },
+    effect read() { return false },
+    effect clear() { return true },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const enabling = try Effect.forkChild(enableFocus({ ownerId: owner("owner-race"), blockKind: "WebsiteBlock", targets: ["social.example"], deadline: 60_000 }))
+    try Effect.yieldNow
+    try Effect.yieldNow
+    const reconciling = try Effect.forkChild(reconcileFocus("owner-race", "WebsiteBlock"))
+    try Effect.yieldNow
+    try Effect.yieldNow
+    try Effect.try(() => releaseApply())
+    const enabled = try Fiber.join(enabling)
+    const reconciled = try Fiber.join(reconciling)
+    try equal(
+      { enabled: [enabled.phase, enabled.generation], reconciled: [reconciled.phase, reconciled.generation] },
+      { enabled: ["Blocking", 1], reconciled: ["Blocking", 1] },
+    )
+  }
+})
