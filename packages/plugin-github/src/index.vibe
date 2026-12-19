@@ -280,13 +280,18 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   const reservedEpoch = currentGitHubCredentialEpoch(runtime, account)
   if (reservedEpoch !== proposal.credentialEpoch) {
     try journal.retire(reservedEpoch, From.adapter)
+    try tryPromise(() => runtime.deleteCache(key))
     return { outcome: failed("The GitHub account changed before dispatch.") }
   }
-  if (!(try configuredOwner(runtime, message))) return { outcome: failed("The GitHub owner changed before dispatch.") }
+  if (!(try configuredOwner(runtime, message))) {
+    try tryPromise(() => runtime.deleteCache(key))
+    return { outcome: failed("The GitHub owner changed before dispatch.") }
+  }
   try journal.reserve(reservedEpoch, From.adapter)
   const dispatchEpoch = currentGitHubCredentialEpoch(runtime, account)
   if (dispatchEpoch !== proposal.credentialEpoch) {
     try journal.retire(dispatchEpoch, From.adapter)
+    try tryPromise(() => runtime.deleteCache(key))
     return { outcome: failed("The GitHub account changed before dispatch.") }
   }
   const dispatched = try journal.dispatch(dispatchEpoch, From.adapter)

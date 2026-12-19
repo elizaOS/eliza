@@ -384,6 +384,34 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
       },
     ))
   })
+
+  it.effect(`A mutation retired after reserving but before dispatch releases its reservation so the owner can run it again (spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current")`, () => effect {
+    const api = try Effect.try(() => githubApi({ "PATCH /repos/octo/projects/issues/42": { id: 9201, number: 42 } }))
+    const closeParams = { parameters: { action: "issue_close", repo: "octo/projects", number: 42 } }
+    let revokeOnReserve = false
+    const runtime = try ownerRuntime({
+      onCompareAndSet: () => {
+        if (revokeOnReserve) runtime.setSetting("GITHUB_AGENT_PAT", null, true)
+      },
+    })
+    try run(runtime, turn("00000000-0000-4000-8000-000000000070", "close issue 42"), closeParams, api.layer)
+    revokeOnReserve = true
+    const retired = try run(runtime, turn("00000000-0000-4000-8000-000000000071", "yes"), closeParams, api.layer)
+    const reservation = try promise(() => runtime.getCache("github/mutation/agent/00000000-0000-4000-8000-000000000070"))
+    revokeOnReserve = false
+    runtime.setSetting("GITHUB_AGENT_PAT", "github-restored-agent-token", true)
+    try run(runtime, turn("00000000-0000-4000-8000-000000000072", "close issue 42"), closeParams, api.layer)
+    const retried = try run(runtime, turn("00000000-0000-4000-8000-000000000073", "yes"), closeParams, api.layer)
+    try Effect.try(() => assert.deepStrictEqual(
+      { retired: outcome(retired), reservation, retried: outcome(retried), sentCount: api.sent.length },
+      {
+        retired: { success: false, text: "The GitHub account changed before dispatch." },
+        reservation: undefined,
+        retried: { success: true, text: "GitHub confirmed the operation for #42." },
+        sentCount: 1,
+      },
+    ))
+  })
 })
 
 describe(`GitHub device sign-in and account status provider (spec/github/deviceFlow.md, "Story: Sign in to GitHub from the account setup screen"; spec/github/index.md, "GITHUB_ACCOUNT_STATUS reports connection and device sign-in state to the owner alone")`, () => {
