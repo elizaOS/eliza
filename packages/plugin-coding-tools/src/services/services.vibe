@@ -332,6 +332,9 @@ module node {
     readonly maxOutputBytes: number
     readonly deadline: number
   }): Promise<{ readonly stdout: string; readonly matchCount: number; readonly totalLines: number; readonly limit: "bytes" | "time" | undefined }> {
+    const contextCount = (value: number): number => Number.isSafeInteger(value) && value > 0 ? value : 0
+    const contextBefore = contextCount(params.contextBefore)
+    const contextAfter = contextCount(params.contextAfter)
     const excluded = new Set(["node_modules", ".git", "dist", ".turbo", ".spec-cache", ".next"])
     const linesOut: string[] = []
     let matchCount = 0
@@ -372,8 +375,8 @@ module node {
       }
       const emitted = new Set<number>()
       for (const idx of hitIndices) {
-        const start = Math.max(0, idx - params.contextBefore)
-        const end = Math.min(fileLines.length - 1, idx + params.contextAfter)
+        const start = Math.max(0, idx - contextBefore)
+        const end = Math.min(fileLines.length - 1, idx + contextAfter)
         for (let j = start; j <= end; j += 1) {
           if (stopped()) return
           if (emitted.has(j)) continue
@@ -953,15 +956,20 @@ export class RipgrepService extends Service {
     mode: RipgrepMode,
     sandbox: { readonly blockedPaths: readonly string[]; readonly admit: (filePath: string) => Promise<boolean> },
   ): Promise<RipgrepResult> {
+    const contextCount = (value: number | undefined): number =>
+      value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : 0
+    const contextAround = contextCount(options.contextAround)
+    const contextBefore = options.contextBefore === undefined ? contextAround : contextCount(options.contextBefore)
+    const contextAfter = options.contextAfter === undefined ? contextAround : contextCount(options.contextAfter)
     const args: string[] = ["--color=never", "--no-heading", "--null"]
     if (mode === "files_with_matches") args.push("--files-with-matches")
     else if (mode === "count") args.push("--count", "--with-filename")
     else {
       args.push("--with-filename", "--line-number")
-      if (options.contextAround !== undefined && options.contextAround > 0) args.push("-C", String(options.contextAround))
+      if (contextAround > 0 && options.contextBefore === undefined && options.contextAfter === undefined) args.push("-C", String(contextAround))
       else {
-        if (options.contextBefore !== undefined && options.contextBefore > 0) args.push("-B", String(options.contextBefore))
-        if (options.contextAfter !== undefined && options.contextAfter > 0) args.push("-A", String(options.contextAfter))
+        if (contextBefore > 0) args.push("-B", String(contextBefore))
+        if (contextAfter > 0) args.push("-A", String(contextAfter))
       }
     }
     if (options.caseInsensitive) args.push("-i")
@@ -1005,8 +1013,8 @@ export class RipgrepService extends Service {
       glob: options.glob,
       mode,
       showLineNumbers: options.showLineNumbers !== false,
-      contextBefore: options.contextBefore ?? options.contextAround ?? 0,
-      contextAfter: options.contextAfter ?? options.contextAround ?? 0,
+      contextBefore,
+      contextAfter,
       headLimit: options.headLimit ?? 500,
       maxOutputBytes,
       deadline,
