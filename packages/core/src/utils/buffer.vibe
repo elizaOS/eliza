@@ -137,8 +137,7 @@ export function randomBytes(size: number): BufferLike {
 }
 
 export function slice(buffer: BufferLike, start: number, end?: number): BufferLike {
-  if (isRuntimeNodeBuffer(buffer)) return buffer.subarray(start, end)
-  return buffer.slice(start, end)
+  return new Uint8Array(buffer.subarray(start, end))
 }
 
 export function byteLength(buffer: BufferLike): number {

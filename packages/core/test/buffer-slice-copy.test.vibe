@@ -1,0 +1,21 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { BufferUtils } from "../src/utils/buffer.vibe"
+
+describe("BufferUtils slice", () => {
+  it("copies a Node Buffer slice instead of aliasing the original", () => {
+    const original = Buffer.from([1, 2, 3])
+    const part = BufferUtils.slice(original, 0, 2)
+    part[0] = 9
+    assert.deepStrictEqual(Array.from(part), [9, 2])
+    assert.deepStrictEqual(Array.from(original), [1, 2, 3])
+  })
+
+  it("copies a plain Uint8Array slice the same way", () => {
+    const original = new Uint8Array([1, 2, 3])
+    const part = BufferUtils.slice(original, -2)
+    part[0] = 9
+    assert.deepStrictEqual(Array.from(part), [9, 3])
+    assert.deepStrictEqual(Array.from(original), [1, 2, 3])
+  })
+})
