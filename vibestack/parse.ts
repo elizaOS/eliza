@@ -76,9 +76,13 @@ export function badSpecName(name: string): string | undefined {
 
 /** The relative path gives a unique module name; a nested index names its directory. */
 export function specName(file: string, specDir = "spec"): string {
-  const normalized = file.replaceAll(path.sep, "/");
+  // `./spec//order.md`, `spec/./order.md` and a `specDir` spelled `./spec/` name the same
+  // spec as `spec/order.md`; empty and `.` segments are spelling, not name parts.
+  const clean = (value: string) => value.replaceAll("\\", "/").split("/").filter((segment) => segment !== "" && segment !== ".").join("/");
+  const normalized = clean(file);
+  const dir = clean(specDir);
   const stripped = normalized.startsWith("std/") ? normalized.slice(4)
-    : normalized.startsWith(`${specDir}/`) ? normalized.slice(specDir.length + 1)
+    : dir && normalized.startsWith(`${dir}/`) ? normalized.slice(dir.length + 1)
     : normalized.replace(/^spec\//, "");
   const parts = stripped.replace(/\.md$/, "").split("/");
   for (const part of parts) {
