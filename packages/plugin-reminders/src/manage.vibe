@@ -8,6 +8,7 @@ import {
   addCivilDays, civilDateIn, civilDayNumber, civilToEpochMs, completeItem, createItem, createList, deleteItem, deleteList,
   parseCivilDate, priorityOf, recurrenceOf, updateList, clamp, type ItemPatch,
 } from "./document.vibe"
+import { readRelativeDueWord } from "./choice-words.vibe"
 import { followTask, patchItem, reconcile, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
 import { newId, type RemindersUnavailable } from "./store.vibe"
 
@@ -81,7 +82,8 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
   if (raw === undefined) return undefined
   const today = civilDateIn(now, timeZone)
   const relative: Readonly<Record<string, string>> = { today, tomorrow: addCivilDays(today, 1), "next week": addCivilDays(today, 7) }
-  const named = own(relative, raw.toLowerCase())
+  const relativeWord = readRelativeDueWord(raw)
+  const named = relativeWord === undefined ? undefined : own(relative, relativeWord)
   if (named !== undefined) return named
   if (parseCivilDate(raw) !== undefined) return raw
   const dateOnly = dateOnlyOf(raw)
