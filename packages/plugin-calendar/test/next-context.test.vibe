@@ -1,0 +1,29 @@
+// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"
+import { assert, it } from "@effect/vitest"
+import { calendarRoutes } from "../src/plugin/routes.vibe"
+import type { CalendarHost } from "../src/plugin/host.vibe"
+
+it("next-context narrows to the calendar and grant it was asked for (spec/calendar/actions.md)", async () => {
+  const seen: Record<string, unknown>[] = []
+  const host = {
+    search: (request: Record<string, unknown>) => {
+      seen.push(request)
+      return Effect.succeed({
+        events: [], complete: true, sources: [],
+        timeMin: new Date(Number(request.timeMin)).toISOString(),
+        timeMax: new Date(Number(request.timeMax)).toISOString(),
+      })
+    },
+  } as unknown as CalendarHost
+  const route = calendarRoutes(async () => host).find((row) => row.method === "GET" && row.path === "/api/calendar/next-context")
+  assert.isDefined(route)
+  const reply = await route!.handler({
+    parameters: new Map(),
+    query: new Map([["calendarId", "work"], ["grantId", "grant-1"]]),
+    body: undefined,
+  })
+  assert.strictEqual(reply.status, 200)
+  assert.strictEqual(seen.length, 1)
+  assert.strictEqual(seen[0].calendarId, "work")
+  assert.strictEqual(seen[0].grantId, "grant-1")
+})
