@@ -305,7 +305,11 @@ module bounded {
       }
       const output: Record<string, unknown> = {}
       for (const key of keys) {
-        if (typeof key !== "string") continue
+        if (typeof key !== "string") {
+          const symbolHit = overflow(options, "leaf", { type: "symbol-key" })
+          if (symbolHit === BOUNDED_EXHAUSTED) break
+          continue
+        }
         const descriptor = ownDescriptor(objectValue, key, options)
         if (descriptor === BOUNDED_BRANCH || descriptor === BOUNDED_EXHAUSTED) {
           defineOwnValue(output, key, CONNECTOR_JSON_BOUNDED)
