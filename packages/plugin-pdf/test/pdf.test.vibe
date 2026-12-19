@@ -134,6 +134,9 @@ describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read tex
       assert.ok(clamped.text.includes("Page Three Delta"))
       assert.ok(!clamped.text.includes("Page One Alpha"))
 
+      const nativeIgnoredScale = await service.extractText(pdf, { renderScale: 0 })
+      assert.strictEqual(nativeIgnoredScale.pages.length, 3)
+
       const plainText = await service.convertPdfToText(pdf)
       assert.strictEqual(plainText, full.text)
 
