@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("TrajectoryLoggerService blank-rendering trajectory id", () => {
+  it.effect("starts no trajectory under an id that renders as nothing", effect () => {
+    const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    const blank = service.startTrajectory("agent-1", { trajectoryId: "\u200b", source: "chat" })
+    const real = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+    try Effect.try(() => {
+      assert.isTrue(blank.startsWith("traj-"))
+      assert.strictEqual(real, "turn-1")
+    })
+  })
+})
