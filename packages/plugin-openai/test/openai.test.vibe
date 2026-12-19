@@ -1058,6 +1058,14 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
 
     const wavBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, 0, 0])
     assert.strictEqual(detectAudioMimeType(wavBytes), "audio/wav")
+    const ebmlBytes = (docType: string) => {
+      const dt = [...docType].map((char) => char.charCodeAt(0))
+      const children = [0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01, 0x42, 0xf2, 0x81, 0x04, 0x42, 0xf3, 0x81, 0x08, 0x42, 0x82, 0x80 | dt.length, ...dt, 0x42, 0x87, 0x81, 0x02, 0x42, 0x85, 0x81, 0x02]
+      return new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x80 | children.length, ...children, 0x18, 0x53, 0x80, 0x67])
+    }
+    assert.strictEqual(detectAudioMimeType(ebmlBytes("webm")), "audio/webm")
+    assert.strictEqual(detectAudioMimeType(ebmlBytes("matroska")), "application/octet-stream")
+    assert.strictEqual(detectAudioMimeType(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0])), "application/octet-stream")
     assert.strictEqual(normalizeAudioMimeType("audio/x-m4a; codecs=aac"), "audio/mp4")
     assert.strictEqual(getFilenameForMimeType("audio/wav"), "recording.wav")
 
