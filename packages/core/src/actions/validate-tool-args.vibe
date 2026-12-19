@@ -198,6 +198,7 @@ export function validateSchema(
 ): unknown {
   let unionValue = value
   let hasUnion = false
+  let unionMatched = true
   if (schema.anyOf && schema.anyOf.length > 0) {
     let matched: unknown = value
     let ok = false
@@ -211,6 +212,7 @@ export function validateSchema(
       }
     }
     if (!ok) {
+      unionMatched = false
       errors.push(
         `Argument '${formatPath(path)}' did not satisfy any anyOf branch`,
       )
@@ -230,6 +232,7 @@ export function validateSchema(
         matched = result
       }
     }
+    if (matches !== 1) unionMatched = false
     if (matches === 0) {
       errors.push(
         `Argument '${formatPath(path)}' did not satisfy any oneOf branch`,
@@ -256,11 +259,12 @@ export function validateSchema(
       }
       return unionValue
     }
-    const before = errors.length
-    const normalized = validateSchema(siblings, value, path, errors)
-    return errors.length === before && unionValue !== value
-      ? validateSchema(siblings, unionValue, path, errors)
-      : normalized
+    return validateSchema(
+      siblings,
+      unionMatched ? unionValue : value,
+      path,
+      errors,
+    )
   }
 
   switch (schema.type) {
