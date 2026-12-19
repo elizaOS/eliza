@@ -687,8 +687,9 @@ export function spokenOf(state: State, at: number, store: AtlasStore): string | 
   const turn = store.way(state.trip.route, state.chosen)?.turns[at]
   if (turn === undefined) return undefined
   const here = store.snapshot().here
-  const away = here === undefined ? 0 : Math.round(meters(here.at, turn.at))
-  if (bandOf(away) === "Now") return turn.instruction
+  const exact = here === undefined ? 0 : meters(here.at, turn.at)
+  const away = Math.round(exact)
+  if (bandOf(Math.ceil(exact)) === "Now") return turn.instruction
   return `In ${away < 1000 ? `${Math.round(away / 10) * 10} meters` : `${(away / 1000).toFixed(1)} kilometers`}, ${turn.instruction}`
 }
 

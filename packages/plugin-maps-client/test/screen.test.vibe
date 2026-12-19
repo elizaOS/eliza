@@ -7,7 +7,7 @@ import { savedPlaces } from "../src/client/saved-places.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
-  atlasLayer, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, openedFromChat, restoredSavedPlaces,
+  atlasLayer, createAtlas, enteredFromEvent, mapsHandoff, MapsHandoff, mapsReadSelected, mapsReads, mapsScreenRelay, mapsScreenRunning, mapsSelected, measured, openedFromChat, restoredSavedPlaces, spokenOf,
 } from "../src/screen/index.vibe"
 
 const owner = { id: "owner-1", organization_id: "org-1", organization: { id: "org-1", name: "Owner" } }
@@ -751,4 +751,23 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it.effect(`Measure guidance distances without rounding across their thresholds (spec/maps/screen/navigation.md, "A fix moves guidance only when it is precise, fresh and close: arrival within 25 meters, a turn passed within 40 meters or after two fixes beyond 60, the route left beyond 75"; spec/maps/screen/navigation.md, "An instruction is spoken for its turn and distance band: now within 50 meters, soon within 250, far beyond")`, effect () => {
+  const east = { line: [{ lat: 0, lng: 0 }, { lat: 0, lng: 10_000 }], turns: [{ lat: 0, lng: 0 }, { lat: 0, lng: 1_000 }, { lat: 0, lng: 10_000 }] }
+  const pastTurn = measured({ lat: 0, lng: 1_544 }, east, 0)
+  const offRoute = measured({ lat: 678, lng: 5_000 }, east, 0)
+  const nearTurn = measured({ lat: 363, lng: 1_000 }, east, 0)
+  const nearEnd = measured({ lat: 0, lng: 9_779 }, east, 1)
+  const store = createAtlas()
+  store.routed(7, [{ providerId: provider, attribution: "OpenStreetMap contributors", mode: "drive", traffic: "none", origin: "MyLocation", meters: 1_000, seconds: 60, line: east.line, turns: [{ instruction: "Turn left", at: { lat: 0, lng: 0 }, meters: 0 }] }])
+  store.located({ at: { lat: 454, lng: 0 }, accuracy: 5, approximate: false, taken: 0 })
+  const spoken = spokenOf({ trip: { route: 7 }, chosen: 0 } as never, 0, store)
+  try Effect.try(() => {
+    assert.isAbove(pastTurn.beyond, 60)
+    assert.isAbove(offRoute.toRoute, 75)
+    assert.isAbove(nearTurn.toStep, 40)
+    assert.isBelow(nearEnd.toEnd, 25)
+    assert.strictEqual(spoken, "In 50 meters, Turn left")
+  })
 })
