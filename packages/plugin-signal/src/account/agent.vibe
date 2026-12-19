@@ -307,7 +307,11 @@ effect function dispatchOp(
       if (cmd.op === "remove") return map(account.removeGroupMember(eff.chat, cmd.target), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
       if (cmd.op === "promote") return map(account.updateGroup(eff.chat, { promoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
       if (cmd.op === "demote") return map(account.updateGroup(eff.chat, { demoteAdmin: cmd.target }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
-      if (cmd.op === "admin-only") return map(account.updateGroup(eff.chat, { adminOnly: cmd.target === "true" || cmd.target === "1" }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      if (cmd.op === "admin-only") {
+        const flag = cmd.target.trim().toLowerCase()
+        if (flag !== "true" && flag !== "1" && flag !== "false" && flag !== "0") return "not-delivered"
+        return map(account.updateGroup(eff.chat, { adminOnly: flag === "true" || flag === "1" }), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
+      }
       if (cmd.op === "create") return map(account.createGroup(cmd.target || "New Group", cmd.members, 0, false), () => "delivered" as const) catch (err) => outcomeForAccountError(err)
       return "not-delivered"
     }
@@ -891,7 +895,7 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
     defineAction(signalManageGroup, {
       ...common,
       description: "Propose a Signal group update (create, rename, add/remove member, admin role, admin-only, leave); always owner reviewed.",
-      describe: { chat: "Group ID.", groupAction: "Group operation.", target: "New title, admin-only flag, or member ID.", members: "Member IDs." },
+      describe: { chat: "Group ID.", groupAction: "Group operation.", target: "New title, admin-only flag (true/false), or member ID.", members: "Member IDs." },
       handle: {
         ProposeSignalManageGroup: ({ chat, groupAction, target, members }) => signedIn(() => {
           const payload = JSON.stringify({
