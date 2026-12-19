@@ -49,8 +49,10 @@ export effect function readLaunch() {
 
 function urlShape(url: string): UrlShape {
   const address = URL.parse(url)
-  if (address === null || address.protocol !== "https:") return "NotHttps"
-  return address.origin === url ? "HttpsOrigin" : "HttpsWithPath"
+  if (address === null || address.protocol !== "https:" || /\s/.test(url)
+    || address.username !== "" || address.password !== ""
+    || address.search !== "" || address.hash !== "") return "NotHttps"
+  return address.pathname === "/" ? "HttpsOrigin" : "HttpsWithPath"
 }
 
 export function backendOf(model: LaunchDocument["model"]): Backend {
