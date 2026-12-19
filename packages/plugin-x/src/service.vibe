@@ -95,6 +95,20 @@ import {
   type XMessageRef,
 } from "./types.vibe"
 
+type XEngageParams = {
+  readonly verb: "like" | "unlike" | "repost" | "unrepost" | "delete" | "follow"
+  readonly targetId: string
+}
+
+type XEngageResult = {
+  readonly ok: boolean
+  readonly dryRun?: boolean
+  readonly alreadyEngaged?: boolean
+  readonly reason?: string
+}
+
+type XEngageOutcome = { readonly result: XEngageResult } | { readonly error: unknown }
+
 export interface XAccountHandle {
   readonly accountId: string
   readonly authMode: TwitterAuthMode
@@ -602,6 +616,7 @@ export class XService extends Service {
 
   private readonly handles = new Map<string, XAccountHandle>()
   private readonly engageBarriers = new Map<string, "engaged" | "indeterminate">()
+  private readonly engageInFlight = new Map<string, Promise<XEngageOutcome>>()
   private readonly engageTargetSeq = new Map<string, number>()
   private nextEngageSeq = 0
   private readonly customFetch?: typeof globalThis.fetch
@@ -1029,11 +1044,8 @@ export class XService extends Service {
 
   async engageTweetForAccount(
     accountId: string | undefined,
-    params: {
-      readonly verb: "like" | "unlike" | "repost" | "unrepost" | "delete" | "follow"
-      readonly targetId: string
-    },
-  ): Promise<{ readonly ok: boolean; readonly dryRun?: boolean; readonly alreadyEngaged?: boolean; readonly reason?: string }> {
+    params: XEngageParams,
+  ): Promise<XEngageResult> {
     const handle = await this.getAccountHandle(accountId)
     const writeKind =
       params.verb === "like" || params.verb === "unlike"
@@ -1047,6 +1059,43 @@ export class XService extends Service {
     }
     const isIdempotentEngage = params.verb === "like" || params.verb === "repost"
     const barrierKey = `${handle.accountId}:${params.verb}:${params.targetId}`
+    if (!isIdempotentEngage) {
+      return this.engageTweetOnce(handle, decision, params, barrierKey)
+    }
+    const inFlight = this.engageInFlight.get(barrierKey)
+    if (inFlight) {
+      const outcome = await inFlight
+      if ("error" in outcome) {
+        throw outcome.error
+      }
+      return outcome.result
+    }
+    const work = this.engageTweetOnce(handle, decision, params, barrierKey)
+    const outcome = work.then(
+      (result): XEngageOutcome =>
+        result.dryRun ? { result } : { result: { ok: true, alreadyEngaged: true } },
+      (error: unknown): XEngageOutcome =>
+        this.engageBarriers.has(barrierKey)
+          ? { result: { ok: true, alreadyEngaged: true } }
+          : { error },
+    )
+    this.engageInFlight.set(barrierKey, outcome)
+    try {
+      return await work
+    } finally {
+      if (this.engageInFlight.get(barrierKey) === outcome) {
+        this.engageInFlight.delete(barrierKey)
+      }
+    }
+  }
+
+  private async engageTweetOnce(
+    handle: XAccountHandle,
+    decision: ReturnType<typeof xWriteDecision>,
+    params: XEngageParams,
+    barrierKey: string,
+  ): Promise<XEngageResult> {
+    const isIdempotentEngage = params.verb === "like" || params.verb === "repost"
     const cacheBarrierKey = `twitter/${handle.accountId}/engage_barrier/${params.verb}/${params.targetId}`
     const engageKey = `${handle.accountId}:${params.verb}`
     if (isIdempotentEngage) {
