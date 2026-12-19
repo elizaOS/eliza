@@ -1,0 +1,53 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { resolveSystemAndMessages } from "../src/wire.vibe"
+
+type Options = Parameters<typeof resolveSystemAndMessages>[0]
+
+const stamped = (cacheBreakpoints: unknown[]) => {
+  const { messages } = resolveSystemAndMessages({
+    runtime: { character: { name: "Ada", bio: [] } } as unknown as Options["runtime"],
+    params: {
+      promptSegments: [
+        { content: "seg0", stable: true },
+        { content: "seg1", stable: true },
+        { content: "seg2", stable: true },
+      ],
+    } as unknown as Options["params"],
+    anthropicOptions: { maxBreakpoints: 2, cacheBreakpoints } as unknown as Options["anthropicOptions"],
+    cacheControl: { type: "ephemeral" },
+    cacheSystem: false,
+    cacheTools: false,
+    cacheTrajectory: false,
+  })
+  const content = messages[0]?.content
+  if (!Array.isArray(content)) return []
+  return content
+    .filter((part) => part.cache_control !== undefined)
+    .map((part) => [part.text, part.cache_control])
+}
+
+it("planned cache breakpoints spend the budget only on segments that exist (spec/anthropic/index.md)", () => {
+  assert.deepStrictEqual(
+    stamped([{ segmentIndex: 0 }, { segmentIndex: 99 }, { segmentIndex: -1 }]),
+    [["seg0", { type: "ephemeral" }]],
+  )
+  assert.deepStrictEqual(
+    stamped([{ segmentIndex: 0 }, { segmentIndex: 1.5 }]),
+    [["seg0", { type: "ephemeral" }]],
+  )
+  assert.deepStrictEqual(
+    stamped([{ segmentIndex: 0 }, { segmentIndex: 1 }, { segmentIndex: 1, ttl: "long" }]),
+    [
+      ["seg0", { type: "ephemeral" }],
+      ["seg1", { type: "ephemeral", ttl: "1h" }],
+    ],
+  )
+  assert.deepStrictEqual(
+    stamped([{ segmentIndex: 0 }, { segmentIndex: 1 }, { segmentIndex: 2 }]),
+    [
+      ["seg1", { type: "ephemeral" }],
+      ["seg2", { type: "ephemeral" }],
+    ],
+  )
+})
