@@ -3,6 +3,11 @@ import type { SensitiveRequestTunnelRouting } from "./sensitive-request-policy.v
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { Service } from "./types/service.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function dispatchText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 export const SENSITIVE_REQUEST_DISPATCH_REGISTRY_SERVICE = "SensitiveRequestDispatchRegistry"
 
 export type DeliveryTarget =
@@ -79,23 +84,29 @@ export interface SensitiveRequestDispatchRegistry {
 
 export function createSensitiveRequestDispatchRegistry(): SensitiveRequestDispatchRegistry {
   const adapters = new Map<DeliveryTarget, SensitiveRequestDeliveryAdapter[]>()
+  // Registered copies remember the adapter object they came from, so
+  // re-registering the same adapter is still a no-op.
+  const registeredFrom = new WeakMap<SensitiveRequestDeliveryAdapter, SensitiveRequestDeliveryAdapter>()
   const emptyAdapters: readonly SensitiveRequestDeliveryAdapter[] = []
   const listFor = (
     target: DeliveryTarget,
-  ): readonly SensitiveRequestDeliveryAdapter[] => adapters.get(target) ?? emptyAdapters
+  ): readonly SensitiveRequestDeliveryAdapter[] => adapters.get(dispatchText(target) as DeliveryTarget) ?? emptyAdapters
 
   return {
     register(adapter) {
-      let arr = adapters.get(adapter.target)
+      const target = dispatchText(adapter.target) as DeliveryTarget
+      let arr = adapters.get(target)
       if (!arr) {
         arr = []
-        adapters.set(adapter.target, arr)
+        adapters.set(target, arr)
       }
-
-      if (!arr.includes(adapter)) arr.push(adapter)
+      if (arr.some((existing) => registeredFrom.get(existing) === adapter)) return
+      const copy = { ...adapter, target }
+      registeredFrom.set(copy, adapter)
+      arr.push(copy)
     },
     unregister(target) {
-      adapters.delete(target)
+      adapters.delete(dispatchText(target) as DeliveryTarget)
     },
     get(target) {
       const arr = listFor(target)
@@ -103,6 +114,7 @@ export function createSensitiveRequestDispatchRegistry(): SensitiveRequestDispat
     },
     resolve(target, channelId, runtime) {
       const arr = listFor(target)
+      channelId = channelId === undefined ? undefined : dispatchText(channelId)
       for (const adapter of arr) {
         if (adapter.supportsChannel?.(channelId, runtime) !== false) {
           return adapter
