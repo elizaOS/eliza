@@ -30,6 +30,7 @@ import {
   buildPromotedXActions,
   connectXAccount,
   countTwitterWeightedLength,
+  createXConnectorAccountProvider,
   createCodeChallenge,
   createCodeVerifier,
   fetchMediaDataSafe,
@@ -1122,5 +1123,36 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         },
       },
     )
+  })
+
+  it.effect('Refuses an OAuth callback whose profile lookup fails (spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state")', effect () => {
+    const { runtime, cache, manager } = makeRuntime({
+      TWITTER_CLIENT_ID: "cid",
+      TWITTER_REDIRECT_URI: "http://127.0.0.1:9999/cb",
+    })
+    const fetchImpl = async (input: unknown) =>
+      String(input).includes("/oauth2/token")
+        ? globalThis.Response.json({ access_token: "tok", refresh_token: "ref", expires_in: 7200 })
+        : globalThis.Response.json({ title: "Unauthorized" }, { status: 401 })
+    const provider = createXConnectorAccountProvider(runtime, {
+      fetchImpl: fetchImpl as never,
+      tokenUrl: "https://api.twitter.com/2/oauth2/token",
+      meUrl: "https://api.twitter.com/2/users/me",
+    })
+    const err = try promise(() =>
+      provider.completeOAuth!(
+        {
+          provider: "x",
+          code: "real-code",
+          query: { code: "real-code", state: "state-1" },
+          flow: { state: "state-1", codeVerifier: "verifier-1", redirectUri: "http://127.0.0.1:9999/cb" },
+        } as never,
+        manager,
+      ).catch((e: unknown) => e),
+    )
+    assert.ok(err instanceof Error)
+    assert.strictEqual(cache.size, 0)
+    const unknown = try promise(() => manager.getAccount("x", "unknown"))
+    assert.ok(unknown === null || unknown === undefined)
   })
 })
