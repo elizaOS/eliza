@@ -104,6 +104,8 @@ export class ElizaCloudService extends Service {
   private customFetch: typeof globalThis.fetch | undefined = undefined
 
   static override start(runtime: IAgentRuntime): Promise<Service> {
+    const existing = activeCloudServices.get(runtime)
+    if (existing !== undefined) return Promise.resolve(existing)
     const svc = new ElizaCloudService(runtime)
     activeCloudServices.set(runtime, svc)
     return Promise.resolve(svc)
@@ -187,6 +189,14 @@ export class ElizaCloudService extends Service {
     }
     return Promise.resolve()
   }
+}
+
+export function ensureElizaCloudService(runtime: IAgentRuntime): ElizaCloudService {
+  const existing = activeCloudServices.get(runtime)
+  if (existing !== undefined) return existing
+  const svc = new ElizaCloudService(runtime)
+  activeCloudServices.set(runtime, svc)
+  return svc
 }
 
 export const elizaCloudServiceKey = serviceKey(elizaCloudService.instance, ElizaCloudService)
