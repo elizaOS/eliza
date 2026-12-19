@@ -43,7 +43,9 @@ module node {
           wake()
           after()
         }
-        const feed = hub.subscribe({ ...request, streams: [...new Set(request.streams)] }, {
+        const streams = [...new Set(request.streams.filter((stream) => typeof stream === "string" && stream.trim() !== ""))]
+        if (streams.length === 0) return { kind: "refused", reason: "No stream named" } as const
+        const feed = hub.subscribe({ ...request, streams }, {
           deliver: (event, ready) => {
             if (!live || feed.kind !== "live") return
             const bytes = frameBytes(event)
