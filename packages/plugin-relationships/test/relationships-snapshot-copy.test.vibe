@@ -1,0 +1,33 @@
+// spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"
+import { assert, it } from "@effect/vitest"
+import {
+  addGraphEntity,
+  addGraphRelationship,
+  GraphStore,
+  makeMemoryGraphStoreLayer,
+  readRelationships,
+  recordGraphIdentity,
+  resolveIdentity,
+} from "../src/index.vibe"
+
+it.effect(`A graph snapshot or mutation result is a copy the caller cannot write back into the store (spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges")`, effect () => {
+  provide makeMemoryGraphStoreLayer() {
+    try addGraphEntity("owner", "ada", "Ada Lovelace")
+    try addGraphEntity("owner", "grace", "Grace Hopper")
+    const mutated = try addGraphRelationship({ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" })
+    try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" })
+    const store = try GraphStore
+    const snap = try store.snapshot("owner")
+    try Effect.try(() => {
+      Object.assign(mutated.edges[0] ?? {}, { relation: "forged" })
+      Object.assign(snap.edges[0] ?? {}, { relation: "forged" })
+      Object.assign(snap.identities[0] ?? {}, { entity: "grace" })
+    })
+    const edges = try readRelationships("owner")
+    const resolved = try resolveIdentity("owner", "email", "ada@example.com")
+    try Effect.try(() => {
+      assert.deepStrictEqual(edges, [{ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" }])
+      assert.strictEqual(resolved, "ada")
+    })
+  }
+})
