@@ -11,8 +11,9 @@ describe("Telegram account provider unread totals (spec/telegram/agent.md, \"Whe
         return { chats: [{}, {}], cursor: "pinned/50", unread: 120, mentions: 7, found: 2, folders: [], now: 0 }
       },
     } as never)
-    const shown = (try tryPromise(() => provider.get(undefined as never, undefined as never, undefined as never))) as { readonly text: string }
+    const shown = (try tryPromise(() => provider.get(undefined as never, undefined as never, undefined as never))) as { readonly text: string, readonly values: Record<string, unknown> }
     assert.include(shown.text, "2 or more recent chats with unread messages (at least 120 unread, at least 7 mentions)")
+    assert.strictEqual(shown.values.telegramUnreadPartial, true)
   })
 
   it.effect("keeps exact unread and mention sums unhedged when the page is whole", () => effect {
@@ -23,8 +24,9 @@ describe("Telegram account provider unread totals (spec/telegram/agent.md, \"Whe
         return { chats: [{}], cursor: "", unread: 5, mentions: 2, found: 1, folders: [], now: 0 }
       },
     } as never)
-    const shown = (try tryPromise(() => provider.get(undefined as never, undefined as never, undefined as never))) as { readonly text: string }
+    const shown = (try tryPromise(() => provider.get(undefined as never, undefined as never, undefined as never))) as { readonly text: string, readonly values: Record<string, unknown> }
     assert.include(shown.text, "1 recent chats with unread messages (5 unread, 2 mentions)")
     assert.notInclude(shown.text, "at least")
+    assert.strictEqual(shown.values.telegramUnreadPartial, false)
   })
 })

@@ -438,7 +438,7 @@ export function telegramAccountProvider(account: TelegramAccount): Provider {
       const partial = page.cursor !== ""
       return {
         text: `Telegram is signed in: ${page.chats.length}${partial ? " or more" : ""} recent chats with unread messages (${partial ? "at least " : ""}${page.unread} unread, ${partial ? "at least " : ""}${page.mentions} mentions). Sends are proposed for the owner's approval on the phone.`,
-        values: { telegramSignedIn: true, telegramUnreadChats: page.chats.length, telegramUnread: page.unread, telegramMentions: page.mentions },
+        values: { telegramSignedIn: true, telegramUnreadChats: page.chats.length, telegramUnread: page.unread, telegramMentions: page.mentions, telegramUnreadPartial: partial },
       }
     }),
   })
