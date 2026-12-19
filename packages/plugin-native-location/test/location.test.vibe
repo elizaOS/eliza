@@ -23,6 +23,8 @@ function makeFakeLocationClient(config: {
   let listener: ((location: LocationResult) => void) | undefined
   let clearedIds: string[] = []
   let removed = 0
+  let positionCalls = 0
+  let watchCalls = 0
   const client: LocationClient = {
     async checkPermissions() {
       return config.permission
@@ -31,9 +33,11 @@ function makeFakeLocationClient(config: {
       return config.permission
     },
     async getCurrentPosition() {
+      positionCalls += 1
       return config.reading
     },
     async watchPosition() {
+      watchCalls += 1
       return { watchId: config.watchId ?? "watch-1" }
     },
     async clearWatch(options) {
@@ -57,6 +61,8 @@ function makeFakeLocationClient(config: {
     emitFix: (result: LocationResult) => listener?.(result),
     getClearedIds: () => clearedIds,
     getRemoved: () => removed,
+    getPositionCalls: () => positionCalls,
+    getWatchCalls: () => watchCalls,
   }
 }
 
@@ -179,6 +185,32 @@ it.effect('A watch the machine refuses is cleared natively instead of leaking (s
         currentWatchId: "watch-first",
         secondClearedIds: ["watch-second"],
       })
+    })
+  }
+})
+
+it.effect('A fractional or negative cache age is refused before asking the device instead of registering a watch that can publish nothing (spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age")', effect () => {
+  const granted = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+  })
+
+  provide locationWatchMachine() {
+    const fractionalWatch = Effect.scoped(watchDeviceLocation(granted.client, () => undefined, { maxAge: 1500.5 })) catch (error) => error instanceof LocationWatchRefused ? "fractional-watch" : "other"
+    const negativeWatch = Effect.scoped(watchDeviceLocation(granted.client, () => undefined, { maxAge: -1 })) catch (error) => error instanceof LocationWatchRefused ? "negative-watch" : "other"
+    const fractionalRead = readCurrentDeviceLocation(granted.client, { maxAge: 1500.5 }) catch (error) => error instanceof NativeLocationRejected ? "fractional-read" : "other"
+    try equal({
+      fractionalWatch,
+      negativeWatch,
+      fractionalRead,
+      positionCalls: granted.getPositionCalls(),
+      watchCalls: granted.getWatchCalls(),
+    }, {
+      fractionalWatch: "fractional-watch",
+      negativeWatch: "negative-watch",
+      fractionalRead: "fractional-read",
+      positionCalls: 0,
+      watchCalls: 0,
     })
   }
 })
