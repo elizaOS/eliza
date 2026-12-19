@@ -263,6 +263,21 @@ export function githubReceiptNames(values: readonly unknown[] | undefined, key: 
   }
   return true
 }
+// Percent-escapes are plain ASCII, so an encoded blank-rendering character
+// looks fully visible until decoded: decode the URL and refuse when the
+// decoded form carries any blank-rendering character or whitespace, rather
+// than listing escapes for part of the class. A malformed escape is not a
+// URL GitHub issued, so it refuses too; encoded visible text still passes.
+export function githubReceiptUrlVisible(url: string): boolean {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(url)
+  } catch {
+    return false
+  }
+  const blankRendering = new RegExp(GITHUB_RECEIPT_BLANK_RENDERING.source, "u")
+  return !/\s/u.test(decoded) && !blankRendering.test(decoded)
+}
 export function githubReceiptMutation(receipt: {
   readonly id: unknown; readonly number?: unknown; readonly html_url?: unknown
   readonly assignees?: readonly unknown[]; readonly labels?: readonly unknown[]
@@ -271,7 +286,7 @@ export function githubReceiptMutation(receipt: {
     && (receipt.number === undefined || (Number.isSafeInteger(receipt.number) && (receipt.number as number) > 0))
     && (receipt.html_url === undefined
       || (githubReceiptExactId(receipt.html_url) === receipt.html_url && !/\s/u.test(receipt.html_url as string)
-        && !/%(?:c2%ad|e1%a0%8e|e2%80%8[bcdef]|e2%80%a[abcd]|e2%81%a0|ef%bb%bf|ef%b8%8[0-9a-f])/iu.test(receipt.html_url as string)
+        && githubReceiptUrlVisible(receipt.html_url as string)
         && (receipt.html_url as string).startsWith("https://github.com/")))
     && githubReceiptNames(receipt.assignees, "login")
     && githubReceiptNames(receipt.labels, "name")
