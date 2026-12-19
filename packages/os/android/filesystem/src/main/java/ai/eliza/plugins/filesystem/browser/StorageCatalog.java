@@ -136,7 +136,7 @@ public final class StorageCatalog {
   // Documents are a set of types, so the newest rows of other types never crowd them out.
   if(documents){StringBuilder in=new StringBuilder();for(int i=0;i<DOCUMENT_TYPES.length;i++){in.append(i==0?"?":",?");args.add(DOCUMENT_TYPES[i]);}clauses.add(MediaStore.MediaColumns.MIME_TYPE+" IN ("+in+")");}
   if(text!=null)for(String word:text.toLowerCase(java.util.Locale.ROOT).split("[^\\p{L}\\p{N}]+"))if(!word.isEmpty()){clauses.add("LOWER("+MediaStore.MediaColumns.DISPLAY_NAME+") LIKE ? ESCAPE '\\'");args.add("%"+word.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%");}
-  if(mimePrefix!=null&&!mimePrefix.isEmpty()){clauses.add(MediaStore.MediaColumns.MIME_TYPE+" LIKE ?");args.add(mimePrefix.replace("%","")+"%");}
+  if(mimePrefix!=null&&!mimePrefix.isEmpty()){clauses.add(MediaStore.MediaColumns.MIME_TYPE+" LIKE ? ESCAPE '\\'");args.add(mimePrefix.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%");}
   if(folder!=null&&!folder.isEmpty()){clauses.add(MediaStore.MediaColumns.RELATIVE_PATH+" LIKE ? ESCAPE '\\'");args.add(folder.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"/%");}
   if(from>0){clauses.add(MediaStore.MediaColumns.DATE_MODIFIED+" >= ?");args.add(String.valueOf(from/1000));}
   if(to>0){clauses.add(MediaStore.MediaColumns.DATE_MODIFIED+" <= ?");args.add(String.valueOf(to/1000));}
@@ -162,7 +162,7 @@ public final class StorageCatalog {
     boolean listed=out.length()<limit,first=tally!=null&&group==null;
     if(!listed&&!first)continue;
     JSObject row=new JSObject();row.put("path",folder.isEmpty()?name:folder+"/"+name);row.put("name",name);row.put("directory",false);
-    row.put("mimeType",cursor.isNull(2)?"application/octet-stream":cursor.getString(2));row.put("size",cursor.isNull(3)?0:cursor.getLong(3));row.put("modified",cursor.isNull(4)?0:cursor.getLong(4)*1000);
+    row.put("mimeType",cursor.isNull(2)?"application/octet-stream":cursor.getString(2));row.put("size",cursor.isNull(3)?0:Math.max(0,cursor.getLong(3)));row.put("modified",cursor.isNull(4)?0:cursor.getLong(4)*1000);
     if(listed)out.put(row);
     if(first)tally.folders.put(folder,new Object[]{1,row});
    }
