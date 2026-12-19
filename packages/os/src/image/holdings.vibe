@@ -85,9 +85,9 @@ function defaultNamesPackage(held: LauncherHeld, value: string, packageName: str
 export function frameworkProtections(manifestXml: string): ReadonlyMap<string, Protection> {
   const protections = new Map<string, Protection>()
   for (const [, attributes = ""] of manifestXml.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<permission\s([^>]*?)\/?>/g)) {
-    const name = /android:name="([^"]+)"/.exec(attributes)?.[1]
+    const name = /android:name\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(attributes)?.slice(1).find((value) => value !== undefined)
     if (name === undefined) continue
-    const flags = (/android:protectionLevel="([^"]+)"/.exec(attributes)?.[1] ?? "normal")
+    const flags = ((/android:protectionLevel\s*=\s*(?:"([^"]+)"|'([^']+)')/.exec(attributes)?.slice(1).find((value) => value !== undefined)) ?? "normal")
       .split("|")
       .map((flag) => flag.trim())
       .filter(Boolean)
