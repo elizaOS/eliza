@@ -5,7 +5,7 @@ import * as Actions from "../../gen/calendar__screen__actions.effect.vibe"
 import type { Action, Screen } from "../../gen/calendar__screen__actions.ts"
 import type { Named } from "../../gen/calendar__screen__sharing.ts"
 import { namedChangeAllowed, rangeAdmitted, rangeOutcome, said, shareOffered } from "../../gen/calendar__screen__sharing.effect.vibe"
-import { CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, executeNamedCalendarRead, NamedReadUnavailable, type NamedCalendarReadContext, type NamedCalendarReadProvider } from "../client/named-read.vibe"
+import { CALENDAR_CAPABILITY, CALENDAR_NAMED_READ_CAPABILITY, executeNamedCalendarRead, NamedReadUnavailable, sameEventTitle, titleContainsName, type NamedCalendarReadContext, type NamedCalendarReadProvider } from "../client/named-read.vibe"
 import type { CalendarOperation } from "./operations.vibe"
 import type { ShownRow } from "./rows.vibe"
 import type { CalendarObject } from "./subject.vibe"
@@ -70,13 +70,11 @@ export function targetOf(open: CalendarObject | undefined): Target | undefined {
 }
 
 export function foldedIncludes(title: string, name: string): boolean {
-  const fold = (text: string) => text.normalize("NFKC").toLowerCase().trim()
-  return fold(title).includes(fold(name))
+  return titleContainsName(title, name)
 }
 
 export function sameTitle(title: string, name: string): boolean {
-  const fold = (text: string) => text.normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase()
-  return fold(title) !== "" && fold(title) === fold(name)
+  return sameEventTitle(title, name)
 }
 
 export function actOf(op: CalendarOperation): Action | undefined {
