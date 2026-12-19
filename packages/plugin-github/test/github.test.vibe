@@ -186,6 +186,43 @@ describe(`List pull requests and triage notifications under the selected account
       ],
     }))
   })
+
+  it.effect(`A repository named by its clone address lists the same pull requests, and a look-alike host names none (spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "open" }],
+    }))
+    const runtime = try ownerRuntime()
+    const owner = turn("00000000-0000-4000-8000-000000000030", "list pull requests")
+    const named = ["git@github.com:octo/projects.git", "ssh://git@github.com/octo/projects.git", "https://www.github.com/octo/projects", "ssh://git@github.com:22/octo/projects.git", "ssh://git@ssh.github.com:443/octo/projects.git", "git@ssh.github.com:octo/projects.git", "git@github.com.evil.example:octo/projects", "https://github.com.evil.example/octo/projects", "ssh://git@ssh.github.com.evil.example:443/octo/projects.git", "git@ssh.github.com.evil.example:octo/projects"]
+    const results: { repo: string; success: boolean | undefined }[] = []
+    for (const repo of named) {
+      const result = try run(runtime, owner, { parameters: { action: "pr_list", repo } }, api.layer)
+      results.push({ repo, success: result.success })
+    }
+    try Effect.try(() => assert.deepStrictEqual({ results, pulls: api.sent.filter(entry => entry.url.includes("/pulls")).map(entry => entry.url) }, {
+      results: [
+        { repo: "git@github.com:octo/projects.git", success: true },
+        { repo: "ssh://git@github.com/octo/projects.git", success: true },
+        { repo: "https://www.github.com/octo/projects", success: true },
+        { repo: "ssh://git@github.com:22/octo/projects.git", success: true },
+        { repo: "ssh://git@ssh.github.com:443/octo/projects.git", success: true },
+        { repo: "git@ssh.github.com:octo/projects.git", success: true },
+        { repo: "git@github.com.evil.example:octo/projects", success: false },
+        { repo: "https://github.com.evil.example/octo/projects", success: false },
+        { repo: "ssh://git@ssh.github.com.evil.example:443/octo/projects.git", success: false },
+        { repo: "git@ssh.github.com.evil.example:octo/projects", success: false },
+      ],
+      pulls: [
+        "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
+        "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
+        "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
+        "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
+        "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
+        "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
+      ],
+    }))
+  })
 })
 
 describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
