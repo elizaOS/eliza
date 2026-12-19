@@ -104,7 +104,7 @@ export function canSearchInBrowser(options?: SearchOptions): boolean {
   return Object.entries(options).every(
     ([name, value]) =>
       value === undefined ||
-      name === "limit" ||
+      (name === "limit" && typeof value === "number" && Number.isSafeInteger(value) && value >= 0) ||
       name === "includeAnswer" ||
       (name === "offset" && value === 0) ||
       ((name === "type" || name === "topic") && value === "general") ||

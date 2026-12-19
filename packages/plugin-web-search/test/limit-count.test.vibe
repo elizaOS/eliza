@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { canSearchInBrowser } from "../src/browser-search.vibe"
+
+it("a browser search limit must be a whole count, so a negative or non-finite limit never reaches the result slice", () => {
+  assert.strictEqual(canSearchInBrowser({ limit: -1 }), false)
+  assert.strictEqual(canSearchInBrowser({ limit: Number.NaN }), false)
+  assert.strictEqual(canSearchInBrowser({ limit: 2.9 }), false)
+  assert.strictEqual(canSearchInBrowser({ limit: Number.POSITIVE_INFINITY }), false)
+  assert.strictEqual(canSearchInBrowser({ limit: 0 }), true)
+  assert.strictEqual(canSearchInBrowser({ limit: 5 }), true)
+  assert.strictEqual(canSearchInBrowser({}), true)
+  assert.strictEqual(canSearchInBrowser(undefined), true)
+})
