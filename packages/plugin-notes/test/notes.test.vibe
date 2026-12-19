@@ -9,7 +9,7 @@ import { notesDeviceFamily } from "../src/device-proposals.vibe"
 import {
   createNotesClient, noteScheduleText, recordNoteOriginFor, authoredNoteText, noteShareText, parseNoteFormat, decodeNotesOrganizeOperation, findNoteFolder, isNotesOrganizeType, notesOrganizeContextAllowed, notesOrganizeOffered, notesOrganizeRunsDirectly, readNoteFolders, noteLimits, type NotesOrganizeType, NotesReadRefused, selectedNotes, StoredDocument, type NotesAuthority, type NotesClaim, type NotesOwner, type NotesReadOperation, type NotesReadPorts, type NotesTarget, type StickyNote,
 } from "@elizaos/plugin-notes-client"
-import { notesCollection, notesServiceClass, type NotesFailure, type NotesHost, type VerifyRecordingCleanup } from "../src/service.vibe"
+import { notesCollection, notesServiceClass, readSavedNotes, type NotesFailure, type NotesHost, type VerifyRecordingCleanup } from "../src/service.vibe"
 import type { NotesStorage } from "../src/store.vibe"
 
 const day = 86_400_000
@@ -1248,4 +1248,19 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter" }),
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
+})
+
+it.effect('A saved Notes document past the import bound is refused instead of being read without limit (spec/notes/records.md, "A saved Notes document is imported once, exactly, and never over the collection")', effect () => {
+  provide NodeServices.layer {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const root = try files.makeTempDirectoryScoped({ prefix: "saved-notes-" })
+    const file = path.join(root, "state.json")
+    try files.writeFileString(file, "x".repeat(64))
+    const refused = tryPromise(() => readSavedNotes(file, 16)) catch (error) => error
+    assert.isTrue(refused instanceof Error)
+    const kept = try tryPromise(() => readSavedNotes(file, 64))
+    assert.equal(kept?.raw.length, 64)
+    assert.equal(try tryPromise(() => readSavedNotes(path.join(root, "absent.json"), 16)), undefined)
+  }
 })

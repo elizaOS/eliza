@@ -14,7 +14,7 @@ import type { NotesSnapshot, NotesTrashRecordingCleanup, StickyNote } from "@eli
 
 module edge {
   import { createHash, randomUUID } from "node:crypto"
-  import { readFile } from "node:fs/promises"
+  import { open } from "node:fs/promises"
   import { join } from "node:path"
   /** @throws {never} */
   export function sourceHash(parts: readonly string[]): string {
@@ -25,15 +25,29 @@ module edge {
     return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(agentId) ? join(stateDirectory, "notes", "agents", agentId, "state.json") : undefined
   }
   /** @throws {never} */
-  export async function readSavedNotes(file: string): Promise<{ raw: string; digest: string } | undefined> {
-    let raw: string
+  export const savedNotesFileLimit = 16 * 1024 * 1024
+  export async function readSavedNotes(file: string, limit: number = savedNotesFileLimit): Promise<{ raw: string; digest: string } | undefined> {
+    let handle: Awaited<ReturnType<typeof open>>
     try {
-      raw = await readFile(file, "utf8")
+      handle = await open(file, "r")
     } catch (error) {
       if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") return undefined
       throw error
     }
-    return { raw, digest: createHash("sha256").update(raw).digest("hex") }
+    try {
+      const buffer = Buffer.alloc(limit + 1)
+      let filled = 0
+      while (filled < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, filled)
+        if (bytesRead === 0) break
+        filled += bytesRead
+      }
+      if (filled > limit) throw new Error("The saved Notes document is too large to import; nothing was imported.")
+      const raw = buffer.subarray(0, filled).toString("utf8")
+      return { raw, digest: createHash("sha256").update(buffer.subarray(0, filled)).digest("hex") }
+    } finally {
+      await handle.close()
+    }
   }
   /** @throws {never} */
   export function newUuid(): string {
@@ -45,8 +59,10 @@ module edge {
     return Number.isNaN(at.getTime()) ? undefined : at.toISOString()
   }
 }
-import { isoOf, newUuid, savedNotesFile, readSavedNotes, sourceHash } from edge
+import { isoOf, newUuid, savedNotesFile, readSavedNotes, savedNotesFileLimit, sourceHash } from edge
 import { runNotesEffect as run } from "@elizaos/plugin-notes-client"
+
+export { readSavedNotes, savedNotesFileLimit }
 
 const notesServiceType = notesService.instance.key
 
