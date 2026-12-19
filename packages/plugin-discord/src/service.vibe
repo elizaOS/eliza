@@ -683,9 +683,12 @@ function wrapDiscordGuildBackend(guild: Guild): ManageableGuildBackend {
   }
 }
 
-export function boundedConnectorLimit(limit: number | undefined, fallback: number, max: number): number {
-  const requested = limit === undefined || Number.isNaN(limit) ? fallback : limit
-  return Math.max(1, Math.min(requested, max))
+export function boundedConnectorLimit(limit: number | null | undefined, fallback: number, max: number): number {
+  // JSON-shaped callers encode "no limit given" as null as well as omitting it;
+  // both read as the fallback, as the old `??` clamp did. Flooring keeps a
+  // fractional limit from reaching the Discord fetch as a non-integer.
+  const requested = limit === undefined || limit === null || Number.isNaN(limit) ? fallback : limit
+  return Math.max(1, Math.min(Math.floor(requested), max))
 }
 
 export class DiscordService extends Service {

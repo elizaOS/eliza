@@ -7,4 +7,7 @@ it("boundedConnectorLimit reads a NaN limit as the default instead of widening t
   assert.strictEqual(boundedConnectorLimit(undefined, 10, 25), 10)
   assert.strictEqual(boundedConnectorLimit(999, 10, 25), 25)
   assert.strictEqual(boundedConnectorLimit(0, 10, 25), 1)
+  assert.strictEqual(boundedConnectorLimit(null, 20, 50), 20)
+  assert.strictEqual(boundedConnectorLimit(null, 10, 25), 10)
+  assert.strictEqual(boundedConnectorLimit(10.5, 10, 25), 10)
 })
