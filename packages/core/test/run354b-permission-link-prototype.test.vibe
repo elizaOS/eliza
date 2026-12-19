@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { getMacPermissionDeepLink } from "../src/utils/permission-deep-links.vibe"
+
+it("No permission link opens from an inherited property", () => {
+  assert.strictEqual(getMacPermissionDeepLink("constructor" as never), "x-apple.systempreferences:com.apple.preference.security?Privacy")
+  assert.strictEqual(getMacPermissionDeepLink("camera"), "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")
+})
