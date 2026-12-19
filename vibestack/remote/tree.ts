@@ -67,7 +67,7 @@ const PRUNED = [".turbo", ".spec-cache", "dist", "gen"];
 
 /** Pure. The `git ls-files` flags that keep the walk for `include` out of node_modules and of every PRUNED directory no glob names. */
 export function pruneFlags(include: readonly string[]): string[] {
-  const named = (dir: string) => include.some((glob) => glob.split("/").some((part) => part !== "*" && part !== "**" && path.matchesGlob(dir, part)));
+  const named = (dir: string) => include.some((glob) => glob.split("/")[0] === "**" || glob.split("/").some((part) => part !== "*" && part !== "**" && path.matchesGlob(dir, part)));
   return ["-x", "node_modules", ...PRUNED.filter((dir) => !named(dir)).flatMap((dir) => ["-x", `${dir}/`])];
 }
 
