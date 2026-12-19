@@ -41,9 +41,15 @@ function mmsPartsSummary(result: MmsSendResult): MessageParts {
   return { expectedParts: 1, appliedParts, rejectedParts, providerAccepted }
 }
 
+function visibleBody(body: string): string {
+  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+  return body.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+}
+
 effect function sendAuthorizedMessage<R>(
   kind: NativeMessageKind,
   confirmedExactContent: boolean,
+  body: string,
   device: MessagesClient,
   dispatch: () => Promise<R>,
   summarize: (result: R) => MessageParts,
@@ -52,6 +58,13 @@ effect function sendAuthorizedMessage<R>(
   const authority = messageAuthorityFromStatus(status, confirmedExactContent)
   if (!maySendNativeMessage(authority, kind)) {
     throw new NativeMessageSendRefused({ kind, authority })
+  }
+  // The confirmed bytes must be the sent bytes: a body whose invisible
+  // characters (or edge whitespace) cleaning would change or empty was not
+  // confirmed as the text it would actually send, so refuse it for re-review
+  // instead of rewriting it after confirmation.
+  if (visibleBody(body) !== body) {
+    throw new NativeMessageSendRefused({ kind, authority: { ...authority, confirmedExactContent: false } })
   }
   const result = try tryPromise(dispatch)
   const parts = summarize(result)
@@ -62,14 +75,14 @@ export effect function sendNativeSms(
   input: { readonly review: DirectSmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
   device: MessagesClient = messagesClient(),
 ) {
-  return try sendAuthorizedMessage("NativeSms", input.confirmedExactContent, device, () => device.sendSms(input.review, input.operationId), smsPartsSummary)
+  return try sendAuthorizedMessage("NativeSms", input.confirmedExactContent, input.review.body, device, () => device.sendSms(input.review, input.operationId), smsPartsSummary)
 }
 
 export effect function sendNativeMms(
   input: { readonly review: MmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
   device: MessagesClient = messagesClient(),
 ) {
-  return try sendAuthorizedMessage("NativeMms", input.confirmedExactContent, device, () => device.sendMms(input.review, input.operationId), mmsPartsSummary)
+  return try sendAuthorizedMessage("NativeMms", input.confirmedExactContent, input.review.body, device, () => device.sendMms(input.review, input.operationId), mmsPartsSummary)
 }
 
 export effect function inspectSmsSendStatus(

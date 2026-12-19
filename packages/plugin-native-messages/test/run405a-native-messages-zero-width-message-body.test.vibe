@@ -1,0 +1,53 @@
+import { assert, describe, it } from "@effect/vitest"
+import { NativeMessageSendRefused, sendNativeMms, sendNativeSms } from "../src/index.vibe"
+
+const deviceWith = (sent: unknown[]) => ({
+  status: async () => ({
+    smsCapable: true,
+    permissions: { sms: "granted", sendSms: "granted", phoneState: "granted" },
+    roles: { sms: { held: true } },
+  }),
+  sendSms: async (review: unknown) => { sent.push(review); return { status: "sent", parts: [{ sent: "success" }] } },
+  sendMms: async (review: unknown) => { sent.push(review); return { status: "sent" } },
+})
+
+describe("native-messages zero-width message body", () => {
+  it.effect("refuses a body whose invisible characters would change the confirmed text, on SMS and MMS", effect () => {
+    const sent: unknown[] = []
+    const device = deviceWith(sent)
+    const sms = sendNativeSms({
+      review: { recipients: ["+14155550101"], body: "Hel\u200b\u2066\u2069\u206a\ufe0flo there", subscriptionId: 1 },
+      operationId: "op-1", confirmedExactContent: true,
+    } as never, device as never) catch (error) =>
+      error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+    const allInvisible = sendNativeSms({
+      review: { recipients: ["+14155550101"], body: "\u200b\u2060", subscriptionId: 1 },
+      operationId: "op-2", confirmedExactContent: true,
+    } as never, device as never) catch (error) =>
+      error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+    const mms = sendNativeMms({
+      review: { recipients: ["+14155550101"], body: "Pho\u200bto", attachments: [], subscriptionId: 1 },
+      operationId: "op-3", confirmedExactContent: true,
+    } as never, device as never) catch (error) =>
+      error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(sms, "NativeSms")
+      assert.strictEqual(allInvisible, "NativeSms")
+      assert.strictEqual(mms, "NativeMms")
+      assert.strictEqual(sent.length, 0)
+    })
+  })
+
+  it.effect("sends a clean body byte-for-byte, ZWJ sequences included", effect () => {
+    const sent: unknown[] = []
+    const device = deviceWith(sent)
+    try sendNativeSms({
+      review: { recipients: ["+14155550101"], body: "Family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} says hello", subscriptionId: 1 },
+      operationId: "op-4", confirmedExactContent: true,
+    } as never, device as never)
+    try Effect.try(() => {
+      const review = sent[0] as { body: string }
+      assert.strictEqual(review.body, "Family \u{1f468}\u200d\u{1f469}\u200d\u{1f467} says hello")
+    })
+  })
+})
