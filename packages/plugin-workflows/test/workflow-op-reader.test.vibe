@@ -1,0 +1,35 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, describe, it } from "@effect/vitest"
+import { readWorkflowOp } from "../src/agent.vibe"
+
+describe("One reader for a workflow operation, however it is spelled", () => {
+  it("reads the canonical operations", () => {
+    assert.deepStrictEqual(
+      ["list", "search", "get", "create", "modify", "rename", "activate", "deactivate", "remove", "restore_removed", "run", "dossier", "cancel_run", "executions", "revisions", "restore", "eval_samples"].map(readWorkflowOp),
+      ["list", "search", "get", "create", "modify", "rename", "activate", "deactivate", "remove", "restore_removed", "run", "dossier", "cancel_run", "executions", "revisions", "restore", "eval_samples"],
+    )
+  })
+
+  it("reads the words a model writes for them", () => {
+    assert.deepStrictEqual(
+      ["find", "show", "add", "edit", "update", "enable", "turn on", "disable", "turn off", "delete", "archive", "undelete", "execute", "trigger", "briefing", "cancel", "runs", "history", "versions", "revert", "evals"].map(readWorkflowOp),
+      ["search", "get", "create", "modify", "modify", "activate", "activate", "deactivate", "deactivate", "remove", "remove", "restore_removed", "run", "run", "dossier", "cancel_run", "executions", "executions", "revisions", "restore", "eval_samples"],
+    )
+  })
+
+  it("folds case, padding, separators and fullwidth spellings", () => {
+    assert.deepStrictEqual(
+      ["List", " LIST ", "restore removed", "restore-removed", "cancel run", "eval-samples", "\uFF4C\uFF49\uFF53\uFF54"].map(readWorkflowOp),
+      ["list", "list", "restore_removed", "restore_removed", "cancel_run", "eval_samples", "list"],
+    )
+  })
+
+  it("keeps restore and restore_removed apart, and refuses what names no operation", () => {
+    assert.strictEqual(readWorkflowOp("restore"), "restore")
+    assert.strictEqual(readWorkflowOp("restore removed"), "restore_removed")
+    assert.strictEqual(readWorkflowOp("frobnicate"), undefined)
+    assert.strictEqual(readWorkflowOp(""), undefined)
+    assert.strictEqual(readWorkflowOp(undefined), undefined)
+    assert.strictEqual(readWorkflowOp(7), undefined)
+  })
+})
