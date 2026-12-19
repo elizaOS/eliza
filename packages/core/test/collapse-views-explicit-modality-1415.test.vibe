@@ -1,0 +1,19 @@
+// spec/core/views.md, "Story: Deliver a completed action to the intended view"
+import { assert, it } from "@effect/vitest"
+import { collapseViewDeclarations } from "../src/views/declarations.vibe"
+
+it("collapsing views prefers the declaration that offers gui, not the one labelled gui (spec/core/views.md, \"Story: Deliver a completed action to the intended view\")", () => {
+  const labelledGui = collapseViewDeclarations([
+    { id: "chat", label: "Chat TUI", viewType: "tui", modalities: ["tui"] },
+    { id: "chat", label: "Chat GUI", viewType: "gui", modalities: ["tui"] },
+  ])
+  assert.strictEqual(labelledGui[0]?.label, "Chat TUI")
+  assert.deepStrictEqual(labelledGui[0]?.modalities, ["tui"])
+
+  const offersGui = collapseViewDeclarations([
+    { id: "chat", label: "Chat TUI", viewType: "tui", modalities: ["tui"] },
+    { id: "chat", label: "Chat GUI", viewType: "tui", modalities: ["gui"] },
+  ])
+  assert.strictEqual(offersGui[0]?.label, "Chat GUI")
+  assert.deepStrictEqual(offersGui[0]?.modalities, ["gui", "tui"])
+})
