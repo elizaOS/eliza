@@ -1,0 +1,14 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { resolveEntityAliasRefs } from "../src/runtime/tool-arg-aliases.vibe"
+
+it("resolves an entity alias used as an argument key, not only as a value", () => {
+  const ownerId = "123e4567-e89b-12d3-a456-426614174000"
+  const resolved = resolveEntityAliasRefs(
+    { ELIZA_ADMIN_ENTITY_ID: ownerId },
+    { "[REDACTED:ELIZA_ADMIN_ENTITY_ID]": "owner", nested: { target: "[REDACTED:ELIZA_ADMIN_ENTITY_ID]" } },
+  )
+  assert.strictEqual(resolved[ownerId], "owner")
+  assert.isUndefined(resolved["[REDACTED:ELIZA_ADMIN_ENTITY_ID]"])
+  assert.deepStrictEqual(resolved.nested, { target: ownerId })
+})
