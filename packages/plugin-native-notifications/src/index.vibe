@@ -81,6 +81,12 @@ export effect function listMirroredNotifications(
     return { outcome: "MirrorRows", items: own.map((row) => project(row, previewsEnabled)), scope: listed.scope, totalRows: own.length }
   }
   const outcome = mirrorListOutcome(noticeFenceFromStatus(status, context), listed.items.length)
+  if (outcome === "MirrorOverLimit") {
+    const own = listed.items.filter((row) => row.source === "own")
+    if (own.length > 0 && own.length <= 100) {
+      return { outcome: "MirrorRows", items: own.map((row) => project(row, previewsEnabled)), scope: listed.scope, totalRows: own.length }
+    }
+  }
   if (outcome !== "MirrorRows") {
     return { outcome, items: [], scope: listed.scope, totalRows: listed.items.length }
   }

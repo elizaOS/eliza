@@ -186,6 +186,9 @@ it.effect('Own notices stay listable and actionable while the cross-app mirror i
   const unavailableOwnOpened = try actOnMirroredNotification({ row: own, action: "open", context: { unlocked: true, foreground: true } }, unavailable.client)
   const lockedListed = try listMirroredNotifications({ unlocked: false, foreground: true }, unavailable.client)
 
+  const healthyOverLimit = createFakeNotificationsBridge({ rows: [own, ...Array.from({ length: 100 }, (_, idx) => makeRow(idx + 2))] })
+  const healthyOverLimitListed = try listMirroredNotifications({ unlocked: true, foreground: true }, healthyOverLimit.client)
+
   try equal({
     pausedOutcome: pausedListed.outcome,
     pausedTitles: pausedListed.items.map((item) => item.title),
@@ -200,6 +203,9 @@ it.effect('Own notices stay listable and actionable while the cross-app mirror i
     lockedOutcome: lockedListed.outcome,
     lockedItems: lockedListed.items.length,
     unavailableCalls: unavailable.calls,
+    healthyOverLimitOutcome: healthyOverLimitListed.outcome,
+    healthyOverLimitTitles: healthyOverLimitListed.items.map((item) => item.title),
+    healthyOverLimitTotalRows: healthyOverLimitListed.totalRows,
   }, {
     pausedOutcome: "MirrorRows",
     pausedTitles: ["Agent done"],
@@ -214,5 +220,8 @@ it.effect('Own notices stay listable and actionable while the cross-app mirror i
     lockedOutcome: "MirrorWithheld",
     lockedItems: 0,
     unavailableCalls: { list: 1, open: 1, dismiss: 0 },
+    healthyOverLimitOutcome: "MirrorRows",
+    healthyOverLimitTitles: ["Agent done"],
+    healthyOverLimitTotalRows: 1,
   })
 })
