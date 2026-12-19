@@ -266,6 +266,7 @@ import {
   mineCandidatePaths,
   orderAdmissionQueue,
   parseCompletionEnvelope,
+  pollSessionsBatched,
   preparePiProviderRoute,
   readOutputArtifactSlice,
   registerBuiltApp,
@@ -2160,5 +2161,16 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok((detail.text ?? "").includes("criteria ("), "detail lookup by taskId shows the archived task criteria instead of reporting no match")
     assert.ok((sessionDetail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by sessionId shows the archived task goal")
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
+  })
+})
+
+it.effect('Session polling reads at least once however its round bound is spelled (spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets")', effect () => {
+  let reads = 0
+  const read = (id: string) => effect { reads += 1; return { id, done: reads >= 2 } }
+  const nanRounds = try pollSessionsBatched(["sess-1"], read, (state) => state.done, Number.NaN, 0)
+  const zeroRounds = try pollSessionsBatched(["sess-1"], (id) => effect { return { id, done: true } }, (state) => state.done, 0, 0)
+  try Effect.try(() => {
+    assert.deepStrictEqual(nanRounds, [{ id: "sess-1", done: true }])
+    assert.deepStrictEqual(zeroRounds, [{ id: "sess-1", done: true }])
   })
 })
