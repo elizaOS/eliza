@@ -1,0 +1,36 @@
+// spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply"
+import { assert, it } from "@effect/vitest"
+import {
+  listEnabledIMessageAccounts,
+  listIMessageAccountIds,
+  resolveDefaultIMessageAccountId,
+  resolveIMessageAccount,
+  resolveIMessageGroupConfig,
+} from "../src/accounts.vibe"
+
+const runtime = {
+  character: {
+    settings: {
+      imessage: {
+        accounts: {
+          Work: { name: "Work phone", groups: { " chat-1 ": { requireMention: true } } },
+          " work ": { name: "Duplicate" },
+          Default: { name: "Main" },
+          "   ": { name: "Blank" },
+        },
+      },
+    },
+  },
+  getSetting: () => undefined,
+} as never
+
+it.effect("account ids are listed once under the normalized id their config is resolved by (spec/imessage/index.md, \"iMessage direct and group access differ, and passive connectors send no automatic reply\")", () => effect {
+  assert.deepStrictEqual(listIMessageAccountIds(runtime), ["default", "work"])
+  assert.strictEqual(resolveDefaultIMessageAccountId(runtime), "default")
+  assert.strictEqual(listEnabledIMessageAccounts(runtime).length, 2)
+  assert.strictEqual(resolveIMessageAccount(runtime, " WORK ").accountId, "work")
+  assert.strictEqual(resolveIMessageAccount(runtime, " WORK ").name, "Work phone")
+  assert.strictEqual(resolveIMessageAccount(runtime, "default").name, "Main")
+  assert.strictEqual(resolveIMessageGroupConfig(runtime, "Work", "chat-1")?.requireMention, true)
+  assert.strictEqual(resolveIMessageGroupConfig(runtime, "work", " chat-1 ")?.requireMention, true)
+})
