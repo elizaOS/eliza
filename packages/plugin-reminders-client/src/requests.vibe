@@ -60,6 +60,8 @@ export function reminderWriteRequest(write: ReminderWrite, key: string): HttpCli
   }
 }
 
+export error RemindersSnapshotRefused { message: string }
+
 export effect function decodeRemindersSnapshot(value: unknown) {
   const snapshot = try Schema.decodeUnknownEffect(RemindersSnapshot)(value)
   const decoded = {
@@ -78,8 +80,9 @@ export effect function decodeRemindersSnapshot(value: unknown) {
   }
   const listIds = decoded.lists.map((list) => list.id)
   const itemIds = decoded.items.map((item) => item.id)
-  if (listIds.some((id) => id === "") || new Set(listIds).size !== listIds.length || itemIds.some((id) => id === "") || new Set(itemIds).size !== itemIds.length) {
-    throw new Error("A reminders snapshot whose ids collide or vanish under normalisation cannot be read faithfully")
+  if (listIds.some((id) => id === "") || new Set(listIds).size !== listIds.length || itemIds.some((id) => id === "") || new Set(itemIds).size !== itemIds.length ||
+      decoded.items.some((item) => item.listId === "" || !listIds.includes(item.listId))) {
+    throw new RemindersSnapshotRefused({ message: "A reminders snapshot whose ids collide or vanish under normalisation cannot be read faithfully" })
   }
   return decoded
 }
