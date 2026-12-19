@@ -13,6 +13,7 @@ import {
   notesListFilterSession,
   notesViewController,
   openSavedNotes,
+  parseNoteFormat,
   planAudioRetention,
   resetFixtureDraft,
   retainFailedSaveDraft,
@@ -248,5 +249,20 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isTrue(mayUploadWindow(win.result, true, true, false))
     assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
+  })
+})
+
+it.effect('parseNoteFormat refuses a format whose data cannot be read instead of throwing (spec/notes/read.md, "Wire and authored content have different boundaries")', () => effect {
+  const data: Record<string, unknown> = {}
+  Object.defineProperty(data, "items", {
+    enumerable: true,
+    get() { throw new Error("unreadable") },
+  })
+  try Effect.try(() => {
+    assert.strictEqual(parseNoteFormat({ kind: "list", data }), undefined)
+    assert.deepStrictEqual(parseNoteFormat({ kind: "list", data: { items: [{ t: "milk", done: false }] } }), {
+      kind: "list",
+      data: { items: [{ t: "milk", done: false }] },
+    })
   })
 })

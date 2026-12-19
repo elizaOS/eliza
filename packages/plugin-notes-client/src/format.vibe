@@ -103,6 +103,14 @@ function copyJson(value: unknown, walk: Walk, depth: number): NoteJson {
 type FormatCheck = { readonly format: NoteFormat } | { readonly field: string; readonly reason: string }
 
 function checkFormat(value: unknown): FormatCheck {
+  try {
+    return checkFormatValue(value)
+  } catch {
+    return { field: "format", reason: "Must be a JSON object." }
+  }
+}
+
+function checkFormatValue(value: unknown): FormatCheck {
   if (typeof value !== "object" || value === null || Array.isArray(value) || !plainObject(value)) return { field: "format", reason: "Must be a JSON object." }
   if (Object.keys(value).some((key) => key !== "kind" && key !== "data")) return { field: "format", reason: "Unsupported field." }
   const kind: unknown = "kind" in value ? value.kind : undefined
