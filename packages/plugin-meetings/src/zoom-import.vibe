@@ -1,4 +1,4 @@
-// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"; spec/meetings/index.md, "The Zoom cloud access token leaves only to Zoom's API authorization header"
 import {
   MEETING_ARTIFACT_SCHEMA_VERSION,
   toWellFormedUnicode,
@@ -122,6 +122,18 @@ function encodeZoomMeetingId(meetingId: string): string {
   return meetingId.startsWith("/") || meetingId.includes("//") ? encodeURIComponent(once) : once
 }
 
+function trustedZoomDownloadUrl(downloadUrl: string, apiBase: string): boolean {
+  const parsed = URL.parse(downloadUrl)
+  if (parsed === null || parsed.username !== "" || parsed.password !== "") return false
+  const api = URL.parse(apiBase)
+  if ((parsed.protocol === "http:" || parsed.protocol === "https:")
+    && (api?.protocol === "http:" || api?.protocol === "https:")
+    && parsed.origin === api.origin) return true
+  const host = parsed.hostname.toLowerCase()
+  return parsed.protocol === "https:"
+    && (host === "zoom.us" || host.endsWith(".zoom.us") || host === "zoomgov.com" || host.endsWith(".zoomgov.com"))
+}
+
 function resolveZoomToken(raw: string | Redacted.Redacted<SecretZoomToken>): Redacted.Redacted<SecretZoomToken> | null {
   if (Redacted.isRedacted(raw)) return raw
   const trimmed = raw.trim()
@@ -165,6 +177,16 @@ export async function importZoomCloudMeeting(input: ZoomCloudImportInput): Promi
     if (!file.download_url) continue
     const format = zoomFileFormat(file)
     if (!format) continue
+    if (!trustedZoomDownloadUrl(file.download_url, apiBase)) {
+      const host = URL.parse(file.download_url)?.hostname
+      throw new ZoomCloudImportError(
+        "invalid_response",
+        host
+          ? `Zoom recording download URL host "${host}" is not a trusted Zoom host; refusing to send the access token there.`
+          : "Zoom recording download URL is not on a trusted Zoom host; refusing to send the access token there.",
+        502,
+      )
+    }
     const remainingBudget = maxTotalBytes - totalBytes
     if (remainingBudget <= 0) {
       tracker.stepMachine(trackKey, { type: "failImport" })

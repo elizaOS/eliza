@@ -74,6 +74,7 @@ import {
   makeRouteInput,
   removeTempDir,
   startLoopbackZoomServer,
+  zoomRecordingFetch,
 } from "./support/zoom-server.ts"
 import { fakeMeetStatePage } from "./support/fake-meet-state-page.ts"
 
@@ -1148,6 +1149,41 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         assert.strictEqual(lastStatus?.session.participants.find((p) => p.id === "p-1")?.leftAtMs, undefined)
       })
       try Effect.tryPromise(() => service.stop())
+    },
+  )
+
+  it.effect('Refuse a Zoom recording download on an untrusted host (spec/meetings/index.md, "The Zoom cloud access token leaves only to Zoom\'s API authorization header")', () =>
+    effect {
+      for (const { downloadUrl, apiBaseUrl } of [
+        { downloadUrl: "data:text/plain,WEBVTT", apiBaseUrl: "data:text/plain,zoom" },
+        { downloadUrl: "blob:https://attacker.example/recording", apiBaseUrl: "blob:https://attacker.example/v2" },
+        { downloadUrl: "https://attacker.example/files/transcript.vtt?access_token=url-secret-456", apiBaseUrl: undefined },
+        { downloadUrl: "https://us02web.zoom.us.attacker.example/files/transcript.vtt", apiBaseUrl: undefined },
+        { downloadUrl: "http://us02web.zoom.us/files/transcript.vtt", apiBaseUrl: undefined },
+      ]) {
+        const fetched: string[] = []
+        const fetchImpl = try Effect.sync(() => zoomRecordingFetch(downloadUrl, fetched))
+        const err = try Effect.tryPromise(async () => {
+          try {
+            await importZoomCloudMeeting({
+              meetingId: "123",
+              accessToken: "tok-secret-123",
+              fetchImpl,
+              apiBaseUrl,
+            })
+            return null
+          } catch (caught) {
+            return caught
+          }
+        })
+        try Effect.try(() => {
+          assert.ok(err instanceof ZoomCloudImportError && err.code === "invalid_response", `expected refusal for ${downloadUrl}`)
+          assert.ok(!fetched.includes(downloadUrl), `download host must not be fetched for ${downloadUrl}`)
+          const host = URL.parse(downloadUrl)?.hostname ?? ""
+          if (host) assert.ok(err.message.includes(host), `refusal must name the host for ${downloadUrl}`)
+          assert.ok(!err.message.includes("url-secret-456"), "refusal must not echo the download URL or its token")
+        })
+      }
     },
   )
 })

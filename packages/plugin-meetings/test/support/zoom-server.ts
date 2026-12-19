@@ -8,6 +8,28 @@ import type { AccessContext } from "@elizaos/core"
 
 export const loopbackFetch: typeof globalThis.fetch = (input, init) => globalThis.fetch(input, init)
 
+export function zoomRecordingFetch(downloadUrl: string, fetched: string[]): typeof globalThis.fetch {
+  return (input) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+    fetched.push(url)
+    if (url.endsWith("/participants?page_size=300")) {
+      return Promise.resolve(Response.json({ participants: [] }))
+    }
+    if (url.endsWith("/past_meetings/123")) {
+      return Promise.resolve(Response.json({ id: "123", topic: "Host Trust" }))
+    }
+    if (url.endsWith("/meetings/123/recordings")) {
+      return Promise.resolve(Response.json({
+        id: "123",
+        recording_files: [
+          { id: "f-vtt", file_type: "TRANSCRIPT", file_extension: "VTT", recording_type: "audio_transcript", download_url: downloadUrl },
+        ],
+      }))
+    }
+    return Promise.resolve(new Response("WEBVTT\n\n", { headers: { "content-type": "text/vtt" } }))
+  }
+}
+
 export function makeRouteInput(input: {
   body?: unknown
   query?: Record<string, string>
