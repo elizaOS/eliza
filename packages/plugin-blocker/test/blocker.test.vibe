@@ -273,6 +273,8 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     return
   }
   const ownerMessage = { entityId: ownerId, roomId, content: { text: "block social.example" } }
+  const paddedOwnerMessage = { entityId: ` ${ownerId} ` as typeof ownerId, roomId, content: { text: "block social.example" } }
+  const blankMessage = { entityId: "   " as typeof ownerId, roomId, content: { text: "block social.example" } }
   const guestMessage = { entityId: guestId, roomId, content: { text: "block social.example" } }
   const emptyState = { values: {}, data: {}, text: "" }
 
@@ -287,6 +289,16 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     parameters: { blockKind: "website_block" },
   }))
   const statusAfter = try tryPromise(() => statusProvider.get(runtime, ownerMessage, emptyState))
+  const blankRefused = try tryPromise(() => enableAction.handler(runtime, blankMessage, emptyState, {
+    parameters: { blockKind: "website_block", targets: ["Social.Example"], durationMinutes: 15 },
+  }))
+  const paddedEnabledResult = try tryPromise(() => enableAction.handler(runtime, paddedOwnerMessage, emptyState, {
+    parameters: { blockKind: "website_block", targets: ["Social.Example"], durationMinutes: 15 },
+  }))
+  const paddedStatus = try tryPromise(() => statusProvider.get(runtime, ownerMessage, emptyState))
+  const paddedClearedResult = try tryPromise(() => clearAction.handler(runtime, paddedOwnerMessage, emptyState, {
+    parameters: { blockKind: "website_block" },
+  }))
 
   try Effect.try(() => {
     assert.strictEqual(defaultBlockerPlugin, blockerPlugin)
@@ -303,5 +315,9 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     assert.strictEqual(clearedResult?.success, true)
     assert.ok((clearedResult?.effectReceipts?.length ?? 0) === 1)
     assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
+    assert.strictEqual(blankRefused?.success, false)
+    assert.strictEqual(paddedEnabledResult?.success, true)
+    assert.strictEqual(paddedStatus.values?.websitePhase, "Blocking")
+    assert.strictEqual(paddedClearedResult?.success, true)
   })
 })
