@@ -100,6 +100,7 @@ function scopeBody(scope?: DriveScopeContext): Readonly<Record<string, unknown>>
 
 function parseOptionalNumber(value: number | string | null | undefined): number | null {
   if (value === null || value === undefined) return null
+  if (typeof value === "string" && value.trim() === "") return null
   const num = typeof value === "number" ? value : Number(value)
   return Number.isFinite(num) ? num : null
 }
