@@ -201,7 +201,14 @@ export function resampleLinear(
   fromRate: number,
   toRate: number,
 ): Float32Array {
-  if (samples.length === 0 || fromRate <= 0 || toRate <= 0 || fromRate === toRate) {
+  if (
+    samples.length === 0
+    || !Number.isFinite(fromRate)
+    || !Number.isFinite(toRate)
+    || fromRate <= 0
+    || toRate <= 0
+    || fromRate === toRate
+  ) {
     return samples
   }
   const ratio = fromRate / toRate
