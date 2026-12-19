@@ -1,0 +1,60 @@
+// spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"
+import { assert, describe, it } from "@effect/vitest"
+import { isStoreBuildVariant, readPtySessionKind, readPtyTier } from "../src/choice-words.vibe"
+
+describe("One reader for the choice words a PTY session is asked with", () => {
+  it("reads a session kind however it is written", () => {
+    assert.strictEqual(readPtySessionKind("eliza-code"), "eliza-code")
+    assert.strictEqual(readPtySessionKind("eliza_code"), "eliza-code")
+    assert.strictEqual(readPtySessionKind("eliza code"), "eliza-code")
+    assert.strictEqual(readPtySessionKind("elizaCode"), "eliza-code")
+    assert.strictEqual(readPtySessionKind("Claude"), "claude")
+    assert.strictEqual(readPtySessionKind(" claude "), "claude")
+    assert.strictEqual(readPtySessionKind("\"codex\""), "codex")
+    assert.strictEqual(readPtySessionKind("ｃｏｄｅｘ"), "codex")
+    assert.strictEqual(readPtySessionKind("cla\u200bude"), "claude")
+    assert.strictEqual(readPtySessionKind("CODEX"), "codex")
+    // A word naming no session kind, a negated word and a bare synonym
+    // name nothing, so the request is refused as before.
+    assert.strictEqual(readPtySessionKind(undefined), null)
+    assert.strictEqual(readPtySessionKind(""), null)
+    assert.strictEqual(readPtySessionKind("gemini"), null)
+    assert.strictEqual(readPtySessionKind("not_claude"), null)
+    assert.strictEqual(readPtySessionKind("code"), null)
+    assert.strictEqual(readPtySessionKind("constructor"), null)
+    assert.strictEqual(readPtySessionKind(3), null)
+  })
+
+  it("reads a tier however it is written", () => {
+    assert.strictEqual(readPtyTier("smart"), "smart")
+    assert.strictEqual(readPtyTier("Smart"), "smart")
+    assert.strictEqual(readPtyTier(" smart "), "smart")
+    assert.strictEqual(readPtyTier("smart."), "smart")
+    assert.strictEqual(readPtyTier("ｓｍａｒｔ"), "smart")
+    assert.strictEqual(readPtyTier("fast"), "fast")
+    assert.strictEqual(readPtyTier("FAST"), "fast")
+    // A word naming no tier names nothing, so the fast fallback
+    // applies exactly as before.
+    assert.strictEqual(readPtyTier(undefined), null)
+    assert.strictEqual(readPtyTier(""), null)
+    assert.strictEqual(readPtyTier("slow"), null)
+    assert.strictEqual(readPtyTier("not_smart"), null)
+    assert.strictEqual(readPtyTier("constructor"), null)
+    assert.strictEqual(readPtyTier(3), null)
+  })
+
+  it("reads the store build variant however it is written", () => {
+    assert.strictEqual(isStoreBuildVariant("store"), true)
+    assert.strictEqual(isStoreBuildVariant("Store"), true)
+    assert.strictEqual(isStoreBuildVariant(" store "), true)
+    assert.strictEqual(isStoreBuildVariant("store."), true)
+    assert.strictEqual(isStoreBuildVariant("ｓｔｏｒｅ"), true)
+    // Any other variant is not the store build, as before.
+    assert.strictEqual(isStoreBuildVariant(undefined), false)
+    assert.strictEqual(isStoreBuildVariant(""), false)
+    assert.strictEqual(isStoreBuildVariant("dev"), false)
+    assert.strictEqual(isStoreBuildVariant("not_store"), false)
+    assert.strictEqual(isStoreBuildVariant("storefront"), false)
+    assert.strictEqual(isStoreBuildVariant(3), false)
+  })
+})

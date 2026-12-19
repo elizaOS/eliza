@@ -1,0 +1,75 @@
+// spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"
+//
+// One reader for the choice words a PTY session is asked with. The
+// session kind ("eliza-code", "claude", "codex") was matched against
+// exact spellings only, the tier fell back to "fast" unless it was
+// spelled exactly "smart", and the build variant was recognised as
+// the store build only after trimming and lower-casing, so a kind
+// named "Claude", "eliza_code" or " eliza-code " was refused as
+// unsupported, a tier named "Smart" silently ran the fast model, and
+// a variant named "store." was not read as the store build that
+// disables interactive sessions. Words are folded for case,
+// camel-case humps, padding, separators, trailing stops and
+// fullwidth spellings before the table lookup; invisible characters
+// neither hide a word nor invent one. Only a word naming a known
+// choice reads as that choice: an unknown or negated word still
+// names nothing and is refused or falls back exactly as before, and
+// no synonym is widened into a choice. The enable flags and the
+// launcher Cloud authority are untouched and keep their exact
+// readings.
+
+export const PTY_SESSION_KINDS = ["eliza-code", "claude", "codex"] as const
+
+export type PtySessionKind = (typeof PTY_SESSION_KINDS)[number]
+
+export const PTY_TIERS = ["fast", "smart"] as const
+
+export type PtyTier = (typeof PTY_TIERS)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldPtyWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+// One table per choice family, keyed by the folded spelling of every
+// word in it: "eliza-code", "eliza_code", "eliza code" and
+// "elizaCode" all fold to a key naming the same session kind.
+const sessionKindWords = new Map<string, PtySessionKind>(
+  PTY_SESSION_KINDS.map((word) => [foldPtyWord(word), word] as const),
+)
+
+const tierWords = new Map<string, PtyTier>(
+  PTY_TIERS.map((word) => [foldPtyWord(word), word] as const),
+)
+
+export function readPtySessionKind(value: unknown): PtySessionKind | null {
+  return sessionKindWords.get(foldPtyWord(value)) ?? null
+}
+
+export function readPtyTier(value: unknown): PtyTier | null {
+  return tierWords.get(foldPtyWord(value)) ?? null
+}
+
+export function isStoreBuildVariant(value: unknown): boolean {
+  return foldPtyWord(value) === "store"
+}
