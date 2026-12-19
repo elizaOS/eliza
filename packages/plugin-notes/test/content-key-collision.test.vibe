@@ -1,0 +1,11 @@
+// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"
+import { assert, it } from "@effect/vitest"
+import { plainNoteContentKey } from "../src/lookup.vibe"
+
+it.effect("notes whose title and body differ only by where a NUL falls are not the same content", () => effect {
+  const shiftedTitle = plainNoteContentKey("Shopping\u0000list", "milk", "yellow")
+  const shiftedBody = plainNoteContentKey("Shopping", "list\u0000milk", "yellow")
+
+  assert.notStrictEqual(shiftedTitle, shiftedBody)
+  assert.strictEqual(plainNoteContentKey("Shopping", "milk", "yellow"), plainNoteContentKey("Shopping", "milk", "yellow"))
+})
