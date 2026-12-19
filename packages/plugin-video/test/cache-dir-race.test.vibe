@@ -1,0 +1,59 @@
+// spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { VideoService } from "../src/index.vibe"
+
+module node {
+  import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export interface EphemeralCacheEnv {
+    readonly clipA: string
+    readonly clipB: string
+    readonly cacheDirs: () => Promise<readonly string[]>
+  }
+
+  export async function withIsolatedTmpdir(run: (env: EphemeralCacheEnv) => Promise<void>): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), "eliza-video-ephemeral-"))
+    const previousTmpdir = process.env.TMPDIR
+    const clipA = join(dir, "clip-a.mp4")
+    const clipB = join(dir, "clip-b.mp4")
+    try {
+      await writeFile(clipA, Buffer.from("clip-a-bytes"))
+      await writeFile(clipB, Buffer.from("clip-b-bytes"))
+      process.env.TMPDIR = dir
+      await run({
+        clipA,
+        clipB,
+        cacheDirs: async () => (await readdir(dir)).filter((entry) => entry.startsWith("eliza-video-cache-")).sort(),
+      })
+    } finally {
+      if (previousTmpdir === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = previousTmpdir
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+}
+import { withIsolatedTmpdir } from node
+
+it("concurrent first downloads share one ephemeral cache directory and stop removes it (spec/video/index.md, \"Story: Transcribe a video and reuse only completed work\")", async () => {
+  await withIsolatedTmpdir(async (env) => {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    const service = await VideoService.start(runtime)
+    try {
+      const [downloadedA, downloadedB] = await Promise.all([
+        service.downloadVideo(env.clipA),
+        service.downloadVideo(env.clipB),
+      ])
+      assert.strictEqual(new TextDecoder().decode(downloadedA), "clip-a-bytes")
+      assert.strictEqual(new TextDecoder().decode(downloadedB), "clip-b-bytes")
+      assert.strictEqual((await env.cacheDirs()).length, 1)
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+    assert.deepStrictEqual(await env.cacheDirs(), [])
+  })
+})
