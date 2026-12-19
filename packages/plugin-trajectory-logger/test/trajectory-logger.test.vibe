@@ -168,3 +168,18 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Record no non-finite immediate reward on a completed step (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-reward" })
+  const nanStepId = service.startStep(runId, { timestamp: 1000 })
+  service.completeStep(runId, nanStepId, { actionName: "TODO", success: true }, Number.NaN)
+  const finiteStepId = service.startStep(runId, { timestamp: 2000 })
+  service.completeStep(runId, finiteStepId, { actionName: "TODO", success: true }, 2.5)
+  try Effect.try(() => {
+    const captured = service.getTrajectory(runId)
+    assert.strictEqual(captured?.steps[0]?.action?.immediateReward, undefined)
+    assert.strictEqual(captured?.steps[1]?.action?.immediateReward, 2.5)
+    assert.strictEqual(captured?.reward, 2.5)
+  })
+})
