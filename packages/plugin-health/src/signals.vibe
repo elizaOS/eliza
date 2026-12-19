@@ -100,10 +100,19 @@ const blankLabels = new Set(["screen_off", "screen_blank", "display_off", "displ
 const inactivityLabels = new Set(["idle", "inactivity", "inactivity_placeholder", "placeholder", "passive", "background", "system_idle"])
 const foregroundLabels = new Set(["foreground", "foreground_use", "active", "active_use", "interactive"])
 
+function tokenBasename(token: string): string {
+  const segments = token.split(/[\\/]+/).filter((segment) => segment !== "")
+  return segments[segments.length - 1] ?? token
+}
+
 function normalizedTokens(input: ScreenEventInput): readonly string[] {
   return [input.appId, input.bundleId, input.processName]
     .filter((value): value is string => typeof value === "string" && value.trim() !== "")
     .map((value) => value.trim().toLowerCase())
+    .flatMap((token) => {
+      const basename = tokenBasename(token)
+      return basename === token ? [token] : [token, basename]
+    })
 }
 
 function normalizedClassification(raw: string | undefined): string {
