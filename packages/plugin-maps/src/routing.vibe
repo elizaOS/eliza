@@ -23,7 +23,9 @@ export interface PlaceChoice {
 interface OpenQuestion {
   readonly choice: PlaceChoice
   readonly askedBy: string | undefined
+  readonly askedMessage: Memory
   answeredBy: string | undefined
+  answeredMessage: Memory | undefined
 }
 
 const questions = new WeakMap<IAgentRuntime, Map<string, OpenQuestion>>()
@@ -41,7 +43,7 @@ function conversationOf(message: Memory): string {
 }
 
 export function openChoice(runtime: IAgentRuntime, message: Memory, choice: PlaceChoice): void {
-  openQuestions(runtime).set(conversationOf(message), { choice, askedBy: message.id, answeredBy: undefined })
+  openQuestions(runtime).set(conversationOf(message), { choice, askedBy: message.id, askedMessage: message, answeredBy: undefined, answeredMessage: undefined })
 }
 
 export function placeKey(value: string): string {
@@ -49,10 +51,14 @@ export function placeKey(value: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, " ").trim().replace(/^the\s+/u, "")
 }
 
+function sameTurn(knownId: string | undefined, knownMessage: Memory | undefined, message: Memory): boolean {
+  return message === knownMessage || (message.id !== undefined && knownId !== undefined && message.id === knownId)
+}
+
 function turnOf(question: OpenQuestion, message: Memory): ChoiceTurn {
-  if (message.id === undefined || question.askedBy === undefined) return "NextOwnerTurn"
-  if (message.id === question.askedBy) return "AskingTurn"
-  return question.answeredBy === undefined || question.answeredBy === message.id ? "NextOwnerTurn" : "LaterTurn"
+  if (sameTurn(question.askedBy, question.askedMessage, message)) return "AskingTurn"
+  if (question.answeredMessage === undefined && question.answeredBy === undefined) return "NextOwnerTurn"
+  return sameTurn(question.answeredBy, question.answeredMessage, message) ? "NextOwnerTurn" : "LaterTurn"
 }
 
 function questionFor(runtime: IAgentRuntime, message: Memory, now: number): { readonly choice: PlaceChoice; readonly turn: ChoiceTurn } | undefined {
@@ -65,7 +71,10 @@ function questionFor(runtime: IAgentRuntime, message: Memory, now: number): { re
     open.delete(conversation)
     return undefined
   }
-  if (turn === "NextOwnerTurn" && question.askedBy !== undefined) question.answeredBy = message.id
+  if (turn === "NextOwnerTurn") {
+    question.answeredBy = message.id
+    question.answeredMessage = message
+  }
   return { choice: question.choice, turn }
 }
 
