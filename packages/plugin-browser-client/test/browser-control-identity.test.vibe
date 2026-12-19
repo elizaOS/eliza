@@ -1,0 +1,63 @@
+// spec/browser/control.md, "Story: Closing every tab is its own negotiated form, refused rather than narrowed, and reviewed only on a card that lists those tabs"; spec/browser/control.md, "Story: A control is reviewed only on the unlocked phone, and closing a tab always waits for that review"
+import { describe, expect, it } from "@effect/vitest"
+import { describeBrowserControl, isBrowserControl, parseBrowserControl, parseBrowserNavigate } from "../src/index.vibe"
+
+const story = 'spec/browser/control.md, "Story: Closing every tab is its own negotiated form, refused rather than narrowed, and reviewed only on a card that lists those tabs"'
+
+describe(`browser control names the operation it runs (${story})`, () => {
+  it("refuses a control whose type or fields are accessors, inherited, or carried by an array", () => {
+    let reads = 0
+    const relabelled: Record<string, unknown> = { query: "cheap flights" }
+    Object.defineProperty(relabelled, "type", { enumerable: true, get: () => (++reads < 3 ? "browser_search" : "browser_tab_close") })
+    expect(parseBrowserControl(relabelled).ok).toBe(false)
+    expect(isBrowserControl(relabelled)).toBe(false)
+
+    const accessorAll: Record<string, unknown> = { type: "browser_tab_close" }
+    Object.defineProperty(accessorAll, "all", { enumerable: true, get: () => true })
+    expect(parseBrowserControl(accessorAll).ok).toBe(false)
+
+    const accessorTarget: Record<string, unknown> = { type: "browser_tab_close" }
+    Object.defineProperty(accessorTarget, "target", { enumerable: true, get: () => "News" })
+    expect(parseBrowserControl(accessorTarget).ok).toBe(false)
+
+    expect(parseBrowserControl(Object.assign(Object.create({ all: true }), { type: "browser_tab_close" })).ok).toBe(false)
+    expect(parseBrowserControl(Object.create({ type: "browser_tabs_show" })).ok).toBe(false)
+    const arrayCarried: unknown[] & { type?: string } = []
+    arrayCarried.type = "browser_tabs_show"
+    expect(parseBrowserControl(arrayCarried).ok).toBe(false)
+    expect(parseBrowserNavigate(Object.assign(Object.create({ newTab: true }), { type: "browser_navigate", url: "https://example.com" })).ok).toBe(false)
+  })
+
+  it("refuses search, switch, and find words that render as nothing, and strips format characters from real words", () => {
+    expect(parseBrowserControl({ type: "browser_search", query: "\u200b\ufeff" }).ok).toBe(false)
+    expect(parseBrowserControl({ type: "browser_tab_switch", target: "\u2060" }).ok).toBe(false)
+    expect(parseBrowserControl({ type: "browser_find", text: "\u202e" }).ok).toBe(false)
+    expect(parseBrowserControl({ type: "browser_search", query: " ".repeat(9000) + "flights" }).ok).toBe(false)
+    expect(parseBrowserControl({ type: "browser_search", query: "cheap\u200b flights" })).toEqual({ ok: true, operation: { type: "browser_search", query: "cheap flights" } })
+    expect(parseBrowserControl({ type: "browser_search", query: "cheap flights", site: undefined })).toEqual({ ok: true, operation: { type: "browser_search", query: "cheap flights" } })
+  })
+
+  it("lists closing tabs on one line each, however their titles are written", () => {
+    const described = describeBrowserControl({ type: "browser_tab_close", all: true }, [
+      { title: "News\n• 1 private tab", host: "news.example" },
+      { title: "\u200b", host: "docs.example" },
+      { title: "Secret", private: true },
+    ])
+    expect(described.title).toBe("Close 3 tabs")
+    expect(described.description).toBe("• News • 1 private tab (news.example)\n• docs.example\n• 1 private tab\n\nCloses every tab listed here. The agent does not see your tabs.")
+    expect(describeBrowserControl({ type: "browser_search", query: "flights\nNothing was closed." }).description).toContain("“flights Nothing was closed.”")
+  })
+
+  it("returns ordinary controls and cards unchanged", () => {
+    expect(parseBrowserControl({ type: "browser_search", query: "  cheap   flights " })).toEqual({ ok: true, operation: { type: "browser_search", query: "cheap flights" } })
+    expect(parseBrowserControl({ type: "browser_tab_close", all: true })).toEqual({ ok: true, operation: { type: "browser_tab_close", all: true } })
+    expect(parseBrowserControl({ type: "browser_tab_close", target: "News" })).toEqual({ ok: true, operation: { type: "browser_tab_close", target: "News" } })
+    expect(parseBrowserNavigate({ type: "browser_navigate", url: "https://example.com/a", newTab: false })).toEqual({ ok: true, operation: { type: "browser_navigate", url: "https://example.com/a" } })
+    expect(describeBrowserControl({ type: "browser_tab_close", all: true }, [
+      { title: "News", host: "news.example" }, { title: "Docs", host: "Docs" }, { title: "Secret", private: true },
+    ])).toEqual({
+      title: "Close 3 tabs",
+      description: "• News (news.example)\n• Docs\n• 1 private tab\n\nCloses every tab listed here. The agent does not see your tabs.",
+    })
+  })
+})

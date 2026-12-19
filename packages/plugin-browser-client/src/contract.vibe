@@ -70,6 +70,10 @@ export const BROWSER_TABS_UNLISTED_NOTICE = "Browser couldn't list its open tabs
 export const BROWSER_NO_TABS_TO_CLOSE_NOTICE = "No tabs are open to close. Nothing was closed."
 // eslint-disable-next-line no-control-regex -- Browser control evidence rejects literal control characters.
 const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
+const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/g
+const FORMAT_CHARACTERS = /[\u00ad\u200b\u202a-\u202e\u2060-\u2064\u2066-\u2069\uFEFF]/g
+const JOINING_CHARACTERS = /[\u200c-\u200f]/g
+const BROWSER_WORDS_RAW_MAX = 8192
 
 function negotiatedOf(capabilities: readonly string[] | undefined): Negotiated {
   const has = (capability: string) => capabilities?.includes(capability) === true
@@ -88,8 +92,27 @@ export function isBrowserControlType(type: unknown): type is BrowserControlType 
   return typeof type === "string" && Object.hasOwn(CONTROLS, type)
 }
 
+type FieldRead = { readonly state: "absent" } | { readonly state: "present"; readonly value: unknown } | { readonly state: "invalid" }
+
+function readField(value: object, key: string): FieldRead {
+  const descriptor = Object.getOwnPropertyDescriptor(value, key)
+  if (descriptor === undefined) return key in value ? { state: "invalid" } : { state: "absent" }
+  return "value" in descriptor ? { state: "present", value: descriptor.value } : { state: "invalid" }
+}
+
+function presentValue(read: FieldRead): unknown {
+  return read.state === "present" ? read.value : undefined
+}
+
+function recordOf(value: unknown): object | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : undefined
+}
+
 export function isBrowserControl(value: unknown): value is BrowserControlOperation {
-  return typeof value === "object" && value !== null && "type" in value && isBrowserControlType(value.type)
+  const record = recordOf(value)
+  if (record === undefined) return false
+  const type = readField(record, "type")
+  return type.state === "present" && isBrowserControlType(type.value)
 }
 
 export function browserControlCapabilityAvailable(type: BrowserControlType, capabilities?: readonly string[]): boolean {
@@ -181,17 +204,14 @@ export function browserControlReviewNotice(context: { readonly sensitive: boolea
 }
 
 function words(value: unknown, max: number): string | undefined {
-  if (typeof value !== "string" || CONTROL_CHARACTER.test(value)) return undefined
-  const text = value.trim().replace(/\s+/g, " ")
-  return text !== "" && text.length <= max ? text : undefined
+  if (typeof value !== "string" || value.length > BROWSER_WORDS_RAW_MAX || CONTROL_CHARACTER.test(value)) return undefined
+  const text = value.replace(FORMAT_CHARACTERS, "").trim().replace(/\s+/g, " ")
+  return text.replace(JOINING_CHARACTERS, "") !== "" && text.length <= max ? text : undefined
 }
 
 function onlyKeys(value: object, keys: readonly string[]): boolean {
-  return Object.keys(value).every((key) => key === "type" || keys.includes(key))
-}
-
-function field(value: object, key: string): unknown {
-  return Object.getOwnPropertyDescriptor(value, key)?.value
+  return Object.getOwnPropertySymbols(value).length === 0
+    && Object.getOwnPropertyNames(value).every((key) => key === "type" || keys.includes(key))
 }
 
 const refuse = (reason: string): BrowserParse<never> => ({ ok: false, reason })
@@ -203,50 +223,59 @@ function searchSite(value: unknown): string | undefined {
 }
 
 export function parseBrowserControl(value: unknown): BrowserParse<BrowserControlOperation> {
-  if (!isBrowserControl(value)) return refuse("Unsupported Browser operation")
+  const record = recordOf(value)
+  const type = record === undefined ? undefined : readField(record, "type")
+  if (record === undefined || type?.state !== "present" || !isBrowserControlType(type.value)) return refuse("Unsupported Browser operation")
+  const operationType = type.value
   const accept = (operation: BrowserControlOperation): BrowserParse<BrowserControlOperation> => ({ ok: true, operation })
-  switch (value.type) {
+  switch (operationType) {
     case "browser_search": {
-      if (!onlyKeys(value, ["query", "site"])) return refuse("Unexpected Browser field")
-      const query = words(field(value, "query"), BROWSER_SEARCH_QUERY_MAX)
+      if (!onlyKeys(record, ["query", "site"])) return refuse("Unexpected Browser field")
+      const queryField = readField(record, "query")
+      const query = queryField.state === "present" ? words(queryField.value, BROWSER_SEARCH_QUERY_MAX) : undefined
       if (query === undefined) return refuse("Invalid search query")
-      const named = field(value, "site")
-      const site = named === undefined ? undefined : searchSite(named)
-      if (named !== undefined && site === undefined) return refuse("Invalid search site")
-      return accept(site === undefined ? { type: value.type, query } : { type: value.type, query, site })
+      const named = readField(record, "site")
+      if (named.state === "invalid") return refuse("Invalid search site")
+      const site = presentValue(named) === undefined ? undefined : searchSite(presentValue(named))
+      if (presentValue(named) !== undefined && site === undefined) return refuse("Invalid search site")
+      return accept(site === undefined ? { type: operationType, query } : { type: operationType, query, site })
     }
     case "browser_tab_new": {
-      if (!onlyKeys(value, ["private"])) return refuse("Unexpected Browser field")
-      const privacy = field(value, "private")
-      if (privacy !== undefined && typeof privacy !== "boolean") return refuse("Invalid private tab flag")
-      return accept(privacy === true ? { type: value.type, private: true } : { type: value.type })
+      if (!onlyKeys(record, ["private"])) return refuse("Unexpected Browser field")
+      const privacy = readField(record, "private")
+      if (privacy.state === "invalid" || (privacy.state === "present" && privacy.value !== undefined && typeof privacy.value !== "boolean")) return refuse("Invalid private tab flag")
+      return accept(privacy.state === "present" && privacy.value === true ? { type: operationType, private: true } : { type: operationType })
     }
     case "browser_tab_switch": {
-      if (!onlyKeys(value, ["target"])) return refuse("Unexpected Browser field")
-      const target = words(field(value, "target"), BROWSER_TAB_TARGET_MAX)
-      return target === undefined ? refuse("Invalid tab target") : accept({ type: value.type, target })
+      if (!onlyKeys(record, ["target"])) return refuse("Unexpected Browser field")
+      const targetField = readField(record, "target")
+      const target = targetField.state === "present" ? words(targetField.value, BROWSER_TAB_TARGET_MAX) : undefined
+      return target === undefined ? refuse("Invalid tab target") : accept({ type: operationType, target })
     }
     case "browser_tab_close": {
-      if (!onlyKeys(value, ["target", "all"])) return refuse("Unexpected Browser field")
-      const named = field(value, "target")
-      const every = field(value, "all")
-      if (every !== undefined && every !== true) return refuse("Invalid all tabs flag")
-      if (every === true) return named === undefined ? accept({ type: value.type, all: true }) : refuse("Close one named tab or all tabs, not both")
-      if (named === undefined) return accept({ type: value.type })
-      const target = words(named, BROWSER_TAB_TARGET_MAX)
-      return target === undefined ? refuse("Invalid tab target") : accept({ type: value.type, target })
+      if (!onlyKeys(record, ["target", "all"])) return refuse("Unexpected Browser field")
+      const named = readField(record, "target")
+      const every = readField(record, "all")
+      if (named.state === "invalid" || every.state === "invalid") return refuse("Invalid tab close fields")
+      if (presentValue(every) !== undefined && presentValue(every) !== true) return refuse("Invalid all tabs flag")
+      if (presentValue(every) === true) return presentValue(named) === undefined ? accept({ type: operationType, all: true }) : refuse("Close one named tab or all tabs, not both")
+      if (presentValue(named) === undefined) return accept({ type: operationType })
+      const target = words(presentValue(named), BROWSER_TAB_TARGET_MAX)
+      return target === undefined ? refuse("Invalid tab target") : accept({ type: operationType, target })
     }
     case "browser_tabs_show":
-      return onlyKeys(value, []) ? accept({ type: value.type }) : refuse("Unexpected Browser field")
+      return onlyKeys(record, []) ? accept({ type: operationType }) : refuse("Unexpected Browser field")
     case "browser_find": {
-      if (!onlyKeys(value, ["text"])) return refuse("Unexpected Browser field")
-      const text = words(field(value, "text"), BROWSER_FIND_TEXT_MAX)
-      return text === undefined ? refuse("Invalid find text") : accept({ type: value.type, text })
+      if (!onlyKeys(record, ["text"])) return refuse("Unexpected Browser field")
+      const textField = readField(record, "text")
+      const text = textField.state === "present" ? words(textField.value, BROWSER_FIND_TEXT_MAX) : undefined
+      return text === undefined ? refuse("Invalid find text") : accept({ type: operationType, text })
     }
     case "browser_history": {
-      if (!onlyKeys(value, ["action"])) return refuse("Unexpected Browser field")
-      const action = BROWSER_HISTORY_ACTIONS.find((known) => known === field(value, "action"))
-      return action === undefined ? refuse("Invalid history action") : accept({ type: value.type, action })
+      if (!onlyKeys(record, ["action"])) return refuse("Unexpected Browser field")
+      const actionField = readField(record, "action")
+      const action = actionField.state === "present" ? BROWSER_HISTORY_ACTIONS.find((known) => known === actionField.value) : undefined
+      return action === undefined ? refuse("Invalid history action") : accept({ type: operationType, action })
     }
   }
 }
@@ -258,17 +287,26 @@ export effect function validateBrowserControl(value: unknown): BrowserControlOpe
 }
 
 export function parseBrowserNavigate(value: unknown): BrowserParse<BrowserNavigateOperation> {
-  if (typeof value !== "object" || value === null || field(value, "type") !== "browser_navigate") return refuse("Unsupported Browser operation")
-  const newTab = field(value, "newTab")
-  if (!onlyKeys(value, ["url", "newTab"]) || (newTab !== undefined && typeof newTab !== "boolean")) return refuse("Invalid browser destination fields")
-  const typed = field(value, "url")
+  const record = recordOf(value)
+  const type = record === undefined ? undefined : readField(record, "type")
+  if (record === undefined || type?.state !== "present" || type.value !== "browser_navigate") return refuse("Unsupported Browser operation")
+  const newTab = readField(record, "newTab")
+  if (!onlyKeys(record, ["url", "newTab"]) || newTab.state === "invalid" || (newTab.state === "present" && newTab.value !== undefined && typeof newTab.value !== "boolean")) return refuse("Invalid browser destination fields")
+  const urlField = readField(record, "url")
+  const typed = urlField.state === "present" ? urlField.value : undefined
   const text = typeof typed === "string" && !CONTROL_CHARACTER.test(typed) ? typed.trim() : ""
   const url = text === "" || text.length > BROWSER_NAVIGATE_URL_MAX ? null : URL.parse(text)
   if (url === null || url.protocol !== "https:" || url.username !== "" || url.password !== "") return refuse("Invalid browser destination")
-  return { ok: true, operation: newTab === true ? { type: "browser_navigate", url: url.href, newTab: true } : { type: "browser_navigate", url: url.href } }
+  return { ok: true, operation: newTab.state === "present" && newTab.value === true ? { type: "browser_navigate", url: url.href, newTab: true } : { type: "browser_navigate", url: url.href } }
 }
 
-const quoted = (value: string) => `“${value}”`
+function cardText(value: string, max: number): string {
+  const oneLine = value.replace(CONTROL_CHARACTERS, " ").replace(FORMAT_CHARACTERS, "").replace(/\s+/g, " ").trim()
+  const characters = Array.from(oneLine)
+  return characters.length <= max ? oneLine : `${characters.slice(0, max - 1).join("").trimEnd()}…`
+}
+
+const quoted = (value: string, max: number) => `“${cardText(value, max)}”`
 const HISTORY_TITLES: Readonly<Record<BrowserHistoryAction, string>> = { back: "Go back", forward: "Go forward", reload: "Reload page", stop: "Stop loading" }
 const TAB_MATCH = "\n\nYour phone finds the tab. You pick one when more than one matches. The agent does not see your tabs."
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`
@@ -277,7 +315,12 @@ function closingList(closing: readonly BrowserTabLine[]): string {
   const named = closing.filter((tab) => tab.private !== true)
   const hidden = closing.length - named.length
   return [
-    ...named.map((tab) => `• ${tab.title}${tab.host !== undefined && tab.host !== tab.title ? ` (${tab.host})` : ""}`),
+    ...named.map((tab) => {
+      const title = cardText(tab.title, 120)
+      const host = tab.host === undefined ? "" : cardText(tab.host, 120)
+      if (title === "") return `• ${host === "" ? "Untitled tab" : host}`
+      return `• ${title}${host !== "" && host !== title ? ` (${host})` : ""}`
+    }),
     ...(hidden > 0 ? [`• ${plural(hidden, "private tab")}`] : []),
   ].join("\n")
 }
@@ -286,25 +329,25 @@ export function describeBrowserControl(operation: BrowserControlOperation, closi
   switch (operation.type) {
     case "browser_search":
       return operation.site === undefined
-        ? { title: "Search the web", description: `${quoted(operation.query)}\n\nOpens a web search for these words in Browser, with your search engine.` }
-        : { title: `Search ${URL.parse(operation.site)?.host ?? operation.site}`, description: `${quoted(operation.query)}\n\nOpens this site in Browser and searches it for these words; where the site has no search field, searches the web for them and the site.` }
+        ? { title: "Search the web", description: `${quoted(operation.query, BROWSER_SEARCH_QUERY_MAX)}\n\nOpens a web search for these words in Browser, with your search engine.` }
+        : { title: `Search ${URL.parse(operation.site)?.host ?? cardText(operation.site, BROWSER_TAB_TARGET_MAX)}`, description: `${quoted(operation.query, BROWSER_SEARCH_QUERY_MAX)}\n\nOpens this site in Browser and searches it for these words; where the site has no search field, searches the web for them and the site.` }
     case "browser_tab_new":
       return operation.private === true
         ? { title: "Open a private tab", description: "Opens an empty private tab in Browser." }
         : { title: "Open a new tab", description: "Opens an empty tab in Browser." }
     case "browser_tab_switch":
-      return { title: "Switch tab", description: `Tab matching ${quoted(operation.target)}${TAB_MATCH}` }
+      return { title: "Switch tab", description: `Tab matching ${quoted(operation.target, BROWSER_TAB_TARGET_MAX)}${TAB_MATCH}` }
     case "browser_tab_close":
       if (operation.all === true) {
         return closing === undefined
           ? { title: "Close all tabs", description: "Closes every open tab in Browser. The agent does not see your tabs." }
           : { title: `Close ${plural(closing.length, "tab")}`, description: `${closingList(closing)}\n\nCloses every tab listed here. The agent does not see your tabs.` }
       }
-      return { title: "Close tab", description: operation.target === undefined ? "Closes the tab that is showing in Browser." : `Tab matching ${quoted(operation.target)}${TAB_MATCH}` }
+      return { title: "Close tab", description: operation.target === undefined ? "Closes the tab that is showing in Browser." : `Tab matching ${quoted(operation.target, BROWSER_TAB_TARGET_MAX)}${TAB_MATCH}` }
     case "browser_tabs_show":
       return { title: "Show open tabs", description: "Shows the list of your open tabs in Browser. The agent does not see your tabs." }
     case "browser_find":
-      return { title: "Find in page", description: `${quoted(operation.text)}\n\nShows the matches on the page that is open in Browser. The agent does not see the page.` }
+      return { title: "Find in page", description: `${quoted(operation.text, BROWSER_FIND_TEXT_MAX)}\n\nShows the matches on the page that is open in Browser. The agent does not see the page.` }
     case "browser_history":
       return { title: HISTORY_TITLES[operation.action], description: "Acts on the tab that is showing in Browser." }
   }
