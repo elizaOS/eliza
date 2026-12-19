@@ -1,0 +1,15 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedShellTimeoutMs } from "../src/actions/shell-worktree.vibe"
+
+describe("bounded shell timeout", () => {
+  it("falls back on a non-finite shell timeout", () => {
+    assert.strictEqual(boundedShellTimeoutMs(undefined, 120_000), 120_000)
+    assert.strictEqual(boundedShellTimeoutMs(5_000, 120_000), 5_000)
+    assert.strictEqual(boundedShellTimeoutMs(5_000.9, 120_000), 5_000)
+    assert.strictEqual(boundedShellTimeoutMs(1, 120_000), 100)
+    assert.strictEqual(boundedShellTimeoutMs(999_999, 120_000), 600_000)
+    assert.strictEqual(boundedShellTimeoutMs(Number.NaN, 120_000), 120_000)
+    assert.strictEqual(boundedShellTimeoutMs(Number.POSITIVE_INFINITY, 120_000), 120_000)
+    assert.strictEqual(boundedShellTimeoutMs(Number.NEGATIVE_INFINITY, 120_000), 120_000)
+  })
+})
