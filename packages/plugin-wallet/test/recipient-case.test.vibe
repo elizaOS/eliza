@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { recipientAllowed } from "../src/networks.vibe"
+
+it("an allowlisted EVM recipient matches however its hex case is written, while a Solana recipient must match exactly", () => {
+  const checksummed = "0xAbC0000000000000000000000000000000000001"
+  assert.strictEqual(recipientAllowed([checksummed.toLowerCase()], checksummed, "EvmWallet"), true)
+  assert.strictEqual(recipientAllowed([checksummed.toUpperCase().replace("0X", "0x")], checksummed, "EvmWallet"), true)
+  assert.strictEqual(recipientAllowed([checksummed], checksummed, "EvmWallet"), true)
+  assert.strictEqual(recipientAllowed(["0x0000000000000000000000000000000000000002"], checksummed, "EvmWallet"), false)
+  assert.strictEqual(recipientAllowed([], checksummed, "EvmWallet"), true)
+  assert.strictEqual(recipientAllowed(["SoLanaAddress111"], "solanaaddress111", "SolanaWallet"), false)
+  assert.strictEqual(recipientAllowed(["SoLanaAddress111"], "SoLanaAddress111", "SolanaWallet"), true)
+})
