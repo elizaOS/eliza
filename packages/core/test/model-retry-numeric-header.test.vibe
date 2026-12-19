@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { providerRetryAfterMs } from "../src/utils/model-retry.vibe"
+
+it("a retry delay is read from a numeric header value (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const now = 1_700_000_000_000
+  assert.strictEqual(providerRetryAfterMs({ responseHeaders: { "retry-after": 2 } }, now), 2_000)
+  assert.strictEqual(providerRetryAfterMs({ responseHeaders: { "retry-after-ms": 250 } }, now), 250)
+  assert.strictEqual(providerRetryAfterMs({ responseHeaders: { "retry-after": ["", 3] } }, now), 3_000)
+})

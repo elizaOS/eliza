@@ -78,15 +78,17 @@ function headerEntries(headers: object): Iterable<[string, unknown]> {
 }
 
 function firstNonEmptyHeaderValue(value: unknown): string | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value)
+  }
   if (typeof value === "string") {
     const trimmed = value.trim()
     return trimmed.length > 0 ? trimmed : undefined
   }
   if (Array.isArray(value)) {
     for (const item of value) {
-      if (typeof item !== "string") continue
-      const trimmed = item.trim()
-      if (trimmed.length > 0) return trimmed
+      const headerValue = firstNonEmptyHeaderValue(item)
+      if (headerValue !== undefined) return headerValue
     }
   }
   return undefined
