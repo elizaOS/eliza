@@ -9,6 +9,7 @@ import {
 } from "@elizaos/core"
 import { autoEnableEmbedding, embeddingApiKey, embeddingFallbackApiKey, isValidVectorWidth, Schemas, type SecretEmbeddingApiKey } from "../gen/embeddings.effect.vibe"
 import { providerFailure, type EmbeddingProviderFailed } from "./errors.vibe"
+import { readEmbeddingIntegerText, readEmbeddingSwitch, readEmbeddingTextSetting } from "./config-words.vibe"
 
 export type VectorDimension = (typeof VECTOR_DIMS)[keyof typeof VECTOR_DIMS]
 export type EmbeddingApiKey = Redacted.Redacted<SecretEmbeddingApiKey>
@@ -34,8 +35,8 @@ export effect function readPositiveIntegerSetting(
   defaultValue: number,
 ): number!EmbeddingProviderFailed {
   const value = getSetting(runtime, key)
-  const trimmed = value?.trim()
-  if (trimmed === undefined || trimmed === "") {
+  const trimmed = readEmbeddingIntegerText(value)
+  if (trimmed === undefined) {
     return defaultValue
   }
   if (!DECIMAL_INTEGER_PATTERN.test(trimmed)) {
@@ -96,15 +97,11 @@ export function getBooleanSetting(
   key: string,
   defaultValue: boolean,
 ): boolean {
-  const value = getSetting(runtime, key)
-  if (value === undefined) return defaultValue
-  const normalized = value.trim().toLowerCase()
-  return normalized === "true" || normalized === "1" || normalized === "yes"
+  return readEmbeddingSwitch(getSetting(runtime, key)) ?? defaultValue
 }
 
 function nonEmptySetting(runtime: IAgentRuntime, key: string): string | undefined {
-  const value = getSetting(runtime, key)?.trim()
-  return value && value.length > 0 ? value : undefined
+  return readEmbeddingTextSetting(getSetting(runtime, key))
 }
 
 export function getEmbeddingBaseURL(runtime: IAgentRuntime): string | undefined {
@@ -132,8 +129,7 @@ export function getEmbeddingFallbackModel(runtime: IAgentRuntime): string {
 }
 
 export function hasExplicitDimensions(runtime: IAgentRuntime): boolean {
-  const value = getSetting(runtime, "EMBEDDING_DIMENSIONS")
-  return typeof value === "string" && value.trim().length > 0
+  return readEmbeddingIntegerText(getSetting(runtime, "EMBEDDING_DIMENSIONS")) !== undefined
 }
 
 export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): VectorDimension!EmbeddingProviderFailed {
@@ -146,10 +142,8 @@ export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): Vector
 }
 
 export function shouldEnable(ctx: PluginAutoEnableContext): boolean {
-  const hasBaseUrl = typeof ctx.env.EMBEDDING_BASE_URL === "string"
-    && ctx.env.EMBEDDING_BASE_URL.trim() !== ""
-  const hasApiKey = typeof ctx.env.EMBEDDING_API_KEY === "string"
-    && ctx.env.EMBEDDING_API_KEY.trim() !== ""
+  const hasBaseUrl = readEmbeddingTextSetting(ctx.env.EMBEDDING_BASE_URL) !== undefined
+  const hasApiKey = readEmbeddingTextSetting(ctx.env.EMBEDDING_API_KEY) !== undefined
   return autoEnableEmbedding(hasBaseUrl, hasApiKey)
 }
 
@@ -162,11 +156,11 @@ export function hasEmbeddingConfig(runtime: IAgentRuntime): boolean {
 
 export function readInitialPluginConfig(): Record<string, string | null> {
   return {
-    EMBEDDING_BASE_URL: rawEnv("EMBEDDING_BASE_URL") ?? null,
-    EMBEDDING_MODEL: rawEnv("EMBEDDING_MODEL") ?? null,
-    EMBEDDING_FALLBACK_BASE_URL: rawEnv("EMBEDDING_FALLBACK_BASE_URL") ?? null,
-    EMBEDDING_FALLBACK_MODEL: rawEnv("EMBEDDING_FALLBACK_MODEL") ?? null,
-    EMBEDDING_DIMENSIONS: rawEnv("EMBEDDING_DIMENSIONS") ?? null,
+    EMBEDDING_BASE_URL: readEmbeddingTextSetting(rawEnv("EMBEDDING_BASE_URL")) ?? null,
+    EMBEDDING_MODEL: readEmbeddingTextSetting(rawEnv("EMBEDDING_MODEL")) ?? null,
+    EMBEDDING_FALLBACK_BASE_URL: readEmbeddingTextSetting(rawEnv("EMBEDDING_FALLBACK_BASE_URL")) ?? null,
+    EMBEDDING_FALLBACK_MODEL: readEmbeddingTextSetting(rawEnv("EMBEDDING_FALLBACK_MODEL")) ?? null,
+    EMBEDDING_DIMENSIONS: readEmbeddingIntegerText(rawEnv("EMBEDDING_DIMENSIONS")) ?? null,
   }
 }
 
@@ -174,7 +168,7 @@ export function logResolvedConfig(runtime: IAgentRuntime): void {
   const baseURL = getEmbeddingBaseURL(runtime)
   const fallbackBaseURL = getEmbeddingFallbackBaseURL(runtime)
   const model = getEmbeddingModel(runtime)
-  const dimensions = getSetting(runtime, "EMBEDDING_DIMENSIONS")?.trim() || String(DEFAULT_EMBEDDING_DIMENSIONS)
+  const dimensions = readEmbeddingIntegerText(getSetting(runtime, "EMBEDDING_DIMENSIONS")) ?? String(DEFAULT_EMBEDDING_DIMENSIONS)
   logger.info(
     `[Embeddings] model=${model} dimensions=${dimensions} endpoint=${baseURL ?? "(unset)"} fallback=${fallbackBaseURL ?? "(unset)"}`,
   )

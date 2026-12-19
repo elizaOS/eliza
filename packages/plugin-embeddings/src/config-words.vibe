@@ -1,0 +1,67 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"
+//
+// One reader for every word an embeddings setting is written with. The
+// boolean switch, the text settings (endpoint, model and their fallbacks),
+// the dimensions integer and the presence checks behind auto-enable each
+// read their setting their own exact way, so a switch written "on" or
+// "enabled" read as off, a switch naming neither side overrode the caller's
+// default with off, a quoted endpoint or model was used with its quotes on,
+// and a setting rendering as nothing still counted as configured. Words
+// are folded for case, padding, separators, trailing stops and fullwidth
+// spellings before the table lookup; invisible characters neither hide a
+// setting nor invent one, so a value rendering as nothing reads as unset.
+
+function cleanConfigText(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+function foldConfigWord(value: string): string {
+  return cleanConfigText(value).toLowerCase().replace(/[-_\s'/.+!?]+/gu, "")
+}
+
+// One table for every word the boolean switch is written with. A word
+// naming neither side names nothing, so the caller keeps its default.
+const SWITCH_WORDS: Readonly<Record<string, boolean>> = {
+  "1": true, true: true, yes: true, y: true, on: true,
+  enable: true, enabled: true, activate: true, activated: true, active: true,
+  "0": false, false: false, no: false, n: false, off: false,
+  disable: false, disabled: false, deactivate: false, deactivated: false, inactive: false,
+}
+
+export function readEmbeddingSwitch(value: unknown): boolean | undefined {
+  if (typeof value === "boolean") return value
+  if (value === 1) return true
+  if (value === 0) return false
+  if (typeof value !== "string") return undefined
+  // A leading sign is not a separator: "-1" names neither side, exactly
+  // like numeric -1, instead of folding into the "1" table word.
+  if (/^[+-]\d/.test(cleanConfigText(value))) return undefined
+  const folded = foldConfigWord(value)
+  return folded.length > 0 && Object.hasOwn(SWITCH_WORDS, folded)
+    ? SWITCH_WORDS[folded]
+    : undefined
+}
+
+// The text a setting names, without the padding, invisible characters or
+// one pair of surrounding quotes it was written with. A setting naming no
+// text reads as unset.
+export function readEmbeddingTextSetting(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const cleaned = cleanConfigText(value)
+  return cleaned === "" ? undefined : cleaned
+}
+
+// The dimensions text as written, cleaned the same way, for the strict
+// decimal check in config.vibe: "+384", "384.0", "1e3" and "0x180" still
+// name no integer there, while a quoted or fullwidth "384" names 384.
+export function readEmbeddingIntegerText(value: unknown): string | undefined {
+  return readEmbeddingTextSetting(value)
+}

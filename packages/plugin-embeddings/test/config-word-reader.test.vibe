@@ -1,0 +1,78 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readEmbeddingIntegerText,
+  readEmbeddingSwitch,
+  readEmbeddingTextSetting,
+} from "../src/config-words.vibe"
+import { shouldEnable } from "../src/config.vibe"
+
+describe("One reader for the words an embeddings setting is written with", () => {
+  it("reads the boolean switch however it is written", () => {
+    assert.strictEqual(readEmbeddingSwitch("true"), true)
+    assert.strictEqual(readEmbeddingSwitch("1"), true)
+    assert.strictEqual(readEmbeddingSwitch("yes"), true)
+    assert.strictEqual(readEmbeddingSwitch("on"), true)
+    assert.strictEqual(readEmbeddingSwitch(" ON "), true)
+    assert.strictEqual(readEmbeddingSwitch("enabled"), true)
+    assert.strictEqual(readEmbeddingSwitch("enable"), true)
+    assert.strictEqual(readEmbeddingSwitch("activated"), true)
+    assert.strictEqual(readEmbeddingSwitch("active"), true)
+    assert.strictEqual(readEmbeddingSwitch("y"), true)
+    assert.strictEqual(readEmbeddingSwitch(true), true)
+    assert.strictEqual(readEmbeddingSwitch("false"), false)
+    assert.strictEqual(readEmbeddingSwitch("0"), false)
+    assert.strictEqual(readEmbeddingSwitch("no"), false)
+    assert.strictEqual(readEmbeddingSwitch("off"), false)
+    assert.strictEqual(readEmbeddingSwitch("disabled"), false)
+    assert.strictEqual(readEmbeddingSwitch("inactive"), false)
+    assert.strictEqual(readEmbeddingSwitch(false), false)
+    // A word naming neither side names nothing, so the caller keeps its default.
+    assert.strictEqual(readEmbeddingSwitch("maybe"), undefined)
+    assert.strictEqual(readEmbeddingSwitch("-1"), undefined)
+    assert.strictEqual(readEmbeddingSwitch("+1"), undefined)
+    assert.strictEqual(readEmbeddingSwitch("-0"), undefined)
+    assert.strictEqual(readEmbeddingSwitch(-1), undefined)
+    assert.strictEqual(readEmbeddingSwitch("in-active"), false)
+    assert.strictEqual(readEmbeddingSwitch(""), undefined)
+    assert.strictEqual(readEmbeddingSwitch("constructor"), undefined)
+    assert.strictEqual(readEmbeddingSwitch(undefined), undefined)
+  })
+
+  it("reads a text setting without its padding, quotes or invisible characters", () => {
+    assert.strictEqual(readEmbeddingTextSetting("https://embed.test"), "https://embed.test")
+    assert.strictEqual(readEmbeddingTextSetting("  https://embed.test  "), "https://embed.test")
+    assert.strictEqual(readEmbeddingTextSetting("\"https://embed.test\""), "https://embed.test")
+    assert.strictEqual(readEmbeddingTextSetting("'custom-model'"), "custom-model")
+    assert.strictEqual(readEmbeddingTextSetting("custom-model"), "custom-model")
+    assert.strictEqual(readEmbeddingTextSetting(""), undefined)
+    assert.strictEqual(readEmbeddingTextSetting("   "), undefined)
+    assert.strictEqual(readEmbeddingTextSetting("\"\""), undefined)
+    assert.strictEqual(readEmbeddingTextSetting("\u200b"), undefined)
+    assert.strictEqual(readEmbeddingTextSetting(undefined), undefined)
+  })
+
+  it("reads the dimensions text for the strict decimal check", () => {
+    assert.strictEqual(readEmbeddingIntegerText("384"), "384")
+    assert.strictEqual(readEmbeddingIntegerText(" 384 "), "384")
+    assert.strictEqual(readEmbeddingIntegerText("\"384\""), "384")
+    assert.strictEqual(readEmbeddingIntegerText("３８４"), "384")
+    // Still handed to the strict check unchanged, where they name no integer.
+    assert.strictEqual(readEmbeddingIntegerText("+384"), "+384")
+    assert.strictEqual(readEmbeddingIntegerText("384.0"), "384.0")
+    assert.strictEqual(readEmbeddingIntegerText("1e3"), "1e3")
+    assert.strictEqual(readEmbeddingIntegerText("0x180"), "0x180")
+    assert.strictEqual(readEmbeddingIntegerText(""), undefined)
+    assert.strictEqual(readEmbeddingIntegerText("\u200b"), undefined)
+    assert.strictEqual(readEmbeddingIntegerText(undefined), undefined)
+  })
+
+  it("counts a setting as configured only when it names something", () => {
+    assert.strictEqual(shouldEnable({ env: { EMBEDDING_BASE_URL: "https://embed.test" }, config: {}, isNativePlatform: false }), true)
+    assert.strictEqual(shouldEnable({ env: { EMBEDDING_API_KEY: "test-key" }, config: {}, isNativePlatform: false }), true)
+    assert.strictEqual(shouldEnable({ env: { EMBEDDING_BASE_URL: "\"\"" }, config: {}, isNativePlatform: false }), false)
+    assert.strictEqual(shouldEnable({ env: { EMBEDDING_BASE_URL: "\u200b" }, config: {}, isNativePlatform: false }), false)
+    assert.strictEqual(shouldEnable({ env: { EMBEDDING_BASE_URL: "   ", EMBEDDING_API_KEY: "" }, config: {}, isNativePlatform: false }), false)
+    assert.strictEqual(shouldEnable({ env: { EMBEDDING_FALLBACK_BASE_URL: "https://fallback.test" }, config: {}, isNativePlatform: false }), false)
+  })
+})
