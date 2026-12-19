@@ -66,15 +66,16 @@ export class TargetSourceRegistryService extends Service implements TargetSource
   }
 
   register(source: TargetSource): void {
-    this.sources.set(source.platform, source)
+    const platform = source.platform.trim().toLowerCase()
+    if (platform !== "") this.sources.set(platform, source)
   }
 
   unregister(platform: string): void {
-    this.sources.delete(platform)
+    this.sources.delete(platform.trim().toLowerCase())
   }
 
   get(platform: string): TargetSource | undefined {
-    return this.sources.get(platform)
+    return this.sources.get(platform.trim().toLowerCase())
   }
 
   list(): TargetSource[] {
