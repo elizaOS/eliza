@@ -455,6 +455,12 @@ export async function executeGuildManagement(
   if (unknownPerms.length > 0) {
     return { ok: false, operation: input.operation, guildId: input.guildId, summary: `Unknown permissions: ${unknownPerms.join(", ")}`, error: "DISCORD_UNKNOWN_PERMISSION" }
   }
+  const conflictingPerms = input.operation === "edit_permissions"
+    ? permChecks[1].permissions.filter((perm) => permChecks[2].permissions.includes(perm))
+    : []
+  if (conflictingPerms.length > 0) {
+    return { ok: false, operation: input.operation, guildId: input.guildId, summary: `Permissions cannot be both allowed and denied: ${conflictingPerms.join(", ")}`, error: "DISCORD_CONFLICTING_PERMISSIONS" }
+  }
 
   if (!guildOperationAdmitted(input.gates, gateKind, requestsAdminPerm, reason.length > 0)) {
     const why = requestsAdminPerm
