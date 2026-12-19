@@ -202,6 +202,13 @@ effect function readableAccount(runtime: IAgentRuntime, message: Memory, account
 
 const personalReadRefused = failed("Only the configured owner may read from their personal GitHub account.")
 
+/** "@ME", "@Me" and "@login" name the same author as "@me" / "login": drop one leading @ and fold the me spelling only when the @ was written, so a bare "me" stays the literal login. */
+export function normalizeGitHubAuthor(raw: string): string {
+  if (!raw.startsWith("@")) return raw
+  const stripped = raw.slice(1)
+  return stripped.toLowerCase() === "me" ? "@me" : stripped
+}
+
 effect function notifications(runtime: IAgentRuntime, message: Memory, input: Extract<GithubActionInput, { readonly tag: "NotificationTriage" }>) {
   const account = accountOf(input.account, "UserAccount")
   if (!(try readableAccount(runtime, message, account))) return personalReadRefused
@@ -221,7 +228,7 @@ effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Ext
   const repo = repoOf(named)
   if (named !== undefined && repo === undefined) return failed("Name a GitHub repository as owner/name.")
   const me = try Schema.decodeUnknownEffect(User)(try githubRequest(token, "GET", "/user"))
-  const author = effectiveGitHubAuthor(given(input.author), me.login)
+  const author = effectiveGitHubAuthor(normalizeGitHubAuthor(given(input.author)), me.login)
   if (author !== "" && !/^[A-Za-z0-9-]{1,39}$/.test(author)) return failed("Name a GitHub login without query modifiers.")
   const state = input.state.tag === "SomeListedState" ? input.state.given === "Closed" ? "closed" : input.state.given === "All" ? "all" : "open" : "open"
   if (!validGitHubRead({ tag: "ListPrs", repoOwner: repo?.owner ?? "", repoName: repo?.name ?? "", author, prState: state === "open" ? "OpenPrs" : state === "closed" ? "ClosedPrs" : "AllPrs" }, me.login)) return failed("Name a GitHub repository or author to list pull requests.")
