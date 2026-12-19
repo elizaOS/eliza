@@ -359,7 +359,14 @@ function toWireMessage(message: ChatMessage): AnthropicWireMessage | undefined {
         })
       }
     }
-    if (blocks.length > 0) return { role: "assistant", content: blocks }
+    const seenToolUseIds = new Set<string>()
+    const dedupedBlocks = blocks.filter((block) => {
+      if (block.type !== "tool_use" || typeof block.id !== "string") return true
+      if (seenToolUseIds.has(block.id)) return false
+      seenToolUseIds.add(block.id)
+      return true
+    })
+    if (dedupedBlocks.length > 0) return { role: "assistant", content: dedupedBlocks }
     return undefined
   }
   if (Array.isArray(message.content)) {
