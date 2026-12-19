@@ -205,3 +205,23 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     wrongIdPush: "PushCanvasUi",
   })
 })
+
+it.effect('A touch gesture begins only inside the current canvas frame, while its end may leave it (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', effect () => {
+  const { port, emitTouch } = createFakeCanvas(["fg"])
+  const attachedFrame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const touches: CanvasTouchEvent[] = []
+
+  try scoped(effect {
+    try observeCanvasTouch(() => attachedFrame, "drawing", (event) => { touches.push(event) }, port)
+    emitTouch({ type: "start", touches: [{ id: 1, x: -20, y: 30 }], timestamp: 500 })
+    emitTouch({ type: "start", touches: [{ id: 1, x: 900, y: 30 }, { id: 2, x: 10, y: 20 }], timestamp: 516 })
+    emitTouch({ type: "start", touches: [{ id: 3, x: 800, y: 600 }], timestamp: 532 })
+    emitTouch({ type: "end", touches: [{ id: 2, x: 900, y: 30 }], timestamp: 548 })
+  })
+
+  try equal(touches, [
+    { type: "start", touches: [{ id: 2, x: 10, y: 20 }], timestamp: 516 },
+    { type: "start", touches: [{ id: 3, x: 800, y: 600 }], timestamp: 532 },
+    { type: "end", touches: [{ id: 2, x: 900, y: 30 }], timestamp: 548 },
+  ])
+})
