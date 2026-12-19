@@ -237,6 +237,38 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Google Fit awake sessions count as neither sleep nor activity (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const decoded = try decodeGoogleFitPayload(ownerId, {
+      session: [
+        {
+          startTimeMillis: t0,
+          endTimeMillis: t0 + hour,
+          activityType: 112,
+          name: "Night Sleep",
+        },
+        {
+          startTimeMillis: t0 + hour,
+          endTimeMillis: t0 + 2 * hour,
+          activityType: 112,
+          name: "Awake",
+        },
+        {
+          startTimeMillis: t0 + 2 * hour,
+          endTimeMillis: t0 + 3 * hour,
+          activityType: 72,
+          name: "Night Sleep",
+        },
+      ],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 1)
+      assert.strictEqual(decoded.observations[0].kind, "SleepInterval")
+      assert.strictEqual(decoded.observations[0].span.fromMs, t0 + 2 * hour)
+    })
+  })
+
   it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
     const window = { fromMs: 1000, untilMs: 10_000 }
     const classified = {
