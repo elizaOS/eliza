@@ -1,0 +1,56 @@
+// spec/telegram/index.md, "The effective Telegram allowlist can deny all chats, and DMs default to pairing when no list is set"; spec/telegram/index.md, "An admitted command keeps its sender and a reply stays in its account, chat and topic"
+import { assert, describe, it } from "@effect/vitest"
+import { readTelegramApiRoot, readTelegramChatList, readTelegramDmPolicy, readTelegramSwitch } from "../src/config-words.vibe"
+
+describe("One reader for the config words the Telegram bot is admitted and routed by", () => {
+  it("reads the canonical and plain switch spellings", () => {
+    assert.strictEqual(readTelegramSwitch("true"), true)
+    assert.strictEqual(readTelegramSwitch(true), true)
+    assert.strictEqual(readTelegramSwitch("1"), true)
+    assert.strictEqual(readTelegramSwitch("yes"), true)
+    assert.strictEqual(readTelegramSwitch("on"), true)
+    assert.strictEqual(readTelegramSwitch("enabled"), true)
+    assert.strictEqual(readTelegramSwitch(" ON "), true)
+    assert.strictEqual(readTelegramSwitch("false"), false)
+    assert.strictEqual(readTelegramSwitch("off"), false)
+    assert.strictEqual(readTelegramSwitch("maybe"), false)
+    assert.strictEqual(readTelegramSwitch("o\u200bn"), false)
+    assert.strictEqual(readTelegramSwitch(undefined), false)
+  })
+
+  it("reads the DM policy words, with open read only as itself", () => {
+    assert.strictEqual(readTelegramDmPolicy("open"), "TelegramOpen")
+    assert.strictEqual(readTelegramDmPolicy(" OPEN "), "TelegramOpen")
+    assert.strictEqual(readTelegramDmPolicy("allowlist"), "TelegramAllowlist")
+    assert.strictEqual(readTelegramDmPolicy("allow-list"), "TelegramAllowlist")
+    assert.strictEqual(readTelegramDmPolicy("whitelist"), "TelegramAllowlist")
+    assert.strictEqual(readTelegramDmPolicy("disabled"), "TelegramDisabled")
+    assert.strictEqual(readTelegramDmPolicy("off"), "TelegramDisabled")
+    assert.strictEqual(readTelegramDmPolicy("closed"), "TelegramDisabled")
+    assert.strictEqual(readTelegramDmPolicy("none"), "TelegramDisabled")
+    assert.strictEqual(readTelegramDmPolicy("pairing"), "TelegramPairing")
+    assert.strictEqual(readTelegramDmPolicy("public"), "TelegramPairing")
+    assert.strictEqual(readTelegramDmPolicy("everyone"), "TelegramPairing")
+    assert.strictEqual(readTelegramDmPolicy("op\u200ben"), "TelegramPairing")
+    assert.strictEqual(readTelegramDmPolicy(undefined), "TelegramPairing")
+  })
+
+  it("reads the allowed chats as a JSON list or as separated ids", () => {
+    assert.deepStrictEqual(readTelegramChatList('["123","-456"]'), { tag: "TelegramConfigured", chats: ["123", "-456"] })
+    assert.deepStrictEqual(readTelegramChatList("123,-456"), { tag: "TelegramConfigured", chats: ["123", "-456"] })
+    assert.deepStrictEqual(readTelegramChatList("123 -456"), { tag: "TelegramConfigured", chats: ["123", "-456"] })
+    assert.deepStrictEqual(readTelegramChatList("123"), { tag: "TelegramConfigured", chats: ["123"] })
+    assert.deepStrictEqual(readTelegramChatList(undefined), { tag: "TelegramNoList" })
+    assert.deepStrictEqual(readTelegramChatList(""), { tag: "TelegramNoList" })
+    assert.deepStrictEqual(readTelegramChatList("abc"), { tag: "TelegramInvalidList" })
+    assert.deepStrictEqual(readTelegramChatList("[123]"), { tag: "TelegramInvalidList" })
+  })
+
+  it("reads the API root scheme however it is cased", () => {
+    assert.strictEqual(readTelegramApiRoot("https://api.telegram.org"), "https://api.telegram.org")
+    assert.strictEqual(readTelegramApiRoot("HTTPS://api.telegram.org"), "HTTPS://api.telegram.org")
+    assert.strictEqual(readTelegramApiRoot(" https://api.telegram.org "), "https://api.telegram.org")
+    assert.strictEqual(readTelegramApiRoot("ftp://x"), undefined)
+    assert.strictEqual(readTelegramApiRoot(undefined), undefined)
+  })
+})
