@@ -11,9 +11,13 @@ module node {
   /** @throws {never} */
   export function sha256(): RunningDigest {
     const hash = createHash("sha256")
+    let sealed: string | undefined
     return {
-      update: (bytes) => { hash.update(bytes) },
-      hex: () => hash.digest("hex"),
+      update: (bytes) => {
+        if (sealed !== undefined) throw new Error("A running digest cannot take more bytes after its hex was read")
+        hash.update(bytes)
+      },
+      hex: () => sealed ??= hash.digest("hex"),
     }
   }
 }
