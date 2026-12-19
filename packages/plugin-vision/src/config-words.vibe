@@ -61,7 +61,9 @@ const MODE_WORDS: Readonly<Record<string, VisionModeWord>> = {
   screenandcamera: "CameraAndScreen",
   camerascreen: "CameraAndScreen",
   screencamera: "CameraAndScreen",
-  all: "CameraAndScreen",
+  // "all" names no source, so it is not a key here: like every other
+  // unrecognised word it leaves vision off rather than widening consent
+  // to both sources from a scope word.
   off: "VisionOff",
   none: "VisionOff",
   disabled: "VisionOff",
