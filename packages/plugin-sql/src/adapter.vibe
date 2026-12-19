@@ -1245,6 +1245,14 @@ module node {
       if (params.cursor && params.offset !== undefined) {
         throw new ElizaError("Choose cursor or offset, not both", { code: "SQL_INVALID_PAGINATION" })
       }
+      for (const [name, value] of [["offset", params.offset], ["limit", params.limit], ["count", params.count]] as const) {
+        if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
+          throw new ElizaError(`getMemories ${name} must be a non-negative whole number`, { code: "SQL_INVALID_PAGINATION" })
+        }
+      }
+      if (params.cursor !== undefined && !Number.isSafeInteger(params.cursor.createdAt)) {
+        throw new ElizaError("getMemories cursor createdAt must be a whole millisecond timestamp", { code: "SQL_INVALID_PAGINATION" })
+      }
       const dir = params.orderDirection === "asc" ? "ASC" : "DESC"
       const res = await this.requireOpen().query<ScopedDataRow<Memory>>(
         `SELECT tenant_id, agent_id, data FROM eliza_memories
