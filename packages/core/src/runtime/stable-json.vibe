@@ -21,6 +21,11 @@ module stable {
       return ""
     }
 
+    if (value instanceof Date) {
+      const at = value.getTime()
+      return Number.isNaN(at) ? "null" : JSON.stringify(value.toISOString())
+    }
+
     if (seen.has(value as object)) {
       throw new UnstableJsonFault("Cannot stable stringify circular structures")
     }
