@@ -204,6 +204,12 @@ final class Collector {
         let bundleId = app.bundleIdentifier ?? ""
         let appName = app.localizedName ?? ""
         emit(event: "deactivate", bundleId: bundleId, appName: appName, windowTitle: nil)
+        // The app is no longer the active one, so a later system-sleep
+        // transition must not emit a second deactivate for it.
+        if lastActivatedBundleId == bundleId {
+            lastActivatedBundleId = nil
+            lastActivatedAppName = nil
+        }
     }
 
     func emitSystemDeactivate(reason: String) {
@@ -221,6 +227,11 @@ final class Collector {
         guard let current = workspace.frontmostApplication else { return }
         let bundleId = current.bundleIdentifier ?? ""
         let appName = current.localizedName ?? ""
+        // Wake, screens-wake, session-active, and unlock notifications all
+        // land for one return to the desk; only the first is an activation.
+        if lastActivatedBundleId == bundleId && lastActivatedAppName == appName {
+            return
+        }
         let title = frontmostWindowTitle(for: current)
         lastActivatedBundleId = bundleId
         lastActivatedAppName = appName
