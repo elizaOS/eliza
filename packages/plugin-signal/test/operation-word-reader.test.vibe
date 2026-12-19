@@ -1,0 +1,94 @@
+// spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readSignalAdminOnlyFlag,
+  readSignalChatOperation,
+  readSignalDeleteForEveryone,
+  readSignalDisappearingTimer,
+  readSignalGroupOperation,
+} from "../src/account/operation-words.vibe"
+
+describe("One reader for the operation words a Signal proposal is dispatched by", () => {
+  it("reads the chat operations however they are written", () => {
+    assert.strictEqual(readSignalChatOperation("pin"), "pin")
+    assert.strictEqual(readSignalChatOperation(" PIN "), "pin")
+    assert.strictEqual(readSignalChatOperation("mute"), "mute")
+    assert.strictEqual(readSignalChatOperation("silence"), "mute")
+    assert.strictEqual(readSignalChatOperation("Unmute"), "unmute")
+    assert.strictEqual(readSignalChatOperation("archive"), "archive")
+    assert.strictEqual(readSignalChatOperation("accept"), "accept")
+    assert.strictEqual(readSignalChatOperation("AcceptReq"), "accept")
+    assert.strictEqual(readSignalChatOperation("accept request"), "accept")
+    assert.strictEqual(readSignalChatOperation("delete"), "delete")
+    assert.strictEqual(readSignalChatOperation("decline"), "delete")
+    assert.strictEqual(readSignalChatOperation("block"), "block")
+    assert.strictEqual(readSignalChatOperation("unblock"), "unblock")
+    assert.strictEqual(readSignalChatOperation("explode"), undefined)
+    assert.strictEqual(readSignalChatOperation("constructor"), undefined)
+    assert.strictEqual(readSignalChatOperation("p\u200bin"), undefined)
+    assert.strictEqual(readSignalChatOperation(undefined), undefined)
+  })
+
+  it("reads the group operations however they are written", () => {
+    assert.strictEqual(readSignalGroupOperation("leave"), "leave")
+    assert.strictEqual(readSignalGroupOperation("rename"), "rename")
+    assert.strictEqual(readSignalGroupOperation("add"), "add")
+    assert.strictEqual(readSignalGroupOperation("AddMember"), "add")
+    assert.strictEqual(readSignalGroupOperation("remove"), "remove")
+    assert.strictEqual(readSignalGroupOperation("promote"), "promote")
+    assert.strictEqual(readSignalGroupOperation("PromoteAdmin"), "promote")
+    assert.strictEqual(readSignalGroupOperation("demote"), "demote")
+    assert.strictEqual(readSignalGroupOperation("admin-only"), "admin-only")
+    assert.strictEqual(readSignalGroupOperation("admins only"), "admin-only")
+    assert.strictEqual(readSignalGroupOperation("SetAdminOnly"), "admin-only")
+    assert.strictEqual(readSignalGroupOperation("create"), "create")
+    assert.strictEqual(readSignalGroupOperation("CreateGroup"), "create")
+    assert.strictEqual(readSignalGroupOperation("explode"), undefined)
+    assert.strictEqual(readSignalGroupOperation("constructor"), undefined)
+    assert.strictEqual(readSignalGroupOperation(undefined), undefined)
+  })
+
+  it("reads the delete scope only as everyone when it names everyone", () => {
+    assert.strictEqual(readSignalDeleteForEveryone("everyone"), true)
+    assert.strictEqual(readSignalDeleteForEveryone("Everyone"), true)
+    assert.strictEqual(readSignalDeleteForEveryone("for everyone"), true)
+    assert.strictEqual(readSignalDeleteForEveryone("all"), true)
+    assert.strictEqual(readSignalDeleteForEveryone("me"), false)
+    assert.strictEqual(readSignalDeleteForEveryone("myself"), false)
+    assert.strictEqual(readSignalDeleteForEveryone("someone"), false)
+    assert.strictEqual(readSignalDeleteForEveryone("every\u200bone"), false)
+    assert.strictEqual(readSignalDeleteForEveryone(undefined), false)
+  })
+
+  it("reads the admin-only flag spellings", () => {
+    assert.strictEqual(readSignalAdminOnlyFlag("true"), true)
+    assert.strictEqual(readSignalAdminOnlyFlag("1"), true)
+    assert.strictEqual(readSignalAdminOnlyFlag("on"), true)
+    assert.strictEqual(readSignalAdminOnlyFlag("yes"), true)
+    assert.strictEqual(readSignalAdminOnlyFlag("enabled"), true)
+    assert.strictEqual(readSignalAdminOnlyFlag(true), true)
+    assert.strictEqual(readSignalAdminOnlyFlag("false"), false)
+    assert.strictEqual(readSignalAdminOnlyFlag("off"), false)
+    assert.strictEqual(readSignalAdminOnlyFlag("maybe"), false)
+    assert.strictEqual(readSignalAdminOnlyFlag("o\u200bn"), false)
+    assert.strictEqual(readSignalAdminOnlyFlag(undefined), false)
+  })
+
+  it("reads the disappearing timer as seconds or with its unit written out", () => {
+    assert.strictEqual(readSignalDisappearingTimer("0"), 0)
+    assert.strictEqual(readSignalDisappearingTimer("30"), 30)
+    assert.strictEqual(readSignalDisappearingTimer("3600"), 3600)
+    assert.strictEqual(readSignalDisappearingTimer("30 seconds"), 30)
+    assert.strictEqual(readSignalDisappearingTimer("5 minutes"), 300)
+    assert.strictEqual(readSignalDisappearingTimer("1h"), 3600)
+    assert.strictEqual(readSignalDisappearingTimer("1 hour"), 3600)
+    assert.strictEqual(readSignalDisappearingTimer("1 day"), 86400)
+    assert.strictEqual(readSignalDisappearingTimer("1 week"), 604800)
+    assert.strictEqual(readSignalDisappearingTimer("4 weeks"), 2419200)
+    assert.strictEqual(readSignalDisappearingTimer("off"), 0)
+    assert.strictEqual(readSignalDisappearingTimer("60"), 0)
+    assert.strictEqual(readSignalDisappearingTimer("2 hours"), 0)
+    assert.strictEqual(readSignalDisappearingTimer("soon"), 0)
+    assert.strictEqual(readSignalDisappearingTimer(undefined), 0)
+  })
+})
