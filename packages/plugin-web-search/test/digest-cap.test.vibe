@@ -1,0 +1,25 @@
+// spec/webSearch/edge.md, "prompt projections stay bounded"
+import { assert, it } from "@effect/vitest"
+import { compactWebSearchDigest } from "../src/index.vibe"
+
+const evidence = {
+  sources: ["a", "b", "c"].map((name) => ({
+    url: `https://example.com/${name}`,
+    text: JSON.stringify({ title: name, text: name }),
+  })),
+  sourceUrls: ["https://example.com/a", "https://example.com/b", "https://example.com/c"],
+}
+
+it("a non-finite digest cap falls back to the default and zero means zero (spec/webSearch/edge.md)", () => {
+  const nanCap = compactWebSearchDigest("q", "parallel", "plain", evidence, Number.NaN)
+  assert.strictEqual(nanCap.count, 3)
+  assert.strictEqual(nanCap.truncated, false)
+
+  const zeroCap = compactWebSearchDigest("q", "parallel", "plain", { sources: [], sourceUrls: [] }, 0)
+  assert.strictEqual(zeroCap.count, 0)
+  assert.deepStrictEqual(zeroCap.results, [])
+
+  const twoCap = compactWebSearchDigest("q", "parallel", "plain", evidence, 2)
+  assert.strictEqual(twoCap.count, 2)
+  assert.strictEqual(twoCap.truncated, true)
+})
