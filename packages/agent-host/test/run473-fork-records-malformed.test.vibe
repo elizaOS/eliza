@@ -1,0 +1,35 @@
+import { assert, describe, it } from "@effect/vitest"
+import { forkRecords } from "../src/conversation/fork.vibe"
+
+const record = { id: "conv-1" }
+const runtimeWith = (stored: unknown) => ({
+  adapter: {
+    getCaches: async (keys: string[]) =>
+      new Map(stored === undefined ? [] : [[keys[0], stored]]),
+  },
+})
+
+describe("forkRecords stored record", () => {
+  it.effect("treats a missing record as an empty history", effect () => {
+    const forks = try Effect.promise(() => forkRecords(runtimeWith(undefined) as never, record as never))
+    try Effect.try(() => assert.deepStrictEqual(forks, []))
+  })
+
+  it.effect("throws on a present but malformed record instead of returning empty", effect () => {
+    const outcome = try Effect.promise(async () => {
+      try {
+        await forkRecords(runtimeWith({ forks: "nope" }) as never, record as never)
+        return "returned"
+      } catch (error) {
+        return error instanceof Error ? error.message : "threw"
+      }
+    })
+    try Effect.try(() => assert.include(outcome, "conv-1"))
+  })
+
+  it.effect("returns the stored forks when the record is well formed", effect () => {
+    const stored = { forks: [{ forkId: "f1", requestId: "r1", boundary: "m1", boundaryAt: 1, textDigest: "d", copies: 2 }] }
+    const forks = try Effect.promise(() => forkRecords(runtimeWith(stored) as never, record as never))
+    try Effect.try(() => assert.deepStrictEqual(forks, stored.forks))
+  })
+})

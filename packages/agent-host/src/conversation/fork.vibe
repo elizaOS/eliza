@@ -88,7 +88,7 @@ module node {
     // A present-but-malformed record is not an empty history: treating it
     // as [] would let begin() create a duplicate fork and overwrite the
     // stored priors with setCaches, losing the earlier fork records.
-    if (found._tag !== "Some") throw new Error("The conversation's stored fork records are malformed")
+    if (found._tag !== "Some") throw new Error(`The stored fork records for conversation ${record.id} are malformed; repair or clear that record before forking again`)
     return found.value.forks
   }
 
