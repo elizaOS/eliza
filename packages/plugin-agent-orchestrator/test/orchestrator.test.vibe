@@ -1280,6 +1280,7 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
   const started = Date.now() - 2_000
   writeTempFile(dir, "index.html", "<h1>ok</h1>")
   const mined = mineCandidatePaths("Wrote data/apps/echo/index.html. Also checked (src/app.ts).")
+  assert.deepStrictEqual(mineCandidatePaths("Error at src/foo/bar.ts:12:3 and src/baz.ts:7."), ["src/foo/bar.ts", "src/baz.ts"])
   const fsObserved = try collectFsObservedFiles(dir, ["Created ./index.html!"], started)
   const fsLongerNotMatched = try collectFsObservedFiles(dir, ["Created ./index.htmlbak"], started)
   removeTempDir(dir)
