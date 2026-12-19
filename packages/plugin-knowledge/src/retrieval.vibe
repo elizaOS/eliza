@@ -29,10 +29,15 @@ export interface RetrievalScoringOptions {
 }
 
 const tokenPattern = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*/gu
+const unspacedScriptPattern = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
+const wordSegmenter = new Intl.Segmenter("und", { granularity: "word" })
 
 export function tokenizeText(text: string): string[] {
   const matches = text.normalize("NFC").toLowerCase().match(tokenPattern)
-  return matches === null ? [] : [...matches]
+  if (matches === null) return []
+  return matches.flatMap((token) => unspacedScriptPattern.test(token)
+    ? [...wordSegmenter.segment(token)].filter((part) => part.isWordLike).map((part) => part.segment)
+    : [token])
 }
 
 export function chunkText(docId: string, text: string, options?: ChunkingOptions): KnowledgeChunk[] {
