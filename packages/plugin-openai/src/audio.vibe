@@ -143,7 +143,7 @@ export function detectAudioMimeType(buffer: Uint8Array): AudioMimeType {
 export function normalizeAudioMimeType(raw: string | null | undefined): AudioMimeType {
   if (!raw) return "application/octet-stream"
   const base = raw.split(";")[0]?.trim().toLowerCase() ?? ""
-  return AUDIO_MIME_ALIASES[base] ?? "application/octet-stream"
+  return Object.hasOwn(AUDIO_MIME_ALIASES, base) ? AUDIO_MIME_ALIASES[base] : "application/octet-stream"
 }
 
 export function getExtensionForMimeType(mimeType: AudioMimeType): string {
