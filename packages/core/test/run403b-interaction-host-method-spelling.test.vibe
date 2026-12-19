@@ -19,4 +19,7 @@ it("An interaction host reads past its spelling", () => {
   assert.strictEqual(resolved.prepare(), "host-1")
   assert.strictEqual(resolved.marker, "host-1")
   assert.strictEqual(hostMethodHost(host) instanceof Host, true)
+  const colliding = { prepare: () => 1, "pre\u2066pare": () => 2, consume: () => 1, revoke: () => 1, get: () => 1, registerEffectHandler: () => () => {} }
+  assert.strictEqual(isMessageInteractionHost(colliding as never), false)
+  assert.strictEqual(hostMethodHost(colliding), null)
 })

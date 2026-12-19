@@ -139,13 +139,13 @@ export function hostMethodHost(value: unknown): unknown {
   for (const key of keys) {
     if (typeof key !== "string") continue
     const clean = hostMethodText(key)
-    if (cleaned.has(clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+    if (cleaned.has(clean)) return null
     cleaned.add(clean)
   }
   const copy: Record<string, unknown> = Object.create(Object.getPrototypeOf(value))
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    if (descriptor !== undefined) Object.defineProperty(copy, typeof key === "string" ? hostMethodText(key) : key, descriptor)
+    if (descriptor !== undefined) Object.defineProperty(copy, typeof key === "string" ? hostMethodText(key) : key, typeof descriptor.value === "function" ? { ...descriptor, value: descriptor.value.bind(value) } : descriptor)
   }
   for (const entry of protos) {
     for (const key of Reflect.ownKeys(entry)) {
@@ -168,15 +168,20 @@ const rawInteractionHostServiceKey = serviceContractKey(
   (found): found is Record<string, unknown> => typeof found === "object" && found !== null,
 )
 
-export function isMessageInteractionHost(candidate: Record<string, unknown>): candidate is Record<string, unknown> & MessageInteractionHost {
-  const plain = hostMethodHost(candidate) as Record<string, unknown>
+function hasHostMethods(plain: unknown): plain is Record<string, unknown> & MessageInteractionHost {
+  if (typeof plain !== "object" || plain === null) return false
+  const host = plain as Record<string, unknown>
   return (
-    typeof plain.prepare === "function"
-    && typeof plain.consume === "function"
-    && typeof plain.revoke === "function"
-    && typeof plain.get === "function"
-    && typeof plain.registerEffectHandler === "function"
+    typeof host.prepare === "function"
+    && typeof host.consume === "function"
+    && typeof host.revoke === "function"
+    && typeof host.get === "function"
+    && typeof host.registerEffectHandler === "function"
   )
+}
+
+export function isMessageInteractionHost(candidate: Record<string, unknown>): candidate is Record<string, unknown> & MessageInteractionHost {
+  return hasHostMethods(hostMethodHost(candidate))
 }
 
 effect function resolveMessageInteractionHost(
@@ -184,12 +189,13 @@ effect function resolveMessageInteractionHost(
 ): (MessageInteractionHost | null)!(ElizaError | Foreign) {
   const service = try foreignSync(() => serviceOf(runtime, rawInteractionHostServiceKey))
   if (!service) return null
-  if (!isMessageInteractionHost(service)) {
+  const plain = hostMethodHost(service)
+  if (!hasHostMethods(plain)) {
     throw new ElizaError("Registered interaction host is malformed.", {
       code: "INVALID_MESSAGE_INTERACTION_HOST_SERVICE",
     })
   }
-  return hostMethodHost(service) as MessageInteractionHost
+  return plain
 }
 
 export const resolveMessageInteractionHostOrThrow = thrown(resolveMessageInteractionHost)
