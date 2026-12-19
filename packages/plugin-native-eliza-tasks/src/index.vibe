@@ -65,6 +65,12 @@ export error TaskScheduleRefused { reason: string }
 
 export const elizaTasksMachine = machine
 
+const wakeIdentifiers = {
+  refresh: "ai.eliza.tasks.refresh",
+  processing: "ai.eliza.tasks.processing",
+  "remote-push": "ai.eliza.tasks.remote-push",
+} as const satisfies Record<ElizaTaskKind, ElizaTasksWakeEvent["identifier"]>
+
 const wakeKinds = {
   refresh: "RefreshWake",
   processing: "ProcessingWake",
@@ -171,6 +177,7 @@ export effect function observeTaskWakes(
       const decoded = Schema.decodeUnknownOption(WakeEventSchema)(raw)
       if (Option.isNone(decoded)) return
       const wake = decoded.value
+      if (wake.identifier !== wakeIdentifiers[wake.kind] || !Number.isSafeInteger(wake.firedAtMs)) return
       const kind = wakeKinds[wake.kind]
       const updated = runSync(Effect.orElseSucceed(scheduler.send({
         type: "recordWake",
