@@ -201,7 +201,7 @@ effect function parseMeetingUrl(raw: string): (ParsedMeetingUrl | null)!! {
   }
   const teams = TEAMS_URL_RE.exec(url)
   if (teams) {
-    const decoded = safeDecodeUriComponent(teams[1])
+    const decoded = safeDecodeUriComponent(teams[1].replace(/\/\d+$/, ""))
     if (decoded === null) return null
     return {
       platform: "teams",
