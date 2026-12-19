@@ -47,6 +47,21 @@ module android {
 }
 import { emit, surfaceDevice } from android
 
+module syncBoundary {
+  import type { BrowserTabSession } from "../src/bridges/tab-host.vibe"
+
+  /** @throws {never} */
+  export function syncAttempt(tabs: BrowserTabSession): { escaped: string; failure: Promise<string> } {
+    try {
+      const creation = tabs.ensure("s1", false, () => { throw new Error("sync profile") })
+      return { escaped: "", failure: creation.then(() => "", (failure: unknown) => failure instanceof Error ? failure.message : String(failure)) }
+    } catch (failure) {
+      return { escaped: failure instanceof Error ? failure.message : String(failure), failure: Promise.resolve("") }
+    }
+  }
+}
+import { syncAttempt } from syncBoundary
+
 const S = "session-1"
 let sequence = 0
 
@@ -89,6 +104,12 @@ it.effect("A tab is created once, retried after a failure, and refused past the 
   const badId = try refusal(() => tabs.ensure("../x", false, create("../x")))
   const invalidLimit = try refusal(() => new BrowserTabSession({ maxTabs: 0 }).ensure("t1", false, create("invalid-limit")))
   const invalidSession = try refusal(() => new BrowserTabSession({ session: "" }).ensure("t1", false, create("invalid-session")))
+  const syncTabs = new BrowserTabSession({ session: S, maxTabs: 1 })
+  const sync = syncAttempt(syncTabs)
+  const syncEscaped = sync.escaped
+  const syncFailure = try tryPromise(() => sync.failure)
+  const syncHeld = syncTabs.has("s1")
+  try tryPromise(() => syncTabs.ensure("s1", false, async () => undefined))
   const closing = try opened()
   try tryPromise(() => closing.ensure("t2", true, async () => undefined))
   closing.applyState(committed())
@@ -98,7 +119,7 @@ it.effect("A tab is created once, retried after a failure, and refused past the 
   const disposed = closing.dispose()
   const afterDispose = { closed: closing.closed, opened: closing.applyOpened({ session: S, id: "p9" }), ensure: try refusal(() => closing.ensure("t3", false, async () => 1)) }
   try Effect.try(() => assert.deepStrictEqual(
-    { firstFailure, heldAfterFailure, calls, privateTab: tabs.isPrivate("t2"), ids: tabs.ids(), overLimit, badId, invalidLimit, invalidSession, foreignClose, nativeClose, afterClose, disposed, afterDispose, generated: validBrowserTabId(newBrowserTabId()), long: validBrowserTabId("a".repeat(81)), spaced: validBrowserTabId("a b") },
+    { firstFailure, heldAfterFailure, calls, privateTab: tabs.isPrivate("t2"), ids: tabs.ids(), overLimit, badId, invalidLimit, invalidSession, syncEscaped, syncFailure, syncHeld, syncIds: syncTabs.ids(), foreignClose, nativeClose, afterClose, disposed, afterDispose, generated: validBrowserTabId(newBrowserTabId()), long: validBrowserTabId("a".repeat(81)), spaced: validBrowserTabId("a b") },
     {
       firstFailure: "profile",
       heldAfterFailure: false,
@@ -109,6 +130,10 @@ it.effect("A tab is created once, retried after a failure, and refused past the 
       badId: "TabRefused: Invalid tab",
       invalidLimit: "TabRefused: Invalid browser tab limit",
       invalidSession: "TabRefused: Invalid browser session",
+      syncEscaped: "",
+      syncFailure: "sync profile",
+      syncHeld: false,
+      syncIds: ["s1"],
       foreignClose: undefined,
       nativeClose: "t1",
       afterClose: { held: false, info: undefined, state: undefined },
