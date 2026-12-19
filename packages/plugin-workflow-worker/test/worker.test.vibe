@@ -83,7 +83,19 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
       'export const g = (neverCalled: boolean) => neverCalled ? require("esm-ignored-require") : 1\n',
     ),
     "node_modules/cjs-dep/package.json": JSON.stringify({ name: "cjs-dep", version: "1.2.0", main: "./index.js" }),
-    "node_modules/cjs-dep/index.js": 'try { require("missing-optional-pkg") } catch {}\ntry { require("cjs-optional") } catch {}\nconst sub = require("./lib/helper")\nexport * from "./esm-bridge.mjs"\nmodule.exports = sub\n',
+    "node_modules/cjs-dep/index.js": 'try { require("missing-optional-pkg") } catch {}\ntry { require("cjs-optional") } catch {}\nconst sub = require("./lib/helper")\nrequire("./dirlib/entry.js")\nrequire("./dirlib")\nrequire("./both")\nrequire("./named")\nrequire("./fallback")\nrequire("./chain")\nexport * from "./esm-bridge.mjs"\nmodule.exports = sub\n',
+    "node_modules/cjs-dep/dirlib/package.json": JSON.stringify({ main: "./entry.js" }),
+    "node_modules/cjs-dep/dirlib/entry.js": "module.exports = 3\n",
+    "node_modules/cjs-dep/both/package.json": JSON.stringify({ main: "./main-entry.js" }),
+    "node_modules/cjs-dep/both/main-entry.js": "module.exports = 4\n",
+    "node_modules/cjs-dep/both/index.js": "module.exports = 5\n",
+    "node_modules/cjs-dep/named/package.json": JSON.stringify({ name: "named-sub", version: "9.9.9", main: "./entry.js" }),
+    "node_modules/cjs-dep/named/entry.js": "module.exports = 6\n",
+    "node_modules/cjs-dep/fallback/package.json": JSON.stringify({ main: "./gone.js" }),
+    "node_modules/cjs-dep/fallback/index.js": "module.exports = 7\n",
+    "node_modules/cjs-dep/chain/package.json": JSON.stringify({ main: "./sub" }),
+    "node_modules/cjs-dep/chain/sub/package.json": JSON.stringify({ main: "./entry.js" }),
+    "node_modules/cjs-dep/chain/sub/entry.js": "module.exports = 8\n",
     "node_modules/cjs-dep/esm-bridge.mjs": 'export const mjsVal = (skip: boolean) => skip ? require("mjs-ignored-require") : 2\n',
     "node_modules/cjs-dep/lib/helper.js": 'module.exports = require("cjs-leaf")\n',
     "node_modules/cjs-optional/package.json": JSON.stringify({ name: "cjs-optional", version: "0.1.0", main: "opt.js" }),
@@ -115,6 +127,15 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
     "node_modules/only-overlap/dist/.js": "export const x = 1\n",
   }))
   const overlapRefused = try Effect.flip(workerArtifactClosure(overlapDir.path))
+  const loopDir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(loopDir.path, {
+    "package.json": JSON.stringify({ name: "loop-worker", type: "module" }),
+    "dist/src/worker/main.js": 'import "loop-dep"\n',
+    "node_modules/loop-dep/package.json": JSON.stringify({ name: "loop-dep", version: "1.0.0", main: "./index.js" }),
+    "node_modules/loop-dep/index.js": 'module.exports = require("./loop")\n',
+    "node_modules/loop-dep/loop/package.json": JSON.stringify({ main: "../loop" }),
+  }))
+  const loopRefused = try Effect.flip(workerArtifactClosure(loopDir.path))
   const refusedCjsCases: boolean[] = []
   for (const cjsSnippet of [
     'require("missing-unguarded")\n',
@@ -145,6 +166,23 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
   try Effect.try(() => assert.deepStrictEqual(
     {
       hasCjsHelper: paths.includes("node_modules/cjs-dep/lib/helper.js"),
+      dirMain: [
+        "node_modules/cjs-dep/dirlib/package.json",
+        "node_modules/cjs-dep/dirlib/entry.js",
+        "node_modules/cjs-dep/both/package.json",
+        "node_modules/cjs-dep/both/main-entry.js",
+        "node_modules/cjs-dep/named/package.json",
+        "node_modules/cjs-dep/named/entry.js",
+        "node_modules/cjs-dep/fallback/index.js",
+        "node_modules/cjs-dep/chain/package.json",
+        "node_modules/cjs-dep/chain/sub/package.json",
+        "node_modules/cjs-dep/chain/sub/entry.js",
+      ].every((path) => paths.includes(path)),
+      bothIndexExcluded: !paths.includes("node_modules/cjs-dep/both/index.js"),
+      namedSubNotDependency: closure.dependencies["named-sub"] === undefined,
+      cjsDepVersion: closure.dependencies["cjs-dep"],
+      dirManifestStaged: validIndex.split("\n").some((line) => line.endsWith("\tnode_modules/cjs-dep/dirlib/package.json")),
+      loopRefused: loopRefused instanceof WorkerArtifactRefused,
       hasCjsInModulePkg: paths.includes("node_modules/exports-dep/dist/cjs/cjs-entry.cjs"),
       cjsLeafVersion: closure.dependencies["cjs-leaf"],
       cjsOptionalVersion: closure.dependencies["cjs-optional"],
@@ -156,6 +194,12 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
     },
     {
       hasCjsHelper: true,
+      dirMain: true,
+      bothIndexExcluded: true,
+      namedSubNotDependency: true,
+      cjsDepVersion: "1.2.0",
+      dirManifestStaged: true,
+      loopRefused: true,
       hasCjsInModulePkg: true,
       cjsLeafVersion: "0.4.0",
       cjsOptionalVersion: "0.1.0",
