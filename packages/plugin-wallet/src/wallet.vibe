@@ -526,7 +526,10 @@ function walletTerms(host: WalletHost) {
 
   function policyAllows(net: NetworkPlan, transfer: AssetTransfer, quoted: TransferQuote): boolean {
     const recipients = allowedRecipients(host.setting)
-    return atMostAtomic(digits(quoted.maximumFee), digits(net.feeCap)) && (recipients.length === 0 || recipients.includes(transfer.recipient))
+    const listed = net.family === "EvmWallet"
+      ? recipients.some((entry) => entry.toLowerCase() === transfer.recipient.toLowerCase())
+      : recipients.includes(transfer.recipient)
+    return atMostAtomic(digits(quoted.maximumFee), digits(net.feeCap)) && (recipients.length === 0 || listed)
   }
 
   function quoteOf(net: NetworkPlan, account: string, terms: Terms, quoted: TransferQuote): WalletQuote {
