@@ -2,6 +2,15 @@
 import type { Character } from "./types/agent.vibe"
 import { processEnv } from "./utils/environment.vibe"
 
+function setSetting(out: Record<string, string>, key: string, value: string): void {
+  Object.defineProperty(out, key, {
+    configurable: true,
+    enumerable: true,
+    value,
+    writable: true,
+  })
+}
+
 export function flattenRuntimeSettings(
   character: Character,
   env: NodeJS.ProcessEnv = processEnv(),
@@ -9,7 +18,7 @@ export function flattenRuntimeSettings(
   const out: Record<string, string> = {}
 
   for (const [key, value] of Object.entries(env)) {
-    if (value !== undefined && key) out[key] = value
+    if (value !== undefined && key) setSetting(out, key, value)
   }
 
   const settings = character.settings && typeof character.settings === "object"
@@ -18,13 +27,13 @@ export function flattenRuntimeSettings(
   for (const [key, value] of Object.entries(settings)) {
     if (value === undefined || value === null) continue
     if (key === "secrets" && typeof value === "object") continue
-    out[key] = String(value)
+    setSetting(out, key, String(value))
   }
 
   for (const secrets of [settings.secrets, character.secrets]) {
     if (!secrets || typeof secrets !== "object") continue
     for (const [key, value] of Object.entries(secrets)) {
-      if (value !== undefined && value !== null) out[key] = String(value)
+      if (value !== undefined && value !== null) setSetting(out, key, String(value))
     }
   }
 
