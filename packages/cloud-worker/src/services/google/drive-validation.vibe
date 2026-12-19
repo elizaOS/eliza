@@ -325,8 +325,9 @@ export effect function assertResumableChunk(uploadedBytes: number, chunkBytes: n
   if (!validResumableChunk(uploadedBytes, chunkBytes, totalBytes)) throw refused("InvalidRequest")
 }
 
-export effect function assertRevisionCheckedEdit(mime: string, requiredRevisionId: string): void!Refused {
-  const outcome = docEditOutcome({ docMime: workspaceMimeOf(mime), requiredRevisionId, currentRevisionId: requiredRevisionId })
+export effect function assertRevisionCheckedEdit(mime: string, requiredRevisionId: string, currentRevisionId?: string): void!Refused {
+  const current = currentRevisionId === undefined || currentRevisionId === "" ? requiredRevisionId : currentRevisionId
+const outcome = docEditOutcome({ docMime: workspaceMimeOf(mime), requiredRevisionId, currentRevisionId: current })
   if (outcome.tag === "DocEditRefused") throw new Refused({ refusal: outcome.refusal })
 }
 
