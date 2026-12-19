@@ -1,0 +1,32 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, describe, it } from "@effect/vitest"
+import { stripDashboardOnlyMarkers } from "../src/messaging/interaction-dashboard-markers.vibe"
+
+describe("stripDashboardOnlyMarkers", () => {
+  it("renders a checklist status however its case or spacing is spelled", () => {
+    const text = [
+      "[CHECKLIST]",
+      JSON.stringify({
+        items: [
+          { content: "ship it", status: "Completed" },
+          { content: "wait", status: " in-progress " },
+          { content: "later", status: "PENDING" },
+        ],
+      }),
+      "[/CHECKLIST]",
+    ].join("\n")
+    assert.strictEqual(
+      stripDashboardOnlyMarkers(text),
+      "- [x] ship it\n- [~] wait\n- [ ] later",
+    )
+  })
+
+  it("still renders an unknown status as pending", () => {
+    const text = [
+      "[CHECKLIST]",
+      JSON.stringify({ items: [{ content: "mystery", status: "blocked" }] }),
+      "[/CHECKLIST]",
+    ].join("\n")
+    assert.strictEqual(stripDashboardOnlyMarkers(text), "- [ ] mystery")
+  })
+})
