@@ -1,0 +1,43 @@
+import { assert, it } from "@effect/vitest"
+import { own, type MachineShape } from "../src/owned.vibe"
+
+it.effect("owns a machine whose get/send keys are zero-width-spelled, without rebuilding it", effect () => {
+  let state = 1
+  const machine = {
+    "g\u2066et": effect () => state,
+    "se\u2069nd": effect (event: number) => {
+      state += event
+      return state
+    },
+  }
+  const owned = try own(machine as unknown as MachineShape<number, number, number, never>, "payload")
+  const before = try owned.read((current, payload) => `${current}:${payload}`)
+  const stepped = try owned.step(4, (payload, out) => [`${out}:${payload}`, payload] as const)
+  const after = try owned.read((current) => current)
+  try Effect.try(() => {
+    assert.strictEqual(before, "1:payload")
+    assert.strictEqual(stepped, "5:payload")
+    assert.strictEqual(after, 5)
+    assert.deepStrictEqual(Object.keys(machine), ["g\u2066et", "se\u2069nd"])
+  })
+})
+
+it.effect("owns a class machine through its exact get/send, still this-bound", effect () => {
+  class Counter {
+    #state = 10
+    get() {
+      return Effect.succeed(this.#state)
+    }
+    send(event: number) {
+      this.#state += event
+      return Effect.succeed(this.#state)
+    }
+  }
+  const owned = try own(new Counter() as unknown as MachineShape<number, number, number, never>, "payload")
+  const stepped = try owned.step(2, (payload, out) => [`${out}:${payload}`, payload] as const)
+  const after = try owned.read((current) => current)
+  try Effect.try(() => {
+    assert.strictEqual(stepped, "12:payload")
+    assert.strictEqual(after, 12)
+  })
+})
