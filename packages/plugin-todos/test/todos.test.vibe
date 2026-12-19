@@ -134,6 +134,35 @@ it.effect(`Drive all 9 TODO umbrella action branches and currentTodosProvider th
     assert.isTrue(listedCancelled?.success)
     assert.include(listedCancelled?.text ?? "", "Buy organic oat milk")
 
+    const created3 = await todosAction.handler(runtime, msg(27, "add notes"), undefined, {
+      parameters: { action: "create", content: "Write sweep notes" },
+    })
+    assert.isTrue(created3?.success)
+    const started3 = await todosAction.handler(runtime, msg(28, "start notes"), undefined, {
+      parameters: { action: "start", target: "Write sweep notes" },
+    })
+    assert.isTrue(started3?.success)
+
+    const listedInProgress = await todosAction.handler(runtime, msg(25, "list in progress"), undefined, {
+      parameters: { action: "list_todos", status: "in progress" },
+    })
+    assert.isTrue(listedInProgress?.success)
+    assert.include(listedInProgress?.text ?? "", "Write sweep notes")
+    assert.notInclude(listedInProgress?.text ?? "", "Buy sourdough bread")
+
+    const listedInProgressHyphen = await todosAction.handler(runtime, msg(29, "list in-progress"), undefined, {
+      parameters: { action: "list_todos", status: "in-progress" },
+    })
+    assert.isTrue(listedInProgressHyphen?.success)
+    assert.include(listedInProgressHyphen?.text ?? "", "Write sweep notes")
+    assert.notInclude(listedInProgressHyphen?.text ?? "", "Buy sourdough bread")
+
+    const listedUnknown = await todosAction.handler(runtime, msg(26, "list open"), undefined, {
+      parameters: { action: "list_todos", status: "open" },
+    })
+    assert.isFalse(listedUnknown?.success)
+    assert.include(listedUnknown?.text ?? "", "Unknown to-do status")
+
     const deleted = await todosAction.handler(runtime, msg(21, "delete"), undefined, {
       parameters: { action: "delete", target: "t-1" },
     })
@@ -148,7 +177,7 @@ it.effect(`Drive all 9 TODO umbrella action branches and currentTodosProvider th
       parameters: { action: "clear", confirmed: true },
     })
     assert.isTrue(clearConfirm?.success)
-    assert.include(clearConfirm?.text ?? "", "Cleared 1")
+    assert.include(clearConfirm?.text ?? "", "Cleared 2")
 
     const afterClearCtx = await currentTodosProvider.get(runtime, msg(24, "show"), { values: {}, data: {}, text: "" })
     assert.strictEqual(afterClearCtx.text, "")
