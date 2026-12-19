@@ -1,0 +1,18 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { assert, it } from "@effect/vitest"
+import { webSearchSourceEvidence } from "../src/index.vibe"
+
+it("an overflowed provider payload cites no prose URLs (spec/webSearch/edge.md)", () => {
+  let nested: Record<string, unknown> = { leaf: "See https://example.com/a and https://example.com/b" }
+  for (let depth = 0; depth < 520; depth += 1) nested = { child: nested }
+  const overflowed = webSearchSourceEvidence(JSON.stringify(nested))
+  assert.strictEqual(overflowed.overflowed, true)
+  assert.deepStrictEqual(overflowed.sources, [])
+  assert.deepStrictEqual(overflowed.sourceUrls, [])
+
+  const normal = webSearchSourceEvidence(
+    JSON.stringify({ results: [{ url: "https://rail.example/schedules", title: "Rail" }] }),
+  )
+  assert.strictEqual(normal.overflowed, false)
+  assert.deepStrictEqual(normal.sourceUrls, ["https://rail.example/schedules"])
+})

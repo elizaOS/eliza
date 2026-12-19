@@ -174,7 +174,7 @@ module node {
     } catch {
       void 0
     }
-    for (const prose of decodedStrings(text)) {
+    for (const prose of overflowed ? [] : decodedStrings(text)) {
       for (const match of prose.matchAll(/https?:\/\/[^\s<>"']+/gu)) {
         const exact = publicHttpUrl(match[0])
         if (exact && sourceUrls.has(exact)) continue
@@ -184,7 +184,7 @@ module node {
     }
     return {
       sources: overflowed ? [] : [...sourceTextByUrl].map(([url, sourceText]) => ({ url, text: sourceText })),
-      sourceUrls: [...sourceUrls],
+      sourceUrls: overflowed ? [] : [...sourceUrls],
       overflowed,
     }
   }
