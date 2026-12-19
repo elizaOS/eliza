@@ -1,0 +1,17 @@
+// spec/telegram/index.md, "Story: Read a Telegram chat and reply under its account and topic rules"
+import { assert, it } from "@effect/vitest"
+import { parseTelegramTopicId } from "../src/index.vibe"
+
+it("Send to the Telegram topic a decimal thread id names, and no other (spec/telegram/index.md, \"Story: Read a Telegram chat and reply under its account and topic rules\")", () => {
+  assert.strictEqual(parseTelegramTopicId(undefined), undefined)
+  assert.strictEqual(parseTelegramTopicId("7"), 7)
+  assert.strictEqual(parseTelegramTopicId("123456"), 123456)
+  assert.strictEqual(parseTelegramTopicId("0x10"), null)
+  assert.strictEqual(parseTelegramTopicId("1e3"), null)
+  assert.strictEqual(parseTelegramTopicId(" 7"), null)
+  assert.strictEqual(parseTelegramTopicId("+7"), null)
+  assert.strictEqual(parseTelegramTopicId("7.0"), null)
+  assert.strictEqual(parseTelegramTopicId("0"), null)
+  assert.strictEqual(parseTelegramTopicId(""), null)
+  assert.strictEqual(parseTelegramTopicId("99999999999999999999"), null)
+})
