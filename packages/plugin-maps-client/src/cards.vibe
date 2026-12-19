@@ -4,9 +4,17 @@ import { boundedText, TravelMode } from "./client/contracts.vibe"
 module browser {
   /** @throws {never} */
   export function allowedMapsUri(uri: string): boolean {
-    if (/^geo:-?\d/.test(uri)) return true
+    const geo = /^geo:(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?),(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?:,-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)?(?:;[^?]*)?(?:\?.*)?$/i.exec(uri)
+    if (geo !== null) {
+      const latitude = Number(geo[1])
+      const longitude = Number(geo[2])
+      return latitude >= -90 && latitude <= 90 && longitude >= -180 && longitude <= 180
+    }
+    if (/^geo:/i.test(uri)) return false
     const url = URL.parse(uri)
-    return url !== null && url.protocol === "https:" && (url.hostname === "maps.apple.com" || url.hostname === "www.openstreetmap.org")
+    if (url === null || url.protocol !== "https:") return false
+    const hostname = url.hostname.endsWith(".") ? url.hostname.slice(0, -1) : url.hostname
+    return hostname === "maps.apple.com" || hostname === "www.openstreetmap.org"
   }
 }
 import { allowedMapsUri } from browser
