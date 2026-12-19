@@ -27,12 +27,24 @@ export effect function createMcpInvocationSession<A, E, R>(
   return {
     state: () => invocation.get(),
     effect submitArguments(candidate: Readonly<Record<string, unknown>>) {
-      const valid = try Effect.try({
-        try: () => validate(candidate),
-        catch: () => new McpRefused({ serverId, reason: "argument validation failed" }),
+      // Clone through JSON first so the arguments validated are exactly the
+      // wire bytes later invoked: mutating a nested value (or a toJSON hook)
+      // after validation cannot swap in arguments the schema never accepted.
+      // A candidate that is not JSON data (circular, non-object toJSON) is
+      // simply invalid arguments.
+      const cloned: unknown = try Effect.try({
+        try: () => JSON.parse(JSON.stringify(candidate)) as unknown,
+        catch: () => undefined,
       })
+      const accepted = typeof cloned === "object" && cloned !== null && !Array.isArray(cloned)
+        ? cloned as Readonly<Record<string, unknown>>
+        : undefined
+      const valid = accepted !== undefined && (try Effect.try({
+        try: () => validate(accepted),
+        catch: () => new McpRefused({ serverId, reason: "argument validation failed" }),
+      }))
       const next = try invocation.send({ type: "observeArguments", valid })
-      if (valid) try Ref.set(acceptedArgs, { ...candidate })
+      if (valid && accepted !== undefined) try Ref.set(acceptedArgs, accepted)
       return next
     },
     effect authorizeAndInvoke() {
