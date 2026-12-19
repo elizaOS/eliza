@@ -427,11 +427,18 @@ effect function embed(
       if (outcome._tag === "Success") {
         const { vectors, usage } = outcome.value
         if (usage !== undefined) {
-          emitModelUsageEvent(runtime, ModelType.TEXT_EMBEDDING, promptLabel, {
-            promptTokens: usage.prompt_tokens,
-            completionTokens: 0,
-            totalTokens: usage.total_tokens,
-          })
+          emitModelUsageEvent(
+            runtime,
+            request.kind === "EmbedBatch"
+              ? ModelType.TEXT_EMBEDDING_BATCH
+              : ModelType.TEXT_EMBEDDING,
+            promptLabel,
+            {
+              promptTokens: usage.prompt_tokens,
+              completionTokens: 0,
+              totalTokens: usage.total_tokens,
+            },
+          )
         }
         return vectors
       }
