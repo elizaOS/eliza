@@ -949,6 +949,18 @@ effect function runAnthropicCliTransport(options: {
     nativeShapeValid: false,
     usageAvailable: cliReply.usage !== undefined,
   })
+  if (params[MODEL_USAGE_RESULT] === true) {
+    return {
+      kind: "native",
+      result: {
+        text: cliReply.text,
+        toolCalls: [],
+        finishReason: cliReply.stopReason ?? undefined,
+        usage: cliReply.usage,
+        providerMetadata: { modelName },
+      } satisfies GenerateTextResult,
+    } as const
+  }
   return cliReply.text
 }
 
