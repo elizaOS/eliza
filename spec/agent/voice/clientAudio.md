@@ -48,7 +48,9 @@ pure def lawFullScaleReachesTheLimits(micro: int): bool = (micro >= fullScale im
 ### The capture keeps a bounded prefix in arrival order while the meter keeps counting
 
 The worklet copies the first input channel only, posts each full block of
-2,048 samples in order and plays nothing back. The capture takes a
+2,048 samples in order, posts the partial block it still holds when a
+snapshot flushes it (so the last samples before the snapshot are not lost),
+and plays nothing back. The capture takes a
 nonempty block only while it is current; it keeps samples up to its cap
 (sample rate times the screen's maximum seconds), clipping only the block
 that reaches it, and still counts and meters every block past the cap.
