@@ -28,6 +28,7 @@ import {
   assertOAuthState,
   assertPublicXEndpoint,
   buildPromotedXActions,
+  classifyTwitterError,
   connectXAccount,
   countTwitterWeightedLength,
   createCodeChallenge,
@@ -56,6 +57,7 @@ import {
   xDmRefusal,
   xIdentityProvider,
   xRoutes,
+  TwitterErrorType,
   type StoredOAuth2Tokens,
 } from "../src/index.vibe"
 import { startLoopbackXServer, type RecordedXRequest } from "./support/x-loopback.ts"
@@ -1122,5 +1124,16 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         },
       },
     )
+  })
+
+  it.effect('Classifies a wrapped X failure by the code on its cause (spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state")', effect () => {
+    const network = new Error("fetch failed", {
+      cause: Object.assign(new Error("socket reset"), { code: "ECONNRESET" }),
+    })
+    const auth = new Error("request failed", {
+      cause: Object.assign(new Error("rejected"), { code: "X_AUTH_REJECTED" }),
+    })
+    assert.strictEqual(classifyTwitterError(network).type, TwitterErrorType.NETWORK)
+    assert.strictEqual(classifyTwitterError(auth).type, TwitterErrorType.AUTH)
   })
 })
