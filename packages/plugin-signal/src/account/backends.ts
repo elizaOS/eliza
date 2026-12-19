@@ -1633,6 +1633,13 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
       let peerKey = state.peerIdentityKeys.get(chat)
       const serverRes = await request("GET", `/v1/safety-number/${encodeURIComponent(chat)}`, undefined, signal).catch(() => undefined)
       if (serverRes !== undefined && serverRes.status === 200) {
+        if (readStr(serverRes.data, "state") === "Changed" && state.chats.get(chat)?.safetyState !== "Changed") {
+          state.safetyNumbers.delete(chat)
+          const current = state.chats.get(chat)
+          if (current !== undefined) state.chats.set(chat, { ...current, safetyState: "Changed" })
+          await persist()
+          emit({ kind: "safety", chat, state: "Changed" })
+        }
         const remoteKey = readStr(serverRes.data, "remoteIdentityKey") ?? readStr(serverRes.data, "identityKey")
         if (remoteKey !== undefined && remoteKey !== "") {
           peerKey = remoteKey
@@ -1666,6 +1673,20 @@ function httpGroupSafetyMethods(ctx: HttpServiceCtx): Pick<
     async verifySafetyNumber(chat, signal) {
       const res = await request("POST", `/v1/safety-number/${encodeURIComponent(chat)}/acknowledge`, {}, signal)
       if (res.status >= 400) throw errorFromStatus(res.status, res.data, "SAFETY_VERIFY_FAILED", "Could not verify safety number.")
+      const confirmed = readStr(res.data, "state")
+      const acknowledged = readBool(res.data, "acknowledged")
+      const verifiedFlag = readBool(res.data, "verified")
+      const positivelyConfirmed = acknowledged === true || verifiedFlag === true || confirmed === "Verified"
+      if (acknowledged === false || verifiedFlag === false || (confirmed !== undefined && confirmed !== "Verified") || !positivelyConfirmed) {
+        if (confirmed === "Changed") {
+          state.safetyNumbers.delete(chat)
+          const current = state.chats.get(chat)
+          if (current !== undefined) state.chats.set(chat, { ...current, safetyState: "Changed" })
+          await persist()
+          emit({ kind: "safety", chat, state: "Changed" })
+        }
+        throw new SignalWireError(409, "SAFETY_VERIFY_FAILED", "Safety number verification was not confirmed.")
+      }
       const localAci = state.profile?.aci ?? "aci:self"
       const localKey = state.identityPublicKey ?? localAci
       const peerKey = readStr(res.data, "remoteIdentityKey") ?? state.peerIdentityKeys.get(chat) ?? chat

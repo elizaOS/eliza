@@ -81,11 +81,15 @@ module nodeHelpers {
     readonly pushWsBinary: (payload: Uint8Array) => void
     readonly closeWsWithCode: (code: number) => void
     readonly setPeerKey: (chat: string, key: string) => void
+    readonly setSafetyState: (chat: string, state: string | undefined) => void
+    readonly setAcknowledge: (data: Record<string, unknown>) => void
     readonly close: () => Promise<void>
   }> {
     const sockets = new Set<Duplex>()
     const binaryAttachments = new Map<string, { readonly mime: string; readonly bytes: Buffer }>()
     const peerKeys = new Map<string, string>([["aci:alice", "peer-key-v1"]])
+    const safetyStates = new Map<string, string>()
+    let acknowledge: Record<string, unknown> = { acknowledged: true }
     let profile: Record<string, unknown> = { displayName: "Alice" }
     let privacy: Record<string, unknown> = {
       readReceipts: true,
@@ -170,11 +174,11 @@ module nodeHelpers {
         }
         if (req.method === "GET" && url.pathname.startsWith("/v1/safety-number/")) {
           const peer = decodeURIComponent(url.pathname.slice("/v1/safety-number/".length))
-          json(200, { remoteIdentityKey: peerKeys.get(peer) ?? "peer-default-key" })
+          json(200, { remoteIdentityKey: peerKeys.get(peer) ?? "peer-default-key", ...(safetyStates.has(peer) ? { state: safetyStates.get(peer) } : {}) })
           return
         }
         if (req.method === "POST" && url.pathname.endsWith("/acknowledge")) {
-          json(200, { acknowledged: true })
+          json(200, acknowledge)
           return
         }
         if (req.method === "POST" && url.pathname === "/v1/blocklist") {
@@ -224,6 +228,13 @@ module nodeHelpers {
       },
       setPeerKey(chat, key) {
         peerKeys.set(chat, key)
+      },
+      setSafetyState(chat, state) {
+        if (state === undefined) safetyStates.delete(chat)
+        else safetyStates.set(chat, state)
+      },
+      setAcknowledge(data) {
+        acknowledge = data
       },
       async close() {
         for (const s of sockets) s.destroy()
@@ -687,6 +698,28 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
   const safetyBefore = try account.safetyNumber("aci:alice")
   try Effect.try(() => server.setPeerKey("aci:alice", "peer-key-v2-rotated"))
   const safetyAfter = try account.safetyNumber("aci:alice")
+  try Effect.try(() => server.setSafetyState("aci:alice", "Changed"))
+  const safetyChanged = try account.safetyNumber("aci:alice")
+  const sendAfterChangedRead = try Effect.result(account.send("aci:alice", "Blocked by changed read", "k-changed-read", []))
+  try Effect.try(() => server.setAcknowledge({ acknowledged: false, verified: false, state: "Changed" }))
+  const refusedVerify = try Effect.result(account.verifySafetyNumber("aci:alice"))
+  const chatAfterRefusedVerify = try account.chat("aci:alice")
+  try Effect.try(() => server.setAcknowledge({}))
+  const emptyAckVerify = try Effect.result(account.verifySafetyNumber("aci:alice"))
+  const chatAfterEmptyAck = try account.chat("aci:alice")
+  try Effect.try(() => server.setAcknowledge({ acknowledged: "false" }))
+  const wrongTypeAckVerify = try Effect.result(account.verifySafetyNumber("aci:alice"))
+  const chatAfterWrongTypeAck = try account.chat("aci:alice")
+  try Effect.try(() => server.setAcknowledge({ state: "Verified" }))
+  const stateOnlyVerify = try account.verifySafetyNumber("aci:alice")
+  try Effect.try(() => server.setAcknowledge({ state: "Changed", acknowledged: true }))
+  const changedDespiteAckVerify = try Effect.result(account.verifySafetyNumber("aci:alice"))
+  const chatAfterChangedDespiteAck = try account.chat("aci:alice")
+  try Effect.try(() => {
+    server.setSafetyState("aci:alice", undefined)
+    server.setAcknowledge({ acknowledged: true })
+  })
+  const verifiedAfterRefusal = try account.verifySafetyNumber("aci:alice")
 
   try Effect.try(() => server.pushWsJson({ type: "safety", sourceAci: "aci:alice", state: "Changed", identityKey: "peer-key-v3" }))
   try Effect.try(() => server.pushWsJson({ type: "safety", sourceAci: "aci:unknown", state: "Changed", identityKey: "new-key" }))
@@ -725,6 +758,20 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
     assert.strictEqual(binaryFetched.mime, "image/png")
     assert.strictEqual(fromBase64(binaryFetched.base64), "raw-png-binary")
     assert.notStrictEqual(safetyBefore.digits60, safetyAfter.digits60)
+    assert.strictEqual(safetyChanged.state, "Changed")
+    assert.deepStrictEqual({
+      send: sendAfterChangedRead._tag === "Failure" ? sendAfterChangedRead.failure.code : "sent",
+      verify: refusedVerify._tag === "Failure" ? refusedVerify.failure.code : "verified",
+      safety: chatAfterRefusedVerify?.safetyState,
+      emptyAck: emptyAckVerify._tag === "Failure" ? emptyAckVerify.failure.code : "verified",
+      emptyAckSafety: chatAfterEmptyAck?.safetyState,
+      wrongTypeAck: wrongTypeAckVerify._tag === "Failure" ? wrongTypeAckVerify.failure.code : "verified",
+      wrongTypeAckSafety: chatAfterWrongTypeAck?.safetyState,
+      stateOnly: stateOnlyVerify.state,
+      changedDespiteAck: changedDespiteAckVerify._tag === "Failure" ? changedDespiteAckVerify.failure.code : "verified",
+      changedDespiteAckSafety: chatAfterChangedDespiteAck?.safetyState,
+      recovered: verifiedAfterRefusal.state,
+    }, { send: "SAFETY_NUMBER_CHANGED", verify: "SAFETY_VERIFY_FAILED", safety: "Changed", emptyAck: "SAFETY_VERIFY_FAILED", emptyAckSafety: "Changed", wrongTypeAck: "SAFETY_VERIFY_FAILED", wrongTypeAckSafety: "Changed", stateOnly: "Verified", changedDespiteAck: "SAFETY_VERIFY_FAILED", changedDespiteAckSafety: "Changed", recovered: "Verified" })
     assert.strictEqual(afterRevoked.auth.stage, "SessionExpired")
   })
   try Effect.try(() => tmp.cleanup())
