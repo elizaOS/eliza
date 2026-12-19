@@ -7,7 +7,7 @@ module node {
   import { ESModulesEvaluator, ModuleRunner } from "vite/module-runner"
   import type { AgentCli, PluginReload, ReloadChannel } from "@elizaos/agent-host"
   import type { Event as ConsoleEvent } from "../../gen/console.ts"
-  import { toAgent, type PluginModule } from "./launch.vibe"
+  import { agentMessageMember, agentMessageText, toAgent, type PluginModule } from "./launch.vibe"
 
   registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -19,10 +19,13 @@ module node {
   const toConsole = (event: ConsoleEvent) => process.send?.({ kind: "console", event })
   const invocations = new Map<string, (answer: unknown) => void>()
 
-  function keepsEvaluatedModule(payload: HotPayload): boolean {
-    if (payload.type !== "custom" || typeof payload.data !== "object" || payload.data === null) return false
-    const { name, data } = payload.data as { name?: unknown; data?: unknown }
-    return name === "fetchModule" && Array.isArray(data) && typeof data[2] === "object" && data[2] !== null && "cached" in data[2] && data[2].cached === true
+  export function keepsEvaluatedModule(payload: HotPayload): boolean {
+    if (agentMessageText(payload.type) !== "custom" || typeof payload.data !== "object" || payload.data === null) return false
+    const name = agentMessageMember(payload.data, "name")
+    const data = agentMessageMember(payload.data, "data")
+    if (typeof name !== "string" || agentMessageText(name) !== "fetchModule" || !Array.isArray(data)) return false
+    const options: unknown = data[2]
+    return typeof options === "object" && options !== null && agentMessageMember(options, "cached") === true
   }
 
   const runner = new ModuleRunner({
@@ -41,8 +44,8 @@ module node {
   }, new ESModulesEvaluator())
 
   async function pluginOf(module: PluginModule): Promise<unknown> {
-    const exported: { default?: unknown; plugin?: unknown } = await runner.import(module.id)
-    return exported.default ?? exported.plugin
+    const exported: object = await runner.import(module.id)
+    return agentMessageMember(exported, "default") ?? agentMessageMember(exported, "plugin")
   }
 
   export function runDevAgent(): void {
@@ -74,9 +77,10 @@ module node {
         requests: Stream.fromQueue(requests),
         serving: (status) => toConsole({ type: "agentUp", instance: status.serverInstanceId, epoch: status.epoch, plugins: plugins.map(({ name }) => name) }),
         report: (report) => {
-          if (report.kind === "restart") return void process.send?.({ kind: "restart", cause: report.cause })
-          if (report.kind === "notLoaded") return void toConsole({ type: "notLoaded", name: report.packageName, loadCause: report.cause })
-          toConsole({ type: "swapDone", name: report.packageName, verdict: report.outcome, ms: report.ms, handles: report.handles })
+          const kind = agentMessageText(report.kind)
+          if (kind === "restart") return void process.send?.({ kind: "restart", cause: (report as Extract<typeof report, { kind: "restart" }>).cause })
+          if (kind === "notLoaded") return void toConsole({ type: "notLoaded", name: report.packageName, loadCause: (report as Extract<typeof report, { kind: "notLoaded" }>).cause })
+          toConsole({ type: "swapDone", name: report.packageName, verdict: (report as Extract<typeof report, { kind: "settled" }>).outcome, ms: report.ms, handles: report.handles })
         },
       }
       const host: { runAgentCli(cli: AgentCli): void } = await runner.import("@elizaos/agent-host")
@@ -86,6 +90,7 @@ module node {
   }
 }
 
-import { runDevAgent } from node
+import { keepsEvaluatedModule, runDevAgent } from node
 
-runDevAgent()
+export { keepsEvaluatedModule }
+if (import.meta.main) runDevAgent()

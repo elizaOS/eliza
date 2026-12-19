@@ -35,18 +35,56 @@ export function fromAgent(message: unknown): FromAgent | undefined {
   return undefined
 }
 
-function isPluginModule(value: unknown): value is PluginModule {
-  return typeof value === "object" && value !== null && "name" in value && typeof value.name === "string" && "id" in value && typeof value.id === "string"
+// eslint-disable-next-line no-control-regex
+export function agentMessageText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+export function agentMessageMember(message: object, name: string): unknown {
+  if (name in message) return Reflect.get(message, name)
+  for (let level: object | null = message; level !== null; level = Object.getPrototypeOf(level)) {
+    for (const key of Object.getOwnPropertyNames(level)) {
+      if (agentMessageText(key) === name) return Reflect.get(message, key)
+    }
+  }
+  return undefined
+}
+
+function agentMessageHas(message: object, name: string): boolean {
+  if (name in message) return true
+  for (let level: object | null = message; level !== null; level = Object.getPrototypeOf(level)) {
+    for (const key of Object.getOwnPropertyNames(level)) {
+      if (agentMessageText(key) === name) return true
+    }
+  }
+  return false
+}
+
+function pluginModule(value: unknown): PluginModule | undefined {
+  if (typeof value !== "object" || value === null) return undefined
+  const name = agentMessageMember(value, "name")
+  const id = agentMessageMember(value, "id")
+  return typeof name === "string" && typeof id === "string" ? { name: agentMessageText(name), id } : undefined
 }
 
 export function toAgent(message: unknown): ToAgent | undefined {
-  if (typeof message !== "object" || message === null || !("kind" in message)) return undefined
-  if (message.kind === "invoked" && "id" in message && typeof message.id === "string" && "answer" in message) return { kind: "invoked", id: message.id, answer: message.answer }
-  if (!("plugins" in message)) return undefined
-  const plugins = message.plugins
-  if (!Array.isArray(plugins) || !plugins.every(isPluginModule)) return undefined
-  if (message.kind === "start") return { kind: "start", plugins }
-  if (message.kind !== "swap" || !("invalidate" in message)) return undefined
-  const invalidate = message.invalidate
-  return Array.isArray(invalidate) && invalidate.every((file) => typeof file === "string") ? { kind: "swap", invalidate, plugins } : undefined
+  if (typeof message !== "object" || message === null) return undefined
+  const rawKind = agentMessageMember(message, "kind")
+  const kind = typeof rawKind === "string" ? agentMessageText(rawKind) : ""
+  if (kind === "invoked") {
+    const id = agentMessageMember(message, "id")
+    return typeof id === "string" && agentMessageHas(message, "answer")
+      ? { kind: "invoked", id, answer: agentMessageMember(message, "answer") }
+      : undefined
+  }
+  const rawPlugins = agentMessageMember(message, "plugins")
+  if (!Array.isArray(rawPlugins)) return undefined
+  const plugins = rawPlugins.map(pluginModule)
+  if (!plugins.every((plugin) => plugin !== undefined)) return undefined
+  if (kind === "start") return { kind: "start", plugins: plugins as PluginModule[] }
+  if (kind !== "swap") return undefined
+  const invalidate = agentMessageMember(message, "invalidate")
+  return Array.isArray(invalidate) && invalidate.every((file) => typeof file === "string")
+    ? { kind: "swap", invalidate, plugins: plugins as PluginModule[] }
+    : undefined
 }

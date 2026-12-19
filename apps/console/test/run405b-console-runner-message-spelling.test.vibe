@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { toAgent } from "../src/dev/launch.vibe"
+import { keepsEvaluatedModule } from "../src/dev/runner.vibe"
+
+it("keeps an evaluated module however the fetchModule payload is spelled", () => {
+  assert.strictEqual(keepsEvaluatedModule({ type: "cust\u2066om", data: { name: "fetch\u2069Module", data: ["/x", [], { cached: true }] } } as never), true)
+  assert.strictEqual(keepsEvaluatedModule({ type: "custom", data: { "na\u2066me": "fetchModule", "da\u2069ta": ["/x", [], { "cach\u206aed": true }] } } as never), true)
+  assert.strictEqual(keepsEvaluatedModule({ type: "custom", data: { name: "fetchModule", data: ["/x", [], { cached: false }] } } as never), false)
+  assert.strictEqual(keepsEvaluatedModule({ type: "update", data: { name: "fetchModule", data: ["/x", [], { cached: true }] } } as never), false)
+})
+
+it("hears a runner message however its kind is spelled", () => {
+  assert.deepStrictEqual(toAgent({ kind: "inv\u2066oked", id: "1", answer: 42 }), { kind: "invoked", id: "1", answer: 42 })
+  assert.deepStrictEqual(toAgent({ "ki\u2066nd": "sta\u2069rt", plugins: [{ name: "plug\u206ain", id: "/p" }] }), { kind: "start", plugins: [{ name: "plugin", id: "/p" }] })
+  assert.deepStrictEqual(toAgent({ kind: "swap", invalidate: ["/f"], plugins: [] }), { kind: "swap", invalidate: ["/f"], plugins: [] })
+  assert.strictEqual(toAgent({ kind: "bogus", plugins: [] }), undefined)
+})
