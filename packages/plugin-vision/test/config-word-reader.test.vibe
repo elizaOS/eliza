@@ -1,0 +1,70 @@
+// spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readVisionCameraInput,
+  readVisionModeWord,
+} from "../src/config-words.vibe"
+
+describe("One reader for the words the vision settings are written with", () => {
+  it("reads a VISION_MODE word however it is written", () => {
+    assert.strictEqual(readVisionModeWord("camera"), "CameraOnly")
+    assert.strictEqual(readVisionModeWord("Camera"), "CameraOnly")
+    assert.strictEqual(readVisionModeWord("CAMERA"), "CameraOnly")
+    assert.strictEqual(readVisionModeWord("camera-only"), "CameraOnly")
+    assert.strictEqual(readVisionModeWord("CameraOnly"), "CameraOnly")
+    assert.strictEqual(readVisionModeWord("CAMERA_ONLY"), "CameraOnly")
+    assert.strictEqual(readVisionModeWord("\"camera\""), "CameraOnly")
+    assert.strictEqual(readVisionModeWord("ｃａｍｅｒａ"), "CameraOnly")
+    assert.strictEqual(readVisionModeWord("cam\u200bera"), "CameraOnly")
+    assert.strictEqual(readVisionModeWord("webcam"), "CameraOnly")
+    assert.strictEqual(readVisionModeWord("screen"), "ScreenOnly")
+    assert.strictEqual(readVisionModeWord("Screen"), "ScreenOnly")
+    assert.strictEqual(readVisionModeWord("screen_only"), "ScreenOnly")
+    assert.strictEqual(readVisionModeWord("ScreenOnly"), "ScreenOnly")
+    assert.strictEqual(readVisionModeWord("display"), "ScreenOnly")
+    assert.strictEqual(readVisionModeWord("both"), "CameraAndScreen")
+    assert.strictEqual(readVisionModeWord("Both"), "CameraAndScreen")
+    assert.strictEqual(readVisionModeWord("camera+screen"), "CameraAndScreen")
+    assert.strictEqual(readVisionModeWord("screen and camera"), "CameraAndScreen")
+    assert.strictEqual(readVisionModeWord("CameraAndScreen"), "CameraAndScreen")
+    // The off side, an unknown word and a blank value turn nothing on.
+    assert.strictEqual(readVisionModeWord("off"), "VisionOff")
+    assert.strictEqual(readVisionModeWord("OFF"), "VisionOff")
+    assert.strictEqual(readVisionModeWord("disabled"), "VisionOff")
+    assert.strictEqual(readVisionModeWord("none"), "VisionOff")
+    assert.strictEqual(readVisionModeWord("maybe"), "VisionOff")
+    assert.strictEqual(readVisionModeWord("all"), "VisionOff")
+    assert.strictEqual(readVisionModeWord("ALL"), "VisionOff")
+    assert.strictEqual(readVisionModeWord("camera2"), "VisionOff")
+    assert.strictEqual(readVisionModeWord("constructor"), "VisionOff")
+    assert.strictEqual(readVisionModeWord(""), "VisionOff")
+    assert.strictEqual(readVisionModeWord("\u200b"), "VisionOff")
+    assert.strictEqual(readVisionModeWord(undefined), "VisionOff")
+    assert.strictEqual(readVisionModeWord(true), "VisionOff")
+  })
+
+  it("reads a VISION_CAMERA_INPUT value however it is written", () => {
+    assert.strictEqual(readVisionCameraInput("0"), "0")
+    assert.strictEqual(readVisionCameraInput(" 0 "), "0")
+    assert.strictEqual(readVisionCameraInput("\"0\""), "0")
+    assert.strictEqual(readVisionCameraInput("'0'"), "0")
+    assert.strictEqual(readVisionCameraInput("０"), "0")
+    assert.strictEqual(readVisionCameraInput("\u200b0"), "0")
+    assert.strictEqual(readVisionCameraInput("/dev/video0"), "/dev/video0")
+    assert.strictEqual(
+      readVisionCameraInput("\"FaceTime HD Camera\""),
+      "FaceTime HD Camera",
+    )
+    assert.strictEqual(
+      readVisionCameraInput("FaceTime HD Camera"),
+      "FaceTime HD Camera",
+    )
+    // A value rendering as nothing names no camera.
+    assert.strictEqual(readVisionCameraInput(""), "")
+    assert.strictEqual(readVisionCameraInput("   "), "")
+    assert.strictEqual(readVisionCameraInput("\u200b"), "")
+    assert.strictEqual(readVisionCameraInput("\"\""), "")
+    assert.strictEqual(readVisionCameraInput(undefined), "")
+    assert.strictEqual(readVisionCameraInput(0), "")
+  })
+})
