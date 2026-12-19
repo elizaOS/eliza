@@ -34,7 +34,9 @@ const tunnelServiceKey = serviceContractKey(
 
 const anyTunnelSlotKey = serviceContractKey(
   ServiceType.TUNNEL,
-  (found): found is unknown => found !== null && found !== undefined,
+  (found): found is unknown =>
+    (typeof found === "object" && found !== null)
+    || typeof found === "function",
 )
 
 export function getTunnelService(
