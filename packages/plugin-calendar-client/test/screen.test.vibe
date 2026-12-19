@@ -7,8 +7,8 @@ import {
   CalendarAgentChanges, CalendarAgentSenders, CalendarDeletions, CalendarEditor, CalendarLink, CalendarPhoneActions, CalendarPresentation, CalendarReminderReopen, CalendarScreen, CalendarSharing, CalendarWriting,
   agentEventFields, androidWindowOf, boundIn, calendarCapabilities, calendarOperation, calendarOperationWords, calendarSubjectOf, changeRequestAsAsked, changeRequestComplete,
   changeRequestRevision, civilDay, createChangeRequestsStore, createInspections, createShownStore, decodeChangeRequest, deletionScope, eventFormOf, executeCalendarOnPhone, feedParams, feedRow, feedRows, filedBy,
-  filedRequests, localWallTime, matchesSearch, minutesOf, monthStart, newEventForm, numbersStartAt, numbersUnreadAt, phoneRow, pickOf, readHolds, readWindow, reminderSpan, repeatText, reviewedReadsMachine,
-  sameSubject, scopeOf, searchWords, shiftDays, subjectAdmitted, subjectDay, wallDateTime, wallSpan, weekStart, writeSeen,
+  filedRequests, localWallTime, matchesSearch, minutesOf, monthStart, newEventForm, numbersStartAt, numbersUnreadAt, phoneRow, pickOf, pruneShownEntries, readHolds, readWindow, reminderSpan, repeatText, reviewedReadsMachine,
+  sameSubject, scopeOf, searchWords, shownEntryLimit, shiftDays, subjectAdmitted, subjectDay, wallDateTime, wallSpan, weekStart, writeSeen,
 } from "../src/index.vibe"
 
 module node {
@@ -743,4 +743,11 @@ describe("Agent calendar reads, readbacks, request status, Google link and delet
       CalendarSharing.deleteConfirmed(false, "Yes", true),
     ]).toEqual(["Delete “Dentist”", true, true, false, false, false])
   })
+})
+
+it("shown entries are pruned to the most recent ones kept", () => {
+  const entries = new Map([[1, "run476-a"], [2, "run476-b"], [3, "run476-c"], [4, "run476-d"]])
+  pruneShownEntries(entries, 2)
+  expect([...entries]).toEqual([[3, "run476-c"], [4, "run476-d"]])
+  expect(shownEntryLimit).toBe(10_000)
 })
