@@ -13,17 +13,49 @@ export class ContextRegistryError extends Data.TaggedError("ContextRegistryError
   }
 }
 
-function normalizeDefinition(definition: ContextDefinition): ContextDefinition {
+function copyDefinition(definition: ContextDefinition): ContextDefinition {
   return {
     ...definition,
-    id: normalizeContextId(definition.id),
-    parent: definition.parent
-      ? normalizeContextId(definition.parent)
-      : undefined,
-    parents: normalizeContextList(definition.parents),
-    subcontexts: normalizeContextList(definition.subcontexts),
-    aliases: definition.aliases?.map((alias) => normalizeContextId(alias)),
+    parents: definition.parents ? [...definition.parents] : definition.parents,
+    subcontexts: definition.subcontexts
+      ? [...definition.subcontexts]
+      : definition.subcontexts,
+    aliases: definition.aliases ? [...definition.aliases] : definition.aliases,
+    roleGate: definition.roleGate
+      ? {
+        ...definition.roleGate,
+        roles: definition.roleGate.roles ? [...definition.roleGate.roles] : definition.roleGate.roles,
+        anyOf: definition.roleGate.anyOf ? [...definition.roleGate.anyOf] : definition.roleGate.anyOf,
+        allOf: definition.roleGate.allOf ? [...definition.roleGate.allOf] : definition.roleGate.allOf,
+        noneOf: definition.roleGate.noneOf ? [...definition.roleGate.noneOf] : definition.roleGate.noneOf,
+      }
+      : definition.roleGate,
+    metadata: definition.metadata ? { ...definition.metadata } : definition.metadata,
   }
+}
+
+function normalizeDefinition(definition: ContextDefinition): ContextDefinition {
+  const parent = definition.parent
+    ? normalizeContextId(definition.parent)
+    : undefined
+  return copyDefinition({
+    ...definition,
+    id: normalizeContextId(definition.id),
+    parent,
+    parents: normalizeContextList(definition.parents).filter(
+      (candidate) => candidate !== "" && candidate !== parent,
+    ),
+    subcontexts: normalizeContextList(definition.subcontexts),
+    aliases: definition.aliases
+      ? [
+        ...new Set(
+          definition.aliases
+            .map((alias) => normalizeContextId(alias))
+            .filter((alias) => alias !== ""),
+        ),
+      ]
+      : definition.aliases,
+  })
 }
 
 function parentsOf(definition: ContextDefinition): AgentContext[] {
@@ -131,12 +163,13 @@ module edge {
 
     /** @throws {never} */
     list(): ContextDefinition[] {
-      return [...this.#definitions.values()]
+      return [...this.#definitions.values()].map(copyDefinition)
     }
 
     /** @throws {never} */
     get(context: AgentContext): ContextDefinition | undefined {
-      return this.#definitions.get(normalizeContextId(context))
+      const definition = this.#definitions.get(normalizeContextId(context))
+      return definition ? copyDefinition(definition) : undefined
     }
 
     /** @throws {never} */
