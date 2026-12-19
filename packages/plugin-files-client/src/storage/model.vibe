@@ -124,15 +124,17 @@ export function validPath(value: unknown, allowRoot = false): string | undefined
   return path.split("/").every((part) => validName(part) === part) ? path : undefined
 }
 
+const foldName = (value: string): string => value.normalize("NFC").toLowerCase().normalize("NFC")
+
 export function freeName(name: string, taken: Iterable<string>, directory = false): string | undefined {
-  const used = new Set(Array.from(taken, (value) => value.toLowerCase()))
-  if (!used.has(name.toLowerCase())) return name
+  const used = new Set(Array.from(taken, foldName))
+  if (!used.has(foldName(name))) return name
   const dot = directory ? -1 : name.lastIndexOf(".")
   const stem = (dot > 0 ? name.slice(0, dot) : name).replace(/ \(\d+\)$/, "")
   const extension = dot > 0 ? name.slice(dot) : ""
   for (let n = 1; n < 10_000; n++) {
     const candidate = `${stem} (${n})${extension}`
-    if (!used.has(candidate.toLowerCase())) return candidate
+    if (!used.has(foldName(candidate))) return candidate
   }
   return undefined
 }
