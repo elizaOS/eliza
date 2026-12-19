@@ -22,7 +22,7 @@ module browser {
 import { assert, it } from "@effect/vitest"
 import { encoded, rasterOf, readBytes } from "../src/documents/images.vibe"
 import { correctionReview, validateScanCorners } from "../src/documents/scan-correction.vibe"
-import { createScanDocument } from "../src/documents/scan-document.vibe"
+import { createScanDocument, retainedDraftIds } from "../src/documents/scan-document.vibe"
 import { createScanDraftStore } from "../src/documents/scan-draft.vibe"
 import { createScanPdf } from "../src/documents/scan-pdf.vibe"
 import { cancelledPdf, workerPdf } from "./scanPdf.browser.ts"
@@ -126,4 +126,12 @@ it.effect('Preview a perspective correction and replace my page only by adoption
   assert.equal(try stale.adopt(), false)
   assert.equal((try stale.state()).hasText, true)
   assert.equal(replaced.length, 1)
+})
+
+it.effect('Only the draft revisions still referenced are retained however often the document autosaves (spec/files/scan/review.md, "An automatic cleanup removes only this review's captured draft revision")', effect () => {
+  let ids: ReadonlyMap<number, string> = new Map()
+  for (let revision = 1; revision <= 100; revision += 1) {
+    ids = retainedDraftIds(new Map([...ids, [revision, `run475-revision-${revision}`]]), [revision - 1, revision])
+  }
+  assert.deepEqual([...ids], [[99, "run475-revision-99"], [100, "run475-revision-100"]])
 })

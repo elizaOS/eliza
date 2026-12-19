@@ -47,6 +47,11 @@ export interface ScanDocumentSnapshot {
 
 export error ScanDocumentRefused { reason: "busy" | "page" | "slot" | "draft" | "closed" }
 
+export function retainedDraftIds(ids: ReadonlyMap<number, string>, keep: readonly number[]): ReadonlyMap<number, string> {
+  const kept = new Set(keep)
+  return new Map([...ids].filter(([number]) => kept.has(number)))
+}
+
 export interface ScanKeepOutcome { readonly status: "saved" | "failed" | "unknown"; readonly message: string }
 
 export type ScanKeepPort = (image: Blob, operationId: string) => ScanKeepOutcome!!
@@ -98,7 +103,8 @@ export effect function createScanDocument(options: ScanDocumentOptions = {}) {
 
   effect function remember(revision: string): number!! {
     const number = try nextNumber()
-    try Ref.update(draftIds, (ids) => new Map([...ids, [number, revision]]))
+    const current = try machine.get()
+    try Ref.update(draftIds, (ids) => retainedDraftIds(new Map([...ids, [number, revision]]), [current.draftRevision, current.cleanupRevision, number]))
     return number
   }
 
