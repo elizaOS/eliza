@@ -34,7 +34,7 @@ import { emitModelUsageEvent } from "./events.vibe"
 const EMBEDDING_TIMEOUT_MS = 30_000
 const MISSING_ENDPOINT_MESSAGE = "No embedding endpoint configured. Set EMBEDDING_BASE_URL."
 
-schema EmbeddingUsageWire {
+interface EmbeddingUsageWire {
   readonly prompt_tokens?: number
   readonly total_tokens?: number
 }
@@ -46,10 +46,45 @@ schema EmbeddingRowWire {
 
 schema EmbeddingReplyWire {
   readonly data: readonly EmbeddingRowWire[]
-  readonly usage?: EmbeddingUsageWire | null
 }
 
 const decodeReply = Schema.decodeUnknownEffect(EmbeddingReplyWire)
+
+function providerErrorEnvelope(body: unknown): { readonly message: string; readonly code?: string } | undefined {
+  if (typeof body !== "object" || body === null) return undefined
+  const record = body as Record<string, unknown>
+  if (Array.isArray(record.data)) return undefined
+  const error = record.error
+  if (typeof error === "string" && error.trim() !== "") return { message: error }
+  if (typeof error !== "object" || error === null) return undefined
+  const fields = error as Record<string, unknown>
+  const message = typeof fields.message === "string" && fields.message.trim() !== "" ? fields.message : undefined
+  if (message === undefined) return undefined
+  const code = typeof fields.code === "string" && fields.code.trim() !== ""
+    ? fields.code
+    : typeof fields.code === "number" && Number.isFinite(fields.code)
+      ? String(fields.code)
+      : undefined
+  return code === undefined ? { message } : { message, code }
+}
+
+function salvageUsage(body: unknown): EmbeddingUsageWire | undefined {
+  if (typeof body !== "object" || body === null) return undefined
+  const usage = (body as Record<string, unknown>).usage
+  if (typeof usage !== "object" || usage === null || Array.isArray(usage)) return undefined
+  const fields = usage as Record<string, unknown>
+  const promptTokens = typeof fields.prompt_tokens === "number" && Number.isFinite(fields.prompt_tokens)
+    ? fields.prompt_tokens
+    : undefined
+  const totalTokens = typeof fields.total_tokens === "number" && Number.isFinite(fields.total_tokens)
+    ? fields.total_tokens
+    : undefined
+  if (promptTokens === undefined && totalTokens === undefined) return undefined
+  return {
+    ...(promptTokens === undefined ? {} : { prompt_tokens: promptTokens }),
+    ...(totalTokens === undefined ? {} : { total_tokens: totalTokens }),
+  }
+}
 
 interface EndpointConfig {
   readonly role: "primary" | "fallback"
@@ -206,6 +241,14 @@ effect function requestEndpoint(
         cause,
       }),
   })
+  const envelope = providerErrorEnvelope(body)
+  if (envelope !== undefined) {
+    throw providerFailure({
+      reason: `${endpoint.role} embedding API error: ${envelope.message}`,
+      ...(envelope.code === undefined ? {} : { code: envelope.code }),
+      url,
+    })
+  }
   const decoded = decodeReply(body) catch effect (cause) => {
     throw providerFailure({
       reason: `${endpoint.role} embedding reply had an invalid response shape.`,
@@ -269,7 +312,7 @@ effect function requestEndpoint(
   return {
     vectors,
     observations,
-    usage: decoded.usage ?? undefined,
+    usage: salvageUsage(body),
   }
 }
 
