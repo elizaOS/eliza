@@ -172,6 +172,18 @@ module node {
     return dbPath
   }
 
+  export function insertRoutineAttributedMessages(dbPath: string, count: number): void {
+    const db = new DatabaseSync(dbPath)
+    const blob = makeAttributedBodyBlob("routine update")
+    const insert = db.prepare(
+      "INSERT INTO message (ROWID, guid, text, attributedBody, date, is_from_me, item_type, cache_has_attachments, service, handle_id) VALUES (?, ?, NULL, ?, 750000005000000000, 0, 0, 0, 'iMessage', 1)",
+    )
+    for (let i = 0; i < count; i += 1) {
+      insert.run(100 + i, `guid-routine-${i}`, blob)
+    }
+    db.close()
+  }
+
   export function signBlooio(secret: string, rawBody: string, timestampSeconds: number): string {
     const mac = createHmac("sha256", secret).update(`${timestampSeconds}.${rawBody}`).digest("hex")
     return `t=${timestampSeconds},v1=${mac}`
@@ -240,6 +252,7 @@ module node {
 import {
   createFixtureChatDb,
   createTempDir,
+  insertRoutineAttributedMessages,
   makeAttributedBodyBlob,
   parseJsonSafe,
   pathExists,
@@ -860,9 +873,32 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
   }
 }
 
+async function runChatDbSearchJourney(): Promise<void> {
+  const dir = createTempDir("imessage-search-")
+  try {
+    const attFile = writeTempFile(dir, "photo.png", "PNGDATA12345")
+    const dbPath = createFixtureChatDb(dir, attFile)
+    insertRoutineAttributedMessages(dbPath, 150)
+    const reader = await openChatDb(dbPath)
+    assert.isNotNull(reader)
+    if (!reader) return
+    const hits = reader.searchMessages({ query: "Hello from Alice", limit: 5 })
+    assert.strictEqual(hits.length, 1)
+    assert.strictEqual(hits[0].text, "Hello from Alice")
+    reader.close()
+  } finally {
+    removeTempDir(dir)
+  }
+}
+
 it.live(
   'Native chat.db polling, passive guard, reactions, attachment rehosting, and connector hooks (spec/imessage/index.md, "Story: Store incoming iMessages without sending unsolicited replies"; spec/imessage/index.md, "Story: Resume native Messages polling after a recoverable row failure")',
   () => tryPromise(() => runNativeChatDbJourney()),
+)
+
+it.live(
+  'Chat.db search finds older matches past newer attributedBody rows (spec/imessage/context.md, "The iMessage actions and providers are offered to the owner in messaging contexts")',
+  () => tryPromise(() => runChatDbSearchJourney()),
 )
 
 it.live(
