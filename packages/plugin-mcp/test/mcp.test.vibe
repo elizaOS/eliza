@@ -15,6 +15,7 @@ import defaultMcpPlugin, {
   mcpServiceKey,
   mcpToolActions,
   mcpToolParameters,
+  parseMcpServersSetting,
   projectMcpSchema,
   validateMcpHttpUrl,
 } from "../src/index.vibe"
@@ -407,6 +408,18 @@ it.live('Stdio transport connects via allowlisted executable, strips dangerous e
 }), 30_000)
 
 it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, disabled servers, and unsafe HTTP URLs (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  try Effect.try(() => {
+    const parsed = parseMcpServersSetting({
+      stringDisabled: { type: "stdio", command: "node", args: ["server.js"], enabled: "false" },
+      zeroDisabled: { type: "stdio", command: "node", args: ["server.js"], enabled: 0 },
+      malformedArgs: { type: "stdio", command: "node", args: ["server.js", 42] },
+      scalarEnv: { type: "stdio", command: "node", args: ["server.js"], env: { PORT: 8080 } },
+    })
+    assert.strictEqual(parsed.stringDisabled?.enabled, false)
+    assert.strictEqual(parsed.zeroDisabled?.enabled, false)
+    assert.isUndefined(parsed.malformedArgs)
+    assert.deepStrictEqual(parsed.scalarEnv?.transport === "StdioTransport" ? parsed.scalarEnv.env : undefined, { PORT: "8080" })
+  })
   const policy = createMcpConnectionPolicy({
     servers: {
       shellBin: { transport: "StdioTransport", command: "/bin/sh", args: ["-c", "echo pwn"] },
