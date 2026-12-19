@@ -1,0 +1,37 @@
+// spec/calendar/availability.md, "Expand recurrence before projecting availability"
+import { assert, it } from "@effect/vitest"
+import { expandDocumentCalendar, seriesOccursAt } from "../src/availability/recurrence.vibe"
+import type { CalendarRow } from "../src/series/document.vibe"
+
+const saturday = Date.UTC(2026, 11, 12, 10)
+const series: CalendarRow = {
+  id: "weekday-series",
+  calendarId: "calendar-1",
+  title: "Weekday standup",
+  body: "",
+  location: "",
+  begin: saturday,
+  end: saturday + 3_600_000,
+  revision: "rev-1",
+  timeZone: "UTC",
+  repeat: "weekdays",
+}
+
+it.effect('A weekdays series keeps its weekend anchor occurrence and skips later weekend days (spec/calendar/availability.md, "Expand recurrence before projecting availability")', () => effect {
+  try Effect.try(() => {
+    const range = expandDocumentCalendar([series], {
+      start: "2026-12-12T00:00:00.000Z",
+      end: "2026-12-16T00:00:00.000Z",
+    })
+    assert.deepStrictEqual(
+      range?.rows.map((row) => new Date(row.begin).toISOString()),
+      [
+        "2026-12-12T10:00:00.000Z",
+        "2026-12-14T10:00:00.000Z",
+        "2026-12-15T10:00:00.000Z",
+      ],
+    )
+    assert.isTrue(seriesOccursAt(series, saturday))
+    assert.isFalse(seriesOccursAt(series, Date.UTC(2026, 11, 13, 10)))
+  })
+})
