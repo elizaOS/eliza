@@ -41,6 +41,94 @@ export interface WalletClient {
   nativeImportFinish(claim: WalletNativeImportFinish): WalletNativeImportFinished!WalletClientError!HttpClient.HttpClient
 }
 
+const blank = (value: string): boolean => value.trim() === ""
+
+// The server checksums EVM addresses (getAddress) and keeps Solana addresses exact.
+const sameAddress = (family: WalletFamilyName, asked: string, answered: string): boolean =>
+  !blank(asked) && !blank(answered) &&
+  (family === "evm" ? asked.toLowerCase() === answered.toLowerCase() : asked === answered)
+
+// The desk keeps the amount as shownUnits(atomicOf(amount)): no leading or trailing zeros.
+function canonicalAmount(amount: string): string | undefined {
+  const written = /^([0-9]+)(?:\.([0-9]+))?$/.exec(amount)
+  if (written === null) return undefined
+  const whole = (written[1] ?? "").replace(/^0+(?=[0-9])/, "")
+  const fraction = (written[2] ?? "").replace(/0+$/, "")
+  return fraction === "" ? whole : `${whole}.${fraction}`
+}
+
+function statusAnswer(answer: WalletStatus, wanted?: boolean | "created"): boolean {
+  if (wanted === "created" && answer.custody === "none") return false
+  if (wanted === true && answer.custody !== "ready" && answer.custody !== "unavailable") return false
+  if (wanted === false && answer.custody !== "off") return false
+  if ((answer.custody === "none") !== (answer.accounts.length === 0)) return false
+  const families = answer.accounts.map((account) => account.family)
+  if (new Set(families).size !== families.length) return false
+  for (const account of answer.accounts) {
+    if (blank(account.address)) return false
+    if (account.nativeSymbol !== (account.family === "evm" ? "ETH" : "SOL")) return false
+    if (account.nativeDecimals !== (account.family === "evm" ? 18 : 9)) return false
+    if (account.connected !== (!blank(account.chainId) && !blank(account.network))) return false
+    if (account.canSend && !account.connected) return false
+  }
+  const imported = answer.importedKeys ?? []
+  return imported.every((key, index) => !blank(key.address) &&
+    imported.slice(index + 1).every((other) => other.family !== key.family || !sameAddress(key.family, key.address, other.address)))
+}
+
+function holdingsAnswer(selected: WalletKeyAddress | undefined, answer: WalletHoldings): boolean {
+  if (new Set(answer.unread).size !== answer.unread.length) return false
+  const rows = answer.holdings.map((row) =>
+    `${row.family}|${row.chainId}|${row.family === "evm" ? row.asset.toLowerCase() : row.asset}`)
+  if (new Set(rows).size !== rows.length) return false
+  for (const row of answer.holdings) {
+    if (blank(row.chainId) || blank(row.asset) || blank(row.symbol)) return false
+    if (!/^(0|[1-9][0-9]*)$/.test(row.atomicUnits)) return false
+    if (!Number.isSafeInteger(row.decimals) || row.decimals < 0) return false
+    if (answer.unread.includes(row.family)) return false
+  }
+  if (selected === undefined) return answer.account === undefined
+  if (answer.account === undefined || answer.account.family !== selected.family) return false
+  if (!sameAddress(selected.family, selected.address, answer.account.address)) return false
+  if (!answer.holdings.every((row) => row.family === selected.family)) return false
+  return answer.unread.every((family) => family === selected.family)
+}
+
+function askAnswer(input: WalletAsk, answer: WalletRequestRow): boolean {
+  const amount = canonicalAmount(input.amount.trim())
+  if (amount === undefined || amount === "0" || answer.amount !== amount) return false
+  if (!Number.isSafeInteger(answer.id) || answer.id < 1) return false
+  if (answer.family !== input.family || answer.asker !== "owner" || blank(answer.symbol)) return false
+  if (answer.account === undefined || blank(answer.account)) return false
+  if (input.account !== undefined && !sameAddress(input.family, input.account, answer.account)) return false
+  if (!sameAddress(input.family, input.recipient.trim(), answer.recipient)) return false
+  const token = input.token
+  return token === undefined || token === "" || token === "native"
+    ? answer.asset === "native"
+    : sameAddress(input.family, token, answer.asset)
+}
+
+const decidedAnswer = (decision: WalletDecision, answer: WalletDecided): boolean =>
+  decision.decision === "decline"
+    ? answer.status === "declined"
+    : answer.status !== "declined" && !blank(answer.operationRef)
+
+const spendRoomAnswer = (query: WalletSpendRoomQuery, answer: WalletSpendRoom): boolean =>
+  answer.family === query.family &&
+  answer.asset === (query.asset ?? "native") &&
+  answer.service === (query.service ?? "default") &&
+  !blank(answer.chainId) &&
+  Number.isSafeInteger(answer.autonomousTradesToday) && answer.autonomousTradesToday >= 0
+
+const importPreviewAnswer = (claim: WalletNativeImportPreview, answer: WalletNativeImportPreviewed): boolean =>
+  answer.family === claim.family && answer.keyDigest === claim.keyDigest &&
+  !blank(answer.previewId) && !blank(answer.address) &&
+  Number.isSafeInteger(answer.expiresAt) && answer.expiresAt > 0
+
+const importFinishAnswer = (claim: WalletNativeImportFinish, answer: WalletNativeImportFinished): boolean =>
+  answer.family === claim.family && answer.address === claim.address &&
+  (claim.action === "cancel" ? answer.kind === "cancelled" : answer.kind !== "cancelled")
+
 const decodeRefusal = Schema.decodeUnknownOption(WalletRefusal)
 
 function endpointUrl(baseUrl: string, path: string): string {
@@ -57,6 +145,7 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     path: string,
     schema: Schema.Decoder<A, never>,
     body?: object,
+    check?: (answer: A) => boolean,
   ): A!WalletClientError!HttpClient.HttpClient {
     const http = try HttpClient.HttpClient
     const url = endpointUrl(baseUrl, path)
@@ -75,37 +164,43 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
         reason: refusal?.error ?? `HTTP ${response.status}`,
       })
     }
-    return Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
+    const answer = Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
+    if (check !== undefined && !check(answer)) {
+      throw new WalletClientMalformed({ path, cause: "The wallet answer does not name what was asked for." })
+    }
+    return answer
   }
 
   return {
-    status: () => request("GET", walletPaths.wallet, WalletStatus),
-    create: () => request("POST", walletPaths.wallet, WalletStatus, {}),
-    switchTo: (on) => request("POST", walletPaths.switch, WalletStatus, { on }),
+    status: () => request("GET", walletPaths.wallet, WalletStatus, undefined, (answer) => statusAnswer(answer)),
+    create: () => request("POST", walletPaths.wallet, WalletStatus, {}, (answer) => statusAnswer(answer, "created")),
+    switchTo: (on) => request("POST", walletPaths.switch, WalletStatus, { on }, (answer) => statusAnswer(answer, on)),
     holdings: (selected) => request(
       "GET",
       selected === undefined
         ? walletPaths.holdings
         : `${walletPaths.holdings}?family=${encodeURIComponent(selected.family)}&account=${encodeURIComponent(selected.address)}`,
       WalletHoldings,
+      undefined,
+      (answer) => holdingsAnswer(selected, answer),
     ),
     activity: () => request("GET", walletPaths.activity, WalletActivity),
     requests: () => request("GET", walletPaths.requests, WalletRequests),
-    ask: (input) => request("POST", walletPaths.requests, WalletRequestRow, input),
+    ask: (input) => request("POST", walletPaths.requests, WalletRequestRow, input, (answer) => askAnswer(input, answer)),
     review: (id) => request("POST", walletPaths.review(id), WalletReview, {}),
-    decide: (id, decision) => request("POST", walletPaths.decide(id), WalletDecided, decision),
+    decide: (id, decision) => request("POST", walletPaths.decide(id), WalletDecided, decision, (answer) => decidedAnswer(decision, answer)),
     spendRoom: (query) => {
       const params = [`family=${encodeURIComponent(query.family)}`]
       if (query.asset !== undefined) params.push(`asset=${encodeURIComponent(query.asset)}`)
       if (query.service !== undefined) params.push(`service=${encodeURIComponent(query.service)}`)
-      return request("GET", `${walletPaths.spendRoom}?${params.join("&")}`, WalletSpendRoom)
+      return request("GET", `${walletPaths.spendRoom}?${params.join("&")}`, WalletSpendRoom, undefined, (answer) => spendRoomAnswer(query, answer))
     },
     previewOperation: (input) => request("POST", walletPaths.previewOperation, WalletOperationPreviewResponse, input),
     nativeExport: (claim) => request("POST", walletPaths.nativeExport, WalletNativeExported, claim),
     nativeImportPreview: (claim) => request("POST", walletPaths.nativeImportPreview, WalletNativeImportPreviewed, {
       ...claim,
       privateKey: Redacted.value(claim.privateKey),
-    }),
-    nativeImportFinish: (claim) => request("POST", walletPaths.nativeImportFinish, WalletNativeImportFinished, claim),
+    }, (answer) => importPreviewAnswer(claim, answer)),
+    nativeImportFinish: (claim) => request("POST", walletPaths.nativeImportFinish, WalletNativeImportFinished, claim, (answer) => importFinishAnswer(claim, answer)),
   }
 }

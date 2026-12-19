@@ -1,0 +1,94 @@
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"; spec/wallet/index.md, "Story: Enforce exact spend limits when making a payment"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { WalletClientMalformed, createWalletClient } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+it.effect(`Adopt a wallet answer only for the switch, holdings, ask, decision, spend room, and import that were asked for (spec/wallet/custody.md, "A native import preview is short-lived, exact and consumed once"; spec/wallet/requests.md, "A request waits with the exact terms it was asked with")`, effect () => {
+  let answer: object = {}
+  const fakeHttp = HttpClient.make((req) => effect {
+    return HttpClientResponse.fromWeb(req, jsonResponse(answer, 200))
+  })
+  const evmAccount = {
+    family: "evm", address: "0xA1", connected: true, chainId: "1", network: "Ethereum",
+    nativeSymbol: "ETH", nativeDecimals: 18, canSend: true,
+  }
+  const status = (custody: string, accounts: object[]) => ({ custody, canHold: true, accounts })
+  const holding = { family: "evm", chainId: "1", asset: "native", symbol: "ETH", decimals: 18, atomicUnits: "1000" }
+  const askedRow = {
+    id: 1, family: "evm", account: "0xA1", asset: "native", symbol: "ETH",
+    recipient: "0xB2", amount: "0.1", asker: "owner",
+  }
+  const room = {
+    service: "default", family: "evm", chainId: "1", asset: "native", spentToday: "0", reservedToday: "0",
+    remaining: { globalRequest: "500", serviceRequest: "250", globalDay: "900", serviceDay: "400" },
+    autonomousTradesToday: 0,
+  }
+  const previewClaim = {
+    family: "evm" as const, privateKey: Redacted.make("key"), keyDigest: "digest-1",
+    requestId: "req-1", expiresAt: 60000, proof: "proof",
+  }
+  const finishClaim = (action: "commit" | "cancel" | "recover") => ({
+    action, previewId: "p1", family: "evm" as const, address: "0xC3", keyDigest: "digest-1",
+    requestId: "req-2", expiresAt: 60000, proof: "proof",
+  })
+
+  provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+    const client = createWalletClient({ baseUrl: "https://agent.local" })
+
+    answer = status("ready", [evmAccount])
+    assert.isTrue((try Effect.flip(client.switchTo(false))) instanceof WalletClientMalformed)
+    answer = status("off", [evmAccount])
+    assert.isTrue((try Effect.flip(client.switchTo(true))) instanceof WalletClientMalformed)
+    assert.strictEqual((try client.switchTo(false)).custody, "off")
+    answer = status("none", [])
+    assert.isTrue((try Effect.flip(client.create())) instanceof WalletClientMalformed)
+    assert.strictEqual((try client.status()).custody, "none")
+    answer = status("ready", [])
+    assert.isTrue((try Effect.flip(client.status())) instanceof WalletClientMalformed)
+
+    answer = { account: { family: "evm", address: "0xB2" }, holdings: [holding], unread: [] }
+    assert.isTrue((try Effect.flip(client.holdings({ family: "evm", address: "0xA1" }))) instanceof WalletClientMalformed)
+    answer = { account: { family: "evm", address: "0xA1" }, holdings: [holding], unread: ["evm"] }
+    assert.isTrue((try Effect.flip(client.holdings({ family: "evm", address: "0xA1" }))) instanceof WalletClientMalformed)
+    answer = { account: { family: "evm", address: "0xA1" }, holdings: [holding], unread: [] }
+    assert.strictEqual((try client.holdings({ family: "evm", address: "0xa1" })).holdings.length, 1)
+
+    answer = { ...askedRow, recipient: "0xE5" }
+    assert.isTrue((try Effect.flip(client.ask({ family: "evm", recipient: "0xB2", amount: "0.1" }))) instanceof WalletClientMalformed)
+    answer = { ...askedRow, amount: "0.10" }
+    assert.isTrue((try Effect.flip(client.ask({ family: "evm", recipient: "0xB2", amount: "0.1" }))) instanceof WalletClientMalformed)
+    answer = askedRow
+    assert.strictEqual((try client.ask({ family: "evm", recipient: " 0xb2 ", amount: " 00.10 " })).id, 1)
+
+    answer = { status: "submitted", operationRef: "0xabc" }
+    assert.isTrue((try Effect.flip(client.decide(1, { decision: "decline" }))) instanceof WalletClientMalformed)
+    answer = { status: "declined" }
+    assert.isTrue((try Effect.flip(client.decide(1, { decision: "approve" }))) instanceof WalletClientMalformed)
+    assert.strictEqual((try client.decide(1, { decision: "decline" })).status, "declined")
+
+    answer = { ...room, asset: "0xAA" }
+    assert.isTrue((try Effect.flip(client.spendRoom({ family: "evm" }))) instanceof WalletClientMalformed)
+    answer = room
+    assert.isTrue((try Effect.flip(client.spendRoom({ family: "evm", service: "inference" }))) instanceof WalletClientMalformed)
+    assert.strictEqual((try client.spendRoom({ family: "evm" })).service, "default")
+
+    answer = { previewId: "p1", family: "evm", address: "0xC3", keyDigest: "digest-2", expiresAt: 60000 }
+    assert.isTrue((try Effect.flip(client.nativeImportPreview(previewClaim))) instanceof WalletClientMalformed)
+    answer = { previewId: "p1", family: "evm", address: "0xC3", keyDigest: "digest-1", expiresAt: 60000 }
+    assert.strictEqual((try client.nativeImportPreview(previewClaim)).previewId, "p1")
+
+    answer = { kind: "added", family: "evm", address: "0xC3" }
+    assert.isTrue((try Effect.flip(client.nativeImportFinish(finishClaim("cancel")))) instanceof WalletClientMalformed)
+    answer = { kind: "cancelled", family: "evm", address: "0xC3" }
+    assert.isTrue((try Effect.flip(client.nativeImportFinish(finishClaim("commit")))) instanceof WalletClientMalformed)
+    assert.strictEqual((try client.nativeImportFinish(finishClaim("cancel"))).kind, "cancelled")
+  }
+})
