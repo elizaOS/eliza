@@ -269,15 +269,36 @@ export function normalizeSlackBlocks(rawBlocks: readonly unknown[] | null | unde
   return blocks
 }
 
+const richTextNodeBudget = 1_000_000
+
 function richTextLeafText(node: unknown): string {
-  const obj = recordOf(node)
-  if (obj === undefined) return ""
-  if (typeof obj["text"] === "string") return obj["text"]
-  if (obj["type"] === "user" && typeof obj["user_id"] === "string") return `<@${obj["user_id"]}>`
-  if (obj["type"] === "channel" && typeof obj["channel_id"] === "string") return `<#${obj["channel_id"]}>`
-  if (obj["type"] === "link" && typeof obj["url"] === "string") return typeof obj["text"] === "string" ? obj["text"] : obj["url"]
-  const nested = Array.isArray(obj["elements"]) ? obj["elements"] : []
-  return nested.map(richTextLeafText).join("")
+  let text = ""
+  const pending: unknown[] = [node]
+  let visited = 0
+  while (pending.length > 0 && visited < richTextNodeBudget) {
+    visited += 1
+    const obj = recordOf(pending.pop())
+    if (obj === undefined) continue
+    if (typeof obj["text"] === "string") {
+      text += obj["text"]
+      continue
+    }
+    if (obj["type"] === "user" && typeof obj["user_id"] === "string") {
+      text += `<@${obj["user_id"]}>`
+      continue
+    }
+    if (obj["type"] === "channel" && typeof obj["channel_id"] === "string") {
+      text += `<#${obj["channel_id"]}>`
+      continue
+    }
+    if (obj["type"] === "link" && typeof obj["url"] === "string") {
+      text += obj["url"]
+      continue
+    }
+    const nested = Array.isArray(obj["elements"]) ? obj["elements"] : []
+    for (let index = nested.length - 1; index >= 0; index -= 1) pending.push(nested[index])
+  }
+  return text
 }
 
 export function blockFallbackText(rawBlocks: readonly unknown[] | null | undefined): string {
