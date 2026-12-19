@@ -1060,7 +1060,10 @@ export class ComputerUseService extends Service {
         await this.cdpTransport.fetchJson(`${this.browserState.cdpEndpoint}/json/close/${encodeURIComponent(idToClose)}`)
         this.browserState.wsUrlByTabId.delete(idToClose)
         this.browserState.tabs = this.browserState.tabs.filter((t) => t.id !== idToClose)
-        this.browserState.activeTabId = this.browserState.tabs[0]?.id ?? ""
+        if (idToClose === this.browserState.activeTabId) {
+          this.browserState.activeTabId = this.browserState.tabs[0]?.id ?? ""
+        }
+        this.browserState.tabs = this.browserState.tabs.map((t) => ({ ...t, active: t.id === this.browserState.activeTabId }))
         return { success: true, message: `Closed tab ${idToClose}.`, tabs: this.browserState.tabs }
       }
       if (params.action === "close") {
