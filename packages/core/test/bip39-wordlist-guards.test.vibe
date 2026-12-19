@@ -1,0 +1,78 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import {
+  findAllMnemonicPhrasesOrThrow,
+  mnemonicValidOrThrow,
+} from "../src/security/bip39-wordlist.vibe"
+
+const M12_ABANDON =
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
+const M12_ZOO =
+  "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+const M12_ABLE =
+  "able abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon able"
+const M12_UMBRELLA =
+  "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon umbrella"
+const M12_KEY =
+  "key abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon absorb"
+const M24_WITH_SEED_COLLISION =
+  "actress ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress bless"
+const M15_WITH_USE_COLLISION =
+  "absurd ability able about above absent absorb abstract absurd abuse access accident account accuse advance"
+
+it.effect('enforces whole-word boundaries in findAllMnemonicPhrases without slicing long words or identifiers (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`unbeliev${M12_ABLE}`), [])
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`${M12_UMBRELLA}s`), [])
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`123${M12_ABANDON}`), [])
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`my_${M12_ABANDON}`), [])
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`${M12_ABANDON}_key`), [])
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`café${M12_ABANDON}`), [])
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`${M12_ABANDON}é`), [])
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`cafe\u0301${M12_ABANDON}`), [])
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(`${M12_ABANDON}\u0301`), [])
+
+  const envWrapped = `SEED=${M12_ABANDON}.`
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(envWrapped), [
+    { value: M12_ABANDON, start: 5, end: 5 + M12_ABANDON.length },
+  ])
+
+  const quoted = `("${M12_ABANDON}")`
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(quoted), [
+    { value: M12_ABANDON, start: 2, end: 2 + M12_ABANDON.length },
+  ])
+})
+
+it.effect('prefers full 24-word and 15-word mnemonics over accidental 12-word prefix collisions while preserving adjacent phrases (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  const prefixed24 = `seed ${M24_WITH_SEED_COLLISION}`
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(prefixed24), [
+    { value: M24_WITH_SEED_COLLISION, start: 5, end: prefixed24.length },
+  ])
+
+  const prefixed15 = `use ${M15_WITH_USE_COLLISION}`
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(prefixed15), [
+    { value: M15_WITH_USE_COLLISION, start: 4, end: prefixed15.length },
+  ])
+
+  const adjacent = `${M12_ABANDON} ${M12_ZOO}`
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(adjacent), [
+    { value: M12_ABANDON, start: 0, end: M12_ABANDON.length },
+    { value: M12_ZOO, start: M12_ABANDON.length + 1, end: adjacent.length },
+  ])
+
+  const bridgedByLongWord =
+    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon umbrellas about"
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(bridgedByLongWord), [])
+})
+
+it.effect('rejects non-ASCII case-folding lookalikes and non-string inputs cleanly (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  assert.strictEqual(mnemonicValidOrThrow(M12_KEY), true)
+  assert.strictEqual(mnemonicValidOrThrow(M12_KEY.toUpperCase()), true)
+  assert.strictEqual(
+    mnemonicValidOrThrow(`\u212A${M12_KEY.slice(1)}`),
+    false,
+  )
+  assert.strictEqual(mnemonicValidOrThrow(null as unknown as string), false)
+  assert.strictEqual(mnemonicValidOrThrow(undefined as unknown as string), false)
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(null as unknown as string), [])
+  assert.deepStrictEqual(findAllMnemonicPhrasesOrThrow(undefined as unknown as string), [])
+})
