@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { applyVolume } from "../src/index.vibe"
+
+describe("applyVolume capitalised stream", () => {
+  it.effect("sets the volume of the stream its capitalisation names", effect () => {
+    const set: string[] = []
+    const device = {
+      getDeviceSettings: async () => ({
+        brightness: 0.5, brightnessMode: "manual", canWriteSettings: true,
+        volumes: [{ stream: "Music", current: 7, max: 15 }],
+      }),
+      setVolume: async (input: { stream: string }) => { set.push(input.stream); return { reading: { kind: "reported", level: 10 } } },
+      openSoundSettings: async () => ({ outcome: "Opened" }),
+    }
+    const outcome = try applyVolume("music", 10, device as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(set, ["music"])
+      assert.strictEqual(outcome, "SettingApplied")
+    })
+  })
+})
