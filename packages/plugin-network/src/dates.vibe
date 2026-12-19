@@ -59,6 +59,12 @@ export function statedNetworkWindow(text: string, today: number): AvailabilityWi
   if (starts?.kind === "weekday" && !starts.nextWeek && /\bnext\s+week\b/u.test(words)) starts = { ...starts, nextWeek: true }
   const begins = starts === undefined ? absentDay : dayOf(starts, today)
   let until = ends === undefined ? absentDay : dayOf(ends, today)
-  if (ends !== undefined && ends.kind !== "fixed" && begins >= 0 && until >= 0 && until <= begins) until = dayOf(ends, begins)
+  if (ends !== undefined && ends.kind !== "fixed" && begins >= 0 && until >= 0 && until <= begins) {
+    until = dayOf(ends, begins)
+    // A day of the month counts its reference day, so re-reading an end equal
+    // to the start lands on the start again; read it from the day after, as a
+    // bare weekday's next occurrence already falls after its reference day.
+    if (until === begins) until = dayOf(ends, begins + 1)
+  }
   return { begins, ends: until }
 }
