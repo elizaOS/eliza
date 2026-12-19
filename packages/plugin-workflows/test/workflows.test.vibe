@@ -1645,6 +1645,24 @@ it.live('Concurrent generated workflow saves with the same mutationId replay one
   }))
 })
 
+it.live('A digest loop save identity reused with a different schedule or enabled flag conflicts instead of replaying the first receipt (spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
+  const rig = try harness()
+  const request = (path: string, body: object) => promise(() => call(rig.routes, path, body))
+  const observedAt = new Date(Date.now() - 60_000).toISOString()
+  const expiresAt = new Date(Date.now() + 86_400_000).toISOString()
+  const saved = try request("/api/workflow/hosted/sources", { id: "snapshot-bind", kind: "tasks", label: "Tasks", text: "Ship the release", observedAt, expiresAt, confirmed: true })
+  const revision = String((saved.body as { readonly source: { readonly revision: string } }).source.revision)
+  const spec = { version: 1, template: "morning", sourceId: "snapshot-bind", sourceRevision: revision, timeZone: "UTC", localTime: "06:00", enabled: true }
+  const created = try request("/api/workflow/hosted/loops", { mutationId: "loop-bind-1", confirmed: true, spec })
+  const replayed = try request("/api/workflow/hosted/loops", { mutationId: "loop-bind-1", confirmed: true, spec })
+  const moved = try request("/api/workflow/hosted/loops", { mutationId: "loop-bind-1", confirmed: true, spec: { ...spec, localTime: "07:00" } })
+  const disabled = try request("/api/workflow/hosted/loops", { mutationId: "loop-bind-1", confirmed: true, spec: { ...spec, enabled: false } })
+  try check(() => assert.deepStrictEqual(
+    [created.status, replayed.status, replayed.body, moved.status, disabled.status],
+    [200, 200, created.body, 409, 409],
+  ))
+})
+
 it.effect('End a run whose worker stops answering (spec/workflow/execution.md, "Story: End a run whose worker stops answering"; spec/workflow/execution.md, "A worker that overruns its run, its check or its line is stopped")', effect () => {
   try TestClock.setTime(Date.now())
   const silent: WorkflowWorkerPort = { open: () => succeed({ send: () => Effect.void, next: Effect.never, alive: succeed(true), close: Effect.void }) }
