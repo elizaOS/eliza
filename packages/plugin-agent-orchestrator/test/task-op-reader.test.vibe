@@ -1,0 +1,69 @@
+// spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  normalizeTaskOp,
+  parseApprovalPreset,
+  readIssueAction,
+  readTaskControl,
+  readTaskOp,
+} from "../src/actions.vibe"
+
+describe("One reader for a TASKS operation, however it is spelled", () => {
+  it("reads the canonical operations, controls, issue actions and presets", () => {
+    assert.deepStrictEqual(
+      ["create", "spawn_agent", "send", "stop_agent", "list_agents", "cancel", "history", "control", "share", "provision_workspace", "submit_workspace", "manage_issues", "archive", "reopen"].map(readTaskOp),
+      ["create", "spawn_agent", "send", "stop_agent", "list_agents", "cancel", "history", "control", "share", "provision_workspace", "submit_workspace", "manage_issues", "archive", "reopen"],
+    )
+    assert.deepStrictEqual(
+      ["pause", "resume", "continue", "stop", "archive", "reopen"].map(readTaskControl),
+      ["pause", "resume", "continue", "stop", "archive", "reopen"],
+    )
+    assert.deepStrictEqual(
+      ["list", "get", "create", "comment", "add_labels", "close", "reopen", "update"].map(readIssueAction),
+      ["list", "get", "create", "comment", "add_labels", "close", "reopen", "update"],
+    )
+    assert.deepStrictEqual(
+      ["readonly", "standard", "permissive", "autonomous", "verifier"].map(parseApprovalPreset),
+      ["readonly", "standard", "permissive", "autonomous", "verifier"],
+    )
+  })
+
+  it("reads the words a model writes for them", () => {
+    assert.deepStrictEqual(
+      ["spawn", "list", "stop", "message", "issues", "provision", "submit", "unarchive", "delegate", "abort"].map(readTaskOp),
+      ["spawn_agent", "list_agents", "stop_agent", "send", "manage_issues", "provision_workspace", "submit_workspace", "reopen", "spawn_agent", "cancel"],
+    )
+    assert.deepStrictEqual(
+      ["unpause", "hold", "carry on", "halt", "unarchive"].map(readTaskControl),
+      ["resume", "pause", "continue", "stop", "reopen"],
+    )
+    assert.deepStrictEqual(
+      ["add labels", "label", "view", "reply", "edit", "resolve"].map(readIssueAction),
+      ["add_labels", "add_labels", "get", "comment", "update", "close"],
+    )
+    assert.strictEqual(parseApprovalPreset("read-only"), "readonly")
+    assert.strictEqual(parseApprovalPreset("read only"), "readonly")
+  })
+
+  it("folds case, padding, separators and fullwidth spellings", () => {
+    assert.deepStrictEqual(
+      ["new task", "spawn agent", "List Agents", "manage-issues", "ｓｐａｗｎ"].map(readTaskOp),
+      ["create", "spawn_agent", "list_agents", "manage_issues", "spawn_agent"],
+    )
+    assert.strictEqual(normalizeTaskOp({ action: "spawn" }), "spawn_agent")
+    assert.strictEqual(normalizeTaskOp({ action: "spawn", op: "list" }), undefined)
+  })
+
+  it("refuses what names no operation, and keeps the standard preset fallback", () => {
+    assert.strictEqual(readTaskOp("frobnicate"), undefined)
+    assert.strictEqual(readTaskOp(""), undefined)
+    assert.strictEqual(readTaskOp(undefined), undefined)
+    assert.strictEqual(readTaskOp(7), undefined)
+    assert.strictEqual(readTaskControl("frobnicate"), undefined)
+    assert.strictEqual(readIssueAction("frobnicate"), undefined)
+    assert.strictEqual(parseApprovalPreset("frobnicate"), "standard")
+    assert.strictEqual(parseApprovalPreset("auto"), "standard")
+    assert.strictEqual(parseApprovalPreset("automatic"), "standard")
+    assert.strictEqual(parseApprovalPreset(undefined), "standard")
+  })
+})
