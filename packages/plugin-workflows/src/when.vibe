@@ -51,7 +51,8 @@ export function instantWords(at: number, timeZone: string): string {
 
 export function dayWords(day: string): string {
   const at = Date.parse(`${day}T12:00:00Z`)
-  return Number.isFinite(at) ? formatted(at, "UTC", { weekday: "short", month: "short", day: "numeric" }) ?? day : day
+  if (!Number.isFinite(at) || new Date(at).toISOString().slice(0, 10) !== day) return day
+  return formatted(at, "UTC", { weekday: "short", month: "short", day: "numeric" }) ?? day
 }
 
 function following(nextCron: NextCron, expression: string, after: number, timeZone: string, before = Number.POSITIVE_INFINITY): number | undefined {
