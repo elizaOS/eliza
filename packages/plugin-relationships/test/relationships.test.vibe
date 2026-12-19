@@ -3,6 +3,8 @@ import { assert, it } from "@effect/vitest"
 import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
 import {
   addGraphEntity,
+  GraphStore,
+  makeMemoryGraphStore,
   addGraphRelationship,
   makeDatabaseGraphStore,
   makeDatabaseGraphStoreLayer,
@@ -153,4 +155,36 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
     assert.strictEqual(snap.entities.length, 2)
     assert.strictEqual(snap.revision, 2)
   })
+})
+
+
+it.effect(`Merge duplicates despite an unrelated concurrent mutation (spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants")`, effect () => {
+  const inner = makeMemoryGraphStore()
+  try inner.mutate({ type: "addEntity", space: "owner", entityId: "ada", entityName: "Ada" })
+  try inner.mutate({ type: "addEntity", space: "owner", entityId: "ada-dup", entityName: "Ada L." })
+  try inner.mutate({ type: "addEntity", space: "owner", entityId: "grace", entityName: "Grace" })
+  try inner.mutate({ type: "addRelationship", edge: { edgeSpace: "owner", fromId: "ada-dup", toId: "grace", relation: "knows" } })
+
+  let bumped = false
+  const racingStore: GraphStore.Shape = {
+    snapshot: (tenant: string) => effect {
+      const snap = try inner.snapshot(tenant)
+      if (!bumped) {
+        bumped = true
+        try inner.mutate({ type: "addEntity", space: "other", entityId: "linus", entityName: "Linus" })
+      }
+      return snap
+    },
+    mutate: (event) => inner.mutate(event),
+    merge: (tenant, seenRevision, targetId, sourceIds, edges) => inner.merge(tenant, seenRevision, targetId, sourceIds, edges),
+  }
+
+  provide Layer.succeed(GraphStore, racingStore) {
+    const merged = try mergeEntities("owner", "ada", ["ada-dup"])
+    const edges = try readRelationships("owner")
+    try Effect.try(() => {
+      assert.isTrue(merged)
+      assert.deepStrictEqual(edges, [{ edgeSpace: "owner", fromId: "ada", toId: "grace", relation: "knows" }])
+    })
+  }
 })
