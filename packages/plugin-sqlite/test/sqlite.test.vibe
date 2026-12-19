@@ -201,6 +201,38 @@ it.effect(`Concurrent transactions commit independently of a neighbouring rollba
         })
         assert.strictEqual((await adapter.getCaches<number>(["outer"])).get("outer"), 3)
         assert.strictEqual((await adapter.getCaches<number>(["nested"])).get("nested"), 4)
+        let releaseDetached = () => {}
+        let releaseNeighbour = () => {}
+        let markNeighbourStarted = () => {}
+        const detachedGate = new Promise<void>((resolve) => { releaseDetached = resolve })
+        const neighbourGate = new Promise<void>((resolve) => { releaseNeighbour = resolve })
+        const neighbourStarted = new Promise<void>((resolve) => { markNeighbourStarted = resolve })
+        let detached: Promise<string> = Promise.resolve("not-spawned")
+        await adapter.transaction(async (tx) => {
+          await tx.setCaches([{ key: "spawner", value: 5 }])
+          detached = (async () => {
+            await detachedGate
+            return adapter.transaction(async (detachedTx) => {
+              await detachedTx.setCaches([{ key: "detached", value: 6 }])
+              return "detached-committed"
+            })
+          })()
+        })
+        const neighbour = adapter.transaction(async (tx) => {
+          await tx.setCaches([{ key: "neighbour", value: 7 }])
+          markNeighbourStarted()
+          await neighbourGate
+          throw new Error("abort neighbour transaction")
+        })
+        const neighbourOutcome = neighbour.then(() => "committed", () => "rolled-back")
+        await neighbourStarted
+        releaseDetached()
+        for (let turn = 0; turn < 50; turn += 1) await Promise.resolve()
+        releaseNeighbour()
+        assert.strictEqual(await neighbourOutcome, "rolled-back")
+        assert.strictEqual(await detached, "detached-committed")
+        assert.isUndefined((await adapter.getCaches<number>(["neighbour"])).get("neighbour"))
+        assert.strictEqual((await adapter.getCaches<number>(["detached"])).get("detached"), 6)
       }), orDie(tryPromise(() => adapter.close())))
     })
   }

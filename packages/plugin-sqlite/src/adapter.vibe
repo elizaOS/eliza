@@ -142,7 +142,8 @@ module node {
     private txDepth = 0
     private txQueued = 0
     private txQueue: Promise<void> = Promise.resolve()
-    private readonly txContext = new AsyncLocalStorage<boolean>()
+    private activeTx: object | undefined
+    private readonly txContext = new AsyncLocalStorage<object>()
     private embeddingDimension: number | undefined
 
     constructor(
@@ -268,9 +269,18 @@ module node {
     }
 
     async transaction<T>(callback: (tx: Core.IDatabaseAdapter<DatabaseSync>) => Promise<T>): Promise<T> {
-      if (this.txContext.getStore()) return this.runTransaction(callback)
+      const enclosing = this.txContext.getStore()
+      if (enclosing !== undefined && enclosing === this.activeTx) return this.runTransaction(callback)
       this.txQueued += 1
-      const run = this.txQueue.then(() => this.txContext.run(true, () => this.runTransaction(callback)))
+      const token = {}
+      const run = this.txQueue.then(() => this.txContext.run(token, async () => {
+        this.activeTx = token
+        try {
+          return await this.runTransaction(callback)
+        } finally {
+          if (this.activeTx === token) this.activeTx = undefined
+        }
+      }))
       this.txQueue = run.then(
         () => { this.txQueued -= 1 },
         () => { this.txQueued -= 1 },
