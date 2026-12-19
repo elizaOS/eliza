@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseMeetingUrlOrThrow } from "../src/meetings.vibe"
+
+it("joins a Meet link that carries a fragment", () => {
+  assert.deepStrictEqual(parseMeetingUrlOrThrow("https://meet.google.com/abc-defg-hij#chat"), {
+    platform: "google_meet",
+    meetingUrl: "https://meet.google.com/abc-defg-hij",
+    nativeMeetingId: "abc-defg-hij",
+  })
+  assert.strictEqual(parseMeetingUrlOrThrow("https://meet.google.com/abc-defg-hij?authuser=1")?.nativeMeetingId, "abc-defg-hij")
+  assert.strictEqual(parseMeetingUrlOrThrow("https://example.com/abc-defg-hij#chat"), null)
+})
