@@ -9,17 +9,19 @@ module node {
   export function jsonRpc(url: string): Rpc {
     let asked = 0
     return async (method, params) => {
-      asked += 1
+      const id = asked += 1
       const response = await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: asked, method, params }),
+        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
         signal: AbortSignal.timeout(20_000),
       })
       const answer: unknown = await response.json()
       if (typeof answer !== "object" || answer === null || Array.isArray(answer)) throw new Error(`The wallet RPC gave no JSON-RPC answer to ${method}`)
+      if (field(answer, "id") !== id) throw new Error(`The wallet RPC answered a different request than ${method}`)
       const refusal = field(answer, "error")
       if (refusal !== undefined && refusal !== null) throw new Error(`The wallet RPC refused ${method}`, { cause: field(refusal, "code") })
+      if (!response.ok || Object.getOwnPropertyDescriptor(answer, "result") === undefined) throw new Error(`The wallet RPC gave no result for ${method}`)
       return field(answer, "result")
     }
   }
