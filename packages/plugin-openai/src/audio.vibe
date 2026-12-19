@@ -1,7 +1,8 @@
 // spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
-import { logger, type IAgentRuntime, type TextToSpeechParams, type TranscriptionParams } from "@elizaos/core"
+import { ElizaError, logger, type IAgentRuntime, type TextToSpeechParams, type TranscriptionParams } from "@elizaos/core"
 import { Schema } from "effect"
-import { getApiKey, getBaseURL, getTranscriptionModel, getTTSInstructions, getTTSModel, getTTSVoice } from "./config.vibe"
+import { openAiSupportsCapability } from "../gen/openai.effect.vibe"
+import { getApiKey, getBaseURL, getProviderMode, getTranscriptionModel, getTTSInstructions, getTTSModel, getTTSVoice } from "./config.vibe"
 import { OpenAiFailure } from "./errors.vibe"
 import { fetchAudioMedia, openAiPost, resolveAllowKeyless } from "./transport.vibe"
 
@@ -215,6 +216,12 @@ export type TranscriptionInput = Blob | File | Uint8Array | LocalTranscriptionPa
 export function handleTranscription(runtime: IAgentRuntime, input: TranscriptionInput): Promise<string> {
   const callerSignal = extractAbortSignal(input)
   return runPromise(effect {
+    if (!openAiSupportsCapability(getProviderMode(runtime), "TranscribeAudio", false)) {
+      throw new ElizaError(
+        "Cerebras does not provide audio transcription. Select a real transcription provider.",
+        { code: "TRANSCRIPTION_PROVIDER_UNAVAILABLE" },
+      )
+    }
     let modelName = getTranscriptionModel(runtime)
     let blob: Blob
     let language: string | undefined
@@ -318,6 +325,12 @@ export function handleTextToSpeech(
 ): Promise<ArrayBuffer> {
   const callerSignal = extractAbortSignal(input)
   return runPromise(effect {
+    if (!openAiSupportsCapability(getProviderMode(runtime), "SpeakText", false)) {
+      throw new ElizaError(
+        "Cerebras does not provide text-to-speech. Select a real speech provider.",
+        { code: "SPEECH_PROVIDER_UNAVAILABLE" },
+      )
+    }
     const request: ExtendedTextToSpeechParams = typeof input === "string" ? { text: input } : input
     const text = request.text
     if (!text || text.trim().length === 0) {
