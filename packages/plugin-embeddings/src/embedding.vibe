@@ -107,8 +107,34 @@ module node {
     }
     return { message, code, status }
   }
+
+  export async function readBoundedErrorText(response: Response): Promise<string> {
+    const cap = 1024 * 1024
+    const reader = response.body?.getReader()
+    if (reader === undefined) return (await response.text()).slice(0, cap)
+    const decoder = new TextDecoder()
+    let text = ""
+    let seen = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        seen += value.byteLength
+        if (seen > cap) {
+          text += decoder.decode(value.subarray(0, value.byteLength - (seen - cap)))
+          await reader.cancel().catch(() => undefined)
+          break
+        }
+        text += decoder.decode(value, { stream: true })
+      }
+      text += decoder.decode()
+    } finally {
+      reader.releaseLock()
+    }
+    return text.slice(0, cap)
+  }
 }
-import { extractErrorInfo, readResponseHeaders } from node
+import { extractErrorInfo, readBoundedErrorText, readResponseHeaders } from node
 import { requestEmbedding } from "./request.egress.vibe"
 
 function normalizeBaseUrl(baseUrl: string): string {
@@ -187,7 +213,7 @@ effect function requestEndpoint(
     },
   })
   if (!response.ok) {
-    const errorText = tryPromise(() => response.text()) catch () => "Unknown error"
+    const errorText = tryPromise(() => readBoundedErrorText(response)) catch () => "Unknown error"
     throw providerFailure({
       reason: `${endpoint.role} embedding API HTTP ${response.status} ${response.statusText} - ${errorText}`,
       status: response.status,

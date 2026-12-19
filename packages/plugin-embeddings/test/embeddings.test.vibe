@@ -752,4 +752,24 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
       await server.close()
     }
   })
+  it('keeps only a bounded prefix of a provider error body however large the reply is (spec/embeddings/index.md, "A failed primary can use a configured fallback once")', async () => {
+    const server = await startEmbeddingServer((_captured, _req, res) => {
+      res.writeHead(503, { "content-type": "text/plain" })
+      res.end("x".repeat(1_500_000))
+    })
+    try {
+      const { runtime } = makeRuntime({
+        EMBEDDING_BASE_URL: server.baseUrl,
+        EMBEDDING_DIMENSIONS: "384",
+        EMBEDDING_FALLBACK_BASE_URL: "",
+      })
+      const failure = await expectRejects(() => handleTextEmbedding(runtime, "hello"))
+      const body = (failure as { responseBody?: string }).responseBody ?? ""
+      assert.strictEqual(body.length, 1024 * 1024)
+      assert.ok(failure instanceof Error && failure.message.length < 1024 * 1024 + 200)
+    } finally {
+      await server.close()
+    }
+  })
+
 })
