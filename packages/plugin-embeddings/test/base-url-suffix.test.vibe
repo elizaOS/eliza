@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeBaseUrl } from "../src/embedding.vibe"
+
+it("a base URL already naming the embeddings endpoint is not given the path twice", () => {
+  assert.strictEqual(normalizeBaseUrl("https://api.example/v1/embeddings"), "https://api.example/v1")
+  assert.strictEqual(normalizeBaseUrl("https://api.example/v1/embeddings/"), "https://api.example/v1")
+  assert.strictEqual(normalizeBaseUrl("https://api.example/v1"), "https://api.example/v1")
+  assert.strictEqual(normalizeBaseUrl("https://api.example/v1///"), "https://api.example/v1")
+})
