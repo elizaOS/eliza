@@ -52,10 +52,15 @@ export interface SavedPlaceInput {
 const unreadable = () => new MapsFailure({ code: "storage", message: "Saved places could not be read. Existing data has not been replaced." })
 const unconfirmed = () => new MapsFailure({ code: "storage", message: "Saved places could not be confirmed on this device." })
 
+function sameCoordinate(a: Coordinate, b: Coordinate): boolean {
+  return a.latitude === b.latitude
+    && (a.longitude === b.longitude || Math.abs(a.latitude) === 90 || (Math.abs(a.longitude) === 180 && Math.abs(b.longitude) === 180))
+}
+
 function samePlace(saved: SavedPlace, input: SavedPlaceInput, at: Coordinate): boolean {
   return input.providerId !== undefined
     ? saved.providerId === input.providerId && saved.providerPlaceId === input.providerPlaceId
-    : saved.providerId === undefined && saved.coordinate.latitude === at.latitude && saved.coordinate.longitude === at.longitude
+    : saved.providerId === undefined && sameCoordinate(saved.coordinate, at)
 }
 
 export effect function savedPlaces(key: string) {
