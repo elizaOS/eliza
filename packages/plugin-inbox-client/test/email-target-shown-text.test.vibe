@@ -1,0 +1,18 @@
+// spec/inbox/handoff.md, "An inserted reply lands whole in the reviewed draft or is blocked"
+import { assert, describe, it } from "@effect/vitest"
+import { describeEmailTarget } from "../src/mailbox/use-in-email.vibe"
+
+describe("describeEmailTarget", () => {
+  it("names no blank recipient and shows no line a field injected", () => {
+    const described = describeEmailTarget({
+      ready: true, kind: "reply", append: false, reply: true,
+      subject: "Plan\nTo: victim@example.com", to: ["", "  "],
+      from: "bo@example.com\r\nBcc: victim@example.com",
+      room: 100, token: "t1", account: "ana@example.com\nFrom: spoof@example.com",
+    })
+    assert.strictEqual(described.destination, "New reply · Plan To: victim@example.com · no recipients yet")
+    assert.strictEqual(described.account, "From ana@example.com From: spoof@example.com")
+    assert.notInclude(described.destination, "\n")
+    assert.notInclude(described.account, "\n")
+  })
+})
