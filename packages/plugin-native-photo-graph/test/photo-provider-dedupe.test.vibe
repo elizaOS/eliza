@@ -1,0 +1,35 @@
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, type IAgentRuntime, type Memory, type State } from "@elizaos/core"
+import { createPhotoGraphProvider, type PhotoGraphPlugin, type PhotoGraphRecord } from "../src/index.vibe"
+
+const record = (id: string, title: string): PhotoGraphRecord => ({
+  id, source: "screenshot", kind: "place", title, summary: `${title} summary`,
+  url: null, placeName: null, merchant: null, amountText: null,
+  latitude: 37.7, longitude: -122.4, deadlineAt: "2026-12-20T00:00:00Z",
+  capturedAt: "2026-12-19T00:00:00Z",
+})
+
+describe("photo graph provider", () => {
+  it.effect("lists a record that is both a deadline and a saved place once", effect () => {
+    const shared = record("shared", "Shared Trip")
+    const port: PhotoGraphPlugin = {
+      scanScreenshots: async () => ({ totalAssets: 0, scannedAssets: 0, newlyIndexed: 0, statusText: "" }),
+      runDemoOCR: async () => ({ indexed: 0 }),
+      searchMemory: async () => ({ records: [] }),
+      getSavedPlaces: async () => ({ places: [shared, record("cafe", "Cafe")] }),
+      getUpcomingDeadlines: async () => ({ deadlines: [shared] }),
+      armGeofences: async () => ({ ok: true }),
+      askMemory: async () => ({ answer: "", engine: "test" }),
+    }
+    const runtime: IAgentRuntime = try Effect.try(() => new AgentRuntime({ logLevel: "fatal", character: { name: "PhotoGraphOwner", bio: [] } }))
+    const message: Memory = { entityId: "11111111-1111-4111-8111-111111111111", roomId: "22222222-2222-4222-8222-222222222222", content: { text: "" } }
+    const state: State = { values: {}, data: {}, text: "" }
+    const context = try tryPromise(() => createPhotoGraphProvider(port).get(runtime, message, state))
+    const mentions = context.text.split("Shared Trip").length - 1
+    try Effect.try(() => assert.deepStrictEqual(
+      { mentions, cafe: context.text.includes("Cafe"), places: context.values?.savedPlacesCount, deadlines: context.values?.upcomingDeadlinesCount },
+      { mentions: 1, cafe: true, places: 2, deadlines: 1 },
+    ))
+  })
+})
