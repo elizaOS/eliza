@@ -1,0 +1,15 @@
+// spec/inbox/screen/drafts.md, "Story: Write a message"
+import { assert, it } from "@effect/vitest"
+import { acceptable, addressCounts } from "../src/screen/words.vibe"
+
+it("Count no recipient address with an empty label as valid (spec/inbox/screen/drafts.md, \"Story: Write a message\")", () => {
+  for (const bad of ["ana@example..com", "ana@.example.com", "ana@example.com.", ".ana@example.com", "ana.@example.com", "an..a@example.com", "ana@-example.com", "ana@example-.com"]) {
+    assert.strictEqual(acceptable(bad), false)
+  }
+  assert.deepStrictEqual(
+    addressCounts({ to: ["ana@example.com", "ana@example..com"], cc: [], bcc: [] }),
+    { recipients: 2, invalid: 1 },
+  )
+  assert.strictEqual(acceptable("ana.maria+tag@mail.example.co.id"), true)
+  assert.strictEqual(acceptable("bad address"), false)
+})
