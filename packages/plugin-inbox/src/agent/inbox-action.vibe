@@ -33,21 +33,11 @@ import {
   type TriageEntry,
 } from "../inbox/types.vibe"
 import { appendInboxDraftChoiceMarker, appendInboxTriageChoiceMarkers } from "./choice-markers.vibe"
+import { INBOX_SUBACTIONS, readInboxSubaction, type InboxSubaction } from "../inbox/choice-words.vibe"
+
+export { INBOX_SUBACTIONS, type InboxSubaction } from "../inbox/choice-words.vibe"
 
 export const INBOX_ACTION_NAME = "INBOX"
-
-export const INBOX_SUBACTIONS = [
-  "approve",
-  "archive",
-  "list_messages",
-  "reply",
-  "search",
-  "snooze",
-  "summarize",
-  "triage",
-] as const
-
-export type InboxSubaction = (typeof INBOX_SUBACTIONS)[number]
 
 const TRIAGE_CLASSIFICATIONS = new Set<TriageClassification>(["ignore", "info", "notify", "needs_reply", "urgent"])
 const DEFAULT_SNOOZE_MS = 24 * 60 * 60 * 1000
@@ -91,15 +81,8 @@ const givenTexts = (value: MaybeTexts) => (value.tag === "SomeTexts" ? value.giv
 const givenInt = (value: MaybeInt) => (value.tag === "SomeInt" ? value.given : undefined)
 const givenFlag = (value: MaybeFlag) => (value.tag === "SomeFlag" ? value.given : undefined)
 
-function normalizeSubaction(value: unknown): InboxSubaction | null {
-  if (typeof value !== "string") return null
-  const lower = value.trim().toLowerCase()
-  if (lower === "list") return "list_messages"
-  return (INBOX_SUBACTIONS as readonly string[]).includes(lower) ? (lower as InboxSubaction) : null
-}
-
 function resolveSubaction(params: InboxActionParameters): InboxSubaction | null {
-  return normalizeSubaction(params.action) ?? normalizeSubaction(params.subaction) ?? normalizeSubaction(params.op)
+  return readInboxSubaction(params.action) ?? readInboxSubaction(params.subaction) ?? readInboxSubaction(params.op)
 }
 
 function parseEntryId(params: InboxActionParameters): string | null {

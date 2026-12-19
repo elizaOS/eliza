@@ -1,0 +1,49 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, describe, it } from "@effect/vitest"
+import { readInboxPlatform, readInboxSubaction } from "../src/inbox/choice-words.vibe"
+
+describe("One reader for the choice words the inbox is asked with", () => {
+  it("reads a subaction however it is written", () => {
+    assert.strictEqual(readInboxSubaction("list_messages"), "list_messages")
+    assert.strictEqual(readInboxSubaction("list-messages"), "list_messages")
+    assert.strictEqual(readInboxSubaction("list messages"), "list_messages")
+    assert.strictEqual(readInboxSubaction("listMessages"), "list_messages")
+    assert.strictEqual(readInboxSubaction("list"), "list_messages")
+    assert.strictEqual(readInboxSubaction("LIST"), "list_messages")
+    assert.strictEqual(readInboxSubaction("Triage"), "triage")
+    assert.strictEqual(readInboxSubaction(" summarize "), "summarize")
+    assert.strictEqual(readInboxSubaction("\"approve\""), "approve")
+    assert.strictEqual(readInboxSubaction("ａｒｃｈｉｖｅ"), "archive")
+    assert.strictEqual(readInboxSubaction("sea\u200brch"), "search")
+    // A word naming no subaction, a negated word and a bare synonym
+    // name nothing, so the request is refused as before.
+    assert.strictEqual(readInboxSubaction(undefined), null)
+    assert.strictEqual(readInboxSubaction(""), null)
+    assert.strictEqual(readInboxSubaction("delete"), null)
+    assert.strictEqual(readInboxSubaction("not_list_messages"), null)
+    assert.strictEqual(readInboxSubaction("constructor"), null)
+    assert.strictEqual(readInboxSubaction(3), null)
+  })
+
+  it("reads a platform however it is written", () => {
+    assert.strictEqual(readInboxPlatform("gmail"), "gmail")
+    assert.strictEqual(readInboxPlatform("Gmail"), "gmail")
+    assert.strictEqual(readInboxPlatform("iMessage"), "imessage")
+    assert.strictEqual(readInboxPlatform("i-message"), "imessage")
+    assert.strictEqual(readInboxPlatform("i message"), "imessage")
+    assert.strictEqual(readInboxPlatform("WhatsApp."), "whatsapp")
+    assert.strictEqual(readInboxPlatform(" SLACK "), "slack")
+    assert.strictEqual(readInboxPlatform("\"telegram\""), "telegram")
+    assert.strictEqual(readInboxPlatform("ｄｉｓｃｏｒｄ"), "discord")
+    assert.strictEqual(readInboxPlatform("whats\u200bapp"), "whatsapp")
+    // A word naming no platform names nothing, so it is dropped from
+    // the filter as before.
+    assert.strictEqual(readInboxPlatform(undefined), null)
+    assert.strictEqual(readInboxPlatform(""), null)
+    assert.strictEqual(readInboxPlatform("signal"), null)
+    assert.strictEqual(readInboxPlatform("not_gmail"), null)
+    assert.strictEqual(readInboxPlatform("mail"), null)
+    assert.strictEqual(readInboxPlatform("constructor"), null)
+    assert.strictEqual(readInboxPlatform(3), null)
+  })
+})

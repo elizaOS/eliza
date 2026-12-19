@@ -3,6 +3,7 @@ import type { IAgentRuntime, Memory } from "@elizaos/core"
 import { sha256Hex } from "@elizaos/plugin-inbox-client"
 import { cleanEmptyClaimAllowed } from "../../gen/inbox__triage.effect.vibe"
 import { INBOX_PLATFORMS, type InboxDegradedPlatform, type InboxItem, type InboxPlatform, type InboxSummaryEntry } from "./types.vibe"
+import { readInboxPlatform } from "./choice-words.vibe"
 
 export type InboxFetcher = (args: {
   readonly runtime: IAgentRuntime
@@ -85,9 +86,7 @@ export function clearInboxChannelBindings(runtime: IAgentRuntime): void {
 }
 
 export function normalizeInboxPlatform(value: unknown): InboxPlatform | null {
-  if (typeof value !== "string") return null
-  const lower = value.trim().toLowerCase()
-  return (INBOX_PLATFORMS as readonly string[]).includes(lower) ? (lower as InboxPlatform) : null
+  return readInboxPlatform(value)
 }
 
 export function resolveInboxPlatforms(input: readonly string[] | undefined): readonly InboxPlatform[] {
