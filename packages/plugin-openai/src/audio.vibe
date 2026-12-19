@@ -212,6 +212,14 @@ function extractAbortSignal(input: unknown): AbortSignal | undefined {
 
 export type TranscriptionInput = Blob | File | Uint8Array | LocalTranscriptionParams | TranscriptionParams | string
 
+const TRANSCRIPTION_RESPONSE_FORMATS: ReadonlySet<string> = new Set(["json", "text", "srt", "verbose_json", "vtt"])
+const TTS_OUTPUT_FORMATS: ReadonlySet<string> = new Set(["mp3", "opus", "aac", "flac", "wav", "pcm"])
+
+function nonBlank(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed ? trimmed : undefined
+}
+
 export function handleTranscription(runtime: IAgentRuntime, input: TranscriptionInput): Promise<string> {
   const callerSignal = extractAbortSignal(input)
   return runPromise(effect {
@@ -234,10 +242,10 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
       blob = makeAudioBlob(input, detectAudioMimeType(input))
     } else if (typeof input === "object" && input !== null) {
       const record = input as Partial<LocalTranscriptionParams> & Partial<TranscriptionParams>
-      if (record.model) modelName = record.model
-      language = record.language
+      modelName = nonBlank(record.model) ?? modelName
+      language = nonBlank(record.language)
       responseFormat = record.responseFormat
-      prompt = record.prompt
+      prompt = nonBlank(record.prompt)
       temperature = record.temperature
       timestampGranularities = record.timestampGranularities
 
@@ -266,6 +274,28 @@ export function handleTranscription(runtime: IAgentRuntime, input: Transcription
         reason: "TRANSCRIPTION expects Blob, File, Uint8Array, URL string, or TranscriptionParams object.",
         retryable: false,
       })
+    }
+
+    if (blob.size === 0) {
+      throw new OpenAiFailure({ reason: "TRANSCRIPTION requires non-empty audio.", retryable: false })
+    }
+    if (blob.size > TRANSCRIPTION_AUDIO_MAX_BYTES) {
+      throw new OpenAiFailure({ reason: "TRANSCRIPTION audio exceeds the 25 MB upload limit.", retryable: false })
+    }
+    if (responseFormat !== undefined && !TRANSCRIPTION_RESPONSE_FORMATS.has(responseFormat)) {
+      throw new OpenAiFailure({ reason: "TRANSCRIPTION responseFormat must be json, text, srt, verbose_json, or vtt.", retryable: false })
+    }
+    if (temperature !== undefined && (!Number.isFinite(temperature) || temperature < 0 || temperature > 1)) {
+      throw new OpenAiFailure({ reason: "TRANSCRIPTION temperature must be between 0 and 1.", retryable: false })
+    }
+    if (timestampGranularities !== undefined) {
+      if (!Array.isArray(timestampGranularities) || timestampGranularities.some((g) => g !== "word" && g !== "segment")) {
+        throw new OpenAiFailure({ reason: "TRANSCRIPTION timestampGranularities must contain only word or segment.", retryable: false })
+      }
+      if (timestampGranularities.length > 0 && responseFormat !== "verbose_json") {
+        throw new OpenAiFailure({ reason: "TRANSCRIPTION timestampGranularities requires responseFormat verbose_json.", retryable: false })
+      }
+      timestampGranularities = [...new Set(timestampGranularities)]
     }
 
     const declaredMime = blob.type || "audio/webm"
@@ -326,10 +356,16 @@ export function handleTextToSpeech(
     if (text.length > 4096) {
       throw new OpenAiFailure({ reason: "TEXT_TO_SPEECH text exceeds 4096 character limit.", retryable: false })
     }
-    const model = request.model ?? getTTSModel(runtime)
-    const voice = request.voice ?? getTTSVoice(runtime)
+    if (request.speed !== undefined && (!Number.isFinite(request.speed) || request.speed < 0.25 || request.speed > 4)) {
+      throw new OpenAiFailure({ reason: "TEXT_TO_SPEECH speed must be between 0.25 and 4.", retryable: false })
+    }
     const format: TTSOutputFormat = request.format ?? "mp3"
-    const instructions = request.instructions ?? getTTSInstructions(runtime)
+    if (!TTS_OUTPUT_FORMATS.has(format)) {
+      throw new OpenAiFailure({ reason: "TEXT_TO_SPEECH format must be mp3, opus, aac, flac, wav, or pcm.", retryable: false })
+    }
+    const model = nonBlank(request.model) ?? getTTSModel(runtime)
+    const voice = nonBlank(request.voice) ?? getTTSVoice(runtime)
+    const instructions = nonBlank(request.instructions) ?? nonBlank(getTTSInstructions(runtime)) ?? ""
     const payload: Record<string, string | number> = {
       model,
       voice,
