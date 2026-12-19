@@ -24,11 +24,19 @@ module node {
 
   export async function admitPayload(dir: string, localInference: boolean): Promise<PayloadAdmission> {
     const entries = await readdir(dir, { recursive: true, withFileTypes: true })
-    const files = entries
+    const admitted = entries
       .filter((entry) => !entry.isDirectory())
-      .map((entry) => payloadFile(relative(dir, `${entry.parentPath}${sep}${entry.name}`)))
-      .sort((a, b) => [...a.directories, a.name].join("/").localeCompare([...b.directories, b.name].join("/")))
-    return { files, refused: files.filter((file) => !fileAdmitted(localInference, file)) }
+      .map((entry) => ({
+        file: payloadFile(relative(dir, `${entry.parentPath}${sep}${entry.name}`)),
+        linked: entry.isSymbolicLink(),
+      }))
+      .sort((a, b) => [...a.file.directories, a.file.name].join("/").localeCompare([...b.file.directories, b.file.name].join("/")))
+    return {
+      files: admitted.map(({ file }) => file),
+      refused: admitted
+        .filter(({ file, linked }) => linked || !fileAdmitted(localInference, file))
+        .map(({ file }) => file),
+    }
   }
 }
 import type { BuildVerdict } from "../../gen/agent__plugins__bundle.ts"

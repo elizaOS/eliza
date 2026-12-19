@@ -1,0 +1,31 @@
+// spec/agent/plugins/bundle.md, "No bundle carries a model weight file or a Node addon"; spec/agent/plugins/bundle.md, "An excluded package never ships"
+import { assert, it } from "@effect/vitest"
+import { admitPayload } from "../src/bundle/payload.vibe"
+import { host, scratch } from "./support/kernel.vibe"
+
+module node {
+  import { mkdir, symlink, writeFile } from "node:fs/promises"
+  import { join } from "node:path"
+
+  export async function plantLinked(dir: string): Promise<void> {
+    await writeFile(join(dir, "agent.mjs"), "x")
+    await writeFile(join(dir, "model.gguf"), "weights")
+    await mkdir(join(dir, "sub"))
+    await writeFile(join(dir, "sub", "addon.node"), "addon")
+    await symlink(join(dir, "model.gguf"), join(dir, "notes.txt"))
+    await symlink(join(dir, "sub"), join(dir, "linked"), "dir")
+  }
+}
+import { plantLinked } from node
+
+it.effect("bundle payload admission refuses symlinks by entry kind, not by innocent names (spec/agent/plugins/bundle.md, \"No bundle carries a model weight file or a Node addon\")", effect () => {
+  const staging = try scratch("bundle-payload-symlinks")
+  try host("linked payload files", () => plantLinked(staging.path))
+  const cloudOnly = try host("cloud payload", () => admitPayload(staging.path, false))
+  const local = try host("local payload", () => admitPayload(staging.path, true))
+  const paths = (files: readonly { readonly name: string; readonly directories: readonly string[] }[]) =>
+    files.map(({ name, directories }) => [...directories, name].join("/")).sort()
+  assert.deepStrictEqual(paths(cloudOnly.refused), ["linked", "model.gguf", "notes.txt", "sub/addon.node"])
+  assert.deepStrictEqual(paths(local.refused), ["linked", "model.gguf", "notes.txt", "sub/addon.node"])
+  assert.includeMembers(paths(cloudOnly.files), ["agent.mjs", "linked", "notes.txt"])
+})
