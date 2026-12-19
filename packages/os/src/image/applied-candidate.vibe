@@ -42,7 +42,7 @@ export effect function reviewAppliedCandidateChallenge(bytes: Uint8Array, nowSec
       || !digest.test(appliedSha256) || !digest.test(nonce) || engine !== "UPDATED_NEED_REBOOT"
       || !integer.test(appliedRaw) || !Number.isSafeInteger(appliedTimestamp)
       || !integer.test(expiresRaw) || !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(nowSeconds)
-      || nowSeconds <= 0 || expiresAt < nowSeconds || expiresAt - nowSeconds > validSeconds + clockSkewSeconds) {
+      || nowSeconds <= 0 || appliedTimestamp > nowSeconds + clockSkewSeconds || expiresAt < nowSeconds || expiresAt - nowSeconds > validSeconds + clockSkewSeconds) {
     throw new AppliedCandidateChallengeRefused({ reason: "The applied-candidate request is malformed or expired" })
   }
   const identity: CandidateIdentity = { product, device, deviceId, boot, sourceFingerprint, targetFingerprint, appliedSha256, appliedTimestamp, expiresAt }
@@ -55,7 +55,7 @@ export effect function reviewAppliedCandidateChallenge(bytes: Uint8Array, nowSec
   const timestamp = Number(offeredRaw)
   if (!fingerprint.test(offeredFingerprint) || offeredFingerprint === targetFingerprint || offeredFingerprint === sourceFingerprint
       || !digest.test(offeredDigest) || offeredDigest === appliedSha256 || !integer.test(offeredRaw)
-      || !Number.isSafeInteger(timestamp) || timestamp <= appliedTimestamp) {
+      || !Number.isSafeInteger(timestamp) || timestamp <= appliedTimestamp || timestamp > nowSeconds + clockSkewSeconds) {
     throw new AppliedCandidateChallengeRefused({ reason: "A finish request must name a distinct and strictly newer successor" })
   }
   return { ...identity, action, successor: { fingerprint: offeredFingerprint, sha256: offeredDigest, timestamp } }
