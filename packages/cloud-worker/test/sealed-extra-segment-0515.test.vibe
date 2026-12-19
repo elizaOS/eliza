@@ -1,0 +1,15 @@
+// spec/cloud/shared/types.md, "Story: Keep secrets out of every answer"
+import { assert, it } from "@effect/vitest"
+import { parseSealedValue } from "../src/shared/sealing.vibe"
+
+it("refuses a sealed value with a segment too many", () => {
+  assert.deepStrictEqual(parseSealedValue("v1.key-1.iv.tag.data"), {
+    keyId: "key-1",
+    iv: "iv",
+    tag: "tag",
+    data: "data",
+  })
+  assert.isUndefined(parseSealedValue("v1.key-1.iv.tag.data.extra"))
+  assert.isUndefined(parseSealedValue("v1.key-1.iv.tag"))
+  assert.isUndefined(parseSealedValue("v2.key-1.iv.tag.data"))
+})
