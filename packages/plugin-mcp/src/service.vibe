@@ -215,6 +215,9 @@ export class McpService extends Service {
     if (entry === undefined) {
       throw new McpRefused({ serverId, reason: "server is not configured" })
     }
+    if (entry.status !== "connected") {
+      throw new McpRefused({ serverId, reason: "server is not connected" })
+    }
     const activePolicy = this.policy()
     return runPromise(effect {
       provide McpConnectionPolicy = activePolicy {
