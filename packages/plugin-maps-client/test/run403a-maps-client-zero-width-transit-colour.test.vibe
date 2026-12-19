@@ -15,7 +15,13 @@ describe("maps zero-width transit colour", () => {
       line: "N", vehicle: "tram", departureStop: "Ferry Building", arrivalStop: "Civic Center",
       color: "#A1\u200b\u2066\u2069\u206a\ufe0fB2C3",
     })
+    const colourless = try transitDetails({
+      line: "N", vehicle: "tram", departureStop: "Ferry Building", arrivalStop: "Civic Center",
+      color: "\u200b\u2066",
+    })
     try Effect.try(() => {
+      assert.strictEqual(colourless.color, undefined)
+      assert.strictEqual(colourless.line, "N")
       assert.strictEqual(ride.color, "#a1b2c3")
       assert.strictEqual(musical.color, "#a1b2c3")
       assert.strictEqual(shorthand.color, "#a1b2c3")
