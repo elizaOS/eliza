@@ -1,0 +1,39 @@
+// spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome"
+import { assert, it } from "@effect/vitest"
+import { conversationScreen, telegramAccountClient, type TelegramMessage } from "../src/index.vibe"
+
+const shown: TelegramMessage = {
+  id: 102, chat: "user:2001", from: "user:2001", fromName: "Bo Chen",
+  date: 1730001060, text: "See you at noon", out: false, mentioned: false, reactions: [],
+}
+
+it.effect('A delivered answer naming another chat or another message is unknown, not shown (spec/telegram/conversation.md, "A send, an edit, a reviewed delete or a reaction is one attempt at a time, under its own number, with an honest outcome")', () => effect {
+  const client = telegramAccountClient({
+    effect request(_method, path, body) {
+      if (path.endsWith("/front")) return { status: 200, body: { chat: "user:2001" } }
+      if (path.includes("/history")) return { status: 200, body: { messages: [shown], cursor: "", unread: 0, readUpTo: 102 } }
+      if (path.endsWith("/send")) {
+        return { status: 200, body: { outcome: "delivered", message: { ...shown, id: 105, chat: "chat:3001", text: "Elsewhere" } } }
+      }
+      if (path.endsWith("/edit")) {
+        return { status: 200, body: { outcome: "delivered", message: { ...shown, id: 999, text: "Edited elsewhere" } } }
+      }
+      return { status: 200, body: {} }
+    },
+  })
+  const sending = try conversationScreen(client)
+  assert.isTrue(try sending.send({ type: "sessionChanged", signedIn: true }))
+  assert.isTrue(try sending.send({ type: "openChat", chat: "user:2001", kind: "DirectMessage", canPost: true, front: false }))
+  assert.isTrue(try sending.send({ type: "send", text: "Hello" }))
+  const afterSend = try sending.view()
+  assert.strictEqual(afterSend.told?.outcome, "unknown")
+  assert.deepStrictEqual(afterSend.messages.map((message) => message.id), [102])
+
+  const editing = try conversationScreen(client)
+  assert.isTrue(try editing.send({ type: "sessionChanged", signedIn: true }))
+  assert.isTrue(try editing.send({ type: "openChat", chat: "user:2001", kind: "DirectMessage", canPost: true, front: false }))
+  assert.isTrue(try editing.send({ type: "edit", msg: 102, text: "Edited" }))
+  const afterEdit = try editing.view()
+  assert.strictEqual(afterEdit.told?.outcome, "unknown")
+  assert.deepStrictEqual(afterEdit.messages.map((message) => [message.id, message.text]), [[102, "See you at noon"]])
+})
