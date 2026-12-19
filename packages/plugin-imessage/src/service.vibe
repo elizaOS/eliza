@@ -1666,7 +1666,8 @@ export class IMessageService extends Service implements IIMessageService {
     const allowFrom = allowFromRaw
       ? allowFromRaw.split(",").map((entry) => entry.trim()).filter(Boolean)
       : []
-    const enabled = getStringSetting("IMESSAGE_ENABLED", "true").trim().toLowerCase() !== "false"
+    const enabledRaw = getStringSetting("IMESSAGE_ENABLED", "true").trim().toLowerCase()
+    const enabled = enabledRaw !== "false" && enabledRaw !== "off" && enabledRaw !== "0" && enabledRaw !== "no"
     return {
       transport: transportRaw,
       dbPath,

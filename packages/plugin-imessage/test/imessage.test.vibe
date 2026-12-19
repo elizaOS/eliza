@@ -850,6 +850,13 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     assert.strictEqual(new IMessageMessageAdapter().isAvailable(harness.runtime), true)
     assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_TRANSPORT: "blooio" }, config: {} }))
     assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "false", IMESSAGE_TRANSPORT: "blooio" }, config: {} }))
+    for (const offWord of ["off", "0", "no"]) {
+      const offHarness = makeRuntimeHarness({ IMESSAGE_ENABLED: offWord, IMESSAGE_TRANSPORT: "native" })
+      const offService = await IMessageService.start(offHarness.runtime)
+      assert.strictEqual(offService.getSettings()?.enabled, false)
+      assert.strictEqual(offService.isConnected(), false)
+      await offService.stop()
+    }
     assert.strictEqual(resolveIMessageAccount(harness.runtime).accountId, "default")
     assert.strictEqual(listEnabledIMessageAccounts(harness.runtime).length, 1)
     assert.strictEqual(imessagePlugin.name, "@elizaos/plugin-imessage")
