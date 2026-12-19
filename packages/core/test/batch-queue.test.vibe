@@ -26,3 +26,75 @@ it('A queue configured with a non-finite batch size still drains, and a fraction
   assert.deepStrictEqual(priorities.dequeueBatch(Number.NaN), [])
   assert.strictEqual(priorities.size, 1)
 })
+
+it("A batched call settles only the items it was handed, and retries every item it does not report (spec/core/batchQueue.md, \"Story: Schedule one drain at a time\")", async () => {
+  const shortProcessed: string[] = []
+  const shortOutcomes: string[] = []
+  const shortQueue = new BatchQueue<string>({
+    name: "batch-outcome-short",
+    batchSize: 2,
+    drainIntervalMs: 1000,
+    getPriority: () => "normal",
+    process: async (item) => {
+      shortProcessed.push(item)
+    },
+    processBatch: async () => [{ item: "first", success: true, retryCount: 0 }],
+    onDrainBatchOutcomes: (outcomes) => {
+      shortOutcomes.push(...outcomes.map((outcome) => outcome.item))
+    },
+  })
+  shortQueue.enqueue("first")
+  shortQueue.enqueue("second")
+  assert.strictEqual(await shortQueue.drain(), 2)
+  assert.deepStrictEqual(shortProcessed, ["second"])
+  assert.deepStrictEqual(shortOutcomes, ["first", "second"])
+
+  const phantomProcessed: string[] = []
+  const phantomOutcomes: string[] = []
+  const phantomQueue = new BatchQueue<string>({
+    name: "batch-outcome-phantom",
+    batchSize: 2,
+    drainIntervalMs: 1000,
+    getPriority: () => "normal",
+    process: async (item) => {
+      phantomProcessed.push(item)
+    },
+    processBatch: async () => [
+      { item: "phantom", success: true, retryCount: 0 },
+      { item: "a", success: true, retryCount: 0 },
+      { item: "a", success: true, retryCount: 0 },
+    ],
+    onDrainBatchOutcomes: (outcomes) => {
+      phantomOutcomes.push(...outcomes.map((outcome) => outcome.item))
+    },
+  })
+  phantomQueue.enqueue("a")
+  phantomQueue.enqueue("b")
+  assert.strictEqual(await phantomQueue.drain(), 2)
+  assert.deepStrictEqual(phantomProcessed, ["b"])
+  assert.deepStrictEqual(phantomOutcomes, ["a", "b"])
+
+  const reorderedProcessed: string[] = []
+  const reorderedOutcomes: string[] = []
+  const reorderedQueue = new BatchQueue<string>({
+    name: "batch-outcome-reordered",
+    batchSize: 2,
+    drainIntervalMs: 1000,
+    getPriority: () => "normal",
+    process: async (item) => {
+      reorderedProcessed.push(item)
+    },
+    processBatch: async () => [
+      { item: "b", success: false, error: new Error("persist failed"), retryCount: 0 },
+      { item: "a", success: true, retryCount: 0 },
+    ],
+    onDrainBatchOutcomes: (outcomes) => {
+      reorderedOutcomes.push(...outcomes.map((outcome) => `${outcome.item}:${outcome.success}`))
+    },
+  })
+  reorderedQueue.enqueue("a")
+  reorderedQueue.enqueue("b")
+  assert.strictEqual(await reorderedQueue.drain(), 2)
+  assert.deepStrictEqual(reorderedProcessed, ["b"])
+  assert.deepStrictEqual(reorderedOutcomes, ["a:true", "b:true"])
+})
