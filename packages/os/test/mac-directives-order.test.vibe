@@ -1,0 +1,22 @@
+// spec/os/image/signing.md, "A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages"
+import { assert, it } from "@effect/vitest"
+import { canonicalDirectives } from "../src/image/signing-mac.vibe"
+
+module node {
+  /** @throws {never} */
+  export function noReplacements(): ReadonlyMap<string, string | undefined> {
+    return new Map()
+  }
+}
+import { noReplacements } from node
+
+it("orders mac_permissions directives the same however the signer elements are written", () => {
+  const first = { selectors: ["b".repeat(64)], assignments: [{ scope: "com.example.b", seinfo: "app" }] }
+  const second = { selectors: ["a".repeat(64)], assignments: [{ scope: "com.example.a", seinfo: "app" }] }
+  const global = { selectors: ["c".repeat(64)], assignments: [{ scope: "", seinfo: "platform" }] }
+  assert.deepStrictEqual(
+    canonicalDirectives([first, global, second], noReplacements()),
+    canonicalDirectives([second, first, global], noReplacements()),
+  )
+  assert.deepStrictEqual(canonicalDirectives([first, global], noReplacements()), [global, first])
+})
