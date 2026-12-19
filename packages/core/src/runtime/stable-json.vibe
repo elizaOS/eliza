@@ -3,7 +3,7 @@ module stable {
   export class UnstableJsonFault extends TypeError {}
 
   /** @throws {TypeError} */
-  export function stableStringifyValue(value: unknown, seen: WeakSet<object>): string {
+  export function stableStringifyValue(value: unknown, seen: WeakSet<object>, key = ""): string {
     if (value === null) {
       return "null"
     }
@@ -26,10 +26,21 @@ module stable {
     }
     seen.add(value as object)
 
+    if (typeof (value as { toJSON?: unknown }).toJSON === "function") {
+      const named = (value as { toJSON: (key: string) => unknown }).toJSON(key)
+      if (named !== value) {
+        try {
+          return stableStringifyValue(named, seen, key)
+        } finally {
+          seen.delete(value as object)
+        }
+      }
+    }
+
     if (Array.isArray(value)) {
       const serialized = `[${
-        Array.from(value, (item) => {
-          const serialized = stableStringifyValue(item, seen)
+        Array.from(value, (item, index) => {
+          const serialized = stableStringifyValue(item, seen, String(index))
           return serialized === "" ? "null" : serialized
         }).join(",")
       }]`
@@ -41,7 +52,7 @@ module stable {
     const keys = Object.keys(record).sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
     let serialized = ""
     for (const key of keys) {
-      const entry = stableStringifyValue(record[key], seen)
+      const entry = stableStringifyValue(record[key], seen, key)
       if (entry === "") continue
       serialized += `${serialized ? "," : ""}${JSON.stringify(key)}:${entry}`
     }
