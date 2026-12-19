@@ -978,6 +978,15 @@ it.effect('A trip told in conversation lasts until the day I named, a return nam
   }
 })
 
+it.effect('A trip told in conversation keeps the travel zone already recorded for it (spec/assistant/timezone.md, "At a tick, the owner\'s clock is the travel zone while travelling, else the first zone known")', effect () => {
+  const seen = ports(Date.UTC(2026, 10, 14, 20, 0))
+  provide portsLayer(seen) {
+    try recordTravel(seen.now - 1, seen.now + 86_400_000, "Europe/Berlin")
+    const kept = try stateTravel({ signal: "SaysAway", until: "2026-11-21" })
+    try equal([kept?.travelling, kept?.trip.zone, (try ownerFacts()).travel?.zone, try ownerClockAt(seen.now)], [true, "Europe/Berlin", "Europe/Berlin", "Europe/Berlin"])
+  }
+})
+
 it.effect('A return day whose zone skips midnight still ends the trip when that day begins, and the days around it keep their midnight (spec/assistant/travel.md, "Story: Keep my trip to the day I said I am back")', effect () => {
   const santiago = ports(Date.UTC(2026, 7, 25, 12, 0))
   provide portsLayer(santiago) {
