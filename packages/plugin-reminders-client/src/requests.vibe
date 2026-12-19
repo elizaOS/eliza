@@ -60,7 +60,32 @@ export function reminderWriteRequest(write: ReminderWrite, key: string): HttpCli
   }
 }
 
-export const decodeRemindersSnapshot = Schema.decodeUnknownEffect(RemindersSnapshot)
+export error RemindersSnapshotRefused { message: string }
+
+export effect function decodeRemindersSnapshot(value: unknown) {
+  const snapshot = try Schema.decodeUnknownEffect(RemindersSnapshot)(value)
+  const decoded = {
+    ...snapshot,
+    lists: snapshot.lists.map((list) => ({
+      ...list,
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      id: list.id.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+    })),
+    items: snapshot.items.map((item) => ({
+      ...item,
+      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      id: item.id.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),\n      // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
+      listId: item.listId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(),
+    })),
+  }
+  const listIds = decoded.lists.map((list) => list.id)
+  const itemIds = decoded.items.map((item) => item.id)
+  if (listIds.some((id) => id === "") || new Set(listIds).size !== listIds.length || itemIds.some((id) => id === "") || new Set(itemIds).size !== itemIds.length ||
+      decoded.items.some((item) => item.listId === "" || !listIds.includes(item.listId))) {
+    throw new RemindersSnapshotRefused({ message: "A reminders snapshot whose ids collide or vanish under normalisation cannot be read faithfully" })
+  }
+  return decoded
+}
 export const decodeReminderItemAnswer = Schema.decodeUnknownEffect(ReminderItemAnswer)
 export const decodeReminderListAnswer = Schema.decodeUnknownEffect(ReminderListAnswer)
 export const decodeRemindersRefusal = Schema.decodeUnknownOption(RemindersRefusal)
