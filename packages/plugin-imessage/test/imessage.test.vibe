@@ -172,6 +172,33 @@ module node {
     return dbPath
   }
 
+  export function createDeepSearchChatDb(dir: string): string {
+    const dbPath = join(dir, "deep-chat.db")
+    const db = new DatabaseSync(dbPath)
+    db.exec(`
+      CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT, service TEXT);
+      CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, chat_identifier TEXT, display_name TEXT, service_name TEXT, style INTEGER, last_read_message_timestamp INTEGER);
+      CREATE TABLE message (ROWID INTEGER PRIMARY KEY, guid TEXT, text TEXT, attributedBody BLOB, date INTEGER, date_read INTEGER, date_edited INTEGER, date_retracted INTEGER, is_from_me INTEGER, is_read INTEGER, is_sent INTEGER, is_delivered INTEGER, item_type INTEGER, reply_to_guid TEXT, associated_message_guid TEXT, associated_message_type INTEGER, associated_message_emoji TEXT, cache_has_attachments INTEGER, service TEXT, handle_id INTEGER);
+      CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER);
+      CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
+      CREATE TABLE attachment (ROWID INTEGER PRIMARY KEY, guid TEXT, transfer_name TEXT, filename TEXT, mime_type TEXT, uti TEXT, total_bytes INTEGER, is_sticker INTEGER);
+      CREATE TABLE message_attachment_join (message_id INTEGER, attachment_id INTEGER);
+    `)
+    db.prepare("INSERT INTO handle (ROWID, id, service) VALUES (1, '+15551234567', 'iMessage')").run()
+    db.prepare("INSERT INTO chat (ROWID, guid, chat_identifier, display_name, service_name, style, last_read_message_timestamp) VALUES (1, 'iMessage;-;+15551234567', '+15551234567', NULL, 'iMessage', 45, 750000000000000000)").run()
+    const insert = db.prepare("INSERT INTO message (ROWID, guid, text, attributedBody, date, is_from_me, item_type, service, handle_id) VALUES (?, ?, ?, ?, 750000000000000000, 0, 0, 'iMessage', 1)")
+    const joinInsert = db.prepare("INSERT INTO chat_message_join (chat_id, message_id) VALUES (1, ?)")
+    insert.run(1, "guid-deep-1", "the zebraunicorn invoice", null)
+    joinInsert.run(1)
+    const blob = makeAttributedBodyBlob("ordinary newer message")
+    for (let row = 2; row <= 601; row += 1) {
+      insert.run(row, `guid-deep-${row}`, null, blob)
+      joinInsert.run(row)
+    }
+    db.close()
+    return dbPath
+  }
+
   export function signBlooio(secret: string, rawBody: string, timestampSeconds: number): string {
     const mac = createHmac("sha256", secret).update(`${timestampSeconds}.${rawBody}`).digest("hex")
     return `t=${timestampSeconds},v1=${mac}`
@@ -238,6 +265,7 @@ module node {
 }
 
 import {
+  createDeepSearchChatDb,
   createFixtureChatDb,
   createTempDir,
   makeAttributedBodyBlob,
@@ -419,6 +447,12 @@ async function runNativeChatDbJourney(): Promise<void> {
     assert.strictEqual(decodeAttributedBody(makeAttributedBodyBlob("Hi 👋")), "Hi 👋")
     assert.isAbove(appleDateToJsMs("750000000000000000"), Date.UTC(2020, 0, 1))
     reader.close()
+    const deepReader = await openChatDb(createDeepSearchChatDb(dir))
+    assert.isNotNull(deepReader)
+    const deepHits = deepReader?.searchMessages({ query: "zebraunicorn", limit: 20 }) ?? []
+    assert.strictEqual(deepHits.length, 1)
+    assert.strictEqual(deepHits[0]?.text, "the zebraunicorn invoice")
+    deepReader?.close()
 
     const sentTexts: Array<{ to: string; text: string }> = []
     const executor: NativeMessagesExecutor = {
