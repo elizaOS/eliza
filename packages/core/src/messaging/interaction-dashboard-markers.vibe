@@ -80,14 +80,30 @@ function replaceDashboardBlocks(
   kind: "CHECKLIST" | "WORKFLOW",
   render: (body: string) => string,
 ): string {
-  const opening = `[${kind}]\n`
-  const closing = `\n[/${kind}]`
+  const openings = [`[${kind}]\r\n`, `[${kind}]\n`]
+  const closings = [`\r\n[/${kind}]`, `\n[/${kind}]`]
   const chunks: string[] = []
   let cursor = 0
   while (cursor < text.length) {
-    const start = text.indexOf(opening, cursor)
+    let start = -1
+    let opening = ""
+    for (const candidate of openings) {
+      const at = text.indexOf(candidate, cursor)
+      if (at >= 0 && (start < 0 || at < start)) {
+        start = at
+        opening = candidate
+      }
+    }
     if (start < 0) break
-    const end = text.indexOf(closing, start + opening.length)
+    let end = -1
+    let closing = ""
+    for (const candidate of closings) {
+      const at = text.indexOf(candidate, start + opening.length)
+      if (at >= 0 && (end < 0 || at < end)) {
+        end = at
+        closing = candidate
+      }
+    }
     if (end < 0) break
     chunks.push(
       text.slice(cursor, start),
