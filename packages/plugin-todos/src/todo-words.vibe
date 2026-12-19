@@ -1,0 +1,77 @@
+// spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"
+//
+// One reader for every word a to-do request is written with. The
+// status filter matched only the exact lower-case spellings after
+// trimming, so a list asked for as "in progress", "inProgress",
+// "TodoCompleted", quoted, fullwidth or zero-width silently listed
+// every to-do instead of the selected status. The target reference
+// matched only the exact rendered "t-N" spelling, so "T-3", "t_3",
+// "#t-3", "(t-3)" or a fullwidth spelling named no item and the
+// change missed. Words are folded for case, camel-case humps,
+// padding, separators, trailing stops and fullwidth spellings
+// before the table lookup; invisible characters neither hide a
+// word nor invent one. Only a word naming a known status reads as
+// that status: an unknown, negated or blank word names nothing,
+// exactly as before, no synonym is widened into a status, and a
+// reference naming no positive identifier names no item.
+
+import type { TodoStatus } from "../gen/assistant__todos.effect.vibe"
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldTodoWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+// One table for the status family, keyed by the folded spelling of
+// every word in it: "in_progress", "in-progress", "in progress"
+// and "inProgress" all fold to the key naming the same status, as
+// do the stored status names themselves. The two spellings the
+// filter already accepted for a finished or cancelled item stay.
+const statusWords = new Map<string, TodoStatus>([
+  ["pending", "TodoPending"],
+  ["todopending", "TodoPending"],
+  ["inprogress", "TodoInProgress"],
+  ["todoinprogress", "TodoInProgress"],
+  ["completed", "TodoCompleted"],
+  ["done", "TodoCompleted"],
+  ["todocompleted", "TodoCompleted"],
+  ["cancelled", "TodoCancelled"],
+  ["canceled", "TodoCancelled"],
+  ["todocancelled", "TodoCancelled"],
+])
+
+export function readTodoStatusWord(value: unknown): TodoStatus | undefined {
+  return statusWords.get(foldTodoWord(value))
+}
+
+// The list renders each item with its "t-N" reference; the same
+// reference written with a capital, another separator, a leading
+// "#" or the brackets it was copied with names the same item. A
+// bare number or a word merely containing a reference names none.
+export function readTodoReference(value: unknown): number | undefined {
+  if (typeof value !== "string") return undefined
+  const match = /^#?t[-_ ](\d+)[.,:;]?$/iu.exec(cleanWord(value))
+  if (!match) return undefined
+  const parsed = Number(match[1])
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined
+}

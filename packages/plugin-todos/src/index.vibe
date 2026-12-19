@@ -27,6 +27,7 @@ import {
   type TodoListFilter,
   type TodoViewRow,
 } from "../gen/todos.effect.vibe"
+import { readTodoReference, readTodoStatusWord } from "./todo-words.vibe"
 
 export error TodoStoreUnavailable { reason: string }
 export error MultipleTodoRows { ownerId: string; todoId: number }
@@ -199,11 +200,8 @@ export effect function confirmClearTodos(ownerId: string, key: string, affirmed:
 
 function parseTarget(target: string, state: Todos): { readonly content: string; readonly todoId: number } {
   const trimmed = target.trim()
-  const refMatch = /^t-(\d+)$/u.exec(trimmed)
-  if (refMatch) {
-    const parsed = Number(refMatch[1])
-    if (Number.isSafeInteger(parsed) && parsed > 0) return { content: `t-${parsed}`, todoId: parsed }
-  }
+  const referenced = readTodoReference(trimmed)
+  if (referenced !== undefined) return { content: `t-${referenced}`, todoId: referenced }
   const normalized = normalizeTodoText(trimmed)
   const looseMatches = [...new Set(state.todos.filter((t) => normalizeTodoText(t.content) === normalized).map((t) => t.content))]
   if (looseMatches.length === 1) return { content: looseMatches[0], todoId: 0 }
@@ -211,12 +209,8 @@ function parseTarget(target: string, state: Todos): { readonly content: string; 
 }
 
 function statusFilterOf(raw: string): TodoListFilter {
-  const normalized = raw.trim().toLowerCase()
-  if (normalized === "pending") return { tag: "SelectedTodoStatus", wantedStatus: "TodoPending" }
-  if (normalized === "in_progress" || normalized === "in-progress") return { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" }
-  if (normalized === "completed" || normalized === "done") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCompleted" }
-  if (normalized === "cancelled" || normalized === "canceled") return { tag: "SelectedTodoStatus", wantedStatus: "TodoCancelled" }
-  return { tag: "EveryTodo" }
+  const wantedStatus = readTodoStatusWord(raw)
+  return wantedStatus === undefined ? { tag: "EveryTodo" } : { tag: "SelectedTodoStatus", wantedStatus }
 }
 
 const runtimeTodoServices = new WeakMap<IAgentRuntime, TodosService>()
