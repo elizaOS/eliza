@@ -439,6 +439,17 @@ it.effect(`Keep notes as one collection edited only on the owner's words (spec/n
     ["Trip �", "\nTent � poles 🏕", "Camp � trip", "\nTent � pegs � 🏕", "Hike �", titled.value.note.id])
 })
 
+it.effect('Take a note out of its folder without a device folder list (spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device\'s list")', effect () => {
+  const notes = notesOver(fixture())
+  const made = try notes.create({ content: "Packing\n- tent", format: { kind: "text", data: { folderId: "folder-work" } } })
+  const moving = action(notesPlugin(notes), "NOTES_MOVE")
+  const named = try moving(message("move my packing note to Work"), { noteId: made.value.note.id, folder: "Work" })
+  assert.deepEqual([named.success, named.data?.code], [false, "NOTES_FOLDER_UNKNOWN"])
+  const out = try moving(message("take my packing note out of its folder"), { noteId: made.value.note.id, folder: null })
+  assert.isTrue(out.success, out.text)
+  assert.isUndefined((try notes.snapshot()).notes.find((note) => note.id === made.value.note.id)?.format?.data.folderId)
+})
+
 it.effect('Search notes by their written text (spec/notes/records.md, "A read by a title no saved note has reads nothing and offers the one note whose title holds it")', effect () => {
   const f = fixture()
   const notes = notesOver(f)
