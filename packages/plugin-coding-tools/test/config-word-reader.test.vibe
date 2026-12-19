@@ -1,0 +1,109 @@
+// spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/webGuard.md, "Story: Fetch and search the public web without leaking secrets or touching private networks"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readCodingIntegerText,
+  readCodingKillSwitch,
+  readCodingListSetting,
+  readCodingPathListSetting,
+  readCodingPathSetting,
+  readCodingTextSetting,
+} from "../src/lib/config-words.vibe"
+
+describe("One reader for the words a coding-tools setting is written with", () => {
+  it("reads a web kill switch however its off side is written", () => {
+    assert.strictEqual(readCodingKillSwitch("off"), true)
+    assert.strictEqual(readCodingKillSwitch(" Off "), true)
+    assert.strictEqual(readCodingKillSwitch("false"), true)
+    assert.strictEqual(readCodingKillSwitch("0"), true)
+    assert.strictEqual(readCodingKillSwitch("no"), true)
+    assert.strictEqual(readCodingKillSwitch("disabled"), true)
+    assert.strictEqual(readCodingKillSwitch("disable"), true)
+    assert.strictEqual(readCodingKillSwitch("inactive"), true)
+    assert.strictEqual(readCodingKillSwitch("n"), true)
+    assert.strictEqual(readCodingKillSwitch("\"off\""), true)
+    assert.strictEqual(readCodingKillSwitch("ｏｆｆ"), true)
+    assert.strictEqual(readCodingKillSwitch(false), true)
+    // Only the off side disables: the on side and a word naming neither
+    // side leave the switch as it was.
+    assert.strictEqual(readCodingKillSwitch("on"), false)
+    assert.strictEqual(readCodingKillSwitch("true"), false)
+    assert.strictEqual(readCodingKillSwitch("1"), false)
+    assert.strictEqual(readCodingKillSwitch("yes"), false)
+    assert.strictEqual(readCodingKillSwitch("enabled"), false)
+    assert.strictEqual(readCodingKillSwitch("maybe"), false)
+    assert.strictEqual(readCodingKillSwitch(""), false)
+    assert.strictEqual(readCodingKillSwitch("constructor"), false)
+    assert.strictEqual(readCodingKillSwitch(true), false)
+    assert.strictEqual(readCodingKillSwitch(undefined), false)
+  })
+
+  it("reads a text setting without its padding, quotes or invisible characters", () => {
+    assert.strictEqual(readCodingTextSetting("/srv/work"), "/srv/work")
+    assert.strictEqual(readCodingTextSetting("  /srv/work  "), "/srv/work")
+    assert.strictEqual(readCodingTextSetting("\"/srv/work\""), "/srv/work")
+    assert.strictEqual(readCodingTextSetting("'/srv/work'"), "/srv/work")
+    assert.strictEqual(readCodingTextSetting(""), undefined)
+    assert.strictEqual(readCodingTextSetting("   "), undefined)
+    assert.strictEqual(readCodingTextSetting("\"\""), undefined)
+    assert.strictEqual(readCodingTextSetting("\u200b"), undefined)
+    assert.strictEqual(readCodingTextSetting(undefined), undefined)
+  })
+
+  it("reads the integer text for the strict positive-decimal check", () => {
+    assert.strictEqual(readCodingIntegerText("30000"), "30000")
+    assert.strictEqual(readCodingIntegerText(" 30000 "), "30000")
+    assert.strictEqual(readCodingIntegerText("\"30000\""), "30000")
+    assert.strictEqual(readCodingIntegerText("３００００"), "30000")
+    // Still handed to the strict check unchanged, where they name no integer.
+    assert.strictEqual(readCodingIntegerText("+30000"), "+30000")
+    assert.strictEqual(readCodingIntegerText("30000.0"), "30000.0")
+    assert.strictEqual(readCodingIntegerText("3e4"), "3e4")
+    assert.strictEqual(readCodingIntegerText("0x7530"), "0x7530")
+    assert.strictEqual(readCodingIntegerText("30,000"), "30,000")
+    assert.strictEqual(readCodingIntegerText("030000"), "030000")
+    assert.strictEqual(readCodingIntegerText(""), undefined)
+    assert.strictEqual(readCodingIntegerText("\u200b"), undefined)
+    assert.strictEqual(readCodingIntegerText(undefined), undefined)
+  })
+
+  it("reads a list setting however the list is written", () => {
+    assert.deepEqual(readCodingListSetting("rm,dd"), ["rm", "dd"])
+    assert.deepEqual(readCodingListSetting(" rm , dd "), ["rm", "dd"])
+    assert.deepEqual(readCodingListSetting("rm;dd"), ["rm", "dd"])
+    assert.deepEqual(readCodingListSetting("rm\ndd"), ["rm", "dd"])
+    assert.deepEqual(readCodingListSetting("[\"rm\", \"dd\"]"), ["rm", "dd"])
+    assert.deepEqual(readCodingListSetting("\"rm,dd\""), ["rm", "dd"])
+    assert.deepEqual(readCodingListSetting("\"/srv/a\",'/srv/b'"), ["/srv/a", "/srv/b"])
+    assert.deepEqual(readCodingListSetting("/srv/a"), ["/srv/a"])
+    assert.deepEqual(readCodingListSetting(""), [])
+    assert.deepEqual(readCodingListSetting("   "), [])
+    assert.deepEqual(readCodingListSetting("\"\""), [])
+    assert.deepEqual(readCodingListSetting("\u200b"), [])
+    assert.deepEqual(readCodingListSetting(","), [])
+    assert.deepEqual(readCodingListSetting("[]"), [])
+    assert.deepEqual(readCodingListSetting(undefined), [])
+  })
+
+  it("reads path settings exact, without folding their characters", () => {
+    // A path is an identity, not a word: compatibility ligatures,
+    // zero-width non-joiners and fullwidth spellings name real directories
+    // and must survive byte-for-byte, or the blocked/allowed directory is
+    // silently a different one.
+    assert.strictEqual(readCodingPathSetting("/srv/\uFB01les"), "/srv/\uFB01les")
+    assert.strictEqual(readCodingPathSetting("/srv/\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"), "/srv/\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645")
+    assert.strictEqual(readCodingPathSetting("/srv/\uFF57ork"), "/srv/\uFF57ork")
+    assert.strictEqual(readCodingPathSetting("  /srv/work  "), "/srv/work")
+    assert.strictEqual(readCodingPathSetting("\"/srv/work\""), "/srv/work")
+    assert.strictEqual(readCodingPathSetting(""), undefined)
+    assert.strictEqual(readCodingPathSetting(undefined), undefined)
+    assert.deepEqual(
+      readCodingPathListSetting("/srv/\uFB01les,/srv/\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"),
+      ["/srv/\uFB01les", "/srv/\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"],
+    )
+    assert.deepEqual(readCodingPathListSetting("[\"/srv/\uFB01les\"]"), ["/srv/\uFB01les"])
+    assert.deepEqual(readCodingPathListSetting("\"/srv/a\",'/srv/b'"), ["/srv/a", "/srv/b"])
+    assert.deepEqual(readCodingPathListSetting(""), [])
+    // Word/list settings keep folding; only paths are exact.
+    assert.deepEqual(readCodingListSetting("/srv/\uFB01les"), ["/srv/files"])
+  })
+})

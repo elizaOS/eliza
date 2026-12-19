@@ -37,6 +37,7 @@ import {
   truncateHeadWithFooter,
   truncateTail,
 } from "../lib/format.vibe"
+import { readCodingListSetting, readCodingTextSetting } from "../lib/config-words.vibe"
 import {
   classifyDestructiveCommand,
   confirmationFrom,
@@ -77,8 +78,9 @@ type Confirmation = Pick<ShellRequest<"Run">, "confirm" | "confirmation_challeng
 
 function resolveShellTimeout(runtime: IAgentRuntime, requested: number | undefined): { readonly ok: true; readonly ms: number } | { readonly ok: false; readonly message: string } {
   const configuredRaw = runtime.getSetting("CODING_TOOLS_SHELL_TIMEOUT_MS")
+  const configured = typeof configuredRaw === "string" ? readCodingTextSetting(configuredRaw) : configuredRaw
   let fallback = DEFAULT_TIMEOUT_MS
-  if (configuredRaw !== undefined && configuredRaw !== null && configuredRaw !== "") {
+  if (configured !== undefined && configured !== null) {
     const parsed = readPositiveIntSetting(runtime, "CODING_TOOLS_SHELL_TIMEOUT_MS")
     if (parsed === undefined || parsed < TIMEOUT_MIN_MS || parsed > TIMEOUT_MAX_MS) {
       return { ok: false, message: `CODING_TOOLS_SHELL_TIMEOUT_MS must be an integer in [${TIMEOUT_MIN_MS}, ${TIMEOUT_MAX_MS}]` }
@@ -197,10 +199,7 @@ async function requireOwnerConfirmation(params: {
 }
 
 function extraDeniedCommands(runtime: IAgentRuntime): string[] {
-  return (readStringSetting(runtime, "CODING_TOOLS_DENY_COMMANDS") ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0)
+  return readCodingListSetting(readStringSetting(runtime, "CODING_TOOLS_DENY_COMMANDS"))
 }
 
 async function gateBackgroundStdin(params: {
