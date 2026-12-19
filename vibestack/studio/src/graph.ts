@@ -807,11 +807,6 @@ function roleOfRule(block: ParsedRuleBlock, transitions: Set<string>, guards: Se
   return "helper";
 }
 
-function isTestPath(at: string): boolean {
-  const file = at.replace(/:\d+$/, "");
-  return /(?:^|\/)test\//.test(file) || /\.test\./.test(file);
-}
-
 function enrichMeta(
   file: string,
   outline: ReturnType<typeof outlineOf>,
@@ -820,7 +815,7 @@ function enrichMeta(
   transitions: ParsedDef[],
   guards: Map<string, ParsedDef>,
   components?: ComponentIndex,
-  allCitations?: Citation[],
+  journeys?: Citation[],
 ): { stories: Record<string, StoryMeta>; rules: Record<string, RuleMeta>; specComponents: { id: string; name: string; file: string }[] } {
   const targetFile = normSpec(file);
   const allComponents = components?.components ?? [];
@@ -848,8 +843,8 @@ function enrichMeta(
   const transSet = new Set(transitions.map((t) => t.name));
   const guardNameSet = new Set([...guards.values()].map((g) => g.name));
   const testFilesByHeading = new Map<string, Set<string>>();
-  for (const c of allCitations ?? []) {
-    if (normSpec(c.spec) !== targetFile || !isTestPath(c.at)) continue;
+  for (const c of journeys ?? []) {
+    if (normSpec(c.spec) !== targetFile) continue;
     let set = testFilesByHeading.get(c.heading);
     if (!set) testFilesByHeading.set(c.heading, set = new Set());
     set.add(c.at.replace(/:\d+$/, ""));
@@ -867,6 +862,8 @@ function enrichMeta(
     }
   }
 
+  const headingCounts = new Map<string, number>();
+  for (const { heading } of parsed.ruleBlocks) headingCounts.set(heading, (headingCounts.get(heading) ?? 0) + 1);
   const blocksByStoryKey = new Map<string, ParsedRuleBlock[]>();
   const rules: Record<string, RuleMeta> = {};
   for (const block of parsed.ruleBlocks) {
@@ -895,7 +892,7 @@ function enrichMeta(
       ...(firstEdge ? { transition: { name: firstEdge.name, from: firstEdge.from, to: firstEdge.to, sender: firstEdge.sender, guard: firstEdge.guard } } : {}),
       ...(firstLine ? { exprPreview: Array.from(firstLine).slice(0, 120).join("") } : {}),
       components: linkedComps,
-      tests: testFilesFor(block.heading),
+      tests: [...new Set([...testFilesFor(block.key), ...(headingCounts.get(block.heading) === 1 ? testFilesFor(block.heading) : [])])],
     };
   }
 
@@ -941,7 +938,7 @@ export function graphOfSpec(
   specDir: string,
   text: string,
   components?: ComponentIndex,
-  allCitations?: Citation[],
+  journeys?: Citation[],
 ): SpecModelGraph {
   const module = safeModuleName(file, specDir);
   const { outline, parsed } = parseSpecMarkdown(file, text);
@@ -1020,7 +1017,7 @@ export function graphOfSpec(
     goals = collectGoals(parsed.defs);
   }
 
-  const { stories, rules, specComponents } = enrichMeta(file, outline, parsed, edges, transitions, guards, components, allCitations);
+  const { stories, rules, specComponents } = enrichMeta(file, outline, parsed, edges, transitions, guards, components, journeys);
   return {
     file, module, ...(stateType ? { stateType } : {}), stateFields, roles, ...(roleType ? { roleType } : {}),
     projectionKind: proj.kind, projectionLabel, ...(statusField ? { statusField } : {}),
@@ -1072,28 +1069,6 @@ export function locateGenModule(root: string, moduleName: string): string | unde
 
 const SIM_GRAPH_CACHE_LIMIT = 64;
 const SIM_WORKER_RECYCLE_LIMIT = 48;
-const simSpecGraphCache = new Map<string, { hash: string; graph: SpecModelGraph }>();
-
-function cachedSpecGraphForModule(root: string, specDir: string, moduleName: string): SpecModelGraph | undefined {
-  const rel = `${specDir}/${moduleName.replaceAll("__", "/")}`;
-  for (const candidate of [`${rel}.md`, `${rel}/index.md`]) {
-    const full = path.join(root, candidate);
-    if (!fs.statSync(full, { throwIfNoEntry: false })?.isFile()) continue;
-    const text = fs.readFileSync(full, "utf8");
-    const key = `${specDir}\0${full}`;
-    const hash = short(text);
-    const hit = simSpecGraphCache.get(key);
-    if (hit && hit.hash === hash) return hit.graph;
-    const graph = graphOfSpec(candidate, specDir, text);
-    if (simSpecGraphCache.size >= SIM_GRAPH_CACHE_LIMIT) {
-      const oldest = simSpecGraphCache.keys().next().value;
-      if (oldest !== undefined) simSpecGraphCache.delete(oldest);
-    }
-    simSpecGraphCache.set(key, { hash, graph });
-    return graph;
-  }
-  return undefined;
-}
 
 const SIM_WORKER_CODE = `
 import { parentPort } from "node:worker_threads";
@@ -1227,19 +1202,8 @@ interface SimWorkerHandle {
 
 const SIM_TIMEOUT_MS = 5000;
 
-let activeSimWorker: SimWorkerHandle | undefined;
-let simReqSeq = 0;
-
-export async function closeSimWorker(): Promise<void> {
-  simSpecGraphCache.clear();
-  const handle = activeSimWorker;
-  if (!handle) return;
-  activeSimWorker = undefined;
-  for (const [id, resolve] of handle.pending) {
-    handle.pending.delete(id);
-    resolve({ available: false, module: "", error: "simulation worker closed" });
-  }
-  await handle.worker.terminate().catch(() => undefined);
+function failPending(handle: SimWorkerHandle, error: string): void {
+  for (const finish of handle.pending.values()) finish({ available: false, module: "", error });
 }
 
 function computeGenModuleHash(genFile: string): { hash: string; deps: Map<string, string> } {
@@ -1268,50 +1232,6 @@ function workerHasStaleDep(handle: SimWorkerHandle, deps: ReadonlyMap<string, st
   return false;
 }
 
-function getSimWorker(moduleUrl: string, deps: ReadonlyMap<string, string>): SimWorkerHandle {
-  if (activeSimWorker) {
-    const staleDep = workerHasStaleDep(activeSimWorker, deps);
-    const overLimit = !activeSimWorker.loadedUrls.has(moduleUrl) && activeSimWorker.loadedUrls.size >= SIM_WORKER_RECYCLE_LIMIT;
-    if (staleDep || (overLimit && activeSimWorker.pending.size === 0)) {
-      const old = activeSimWorker;
-      activeSimWorker = undefined;
-      if (old.pending.size === 0) {
-        void old.worker.terminate();
-      } else {
-        old.retiring = true;
-      }
-    }
-  }
-  if (activeSimWorker) return activeSimWorker;
-  const worker = new Worker(SIM_WORKER_CODE, { eval: true });
-  worker.unref();
-  const handle: SimWorkerHandle = { worker, loadedUrls: new Set(), loadedDeps: new Map(), pending: new Map(), retiring: false };
-  worker.on("message", (msg: { id: number; result: SimResult }) => {
-    const resolve = handle.pending.get(msg.id);
-    if (resolve) {
-      handle.pending.delete(msg.id);
-      resolve(msg.result);
-    }
-    if (handle.retiring && handle.pending.size === 0) {
-      void handle.worker.terminate();
-    }
-  });
-  const failAll = (reason: string) => {
-    if (activeSimWorker === handle) activeSimWorker = undefined;
-    for (const [id, resolve] of handle.pending) {
-      handle.pending.delete(id);
-      resolve({ available: false, module: "", error: reason });
-    }
-  };
-  worker.on("error", (err: unknown) => failAll(err instanceof Error ? err.message : String(err)));
-  worker.on("exit", (code) => {
-    if (handle.pending.size > 0) failAll(`simulation worker exited (${code})`);
-    if (activeSimWorker === handle) activeSimWorker = undefined;
-  });
-  activeSimWorker = handle;
-  return handle;
-}
-
 function resolveActiveNode(graph: SpecModelGraph | undefined, state: unknown): string | undefined {
   if (!graph || !state || typeof state !== "object" || Array.isArray(state)) return undefined;
   const rec = state as Record<string, unknown>;
@@ -1335,62 +1255,144 @@ function resolveActiveNode(graph: SpecModelGraph | undefined, state: unknown): s
   return undefined;
 }
 
-/** Dynamically load `gen/<moduleName>.ts` in a recyclable Node 26 worker (preventing V8 ESM ModuleMap leaks) and run initial/step/inv/enabled. */
-export async function simulateModule(
-  root: string,
-  moduleName: string,
-  body: { state?: unknown; event?: unknown; by?: unknown },
-): Promise<SimResult> {
-  const genFile = locateGenModule(root, moduleName);
-  if (!genFile) return { available: false, module: moduleName };
-  try {
-    const { hash, deps } = computeGenModuleHash(genFile);
-    const url = `${pathToFileURL(genFile).href}?h=${hash}`;
-    const graph = cachedSpecGraphForModule(root, specDirOf(root), moduleName);
-    const uniqueEdges = new Map<string, GraphEdge>();
-    for (const edge of graph?.edges ?? []) if (!uniqueEdges.has(edge.name)) uniqueEdges.set(edge.name, edge);
-    const handle = getSimWorker(url, deps);
-    handle.loadedUrls.add(url);
-    for (const [file, fileHash] of deps) handle.loadedDeps.set(file, fileHash);
-    const id = ++simReqSeq;
-    const raw = await new Promise<SimResult>((resolve) => {
-      let settled = false;
-      const finish = (res: SimResult) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        handle.pending.delete(id);
-        resolve(res);
-      };
-      const timer = setTimeout(() => {
-        if (activeSimWorker === handle) activeSimWorker = undefined;
+export class Simulator {
+  private readonly workers = new Set<SimWorkerHandle>();
+  private readonly graphCache = new Map<string, { hash: string; graph: SpecModelGraph }>();
+  private activeWorker: SimWorkerHandle | undefined;
+  private requestId = 0;
+  private closing: Promise<void> | undefined;
+
+  close(): Promise<void> {
+    return this.closing ??= Promise.all(Array.from(this.workers, (handle) => {
+      failPending(handle, "simulation worker closed");
+      return handle.worker.terminate().catch(() => undefined);
+    })).then(() => {
+      this.activeWorker = undefined;
+      this.graphCache.clear();
+    });
+  }
+
+  private cachedSpecGraphForModule(root: string, specDir: string, moduleName: string): SpecModelGraph | undefined {
+    const rel = `${specDir}/${moduleName.replaceAll("__", "/")}`;
+    for (const candidate of [`${rel}.md`, `${rel}/index.md`]) {
+      const full = path.join(root, candidate);
+      if (!fs.statSync(full, { throwIfNoEntry: false })?.isFile()) continue;
+      const text = fs.readFileSync(full, "utf8");
+      const key = `${specDir}\0${full}`;
+      const hash = short(text);
+      const hit = this.graphCache.get(key);
+      if (hit && hit.hash === hash) return hit.graph;
+      const graph = graphOfSpec(candidate, specDir, text);
+      if (this.graphCache.size >= SIM_GRAPH_CACHE_LIMIT) {
+        const oldest = this.graphCache.keys().next().value;
+        if (oldest !== undefined) this.graphCache.delete(oldest);
+      }
+      this.graphCache.set(key, { hash, graph });
+      return graph;
+    }
+    return undefined;
+  }
+
+  private getWorker(moduleUrl: string, deps: ReadonlyMap<string, string>): SimWorkerHandle {
+    if (this.activeWorker) {
+      const staleDep = workerHasStaleDep(this.activeWorker, deps);
+      const overLimit = !this.activeWorker.loadedUrls.has(moduleUrl) && this.activeWorker.loadedUrls.size >= SIM_WORKER_RECYCLE_LIMIT;
+      if (staleDep || (overLimit && this.activeWorker.pending.size === 0)) {
+        const old = this.activeWorker;
+        this.activeWorker = undefined;
+        if (old.pending.size === 0) {
+          void old.worker.terminate().catch(() => undefined);
+        } else {
+          old.retiring = true;
+        }
+      }
+    }
+    if (this.activeWorker) return this.activeWorker;
+    const worker = new Worker(SIM_WORKER_CODE, { eval: true });
+    worker.unref();
+    const handle: SimWorkerHandle = { worker, loadedUrls: new Set(), loadedDeps: new Map(), pending: new Map(), retiring: false };
+    worker.on("message", (msg: { id: number; result: SimResult }) => {
+      const resolve = handle.pending.get(msg.id);
+      if (resolve) {
+        handle.pending.delete(msg.id);
+        resolve(msg.result);
+      }
+      if (handle.retiring && handle.pending.size === 0) {
         void handle.worker.terminate().catch(() => undefined);
-        finish({ available: false, module: moduleName, error: "simulation timed out" });
-      }, SIM_TIMEOUT_MS);
-      timer.unref?.();
-      handle.pending.set(id, finish);
-      try {
-        handle.worker.postMessage({
-          id,
-          url,
-          moduleName,
-          hasState: body.state !== undefined,
-          state: body.state,
-          hasEvent: body.event !== undefined,
-          event: body.event,
-          by: body.by,
-          roles: graph?.roles ?? [],
-          projectionKind: graph?.projectionKind,
-          nodeIds: (graph?.nodes ?? []).map((n) => n.id),
-          edges: [...uniqueEdges.values()].map((e) => ({ name: e.name, params: e.params, sender: e.sender })),
-        });
-      } catch (postErr) {
-        finish({ available: false, module: moduleName, error: postErr instanceof Error ? postErr.message : String(postErr) });
       }
     });
-    if (!raw.available) return { ...raw, module: moduleName };
-    return { ...raw, activeNode: resolveActiveNode(graph, raw.state) };
-  } catch (e) {
-    return { available: false, module: moduleName, error: (e as Error).message };
+    const failAll = (reason: string) => {
+      if (this.activeWorker === handle) this.activeWorker = undefined;
+      failPending(handle, reason);
+    };
+    worker.on("error", (err: unknown) => failAll(err instanceof Error ? err.message : String(err)));
+    worker.on("exit", (code) => {
+      this.workers.delete(handle);
+      if (handle.pending.size > 0) failAll(`simulation worker exited (${code})`);
+      if (this.activeWorker === handle) this.activeWorker = undefined;
+    });
+    this.activeWorker = handle;
+    this.workers.add(handle);
+    return handle;
+  }
+
+  async simulate(
+    root: string,
+    moduleName: string,
+    body: { state?: unknown; event?: unknown; by?: unknown },
+  ): Promise<SimResult> {
+    if (this.closing) return { available: false, module: moduleName, error: "simulation worker closed" };
+    const genFile = locateGenModule(root, moduleName);
+    if (!genFile) return { available: false, module: moduleName };
+    try {
+      const { hash, deps } = computeGenModuleHash(genFile);
+      const url = `${pathToFileURL(genFile).href}?h=${hash}`;
+      const graph = this.cachedSpecGraphForModule(root, specDirOf(root), moduleName);
+      const uniqueEdges = new Map<string, GraphEdge>();
+      for (const edge of graph?.edges ?? []) if (!uniqueEdges.has(edge.name)) uniqueEdges.set(edge.name, edge);
+      const handle = this.getWorker(url, deps);
+      handle.loadedUrls.add(url);
+      for (const [file, fileHash] of deps) handle.loadedDeps.set(file, fileHash);
+      const id = ++this.requestId;
+      const raw = await new Promise<SimResult>((resolve) => {
+        let settled = false;
+        const finish = (res: SimResult) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          handle.pending.delete(id);
+          resolve(res);
+        };
+        const timer = setTimeout(() => {
+          if (this.activeWorker === handle) this.activeWorker = undefined;
+          void handle.worker.terminate().catch(() => undefined);
+          finish({ available: false, module: moduleName, error: "simulation timed out" });
+        }, SIM_TIMEOUT_MS);
+        timer.unref?.();
+        handle.pending.set(id, finish);
+        try {
+          handle.worker.postMessage({
+            id,
+            url,
+            moduleName,
+            hasState: body.state !== undefined,
+            state: body.state,
+            hasEvent: body.event !== undefined,
+            event: body.event,
+            by: body.by,
+            roles: graph?.roles ?? [],
+            projectionKind: graph?.projectionKind,
+            nodeIds: (graph?.nodes ?? []).map((n) => n.id),
+            edges: [...uniqueEdges.values()].map((e) => ({ name: e.name, params: e.params, sender: e.sender })),
+          });
+        } catch (postErr) {
+          finish({ available: false, module: moduleName, error: postErr instanceof Error ? postErr.message : String(postErr) });
+        }
+      });
+      if (!raw.available) return { ...raw, module: moduleName };
+      return { ...raw, activeNode: resolveActiveNode(graph, raw.state) };
+    } catch (e) {
+      return { available: false, module: moduleName, error: (e as Error).message };
+    }
   }
 }

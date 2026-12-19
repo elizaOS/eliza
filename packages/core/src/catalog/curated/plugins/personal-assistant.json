@@ -1,13 +1,13 @@
 {
   "id": "personal-assistant",
-  "name": "LifeOps",
-  "description": "Personal-assistant LifeOps routes for goals, todos, schedules, connectors, and related owner workflows.",
+  "name": "Personal Assistant",
+  "description": "Personal-assistant routes for goals, todos, schedules, connectors, and related owner workflows.",
   "npmName": "@elizaos/plugin-personal-assistant",
   "version": "2.0.3-beta.7",
   "source": "bundled",
   "tags": [
     "personal-assistant",
-    "lifeops",
+    "assistant",
     "goals",
     "todos"
   ],

@@ -31,7 +31,7 @@ public final class MailBackgroundDelivery {
  public interface LocalState {
   /** One process-wide lock shared with every writer of the credential and state slots. */
   Object lock();
-  /** The state slot ({@link MailHistoryReconciliation} format), or null. Name is migration-sensitive. */
+  /** The state slot ({@link MailHistoryReconciliation} format), or null. Keep the slot name stable. */
   String readState()throws Exception;
   void writeState(String value)throws Exception;
   void removeState()throws Exception;
@@ -73,7 +73,7 @@ public final class MailBackgroundDelivery {
  public static final String USER_ROUTE="/api/v1/user",ACCOUNTS_ROUTE="/api/v1/eliza/google/accounts?side=owner",HISTORY_ROUTE="/api/v1/eliza/google/gmail/history?grantId=";
  private static final String LEASE_HISTORY_ROUTE="/api/v1/eliza/google/gmail/inbox-v1/history?grantId=";
  private static final String[] SAME_SELECTION={"grantId","credentialDigest","accountRef"};
- private final LocalState host;private final Host legacy;private final LeaseAccess lease;
+ private final LocalState host;private final Host direct;private final LeaseAccess lease;
  private final Scheduler scheduler;private final Notices poster;private final Config config;private final Connections connections;
  private final AtomicLong attempts=new AtomicLong();private long admittedAttempt;
  private String pendingGrant;
@@ -85,8 +85,8 @@ public final class MailBackgroundDelivery {
  public static MailBackgroundDelivery withLease(LocalState host,LeaseAccess lease,Scheduler scheduler,Notices poster,Config config){
   return new MailBackgroundDelivery(host,null,Objects.requireNonNull(lease),scheduler,poster,config,null);
  }
- private MailBackgroundDelivery(LocalState host,Host legacy,LeaseAccess lease,Scheduler scheduler,Notices poster,Config config,Connections connections){
-  this.host=Objects.requireNonNull(host);this.legacy=legacy;this.lease=lease;
+ private MailBackgroundDelivery(LocalState host,Host direct,LeaseAccess lease,Scheduler scheduler,Notices poster,Config config,Connections connections){
+  this.host=Objects.requireNonNull(host);this.direct=direct;this.lease=lease;
   this.scheduler=Objects.requireNonNull(scheduler);this.poster=Objects.requireNonNull(poster);this.config=Objects.requireNonNull(config);this.connections=connections;
  }
  private JSONObject saved()throws Exception{String raw=host.readState();return raw==null?null:new JSONObject(raw);}
@@ -106,7 +106,7 @@ public final class MailBackgroundDelivery {
  private String accountRef(String user,String organization){return new JSONArray().put("cloud").put(config.environment).put(user).put(organization).toString();}
  private String credential(String credentialId)throws Exception{
   if(host.resetPending())throw new SecurityException("Reset pending");
-  String raw=legacy.readCredential();if(raw==null)throw new SecurityException("Cloud sign-in required");
+  String raw=direct.readCredential();if(raw==null)throw new SecurityException("Cloud sign-in required");
   if(credentialId==null||!credentialId.equals(new JSONObject(raw).optString("credentialId",null)))throw new SecurityException("Cloud credential changed");
   return raw;
  }
@@ -223,7 +223,7 @@ public final class MailBackgroundDelivery {
  private void verify(JSONObject binding,MailHistoryReconciliation.Guard guard)throws Exception{
   if(lease==null){
    JSONObject me=new JSONObject(get(binding,USER_ROUTE,guard));if(!me.getBoolean("success"))throw new SecurityException("Cloud identity unavailable");
-   JSONObject user=legacy.verifiedIdentity(me.getJSONObject("data"));
+   JSONObject user=direct.verifiedIdentity(me.getJSONObject("data"));
    if(!binding.getString("userId").equals(user.optString("userId",null))||!binding.getString("organizationId").equals(user.optString("organizationId",null)))throw new SecurityException("Cloud owner changed");
   }
   // The accounts route answers with a bare array, not a success/data wrapper.

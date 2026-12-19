@@ -1,0 +1,178 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
+import {
+  type DecisionModel,
+  type DecisionParams,
+  type DecisionResult,
+  type IAgentRuntime,
+} from "@elizaos/core"
+import { decisionCredential, typeSafeKey, readRuntimeOrEnvString, requestDecision, type DecisionFetch } from "./http.egress.vibe"
+import {
+  DEFAULT_DECISION_TIMEOUT_MS,
+  DecisionModelFailed,
+  MAX_CLEF2_IMAGE_BYTES,
+  MAX_CLEF2_IMAGES,
+  encodeDecisionImages,
+  parseSystemOneResult,
+  validateDecisionParams,
+  validateOriginUrl,
+  type DecisionJsonValue,
+} from "./validation.vibe"
+
+export const TYPESAFE_DECISION_PROVIDER = "typesafe-ai"
+export const DEFAULT_TYPESAFE_BASE_URL = "https://api.typesafe.ai"
+export const DEFAULT_TYPESAFE_JEV_MODEL = "jev-latest"
+
+export interface TypeSafeJevAdapterOptions {
+  readonly apiKey: string | Redacted.Redacted<string>
+  readonly model?: string
+  readonly baseUrl?: string
+  readonly allowBetaImages?: boolean
+  readonly allowLongContext?: boolean
+  readonly defaultTimeoutMs?: number
+  readonly fetchFn?: DecisionFetch
+}
+
+export function resolveTypeSafeJevOptions(runtime?: IAgentRuntime): TypeSafeJevAdapterOptions | undefined {
+  const apiKey = decisionCredential(runtime, typeSafeKey)
+  if (apiKey === undefined) return undefined
+  const model = readRuntimeOrEnvString(runtime, "TYPESAFE_JEV_MODEL") || DEFAULT_TYPESAFE_JEV_MODEL
+  const baseUrl = readRuntimeOrEnvString(undefined, "TYPESAFE_BASE_URL") || DEFAULT_TYPESAFE_BASE_URL
+  const allowBetaImages = readRuntimeOrEnvString(runtime, "TYPESAFE_ALLOW_BETA_IMAGES").toLowerCase() === "true"
+  const allowLongContext = readRuntimeOrEnvString(runtime, "TYPESAFE_ALLOW_LONG_CONTEXT").toLowerCase() === "true"
+  return { apiKey, model, baseUrl, allowBetaImages, allowLongContext }
+}
+
+function serializedContains(value: unknown, needle: string): boolean {
+  try {
+    return JSON.stringify(value).includes(needle)
+  } catch {
+    return false
+  }
+}
+
+function attachMissingImageRefs(state: DecisionJsonValue, missingRefs: readonly string[]): DecisionJsonValue {
+  if (missingRefs.length === 0) return state
+  if (typeof state === "object" && state !== null && !Array.isArray(state)) {
+    return {
+      ...state,
+      _decision_images: [...missingRefs],
+    }
+  }
+  return {
+    content: state,
+    _decision_images: [...missingRefs],
+  }
+}
+
+export function createTypeSafeJevAdapter(options: TypeSafeJevAdapterOptions): DecisionModel {
+  const redactedKey = typeof options.apiKey === "string" ? Redacted.make(options.apiKey.trim()) : options.apiKey
+  const rawBaseUrl = options.baseUrl ?? DEFAULT_TYPESAFE_BASE_URL
+  const defaultModel = (options.model ?? DEFAULT_TYPESAFE_JEV_MODEL).trim() || DEFAULT_TYPESAFE_JEV_MODEL
+  const allowBetaImages = options.allowBetaImages === true
+  const allowLongContext = options.allowLongContext === true
+  const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
+
+  const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
+    if (typeof options.apiKey === "string" && options.apiKey.trim() === "") {
+      throw new DecisionModelFailed({
+        provider: TYPESAFE_DECISION_PROVIDER,
+        stage: "config",
+        status: 401,
+        detail: "TYPESAFE_API_KEY (or JEV_API_KEY) is required for TypeSafe AI Jev.",
+        retryable: false,
+      })
+    }
+    const baseUrl = try validateOriginUrl(rawBaseUrl, TYPESAFE_DECISION_PROVIDER)
+    try validateDecisionParams(params, TYPESAFE_DECISION_PROVIDER)
+    const modelName = (params.model ?? defaultModel).trim() || defaultModel
+    const encodedImages = try encodeDecisionImages(params.images, TYPESAFE_DECISION_PROVIDER, MAX_CLEF2_IMAGES, MAX_CLEF2_IMAGE_BYTES)
+
+    const extraHeaders: Record<string, string> = {}
+    if (allowLongContext) {
+      extraHeaders["TypeSafe-Danger-Zone-Long-Context"] = "true"
+    }
+
+    let wireState: DecisionJsonValue = params.state as DecisionJsonValue
+    let assets: Record<string, { readonly type: "image"; readonly format: "png" | "jpg"; readonly data_base64: string }> | undefined
+
+    if (encodedImages.length > 0) {
+      if (!allowBetaImages) {
+        throw new DecisionModelFailed({
+          provider: TYPESAFE_DECISION_PROVIDER,
+          stage: "images_disabled",
+          status: 400,
+          detail: "TypeSafe AI Jev image inputs are beta and disabled by default (set allowBetaImages: true or use Cloudflare Clef 2 for production images).",
+          retryable: false,
+        })
+      }
+      extraHeaders["TypeSafe-Danger-Zone-Images"] = "true"
+      assets = Object.create(null) as Record<string, { readonly type: "image"; readonly format: "png" | "jpg"; readonly data_base64: string }>
+      const missingRefs: string[] = []
+      const existingRefs = new Set<string>()
+      for (let idx = 0; idx < encodedImages.length; idx++) {
+        const img = encodedImages[idx]!
+        if (img.mediaType === "image/webp") {
+          throw new DecisionModelFailed({
+            provider: TYPESAFE_DECISION_PROVIDER,
+            stage: "unsupported_image_format",
+            status: 400,
+            detail: `TypeSafe AI Jev does not support image/webp (index ${idx}); only png and jpeg are accepted.`,
+            retryable: false,
+          })
+        }
+        const format: "png" | "jpg" = img.mediaType === "image/png" ? "png" : "jpg"
+        const rawRef = img.refId?.trim()
+        const refId = rawRef && rawRef.length > 0 ? rawRef : `eliza-decision-img-${idx}`
+        if (existingRefs.has(refId)) {
+          throw new DecisionModelFailed({
+            provider: TYPESAFE_DECISION_PROVIDER,
+            stage: "validation",
+            status: 400,
+            detail: `Duplicate image refId "${refId}" in Jev decision request.`,
+            retryable: false,
+          })
+        }
+        existingRefs.add(refId)
+        assets[refId] = {
+          type: "image",
+          format,
+          data_base64: img.base64,
+        }
+        const referencedInPayload = serializedContains(params.state, refId) || serializedContains(params.questions, refId)
+        if (!referencedInPayload) {
+          missingRefs.push(refId)
+        }
+      }
+      wireState = attachMissingImageRefs(params.state as DecisionJsonValue, missingRefs)
+    }
+
+    const payload: Record<string, unknown> = {
+      model: modelName,
+      state: wireState,
+      questions: params.questions,
+    }
+    if (assets !== undefined) {
+      payload.assets = assets
+    }
+
+    const endpoint = `${baseUrl}/v1/systemone`
+    const { parsed, latencyMs } = try requestDecision({
+      provider: TYPESAFE_DECISION_PROVIDER,
+      endpoint, token: redactedKey, payload, extraHeaders,
+      timeoutMs: params.timeoutMs ?? defaultTimeoutMs, signal: params.signal, fetchFn: options.fetchFn,
+    })
+    return try parseSystemOneResult(
+      parsed,
+      params.questions,
+      TYPESAFE_DECISION_PROVIDER,
+      modelName,
+      latencyMs,
+    )
+  }
+
+  return {
+    provider: TYPESAFE_DECISION_PROVIDER,
+    model: defaultModel,
+    decide: (params) => runPromise(decideEffect(params)),
+  }
+}

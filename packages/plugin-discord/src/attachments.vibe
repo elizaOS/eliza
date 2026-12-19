@@ -283,7 +283,7 @@ export async function prepareDiscordOutboundAttachments(
   return payloads
 }
 
-export function isCanonicalDiscordSource(source?: string | null): boolean {
+export function isDiscordSource(source?: string | null): boolean {
   const norm = (source ?? "").trim().toLowerCase()
   return norm === "discord" || norm === "discord-local"
 }

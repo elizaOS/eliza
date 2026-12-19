@@ -167,11 +167,11 @@ public extension LocalNeuralVADProvider {
     func resetState() {}
 }
 
-// MARK: - Modern Speech Recognition Hook (iOS 26 / macOS 26 SpeechAnalyzer & Plug-ins)
+// MARK: - Streaming Speech Recognition Hook (iOS 26 / macOS 26 SpeechAnalyzer & Plug-ins)
 
-/// Optional plug-in hook for modern streaming speech recognition (e.g., iOS 26 `SpeechAnalyzer` / `SpeechTranscriber`
+/// Optional plug-in hook for streaming speech recognition (e.g., iOS 26 `SpeechAnalyzer` / `SpeechTranscriber`
 /// or local Whisper) without coupling `ElizaOSBridges` to specific model implementations.
-public protocol ModernSpeechRecognizerProvider: Sendable {
+public protocol StreamingSpeechRecognizerProvider: Sendable {
     var engineIdentifier: String { get }
     var isAvailable: Bool { get }
 

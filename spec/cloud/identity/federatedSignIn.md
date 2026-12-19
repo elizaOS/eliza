@@ -2,8 +2,7 @@
 
 Signing in with Google, the server half: in the browser with a one-time
 code, or on the phone with its own Google account and a one-time challenge
-(develop `packages/auth/src/server/api/routes/auth.ts`; device half
-`spec/os/signIn/flow.md`). Under `/api/v1/auth/google/`: `GET authorize`
+(device half `spec/os/signIn/flow.md`). Under `/api/v1/auth/google/`: `GET authorize`
 redirects to Google; `GET callback` redirects to
 `<redirect_uri>#code=<code>&state=<state>` or `#error=<error>&state=<state>`;
 `POST exchange` `{code, redirectUri, clientId, codeVerifier}` answers as a
@@ -416,7 +415,7 @@ uses the device's acknowledged key, and the cloud finds its native app
 registration from that key. The connection is stored only when
 Google returned a refresh token and Google's verified subject is the Google
 sign-in subject of the account, which an account without a Google sign-in
-lacks. On the Grace Google mount ([deployment](../deployment.md)) a
+lacks. On the Google mount ([deployment](../deployment.md)) a
 request may name the five permissions the owner selected; a request that
 names none of them selects every permission, and one that names only some
 of them is refused `400 invalid_request` before the attempt counts or a code

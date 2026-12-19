@@ -22,7 +22,7 @@ import java.util.Objects;
 public class HostNoticePoster implements NoticeDelivery.Poster {
  /** Looks up the route token prepared for a notice ID (see NoticeRoutes.token). */
  public interface Routes {String token(String id)throws Exception;}
- /** Immutable host inputs. Channel IDs, tag prefix, actions and route prefix are migration-sensitive. */
+ /** Immutable host inputs. Keep channel IDs, tag prefix, actions and route prefix stable. */
  public static final class Config {
   final String stepChannel,stepChannelName,stepChannelDescription,approvalChannel,approvalChannelName,approvalChannelDescription;
   final String tagPrefix,openAction,askAction,routePrefix,stepPublicTitle,approvalPublicTitle,lockedText,askLabel,quietGroup;

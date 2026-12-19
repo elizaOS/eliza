@@ -3,10 +3,10 @@
 The media bridge moves the app's own photos and videos into Android's
 Recently deleted and back, and removes them for good in two steps: a
 preparation that snapshots the trashed rows the person reviewed and returns
-one expiring confirmation, and a deletion that consumes it. Sources:
-`OwnedMediaLibrary.java` (`changeFlag`, `changeMany`, `prepareDeleteTrash`,
-`cancelDeleteTrash`, `deletePreparedTrash`) and `TrashDeleteRequest.java` in
-`plugins/plugin-native-media`.
+one expiring confirmation, and a deletion that consumes it. The native
+implementation lives in `OwnedMediaLibrary.java` (`changeFlag`, `changeMany`,
+`prepareDeleteTrash`, `cancelDeleteTrash`, `deletePreparedTrash`) and
+`TrashDeleteRequest.java` in `packages/os/android/media`.
 
 The shell keeps the provider queries, payload parsing (an owned key is a
 positive decimal id, `v:`-prefixed for a video; a revision is 1 to 160

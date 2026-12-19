@@ -1,4 +1,4 @@
-// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "Story: Keep the reminders I saved before this version"
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "Story: Import saved reminder lists into the agent"
 export schema ReminderListColor = "accent" | "blue" | "green" | "amber" | "rose" | "violet"
 
 export schema ReminderListIcon = "list" | "home" | "work" | "shopping" | "heart" | "star" | "bookmark" | "bolt"

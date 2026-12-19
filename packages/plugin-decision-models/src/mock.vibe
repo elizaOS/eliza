@@ -1,0 +1,201 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"
+import type {
+  DecisionAnswer,
+  DecisionChoiceQuestion,
+  DecisionModel,
+  DecisionNoulQuestion,
+  DecisionParams,
+  DecisionQuestion,
+  DecisionResult,
+  DecisionScoreQuestion,
+} from "@elizaos/core"
+import {
+  DecisionModelFailed,
+  MAX_CLEF2_IMAGE_BYTES,
+  MAX_CLEF2_IMAGES,
+  encodeDecisionImages,
+  validateDecisionParams,
+  type DecisionJsonValue,
+} from "./validation.vibe"
+
+export const MOCK_DECISION_PROVIDER = "mock-decision-model"
+export const DEFAULT_MOCK_DECISION_MODEL = "mock-calibrated-v1"
+
+const STOP_WORDS: ReadonlySet<string> = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "by", "do", "for", "from", "has", "have",
+  "in", "is", "it", "me", "my", "of", "on", "or", "that", "the", "this", "to", "was",
+  "what", "when", "where", "which", "who", "with", "you", "your",
+])
+
+export type MockQuestionResolver = (
+  questionId: string,
+  question: DecisionQuestion,
+  params: DecisionParams,
+) => DecisionAnswer | undefined
+
+export interface CalibratedMockOptions {
+  readonly provider?: string
+  readonly model?: string
+  readonly resolver?: MockQuestionResolver
+  readonly temperature?: number
+}
+
+function tokenize(value: unknown): string[] {
+  const text = typeof value === "string" ? value : JSON.stringify(value ?? "")
+  const raw = text.toLowerCase().match(/[a-z0-9]{2,}/g) ?? []
+  return raw.filter((token) => !STOP_WORDS.has(token))
+}
+
+function overlapScore(stateTokens: ReadonlySet<string>, targetTokens: readonly string[]): number {
+  if (targetTokens.length === 0 || stateTokens.size === 0) return 0
+  let hits = 0
+  const seen = new Set<string>()
+  for (const token of targetTokens) {
+    if (seen.has(token)) continue
+    seen.add(token)
+    if (stateTokens.has(token)) {
+      hits += 1
+    } else if (token.length >= 4) {
+      for (const stateToken of stateTokens) {
+        if (stateToken.length >= 4 && (stateToken.startsWith(token) || token.startsWith(stateToken))) {
+          hits += 0.65
+          break
+        }
+      }
+    }
+  }
+  return hits / Math.sqrt(seen.size)
+}
+
+function softmax(logits: readonly number[], temperature: number): number[] {
+  const scaled = logits.map((v) => v / Math.max(0.05, temperature))
+  const maxVal = Math.max(...scaled)
+  const exps = scaled.map((v) => Math.exp(v - maxVal))
+  const total = exps.reduce((acc, v) => acc + v, 0)
+  return exps.map((v) => Number((v / total).toFixed(6)))
+}
+
+function normalizedEntropyConfidence(probs: readonly number[]): number {
+  if (probs.length <= 1) return 1
+  let entropy = 0
+  for (const p of probs) {
+    if (p > 0) entropy -= p * Math.log(p)
+  }
+  const maxEntropy = Math.log(probs.length)
+  if (maxEntropy <= 0) return 1
+  return Number(Math.max(0, Math.min(1, 1 - entropy / maxEntropy)).toFixed(6))
+}
+
+function scoreNoul(stateTokens: ReadonlySet<string>, question: DecisionNoulQuestion): DecisionAnswer {
+  const posTokens = tokenize(question.criteria?.true ?? question.instructions)
+  const negTokens = question.criteria?.false !== undefined ? tokenize(question.criteria.false) : []
+  const pos = overlapScore(stateTokens, posTokens)
+  const neg = overlapScore(stateTokens, negTokens)
+  const logit = (pos - neg) * 3.0 - (negTokens.length === 0 ? 0.6 : 0)
+  const prob = 1 / (1 + Math.exp(-logit))
+  return {
+    type: "noul",
+    noul: Number(Math.max(0.01, Math.min(0.99, prob)).toFixed(6)),
+  }
+}
+
+function scoreChoice(stateTokens: ReadonlySet<string>, question: DecisionChoiceQuestion, temperature: number): DecisionAnswer {
+  const entries = Object.entries(question.criteria)
+  const logits = entries.map(([key, desc]) => {
+    const keyTokens = tokenize(key.replace(/[_.-]+/g, " "))
+    const descTokens = tokenize(desc)
+    return overlapScore(stateTokens, keyTokens) * 2.2 + overlapScore(stateTokens, descTokens) * 1.6
+  })
+  const probs = softmax(logits, temperature)
+  const probabilities: Record<string, number> = Object.create(null)
+  let bestKey = entries[0][0]
+  let bestProb = -1
+  for (let i = 0; i < entries.length; i++) {
+    const key = entries[i][0]
+    probabilities[key] = probs[i]
+    if (probs[i] > bestProb) {
+      bestProb = probs[i]
+      bestKey = key
+    }
+  }
+  return {
+    type: "choice",
+    choice: bestKey,
+    probabilities,
+    confidence: normalizedEntropyConfidence(probs),
+  }
+}
+
+function scoreRubric(stateTokens: ReadonlySet<string>, question: DecisionScoreQuestion, temperature: number): DecisionAnswer {
+  const logits = question.criteria.map((desc) => overlapScore(stateTokens, tokenize(desc)) * 2.0)
+  const probs = softmax(logits, temperature)
+  const probabilities: Record<string, number> = Object.create(null)
+  const legend: Record<string, DecisionJsonValue> = {}
+  let expected = 0
+  for (let i = 0; i < question.criteria.length; i++) {
+    probabilities[String(i)] = probs[i]!
+    legend[String(i)] = question.criteria[i] as DecisionJsonValue
+    expected += i * probs[i]!
+  }
+  return {
+    type: "score",
+    score: Number(expected.toFixed(6)),
+    legend,
+    probabilities,
+    confidence: normalizedEntropyConfidence(probs),
+  }
+}
+
+export function createCalibratedMockDecisionModel(options: CalibratedMockOptions = {}): DecisionModel {
+  const provider = options.provider ?? MOCK_DECISION_PROVIDER
+  const defaultModel = options.model ?? DEFAULT_MOCK_DECISION_MODEL
+  const temperature = options.temperature ?? 0.5
+
+  const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
+    if (params.signal?.aborted) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "timeout",
+        status: 0,
+        detail: "Decision request was aborted before evaluation.",
+        retryable: true,
+      })
+    }
+    try validateDecisionParams(params, provider)
+    const encodedImages = try encodeDecisionImages(params.images, provider, MAX_CLEF2_IMAGES, MAX_CLEF2_IMAGE_BYTES)
+    const stateTokens = new Set(tokenize(params.state))
+    const answers: Record<string, DecisionAnswer> = Object.create(null)
+    for (const [id, question] of Object.entries(params.questions)) {
+      const custom = options.resolver?.(id, question, params)
+      if (custom !== undefined) {
+        answers[id] = custom
+        continue
+      }
+      if (question.type === "noul") {
+        answers[id] = scoreNoul(stateTokens, question)
+      } else if (question.type === "choice") {
+        answers[id] = scoreChoice(stateTokens, question, temperature)
+      } else {
+        answers[id] = scoreRubric(stateTokens, question, temperature)
+      }
+    }
+    const serializedLen = JSON.stringify(params.state).length + JSON.stringify(params.questions).length
+    const imageTokens = encodedImages.length * 256
+    return {
+      provider,
+      model: params.model ?? defaultModel,
+      answers,
+      usage: {
+        inputTokens: Math.max(1, Math.ceil(serializedLen / 4) + imageTokens),
+        outputTokens: 0,
+      },
+      latencyMs: 1,
+    }
+  }
+
+  return {
+    provider,
+    model: defaultModel,
+    decide: (params) => runPromise(decideEffect(params)),
+  }
+}

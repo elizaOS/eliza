@@ -29,9 +29,9 @@ credential, funding and socket status together once. It honors the known
 credential deadline locally and observes remote revocation when admitting
 the next window. The window releases its account refresh, rate counters,
 day usage and receipts after it ends, including cancellation or refusal.
-After the [metered admission cutover](../shared/metering.md#a-call-reaches-its-provider-only-after-its-hold-is-durably-marked-dispatched),
+After switching to [cache-backed metered admission](../shared/metering.md#a-call-reaches-its-provider-only-after-its-hold-is-durably-marked-dispatched),
 background maintenance transfers still-live consents and unclaimed sockets from the
-earlier store while holding their row locks. A retry leaves spent consents, claimed
+database store while holding their row locks. A retry leaves spent consents, claimed
 sockets and revoked sessions spent, claimed and revoked through their expiry.
 
 The session route and the relay time their phases, by name and duration
@@ -220,7 +220,7 @@ credential; the relay then sends `extended`. Each admission checks both full-win
 in full even when its credential ends the window early. A Worker using
 read-only admission reads day usage, funding and socket status together, then
 records the window after it ends. A deployment with durable reservations holds both quotes at admission. A refused renewal keeps the session to
-its old deadline.
+its prior deadline.
 
 On deployments with durable reservations, the database gives one cache
 ownership of the user and UTC day.
@@ -235,7 +235,7 @@ are marked dispatched when the relay starts using them.
 The database applies each window receipt once in sequence. The cache
 keeps pending receipts until the database has recorded them, including
 after midnight or grant revocation. Each receipt captures whether its
-window had complimentary approval at admission. An older receipt with no
+window had complimentary approval at admission. A stored receipt with no
 approval field represents ordinary capped admission. The database releases
 ownership only when the cache has stopped admission and the database agrees
 with its final sequence and
