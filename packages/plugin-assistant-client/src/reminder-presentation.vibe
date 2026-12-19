@@ -30,7 +30,10 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
   const held = try Ref.make(initial)
   const machine = try machineOver(() => Ref.get(held), (next) => Ref.set(held, next))
 
+  // A blank-rendering identity is refused: step returns undefined (the refusal signal issue() turns
+  // into ReminderPresentationInvalid) and the machine state is left untouched.
   effect function step(event: ReminderPresentationEvent): (ReminderAuthority | undefined)!! {
+    if (event.type === "issue" && event.identity.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\ufe00-\ufe0f\ufeff\ufff0-\ufff8]/gu, "") === "") return undefined
     const next = machine.send(event) catch () => undefined
     return next
   }
@@ -42,8 +45,9 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
       const bodyPresent = body.trim() !== ""
       const titlePresent = title.trim() !== ""
       const startsWithBody = chatText.startsWith(body)
+      const identityRenders = identity.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\ufe00-\ufe0f\ufeff\ufff0-\ufff8]/gu, "") !== ""
       const current = try machine.get()
-      if (!canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
+      if (!identityRenders || !canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
         throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
       }
       const next = try step({ type: "issue", identity, body, chatText, title, bodyPresent, titlePresent, startsWithBody })
