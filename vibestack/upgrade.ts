@@ -45,7 +45,8 @@ async function latestReleaseVersion(): Promise<string> {
 }
 
 export async function resolveReleaseSpec(version?: string): Promise<string> {
-  const named = !version || version === "latest" ? await latestReleaseVersion() : version;
+  const asked = version?.trim();
+  const named = !asked || asked === "latest" ? await latestReleaseVersion() : asked;
   return RELEASE_VERSION.test(named) ? versionedReleaseTarballUrl("vibestack", named) : named;
 }
 
