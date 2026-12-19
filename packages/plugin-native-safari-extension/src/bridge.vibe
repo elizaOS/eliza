@@ -140,7 +140,9 @@ export effect function currentSafariActionState() {
 }
 
 export effect function readSafariStatus(port: SafariExtensionPlugin = SafariExtension) {
-  return try nativeReply("ElizaSafariExtension", "getStatus", SafariStatusSchema, () => port.getStatus())
+  const status = try nativeReply("ElizaSafariExtension", "getStatus", SafariStatusSchema, () => port.getStatus())
+  const capturedCount = Number.isFinite(status.capturedCount) ? Math.max(0, Math.floor(status.capturedCount)) : 0
+  return capturedCount === status.capturedCount ? status : { ...status, capturedCount }
 }
 
 export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: SafariExtensionPlugin = SafariExtension) {
