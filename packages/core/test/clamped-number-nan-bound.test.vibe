@@ -1,0 +1,17 @@
+// spec/core/numbers.md, "Story: Reject malformed numeric boundary data explicitly"
+import { assert, describe, it } from "@effect/vitest"
+import { parseClampedFloat, parseClampedInteger } from "../src/utils/number-parsing.vibe"
+
+describe("clamped number parsing with a NaN bound", () => {
+  it("ignores a NaN float bound instead of returning NaN", () => {
+    assert.strictEqual(parseClampedFloat("5", { min: Number.NaN, fallback: 1 }), 5)
+    assert.strictEqual(parseClampedFloat("5", { max: Number.NaN, fallback: 1 }), 5)
+    assert.strictEqual(parseClampedFloat("5", { min: 10, max: Number.NaN }), 10)
+  })
+
+  it("ignores a NaN integer bound instead of returning NaN", () => {
+    assert.strictEqual(parseClampedInteger("5", { min: Number.NaN, fallback: 1 }), 5)
+    assert.strictEqual(parseClampedInteger("5", { max: Number.NaN, fallback: 1 }), 5)
+    assert.strictEqual(parseClampedInteger("5", { max: 3, min: Number.NaN }), 3)
+  })
+})
