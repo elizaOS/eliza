@@ -59,7 +59,7 @@ function scanEmailToken(
     let end = at + 1
     while (end < value.length && isDomainChar(value[end] ?? "")) end += 1
     const local = value.slice(start, at)
-    const domain = value.slice(at + 1, end)
+    const domain = value.slice(at + 1, end).replace(/[^\p{L}\p{N}]+$/u, "")
     if (validate(local, domain)) return `${local}@${domain}`.toLowerCase()
     searchFrom = at + 1
   }
