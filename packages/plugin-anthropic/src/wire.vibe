@@ -309,10 +309,23 @@ function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock |
             : "result" in part
               ? part.result
               : ""
+      const output = isRecord(content) && "value" in content ? content : undefined
+      const outputType = typeof output?.type === "string" ? output.type : undefined
+      const unwrapped =
+        outputType === "text" || outputType === "json" || outputType === "error-text" || outputType === "error-json"
+          ? output?.value
+          : outputType === "content" && Array.isArray(output?.value)
+            ? output.value
+                .map((item) => (isRecord(item) && item.type === "text" && typeof item.text === "string" ? item.text : stringifyToolResultContent(item)))
+                .join("\n")
+            : content
+      const isError =
+        outputType === "error-text" || outputType === "error-json" || part.is_error === true || part.isError === true
       return {
         type: "tool_result",
         tool_use_id: toolUseId,
-        content: stringifyToolResultContent(content),
+        content: stringifyToolResultContent(unwrapped),
+        ...(isError ? { is_error: true } : {}),
       }
     }
   }
