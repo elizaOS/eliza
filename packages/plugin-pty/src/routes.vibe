@@ -136,7 +136,10 @@ module node {
   }
 
   function flagOf(raw: unknown): FlagState {
-    const value = typeof raw === "string" ? raw.trim().toLowerCase() : ""
+    if (raw === undefined || raw === null) return "FlagUnset"
+    if (raw === true || raw === 1) return "FlagTrue"
+    if (typeof raw !== "string") return "FlagOther"
+    const value = raw.trim().toLowerCase()
     if (value === "") return "FlagUnset"
     if (value === "true" || value === "1" || value === "on" || value === "yes") return "FlagTrue"
     return "FlagOther"

@@ -313,7 +313,7 @@ const AGENT_ID = "00000000-0000-4000-8000-00000000a6e7" as UUID
 const owner = { entityId: AGENT_ID } as Memory
 const stranger = { entityId: "00000000-0000-4000-8000-0000000057a2", roomId: "00000000-0000-4000-8000-00000000500e", content: { text: "stop it" } } as Memory
 
-function makeHarness(opts?: { settings?: Record<string, string>; noService?: boolean }) {
+function makeHarness(opts?: { settings?: Record<string, string | number | boolean | null>; noService?: boolean }) {
   const fake = makeFakeSpawn()
   const svc = opts?.noService ? null : new PtyService(undefined, fake.resolver, { allowedRoot: fsTools.cwd() })
   const runtime = makeTestRuntime({
@@ -648,9 +648,16 @@ describe("PtyService idle-timeout configuration and routes", () => {
     expect(withTok.svc?.hasSession(sid)).toBe(false)
     expect((await routeByName("pty-stop-session")(makeCtx(withTok.runtime, undefined, { id: sid }, tokHdr))).status).toBe(404)
 
-    for (const badFlag of ["false", " FALSE ", "off", "no", " enabled ", "2"]) {
+    for (const badFlag of ["false", " FALSE ", "off", "no", " enabled ", "2", false, 0, 2]) {
       const h = makeHarness({ settings: { PTY_ELIZA_CLOUD_API_KEY: "sk", PTY_INTERACTIVE_ENABLED: badFlag } })
       expect((await routeByName("pty-spawn-session")(makeCtx(h.runtime, { cwd: fsTools.cwd() }))).status).toBe(403)
+      expect(h.calls).toHaveLength(0)
+    }
+    for (const goodFlag of [true, 1]) {
+      const h = makeHarness({ settings: { PTY_ELIZA_CLOUD_API_KEY: "sk", PTY_INTERACTIVE_ENABLED: goodFlag } })
+      expect((await routeByName("pty-spawn-session")(makeCtx(h.runtime, { cwd: fsTools.cwd() }))).status).toBe(200)
+      expect(h.calls).toHaveLength(1)
+      await h.svc?.stop()
     }
     const launchVariant = fsTools.getEnv("ELIZA_BUILD_VARIANT")
     const launchInteractive = fsTools.getEnv("PTY_INTERACTIVE_ENABLED")
@@ -685,6 +692,11 @@ describe("PtyService idle-timeout configuration and routes", () => {
     const settingNarrows = makeHarness({ settings: { PTY_VENDOR_CLI_ENABLED: "false", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-test" } })
     expect((await routeByName("pty-spawn-session")(makeCtx(settingNarrows.runtime, { kind: "claude", cwd: fsTools.cwd() }))).status).toBe(403)
     expect(settingNarrows.calls).toHaveLength(0)
+    for (const badFlag of [false, 0]) {
+      const narrows = makeHarness({ settings: { PTY_VENDOR_CLI_ENABLED: badFlag, CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-test" } })
+      expect((await routeByName("pty-spawn-session")(makeCtx(narrows.runtime, { kind: "claude", cwd: fsTools.cwd() }))).status).toBe(403)
+      expect(narrows.calls).toHaveLength(0)
+    }
     const vendorOn = makeHarness({
       settings: { PTY_VENDOR_CLI_ENABLED: " YES ", CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-test", CODEX_HOME: "/accounts/c1" },
     })
@@ -693,6 +705,12 @@ describe("PtyService idle-timeout configuration and routes", () => {
     expect((await routeByName("pty-spawn-session")(makeCtx(vendorOn.runtime, { kind: "codex", cwd: fsTools.cwd() }))).status).toBe(200)
     expect(vendorOn.calls[1].opts.env?.CODEX_HOME).toBe("/accounts/c1")
     await vendorOn.svc?.stop()
+    for (const goodFlag of [true, 1]) {
+      const vendorTyped = makeHarness({ settings: { PTY_VENDOR_CLI_ENABLED: goodFlag, CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat-test" } })
+      expect((await routeByName("pty-spawn-session")(makeCtx(vendorTyped.runtime, { kind: "claude", cwd: fsTools.cwd() }))).status).toBe(200)
+      expect(vendorTyped.calls).toHaveLength(1)
+      await vendorTyped.svc?.stop()
+    }
 
     const allowlist = makeHarness({
       settings: {
