@@ -47,6 +47,7 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     if (!(try pollerRegistry.isOwner(key.fingerprint, key.instanceId)) || target.accountId !== undefined && target.accountId !== config.accountId || chat === undefined || !/^-?\d+$/.test(chat) || text === "" && attachments.length === 0 || attachments.length > 10) return { kind: "not_delivered", code: "TELEGRAM_INVALID_SEND", message: "The selected Telegram account, chat, or message is unavailable." }
     const topic = target.threadId === undefined ? undefined : Number(target.threadId)
     if (topic !== undefined && (!Number.isSafeInteger(topic) || topic <= 0)) return { kind: "not_delivered", code: "TELEGRAM_BAD_TOPIC", message: "The selected Telegram topic is invalid." }
+    if (inReplyTo !== undefined && (!Number.isSafeInteger(inReplyTo) || inReplyTo <= 0)) return { kind: "not_delivered", code: "TELEGRAM_BAD_REPLY", message: "The selected Telegram reply message is invalid." }
     const acquired = try delivery.tryAcquire()
     if (acquired === "draining") return { kind: "not_delivered", code: "TELEGRAM_STOPPING", message: "The Telegram connector is draining for shutdown." }
     if (acquired === "rate_limited") return { kind: "not_delivered", code: "TELEGRAM_RATE_LIMITED", message: "Telegram rate-limited outbound sends; wait for the retry-after cooldown." }
@@ -58,7 +59,8 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
       const files = []
       for (const attachment of attachments) {
         const media = try tryPromise({ try: signal => fetchRemoteMedia({ url: attachment.url, maxBytes: 20 * 1024 * 1024, signal }), catch: () => new TelegramRequestFailed({ stage: "media" }) })
-        files.push(try Effect.try({ try: () => Input.fromBuffer(media.buffer, media.fileName ?? attachment.filename ?? "attachment"), catch: () => new TelegramRequestFailed({ stage: "media" }) }))
+        const fileName = [media.fileName, attachment.filename].find(name => name?.trim())?.trim() ?? "attachment"
+        files.push(try Effect.try({ try: () => Input.fromBuffer(media.buffer, fileName), catch: () => new TelegramRequestFailed({ stage: "media" }) }))
       }
       const writes: Array<() => Promise<{ message_id: number }>> = [
         ...parts.map(part => () => bot.telegram.sendMessage(chat, part, { ...reply, link_preview_options: { is_disabled: true } })),
@@ -158,9 +160,20 @@ function parseChatList(input: unknown): TelegramChatList {
   if (input === undefined || input === null || input === "") return { tag: "TelegramNoList" }
   try {
     const value: unknown = typeof input === "string" ? JSON.parse(input) : input
-    if (!Schema.is(Schema.Array(Schema.String))(value) || !value.every(chat => /^-?\d+$/.test(chat))) return { tag: "TelegramInvalidList" }
+    if (!Schema.is(Schema.Array(Schema.String))(value) || !value.every(chat => /^-?[1-9]\d*$/.test(chat))) return { tag: "TelegramInvalidList" }
     return { tag: "TelegramConfigured", chats: [...new Set(value)] }
   } catch { return { tag: "TelegramInvalidList" } }
+}
+
+function telegramApiRoot(input: unknown): string | undefined {
+  if (typeof input !== "string" || input.trim() === "") return undefined
+  try {
+    const parsed = new URL(input.trim())
+    if (parsed.username !== "" || parsed.password !== "") return undefined
+    if (parsed.protocol === "https:") return input.trim()
+    const loopback = ["localhost", "127.0.0.1", "[::1]", "::1"].includes(parsed.hostname.toLowerCase())
+    return parsed.protocol === "http:" && loopback ? input.trim() : undefined
+  } catch { return undefined }
 }
 
 class TelegramConnector extends Service {
@@ -173,8 +186,8 @@ class TelegramConnector extends Service {
     const token = runtime.getSecret(telegramBotToken.instance, Schemas.SecretTelegramBotToken)
     if (token === undefined) return new TelegramConnector(runtime)
     const mode = runtime.getSetting("TELEGRAM_DM_POLICY")
-    const apiRoot = runtime.getSetting("TELEGRAM_API_ROOT")
-    const connection = await runPromise(connectTelegramAccount(runtime, { accountId: "default", ownerId: runtime.agentId, token, ...(typeof apiRoot === "string" && /^https?:\/\//.test(apiRoot) ? { apiRoot } : {}), dmPolicy: mode === "open" ? "TelegramOpen" : mode === "disabled" ? "TelegramDisabled" : mode === "allowlist" ? "TelegramAllowlist" : "TelegramPairing", accountChats: new Set(), globalChats: parseChatList(runtime.getSetting("TELEGRAM_ALLOWED_CHATS")), mode: "TelegramFull", autoReply: runtime.getSetting("TELEGRAM_AUTO_REPLY") === "true", passive: runtime.getSetting("ELIZA_PASSIVE_CONNECTORS") === "true" }))
+    const apiRoot = telegramApiRoot(runtime.getSetting("TELEGRAM_API_ROOT"))
+    const connection = await runPromise(connectTelegramAccount(runtime, { accountId: "default", ownerId: runtime.agentId, token, ...(apiRoot === undefined ? {} : { apiRoot }), dmPolicy: mode === "open" ? "TelegramOpen" : mode === "disabled" ? "TelegramDisabled" : mode === "allowlist" ? "TelegramAllowlist" : "TelegramPairing", accountChats: new Set(), globalChats: parseChatList(runtime.getSetting("TELEGRAM_ALLOWED_CHATS")), mode: "TelegramFull", autoReply: runtime.getSetting("TELEGRAM_AUTO_REPLY") === "true", passive: runtime.getSetting("ELIZA_PASSIVE_CONNECTORS") === "true" }))
     return new TelegramConnector(runtime, () => runPromise(connection.stop()))
   }
   override stop(): Promise<void> { return this.close() }
