@@ -1,0 +1,47 @@
+// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  normalizeNoteAuthoredEdit,
+  normalizeNoteColor,
+  normalizeNoteTextEdit,
+  normalizeNoteTimeField,
+} from "../src/agent.vibe"
+
+describe("One reader for the words a note call names, however they are spelled", () => {
+  it("reads the canonical time fields, colors and edit names", () => {
+    assert.deepStrictEqual(["createdAt", "updatedAt"].map(normalizeNoteTimeField), ["createdAt", "updatedAt"])
+    assert.deepStrictEqual(["yellow", "green", "rose", "slate"].map(normalizeNoteColor), ["yellow", "green", "rose", "slate"])
+    assert.deepStrictEqual(normalizeNoteTextEdit({ action: "append", field: "item", text: "eggs" }), { action: "append", field: "item", text: "eggs" })
+    assert.deepStrictEqual(normalizeNoteAuthoredEdit({ field: "checklist", action: "remove", index: 0, expectedText: "milk" }), { field: "checklist", action: "remove", index: 0, expectedText: "milk" })
+  })
+
+  it("reads the words a model writes for them", () => {
+    assert.deepStrictEqual(
+      ["created", "creation date", "date created", "modified", "last edited", "last-modified"].map(normalizeNoteTimeField),
+      ["createdAt", "createdAt", "createdAt", "updatedAt", "updatedAt", "updatedAt"],
+    )
+    assert.deepStrictEqual(["grey", "gray", "pink"].map(normalizeNoteColor), ["slate", "slate", "rose"])
+    assert.deepStrictEqual(normalizeNoteTextEdit({ action: "add", field: "entry", text: "eggs" }), { action: "append", field: "item", text: "eggs" })
+    assert.deepStrictEqual(normalizeNoteTextEdit({ field: "heading", oldText: "a", newText: "b" }), { field: "title", oldText: "a", newText: "b" })
+    assert.deepStrictEqual(normalizeNoteAuthoredEdit({ field: "list", action: "delete", index: 1, expectedText: "milk" }), { field: "checklist", action: "remove", index: 1, expectedText: "milk" })
+    assert.deepStrictEqual(normalizeNoteAuthoredEdit({ field: "summary", index: 0, expectedText: "a", text: "b" }), { field: "voice-summary", index: 0, expectedText: "a", text: "b" })
+    assert.deepStrictEqual(normalizeNoteAuthoredEdit({ field: "action items", index: 0, expectedText: "a", done: true }), { field: "voice-action", index: 0, expectedText: "a", done: true })
+  })
+
+  it("folds case, padding, separators and fullwidth spellings", () => {
+    assert.strictEqual(normalizeNoteTimeField(" Created_At "), "createdAt")
+    assert.strictEqual(normalizeNoteTimeField("ｕｐｄａｔｅｄ"), "updatedAt")
+    assert.strictEqual(normalizeNoteColor(" Yellow "), "yellow")
+    assert.deepStrictEqual(normalizeNoteAuthoredEdit({ field: "voice_line", index: 0, expectedText: "a" }), { field: "voice-line", index: 0, expectedText: "a" })
+  })
+
+  it("names nothing for a word that names nothing, and leaves an unknown edit as written", () => {
+    assert.strictEqual(normalizeNoteTimeField("frobnicate"), undefined)
+    assert.strictEqual(normalizeNoteTimeField(""), undefined)
+    assert.strictEqual(normalizeNoteTimeField("crea\u200bted"), undefined)
+    assert.strictEqual(normalizeNoteColor("purple"), undefined)
+    assert.strictEqual(normalizeNoteColor(undefined), undefined)
+    assert.deepStrictEqual(normalizeNoteTextEdit({ action: "frobnicate", field: "nowhere", text: "x" }), { action: "frobnicate", field: "nowhere", text: "x" })
+    assert.deepStrictEqual(normalizeNoteAuthoredEdit({ field: "nowhere", index: 0 }), { field: "nowhere", index: 0 })
+  })
+})

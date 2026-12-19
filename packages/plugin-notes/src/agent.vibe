@@ -6,7 +6,7 @@ import { displayZoneSource, emptyCollectionObserved, localTimesShown, unmatchedO
 import { listIn, resolveIndex, sharedTitleIds, type ModelPick, type NoteTarget, type NotesQuery } from "./collection.vibe"
 import { notesDeviceFamily } from "./device-proposals.vibe"
 import {
-  json, findNoteFolder, noteFolderId, readNoteFolders, noteIdPattern, noteLimits, notesContext, projectNoteForModel, reconstructNoteContent, type NotesSnapshot, type StickyNote,
+  json, findNoteFolder, noteFolderId, readNoteFolders, noteIdPattern, noteLimits, notesContext, projectNoteForModel, reconstructNoteContent, type NotesSnapshot, type StickyColor, type StickyNote,
 } from "@elizaos/plugin-notes-client"
 import { lookupMatches, titleAppearsAsNamedPhrase } from "./lookup.vibe"
 import {
@@ -43,6 +43,79 @@ function paramsOf(options: unknown): Params {
 function text(params: Params, key: string): string | undefined {
   const value = params[key]
   return typeof value === "string" && value.trim() !== "" ? value : undefined
+}
+
+function foldNoteWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.]+/gu, "")
+}
+
+function readNoteWord<T extends string>(words: Readonly<Record<string, T>>, raw: unknown): T | undefined {
+  if (typeof raw !== "string") return undefined
+  const folded = foldNoteWord(raw)
+  return folded.length > 0 && Object.hasOwn(words, folded) ? words[folded] : undefined
+}
+
+const NOTE_TIME_WORDS: Readonly<Record<string, "createdAt" | "updatedAt">> = {
+  createdat: "createdAt", created: "createdAt", creation: "createdAt", createddate: "createdAt",
+  datecreated: "createdAt", creationdate: "createdAt", made: "createdAt",
+  updatedat: "updatedAt", updated: "updatedAt", modifiedat: "updatedAt", modified: "updatedAt",
+  lastmodified: "updatedAt", lastedited: "updatedAt", edited: "updatedAt", changed: "updatedAt",
+}
+
+export function normalizeNoteTimeField(raw: unknown): "createdAt" | "updatedAt" | undefined {
+  return readNoteWord(NOTE_TIME_WORDS, raw)
+}
+
+const NOTE_COLOR_WORDS: Readonly<Record<string, StickyColor>> = {
+  yellow: "yellow", green: "green", rose: "rose", slate: "slate",
+  grey: "slate", gray: "slate", pink: "rose",
+}
+
+export function normalizeNoteColor(raw: unknown): StickyColor | undefined {
+  return readNoteWord(NOTE_COLOR_WORDS, raw)
+}
+
+const NOTE_TEXT_EDIT_ACTIONS: Readonly<Record<string, "replace" | "append">> = {
+  replace: "replace", substitute: "replace", edit: "replace", change: "replace",
+  append: "append", add: "append",
+}
+
+const NOTE_TEXT_EDIT_FIELDS: Readonly<Record<string, "title" | "body" | "item">> = {
+  title: "title", heading: "title", name: "title",
+  body: "body", text: "body", content: "body",
+  item: "item", entry: "item", line: "item",
+}
+
+const NOTE_AUTHORED_EDIT_ACTIONS: Readonly<Record<string, "replace" | "append" | "remove">> = {
+  replace: "replace", substitute: "replace", edit: "replace", change: "replace",
+  append: "append", add: "append",
+  remove: "remove", delete: "remove", drop: "remove",
+}
+
+const NOTE_AUTHORED_EDIT_FIELDS: Readonly<Record<string, "checklist" | "voice-line" | "voice-summary" | "voice-action" | "link-clip">> = {
+  checklist: "checklist", list: "checklist", items: "checklist",
+  voiceline: "voice-line", voicelines: "voice-line", transcript: "voice-line", lines: "voice-line",
+  voicesummary: "voice-summary", summary: "voice-summary",
+  voiceaction: "voice-action", voiceactions: "voice-action", actions: "voice-action", actionitems: "voice-action",
+  linkclip: "link-clip", linkclips: "link-clip", clips: "link-clip", links: "link-clip",
+}
+
+function normalizeNoteEdit(raw: unknown, actions: Readonly<Record<string, string>>, fields: Readonly<Record<string, string>>): unknown {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return raw
+  const edit: Record<string, unknown> = { ...raw }
+  const action = readNoteWord(actions, edit.action)
+  if (action !== undefined) edit.action = action
+  const field = readNoteWord(fields, edit.field)
+  if (field !== undefined) edit.field = field
+  return edit
+}
+
+export function normalizeNoteTextEdit(raw: unknown): unknown {
+  return normalizeNoteEdit(raw, NOTE_TEXT_EDIT_ACTIONS, NOTE_TEXT_EDIT_FIELDS)
+}
+
+export function normalizeNoteAuthoredEdit(raw: unknown): unknown {
+  return normalizeNoteEdit(raw, NOTE_AUTHORED_EDIT_ACTIONS, NOTE_AUTHORED_EDIT_FIELDS)
 }
 
 function targetOf(params: Params, idKey: string, lookupKey: string): NoteTarget | "missing" | "both" {
@@ -267,16 +340,17 @@ function readAction(notes: NotesCollection): Action[] {
       ],
       run: effect (params, message) => {
         const range = params.dateRange
-        const latestBy = params.latestBy
+        const latestBy = normalizeNoteTimeField(params.latestBy)
+        const rangeField = typeof range === "object" && range !== null && "field" in range ? normalizeNoteTimeField(range.field) : undefined
         const content = text(params, "content")
         const noteId = text(params, "noteId")
         const query: NotesQuery = {
           ...(content === undefined ? {} : { content }),
           ...(noteId === undefined ? {} : { noteId }),
-          ...(latestBy === "createdAt" || latestBy === "updatedAt" ? { latestBy } : {}),
-          ...(typeof range === "object" && range !== null && "field" in range && (range.field === "createdAt" || range.field === "updatedAt") ? {
+          ...(latestBy === undefined ? {} : { latestBy }),
+          ...(typeof range === "object" && range !== null && rangeField !== undefined ? {
             dateRange: {
-              field: range.field,
+              field: rangeField,
               ...("start" in range && typeof range.start === "string" ? { start: range.start } : {}),
               ...("end" in range && typeof range.end === "string" ? { end: range.end } : {}),
             },
@@ -374,7 +448,7 @@ function writeActions(notes: NotesCollection): Action[] {
         const created = try notes.create({
           ...(body !== undefined ? { title: content ?? "", body } : content === undefined ? {} : { content }),
           ...(params.checklist === undefined ? {} : { checklist: params.checklist }),
-          ...(params.color === undefined ? {} : { color: params.color }),
+          ...(normalizeNoteColor(params.color) === undefined ? {} : { color: normalizeNoteColor(params.color) }),
           ...(params.creationId === undefined ? {} : { creationId: params.creationId }),
         })
         return try noteChangeResult("WriteCreate", created.value.replayed ? "Already saved" : "Created", created.value.note, created.snapshot.revision, created.value.replayed)
@@ -400,8 +474,8 @@ function writeActions(notes: NotesCollection): Action[] {
         const target = targetOf(params, "noteId", "content")
         if (typeof target === "string") return missingTarget(target)
         const patch = Object.fromEntries(Object.entries({
-          textEdit: params.textEdit, authoredEdit: params.authoredEdit, content: params.replacementContent,
-          title: params.title, body: params.body, color: params.color,
+          textEdit: normalizeNoteTextEdit(params.textEdit), authoredEdit: normalizeNoteAuthoredEdit(params.authoredEdit), content: params.replacementContent,
+          title: params.title, body: params.body, color: normalizeNoteColor(params.color),
         }).filter(([, value]) => value !== undefined))
         const updated = try notes.update(target, patch, params.expectedRevision, pick)
         return try noteChangeResult("WriteEdit", "Updated", updated.value, updated.snapshot.revision)
@@ -594,13 +668,13 @@ effect function interactWith(notes: NotesCollection, capability: string, params:
       return done("Read", found, state)
     }
     case "create-note": {
-      const created = try notes.create(interactFields(params, ["content", "format", "color", "forceNew", "creationId"]))
+      const created = try notes.create({ ...interactFields(params, ["content", "format", "forceNew", "creationId"]), ...(normalizeNoteColor(params.color) === undefined ? {} : { color: normalizeNoteColor(params.color) }) })
       return done(created.value.replayed ? "Already saved" : "Created", created.value.note, created.snapshot)
     }
     case "update-note": {
       const target = interactTarget(params)
       if (target === undefined) return noTarget
-      const updated = try notes.update(target, interactFields(params, ["content", "format", "authoredEdit", "color"]), params.expectedRevision)
+      const updated = try notes.update(target, { ...interactFields(params, ["content", "format"]), ...(params.authoredEdit === undefined ? {} : { authoredEdit: normalizeNoteAuthoredEdit(params.authoredEdit) }), ...(normalizeNoteColor(params.color) === undefined ? {} : { color: normalizeNoteColor(params.color) }) }, params.expectedRevision)
       return done("Updated", updated.value, updated.snapshot)
     }
     case "delete-note": {
