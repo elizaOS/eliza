@@ -454,9 +454,9 @@ function writeActions(notes: NotesCollection): Action[] {
         const target = targetOf(params, "noteId", "content")
         if (typeof target === "string") return missingTarget(target)
         const folders = readNoteFolders(message.content.metadata)
-        if (folders === undefined) return { success: false, text: "This device sent no folder list, so no folder can be named.", data: { code: "NOTES_FOLDER_UNKNOWN" } }
         const name = params.folder
-        const folder = typeof name === "string" ? findNoteFolder(folders, name) : undefined
+        if (name !== null && folders === undefined) return { success: false, text: "This device sent no folder list, so no folder can be named.", data: { code: "NOTES_FOLDER_UNKNOWN" } }
+        const folder = typeof name === "string" && folders !== undefined ? findNoteFolder(folders, name) : undefined
         if (name !== null && folder === undefined) {
           return { success: false, text: `No folder is named ${json(name)}. Folders: ${folders.map((row) => json(row.name)).join(", ") || "none"}. Nothing changed.`, data: { code: "NOTES_FOLDER_UNKNOWN" } }
         }
