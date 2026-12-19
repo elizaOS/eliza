@@ -1,0 +1,14 @@
+// spec/cloud/billing/subscriptionCommands.md, "Story: Change or cancel my plan without paying twice"
+import { assert, describe, it } from "@effect/vitest"
+import { commandIdOf } from "../src/billing/commands.vibe"
+
+describe("commandIdOf", () => {
+  it("keeps each field inside its own boundary", () => {
+    assert.notStrictEqual(
+      commandIdOf("org\nuser", "key", "retry"),
+      commandIdOf("org", "user\nkey", "retry"),
+    )
+    assert.strictEqual(commandIdOf("org", "user", "retry"), commandIdOf("org", "user", "retry"))
+    assert.match(commandIdOf("org", "user", "retry"), /^cmd_[0-9a-f]{32}$/)
+  })
+})
