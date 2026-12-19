@@ -332,8 +332,14 @@ const CHATS_SQL = `
   FROM chat c
   LEFT JOIN chat_handle_join chj ON c.ROWID = chj.chat_id
   LEFT JOIN handle h ON chj.handle_id = h.ROWID
+  LEFT JOIN (
+    SELECT cmj.chat_id AS chat_id, MAX(m.date) AS latest_date
+    FROM chat_message_join cmj
+    JOIN message m ON m.ROWID = cmj.message_id
+    GROUP BY cmj.chat_id
+  ) latest ON latest.chat_id = c.ROWID
   GROUP BY c.ROWID
-  ORDER BY c.last_read_message_timestamp DESC
+  ORDER BY COALESCE(latest.latest_date, c.last_read_message_timestamp) DESC, c.last_read_message_timestamp DESC
 `
 
 interface RawMessageRow {
