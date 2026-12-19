@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedNetworkReply } from "../src/index.vibe"
+
+it.effect("boundedNetworkReply refuses a reply past the cap and parses a small one whole", effect () => {
+  const small = try boundedNetworkReply({ stream: Stream.make(new TextEncoder().encode('{"ok":true}')) })
+  assert.deepStrictEqual(small, { ok: true })
+  const oversized = try Effect.result(boundedNetworkReply({ stream: Stream.make(new Uint8Array(1_048_577)) }))
+  assert.isTrue(Result.isFailure(oversized))
+})
