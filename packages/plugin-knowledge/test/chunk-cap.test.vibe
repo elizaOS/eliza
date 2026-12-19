@@ -1,0 +1,18 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { chunkText } from "../src/retrieval.vibe"
+
+it("a non-finite chunk cap falls back to the default instead of chunking nothing apart (spec/knowledge/index.md)", () => {
+  const long = "alpha beta gamma delta ".repeat(80)
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    const chunks = chunkText("doc", long, { maxChars: bad })
+    assert.strictEqual(chunks.length > 1, true)
+    assert.strictEqual(chunks.every((chunk) => chunk.text.length <= 600), true)
+  }
+  const overlap = chunkText("doc", long, { maxChars: 240, overlapChars: Number.NaN })
+  assert.strictEqual(overlap.length > 1, true)
+  assert.strictEqual(overlap.every((chunk) => chunk.text.length <= 240), true)
+  const ordinary = chunkText("doc", long, { maxChars: 240, overlapChars: 40 })
+  assert.strictEqual(ordinary.length > 1, true)
+  assert.strictEqual(ordinary.every((chunk) => chunk.text.length <= 240), true)
+})
