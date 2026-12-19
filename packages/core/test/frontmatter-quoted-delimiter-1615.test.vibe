@@ -1,0 +1,24 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { parseFrontmatterDocument } from "../src/markdown/frontmatter.vibe"
+
+describe("frontmatter closing delimiter", () => {
+  it("does not close frontmatter at a delimiter line inside a multiline quoted scalar", () => {
+    const result = parseFrontmatterDocument(
+      ["---", 'description: "first', "---", 'second"', "title: Example", "---", "Body"].join("\n"),
+    )
+    assert.strictEqual(result.kind, "parsed")
+    if (result.kind === "parsed") {
+      assert.strictEqual(result.frontmatter.title, "Example")
+      assert.strictEqual(result.body, "Body")
+    }
+  })
+
+  it("still reports invalid YAML when no later delimiter makes it parse", () => {
+    const result = parseFrontmatterDocument(
+      ["---", 'description: "unterminated', "---", "Body"].join("\n"),
+    )
+    assert.strictEqual(result.kind, "invalid")
+    if (result.kind === "invalid") assert.strictEqual(result.code, "invalid-yaml")
+  })
+})
