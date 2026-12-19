@@ -119,7 +119,7 @@ export class BrowserTabSession {
     if (this.disposed) return refused("browser-closed")
     if (!validBrowserTabId(id)) return refused("invalid-tab")
     const existing = this.creations.get(id)
-    if (existing !== undefined) return existing
+    if (existing !== undefined) return this.isPrivate(id) === privateTab ? existing : refused("invalid-tab")
     if (this.creations.size >= this.maxTabs) return refused("tab-limit")
     if (this.claim(id, { type: "ensureTab", session: BOUND, tabId: this.issued + 1, privacy: privateTab ? "PrivateTab" : "NormalTab" }) === undefined) return refused("invalid-tab")
     const creation: Promise<unknown> = create().then(
