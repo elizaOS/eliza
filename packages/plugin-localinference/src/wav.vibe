@@ -17,8 +17,11 @@ module pure {
     let at = 12
     let format: { sampleRate: number; channels: number; bits: number; encoding: number } | undefined
     while (at + 8 <= bytes.byteLength) {
-      const size = view.getUint32(at + 4, true)
+      const declaredSize = view.getUint32(at + 4, true)
       const body = at + 8
+      // Streaming WAV writers leave the data size at the 0xffffffff placeholder
+      // when the final length is unknown; the samples run to the end of the buffer.
+      const size = ascii(bytes, at, "data") && declaredSize === 0xffffffff ? bytes.byteLength - body : declaredSize
       if (body + size > bytes.byteLength) return undefined
       if (ascii(bytes, at, "fmt ") && size >= 16) {
         format = { encoding: view.getUint16(body, true), channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
