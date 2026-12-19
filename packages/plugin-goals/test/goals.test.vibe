@@ -246,6 +246,26 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     })
   })
 
+  it.effect("Reads the goals overview from one snapshot so a status flip cannot count a goal twice (spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", () => effect {
+    const runtime = try Effect.try(() => makeRuntime(ownerId))
+    const row = { ownerId, goalId: "goal-flip", title: "Flip", goalStatus: "GoalActive", goalReview: "ReviewIdle" }
+    try tryPromise(() => runtime.setCache("goals:directory:" + ownerId + ":rows", [row]))
+    const readCache = runtime.getCache.bind(runtime)
+    let rowReads = 0
+    runtime.getCache = async <T>(key: string) => {
+      if (key.endsWith(":rows")) {
+        rowReads += 1
+        if (rowReads > 1) return [{ ...row, goalStatus: "GoalArchived" }] as T
+      }
+      return readCache<T>(key)
+    }
+    const overview = try tryPromise(() => goalsOverviewProvider.get(runtime, messageFrom(ownerId, "show my goals"), { values: {}, data: {}, text: "" }))
+    try Effect.try(() => {
+      assert.strictEqual(overview.data?.total, 1)
+      assert.strictEqual(rowReads, 1)
+    })
+  })
+
   it.effect("Reports the goals overview as unavailable when stored goal rows are corrupt", () => effect {
     const runtime = try Effect.try(() => makeRuntime(ownerId))
     const ownerMsg = messageFrom(ownerId, "show my goals")
