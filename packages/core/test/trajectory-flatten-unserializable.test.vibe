@@ -1,0 +1,19 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { flattenTrajectoryMessages } from "../src/runtime/trajectory-provider-attribution.vibe"
+
+it("flattens a message whose content cannot be serialized instead of throwing", () => {
+  const circular: Record<string, unknown> = { note: "loop" }
+  circular.self = circular
+  const flattened = flattenTrajectoryMessages([
+    { role: "user", content: circular },
+    { role: "user", content: 10n },
+    { role: "assistant", content: "still here" },
+  ] as never)
+  assert.include(flattened, "[unserializable content]")
+  assert.include(flattened, "still here")
+  assert.strictEqual(
+    flattenTrajectoryMessages([{ role: "user", content: { text: "hi" } }] as never),
+    'user:\n{"text":"hi"}',
+  )
+})
