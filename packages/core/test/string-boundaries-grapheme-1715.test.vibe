@@ -1,0 +1,13 @@
+// spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
+import { assert, describe, it } from "@effect/vitest"
+import { trimBoundaryCharacters, trimEndCharacters, trimStartCharacters } from "../src/utils/string-boundaries.vibe"
+
+describe("boundary character trimming", () => {
+  it("trims a multi-code-point grapheme only whole", () => {
+    const family = "👨‍👩‍👧"
+    assert.strictEqual(trimBoundaryCharacters(`${family}notes${family}`, family), "notes")
+    assert.strictEqual(trimStartCharacters("👨notes", family), "👨notes")
+    assert.strictEqual(trimEndCharacters("notes👩", family), "notes👩")
+    assert.strictEqual(trimBoundaryCharacters("//notes//", "/"), "notes")
+  })
+})
