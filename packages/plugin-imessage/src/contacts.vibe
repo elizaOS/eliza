@@ -325,7 +325,7 @@ export async function updateContact(personId: string, patch: ContactPatch): Prom
     (patch.addEmails?.length ?? 0) === 0 &&
     (patch.removeEmails?.length ?? 0) === 0
   ) {
-    return true
+    return false
   }
   const response = await callContactsBridge("updateContact", (b) => b.updateContact(personId, JSON.stringify(patch)))
   return response !== null
