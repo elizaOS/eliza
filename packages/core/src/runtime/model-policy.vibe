@@ -64,20 +64,42 @@ export function resolveStructuredStreamFields(
 ): { fields: string[]; parts: Record<string, readonly string[]> } {
   const fields: string[] = []
   const parts: Record<string, readonly string[]> = {}
-  if (!skeleton || !requested?.length) {
+  if (
+    !skeleton
+    || !Array.isArray(skeleton.spans)
+    || !Array.isArray(requested)
+    || requested.length === 0
+  ) {
     return { fields, parts }
   }
-  for (const { field, partKinds } of requested) {
-    if (fields.includes(field)) continue
-    const span = skeleton.spans.find((entry) => entry.key === field)
+  const seen = new Set<string>()
+  for (const item of requested) {
+    if (!item || typeof item !== "object") continue
+    const { field, partKinds } = item
+    if (typeof field !== "string" || field.length === 0 || seen.has(field)) continue
+    const span = skeleton.spans.find(
+      (entry) => entry && typeof entry === "object" && entry.key === field,
+    )
     if (!span) continue
     if (span.kind === "free-string") {
+      seen.add(field)
       fields.push(field)
       continue
     }
-    if (partKinds?.length) {
-      fields.push(field)
-      parts[field] = partKinds
+    if (Array.isArray(partKinds)) {
+      const validKinds = partKinds.filter(
+        (kind): kind is string => typeof kind === "string" && kind.trim().length > 0,
+      )
+      if (validKinds.length > 0) {
+        seen.add(field)
+        fields.push(field)
+        Object.defineProperty(parts, field, {
+          value: validKinds,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      }
     }
   }
   return { fields, parts }
@@ -86,13 +108,21 @@ export function resolveStructuredStreamFields(
 export function isTextStreamResult(
   value: JsonValue | object,
 ): value is TextStreamResult {
+  if (
+    typeof value !== "object"
+    || value === null
+    || !("textStream" in value)
+    || !("text" in value)
+    || !("usage" in value)
+    || !("finishReason" in value)
+  ) {
+    return false
+  }
+  const stream = (value as { textStream?: unknown }).textStream
   return (
-    typeof value === "object"
-    && value !== null
-    && "textStream" in value
-    && "text" in value
-    && "usage" in value
-    && "finishReason" in value
+    typeof stream === "object"
+    && stream !== null
+    && typeof (stream as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === "function"
   )
 }
 
@@ -105,11 +135,8 @@ export effect function assertModelResultPresent(
   if (!isTextGenerationModelKey(modelType)) return
   if (typeof result === "string") return
   if (typeof result === "object" && result !== null) {
-    if (isTextStreamResult(result)) {
-      if (typeof result.textStream?.[Symbol.asyncIterator] === "function") {
-        return
-      }
-    } else if ("text" in result && typeof result.text === "string") return
+    if (isTextStreamResult(result)) return
+    if ("text" in result && typeof result.text === "string") return
   }
   throw new InvalidTextResult({ message: `Invalid text result for model type ${modelType}` })
 }
@@ -119,7 +146,9 @@ export effect function assertRuntimeModelOutputComplete(args: {
   provider: string
   model: string
 }) {
-  if (typeof args.result !== "object" || args.result === null) return
+  if (!args || typeof args !== "object" || typeof args.result !== "object" || args.result === null) {
+    return
+  }
   const record = args.result as { finishReason?: unknown }
   if (!("finishReason" in record)) return
   try assertModelOutputComplete({
@@ -129,45 +158,41 @@ export effect function assertRuntimeModelOutputComplete(args: {
   })
 }
 
+function readReasoningTokensFromDetails(details: unknown): number | undefined {
+  if (!isPlainObject(details)) return undefined
+  return (
+    finiteNonNegative(details.reasoning_tokens)
+    ?? finiteNonNegative(details.reasoningTokens)
+  )
+}
+
 export function readReasoningTokensFromResponse(
   response: unknown,
 ): number | undefined {
   if (typeof response !== "object" || response === null) return undefined
   const record = response as Record<string, unknown>
   const usage = isPlainObject(record.usage) ? record.usage : undefined
-  if (usage && typeof usage.reasoningTokens === "number") {
-    return finiteNonNegative(usage.reasoningTokens)
-  }
+  const fromUsage = finiteNonNegative(usage?.reasoningTokens)
+  if (fromUsage !== undefined) return fromUsage
 
   const providerMetadata = isPlainObject(record.providerMetadata)
     ? record.providerMetadata
     : undefined
-  const details = !providerMetadata
-    ? undefined
-    : isPlainObject(providerMetadata.completion_tokens_details)
-    ? providerMetadata.completion_tokens_details
-    : isPlainObject(providerMetadata.completionTokensDetails)
-    ? providerMetadata.completionTokensDetails
-    : undefined
-  if (!details) return undefined
-  if (typeof details.reasoning_tokens === "number") {
-    return finiteNonNegative(details.reasoning_tokens)
-  }
-  if (typeof details.reasoningTokens === "number") {
-    return finiteNonNegative(details.reasoningTokens)
-  }
-  return undefined
+  if (!providerMetadata) return undefined
+  return (
+    readReasoningTokensFromDetails(providerMetadata.completion_tokens_details)
+    ?? readReasoningTokensFromDetails(providerMetadata.completionTokensDetails)
+  )
 }
 
 export function readTokenUsageFromResponse(response: unknown): ModelLogUsage | undefined {
   if (typeof response !== "object" || response === null) return undefined
   const record = response as Record<string, unknown>
   const usage = isPlainObject(record.usage) ? record.usage : undefined
-  const count = (value: unknown) => typeof value === "number" ? finiteNonNegative(value) : undefined
-  const promptTokens = count(usage?.promptTokens)
+  const promptTokens = finiteNonNegative(usage?.promptTokens)
   if (promptTokens === undefined) return undefined
-  const completionTokens = count(usage?.completionTokens)
-  const cacheReadInputTokens = count(usage?.cacheReadInputTokens)
+  const completionTokens = finiteNonNegative(usage?.completionTokens)
+  const cacheReadInputTokens = finiteNonNegative(usage?.cacheReadInputTokens)
   const reasoningTokens = readReasoningTokensFromResponse(response)
   return {
     promptTokens,
@@ -177,8 +202,11 @@ export function readTokenUsageFromResponse(response: unknown): ModelLogUsage | u
   }
 }
 
-function finiteNonNegative(value: number): number | undefined {
-  return Number.isFinite(value) && value >= 0 ? value : undefined
+function finiteNonNegative(value: unknown): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    return undefined
+  }
+  return value === 0 ? 0 : value
 }
 
 export interface ResolvedModelRegistration {
@@ -207,25 +235,33 @@ const PROVIDER_MODEL_SETTING_PREFIXES = [
   "",
 ]
 
+function nonEmptyTrimmed(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
 export function resolveProviderModelString(
   runtime: IAgentRuntime,
   resolvedModelType: string,
   optionsModel?: string,
   effectiveModelId?: string,
 ): string {
-  if (effectiveModelId) return effectiveModelId
-  if (optionsModel) return optionsModel
+  const direct = nonEmptyTrimmed(effectiveModelId) ?? nonEmptyTrimmed(optionsModel)
+  if (direct) return direct
 
-  for (
-    const candidate of getModelFallbackChain(
-      resolvedModelType as ModelTypeName,
-    )
-  ) {
-    const settingKey = SLOT_MODEL_SETTINGS.get(candidate)
-    if (!settingKey) continue
-    for (const prefix of PROVIDER_MODEL_SETTING_PREFIXES) {
-      const val = runtime.getSetting(`${prefix}${settingKey}`)
-      if (typeof val === "string" && val) return val
+  if (runtime && typeof runtime.getSetting === "function") {
+    for (
+      const candidate of getModelFallbackChain(
+        resolvedModelType as ModelTypeName,
+      )
+    ) {
+      const settingKey = SLOT_MODEL_SETTINGS.get(candidate)
+      if (!settingKey) continue
+      for (const prefix of PROVIDER_MODEL_SETTING_PREFIXES) {
+        const val = nonEmptyTrimmed(runtime.getSetting(`${prefix}${settingKey}`))
+        if (val) return val
+      }
     }
   }
 
@@ -239,10 +275,15 @@ export function isCanonicalModelCapabilityDisabled(
   runtime: Pick<IAgentRuntime, "getSetting">,
   modelType: string,
 ): boolean {
+  if (!runtime || typeof runtime.getSetting !== "function") {
+    return false
+  }
   const setting = isTextGenerationModelKey(modelType)
     ? runtime.getSetting(CANONICAL_TEXT_CAPABILITY_SETTING)
     : modelType === ModelType.TEXT_EMBEDDING
     ? runtime.getSetting(CANONICAL_EMBEDDING_CAPABILITY_SETTING)
     : undefined
-  return setting === false || String(setting).trim().toLowerCase() === "false"
+  if (typeof setting === "boolean") return !setting
+  if (typeof setting === "string") return setting.trim().toLowerCase() === "false"
+  return false
 }
