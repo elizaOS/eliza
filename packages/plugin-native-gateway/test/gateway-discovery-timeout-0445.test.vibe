@@ -1,0 +1,22 @@
+// spec/nativeGateway/index.md, "Discovery does not create a connected gateway"
+import { assert, it } from "@effect/vitest"
+import { GatewaySessionRefused, discoverGateways, type GatewayPlugin } from "../src/index.vibe"
+
+it.effect("discovery refuses a timeout that cannot hold and forwards the domain its padding names (spec/nativeGateway/index.md, \"Discovery does not create a connected gateway\")", effect () => {
+  const seen: unknown[] = []
+  const port = {
+    startDiscovery: async (options?: unknown) => {
+      seen.push(options)
+      return { gateways: [], status: "scanning" }
+    },
+  } as unknown as GatewayPlugin
+  const zero = discoverGateways({ timeout: 0 }, port) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "unexpected"
+  const negative = discoverGateways({ timeout: -5 }, port) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "unexpected"
+  const fractional = discoverGateways({ timeout: 1.5 }, port) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "unexpected"
+  const blankDomain = discoverGateways({ wideAreaDomain: "   " }, port) catch (error) => error instanceof GatewaySessionRefused ? "refused" : "unexpected"
+  assert.deepStrictEqual([zero, negative, fractional, blankDomain], ["refused", "refused", "refused", "refused"])
+  assert.strictEqual(seen.length, 0)
+  const found = try discoverGateways({ timeout: 1000, wideAreaDomain: " example.com " }, port)
+  assert.strictEqual(found.status, "scanning")
+  assert.deepStrictEqual(seen, [{ timeout: 1000, wideAreaDomain: "example.com" }])
+})
