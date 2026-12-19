@@ -339,6 +339,8 @@ it.effect('Canonical privacy screen fails closed on OTPs, PINs, credentials, fin
     { payload: { id: "otp-alpha-3", packageName: "com.example.sms", title: "Auth", text: "Sign-in code: 9K4-P2M" }, expected: "otp_code" },
     { payload: { id: "otp-zw-space", packageName: "com.example.sms", title: "Msg", text: "Your\u200bcode\u200bis\u200b123456" }, expected: "otp_code" },
     { payload: { id: "otp-zw-split", packageName: "com.example.sms", title: "Msg", text: "Your co\u200bde is 12\u200b3456" }, expected: "otp_code" },
+    { payload: { id: "otp-fullwidth", packageName: "com.example.sms", title: "Messages", text: "Your code is １２３４５６" }, expected: "otp_code" },
+    { payload: { id: "otp-dotted", packageName: "com.example.sms", title: "Messages", text: "Your code is 123.456" }, expected: "otp_code" },
     { payload: { id: "cred-1", packageName: "com.x8bit.bitwarden", title: "Vault", text: "Sync complete" }, expected: "credential" },
     { payload: { id: "cred-2", packageName: "com.example.mail", title: "Account", text: "Click to use your password reset link" }, expected: "credential" },
     { payload: { id: "cred-app", packageName: "com.example.misc", appName: "Password reset", title: "Action", text: "Tap to continue" }, expected: "credential" },

@@ -110,8 +110,8 @@ const visibilitiesByName: Readonly<Record<VisibilityName, NotificationVisibility
 const packageNamePattern = /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/
 const maxPackageNameLength = 128
 
-const bareCodePattern = /^\s*(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-\s]\d{3}|\d{4}[-\s]\d{4})\s*$/i
-const digitCodePattern = /(?:^|[^\d])(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-\s]\d{3}|\d{4}[-\s]\d{4})(?:$|[^\d])/i
+const bareCodePattern = /^\s*(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-.\s]\d{3}|\d{4}[-.\s]\d{4})\s*$/i
+const digitCodePattern = /(?:^|[^\d])(?:[A-Z]-\d{4,8}|\d{4,8}|\d{3}[-.\s]\d{3}|\d{4}[-.\s]\d{4})(?:$|[^\d])/i
 const alphanumericCodeTokenPattern =
   /(?:^|[^A-Za-z0-9])([A-Za-z0-9]{4,8}|[A-Za-z0-9]{3,4}-[A-Za-z0-9]{3,4})(?=$|[^A-Za-z0-9])/g
 const durationOrOrdinalPattern = /^\d+(?:s|sec|secs|m|min|mins|h|hr|hrs|d|day|days|am|pm|st|nd|rd|th)$/i
@@ -239,9 +239,10 @@ function replaceAsciiControlChars(text: string): string {
 }
 
 function normalizeScreenField(field: string, replaceHiddenWithSpace: boolean): string {
+  const folded = field.normalize("NFKC")
   const hiddenHandled = replaceHiddenWithSpace
-    ? field.replace(hiddenFormatCharsPattern, " ")
-    : field.replace(hiddenFormatCharsPattern, "")
+    ? folded.replace(hiddenFormatCharsPattern, " ")
+    : folded.replace(hiddenFormatCharsPattern, "")
   return replaceAsciiControlChars(hiddenHandled).replace(/\s+/g, " ").trim()
 }
 
