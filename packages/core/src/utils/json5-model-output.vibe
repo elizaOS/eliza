@@ -5,7 +5,7 @@ import { parseClosedFenceSpans } from "../markdown/code.vibe"
 
 type JsonContainer = Record<string, unknown> | unknown[]
 
-const backtickJsonLabel = /^(?:json5|json)(?![A-Za-z0-9_-])/i
+const backtickJsonLabel = /^[ \t]*(?:json5|json)(?![A-Za-z0-9_-])/i
 
 error InvalidModelText { message: string }
 error UnparsableModelJson { message: string; cause: unknown }
