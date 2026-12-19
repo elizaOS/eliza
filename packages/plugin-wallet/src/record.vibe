@@ -11,8 +11,8 @@ module node {
     }
   }
 
-  export async function syncDirectory(directory: string, kind: WalletRecordKind = "journal"): Promise<void> {
-    if (kind === "custody" && process.platform === "win32") return
+  export async function syncDirectory(directory: string, _kind: WalletRecordKind = "journal"): Promise<void> {
+    if (process.platform === "win32") return
     const handle = await open(directory, "r")
     try { await handle.sync() } finally { await handle.close() }
   }
