@@ -84,7 +84,7 @@ public final class CalendarReadAccess {
     return read(begin, end, 0).getJSONArray("events");
   }
 
-  /** First instances by start, with an explicit incomplete result if the bound is exceeded. */
+  // spec/calendar/screen/index.md, "A read the phone cut short, or Google gave only in part, is shown as limited, never as complete"
   public JSONObject window(long begin, long end, int maximumEvents) throws JSONException {
     if (maximumEvents < 1) throw new IllegalArgumentException("A positive calendar read bound is required");
     return read(begin, end, maximumEvents);

@@ -337,7 +337,7 @@ private final class LockedLocalNeuralVoiceRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var ttsProvider: (any LocalNeuralTTSProvider)?
     private var vadProvider: (any LocalNeuralVADProvider)?
-    private var modernSpeechProvider: (any ModernSpeechRecognizerProvider)?
+    private var streamingSpeechProvider: (any StreamingSpeechRecognizerProvider)?
 
     func setTTS(_ provider: (any LocalNeuralTTSProvider)?) {
         lock.lock()
@@ -363,23 +363,23 @@ private final class LockedLocalNeuralVoiceRegistry: @unchecked Sendable {
         return vadProvider
     }
 
-    func setModernSpeech(_ provider: (any ModernSpeechRecognizerProvider)?) {
+    func setStreamingSpeech(_ provider: (any StreamingSpeechRecognizerProvider)?) {
         lock.lock()
-        modernSpeechProvider = provider
+        streamingSpeechProvider = provider
         lock.unlock()
     }
 
-    func getModernSpeech() -> (any ModernSpeechRecognizerProvider)? {
+    func getStreamingSpeech() -> (any StreamingSpeechRecognizerProvider)? {
         lock.lock()
         defer { lock.unlock() }
-        return modernSpeechProvider
+        return streamingSpeechProvider
     }
 
     func clearAll() {
         lock.lock()
         ttsProvider = nil
         vadProvider = nil
-        modernSpeechProvider = nil
+        streamingSpeechProvider = nil
         lock.unlock()
     }
 }
@@ -389,7 +389,7 @@ private final class LockedLocalNeuralVoiceRegistry: @unchecked Sendable {
 private final class LockedRecognitionBufferSink: @unchecked Sendable {
     private let lock = NSLock()
     private var activeRequest: SFSpeechAudioBufferRecognitionRequest?
-    private var modernProvider: (any ModernSpeechRecognizerProvider)?
+    private var streamingProvider: (any StreamingSpeechRecognizerProvider)?
 
     func setRequest(_ request: SFSpeechAudioBufferRecognitionRequest?) {
         lock.lock()
@@ -397,19 +397,19 @@ private final class LockedRecognitionBufferSink: @unchecked Sendable {
         lock.unlock()
     }
 
-    func setModernProvider(_ provider: (any ModernSpeechRecognizerProvider)?) {
+    func setStreamingProvider(_ provider: (any StreamingSpeechRecognizerProvider)?) {
         lock.lock()
-        modernProvider = provider
+        streamingProvider = provider
         lock.unlock()
     }
 
     func append(_ buffer: AVAudioPCMBuffer) {
         lock.lock()
         let req = activeRequest
-        let modern = modernProvider
+        let streaming = streamingProvider
         lock.unlock()
-        if let modern {
-            modern.append(buffer: buffer)
+        if let streaming {
+            streaming.append(buffer: buffer)
         } else {
             req?.append(buffer)
         }
@@ -418,7 +418,7 @@ private final class LockedRecognitionBufferSink: @unchecked Sendable {
     func clear() {
         lock.lock()
         activeRequest = nil
-        modernProvider = nil
+        streamingProvider = nil
         lock.unlock()
     }
 }
@@ -535,7 +535,7 @@ public struct DirectVoiceConfigSnapshot: Codable, Sendable, Equatable {
     public let activeVoiceQuality: String
     public let appleVoiceName: String
     public let vadEngine: String
-    public let modernSpeechAvailable: Bool
+    public let speechAnalyzerAvailable: Bool
 
     public init(
         enabled: Bool,
@@ -555,7 +555,7 @@ public struct DirectVoiceConfigSnapshot: Codable, Sendable, Equatable {
         activeVoiceQuality: String = "compact",
         appleVoiceName: String = "",
         vadEngine: String = "rms",
-        modernSpeechAvailable: Bool = false
+        speechAnalyzerAvailable: Bool = false
     ) {
         self.enabled = enabled
         self.configured = configured
@@ -574,7 +574,7 @@ public struct DirectVoiceConfigSnapshot: Codable, Sendable, Equatable {
         self.activeVoiceQuality = activeVoiceQuality
         self.appleVoiceName = appleVoiceName
         self.vadEngine = vadEngine
-        self.modernSpeechAvailable = modernSpeechAvailable
+        self.speechAnalyzerAvailable = speechAnalyzerAvailable
     }
 
     public func toDictionary() -> [String: Any] {
@@ -596,7 +596,7 @@ public struct DirectVoiceConfigSnapshot: Codable, Sendable, Equatable {
             "activeVoiceQuality": activeVoiceQuality,
             "appleVoiceName": appleVoiceName,
             "vadEngine": vadEngine,
-            "modernSpeechAvailable": modernSpeechAvailable,
+            "speechAnalyzerAvailable": speechAnalyzerAvailable,
         ]
     }
 }
@@ -637,7 +637,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         static let localNeuralVoiceId = "eliza.directVoice.localNeuralVoiceId"
     }
 
-    // MARK: - Plug-In Local Neural TTS / Silero VAD / Modern Speech Registration
+    // MARK: - Plug-In Local Neural TTS / Silero VAD / Streaming Speech Registration
 
     /// Registers (or clears when `nil`) an on-device neural TTS backend (e.g., Paradee-8M / Kokoro-82M from `ElizaLocalVoice`).
     public nonisolated static func registerLocalNeuralTTS(_ provider: (any LocalNeuralTTSProvider)?) {
@@ -657,21 +657,21 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         localNeuralRegistry.getVAD()
     }
 
-    /// Registers (or clears when `nil`) a modern speech recognition provider (e.g., iOS 26 `SpeechAnalyzer` wrapper).
-    public nonisolated static func registerModernSpeechRecognizer(_ provider: (any ModernSpeechRecognizerProvider)?) {
-        localNeuralRegistry.setModernSpeech(provider)
+    /// Registers (or clears when `nil`) a streaming speech recognition provider (e.g., iOS 26 `SpeechAnalyzer` wrapper).
+    public nonisolated static func registerStreamingSpeechRecognizer(_ provider: (any StreamingSpeechRecognizerProvider)?) {
+        localNeuralRegistry.setStreamingSpeech(provider)
     }
 
-    public nonisolated static func registeredModernSpeechRecognizer() -> (any ModernSpeechRecognizerProvider)? {
-        localNeuralRegistry.getModernSpeech()
+    public nonisolated static func registeredStreamingSpeechRecognizer() -> (any StreamingSpeechRecognizerProvider)? {
+        localNeuralRegistry.getStreamingSpeech()
     }
 
     public nonisolated static func clearLocalNeuralProviders() {
         localNeuralRegistry.clearAll()
     }
 
-    /// Reports whether iOS 26 / macOS 26 modern `SpeechTranscriber` is available on this OS build.
-    public nonisolated static var isModernSpeechAnalyzerAvailable: Bool {
+    /// Reports whether iOS 26 / macOS 26 `SpeechTranscriber` is available on this OS build.
+    public nonisolated static var isSpeechAnalyzerAvailable: Bool {
         if #available(iOS 26.0, macOS 26.0, *) {
             return SpeechTranscriber.isAvailable
         }
@@ -708,7 +708,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
                 enableVoiceProcessingIO: false
             )
         case .captureFullDuplex:
-            // Opt-in legacy full-duplex AEC capture ONLY when highFidelityPlayback == false.
+            // Opt-in full-duplex AEC capture ONLY when highFidelityPlayback == false.
             return VoiceAudioSessionPlan(
                 purpose: .captureFullDuplex,
                 categoryName: "playAndRecord",
@@ -821,7 +821,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
     private var audioEngineTapInstalled = false
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
-    private var activeModernSpeechProvider: (any ModernSpeechRecognizerProvider)?
+    private var activeStreamingSpeechProvider: (any StreamingSpeechRecognizerProvider)?
     private var activeCaptureId: String?
     private var activeBargeIn = false
     private var didEmitBargeInForCurrentTurn = false
@@ -1002,7 +1002,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
             activeVoiceQuality: Self.voiceQualityLabel(for: preferredVoice?.quality ?? .default),
             appleVoiceName: preferredVoice?.name ?? "",
             vadEngine: vadEngineName,
-            modernSpeechAvailable: Self.isModernSpeechAnalyzerAvailable
+            speechAnalyzerAvailable: Self.isSpeechAnalyzerAvailable
         )
     }
 
@@ -1512,14 +1512,14 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
 
     public func localSpeechStatus(ttsOnly: Bool) -> (ready: Bool, ttsReady: Bool) {
         warmSpeechOutput()
-        let modernReady = Self.registeredModernSpeechRecognizer()?.isAvailable == true
+        let streamingReady = Self.registeredStreamingSpeechRecognizer()?.isAvailable == true
         let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")) ?? SFSpeechRecognizer()
-        let asrReady = modernReady || (recognizer?.isAvailable ?? false)
+        let asrReady = streamingReady || (recognizer?.isAvailable ?? false)
         return (ready: ttsOnly ? true : asrReady, ttsReady: true)
     }
 
     /// Extended status dictionary exposing `activeVoiceQuality` (`"premium" | "enhanced" | "compact"`),
-    /// active TTS provider, local neural availability, Silero VAD status, and modern Speech support.
+    /// active TTS provider, local neural availability, Silero VAD status, and streaming speech support.
     public func localSpeechStatusDetails(ttsOnly: Bool) -> [String: Any] {
         let basic = localSpeechStatus(ttsOnly: ttsOnly)
         let config = getVoiceConfig()
@@ -1534,14 +1534,14 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
             "localNeuralDownloaded": config.localNeuralDownloaded,
             "localNeuralEngine": config.localNeuralEngine,
             "vadEngine": config.vadEngine,
-            "modernSpeechAvailable": config.modernSpeechAvailable,
+            "speechAnalyzerAvailable": config.speechAnalyzerAvailable,
         ]
     }
 
     public func liveCaptureStatus() -> (available: Bool, nativeTransport: Bool) {
-        let modernReady = Self.registeredModernSpeechRecognizer()?.isAvailable == true
+        let streamingReady = Self.registeredStreamingSpeechRecognizer()?.isAvailable == true
         let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")) ?? SFSpeechRecognizer()
-        let ok = modernReady || (recognizer?.isAvailable ?? false)
+        let ok = streamingReady || (recognizer?.isAvailable ?? false)
         return (available: ok, nativeTransport: ok)
     }
 
@@ -1610,9 +1610,9 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
                 }
             }
 
-            let modernReady = Self.registeredModernSpeechRecognizer()?.isAvailable == true
+            let streamingReady = Self.registeredStreamingSpeechRecognizer()?.isAvailable == true
             let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")) ?? SFSpeechRecognizer()
-            guard modernReady || (recognizer?.isAvailable == true) else {
+            guard streamingReady || (recognizer?.isAvailable == true) else {
                 onEvent?("liveCaptureEnded", ["captureId": captureId, "error": "recognizer-unavailable"])
                 return (captureId, false, false)
             }
@@ -1663,10 +1663,10 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
             return (captureId, true, self.hardwareAecActive)
         }
 
-        let modernProvider = Self.registeredModernSpeechRecognizer()
-        let useModernSpeech = (modernProvider?.isAvailable == true)
+        let streamingProvider = Self.registeredStreamingSpeechRecognizer()
+        let useStreamingSpeech = (streamingProvider?.isAvailable == true)
         let sfRecognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")) ?? SFSpeechRecognizer()
-        guard useModernSpeech || (sfRecognizer?.isAvailable == true) else {
+        guard useStreamingSpeech || (sfRecognizer?.isAvailable == true) else {
             onEvent?("liveCaptureEnded", ["captureId": captureId, "error": "recognizer-unavailable"])
             return (captureId, false, false)
         }
@@ -1697,8 +1697,8 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
             }
 
             try installCaptureInputTapIfNeeded(captureId: captureId, engine: engine)
-            if useModernSpeech, let provider = modernProvider {
-                try startModernRecognitionStream(captureId: captureId, provider: provider)
+            if useStreamingSpeech, let provider = streamingProvider {
+                try startStreamingRecognitionStream(captureId: captureId, provider: provider)
             } else if let recognizer = sfRecognizer {
                 try startRecognitionTask(captureId: captureId, recognizer: recognizer)
             }
@@ -1709,7 +1709,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
             }
 
             ElizaDiagnosticsLog.record(
-                "Voice startLiveCapture id=\(captureId) hiFi=\(highFidelityPlayback) modernSpeech=\(useModernSpeech) onDevice=\(sfRecognizer?.supportsOnDeviceRecognition ?? false) hardwareAec=\(aecEnabled) fullDuplexBargeIn=\(self.activeBargeIn)"
+                "Voice startLiveCapture id=\(captureId) hiFi=\(highFidelityPlayback) streamingSpeech=\(useStreamingSpeech) onDevice=\(sfRecognizer?.supportsOnDeviceRecognition ?? false) hardwareAec=\(aecEnabled) fullDuplexBargeIn=\(self.activeBargeIn)"
             )
             return (captureId, true, self.hardwareAecActive)
         } catch {
@@ -1793,7 +1793,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         audioTapInstallCount += 1
     }
 
-    private func startModernRecognitionStream(captureId: String, provider: any ModernSpeechRecognizerProvider) throws {
+    private func startStreamingRecognitionStream(captureId: String, provider: any StreamingSpeechRecognizerProvider) throws {
         recognitionGeneration &+= 1
         let generation = recognitionGeneration
 
@@ -1803,8 +1803,8 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         recognitionTask?.cancel()
         recognitionTask = nil
 
-        activeModernSpeechProvider = provider
-        recognitionBufferSink.setModernProvider(provider)
+        activeStreamingSpeechProvider = provider
+        recognitionBufferSink.setStreamingProvider(provider)
 
         try provider.startStream(
             captureId: captureId,
@@ -1838,7 +1838,7 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
         recognitionGeneration &+= 1
         let generation = recognitionGeneration
 
-        recognitionBufferSink.setModernProvider(nil)
+        recognitionBufferSink.setStreamingProvider(nil)
         recognitionBufferSink.setRequest(nil)
         recognitionRequest?.endAudio()
         recognitionRequest = nil
@@ -2425,10 +2425,10 @@ public final class OnDeviceVoiceEngine: NSObject, AVSpeechSynthesizerDelegate, A
             latestPartialText = ""
             lastPartialChangedAt = 0
         }
-        if let captureId = activeCaptureId, let modern = activeModernSpeechProvider {
-            modern.finishStream(captureId: captureId)
+        if let captureId = activeCaptureId, let streaming = activeStreamingSpeechProvider {
+            streaming.finishStream(captureId: captureId)
         }
-        activeModernSpeechProvider = nil
+        activeStreamingSpeechProvider = nil
         recognitionBufferSink.clear()
         activeCaptureId = nil
         if clearDeferred {

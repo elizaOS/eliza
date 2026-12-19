@@ -5,10 +5,9 @@ out opaque one-shot tokens (a delete confirmation from `prepareDeleteTrash`,
 a catalog page cursor, a review ticket) that expire on Android's monotonic
 clock, and it changes a MediaStore row only through one ladder: check the
 row is still at the revision the person saw listed, write with a predicate
-on that revision, read the effect back, and classify the row. Sources:
-`OwnedMediaLibrary.java` (`prepareDeleteTrash`, `deletePreparedTrash`,
-`changeFlag`, `changeMany`), `PermittedMediaCatalog.java` (page cursors),
-`PermittedMediaReview.java` (`apply`) in `plugins/plugin-native-media`.
+on that revision, read the effect back, and classify the row. The native
+implementation lives in `OwnedMediaLibrary.java`, `PermittedMediaCatalog.java`,
+and `PermittedMediaReview.java` in `packages/os/android/media`.
 
 The media catalog, review, trash, albums, edit-copy and photo-replace
 specs in this directory import this library. The shell keeps

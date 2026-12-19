@@ -1,7 +1,6 @@
 # Awareness summary cache
 
-The source is `packages/core/src/awareness.ts` at
-`72fed7e4069ecd35d61d886ab6eec5c02c137517`. Contributor registration is
+The source is `packages/core/src/awareness.vibe`. Contributor registration is
 global to a registry. Cached summaries are additionally keyed by runtime
 identity. This spec owns one contributor's summary cache; the
 [awareness registry](./awarenessRegistry.md) orders contributors and owns one

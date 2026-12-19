@@ -1,6 +1,6 @@
 # Notes Trash and recording custody
 
-A deleted note goes to the canonical Notes Trash of the [Notes
+A deleted note goes to the Notes Trash of the [Notes
 client](./client.md), from which the owner restores it by its exact ID
 and revision. Erasing needs the owner's retention choice and a current
 review, never happens while the note's recording is shared, and is never
@@ -12,7 +12,7 @@ owns the device's recording files.
 > As the owner, I want to restore a note I deleted, exactly as it was, so
 > that a deletion is never final until I decide it is.
 
-### Canonical Trash restores the exact deleted ID against the current revision
+### Trash restores the exact deleted ID against the current revision
 
 The Recently Deleted list shows each row's note ID, deletion time and the
 observed collection revision. Unless the owner chose three-day Trash
@@ -27,22 +27,22 @@ restore. The stored document has one schema, at most 10,000 Trash rows,
 and no ID twice across the active list and Trash.
 
 ```quint
-type CanonicalRestoreEvidence = { currentOwner: bool, canUpdate: bool, activeId: bool, matchesDeletion: bool, openedAtRevision: bool, undoToast: bool, readyToRestore: bool }
+type TrashRestoreEvidence = { currentOwner: bool, canUpdate: bool, activeId: bool, matchesDeletion: bool, openedAtRevision: bool, undoToast: bool, readyToRestore: bool }
 pure val restoreFactsValues = Set(
   { currentOwner: true, canUpdate: true, activeId: false, matchesDeletion: true, openedAtRevision: true, undoToast: false, readyToRestore: true },
   { currentOwner: true, canUpdate: true, activeId: false, matchesDeletion: true, openedAtRevision: false, undoToast: true, readyToRestore: true },
   { currentOwner: true, canUpdate: true, activeId: true, matchesDeletion: true, openedAtRevision: true, undoToast: false, readyToRestore: true }
 )
-pure def canonicalRestore(restoreFacts: CanonicalRestoreEvidence, expectedRevision: int, currentRevision: int): bool =
+pure def trashRestore(restoreFacts: TrashRestoreEvidence, expectedRevision: int, currentRevision: int): bool =
   restoreFacts.currentOwner and restoreFacts.canUpdate and not(restoreFacts.activeId) and restoreFacts.matchesDeletion and
     (restoreFacts.undoToast or restoreFacts.openedAtRevision) and restoreFacts.readyToRestore and expectedRevision >= 0 and expectedRevision == currentRevision
 pure val notesSchemaVersion: int = 1
-pure def canonicalDocument(version: int, exactShape: bool, uniqueIds: bool, validatedRows: bool, trashCount: int): bool =
+pure def validNotesDocument(version: int, exactShape: bool, uniqueIds: bool, validatedRows: bool, trashCount: int): bool =
   version == notesSchemaVersion and exactShape and uniqueIds and validatedRows and trashCount >= 0 and trashCount <= 10000
-pure def lawCanonicalRestoreNeedsCurrentRevision(restoreFacts: CanonicalRestoreEvidence, expectedRevision: int, currentRevision: int): bool =
-  expectedRevision != currentRevision implies not(canonicalRestore(restoreFacts, expectedRevision, currentRevision))
-pure def lawCanonicalDocumentRejectsDuplicateIds(version: int, exactShape: bool, validatedRows: bool, trashCount: int): bool =
-  not(canonicalDocument(version, exactShape, false, validatedRows, trashCount))
+pure def lawTrashRestoreNeedsCurrentRevision(restoreFacts: TrashRestoreEvidence, expectedRevision: int, currentRevision: int): bool =
+  expectedRevision != currentRevision implies not(trashRestore(restoreFacts, expectedRevision, currentRevision))
+pure def lawNotesDocumentRejectsDuplicateIds(version: int, exactShape: bool, validatedRows: bool, trashCount: int): bool =
+  not(validNotesDocument(version, exactShape, false, validatedRows, trashCount))
 ```
 
 ## Story: Erase or recover only the recording of my reviewed note
@@ -114,29 +114,29 @@ by the owner after reviewing that exact deletion: the same note
 revision and deletion time. It is also swept once three days have
 passed since deletion. Neither happens while its recording is shared.
 Once three days have passed, the note can no longer be restored. Without
-that choice nothing in canonical Trash is erased.
+that choice nothing in Trash is erased.
 
 ```quint
-type CanonicalTrashEntry = { retentionOn: bool, trashed: bool, sharedAudio: bool, deletedAt: int, now: int,
+type TrashEntry = { retentionOn: bool, trashed: bool, sharedAudio: bool, deletedAt: int, now: int,
   revision: int, reviewRevision: int, reviewDeletion: int }
 pure val threeDays = 259200000
-pure def canonicalDue(entry: CanonicalTrashEntry): bool = entry.now - entry.deletedAt >= threeDays
-pure def canonicalReviewed(entry: CanonicalTrashEntry): bool =
+pure def trashDue(entry: TrashEntry): bool = entry.now - entry.deletedAt >= threeDays
+pure def trashReviewed(entry: TrashEntry): bool =
   entry.trashed and entry.revision == entry.reviewRevision and entry.deletedAt == entry.reviewDeletion
-pure def canonicalRestoreOpen(entry: CanonicalTrashEntry): bool =
-  canonicalReviewed(entry) and not(entry.retentionOn and canonicalDue(entry))
-pure def canonicalEraseAllowed(entry: CanonicalTrashEntry, isOwner: bool): bool =
-  entry.retentionOn and isOwner and canonicalReviewed(entry) and not(entry.sharedAudio)
-pure def canonicalSweepAllowed(entry: CanonicalTrashEntry): bool =
-  entry.retentionOn and entry.trashed and canonicalDue(entry) and not(entry.sharedAudio)
-pure def lawEraseNeedsRetentionChoice(entry: CanonicalTrashEntry, isOwner: bool): bool =
-  canonicalEraseAllowed(entry, isOwner) or canonicalSweepAllowed(entry) implies entry.retentionOn and not(entry.sharedAudio)
-pure def lawExpiredNoteCannotRestore(entry: CanonicalTrashEntry): bool =
-  entry.retentionOn and canonicalDue(entry) implies not(canonicalRestoreOpen(entry))
-pure def lawStaleReviewCannotErase(entry: CanonicalTrashEntry, isOwner: bool): bool =
-  entry.revision != entry.reviewRevision implies not(canonicalEraseAllowed(entry, isOwner))
-pure def lawSweepWaitsForThreeDays(entry: CanonicalTrashEntry): bool =
-  not(canonicalDue(entry)) implies not(canonicalSweepAllowed(entry))
+pure def trashRestoreOpen(entry: TrashEntry): bool =
+  trashReviewed(entry) and not(entry.retentionOn and trashDue(entry))
+pure def trashEraseAllowed(entry: TrashEntry, isOwner: bool): bool =
+  entry.retentionOn and isOwner and trashReviewed(entry) and not(entry.sharedAudio)
+pure def trashSweepAllowed(entry: TrashEntry): bool =
+  entry.retentionOn and entry.trashed and trashDue(entry) and not(entry.sharedAudio)
+pure def lawEraseNeedsRetentionChoice(entry: TrashEntry, isOwner: bool): bool =
+  trashEraseAllowed(entry, isOwner) or trashSweepAllowed(entry) implies entry.retentionOn and not(entry.sharedAudio)
+pure def lawExpiredNoteCannotRestore(entry: TrashEntry): bool =
+  entry.retentionOn and trashDue(entry) implies not(trashRestoreOpen(entry))
+pure def lawStaleReviewCannotErase(entry: TrashEntry, isOwner: bool): bool =
+  entry.revision != entry.reviewRevision implies not(trashEraseAllowed(entry, isOwner))
+pure def lawSweepWaitsForThreeDays(entry: TrashEntry): bool =
+  not(trashDue(entry)) implies not(trashSweepAllowed(entry))
 pure val entryValues = Set(
   { retentionOn: true, trashed: true, sharedAudio: false, deletedAt: 0, now: 259199999, revision: 1, reviewRevision: 1, reviewDeletion: 0 },
   { retentionOn: true, trashed: true, sharedAudio: false, deletedAt: 0, now: 259200000, revision: 1, reviewRevision: 1, reviewDeletion: 0 },
@@ -174,15 +174,15 @@ pure def lawRecordingCleanupFollowsErase(commit: EraseCommit, hasAudio: bool): b
 ### A pending cleanup reserves the note and recording until its exact receipt is acknowledged
 
 Notes recognizes both the saved voice format with a matching nested
-audio ID and recording ID, and the earlier phone's flat audio ID. When the
+audio ID and recording ID, and the flat audio ID. When the
 identifiers disagree or the attachment cannot be read as exact, the
 note stays in Trash. All plausible IDs in a saved voice note count when
 checking whether another note still holds its recording.
 
 From the commit that erases the note until the exact acknowledgment,
 no write can add a reference to the pending audio, reuse the erased note
-ID, or restore a note with a conflicting reference. A conflict left by
-an earlier version remains readable so it can be repaired. The store
+ID, or restore a note with a conflicting reference. An existing conflict
+remains readable so it can be repaired. The store
 refuses to acknowledge that cleanup while any saved note or Trash entry
 still holds the ID or the recording. The device host can ask whether an
 exact receipt is ready for verification. Notes answers from one store

@@ -1,4 +1,4 @@
-// spec/core/release.md, "Story: Install the replacement through existing npm entry points"; spec/core/release.md, "Every release check names the candidate it actually examined"; spec/core/atomicWriters.md, "Story: Publish whole snapshots despite interleaved processes"
+// spec/core/release.md, "Story: Install the package through its declared npm entry points"; spec/core/release.md, "Every release check names the candidate it actually examined"; spec/core/atomicWriters.md, "Story: Publish whole snapshots despite interleaved processes"
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -161,6 +161,7 @@ async function filesUnder(directory: string): Promise<string[]> {
   const files: string[] = [];
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const file = path.join(directory, entry.name);
+    if (entry.isSymbolicLink()) throw new Error(`Cannot freeze a symbolic link: ${file}`);
     if (entry.isDirectory()) files.push(...await filesUnder(file));
     else if (entry.isFile()) files.push(file);
   }
@@ -169,6 +170,7 @@ async function filesUnder(directory: string): Promise<string[]> {
 
 async function producerFiles(packageDir: string): Promise<string[]> {
   const workspace = path.resolve(packageDir, "../..");
+  const spec = path.join(workspace, "spec");
   const rootFiles = ["package.json", "pnpm-workspace.yaml", "pnpm-lock.yaml", "tsconfig.base.json", "LICENSE"];
   const packageFiles = ["package.json", ...(await readdir(packageDir)).filter((name) => /^tsconfig(?:\..+)?\.json$/.test(name)), ...["LICENSE", "NOTICE", "README.md"].filter((name) => existsSync(path.join(packageDir, name)))];
   return [
@@ -176,7 +178,7 @@ async function producerFiles(packageDir: string): Promise<string[]> {
     ...packageFiles.map((file) => path.join(packageDir, file)),
     ...await filesUnder(path.join(packageDir, "src")),
     ...(await readdir(path.join(packageDir, "gen"))).filter((file) => file.endsWith(".ts") || file.endsWith(".vibe")).map((file) => path.join(packageDir, "gen", file)),
-    ...await filesUnder(path.join(workspace, "spec/core")),
+    ...(await filesUnder(spec)).filter(file => file.endsWith(".md") || file.startsWith(path.join(spec, "core") + path.sep)),
   ].sort();
 }
 

@@ -342,7 +342,7 @@ export effect function addReactionOnTarget(
 
 module edge {
   import { type Effect } from "effect"
-  import { asLegacy, runDetached, runDetachedSync } from "../edge.vibe"
+  import { toError, runDetached, runDetachedSync } from "../edge.vibe"
   import { ElizaError } from "../errors.vibe"
   import type { Memory } from "../types/memory.vibe"
   import type { SendHandlerFunction, SendHandlerResult, TargetInfo } from "../types/messaging.vibe"
@@ -368,12 +368,12 @@ module edge {
 
   /** @throws {Error} */
   function now<A, E extends Error>(effect: Effect.Effect<A, E>): A {
-    return runDetachedSync(asLegacy(Error, effect, ElizaError))
+    return runDetachedSync(toError(Error, effect, ElizaError))
   }
 
   /** @throws {never} */
   function later<A, E extends Error>(effect: Effect.Effect<A, E>): Promise<A> {
-    return runDetached(asLegacy(Error, effect, ElizaError))
+    return runDetached(toError(Error, effect, ElizaError))
   }
 
   export class RuntimeConnectorRegistry {

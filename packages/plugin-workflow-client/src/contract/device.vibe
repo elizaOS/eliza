@@ -39,7 +39,7 @@ export interface WorkflowPhoneReview {
 }
 
 export const WORKFLOW_READ_RESULT_MAX_BYTES = 65_536
-export const WORKFLOW_LEGACY_DAY_GRACE_MS = 15 * 60_000
+export const WORKFLOW_UNANCHORED_DAY_GRACE_MS = 15 * 60_000
 
 export error WorkflowDeviceScopeError { message: string }
 
@@ -299,7 +299,7 @@ export effect function workflowOperationAdmitted(review: WorkflowPhoneReview, bi
     const step = review.spec.steps.find((candidate) => candidate.id === binding.stepId)
     if (step === undefined) return false
     const anchor = review.calendarAnchorAt === undefined ? now : Date.parse(review.calendarAnchorAt)
-    const grace = review.calendarAnchorAt === undefined ? WORKFLOW_LEGACY_DAY_GRACE_MS : 0
+    const grace = review.calendarAnchorAt === undefined ? WORKFLOW_UNANCHORED_DAY_GRACE_MS : 0
     const keysAre = (allowed: readonly string[]) => Object.keys(operation).every((key) => allowed.includes(key))
     switch (operation.type) {
       case "read_selected_notes":

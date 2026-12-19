@@ -12,9 +12,9 @@ import android.os.Build
  * Pure, [Context]-backed reader for the basic Wi-Fi radio state that
  * [WiFiPlugin.getWifiState] exposes (enabled / connected / active RSSI).
  *
- * Extracted from the Capacitor plugin so the real `WifiManager` read can be
- * exercised by an instrumented `androidTest` on a real device, without a
- * Capacitor `Bridge`/WebView (issue #9967). This read needs only
+ * Keeps the real `WifiManager` read separate from the Capacitor plugin so it
+ * can be exercised by an instrumented `androidTest` on a real device, without a
+ * Capacitor `Bridge`/WebView. This read needs only
  * `ACCESS_WIFI_STATE` (declared in the plugin manifest) and works regardless of
  * keyguard, so it is the device-verifiable layer for this plugin. The
  * scan/connect paths stay in [WiFiPlugin] (they require location + write perms).

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Held } from "../kinds.ts";
 import { subsetName } from "./admits.ts";
 import { HELPERS } from "./typescript.ts";
 import { fail, FLAVOR, SET_MARK } from "./types.ts";
@@ -446,14 +447,13 @@ export function snapshotHelperLines(name: string, indent = ""): string[] {
     `${p}  if (!Array.isArray(value)) {`,
     `${p}    const keys = Object.keys(value);`,
     `${p}    let flat = true;`,
-    `${p}    for (let i = 0; i < keys.length; i++) {`,
-    `${p}      const item = (value as Record<string, unknown>)[keys[i]];`,
+    `${p}    for (const key of keys) {`,
+    `${p}      const item = (value as Record<string, unknown>)[key];`,
     `${p}      if (item !== null && typeof item === "object" && !${frozenSet}.has(item)) { flat = false; break; }`,
     `${p}    }`,
     `${p}    if (flat) {`,
     `${p}      const copy: Record<string, unknown> = Object.getPrototypeOf(value) === null ? Object.create(null) : {};`,
-    `${p}      for (let i = 0; i < keys.length; i++) {`,
-    `${p}        const key = keys[i];`,
+    `${p}      for (const key of keys) {`,
     `${p}        const item = (value as Record<string, unknown>)[key];`,
     `${p}        if (key === "__proto__") Object.defineProperty(copy, key, { value: item, enumerable: true, configurable: true, writable: true });`,
     `${p}        else copy[key] = item;`,
@@ -794,4 +794,144 @@ export function effectAdapterTs(
   return entry.afterKey === undefined
     ? entry.beforeKey
     : `${entry.beforeKey}${JSON.stringify(`${namespace}/${source}#Machine`)}${entry.afterKey}`;
+}
+
+type NormalizedEveryAuth =
+  | "Public"
+  | "Authenticated"
+  | { readonly tag: "Role"; readonly value: string }
+  | { readonly tag: "OrgRole"; readonly value: string };
+
+function normalizeEveryAuth(raw: unknown): NormalizedEveryAuth {
+  if (raw === "Public" || raw === "Authenticated") return raw;
+  if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    if (obj.tag === "Public") return "Public";
+    if (obj.tag === "Authenticated") return "Authenticated";
+    if (obj.tag === "Role" && typeof obj.value === "string") return { tag: "Role", value: obj.value };
+    if (obj.tag === "OrgRole" && typeof obj.value === "string") return { tag: "OrgRole", value: obj.value };
+  }
+  return "Authenticated";
+}
+
+function readMachineSpec(raw: unknown, fallback: string): string {
+  if (typeof raw === "string" && raw) return raw;
+  if (raw && typeof raw === "object") {
+    const spec = (raw as Record<string, unknown>).spec;
+    if (typeof spec === "string" && spec) return spec;
+  }
+  return fallback;
+}
+
+export function everyKindsTs(name: string, source: string, held?: Held): string | undefined {
+  if (!held?.evaluated.length) return undefined;
+
+  const endpoints: {
+    readonly name: string;
+    readonly procedure: string;
+    readonly does: string;
+    readonly auth: NormalizedEveryAuth;
+    readonly machine: string;
+  }[] = [];
+  const mounts: {
+    readonly name: string;
+    readonly route: string;
+    readonly plugin: string;
+    readonly auth: NormalizedEveryAuth;
+    readonly machine: string;
+  }[] = [];
+
+  for (const item of held.evaluated) {
+    const typeTail = item.instance.type.split("::").pop();
+    const val = (item.value && typeof item.value === "object" ? item.value : {}) as Record<string, unknown>;
+    if (typeTail === "EveryEndpoint") {
+      endpoints.push({
+        name: item.instance.name,
+        procedure: String(val.procedure ?? ""),
+        does: String(val.does ?? ""),
+        auth: normalizeEveryAuth(val.auth),
+        machine: readMachineSpec(val.machine, name),
+      });
+    } else if (typeTail === "EveryMount") {
+      mounts.push({
+        name: item.instance.name,
+        route: String(val.route ?? ""),
+        plugin: String(val.plugin ?? ""),
+        auth: normalizeEveryAuth(val.auth),
+        machine: readMachineSpec(val.machine, name),
+      });
+    }
+  }
+
+  if (!endpoints.length && !mounts.length) return undefined;
+
+  const endpointLines = endpoints.map((e) => `  ${JSON.stringify(e)},`);
+  const mountLines = mounts.map((m) => `  ${JSON.stringify(m)},`);
+
+  return [
+    `// GENERATED from ${source} by vibestack/spec.ts. Do not edit: change the spec and run \`pnpm gen\`.`,
+    `// Typed everything.dev plugin contract surface for gen/${name}.ts: oRPC procedures, UI mounts, and exhaustive binders.`,
+    ``,
+    `export type EveryAuthPolicy =`,
+    `  | "Public"`,
+    `  | "Authenticated"`,
+    `  | { readonly tag: "Role"; readonly value: string }`,
+    `  | { readonly tag: "OrgRole"; readonly value: string };`,
+    ``,
+    `export interface EveryEndpointDef {`,
+    `  readonly name: string;`,
+    `  readonly procedure: string;`,
+    `  readonly does: string;`,
+    `  readonly auth: EveryAuthPolicy;`,
+    `  readonly machine: string;`,
+    `}`,
+    ``,
+    `export interface EveryMountDef {`,
+    `  readonly name: string;`,
+    `  readonly route: string;`,
+    `  readonly plugin: string;`,
+    `  readonly auth: EveryAuthPolicy;`,
+    `  readonly machine: string;`,
+    `}`,
+    ``,
+    `export const EVERY_ENDPOINTS = [`,
+    ...endpointLines,
+    `] as const satisfies readonly EveryEndpointDef[];`,
+    ``,
+    `export const EVERY_MOUNTS = [`,
+    ...mountLines,
+    `] as const satisfies readonly EveryMountDef[];`,
+    ``,
+    `export type EveryEndpointProcedure = (typeof EVERY_ENDPOINTS)[number]["procedure"];`,
+    `export type EveryMountRoute = (typeof EVERY_MOUNTS)[number]["route"];`,
+    ``,
+    `export type EveryEndpointHandlers<T = unknown> = {`,
+    `  readonly [P in EveryEndpointProcedure]: T;`,
+    `};`,
+    ``,
+    `export function bindEveryEndpoints<const Handlers extends EveryEndpointHandlers>(`,
+    `  handlers: Handlers & Record<Exclude<keyof Handlers, EveryEndpointProcedure>, never>,`,
+    `): Handlers {`,
+    `  const record = handlers as Record<string, unknown>;`,
+    `  for (const endpoint of EVERY_ENDPOINTS) {`,
+    `    if (!Object.prototype.hasOwnProperty.call(record, endpoint.procedure) || record[endpoint.procedure] === undefined) {`,
+    `      throw new Error(\`Missing handler for declared EveryEndpoint procedure "\${endpoint.procedure}"\`);`,
+    `    }`,
+    `  }`,
+    `  return handlers;`,
+    `}`,
+    ``,
+    `export function assertEveryMounts<const Mounts extends ReadonlyArray<{ readonly route: EveryMountRoute }>>(`,
+    `  mounts: Mounts,`,
+    `): Mounts {`,
+    `  const seen = new Set(mounts.map((m) => m.route));`,
+    `  for (const mount of EVERY_MOUNTS) {`,
+    `    if (!seen.has(mount.route)) {`,
+    `      throw new Error(\`Missing UI mount for declared EveryMount route "\${mount.route}"\`);`,
+    `    }`,
+    `  }`,
+    `  return mounts;`,
+    `}`,
+    ``,
+  ].join("\n");
 }

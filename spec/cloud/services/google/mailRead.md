@@ -1,7 +1,6 @@
 # Managed Gmail reads
 
-The owner's mail, read through the grant of [the connection](./connection.md)
-(develop `agent-google-connector/{gmail.ts,inbox-provider.ts}`). Routes, by
+The owner's mail, read through the grant of [the connection](./connection.md). Routes, by
 `Mail` session or device lease, `side` only `owner`, grant chosen by `connection`'s
 selection rule: `GET /api/v1/eliza/google/gmail/{triage,search,read}` and
 `GET …/gmail/inbox-v1/{capabilities,thread,attachment,drafts,draft}`. This

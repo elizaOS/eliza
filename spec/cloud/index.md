@@ -508,7 +508,7 @@ pure val provenanceValues: Set[NativePasswordBackupProvenance] =
 A browser Google flow started for password backup records that purpose in its
 protected flow cookie. On success or denial it returns to the first-party
 backup approval page with a resume marker. A denial also carries a fixed
-error marker. Ordinary and legacy flows still return to the account page.
+error marker. Ordinary sign-in flows still return to the account page.
 Signing in only establishes a browser session. The owner still explicitly
 approves the backup on the protected page.
 

@@ -4,9 +4,7 @@ A consumer vendors Eliza at a commit it pins and builds its Android host from
 that checkout. `@elizaos/os` exports `verifyCommittedWorkspace`, which
 authenticates a prepared checkout against the pin, and
 `exportCommittedSources`, which copies pinned paths out of the commit
-(`src/build/source-integrity.vibe`). The sources are develop's
-`packages/app/scripts/lib/immutable-workspace-source.mjs` and
-`committed-source.mjs`, and the cache seed of one consumer. Git and
+(`src/build/source-integrity.vibe`). Git and
 filesystem reads stay in the shell, which parses every pin and HEAD as a
 lowercase 40-hex commit before it reaches these rules; this spec decides
 what those reads admit.

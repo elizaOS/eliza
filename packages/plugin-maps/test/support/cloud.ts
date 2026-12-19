@@ -68,7 +68,7 @@ export function manualClock() {
 
 type ChatReply = { readonly content: string; readonly tool_calls?: readonly { readonly id: string; readonly type: "function"; readonly function: { readonly name: string; readonly arguments: string } }[] };
 
-export function mapsToolCall(name: string, args: Record<string, string>): ChatReply {
+export function mapsToolCall(name: string, args: Record<string, string | boolean>): ChatReply {
   return { content: "", tool_calls: [{ id: randomBytes(8).toString("hex"), type: "function", function: { name, arguments: JSON.stringify(args) } }] };
 }
 
@@ -153,7 +153,7 @@ export async function mapsChat(
     const cloudPort = await listen(server);
     const launch = (persistMemory: boolean) => Effect.flatMap(parseLaunch(JSON.stringify({
       schema: 1, character: { name: "Eliza", system: "Help the owner use Maps." },
-      policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", "MAPS_PLACE", "MAPS_ROUTE", "MAPS_NAVIGATION_START", "MAPS_SAVE", "MAPS_SAVED"] }, plugins: { load: [plugin.name] } },
+      policy: { actions: { allowed: ["REPLY", "IGNORE", "NONE", "MAPS_COVERAGE", "MAPS_PLACE", "MAPS_ROUTE", "MAPS_NAVIGATION_START", "MAPS_SAVE", "MAPS_SAVED"] }, plugins: { load: [plugin.name] } },
       model: { backend: "cloud", cloudBaseUrl: `https://localhost:${cloudPort}`, smallModel: "small", largeModel: "large", imageModel: "small" },
       account: { userId: "maps-owner", organizationId: "maps-test" }, embeddings: "none", persistMemory, callerRole: "owner",
     }), JSON.stringify({ version: 1, token, epoch: 1, credential: { version: 1, value: key } })), (parsed) => startAgent({

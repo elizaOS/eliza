@@ -23,7 +23,7 @@ import java.util.Objects;
  * version.
  */
 public final class MailNoticePoster implements MailBackgroundDelivery.Notices {
- /** Immutable host inputs. Channel ID, action, prefixes and tag are migration-sensitive. */
+ /** Immutable host inputs. Keep channel ID, action, prefixes and tag stable. */
  public static final class Config {
   public final String channel,action,openPrefix,askPrefix,tagPrefix;
   final String channelName,channelDescription,title,text,publicTitle,publicText,askLabel;final int smallIcon;final Class<? extends Activity> activity;

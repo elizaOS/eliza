@@ -1,0 +1,11 @@
+// spec/drive/index.md, "The drive broker's bearer leaves only to its shape check and the authorization header of a broker read"
+import { HttpClientRequest } from "effect/http"
+import { declassifyToDriveBrokerAuthorization, declassifyToDriveBrokerBearerShape, type SecretDriveBrokerBearer } from "../../gen/drive.effect.vibe"
+
+export function driveBrokerBearerWellFormed(bearer: Redacted.Redacted<SecretDriveBrokerBearer>): boolean {
+  return /^[A-Za-z0-9_-]{64}$/.test(declassifyToDriveBrokerBearerShape(Redacted.value(bearer)))
+}
+
+export function driveBrokerAuthorized(request: HttpClientRequest.HttpClientRequest, bearer: Redacted.Redacted<SecretDriveBrokerBearer>): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.setHeader(request, "authorization", `Bearer ${declassifyToDriveBrokerAuthorization(Redacted.value(bearer))}`)
+}

@@ -19,7 +19,7 @@ const volumeSteps: Readonly<Record<string, Volume["change"]>> = {
 const politeStart = /^(?:(?:please|(?:can|could|would|will) you|(?:hey|ok|okay) (?:alpha|eliza))[ ,]+)+/u
 const batteryStatus = /^(?:how much (?:battery|charge)(?: do i have)? left|what(?:'s| is) (?:my |the )?(?:battery (?:level|percentage|status)|battery at)|how (?:full|charged) is (?:my |the )?battery|is (?:my |the )?(?:phone (?:charging|plugged in)|battery charging))$/u
 const accountStatus = /^(?:(?:what|which) (?:alpha )?account am i signed (?:in|into)(?: with)?(?: (?:to|on|in) alpha)?|what(?:'s| is) my alpha account|am i signed in(?: (?:to|on) alpha)?)$/u
-const otherStatus = /^(?:what(?:'s| is) (?:my |the )?(?:volume|(?:media|sound|alarm|ring) volume|text size|display mode)|is (?:my |the )?(?:phone|ringer) (?:muted|silent)|is (?:my |the )?display in (?:light|dark|system) mode)$/u
+const otherStatus = /^(?:what(?:'s| is) (?:my |the )?(?:volume|(?:media|sound|alarm|ring) volume|text size|display mode)(?: at| set to)?|is (?:my |the )?(?:phone|ringer) (?:muted|silent)|is (?:my |the )?display in (?:light|dark|system) mode)$/u
 
 export function isSystem(operation: DeviceOperation): operation is SystemOperation {
   return operation.type === "system_volume" || operation.type === "system_appearance" || operation.type === "system_text_size"
@@ -85,10 +85,21 @@ function matches(written: SystemOperation, proposed: SystemOperation): boolean {
   }
 }
 
-export function systemIntent(text: string, proposed: SystemOperation): SystemIntentEvidence {
+function clausesOf(text: string) {
   const normalized = text.normalize("NFKC").toLowerCase().replace(/’/gu, "'").replace(/\s+/gu, " ").trim()
-  if (normalized.length > 512 || /["“”«»`]|(?:^|\s)'[^']+'(?:\s|$)/u.test(normalized)) return "SystemIntentUnclear"
-  const evidence = normalized.split(/[.!?;]+/u).filter((clause) => clause.trim() !== "").map(commandOf)
+  if (normalized.length > 512 || /["“”«»`]|(?:^|\s)'[^']+'(?:\s|$)/u.test(normalized)) return []
+  return normalized.split(/[.!?;]+/u).filter((clause) => clause.trim() !== "").map(commandOf)
+}
+
+export function singleSystemCommand(text: string): SystemOperation | undefined {
+  if (/[\r\n;]/u.test(text)) return undefined
+  const clauses = clausesOf(text)
+  const [only] = clauses
+  return clauses.length === 1 && typeof only === "object" ? only : undefined
+}
+
+export function systemIntent(text: string, proposed: SystemOperation): SystemIntentEvidence {
+  const evidence = clausesOf(text)
   if (evidence.length > 0 && evidence.every((clause) => clause === "status")) return "SystemStatusOnly"
   if (evidence.includes(undefined)) return "SystemIntentUnclear"
   const commands = evidence.filter((clause): clause is SystemOperation =>
