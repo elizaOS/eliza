@@ -235,25 +235,17 @@ export effect function journalModel(): JournalModel!! {
   }
 }
 
-export const mailNameLimit = 512
-
+// Names are short digests/ids (never bodies), and journal state may hold an
+// assigned id for as long as the operation lives, so ids are never evicted:
+// re-interning a name always returns the same id.
 export function internedMailNames(names: Map<string, number>): (text: string) => number {
   let next = 1
   return (text) => {
     const known = names.get(text)
-    if (known !== undefined) {
-      names.delete(text)
-      names.set(text, known)
-      return known
-    }
+    if (known !== undefined) return known
     const assigned = next
     next += 1
     names.set(text, assigned)
-    while (names.size > mailNameLimit) {
-      const oldest = names.keys().next().value
-      if (oldest === undefined) break
-      names.delete(oldest)
-    }
     return assigned
   }
 }
