@@ -9,6 +9,71 @@ import {
   parseJSONObjectFromText,
 } from "../src/utils/json5-model-output.vibe"
 
+it.effect("parseJsonObject salvages model JSON cut off mid-object without inventing values (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  assert.deepStrictEqual({
+    cutString: parseJsonObject('{"a":1,"b":"hel'),
+    cutArray: parseJsonObject('{"a":[1,2'),
+    cutAfterValue: parseJsonObject('{"a":1,"b":2'),
+    cutOuterObject: parseJsonObject('{"a":{"b":1}'),
+    cutLiteral: parseJsonObject('{"a":true,"b":null'),
+    cutNested: parseJsonObject('{"a":[1,[2,3'),
+    cutAfterEmptyObject: parseJsonObject('{"a":"x","b":{}'),
+    cutNumber: parseJsonObject('{"a":-1.5e3'),
+    bracketsInString: parseJsonObject('{"a":"brackets ] } inside'),
+    escapedQuotes: parseJsonObject('{"a":"esc \\"q\\"'),
+    proseBefore: parseJsonObject('Result: {"a":[1,2'),
+    fencedCut: parseJsonObject("```json\n{\"a\":[1,2\n```"),
+    rawNewlineCut: parseJsonObject('{"a":"line1\nline2'),
+    invalidEscapeCut: parseJsonObject('{"a":"bad \\x esc","b":2'),
+  }, {
+    cutString: { a: 1, b: "hel" },
+    cutArray: { a: [1, 2] },
+    cutAfterValue: { a: 1, b: 2 },
+    cutOuterObject: { a: { b: 1 } },
+    cutLiteral: { a: true, b: null },
+    cutNested: { a: [1, [2, 3]] },
+    cutAfterEmptyObject: { a: "x", b: {} },
+    cutNumber: { a: -1500 },
+    bracketsInString: { a: "brackets ] } inside" },
+    escapedQuotes: { a: "esc \"q\"" },
+    proseBefore: { a: [1, 2] },
+    fencedCut: { a: [1, 2] },
+    rawNewlineCut: { a: "line1\nline2" },
+    invalidEscapeCut: { a: "bad \\x esc", b: 2 },
+  })
+
+  // Ambiguous cuts stay null: completing them would invent content.
+  assert.deepStrictEqual({
+    partialLiteral: parseJsonObject('{"a":tru'),
+    partialNumber: parseJsonObject('{"a":1.'),
+    partialExponent: parseJsonObject('{"a":1e+'),
+    loneSign: parseJsonObject('{"a":-'),
+    trailingBackslash: parseJsonObject('{"a":"x\\'),
+    partialUnicode: parseJsonObject('{"a":"x\\u12'),
+    bareOpener: parseJsonObject("{"),
+    cutAfterOpener: parseJsonObject('{"a":['),
+    cutAfterComma: parseJsonObject('{"a":1,'),
+    cutAfterColon: parseJsonObject('{"a":'),
+    cutKey: parseJsonObject('{"a'),
+    mismatchedCloser: parseJsonObject('{"a":[1,2}'),
+    validUnchanged: parseJsonObject('{"a":"x } ]","b":[1,{"c":null}]}'),
+  }, {
+    partialLiteral: null,
+    partialNumber: null,
+    partialExponent: null,
+    loneSign: null,
+    trailingBackslash: null,
+    partialUnicode: null,
+    bareOpener: null,
+    cutAfterOpener: null,
+    cutAfterComma: null,
+    cutAfterColon: null,
+    cutKey: null,
+    mismatchedCloser: null,
+    validUnchanged: { a: "x } ]", b: [1, { c: null }] },
+  })
+})
+
 it.effect("parseJSONObjectFromText skips earlier non-JSON fenced blocks to parse a later json/json5 block (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const response = [
     "```",

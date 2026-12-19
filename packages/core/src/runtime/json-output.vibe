@@ -40,6 +40,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonTruncation(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonStringEscapes(repairJsonTruncation(text)),
+        extent,
+      )
   )
 }
 
@@ -73,6 +78,176 @@ function parseObjectCandidate<T extends object>(candidate: string, extent: Objec
     }
   }
   return null
+}
+
+// Conservative repair for model output cut off mid-object (token limit,
+// stream drop): appends only the closing quote/brackets the open structure
+// requires, never content characters. Refuses when the cut lands somewhere
+// ambiguous: inside an escape or \u sequence, mid-number ("1.", "1e", "-"),
+// on a partial literal ("tru"), right after an opener/comma/colon (closing
+// would invent an empty value), or on a mismatched closer. Balanced input
+// is returned unchanged, so valid JSON stays byte-identical.
+function repairJsonTruncation(raw: string): string {
+  const start = raw.indexOf("{")
+  if (start < 0) {
+    return raw
+  }
+  const closers: string[] = []
+  let inString = false
+  let escaped = false
+  let unicodeHexLeft = 0
+  let lastWasValue = false
+  let numberState = ""
+  let word = ""
+
+  const endNumber = () => {
+    if (numberState) {
+      lastWasValue = numberState === "int"
+        || numberState === "frac"
+        || numberState === "exp"
+      numberState = ""
+    }
+  }
+  const endWord = () => {
+    if (word) {
+      lastWasValue = word === "true" || word === "false" || word === "null"
+      word = ""
+    }
+  }
+
+  for (let index = start; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (inString) {
+      if (unicodeHexLeft > 0) {
+        if (
+          (char >= "0" && char <= "9")
+          || (char >= "a" && char <= "f")
+          || (char >= "A" && char <= "F")
+        ) {
+          unicodeHexLeft--
+          continue
+        }
+        // Malformed \u escape: the escape repair owns that defect, so
+        // rescan this char as ordinary string content.
+        unicodeHexLeft = 0
+      }
+      if (escaped) {
+        escaped = false
+        if (char === "u") {
+          unicodeHexLeft = 4
+        }
+        continue
+      }
+      if (char === "\\") {
+        escaped = true
+        continue
+      }
+      if (char === "\"") {
+        inString = false
+        lastWasValue = true
+      }
+      continue
+    }
+
+    if (char === " " || char === "\n" || char === "\r" || char === "\t") {
+      endNumber()
+      endWord()
+      continue
+    }
+    if (char === "\"") {
+      endNumber()
+      endWord()
+      inString = true
+      escaped = false
+      unicodeHexLeft = 0
+      continue
+    }
+    if (char === "{" || char === "[") {
+      endNumber()
+      endWord()
+      closers.push(char === "{" ? "}" : "]")
+      lastWasValue = false
+      continue
+    }
+    if (char === "}" || char === "]") {
+      endNumber()
+      endWord()
+      if (closers.pop() !== char) {
+        return raw
+      }
+      lastWasValue = true
+      continue
+    }
+    if (char === "," || char === ":") {
+      endNumber()
+      endWord()
+      lastWasValue = false
+      continue
+    }
+    if (numberState || char === "-" || (char >= "0" && char <= "9")) {
+      endWord()
+      if (!numberState) {
+        numberState = char === "-" ? "sign" : "int"
+        continue
+      }
+      if (char >= "0" && char <= "9") {
+        if (numberState === "sign" || numberState === "int") {
+          numberState = "int"
+        } else if (numberState === "dot") {
+          numberState = "frac"
+        } else if (numberState === "expStart" || numberState === "expSign") {
+          numberState = "exp"
+        } else if (numberState !== "frac" && numberState !== "exp") {
+          return raw
+        }
+        continue
+      }
+      if (char === ".") {
+        if (numberState !== "int") {
+          return raw
+        }
+        numberState = "dot"
+        continue
+      }
+      if (char === "e" || char === "E") {
+        if (numberState !== "int" && numberState !== "frac") {
+          return raw
+        }
+        numberState = "expStart"
+        continue
+      }
+      if (char === "+" || char === "-") {
+        if (numberState !== "expStart") {
+          return raw
+        }
+        numberState = "expSign"
+        continue
+      }
+      return raw
+    }
+    if ((char >= "a" && char <= "z") || (char >= "A" && char <= "Z")) {
+      endNumber()
+      word += char
+      continue
+    }
+    return raw
+  }
+
+  if (closers.length === 0) {
+    return raw
+  }
+  if (inString) {
+    if (escaped || unicodeHexLeft > 0) {
+      return raw
+    }
+    return `${raw}"${closers.reverse().join("")}`
+  }
+  endNumber()
+  endWord()
+  if (!lastWasValue) {
+    return raw
+  }
+  return `${raw}${closers.reverse().join("")}`
 }
 
 export function extractJsonObjects(raw: string): string[] {
