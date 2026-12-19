@@ -2813,3 +2813,33 @@ it.effect('A fallback grep with a negative or fractional context count answers a
   })
   try tryPromise(() => removeDir(root))
 })
+
+it.effect('A ripgrep search with a specified context side suppresses -C for the other side, and a fractional contextAround asks for no context (spec/codingTools/fileSession.md, "READ, WRITE, EDIT and FILE work on workspace files for an admin")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("coding-tools-rg-context-"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "a.ts"), "before1\nbefore2\nneedle\nafter1\nafter2\n"))
+  const env = try tryPromise(() => createTestRuntime({}))
+  const service = env.services.get(RIPGREP_SERVICE) as RipgrepService
+  const sandbox = { blockedPaths: [] as readonly string[], admit: async (_filePath: string) => true }
+  const afterOnly = try tryPromise(() => service.search(
+    { pattern: "needle", path: root, contextAround: 2, contextBefore: -1 }, "content", sandbox,
+  ))
+  const fractional = try tryPromise(() => service.search(
+    { pattern: "needle", path: root, contextAround: 1.5 }, "content", sandbox,
+  ))
+  try check(() => {
+    assert.strictEqual(afterOnly.ok, true)
+    if (afterOnly.ok) {
+      assert.match(afterOnly.stdout, /needle/)
+      assert.match(afterOnly.stdout, /after1/)
+      assert.match(afterOnly.stdout, /after2/)
+      assert.notMatch(afterOnly.stdout, /before/)
+    }
+    assert.strictEqual(fractional.ok, true)
+    if (fractional.ok) {
+      assert.match(fractional.stdout, /needle/)
+      assert.notMatch(fractional.stdout, /before|after/)
+    }
+  })
+  try tryPromise(() => env.stopAll())
+  try tryPromise(() => removeDir(root))
+})
