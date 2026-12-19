@@ -195,6 +195,31 @@ it.effect(`Persist, reload, isolate owners, and reject corrupt data via makeData
   })
 })
 
+it.effect(`Resolve an uppercase T-N reference like the rendered t-N one (spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy")`, effect () => {
+  const runtime = makeRuntime("owner-upper")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+
+  try tryPromise(async () => {
+    const created = await todosAction.handler(runtime, msg(10, "add milk"), undefined, {
+      parameters: { action: "create", content: "Buy oat milk" },
+    })
+    assert.isTrue(created?.success)
+
+    const completed = await todosAction.handler(runtime, msg(11, "done"), undefined, {
+      parameters: { action: "complete", target: "T-1" },
+    })
+    assert.isTrue(completed?.success)
+    assert.include(completed?.text ?? "", "now completed")
+  })
+})
+
 it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos.md, "A change by text applies only when exactly one item matches")`, effect () => {
   try Effect.try(() => {
     assert.strictEqual(normalizeTodoText("Learn C"), "learn c")
