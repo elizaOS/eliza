@@ -78,12 +78,40 @@ function actionName(serverId: string, toolName: string, taken: Set<string>): str
   return name
 }
 
-function toolText(result: SchemaNode): string {
-  const text = (Array.isArray(result.content) ? result.content : [])
-    .flatMap((part) => isSchemaNode(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : [])
-    .join("\n")
-  if (text !== "" || result.structuredContent === undefined) return text
-  return JSON.stringify(result.structuredContent) ?? ""
+export function toolText(result: SchemaNode): string {
+  // Render every content block the server returned, not only text parts:
+  // an image/audio/resource-only success must not report blank success, and
+  // a mixed result must name the non-text blocks alongside the text.
+  const parts: string[] = []
+  for (const part of Array.isArray(result.content) ? result.content : []) {
+    if (!isSchemaNode(part)) continue
+    if (part.type === "text" && typeof part.text === "string") {
+      parts.push(part.text)
+    } else if (part.type === "image" || part.type === "audio") {
+      parts.push(`[${part.type} ${typeof part.mimeType === "string" ? part.mimeType : "unknown"}]`)
+    } else if (part.type === "resource_link") {
+      const label = [part.name, part.uri].filter((value, index, all): value is string =>
+        typeof value === "string" && value !== "" && all.indexOf(value) === index).join(" ")
+      parts.push(label === "" ? "[resource_link]" : `[resource ${label}]`)
+    } else if (part.type === "resource" && isSchemaNode(part.resource)) {
+      if (typeof part.resource.text === "string") {
+        parts.push(part.resource.text)
+      } else {
+        const label = [part.resource.uri, part.resource.mimeType].filter((value): value is string =>
+          typeof value === "string" && value !== "").join(" ")
+        parts.push(label === "" ? "[resource]" : `[resource ${label}]`)
+      }
+    } else if (typeof part.type === "string" && part.type !== "") {
+      parts.push(`[${part.type} content]`)
+    }
+  }
+  const text = parts.join("\n")
+  if (text !== "" && result.isError !== true) return text
+  if (result.structuredContent !== undefined) {
+    const structured = JSON.stringify(result.structuredContent) ?? ""
+    return text === "" ? structured : `${text}\n${structured}`
+  }
+  return text
 }
 
 effect function toolResult(server: McpServer, toolName: string, parameters: Readonly<Record<string, unknown>>) {
