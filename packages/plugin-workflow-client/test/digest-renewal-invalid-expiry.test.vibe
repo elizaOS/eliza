@@ -1,0 +1,28 @@
+// spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"
+import { assert, describe, it } from "@effect/vitest"
+import { digestRenewals, type DigestLoop, type DigestSource } from "../src/digests/inbox.vibe"
+
+const now = Date.UTC(2026, 11, 19, 3, 0)
+const source = (expiresAt: string): DigestSource => ({
+  id: "s1", revision: "a".repeat(64), kind: "notes", label: "Notes",
+  observedAt: "2026-12-19T00:00:00.000Z", expiresAt, revoked: false,
+})
+const loop: DigestLoop = {
+  id: "l1", versionId: "v1", name: "Morning", active: true, removed: false,
+  spec: {
+    version: 1, template: "morning", sourceId: "s1", sourceRevision: "a".repeat(64),
+    timeZone: "UTC", localTime: "07:30", enabled: true,
+  },
+}
+
+describe("digestRenewals", () => {
+  it("asks for renewal when the source expiry cannot be read", () => {
+    const renewals = digestRenewals([source("not-a-date")], [loop], now)
+    assert.strictEqual(renewals.length, 1)
+    assert.strictEqual(renewals[0]?.state, "expired")
+    assert.deepStrictEqual(
+      digestRenewals([source("2027-01-19T00:00:00.000Z")], [loop], now),
+      [],
+    )
+  })
+})
