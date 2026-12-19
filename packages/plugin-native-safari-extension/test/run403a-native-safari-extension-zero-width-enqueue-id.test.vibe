@@ -16,9 +16,18 @@ describe("safari zero-width enqueue id", () => {
       id: "safari-\u2066action-1", kind: "navigate", targetDomain: "example.com",
       reason: "Open the example page", approvedByOwner: false,
     } as never, port as never)
+    const invisibleReply = {
+      ...port,
+      enqueueAction: async (input: { id: string }) => { asked.push(input.id); return { ok: true, id: "\u200b\u2066" } },
+    }
+    const fallback = try proposeManagedSafariAction({
+      id: "safari-action-2", kind: "navigate", targetDomain: "example.com",
+      reason: "Open the example page", approvedByOwner: false,
+    } as never, invisibleReply as never)
     try Effect.try(() => {
       assert.strictEqual(queued.id, "safari-action-1")
-      assert.deepStrictEqual(asked, ["safari-action-1"])
+      assert.strictEqual(fallback.id, "safari-action-2")
+      assert.deepStrictEqual(asked, ["safari-action-1", "safari-action-2"])
     })
   })
 })
