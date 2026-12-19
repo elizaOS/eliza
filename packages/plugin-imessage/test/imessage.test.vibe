@@ -675,6 +675,8 @@ async function runDeliverySecurityJourney(): Promise<void> {
     assert.isTrue(isPhoneNumber("+1 (555) 123-4567"))
     assert.isTrue(isEmail("Alice@Example.com"))
     assert.isTrue(isAllowlistedHandle(["1 (555) 123-4567"], "+15551234567"))
+    assert.isFalse(isAllowlistedHandle(["+1 (555) 123-4567"], "agent-15551234567"))
+    assert.isFalse(isAllowlistedHandle(["agent-15551234567"], "+15551234567"))
     assert.strictEqual(normalizeContactHandle("Alice@Example.com"), "alice@example.com")
     assert.strictEqual(resolveHeartbeatIntervalMs(undefined), 60_000)
     assert.strictEqual(resolveBackfillRows("10"), 10)
