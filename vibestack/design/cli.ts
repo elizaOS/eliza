@@ -10,11 +10,11 @@ const directory = process.cwd()
 const [command, ...rest] = process.argv.slice(2)
 const file = rest.find((word) => !word.startsWith("--"))
 try {
-  if (command === "build") buildTokenProject(directory)
-  else if (command === "check") {
+  if (command === "build" && rest.length === 0) buildTokenProject(directory)
+  else if (command === "check" && rest.length === 0) {
     const issues = checkTokenProject(directory)
     if (issues.length) throw new Error(issues.join("\n"))
-  } else if (command === "apply" && file) {
+  } else if (command === "apply" && file && (rest.length === 1 || (rest.length === 2 && rest.includes("--write")))) {
     const { tokens, diff } = applyChanges(loadTokens(directory), JSON.parse(read(file)))
     console.log(diff)
     if (rest.includes("--write")) {
