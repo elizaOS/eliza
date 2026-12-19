@@ -1,0 +1,82 @@
+// spec/telegram/index.md, "The effective Telegram allowlist can deny all chats, and DMs default to pairing when no list is set"; spec/telegram/index.md, "An admitted command keeps its sender and a reply stays in its account, chat and topic"
+import type { TelegramChatList, TelegramDmPolicy } from "../gen/telegram.effect.vibe"
+
+function foldConfigWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'/.+!?]+/gu, "")
+}
+
+// One table for every word a switch setting is written with: the canonical
+// spellings (true/false, 1/0, yes/no) and the plain names for each side
+// (on/off, enable/disable, enabled/disabled, activate/deactivate,
+// active/inactive). A word that names neither side reads as off, as before.
+const SWITCH_WORDS: Readonly<Record<string, boolean>> = {
+  "1": true, true: true, yes: true, on: true,
+  enable: true, enabled: true, activate: true, activated: true, active: true,
+  "0": false, false: false, no: false, off: false,
+  disable: false, disabled: false, deactivate: false, deactivated: false, inactive: false,
+}
+
+export function readTelegramSwitch(value: unknown): boolean {
+  if (typeof value === "boolean") return value
+  if (typeof value !== "string") return false
+  const folded = foldConfigWord(value)
+  return folded.length > 0 && Object.hasOwn(SWITCH_WORDS, folded) && SWITCH_WORDS[folded]
+}
+
+// One table for every word the DM policy setting is written with. The open
+// policy is read only as itself, so no spelling widens who may DM the bot;
+// the plain names belong to the narrower policies (pair, whitelist, and
+// off/closed/none for disabled). A word naming no policy keeps the pairing
+// default, as before.
+const DM_POLICY_WORDS: Readonly<Record<string, TelegramDmPolicy>> = {
+  open: "TelegramOpen",
+  pairing: "TelegramPairing", pair: "TelegramPairing",
+  allowlist: "TelegramAllowlist", whitelist: "TelegramAllowlist",
+  disabled: "TelegramDisabled", disable: "TelegramDisabled",
+  off: "TelegramDisabled", closed: "TelegramDisabled", none: "TelegramDisabled",
+}
+
+export function readTelegramDmPolicy(value: unknown): TelegramDmPolicy {
+  if (typeof value !== "string") return "TelegramPairing"
+  const folded = foldConfigWord(value)
+  return folded.length > 0 && Object.hasOwn(DM_POLICY_WORDS, folded)
+    ? DM_POLICY_WORDS[folded]
+    : "TelegramPairing"
+}
+
+// The allowed-chats setting names its chats as a JSON list of id strings, as
+// before, or as the ids themselves separated by commas, semicolons or
+// spaces. Every id must still be a whole decimal chat id; anything else is
+// the malformed list that denies all, and no list at all stays no list.
+export function readTelegramChatList(input: unknown): TelegramChatList {
+  if (input === undefined || input === null) return { tag: "TelegramNoList" }
+  const configured = (chats: Array<string>): TelegramChatList =>
+    chats.every(chat => /^-?\d+$/.test(chat))
+      ? { tag: "TelegramConfigured", chats: [...new Set(chats)] }
+      : { tag: "TelegramInvalidList" }
+  if (Array.isArray(input)) {
+    return input.every(chat => typeof chat === "string")
+      ? configured(input.map(chat => chat.trim()))
+      : { tag: "TelegramInvalidList" }
+  }
+  if (typeof input !== "string") return { tag: "TelegramInvalidList" }
+  const text = input.trim()
+  if (text === "") return { tag: "TelegramNoList" }
+  if (text.startsWith("[")) {
+    try {
+      const value: unknown = JSON.parse(text)
+      return Array.isArray(value) && value.every(chat => typeof chat === "string")
+        ? configured(value.map(chat => chat.trim()))
+        : { tag: "TelegramInvalidList" }
+    } catch { return { tag: "TelegramInvalidList" } }
+  }
+  return configured(text.split(/[\s,;]+/u).filter(part => part !== ""))
+}
+
+// The API root setting names an http or https origin; the scheme is read
+// however it is cased and past padding, and anything else names no root.
+export function readTelegramApiRoot(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const text = value.trim()
+  return /^https?:\/\//iu.test(text) ? text : undefined
+}
