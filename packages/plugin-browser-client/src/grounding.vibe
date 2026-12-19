@@ -567,9 +567,11 @@ function typedSpelling(userText: string, proposedQuery: string): string | undefi
   const needle = sameLength ? query.toLowerCase() : query
   const edge = /[\p{L}\p{N}]/u
   for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + 1)) {
-    const before = text.slice(0, at).slice(-1)
-    const after = text.slice(at + query.length, at + query.length + 1)
-    if (!(edge.test(before) && edge.test(query[0] ?? "")) && !(edge.test(after) && edge.test(query[query.length - 1] ?? ""))) {
+    const before = Array.from(text.slice(0, at)).at(-1) ?? ""
+    const afterAt = at + query.length
+    const after = afterAt < text.length ? String.fromCodePoint(text.codePointAt(afterAt) ?? 0) : ""
+    const queryPoints = Array.from(query)
+    if (!(edge.test(before) && edge.test(queryPoints[0] ?? "")) && !(edge.test(after) && edge.test(queryPoints.at(-1) ?? ""))) {
       return text.slice(at, at + query.length)
     }
   }

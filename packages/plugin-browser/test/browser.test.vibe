@@ -42,6 +42,10 @@ it.effect('Open only a destination the owner wrote in this message, spelled as w
     groundBrowserSearchQuery("find me cheap   flights", "Cheap flights"),
     groundBrowserSearchQuery("find me cheapflights", "cheap"),
     typedBrowserWords("find me cheapflights", "cheap"),
+    typedBrowserWords("find \u{10348}cheap", "cheap"),
+    typedBrowserWords("find cheap\u{10348}", "cheap"),
+    typedBrowserWords("find x\u{10348}cheap", "\u{10348}cheap"),
+    typedBrowserWords("find \u{10348}cheap flights", "\u{10348}cheap"),
     groundBrowserSearchQuery("find me cheap flights", " "),
   ]
   try Effect.try(() => {
@@ -58,7 +62,7 @@ it.effect('Open only a destination the owner wrote in this message, spelled as w
       [undefined, world], [undefined, world], [undefined, world], [undefined, "https://example.com/path"], [undefined, "https://example.com/"], [undefined, "https://example.com/"],
     ])
     assert.deepStrictEqual(unmarked, [world, "https://example.com/a", "https://reddit.com/", "https://example.com/a", "https://example.com/", "https://example.com/"])
-    assert.deepStrictEqual(searched, ["cheap flights", "cheap flights", "cheap", undefined, undefined])
+    assert.deepStrictEqual(searched, ["cheap flights", "cheap flights", "cheap", undefined, undefined, undefined, undefined, "\u{10348}cheap", undefined])
     assert.isTrue(browserSearchQueryMatches("\"Cheap Flights\"", searched[0]))
     assert.isTrue(browserDestinationMatches({ type: "browser_navigate", url: "example.com" }, direct[0]))
     assert.isFalse(browserDestinationMatches({ type: "browser_search", url: "example.com" }, direct[0]))
