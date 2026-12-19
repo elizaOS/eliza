@@ -602,6 +602,7 @@ export class XService extends Service {
 
   private readonly handles = new Map<string, XAccountHandle>()
   private readonly engageBarriers = new Map<string, "engaged" | "indeterminate">()
+  private readonly engageInFlight = new Set<string>()
   private readonly engageTargetSeq = new Map<string, number>()
   private nextEngageSeq = 0
   private readonly customFetch?: typeof globalThis.fetch
@@ -1050,15 +1051,27 @@ export class XService extends Service {
     const cacheBarrierKey = `twitter/${handle.accountId}/engage_barrier/${params.verb}/${params.targetId}`
     const engageKey = `${handle.accountId}:${params.verb}`
     if (isIdempotentEngage) {
+      if (this.engageInFlight.has(barrierKey)) {
+        return { ok: true, alreadyEngaged: true }
+      }
+      this.engageInFlight.add(barrierKey)
       const memBarrier = this.engageBarriers.get(barrierKey)
-      const durableBarrier =
-        memBarrier ?? (await this.runtime.getCache<string>(cacheBarrierKey))
+      let durableBarrier: string | undefined
+      try {
+        durableBarrier =
+          memBarrier ?? (await this.runtime.getCache<string>(cacheBarrierKey))
+      } catch (error) {
+        this.engageInFlight.delete(barrierKey)
+        throw error
+      }
       if (durableBarrier === "engaged" || durableBarrier === "indeterminate") {
         this.engageBarriers.set(barrierKey, durableBarrier)
+        this.engageInFlight.delete(barrierKey)
         return { ok: true, alreadyEngaged: true }
       }
     }
     if (decision === "XPreviewWrite") {
+      this.engageInFlight.delete(barrierKey)
       return { ok: true, dryRun: true }
     }
     let seqId = this.engageTargetSeq.get(barrierKey)
@@ -1067,7 +1080,13 @@ export class XService extends Service {
       seqId = this.nextEngageSeq
       this.engageTargetSeq.set(barrierKey, seqId)
     }
-    const profile = await ensureHandleProfile(handle)
+    let profile: Awaited<ReturnType<typeof ensureHandleProfile>>
+    try {
+      profile = await ensureHandleProfile(handle)
+    } catch (error) {
+      this.engageInFlight.delete(barrierKey)
+      throw error
+    }
     try {
       switch (params.verb) {
         case "like":
@@ -1094,8 +1113,10 @@ export class XService extends Service {
         await this.runtime.setCache(cacheBarrierKey, "engaged")
         this.engagementMachine.step(engageKey, { type: "engageAccepted", tweetId: seqId })
       }
+      this.engageInFlight.delete(barrierKey)
       return { ok: true }
     } catch (error) {
+      this.engageInFlight.delete(barrierKey)
       if (isIdempotentEngage) {
         this.engageBarriers.set(barrierKey, "indeterminate")
         await this.runtime.setCache(cacheBarrierKey, "indeterminate")
