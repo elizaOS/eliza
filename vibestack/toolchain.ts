@@ -29,10 +29,10 @@ export function decodeStamps(value: unknown): [string, string][] | undefined {
   if (!Array.isArray(value)) return undefined;
   const out: [string, string][] = [];
   for (const group of value) {
-    if (!Array.isArray(group) || group.length !== 2 || typeof group[0] !== "string" || !Array.isArray(group[1])) return undefined;
+    if (!Array.isArray(group) || group.length !== 2 || typeof group[0] !== "string" || !group[0] || !Array.isArray(group[1])) return undefined;
     const [dir, entries] = group;
     for (const item of entries) {
-      if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== "string" || typeof item[1] !== "string") return undefined;
+      if (!Array.isArray(item) || item.length !== 2 || typeof item[0] !== "string" || !item[0] || typeof item[1] !== "string") return undefined;
       out.push([path.join(dir, item[0]), item[1]]);
     }
   }
