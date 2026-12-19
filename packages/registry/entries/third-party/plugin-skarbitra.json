@@ -1,0 +1,17 @@
+{
+  "name": "plugin-skarbitra",
+  "npm": "plugin-skarbitra",
+  "repository": "https://github.com/Stayfinmatch/plugin-skarbitra",
+  "description": "Non-custodial Polymarket CLOB V2 trader (Verified Builder SKArbitra), 5m/15m crypto momentum & Dutch-book sniper, 24/7 stop-loss guard, and Solana Token-2022 / EVM anti-rug swap plugin.",
+  "version": "1.0.1",
+  "author": "Stayfinmatch",
+  "homepage": "https://skdatalabs.com/arbitrage",
+  "license": "MIT",
+  "tags": [
+    "polymarket",
+    "solana",
+    "pumpfun",
+    "defi",
+    "trading"
+  ]
+}
