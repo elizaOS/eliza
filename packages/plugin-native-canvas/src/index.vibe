@@ -108,6 +108,9 @@ export effect function snapshotCanvas(input: { frame: CanvasFrame; canvasId: str
   if (options?.maxWidth !== undefined && (!Number.isSafeInteger(options.maxWidth) || !validCanvasSize(options.maxWidth, frame.heightPx))) {
     throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
   }
+  if (options?.quality !== undefined && (!Number.isFinite(options.quality) || options.quality < 0 || options.quality > 100)) {
+    throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
+  }
   return try nativeReply("ElizaCanvas", "snapshot", SnapshotReply, () => port.snapshot(options))
 }
 

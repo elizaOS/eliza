@@ -1,0 +1,33 @@
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+import { assert, it } from "@effect/vitest"
+import {
+  CanvasOperationRefused,
+  snapshotCanvas,
+  type CanvasFrame,
+  type CanvasPlugin,
+} from "../src/index.vibe"
+
+it.effect("a snapshot quality that cannot hold is refused before the native bridge is asked", () => effect {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: false, touchEnabled: true }
+  let asked = 0
+  const port = {
+    snapshot: async () => {
+      asked += 1
+      return { base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" as const }
+    },
+  } as unknown as CanvasPlugin
+
+  const refused = (quality: number) =>
+    snapshotCanvas({ frame, canvasId: "drawing", options: { quality } }, port)
+      catch (error) => error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+
+  assert.strictEqual(try refused(Number.NaN), "ReadCanvasPixels")
+  assert.strictEqual(try refused(Number.POSITIVE_INFINITY), "ReadCanvasPixels")
+  assert.strictEqual(try refused(-1), "ReadCanvasPixels")
+  assert.strictEqual(try refused(101), "ReadCanvasPixels")
+  assert.strictEqual(asked, 0)
+
+  const snap = try snapshotCanvas({ frame, canvasId: "drawing", options: { quality: 0.8 } }, port)
+  assert.strictEqual(snap.width, 800)
+  assert.strictEqual(asked, 1)
+})
