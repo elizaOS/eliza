@@ -2,7 +2,7 @@
 import type { ActionParameterSchema } from "@elizaos/core"
 import { bindsIdentity, filesCardNotice, formAdmitted, type FilesCardNotice, type FilesForm, type FilesKind } from "../gen/files__shownTargets.effect.vibe"
 import { baseName, filterLabel, FilesFilterOperation, validName, validPath, type FilesFilter } from "./storage/model.vibe"
-import { FILTER_KINDS, readFilesOperationType, withCanonicalFilesWords, type FilesOperationType } from "./words.vibe"
+import { FILES_OPERATION_TYPES, FILTER_KINDS, withCanonicalFilesWords, type FilesOperationType } from "./words.vibe"
 
 export { FILES_OPERATION_TYPES, type FilesOperationType } from "./words.vibe"
 
@@ -56,8 +56,15 @@ function normalized(op: FilesAgentOperation): FilesAgentOperation {
   }
 }
 
+// Exact only, so the predicate's promise holds: a value this admits
+// already carries a canonical type a caller may key or switch on. A
+// variant spelling ("Files_Trash", "filesTrash") is refused here and
+// enters only through decodeFilesOperation, which canonicalises the
+// type before decoding.
 export function isFilesOperation(value: unknown): value is { readonly type: FilesOperationType } {
-  return typeof value === "object" && value !== null && "type" in value && readFilesOperationType(value.type) !== null
+  return typeof value === "object" && value !== null && "type" in value
+    && typeof value.type === "string"
+    && (FILES_OPERATION_TYPES as readonly string[]).includes(value.type)
 }
 
 export effect function decodeFilesOperation(input: unknown): FilesAgentOperation!FilesOperationRefused {
