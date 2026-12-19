@@ -471,3 +471,40 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
     })
   })
 })
+
+describe("Knowledge share route audience (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\")", () => {
+  it.effect("Refuses a shared scope with no audience instead of clearing the existing audience", () => effect {
+    const { runtime } = knowledgeRuntime()
+    const plugin = createKnowledgePlugin()
+    try promise(() => Promise.resolve(plugin.init?.({}, runtime)))
+    const ownerId = "00000000-0000-4000-8000-0000000000aa"
+    const teammateId = "00000000-0000-4000-8000-0000000000cc"
+    const ingestRoute = plugin.routes.find((r) => r.method === "POST" && r.path === "/api/knowledge/documents")
+    const shareRoute = plugin.routes.find((r) => r.method === "PATCH" && r.path === "/api/knowledge/documents/{docId}/share")
+    const searchRoute = plugin.routes.find((r) => r.method === "POST" && r.path === "/api/knowledge/search")
+    const created = try promise(() => ingestRoute!.handler({
+      principalId: ownerId,
+      parameters: new Map(),
+      query: new Map(),
+      body: { docId: "shared-doc", title: "Shared", content: "quantum handbook", scope: "SharedDocument", audience: [teammateId] },
+    }))
+    const refusedShare = try promise(() => shareRoute!.handler({
+      principalId: ownerId,
+      parameters: new Map([["docId", "shared-doc"]]),
+      query: new Map(),
+      body: { scope: "SharedDocument" },
+    }))
+    const searched = try promise(() => searchRoute!.handler({
+      principalId: teammateId,
+      parameters: new Map(),
+      query: new Map(),
+      body: { query: "quantum", limit: 3 },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(created.status, 201)
+      assert.strictEqual(refusedShare.status, 400)
+      assert.strictEqual(searched.status, 200)
+      assert.include(JSON.stringify(searched.body), "shared-doc")
+    })
+  })
+})
