@@ -72,9 +72,9 @@ function isPureTsFamilyOwner(ownerCfg: ResolvedOwnerConfig): boolean {
   return ownerCfg.targets.every((lang) => lang === "vibelang" || lang === "ts" || lang === "specs-only");
 }
 
-function isRootTsArtifact(genRoot: string, file: string): boolean {
-  if (path.dirname(file) !== genRoot) return false;
-  const base = path.basename(file);
+export function isRootTsArtifact(genRoot: string, file: string): boolean {
+  if (path.resolve(path.dirname(file)) !== path.resolve(genRoot)) return false;
+  const base = path.basename(file).toLowerCase();
   return base === "package.json" || base.endsWith(".ts") || base.endsWith(".vibe");
 }
 
