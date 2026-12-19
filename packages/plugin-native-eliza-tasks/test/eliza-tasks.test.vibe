@@ -204,3 +204,67 @@ it.effect('A failed or refused platform cancellation keeps both wake slots pendi
     })
   }
 })
+
+it.effect('A cancel issued while a schedule is still with the platform waits for that schedule instead of reporting no slots and leaving the wake pending (spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests")', effect () => {
+  let releaseSchedule = () => {}
+  const gate = new Promise<void>((resolve) => { releaseSchedule = resolve })
+  let cancelCalls = 0
+  const port: ElizaTasksPlugin = {
+    async scheduleNext() {
+      await gate
+      return {
+        scheduled: true,
+        identifier: "ai.eliza.tasks.refresh",
+        earliestBeginAtMs: 2_000,
+        reason: null,
+        processingScheduled: true,
+        processingReason: null,
+      }
+    },
+    async getStatus() {
+      return {
+        supported: true,
+        platform: "ios",
+        refreshScheduled: true,
+        processingScheduled: true,
+        lastWakeFiredAtMs: null,
+        lastWakeKind: null,
+        reason: null,
+      }
+    },
+    async cancelAll() {
+      cancelCalls += 1
+      return { cancelled: true }
+    },
+    async addListener() {
+      return { remove: async () => undefined }
+    },
+    async removeAllListeners() {},
+  }
+
+  provide elizaTasksMachine() {
+    const scheduling = try Effect.forkChild(scheduleTaskWake({ earliestBeginSec: 15, alsoProcessing: true }, port))
+    try Effect.yieldNow
+    try Effect.yieldNow
+    const cancelling = try Effect.forkChild(cancelTaskWakes(port))
+    try Effect.yieldNow
+    try Effect.yieldNow
+    try Effect.try(() => releaseSchedule())
+    const scheduled = try Fiber.join(scheduling)
+    const cancelled = try Fiber.join(cancelling)
+    const finalState = try currentTaskSchedule()
+    try equal({
+      scheduledRefreshPositive: scheduled.schedule.refreshAt > 0,
+      cancelledFlag: cancelled.cancelled,
+      cancelCalls,
+      finalRefreshAt: finalState.refreshAt,
+      finalProcessingAt: finalState.processingAt,
+    }, {
+      scheduledRefreshPositive: true,
+      cancelledFlag: true,
+      cancelCalls: 1,
+      finalRefreshAt: 0,
+      finalProcessingAt: 0,
+    })
+  }
+})
