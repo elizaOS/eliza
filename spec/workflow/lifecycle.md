@@ -174,7 +174,13 @@ supplied as the answer to a partial match, counts only for that exact
 change and the same kind, ID, name and revision, in that conversation,
 within ten minutes of the question. A yes that also says no, not, don't,
 cancel, stop, wait or never, or that runs past eight words, is not one.
-When the Workflow action receives a refusal, it forgets the question even
+A refusal that opens the owner's words, such as nope, nah, wait, hold on,
+never mind or forget it, is a refusal even when it also names the
+workflow. Stop or cancel opening a request is how the owner asks to
+switch a workflow off or cancel it, not a refusal of a change, and wait
+or hold on used as content later in a request, such as adding a wait
+step or renaming a workflow to Wait List, is not a refusal either. When
+the Workflow action receives a refusal, it forgets the question even
 if the reply names the workflow. A yes without a question changes nothing.
 A confirmation answer that fails to match leaves the question as it was.
 Only a new request offers a different change. An accepted answer uses the
