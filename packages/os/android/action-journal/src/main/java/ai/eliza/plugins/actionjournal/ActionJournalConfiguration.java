@@ -1,9 +1,9 @@
 package ai.eliza.plugins.actionjournal;
 
 /**
- * Migration-sensitive journal identity and bounds. The namespace prefixes every storage slot
- * ({@code <namespace>:<scope>:index} and {@code <namespace>:<scope>:entry:<proposalId>}), so a host
- * adopting this module must keep its existing namespace. No request can override it.
+ * Stable journal identity and bounds. The namespace prefixes every storage slot
+ * ({@code <namespace>:<scope>:index} and {@code <namespace>:<scope>:entry:<proposalId>}).
+ * No request can override it.
  */
 public final class ActionJournalConfiguration {
  public final String namespace;

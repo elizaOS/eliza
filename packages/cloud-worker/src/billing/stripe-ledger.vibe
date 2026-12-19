@@ -38,16 +38,16 @@ effect function savePeriod(tx: Tx, org: string, key: string, period: Period, eve
 }
 
 export effect function existingRenewalPeriod(tx: Tx, organizationId: string, invoiceId: string, environment?: CloudEnvironment) {
-  const legacyKey = "invoice/" + invoiceId
+  const unscopedKey = "invoice/" + invoiceId
   const rows = try tx.query(
     `SELECT key,state FROM allowance_periods WHERE organization_id=$1
       AND (key=$2 OR key=$4 OR ($4::text IS NULL AND starts_with(key,'renewal/') AND split_part(key,'/',3)=$3 AND split_part(key,'/',4)=''))
       ORDER BY key FOR UPDATE`,
-    [organizationId, legacyKey, invoiceId, environment === undefined ? null : renewalKey(environment, invoiceId)]
+    [organizationId, unscopedKey, invoiceId, environment === undefined ? null : renewalKey(environment, invoiceId)]
   )
   if (rows.length === 0) return undefined
   const key = toText(rows[0]?.key)
-  if (key === undefined || rows.length !== 1) throw new InvalidAllowancePeriod({ key: legacyKey })
+  if (key === undefined || rows.length !== 1) throw new InvalidAllowancePeriod({ key: unscopedKey })
   const period = decodeAllowancePeriod(rows[0]?.state) catch effect () => { throw new InvalidAllowancePeriod({ key }) }
   if (period.source.tag !== "RenewalInvoice" || period.source.invoiceId !== invoiceId) throw new InvalidAllowancePeriod({ key })
   return { key, period }

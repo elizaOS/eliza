@@ -697,6 +697,7 @@ it.live("Write durable JSON and log files on disk (spec/core/atomicPublication.m
     console.log(JSON.stringify({ receipts: [await queued, synced].map((list) => list.map((receipt) => receipt === undefined ? "undefined" : receipt)), overlapped }))
   `
   const overlapRun = try host(() => runNode({ script: overlapScript, args: [state, dir], vibe: true }))
+  try Effect.try(() => assert.strictEqual(overlapRun.status, 0, `Atomic writer exited with ${overlapRun.signal ?? overlapRun.status}: ${overlapRun.stderr}`))
   const overlap = try Effect.try(() => JSON.parse(overlapRun.stdout.trim().split("\n").at(-1) ?? "") as { receipts: unknown[][]; overlapped: boolean[] })
   const finalState = try host(() => readJsonFile<{ index: number; big: string }>(state))
   try Effect.try(() => assert.deepStrictEqual(overlap.overlapped, Array.from({ length: 10 }, () => true)))

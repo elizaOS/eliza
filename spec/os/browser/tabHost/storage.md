@@ -127,13 +127,13 @@ pure def lawSnapshotOffersAtMostEightNormalTabs(rows: List[SavedTab], row: Saved
 
 ### A native save can carry the exact normal tab membership in the same record
 
-The version-one membership records the normal tab numbers, their selection,
+The membership records the normal tab numbers, their selection,
 and the last issued number. A normal tab without an address has a number in
 the membership and no address row. A private tab contributes no member,
 address row, or selection. Every address row the native codec keeps must
-name a member by its canonical tab number. Decode and check the whole
-record before sealing it or choosing which of its tabs to restore. An
-older record without membership is still readable.
+name a member by its tab number. Decode and check the whole
+record before sealing it or choosing which of its tabs to restore. A
+record without membership is still readable.
 
 ```quint
 type NormalTabs = { members: Set[int], chosen: int, issued: int }
@@ -239,16 +239,16 @@ holds more than 100 addresses, an address that is not a bookmark address,
 or one address twice, is damaged: every later read and change is refused
 and the record stays as it is. The addresses keep their installed sealed
 format. Optional sealed titles name the exact sealed address record they
-describe, in the same order. An earlier build can still open the addresses.
-After an earlier build writes a new sealed address record, old titles are
+describe, in the same order. An address-only reader can still open the addresses.
+After an address-only write produces a new sealed address record, mismatched titles are
 ignored. Titles in a matching record must be well formed. A title record
-that cannot be opened makes the list damaged. Earlier records can also
+that cannot be opened makes the list damaged. Stored records can also
 contain titles beside their addresses in the same sealed list. A read keeps
 those titles. The next successful change writes the address-only format
 with separate sealed titles.
 
 ```quint
-type BookmarkTitles = NoTitles | OlderTitles | DamagedTitles | CurrentTitles({ names: List[BookmarkName] })
+type BookmarkTitles = NoTitles | StoredTitles | DamagedTitles | CurrentTitles({ names: List[BookmarkName] })
 type BookmarkRecord = { readable: bool, urls: List[WebAddress], titles: BookmarkTitles }
 pure val maxBookmarks = 100
 pure val maxBookmarkTitleUnits = 300
@@ -279,14 +279,14 @@ pure val exampleBookmarkTitle: BookmarkName = BookmarkTitle({ text: "Example", u
 pure val foundValues = Set({ readable: true, urls: List(), titles: NoTitles }, { readable: false, urls: List(), titles: NoTitles },
   { readable: true, urls: List(secureAddress, secureAddress), titles: NoTitles },
   { readable: true, urls: List({ ...secureAddress, scheme: HttpScheme }), titles: NoTitles },
-  { readable: true, urls: List(secureAddress), titles: OlderTitles },
+  { readable: true, urls: List(secureAddress), titles: StoredTitles },
   { readable: true, urls: List(secureAddress), titles: DamagedTitles },
   { readable: true, urls: List(secureAddress), titles: CurrentTitles({ names: List(exampleBookmarkTitle) }) })
 pure def stepDamagedBookmarksStayDamaged(before: NativeBrowserStore, after: NativeBrowserStore): bool =
   before.bookmarks == BookmarksDamaged implies after.bookmarks == BookmarksDamaged
 pure def sometimesBookmarksDamaged(s: NativeBrowserStore): bool = s.bookmarks == BookmarksDamaged
-pure def lawAnOlderAddressWriteDoesNotRecoverOldTitles(found: BookmarkRecord): bool =
-  found.titles == OlderTitles implies storedBookmarkEntries(found).every(entry => entry.title == Untitled)
+pure def lawAnAddressOnlyWriteDoesNotRecoverStaleTitles(found: BookmarkRecord): bool =
+  found.titles == StoredTitles implies storedBookmarkEntries(found).every(entry => entry.title == Untitled)
 ```
 
 ### A bookmark change moves its address to the front or removes it, keeps at most 100, and is kept only when its commit succeeded

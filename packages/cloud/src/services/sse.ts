@@ -100,7 +100,7 @@ export function feed(s: Segmenter, chunk: number[]): Fed {
     const b = chunk[i]
     if (!s.terminal && (b === 10 || b === 13)) {
       const r = pushByte({ line: line, cr: cr, data: data, hasData: hasData, terminal: false }, b)
-      line = r.segmenter.line
+      line = r.segmenter.line.slice()
       cr = r.segmenter.cr
       data = r.segmenter.data
       hasData = r.segmenter.hasData

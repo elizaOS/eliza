@@ -19,21 +19,21 @@ the symbol its chain gave when it was asked, the recipient and the amount
 in the asset's own units. Before asking the desk, the shell chooses the original account for an omitted
 sender and verifies that an explicitly requested sender is held by the
 wallet, sending the resolved non-empty address; the desk model accepts both a
-resolved address and the legacy `PrimaryAccount` form.
-Earlier requests that kept no address still refer to the immutable original
-account. Earlier requests that kept no chain can only be declined. A request's number
+resolved address and the `PrimaryAccount` form.
+Stored requests that kept no address refer to the immutable original
+account. Stored requests that kept no chain can only be declined. A request's number
 is issued once and never reused. The desk holds at most
 eight waiting requests, of which the agent's are at most four, so an agent
 cannot bury the owner's own. Waiting changes nothing about a request: the
 review the owner later opens is of these terms and no others.
 
-The desk is kept on the device under `requests`, and every write begins with the line `wallet-requests-v3`. A desk kept under the line `wallet-requests-v2`, from before chains were kept, is read as it was, with every waiting request on no recorded chain. A desk kept without a line, from before senders were kept, is read the same way, with every waiting request also on the original account. Either is rewritten under the current line when the desk next changes, and no waiting request is dropped on the way. Anything else kept there, another line, a `wallet-requests-v2` desk whose requests already record a chain or lack a sender, an unmarked desk whose requests already identify a sender or chain, or text that is not a desk, is never read as a desk and never written over: the wallet opens as unavailable, holds no requests and offers no actions. A wallet from before the current line reads a desk under it the same way, so going back to it closes the wallet and loses no request.
+The desk is kept on the device under `requests`, and every write begins with the line `wallet-requests-chains`. A desk kept under the line `wallet-requests-senders`, without recorded chains, is read with every waiting request on `DefaultChain`. An unmarked desk without senders or chains is read the same way, with every waiting request also on `PrimaryAccount`. Either is rewritten under `wallet-requests-chains` when the desk next changes, and no waiting request is dropped on the way. Anything else kept there, another header line, a `wallet-requests-senders` desk whose requests already record a chain or lack a sender, an unmarked desk whose requests already identify a sender or chain, or text that is not a desk, is never read as a desk and never written over: the wallet opens as unavailable, holds no requests and offers no actions.
 
 ```quint
 import wallet as W from "./index"
 type Asker = OwnerAsks | AgentAsks
 type RequestAccount = PrimaryAccount | ExactAccount({ address: str })
-type RequestChain = LegacyChain | RequestedChain({ chainId: str })
+type RequestChain = DefaultChain | RequestedChain({ chainId: str })
 type TransferRequest = { id: int, family: W::WalletFamily, chain: RequestChain, sender: RequestAccount, assetId: str, symbol: str, recipient: str, amount: str, asker: Asker }
 type Desk = { waiting: List[TransferRequest], issued: int }
 pure val initial: Desk = { waiting: List(), issued: 0 }
@@ -50,7 +50,7 @@ pure def requestAccount(sender: RequestAccount, primary: str): str = match sende
   | ExactAccount(held) => held.address
 }
 pure def requestChainValid(chain: RequestChain): bool = match chain {
-  | LegacyChain => true
+  | DefaultChain => true
   | RequestedChain(held) => held.chainId != ""
 }
 pure def canAsk(d: Desk, family: W::WalletFamily, chainId: str, sender: RequestAccount, assetId: str, symbol: str, recipient: str, amount: str, asker: Asker): bool =
@@ -81,14 +81,14 @@ A request from another chain or with no recorded chain still waits for the
 owner to decline. It never becomes a review on the wallet's current chain.
 
 ```quint
-pure val chainValues = Set(LegacyChain, RequestedChain({ chainId: "" }), RequestedChain({ chainId: "1" }), RequestedChain({ chainId: "11155111" }))
+pure val chainValues = Set(DefaultChain, RequestedChain({ chainId: "" }), RequestedChain({ chainId: "1" }), RequestedChain({ chainId: "11155111" }))
 pure val activeChainValues = chainIdValues
 pure def requestChainMatches(chain: RequestChain, activeChain: str): bool = match chain {
-  | LegacyChain => false
+  | DefaultChain => false
   | RequestedChain(held) => held.chainId != "" and held.chainId == activeChain
 }
 pure def lawUnknownOrDifferentChainCannotReview(chain: RequestChain, activeChain: str): bool =
-  (chain == LegacyChain or chain != RequestedChain({ chainId: activeChain })) implies not(requestChainMatches(chain, activeChain))
+  (chain == DefaultChain or chain != RequestedChain({ chainId: activeChain })) implies not(requestChainMatches(chain, activeChain))
 ```
 
 ### Only the owner's decision takes a request off the desk

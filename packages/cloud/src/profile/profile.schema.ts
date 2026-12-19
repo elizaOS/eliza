@@ -110,13 +110,13 @@ export const SpeechSettings = Schema.Struct({
   stt: Schema.Struct({ languageCodes: Schema.Array(pattern(/^[a-z]{2,3}(?:-[A-Z]{2})?$/)), microsPerSecond: bounded(0, 1_000_000) }),
 });
 
-const legacyGoogleMapsOrigin = "https://maps.googleapis.com";
+const fallbackGoogleMapsOrigin = "https://maps.googleapis.com";
 const publicGoogleMapsTemplate = "https://{host}.googleapis.com";
 const GoogleMapsTemplate = pattern(/^https?:\/\/(?:[^\s/?#{}]*\{host\}[^\s/?#{}]*(?:\/[^\s?#{}]*)?|[^\s/?#{}]+\/[^\s?#{}]*\{host\}[^\s?#{}]*)$/);
-const GoogleMapsWireUrl = Schema.Union([GoogleMapsTemplate, Schema.Literal(legacyGoogleMapsOrigin)]);
+const GoogleMapsWireUrl = Schema.Union([GoogleMapsTemplate, Schema.Literal(fallbackGoogleMapsOrigin)]);
 const GoogleMapsBaseUrl = GoogleMapsWireUrl.pipe(
   Schema.decodeTo<typeof GoogleMapsTemplate, typeof GoogleMapsWireUrl>(GoogleMapsTemplate, {
-    decode: SchemaGetter.transform((baseUrl) => baseUrl === legacyGoogleMapsOrigin ? publicGoogleMapsTemplate : baseUrl),
+    decode: SchemaGetter.transform((baseUrl) => baseUrl === fallbackGoogleMapsOrigin ? publicGoogleMapsTemplate : baseUrl),
     encode: SchemaGetter.transform((baseUrl) => baseUrl),
   }),
 );

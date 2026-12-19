@@ -1,13 +1,14 @@
+// spec/core/security.md, "A secret never appears in a log line"
 // spec/core/ambientManagers.md, "Story: Share injected managers across bundled core copies"; spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"; spec/core/trajectories.md, "The latest copied metadata record determines exclusion"
 import { formatError } from "./utils/errors.vibe"
 import { getAmbientSingleton } from "./ambient-context.vibe"
-import { asLegacy, type Foreign, foreign, foreignSync, failingAs, promised, runDetached, thrown, thrownValue } from "./edge.vibe"
+import { toError, type Foreign, foreign, foreignSync, failingAs, promised, runDetached, thrown, thrownValue } from "./edge.vibe"
 import { ElizaError } from "./errors.vibe"
 import { serviceContractKey, serviceOf, servicesOf } from "./kinds/service.vibe"
 import type { ContextEvent, ContextObject } from "./runtime/context-object.vibe"
 import { stringifyForDiagnostics } from "./runtime/json-output.vibe"
-import { sha256Hex, type TrajectoryProviderAttribution } from "./runtime/trajectory-provider-attribution.vibe"
-import { composeToolDiagnosticRedactor, projectToolDiagnosticValue } from "./security/tool-diagnostics.vibe"
+import { omitUnvalidatedProviderSpans, sha256Hex, type TrajectoryProviderAttribution } from "./runtime/trajectory-provider-attribution.vibe"
+import { composeToolDiagnosticRedactor, projectProtectedModelCallValueOrThrow, projectToolDiagnosticValue } from "./security/tool-diagnostics.vibe"
 import { trackPostDeliveryTask } from "./services/post-delivery-task-tracker.vibe"
 import { sanitizeTrajectoryJsonObject } from "./services/trajectory-json.vibe"
 import type { TrajectorySkillInvocationRecord } from "./services/trajectory-types.vibe"
@@ -1071,6 +1072,22 @@ effect function annotateActiveTrajectoryStep(
 
 export const annotateActiveTrajectoryStepPromise = promised(annotateActiveTrajectoryStep)
 
+export function protectedTrajectoryCall(runtime: IAgentRuntime, call: TrajectoryRuntimeLlmCallParams): TrajectoryRuntimeLlmCallParams {
+  const redacted = new Map<string, string>()
+  const protect = composeToolDiagnosticRedactor(runtime)
+  const projected = projectProtectedModelCallValueOrThrow(call, (text) => {
+    const known = redacted.get(text)
+    if (known !== undefined) return known
+    const value = protect(text)
+    redacted.set(text, value)
+    return value
+  }) as TrajectoryRuntimeLlmCallParams
+  if (projected.providerAttributions?.length && (projected.messages !== call.messages || projected.prompt !== call.prompt)) {
+    return { ...projected, providerAttributions: omitUnvalidatedProviderSpans(projected.providerAttributions) }
+  }
+  return projected
+}
+
 effect function logActiveTrajectoryLlmCall(
   runtime: IAgentRuntime | null | undefined,
   details: TrajectoryLlmCallDetails,
@@ -1099,7 +1116,7 @@ effect function logActiveTrajectoryLlmCall(
 
   const context = getTrajectoryContext()
   try foreignSync(() =>
-    trajectoryLogger.logLlmCall!({
+    trajectoryLogger.logLlmCall!(protectedTrajectoryCall(runtime, {
       stepId,
       ...details,
       runId: details.runId ?? context?.runId,
@@ -1107,7 +1124,7 @@ effect function logActiveTrajectoryLlmCall(
       messageId: details.messageId ?? context?.messageId,
       executionTraceId: details.executionTraceId ?? context?.traceId,
       purpose: context?.purpose ?? details.purpose,
-    })
+    }))
   )
 
   markProviderRecordedCall()
@@ -1146,7 +1163,7 @@ export effect function recordLlmCall<T>(
       })
       return try logActiveTrajectoryLlmCall(runtime, failedCall)
     }
-    asLegacy(Error, logFailedCall, ElizaError) catch (recordingError) => {
+    toError(Error, logFailedCall, ElizaError) catch (recordingError) => {
       runtime?.reportError?.(
         "TrajectoryFailedProviderCall",
         thrownValue(recordingError),
@@ -1173,7 +1190,7 @@ export effect function recordLlmCall<T>(
     response: responseText,
     latencyMs: Math.max(0, Math.round(elapsed)),
   })
-  asLegacy(Error, logCall, ElizaError) catch (recordingError) => {
+  toError(Error, logCall, ElizaError) catch (recordingError) => {
     runtime?.reportError?.("TrajectoryProviderCall", thrownValue(recordingError))
     return false
   }
@@ -1521,7 +1538,7 @@ export effect function spawnWithTrajectoryLink<T>(
 }
 
 module edge {
-  import { asLegacy, runDetached } from "./edge.vibe"
+  import { toError, runDetached } from "./edge.vibe"
   import { ElizaError } from "./errors.vibe"
   import type { ActionResult } from "./types/components.vibe"
   import type { IAgentRuntime } from "./types/runtime.vibe"
@@ -1571,7 +1588,7 @@ module edge {
     details: RecordLlmCallDetails,
     fn: () => Promise<T> | T,
   ): Promise<T> {
-    return runDetached(asLegacy(Error, recordLlmCall<T>(runtime, details, fn), ElizaError))
+    return runDetached(toError(Error, recordLlmCall<T>(runtime, details, fn), ElizaError))
   }
 
   /** @throws {never} */

@@ -7,9 +7,7 @@ its manifest to the key ceremony (`eliza-os keys generate`, then
 update channel to `signRelease` (`eliza-os sign-release --request FILE`, a
 JSON request of `signRelease`'s options, with `--dry-run` for the plan).
 `eliza-os release-record --request FILE` writes the compatibility record of
-outputs signed elsewhere into a new owner-only file. Sources: `generate-release-keys.ts`,
-`decrypt-release-keys.ts`, `aosp-release-signing.mjs`,
-`aosp-release-record.mjs` and `pixel10a-release.mjs` on develop.
+outputs signed elsewhere into a new owner-only file.
 
 The shell (`src/image/signing.vibe`) reads the manifest, the key directory,
 the target files and the signed outputs, runs `openssl` and the platform
@@ -32,7 +30,10 @@ record, full OTA and signed target-files archive is identified by digest.
 The package uses the channel's OTA key and the original target's unsigned
 archive. It writes the incremental OTA and its compatibility record together.
 The installed source fingerprint, final target fingerprint and target AVB
-identity must match the original releases.
+identity must match the original releases. If the enrolled tool requires an
+explicit request for device-side forward error correction, the owner can set
+`incrementalFec` to `"device"`. Omission keeps the tool's default. A tool
+that refuses the request fails the operation without a fallback package.
 
 ### The key set comes only from the consumer manifest, as x509-pk8 or avb-rsa keys of RSA-4096 or ed25519 keys
 

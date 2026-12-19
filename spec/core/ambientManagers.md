@@ -1,6 +1,6 @@
 # Shared ambient manager selection
 
-Bundled core copies read shared global symbol slots on every manager lookup. A default AsyncLocalStorage manager is created only when a slot is undefined. Sources include [ambient-context.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/ambient-context.ts), [trajectory-context.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/trajectory-context.ts), [streaming-context.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/streaming-context.ts), [action-routing-context.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/runtime/action-routing-context.ts) and [trajectory-utils.ts](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/trajectory-utils.ts). Per-continuation value isolation is specified in the async context model.
+Bundled core copies read shared global symbol slots on every manager lookup. A default AsyncLocalStorage manager is created only when a slot is undefined. Sources include `ambient-context.vibe`, `trajectory-context.vibe`, `streaming-context.vibe`, `runtime/action-routing-context.vibe` and `trajectory-utils.vibe`. Per-continuation value isolation is specified in the async context model.
 
 ## Story: Share injected managers across bundled core copies
 
@@ -9,14 +9,14 @@ Bundled core copies read shared global symbol slots on every manager lookup. A d
 
 ### A symbol slot is the single source of manager identity
 
-The first lookup stores its factory result. A replacement changes the slot for future lookups without changing the manager already captured by a running operation.
+The first lookup stores its factory result. A request policy set by the host must still apply when a separately bundled plugin asks whether it may run a tool. A replacement changes the slot for future lookups without changing the manager already captured by a running operation.
 
 Discovered by the proof: the next generation stays positive, and every retained
 slot's generation precedes it. Lookup can therefore capture an existing slot
 without assigning a future or invalid generation.
 
 ```quint
-type AmbientKey = TrajectoryManager | StreamingManager | ActionRoutingManager | ModelRecordingStorage | InputAttestationManager | ModelAttemptAuthority | StreamDepthStorage
+type AmbientKey = TrajectoryManager | StreamingManager | ActionRoutingManager | ActionGatePolicyStorage | ModelRecordingStorage | InputAttestationManager | ModelAttemptAuthority | StreamDepthStorage
 type AmbientSlot = {key: AmbientKey, reference: int, generation: int}
 type ManagerLookup = {id: int, bundle: int, key: AmbientKey, reference: int, generation: int}
 type ManagerOperation = {id: int, lookup: int, key: AmbientKey, reference: int, active: bool}

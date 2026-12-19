@@ -223,8 +223,8 @@ pure def lawALostSaveIsNotRepeated(edits: int, base: int): bool =
 
 ### A confirmed send marks the revision it carried; an unknown one is remembered with its revision; a draft marked with the revision it now has reads "Already sent", one edited after it "Earlier version sent"
 
-A send the earlier version could not confirm is remembered with its
-revision and no attempt of this version's.
+A send that could not be confirmed before import is remembered with its
+revision and no local attempt.
 
 ```quint
 pure def markedSent(l: Letter, revision: int): Letter = { ...l, sent: revision, sending: 0, doubt: noDoubt }
@@ -252,33 +252,33 @@ pure def lawAFoundSendChangesTheDraft(revision: int, attempt: int): bool =
   l.revision == revision + 1 and l.sent == revision and l.doubt == noDoubt
 ```
 
-### A draft the earlier version kept comes over as one not sent, one sent as it is, an earlier version of one sent, or one whose send the earlier version could not confirm, which may have gone
+### An imported draft comes over as one not sent, one sent as it is, an earlier revision of one sent, or one whose send could not be confirmed, which may have gone
 
 It keeps its account, how it began, its recipients, its attachments and
 its Gmail copy, and has edits not yet saved to Gmail. A forward whose
-original attachments the earlier version would have fetched from Gmail
+original attachments would have been fetched from Gmail
 comes over as text only. Only one known not to have been sent can be
 sent without the owner choosing to send it again.
 
 ```quint
-type Before = NotSent | SentAsIs | SentEarlier | MaybeSent
+type Before = NotSent | SentAsIs | SentImported | MaybeSent
 
-pure def earlier(id: int, session: int, kind: Kind, account: int, recipients: int, invalid: int, files: int, megabytes: int, textOnly: bool, copy: int, before: Before): Letter =
+pure def imported(id: int, session: int, kind: Kind, account: int, recipients: int, invalid: int, files: int, megabytes: int, textOnly: bool, copy: int, before: Before): Letter =
   val l = {
     ...blank, id: id, session: session, kind: kind, account: account, recipients: recipients, invalid: invalid,
-    attachments: files, mib: megabytes, textOnly: textOnly, gmail: copy, revision: if (before == SentEarlier) 2 else 1,
+    attachments: files, mib: megabytes, textOnly: textOnly, gmail: copy, revision: if (before == SentImported) 2 else 1,
     draft: { ...D::blank, sync: D::Edited, edits: 1, base: if (copy != 0) 1 else 0 },
   }
-  if (before == SentAsIs or before == SentEarlier) { ...l, sent: 1 }
+  if (before == SentAsIs or before == SentImported) { ...l, sent: 1 }
   else if (before == MaybeSent) { ...l, doubt: { attempt: 0, revision: 1 } }
   else l
 
-pure def lawOnlyAnEarlierDraftKnownUnsentIsFreeToSend(kind: Kind, copy: int, before: Before): bool =
-  mayHaveGone(earlier(1, 1, kind, 1, 1, 0, 0, 0, false, copy, before)) iff before != NotSent
+pure def lawOnlyAnImportedDraftKnownUnsentIsFreeToSend(kind: Kind, copy: int, before: Before): bool =
+  mayHaveGone(imported(1, 1, kind, 1, 1, 0, 0, 0, false, copy, before)) iff before != NotSent
 
-pure def lawAnEarlierSentVersionIsMarkedAsSuch(before: Before): bool =
-  val l = earlier(1, 1, Fresh, 1, 1, 0, 0, 0, false, 0, before)
-  (before == SentAsIs implies l.sent == l.revision) and (before == SentEarlier implies (l.sent >= 1 and l.sent < l.revision))
+pure def lawAnImportedSentVersionIsMarkedAsSuch(before: Before): bool =
+  val l = imported(1, 1, Fresh, 1, 1, 0, 0, 0, false, 0, before)
+  (before == SentAsIs implies l.sent == l.revision) and (before == SentImported implies (l.sent >= 1 and l.sent < l.revision))
 ```
 
 ### A send found leaves alone the operation the draft was handed to meanwhile

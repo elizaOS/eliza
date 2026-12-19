@@ -12,7 +12,7 @@ import {
 } from "../../gen/os__agentService__config.effect.vibe"
 import { characterAdmitted, policyAdmitted, type Backend, type EnvEntry, type UrlShape } from "../../gen/agent__host__launch.effect.vibe"
 import { validList, type RouteList as ModelRouteList } from "../../gen/agent__access__routes.effect.vibe"
-import { LaunchCharacterExtraFields, LaunchViewSchema, RouteList, modelList } from "@elizaos/agent"
+import { LaunchCharacterExtraFields, LaunchDocument, LaunchViewSchema, RouteList, modelList } from "@elizaos/agent"
 
 export const AGENT_ASSETS = { host: "agent/host.json", character: "agent/character.json", policy: "agent/policy.json" } as const
 export type AgentFile = keyof typeof AGENT_ASSETS
@@ -47,8 +47,6 @@ const Views = Schema.Array(LaunchViewSchema).check(
     return new Set(names).size === names.length && new Set(views.map((view) => view.path)).size === views.length
   }),
 )
-const Switches =<A extends string, B extends string>(first: A, second: B) => Schema.Struct({ [first]: Schema.Boolean, [second]: Schema.Boolean } as { [K in A | B]: typeof Schema.Boolean })
-
 const NoticeWords = Schema.Struct({ channel: Schema.String, title: Schema.String, text: Schema.String })
 
 const HostFileCodec = Schema.Struct({
@@ -66,8 +64,8 @@ const HostFileCodec = Schema.Struct({
   views: Schema.optionalKey(Views),
   timeZone: Schema.optionalKey(Schema.String.check(Schema.makeFilter(namedZone))),
   hostContextRevision: Schema.optionalKey(PositiveInteger),
-  privacy: Schema.optionalKey(Switches("secretSwap", "piiSwap")),
-  google: Schema.optionalKey(Schema.Struct({ gmailChanges: Schema.Boolean, calendarEdits: Schema.Boolean, driveChanges: Schema.optionalKey(Schema.Boolean) })),
+  privacy: LaunchDocument.fields.privacy,
+  google: LaunchDocument.fields.google,
   retention: Schema.optionalKey(Schema.Struct({ days: Schema.Number, maxRowsPerRoom: Schema.Int, intervalMinutes: Schema.Int })),
   environment: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
 }).check(Schema.makeFilter((host) => (host.model === undefined) !== (host.cloud === undefined)))

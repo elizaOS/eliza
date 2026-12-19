@@ -16,8 +16,8 @@ const bounded = (minimum: number, maximum: number) => Schema.Int.check(Schema.is
 const operationId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/))
 const applied: Evidence = { shows: "ReportsApplied", nothingSubmitted: false }
 
-export function withoutResult<S extends Schema.Decoder<WireOperation>>(operation: S, opType: OperationType, versionTwo: (operation: S["Type"]) => boolean = () => false) {
-  return { operation, result: undefined, classify: (op: S["Type"]) => ({ opType, versionTwo: versionTwo(op) }) }
+export function withoutResult<S extends Schema.Decoder<WireOperation>>(operation: S, opType: OperationType, extendedForm: (operation: S["Type"]) => boolean = () => false) {
+  return { operation, result: undefined, classify: (op: S["Type"]) => ({ opType, extendedForm: extendedForm(op) }) }
 }
 
 const CameraCapture = Schema.Struct({ type: Schema.Literal("camera_capture_photo"), lens: Schema.optionalKey(Schema.Literals(["front", "back"])) })
@@ -30,9 +30,9 @@ export const CameraReceipt = Schema.Struct({
 const capture = {
   operation: CameraCapture,
   result: CameraReceipt,
-  classify: (operation) => ({ opType: "CameraCapturePhoto", versionTwo: operation.lens !== undefined }),
+  classify: (operation) => ({ opType: "CameraCapturePhoto", extendedForm: operation.lens !== undefined }),
   evidence: (result, _operation, receipt) =>
-    receipt.operationId === result.operationId && libraryIdAdmitted(receipt.versionTwo, result.libraryId !== undefined) ? applied : undefined
+    receipt.operationId === result.operationId && libraryIdAdmitted(receipt.extendedForm, result.libraryId !== undefined) ? applied : undefined
 } satisfies OperationSchema<typeof CameraCapture.Type, typeof CameraReceipt.Type>
 
 function fileName(value: string): boolean {
@@ -235,7 +235,7 @@ function workflowRead<Op extends WireOperation, Result>(
   operation: Schema.Decoder<Op>, result: Schema.Decoder<Result>, opType: OperationType, matches: (result: Result, operation: Op) => boolean
 ): OperationSchema<Op, Result> {
   return {
-    operation, result, classify: () => ({ opType, versionTwo: false }),
+    operation, result, classify: () => ({ opType, extendedForm: false }),
     evidence: (value, proposed) => utf8Bytes(value) <= 65_536 && matches(value, proposed) ? applied : undefined
   }
 }
@@ -358,9 +358,9 @@ const photosReviewResult = <K extends string>(kind: K, maximum: number) => Schem
 
 function photoOperation<Op extends WireOperation, Result>(
   operation: Schema.Decoder<Op>, result: Schema.Decoder<Result>, opType: OperationType, matches: (result: Result, operation: Op) => boolean,
-  versionTwo: (operation: Op) => boolean = () => false,
+  extendedForm: (operation: Op) => boolean = () => false,
 ): OperationSchema<Op, Result> {
-  return { operation, result, classify: (op) => ({ opType, versionTwo: versionTwo(op) }), evidence: (value, proposed) => matches(value, proposed) ? applied : undefined }
+  return { operation, result, classify: (op) => ({ opType, extendedForm: extendedForm(op) }), evidence: (value, proposed) => matches(value, proposed) ? applied : undefined }
 }
 
 const photoOperations = {

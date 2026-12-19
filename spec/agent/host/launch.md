@@ -12,7 +12,8 @@ holds the full field list: `character` (`name`, `system`; optional `bio`,
 `cloudBaseUrl`, `smallModel`, `largeModel`, `imageModel`, `ownKeyBaseUrl`,
 `ownKeySmall`, `ownKeyLarge`, `ownKeySampling`), `account`, `embeddings` and
 `embeddingDimensions`, `persistMemory` (default false: the store is in
-memory), `callerRole`, `views`, `timeZone`, `privacy {secretSwap, piiSwap}`,
+memory), `callerRole`, `views`, `timeZone`,
+`privacy {secretSwap, piiSwap, localPiiRedaction}` (the last switch is optional),
 `google {gmailChanges, calendarEdits, driveChanges}` (default false),
 `workflowWorker {runtimeDir, executable, sha256}`, `retention`,
 `hostContextRevision` and `environment`. It carries no `agentId`: the store

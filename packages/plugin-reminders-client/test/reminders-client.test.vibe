@@ -269,8 +269,10 @@ it.effect("RemindersScreen, ReminderEditor, ReminderAlerts, and shared machine e
   const screenSummary = try effect {
     provide Layer.provide(RemindersScreen.stored("screen-1"), KeyValueStore.layerMemory) {
       const screen = try RemindersScreen.Machine
+      // spec/core/read.md, "Story: Read from outside"
       const refreshed = try screen.send({ type: "refresh" })
       try screen.send({ type: "synced", ticket: 1, ok: true })
+      // spec/core/attempt.md, "Story: Do something outside, once"
       const madeList = try screen.send({ type: "createList" })
       try screen.send({ type: "writeAnswered", attemptId: 1, confirmed: true, known: true })
       try screen.send({ type: "selectCustomList", listId: 2 })
@@ -290,6 +292,7 @@ it.effect("RemindersScreen, ReminderEditor, ReminderAlerts, and shared machine e
       try screen.send({ type: "writeAnswered", attemptId: 2, confirmed: true, known: true })
       const completed = try screen.send({ type: "toggleComplete", itemId: 1, nextDueDay: 11, at: 1000 })
       try screen.send({ type: "writeAnswered", attemptId: 3, confirmed: true, known: true })
+      // spec/core/undo.md, "Story: Take it back"
       const undone = try screen.send({ type: "undoAction", now: 2000 })
       try screen.send({ type: "writeAnswered", attemptId: 4, confirmed: true, known: true })
       const hidden = try screen.send({ type: "deleteItem", itemId: 1, at: 3000 })
@@ -319,6 +322,7 @@ it.effect("RemindersScreen, ReminderEditor, ReminderAlerts, and shared machine e
       try editor.send({ type: "addSubtask" })
       const cleared = try editor.send({ type: "toggleDueDate", on: false, dueDay: 0 })
       try editor.send({ type: "save" })
+      // spec/core/draft.md, "Story: Keep what I am writing"
       const collided = try editor.send({ type: "conflicted", held: 2 })
       try editor.send({ type: "keepMine" })
       const recovered = try editor.send({ type: "reopen" })
