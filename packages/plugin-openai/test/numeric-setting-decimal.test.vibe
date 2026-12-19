@@ -1,0 +1,26 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { getNumericSetting } from "../src/config.vibe"
+
+module host {
+  import type { IAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function runtimeWithSetting(value: string | undefined): IAgentRuntime {
+    return {
+      getSetting: () => value,
+    } as unknown as IAgentRuntime
+  }
+}
+import { runtimeWithSetting } from host
+
+it("a numeric OpenAI setting written in hex, binary, exponent, or signed form is refused instead of silently read as a different decimal, while a plain decimal still applies", () => {
+  assert.strictEqual(getNumericSetting(runtimeWithSetting("0x180"), "OPENAI_EMBEDDING_DIMENSIONS", 3072), undefined)
+  assert.strictEqual(getNumericSetting(runtimeWithSetting("0b101"), "OPENAI_EMBEDDING_DIMENSIONS", 3072), undefined)
+  assert.strictEqual(getNumericSetting(runtimeWithSetting("1e6"), "OPENAI_RESEARCH_TIMEOUT", 3_600_000), undefined)
+  assert.strictEqual(getNumericSetting(runtimeWithSetting("+384"), "OPENAI_EMBEDDING_DIMENSIONS", 3072), undefined)
+  assert.strictEqual(getNumericSetting(runtimeWithSetting("384"), "OPENAI_EMBEDDING_DIMENSIONS", 3072), 384)
+  assert.strictEqual(getNumericSetting(runtimeWithSetting(" 384 "), "OPENAI_EMBEDDING_DIMENSIONS", 3072), 384)
+  assert.strictEqual(getNumericSetting(runtimeWithSetting(undefined), "OPENAI_RESEARCH_TIMEOUT", 3_600_000), 3_600_000)
+  assert.strictEqual(getNumericSetting(runtimeWithSetting("0"), "OPENAI_EMBEDDING_DIMENSIONS", 3072), undefined)
+})

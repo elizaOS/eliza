@@ -74,7 +74,9 @@ export function hasNonEmptySetting(runtime: IAgentRuntime, key: string): boolean
 export function getNumericSetting(runtime: IAgentRuntime, key: string, defaultValue: number): number | undefined {
   const value = getSetting(runtime, key)
   if (value === undefined || value.trim() === "") return defaultValue
-  const parsed = Number(value)
+  const trimmed = value.trim()
+  if (!/^\d+$/.test(trimmed)) return undefined
+  const parsed = Number(trimmed)
   if (!Number.isSafeInteger(parsed) || parsed <= 0) return undefined
   return parsed
 }
