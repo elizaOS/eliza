@@ -1,0 +1,122 @@
+// spec/github/index.md, "Story: List pull requests and triage notifications under the selected account"
+import { assert, describe, it } from "@effect/vitest"
+import type { HandlerOptions, IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import type { HttpClient } from "effect/http"
+import { githubActionOver } from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const OWNER_ID = "00000000-0000-4000-8000-0000000000aa" as UUID
+const MEMBER_ID = "00000000-0000-4000-8000-0000000000ab" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-0000000000bb" as UUID
+const WORLD_ID = "00000000-0000-4000-8000-0000000000ff" as UUID
+
+module node {
+  import { AgentRuntime, ChannelType, type Room, type UUID, type World } from "@elizaos/core"
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export interface Sent { readonly method: string; readonly url: string; readonly body: string; readonly authorization: string | undefined }
+
+  export function githubApi(answers: Readonly<Record<string, unknown | ((url: URL) => unknown)>>, successStatus = 200) {
+    const sent: Sent[] = []
+    const client = HttpClient.make((request, url) => {
+      const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
+      sent.push({ method: request.method, url: url.href, body, authorization: request.headers.authorization })
+      const found = answers[`${request.method} ${url.pathname}`]
+      const answer = typeof found === "function" ? found(url) : found
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer ?? { message: "Not Found" }), {
+        status: answer === undefined ? 404 : successStatus,
+        headers: { "x-github-request-id": "fixture-github-request" },
+      })))
+    })
+    return { sent, layer: Layer.succeed(HttpClient.HttpClient, client) }
+  }
+
+  export function ownerRuntime(
+    ids: { readonly agentId: UUID; readonly ownerId: UUID; readonly memberId: UUID; readonly roomId: UUID; readonly worldId: UUID },
+    options: { readonly secretReads?: string[]; readonly settings?: Record<string, string>; readonly onCompareAndSet?: (key: string) => void } = {},
+  ): AgentRuntime {
+    const rows = new Map<string, unknown>()
+    const secretReads = options.secretReads ?? []
+    const runtime = new AgentRuntime({
+      agentId: ids.agentId,
+      character: { name: "Eliza", bio: [] },
+      logLevel: "fatal",
+      settings: options.settings ?? {
+        ELIZA_ADMIN_ENTITY_ID: ids.ownerId,
+        GITHUB_AGENT_PAT: "github-local-agent-token",
+        GITHUB_USER_PAT: "github-local-personal-token",
+      },
+    })
+    const baseGetSecret = runtime.getSecret.bind(runtime)
+    runtime.getSecret = (setting, input) => {
+      secretReads.push(setting.key)
+      return baseGetSecret(setting, input)
+    }
+    const room: Room = { id: ids.roomId, source: "client_chat", type: ChannelType.DM, worldId: ids.worldId }
+    const world: World = { id: ids.worldId, name: "test-world", agentId: ids.agentId, metadata: { roles: { [ids.memberId]: "MEMBER" } } }
+    runtime.getRoom = async () => room
+    runtime.getWorld = async () => world
+    runtime.getEntityById = async () => null
+    runtime.getEntitiesByIds = async () => []
+    runtime.getRelationships = async () => []
+    runtime.getComponents = async () => []
+    runtime.getCache = async <T>(key: string) => rows.get(key) as T | undefined
+    runtime.setCache = async (key: string, value: unknown) => { rows.set(key, value); return true }
+    runtime.deleteCache = async (key: string) => rows.delete(key)
+    runtime.compareAndSetCache = async (key: string, expected: unknown, replacement: unknown) => {
+      if (rows.get(key) !== expected) return false
+      rows.set(key, replacement)
+      options.onCompareAndSet?.(key)
+      return true
+    }
+    return runtime
+  }
+}
+import { githubApi, ownerRuntime as createOwnerRuntime } from node
+
+const TEST_IDS = { agentId: AGENT_ID, ownerId: OWNER_ID, memberId: MEMBER_ID, roomId: ROOM_ID, worldId: WORLD_ID }
+
+effect function ownerRuntime(options: { readonly secretReads?: string[]; readonly settings?: Record<string, string>; readonly onCompareAndSet?: (key: string) => void } = {}) {
+  return try Effect.try(() => createOwnerRuntime(TEST_IDS, options))
+}
+
+const turn = (id: string, text: string): Memory => ({ id: id as UUID, entityId: OWNER_ID, roomId: ROOM_ID, agentId: AGENT_ID, content: { text, source: "client_chat" } })
+
+effect function run(runtime: IAgentRuntime, message: Memory, options: HandlerOptions, layer: Layer.Layer<HttpClient.HttpClient>) {
+  return try promise(() => githubActionOver(layer).handler(runtime, message, undefined, options, undefined))
+}
+
+describe(`List pull requests under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`A pull request shifted across a page boundary is listed once (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => effect {
+    const pull = (number: number) => ({ number, title: `Pull ${number}`, html_url: `https://github.com/octo/projects/pull/${number}`, state: "open" })
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /repos/octo/projects/pulls": (url: URL) => url.searchParams.get("page") === "2" ? [pull(2), pull(1)] : Array.from({ length: 100 }, (_, index) => pull(101 - index)),
+    }))
+    const runtime = try ownerRuntime()
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000415", "list pull requests"), { parameters: { action: " PR_List ", repo: "octo/projects" } }, api.layer)
+    const listed = (result.text ?? "").split("\n")
+    try Effect.try(() => assert.deepStrictEqual({
+      success: result.success,
+      lines: listed.length,
+      first: listed[0],
+      last: listed.at(-1),
+      shifted: listed.filter(line => line.startsWith("- #2 ")).length,
+      prs: Array.isArray(result.data?.prs) ? result.data.prs.length : -1,
+      sent: api.sent.map(entry => entry.url),
+    }, {
+      success: true,
+      lines: 101,
+      first: "- #101 Pull 101 (open) https://github.com/octo/projects/pull/101",
+      last: "- #1 Pull 1 (open) https://github.com/octo/projects/pull/1",
+      shifted: 1,
+      prs: 101,
+      sent: [
+        "https://api.github.com/user",
+        "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=1",
+        "https://api.github.com/repos/octo/projects/pulls?state=open&per_page=100&page=2",
+      ],
+    }))
+  })
+})
