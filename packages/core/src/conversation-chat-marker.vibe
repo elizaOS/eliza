@@ -34,6 +34,15 @@ export interface DurableConversationChatMarker {
   replyRecoveryJson?: string
 }
 
+function isJsonText(value: string): boolean {
+  try {
+    JSON.parse(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function readDurableConversationChatMarker(
   value: unknown,
 ): DurableConversationChatMarker | null {
@@ -49,9 +58,9 @@ export function readDurableConversationChatMarker(
     || typeof record.fingerprint !== "string"
     || !/^[a-f0-9]{64}$/.test(record.fingerprint)
     || (record.outcomeJson !== undefined
-      && typeof record.outcomeJson !== "string")
+      && (typeof record.outcomeJson !== "string" || !isJsonText(record.outcomeJson)))
     || (record.replyRecoveryJson !== undefined
-      && typeof record.replyRecoveryJson !== "string")
+      && (typeof record.replyRecoveryJson !== "string" || !isJsonText(record.replyRecoveryJson)))
   ) {
     return null
   }
