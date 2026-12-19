@@ -370,12 +370,15 @@ class ExprPrinter {
   }
 
   unroll(e: Json, where: Expected = "typed", rec?: Json): { base: Json; updates: string[] } {
+    const fields: string[] = [];
     const updates: string[] = [];
     for (; e.kind === "app" && e.opcode === "with"; e = e.args[0]) {
       const fType = this.fieldTypeOf(rec, e.args[1].value);
+      fields.unshift(e.args[1].value);
       updates.unshift(`${e.args[1].value}: ${this.at(where, () => this.exSlot(e.args[2], fType, TERNARY))}`);
     }
-    return { base: e, updates };
+    // One update per field, the last: an object literal may not name a field twice.
+    return { base: e, updates: updates.filter((_, i) => fields.lastIndexOf(fields[i]!) === i) };
   }
 
   parts(e: Json, elemSlot?: Json): (string | string[])[] {
