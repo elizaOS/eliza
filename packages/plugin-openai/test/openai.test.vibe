@@ -1198,3 +1198,21 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
     await srv.stop()
   }
 })
+
+it('Keep only a bounded prefix of a provider error body however large the reply is (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', async () => {
+  const srv = await startOpenAiTestServer((_req, res) => {
+    res.writeHead(500, { "content-type": "application/json" })
+    res.end(JSON.stringify({ error: { message: "boom ".repeat(400_000) } }))
+  })
+  try {
+    const runtime = makeRuntime({ OPENAI_BASE_URL: srv.endpoint })
+    let failure: unknown
+    try { await handleImageGeneration(runtime, { prompt: "a cat", count: 1 }) } catch (error) { failure = error }
+    assert.ok(failure instanceof OpenAiFailure)
+    assert.strictEqual(failure.status, 500)
+    assert.isTrue((failure.responseBody?.length ?? 0) <= 1_048_576)
+    assert.isTrue((failure.responseBody?.length ?? 0) > 1_000_000)
+  } finally {
+    await srv.stop()
+  }
+})
