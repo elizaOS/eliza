@@ -1038,7 +1038,8 @@ export function parsePnpmWorkspacePackages(yamlText: string): string[] | undefin
     }
 
     if (!line.trim()) continue;
-    if (/^\S/.test(line)) break;
+    // A block sequence may sit at the key's own indent (`packages:` then `- apps/*` at the margin).
+    if (/^\S/.test(line) && !/^-(?:\s|$)/.test(line)) break;
     const trimmed = line.trim();
     if (trimmed.startsWith("[")) {
       inFlow = true;
