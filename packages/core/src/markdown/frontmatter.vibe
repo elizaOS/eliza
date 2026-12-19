@@ -72,13 +72,13 @@ export function parseFrontmatterDocument(
   const document = normalized.startsWith("\uFEFF")
     ? normalized.slice(1)
     : normalized
-  if (!/^---[ \t]*(?:\n|$)/.test(document)) {
+  if (!/^---(?:[ \t]+#[^\n]*)?[ \t]*(?:\n|$)/.test(document)) {
     return { kind: "none", body: document }
   }
   const lines = document.split("\n")
   let closingLine = -1
   for (let index = 1; index < lines.length; index += 1) {
-    if (/^---[ \t]*$/.test(lines[index])) {
+    if (/^---(?:[ \t]+#.*)?[ \t]*$/.test(lines[index])) {
       closingLine = index
       break
     }
