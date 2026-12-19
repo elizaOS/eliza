@@ -948,8 +948,8 @@ export async function checkForGoogleAdmission(page: PlaywrightPage): Promise<boo
   return anySelectorVisible(page, googleInitialAdmissionIndicators)
 }
 
-export async function countGoogleParticipants(page: PlaywrightPage): Promise<number | null> {
-  return scrapeGoogleParticipants(page, googleParticipantSelectors)
+export async function countGoogleParticipants(page: PlaywrightPage, botName: string): Promise<number | null> {
+  return scrapeGoogleParticipants(page, googleParticipantSelectors, botName)
 }
 
 export function createGoogleMeetStrategies(input: InputDriver): PlatformStrategies {
@@ -1022,7 +1022,7 @@ export function createGoogleMeetStrategies(input: InputDriver): PlatformStrategi
             finish("normal_completion")
             return
           }
-          const others = await countGoogleParticipants(page)
+          const others = await countGoogleParticipants(page, session.config.botName)
           if (others === null) return
           if (others > 0) {
             speakersSeen = true
