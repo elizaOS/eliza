@@ -23,7 +23,7 @@ module edge {
       close: socket.close.bind(socket),
       send(frame) {
         const ready = socket.readyState
-        if (ready === WebSocket.CLOSING || ready === WebSocket.CLOSED) throw new ClosedSocketWrite()
+        if (ready !== WebSocket.OPEN) throw new ClosedSocketWrite()
         socket.send(frame)
       }
     }
