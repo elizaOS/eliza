@@ -208,7 +208,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
         pages.push(result)
         if (options.onPageComplete !== undefined) {
           const onPage = options.onPageComplete
-          try tryPromise({ try: async () => { await onPage(result) }, catch: (cause) => new PdfExtractionFailed({ reason: "PDF page delivery failed.", cause }) })
+          try tryPromise({ try: async () => { await onPage({ ...result }) }, catch: (cause) => new PdfExtractionFailed({ reason: "PDF page delivery failed.", cause }) })
         }
       }
       try ensureCurrent(options)
