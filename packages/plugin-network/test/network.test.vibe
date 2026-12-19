@@ -120,6 +120,12 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
       ["I'm in Lisbon until Friday", null, "2026-10-16"], ["I'm in Lisbon until Wednesday", null, "2026-10-21"],
         ["I'm in Lisbon until Weds", null, "2026-10-21"],
     ])
+    try equal(["I'm in Lisbon until next-week Friday", "I'm in Lisbon until Friday next-week", "I'm away from next-week Tuesday until Friday", "I'm in Lisbon until the 14th of next-month"].map((text) => stated(text, wednesday)), [
+      ["I'm in Lisbon until next-week Friday", null, "2026-10-23"],
+      ["I'm in Lisbon until Friday next-week", null, "2026-10-23"],
+      ["I'm away from next-week Tuesday until Friday", "2026-10-20", "2026-10-23"],
+      ["I'm in Lisbon until the 14th of next-month", null, "2026-11-14"],
+    ])
   })
 
   it.effect(`A range starts in next week when the member says next week, and an end that does not come after its start is read again from the start (spec/network/index.md, "A stated weekday or day of the month is read on the member's own calendar")`, effect () => {
