@@ -208,3 +208,30 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     startedNormalized: true,
   })
 })
+
+it.effect('An active block whose end the bridge cannot name stays active and keeps its early-unblock lock (spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking")', effect () => {
+  const { port } = createFakeWebsiteBlocker(makeStatus({
+    status: "active",
+    active: true,
+    endsAt: "not-a-date",
+    websites: ["example.com"],
+    blockedWebsites: ["example.com"],
+    canUnblockEarly: false,
+  }))
+
+  const status = try getStatus(port)
+  const blocked = try blockWebsite("example.com", port)
+  const earlyStopRefused = stopBlock(port) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+
+  try equal({
+    active: status.active,
+    status: status.status,
+    blocked,
+    earlyStopRefused,
+  }, {
+    active: true,
+    status: "active",
+    blocked: true,
+    earlyStopRefused: "refused",
+  })
+})

@@ -137,8 +137,11 @@ export function matchesDomain(candidateDomain: string, ruleDomain: string, mode:
 function websiteWindow(endsAt: string | null): WebsiteWindow {
   if (endsAt === null) return { tag: "WebsiteNoExpiry" }
   const parsed = Date.parse(endsAt)
-  const deadline = Number.isSafeInteger(parsed) ? parsed : 0
-  return { tag: "WebsiteExpiresAt", deadline }
+  // An end the bridge cannot name is not an end that has passed: keep the
+  // native active flag in force instead of projecting an epoch deadline,
+  // which would also let stopBlock skip the canUnblockEarly check.
+  if (!Number.isSafeInteger(parsed)) return { tag: "WebsiteNoExpiry" }
+  return { tag: "WebsiteExpiresAt", deadline: parsed }
 }
 
 export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
