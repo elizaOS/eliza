@@ -18082,7 +18082,7 @@
     },
     "spec/index.md": {
       "@document": [
-        "2f4af476d349"
+        "1ec0a6894402"
       ]
     },
     "spec/knowledge/index.md": {
@@ -20803,48 +20803,6 @@
       "Story: See whether I joined the network I chose / A confirmed join names the same network and Android's observed link": [
         "43cf19fda3fa",
         "cd3b9803a6eb"
-      ]
-    },
-    "spec/network/index.md": {
-      "@document": [
-        "025aa2528df0"
-      ],
-      "## Story: Set my availability using the dates in my own message": [
-        "d317d681a1d1"
-      ],
-      "Story: Set my availability using the dates in my own message / Availability uses the member's own evidence and calendar window": [
-        "967d3bd5cdc6",
-        "131b99180168"
-      ],
-      "Story: Set my availability using the dates in my own message / A stated weekday or day of the month is read on the member's own calendar": [
-        "d8853198d7c9",
-        "2de498f2619a",
-        "df6a060bfcb7"
-      ],
-      "Story: Set my availability using the dates in my own message / Only the authenticated turn may request a state write or relay": [
-        "70762ac778b8",
-        "af89e125a4d2",
-        "df6a060bfcb7"
-      ],
-      "Story: Set my availability using the dates in my own message / A successful Network action requires its own matching receipt": [
-        "d5da04a6b73a",
-        "58ba3ac25781",
-        "08d5b89915cb"
-      ],
-      "## Story: See my new Network updates": [
-        "7c2f418cee9b"
-      ],
-      "Story: See my new Network updates / Only unseen updates for the bound member appear in the read acknowledgement": [
-        "fad04b88fd50",
-        "bc0847285d36"
-      ],
-      "## Story: Ask the Network from my own message": [
-        "f5927d360535"
-      ],
-      "Story: Ask the Network from my own message / SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone": [
-        "3857c11ba4ea",
-        "03fe8eb3119b",
-        "d277e5226643"
       ]
     },
     "spec/notes/audioCustody.md": {
