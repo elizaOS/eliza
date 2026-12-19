@@ -8,6 +8,7 @@ error InvalidSnapshotRetainBudget { message: string }
 effect function resolveRetainableAgentBackupBytes(rawOverride: string | undefined): number!InvalidSnapshotRetainBudget {
   if (rawOverride === undefined) return MAX_RESTORABLE_AGENT_BACKUP_BYTES
   const trimmed = rawOverride.trim()
+  if (trimmed === "") return MAX_RESTORABLE_AGENT_BACKUP_BYTES
   const parsed = Number(trimmed)
   if (!/^\d+$/.test(trimmed) || !Number.isSafeInteger(parsed) || parsed <= 0) {
     throw new InvalidSnapshotRetainBudget({
