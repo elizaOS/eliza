@@ -1123,4 +1123,35 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+  it.live(
+    'Preserves a non-JSON X HTTP error body in the thrown error (spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state")',
+    () =>
+      effect {
+        const server = try promise(() =>
+          startLoopbackXServer(() => ({
+            status: 502,
+            body: "Bad Gateway: upstream X proxy unavailable",
+            headers: { "content-type": "text/plain" },
+          })),
+        )
+        try ensuring(
+          effect {
+            const api = new XApiClient({
+              credentials: { kind: "oauth2", accessToken: mustSeal("tok") },
+              apiBaseUrl: server.baseUrl,
+              allowLoopback: true,
+            })
+            const err = try promise(() => api.me().catch((e: unknown) => e))
+            try Effect.try(() => {
+              assert.ok(
+                String((err as Error).message).includes(
+                  "Bad Gateway: upstream X proxy unavailable",
+                ),
+              )
+            })
+          },
+          promise(() => server.close()),
+        )
+      },
+  )
 })

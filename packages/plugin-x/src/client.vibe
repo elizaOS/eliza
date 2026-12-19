@@ -352,14 +352,13 @@ module node {
       rawRetryAfter !== null && /^\d+$/u.test(rawRetryAfter.trim())
         ? Number(rawRetryAfter.trim())
         : undefined
+    const text = await res.text().catch(() => undefined)
     let data: unknown
-    try {
-      data = await res.json()
-    } catch {
+    if (text !== undefined && text !== "") {
       try {
-        data = await res.text()
+        data = JSON.parse(text)
       } catch {
-        data = undefined
+        data = text
       }
     }
     return { status: res.status, ok: res.ok, data, retryAfterSec: parsedRetry }
