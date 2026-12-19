@@ -1,0 +1,75 @@
+// spec/core/awareness.md, "Story: Cache each runtime independently and invalidate selected contributors"
+import { assert, describe, it } from "@effect/vitest"
+import { AwarenessRegistry } from "../src/awareness.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const runtime = {
+  reportError: () => undefined,
+} as unknown as IAgentRuntime
+
+function deferredSummary() {
+  const resolvers: Array<(value: string) => void> = []
+  let calls = 0
+  return {
+    resolvers,
+    calls: () => calls,
+    summary: () => {
+      calls += 1
+      return new Promise<string>((resolve) => {
+        resolvers.push(resolve)
+      })
+    },
+  }
+}
+
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+describe("awareness summary cache", () => {
+  it("shares one in-flight summary between concurrent cache misses", async () => {
+    const source = deferredSummary()
+    const registry = new AwarenessRegistry()
+    registry.register({
+      id: "status",
+      position: 1,
+      cacheTtl: 60_000,
+      trusted: true,
+      summary: source.summary,
+    })
+    const first = registry.composeSummary(runtime)
+    const second = registry.composeSummary(runtime)
+    await tick()
+    assert.strictEqual(source.calls(), 1)
+    source.resolvers[0]("status-1")
+    assert.include(await first, "status-1")
+    assert.include(await second, "status-1")
+    assert.include(await registry.composeSummary(runtime), "status-1")
+    assert.strictEqual(source.calls(), 1)
+  })
+
+  it("does not let a pre-invalidation summary overwrite the refreshed cache", async () => {
+    const source = deferredSummary()
+    const registry = new AwarenessRegistry()
+    registry.register({
+      id: "status",
+      position: 1,
+      cacheTtl: 60_000,
+      trusted: true,
+      invalidateOn: ["config-changed"],
+      summary: source.summary,
+    })
+    const stale = registry.composeSummary(runtime)
+    await tick()
+    registry.invalidate("config-changed")
+    const refreshed = registry.composeSummary(runtime)
+    await tick()
+    assert.strictEqual(source.calls(), 2)
+    source.resolvers[1]("new-status")
+    assert.include(await refreshed, "new-status")
+    source.resolvers[0]("old-status")
+    assert.include(await stale, "old-status")
+    const cached = await registry.composeSummary(runtime)
+    assert.include(cached, "new-status")
+    assert.notInclude(cached, "old-status")
+    assert.strictEqual(source.calls(), 2)
+  })
+})
