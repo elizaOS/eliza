@@ -871,6 +871,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
   const fromHereWithStart = try act("MAPS_ROUTE", recent, { origin: "my current location", destination: "Coit Tower", useCurrentLocation: true })
   const unmeasured = try act("MAPS_ROUTE", messageWith({ latitude: here.latitude, longitude: here.longitude, capturedAt: now - 60_000 }), { destination: "Coit Tower", useCurrentLocation: true })
   const wide = try act("MAPS_ROUTE", messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 101, capturedAt: now - 60_000 }), { destination: "Coit Tower", useCurrentLocation: true })
+  const wideFractional = try act("MAPS_ROUTE", messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 100.4, capturedAt: now - 60_000 }), { destination: "Coit Tower", useCurrentLocation: true })
   const park = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Golden Gate Park", travelMode: "walk" })
   const chain = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Starbucks", travelMode: "walk" })
   const handoff = try act("MAPS_NAVIGATION_START", recent, { destination: "Coit Tower", travelMode: "walk" })
@@ -936,7 +937,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     plain: withoutMapsCards(routeText).includes("MAPSCARD"),
     fromHere: [fromHere.success, fromHere.text?.startsWith("By drive, from where you are to Coit Tower"), fromHere.text?.includes(String(here.latitude)), recognizedMapsCards(fromHere.text ?? "").length, (fromHere.data as { readonly origin?: unknown }).origin],
     fromHereWithStart: [fromHereWithStart.success, fromHereWithStart.text?.startsWith("By drive, from where you are to Coit Tower"), searchedFor("my current location")],
-    fromHereNeedsAMeasuredPosition: [unmeasured.success, locateCard(unmeasured), wide.success, locateCard(wide)],
+    fromHereNeedsAMeasuredPosition: [unmeasured.success, locateCard(unmeasured), wide.success, locateCard(wide), wideFractional.success, locateCard(wideFractional)],
     landmark: [park.success, chain.success, (chain.data as { readonly choice?: string }).choice],
     handoff: recognizedMapsCards(handoff.text ?? "")[0]?.card.kind,
     localities: [
@@ -986,7 +987,7 @@ it.live(`Search near me with where my phone is now: a recent reported position s
     plain: false,
     fromHere: [true, true, false, 0, "where you are"],
     fromHereWithStart: [true, true, 0],
-    fromHereNeedsAMeasuredPosition: [false, ["route-origin", undefined, "Coit Tower", undefined], false, ["route-origin", undefined, "Coit Tower", undefined]],
+    fromHereNeedsAMeasuredPosition: [false, ["route-origin", undefined, "Coit Tower", undefined], false, ["route-origin", undefined, "Coit Tower", undefined], false, ["route-origin", undefined, "Coit Tower", undefined]],
     landmark: [true, false, "destination"],
     handoff: "handoff",
     localities: [[true, "union-dc"], [false, "destination"]],
@@ -1092,6 +1093,7 @@ it.live(`Ask where I am: a recent precise position names the place there, a roug
   const now = Date.now()
   const nyc = { latitude: 40.7128, longitude: -74.006 }
   const rough = try ask({ ...nyc, accuracyMeters: 25_000, capturedAt: now - 60_000 })
+  const justRough = try ask({ ...nyc, accuracyMeters: 1_000.4, capturedAt: now - 60_000 })
   const precise = try ask({ ...nyc, accuracyMeters: 20, capturedAt: now - 60_000 })
   const unknownArea = try ask({ latitude: 0, longitude: 0, accuracyMeters: 1_500, capturedAt: now })
   const nothing = try ask({ latitude: 1, longitude: 1, capturedAt: now })
@@ -1100,12 +1102,13 @@ it.live(`Ask where I am: a recent precise position names the place there, a roug
   const missing = try ask(undefined)
   const shown = (result: { readonly userFacingText?: string; readonly text?: string }) => [result.userFacingText, result.text, recognizedMapsCards(result.text ?? "").map((found) => found.card.kind)]
   try Effect.try(() => assert.deepStrictEqual({
-    rough: [...shown(rough), rough.data], precise: [precise.success, withoutMapsCards(precise.userFacingText ?? "").trim(), withoutMapsCards(precise.text ?? ""), recognizedMapsCards(precise.text ?? "").map((found) => found.card.kind)],
+    rough: [...shown(rough), rough.data], justRough: [...shown(justRough), justRough.data], precise: [precise.success, withoutMapsCards(precise.userFacingText ?? "").trim(), withoutMapsCards(precise.text ?? ""), recognizedMapsCards(precise.text ?? "").map((found) => found.card.kind)],
     unknownArea: shown(unknownArea), nothing: shown(nothing), lookups: bodies.length - before,
     old: [old.success, old.text], missing: [missing.success, missing.data],
     areas: [addressArea("278 W Broadway, New York, NY 10006, USA"), addressArea("Unter den Linden 77, 10117 Berlin, Germany"), addressArea("Paris, France"), addressArea("12345")],
   }, {
     rough: [undefined, "Your phone's position is approximate (within about 25 km): somewhere around New York, NY, USA. Name only this area; the exact street or building is not known.", [], { status: "approximate", accuracyMeters: 25_000, area: "New York, NY, USA", place: null }],
+    justRough: [undefined, "Your phone's position is approximate (within about 1 km): somewhere around New York, NY, USA. Name only this area; the exact street or building is not known.", [], { status: "approximate", accuracyMeters: 1_001, area: "New York, NY, USA", place: null }],
     precise: [true, "", "The Sun Building, 278 W Broadway, New York, NY 10006, USA", ["place"]],
     unknownArea: [undefined, "Your phone's position is approximate (within about 1.5 km), and no area is known there.", []],
     nothing: [undefined, "No named place is known where your phone is.", []], lookups: 0,
