@@ -13,6 +13,11 @@ export interface Hub {
 }
 
 /** @throws {never} */
+export function webResponse(body: string, status: number): Response {
+  return new Response(body, { status })
+}
+
+/** @throws {never} */
 export function digestOf(body: string): string {
   return createHash("sha256").update(body).digest("hex")
 }
