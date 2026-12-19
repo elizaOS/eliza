@@ -204,3 +204,15 @@ export effect function createTelegramDeliveryGate(): TelegramDeliveryGate!! {
     state: () => Ref.get(kept),
   }
 }
+
+export function telegramInboundSenderId(
+  fromId: number | undefined,
+  senderChatId: number | undefined,
+  chatType: string,
+  chatId: number,
+): string | undefined {
+  if (fromId !== undefined && Number.isSafeInteger(fromId) && fromId > 0) return String(fromId)
+  if (senderChatId !== undefined && Number.isSafeInteger(senderChatId) && senderChatId !== 0) return String(senderChatId)
+  if (chatType === "channel" && Number.isSafeInteger(chatId) && chatId !== 0) return String(chatId)
+  return undefined
+}

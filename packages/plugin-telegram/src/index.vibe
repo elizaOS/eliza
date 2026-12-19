@@ -4,7 +4,7 @@ import { ChannelType, Service, checkPairingAllowed, chunkText, createUniqueUuid,
 import { fetchRemoteMedia } from "@elizaos/core-node"
 import { instances as telegramSettings, Schemas, telegramBotToken, telegramChatAdmission, telegramMessageDisposition, telegramReplyAddress, type TelegramChatList, type TelegramCommand, type TelegramDmPolicy, type TelegramInbound, type TelegramMode, type SecretTelegramBotToken } from "../gen/telegram.effect.vibe"
 import * as From from "./senders.auth.vibe"
-import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds } from "./bot-reliability.vibe"
+import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, telegramInboundSenderId } from "./bot-reliability.vibe"
 
 import { pollerIdentity, telegramBot } from "./bot.egress.vibe"
 
@@ -91,7 +91,7 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
   }
 
   effect function inbound(ctx: Context) {
-    if (ctx.chat === undefined || ctx.from === undefined || ctx.from.is_bot || ctx.from.id === identity.id || !(try pollerRegistry.isOwner(key.fingerprint, key.instanceId))) return
+    if (ctx.chat === undefined || ctx.from?.is_bot === true || ctx.from?.id === identity.id || !(try pollerRegistry.isOwner(key.fingerprint, key.instanceId))) return
     const updateId = ctx.update?.update_id
     if (typeof updateId === "number" && !updates.observeOffset(config.accountId, updateId)) return
     const row = Schema.decodeUnknownEffect(plainMessage)(ctx.message ?? ctx.channelPost) catch () => undefined
@@ -105,7 +105,8 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     const policy = { accountList, globalList: config.globalChats, dmPolicy: config.dmPolicy, pairedSender: false }
     const pending = telegramChatAdmission(scope, chat, policy)
     if (pending === "TelegramDenied") return
-    const sender = String(ctx.from.id)
+    const sender = telegramInboundSenderId(ctx.from?.id, ctx.senderChat?.id, ctx.chat.type, ctx.chat.id)
+    if (sender === undefined) return
     const pairing = pending === "TelegramNeedsPairing" ? tryPromise(() => checkPairingAllowed(runtime, { channel: "telegram", senderId: sender })) catch () => undefined : undefined
     const command: TelegramCommand = /^\/[a-z0-9_]+(?:@[a-z0-9_]+)?(?:\s|$)/i.test(text) ? "TelegramPublicCommand" : "TelegramOrdinary"
     if (pending === "TelegramNeedsPairing" && pairing?.allowed !== true) {
@@ -120,8 +121,8 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     if (disposition === "TelegramIgnore") return
     const type = scope === "TelegramDirect" ? ChannelType.DM : ChannelType.GROUP
     try tryPromise(() => runtime.ensureConnection({ entityId, roomId, worldId, source: "telegram", channelId: chat, serverId: chat, type, metadata: { accountId: config.accountId, ...(topic ? { threadId: topic } : {}) } }))
-    const senderName = [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(" ").trim() || ctx.from.username || sender
-    const incoming: Memory = { id, entityId, roomId, worldId, agentId: runtime.agentId, createdAt: row.date * 1000, content: { text, source: "telegram", channelType: type }, metadata: { type: "message", senderName, ...(ctx.from.username ? { username: ctx.from.username } : {}) } }
+    const senderName = [ctx.from?.first_name, ctx.from?.last_name].filter(Boolean).join(" ").trim() || ctx.from?.username || sender
+    const incoming: Memory = { id, entityId, roomId, worldId, agentId: runtime.agentId, createdAt: row.date * 1000, content: { text, source: "telegram", channelType: type }, metadata: { type: "message", senderName, ...(ctx.from?.username ? { username: ctx.from.username } : {}) } }
     const messageService = runtime.messageService
     if (disposition !== "TelegramReply" || !messageService) { try tryPromise(() => runtime.createMemory(incoming, "messages")); return }
     const destination = telegramReplyAddress(frame)
@@ -194,6 +195,6 @@ export {
   troubleOf, type AccountUpdate, type CatchUp, type DialogQuery, type ForwardRequest, type IncomingUpdate, type MeProfileUpdate, type PinRequest, type QrAnswer, type SendMediaRequest, type SentCode, type SignInAnswer, type TelegramTrouble, type TelegramUserApi,
 } from "./account/api.vibe"
 export {
-  createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, verifyTelegramWebhookSecret,
+  createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, telegramInboundSenderId, verifyTelegramWebhookSecret,
   type OutboundAcquireResult, type PollerClaimRequest, type TelegramDeliveryGate, type TelegramPollerRegistry, type TelegramWebhookGuard, type WebhookAcceptResult,
 } from "./bot-reliability.vibe"

@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { AgentRuntime, NotificationService, readSecretSetting, satisfiesContextGate, type ActionResult, type AgentNotification, type Memory, type MessageConnectorRegistration, type NotificationInput, type UUID } from "@elizaos/core"
 import { admitRoute, turnNotes, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
-import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, mtcuteTelegram, telegramAccountModuleWith, verifyTelegramWebhookSecret } from "../src/index.vibe"
+import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, mtcuteTelegram, telegramInboundSenderId, telegramAccountModuleWith, verifyTelegramWebhookSecret } from "../src/index.vibe"
 import { host as telegramHostSender } from "../src/senders.auth.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
@@ -976,6 +976,11 @@ it.effect('Bot API webhook secret verification, monotonic offset deduplication, 
     assert.strictEqual(extractTelegramRetryAfterSeconds({ response: { error_code: 429, parameters: { retry_after: 3.2 } } }), 4)
     assert.strictEqual(extractTelegramRetryAfterSeconds(new Error("Too Many Requests: retry after 12")), 12)
     assert.isUndefined(extractTelegramRetryAfterSeconds(new Error("Bad Request")))
+
+    assert.strictEqual(telegramInboundSenderId(42, undefined, "private", 42), "42")
+    assert.strictEqual(telegramInboundSenderId(undefined, -100123, "channel", -100123), "-100123")
+    assert.strictEqual(telegramInboundSenderId(undefined, undefined, "channel", -100123), "-100123")
+    assert.isUndefined(telegramInboundSenderId(undefined, undefined, "group", -456))
   })
 
   const gate = try createTelegramDeliveryGate()
