@@ -1,0 +1,18 @@
+import { assert, it } from "@effect/vitest"
+import { decodeAppleHealthPayload, decodeGoogleFitPayload, decodeHealthConnectPayload } from "../src/index.vibe"
+
+it("a provider payload naming none of its record collections is refused instead of ingesting zero as success", async () => {
+  for (const decode of [
+    () => decodeAppleHealthPayload("owner-1", { sample: [{ type: "sleep" }] }),
+    () => decodeHealthConnectPayload("owner-1", { sleepSession: [] }),
+    () => decodeGoogleFitPayload("owner-1", { sessions: [] }),
+  ]) {
+    let refused = false
+    try { await decode() } catch { refused = true }
+    assert.strictEqual(refused, true)
+  }
+  const empty = await decodeAppleHealthPayload("owner-1", {})
+  assert.strictEqual(empty.observations.length, 0)
+  const withExtra = await decodeAppleHealthPayload("owner-1", { samples: [], exportedAt: "2026-12-19T00:00:00.000Z" })
+  assert.strictEqual(withExtra.observations.length, 0)
+})

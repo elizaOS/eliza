@@ -180,6 +180,12 @@ const RawPayload = Schema.Struct({
   screenEvents: Schema.optionalKey(Schema.Array(RecordedScreenEvent)),
 })
 
+/** A non-empty payload naming none of the provider's record collections: a misspelled top-level key, not a no-data sync. */
+function namesNoCollection(payload: unknown, keys: readonly string[]): boolean {
+  return typeof payload === "object" && payload !== null && !Array.isArray(payload)
+    && Object.keys(payload).length > 0 && !keys.some((key) => key in payload)
+}
+
 const decodeApplePayload = Schema.decodeUnknownOption(ApplePayload)
 const decodeHealthConnect = Schema.decodeUnknownOption(HealthConnectPayload)
 const decodeGoogleFit = Schema.decodeUnknownOption(GoogleFitPayload)
@@ -276,6 +282,9 @@ function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): Record
 
 export effect function decodeAppleHealthPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
   if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "apple_health", reason: "Owner identifier is required." })
+  if (namesNoCollection(payload, ["samples", "records", "workouts"])) {
+    throw new HealthPayloadInvalid({ provider: "apple_health", reason: "Payload names none of samples, records, or workouts." })
+  }
   const decoded = decodeApplePayload(payload)
   if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "apple_health", reason: "Payload is not a valid Apple Health export object." })
   const subjectId = ownerId.trim()
@@ -326,6 +335,9 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
 
 export effect function decodeHealthConnectPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
   if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "health_connect", reason: "Owner identifier is required." })
+  if (namesNoCollection(payload, ["sleepSessions", "exerciseSessions", "activeSessions", "stepsRecords", "screenEvents"])) {
+    throw new HealthPayloadInvalid({ provider: "health_connect", reason: "Payload names none of sleepSessions, exerciseSessions, activeSessions, stepsRecords, or screenEvents." })
+  }
   const decoded = decodeHealthConnect(payload)
   if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "health_connect", reason: "Payload is not a valid Android Health Connect object." })
   const subjectId = ownerId.trim()
@@ -373,6 +385,9 @@ export effect function decodeHealthConnectPayload(ownerId: string, payload: unkn
 
 export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
   if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "google_fit", reason: "Owner identifier is required." })
+  if (namesNoCollection(payload, ["bucket", "dataset", "session"])) {
+    throw new HealthPayloadInvalid({ provider: "google_fit", reason: "Payload names none of bucket, dataset, or session." })
+  }
   const decoded = decodeGoogleFit(payload)
   if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "google_fit", reason: "Payload is not a valid Google Fit object." })
   const subjectId = ownerId.trim()
