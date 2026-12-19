@@ -1,0 +1,21 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { normalizeCharacterMessageExamples } from "../src/utils/character-message-examples.vibe"
+
+const user = { name: "user", content: { text: "hi" } }
+const assistant = { name: "assistant", content: { text: "hello" } }
+
+it("character examples survive mixed group spellings and a single group object (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const mixed = normalizeCharacterMessageExamples([{ examples: [user] }, [assistant]])
+  assert.strictEqual(mixed.length, 2)
+  assert.strictEqual(mixed[0]?.examples[0]?.name, "{{user1}}")
+  assert.strictEqual(mixed[1]?.examples[0]?.name, "Agent")
+
+  const single = normalizeCharacterMessageExamples({ examples: [user, assistant] })
+  assert.strictEqual(single.length, 1)
+  assert.strictEqual(single[0]?.examples.length, 2)
+
+  const flat = normalizeCharacterMessageExamples([user, assistant])
+  assert.strictEqual(flat.length, 1)
+  assert.strictEqual(flat[0]?.examples.length, 2)
+})

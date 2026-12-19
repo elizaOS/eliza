@@ -167,21 +167,41 @@ export function normalizeCharacterMessageExamples(
       && Array.isArray(parsed.messageExamples)
     ? parsed.messageExamples
     : parsed
+        && typeof parsed === "object"
+        && "examples" in parsed
+        && Array.isArray(parsed.examples)
+      ? [parsed]
+      : parsed
 
   if (!Array.isArray(source)) return []
 
-  const groups = source.length > 0
-      && source.every(
-        (entry) =>
-          entry
-          && typeof entry === "object"
-          && "examples" in entry
-          && Array.isArray(entry.examples),
-      )
-    ? source
-    : source.every((entry) => Array.isArray(entry))
-    ? source
-    : [source]
+  const isGroup = (entry: unknown): boolean =>
+    Array.isArray(entry)
+    || Boolean(
+      entry
+      && typeof entry === "object"
+      && "examples" in entry
+      && Array.isArray(entry.examples),
+    )
+  const groups: unknown[] = []
+  if (source.some(isGroup)) {
+    let loose: unknown[] = []
+    const flushLoose = () => {
+      if (loose.length > 0) groups.push(loose)
+      loose = []
+    }
+    for (const entry of source) {
+      if (isGroup(entry)) {
+        flushLoose()
+        groups.push(entry)
+      } else {
+        loose.push(entry)
+      }
+    }
+    flushLoose()
+  } else if (source.length > 0) {
+    groups.push(source)
+  }
 
   return groups
     .map((group) => normalizeConversation(group, fallbackAgentName, options))
