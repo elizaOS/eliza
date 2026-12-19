@@ -21,6 +21,32 @@ export const MAX_CLEF2_IMAGE_BYTES = 16 * 1024 * 1024
 export const MAX_CLEF_SMALL_IMAGES = 4
 export const MAX_CLEF_SMALL_IMAGE_BYTES = 8 * 1024 * 1024
 
+function foldConfigWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.!?]+/gu, "")
+}
+
+export function readDecisionConfigWord<T extends string>(
+  table: Readonly<Record<string, T>>,
+  raw?: string | null,
+): T | undefined {
+  if (!raw) return undefined
+  const folded = foldConfigWord(raw)
+  return folded.length > 0 && Object.hasOwn(table, folded) ? table[folded] : undefined
+}
+
+// One table for every word an operator switches a decision-model setting
+// on with (1, true, yes, on, enabled). A word that names no switch-on
+// reads as off and keeps the setting's default below.
+const DECISION_SWITCH_WORDS: Readonly<Record<string, "on">> = {
+  "1": "on", true: "on", yes: "on", on: "on",
+  enable: "on", enabled: "on", activate: "on", activated: "on",
+  allow: "on", allowed: "on",
+}
+
+export function readDecisionSwitch(raw?: string | null): boolean {
+  return readDecisionConfigWord(DECISION_SWITCH_WORDS, raw) === "on"
+}
+
 const QUESTION_ID_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/
 const DATA_URL_PREFIX_PATTERN = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
