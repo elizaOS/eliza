@@ -78,7 +78,15 @@ function asRecord(value: unknown): Readonly<Record<string, unknown>> | undefined
 }
 
 export async function runTurnEvaluators(runtime: AgentRuntime, message: Memory, state: State, responses: Memory[], signal: AbortSignal): Promise<void> {
-  const evaluators = byPriority(runtime.evaluators.filter((evaluator) => inline(runtime, evaluator)))
+  const inlineEvaluators: RegisteredEvaluator[] = []
+  for (const evaluator of runtime.evaluators) {
+    try {
+      if (inline(runtime, evaluator)) inlineEvaluators.push(evaluator)
+    } catch (error: unknown) {
+      logger.warn({ src: "agent", evaluator: evaluator.name, error: String(error) }, "A turn evaluator failed")
+    }
+  }
+  const evaluators = byPriority(inlineEvaluators)
   const ready: PreparedEvaluator[] = []
   for (const [done, evaluator] of evaluators.entries()) {
     if (signal.aborted || !runsNext(done, evaluators.length, "Ran")) return
