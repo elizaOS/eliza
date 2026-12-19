@@ -72,7 +72,11 @@ function isStrippableUrl(url: string): boolean {
   )
 }
 
+const EMAIL_ADDRESS_PATTERN =
+  /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)+/giu
+
 function stripUrls(input: string): string {
+  input = input.replace(EMAIL_ADDRESS_PATTERN, " ")
   return input.replace(CANDIDATE_URL_PATTERN, (match) => {
     const { url, suffix } = splitTrailingUrlPunctuation(match)
     return isStrippableUrl(url) ? ` ${suffix}` : match
