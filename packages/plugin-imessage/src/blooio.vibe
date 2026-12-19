@@ -135,7 +135,7 @@ export effect function parseBlooioInboundEffect(
   if (!envelope || envelope.type.trim() !== "message.received") return null
   const data = envelope.data
   const channelId = data.channel_id.trim()
-  if (!expectedChannelId.trim() || channelId !== expectedChannelId) return null
+  if (!expectedChannelId.trim() || channelId !== expectedChannelId.trim()) return null
   const messageId = (data.message_id ?? data.id ?? "").trim()
   const sender = data.sender.trim()
   if (!messageId || !sender) return null
@@ -285,7 +285,7 @@ export effect function verifyBlooioChannelEffect(
     })
   }
   const parsed = Schema.decodeUnknownEffect(BlooioChannelSettingsSchema)(payload) catch () => undefined
-  if (!parsed || parsed.data.channel_id.trim() !== input.channelId) {
+  if (!parsed || parsed.data.channel_id.trim() !== input.channelId.trim()) {
     throw new ElizaError("Blooio sender does not match the configured channel; review sender settings", {
       code: "BLOOIO_CHANNEL_IDENTITY_MISMATCH",
     })

@@ -49,6 +49,7 @@ import {
   MAX_MESSAGE_PREVIEW_CHARS,
   normalizeContactHandle,
   openChatDb,
+  parseBlooioInbound,
   parseChatsFromAppleScript,
   parseContactsOutput,
   parseIMessageContactId,
@@ -850,6 +851,14 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     assert.strictEqual(new IMessageMessageAdapter().isAvailable(harness.runtime), true)
     assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_TRANSPORT: "blooio" }, config: {} }))
     assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "false", IMESSAGE_TRANSPORT: "blooio" }, config: {} }))
+    const blooioBody = JSON.stringify({
+      id: "evt-1",
+      type: "message.received",
+      created_at: 1797670000,
+      data: { message_id: "msg-1", channel_id: "chan_1", sender: "+15551234567", text: "hi" },
+    })
+    assert.strictEqual(parseBlooioInbound(blooioBody, " chan_1 ")?.messageId, "msg-1")
+    assert.strictEqual(parseBlooioInbound(blooioBody, "chan_2"), null)
     assert.strictEqual(resolveIMessageAccount(harness.runtime).accountId, "default")
     assert.strictEqual(listEnabledIMessageAccounts(harness.runtime).length, 1)
     assert.strictEqual(imessagePlugin.name, "@elizaos/plugin-imessage")
