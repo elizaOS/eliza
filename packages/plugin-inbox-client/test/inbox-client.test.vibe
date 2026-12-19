@@ -104,6 +104,11 @@ it.effect(`Sanitize inert mail previews, links, and headers without leaking HTML
   assert.equal(linkifyMailText(manyUrls).length, 50)
   assert.isTrue(linkTextMismatch({ href: "https://evil.example/login", text: "https://bank.example/login" }))
   assert.isFalse(linkTextMismatch({ href: "https://sub.bank.example./login", text: "bank.example" }))
+  assert.isTrue(linkTextMismatch({ href: "https://evil.example/login", text: "https://192.168.1.1/login" }))
+  assert.isTrue(linkTextMismatch({ href: "https://203.0.113.9/login", text: "192.168.1.1" }))
+  assert.isFalse(linkTextMismatch({ href: "https://192.168.1.1/login", text: "192.168.001.001" }))
+  assert.isTrue(linkTextMismatch({ href: "https://evil.example/login", text: "https://[2001:db8::1]/login" }))
+  assert.isFalse(linkTextMismatch({ href: "https://[2001:db8::1]/login", text: "[2001:0db8::1]" }))
 })
 
 it.effect(`Read ahead one page at a time, clear pending on error, and respect TTL (${story.display})`, effect () => {
