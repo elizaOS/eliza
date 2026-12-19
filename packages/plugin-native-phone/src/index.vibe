@@ -55,8 +55,10 @@ export effect function openNativePhoneDialer(
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  try authorizePhoneOperation(device, options, "OpenPhoneDialer")
-  return try tryPromise(() => device.dial(number))
+  const { authority } = try authorizePhoneOperation(device, options, "OpenPhoneDialer")
+  const dialNumber = number.trim()
+  if (dialNumber === "") throw new NativePhoneRefused({ operation: "OpenPhoneDialer", authority })
+  return try tryPromise(() => device.dial(dialNumber))
 }
 
 export effect function placeNativePhoneCall(
@@ -64,8 +66,10 @@ export effect function placeNativePhoneCall(
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  try authorizePhoneOperation(device, options, "PlaceNativeCall")
-  return try tryPromise(() => device.placeCall(number))
+  const { authority } = try authorizePhoneOperation(device, options, "PlaceNativeCall")
+  const dialNumber = number.trim()
+  if (dialNumber === "") throw new NativePhoneRefused({ operation: "PlaceNativeCall", authority })
+  return try tryPromise(() => device.placeCall(dialNumber))
 }
 
 export effect function readNativeCallHistory(
