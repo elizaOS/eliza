@@ -118,7 +118,7 @@ export effect function enableFocus(request: FocusRequest) {
       now,
       deadline: request.deadline,
     }, request.requestedBy ?? request.ownerId)
-    const applied = try backend.apply(block)
+    const applied = backend.apply(block) catch () => false
     return try gate.send({ type: "observeApplied", generation: block.generation, applied }, From.device)
   }
 }
@@ -148,7 +148,7 @@ export effect function clearFocus(ownerId: Sender<string>, blockKind: BlockKind,
   provide stored(key) {
     const gate = try Machine
     const block = try gate.send({ type: "requestClear", generation, now }, expired ? From.scheduler : ownerId)
-    const cleared = try backend.clear(block)
+    const cleared = backend.clear(block) catch () => false
     return try gate.send({ type: "observeCleared", generation, cleared }, From.device)
   }
 }
