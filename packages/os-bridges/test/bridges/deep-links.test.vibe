@@ -105,3 +105,17 @@ it.live("Keep two links I followed apart, even when they are the same URL (spec/
   assert.deepStrictEqual([after.captured, [...after.settled].sort(), after.acks], [2, [1, 2], []])
   try promise(() => links.stop())
 })
+
+it.live("A native reply naming a receipt far ahead of every capture held opens nothing and returns instead of capturing up to it (spec/os/android/deepLinks.md, \"Story: Open the link I followed exactly once, even across a cold start\")", () => effect {
+  const slot = nativeSlot()
+  slot.pending = 1_000_000_000
+  slot.url = "https://links.example.test/open/far-ahead"
+  const opened: string[] = []
+  const links = deepLinksClient(opener(opened, []), nativeLinks(slot))
+  try promise(() => links.start())
+  try promise(() => links.ready())
+  try promise(() => links.poll())
+  assert.deepStrictEqual(opened, [])
+  assert.deepStrictEqual([(try promise(() => links.state())).captured, slot.pending, slot.acks], [0, 1_000_000_000, []])
+  try promise(() => links.stop())
+})
