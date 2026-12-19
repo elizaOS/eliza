@@ -13,6 +13,7 @@ import {
   MAX_CLEF2_IMAGES,
   encodeDecisionImages,
   parseSystemOneResult,
+  readDecisionSwitch,
   validateDecisionParams,
   validateOriginUrl,
   type DecisionJsonValue,
@@ -37,8 +38,8 @@ export function resolveTypeSafeJevOptions(runtime?: IAgentRuntime): TypeSafeJevA
   if (apiKey === undefined) return undefined
   const model = readRuntimeOrEnvString(runtime, "TYPESAFE_JEV_MODEL") || DEFAULT_TYPESAFE_JEV_MODEL
   const baseUrl = readRuntimeOrEnvString(undefined, "TYPESAFE_BASE_URL") || DEFAULT_TYPESAFE_BASE_URL
-  const allowBetaImages = readRuntimeOrEnvString(runtime, "TYPESAFE_ALLOW_BETA_IMAGES").toLowerCase() === "true"
-  const allowLongContext = readRuntimeOrEnvString(runtime, "TYPESAFE_ALLOW_LONG_CONTEXT").toLowerCase() === "true"
+  const allowBetaImages = readDecisionSwitch(readRuntimeOrEnvString(runtime, "TYPESAFE_ALLOW_BETA_IMAGES"))
+  const allowLongContext = readDecisionSwitch(readRuntimeOrEnvString(runtime, "TYPESAFE_ALLOW_LONG_CONTEXT"))
   return { apiKey, model, baseUrl, allowBetaImages, allowLongContext }
 }
 
