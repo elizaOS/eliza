@@ -29,6 +29,11 @@ describe("One reader for the words an embeddings setting is written with", () =>
     assert.strictEqual(readEmbeddingSwitch(false), false)
     // A word naming neither side names nothing, so the caller keeps its default.
     assert.strictEqual(readEmbeddingSwitch("maybe"), undefined)
+    assert.strictEqual(readEmbeddingSwitch("-1"), undefined)
+    assert.strictEqual(readEmbeddingSwitch("+1"), undefined)
+    assert.strictEqual(readEmbeddingSwitch("-0"), undefined)
+    assert.strictEqual(readEmbeddingSwitch(-1), undefined)
+    assert.strictEqual(readEmbeddingSwitch("in-active"), false)
     assert.strictEqual(readEmbeddingSwitch(""), undefined)
     assert.strictEqual(readEmbeddingSwitch("constructor"), undefined)
     assert.strictEqual(readEmbeddingSwitch(undefined), undefined)
