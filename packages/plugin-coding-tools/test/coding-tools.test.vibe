@@ -2782,3 +2782,45 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
   })
   try tryPromise(() => removeDir(root))
 })
+
+it.effect('FILE grep refuses an empty search pattern instead of matching every line (spec/codingTools/fileSession.md, "READ, WRITE, EDIT and FILE work on workspace files for an admin")', effect () => {
+  const workspace = try tryPromise(() => makeTempWorkspace("eliza-grep-empty-"))
+  const env = try tryPromise(() => createTestRuntime({ CODING_TOOLS_WORKSPACE_ROOTS: workspace }))
+  const message = makeMessage("room-grep-empty", workspaceOwner, "msg-grep-empty", "grep check")
+  try Effect.ensuring(
+    effect {
+      try tryPromise(() => writeDiskFile(joinFs(workspace, "a.txt"), "alpha\nbeta\n"))
+      const emptyInList = try tryPromise(() => fileAction.handler(env.runtime, message, emptyState, {
+        action: "grep",
+        patterns: [""],
+        path: workspace,
+        output_mode: "content",
+      }))
+      const mixed = try tryPromise(() => fileAction.handler(env.runtime, message, emptyState, {
+        action: "grep",
+        patterns: ["alpha", ""],
+        path: workspace,
+        output_mode: "content",
+      }))
+      const valid = try tryPromise(() => fileAction.handler(env.runtime, message, emptyState, {
+        action: "grep",
+        patterns: ["alpha"],
+        path: workspace,
+        output_mode: "content",
+      }))
+      try check(() => {
+        assert.strictEqual(emptyInList.success, false)
+        assert.match(emptyInList.text ?? "", /pattern is required/)
+        assert.strictEqual(mixed.success, false)
+        assert.match(mixed.text ?? "", /pattern is required/)
+        assert.strictEqual(valid.success, true)
+        assert.match(valid.text ?? "", /alpha/)
+        assert.notMatch(valid.text ?? "", /beta/)
+      })
+    },
+    Effect.ignore(effect {
+      try tryPromise(() => env.stopAll())
+      try tryPromise(() => removeDir(workspace))
+    }),
+  )
+})
