@@ -120,7 +120,11 @@ export function forwardBrowserWakeSpeech(
 
 export effect function startWakeListening(lease: WakeLease, options: SwabbleStartOptions, port: SwabblePlugin = Swabble) {
   const triggers = options.config.triggers.map((trigger) => trigger.trim()).filter((trigger) => trigger !== "")
-  if (triggers.length === 0 || !mayReportWakeObservation(lease, lease.leaseId, "WakePhrase")) {
+  const { minPostTriggerGap, minCommandLength } = options.config
+  const gateThresholdsHold =
+    (minPostTriggerGap === undefined || (Number.isFinite(minPostTriggerGap) && minPostTriggerGap >= 0)) &&
+    (minCommandLength === undefined || (Number.isInteger(minCommandLength) && minCommandLength >= 1))
+  if (!gateThresholdsHold || triggers.length === 0 || !mayReportWakeObservation(lease, lease.leaseId, "WakePhrase")) {
     throw new SwabbleLeaseRefused()
   }
   const permissions = try callSwabble("checkPermissions", PermissionPayload, () => port.checkPermissions())
