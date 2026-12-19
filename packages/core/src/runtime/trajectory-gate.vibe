@@ -38,8 +38,9 @@ export function resolveTrajectoryGate(
   const explicit = hardDisabled ? "Unspecified" : loggingChoice(env.ELIZA_TRAJECTORY_LOGGING)
   const protectedProfile = !hardDisabled && explicit === "Unspecified"
     && (env.ELIZA_PROTECTED_PROFILE ?? "").trim() !== ""
-  const testProfile = env.NODE_ENV === "test"
-  const productionProfile = env.NODE_ENV === "production"
+  const profile = (env.NODE_ENV ?? "").trim().toLowerCase()
+  const testProfile = profile === "test"
+  const productionProfile = profile === "production"
   return {
     enabled: trajectoryEnabled(hardDisabled, explicit, protectedProfile, testProfile, productionProfile),
     reason: decisionReason(hardDisabled, explicit, protectedProfile, testProfile, productionProfile),
