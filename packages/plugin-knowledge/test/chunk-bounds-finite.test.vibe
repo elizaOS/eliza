@@ -1,0 +1,26 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedChunkMaxChars, boundedChunkOverlapChars, chunkText } from "../src/retrieval.vibe"
+
+describe("bounded chunk bounds", () => {
+  it("falls back on non-finite chunk and overlap bounds", () => {
+    assert.strictEqual(boundedChunkMaxChars(undefined), 600)
+    assert.strictEqual(boundedChunkMaxChars(240.9), 240)
+    assert.strictEqual(boundedChunkMaxChars(1), 64)
+    assert.strictEqual(boundedChunkMaxChars(Number.NaN), 600)
+    assert.strictEqual(boundedChunkMaxChars(Number.POSITIVE_INFINITY), 600)
+    assert.strictEqual(boundedChunkOverlapChars(undefined, 600), 80)
+    assert.strictEqual(boundedChunkOverlapChars(40.9, 600), 40)
+    assert.strictEqual(boundedChunkOverlapChars(999, 600), 300)
+    assert.strictEqual(boundedChunkOverlapChars(Number.NaN, 600), 80)
+    assert.strictEqual(boundedChunkOverlapChars(Number.POSITIVE_INFINITY, 600), 80)
+  })
+
+  it("still chunks a long paragraph when the bound is non-finite", () => {
+    const text = "word ".repeat(400).trim()
+    for (const maxChars of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const chunks = chunkText("doc", text, { maxChars, overlapChars: Number.NaN })
+      assert.isAbove(chunks.length, 1)
+      for (const chunk of chunks) assert.isAtMost(chunk.text.length, 600)
+    }
+  })
+})
