@@ -222,8 +222,132 @@ export interface SignalAccountClient {
   undoAutoSend(id: number): SignalDecision!SignalAccountFailure
 }
 
+const offsetOf = (cursor: string | undefined): number => {
+  const match = /^p:([0-9]{1,7})$/.exec((cursor ?? "").trim())
+  return match === null ? 0 : Number(match[1])
+}
+const pageCap = (limit: number | undefined): number => limit === undefined ? 25 : limit
+const advancingCursor = (asked: string | undefined, count: number, cursor: string): boolean =>
+  cursor === "" || (count > 0 && cursor === `p:${offsetOf(asked) + count}`)
+
+function inFilter(filter: SignalFilter | undefined, row: SignalChat): boolean {
+  switch (filter ?? "all") {
+    case "unread": return row.unread > 0 && !row.archived
+    case "direct": return row.kind === "DirectChat" && !row.archived && row.requestState === "Accepted"
+    case "groups": return row.kind === "GroupV2" && !row.archived
+    case "requests": return row.requestState === "PendingRequest"
+    case "archived": return row.archived
+    case "note-to-self": return row.kind === "NoteToSelf"
+    default: return !row.archived && row.requestState !== "PendingRequest"
+  }
+}
+
+function chatsAnswer(asked: SignalChatQuery, page: SignalChatPage): boolean {
+  if (page.chats.length > pageCap(asked.limit)) return false
+  if (!advancingCursor(asked.cursor, page.chats.length, page.cursor)) return false
+  const needle = (asked.query ?? "").trim().slice(0, 128).toLowerCase()
+  let unpinned = false
+  for (const row of page.chats) {
+    if (!inFilter(asked.filter, row)) return false
+    if (needle !== "" && !row.title.toLowerCase().includes(needle) && !row.chat.toLowerCase().includes(needle)) return false
+    if (row.lastMessage !== undefined && row.lastMessage.chat !== row.chat) return false
+    if (!row.pinned) unpinned = true
+    else if (unpinned) return false
+  }
+  return true
+}
+
+function historyAnswer(chat: string, cursor: string | undefined, limit: number | undefined, page: SignalMessagePage): boolean {
+  if (page.messages.length > pageCap(limit)) return false
+  if (!page.messages.every((message) => message.chat === chat.trim() && message.deletedForMe !== true)) return false
+  if (advancingCursor(cursor, page.messages.length, page.cursor)) return true
+  const last = page.messages[page.messages.length - 1]
+  return /^[1-9][0-9]{0,15}$/.test(page.cursor) && last !== undefined &&
+    page.messages.length >= pageCap(limit) && Number(page.cursor) === last.timestamp
+}
+
+function searchAnswer(text: string, chat: string | undefined, cursor: string | undefined, limit: number | undefined, page: SignalSearchPage): boolean {
+  if (page.messages.length > pageCap(limit)) return false
+  if (!advancingCursor(cursor, page.messages.length, page.cursor)) return false
+  const needle = text.trim().slice(0, 128).toLowerCase()
+  const askedChat = chat?.trim()
+  const rows = new Set(page.chats.map((row) => row.chat))
+  for (const message of page.messages) {
+    if (needle === "" || !message.text.toLowerCase().includes(needle)) return false
+    if (message.deletedForMe === true) return false
+    if (askedChat !== undefined && askedChat !== "" && message.chat !== askedChat) return false
+    if (!rows.has(message.chat)) return false
+  }
+  return page.chats.every((row) =>
+    (askedChat === undefined || askedChat === "" || row.chat === askedChat) &&
+    (row.lastMessage === undefined || row.lastMessage.chat === row.chat))
+}
+
+interface ChangeAsked {
+  readonly chat: string
+  readonly text?: string
+  readonly replyTo?: number
+  readonly message?: number
+  readonly emoji?: string
+  readonly attachmentIds?: readonly string[]
+  readonly forwarded?: boolean
+}
+
+function changeAnswer(asked: ChangeAsked, answer: SignalChange): boolean {
+  if (answer.outcome !== "delivered") return true
+  const message = answer.message
+  if (message === undefined || message.chat !== asked.chat.trim()) return false
+  if (asked.message !== undefined && message.id !== asked.message) return false
+  if (asked.text !== undefined && (message.text !== asked.text || !message.out)) return false
+  if (asked.replyTo !== undefined && (message.replyTo !== asked.replyTo || (message.quote !== undefined && message.quote.id !== asked.replyTo))) return false
+  if (asked.forwarded === true && (message.forwarded !== true || !message.out)) return false
+  if (asked.emoji !== undefined) {
+    const chosen = message.reactions.filter((reaction) => reaction.chosen)
+    if (asked.emoji === "" ? chosen.length !== 0 : !chosen.some((reaction) => reaction.emoji === asked.emoji)) return false
+  }
+  if (asked.attachmentIds !== undefined) {
+    const ids = (message.attachments ?? []).map((attachment) => attachment.id)
+    if (ids.length !== asked.attachmentIds.length || ids.some((id, index) => id !== asked.attachmentIds?.[index])) return false
+  }
+  return true
+}
+
+const safetyAnswer = (chat: string, verified: boolean, answer: SignalSafetyNumber): boolean =>
+  answer.chat === chat.trim() && (!verified || answer.state === "Verified")
+
+const readAnswer = (chat: string, upTo: number, answer: SignalRead): boolean =>
+  answer.chat === chat.trim() && (answer.readUpTo === 0 || answer.readUpTo === upTo) &&
+  (answer.readUpTo !== upTo || answer.unread === 0)
+
+function groupAnswer(id: string, members: readonly string[] | undefined, removed: string | undefined, answer: SignalChat): boolean {
+  if (answer.chat !== id.trim() || answer.kind !== "GroupV2") return false
+  const present = new Set((answer.members ?? []).map((member) => member.aci))
+  if (members !== undefined && !members.every((member) => present.has(member))) return false
+  return removed === undefined || !present.has(removed)
+}
+
+const inviteAnswer = (id: string, answer: SignalGroupInviteLink): boolean =>
+  answer.chat === id.trim() && (!answer.enabled || answer.inviteLink.trim() !== "")
+
+function uploadAnswer(input: SignalUploadAttachmentInput, answer: SignalAttachmentData): boolean {
+  if (answer.id.trim() === "" || answer.mime !== input.mime) return false
+  if (answer.base64 !== input.base64.replace(/\s+/g, "")) return false
+  const named = (asked: string | undefined, given: string | undefined): boolean =>
+    asked === undefined ? given === undefined : given === asked || given === asked.trim() || (asked.trim() === "" && given === undefined)
+  if (!named(input.fileName, answer.fileName) || !named(input.caption, answer.caption)) return false
+  return input.voiceNote === true ? answer.voiceNote === true : answer.voiceNote !== true
+}
+
+const decisionAnswer = (id: number, answer: SignalDecision): boolean => answer.id === id
+
+const policyAnswer = (asked: SignalPolicy, answer: SignalPolicy): boolean =>
+  answer.mode === asked.mode && answer.allowAutoReact === asked.allowAutoReact &&
+  answer.undoWindowMs === asked.undoWindowMs &&
+  answer.autoChats.length === asked.autoChats.length &&
+  answer.autoChats.every((chat, index) => chat === asked.autoChats[index])
+
 export function signalAccountClient(transport: SignalAccountTransport): SignalAccountClient {
-  effect function call<A, I>(schema: Schema.Codec<A, I>, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): A!SignalAccountFailure {
+  effect function call<A, I>(schema: Schema.Codec<A, I>, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown, check?: (answer: A) => boolean): A!SignalAccountFailure {
     const reply = try transport.request(method, `${signalAccountRoot}${path}`, body)
     if (reply.status < 200 || reply.status >= 300) {
       const refusal = decodeRefusal(reply.body)
@@ -233,7 +357,9 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
         message: Option.isSome(refusal) ? refusal.value.error.message : "",
       })
     }
-    return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new SignalAccountInvalid({ path }) })
+    const answer = (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new SignalAccountInvalid({ path }) })
+    if (check !== undefined && !check(answer)) throw new SignalAccountInvalid({ path })
+    return answer
   }
   const encoded = (value: string) => encodeURIComponent(value)
   return {
@@ -260,7 +386,7 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     unlinkDevice: (deviceId, confirm = true) => call(SignalStatusWire, "POST", "/devices/unlink", { deviceId, confirm }),
     confirmUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/confirm", {}),
     dismissUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/dismiss", {}),
-    chats: (asked) => call(SignalChatPageWire, "GET", `/chats${query({ filter: asked.filter, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
+    chats: (asked) => call(SignalChatPageWire, "GET", `/chats${query({ filter: asked.filter, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`, undefined, (page) => chatsAnswer(asked, page)),
     createChat: (recipient, title) => call(SignalChatWire, "POST", "/chats/new", title === undefined ? { recipient } : { recipient, title }),
     pinChat: (chat, pinned) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin`, { pinned }),
     muteChat: (chat, muted, mutedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/mute`, mutedUntil === undefined ? { muted } : { muted, mutedUntil }),
@@ -271,34 +397,34 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     pinMessage: (chat, message, pinnedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) }),
     respondRequest: (chat, decision) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/request`, { decision }),
     setDisappearing: (chat, seconds) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds }),
-    history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
-    search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
-    send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
-    reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
-    forward: (fromChat, toChat, message) => call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message }),
-    react: (chat, message, emoji) => call(SignalChangeWire, "POST", "/react", { chat, message, emoji }),
-    edit: (chat, message, text) => call(SignalChangeWire, "POST", "/edit", { chat, message, text }),
+    history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`, undefined, (page) => historyAnswer(chat, cursor, limit, page)),
+    search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`, undefined, (page) => searchAnswer(text, chat, cursor, limit, page)),
+    send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }, (answer) => changeAnswer({ chat, text, attachmentIds: attachmentIds ?? [] }, answer)),
+    reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }, (answer) => changeAnswer({ chat, text, replyTo, attachmentIds: attachmentIds ?? [] }, answer)),
+    forward: (fromChat, toChat, message) => call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message }, (answer) => changeAnswer({ chat: toChat, forwarded: true }, answer)),
+    react: (chat, message, emoji) => call(SignalChangeWire, "POST", "/react", { chat, message, emoji }, (answer) => changeAnswer({ chat, message, emoji }, answer)),
+    edit: (chat, message, text) => call(SignalChangeWire, "POST", "/edit", { chat, message, text }, (answer) => changeAnswer({ chat, message, text }, answer)),
     remove: (chat, message, forEveryone) => call(SignalChangeWire, "POST", "/delete", { chat, message, forEveryone }),
-    markRead: (chat, upTo) => call(SignalReadWire, "POST", "/read", { chat, upTo }),
+    markRead: (chat, upTo) => call(SignalReadWire, "POST", "/read", { chat, upTo }, (answer) => readAnswer(chat, upTo, answer)),
     effect sendTyping(chat, typing) { try call(Schema.Struct({ ok: Schema.Boolean }), "POST", "/typing", { chat, typing }) },
-    uploadAttachment: (input) => call(SignalAttachmentDataWire, "POST", "/attachments", input),
+    uploadAttachment: (input) => call(SignalAttachmentDataWire, "POST", "/attachments", input, (answer) => uploadAnswer(input, answer)),
     getAttachment: (id) => call(SignalAttachmentDataWire, "GET", `/attachments/${encoded(id)}`),
     createGroup: (input) => call(SignalChatWire, "POST", "/groups", input),
-    updateGroup: (id, input) => call(SignalChatWire, "PATCH", `/groups/${encoded(id)}`, input),
-    addGroupMembers: (id, members) => call(SignalChatWire, "POST", `/groups/${encoded(id)}/members`, { members }),
-    removeGroupMember: (id, aci) => call(SignalChatWire, "DELETE", `/groups/${encoded(id)}/members/${encoded(aci)}`),
+    updateGroup: (id, input) => call(SignalChatWire, "PATCH", `/groups/${encoded(id)}`, input, (answer) => groupAnswer(id, undefined, undefined, answer)),
+    addGroupMembers: (id, members) => call(SignalChatWire, "POST", `/groups/${encoded(id)}/members`, { members }, (answer) => groupAnswer(id, members, undefined, answer)),
+    removeGroupMember: (id, aci) => call(SignalChatWire, "DELETE", `/groups/${encoded(id)}/members/${encoded(aci)}`, undefined, (answer) => groupAnswer(id, undefined, aci, answer)),
     leaveGroup: (id) => call(SignalChangeWire, "POST", `/groups/${encoded(id)}/leave`, {}),
-    setGroupInviteLink: (id, input) => call(SignalGroupInviteLinkWire, "POST", `/groups/${encoded(id)}/invite-link`, input),
+    setGroupInviteLink: (id, input) => call(SignalGroupInviteLinkWire, "POST", `/groups/${encoded(id)}/invite-link`, input, (answer) => inviteAnswer(id, answer)),
     joinGroupByLink: (inviteLink) => call(SignalChatWire, "POST", "/groups/join", { inviteLink }),
-    safetyNumber: (chat) => call(SignalSafetyNumberWire, "GET", `/safety-number/${encoded(chat)}`),
-    verifySafetyNumber: (chat) => call(SignalSafetyNumberWire, "POST", `/safety-number/${encoded(chat)}/verify`, {}),
+    safetyNumber: (chat) => call(SignalSafetyNumberWire, "GET", `/safety-number/${encoded(chat)}`, undefined, (answer) => safetyAnswer(chat, false, answer)),
+    verifySafetyNumber: (chat) => call(SignalSafetyNumberWire, "POST", `/safety-number/${encoded(chat)}/verify`, {}, (answer) => safetyAnswer(chat, true, answer)),
     policy: () => call(SignalPolicyWire, "GET", "/policy"),
-    updatePolicy: (next) => call(SignalPolicyWire, "PATCH", "/policy", next),
-    effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
+    updatePolicy: (next) => call(SignalPolicyWire, "PATCH", "/policy", next, (answer) => policyAnswer(next, answer)),
+    effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }, (answer) => answer.chat === chat) },
     proposals: () => call(SignalProposalsWire, "GET", "/proposals"),
-    approveProposal: (id, revision) => call(SignalDecisionWire, "POST", "/proposals/approve", { id, revision }),
-    declineProposal: (id) => call(SignalDecisionWire, "POST", "/proposals/decline", { id }),
-    undoAutoSend: (id) => call(SignalDecisionWire, "POST", "/proposals/undo", { id }),
+    approveProposal: (id, revision) => call(SignalDecisionWire, "POST", "/proposals/approve", { id, revision }, (answer) => decisionAnswer(id, answer)),
+    declineProposal: (id) => call(SignalDecisionWire, "POST", "/proposals/decline", { id }, (answer) => decisionAnswer(id, answer)),
+    undoAutoSend: (id) => call(SignalDecisionWire, "POST", "/proposals/undo", { id }, (answer) => decisionAnswer(id, answer)),
   }
 }
 
