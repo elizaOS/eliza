@@ -323,9 +323,14 @@ it.effect('A focus block the device no longer holds clears without touching the 
     seen.blocked.push(["com.whatsapp", "org.other"])
     const stillBlocking = try clearFocus(owner("owner-overlap"), "ApplicationBlock", second.generation, false)
 
+    seen.installed = undefined
+    const recorded = try enableFocus({ ownerId: owner("owner-case"), blockKind: "ApplicationBlock", targets: ["com.slack"], deadline: 30 * 60_000 })
+    seen.blocked.push(["com.Slack"])
+    const caseCleared = try clearFocus(owner("owner-case"), "ApplicationBlock", recorded.generation, false)
+
     try equal(
-      { firstPhase: first.phase, clearedPhase: cleared.phase, secondPhase: second.phase, stillPhase: stillBlocking.phase, unblocks },
-      { firstPhase: "Blocking", clearedPhase: "BlockIdle", secondPhase: "Blocking", stillPhase: "Blocking", unblocks: 0 },
+      { firstPhase: first.phase, clearedPhase: cleared.phase, secondPhase: second.phase, stillPhase: stillBlocking.phase, recordedTargets: recorded.targets, casePhase: caseCleared.phase, unblocks },
+      { firstPhase: "Blocking", clearedPhase: "BlockIdle", secondPhase: "Blocking", stillPhase: "Blocking", recordedTargets: ["com.slack"], casePhase: "BlockIdle", unblocks: 1 },
     )
   }
 })
