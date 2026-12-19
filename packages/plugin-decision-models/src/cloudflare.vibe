@@ -74,9 +74,16 @@ effect function unwrapCloudflareEnvelope(parsed: unknown) {
         retryable: false,
       })
     }
-    if ("result" in obj && typeof obj.result === "object" && obj.result !== null) {
+    if ("result" in obj && typeof obj.result === "object" && obj.result !== null && !Array.isArray(obj.result)) {
       return obj.result
     }
+    throw new DecisionModelFailed({
+      provider: CLOUDFLARE_DECISION_PROVIDER,
+      stage: "provider_error",
+      status: 502,
+      detail: "Invalid model payload or provider error (Cloudflare Workers AI returned success=true without a result object).",
+      retryable: false,
+    })
   }
   return parsed
 }
