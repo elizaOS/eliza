@@ -697,7 +697,7 @@ module node {
     async queryEntities(params: Parameters<IDatabaseAdapter["queryEntities"]>[0]): Promise<Entity[]> {
       this.own(params.agentId)
       let entities = await this.listScopedEntities()
-      if (params.entityIds && params.entityIds.length > 0) {
+      if (params.entityIds !== undefined) {
         const allow = new Set(params.entityIds)
         entities = entities.filter((e) => e.id !== undefined && allow.has(e.id))
       }
@@ -1312,6 +1312,7 @@ module node {
     }
 
     async getMemoriesByWorldId(params: { worldIds?: UUID[]; limit?: number; tableName?: string }): Promise<Memory[]> {
+      if (params.worldIds !== undefined && params.worldIds.length === 0) return []
       const res = await this.requireOpen().query<ScopedDataRow<Memory>>(
         `SELECT tenant_id, agent_id, data FROM eliza_memories
          WHERE tenant_id = $1 AND agent_id = $2
@@ -1420,6 +1421,7 @@ module node {
 
     async countMemories(params: Parameters<IDatabaseAdapter["countMemories"]>[0]): Promise<number> {
       if (params.agentId !== undefined) this.own(params.agentId)
+      if (params.roomIds !== undefined && params.roomIds.length === 0) return 0
       const res = await this.requireOpen().query<ScopedDataRow<Memory>>(
         `SELECT tenant_id, agent_id, data FROM eliza_memories
          WHERE tenant_id = $1 AND agent_id = $2
@@ -1528,7 +1530,7 @@ module node {
       const entities = new Set(params.entityIds ?? [])
       const matched = this.filterVisible(res.rows).filter(
         (rel) =>
-          (entities.size === 0 || entities.has(rel.sourceEntityId) || entities.has(rel.targetEntityId))
+          (params.entityIds === undefined || entities.has(rel.sourceEntityId) || entities.has(rel.targetEntityId))
           && (params.tags === undefined || params.tags.every((t) => rel.tags.includes(t))),
       )
       const offset = params.offset ?? 0
