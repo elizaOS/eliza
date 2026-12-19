@@ -53,11 +53,20 @@ module zones {
   export function nextAlarmAt(hour: number, minute: number, daysMask: number, now: number, timeZone: string): number {
     try {
       const today = civilParts(now, timeZone)
-      for (let offset = 0; offset <= 8; offset += 1) {
+      // 15 days: a weekly repeat needs at most 7, and a civil day the zone
+      // skips outright (Apia skipped 2011-12-30) can push its occurrence a
+      // further week out.
+      for (let offset = 0; offset <= 15; offset += 1) {
         const date = new Date(Date.UTC(today.year, today.month - 1, today.day + offset))
         if (daysMask !== 0 && (daysMask & (1 << date.getUTCDay())) === 0) continue
         for (const at of wallInstants(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate(), hour, minute, timeZone)) {
-          if (at > now) return at
+          if (at <= now) continue
+          // The forward shift for a wall time inside a gap can land on the
+          // next civil day when the whole day is skipped; that instant is
+          // not an occurrence of this date, and returning it would ring a
+          // repeating alarm on a day its mask does not name.
+          const landed = civilParts(at, timeZone)
+          if (landed.year === date.getUTCFullYear() && landed.month === date.getUTCMonth() + 1 && landed.day === date.getUTCDate()) return at
         }
       }
     } catch {
