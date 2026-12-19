@@ -93,9 +93,25 @@ effect function getScrubMarker(
   content: string,
   rulesetVersion: string,
 ) {
-  const key = try scrubMarkerKeyForContent(content, rulesetVersion)
+  const contentHash = hashScrubContent(content)
+  const key = try scrubMarkerKey(contentHash, rulesetVersion)
   const marker = try foreign(() => cache.getCache<PiiScrubDoneMarker>(key))
-  return marker ?? undefined
+  if (
+    marker === undefined
+    || marker === null
+    || typeof marker !== "object"
+    || marker.contentHash !== contentHash
+    || marker.rulesetVersion !== rulesetVersion
+    || typeof marker.modelId !== "string"
+    || marker.modelId.trim() === ""
+    || typeof marker.tier0Only !== "boolean"
+    || typeof marker.completedAt !== "number"
+    || !Number.isFinite(marker.completedAt)
+    || marker.completedAt < 0
+  ) {
+    return undefined
+  }
+  return marker
 }
 
 export const getScrubMarkerPromise = promised(failingAs(Error, getScrubMarker))
