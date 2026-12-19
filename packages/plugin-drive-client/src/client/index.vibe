@@ -842,6 +842,16 @@ function driveCollabMethods(call: DriveCall) {
         try assertPermissionShareAllowed({ type: input.type, role: input.role, emailAddress: input.emailAddress, domain: input.domain, externalRecipient: input.externalRecipient, ownerConfirmed: input.ownerConfirmed })
       } else if (input.role === "owner") {
         throw new DriveValidationFailed({ field: "permission", detail: "Permission target fields do not match permission type and role" })
+      } else if ((input.emailAddress?.trim() ?? "") !== "" || (input.domain?.trim() ?? "") !== "") {
+        // A type-less update still spreads the whole input into the PATCH body, so a
+        // recipient field would change who the permission grants without the create-time
+        // gate. Infer the target type from the recipient field and run the same check:
+        // an email recipient defaults to external and needs owner confirmation.
+        try assertPermissionShareAllowed({ type: (input.emailAddress?.trim() ?? "") !== "" ? "user" : "domain", role: input.role, emailAddress: input.emailAddress, domain: input.domain, externalRecipient: input.externalRecipient, ownerConfirmed: input.ownerConfirmed })
+      } else if ((input.role === "writer" || input.role === "fileOrganizer" || input.role === "organizer") && input.ownerConfirmed !== true) {
+        // Escalating the role without re-validating the existing permission's type could
+        // widen a public or external share to write access unconfirmed.
+        throw new DriveValidationFailed({ field: "ownerConfirmed", detail: "Public or external shares require explicit owner confirmation" })
       } else if (input.externalRecipient === true && input.ownerConfirmed !== true) {
         throw new DriveValidationFailed({ field: "ownerConfirmed", detail: "Public or external shares require explicit owner confirmation" })
       }
