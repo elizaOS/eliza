@@ -404,6 +404,32 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
           "waiting_room",
         ),
       )
+      try Effect.try(() =>
+        assert.strictEqual(
+          classifyZoomPage({
+            title: "Zoom",
+            bodyText: "PLEASE WAIT, THE MEETING HOST WILL LET YOU IN SOON.",
+            leaveButtonVisible: false,
+            meetingAppVisible: true,
+            liveAudioCount: 1,
+            preJoinControlsPresent: false,
+          }),
+          "waiting_room",
+        ),
+      )
+      try Effect.try(() =>
+        assert.strictEqual(
+          classifyZoomPage({
+            title: "Zoom",
+            bodyText: "You Have Been Removed",
+            leaveButtonVisible: false,
+            meetingAppVisible: true,
+            liveAudioCount: 1,
+            preJoinControlsPresent: false,
+          }),
+          "removed_or_ended",
+        ),
+      )
 
       const pulseCapture = new PulsePcmCapture({
         device: "sink0",
