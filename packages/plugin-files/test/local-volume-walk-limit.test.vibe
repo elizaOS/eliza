@@ -1,0 +1,28 @@
+// spec/files/requests.md, "An empty or complete claim needs a full, known listing"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { FilesVolume } from "@elizaos/plugin-files-client"
+import { localVolume } from "../src/storage/local-volume.vibe"
+
+it.effect('A walk that visits exactly the walk limit and finishes is complete, not partial (spec/files/requests.md, "An empty or complete claim needs a full, known listing")', effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const fs = try FileSystem.FileSystem
+      const path = try Path.Path
+      const root = try fs.makeTempDirectoryScoped({ prefix: "files-walk-limit-" })
+      for (const index of Array.from({ length: 10_000 }, (_unused, at) => at)) {
+        try fs.writeFileString(path.join(root, `file-${index}.txt`), "")
+      }
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        const result = try volume.query({ text: "nothing" })
+        try Effect.try(() => {
+          assert.deepEqual(
+            { complete: result.complete, empty: result.empty, rows: result.entries.length },
+            { complete: true, empty: true, rows: 0 },
+          )
+        })
+      }
+    })
+  }
+})
