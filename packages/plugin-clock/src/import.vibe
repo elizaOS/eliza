@@ -76,7 +76,7 @@ function importTimer(row: ImportedTimer, id: number, at: Moment): Timer {
   const ready: Timer = { ...kept, remainingMs: durationMs, status: "Ready", startedAt: 0, endAt: 0, ringStartedAt: 0 }
   const paused: Timer = { ...ready, remainingMs, status: "Paused" }
   switch (row.status) {
-    case "running": return endAt > startedAt && remainingMs > 0 ? { ...ready, remainingMs, status: "Running", startedAt, endAt } : remainingMs > 0 ? paused : ready
+    case "running": return endAt > startedAt && remainingMs > 0 && endAt - at.now <= remainingMs ? { ...ready, remainingMs, status: "Running", startedAt, endAt } : remainingMs > 0 ? paused : ready
     case "paused": return remainingMs > 0 ? paused : ready
     case "ringing": return { ...ready, remainingMs: 0, status: "Ringing", ringStartedAt: whole(row.ringStartedAtMs, 0, Number.MAX_SAFE_INTEGER, 0) || endAt || at.now }
     default: return ready
