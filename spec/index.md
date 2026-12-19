@@ -81,7 +81,6 @@ The optional integrations and native bridge contracts are specified below.
 | `@elizaos/capacitor-talkmode` | [Native talk mode](./nativeTalkmode/) |
 | `@elizaos/capacitor-websiteblocker` | [Native website blocking](./nativeWebsiteblocker/) |
 | `@elizaos/plugin-native-wifi` | [Native Wi-Fi](./nativeWifi/) |
-| `@elizaos/plugin-network` | [Network](./network/) |
 | `@elizaos/plugin-openai` | [OpenAI-compatible inference](./openai/) |
 | `@elizaos/plugin-pdf` | [PDF extraction](./pdf/) |
 | `@elizaos/plugin-pty` | [Interactive terminals](./pty/) |

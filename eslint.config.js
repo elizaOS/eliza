@@ -494,7 +494,6 @@ if (import.meta.main) {
       "packages/plugin-knowledge",
       "packages/plugin-mcp",
       "packages/plugin-meetings",
-      "packages/plugin-network",
     ],
     [
       "packages/plugin-openai",
