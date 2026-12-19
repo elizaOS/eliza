@@ -88,7 +88,7 @@ export effect function changeTodos(input: unknown, message: Memory) {
     const facts = { operation: `todo.${request.op}`, kind: request.op === "clear" ? "todo-list" : "todo", id: request.op === "clear" ? listKey : selector, key, at }
     const target = `${facts.kind}:${facts.id}`
     const asked = try readRecord(questionKey, decodeQuestion)
-    const affirmed = isAffirmativeConfirmationReply(message) && (request.op === "clear" || (asked !== undefined && plain(asked.content) === plain(content) && at - asked.at <= questionLifetime))
+    const affirmed = isAffirmativeConfirmationReply(message) && (request.op === "clear" || (asked !== undefined && plain(asked.content) === plain(content) && at >= asked.at && at - asked.at <= questionLifetime))
     const twin = request.op === "create" && !affirmed ? before.todos.find((todo) => isOpen(todo) && plain(todo.content) === plain(content))?.content : undefined
     const event: Event = request.op === "create" ? { type: "createTodo", key, content: twin ?? content, affirmed }
       : request.op === "delete" ? { type: "deleteTodo", key, content: selector, todoId }
