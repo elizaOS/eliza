@@ -1,0 +1,16 @@
+// spec/discord/coordination.md, "Story: Coordinate multi-bot speaker leases and token-bound account disable policy"
+import { assert, describe, it } from "@effect/vitest"
+import { DiscordGroupCoordinator } from "../src/coordination.vibe"
+
+describe("DiscordGroupCoordinator.recentReceipts", () => {
+  it("reads an unreadable limit as the default page of twenty", () => {
+    const coord = new DiscordGroupCoordinator()
+    for (let index = 0; index < 25; index += 1) {
+      coord.claimLease(`ch-${index}`, "bot-a", 10_000, 1_000 + index)
+    }
+    assert.strictEqual(coord.recentReceipts(Number.NaN).length, 20)
+    assert.strictEqual(coord.recentReceipts(Number.POSITIVE_INFINITY).length, 20)
+    assert.strictEqual(coord.recentReceipts(3).length, 3)
+    assert.strictEqual(coord.recentReceipts(0).length, 1)
+  })
+})
