@@ -106,11 +106,24 @@ export effect function fetchSlackFileBytes(
       }
       const contentType = guarded.response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() || undefined
       const responseIsHtml = contentType === "text/html"
-      const expectsHtml = options.expectedMimeType?.trim().toLowerCase() === "text/html"
+      const expectedMimeType = options.expectedMimeType?.split(";")[0]?.trim().toLowerCase() || undefined
+      const expectsHtml = expectedMimeType === "text/html"
       if (responseIsHtml && !expectsHtml) {
         throw new SlackFileDownloadFailed({
           code: "SLACK_FILE_DOWNLOAD_UNAUTHORIZED",
           message: "Slack returned an HTML page instead of file bytes; the token needs the files:read scope.",
+          host: finalHost,
+        })
+      }
+      if (
+        expectedMimeType !== undefined &&
+        contentType !== undefined &&
+        contentType !== expectedMimeType &&
+        contentType !== "application/octet-stream"
+      ) {
+        throw new SlackFileDownloadFailed({
+          code: "SLACK_FILE_DOWNLOAD_REJECTED",
+          message: `Slack returned ${contentType} instead of the expected ${expectedMimeType} file bytes.`,
           host: finalHost,
         })
       }
