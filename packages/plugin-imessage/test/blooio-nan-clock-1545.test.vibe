@@ -1,0 +1,24 @@
+// spec/imessage/index.md, "Ignore already processed Blooio deliveries and preserve signed-channel isolation"
+import { assert, it } from "@effect/vitest"
+import { Schemas } from "../gen/imessage.effect.vibe"
+import { verifyBlooioBody } from "../src/blooio.egress.vibe"
+
+module node {
+  import { createHmac } from "node:crypto"
+  /** @throws {never} */
+  export function signBlooio(secret: string, rawBody: string, timestampSeconds: number): string {
+    const mac = createHmac("sha256", secret).update(`${timestampSeconds}.${rawBody}`).digest("hex")
+    return `t=${timestampSeconds},v1=${mac}`
+  }
+}
+import { signBlooio } from node
+
+it("a Blooio signature is not fresh at a clock reading that is not a number (spec/imessage/index.md, \"Ignore already processed Blooio deliveries and preserve signed-channel isolation\")", () => {
+  const secret = Redacted.make(Schema.decodeUnknownSync(Schemas.SecretBlooioCredential)("blooio-secret"))
+  const raw = "{\"event\":\"message\"}"
+  const signature = signBlooio("blooio-secret", raw, 1700000000)
+  assert.strictEqual(verifyBlooioBody(secret, signature, raw, 1700000000), true)
+  assert.strictEqual(verifyBlooioBody(secret, signature, raw, 1700000000 + 301), false)
+  assert.strictEqual(verifyBlooioBody(secret, signature, raw, Number.NaN), false)
+  assert.strictEqual(verifyBlooioBody(secret, signature, raw, Number.POSITIVE_INFINITY), false)
+})
