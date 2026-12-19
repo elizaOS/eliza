@@ -1,0 +1,17 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseSecureCheckoutUrl, validateCloudOrigin } from "../src/connection.vibe"
+
+describe("cloud zero-width funding url", () => {
+  it.effect("opens the funding checkout its zero-width characters hide", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(
+        parseSecureCheckoutUrl("https://checkout.elizaos.cloud/sess\u200bion/cs_123\u2066\u2069\u206a\ufe0f")?.href,
+        "https://checkout.elizaos.cloud/session/cs_123",
+      )
+      assert.deepStrictEqual(
+        validateCloudOrigin("https://api\u200b.elizaos.cloud\u2066\u2069\u206a\ufe0f"),
+        { origin: "https://api.elizaos.cloud", allowed: true },
+      )
+    })
+  })
+})
