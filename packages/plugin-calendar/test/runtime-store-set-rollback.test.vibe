@@ -1,0 +1,33 @@
+// spec/calendar/mutationLedger.md, "A restart quarantines an executing claim instead of retrying it"
+import { assert, it } from "@effect/vitest"
+import { cacheKeyValueStore, type CalendarCache } from "../src/index.vibe"
+
+function refusingIndexCache(seed: Readonly<Record<string, unknown>> = {}): CalendarCache {
+  const rows = new Map<string, unknown>(Object.entries(seed))
+  return {
+    getCache: <T>(key: string) => Promise.resolve(rows.get(key) as T | undefined),
+    setCache: <T>(key: string, value: T) => {
+      if (key === "calendar:kv-index") return Promise.resolve(false)
+      rows.set(key, value)
+      return Promise.resolve(true)
+    },
+    deleteCache: (key: string) => Promise.resolve(rows.delete(key)),
+  }
+}
+
+it.effect("a calendar key-value set that cannot be indexed leaves no orphan value (spec/calendar/mutationLedger.md, \"A restart quarantines an executing claim instead of retrying it\")", effect () => {
+  const store = try cacheKeyValueStore(refusingIndexCache())
+  const failure = try Effect.flip(store.set("claim-1", "executing"))
+  try Effect.try(() => assert.strictEqual(failure._tag, "KeyValueStoreError"))
+  assert.strictEqual(try store.get("claim-1"), undefined)
+  assert.deepStrictEqual(try store.keys, [])
+  assert.strictEqual(try store.size, 0)
+})
+
+it.effect("a calendar key-value set that cannot be indexed restores the previous value (spec/calendar/mutationLedger.md, \"A restart quarantines an executing claim instead of retrying it\")", effect () => {
+  const store = try cacheKeyValueStore(refusingIndexCache({ "calendar:kv:claim-1": "previous" }))
+  const failure = try Effect.flip(store.set("claim-1", "executing"))
+  try Effect.try(() => assert.strictEqual(failure._tag, "KeyValueStoreError"))
+  assert.strictEqual(try store.get("claim-1"), "previous")
+  assert.deepStrictEqual(try store.keys, [])
+})
