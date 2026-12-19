@@ -203,6 +203,11 @@ export class GoogleWorkspaceService extends Service {
     return created
   }
 
+  private existingOrTransientEntry(ownerId: string, accountId: string): StoredAccountEntry {
+    return this.entries.get(accountKey(ownerId, accountId))
+      ?? { connection: initial, sealedAccess: undefined, sealedRefresh: undefined }
+  }
+
   private stepEntry(entry: StoredAccountEntry, event: Event): Promise<WorkspaceConnection> {
     return runPromise(effect {
       const machine = try machineOver(
@@ -262,7 +267,7 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly state: string; readonly code: string; readonly redirectUri: string; readonly fallbackScopes?: readonly GoogleScope[] },
   ): Promise<WorkspaceConnection> {
-    const entry = this.entryFor(ownerId, accountId)
+    const entry = this.existingOrTransientEntry(ownerId, accountId)
     if (entry.connection.phase !== "PendingOAuth" || entry.connection.pendingState !== options.state) {
       throw new WorkspaceConnectionRejected({ reason: "OAuth callback state does not match pending connection." })
     }
@@ -314,7 +319,7 @@ export class GoogleWorkspaceService extends Service {
   }
 
   async refreshToken(ownerId: string, accountId: string): Promise<WorkspaceConnection> {
-    const entry = this.entryFor(ownerId, accountId)
+    const entry = this.existingOrTransientEntry(ownerId, accountId)
     if (entry.connection.phase !== "Connected" || entry.sealedRefresh === undefined) {
       throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "No connected account or sealed refresh token available." })
     }
@@ -353,7 +358,7 @@ export class GoogleWorkspaceService extends Service {
   }
 
   async revokeConnection(ownerId: string, accountId: string, options?: { readonly notifyProvider?: boolean }): Promise<WorkspaceConnection> {
-    const entry = this.entryFor(ownerId, accountId)
+    const entry = this.existingOrTransientEntry(ownerId, accountId)
     const key = this.sealKey()
     const tokenToRevoke = entry.sealedRefresh !== undefined
       ? unsealGoogleSecret(entry.sealedRefresh, key, parseToken)
