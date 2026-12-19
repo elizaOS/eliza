@@ -108,15 +108,21 @@ export function emitModelUsageEvent(
 
   const emitter = (runtime as { emitEvent?: IAgentRuntime["emitEvent"] }).emitEvent
   if (typeof emitter === "function") {
-    void Promise.resolve(emitter.call(runtime, EventType.MODEL_USED, payload)).catch((error: unknown) => {
-      const reporter = (runtime as { reportError?: IAgentRuntime["reportError"] }).reportError
-      if (typeof reporter === "function") {
-        reporter.call(runtime, "AnthropicModelUsage.emitEvent", error, {
-          model,
-          modelType: String(type),
-        })
-      }
-    })
+    void Promise.resolve()
+      .then(() => emitter.call(runtime, EventType.MODEL_USED, payload))
+      .catch((error: unknown) => {
+        const reporter = (runtime as { reportError?: IAgentRuntime["reportError"] }).reportError
+        if (typeof reporter === "function") {
+          try {
+            reporter.call(runtime, "AnthropicModelUsage.emitEvent", error, {
+              model,
+              modelType: String(type),
+            })
+          } catch {
+            // Usage reporting must not fail the completed model call.
+          }
+        }
+      })
   }
 
   return {
