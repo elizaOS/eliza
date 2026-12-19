@@ -111,7 +111,7 @@ export effect function createIn(document: NotesDocument, request: CreateRequest,
   }
   const parts = items === undefined ? written : { title: written.title, body: "" }
   const color: StickyColor = request.color ?? "yellow"
-  const createdId = request.creationId === undefined ? undefined : document.creations[request.creationId]
+  const createdId = request.creationId === undefined || !Object.hasOwn(document.creations, request.creationId) ? undefined : document.creations[request.creationId]
   const kept = createdId === undefined ? undefined
     : document.notes.find((note) => note.id === createdId) ?? document.trash.find((entry) => entry.note.id === createdId)?.note
   const plain = format === undefined
