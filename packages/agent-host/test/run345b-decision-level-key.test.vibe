@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { evaluateScoreAnswer } from "../src/conversation/decision-router.vibe"
+
+it("No decision score level that is not a level is counted", () => {
+  const answer = { type: "score", score: 0, probabilities: { "": 1, "1.5": 1, "2": 0.5 }, legend: { "": "blank", "1.5": "between", "2": "high" } }
+  const evaluation = evaluateScoreAnswer(answer as never, 3)
+  assert.strictEqual(evaluation.maxLevel, 2)
+  assert.strictEqual(evaluation.highTailMass, 0.5)
+})
