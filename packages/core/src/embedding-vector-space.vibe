@@ -65,7 +65,7 @@ export effect function copyEmbeddingVectorSpace(
       (value, index) =>
         typeof value === "number"
         && Number.isFinite(value)
-        && value === target[index],
+        && Object.is(value, target[index]),
     )
   ) {
     throw new ElizaError(
