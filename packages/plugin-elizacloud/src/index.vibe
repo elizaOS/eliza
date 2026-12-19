@@ -37,6 +37,7 @@ import {
   CloudFundingRefused,
   ElizaCloudService,
   elizaCloudServiceKey,
+  ensureElizaCloudService,
   getElizaCloudService,
   parseSecureCheckoutUrl,
   resolveCloudFundingUrl,
@@ -90,9 +91,7 @@ effect function readViaLink(link: CloudLinkService, path: CloudLinkRequest["path
 }
 
 function ensureService(runtime: IAgentRuntime): ElizaCloudService {
-  const existing = getElizaCloudService(runtime)
-  if (existing !== undefined) return existing
-  return new ElizaCloudService(runtime)
+  return ensureElizaCloudService(runtime)
 }
 
 effect function buildAccountStatus(
@@ -219,8 +218,8 @@ export effect function accountStatus(runtime: IAgentRuntime, explicitLink?: Clou
 }
 
 export effect function detachCloudAccount(runtime: IAgentRuntime): CloudView!CloudAccountUnavailable {
-  const svc = serviceOf(runtime, elizaCloudServiceKey)
-  if (svc === null || svc.currentView().link.accountId === "") {
+  const svc = serviceOf(runtime, elizaCloudServiceKey) ?? getElizaCloudService(runtime)
+  if (svc === null || svc === undefined || svc.currentView().link.accountId === "") {
     throw new CloudAccountUnavailable({ reason: "Cloud is already disconnected." })
   }
   return try tryPromise({
