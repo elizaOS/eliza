@@ -1,0 +1,76 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"
+import { assert, describe, it } from "@effect/vitest"
+import { readCloudflareClefModel } from "../src/cloudflare.vibe"
+import { readDecisionSwitch } from "../src/validation.vibe"
+
+describe("One reader for the Cloudflare Clef model a setting names, however it is spelled", () => {
+  it("reads the three canonical selectors", () => {
+    assert.strictEqual(readCloudflareClefModel("clef-2"), "clef-2")
+    assert.strictEqual(readCloudflareClefModel("clef-flash"), "clef-flash")
+    assert.strictEqual(readCloudflareClefModel("clef-omni"), "clef-omni")
+    assert.strictEqual(readCloudflareClefModel("@cf/cloudflare/clef-2"), "clef-2")
+  })
+
+  it("reads the plain names for the small models", () => {
+    assert.strictEqual(readCloudflareClefModel("flash"), "clef-flash")
+    assert.strictEqual(readCloudflareClefModel("omni"), "clef-omni")
+  })
+
+  it("folds case, padding, separators, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readCloudflareClefModel("Clef-2"), "clef-2")
+    assert.strictEqual(readCloudflareClefModel(" CLEF-FLASH "), "clef-flash")
+    assert.strictEqual(readCloudflareClefModel("clef_flash"), "clef-flash")
+    assert.strictEqual(readCloudflareClefModel("Clef Omni"), "clef-omni")
+    assert.strictEqual(readCloudflareClefModel("clef2"), "clef-2")
+    assert.strictEqual(readCloudflareClefModel("clef.2"), "clef-2")
+    assert.strictEqual(readCloudflareClefModel("@cf/cloudflare/Clef-Flash"), "clef-flash")
+    assert.strictEqual(readCloudflareClefModel("@CF/CLOUDFLARE/clef-omni"), "clef-omni")
+    assert.strictEqual(readCloudflareClefModel("ｃｌｅｆ－ｆｌａｓｈ"), "clef-flash")
+  })
+
+  it("names nothing for a word that names no Clef model, keeping the refusal fallback", () => {
+    assert.strictEqual(readCloudflareClefModel("clef-3"), undefined)
+    assert.strictEqual(readCloudflareClefModel("clef"), undefined)
+    assert.strictEqual(readCloudflareClefModel("jev-latest"), undefined)
+    assert.strictEqual(readCloudflareClefModel("@cf/meta/clef-2"), undefined)
+    assert.strictEqual(readCloudflareClefModel("constructor"), undefined)
+    assert.strictEqual(readCloudflareClefModel("clef\u200bflash"), undefined)
+    assert.strictEqual(readCloudflareClefModel(""), undefined)
+    assert.strictEqual(readCloudflareClefModel(null), undefined)
+    assert.strictEqual(readCloudflareClefModel(undefined), undefined)
+  })
+})
+
+describe("One reader for a decision-model switch a setting names, however it is spelled", () => {
+  it("reads every word that switches the setting on", () => {
+    assert.strictEqual(readDecisionSwitch("true"), true)
+    assert.strictEqual(readDecisionSwitch("1"), true)
+    assert.strictEqual(readDecisionSwitch("yes"), true)
+    assert.strictEqual(readDecisionSwitch("on"), true)
+    assert.strictEqual(readDecisionSwitch("enable"), true)
+    assert.strictEqual(readDecisionSwitch("enabled"), true)
+    assert.strictEqual(readDecisionSwitch("activate"), true)
+    assert.strictEqual(readDecisionSwitch("activated"), true)
+    assert.strictEqual(readDecisionSwitch("allow"), true)
+    assert.strictEqual(readDecisionSwitch("allowed"), true)
+  })
+
+  it("folds case, padding, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readDecisionSwitch(" TRUE "), true)
+    assert.strictEqual(readDecisionSwitch("Yes."), true)
+    assert.strictEqual(readDecisionSwitch("ｏｎ"), true)
+  })
+
+  it("keeps the setting off for a word that names no switch-on", () => {
+    assert.strictEqual(readDecisionSwitch("0"), false)
+    assert.strictEqual(readDecisionSwitch("false"), false)
+    assert.strictEqual(readDecisionSwitch("no"), false)
+    assert.strictEqual(readDecisionSwitch("off"), false)
+    assert.strictEqual(readDecisionSwitch("disabled"), false)
+    assert.strictEqual(readDecisionSwitch("frobnicate"), false)
+    assert.strictEqual(readDecisionSwitch("constructor"), false)
+    assert.strictEqual(readDecisionSwitch(""), false)
+    assert.strictEqual(readDecisionSwitch(null), false)
+    assert.strictEqual(readDecisionSwitch(undefined), false)
+  })
+})
