@@ -202,9 +202,10 @@ effect function readableAccount(runtime: IAgentRuntime, message: Memory, account
 
 const personalReadRefused = failed("Only the configured owner may read from their personal GitHub account.")
 
-/** "@ME", "@Me" and "@login" name the same author as "@me" / "login": drop one leading @ and fold the me spelling. */
+/** "@ME", "@Me" and "@login" name the same author as "@me" / "login": drop one leading @ and fold the me spelling only when the @ was written, so a bare "me" stays the literal login. */
 export function normalizeGitHubAuthor(raw: string): string {
-  const stripped = raw.startsWith("@") ? raw.slice(1) : raw
+  if (!raw.startsWith("@")) return raw
+  const stripped = raw.slice(1)
   return stripped.toLowerCase() === "me" ? "@me" : stripped
 }
 
