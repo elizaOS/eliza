@@ -545,7 +545,10 @@ export async function handleBatchTextEmbedding(
   runtime: IAgentRuntime,
   texts: string[],
 ): Promise<number[][]> {
-  if (!Array.isArray(texts) || texts.length === 0) {
+  if (!Array.isArray(texts)) {
+    throw providerFailure({ reason: "Invalid embedding params: expected { texts: string[] }" })
+  }
+  if (texts.length === 0) {
     return []
   }
   return await runPromise(embed(runtime, { kind: "EmbedBatch", texts }, undefined))
