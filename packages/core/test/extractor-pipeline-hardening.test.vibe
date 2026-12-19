@@ -1,0 +1,272 @@
+// spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more"; spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { runExtractorPipelinePromise } from "../src/actions/extractor-pipeline.vibe"
+import { ElizaError } from "../src/errors.vibe"
+import { type GenerateTextParams, ModelType } from "../src/types/model.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+function makeRevokedCallable(): (...args: unknown[]) => never {
+  const pair = Proxy.revocable((..._args: unknown[]): never => undefined as never, {})
+  pair.revoke()
+  return pair.proxy
+}
+
+function makeMockRuntime(
+  responses: Array<{ reply: unknown } | { fail: unknown }>,
+  opts?: {
+    throwingLogger?: boolean
+    throwingReportError?: boolean
+    missingHooks?: boolean
+  },
+): {
+  runtime: IAgentRuntime
+  seenPrompts: string[]
+  warnDelays: number[]
+  warnCalls: number
+  reportErrorCalls: number
+} {
+  const seenPrompts: string[] = []
+  const warnDelays: number[] = []
+  let index = 0
+  let warnCalls = 0
+  let reportErrorCalls = 0
+  const revoked = makeRevokedCallable()
+
+  const runtime = {
+    useModel: (_modelType: string, params: GenerateTextParams) => {
+      seenPrompts.push(String(params.prompt ?? ""))
+      const step = responses[index++]
+      if (!step) {
+        return Promise.reject(new Error("unexpected extra model call"))
+      }
+      if ("fail" in step) {
+        return Promise.reject(step.fail)
+      }
+      return Promise.resolve(step.reply)
+    },
+    logger: opts?.missingHooks
+      ? undefined
+      : {
+        warn: (...args: unknown[]) => {
+          warnCalls += 1
+          const payload = args[0] as { delayMs?: unknown } | undefined
+          if (payload && typeof payload.delayMs === "number") {
+            warnDelays.push(payload.delayMs)
+          }
+          if (opts?.throwingLogger) {
+            revoked()
+          }
+        },
+      },
+    reportError: opts?.missingHooks
+      ? undefined
+      : (..._args: unknown[]) => {
+        reportErrorCalls += 1
+        if (opts?.throwingReportError) {
+          revoked()
+        }
+      },
+  } as unknown as IAgentRuntime
+
+  return {
+    runtime,
+    seenPrompts,
+    warnDelays,
+    get warnCalls() {
+      return warnCalls
+    },
+    get reportErrorCalls() {
+      return reportErrorCalls
+    },
+  }
+}
+
+it.live('evaluates buildRepairPrompt once across a repair-pass 429 re-send (spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more")', () =>
+  effect {
+    const refusal = Object.assign(new Error("Rate limited"), { status: 429, retryAfterMs: 10 })
+    const mock = makeMockRuntime([
+      { reply: "malformed-first-pass" },
+      { fail: refusal },
+      { reply: "repaired-ok" },
+    ])
+    let repairBuildCount = 0
+    const result = try Effect.promise(() =>
+      runExtractorPipelinePromise({
+        runtime: mock.runtime,
+        prompt: "Extract fields.",
+        parser: (raw) => (raw === "repaired-ok" ? raw : null),
+        buildRepairPrompt: (firstRaw) => {
+          repairBuildCount += 1
+          return `Repair #${repairBuildCount} for ${firstRaw}`
+        },
+      })
+    )
+    assert.deepStrictEqual(result, {
+      parsed: "repaired-ok",
+      raw: "repaired-ok",
+      repaired: true,
+    })
+    assert.strictEqual(repairBuildCount, 1)
+    assert.deepStrictEqual(mock.seenPrompts, [
+      "Extract fields.",
+      "Repair #1 for malformed-first-pass",
+      "Repair #1 for malformed-first-pass",
+    ])
+  })
+
+it.live('keeps 429 re-send and original failure intact when logger or reportError throws or is absent (spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more")', () =>
+  effect {
+    const refusal = Object.assign(new Error("Temporary 429"), { status: 429, retryAfterMs: 10 })
+    const resendMock = makeMockRuntime(
+      [{ fail: refusal }, { reply: "ok" }],
+      { throwingLogger: true, throwingReportError: true },
+    )
+    const recovered = try Effect.promise(() =>
+      runExtractorPipelinePromise({
+        runtime: resendMock.runtime,
+        prompt: "Extract with throwing logger.",
+        parser: (raw) => (raw === "ok" ? raw : null),
+      })
+    )
+    assert.deepStrictEqual(recovered, { parsed: "ok", raw: "ok", repaired: false })
+    assert.strictEqual(resendMock.seenPrompts.length, 2)
+
+    const secondRefusal = Object.assign(new Error("Second 429"), { status: 429, retryAfterMs: 10 })
+    const failingMock = makeMockRuntime(
+      [{ fail: refusal }, { fail: secondRefusal }],
+      { throwingLogger: true, throwingReportError: true },
+    )
+    const caughtSecond = try Effect.promise(() =>
+      runExtractorPipelinePromise({
+        runtime: failingMock.runtime,
+        prompt: "Extract failing twice.",
+        parser: (raw) => raw,
+      }).then(() => undefined, (err: unknown) => err)
+    )
+    assert.strictEqual(caughtSecond, secondRefusal)
+    assert.strictEqual(failingMock.reportErrorCalls, 1)
+    assert.strictEqual(failingMock.warnCalls, 2)
+
+    const nonTextMock = makeMockRuntime(
+      [{ reply: { not: "a string" } }],
+      { missingHooks: true },
+    )
+    const caughtNonText = try Effect.promise(() =>
+      runExtractorPipelinePromise({
+        runtime: nonTextMock.runtime,
+        prompt: "Extract non-text.",
+        parser: (raw) => raw,
+      }).then(() => undefined, (err: unknown) => err)
+    )
+    assert.isTrue(caughtNonText instanceof ElizaError)
+    assert.strictEqual((caughtNonText as ElizaError).code, "EXTRACTOR_NON_TEXT_RESPONSE")
+  })
+
+it.live('honors explicit zero retry hints on 429 refusals without sleeping 5000ms (spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more")', () =>
+  effect {
+    const zeroExplicit = Object.assign(new Error("Immediate retry"), { status: 429, retryAfterMs: 0 })
+    const zeroHeaderCause = Object.assign(new Error("Wrapper"), {
+      cause: Object.assign(new Error("Header zero"), {
+        status: 429,
+        responseHeaders: { "retry-after": "0" },
+      }),
+    })
+    const mock = makeMockRuntime([
+      { fail: zeroExplicit },
+      { reply: "bad" },
+      { fail: zeroHeaderCause },
+      { reply: "ok" },
+    ])
+    const started = Date.now()
+    const result = try Effect.promise(() =>
+      runExtractorPipelinePromise({
+        runtime: mock.runtime,
+        prompt: "Extract zero-delay.",
+        parser: (raw) => (raw === "ok" ? raw : null),
+        buildRepairPrompt: () => "Repair zero-delay.",
+      })
+    )
+    const elapsedMs = Date.now() - started
+    assert.deepStrictEqual(result, { parsed: "ok", raw: "ok", repaired: true })
+    assert.strictEqual(mock.seenPrompts.length, 4)
+    assert.deepStrictEqual(mock.warnDelays, [0, 0])
+    assert.isTrue(elapsedMs < 1500, `expected immediate retry for zero hint, waited ${elapsedMs}ms`)
+  }, 15_000)
+
+it.live('respects first 429 hint precedence across RetryError chains and wrapped causes (spec/core/models.md, "An extractor pass refused with a temporary rate limit waits it out, at most five seconds, and is sent once more")', () =>
+  effect {
+    const latestZero = Object.assign(new Error("Latest 429 zero"), { status: 429, retryAfterMs: 0 })
+    const earlierSlow = Object.assign(new Error("Earlier 429 slow"), { status: 429, retryAfterMs: 5000 })
+    const retryErrorChain = Object.assign(new Error("RetryError"), {
+      lastError: latestZero,
+      errors: [earlierSlow, latestZero],
+    })
+    const retryMock = makeMockRuntime([{ fail: retryErrorChain }, { reply: "chain-ok" }])
+    const chainStarted = Date.now()
+    const chainResult = try Effect.promise(() =>
+      runExtractorPipelinePromise({
+        runtime: retryMock.runtime,
+        prompt: "Extract retry chain.",
+        parser: (raw) => raw,
+      })
+    )
+    const chainElapsedMs = Date.now() - chainStarted
+    assert.deepStrictEqual(chainResult, { parsed: "chain-ok", raw: "chain-ok", repaired: false })
+    assert.deepStrictEqual(retryMock.warnDelays, [0])
+    assert.isTrue(chainElapsedMs < 1500, `expected latest zero hint to win over stale 5000ms, waited ${chainElapsedMs}ms`)
+
+    const outerPositiveWithInnerZero = Object.assign(new Error("Outer 429 positive"), {
+      status: 429,
+      retryAfterMs: 180,
+      cause: Object.assign(new Error("Inner 429 zero"), { status: 429, retryAfterMs: 0 }),
+    })
+    const wrappedMock = makeMockRuntime([{ fail: outerPositiveWithInnerZero }, { reply: "outer-ok" }])
+    const wrappedStarted = Date.now()
+    const wrappedResult = try Effect.promise(() =>
+      runExtractorPipelinePromise({
+        runtime: wrappedMock.runtime,
+        prompt: "Extract outer positive.",
+        parser: (raw) => raw,
+      })
+    )
+    const wrappedElapsedMs = Date.now() - wrappedStarted
+    assert.deepStrictEqual(wrappedResult, { parsed: "outer-ok", raw: "outer-ok", repaired: false })
+    assert.deepStrictEqual(wrappedMock.warnDelays, [180])
+    assert.isTrue(wrappedElapsedMs >= 140, `expected outer 180ms hint to win over inner zero, waited ${wrappedElapsedMs}ms`)
+  }, 15_000)
+
+it.live('treats undefined parser results as unparsed on first and repair passes (spec/core/execution.md, "Story: Settle an action before publishing its callback")', () =>
+  effect {
+    const repairMock = makeMockRuntime([{ reply: "first" }, { reply: "second" }])
+    const repaired = try Effect.promise(() =>
+      runExtractorPipelinePromise<string>({
+        runtime: repairMock.runtime,
+        prompt: "Parse first.",
+        parser: ((raw: string) => (raw === "second" ? "parsed-second" : undefined)) as unknown as (
+          raw: string,
+        ) => string | null,
+        buildRepairPrompt: () => "Repair after undefined.",
+      })
+    )
+    assert.deepStrictEqual(repaired, {
+      parsed: "parsed-second",
+      raw: "second",
+      repaired: true,
+    })
+
+    const unparsedMock = makeMockRuntime([{ reply: "first" }, { reply: "still-bad" }])
+    const unparsed = try Effect.promise(() =>
+      runExtractorPipelinePromise<string>({
+        runtime: unparsedMock.runtime,
+        prompt: "Parse both undefined.",
+        parser: (() => undefined) as unknown as (raw: string) => string | null,
+        buildRepairPrompt: () => "Repair still undefined.",
+      })
+    )
+    assert.deepStrictEqual(unparsed, {
+      parsed: null,
+      raw: "still-bad",
+      repaired: true,
+    })
+    assert.strictEqual(ModelType.TEXT_LARGE, "TEXT_LARGE")
+  })
