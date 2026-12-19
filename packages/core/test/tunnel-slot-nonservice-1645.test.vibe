@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { tunnelSlotIsFree } from "../src/tunnel-service.vibe"
+
+describe("tunnel slot", () => {
+  it("is free when the tunnel lookup holds no service object", () => {
+    assert.isTrue(tunnelSlotIsFree({ getService: () => undefined } as never))
+    assert.isTrue(tunnelSlotIsFree({ getService: () => false } as never))
+    assert.isTrue(tunnelSlotIsFree({ getService: () => 0 } as never))
+    assert.isTrue(tunnelSlotIsFree({ getService: () => "" } as never))
+    assert.isFalse(tunnelSlotIsFree({ getService: () => ({}) } as never))
+  })
+})
