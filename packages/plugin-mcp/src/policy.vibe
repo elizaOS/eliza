@@ -58,7 +58,7 @@ const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = 
       ["bun", "-e --eval -p --print -r --preload --inspect --inspect-brk"],
       ["python", "-c --command"],
       ["python3", "-c --command"],
-      ["npx", "-c --call --shell"],
+      ["npx", "-c --call --shell --node-options"],
       ["uvx", "-c --call --shell"],
       ["deno", "-A --allow-all"],
     ] as const
