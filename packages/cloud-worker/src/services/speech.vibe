@@ -53,7 +53,7 @@ function ttsRequestOf(body: SynthesisBody): TtsRequest {
     model: pickOf(body.modelId),
     format: body.format === "wav" ? "Wav" : "Mp3",
     pace: body.speed === undefined ? { tag: "DefaultPace" } : { tag: "PaceHundredths", hundredths: Math.round(body.speed * 100) },
-    normalization: body.applyTextNormalization === undefined ? "DefaultNormalization" : body.applyTextNormalization === "auto" ? "AutoNormalization" : "NoNormalization",
+    normalization: body.applyTextNormalization === undefined ? "DefaultNormalization" : body.applyTextNormalization === "auto" ? "AutoNormalization" : body.applyTextNormalization === "on" ? "ForcedNormalization" : "NoNormalization",
     timestamps: body.withTimestamps === true
   }
 }
