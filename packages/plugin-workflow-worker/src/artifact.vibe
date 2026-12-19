@@ -272,7 +272,18 @@ module node {
         pending.push(next)
       }
     }
-    const unique = [...new Map(entries.map((entry) => [entry.path, entry])).values()]
+    const unique: { path: string; from: string }[] = []
+    const stagedFrom = new Map<string, string>()
+    for (const entry of entries) {
+      const previous = stagedFrom.get(entry.path)
+      if (previous !== undefined && previous !== entry.from) {
+        return refuse(`A worker file is staged from two sources: ${entry.path}`)
+      }
+      if (previous === undefined) {
+        stagedFrom.set(entry.path, entry.from)
+        unique.push(entry)
+      }
+    }
     return { ok: true, value: { entries: unique, dependencies } }
   }
 
