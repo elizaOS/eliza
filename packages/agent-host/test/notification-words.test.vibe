@@ -1,5 +1,6 @@
 // spec/agent/notificationSummaries.md, "One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications"; spec/agent/notificationSummaries.md, "Conversations stay out of promotional bundles"
 import { assert, describe, it } from "@effect/vitest"
+import { classifyNotification } from "../src/notifications/classifier.vibe"
 import {
   readNotificationCategory,
   readNotificationVisibility,
@@ -96,5 +97,19 @@ describe("One reader for notification category and visibility words", () => {
     assert.strictEqual(withCanonicalVisibility(absent), absent)
     assert.strictEqual(withCanonicalVisibility("secret"), "secret")
     assert.strictEqual(withCanonicalVisibility(null), null)
+  })
+
+  it("screens an unknown visibility as secret in the classifier, never as public", () => {
+    const base = { id: "n1", packageName: "com.example.app", title: "Hello", text: "Lunch at noon" }
+    // A raw payload naming no known visibility must not be screened as public even if it
+    // reaches the classifier without the route schema refusing it first.
+    const unknown = classifyNotification(true, [], { ...base, visibility: "hidden" as never })
+    assert.strictEqual(unknown.signal.visibility, "VisibilitySecret")
+    assert.strictEqual(unknown.sensitivity, "SensitivityVisibilitySecret")
+    const absent = classifyNotification(true, [], base)
+    assert.strictEqual(absent.signal.visibility, "VisibilityPublic")
+    assert.strictEqual(absent.sensitivity, "SensitivityClear")
+    const secret = classifyNotification(true, [], { ...base, visibility: "Secret" as never })
+    assert.strictEqual(secret.signal.visibility, "VisibilitySecret")
   })
 })
