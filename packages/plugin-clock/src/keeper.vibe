@@ -133,7 +133,9 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
   const touched = try Ref.make(false)
   const { alarms, timers, world, notified } = try machinesAt(options.directory, options.importSnapshot, touched, opened)
   const turn = (try Semaphore.make(1)).withPermits(1)
-  const poke = try Queue.unbounded<void>()
+  // A poke only means "recompute the next wake": coalesce bursts into one pending
+  // wake instead of queueing (and later settling) once per change.
+  const poke = try Queue.sliding<void>(1)
   const shown = try Ref.make(notified)
 
   effect function sendAlarm(event: AlarmEvent) {
