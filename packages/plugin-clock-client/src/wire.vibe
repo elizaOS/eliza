@@ -57,11 +57,9 @@ export error ClockSnapshotUnreadable { reason: string }
 
 export effect function decodeSnapshot(body: unknown) {
   const frame = Schema.decodeUnknownEffect(SnapshotFrame)(body) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "frame" }) }
-  return {
-    now: frame.now,
-    zone: frame.zone,
-    alarms: decodeAlarms(frame.alarms) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "alarms" }) },
-    timers: decodeTimers(frame.timers) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "timers" }) },
-    world: decodeWorld(frame.world) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "world" }) },
-  } satisfies ClockSnapshot
+  const alarms = decodeAlarms(frame.alarms) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "alarms" }) }
+  const timers = decodeTimers(frame.timers) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "timers" }) }
+  const world = decodeWorld(frame.world) catch effect () => { throw new ClockSnapshotUnreadable({ reason: "world" }) }
+  if (world.cities.some((cityId) => cityById(cityId) === undefined)) throw new ClockSnapshotUnreadable({ reason: "world" })
+  return { now: frame.now, zone: frame.zone, alarms, timers, world } satisfies ClockSnapshot
 }
