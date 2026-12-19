@@ -9,9 +9,7 @@ time. Values stay in the Java shell: the model sees the slot name, the
 evidence the shell read, the byte sizes and the outcome. Which slots are
 native-only, which the app view may write and which it may also
 compare-and-exchange, and each slot's byte budget, are the consumer's
-policy, supplied as data. Sources: `JsonCredentialSlots`
-(`plugins/plugin-native-secure-store/android-nativeonly`) and
-`SecureSlotPolicy` (`plugins/plugin-native-agent`). Native custody (the
+policy, supplied as data. Native custody (the
 device credential in `signIn/credential` and the task keys in
 `android/taskKeys`) uses the same slots.
 

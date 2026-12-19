@@ -6,7 +6,7 @@ import type { RoleGateRole } from "../types/contexts.vibe"
 import { rawEnv } from "../utils/environment.vibe"
 import { normalizeGateRole, roleRank } from "./context-gates.vibe"
 
-let cachedActionRolePolicy: ReadonlyMap<string, RoleGateRole> | undefined
+let cachedActionRolePolicy: { raw: string | undefined; policy: ReadonlyMap<string, RoleGateRole> } | undefined
 
 const ACTION_ROLE_POLICY_ROLES = new Set<RoleGateRole>([
   "NONE",
@@ -25,13 +25,11 @@ function parseActionRolePolicyRole(value: unknown): RoleGateRole | undefined {
 }
 
 effect function readActionRolePolicy(): ReadonlyMap<string, RoleGateRole>!ElizaError {
-  if (cachedActionRolePolicy !== undefined) {
-    return cachedActionRolePolicy
-  }
   const raw = rawEnv("ACTION_ROLE_POLICY")
+  if (cachedActionRolePolicy && cachedActionRolePolicy.raw === raw) return cachedActionRolePolicy.policy
   if (!raw) {
-    cachedActionRolePolicy = new Map()
-    return cachedActionRolePolicy
+    cachedActionRolePolicy = { raw, policy: new Map() }
+    return cachedActionRolePolicy.policy
   }
   const parsed: unknown = try Effect.try({
     try: (): unknown => JSON.parse(raw),
@@ -57,7 +55,7 @@ effect function readActionRolePolicy(): ReadonlyMap<string, RoleGateRole>!ElizaE
     }
     policy.set(actionName, role)
   }
-  cachedActionRolePolicy = policy
+  cachedActionRolePolicy = { raw, policy }
   return policy
 }
 

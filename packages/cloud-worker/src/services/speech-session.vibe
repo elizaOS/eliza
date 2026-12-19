@@ -10,7 +10,7 @@ import { json, jsonBody, type Route, type RouteContext, type Sweep } from "../ht
 import type { RelaySession, SessionEnd, WindowAdmission, WindowUsage } from "./speech-relay.vibe"
 import { Deployment } from "@elizaos/cloud"
 import { computeIncludedFor } from "../billing/policy.vibe"
-import { activateSpeechDay, applySpeechDayReceipt, claimSpeechDay, holdRows, lockLegacySpeechDay, markDispatchedIn, releaseSpeechDay, reserveIn, settleIn, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
+import { activateSpeechDay, applySpeechDayReceipt, claimSpeechDay, holdRows, lockDirectSpeechDay, markDispatchedIn, releaseSpeechDay, reserveIn, settleIn, type HoldOwner, type MeteringFailure, type Settlement } from "../shared/metering.vibe"
 import { newId, sameText, secretText, tokenDigest } from "../shared/sealing.vibe"
 import { loadRow, machineRows, stepRow, type RowConflict, type RowCorrupt } from "../store/rows.vibe"
 import { Store, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
@@ -265,7 +265,7 @@ effect function admitIn(tx: Tx, id: string, window: number, rates: Rates): Admit
   }
   const expiresAt = nextWindowDeadline(current.state, window, now)
   if (!windowRequestAdmitted(current.state, window, expiresAt, now)) throw refused("SessionClosed")
-  const used = try lockLegacySpeechDay(tx, { userId: current.userId, day, now })
+  const used = try lockDirectSpeechDay(tx, { userId: current.userId, day, now })
   const allowanceAvailable = realtimeSpeechAdmits(used, windowLength, try computeIncludedFor(tx, current, now))
   if (!allowanceAvailable) return { admission: { kind: "short", shortfall: "AllowanceShort" }, reserved: [] }
   const holds = try reserveWindow(tx, { organizationId: current.organizationId, userId: current.userId }, id, window, rates, now)
@@ -601,8 +601,8 @@ return total`
 const revokeTicket = `
 if redis.call('HGET', KEYS[1], 'owner') ~= ARGV[1] then return 0 end
 local status = redis.call('HGET', KEYS[1], 'status')
-if status == 'legacy' or status == 'legacy-retiring' then
-  redis.call('HSET', KEYS[1], 'status', 'legacy-retiring')
+if status == 'direct' or status == 'direct-retiring' then
+  redis.call('HSET', KEYS[1], 'status', 'direct-retiring')
   return 2
 end
 redis.call('HSET', KEYS[1], 'status', 'retired')
@@ -738,15 +738,15 @@ redis.call('HSET', KEYS[1], 'ticket', ARGV[1], 'owner', ARGV[2], 'status', 'mint
 redis.call('PEXPIREAT', KEYS[1], ARGV[4])
 return 1`
 
-const watchOldSocket = `
+const watchDirectSocket = `
 local existing = redis.call('HMGET', KEYS[1], 'owner', 'status')
 if existing[1] and existing[1] ~= ARGV[1] then return 'conflict' end
 if redis.call('EXISTS', KEYS[2]) == 1 then return existing[2] end
-if not existing[1] then redis.call('HSET', KEYS[1], 'owner', ARGV[1], 'status', 'legacy') end
+if not existing[1] then redis.call('HSET', KEYS[1], 'owner', ARGV[1], 'status', 'direct') end
 redis.call('PEXPIREAT', KEYS[1], ARGV[2])
 return redis.call('HGET', KEYS[1], 'status')`
 
-export effect function migrateSpeechTickets(cache: InferenceCache) {
+export effect function transferSpeechTickets(cache: InferenceCache) {
   const store = try Store
   const now = try Clock.currentTimeMillis
   const after: Record<"consent" | "minted" | "active", string | null> = { consent: "", minted: "", active: "" }
@@ -787,9 +787,9 @@ export effect function migrateSpeechTickets(cache: InferenceCache) {
         const id = toText(row.key)
         const owner = toText(row.user_id)
         if (!id || !owner) continue
-        const status = try cacheCommand(cache, ["EVAL", watchOldSocket, 2, socketKey(cache, id), inferenceDrainKey(cache), owner, toInt(row.expires_at) + consentLifetime])
+        const status = try cacheCommand(cache, ["EVAL", watchDirectSocket, 2, socketKey(cache, id), inferenceDrainKey(cache), owner, toInt(row.expires_at) + consentLifetime])
         if (status === "conflict") throw refused("ServiceUnavailable")
-        if (status === "legacy-retiring") {
+        if (status === "direct-retiring") {
           try stepSession(tx, id, { type: "retire" }, now)
           try closeIfSettled(tx, id, now)
         }

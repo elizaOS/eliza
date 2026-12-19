@@ -271,7 +271,7 @@ public final class HeldVerificationReplay {
             Path scratch = Files.createDirectory(directory.resolve("pre-apply-payload-scratch-v1"));
             Files.createFile(scratch.resolve("owner"));
             Files.write(scratch.resolve("payload.partial"), PAYLOAD);
-            Path legacy = Files.write(directory.resolve("payload-legacy.partial"), PAYLOAD);
+            Path untracked = Files.write(directory.resolve("payload-untracked.partial"), PAYLOAD);
             Path superseded = Files.write(directory.resolve("c".repeat(64) + ".zip"), PAYLOAD);
             Context context = new Context(directory, HexFormat.of().formatHex(hash(cert)));
             JournalStore store = new JournalStore(context.directory);
@@ -293,7 +293,7 @@ public final class HeldVerificationReplay {
                 default -> { }
             }
             List<String> before = contents(directory);
-            Path retained = Files.isRegularFile(payload, LinkOption.NOFOLLOW_LINKS) ? payload : legacy;
+            Path retained = Files.isRegularFile(payload, LinkOption.NOFOLLOW_LINKS) ? payload : untracked;
             byte[] retainedBytes = Files.readAllBytes(retained);
             try (var open = Files.newInputStream(retained)) {
                 new UpdateRunner(context).replay(store, channel);

@@ -254,6 +254,15 @@ today, or, for a day recap, the two UTC times the recap spans. It refuses a miss
 the default search when an invalid cutoff was given. It reads through this
 machine and changes nothing in the mailbox, so it files no receipt.
 
+When the owner asks the phone to open one email by sender alone, the agent
+first searches by that sender. After checking the grants again, two distinct
+messages matching that sender in the bounded search pages are enough to ask
+which one the owner means, even if the tool would list only the first. Count
+a repeated message in one account once. Ask for a subject or date using the
+owner's name for the sender. This finishes the read without passing on any
+mail content, claiming to open a message, or opening the Inbox list instead.
+A request for the list, a summary, or a specific message keeps its usual path.
+
 ```quint
 import agent.* from "../kinds/agent"
 import actionInput as AI from "../core/actionInput"

@@ -1,0 +1,774 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"; spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/models.md, "An aborted active dispatch eventually settles as cancelled"; spec/core/registries.md, "Model registration preserves every handler and its provider identity"
+// spec/core/settings.md, "Story: Keep credentials sealed from the boundary inward"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  AgentRuntime,
+  Foreign,
+  ModelType,
+  TEXT_GENERATION_MODEL_TYPES,
+  type DecisionParams,
+  type DecisionQuestion,
+  type IDatabaseAdapter,
+} from "@elizaos/core"
+import {
+  CLOUDFLARE_DECISION_PROVIDER,
+  DEFAULT_MOCK_DECISION_MODEL,
+  TYPESAFE_DECISION_PROVIDER,
+  createCalibratedMockDecisionModel,
+  createCloudflareClefAdapter,
+  createDecisionModelsPlugin,
+  createTypeSafeJevAdapter,
+  decideWithFailOpen,
+  resolveCloudflareClefOptions,
+  resolveTypeSafeJevOptions,
+  validateDecisionParams,
+  validateOriginUrl,
+} from "../src/index.vibe"
+import {
+  captureFetch,
+  expectRejects,
+  failingFetch,
+  makeAbortController,
+  makeJsonResponse,
+  rawResponseFetch,
+} from node
+
+module node {
+  export interface CapturedRequest {
+    readonly url: string
+    readonly method: string
+    readonly headers: Record<string, string>
+    readonly bodyText: string
+    readonly bodyJson: Record<string, unknown>
+  }
+
+  /** @throws {never} */
+  export function makeJsonResponse(payload: unknown, status = 200): Response {
+    return new Response(JSON.stringify(payload), {
+      status,
+      headers: { "content-type": "application/json" },
+    })
+  }
+
+  /** @throws {never} */
+  export function captureFetch(
+    handler: (req: CapturedRequest, init?: RequestInit) => Response | Promise<Response>,
+  ): {
+    readonly calls: CapturedRequest[]
+    readonly fetchFn: typeof fetch
+  } {
+    const calls: CapturedRequest[] = []
+    const fetchFn: typeof fetch = async (input, init) => {
+      const url = typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url
+      const method = (init?.method ?? "GET").toUpperCase()
+      const headers: Record<string, string> = {}
+      const rawHeaders = new Headers(init?.headers)
+      rawHeaders.forEach((v, k) => {
+        headers[k.toLowerCase()] = v
+      })
+      const bodyText = typeof init?.body === "string" ? init.body : ""
+      let bodyJson: Record<string, unknown> = {}
+      if (bodyText.length > 0) {
+        try {
+          bodyJson = JSON.parse(bodyText) as Record<string, unknown>
+        } catch {
+          bodyJson = {}
+        }
+      }
+      const req: CapturedRequest = { url, method, headers, bodyText, bodyJson }
+      calls.push(req)
+      return await handler(req, init)
+    }
+    return { calls, fetchFn }
+  }
+
+  /** @throws {never} */
+  export function failingFetch(message: string): typeof fetch {
+    return async () => {
+      throw new Error(message)
+    }
+  }
+
+  /** @throws {never} */
+  export function rawResponseFetch(body: string, status = 200): typeof fetch {
+    return async () => new Response(body, { status, headers: { "content-type": "text/plain" } })
+  }
+
+  /** @throws {never} */
+  export function makeAbortController(): AbortController {
+    return new AbortController()
+  }
+
+  export async function expectRejects(fn: () => Promise<unknown>): Promise<string> {
+    try {
+      await fn()
+    } catch (err) {
+      if (typeof err === "object" && err !== null && "detail" in err && typeof (err as { detail: unknown }).detail === "string") {
+        return (err as { detail: string }).detail
+      }
+      return err instanceof Error ? err.message : String(err)
+    }
+    throw new Error("Expected promise to reject, but it resolved")
+  }
+}
+
+const ONE_PIXEL_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const PNG_BYTES_BASE64 = "iVBORw0KGgo="
+
+const SAMPLE_QUESTIONS: Readonly<Record<string, DecisionQuestion>> = {
+  should_reply: {
+    type: "noul",
+    instructions: "Did the user directly address the assistant?",
+    criteria: {
+      true: "The message directly addresses the assistant or asks for help.",
+      false: "The message is side chatter unrelated to the assistant.",
+    },
+  },
+  route: {
+    type: "choice",
+    instructions: "Pick the next routing decision.",
+    criteria: {
+      reply: "Reply directly to the user message.",
+      ignore: "Ignore the message and stay quiet.",
+      escalate: "Escalate to urgent handling.",
+    },
+  },
+  urgency: {
+    type: "score",
+    instructions: "Rate urgency.",
+    criteria: ["low urgency", "medium urgency", "high urgency"],
+  },
+}
+
+const SAMPLE_ANSWERS = {
+  should_reply: { type: "noul", noul: 0.88 },
+  route: {
+    type: "choice",
+    choice: "reply",
+    probabilities: { reply: 0.9, ignore: 0.05, escalate: 0.05 },
+    confidence: 0.87,
+  },
+  urgency: {
+    type: "score",
+    score: 2,
+    legend: { "0": "low urgency", "1": "medium urgency", "2": "high urgency" },
+    probabilities: { "0": 0.05, "1": 0.15, "2": 0.8 },
+    confidence: 0.81,
+  },
+}
+
+const SAMPLE_USAGE = {
+  input_tokens: 120,
+  output_tokens: 18,
+}
+
+function runAsync<T>(fn: () => Promise<T>) {
+  return Effect.tryPromise({
+    try: fn,
+    catch: (cause) => new Foreign({ cause }),
+  })
+}
+
+describe("Cloudflare Workers AI Clef adapter", () => {
+  it.live("sends exact clef-2 REST wire payload with images and unwraps Cloudflare result envelope", () => effect {
+    const { calls, fetchFn } = captureFetch(() =>
+      makeJsonResponse({
+        success: true,
+        errors: [],
+        messages: [],
+        result: {
+          model: "clef-2",
+          answers: SAMPLE_ANSWERS,
+          usage: SAMPLE_USAGE,
+        },
+      }),
+    )
+
+    const adapter = createCloudflareClefAdapter({
+      accountId: "acct_123",
+      apiToken: "cf-secret-token",
+      model: "clef-2",
+      fetchFn,
+    })
+
+    const result = try runAsync(() =>
+      adapter.decide({
+        state: { room: "general", message: "Hey agent, check this screenshot." },
+        questions: SAMPLE_QUESTIONS,
+        images: [
+          { mediaType: "image/png", data: PNG_BYTES },
+          { mediaType: "image/png", data: `data:image/png;base64,${ONE_PIXEL_PNG_BASE64}` },
+        ],
+      }),
+    )
+
+    assert.strictEqual(calls.length, 1)
+    const call = calls[0]!
+    assert.strictEqual(call.method, "POST")
+    assert.strictEqual(
+      call.url,
+      "https://api.cloudflare.com/client/v4/accounts/acct_123/ai/run/@cf/cloudflare/clef-2",
+    )
+    assert.strictEqual(call.headers["authorization"], "Bearer cf-secret-token")
+    assert.strictEqual(call.headers["content-type"], "application/json")
+    assert.strictEqual(call.bodyJson.model, "clef-2")
+    assert.deepStrictEqual(call.bodyJson.images, [
+      { content_type: "image/png", base64: PNG_BYTES_BASE64 },
+      { content_type: "image/png", base64: ONE_PIXEL_PNG_BASE64 },
+    ])
+
+    assert.strictEqual(result.provider, CLOUDFLARE_DECISION_PROVIDER)
+    assert.strictEqual(result.model, "clef-2")
+    assert.strictEqual(result.answers.should_reply?.type, "noul")
+    if (result.answers.should_reply?.type === "noul") {
+      assert.strictEqual(result.answers.should_reply.noul, 0.88)
+    }
+    assert.strictEqual(result.answers.route?.type, "choice")
+    assert.strictEqual(result.answers.urgency?.type, "score")
+    assert.strictEqual(result.usage.inputTokens, 120)
+    assert.strictEqual(result.usage.outputTokens, 18)
+  })
+
+  it.live("routes clef-flash and clef-omni slugs and enforces 4-image cap vs 32-image cap on clef-2", () => effect {
+    const { calls, fetchFn } = captureFetch((req) =>
+      makeJsonResponse({
+        model: String(req.bodyJson.model),
+        answers: { q1: { type: "noul", noul: 0.5 } },
+      }),
+    )
+
+    const flash = createCloudflareClefAdapter({
+      accountId: "acct_123",
+      apiToken: "cf-tok",
+      model: "clef-flash",
+      fetchFn,
+    })
+    const omni = createCloudflareClefAdapter({
+      accountId: "acct_123",
+      apiToken: "cf-tok",
+      model: "clef-omni",
+      fetchFn,
+    })
+    const clef2 = createCloudflareClefAdapter({
+      accountId: "acct_123",
+      apiToken: "cf-tok",
+      model: "clef-2",
+      fetchFn,
+    })
+
+    const fiveImages = Array.from({ length: 5 }, (_, idx) => ({
+      mediaType: "image/png" as const,
+      data: PNG_BYTES,
+      refId: `img_${idx}`,
+    }))
+    const params: DecisionParams = {
+      state: { msg: "five images" },
+      questions: { q1: { type: "noul", instructions: "Has images?" } },
+      images: fiveImages,
+    }
+
+    const flashErr = try runAsync(() => expectRejects(() => flash.decide(params)))
+    assert.isTrue(flashErr.includes("exceeds limit of 4"))
+
+    const omniErr = try runAsync(() => expectRejects(() => omni.decide(params)))
+    assert.isTrue(omniErr.includes("exceeds limit of 4"))
+
+    const clef2Res = try runAsync(() => clef2.decide(params))
+    assert.strictEqual(clef2Res.model, "clef-2")
+
+    const omniRes = try runAsync(() =>
+      omni.decide({
+        state: { msg: "ok" },
+        questions: { q1: { type: "noul", instructions: "Ok?" } },
+        images: fiveImages.slice(0, 4),
+      }),
+    )
+    assert.strictEqual(omniRes.model, "clef-omni")
+    assert.strictEqual(calls.length, 2)
+    assert.isTrue(calls[0]!.url.endsWith("/@cf/cloudflare/clef-2"))
+    assert.isTrue(calls[1]!.url.endsWith("/@cf/cloudflare/clef-omni"))
+  })
+
+  it.live("fails cleanly on Cloudflare success:false envelopes, HTTP errors, and malformed JSON", () => effect {
+    const cfErrAdapter = createCloudflareClefAdapter({
+      accountId: "acct_123",
+      apiToken: "cf-tok",
+      fetchFn: captureFetch(() =>
+        makeJsonResponse({
+          success: false,
+          errors: [{ code: 7003, message: "Invalid model payload: bearer-private-example" }],
+        }),
+      ).fetchFn,
+    })
+    const httpErrAdapter = createCloudflareClefAdapter({
+      accountId: "acct_123",
+      apiToken: "cf-tok",
+      fetchFn: rawResponseFetch("upstream echoed bearer-private-example", 503),
+    })
+    const badJsonAdapter = createCloudflareClefAdapter({
+      accountId: "acct_123",
+      apiToken: "cf-tok",
+      fetchFn: rawResponseFetch("{not-json", 200),
+    })
+
+    const params: DecisionParams = {
+      state: { msg: "test" },
+      questions: { q1: { type: "noul", instructions: "Check?" } },
+    }
+
+    const msg1 = try runAsync(() => expectRejects(() => cfErrAdapter.decide(params)))
+    assert.isTrue(msg1.includes("Invalid model payload"))
+    assert.isFalse(msg1.includes("bearer-private-example"))
+
+    const msg2 = try runAsync(() => expectRejects(() => httpErrAdapter.decide(params)))
+    assert.isTrue(msg2.includes("503"))
+    assert.isFalse(msg2.includes("bearer-private-example"))
+    const jev = createTypeSafeJevAdapter({ apiKey: "test", fetchFn: rawResponseFetch("bearer-private-example", 401) })
+    const jevError = try runAsync(() => expectRejects(() => jev.decide(params)))
+    assert.isTrue(jevError.includes("401"))
+    assert.isFalse(jevError.includes("bearer-private-example"))
+
+    const msg3 = try runAsync(() => expectRejects(() => badJsonAdapter.decide(params)))
+    assert.isTrue(msg3.includes("invalid JSON"))
+
+    const oversized = createTypeSafeJevAdapter({
+      apiKey: "test",
+      fetchFn: rawResponseFetch('{"answers":{"q1":{"noul":1}}}' + " ".repeat(2 * 1024 * 1024)),
+    })
+    const sizeError = try runAsync(() => expectRejects(() => oversized.decide(params)))
+    assert.isTrue(sizeError.includes("oversized response"))
+  })
+
+  it.live("parses live Cloudflare continuous float score answers, entropy confidence, and zero-output usage", () => effect {
+    const { fetchFn } = captureFetch(() =>
+      makeJsonResponse({
+        success: true,
+        errors: [],
+        messages: [],
+        result: {
+          model: "clef-2",
+          answers: {
+            tool_relevance: {
+              score: 3.6478,
+              confidence: 0.4336,
+              probabilities: { "0": 0.0001, "1": 0.001, "2": 0.0116, "3": 0.326, "4": 0.6613 },
+              legend: {
+                "0": "Irrelevant",
+                "1": "Weakly related",
+                "2": "Moderately relevant",
+                "3": "Strongly relevant",
+                "4": "Primary required tool",
+              },
+            },
+            model_tier: {
+              choice: "fast_small",
+              probabilities: { fast_small: 0.94, standard_large: 0.06 },
+              confidence: 0.673,
+            },
+          },
+          usage: { input_tokens: 2561 },
+        },
+      }),
+    )
+
+    const adapter = createCloudflareClefAdapter({
+      accountId: "acct_live",
+      apiToken: "cf-tok",
+      model: "clef-2",
+      baseUrl: "http://127.0.0.1:18787/client/v4",
+      fetchFn,
+    })
+
+    const result = try runAsync(() =>
+      adapter.decide({
+        state: { userMessage: "Summarize my latest Slack message" },
+        questions: {
+          tool_relevance: {
+            type: "score",
+            instructions: "Rate relevance of SLACK_READ_MESSAGES.",
+            criteria: ["Irrelevant", "Weakly related", "Moderately relevant", "Strongly relevant", "Primary required tool"],
+          },
+          model_tier: {
+            type: "choice",
+            instructions: "Choose tier.",
+            criteria: { fast_small: "Simple chat", standard_large: "Tools" },
+          },
+        },
+      }),
+    )
+
+    assert.strictEqual(result.usage.inputTokens, 2561)
+    assert.strictEqual(result.usage.outputTokens, 0)
+    const rel = result.answers.tool_relevance
+    assert.strictEqual(rel?.type, "score")
+    if (rel?.type === "score") {
+      assert.strictEqual(rel.score, 3.6478)
+      assert.strictEqual(rel.confidence, 0.4336)
+      assert.isTrue(Math.abs((rel.probabilities["3"] ?? 0) + (rel.probabilities["4"] ?? 0) - 0.9873) < 1e-6)
+    }
+    const tier = result.answers.model_tier
+    assert.strictEqual(tier?.type, "choice")
+    if (tier?.type === "choice") {
+      assert.strictEqual(tier.choice, "fast_small")
+      assert.strictEqual(tier.probabilities.fast_small, 0.94)
+      assert.strictEqual(tier.confidence, 0.673)
+    }
+  })
+})
+
+describe("TypeSafe AI Jev adapter", () => {
+  it.live("sends exact /v1/systemone payload and parses unwrapped System One answers", () => effect {
+    const { calls, fetchFn } = captureFetch(() =>
+      makeJsonResponse({
+        model: "jev-2",
+        answers: SAMPLE_ANSWERS,
+        usage: SAMPLE_USAGE,
+      }),
+    )
+
+    const adapter = createTypeSafeJevAdapter({
+      apiKey: "ts-secret-key",
+      model: "jev-2",
+      allowLongContext: true,
+      fetchFn,
+    })
+
+    const result = try runAsync(() =>
+      adapter.decide({
+        state: { text: "Route this ticket." },
+        questions: SAMPLE_QUESTIONS,
+      }),
+    )
+
+    assert.strictEqual(calls.length, 1)
+    const call = calls[0]!
+    assert.strictEqual(call.url, "https://api.typesafe.ai/v1/systemone")
+    assert.strictEqual(call.headers["authorization"], "Bearer ts-secret-key")
+    assert.strictEqual(call.headers["typesafe-danger-zone-long-context"], "true")
+    assert.strictEqual(call.headers["typesafe-danger-zone-images"], undefined)
+    assert.strictEqual(call.bodyJson.model, "jev-2")
+    assert.strictEqual(call.bodyJson.assets, undefined)
+    assert.strictEqual(result.provider, TYPESAFE_DECISION_PROVIDER)
+    assert.strictEqual(result.model, "jev-2")
+    assert.strictEqual(result.answers.route?.type, "choice")
+  })
+
+  it.live("fails closed on images unless allowBetaImages is enabled and rejects webp", () => effect {
+    const { calls, fetchFn } = captureFetch(() =>
+      makeJsonResponse({ model: "jev-2", answers: { q1: { type: "noul", noul: 0.4 } } }),
+    )
+
+    const defaultJev = createTypeSafeJevAdapter({ apiKey: "ts-key", fetchFn })
+    const betaJev = createTypeSafeJevAdapter({ apiKey: "ts-key", allowBetaImages: true, fetchFn })
+
+    const pngParams: DecisionParams = {
+      state: { msg: "Look at this screen." },
+      questions: { q1: { type: "noul", instructions: "Has screenshot?" } },
+      images: [{ mediaType: "image/png", data: PNG_BYTES }],
+    }
+
+    const optInErr = try runAsync(() => expectRejects(() => defaultJev.decide(pngParams)))
+    assert.isTrue(optInErr.includes("allowBetaImages"))
+
+    const webpErr = try runAsync(() =>
+      expectRejects(() =>
+        betaJev.decide({
+          ...pngParams,
+          images: [{ mediaType: "image/webp", data: PNG_BYTES }],
+        }),
+      ),
+    )
+    assert.isTrue(webpErr.includes("image/webp"))
+    assert.strictEqual(calls.length, 0)
+  })
+
+  it.live("auto-references unreferenced Jev assets in state and sends TypeSafe-Danger-Zone-Images header", () => effect {
+    const { calls, fetchFn } = captureFetch(() =>
+      makeJsonResponse({
+        model: "jev-2",
+        answers: { q1: { type: "noul", noul: 0.9 } },
+      }),
+    )
+
+    const betaJev = createTypeSafeJevAdapter({
+      apiKey: "ts-key",
+      allowBetaImages: true,
+      fetchFn,
+    })
+
+    try runAsync(() =>
+      betaJev.decide({
+        state: { note: "Already references shot_a" },
+        questions: { q1: { type: "noul", instructions: "Is shot_a clear?" } },
+        images: [
+          { mediaType: "image/png", data: PNG_BYTES, refId: "shot_a" },
+          { mediaType: "image/jpeg", data: ONE_PIXEL_PNG_BASE64 },
+        ],
+      }),
+    )
+
+    assert.strictEqual(calls.length, 1)
+    const call = calls[0]!
+    assert.strictEqual(call.headers["typesafe-danger-zone-images"], "true")
+    const assets = call.bodyJson.assets as Record<string, { type: string; format: string; data_base64: string }>
+    assert.strictEqual(assets.shot_a?.type, "image")
+    assert.strictEqual(assets.shot_a?.format, "png")
+    assert.strictEqual(assets.shot_a?.data_base64, PNG_BYTES_BASE64)
+    assert.strictEqual(assets["eliza-decision-img-1"]?.type, "image")
+    assert.strictEqual(assets["eliza-decision-img-1"]?.format, "jpg")
+    assert.strictEqual(assets["eliza-decision-img-1"]?.data_base64, ONE_PIXEL_PNG_BASE64)
+    const sentState = call.bodyJson.state as Record<string, unknown>
+    assert.deepStrictEqual(sentState._decision_images, ["eliza-decision-img-1"])
+  })
+})
+
+describe("Validation, fail-open, origin safety, and calibrated mock", () => {
+  it.live("enforces System One question bounds and origin URL safety", () => effect {
+    const emptyExit = try Effect.exit(validateDecisionParams({ state: {}, questions: {} }, "test"))
+    assert.isTrue(Exit.isFailure(emptyExit))
+
+    const tooMany: Record<string, DecisionQuestion> = {}
+    for (let i = 0; i < 65; i++) {
+      tooMany[`q_${i}`] = { type: "noul", instructions: "ok" }
+    }
+    const tooManyExit = try Effect.exit(validateDecisionParams({ state: {}, questions: tooMany }, "test"))
+    assert.isTrue(Exit.isFailure(tooManyExit))
+
+    const badIdExit = try Effect.exit(
+      validateDecisionParams({ state: {}, questions: { "bad id!": { type: "noul", instructions: "ok" } } }, "test"),
+    )
+    assert.isTrue(Exit.isFailure(badIdExit))
+
+    const badChoiceExit = try Effect.exit(
+      validateDecisionParams({ state: {}, questions: { c1: { type: "choice", instructions: "pick", criteria: { only_one: "a" } } } }, "test"),
+    )
+    assert.isTrue(Exit.isFailure(badChoiceExit))
+
+    const badScoreExit = try Effect.exit(
+      validateDecisionParams({ state: {}, questions: { s1: { type: "score", instructions: "rate", criteria: ["only_one"] } } }, "test"),
+    )
+    assert.isTrue(Exit.isFailure(badScoreExit))
+
+    const httpOriginExit = try Effect.exit(validateOriginUrl("http://evil.example.com", "test"))
+    assert.isTrue(Exit.isFailure(httpOriginExit))
+
+    const credsOriginExit = try Effect.exit(validateOriginUrl("https://user:pass@api.typesafe.ai", "test"))
+    assert.isTrue(Exit.isFailure(credsOriginExit))
+
+    const loopbackOrigin = try validateOriginUrl("http://127.0.0.1:8787/", "test")
+    assert.strictEqual(loopbackOrigin, "http://127.0.0.1:8787")
+  })
+
+  it.live("calibrated mock is deterministic and supports custom resolver overrides", () => effect {
+    const mock = createCalibratedMockDecisionModel({
+      resolver: (questionId) => {
+        if (questionId === "should_reply") {
+          return { type: "noul", noul: 0.75 }
+        }
+        return undefined
+      },
+    })
+
+    const params: DecisionParams = {
+      state: { message: "Please reply urgently right now" },
+      questions: SAMPLE_QUESTIONS,
+    }
+    const r1 = try runAsync(() => mock.decide(params))
+    const r2 = try runAsync(() => mock.decide(params))
+    assert.deepStrictEqual(r1, r2)
+    assert.strictEqual(r1.model, DEFAULT_MOCK_DECISION_MODEL)
+    if (r1.answers.should_reply?.type === "noul") {
+      assert.strictEqual(r1.answers.should_reply.noul, 0.75)
+    } else {
+      assert.fail("expected noul answer")
+    }
+    if (r1.answers.route?.type === "choice") {
+      const sum = Object.values(r1.answers.route.probabilities).reduce((acc, v) => acc + v, 0)
+      assert.isTrue(Math.abs(sum - 1) < 0.01)
+      assert.isTrue(r1.answers.route.confidence >= 0 && r1.answers.route.confidence <= 1)
+    } else {
+      assert.fail("expected choice answer")
+    }
+    if (r1.answers.urgency?.type === "score") {
+      assert.strictEqual(r1.answers.urgency.legend["0"], "low urgency")
+      assert.strictEqual(r1.answers.urgency.legend["2"], "high urgency")
+      const sum = Object.values(r1.answers.urgency.probabilities).reduce((acc, v) => acc + v, 0)
+      assert.isTrue(Math.abs(sum - 1) < 0.01)
+    } else {
+      assert.fail("expected score answer")
+    }
+  })
+
+  it.live("seals credential aliases and ignores character-controlled provider destinations", () => effect {
+    const untrusted = "https://untrusted.invalid"
+    const runtime = try Effect.try({
+      try: () => new AgentRuntime({
+        character: {
+          name: "Guardian",
+          bio: ["test"],
+          settings: {
+            CLOUDFLARE_ACCOUNT_ID: "acct_test",
+            CLOUDFLARE_AI_BASE_URL: untrusted,
+            TYPESAFE_BASE_URL: untrusted,
+            TYPESAFE_ALLOW_BETA_IMAGES: true,
+            secrets: { CLOUDFLARE_AUTH_TOKEN: "private-clef", JEV_API_KEY: "private-jev" },
+          },
+        },
+      }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    try runAsync(() => runtime.registerPlugin(createDecisionModelsPlugin()))
+    const clef = resolveCloudflareClefOptions(runtime)
+    const jev = resolveTypeSafeJevOptions(runtime)
+    assert.strictEqual(String(clef?.apiToken), "<redacted>")
+    assert.strictEqual(String(jev?.apiKey), "<redacted>")
+    assert.notStrictEqual(clef?.baseUrl, untrusted)
+    assert.notStrictEqual(jev?.baseUrl, untrusted)
+    assert.strictEqual(jev?.allowBetaImages, true)
+    for (const key of ["CLOUDFLARE_AUTH_TOKEN", "JEV_API_KEY"]) {
+      const read = try Effect.exit(Effect.try(() => runtime.getSetting(key)))
+      assert.strictEqual(read._tag, "Failure")
+    }
+  })
+
+  it.live("decideWithFailOpen returns ok:false on provider error or caller abort without throwing", () => effect {
+    const plugin = createDecisionModelsPlugin({
+      cloudflare: {
+        accountId: "acct_123",
+        apiToken: "cf-tok",
+        fetchFn: failingFetch("network unreachable"),
+      },
+    })
+    const runtime = try Effect.try({
+      try: () => new AgentRuntime({
+        character: { name: "Router", bio: ["test"] },
+      }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    try runAsync(() => runtime.registerPlugin(plugin))
+
+    const failed = try runAsync(() =>
+      decideWithFailOpen(
+        runtime,
+        {
+          state: { text: "ping" },
+          questions: { q1: { type: "noul", instructions: "Is ping?" } },
+        },
+        CLOUDFLARE_DECISION_PROVIDER,
+      ),
+    )
+    assert.strictEqual(failed.ok, false)
+    assert.isTrue((failed.error ?? "").length > 0)
+
+    const controller = makeAbortController()
+    controller.abort("caller cancelled")
+    const aborted = try runAsync(() =>
+      decideWithFailOpen(
+        runtime,
+        {
+          state: { text: "ping" },
+          questions: { q1: { type: "noul", instructions: "Is ping?" } },
+          signal: controller.signal,
+        },
+        CLOUDFLARE_DECISION_PROVIDER,
+      ),
+    )
+    assert.strictEqual(aborted.ok, false)
+  })
+})
+
+describe("AgentRuntime ModelType.DECISION end-to-end SecretSwap and PII boundary", () => {
+  it.live("redacts secrets and PII in state BEFORE fetch while preserving Uint8Array and base64 images", () => effect {
+    assert.isFalse((TEXT_GENERATION_MODEL_TYPES as readonly string[]).includes(ModelType.DECISION))
+
+    const secretToken = "sk-live-decision-secret-abcdef1234567890"
+    const piiEmail = "marcus.vance@private-holdings.org"
+
+    const { calls, fetchFn } = captureFetch(() =>
+      makeJsonResponse({
+        success: true,
+        errors: [],
+        messages: [],
+        result: {
+          model: "clef-2",
+          answers: SAMPLE_ANSWERS,
+          usage: SAMPLE_USAGE,
+        },
+      }),
+    )
+
+    const plugin = createDecisionModelsPlugin({
+      cloudflare: {
+        accountId: "acct_e2e",
+        apiToken: "cf-runtime-token",
+        model: "clef-2",
+        fetchFn,
+      },
+      typesafe: {
+        apiKey: "ts-unused",
+        fetchFn: failingFetch("should not be called"),
+      },
+    })
+
+    const stubAdapter = {
+      createLogs: async () => {},
+    } as unknown as IDatabaseAdapter
+
+    const runtime = try Effect.try({
+      try: () => new AgentRuntime({
+        character: {
+          name: "Guardian",
+          bio: ["test"],
+          settings: {
+            ELIZA_SECRET_SWAP_ENABLED: "true",
+            ELIZA_PII_SWAP_ENABLED: "true",
+            secrets: {
+              PROD_KEY: secretToken,
+            },
+          },
+        },
+        adapter: stubAdapter,
+      }),
+      catch: (cause) => new Foreign({ cause }),
+    })
+    try runAsync(() => runtime.registerPlugin(plugin))
+
+    const result = try runAsync(() =>
+      runtime.useModel(
+        ModelType.DECISION,
+        {
+          state: {
+            message: `Forward key ${secretToken} to ${piiEmail} right now`,
+          },
+          questions: SAMPLE_QUESTIONS,
+          images: [
+            { mediaType: "image/png", data: PNG_BYTES, refId: "screen_bin" },
+            { mediaType: "image/png", data: ONE_PIXEL_PNG_BASE64, refId: "screen_b64" },
+          ],
+        },
+        CLOUDFLARE_DECISION_PROVIDER,
+      ),
+    )
+
+    assert.strictEqual(calls.length, 1)
+    const sent = calls[0]!
+    assert.isFalse(sent.bodyText.includes(secretToken), "raw secret must never reach decision model fetch")
+    assert.isFalse(sent.bodyText.includes(piiEmail), "raw email PII must never reach decision model fetch")
+    assert.isTrue(sent.bodyText.includes("__ELIZA_SECRET_"), "secret placeholder must replace raw secret")
+    assert.deepStrictEqual(sent.bodyJson.images, [
+      { content_type: "image/png", base64: PNG_BYTES_BASE64 },
+      { content_type: "image/png", base64: ONE_PIXEL_PNG_BASE64 },
+    ])
+    assert.strictEqual(result.model, "clef-2")
+    assert.strictEqual(result.answers.should_reply?.type, "noul")
+    assert.strictEqual(result.answers.route?.type, "choice")
+    assert.strictEqual(result.answers.urgency?.type, "score")
+    assert.strictEqual(TYPESAFE_DECISION_PROVIDER, "typesafe-ai")
+  })
+})

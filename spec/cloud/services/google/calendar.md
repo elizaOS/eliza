@@ -1,9 +1,7 @@
 # Managed Google Calendar
 
 The owner's Google Calendar, read and written by the cloud with the grant of
-`spec/cloud/services/google/connection.md`. Sources: develop
-`agent-google-connector/{calendar,calendar-sync-provider}.ts` and the routes
-`api/v1/eliza/google/calendar/**`. Routes under `/api/v1/eliza/google/calendar/`
+`spec/cloud/services/google/connection.md`. Routes under `/api/v1/eliza/google/calendar/`
 (`Mail` session or device lease for reads: `GET calendars`, `GET feed`,
 `GET events/:eventId`; `Session` for writes: `POST events`,
 `PATCH events/:eventId`, `DELETE events/:eventId`). Every call
@@ -11,7 +9,6 @@ may name `grantId` and selects the connection by the rules of `connection`
 (`side` other than `owner`, several active grants, another organization's
 grant); every call needs a usable connection (`G::usable`). When a read
 names an expected Google account, its current grant must hold that subject.
-`sync-v1` is gone.
 
 One instance of the machine is one write row (`calendar_writes`): its
 request, its target event and its one provider change

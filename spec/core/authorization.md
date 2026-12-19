@@ -1,6 +1,6 @@
 # Authorization and disclosure
 
-The compatibility baseline is `elizaOS/eliza@72fed7e4069ecd35d61d886ab6eec5c02c137517`. Contracts come from `packages/core/src/roles.ts`, `access-context.ts`, `identity-clusters.ts`, `access-control/`, and `database/world-metadata-cas.ts`. Roles resolve from trusted connector stamps, configured ownership, verified identity links, deliberate grants and the current world. Untrusted message content never supplies authority. The policy functions below are exact decisions over already-resolved evidence. Cryptographic identity verification and storage transactions remain Effect service boundaries.
+Contracts come from `packages/core/src/roles.vibe`, `access-context.vibe`, `identity-clusters.vibe`, `access-control/`, and `database/world-metadata-cas.vibe`. Roles resolve from trusted connector stamps, configured ownership, verified identity links, deliberate grants and the current world. Untrusted message content never supplies authority. The policy functions below are exact decisions over already-resolved evidence. Cryptographic identity verification and storage transactions remain Effect service boundaries.
 
 ## Story: Read only the authorized records
 
@@ -10,7 +10,7 @@ The compatibility baseline is `elizaOS/eliza@72fed7e4069ecd35d61d886ab6eec5c02c1
 
 As a requester, I receive records within my agent, world, verified room membership and disclosure scope. A caller at an established trusted boundary may omit AccessContext. A present empty room set denies room-backed reads. Filtering precedes ranking and pagination.
 
-### Memory and artifact scopes preserve their distinct compatibility decisions
+### Memory and artifact scopes enforce their distinct access rules
 
 Memory records without a scope use author-private access. Artifacts without a scope use owner-private access. An unresolved memory actor reads no scope. Artifact owner and admin access precedes explicit grants, and a redacted grant narrows other actors even on an open scope. These functions receive normalized scopes, with malformed memory scopes rejected at decoding.
 
@@ -131,8 +131,8 @@ Gate names are keyed and ranked as [Roles](./roles.md) says. Missing,
 NONE, custom and blank minimum names admit an empty caller set unless
 another gate condition denies it.
 
-String coercion, trimming and Unicode uppercasing require conformance to
-[the pinned gate helper](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/access-control/role-primitives.ts#L52-L143).
+String coercion, trimming and Unicode uppercasing follow
+`packages/core/src/access-control/role-primitives.vibe`.
 World `normalizeRole` instead maps unknown names to GUEST, maps MEMBER to
 USER, and does not trim. `hasAtLeastRole` uppercases without trimming. Those
 separate source contracts are not replaced by gate normalization.
@@ -188,7 +188,7 @@ pure def lawBlankGateRoleRemainsAMembership(userRoles: Set[str]): bool =
 
 ### Trusted ownership and deliberate grants determine resolved roles
 
-Canonical ownership and verified owner linkage are checked before stored grants. A stored owner grant requires manual provenance. Connector-admin grants require a current whitelist match. Only connector-stamped live metadata participates in the live match. Connector-admin status alone does not grant private-owner disclosure.
+Canonical ownership and verified owner linkage are checked before stored grants. When a room has no world, an action or provider can still recognize a configured owner by the sender's matching UUID or verified principal binding. A missing world grants no other sender that authority. A failed lookup never serves as evidence of ownership. A stored owner grant requires manual provenance. Connector-admin grants require a current whitelist match. Only connector-stamped live metadata participates in the live match. Connector-admin status alone does not grant private-owner disclosure.
 
 ```quint
 type GrantSource = Manual | ConnectorAdmin | CanonicalOwner | UnknownGrant

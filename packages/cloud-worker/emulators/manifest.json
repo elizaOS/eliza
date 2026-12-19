@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "service": "google-drive",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "CLOUD_PROFILE",
+      "docsUrl": "https://developers.google.com/workspace/drive/api/guides/long-running-operations",
+      "files": [
+        "test/support/fakes.ts",
+        "test/support/fakes/google.ts",
+        "test/support/fakes/google-drive.ts",
+        "test/support/profile.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "c2ce632b1083e1e76901d35b801e69dc0d8413fce34d24933092395bd178fdb6",
+      "notes": "The Cloud deployment reads google.apiUrl from CLOUD_PROFILE. Each Drive journey runs its own loopback server for OAuth, Drive, Docs, Sheets and Slides. Live parity has not been checked."
+    }
+  ]
+}

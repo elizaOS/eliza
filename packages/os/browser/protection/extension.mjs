@@ -140,6 +140,7 @@ export function installBrowserProtection({
         removeRuleIds: [1],
       });
   });
+  // spec/os/browser/protection.md, "A temporary exception is granted only to the warning page of a tab, for one plain web address of at most 800 units"
   // Only a top-level extension warning page can request an exception. A website,
   // content script or embedded warning frame cannot grant itself permission.
   chrome.runtime.onMessage.addListener((message, sender, respond) => {

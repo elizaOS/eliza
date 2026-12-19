@@ -2,7 +2,7 @@
   "name": "@elizaos/capacitor-mobile-signals",
   "version": "3.0.0",
   "type": "module",
-  "description": "Bridges mobile wake, lock, battery, and protected-data state into LifeOps.",
+  "description": "Bridges mobile wake, lock, battery, and protected-data state into Eliza.",
   "license": "MIT",
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",

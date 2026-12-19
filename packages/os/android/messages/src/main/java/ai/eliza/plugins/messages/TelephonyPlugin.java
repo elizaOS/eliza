@@ -75,7 +75,7 @@ public abstract class TelephonyPlugin extends Plugin {
  private static final String CALL_LOG = "callLog";
  private boolean callLogDeclared;
 
- /** The host's migration-sensitive identity and capability profile. Called once from {@link #load()}. */
+ /** The host's storage identity and capability profile. Called once from {@link #load()}. */
  protected abstract SmsTelephonyConfiguration configuration();
  /** The answer when the profile does not admit this install or the phone is locked or in the background. */
  protected String unavailableMessage() { return UNAVAILABLE; }

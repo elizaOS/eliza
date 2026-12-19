@@ -54,7 +54,7 @@ const Base = {
   completedAt: Schema.optionalKey(Instant),
   cancelledAt: Schema.optionalKey(Instant),
   snoozedAt: Schema.optionalKey(Instant),
-  legacyAlarm: Schema.optionalKey(Schema.Boolean),
+  untaggedAlarm: Schema.optionalKey(Schema.Boolean),
   pendingDeletion: Schema.optionalKey(Schema.String),
 }
 const Row = Schema.Union([
@@ -138,9 +138,10 @@ const STORED: Readonly<Partial<Record<AndroidReminderRecord["status"], StoredSta
 
 export function reminderStanding(record: AndroidReminderRecord | undefined): ReminderStanding {
   if (record === undefined) return { kind: "Absent" }
+  const deletion = record.pendingDeletion === undefined ? "NotDeleting" : "DeletionPending"
   const status = record.undated === true ? undefined : STORED[record.status]
-  if (status === undefined) return { kind: "Untimed" }
-  return { kind: "Stored", status, deletion: record.pendingDeletion === undefined ? "NotDeleting" : "DeletionPending" }
+  if (status === undefined) return { kind: "Untimed", deletion }
+  return { kind: "Stored", status, deletion }
 }
 
 function admitted(action: ReminderAction, standing: ReminderStanding): boolean {
@@ -148,7 +149,7 @@ function admitted(action: ReminderAction, standing: ReminderStanding): boolean {
     case "Absent":
       return action === "schedule" && canChangeReminder(initial)
     case "Untimed":
-      return action === "cancel"
+      return action === "cancel" && standing.deletion === "NotDeleting"
     case "Stored":
       return canChangeReminder({ ...initial, status: standing.status, deletion: standing.deletion })
   }

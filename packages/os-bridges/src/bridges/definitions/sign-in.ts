@@ -1,4 +1,5 @@
 // spec/os/signIn/flow.md, "Story: Sign in with a code, Google or a second factor"; spec/os/signIn/flow.md, "Story: Cancel or resend exactly the request I mean"; spec/os/signIn/flow.md, "Story: Re-authenticate the signed-in account"; spec/os/signIn/readiness.md, "Story: Show only the methods the cloud is ready for"; spec/os/signIn/readiness.md, "Story: Read the service's own terms"
+// spec/os/signIn/credential.md, "Story: Sign out or reset cleanly"
 import type { PluginListenerHandle } from "@capacitor/core";
 import type { Brand } from "effect";
 import type { FailureCode, GoogleReport, Verdict } from "../../../gen/os__signIn__flow.ts";
@@ -29,6 +30,10 @@ export interface VerifyOptions extends AttemptOptions {
 
 export interface EnvironmentOptions {
   environment: EnvironmentName;
+}
+
+export interface SignOutOptions extends EnvironmentOptions {
+  readonly expectedCredentialId?: CredentialId;
 }
 
 export interface ReadinessOptions extends EnvironmentOptions {
@@ -106,7 +111,7 @@ export interface ElizaSignInPlugin {
   verify(options: { attempt: SignInAttempt; code: SignInCode; method?: SecondFactor }): Promise<unknown>;
   sendFactorCode(options: AttemptOptions): Promise<unknown>;
   cancel(options: AttemptOptions): Promise<unknown>;
-  signOut(options: EnvironmentOptions): Promise<unknown>;
+  signOut(options: SignOutOptions): Promise<unknown>;
   status(options: ReadinessOptions): Promise<unknown>;
   serviceInfo(options: EnvironmentOptions): Promise<unknown>;
   addListener(eventName: keyof SignInEvents, listener: (event: unknown) => void): Promise<PluginListenerHandle>;
@@ -121,7 +126,7 @@ export interface SignInClient {
   verify(options: VerifyOptions): Promise<SignInReceipt>;
   sendFactorCode(options: AttemptOptions): Promise<SignInAttempt>;
   cancel(options: AttemptOptions): Promise<boolean>;
-  signOut(options: EnvironmentOptions): Promise<SignInAccount>;
+  signOut(options: SignOutOptions): Promise<SignInAccount>;
   status(options: ReadinessOptions): Promise<SignInStatus>;
   readiness(options: ReadinessOptions): Promise<SignInReadiness>;
   serviceDocument(options: EnvironmentOptions): Promise<ServiceDocument>;

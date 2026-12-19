@@ -1,0 +1,65 @@
+{
+  "origin": "journey \"Story: Run a model of my choice on my device\" / \"A model can be downloaded, assigned, activated, kept assigned while its record is unreadable, and reported unreadable\"",
+  "seed": 1,
+  "trace": [
+    [
+      "device-a",
+      {
+        "type": "startDownload",
+        "modelId": "model3"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "finishDownload",
+        "modelId": "model3",
+        "digestMatches": true,
+        "evalsPassed": false
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "assignmentsRepaired"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "startDownload",
+        "modelId": "model1"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "finishDownload",
+        "modelId": "model1",
+        "digestMatches": true,
+        "evalsPassed": true
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "activateModel",
+        "modelId": "model1"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "uninstallModel",
+        "modelId": "model3"
+      }
+    ],
+    [
+      "device-a",
+      {
+        "type": "finishLoading",
+        "loaded": false
+      }
+    ]
+  ]
+}

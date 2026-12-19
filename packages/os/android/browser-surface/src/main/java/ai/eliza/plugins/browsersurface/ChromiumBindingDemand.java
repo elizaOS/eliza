@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * The owned-Chromium binding's state machine: who holds it, when it binds, retries, becomes ready
- * and is released. The host's standing {@link #pin()} (the old always-on {@code start()}) and open
+ * and is released. The host's standing {@link #pin()} and open
  * {@link Hold}s (a page or a task that needs the browser now) each keep the binding wanted. When
  * the last holder lets go, the binding stays for the idle delay, so a page that closes and the
  * next task that opens soon after share one warm browser; after the delay it is unbound, so

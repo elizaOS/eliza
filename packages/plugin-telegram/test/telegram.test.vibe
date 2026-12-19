@@ -10,7 +10,7 @@ import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 
 module host {
   import { createHash } from "node:crypto"
-  import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, existsSync, writeFileSync } from "node:fs"
+  import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, existsSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   import type { LocalRoute } from "@elizaos/agent-host"
@@ -58,11 +58,15 @@ module host {
     }
   }
   /** @throws {never} */
+  export function stateOf(dir: string): { readonly files: readonly string[]; readonly kept: string } {
+    return { files: readdirSync(dir, { recursive: true, encoding: "utf8" }).sort(), kept: existsSync(keptFile(dir)) ? readFileSync(keptFile(dir), "base64") : "" }
+  }
+  /** @throws {never} */
   export function forget(dir: string): void { rmSync(dir, { recursive: true, force: true }) }
   /** @throws {never} */
   export function noBinding(): never { throw new Error("unused") }
 }
-import { abandonSessionDrafts, cleanupFile, forget, hasCleanup, holdFile, interruptedInstall, keptFile, noBinding, scratch, sessionFile, sessionMode, sessionText, takeReply } from host
+import { abandonSessionDrafts, cleanupFile, forget, hasCleanup, holdFile, interruptedInstall, keptFile, noBinding, scratch, sessionFile, sessionMode, sessionText, stateOf, takeReply } from host
 
 interface Agent {
   readonly phone: TelegramAccountClient
@@ -706,6 +710,29 @@ it.live('A restart restores only a stored user session, catches up on what arriv
     const wiped = await revoked.settled()
     assert.deepStrictEqual([wiped.auth.stage, wiped.auth.trouble, sessionMode(dir)], ["SessionExpired", "SessionRevoked", undefined])
     await revoked.stop()
+  }), sync(() => forget(dir)))
+})
+
+it.live(`Stopping a restored agent while its catch-up is still answering leaves nothing more to be written to the state directory (spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/account.md, "A restart of the agent restores only a stored session that Telegram confirms is a user account's; a revoked or bot session is wiped, and an unreachable Telegram keeps it for a later try")`, () => effect {
+  const dir = scratch()
+  try ensuring(Effect.tryPromise(async () => {
+    const fake = fakeTelegram()
+    const first = await startAgent(dir, fake)
+    assert.strictEqual((await signIn(first.phone)).auth.stage, "Authenticated")
+    await first.stop()
+
+    fake.deliver("user:2001", "Missed you")
+    const catchUp = fake.holdNextDifference()
+    const second = await startAgent(dir, fake)
+    await catchUp.started
+    await second.stop()
+    const stopped = stateOf(dir)
+    assert.include(stopped.files, "telegram/account-cache.json")
+    catchUp.finish()
+    for (let tries = 0; tries < 50; tries += 1) {
+      await runPromise(sleep("10 millis"))
+      assert.deepStrictEqual(stateOf(dir), stopped)
+    }
   }), sync(() => forget(dir)))
 })
 

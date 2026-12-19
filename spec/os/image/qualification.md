@@ -1,8 +1,7 @@
 # Device qualification
 
 Read-only qualification of one connected Android device against a
-requirements file. Sources: `packages/os/scripts/android/device-qualify.ts`
-and `device-qualify-lib.ts` on develop, and the default requirements
+requirements file, with the default requirements in
 `android/device-requirements/treble-gsi.json` (Treble vendor interface,
 vendor API 33 or newer, kernel 5.10 or newer, `arm64-v8a`, dynamic
 partitions, enforcing SELinux; an unlockable bootloader in fastboot mode).

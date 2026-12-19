@@ -24,6 +24,15 @@ or cell estimate kilometres wide is still searched around. Without such a
 position a nearby search asks the phone for its own precise location, and
 never searches around a guessed or remembered place.
 
+When the owner directly asks the phone to find places near them, a list
+or distance needs a nearby Maps lookup on that turn. If the planner skips
+the lookup, discard the unsupported draft and ask once for the lookup,
+while tools are available. Neither that retry nor later conversation
+receives the discarded place names. A second unsupported list gives way
+to a short statement that the results could not be verified. A request
+for location, a refusal, and a search around a named point keep their
+usual handling.
+
 ```quint
 import navigation as N from "./navigation"
 type PhonePosition = { present: bool, age: int, hasAccuracy: bool, accuracy: int }
@@ -78,9 +87,13 @@ for the closest places it finds around that point (`rank: "distance"`),
 not the closest of the few it ranks most relevant. Cloud's capabilities,
 read for that search, decide: a Cloud whose capabilities do not report
 `distanceRank` is asked without the rank, because it refuses a field it
-does not know. Looking a place up by its name, such as a route's start or
-destination or the place a search is around, asks for the most relevant.
-Either way the places found are listed nearest the point first.
+does not know. Looking up a named origin, the destination of a route
+estimate or the place a search is around asks for the most relevant.
+A nearby search lists the places found nearest the point first, even
+when Cloud cannot rank them. Starting navigation to a branch near the
+phone uses that same distance order before resolving same-name results.
+A branch the owner selects by its place ID remains the destination even
+when another branch is closer.
 
 ```quint
 pure def asksForClosest(aroundPoint: bool, cloudRanksByDistance: bool): bool = aroundPoint and cloudRanksByDistance

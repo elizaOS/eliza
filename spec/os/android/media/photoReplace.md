@@ -6,9 +6,9 @@ moves through `incomplete`, `writing`, then `saved`, `failed` or `stale`.
 The truncating write over the original is the only step that can cost the
 person their photo, so it runs once, after two durable private backups, and
 an interrupted write is settled later from what the target's bytes prove.
-The source is `OwnedPhotoEdits` (`replaceConsent`, `replace`,
+This models `OwnedPhotoEdits` (`replaceConsent`, `replace`,
 `settleReplace`, `replaceResult`, `sweepSettledBackups`) and `PhotoCrop` in
-`plugins/plugin-native-media`. The shell owns decoding, encoding, file I/O,
+`packages/os/android/media`. The shell owns decoding, encoding, file I/O,
 digests and the journal; this spec owns the decisions on the facts they
 report. [Media rows](./rows.md) supplies the source revision check.
 
