@@ -260,6 +260,15 @@ effect function replyToEntry(args: {
 }
 
 effect function archiveQueueEntry(runtime: IAgentRuntime, repo: InboxRepository, entry: TriageEntry): InboxQueueOperationResult!InboxQueueError {
+  if (entry.resolved || repo.isClaimedForReply(entry.id)) {
+    return {
+      success: false,
+      text: entry.resolved
+        ? `Inbox entry ${entry.id} is already resolved.`
+        : `Inbox entry ${entry.id} has a reply send in progress and cannot be archived yet.`,
+      data: { subaction: "archive", entryId: entry.id, error: "ARCHIVE_NOT_ALLOWED", resolved: entry.resolved },
+    }
+  }
   const dispatcher = getInboxDispatchers(runtime).archive
   if (dispatcher !== null && entry.sourceMessageId) {
     const res = try tryPromise({
@@ -274,7 +283,13 @@ effect function archiveQueueEntry(runtime: IAgentRuntime, repo: InboxRepository,
       }
     }
   }
-  repo.markResolved(entry.id)
+  if (!repo.markResolved(entry.id)) {
+    return {
+      success: false,
+      text: `Inbox entry ${entry.id} cannot be archived in its current state.`,
+      data: { subaction: "archive", entryId: entry.id, error: "ARCHIVE_NOT_ALLOWED" },
+    }
+  }
   return {
     success: true,
     text: `Archived ${entry.channelName}.`,

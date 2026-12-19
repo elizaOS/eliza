@@ -17,6 +17,7 @@ import {
   crossChannelContextProvider,
   curateEmailCandidates,
   emailDraftAnswer,
+  executeInboxQueueOperation,
   extractAsciiEmailAddress,
   gmailTransportOf,
   inboxAccess,
@@ -1281,6 +1282,34 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   try promise(() => startedService.stop())
   try promise(() => Promise.resolve(inboxPlugin.dispose?.(runtime)))
   assert.equal(new InboxRepository(agentId).getUnresolved().length, 0)
+})
+
+it.effect(`Archive never resolves a claimed or already-resolved triage entry (${story.triage})`, effect () => {
+  const runtime = try ownerRuntime("inbox-archive-claimed-agent")
+  const repo = new InboxRepository(String(runtime.agentId))
+  let archiveDispatches = 0
+  setInboxDispatchers(runtime, {
+    reply: async () => ({ ok: true, externalId: "sent-archive-test" }),
+    archive: async () => {
+      archiveDispatches += 1
+      return { ok: true }
+    },
+  })
+  const claimed = repo.storeTriage({ source: "slack", sourceMessageId: "claimed-1", channelName: "ops", channelType: "group", classification: "needs_reply", urgency: "medium", confidence: 0.8, snippet: "Reply in flight" })
+  assert.isTrue(repo.claimReplySend(claimed.id, "On it"))
+  const archiveClaimed = try executeInboxQueueOperation({ runtime, subaction: "archive", params: { entryId: claimed.id }, authorization: { kind: "route", send: true } })
+  assert.isFalse(archiveClaimed.success)
+  assert.equal(archiveDispatches, 0)
+  assert.isFalse(repo.getById(claimed.id)?.resolved)
+  assert.isTrue(repo.confirmReplySent(claimed.id))
+  const archiveResolved = try executeInboxQueueOperation({ runtime, subaction: "archive", params: { entryId: claimed.id }, authorization: { kind: "route", send: true } })
+  assert.isFalse(archiveResolved.success)
+  assert.equal(archiveDispatches, 0)
+  const open = repo.storeTriage({ source: "slack", sourceMessageId: "open-1", channelName: "ops", channelType: "group", classification: "needs_reply", urgency: "medium", confidence: 0.8, snippet: "Archive me" })
+  const archiveOpen = try executeInboxQueueOperation({ runtime, subaction: "archive", params: { entryId: open.id }, authorization: { kind: "route", send: true } })
+  assert.isTrue(archiveOpen.success)
+  assert.equal(archiveDispatches, 1)
+  assert.isTrue(repo.getById(open.id)?.resolved)
 })
 
 it.effect(`Curate emails deterministically with VIP protection and prompt-injection safety (${story.triage})`, effect () => {
