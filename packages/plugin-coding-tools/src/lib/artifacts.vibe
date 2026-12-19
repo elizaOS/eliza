@@ -132,6 +132,7 @@ export async function clearRuntimeOutputs(runtime: object): Promise<void> {
 }
 
 const MAX_FILE_READ_REFS = 512
+const MAX_OUTPUT_ARTIFACTS = 128
 
 export function publishFileReadReference(input: {
   readonly runtime?: object
@@ -234,22 +235,26 @@ export async function persistShellOutputArtifact(options: {
 }): Promise<ShellOutputArtifact> {
   const artifactRegistry = outputScope(options.runtime).artifacts
   const now = options.now ?? Date.now()
+  // Evict and reserve this artifact's slot synchronously, before any await:
+  // concurrent persists each run this section atomically, so the registry
+  // never exceeds the cap however many persists are in flight. The handle
+  // is not handed out until the files below are written.
+  const evictedDirs: string[] = []
   for (const [handle, item] of artifactRegistry) {
     if (item.expiresAt <= now) {
       artifactRegistry.delete(handle)
-      await removeArtifactDir(item.directory)
+      evictedDirs.push(item.directory)
     }
+  }
+  while (artifactRegistry.size >= MAX_OUTPUT_ARTIFACTS) {
+    const oldest = artifactRegistry.keys().next().value
+    if (typeof oldest !== "string") break
+    const evicted = artifactRegistry.get(oldest)
+    artifactRegistry.delete(oldest)
+    if (evicted) evictedDirs.push(evicted.directory)
   }
   const handle = `${options.kind ?? "shell"}_${newUuid().replace(/-/g, "").slice(0, 20)}`
   const directory = `${artifactBaseDir()}/${handle}`
-  const [stdoutPath, stderrPath] = await Promise.allSettled([
-    writeArtifactFile(directory, "stdout.txt", options.stdout),
-    writeArtifactFile(directory, "stderr.txt", options.stderr),
-  ])
-  if (stdoutPath.status === "rejected" || stderrPath.status === "rejected") {
-    await removeArtifactDir(directory)
-    throw new Error("Could not persist tool output artifact")
-  }
   const contentRevision = sha256Hex(`${options.stdout}\0${options.stderr}`).slice(0, 16)
   const ttl = Math.max(60_000, options.ttlMs ?? DEFAULT_ARTIFACT_TTL_MS)
   const index = { stdout: artifactIndex(options.stdout, ARTIFACT_INDEX_STRIDE), stderr: artifactIndex(options.stderr, ARTIFACT_INDEX_STRIDE) }
@@ -259,14 +264,24 @@ export async function persistShellOutputArtifact(options: {
     contentRevision,
     expiresAt: now + ttl,
     directory,
-    stdoutPath: stdoutPath.value,
-    stderrPath: stderrPath.value,
+    stdoutPath: `${directory}/stdout.txt`,
+    stderrPath: `${directory}/stderr.txt`,
     source: {
       stdout: measureStream(options.stdout, index.stdout),
       stderr: measureStream(options.stderr, index.stderr),
     },
   }
   artifactRegistry.set(handle, { ...artifact, index })
+  await Promise.all(evictedDirs.map((dir) => removeArtifactDir(dir)))
+  const [stdoutPath, stderrPath] = await Promise.allSettled([
+    writeArtifactFile(directory, "stdout.txt", options.stdout),
+    writeArtifactFile(directory, "stderr.txt", options.stderr),
+  ])
+  if (stdoutPath.status === "rejected" || stderrPath.status === "rejected") {
+    artifactRegistry.delete(handle)
+    await removeArtifactDir(directory)
+    throw new Error("Could not persist tool output artifact")
+  }
   return artifact
 }
 
@@ -342,6 +357,7 @@ export function renewShellOutputArtifactLease(options: {
     return { ok: false, message: `artifact unavailable: ${options.handle}` }
   }
   const expiresAt = now + Math.max(60_000, options.ttlMs ?? DEFAULT_ARTIFACT_TTL_MS)
+  artifactRegistry.delete(options.handle)
   artifactRegistry.set(options.handle, { ...artifact, expiresAt })
   return { ok: true, expiresAt }
 }
