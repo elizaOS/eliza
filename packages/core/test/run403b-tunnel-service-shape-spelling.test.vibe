@@ -17,4 +17,6 @@ it("A tunnel service reads past its spelling", () => {
   assert.notStrictEqual(service, null)
   assert.strictEqual(service?.getUrl(), "tunnel-1")
   assert.strictEqual(service?.getStatus().provider, "tailscale")
+  const colliding = { startTunnel: async () => "a", "start\u2066Tunnel": async () => "b" }
+  assert.strictEqual(getTunnelService({ getService: () => colliding } as never), null)
 })
