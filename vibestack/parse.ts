@@ -367,8 +367,8 @@ function importsOf(text: string, scanned = scan(text)): SpecImport[] {
 }
 
 const LIST_HELPER_NAMES = Object.keys(LIST_HELPERS).join("|");
-const HAS_LIST_HELPER = new RegExp(`\\.(?:${LIST_HELPER_NAMES})\\(`);
-const LIST_HELPER_RE = new RegExp(`\\.(${LIST_HELPER_NAMES})\\(`, "g");
+const HAS_LIST_HELPER = new RegExp(`\\.(?:${LIST_HELPER_NAMES})\\s*\\(`);
+const LIST_HELPER_RE = new RegExp(`\\.(${LIST_HELPER_NAMES})(\\s*)\\(`, "g");
 const HAS_BUILTIN = new RegExp(`\\.(?:${Object.keys(BUILTINS).join("|")})\\s*\\(`);
 
 /**
@@ -406,7 +406,7 @@ export function expandListHelpers(text: string): string {
       const body = m[1] === "includes" ? `${item} == (${arg})`
         : lambda ? breaks(lambda[1]) + lambda[4]
         : `${breaks(arg.match(/^\s*/)![0])}${arg.trim()}(${item})${breaks(arg.match(/\s*$/)![0])}`;
-      out += `${text.slice(at, m.index)}.foldl(${LIST_HELPERS[m[1]].init}, (${acc}, ${item}) => ${LIST_HELPERS[m[1]].step(acc, body)})`;
+      out += `${text.slice(at, m.index)}${breaks(m[2])}.foldl(${LIST_HELPERS[m[1]].init}, (${acc}, ${item}) => ${LIST_HELPERS[m[1]].step(acc, body)})`;
       at = pos = end;
     }
     return out + text.slice(at, to);
