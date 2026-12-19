@@ -3,6 +3,7 @@ import { failingAs, thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import type { UUID } from "../types/primitives.vibe"
 import { stringToUuid } from "./string-to-uuid.vibe"
+import { validateUuid } from "./uuid.vibe"
 
 export const PROJECT_WORLD_PREFIX = "project:"
 
@@ -25,7 +26,7 @@ effect function projectWorldId(agentId: UUID, projectId: string) {
     )
   }
   const normalizedAgentId = typeof agentId === "string" ? agentId.trim() : ""
-  if (normalizedAgentId.length === 0) {
+  if (!validateUuid(normalizedAgentId)) {
     throw projectMemoryScopeError(
       "projectWorldId: agentId must be a non-empty UUID",
       "PROJECT_MEMORY_SCOPE_INVALID_AGENT_ID",
