@@ -1,5 +1,6 @@
 // spec/calendar/screen/index.md, "Story: See my days"; spec/calendar/screen/actions.md, "Story: Let the agent change my phone's calendar only through my reviews"; spec/calendar/screen/editor.md, "Story: Write an event"; spec/calendar/screen/sharing.md, "Story: Offer the agent only the Calendar actions this phone runs"; spec/calendar/screen/writing.md, "Story: Set an event's time with controls that never produce an impossible range"; spec/calendar/screen/agent.md, "Story: Approve what the agent changes"; spec/calendar/reviewedReads.md, "Story: Share only the exact current Calendar information I reviewed"
 import { afterEach, describe, expect, it } from "@effect/vitest"
+import { namedReadIdentityNumber, namedReadNumberLimit } from "../src/client/named-read.vibe"
 import { vi } from "vitest"
 import { bindingHash, readOperation, receiptOutcome } from "@elizaos/agent"
 import {
@@ -743,4 +744,17 @@ describe("Agent calendar reads, readbacks, request status, Google link and delet
       CalendarSharing.deleteConfirmed(false, "Yes", true),
     ]).toEqual(["Delete “Dentist”", true, true, false, false, false])
   })
+})
+
+it('Named-read identity numbers stay bounded however many owners and revisions are seen (spec/calendar/reviewedReads.md, "Share only the exact current Calendar information I reviewed")', () => {
+  const first = namedReadIdentityNumber("run473-owner:first")
+  let recent = 0
+  for (let index = 0; index < namedReadNumberLimit + 8; index += 1) {
+    recent = namedReadIdentityNumber(`run473-revision:${index}`)
+  }
+  const recentAgain = namedReadIdentityNumber(`run473-revision:${namedReadNumberLimit + 7}`)
+  const firstAgain = namedReadIdentityNumber("run473-owner:first")
+  expect(recentAgain).toBe(recent)
+  expect(firstAgain).toBeGreaterThan(recent)
+  expect(firstAgain).not.toBe(first)
 })
