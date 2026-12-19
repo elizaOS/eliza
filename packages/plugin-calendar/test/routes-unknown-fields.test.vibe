@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { Option } from "effect"
+import { decodeCalendarCreateBody, decodeCalendarRespondBody, decodeCalendarUpdateBody } from "../src/plugin/routes.vibe"
+
+it("calendar route bodies carrying fields the route does not read are refused, not silently dropped", () => {
+  const create = { title: "Sync", startAt: "2026-12-20T10:00:00.000Z", endAt: "2026-12-20T11:00:00.000Z", idempotencyKey: "k1" }
+  assert.isTrue(Option.isSome(decodeCalendarCreateBody(create)))
+  assert.isTrue(Option.isNone(decodeCalendarCreateBody({ ...create, attendee: ["a@example.com"] })))
+  const update = { expectedProviderVersion: "v1", idempotencyKey: "k2" }
+  assert.isTrue(Option.isSome(decodeCalendarUpdateBody({ ...update, notes: "new text" })))
+  assert.isTrue(Option.isNone(decodeCalendarUpdateBody({ ...update, description: "new text" })))
+  const respond = { responseStatus: "accepted", expectedProviderVersion: "v1", idempotencyKey: "k3" }
+  assert.isTrue(Option.isSome(decodeCalendarRespondBody(respond)))
+  assert.isTrue(Option.isNone(decodeCalendarRespondBody({ ...respond, notifyAttendee: true })))
+})
