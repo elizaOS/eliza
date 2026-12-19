@@ -51,7 +51,7 @@ import {
   ZoomCloudImportError,
   type MeetingBillingError,
 } from "./platform-native.vibe"
-import { scheduleOnce } from "./timing.vibe"
+import { delayMs, scheduleOnce } from "./timing.vibe"
 import { MeetingTranscriptWriter, persistMeetingMedia } from "./transcript-writer.vibe"
 import {
   SpecMachineTracker,
@@ -172,6 +172,7 @@ export class MeetingService extends Service {
   private readonly emitter: MeetingEventEmitter
   private readonly deps: MeetingServiceDependencies | null
   private worldReady: Promise<UUID> | null = null
+  private stopping: Promise<void> | null = null
 
   constructor(runtime?: IAgentRuntime, deps?: MeetingServiceDependencies) {
     super(runtime)
@@ -197,16 +198,36 @@ export class MeetingService extends Service {
   }
 
   async stop(): Promise<void> {
-    const active = [...this.sessions.values()].filter((s) => !TERMINAL_STATUSES.has(s.status))
-    for (const session of active) {
-      this.applyStatus(session, "leaving")
-      session.abort.abort()
+    if (this.stopping) return this.stopping
+    const stopping = (async () => {
+      while (this.sessions.size > 0) {
+        const active = [...this.sessions.values()]
+        for (const session of active) {
+          if (!TERMINAL_STATUSES.has(session.status)) {
+            this.applyStatus(session, "leaving")
+            session.abort.abort()
+          }
+        }
+        await Promise.allSettled(active.map((s) => s.done))
+        if (this.sessions.size > 0) await delayMs(10)
+      }
+      this.emitter.disposeAll()
+    })()
+    this.stopping = stopping
+    try {
+      await stopping
+    } finally {
+      if (this.stopping === stopping) this.stopping = null
     }
-    await Promise.allSettled(active.map((s) => s.done))
-    this.emitter.disposeAll()
   }
 
   async requestJoin(request: MeetingJoinRequest): Promise<MeetingSession> {
+    if (this.stopping) {
+      throw new MeetingJoinError(
+        "service_stopping",
+        "the meetings service is stopping; retry the join after it has restarted",
+      )
+    }
     const deps = this.deps
     if (!deps) {
       throw new Error("[MeetingService] no dependencies wired")
