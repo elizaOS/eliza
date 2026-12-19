@@ -1,0 +1,57 @@
+// spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"
+import { assert, describe, it } from "@effect/vitest"
+import { readTodoReference, readTodoStatusWord } from "../src/todo-words.vibe"
+
+describe("One reader for the words to-do requests are written with", () => {
+  it("reads a status filter however it is written", () => {
+    assert.strictEqual(readTodoStatusWord("pending"), "TodoPending")
+    assert.strictEqual(readTodoStatusWord("Pending"), "TodoPending")
+    assert.strictEqual(readTodoStatusWord("in_progress"), "TodoInProgress")
+    assert.strictEqual(readTodoStatusWord("in-progress"), "TodoInProgress")
+    assert.strictEqual(readTodoStatusWord("in progress"), "TodoInProgress")
+    assert.strictEqual(readTodoStatusWord("inProgress"), "TodoInProgress")
+    assert.strictEqual(readTodoStatusWord("completed"), "TodoCompleted")
+    assert.strictEqual(readTodoStatusWord("done"), "TodoCompleted")
+    assert.strictEqual(readTodoStatusWord("TodoCompleted"), "TodoCompleted")
+    assert.strictEqual(readTodoStatusWord("\"cancelled\""), "TodoCancelled")
+    assert.strictEqual(readTodoStatusWord("canceled"), "TodoCancelled")
+    assert.strictEqual(readTodoStatusWord("ｐｅｎｄｉｎｇ"), "TodoPending")
+    assert.strictEqual(readTodoStatusWord("pen\u200bding"), "TodoPending")
+    // An unknown, negated or blank word names no status, so the
+    // caller's unfiltered list stands exactly as before, and a
+    // synonym is not widened into a status.
+    assert.strictEqual(readTodoStatusWord("open"), undefined)
+    assert.strictEqual(readTodoStatusWord("complete"), undefined)
+    assert.strictEqual(readTodoStatusWord("not-pending"), undefined)
+    assert.strictEqual(readTodoStatusWord("constructor"), undefined)
+    assert.strictEqual(readTodoStatusWord(""), undefined)
+    assert.strictEqual(readTodoStatusWord("\u200b"), undefined)
+    assert.strictEqual(readTodoStatusWord(undefined), undefined)
+    assert.strictEqual(readTodoStatusWord(3), undefined)
+  })
+
+  it("reads a to-do reference however it is written", () => {
+    assert.strictEqual(readTodoReference("t-1"), 1)
+    assert.strictEqual(readTodoReference("T-3"), 3)
+    assert.strictEqual(readTodoReference(" t-3 "), 3)
+    assert.strictEqual(readTodoReference("t_3"), 3)
+    assert.strictEqual(readTodoReference("t 3"), 3)
+    assert.strictEqual(readTodoReference("#t-3"), 3)
+    assert.strictEqual(readTodoReference("(t-3)"), 3)
+    assert.strictEqual(readTodoReference("\"t-3\""), 3)
+    assert.strictEqual(readTodoReference("ｔ-３"), 3)
+    assert.strictEqual(readTodoReference("t\u200b-3"), 3)
+    assert.strictEqual(readTodoReference("t-007"), 7)
+    // A bare number, a word containing a reference, or a reference
+    // naming no positive identifier names no item, so the target
+    // still falls through to matching by its text.
+    assert.strictEqual(readTodoReference("3"), undefined)
+    assert.strictEqual(readTodoReference("t3"), undefined)
+    assert.strictEqual(readTodoReference("buy t-3"), undefined)
+    assert.strictEqual(readTodoReference("t-0"), undefined)
+    assert.strictEqual(readTodoReference("t--3"), undefined)
+    assert.strictEqual(readTodoReference("t-99999999999999999999"), undefined)
+    assert.strictEqual(readTodoReference(""), undefined)
+    assert.strictEqual(readTodoReference(undefined), undefined)
+  })
+})
