@@ -1,0 +1,23 @@
+// spec/files/scan/links.md, "Only recognized explicit URL tokens enter the review list"
+import { assert, describe, it } from "@effect/vitest"
+import { scannedLinks } from "../src/documents/scan-links.vibe"
+
+describe("scannedLinks", () => {
+  it("offers a link written in bold at the address written", () => {
+    assert.deepStrictEqual(
+      scannedLinks("Read **https://example.com/guide** today"),
+      ["https://example.com/guide"],
+    )
+    assert.deepStrictEqual(
+      scannedLinks("*www.example.com/guide*"),
+      ["https://www.example.com/guide"],
+    )
+  })
+
+  it("still offers a plain link unchanged", () => {
+    assert.deepStrictEqual(
+      scannedLinks("Read https://example.com/guide today"),
+      ["https://example.com/guide"],
+    )
+  })
+})
