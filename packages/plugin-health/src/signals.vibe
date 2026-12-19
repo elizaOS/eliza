@@ -107,7 +107,14 @@ function normalizedTokens(input: ScreenEventInput): readonly string[] {
 }
 
 function normalizedClassification(raw: string | undefined): string {
-  return typeof raw === "string" ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
+  return typeof raw === "string"
+    ? raw
+        .trim()
+        .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+        .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+        .toLowerCase()
+        .replace(/[\s-]+/g, "_")
+    : ""
 }
 
 export function classifyScreenSignal(input: ScreenEventInput): ScreenSignal {
