@@ -207,7 +207,18 @@ effect function notifications(runtime: IAgentRuntime, message: Memory, input: Ex
   if (!(try readableAccount(runtime, message, account))) return personalReadRefused
   const { token } = tokenOf(runtime, account)
   if (token === undefined) return failed("Connect the selected GitHub account first.")
-  const notices = try Schema.decodeUnknownEffect(Schema.Array(Notification))(try githubRequest(token, "GET", "/notifications?per_page=50"))
+  const notices: Notification[] = []
+  const seen = new Set<string>()
+  for (let page = 1; page <= 20; page += 1) {
+    const entries = try Schema.decodeUnknownEffect(Schema.Array(Notification))(try githubRequest(token, "GET", `/notifications?per_page=50&page=${page}`))
+    for (const entry of entries) {
+      if (!seen.has(entry.id)) {
+        seen.add(entry.id)
+        notices.push(entry)
+      }
+    }
+    if (entries.length < 50) break
+  }
   const text = notices.length === 0 ? "No new GitHub notifications." : notices.map(item => `- ${item.repository.full_name}: ${item.subject.title} (${item.reason})`).join("\n")
   return { text, data: { notifications: notices }, filed: [] } satisfies Handled<readonly []>
 }
