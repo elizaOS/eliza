@@ -36,7 +36,9 @@ export effect function uuidFromString(target: string | number, sha1: (input: str
   if (typeof text !== "string") throw new InvalidUuidSource({ message: "Value must be string" })
   const existing = validateUuid(text)
   if (existing) return existing
-  const bytes = sha1(encodeURIComponent(text.toWellFormed())).slice(0, 16)
+  const digest = sha1(encodeURIComponent(text.toWellFormed()))
+  if (!digest || digest.length < 16) throw new InvalidUuidSource({ message: "Digest must hold at least 16 bytes" })
+  const bytes = digest.slice(0, 16)
   bytes[8] = (bytes[8] & 0x3f) | 0x80
   bytes[6] = bytes[6] & 0x0f
   return bytesToUuid(bytes)
