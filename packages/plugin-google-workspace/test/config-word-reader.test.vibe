@@ -1,0 +1,115 @@
+// spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected"; spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readGoogleChatSpaces,
+  readGoogleChatText,
+  readGoogleScopeUri,
+  readGoogleScopeWord,
+} from "../src/config-words.vibe"
+
+describe("One reader for the words Google Workspace settings are written with", () => {
+  it("reads a requested scope word however it is written", () => {
+    assert.strictEqual(readGoogleScopeWord("GmailRead"), "GmailRead")
+    assert.strictEqual(readGoogleScopeWord("gmail-read"), "GmailRead")
+    assert.strictEqual(readGoogleScopeWord("GMAIL_READ"), "GmailRead")
+    assert.strictEqual(readGoogleScopeWord("gmail read"), "GmailRead")
+    assert.strictEqual(readGoogleScopeWord("\"gmail-read\""), "GmailRead")
+    assert.strictEqual(readGoogleScopeWord("ｇｍａｉｌ-read"), "GmailRead")
+    assert.strictEqual(readGoogleScopeWord("gmail\u200bread"), "GmailRead")
+    assert.strictEqual(readGoogleScopeWord("gmail.readonly"), "GmailRead")
+    assert.strictEqual(readGoogleScopeWord("GmailWrite"), "GmailWrite")
+    assert.strictEqual(readGoogleScopeWord("gmail-modify"), "GmailWrite")
+    assert.strictEqual(readGoogleScopeWord("calendar-read"), "CalendarRead")
+    assert.strictEqual(readGoogleScopeWord("CalendarWrite"), "CalendarWrite")
+    assert.strictEqual(readGoogleScopeWord("calendar.events"), "CalendarWrite")
+    assert.strictEqual(readGoogleScopeWord("drive-read"), "DriveRead")
+    assert.strictEqual(readGoogleScopeWord("DriveWrite"), "DriveWrite")
+    assert.strictEqual(readGoogleScopeWord("drive.file"), "DriveWrite")
+    assert.strictEqual(readGoogleScopeWord("meet-read"), "MeetRead")
+    assert.strictEqual(readGoogleScopeWord("ContactsRead"), "ContactsRead")
+    assert.strictEqual(readGoogleScopeWord("contacts-readonly"), "ContactsRead")
+    // A bare service, a negated or unknown word and a blank value
+    // name no scope and grant nothing.
+    assert.strictEqual(readGoogleScopeWord("gmail"), undefined)
+    assert.strictEqual(readGoogleScopeWord("drive"), undefined)
+    assert.strictEqual(readGoogleScopeWord("not-gmail-read"), undefined)
+    assert.strictEqual(readGoogleScopeWord("gmail-admin"), undefined)
+    assert.strictEqual(readGoogleScopeWord("constructor"), undefined)
+    assert.strictEqual(readGoogleScopeWord(""), undefined)
+    assert.strictEqual(readGoogleScopeWord("\u200b"), undefined)
+    assert.strictEqual(readGoogleScopeWord(undefined), undefined)
+    assert.strictEqual(readGoogleScopeWord(true), undefined)
+  })
+
+  it("reads a granted scope URI however it is written", () => {
+    assert.deepStrictEqual(
+      readGoogleScopeUri("https://www.googleapis.com/auth/gmail.readonly"),
+      ["GmailRead"],
+    )
+    assert.deepStrictEqual(
+      readGoogleScopeUri("HTTPS://WWW.GOOGLEAPIS.COM/auth/gmail.readonly"),
+      ["GmailRead"],
+    )
+    assert.deepStrictEqual(
+      readGoogleScopeUri("https://www.googleapis.com/auth/gmail.readonly/"),
+      ["GmailRead"],
+    )
+    assert.deepStrictEqual(
+      readGoogleScopeUri("\"https://www.googleapis.com/auth/drive.file\""),
+      ["DriveRead", "DriveWrite"],
+    )
+    assert.deepStrictEqual(
+      readGoogleScopeUri("https://www.googleapis.com/auth/calendar.events."),
+      ["CalendarRead", "CalendarWrite"],
+    )
+    assert.deepStrictEqual(
+      readGoogleScopeUri("https://mail.google.com/"),
+      ["GmailRead", "GmailWrite"],
+    )
+    assert.deepStrictEqual(
+      readGoogleScopeUri("https://www.googleapis.com/auth/contacts.readonly"),
+      ["ContactsRead"],
+    )
+    // A URI Google does not grant, and a blank value, read as no grant.
+    assert.strictEqual(
+      readGoogleScopeUri("https://www.googleapis.com/auth/gmail.admin"),
+      undefined,
+    )
+    assert.strictEqual(
+      readGoogleScopeUri("https://example.com/auth/gmail.readonly"),
+      undefined,
+    )
+    assert.strictEqual(readGoogleScopeUri("gmail.readonly"), undefined)
+    assert.strictEqual(readGoogleScopeUri(""), undefined)
+    assert.strictEqual(readGoogleScopeUri("\u200b"), undefined)
+    assert.strictEqual(readGoogleScopeUri(undefined), undefined)
+  })
+
+  it("reads a Google Chat installation and spaces however they are written", () => {
+    assert.strictEqual(readGoogleChatText("chat-app-1"), "chat-app-1")
+    assert.strictEqual(readGoogleChatText(" chat-app-1 "), "chat-app-1")
+    assert.strictEqual(readGoogleChatText("\"chat-app-1\""), "chat-app-1")
+    assert.strictEqual(readGoogleChatText("\u200bchat-app-1"), "chat-app-1")
+    // A value rendering as nothing names no installation.
+    assert.strictEqual(readGoogleChatText(""), "")
+    assert.strictEqual(readGoogleChatText("   "), "")
+    assert.strictEqual(readGoogleChatText("\u200b"), "")
+    assert.strictEqual(readGoogleChatText("\"\""), "")
+    assert.strictEqual(readGoogleChatText(undefined), "")
+    assert.deepStrictEqual(
+      readGoogleChatSpaces("spaces/team,spaces/ops"),
+      ["spaces/team", "spaces/ops"],
+    )
+    assert.deepStrictEqual(
+      readGoogleChatSpaces("spaces/team; spaces/ops spaces/team"),
+      ["spaces/team", "spaces/ops"],
+    )
+    assert.deepStrictEqual(
+      readGoogleChatSpaces("\"spaces/team\", 'spaces/ops'"),
+      ["spaces/team", "spaces/ops"],
+    )
+    assert.deepStrictEqual(readGoogleChatSpaces(""), [])
+    assert.deepStrictEqual(readGoogleChatSpaces("\u200b, \"\""), [])
+    assert.deepStrictEqual(readGoogleChatSpaces(undefined), [])
+  })
+})

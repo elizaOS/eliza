@@ -49,6 +49,11 @@ import {
   type WorkspacePrincipal,
   type WorkspaceQuery,
 } from "./api.vibe"
+import {
+  readGoogleChatSpaces,
+  readGoogleChatText,
+  readGoogleScopeWord,
+} from "./config-words.vibe"
 import { signGoogleChatPayload } from "./credentials.egress.vibe"
 import {
   DEFAULT_GOOGLE_API_ENDPOINTS,
@@ -297,36 +302,25 @@ schema RevokeBody {
   readonly accountId: string
 }
 
-const VALID_SCOPES: ReadonlySet<string> = new Set([
-  "GmailRead",
-  "GmailWrite",
-  "CalendarRead",
-  "CalendarWrite",
-  "DriveRead",
-  "DriveWrite",
-  "MeetRead",
-  "ContactsRead",
-])
-
 function filterScopes(raw: readonly string[] | undefined): GoogleScope[] {
   if (raw === undefined || raw.length === 0) {
     return ["GmailRead", "CalendarRead", "DriveRead", "MeetRead", "ContactsRead"]
   }
   const out: GoogleScope[] = []
   for (const item of raw) {
-    if (VALID_SCOPES.has(item)) out.push(item as GoogleScope)
+    const scope = readGoogleScopeWord(item)
+    if (scope !== undefined && !out.includes(scope)) out.push(scope)
   }
   return out.length === 0 ? ["GmailRead"] : out
 }
 
 function parseChatBinding(runtime: IAgentRuntime): ChatBinding {
-  const installationRaw = runtime.getSetting("GOOGLE_CHAT_APP_ID")
-  const spacesRaw = runtime.getSetting("GOOGLE_CHAT_ALLOWED_SPACES")
-  const installation = typeof installationRaw === "string" ? installationRaw.trim() : ""
-  const allowedSpaces = typeof spacesRaw === "string"
-    ? spacesRaw.split(",").map((part) => part.trim()).filter((part) => part !== "")
-    : []
-  return { installation, allowedSpaces }
+  return {
+    installation: readGoogleChatText(runtime.getSetting("GOOGLE_CHAT_APP_ID")),
+    allowedSpaces: readGoogleChatSpaces(
+      runtime.getSetting("GOOGLE_CHAT_ALLOWED_SPACES"),
+    ),
+  }
 }
 
 function postOAuthRoute<A>(
