@@ -32,4 +32,12 @@ public final class StorageBrowserResolveTest {
   @Test public void aSiblingWhoseNameMerelyStartsWithTheTrashNameResolves() throws Exception {
     assertEquals(".Trash-test2", browser().resolve(".Trash-test2", false).getName());
   }
+
+  @Test public void aNumberedFreeNameStaysWithinTheNameLimit() {
+    String longName = "a".repeat(251) + ".txt";
+    String numbered = StorageBrowser.freeName(longName, java.util.Set.of(longName), false);
+    assertEquals(255, numbered.length());
+    assertEquals(numbered, StorageBrowser.validName(numbered));
+    org.junit.Assert.assertTrue(numbered.endsWith(" (1).txt"));
+  }
 }

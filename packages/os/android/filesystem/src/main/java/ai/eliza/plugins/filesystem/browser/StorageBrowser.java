@@ -79,7 +79,10 @@ public final class StorageBrowser {
   int dot=directory?-1:name.lastIndexOf('.');
   String stem=dot>0?name.substring(0,dot):name,ext=dot>0?name.substring(dot):"";
   String base=stem.replaceAll(" \\(\\d+\\)$","");
-  for(int n=1;n<10000;n++){String candidate=base+" ("+n+")"+ext;if(!used.contains(candidate.toLowerCase(Locale.ROOT)))return candidate;}
+  for(int n=1;n<10000;n++){String suffix=" ("+n+")"+ext;int room=255-suffix.length();if(room<1)break;
+   String kept=base.length()>room?base.substring(0,room):base;
+   if(!kept.isEmpty()&&Character.isHighSurrogate(kept.charAt(kept.length()-1)))kept=kept.substring(0,kept.length()-1);
+   String candidate=kept+suffix;if(!used.contains(candidate.toLowerCase(Locale.ROOT)))return candidate;}
   throw new IllegalStateException("No free name");
  }
  static Set<String> names(File folder){Set<String> out=new HashSet<>();String[] list=folder.list();if(list!=null)for(String n:list)out.add(n);return out;}
