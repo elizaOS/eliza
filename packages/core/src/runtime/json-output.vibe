@@ -40,6 +40,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonAlternateSeparators(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonAlternateSeparators(repairJsonStringEscapes(text)),
+        extent,
+      )
   )
 }
 
@@ -51,6 +56,170 @@ function parseFirstObjectRegion<T extends object>(text: string): T | null {
     }
   }
   return null
+}
+
+// Models sometimes write JSON with "=" where a colon belongs and
+// ";" where a comma belongs: {"a" = 1; "b" = 2}. Both characters
+// are meaningless outside strings in JSON, but their intended
+// reading depends entirely on position, so this repair tracks the
+// container structure with a frame stack and only substitutes in
+// the one position where the reading is unambiguous: "=" becomes
+// ":" only in colon position (immediately after an object key
+// string), and ";" becomes "," only in comma position (immediately
+// after a complete member or element value). Anything else aborts
+// the repair and returns the input untouched: "=" after a value,
+// in an array element, or doubled ("=="), ";" before a value, in
+// colon position, doubled, or trailing before a closing brace or
+// bracket (which would invent a trailing comma). Inside strings
+// both characters are content and are copied verbatim. Canonical
+// JSON is never altered: valid JSON contains no "=" or ";" outside
+// strings, and when no substitution is made the input is returned
+// byte-identical. Structural surprises (prose before the root
+// object, an unterminated string or container, a token where no
+// value belongs) also abort, leaving salvage to the region path
+// or to no salvage at all rather than guessing.
+function repairJsonAlternateSeparators(raw: string): string {
+  type SeparatorFrame = {
+    kind: "object" | "array"
+    state: "key" | "colon" | "value" | "afterValue"
+  }
+  const stack: SeparatorFrame[] = []
+  let output = ""
+  let changed = false
+  let rootClosed = false
+
+  const completeContainerValue = (): boolean => {
+    const parent = stack[stack.length - 1]
+    if (!parent) {
+      rootClosed = true
+      return true
+    }
+    if (parent.state !== "value") return false
+    parent.state = "afterValue"
+    return true
+  }
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (rootClosed) {
+      output += char
+      continue
+    }
+    if (char === " " || char === "\n" || char === "\r" || char === "\t") {
+      output += char
+      continue
+    }
+    const top = stack[stack.length - 1]
+    if (!top) {
+      if (char !== "{") return raw
+      stack.push({ kind: "object", state: "key" })
+      output += char
+      continue
+    }
+    if (char === "\"") {
+      let end = index + 1
+      let escaped = false
+      for (; end < raw.length; end++) {
+        const inner = raw[end] ?? ""
+        if (escaped) {
+          escaped = false
+        } else if (inner === "\\") {
+          escaped = true
+        } else if (inner === "\"") {
+          break
+        }
+      }
+      if (end >= raw.length) return raw
+      if (top.kind === "object" && top.state === "key") {
+        top.state = "colon"
+      } else if (top.state === "value") {
+        top.state = "afterValue"
+      } else {
+        return raw
+      }
+      output += raw.slice(index, end + 1)
+      index = end
+      continue
+    }
+    if (char === "{" || char === "[") {
+      if (top.state !== "value") return raw
+      stack.push(
+        char === "{"
+          ? { kind: "object", state: "key" }
+          : { kind: "array", state: "value" },
+      )
+      output += char
+      continue
+    }
+    if (char === "}") {
+      if (top.kind !== "object" || (top.state !== "key" && top.state !== "afterValue")) {
+        return raw
+      }
+      stack.pop()
+      if (!completeContainerValue()) return raw
+      output += char
+      continue
+    }
+    if (char === "]") {
+      if (top.kind !== "array" || (top.state !== "value" && top.state !== "afterValue")) {
+        return raw
+      }
+      stack.pop()
+      if (!completeContainerValue()) return raw
+      output += char
+      continue
+    }
+    if (char === ":" || char === "=") {
+      if (top.kind !== "object" || top.state !== "colon") return raw
+      top.state = "value"
+      output += ":"
+      if (char === "=") changed = true
+      continue
+    }
+    if (char === "," || char === ";") {
+      if (top.state !== "afterValue") return raw
+      if (char === ";") {
+        const next = nextNonWhitespaceChar(raw, index)
+        if (next === "}" || next === "]") return raw
+        changed = true
+      }
+      top.state = top.kind === "object" ? "key" : "value"
+      output += ","
+      continue
+    }
+    if (top.state !== "value" || !isBareTokenChar(char)) return raw
+    let end = index
+    while (end < raw.length && isBareTokenChar(raw[end] ?? "")) end++
+    output += raw.slice(index, end)
+    index = end - 1
+    top.state = "afterValue"
+  }
+
+  if (stack.length > 0) return raw
+  return changed ? output : raw
+}
+
+// The nearest character after `index` that is not JSON whitespace,
+// or "" at the end of the input. Used to refuse a trailing ";"
+// before a closing brace or bracket, which would otherwise become
+// a trailing comma.
+function nextNonWhitespaceChar(raw: string, index: number): string {
+  for (let cursor = index + 1; cursor < raw.length; cursor++) {
+    const char = raw[cursor] ?? ""
+    if (char !== " " && char !== "\n" && char !== "\r" && char !== "\t") {
+      return char
+    }
+  }
+  return ""
+}
+
+// Characters that can appear in a bare JSON value token: a number
+// (digits, ".", "e"/"E", "+", "-") or a true/false/null literal.
+// The token is copied verbatim and validated by the JSON.parse
+// that follows; any other character where a value belongs aborts
+// the repair instead of being reinterpreted.
+function isBareTokenChar(char: string): boolean {
+  return /^[0-9A-Za-z.+-]$/.test(char)
 }
 
 function parseObjectCandidate<T extends object>(candidate: string, extent: ObjectExtent = "region"): T | null {
