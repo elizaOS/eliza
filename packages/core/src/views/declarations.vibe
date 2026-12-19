@@ -24,18 +24,24 @@ export const VIEW_KINDS = [
   "preview",
 ] as const
 
+function namedViewKind(kind: unknown): ViewKind | undefined {
+  const named = typeof kind === "string" ? kind.trim().toLowerCase() : ""
+  return (VIEW_KINDS as readonly string[]).includes(named)
+    ? (named as ViewKind)
+    : undefined
+}
+
 export function resolveViewKind(
   decl: ViewKindBearer | null | undefined,
 ): ViewKind {
-  if (decl?.viewKind) return decl.viewKind
-  return "release"
+  return namedViewKind(decl?.viewKind) ?? "release"
 }
 
 export function isViewKindEnabled(
   kind: ViewKind,
   enabled: EnabledViewKinds,
 ): boolean {
-  switch (kind) {
+  switch (namedViewKind(kind)) {
     case "system":
     case "release":
       return true
