@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { ownKeyBaseUrl } from "../src/models/own-key-provider.vibe"
+
+it("an own-key base url is read without its trailing slashes", () => {
+  assert.strictEqual(ownKeyBaseUrl("https://api.example.com/v1/"), "https://api.example.com/v1")
+  assert.strictEqual(ownKeyBaseUrl(" https://api.example.com/v1// "), "https://api.example.com/v1")
+  assert.strictEqual(ownKeyBaseUrl("https://api.example.com/v1"), "https://api.example.com/v1")
+})
