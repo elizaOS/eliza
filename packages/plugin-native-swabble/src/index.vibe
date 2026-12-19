@@ -72,6 +72,10 @@ effect function callSwabble<A>(method: string, shape: Schema.ConstraintDecoder<A
   return try mapError(Schema.decodeUnknownEffect(shape)(raw), (cause) => new SwabbleBridgeError({ method, cause }))
 }
 
+function confidenceInRange(confidence: number | undefined): boolean {
+  return confidence === undefined || (Number.isFinite(confidence) && confidence >= 0 && confidence <= 1)
+}
+
 export function currentWakeListener<T>(lease: () => WakeLease, callbackId: string, observation: WakeObservation, forward: EventCallback<T>): EventCallback<T> {
   return (value) => {
     if (mayReportWakeObservation(lease(), callbackId, observation)) forward(value)
@@ -162,7 +166,7 @@ export effect function observeWakeWord(lease: () => WakeLease, forward: EventCal
       const parsed = Schema.decodeUnknownOption(WakeWordPayload)(raw)
       if (retired || Option.isNone(parsed)) return
       const report = parsed.value
-      if (report.wakeWord.trim() === "" || !Number.isFinite(report.postGap) || report.postGap < 0) return
+      if (report.wakeWord.trim() === "" || !Number.isFinite(report.postGap) || report.postGap < 0 || !confidenceInRange(report.confidence)) return
       if (mayReportWakeObservation(lease(), leaseId, "WakePhrase")) forward({ ...report })
     })), (listener) => effect {
       retired = true
@@ -179,6 +183,7 @@ export effect function observeWakeTranscript(lease: () => WakeLease, forward: Ev
       const parsed = Schema.decodeUnknownOption(Transcript)(raw)
       if (retired || Option.isNone(parsed)) return
       const report = parsed.value
+      if (!confidenceInRange(report.confidence)) return
       const observation: WakeObservation = report.isFinal ? "FinalWakeTranscript" : "InterimWakeTranscript"
       if (mayReportWakeObservation(lease(), leaseId, observation)) {
         forward({ ...report, segments: report.segments.map((segment) => ({ ...segment })) })
