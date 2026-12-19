@@ -1,0 +1,11 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { isLocalProvider } from "../src/runtime/action-model-routing.vibe"
+
+it("reads no cloud provider as local for naming a local runtime", () => {
+  assert.strictEqual(isLocalProvider("ollama-cloud"), false)
+  assert.strictEqual(isLocalProvider("remote-ollama"), false)
+  assert.strictEqual(isLocalProvider("ollama"), true)
+  assert.strictEqual(isLocalProvider("@elizaos/plugin-ollama"), true)
+  assert.strictEqual(isLocalProvider("openai"), false)
+})
