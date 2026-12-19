@@ -1,5 +1,6 @@
 // spec/cloud/client.md, "Story: Use the cloud from the device as configured"; spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"; spec/cloud/billing/plans.md, "Story: Move between plans in one order"; spec/cloud/billing/plans.md, "Story: Limit requests by plan"; spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"; spec/cloud/billing/grantCodes.md, "Story: Redeem a membership code once"; spec/cloud/nativeClients/deviceKeys.md, "Story: Sign a device out"; spec/cloud/nativeClients/deviceKeys.md, "Story: Keep no grant longer than it can be used"; spec/cloud/shared/types.md, "Story: Keep secrets out of every answer"; spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"; spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"
 import { assert, it } from "@effect/vitest"
+import { bodyOf, bytesOf, cloudAnswerLimit, type CloudAnswer } from "../src/client/answer.vibe"
 import {
   abort,
   accountUsable,
@@ -687,5 +688,39 @@ it.effect('Speech session, SSE streaming, identity/device sign-out, error decodi
     ],
     routes: ["Listed", "/api/v1/models", true, true, true, true],
     secretLeaked: false,
+  })
+})
+
+it.effect("refuses a cloud answer declared or read past the size limit without reading a declared-oversized body", effect () => {
+  let reads = 0
+  const declared: CloudAnswer = {
+    headers: { get: (name) => name === "content-length" ? String(cloudAnswerLimit + 1) : null },
+    text: async () => { reads += 1; return "{}" },
+    arrayBuffer: async () => { reads += 1; return new ArrayBuffer(0) },
+  }
+  const declaredBody = tryPromise(() => bodyOf(declared)) catch () => "refused"
+  const declaredBytes = tryPromise(() => bytesOf(declared)) catch () => "refused"
+  const undeclared: CloudAnswer = {
+    headers: { get: () => null },
+    text: async () => "x".repeat(cloudAnswerLimit + 1),
+    arrayBuffer: async () => new ArrayBuffer(cloudAnswerLimit + 1),
+  }
+  const readBody = tryPromise(() => bodyOf(undeclared)) catch () => "refused"
+  const readBytes = tryPromise(() => bytesOf(undeclared)) catch () => "refused"
+  const small: CloudAnswer = {
+    headers: { get: () => "7" },
+    text: async () => "{\"ok\":1}",
+    arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
+  }
+  const smallBody = try tryPromise(() => bodyOf(small))
+  const smallBytes = try tryPromise(() => bytesOf(small))
+  try Effect.try(() => {
+    assert.strictEqual(declaredBody, "refused")
+    assert.strictEqual(declaredBytes, "refused")
+    assert.strictEqual(reads, 0)
+    assert.strictEqual(readBody, "refused")
+    assert.strictEqual(readBytes, "refused")
+    assert.deepStrictEqual(smallBody, { ok: 1 })
+    assert.deepStrictEqual([...smallBytes], [1, 2, 3])
   })
 })

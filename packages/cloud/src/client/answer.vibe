@@ -15,13 +15,24 @@ export function unreadable(issue: unknown): CloudError {
   return new CloudError({ failure: { tag: "CloudProviderIssue" }, cause: issue })
 }
 
+export const cloudAnswerLimit = 16 * 1024 * 1024
+
+function declaredTooLarge(answer: CloudAnswer): boolean {
+  const declared = answer.headers.get("content-length")
+  if (declared === null || !/^\d+$/.test(declared.trim())) return false
+  const size = Number(declared.trim())
+  return !Number.isSafeInteger(size) || size > cloudAnswerLimit
+}
+
 export async function bodyOf(answer: CloudAnswer): Promise<unknown> {
+  if (declaredTooLarge(answer)) throw unreadable(new Error("Cloud answer exceeds the size limit"))
   let text: string
   try {
     text = await answer.text()
   } catch (cause) {
     throw networkError(cause)
   }
+  if (text.length > cloudAnswerLimit) throw unreadable(new Error("Cloud answer exceeds the size limit"))
   try {
     const body: unknown = JSON.parse(text)
     return body
@@ -38,11 +49,15 @@ export async function answerOf<A>(answer: CloudAnswer, schema: Schema.Codec<A>):
 }
 
 export async function bytesOf(answer: CloudAnswer): Promise<Uint8Array> {
+  if (declaredTooLarge(answer)) throw unreadable(new Error("Cloud answer exceeds the size limit"))
+  let bytes: Uint8Array
   try {
-    return new Uint8Array(await answer.arrayBuffer())
+    bytes = new Uint8Array(await answer.arrayBuffer())
   } catch (cause) {
     throw networkError(cause)
   }
+  if (bytes.byteLength > cloudAnswerLimit) throw unreadable(new Error("Cloud answer exceeds the size limit"))
+  return bytes
 }
 
 export function queryOf(entries: Readonly<Record<string, string | number | undefined>>): Readonly<Record<string, string>> {
