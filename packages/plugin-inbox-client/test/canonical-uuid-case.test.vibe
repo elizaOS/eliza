@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { canonicalUuid } from "../src/mailbox/digest.vibe"
+
+it("No upper-case uuid reads as the canonical request identity", () => {
+  assert.strictEqual(canonicalUuid("123e4567-e89b-42d3-a456-426614174000"), true)
+  assert.strictEqual(canonicalUuid("123E4567-E89B-42D3-A456-426614174000"), false)
+  assert.strictEqual(canonicalUuid("not-a-uuid"), false)
+})
