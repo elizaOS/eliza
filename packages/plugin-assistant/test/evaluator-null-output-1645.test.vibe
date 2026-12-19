@@ -1,0 +1,25 @@
+// spec/kinds/agent.md, "An evaluator reads a finished turn into its input, and does what its effects name"
+import { assert, describe, it } from "@effect/vitest"
+import { defineEvaluator } from "@elizaos/core"
+import { ownerTravelEvaluator } from "../gen/assistant__travel.effect.vibe"
+
+describe("evaluator processor", () => {
+  it("settles no variant for a null or missing output instead of throwing", async () => {
+    const evaluator = defineEvaluator(ownerTravelEvaluator, {
+      description: "Reads the trip the owner states.",
+      shouldRun: async () => false,
+      prompt: () => "",
+      keep: { ReadsTravel: async () => undefined },
+    } as never)
+    const processor = evaluator.processors?.[0]
+    assert.isDefined(processor)
+    assert.strictEqual(
+      await processor?.process({ output: null } as never),
+      undefined,
+    )
+    assert.strictEqual(
+      await processor?.process({ output: undefined } as never),
+      undefined,
+    )
+  })
+})
