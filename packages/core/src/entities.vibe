@@ -98,10 +98,11 @@ export effect function createUniqueUuid(
   runtime: IAgentRuntime,
   baseUserId: UUID | string,
 ) {
-  if (baseUserId === runtime.agentId) {
+  const base = typeof baseUserId === "string" ? baseUserId.trim() : baseUserId
+  if (base === runtime.agentId) {
     return runtime.agentId
   }
-  return try stringToUuid(`${baseUserId}:${runtime.agentId}`)
+  return try stringToUuid(`${base}:${runtime.agentId}`)
 }
 
 export const createUniqueUuidOrThrow = thrown(failingAs(TypeError, createUniqueUuid))
