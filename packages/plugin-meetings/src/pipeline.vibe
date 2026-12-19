@@ -219,7 +219,6 @@ export function isHallucination(text: string): boolean {
     }
   }
   const words = trimmed.split(/\s+/)
-  if (words.length <= 1 && trimmed.length < 10) return true
   if (words.length >= 9) {
     for (let len = 3; len <= 6; len++) {
       const phrase = words.slice(0, len).join(" ").toLowerCase()
