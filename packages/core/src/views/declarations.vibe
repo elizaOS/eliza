@@ -115,8 +115,8 @@ export function collapseViewDeclarations(
       continue
     }
     const merged = dedupeModalities([...existing.modalities, ...mods])
-    const isGui = (view.viewType ?? "gui") === "gui"
-    const baseWasGui = (existing.viewType ?? "gui") === "gui"
+    const isGui = mods.includes("gui")
+    const baseWasGui = existing.modalities.includes("gui")
     const base = isGui && !baseWasGui ? view : existing
     byId.set(view.id, { ...base, modalities: merged })
   }
