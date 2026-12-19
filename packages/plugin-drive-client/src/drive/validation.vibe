@@ -196,6 +196,22 @@ export function parseBoundedSheetRange(range: string): { readonly rows: number; 
   return sheetReadAllowed({ explicitRange: true, rows, cols, payloadBytes: 0 }) ? { rows, cols } : null
 }
 
+export function sheetValueGridIssue(
+  values: readonly (readonly (string | number | boolean | null)[])[],
+  majorDimension: "ROWS" | "COLUMNS" = "ROWS",
+): string | null {
+  const outerLimit = majorDimension === "COLUMNS" ? DRIVE_SHEET_MAX_COLS : DRIVE_SHEET_MAX_ROWS
+  const innerLimit = majorDimension === "COLUMNS" ? DRIVE_SHEET_MAX_ROWS : DRIVE_SHEET_MAX_COLS
+  if (values.length > outerLimit) return `values exceeds ${outerLimit} ${majorDimension === "COLUMNS" ? "columns" : "rows"}`
+  let cells = 0
+  for (const row of values) {
+    if (row.length > innerLimit) return `values exceeds ${innerLimit} ${majorDimension === "COLUMNS" ? "rows" : "columns"}`
+    cells += row.length
+    if (cells > DRIVE_SHEET_MAX_ROWS * DRIVE_SHEET_MAX_COLS) return `values exceeds ${DRIVE_SHEET_MAX_ROWS * DRIVE_SHEET_MAX_COLS} cells`
+  }
+  return null
+}
+
 const blockedImageHosts = new Set(["localhost", "metadata.google.internal", "metadata.goog", "169.254.169.254", "0.0.0.0"])
 
 function isPrivateIpv4Octets(a: number, b: number, c: number): boolean {

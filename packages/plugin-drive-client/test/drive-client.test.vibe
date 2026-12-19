@@ -40,6 +40,9 @@ import {
   isValidDriveId,
   managedDriveClient,
   parseBoundedSheetRange,
+  sheetValueGridIssue,
+  DRIVE_SHEET_MAX_COLS,
+  DRIVE_SHEET_MAX_ROWS,
   supportedExportMimesFor,
   type DriveAccount,
   type ManagedDriveTransport,
@@ -318,4 +321,12 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   assert.equal(badPage?._tag, "DriveValidationFailed")
   const unconfirmedDelete = Effect.flip(client.deleteFilePermanently("file_123", { ownerConfirmed: false })) catch () => null
   assert.equal(unconfirmedDelete?._tag, "DriveValidationFailed")
+})
+
+it.effect('Sheet write value grids stay within the bounded window (spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes")', effect () => {
+  assert.isNull(sheetValueGridIssue([["Item", "Cost"], ["Phone", 799]]))
+  assert.isNotNull(sheetValueGridIssue(Array.from({ length: DRIVE_SHEET_MAX_ROWS + 1 }, () => ["x"])))
+  assert.isNotNull(sheetValueGridIssue([Array.from({ length: DRIVE_SHEET_MAX_COLS + 1 }, () => "x")]))
+  assert.isNull(sheetValueGridIssue(Array.from({ length: DRIVE_SHEET_MAX_COLS }, () => ["x"]), "COLUMNS"))
+  assert.isNotNull(sheetValueGridIssue(Array.from({ length: DRIVE_SHEET_MAX_COLS + 1 }, () => ["x"]), "COLUMNS"))
 })
