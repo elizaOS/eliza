@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isSyntheticConversationArtifactText } from "../src/utils/synthetic-conversation-artifact.vibe"
+
+it("hears a synthetic summary marker that names its subject after a colon", () => {
+  assert.strictEqual(isSyntheticConversationArtifactText("[system summary: earlier chat] we talked"), true)
+  assert.strictEqual(isSyntheticConversationArtifactText("[conversation summary: x] we talked"), true)
+  assert.strictEqual(isSyntheticConversationArtifactText("[system summary] we talked"), true)
+  assert.strictEqual(isSyntheticConversationArtifactText("[system note: x] we talked"), false)
+  assert.strictEqual(isSyntheticConversationArtifactText("we talked"), false)
+})
