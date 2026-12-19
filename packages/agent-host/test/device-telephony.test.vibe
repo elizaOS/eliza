@@ -5,6 +5,7 @@ import type { DeviceOperation } from "@elizaos/agent"
 import { phoneDialNumber, withDialNumber, writtenPhoneNumbers } from "../src/device-actions/proposal/telephony/dial-number.vibe"
 import { groundTelephonyTarget, telephonyTargetRefusalReply } from "../src/device-actions/proposal/telephony/grounding.vibe"
 import { emergencyServicesRequest } from "../src/device-actions/proposal/telephony/request.vibe"
+import { writesContactName } from "../src/device-actions/proposal/telephony/names.vibe"
 import { telephonyFamily } from "../src/device-actions/proposal/families/telephony.vibe"
 import { deviceJourney } from "./support/device-agent.vibe"
 
@@ -1098,11 +1099,37 @@ it(`A denial or a report of an emergency is never itself an emergency request, w
     ["no I don't need an ambulance", false], ["no need for an ambulance", false], ["no need an ambulance", false],
     ["they called the police yesterday", false], ["don't call the police", false], ["do not call 911", false],
     ["please don't call an ambulance", false],
+    ["hey call an ambulance", true], ["okay call 911", true], ["now call an ambulance", true],
+    ["urgently call an ambulance", true], ["help call an ambulance", true],
+    ["I need the cops now", true], ["we need firefighters", true], ["I need emergency services", true],
+    ["he needs an ambulance", true], ["nobody needs an ambulance", false], ["no one needs an ambulance", false],
+    ["I don't need the cops", false], ["I need an emergency contact", false],
   ]
   assert.deepStrictEqual(
     requests.map(([text]) => [text, emergencyServicesRequest(text)]),
     requests.map(([text, emergency]) => [text, emergency]),
   )
+})
+
+it(`A contact name is read past its possessive apostrophe, and a number spaced with tabs, non-breaking spaces or a double space is read as its one dial form (${telephony}, "A proposed contact name is one the owner wrote as whole words, outside the text to send"; ${telephony}, "A proposed number is the owner's own, written or spoken in this message and not only inside the text to send")`, () => {
+  assert.deepStrictEqual({
+    names: [
+      writesContactName("text James' phone please", "James"),
+      writesContactName("call Chris' number", "Chris"),
+      writesContactName("call O'Brien", "O'Brien"),
+      writesContactName("text Sam hi", "Jamie"),
+    ],
+    written: [
+      writtenPhoneNumbers("call +1\u00a0415\u00a0555\u00a00132"),
+      writtenPhoneNumbers("call 415\t555\t0132"),
+      writtenPhoneNumbers("call 415  555  0132"),
+    ],
+    dial: phoneDialNumber("+1\u00a0415\u00a0555\u00a00132"),
+  }, {
+    names: [true, true, true, false],
+    written: [["+14155550132"], ["4155550132"], ["4155550132"]],
+    dial: "+14155550132",
+  })
 })
 
 it(`The text tool tells the model that a draft the owner asks to see here is its own reply, never a proposal (${telephony}, "A draft is the model's to ask for, to the recipient it proposed or to the sender the agent just read")`, () => {
