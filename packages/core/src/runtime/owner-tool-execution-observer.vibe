@@ -5,6 +5,9 @@ import { getTrajectoryContext } from "../trajectory-context.vibe"
 import type { IAgentRuntime, OwnerToolExecutionObservation } from "../types/runtime.vibe"
 
 const encoder = new TextEncoder()
+const MAX_NODES = 30_000
+const MAX_BYTES = 1024 * 1024
+const MAX_DEPTH = 24
 const excluded = new Set([
   "headers",
   "authorization",
@@ -44,28 +47,52 @@ export function observeOwnerToolExecution(
   const stats = { redactedFields: 0, redactedStrings: 0, omittedFields: 0 }
   let nodes = 0
   let bytes = 0
-  let knownSecrets: Array<{ value: string }> = []
+  const knownSecrets: Array<string> = []
   let secretLookupAvailable = true
   try {
-    knownSecrets = getTrajectoryContext()?.secretSwapSession?.entries ?? []
+    const rawEntries = getTrajectoryContext()?.secretSwapSession?.entries
+    if (Array.isArray(rawEntries)) {
+      for (const entry of rawEntries) {
+        if (
+          entry
+          && typeof entry === "object"
+          && typeof entry.value === "string"
+          && entry.value.length > 0
+        ) {
+          knownSecrets.push(entry.value)
+        }
+      }
+    }
   } catch {
     secretLookupAvailable = false
   }
-  const redact = (text: string): string => {
+  const containsSecret = (text: string): boolean => {
     const projected = redactSensitiveText(runtime.redactSecrets(text))
-    if (
-      projected !== text
-      || knownSecrets.some(
-        (entry) => entry.value.length > 0 && text.includes(entry.value),
-      )
-    ) {
+    if (projected !== text) return true
+    for (const secret of knownSecrets) {
+      if (text.includes(secret)) return true
+    }
+    return false
+  }
+  const redact = (text: string): string => {
+    if (containsSecret(text)) {
       stats.redactedStrings += 1
       return "[credential redacted]"
     }
     return text
   }
+  const isExcludedOrSensitiveKey = (name: string): boolean => {
+    const trimmed = name.trim()
+    return (
+      excluded.has(trimmed.toLowerCase())
+      || isSensitiveKeyName(name)
+      || (trimmed !== name && isSensitiveKeyName(trimmed))
+      || containsSecret(name)
+    )
+  }
+  const ancestors = new WeakSet<object>()
   const clone = (input: unknown, depth = 0): unknown => {
-    if (++nodes > 30_000 || depth > 24) {
+    if (++nodes > MAX_NODES || depth > MAX_DEPTH) {
       stats.omittedFields += 1
       return "[omitted: structure limit]"
     }
@@ -80,8 +107,13 @@ export function observeOwnerToolExecution(
       return input
     }
     if (typeof input === "string") {
+      if (bytes + input.length > MAX_BYTES) {
+        bytes = MAX_BYTES + 1
+        stats.omittedFields += 1
+        return "[omitted: byte limit]"
+      }
       bytes += encoder.encode(input).byteLength
-      if (bytes > 1024 * 1024) {
+      if (bytes > MAX_BYTES) {
         stats.omittedFields += 1
         return "[omitted: byte limit]"
       }
@@ -92,58 +124,121 @@ export function observeOwnerToolExecution(
       return null
     }
     if (Array.isArray(input)) {
-      if (input.length > 30_000) stats.omittedFields += 1
-      return Object.freeze(
-        input.slice(0, 30_000).map((part) => clone(part, depth + 1)),
-      )
+      if (ancestors.has(input)) {
+        stats.omittedFields += 1
+        return "[omitted: circular reference]"
+      }
+      ancestors.add(input)
+      try {
+        const limit = Math.min(input.length, MAX_NODES)
+        const out: unknown[] = []
+        let truncated = input.length > MAX_NODES
+        for (let index = 0; index < limit; index += 1) {
+          if (nodes >= MAX_NODES || bytes > MAX_BYTES) {
+            truncated = true
+            break
+          }
+          const descriptor = Object.getOwnPropertyDescriptor(input, index)
+          if (!descriptor) {
+            nodes += 1
+            out.push(null)
+            continue
+          }
+          if (!("value" in descriptor)) {
+            nodes += 1
+            stats.omittedFields += 1
+            out.push(null)
+            continue
+          }
+          out.push(clone(descriptor.value, depth + 1))
+        }
+        if (truncated) {
+          stats.omittedFields += 1
+        }
+        return Object.freeze(out)
+      } finally {
+        ancestors.delete(input)
+      }
     }
     const prototype = Object.getPrototypeOf(input)
     if (prototype !== Object.prototype && prototype !== null) {
       stats.omittedFields += 1
       return "[omitted: non-JSON object]"
     }
-    const out: Record<string, unknown> = Object.create(null)
-    for (
-      const [name, descriptor] of Object.entries(
-        Object.getOwnPropertyDescriptors(input),
-      )
-    ) {
-      if (nodes > 30_000 || bytes > 1024 * 1024) {
-        stats.omittedFields += 1
-        break
-      }
-      if (!descriptor.enumerable) continue
-      if ("value" in descriptor && descriptor.value === undefined) continue
-      if (excluded.has(name.toLowerCase()) || isSensitiveKeyName(name)) {
-        stats.redactedFields += 1
-        continue
-      }
-      if (!("value" in descriptor)) {
-        stats.omittedFields += 1
-        continue
-      }
-      bytes += encoder.encode(name).byteLength + 4
-      out[name] = clone(descriptor.value, depth + 1)
+    if (ancestors.has(input)) {
+      stats.omittedFields += 1
+      return "[omitted: circular reference]"
     }
-    return Object.freeze(out)
+    ancestors.add(input)
+    try {
+      const out: Record<string, unknown> = Object.create(null)
+      for (const name of Object.keys(input)) {
+        if (nodes >= MAX_NODES || bytes > MAX_BYTES) {
+          stats.omittedFields += 1
+          break
+        }
+        const descriptor = Object.getOwnPropertyDescriptor(input, name)
+        if (!descriptor || !descriptor.enumerable) continue
+        if ("value" in descriptor && descriptor.value === undefined) {
+          nodes += 1
+          continue
+        }
+        if (bytes + name.length + 4 > MAX_BYTES) {
+          bytes = MAX_BYTES + 1
+          stats.omittedFields += 1
+          break
+        }
+        if (isExcludedOrSensitiveKey(name)) {
+          nodes += 1
+          stats.redactedFields += 1
+          continue
+        }
+        if (!("value" in descriptor)) {
+          nodes += 1
+          stats.omittedFields += 1
+          continue
+        }
+        const keyBytes = encoder.encode(name).byteLength + 4
+        if (bytes + keyBytes > MAX_BYTES) {
+          bytes = MAX_BYTES + 1
+          stats.omittedFields += 1
+          break
+        }
+        bytes += keyBytes
+        out[name] = clone(descriptor.value, depth + 1)
+      }
+      return Object.freeze(out)
+    } finally {
+      ancestors.delete(input)
+    }
   }
   const observed = (): Readonly<OwnerToolExecutionObservation> | undefined => {
     if (!secretLookupAvailable) return undefined
     try {
       const original = value()
-      const args = original.args === undefined ? undefined : clone(original.args)
-      const result = original.result === undefined ? undefined : clone(original.result)
+      const rawActionName = original.actionName
+      const rawExecutionId = original.executionId
+      const rawToolCallId = original.toolCallId
+      const rawArgs = original.args
+      const rawResult = original.result
+      const actionName = redact(rawActionName)
+      const executionId = typeof rawExecutionId === "string" && rawExecutionId.length > 0
+        ? redact(rawExecutionId)
+        : undefined
+      const toolCallId = typeof rawToolCallId === "string" && rawToolCallId.length > 0
+        ? redact(rawToolCallId)
+        : undefined
+      const args = rawArgs === undefined ? undefined : clone(rawArgs)
+      const result = rawResult === undefined ? undefined : clone(rawResult)
       return Object.freeze({
         phase: original.phase,
         gate: original.gate,
         gateOutcome: original.gateOutcome,
-        actionName: redact(original.actionName),
-        ...(original.executionId ? { executionId: original.executionId } : {}),
-        ...(original.toolCallId
-          ? { toolCallId: redact(original.toolCallId) }
-          : {}),
-        ...(original.args !== undefined ? { args } : {}),
-        ...(original.result !== undefined ? { result } : {}),
+        actionName,
+        ...(executionId !== undefined ? { executionId } : {}),
+        ...(toolCallId !== undefined ? { toolCallId } : {}),
+        ...(rawArgs !== undefined ? { args } : {}),
+        ...(rawResult !== undefined ? { result } : {}),
         ...stats,
       })
     } catch {

@@ -1,0 +1,264 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { describe, expect, it } from "@effect/vitest"
+import { observeOwnerToolExecution } from "../src/runtime/owner-tool-execution-observer.vibe"
+import {
+  getTrajectoryContextManager,
+  type TrajectoryContext,
+} from "../src/trajectory-context.vibe"
+import type {
+  IAgentRuntime,
+  OwnerToolExecutionObservation,
+} from "../src/types/runtime.vibe"
+
+function createRuntime(
+  onObservation: (observation: Readonly<OwnerToolExecutionObservation>) => void,
+  secrets: readonly string[] = [],
+): IAgentRuntime {
+  return {
+    ownerToolExecutionObserver: onObservation,
+    redactSecrets(text: string): string {
+      let out = text
+      for (const secret of secrets) {
+        if (secret.length > 0 && out.includes(secret)) {
+          out = out.split(secret).join("[REDACTED]")
+        }
+      }
+      return out
+    },
+  } as unknown as IAgentRuntime
+}
+
+describe("observeOwnerToolExecution redaction and traversal bounds", () => {
+  it("redacts secret executionId, padded sensitive keys, and secret-bearing keys", () => {
+    const received: Array<Readonly<OwnerToolExecutionObservation>> = []
+    const secretValue = "SUPER_SECRET_TOKEN_987654321"
+    const runtime = createRuntime((event) => {
+      received.push(event)
+    }, [secretValue])
+
+    observeOwnerToolExecution(runtime, () => ({
+      phase: "started",
+      gate: "execution",
+      gateOutcome: "executed",
+      actionName: "FETCH_DATA",
+      executionId: `exec-${secretValue}`,
+      toolCallId: "call-42",
+      args: {
+        " authorization ": "Bearer leaked",
+        "\tapi_key\n": "raw-key",
+        [`key_${secretValue}`]: "value-under-secret-key",
+        safeField: "visible",
+      },
+    }))
+
+    expect(received).toHaveLength(1)
+    const event = received[0]
+    expect(event.executionId).toBe("[credential redacted]")
+    expect(event.toolCallId).toBe("call-42")
+    expect(event.redactedStrings).toBe(1)
+    expect(event.redactedFields).toBe(3)
+    const observedArgs = event.args as Record<string, unknown>
+    expect(Object.keys(observedArgs)).toEqual(["safeField"])
+    expect(observedArgs.safeField).toBe("visible")
+  })
+
+  it("omits circular object and array references while cloning shared siblings", () => {
+    const received: Array<Readonly<OwnerToolExecutionObservation>> = []
+    const runtime = createRuntime((event) => {
+      received.push(event)
+    })
+
+    const cyclicObject: Record<string, unknown> = { label: "root" }
+    cyclicObject.self = cyclicObject
+    const cyclicArray: unknown[] = ["head"]
+    cyclicArray.push(cyclicArray)
+    const sharedLeaf = { ok: true }
+
+    observeOwnerToolExecution(runtime, () => ({
+      phase: "settled",
+      gate: "execution",
+      gateOutcome: "executed",
+      actionName: "INSPECT",
+      args: {
+        cyclicObject,
+        cyclicArray,
+        first: sharedLeaf,
+        second: sharedLeaf,
+      },
+    }))
+
+    expect(received).toHaveLength(1)
+    const event = received[0]
+    const observedArgs = event.args as Record<string, unknown>
+    const observedObj = observedArgs.cyclicObject as Record<string, unknown>
+    const observedArr = observedArgs.cyclicArray as unknown[]
+    expect(observedObj.label).toBe("root")
+    expect(observedObj.self).toBe("[omitted: circular reference]")
+    expect(observedArr[0]).toBe("head")
+    expect(observedArr[1]).toBe("[omitted: circular reference]")
+    expect(observedArgs.first).toEqual({ ok: true })
+    expect(observedArgs.second).toEqual({ ok: true })
+    expect(event.omittedFields).toBe(2)
+  })
+
+  it("skips array accessors without invoking getters and stops promptly at byte budget", () => {
+    const received: Array<Readonly<OwnerToolExecutionObservation>> = []
+    const runtime = createRuntime((event) => {
+      received.push(event)
+    })
+
+    let arrayGetterCalled = 0
+    const hostileArray: unknown[] = ["safe"]
+    Object.defineProperty(hostileArray, 1, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        arrayGetterCalled += 1
+        return "must-not-run"
+      },
+    })
+
+    const hugeChunk = "a".repeat(600_000)
+    const overBudgetArray: string[] = Array.from({ length: 100 }, () => hugeChunk)
+    const sparseArray = new Array<unknown>(3)
+    sparseArray[2] = "tail"
+
+    observeOwnerToolExecution(runtime, () => ({
+      phase: "settled",
+      gate: "execution",
+      gateOutcome: "executed",
+      actionName: "PROCESS",
+      args: {
+        hostileArray,
+        sparseArray,
+        overBudgetArray,
+      },
+    }))
+
+    const oversizedKey = "k".repeat(1_200_000)
+    const overBudgetObject: Record<string, unknown> = {
+      [oversizedKey]: "should-not-appear",
+      trailing: "skipped",
+    }
+
+    observeOwnerToolExecution(runtime, () => ({
+      phase: "settled",
+      gate: "execution",
+      gateOutcome: "executed",
+      actionName: "PROCESS_KEY",
+      result: overBudgetObject,
+    }))
+
+    expect(arrayGetterCalled).toBe(0)
+    expect(received).toHaveLength(2)
+    const firstEvent = received[0]
+    const observedArgs = firstEvent.args as Record<string, unknown>
+    expect(observedArgs.hostileArray).toEqual(["safe", null])
+    expect(observedArgs.sparseArray).toEqual([null, null, "tail"])
+    const truncatedArr = observedArgs.overBudgetArray as unknown[]
+    expect(truncatedArr.length).toBeLessThan(10)
+    expect(truncatedArr).toContain("[omitted: byte limit]")
+    expect(firstEvent.omittedFields).toBeGreaterThanOrEqual(3)
+
+    const secondEvent = received[1]
+    const observedResult = secondEvent.result as Record<string, unknown>
+    expect(Object.keys(observedResult)).toEqual([])
+    expect(secondEvent.omittedFields).toBe(1)
+  })
+
+  it("caps node traversal on large skipped-key records and stays fail-closed on redactor errors", () => {
+    const received: Array<Readonly<OwnerToolExecutionObservation>> = []
+    const runtime = createRuntime((event) => {
+      received.push(event)
+    })
+
+    const manyUndefined: Record<string, unknown> = Object.create(null)
+    for (let index = 0; index < 35_000; index += 1) {
+      manyUndefined[`u${index}`] = undefined
+    }
+    manyUndefined.finalKey = "after-budget"
+
+    observeOwnerToolExecution(runtime, () => ({
+      phase: "settled",
+      gate: "execution",
+      gateOutcome: "executed",
+      actionName: "MANY_UNDEFINED",
+      args: manyUndefined,
+    }))
+
+    const failingRuntime = {
+      ownerToolExecutionObserver(event: Readonly<OwnerToolExecutionObservation>) {
+        received.push(event)
+      },
+      redactSecrets: undefined,
+    } as unknown as IAgentRuntime
+
+    observeOwnerToolExecution(failingRuntime, () => ({
+      phase: "started",
+      gate: "execution",
+      gateOutcome: "executed",
+      actionName: "SECRET_ACTION",
+      executionId: "exec-raw-secret",
+    }))
+
+    expect(received).toHaveLength(2)
+    const undefinedEvent = received[0]
+    expect(Object.keys(undefinedEvent.args as Record<string, unknown>)).toEqual([])
+    expect(undefinedEvent.omittedFields).toBe(1)
+
+    const failedEvent = received[1]
+    expect(failedEvent.phase).toBe("omitted")
+    expect(failedEvent.actionName).toBe("unknown")
+    expect(failedEvent.executionId).toBeUndefined()
+  })
+
+  it("reads observation fields once and tolerates malformed secretSwapSession entries", () => {
+    const received: Array<Readonly<OwnerToolExecutionObservation>> = []
+    const runtime = createRuntime((event) => {
+      received.push(event)
+    })
+
+    let argsReads = 0
+    let resultReads = 0
+    let executionIdReads = 0
+
+    const malformedContext = {
+      secretSwapSession: {
+        entries: [null, { value: 123 }, { value: "TRAJ_SECRET_XYZ" }],
+      },
+    } as unknown as TrajectoryContext
+
+    getTrajectoryContextManager().run(malformedContext, () => {
+      observeOwnerToolExecution(runtime, () => ({
+        phase: "settled",
+        gate: "execution",
+        gateOutcome: "executed",
+        actionName: "RUN_TOOL",
+        get executionId() {
+          executionIdReads += 1
+          return "exec-TRAJ_SECRET_XYZ"
+        },
+        get args() {
+          argsReads += 1
+          return { prompt: "contains TRAJ_SECRET_XYZ" }
+        },
+        get result() {
+          resultReads += 1
+          return { status: "ok" }
+        },
+      }))
+    })
+
+    expect(received).toHaveLength(1)
+    const event = received[0]
+    expect(event.phase).toBe("settled")
+    expect(event.executionId).toBe("[credential redacted]")
+    expect((event.args as Record<string, unknown>).prompt).toBe(
+      "[credential redacted]",
+    )
+    expect(event.redactedStrings).toBe(2)
+    expect(executionIdReads).toBe(1)
+    expect(argsReads).toBe(1)
+    expect(resultReads).toBe(1)
+  })
+})
