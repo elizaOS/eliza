@@ -565,6 +565,62 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
     assert.strictEqual(loopbackOrigin, "http://127.0.0.1:8787")
   })
 
+  it.live("rejects choice and score answers whose probabilities omit a requested option or level", () => effect {
+    const incompleteChoice = createTypeSafeJevAdapter({
+      apiKey: "test",
+      fetchFn: captureFetch(() =>
+        makeJsonResponse({
+          model: "jev-2",
+          answers: {
+            route: {
+              type: "choice",
+              choice: "reply",
+              probabilities: { reply: 1 },
+              confidence: 1,
+            },
+          },
+          usage: SAMPLE_USAGE,
+        }),
+      ).fetchFn,
+    })
+    const choiceError = try runAsync(() =>
+      expectRejects(() =>
+        incompleteChoice.decide({
+          state: { text: "Route this ticket." },
+          questions: { route: SAMPLE_QUESTIONS.route! },
+        }),
+      ),
+    )
+    assert.isTrue(choiceError.includes('probabilities missing "ignore"'))
+
+    const incompleteScore = createTypeSafeJevAdapter({
+      apiKey: "test",
+      fetchFn: captureFetch(() =>
+        makeJsonResponse({
+          model: "jev-2",
+          answers: {
+            urgency: {
+              type: "score",
+              score: 2,
+              probabilities: { "2": 1 },
+              confidence: 1,
+            },
+          },
+          usage: SAMPLE_USAGE,
+        }),
+      ).fetchFn,
+    })
+    const scoreError = try runAsync(() =>
+      expectRejects(() =>
+        incompleteScore.decide({
+          state: { text: "Rate this ticket." },
+          questions: { urgency: SAMPLE_QUESTIONS.urgency! },
+        }),
+      ),
+    )
+    assert.isTrue(scoreError.includes('probabilities missing "0"'))
+  })
+
   it.live("calibrated mock is deterministic and supports custom resolver overrides", () => effect {
     const mock = createCalibratedMockDecisionModel({
       resolver: (questionId) => {
