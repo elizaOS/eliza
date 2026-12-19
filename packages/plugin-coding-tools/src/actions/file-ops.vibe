@@ -922,7 +922,7 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
   const patterns = given(grep.patterns)
   const singlePattern = given(grep.pattern)
   const searchPatterns = patterns && patterns.length > 0 ? patterns : (singlePattern ? [singlePattern] : [])
-  if (searchPatterns.length === 0) return failureToActionResult({ reason: "missing_param", message: "pattern is required" })
+  if (searchPatterns.length === 0 || searchPatterns.some((pat) => pat.length === 0)) return failureToActionResult({ reason: "missing_param", message: "pattern is required" })
 
   const rg = serviceOf(runtime, ripgrepServiceKey)
   if (!rg) return failureToActionResult({ reason: "internal", message: "coding-tools services unavailable" })
