@@ -58,6 +58,6 @@ it.live("Turn a Signal group admin-only only on a flag that names a boolean (spe
     assert.strictEqual(afterOff, false)
     assert.strictEqual(capitalised.told, "Delivered")
     assert.strictEqual(afterCapitalised, true)
-    tmp.cleanup()
   })
+  try Effect.try(() => tmp.cleanup())
 })

@@ -895,7 +895,7 @@ function writeActions(account: SignalAccount, agent: SignalAgent, signedIn: <A>(
     defineAction(signalManageGroup, {
       ...common,
       description: "Propose a Signal group update (create, rename, add/remove member, admin role, admin-only, leave); always owner reviewed.",
-      describe: { chat: "Group ID.", groupAction: "Group operation.", target: "New title, admin-only flag, or member ID.", members: "Member IDs." },
+      describe: { chat: "Group ID.", groupAction: "Group operation.", target: "New title, admin-only flag (true/false), or member ID.", members: "Member IDs." },
       handle: {
         ProposeSignalManageGroup: ({ chat, groupAction, target, members }) => signedIn(() => {
           const payload = JSON.stringify({
