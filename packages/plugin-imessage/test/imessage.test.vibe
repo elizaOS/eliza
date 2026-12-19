@@ -879,3 +879,31 @@ it.live(
   'Optimized actions, providers, setup/data/local routes, contacts CRUD, accounts, and adapters (spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"; spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety")',
   () => tryPromise(() => runActionsProvidersRoutesJourney()),
 )
+
+it.live(
+  'Top-level iMessage account fields reach the resolved default account (spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply")',
+  () => tryPromise(async () => {
+    const runtime = {
+      character: {
+        settings: {
+          imessage: {
+            allowFrom: ["+15551234567"],
+            groupAllowFrom: ["+15550000000"],
+            historyLimit: 7,
+            chunkMode: "newline",
+            reactionAllowlist: ["+15551111111"],
+            dmPolicy: "allowlist",
+          },
+        },
+      },
+      getSetting: () => undefined,
+    } as never
+    const resolved = resolveIMessageAccount(runtime)
+    assert.deepStrictEqual(resolved.config.allowFrom, ["+15551234567"])
+    assert.deepStrictEqual(resolved.config.groupAllowFrom, ["+15550000000"])
+    assert.strictEqual(resolved.config.historyLimit, 7)
+    assert.strictEqual(resolved.config.chunkMode, "newline")
+    assert.deepStrictEqual(resolved.config.reactionAllowlist, ["+15551111111"])
+    assert.strictEqual(resolved.configured, true)
+  }),
+)
