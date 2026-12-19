@@ -41,7 +41,7 @@ const tierNames = {
 function heldDriveCapabilities(granted: readonly string[]): DriveCapability[] {
   const found = new Set<DriveCapability>()
   for (const name of granted) {
-    const cap = capabilityByName.get(name)
+    const cap = capabilityByName.get(name.trim())
     if (cap !== undefined) found.add(cap)
   }
   return capabilityOrder.filter((cap) => found.has(cap))
@@ -63,7 +63,7 @@ export function driveCapabilitiesFor(step: DriveGrantStep): string[] {
 export function driveConsentCapabilitiesFor(step: DriveGrantStep, granted: readonly string[] = []): string[] {
   const driveCaps = driveConsentCapabilities(askOf[step], heldDriveCapabilities(granted))
   const merged = new Set<string>([
-    ...granted,
+    ...granted.map((name) => name.trim()).filter((name) => name !== ""),
     ...capabilityOrder.filter((cap) => driveCaps.includes(cap)).map((cap) => capabilityNames[cap]),
   ])
   return [...merged]
