@@ -52,7 +52,7 @@ export effect function bundledPluginMap(entries: readonly BundledEntry[], hosted
     const plugin = !isAgentPlugin(exported) && hosted.has(packageName) ? hostedEntry(packageName) : exported
     if (!isAgentPlugin(plugin)) throw new BundleEntryRefused({ packageName, reason: "The package does not export an agent plugin" })
     if (plugin.name !== packageName) throw new BundleEntryRefused({ packageName, reason: `The plugin is named ${plugin.name}` })
-    if (plugins.has(packageName)) throw new BundleEntryRefused({ packageName, reason: "The package is bundled twice" })
+    if ([...plugins.keys()].some((name) => name.toLowerCase() === packageName.toLowerCase())) throw new BundleEntryRefused({ packageName, reason: "The package is bundled twice" })
     plugins.set(packageName, plugin)
   }
   return plugins as ReadonlyMap<string, AgentPlugin>
