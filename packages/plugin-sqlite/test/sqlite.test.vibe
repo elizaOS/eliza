@@ -164,3 +164,79 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect(`A failed COMMIT leaves the adapter able to run the next transaction (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("commit-failure.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(tryPromise(async () => {
+        let commitFailed = false
+        try {
+          await adapter.transaction(async (tx) => {
+            const db = await tx.getConnection()
+            db.exec("CREATE TABLE commit_parent (id INTEGER PRIMARY KEY)")
+            db.exec("CREATE TABLE commit_child (parent_id INTEGER REFERENCES commit_parent (id) DEFERRABLE INITIALLY DEFERRED)")
+            db.exec("INSERT INTO commit_child (parent_id) VALUES (999)")
+          })
+        } catch {
+          commitFailed = true
+        }
+        assert.isTrue(commitFailed)
+        await adapter.transaction(async (tx) => {
+          await tx.setCaches([{ key: "after-commit-failure", value: "recovered" }])
+        })
+        assert.strictEqual((await adapter.getCaches<string>(["after-commit-failure"])).get("after-commit-failure"), "recovered")
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
+
+it.effect(`A failed ROLLBACK that leaves the transaction open surfaces instead of desynchronizing depth (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("rollback-failure.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      const db = try tryPromise(() => adapter.getConnection())
+      const realExec = db.exec.bind(db)
+      try ensuring(tryPromise(async () => {
+        let surfaced = ""
+        try {
+          await adapter.transaction(async (tx) => {
+            const conn = await tx.getConnection()
+            conn.exec = (sql: string) => {
+              if (sql === "ROLLBACK") return realExec("SELECT * FROM __injected_rollback_failure__")
+              return realExec(sql)
+            }
+            throw new Error("callback abort")
+          })
+        } catch (error) {
+          surfaced = error instanceof Error ? error.message : String(error)
+        } finally {
+          db.exec = realExec
+        }
+        assert.include(surfaced, "rollback")
+        assert.isTrue(db.isTransaction)
+        let closeError = ""
+        try {
+          await adapter.close()
+        } catch (error) {
+          closeError = error instanceof Error ? error.message : String(error)
+        }
+        assert.include(closeError, "transaction is active")
+        let nextError = ""
+        try {
+          await adapter.transaction(async () => {})
+        } catch (error) {
+          nextError = error instanceof Error ? error.message : String(error)
+        }
+        assert.include(nextError, "rollback")
+        assert.notInclude(nextError, "cannot start a transaction")
+      }), orDie(tryPromise(async () => {
+        db.exec = realExec
+        if (db.isTransaction) realExec("ROLLBACK")
+        db.close()
+      })))
+    })
+  }
+})
