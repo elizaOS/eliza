@@ -1011,8 +1011,9 @@ function walletJournal(base: WalletCustody, journalEntry: ReturnType<typeof wall
   effect function activity() {
     const state = try serving()
     const operations = try readJournaledOperations(base, state)
-    return try Effect.forEach(operations, effect (operation, index) => {
-      if (operation.status !== "pending" || index >= 12) return operation
+    const checked = new Set(operations.filter((operation) => operation.status === "pending").slice(0, 12).map((operation) => operation.intentId))
+    return try Effect.forEach(operations, effect (operation) => {
+      if (!checked.has(operation.intentId)) return operation
       return settle(operation) catch () => operation
     })
   }

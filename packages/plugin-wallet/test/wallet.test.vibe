@@ -875,6 +875,30 @@ it.effect('A review refuses terms outside the wallet\'s limits and an approval t
   }
 }, 60_000)
 
+it.effect('Activity reconciles an older pending transfer once newer transfers have settled (spec/wallet/index.md, "Story: Recover the real outcome of an on-chain operation"; spec/wallet/index.md, "A submitted operation retains one durable binding through reconciliation")', () => effect {
+  provide NodeServices.layer {
+    const { wallet, chain } = try world()
+    const intentIds = try Effect.forEach([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], effect () => {
+      const { request: asked } = try wallet.ask({ family: "EvmWallet", token: "", recipient: chain.recipient, amount: "0.001" }, "OwnerAsks")
+      const review = try wallet.review(asked.id)
+      const decided = try wallet.decide(asked.id, { decision: "approve", intentId: review.intentId, commitment: review.commitment })
+      try TestClock.adjust("1 seconds")
+      return [review.intentId, decided.status] as const
+    })
+    try wallet.activity()
+    const operations = try wallet.activity()
+    try Effect.try(() => assert.deepStrictEqual({
+      submitted: intentIds.map(([, status]) => status),
+      oldest: operations.find((operation) => operation.intentId === intentIds[0]?.[0])?.status,
+      confirmed: operations.filter((operation) => operation.status === "confirmed").length,
+    }, {
+      submitted: Array.from({ length: 13 }, () => "submitted"),
+      oldest: "confirmed",
+      confirmed: 13,
+    }))
+  }
+}, 60_000)
+
 const SOLANA_FEE = "5000"
 const SOLANA_FUNDED = 2_000_000_000n
 
