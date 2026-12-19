@@ -1,0 +1,18 @@
+// spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed"
+import { assert, it } from "@effect/vitest"
+import { assertSafeGitRef } from "../src/security.vibe"
+
+it.effect("refuse a git ref whose non-final component ends in .lock, which git cannot hold, while ordinary refs still pass", effect () => {
+  const lockComponent = assertSafeGitRef("foo.lock/bar") catch (err) => err._tag
+  const lockBoth = assertSafeGitRef("foo.lock/bar.lock") catch (err) => err._tag
+  const lockFinal = assertSafeGitRef("foo/bar.lock") catch (err) => err._tag
+  const ordinary = try assertSafeGitRef("release/v1.2.3")
+  const dotted = try assertSafeGitRef("feature/locksmith")
+  try Effect.try(() => {
+    assert.strictEqual(lockComponent, "UnsafeGitRefError")
+    assert.strictEqual(lockBoth, "UnsafeGitRefError")
+    assert.strictEqual(lockFinal, "UnsafeGitRefError")
+    assert.strictEqual(ordinary, "release/v1.2.3")
+    assert.strictEqual(dotted, "feature/locksmith")
+  })
+})
