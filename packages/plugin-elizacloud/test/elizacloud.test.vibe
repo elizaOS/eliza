@@ -117,7 +117,7 @@ module node {
         if (req.method === "POST" && path === "/api/v1/chat/completions") {
           const raw = await readBody(req)
           state.chatBodies.push(raw)
-          const parsed = JSON.parse(raw) as { model?: string; messages?: Array<{ content?: string | Array<{ type: string; text?: string }> }> }
+          const parsed = JSON.parse(raw) as { model?: string; tools?: unknown[]; messages?: Array<{ content?: string | Array<{ type: string; text?: string }> }> }
           const prompt = parsed.messages?.map((m) => typeof m.content === "string"
             ? m.content
             : (m.content ?? []).map((part) => part.text ?? `[${part.type}]`).join(" ")).join(" | ") ?? ""
@@ -137,6 +137,18 @@ module node {
             model,
             choices: [{ index: 0, delta: { content: prompt }, finish_reason: "stop" }],
           })
+          if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
+            const toolChunk = JSON.stringify({
+              id: "cmpl-1", object: "chat.completion.chunk", created: 1700000000, model,
+              choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "NOTES_", arguments: "{\"limit\":" } }] }, finish_reason: null }],
+            })
+            const toolTail = JSON.stringify({
+              id: "cmpl-1", object: "chat.completion.chunk", created: 1700000000, model,
+              choices: [{ index: 0, delta: { tool_calls: [{ function: { name: "LIST", arguments: "5}" } }] }, finish_reason: "tool_calls" }],
+            })
+            res.end(`data: ${toolChunk}\n\ndata: ${toolTail}\n\ndata: [DONE]\n\n`)
+            return
+          }
           res.end(`data: ${firstChunk}\n\ndata: ${secondChunk}\n\ndata: [DONE]\n\n`)
           return
         }
@@ -420,6 +432,53 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.strictEqual(refused, "refused")
         assert.isFalse(server.state.seenPaths.includes("/api/v1/embeddings"))
         assert.deepStrictEqual(server.state.embeddingDimensions, [])
+      })
+    }),
+  )
+
+  it.live('forwards planner tools and toolChoice to Cloud and returns streamed tool calls (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "test-cloud-key",
+      ELIZAOS_CLOUD_LARGE_MODEL: "gpt-4.1",
+    }), (server, runtime) => effect {
+      const answer: unknown = try tryPromise(() => handleCloudTextLarge(runtime, {
+        prompt: "list my notes",
+        tools: [{ name: "NOTES_LIST", description: "List notes", parameters: { type: "object", properties: { limit: { type: "number" } } } }],
+        toolChoice: "auto",
+      }))
+      const named: unknown = try tryPromise(() => handleCloudTextLarge(runtime, {
+        prompt: "list my notes again",
+        tools: [{ name: "NOTES_LIST", parameters: { type: "object" } }],
+        toolChoice: { type: "tool", name: "NOTES_LIST" },
+      }))
+      const emptyTools: unknown = try tryPromise(() => handleCloudTextLarge(runtime, {
+        prompt: "no tools offered",
+        tools: [],
+      }))
+      const choiceOnly: unknown = try tryPromise(() => handleCloudTextLarge(runtime, {
+        prompt: "choice without tools",
+        toolChoice: "none",
+      }))
+      try Effect.try(() => {
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"tools":[{"type":"function","function":{"name":"NOTES_LIST"') &&
+          body.includes('"tool_choice":"auto"')))
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"tool_choice":{"type":"function","function":{"name":"NOTES_LIST"}}')))
+        assert.isTrue(typeof answer === "object" && answer !== null)
+        assert.deepStrictEqual(
+          typeof answer === "object" && answer !== null && "toolCalls" in answer ? (answer as { toolCalls?: unknown }).toolCalls : undefined,
+          [{ id: "call_1", name: "NOTES_LIST", arguments: { limit: 5 } }],
+        )
+        assert.isTrue(typeof named === "object" && named !== null && "toolCalls" in named)
+        assert.isTrue(typeof emptyTools === "object" && emptyTools !== null && "toolCalls" in emptyTools)
+        assert.deepStrictEqual(
+          typeof emptyTools === "object" && emptyTools !== null && "toolCalls" in emptyTools ? (emptyTools as { toolCalls?: unknown }).toolCalls : undefined,
+          [],
+        )
+        assert.isTrue(typeof choiceOnly === "string")
+        assert.isFalse(server.state.chatBodies.some((body) => body.includes('"tool_choice":"none"')))
       })
     }),
   )
