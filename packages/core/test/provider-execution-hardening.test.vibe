@@ -1,0 +1,296 @@
+// spec/core/providers/work.md, "Story: Share provider work without sharing cancellation"; spec/core/providers/work.md, "Cancellation of the final waiter aborts its work"; spec/core/providers/waiter.md, "Story: Release a caller with its own outcome"; spec/core/providers/waiter.md, "Every admitted caller observes the shared promise before checking its signal"; spec/core/providers/race.md, "Story: Release an aborted execution while observing native work"; spec/core/providers/race.md, "The invocation microtask checks the execution signal before starting"
+import { assert, it } from "@effect/vitest"
+import { Cause, Deferred, Effect, Exit, Fiber } from "effect"
+import { Foreign, thrown, thrownValue } from "../src/edge.vibe"
+import {
+  awaitProviderExecution,
+  type InFlightProviderExecution,
+  providerCancellationReason,
+  runProviderExecution,
+} from "../src/runtime/provider-execution.vibe"
+import { TurnAbortedError } from "../src/runtime/turn-aborted-error.vibe"
+import type { ProviderResult } from "../src/types/components.vibe"
+
+function makeDeferredExecution(
+  gate: Deferred.Deferred<ProviderResult, Foreign>,
+): InFlightProviderExecution {
+  const controller = new AbortController()
+  const work = Effect.runFork(Deferred.await(gate))
+  return {
+    work,
+    controller,
+    waiters: 0,
+    startedAt: 1000,
+    startedAtMonotonic: 1000,
+  }
+}
+
+function failureCauseOf<A, E>(exit: Exit.Exit<A, E>): unknown {
+  return Exit.isFailure(exit) ? thrownValue(Cause.squash(exit.cause)) : undefined
+}
+
+const throwEvictError = thrown(() => Effect.fail(new Error("evict-boom")))
+
+it.effect(
+  'external interruption of the final waiter evicts and aborts execution while preserving shared work when another waiter remains (spec/core/providers/work.md, "Cancellation of the final waiter aborts its work")',
+  () =>
+    effect {
+      const gate1 = try Deferred.make<ProviderResult, Foreign>()
+      const execution1 = makeDeferredExecution(gate1)
+      let evicted1 = 0
+      const fiber1 = fork.detached awaitProviderExecution(execution1, undefined, () => {
+        evicted1 += 1
+      })
+      try Effect.yieldNow
+      assert.strictEqual(execution1.waiters, 1)
+      try Fiber.interrupt(fiber1)
+      assert.strictEqual(execution1.waiters, 0)
+      assert.strictEqual(evicted1, 1)
+      assert.strictEqual(execution1.controller.signal.aborted, true)
+      assert.isTrue(execution1.controller.signal.reason instanceof TurnAbortedError)
+
+      const gate2 = try Deferred.make<ProviderResult, Foreign>()
+      const execution2 = makeDeferredExecution(gate2)
+      let evicted2 = 0
+      const fiberA = fork.detached awaitProviderExecution(execution2, undefined, () => {
+        evicted2 += 1
+      })
+      const fiberB = fork.detached awaitProviderExecution(execution2, undefined, () => {
+        evicted2 += 1
+      })
+      try Effect.yieldNow
+      assert.strictEqual(execution2.waiters, 2)
+      try Fiber.interrupt(fiberA)
+      assert.strictEqual(execution2.waiters, 1)
+      assert.strictEqual(evicted2, 0)
+      assert.strictEqual(execution2.controller.signal.aborted, false)
+
+      const expected: ProviderResult = { text: "shared-ok" }
+      try Deferred.succeed(gate2, expected)
+      const resB = try Fiber.join(fiberB)
+      assert.strictEqual(resB.text, "shared-ok")
+      assert.strictEqual(execution2.waiters, 0)
+
+      const gate3 = try Deferred.make<ProviderResult, Foreign>()
+      const execution3 = makeDeferredExecution(gate3)
+      const abortedSignal = new AbortController()
+      abortedSignal.abort("caller-stop")
+      const exit3 = try Effect.exit(
+        awaitProviderExecution(execution3, abortedSignal.signal, () => {
+          throwEvictError()
+        }),
+      )
+      assert.isTrue(Exit.isFailure(exit3))
+      assert.strictEqual(execution3.waiters, 0)
+      assert.strictEqual(execution3.controller.signal.aborted, true)
+      assert.strictEqual(execution3.controller.signal.reason, "caller-stop")
+    },
+)
+
+it.live(
+  'budgetMs timeout on a coalesced waiter is classified as aborted without aborting the shared execution or misclassifying provider TurnAbortedError (spec/core/providers/waiter.md, "Story: Release a caller with its own outcome")',
+  () =>
+    effect {
+      const gate = try Deferred.make<ProviderResult, Foreign>()
+      const execution = makeDeferredExecution(gate)
+      let evicted = 0
+      const evict = () => {
+        evicted += 1
+      }
+      const survivor = fork.detached awaitProviderExecution(execution, undefined, evict)
+      try Effect.yieldNow
+      const timedOutExit = try Effect.exit(
+        awaitProviderExecution(execution, undefined, evict, 15),
+      )
+      assert.isTrue(Exit.isFailure(timedOutExit))
+      const failure = failureCauseOf(timedOutExit)
+      assert.isTrue(failure instanceof TurnAbortedError)
+      assert.strictEqual(evicted, 0)
+      assert.strictEqual(execution.controller.signal.aborted, false)
+      assert.strictEqual(execution.waiters, 1)
+      assert.strictEqual(
+        providerCancellationReason(undefined, execution.controller.signal, failure),
+        true,
+      )
+
+      const unrelatedExecution = new AbortController()
+      assert.strictEqual(
+        providerCancellationReason(undefined, unrelatedExecution.signal, failure),
+        false,
+      )
+
+      const providerForged = new TurnAbortedError("providers-total-timeout")
+      assert.strictEqual(
+        providerCancellationReason(undefined, execution.controller.signal, providerForged),
+        false,
+      )
+
+      try Deferred.succeed(gate, { text: "still-alive" })
+      const survivorResult = try Fiber.join(survivor)
+      assert.strictEqual(survivorResult.text, "still-alive")
+      assert.strictEqual(execution.waiters, 0)
+    },
+)
+
+it.effect(
+  'nullish and NaN abort signal reasons are classified as aborted without matching forged provider errors (spec/core/providers/waiter.md, "Every admitted caller observes the shared promise before checking its signal")',
+  () =>
+    effect {
+      const gateNull = try Deferred.make<ProviderResult, Foreign>()
+      const execNull = makeDeferredExecution(gateNull)
+      const nullController = new AbortController()
+      nullController.abort(null)
+      const nullExit = try Effect.exit(
+        awaitProviderExecution(execNull, nullController.signal, () => {}),
+      )
+      assert.isTrue(Exit.isFailure(nullExit))
+      const nullCause = failureCauseOf(nullExit)
+      assert.isTrue(nullCause instanceof Error)
+      assert.strictEqual(
+        providerCancellationReason(nullController.signal, execNull.controller.signal, nullCause),
+        true,
+      )
+      assert.strictEqual(
+        providerCancellationReason(
+          nullController.signal,
+          execNull.controller.signal,
+          new Error("Provider execution aborted"),
+        ),
+        false,
+      )
+
+      const gateNan = try Deferred.make<ProviderResult, Foreign>()
+      const execNan = makeDeferredExecution(gateNan)
+      const nanController = new AbortController()
+      nanController.abort(Number.NaN)
+      const nanExit = try Effect.exit(
+        awaitProviderExecution(execNan, nanController.signal, () => {}),
+      )
+      assert.isTrue(Exit.isFailure(nanExit))
+      const nanCause = failureCauseOf(nanExit)
+      assert.isTrue(Number.isNaN(nanCause))
+      assert.strictEqual(
+        providerCancellationReason(nanController.signal, execNan.controller.signal, nanCause),
+        true,
+      )
+    },
+)
+
+it.effect(
+  'non-positive budgetMs aborts immediately while signal.aborted takes priority and infinite budget awaits completion (spec/core/providers/waiter.md, "Story: Release a caller with its own outcome")',
+  () =>
+    effect {
+      const settledGate = try Deferred.make<ProviderResult, Foreign>()
+      try Deferred.succeed(settledGate, { text: "already-ready" })
+      const execZero = makeDeferredExecution(settledGate)
+      let evictedZero = 0
+      const zeroExit = try Effect.exit(
+        awaitProviderExecution(execZero, undefined, () => {
+          evictedZero += 1
+        }, 0),
+      )
+      assert.isTrue(Exit.isFailure(zeroExit))
+      const zeroCause = failureCauseOf(zeroExit)
+      assert.isTrue(zeroCause instanceof TurnAbortedError)
+      assert.strictEqual(evictedZero, 1)
+      assert.strictEqual(execZero.waiters, 0)
+      assert.strictEqual(
+        providerCancellationReason(undefined, execZero.controller.signal, zeroCause),
+        true,
+      )
+
+      const bothGate = try Deferred.make<ProviderResult, Foreign>()
+      const execBoth = makeDeferredExecution(bothGate)
+      const callerCtrl = new AbortController()
+      callerCtrl.abort("caller-priority")
+      const bothExit = try Effect.exit(
+        awaitProviderExecution(execBoth, callerCtrl.signal, () => {}, 0),
+      )
+      assert.isTrue(Exit.isFailure(bothExit))
+      const bothCause = failureCauseOf(bothExit)
+      assert.strictEqual(bothCause, "caller-priority")
+      assert.strictEqual(execBoth.waiters, 0)
+
+      const infGate = try Deferred.make<ProviderResult, Foreign>()
+      const execInf = makeDeferredExecution(infGate)
+      try Deferred.succeed(infGate, { text: "infinite-ok" })
+      const infResult = try awaitProviderExecution(
+        execInf,
+        undefined,
+        () => {},
+        Number.POSITIVE_INFINITY,
+      )
+      assert.strictEqual(infResult.text, "infinite-ok")
+      assert.strictEqual(execInf.waiters, 0)
+    },
+)
+
+it.effect(
+  'pre-aborted runProviderExecution skips invoking provider and preserves fallback/reason identity (spec/core/providers/race.md, "The invocation microtask checks the execution signal before starting")',
+  () =>
+    effect {
+      let called = 0
+      const ctrl = new AbortController()
+      ctrl.abort(null)
+      const exit = try Effect.exit(
+        runProviderExecution(async () => {
+          called += 1
+          return "should-not-run"
+        }, ctrl.signal),
+      )
+      assert.strictEqual(called, 0)
+      assert.isTrue(Exit.isFailure(exit))
+      const cause = failureCauseOf(exit)
+      assert.isTrue(cause instanceof Error)
+      assert.strictEqual(providerCancellationReason(undefined, ctrl.signal, cause), true)
+    },
+)
+
+it.effect(
+  'independent interruption of the shared work fiber still releases all awaiting callers to zero waiters (spec/core/providers/work.md, "Cancellation of the final waiter aborts its work")',
+  () =>
+    effect {
+      const gate = try Deferred.make<ProviderResult, Foreign>()
+      const execution = makeDeferredExecution(gate)
+      let evicted = 0
+      const waiterA = fork.detached awaitProviderExecution(execution, undefined, () => {
+        evicted += 1
+      })
+      const waiterB = fork.detached awaitProviderExecution(execution, undefined, () => {
+        evicted += 1
+      })
+      try Effect.yieldNow
+      assert.strictEqual(execution.waiters, 2)
+
+      try Fiber.interrupt(execution.work)
+      const exitA = try Fiber.await(waiterA)
+      const exitB = try Fiber.await(waiterB)
+      assert.isTrue(Exit.isFailure(exitA))
+      assert.isTrue(Exit.isFailure(exitB))
+      assert.strictEqual(execution.waiters, 0)
+      assert.strictEqual(evicted, 0)
+      assert.strictEqual(execution.controller.signal.aborted, false)
+
+      const gateBounded = try Deferred.make<ProviderResult, Foreign>()
+      const execBounded = makeDeferredExecution(gateBounded)
+      const callerController = new AbortController()
+      let evictedBounded = 0
+      const waiterBounded = fork.detached awaitProviderExecution(
+        execBounded,
+        callerController.signal,
+        () => {
+          evictedBounded += 1
+        },
+        5000,
+      )
+      try Effect.yieldNow
+      assert.strictEqual(execBounded.waiters, 1)
+
+      try Fiber.interrupt(execBounded.work)
+      const exitBounded = try Fiber.await(waiterBounded)
+      assert.isTrue(Exit.isFailure(exitBounded))
+      assert.strictEqual(execBounded.waiters, 0)
+      assert.strictEqual(evictedBounded, 0)
+      assert.strictEqual(execBounded.controller.signal.aborted, false)
+    },
+)
