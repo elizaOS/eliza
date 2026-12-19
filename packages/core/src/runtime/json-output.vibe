@@ -24,6 +24,7 @@ export function parseJsonObject<T extends object>(raw: string): T | null {
   return (
     parseFirstObjectRegion<T>(candidate)
       ?? parseFirstObjectRegion<T>(repairJsonStringEscapes(candidate))
+      ?? parseFirstObjectRegion<T>(repairJsonControlWhitespace(candidate))
   )
 }
 
@@ -40,6 +41,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonControlWhitespace(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonStringEscapes(repairJsonControlWhitespace(text)),
+        extent,
+      )
   )
 }
 
@@ -185,6 +191,64 @@ export function extractJsonObjectSpans(
     start = raw.indexOf("{", end >= 0 ? end : start + 1)
   }
   return spans
+}
+
+function repairJsonControlWhitespace(raw: string): string {
+  if (!hasJsonControlWhitespace(raw)) {
+    return raw
+  }
+  let output: string | null = null
+  let inString = false
+  let escaped = false
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (inString) {
+      if (output !== null) output += char
+      if (escaped) {
+        escaped = false
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === "\"") {
+        inString = false
+      }
+      continue
+    }
+    if (char === "\"") {
+      inString = true
+      if (output !== null) output += char
+      continue
+    }
+    if (isJsonControlWhitespace(char)) {
+      if (output === null) output = raw.slice(0, index)
+      output += " "
+      continue
+    }
+    if (output !== null) output += char
+  }
+
+  return output ?? raw
+}
+
+function hasJsonControlWhitespace(raw: string): boolean {
+  return (
+    raw.includes("\u000b")
+    || raw.includes("\u000c")
+    || raw.includes("\u0085")
+    || raw.includes("\u2028")
+    || raw.includes("\u2029")
+  )
+}
+
+function isJsonControlWhitespace(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0
+  return (
+    code === 0x000b
+    || code === 0x000c
+    || code === 0x0085
+    || code === 0x2028
+    || code === 0x2029
+  )
 }
 
 function repairJsonStringEscapes(
