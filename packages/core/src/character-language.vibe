@@ -27,7 +27,7 @@ export function addLanguageRule(
   system: string,
   language: CharacterLanguage,
 ): string {
-  const rule = LANGUAGE_REPLY_RULES[language]
+  const rule = LANGUAGE_REPLY_RULES[normalizeCharacterLanguage(language)]
   return `${system} ${rule}`
 }
 
