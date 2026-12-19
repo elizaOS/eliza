@@ -80,20 +80,33 @@ async function checkDestination(held: LinkedRouteContext, destination: LinkedCal
 
 error CorruptSyncSlot { slot: string }
 
+// The lock is keyed by CalendarCache object identity: hosts sharing one
+// cache object serialize compareExchange against each other. Distinct
+// wrapper objects over the same underlying store would each get their own
+// semaphore, so hosts must share the exact cache object for the atomicity
+// guarantee (as the concurrent-select test does).
+const storageLocks = new WeakMap<CalendarCache, Semaphore.Semaphore>()
+
 effect function storageOver(cache: CalendarCache) {
   const store = try cacheKeyValueStore(cache)
+  let lock = storageLocks.get(cache)
+  if (lock === undefined) {
+    lock = Semaphore.makeUnsafe(1)
+    storageLocks.set(cache, lock)
+  }
+  const serialize = lock.withPermits(1)
   effect function readSlot(slot: string) {
     const raw = try store.get(slot)
     return raw === undefined ? null : try Effect.try({ try: (): unknown => JSON.parse(raw), catch: () => new CorruptSyncSlot({ slot }) })
   }
   const storage: CalendarLinkStorage = {
     read: (slot) => runPromise(readSlot(slot)),
-    compareExchange: (slot, expected, value) => runPromise(effect {
+    compareExchange: (slot, expected, value) => runPromise(serialize(effect {
       const now = try readSlot(slot)
       if (JSON.stringify(now) !== JSON.stringify(expected ?? null)) return { status: "conflict" as const }
       try store.set(slot, JSON.stringify(value))
       return { status: "saved" as const }
-    }),
+    })),
   }
   return storage
 }
