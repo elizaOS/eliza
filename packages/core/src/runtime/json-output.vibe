@@ -40,6 +40,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonObjectKeys(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonObjectKeys(repairJsonStringEscapes(text)),
+        extent,
+      )
   )
 }
 
@@ -285,6 +290,244 @@ function isValidJsonEscape(raw: string, index: number): boolean {
 }
 
 const HEX4_RE = /^[0-9a-fA-F]{4}$/
+
+// Models often write object keys the way JavaScript or Python would:
+// bare identifiers ({a: 1}), plain digit keys ({42: "x"}), or
+// single-quoted keys ({'a': 1}). Quote those key tokens; a token is
+// only rewritten in key position (after "{" or "," inside an object)
+// when a ":" follows it, so values, string contents, and canonical
+// JSON are copied verbatim. Non-canonical digit keys ({007: 1},
+// {1.5: 1}) stay unsalvaged: their verbatim text and their numeric
+// value name different keys.
+function repairJsonObjectKeys(raw: string): string {
+  let output = ""
+  let changed = false
+  const stack: Array<{
+    kind: "object" | "array"
+    state: "key" | "colon" | "value"
+  }> = []
+
+  let index = 0
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+    const frame = stack[stack.length - 1]
+
+    // Double-quoted strings are copied verbatim everywhere.
+    if (char === "\"") {
+      let cursor = index + 1
+      let escaped = false
+      while (cursor < raw.length) {
+        const inner = raw[cursor] ?? ""
+        if (escaped) {
+          escaped = false
+        } else if (inner === "\\") {
+          escaped = true
+        } else if (inner === "\"") {
+          cursor++
+          break
+        }
+        cursor++
+      }
+      output += raw.slice(index, cursor)
+      index = cursor
+      if (frame?.kind === "object" && frame.state === "key") {
+        frame.state = "colon"
+      }
+      continue
+    }
+
+    if (char === "{") {
+      stack.push({ kind: "object", state: "key" })
+      output += char
+      index++
+      continue
+    }
+    if (char === "[") {
+      stack.push({ kind: "array", state: "value" })
+      output += char
+      index++
+      continue
+    }
+    if (char === "}") {
+      if (frame?.kind === "object") stack.pop()
+      output += char
+      index++
+      continue
+    }
+    if (char === "]") {
+      if (frame?.kind === "array") stack.pop()
+      output += char
+      index++
+      continue
+    }
+    if (char === ":") {
+      if (frame?.kind === "object" && frame.state === "colon") {
+        frame.state = "value"
+      }
+      output += char
+      index++
+      continue
+    }
+    if (char === ",") {
+      if (frame?.kind === "object") frame.state = "key"
+      output += char
+      index++
+      continue
+    }
+
+    if (
+      frame?.kind === "object"
+      && frame.state === "key"
+      && !isJsonWhitespace(char)
+    ) {
+      if (char === "'") {
+        const key = readSingleQuotedKey(raw, index)
+        if (key && raw[skipJsonWhitespace(raw, key.end)] === ":") {
+          output += JSON.stringify(key.value)
+          index = key.end
+          frame.state = "colon"
+          changed = true
+          continue
+        }
+        if (key) {
+          // A quoted span that is not a key: copy it whole so its
+          // contents are never mistaken for a key token.
+          output += raw.slice(index, key.end)
+          index = key.end
+          continue
+        }
+      } else if (isKeyIdentifierStart(char)) {
+        let end = index + 1
+        while (end < raw.length && isKeyIdentifierChar(raw[end])) end++
+        if (raw[skipJsonWhitespace(raw, end)] === ":") {
+          output += `"${raw.slice(index, end)}"`
+          index = end
+          frame.state = "colon"
+          changed = true
+          continue
+        }
+        output += raw.slice(index, end)
+        index = end
+        continue
+      } else if (isDigitChar(char)) {
+        let end = index + 1
+        while (end < raw.length && isDigitChar(raw[end])) end++
+        const token = raw.slice(index, end)
+        const canonical = token === "0" || /^[1-9][0-9]*$/.test(token)
+        if (canonical && raw[skipJsonWhitespace(raw, end)] === ":") {
+          output += `"${token}"`
+          index = end
+          frame.state = "colon"
+          changed = true
+          continue
+        }
+        output += token
+        index = end
+        continue
+      }
+    }
+
+    output += char
+    index++
+  }
+
+  return changed ? output : raw
+}
+
+function isJsonWhitespace(char: string): boolean {
+  return char === " " || char === "\t" || char === "\n" || char === "\r"
+}
+
+function isKeyIdentifierStart(char: string): boolean {
+  return /[A-Za-z_$]/.test(char)
+}
+
+function isKeyIdentifierChar(char: string | undefined): boolean {
+  return char !== undefined && /[A-Za-z0-9_$]/.test(char)
+}
+
+function isDigitChar(char: string | undefined): boolean {
+  return char !== undefined && char >= "0" && char <= "9"
+}
+
+function skipJsonWhitespace(raw: string, from: number): number {
+  let cursor = from
+  while (cursor < raw.length && isJsonWhitespace(raw[cursor] ?? "")) {
+    cursor++
+  }
+  return cursor
+}
+
+// Decode a single-quoted key starting at raw[start] === "'". Returns
+// the decoded value and the index just past the closing quote, or
+// null when the quote is unterminated or spans a raw newline.
+function readSingleQuotedKey(
+  raw: string,
+  start: number,
+): { value: string; end: number } | null {
+  let value = ""
+  let index = start + 1
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+    if (char === "'") {
+      return { value, end: index + 1 }
+    }
+    if (char === "\n" || char === "\r") {
+      return null
+    }
+    if (char !== "\\") {
+      value += char
+      index++
+      continue
+    }
+    const next = raw[index + 1]
+    if (next === undefined) return null
+    switch (next) {
+      case "n":
+        value += "\n"
+        index += 2
+        break
+      case "r":
+        value += "\r"
+        index += 2
+        break
+      case "t":
+        value += "\t"
+        index += 2
+        break
+      case "b":
+        value += "\b"
+        index += 2
+        break
+      case "f":
+        value += "\f"
+        index += 2
+        break
+      case "v":
+        value += "\v"
+        index += 2
+        break
+      case "0":
+        value += "\0"
+        index += 2
+        break
+      case "u": {
+        const hex = raw.slice(index + 2, index + 6)
+        if (!HEX4_RE.test(hex)) return null
+        value += String.fromCharCode(parseInt(hex, 16))
+        index += 6
+        break
+      }
+      default:
+        // JavaScript semantics: \' \" \\ \/ and any other escaped
+        // char stand for the char itself.
+        value += next
+        index += 2
+        break
+    }
+  }
+  return null
+}
 
 function escapeRawJsonStringChar(char: string): string {
   switch (char) {
