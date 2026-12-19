@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { cleanViewName, studioViewOf } from "../src/page/studio.ts"
+
+it("opens a studio view however it is spelled", () => {
+  assert.strictEqual(studioViewOf(" proto\u2066types "), "prototypes")
+  assert.strictEqual(studioViewOf("comp\u2069onents"), "components")
+  assert.strictEqual(studioViewOf("sta\u206ates"), "states")
+  assert.strictEqual(studioViewOf("spec\ufe0fs"), "specs")
+  assert.strictEqual(studioViewOf("split\u200b"), "split")
+  assert.strictEqual(studioViewOf("nope"), undefined)
+  assert.strictEqual(studioViewOf(null), undefined)
+  assert.strictEqual(cleanViewName(" proto\u200btypes "), "prototypes")
+})
