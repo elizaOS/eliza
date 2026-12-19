@@ -47,6 +47,29 @@ it("rejects a dangling context without replacing the live graph", () => {
   expect(updated.skipped).toEqual(["inbox"]);
 });
 
+// spec/core/contextRegistry.md, "Story: Register an internally consistent context graph"
+it("stores context definitions canonically and hands out copies", () => {
+  const registry = new ContextRegistry([{ id: "inbox" }]);
+  const gate: { roles: ("OWNER" | "GUEST")[] } = { roles: ["OWNER"] };
+  registry.registerMany([
+    {
+      id: "draft",
+      parent: "inbox",
+      parents: ["", "inbox", "Inbox"],
+      aliases: ["Foo", "foo", " ", "bar"],
+    },
+    { id: "vault", roleGate: gate },
+  ]);
+  gate.roles.push("GUEST");
+  const draft = registry.get("draft");
+  expect(draft?.parents).toEqual([]);
+  expect(draft?.aliases).toEqual(["foo", "bar"]);
+  draft?.parents?.push("vault");
+  expect(registry.get("draft")?.parents).toEqual([]);
+  expect(registry.listAvailable(["GUEST"]).map(({ id }) => id)).not.toContain("vault");
+  expect(registry.listAvailable(["OWNER"]).map(({ id }) => id)).toContain("vault");
+});
+
 // spec/core/identityGroups.md, "Story: Merge identity groups without losing their members"
 it("preserves all members when two identity groups join", () => {
   const identities = new UnionFind(["alice", "a", "bob", "b", "carol"]);
