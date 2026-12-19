@@ -19,7 +19,11 @@ export const ptyPlugin: PtyPlugin = {
     activeRuntime = runtime
   },
   async dispose(runtime) {
-    await serviceOf(runtime, ptyServiceKey)?.stop()
+    try {
+      await serviceOf(runtime, ptyServiceKey)?.stop()
+    } finally {
+      if (activeRuntime === runtime) activeRuntime = undefined
+    }
   },
 }
 
