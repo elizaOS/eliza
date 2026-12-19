@@ -13,8 +13,10 @@ effect function managedCache(store: KeyValueStore.KeyValueStore): ManagedCacheSt
 
   effect function load(): Map<string, CalendarEvent>!CacheStoreFailed {
     const raw = try mapError(store.get(cacheKey), () => lost("The managed calendar's kept events could not be read"))
-    const rows = decodeCache(raw ?? "")
-    return new Map(Option.isSome(rows) ? Object.entries(rows.value) : [])
+    if (raw === undefined) return new Map()
+    const rows = decodeCache(raw)
+    if (Option.isNone(rows)) throw lost("The managed calendar's kept events could not be read")
+    return new Map(Object.entries(rows.value))
   }
 
   effect function keep(rows: ReadonlyMap<string, CalendarEvent>): void!CacheStoreFailed {
