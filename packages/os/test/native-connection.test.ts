@@ -1,6 +1,9 @@
 // spec/os/browser/chromium.md, "Story: Use the owned browser only with its expected identity"
 import { describe, expect, it } from "vitest";
-import { NativeConnection } from "../browser/src/native-connection.mjs";
+import {
+  NativeConnection,
+  resolveStoredProfileId,
+} from "../browser/src/native-connection.mjs";
 import { encodeNativeMessage } from "../browser/src/native-wire.mjs";
 import { BridgeError } from "../browser/src/protocol.mjs";
 
@@ -82,6 +85,17 @@ function makeConnectionHarness() {
 }
 
 describe('native connection frame validation and lifecycle guards (spec/os/browser/chromium.md, "Story: Use the owned browser only with its expected identity")', () => {
+  it("registers no blank or non-string stored profile id as the profile identity", () => {
+    const generate = () => "generated-uuid";
+    expect(resolveStoredProfileId("prof-1", generate)).toBe("prof-1");
+    expect(resolveStoredProfileId(" prof-1 ", generate)).toBe("prof-1");
+    expect(resolveStoredProfileId("", generate)).toBe("generated-uuid");
+    expect(resolveStoredProfileId("   ", generate)).toBe("generated-uuid");
+    expect(resolveStoredProfileId(42, generate)).toBe("generated-uuid");
+    expect(resolveStoredProfileId(undefined, generate)).toBe("generated-uuid");
+    expect(resolveStoredProfileId(null, generate)).toBe("generated-uuid");
+  });
+
   it("closes the transport with INVALID_REQUEST on falsy or non-object native frames instead of silently ignoring them", async () => {
     const harness = makeConnectionHarness();
     await harness.connection.connect();

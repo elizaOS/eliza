@@ -1,5 +1,10 @@
 export const NATIVE_LIVENESS_ALARM: string;
 
+export function resolveStoredProfileId(
+  stored: unknown,
+  generate?: () => string,
+): string;
+
 export interface NativeConnectionState {
   port: unknown;
   ready: boolean;

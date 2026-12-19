@@ -7,6 +7,21 @@ import {
 } from "./protocol.mjs";
 
 export const NATIVE_LIVENESS_ALARM = "native-liveness";
+
+/**
+ * The profile identity a hello registers: the stored id when it names one,
+ * otherwise a fresh id the caller persists. A blank or non-string stored
+ * value names no profile, so it must not be registered as-is or regenerated
+ * on every reconnect without ever being stored.
+ */
+export function resolveStoredProfileId(
+  stored,
+  generate = () => crypto.randomUUID(),
+) {
+  const existing = typeof stored === "string" ? stored.trim() : "";
+  return existing || generate();
+}
+
 const HANDSHAKE_TIMEOUT_MS = 30000;
 const PONG_TIMEOUT_MS = 15000;
 
