@@ -243,13 +243,67 @@ function parseUserProfile(u: RawUserV2, fallbackHandle = ""): TwitterProfile {
   }
 }
 
+function answerIdentityError(what: string): ElizaError {
+  return new ElizaError(`X ${what} answer did not name what was asked for`, {
+    code: "X_ANSWER_IDENTITY",
+  })
+}
+
+function checkAnswerRows(
+  rawList: unknown,
+  meta: unknown,
+  maxRows: number | undefined,
+  what: string,
+): readonly { readonly id?: unknown }[] {
+  if (rawList !== undefined && !Array.isArray(rawList)) throw answerIdentityError(what)
+  const rows = (rawList ?? []) as readonly { readonly id?: unknown }[]
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const id = row?.id
+    if (typeof id !== "string" || id === "" || id.trim() !== id || seen.has(id)) {
+      throw answerIdentityError(what)
+    }
+    seen.add(id)
+  }
+  if (maxRows !== undefined && rows.length > maxRows) throw answerIdentityError(what)
+  if (
+    meta !== null &&
+    typeof meta === "object" &&
+    "result_count" in meta &&
+    (meta as { readonly result_count?: unknown }).result_count !== rows.length
+  ) {
+    throw answerIdentityError(what)
+  }
+  return rows
+}
+
+function checkEngagementReceipt(
+  answer: unknown,
+  confirms: (receipt: Record<string, unknown>) => boolean,
+  what: string,
+): void {
+  const receipt =
+    answer !== null && typeof answer === "object"
+      ? (answer as { readonly data?: unknown }).data
+      : undefined
+  if (
+    receipt === null ||
+    typeof receipt !== "object" ||
+    !confirms(receipt as Record<string, unknown>)
+  ) {
+    throw answerIdentityError(what)
+  }
+}
+
 function mapTweetPage(
   rawList: unknown,
   includes: unknown,
   limit: number | undefined,
   nextToken: unknown,
+  meta?: unknown,
+  requested?: number,
 ): QueryTweetsResponse {
-  const list = Array.isArray(rawList) ? (rawList as RawTweetV2[]) : []
+  const list = checkAnswerRows(rawList, meta, requested, "tweet page") as readonly RawTweetV2[]
   const tweets = list.map((t) => parseTweetPayload(t, includes as RawIncludesV2 | undefined))
   return {
     tweets: limit !== undefined ? tweets.slice(0, limit) : tweets,
@@ -532,7 +586,14 @@ export class XApiClient {
           | RawUserV2
           | undefined)
       : (await this.runSdk((sdk) => sdk.v2.me({ "user.fields": [...USER_FIELDS_LIST] }))).data
-    if (!raw || typeof raw.id !== "string" || raw.id === "") {
+    if (
+      !raw ||
+      typeof raw.id !== "string" ||
+      raw.id === "" ||
+      typeof raw.username !== "string" ||
+      raw.username.trim() === "" ||
+      raw.username.trim() !== raw.username
+    ) {
       throw new ElizaError("X /2/users/me returned no user id", { code: "X_ME_FETCH_FAILED" })
     }
     return parseUserProfile(raw)
@@ -557,6 +618,9 @@ export class XApiClient {
             )
           ).data
       if (!raw || typeof raw.id !== "string" || raw.id === "") return null
+      if (typeof raw.username !== "string" || raw.username.toLowerCase() !== handle.toLowerCase()) {
+        return null
+      }
       return parseUserProfile(raw, handle)
     } catch (error) {
       if (extractProviderStatusChain(error) === 404) return null
@@ -572,11 +636,11 @@ export class XApiClient {
           `/2/tweets/${encodeURIComponent(id)}?${this.buildTweetQueryParams({})}`,
         )
         const data = json.data as RawTweetV2 | undefined
-        if (!data || typeof data.id !== "string") return null
+        if (!data || data.id !== id) return null
         return parseTweetPayload(data, json.includes as RawIncludesV2 | undefined)
       }
       const res = await this.runSdk((sdk) => sdk.v2.singleTweet(id, SDK_TWEET_OPTIONS))
-      if (!res.data?.id) return null
+      if (!res.data || res.data.id !== id) return null
       return mapTweetPage([res.data], res.includes, 1, undefined).tweets[0] ?? null
     } catch (error) {
       if (extractProviderStatusChain(error) === 404) return null
@@ -586,15 +650,23 @@ export class XApiClient {
 
   async getTweetsV2(ids: readonly string[]): Promise<Tweet[]> {
     if (ids.length === 0) return []
+    const asked = new Set(ids)
+    const checkBatch = (rawList: unknown): void => {
+      for (const row of checkAnswerRows(rawList, undefined, ids.length, "tweet batch")) {
+        if (!asked.has(row.id as string)) throw answerIdentityError("tweet batch")
+      }
+    }
     try {
       if (this.apiBaseUrl) {
         const json = await this.httpCall(
           "GET",
           `/2/tweets?${this.buildTweetQueryParams({ ids: ids.join(",") })}`,
         )
+        checkBatch(json.data)
         return [...mapTweetPage(json.data, json.includes, undefined, undefined).tweets]
       }
       const res = await this.runSdk((sdk) => sdk.v2.tweets([...ids], SDK_TWEET_OPTIONS))
+      checkBatch(res.data)
       return [...mapTweetPage(res.data, res.includes, undefined, undefined).tweets]
     } catch (error) {
       throw new ElizaError("Failed to fetch tweets batch", { code: "X_TWEET_FETCH_FAILED", cause: error })
@@ -616,7 +688,7 @@ export class XApiClient {
           pagination_token: cursor,
         })
         const json = await this.httpCall("GET", `/2/users/${encodeURIComponent(userId)}/tweets?${qs}`)
-        return mapTweetPage(json.data, json.includes, limit, (json.meta as Record<string, unknown> | undefined)?.next_token)
+        return mapTweetPage(json.data, json.includes, limit, (json.meta as Record<string, unknown> | undefined)?.next_token, json.meta, requested)
       }
       const res = await this.runSdk((sdk) =>
         sdk.v2.userTimeline(userId, {
@@ -626,7 +698,7 @@ export class XApiClient {
           ...(!includeReplies ? { exclude: ["replies"] } : {}),
         }),
       )
-      return mapTweetPage(res.data?.data, res.includes, limit, res.data?.meta?.next_token)
+      return mapTweetPage(res.data?.data, res.includes, limit, res.data?.meta?.next_token, res.data?.meta, requested)
     } catch (error) {
       throw new ElizaError(`Failed to fetch user timeline for ${userId}`, {
         code: "X_TIMELINE_FETCH_FAILED",
@@ -641,12 +713,17 @@ export class XApiClient {
     includeReplies = false,
   ): Promise<Tweet[]> {
     const collected: Tweet[] = []
+    const seenTweetIds = new Set<string>()
     const seenCursors = new Set<string>()
     let cursor: string | undefined = undefined
     let pageCount = 0
     while (maxTweets === undefined || collected.length < maxTweets) {
       const remaining = maxTweets === undefined ? undefined : maxTweets - collected.length
       const page = await this.fetchUserTweetsPage(userId, remaining, cursor, includeReplies)
+      for (const tweet of page.tweets) {
+        if (seenTweetIds.has(tweet.id)) throw answerIdentityError("user timeline")
+        seenTweetIds.add(tweet.id)
+      }
       collected.push(...page.tweets)
       pageCount += 1
       if (maxTweets !== undefined && collected.length >= maxTweets) {
@@ -670,7 +747,7 @@ export class XApiClient {
         "GET",
         `/2/users/${encodeURIComponent(me.id)}/timelines/reverse_chronological?${qs}`,
       )
-      return mapTweetPage(json.data, json.includes, count, (json.meta as Record<string, unknown> | undefined)?.next_token)
+      return mapTweetPage(json.data, json.includes, count, (json.meta as Record<string, unknown> | undefined)?.next_token, json.meta, requested)
     }
     const res = await this.runSdk((sdk) =>
       sdk.v2.homeTimeline({
@@ -679,7 +756,7 @@ export class XApiClient {
         ...(cursor ? { pagination_token: cursor } : {}),
       }),
     )
-    return mapTweetPage(res.data?.data, res.includes, count, res.data?.meta?.next_token)
+    return mapTweetPage(res.data?.data, res.includes, count, res.data?.meta?.next_token, res.data?.meta, requested)
   }
 
   async searchTweetsPage(
@@ -700,7 +777,7 @@ export class XApiClient {
           next_token: cursor,
         })
         const json = await this.httpCall("GET", `/2/tweets/search/recent?${qs}`)
-        return mapTweetPage(json.data, json.includes, maxTweets, (json.meta as Record<string, unknown> | undefined)?.next_token)
+        return mapTweetPage(json.data, json.includes, maxTweets, (json.meta as Record<string, unknown> | undefined)?.next_token, json.meta, requested)
       }
       const res = await this.runSdk((sdk) =>
         sdk.v2.search(query, {
@@ -711,7 +788,7 @@ export class XApiClient {
           ...(cursor ? { next_token: cursor } : {}),
         }),
       )
-      return mapTweetPage(res.data?.data, res.includes, maxTweets, res.data?.meta?.next_token)
+      return mapTweetPage(res.data?.data, res.includes, maxTweets, res.data?.meta?.next_token, res.data?.meta, requested)
     } catch (error) {
       throw new ElizaError(`X search failed for query "${query}"`, { code: "X_SEARCH_FAILED", cause: error })
     }
@@ -747,7 +824,7 @@ export class XApiClient {
         "GET",
         `/2/users/${encodeURIComponent(userId)}/${kind}?max_results=${clamped}&user.fields=id,name,username,description`,
       )
-      const raw = Array.isArray(json.data) ? (json.data as Record<string, unknown>[]) : []
+      const raw = checkAnswerRows(json.data, json.meta, clamped, kind) as readonly Record<string, unknown>[]
       return raw.map((u) => parseUserProfile(u))
     }
     const res = await this.runSdk((sdk) =>
@@ -761,6 +838,7 @@ export class XApiClient {
             "user.fields": ["id", "name", "username", "description"],
           }),
     )
+    checkAnswerRows(res.data, res.meta, clamped, kind)
     return (res.data ?? []).map((u) => parseUserProfile(u))
   }
 
@@ -780,13 +858,17 @@ export class XApiClient {
   }
 
   async followUser(sourceUserId: string, targetUserId: string): Promise<void> {
+    const confirms = (receipt: Record<string, unknown>): boolean =>
+      receipt.following === true || receipt.pending_follow === true
     if (this.apiBaseUrl) {
-      await this.httpCall("POST", `/2/users/${encodeURIComponent(sourceUserId)}/following`, {
+      const json = await this.httpCall("POST", `/2/users/${encodeURIComponent(sourceUserId)}/following`, {
         target_user_id: targetUserId,
       })
+      checkEngagementReceipt(json, confirms, "follow")
       return
     }
-    await this.runSdk((sdk) => sdk.v2.follow(sourceUserId, targetUserId))
+    const res = await this.runSdk((sdk) => sdk.v2.follow(sourceUserId, targetUserId))
+    checkEngagementReceipt(res, confirms, "follow")
   }
 
   async uploadMedia(media: MediaData): Promise<string> {
@@ -845,51 +927,62 @@ export class XApiClient {
 
   async deleteTweet(tweetId: string): Promise<void> {
     if (this.apiBaseUrl) {
-      await this.httpCall("DELETE", `/2/tweets/${encodeURIComponent(tweetId)}`)
+      const json = await this.httpCall("DELETE", `/2/tweets/${encodeURIComponent(tweetId)}`)
+      checkEngagementReceipt(json, (receipt) => receipt.deleted === true, "delete")
       return
     }
-    await this.runSdk((sdk) => sdk.v2.deleteTweet(tweetId))
+    const res = await this.runSdk((sdk) => sdk.v2.deleteTweet(tweetId))
+    checkEngagementReceipt(res, (receipt) => receipt.deleted === true, "delete")
   }
 
   async likeTweet(userId: string, tweetId: string): Promise<void> {
     if (this.apiBaseUrl) {
-      await this.httpCall("POST", `/2/users/${encodeURIComponent(userId)}/likes`, { tweet_id: tweetId })
+      const json = await this.httpCall("POST", `/2/users/${encodeURIComponent(userId)}/likes`, { tweet_id: tweetId })
+      checkEngagementReceipt(json, (receipt) => receipt.liked === true, "like")
       return
     }
-    await this.runSdk((sdk) => sdk.v2.like(userId, tweetId))
+    const res = await this.runSdk((sdk) => sdk.v2.like(userId, tweetId))
+    checkEngagementReceipt(res, (receipt) => receipt.liked === true, "like")
   }
 
   async unlikeTweet(userId: string, tweetId: string): Promise<void> {
     if (this.apiBaseUrl) {
-      await this.httpCall("DELETE", `/2/users/${encodeURIComponent(userId)}/likes/${encodeURIComponent(tweetId)}`)
+      const json = await this.httpCall("DELETE", `/2/users/${encodeURIComponent(userId)}/likes/${encodeURIComponent(tweetId)}`)
+      checkEngagementReceipt(json, (receipt) => receipt.liked === false, "unlike")
       return
     }
-    await this.runSdk((sdk) => sdk.v2.unlike(userId, tweetId))
+    const res = await this.runSdk((sdk) => sdk.v2.unlike(userId, tweetId))
+    checkEngagementReceipt(res, (receipt) => receipt.liked === false, "unlike")
   }
 
   async retweet(userId: string, tweetId: string): Promise<void> {
     if (this.apiBaseUrl) {
-      await this.httpCall("POST", `/2/users/${encodeURIComponent(userId)}/retweets`, { tweet_id: tweetId })
+      const json = await this.httpCall("POST", `/2/users/${encodeURIComponent(userId)}/retweets`, { tweet_id: tweetId })
+      checkEngagementReceipt(json, (receipt) => receipt.retweeted === true, "retweet")
       return
     }
-    await this.runSdk((sdk) => sdk.v2.retweet(userId, tweetId))
+    const res = await this.runSdk((sdk) => sdk.v2.retweet(userId, tweetId))
+    checkEngagementReceipt(res, (receipt) => receipt.retweeted === true, "retweet")
   }
 
   async unretweet(userId: string, tweetId: string): Promise<void> {
     if (this.apiBaseUrl) {
-      await this.httpCall("DELETE", `/2/users/${encodeURIComponent(userId)}/retweets/${encodeURIComponent(tweetId)}`)
+      const json = await this.httpCall("DELETE", `/2/users/${encodeURIComponent(userId)}/retweets/${encodeURIComponent(tweetId)}`)
+      checkEngagementReceipt(json, (receipt) => receipt.retweeted === false, "unretweet")
       return
     }
-    await this.runSdk((sdk) => sdk.v2.unretweet(userId, tweetId))
+    const res = await this.runSdk((sdk) => sdk.v2.unretweet(userId, tweetId))
+    checkEngagementReceipt(res, (receipt) => receipt.retweeted === false, "unretweet")
   }
 
   async getAllRetweeters(tweetId: string, maxResults = 50): Promise<Retweeter[]> {
+    const clamped = maxResultsFor(maxResults, 1)
     if (this.apiBaseUrl) {
       const json = await this.httpCall(
         "GET",
-        `/2/tweets/${encodeURIComponent(tweetId)}/retweeted_by?max_results=${maxResultsFor(maxResults, 1)}&user.fields=id,name,username,description`,
+        `/2/tweets/${encodeURIComponent(tweetId)}/retweeted_by?max_results=${clamped}&user.fields=id,name,username,description`,
       )
-      const list = Array.isArray(json.data) ? (json.data as Record<string, unknown>[]) : []
+      const list = checkAnswerRows(json.data, json.meta, clamped, "retweeters") as readonly Record<string, unknown>[]
       return list.map((u) => ({
         rest_id: String(u.id ?? ""),
         screen_name: String(u.username ?? ""),
@@ -899,9 +992,11 @@ export class XApiClient {
     }
     const res = await this.runSdk((sdk) =>
       sdk.v2.tweetRetweetedBy(tweetId, {
+        max_results: clamped,
         "user.fields": ["id", "name", "username", "description"],
       }),
     )
+    checkAnswerRows(res.data, res.meta, clamped, "retweeters")
     return (res.data ?? []).map((u) => ({
       rest_id: u.id,
       screen_name: u.username,
@@ -914,15 +1009,16 @@ export class XApiClient {
     readonly events: readonly DirectMessageEvent[]
     readonly nextToken?: string
   }> {
+    const clamped = maxResultsFor(maxResults, 1)
     if (this.apiBaseUrl) {
       const params = new URLSearchParams({
-        max_results: String(maxResultsFor(maxResults, 1)),
+        max_results: String(clamped),
         "dm_event.fields": "id,created_at,dm_conversation_id,sender_id,text,event_type,participant_ids",
         event_types: "MessageCreate",
       })
       if (paginationToken) params.set("pagination_token", paginationToken)
       const json = await this.httpCall("GET", `/2/dm_events?${params.toString()}`)
-      const events = Array.isArray(json.data) ? (json.data as DirectMessageEvent[]) : []
+      const events = checkAnswerRows(json.data, json.meta, clamped, "dm events") as readonly DirectMessageEvent[]
       const meta = (json.meta ?? {}) as Record<string, unknown>
       return {
         events,
@@ -931,7 +1027,7 @@ export class XApiClient {
     }
     const page = await this.runSdk((sdk) =>
       sdk.v2.listDmEvents({
-        max_results: maxResultsFor(maxResults, 1),
+        max_results: clamped,
         ...(paginationToken ? { pagination_token: paginationToken } : {}),
         "dm_event.fields": [
           "id",
@@ -945,6 +1041,7 @@ export class XApiClient {
         event_types: ["MessageCreate"],
       }),
     )
+    checkAnswerRows(page.events, page.meta, clamped, "dm events")
     return {
       events: page.events.map(
         (event): DirectMessageEvent => ({
