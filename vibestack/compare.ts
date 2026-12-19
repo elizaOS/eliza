@@ -48,6 +48,12 @@ export interface CompareResult {
   readonly summary: string;
 }
 
+/** Simulation budget for a comparison: the documented defaults on non-finite or non-positive options. */
+export const compareBudget = (samples: number | undefined, steps: number | undefined) => ({
+  samples: samples !== undefined && Number.isFinite(samples) && samples > 0 ? Math.max(1, Math.floor(samples)) : 2000,
+  steps: steps !== undefined && Number.isFinite(steps) && steps > 0 ? Math.max(1, Math.floor(steps)) : 20,
+});
+
 const PRIMITIVE_DAFNY: Record<string, string> = { int: "int", bool: "bool", str: "string" };
 const TRIED_QUINT: Record<string, string> = { int: "(-1).to(6)", bool: "Set(true, false)", str: 'Set("", "a", "b")' };
 
@@ -415,8 +421,7 @@ export async function compareSpecs(specAPath: string, specBPath: string, opts: C
   const cwd = opts.cwd ?? process.cwd();
   const runSim = opts.simulate ?? true;
   const runProve = opts.prove ?? true;
-  const samples = opts.samples ?? 2000;
-  const steps = opts.steps ?? 20;
+  const { samples, steps } = compareBudget(opts.samples, opts.steps);
 
   const srcA = loadSpecSource(specAPath, cwd);
   const srcB = loadSpecSource(specBPath, cwd);
