@@ -1,0 +1,63 @@
+// spec/files/scan/drafts.md, "Mutations acknowledge only the committed transaction"
+import { assert, it } from "@effect/vitest"
+import { createScanDraftStore } from "../src/documents/scan-draft.vibe"
+
+module node {
+  export const draftDb: { row: unknown } = { row: undefined }
+
+  /** @throws {never} */
+  export function installDelayedIndexedDb(): void {
+    const fake = {
+      open() {
+        const request: Record<string, unknown> = {}
+        setTimeout(() => {
+          request.result = {
+            close: () => undefined,
+            createObjectStore: () => undefined,
+            transaction: () => {
+              const tx: Record<string, unknown> = { error: null }
+              tx.abort = () => setTimeout(() => (tx.onabort as (() => void) | null)?.(), 0)
+              tx.objectStore = () => ({
+                get: () => {
+                  const getRequest: Record<string, unknown> = { result: draftDb.row }
+                  setTimeout(() => (getRequest.onsuccess as (() => void) | null)?.(), 0)
+                  return getRequest
+                },
+                put: (value: unknown) => {
+                  draftDb.row = value
+                  setTimeout(() => (tx.oncomplete as (() => void) | null)?.(), 0)
+                },
+                delete: () => {
+                  draftDb.row = undefined
+                  setTimeout(() => (tx.oncomplete as (() => void) | null)?.(), 0)
+                },
+              })
+              return tx
+            },
+          }
+          ;(request.onsuccess as (() => void) | null)?.()
+        }, 20)
+        return request
+      },
+    }
+    Object.defineProperty(globalThis, "indexedDB", { value: fake, configurable: true, writable: true })
+  }
+
+  export function waitReal(milliseconds: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, milliseconds))
+  }
+}
+import { draftDb, installDelayedIndexedDb, waitReal } from node
+
+it.effect("cancelling while the draft store is still opening preserves the prior row (spec/files/scan/drafts.md, \"Mutations acknowledge only the committed transaction\")", () => effect {
+  try Effect.try(() => {
+    installDelayedIndexedDb()
+    draftDb.row = { id: "document", revision: "rev-1", updated: 1, format: 2, pages: [{ bytes: new Uint8Array([1]).buffer, type: "image/png" }] }
+  })
+  const store = createScanDraftStore("scan-draft-abort-open")
+  const running = try fork store.deleteScanDraft("rev-1")
+  try tryPromise(() => waitReal(5))
+  try Fiber.interrupt(running)
+  try tryPromise(() => waitReal(60))
+  try Effect.try(() => assert.notStrictEqual(draftDb.row, undefined, "cancelled delete must not commit after the store opens"))
+})

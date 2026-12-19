@@ -29,6 +29,10 @@ module browser {
     signal: AbortSignal): Promise<TxAnswer> {
     signal.throwIfAborted()
     const db = await open(name)
+    if (signal.aborted) {
+      db.close()
+      signal.throwIfAborted()
+    }
     return new Promise((resolve) => {
       const tx = db.transaction("drafts", "readwrite")
       let answer: TxAnswer = { outcome: "failed" }
@@ -44,6 +48,11 @@ module browser {
       const store = tx.objectStore("drafts")
       const request = store.get("document")
       request.onsuccess = () => {
+        if (signal.aborted) {
+          answer = { ...answer, outcome: "aborted" }
+          tx.abort()
+          return
+        }
         const decision = decide(request.result)
         answer = { facts: decision.facts, row: decision.put, outcome: decision.admitted ? "committed" : "refused" }
         if (!decision.admitted) tx.abort()
