@@ -1,0 +1,93 @@
+import { assert, describe, it } from "@effect/vitest"
+import { decodeHealthConnectorPayload, screenBreakdown } from "../src/index.vibe"
+
+describe("structured health identity normalization", () => {
+  it.effect("reads the app a provider screen event names past its padding", () => effect {
+    const ownerId = "owner-1"
+    const sample = {
+      type: "HKCategoryTypeIdentifierScreenTime",
+      startDate: 1000,
+      endDate: 4000,
+      sourceId: "iphone",
+      appId: "com.example.notes",
+      classification: "foreground",
+      foreground: true,
+    }
+    const apple = try decodeHealthConnectorPayload(ownerId, "apple_health", {
+      samples: [sample],
+      records: [{ ...sample, appId: " com.example.notes ", classification: " foreground " }],
+    })
+    assert.strictEqual(apple.screenEvents.length, 1)
+    assert.strictEqual(apple.screenEvents[0]?.appId, "com.example.notes")
+    assert.strictEqual(apple.screenEvents[0]?.classification, "foreground")
+    const appleBreakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, apple.screenEvents)
+    assert.strictEqual(appleBreakdown.signalCounts.ForegroundUse, 1)
+    assert.strictEqual(appleBreakdown.activeMs, 3000)
+    assert.strictEqual(appleBreakdown.activeObservations.length, 1)
+
+    const point = {
+      startTimeMillis: 1000,
+      endTimeMillis: 4000,
+      dataTypeName: "com.example.screen",
+      value: [{ stringVal: "foreground" }],
+    }
+    const googleFit = try decodeHealthConnectorPayload(ownerId, "google_fit", {
+      dataset: [{ dataSourceId: "derived:screen", point: [point, { ...point, value: [{ stringVal: " foreground " }] }] }],
+    })
+    assert.strictEqual(googleFit.screenEvents.length, 1)
+    assert.strictEqual(googleFit.screenEvents[0]?.classification, "foreground")
+    const googleFitBreakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, googleFit.screenEvents)
+    assert.strictEqual(googleFitBreakdown.signalCounts.ForegroundUse, 1)
+    assert.strictEqual(googleFitBreakdown.activeMs, 3000)
+  })
+
+  it.effect("reads the package a Health Connect screen event names past a blank app id", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "health_connect", {
+      screenEvents: [{
+        startTime: 1000,
+        endTime: 4000,
+        sourceId: "pixel",
+        appId: "  ",
+        packageName: "com.android.systemui.keyguard",
+        foreground: true,
+      }],
+    })
+    assert.strictEqual(batch.screenEvents.length, 1)
+    assert.strictEqual(batch.screenEvents[0]?.appId, "com.android.systemui.keyguard")
+    assert.strictEqual(batch.observations.length, 0)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.DeviceLocked, 1)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 0)
+    assert.strictEqual(breakdown.activeMs, 0)
+    assert.strictEqual(breakdown.excludedCount, 1)
+  })
+
+  it.effect("leaves exact and distinct app identities as they were", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "apple_health", {
+      samples: [
+        { type: "screen", startDate: 1000, endDate: 4000, sourceId: "iphone", appId: "com.example.notes", foreground: true },
+        { type: "screen", startDate: 1000, endDate: 4000, sourceId: "iphone", appId: "com.example.editor", foreground: true },
+        { type: "screen", startDate: 5000, endDate: 6000, sourceId: "iphone", appId: "com.example.notes", deviceLocked: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 3)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 2)
+    assert.strictEqual(breakdown.signalCounts.DeviceLocked, 1)
+    assert.strictEqual(breakdown.activeMs, 3000)
+    assert.strictEqual(breakdown.activeObservations.length, 2)
+
+    const android = try decodeHealthConnectorPayload(ownerId, "health_connect", {
+      screenEvents: [
+        { startTime: 1000, endTime: 4000, sourceId: "pixel", appId: "", foreground: true },
+        { startTime: 5000, endTime: 6000, sourceId: "pixel", packageName: "com.example.notes", foreground: true },
+      ],
+    })
+    assert.strictEqual(android.screenEvents.length, 2)
+    const androidBreakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, android.screenEvents)
+    assert.strictEqual(androidBreakdown.signalCounts.ForegroundUse, 2)
+    assert.strictEqual(androidBreakdown.activeMs, 4000)
+  })
+})
