@@ -4,11 +4,54 @@ import { logger } from "./logger.vibe"
 
 import type { Plugin } from "./types/plugin.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function pluginText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const PLUGIN_FIELDS = new Set(["name", "dependencies", "testDependencies"])
+
+export function pluginValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && PLUGIN_FIELDS.has(field) ? pluginText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(pluginValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = pluginText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: pluginValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
+export function pluginName(value: unknown): string {
+  return typeof value === "string" ? pluginText(value) : ""
+}
+
 export interface PluginResolver {
   resolve(pluginName: string): Promise<Plugin | null>
 }
 
 export function isValidPluginShape(obj: unknown): obj is Plugin {
+  // A type predicate certifies the object as-is: a shape that only appears
+  // after spelling canonicalisation is not a shape the caller can read.
   if (!obj || typeof obj !== "object") {
     return false
   }
@@ -88,6 +131,7 @@ export function validatePlugin(plugin: unknown): {
 }
 
 export function normalizePluginName(pluginName: string): string {
+  pluginName = pluginText(pluginName)
   const scopedMatch = pluginName.match(/^@[^/]+\/plugin-(.+)$/)
   if (scopedMatch) {
     return scopedMatch[1]
@@ -99,6 +143,14 @@ export function resolvePluginDependencies(
   availablePlugins: Map<string, Plugin>,
   isTestMode: boolean = false,
 ): Plugin[] {
+  availablePlugins = new Map([...availablePlugins.entries()].map(([key, plugin]) => [pluginText(key), {
+    // Only name/dependency spelling is canonicalised, in a shallow copy;
+    // config, providers, services and every other field stay by reference.
+    ...plugin,
+    name: pluginText(plugin.name),
+    ...(plugin.dependencies === undefined ? {} : { dependencies: plugin.dependencies.map((dep) => pluginText(dep)) }),
+    ...(plugin.testDependencies === undefined ? {} : { testDependencies: plugin.testDependencies.map((dep) => pluginText(dep)) }),
+  } as Plugin]))
   const resolutionOrder: string[] = []
   const visited = new Set<string>()
   const visiting = new Set<string>()
@@ -119,6 +171,7 @@ export function resolvePluginDependencies(
   }
 
   function visit(pluginName: string) {
+    pluginName = pluginText(pluginName)
     const plugin = lookupMap.get(pluginName)
 
     if (!plugin) {
