@@ -1,6 +1,7 @@
 // spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
 import { reservedFor } from "../gen/cloud__shared__metering.effect.vibe"
 import { claimDue, stepDeletion, sweepDeletions } from "../src/identity/deletion.vibe"
+import { googleCalendarFeed, googleGmailTriage } from "../src/google-read.vibe"
 import { requestDigest } from "../src/shared/dispatch-once.vibe"
 import { deletionProviders, workerRefreshCipher } from "./support/fakes/deletion.ts"
 import { acquire, create, elapse, initial as noClaim } from "../gen/core__sessions.ts"
@@ -3527,6 +3528,16 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
       accountId: Schema.String, historyId: Schema.NullOr(Schema.String), bodyTextAvailable: Schema.Boolean, message: managedCard,
     }))(read.body)
     const unknownFolder = try gmail("/triage?folder=archive")
+    const longToken = "t".repeat(2048)
+    const seenTokens: Array<string | null> = []
+    const pagingApi = effect (url: string) => {
+      seenTokens.push(new URL(url).searchParams.get("pageToken"))
+      return url.includes("/profile") ? { historyId: "1004" } : url.includes("/events?") ? { items: [] } : { messages: [] }
+    }
+    try googleGmailTriage(pagingApi, new URL(`https://cloud.example/gmail/triage?pageToken=${longToken}`), "2026-12-18T00:00:00.000Z", "owner@example.com")
+    try googleCalendarFeed(pagingApi, new URL(`https://cloud.example/calendar/feed?timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-02T00:00:00Z&pageToken=${longToken}`), "2026-12-18T00:00:00.000Z")
+    const oversizedToken = try outcomeTag(googleGmailTriage(pagingApi, new URL(`https://cloud.example/gmail/triage?pageToken=${"t".repeat(4097)}`), "2026-12-18T00:00:00.000Z", "owner@example.com"))
+    const emptyToken = try outcomeTag(googleCalendarFeed(pagingApi, new URL("https://cloud.example/calendar/feed?timeMin=2026-12-01T00:00:00Z&timeMax=2026-12-02T00:00:00Z&pageToken="), "2026-12-18T00:00:00.000Z"))
     const managedResponses = {
       pages: [page1.status, page2.status, firstPage.accountId, nextPage.accountId, firstPage.folder, firstPage.q,
         firstPage.nextPageToken !== null, nextPage.nextPageToken, [...firstPage.messages, ...nextPage.messages].map(({ externalId }) => externalId).sort()],
@@ -3534,6 +3545,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
       search: [managedSearch.accountId, managedSearch.q, managedSearch.messages.map(({ externalId }) => externalId)],
       preview: [managedPreview.accountId, managedPreview.message.externalId, managedPreview.historyId, managedPreview.bodyTextAvailable],
       invalid: errorOf(unknownFolder),
+      longPaging: [seenTokens, oversizedToken, emptyToken],
     }
     const decoded = try promise(() => readMailThroughClient(cloud.url, token, "msg-direct"))
     const client = try sync(() => createCloudClient({ baseUrl: cloud.url, credential: () => token }))
@@ -3692,6 +3704,7 @@ describe("WP8 Managed Google (spec/cloud/services/google/connection.md, \"Story:
           search: [owner.userId, "plan", ["msg-direct"]],
           preview: [owner.userId, "msg-direct", "1001", true],
           invalid: [400, "invalid_request"],
+          longPaging: [[null, "t".repeat(2048), "t".repeat(2048)], "GoogleReadInput", "GoogleReadInput"],
         },
         read: [200, "msg-direct", ["conn-mail@example.com"], "Please review the plan.", null, "none", [{ partId: "1", name: "plan.pdf", mimeType: "application/pdf", size: pdf.length, supported: true }],
           "mx.google.com; dkim=pass header.i=@example.org; dmarc=pass header.from=example.org"],

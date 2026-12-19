@@ -326,9 +326,12 @@ export effect function googleGmailAttachment<E, R>(api: GoogleReadApi<E, R>, sel
   return { messageId, partId, historyId, name: descriptor.name, mimeType: descriptor.mimeType, size: descriptor.size, bytes }
 }
 
-function paging(params: URLSearchParams, target: URLSearchParams) {
+const validPageToken = (token: string) => token.length > 0 && token.length <= 4096 && !/[\r\n\0]/.test(token)
+
+effect function paging(params: URLSearchParams, target: URLSearchParams) {
   const cursor = params.get("pageToken")
-  if (cursor && cursor.length <= 1024) target.set("pageToken", cursor)
+  if (cursor !== null && !validPageToken(cursor)) throw new GoogleReadInput()
+  if (cursor !== null) target.set("pageToken", cursor)
 }
 
 const folderLabels = new Map([["inbox", "INBOX"], ["sent", "SENT"], ["drafts", "DRAFT"], ["trash", "TRASH"]])
@@ -353,8 +356,10 @@ export effect function gmailTriageInput(params: URLSearchParams) {
   const label = folderLabels.get(folder)
   const search = params.get("q") ?? ""
   const counts = params.get("counts")
+  const pageToken = params.get("pageToken")
   if (!label || limit === null ||
-      search.length > 512 || hasControlCharacter(search) || (counts !== null && counts !== "1")) throw new GoogleReadInput()
+      search.length > 512 || hasControlCharacter(search) || (counts !== null && counts !== "1") ||
+      (pageToken !== null && !validPageToken(pageToken))) throw new GoogleReadInput()
   return { limit, folder, label, q: search.trim(), counts: counts === "1" }
 }
 
@@ -364,7 +369,7 @@ export effect function googleGmailTriage<E, R>(api: GoogleReadApi<E, R>, url: UR
   const query = new URLSearchParams({ maxResults: String(limit), labelIds: label, fields: "messages/id,nextPageToken" })
   if (label === "TRASH") query.set("includeSpamTrash", "true")
   if (q !== "") query.set("q", q)
-  paging(url.searchParams, query)
+  try paging(url.searchParams, query)
   const raw = try api(gmail + "/messages?" + query)
   const result = Schema.decodeUnknownOption(MessageList)(raw)
   if (Option.isNone(result) || (result.value.messages?.length ?? 0) > limit) throw new GoogleMailboxResponse()
@@ -382,7 +387,6 @@ export effect function googleGmailTriage<E, R>(api: GoogleReadApi<E, R>, url: UR
 }
 
 const trashQuery = /(?:^|[\s({])in:(?:spam|trash|anywhere)(?=[\s)}]|$)/i
-const validSearchToken = (token: string) => token.length > 0 && token.length <= 4096 && !/[\r\n\0]/.test(token)
 
 interface GmailSearchInput {
   readonly query: string
@@ -396,7 +400,7 @@ export effect function gmailSearchInput(url: URL): GmailSearchInput!GoogleReadIn
   const limit = mailListCount("SearchList", url.searchParams.get("maxResults"))
   const pageToken = url.searchParams.get("pageToken") ?? undefined
   if (query === "" || query.length > 2048 || limit === null ||
-      (pageToken !== undefined && !validSearchToken(pageToken))) throw new GoogleReadInput()
+      (pageToken !== undefined && !validPageToken(pageToken))) throw new GoogleReadInput()
   return { query, limit, pageToken }
 }
 
@@ -415,7 +419,7 @@ export effect function googleGmailSearch<E, R>(api: GoogleReadApi<E, R>, search:
   if (Option.isNone(page)) throw new GoogleMailboxResponse()
   const { messages: listed = [], nextPageToken } = page.value
   if (listed.length > search.limit || listed.some(({ id }) => !attachments.test(id)) ||
-      (nextPageToken !== undefined && !validSearchToken(nextPageToken))) throw new GoogleMailboxResponse()
+      (nextPageToken !== undefined && !validPageToken(nextPageToken))) throw new GoogleMailboxResponse()
   const answer = searchOutcome(searchContinuation(search.pageToken), searchContinuation(nextPageToken), mailboxRevision)
   if (answer.tag === "SearchRefused") throw new GoogleMailboxResponse()
   const messages = Effect.forEach(listed, effect (entry) => {
@@ -506,7 +510,7 @@ export effect function googleCalendarFeed<E, R>(api: GoogleReadApi<E, R>, url: U
   const duration = latest - earliest
   if (!(duration > 0 && duration <= 95 * 24 * 60 * 60 * 1000)) throw new GoogleReadInput()
   const query = new URLSearchParams({ timeMin, timeMax, maxResults: "250", singleEvents: "true", orderBy: "startTime" })
-  paging(url.searchParams, query)
+  try paging(url.searchParams, query)
   const raw = try api(calendar + "/primary/events?" + query)
   const result = Schema.decodeUnknownOption(CalendarList)(raw)
   if (Option.isNone(result)) throw new GoogleReadResponse()
