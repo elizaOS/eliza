@@ -511,11 +511,13 @@ export function normalizeRepositoryInput(raw: string): { readonly owner: string;
   const cleaned = raw.trim().replace(/\.git$/u, "").replace(/\/+$/u, "")
   const direct = cleaned.match(/^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u)
   if (direct) {
+    if (direct[1] === "." || direct[1] === ".." || direct[2] === "." || direct[2] === "..") return undefined
     return { owner: direct[1], repo: direct[2], url: `https://github.com/${direct[1]}/${direct[2]}` }
   }
-  const hosted = cleaned.match(/^https?:\/\/(github\.com|gitlab\.com|bitbucket\.org)\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u)
+  const hosted = cleaned.match(/^https?:\/\/(github\.com|gitlab\.com|bitbucket\.org)\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/iu)
   if (hosted) {
-    return { owner: hosted[2], repo: hosted[3], url: `https://${hosted[1]}/${hosted[2]}/${hosted[3]}` }
+    if (hosted[2] === "." || hosted[2] === ".." || hosted[3] === "." || hosted[3] === "..") return undefined
+    return { owner: hosted[2], repo: hosted[3], url: `https://${hosted[1]!.toLowerCase()}/${hosted[2]}/${hosted[3]}` }
   }
   return undefined
 }
