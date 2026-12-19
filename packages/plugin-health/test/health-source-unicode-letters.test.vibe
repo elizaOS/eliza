@@ -1,0 +1,25 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { decodeAppleHealthPayload } from "../src/index.vibe"
+
+it.effect("keeps health sources named in non-ASCII letters distinct (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+  const startDate = Date.UTC(2026, 2, 10, 0, 0, 0)
+  const endDate = Date.UTC(2026, 2, 10, 8, 0, 0)
+  const sample = (sourceName: string) => ({
+    type: "HKCategoryTypeIdentifierSleepAnalysis",
+    value: "asleepCore",
+    startDate,
+    endDate,
+    sourceName,
+  })
+  const decoded = try decodeAppleHealthPayload("owner-1", {
+    samples: [sample("健康手表"), sample("睡眠监测"), sample("Café Watch")],
+  })
+  try Effect.try(() => {
+    assert.strictEqual(decoded.observations.length, 3)
+    assert.deepStrictEqual(
+      decoded.observations.map((item) => item.sourceId),
+      ["apple-health:健康手表", "apple-health:睡眠监测", "apple-health:café-watch"],
+    )
+  })
+})
