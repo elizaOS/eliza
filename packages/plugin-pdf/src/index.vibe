@@ -299,6 +299,10 @@ export class PdfReadSession {
     })
   }
 
+  // Extracts on one session run one at a time, in call order. A queued extract
+  // observes its abort signal only once it reaches the head of the queue, and
+  // dispose() drains the queue before tearing the runtime down: disposing a
+  // session with a hung extract waits for that extract instead of abandoning it.
   extract(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode): Promise<PdfDocumentExtraction> {
     const run = this.#extractTail.then(() =>
       this.#runtime.runPromise(extractPdfOnMachine(runtime, bytes, { ...options }, mode), { signal: options.signal }))
