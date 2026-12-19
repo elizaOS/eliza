@@ -4,6 +4,7 @@ import { scheduledTasksServiceType, showsApp, type AgentModule, type AgentPlugin
 import { defineAction, defineProvider, notificationServiceKey, serviceContractKey, serviceOf, type Action, type IAgentRuntime, type Provider } from "@elizaos/core"
 import { remindersContext, remindersRoutePrefix, type ReminderItem } from "@elizaos/plugin-reminders-client"
 import { civilDateIn, civilToEpochMs, completeItem, createItem, createList, deleteItem, isWeekend, listColorOf, listIconOf, priorityOf, recurrenceOf, restoreItem, updateList } from "./document.vibe"
+import { readRemovalMode } from "./choice-words.vibe"
 import { detachCompletedTask, followTask, patchItem, reconcile, remindersBook, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
 import { remindersManage, remindersSummaryProvider } from "../gen/reminders__lists.effect.vibe"
 import {
@@ -258,8 +259,8 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
       const list = try book.store.change((document, now) => updateList(document, now, idOf(input), { name: text(body, "name"), color: listColorOf(body.color), icon: listIconOf(body.icon) }))
       return list === undefined ? missing("reminder_list_not_found") : try withSnapshot(book, 200, { list })
     }) },
-    { method: "DELETE", path: `${lists}/{id}`, query: [{ key: "mode", accepts: { kind: "pattern", pattern: "reassign|cascade" } }], handler: (input) => answer(book, effect {
-      const removal = input.query.get("mode") === "cascade" || text(bodyOf(input), "mode") === "cascade" ? "cascade" : "reassign"
+    { method: "DELETE", path: `${lists}/{id}`, query: [{ key: "mode", accepts: { kind: "any" } }], handler: (input) => answer(book, effect {
+      const removal = readRemovalMode(input.query.get("mode")) === "cascade" || readRemovalMode(text(bodyOf(input), "mode")) === "cascade" ? "cascade" : "reassign"
       const { removed, followed } = try deleteListFollowing(book, idOf(input), removal)
       if (!followed) return conflict("scheduled_task_kept")
       return removed === undefined ? missing("reminder_list_not_found") : try withSnapshot(book, 200, { list: removed })
