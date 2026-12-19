@@ -124,7 +124,8 @@ const SDK_TWEET_OPTIONS = {
 }
 
 export function fullTweetText(tweet: Pick<RawTweetV2, "text" | "note_tweet">): string {
-  return tweet.note_tweet?.text ?? tweet.text ?? ""
+  const note = tweet.note_tweet?.text
+  return note !== undefined && note.trim() !== "" ? note : tweet.text ?? ""
 }
 
 export function parseTweetPayload(tweetV2: RawTweetV2, includes?: RawIncludesV2): Tweet {
@@ -133,9 +134,13 @@ export function parseTweetPayload(tweetV2: RawTweetV2, includes?: RawIncludesV2)
   const photos: Photo[] = []
   const videos: Video[] = []
   if (mediaKeys.length > 0 && includes?.media) {
-    const keySet = new Set(mediaKeys)
+    const mediaByKey = new Map<string, (typeof includes.media)[number]>()
     for (const item of includes.media) {
-      if (!keySet.has(item.media_key)) continue
+      if (!mediaByKey.has(item.media_key)) mediaByKey.set(item.media_key, item)
+    }
+    for (const key of new Set(mediaKeys)) {
+      const item = mediaByKey.get(key)
+      if (item === undefined) continue
       if (item.type === "photo" && item.url) {
         photos.push({
           id: item.media_key,
@@ -184,10 +189,7 @@ export function parseTweetPayload(tweetV2: RawTweetV2, includes?: RawIncludesV2)
     username: user?.username ?? "",
     name: user?.name ?? "",
     conversationId: tweetV2.conversation_id,
-    timestamp:
-      tweetV2.created_at !== undefined
-        ? parseIsoTimestampSec(tweetV2.created_at)
-        : Date.now() / 1000,
+    timestamp: parseIsoTimestampSec(tweetV2.created_at) ?? Date.now() / 1000,
     permanentUrl: `https://twitter.com/i/status/${tweetV2.id}`,
     hashtags: tweetV2.entities?.hashtags?.map((h) => h.tag) ?? [],
     mentions: (tweetV2.entities?.mentions ?? []).map((m) => ({
