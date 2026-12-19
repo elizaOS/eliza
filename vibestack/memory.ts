@@ -285,7 +285,7 @@ export interface Asking { readonly estimate: number; readonly chain: readonly nu
 export const STALE_WAITER_MS = 10_000;
 
 /** Pure. The margin kept free at a level: a twentieth of its limit, at least half a gigabyte. */
-export const marginAt = (limit: number) => Math.max(512 * 1024 ** 2, limit * 0.05);
+export const marginAt = (limit: number) => Math.max(512 * 1024 ** 2, Number.isFinite(limit) && limit > 0 ? limit * 0.05 : 0);
 
 /**
  * Pure. Whether `me` may start now, beside `leases` (mine among them or not), given what each of my limiting cgroup
@@ -326,7 +326,7 @@ export function admitsNow(me: Asking, leases: readonly (LeaseRecord & { file: st
 }
 
 /** Pure. How long a waiting lease sleeps before asking again: longer the more wait, so many waiters do not crowd /proc and the lease files. */
-export const pollDelay = (waiting: number) => Math.min(5_000, 500 + 50 * waiting);
+export const pollDelay = (waiting: number) => (Number.isNaN(waiting) || waiting <= 0 ? 500 : Math.min(5_000, 500 + 50 * waiting));
 
 interface Domain { readonly levels: readonly Level[]; readonly leases: string; readonly peaks: string }
 
