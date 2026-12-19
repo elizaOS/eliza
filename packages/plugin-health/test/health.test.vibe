@@ -260,7 +260,13 @@ describe("Health connectors, interval summaries, and screen-time classification 
       { subjectId: ownerId, sourceId: "ios", fromMs: 9000, untilMs: 10_000, appId: "com.example.unknown" },
     ])
 
+    const paddedBreakdown = screenBreakdown(` ${ownerId} `, window, [
+      { subjectId: ` ${ownerId} `, sourceId: "ios", fromMs: 1000, untilMs: 3000, appId: "com.example.notes", foreground: true },
+    ])
+
     try Effect.try(() => {
+      assert.strictEqual(paddedBreakdown.ownerId, ownerId)
+      assert.strictEqual(paddedBreakdown.activeMs, 2000)
       assert.strictEqual(classified.iosLock, "DeviceLocked")
       assert.strictEqual(classified.androidKeyguard, "DeviceLocked")
       assert.strictEqual(classified.macosLogin, "DeviceLocked")
