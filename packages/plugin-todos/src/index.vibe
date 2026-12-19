@@ -48,8 +48,17 @@ const statusMarks: Readonly<Record<TodoStatus, string>> = {
   TodoCancelled: "[-]",
 }
 
+function copyTodos(state: Todos): Todos {
+  return {
+    ...state,
+    todos: state.todos.map((todo) => ({ ...todo })),
+    mutations: state.mutations.map((mutation) => ({ key: mutation.key, request: { ...mutation.request } })),
+    previewIds: [...state.previewIds],
+  }
+}
+
 function toViewRows(ownerId: string, state: Todos): TodoViewRow[] {
-  return state.todos.map((value) => ({ listOwner: ownerId, value }))
+  return state.todos.map((value) => ({ listOwner: ownerId, value: { ...value } }))
 }
 
 export function renderTodos(todos: readonly Todo[], includeClosed: boolean): string {
@@ -82,7 +91,7 @@ export function nearMissTodos(list: Todos, target: string): readonly Todo[] {
 }
 
 export function makeMemoryTodoStore(seed: Readonly<Record<string, Todos>> = {}): TodoStore.Shape {
-  const states = new Map<string, Todos>(Object.entries(seed))
+  const states = new Map<string, Todos>(Object.entries(seed).map(([ownerId, state]) => [ownerId, copyTodos(state)] as const))
   const get = (ownerId: string): Todos => states.get(ownerId) ?? initial
   return {
     effect list(ownerId: string) {
@@ -92,7 +101,7 @@ export function makeMemoryTodoStore(seed: Readonly<Record<string, Todos>> = {}):
       return findOwnerTodo(toViewRows(ownerId, get(ownerId)), ownerId, todoId)
     },
     effect loadState(ownerId: string) {
-      return get(ownerId)
+      return copyTodos(get(ownerId))
     },
     effect mutate(ownerId: string, event: Event) {
       const current = get(ownerId)
@@ -100,7 +109,7 @@ export function makeMemoryTodoStore(seed: Readonly<Record<string, Todos>> = {}):
         throw new TodoMutationRejected({ ownerId, reason: `Todo mutation refused: ${event.type}` })
       }
       states.set(ownerId, next)
-      return next
+      return copyTodos(next)
     },
   }
 }
@@ -122,7 +131,7 @@ export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "el
     if (raw === undefined) return initial
     const decoded = decodeTodos(raw)
     if (Option.isNone(decoded)) throw new TodoStoreUnavailable({ reason: "Stored todos state failed schema validation" })
-    return decoded.value
+    return copyTodos(decoded.value)
   }
 
   return {
@@ -144,7 +153,7 @@ export function makeDatabaseTodoStore(adapter: TodoCacheAdapter, keyPrefix = "el
         try: () => adapter.setCaches([{ key: `${keyPrefix}${ownerId}`, value: next }]),
         catch: () => new TodoStoreUnavailable({ reason: "Failed to persist todos to database cache" }),
       })
-      return next
+      return copyTodos(next)
     },
   }
 }

@@ -10,6 +10,7 @@ import {
   listTodos,
   makeDatabaseTodoStore,
   makeDatabaseTodoStoreLayer,
+  makeMemoryTodoStore,
   makeMemoryTodoStoreLayer,
   normalizeTodoText,
   previewClearTodos,
@@ -203,5 +204,24 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("buy milk."), normalizeTodoText("Buy milk"))
     assert.strictEqual(normalizeTodoText("#1 task"), normalizeTodoText("1 task"))
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
+  })
+})
+
+it.effect(`Hand out copies of to-do state so a caller cannot rewrite the stored list (spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status")`, effect () => {
+  const store = makeMemoryTodoStore()
+  const created = try store.mutate("owner-a", { type: "createTodo", key: "k1", content: "Buy milk", affirmed: false })
+  try Effect.try(() => {
+    created.todos[0].content = "Rewritten by caller"
+    created.todos.push({ todoId: 99, content: "Injected", todoStatus: "TodoPending", completedAt: 0 })
+    created.mutations.length = 0
+  })
+  const rows = try store.list("owner-a")
+  try Effect.try(() => { if (rows[0]) rows[0].value.content = "Rewritten through a row" })
+  const loaded = try store.loadState("owner-a")
+  const replayed = try store.mutate("owner-a", { type: "createTodo", key: "k1", content: "Buy milk", affirmed: false })
+  try Effect.try(() => {
+    assert.deepStrictEqual(loaded.todos.map((todo) => todo.content), ["Buy milk"])
+    assert.strictEqual(loaded.mutations.length, 1)
+    assert.deepStrictEqual(replayed.todos.map((todo) => todo.content), ["Buy milk"])
   })
 })
