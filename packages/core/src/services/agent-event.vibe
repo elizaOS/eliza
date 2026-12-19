@@ -115,7 +115,8 @@ export class AgentEventService extends Service {
   }
 
   getRunContext(runId: string): AgentRunContext | undefined {
-    return this.runContextById.get(runId)
+    const context = this.runContextById.get(runId)
+    return context ? { ...context } : undefined
   }
 
   clearRunContext(runId: string): void {
@@ -145,7 +146,7 @@ export class AgentEventService extends Service {
     }
     for (const listener of this.eventListeners.keys()) {
       try {
-        listener(enriched)
+        listener({ ...enriched })
       } catch (error) {
         errors.push(error)
       }
@@ -193,12 +194,12 @@ export class AgentEventService extends Service {
       indicatorType: event.indicatorType ?? resolveHeartbeatIndicator(event.status),
     }
 
-    this.lastHeartbeat = enriched
+    this.lastHeartbeat = { ...enriched }
 
     let heartbeatErrors = 0
     for (const listener of this.heartbeatListeners.keys()) {
       try {
-        listener(enriched)
+        listener({ ...enriched })
       } catch (error) {
         heartbeatErrors++
         this.runtime.reportError("AgentEventService.heartbeatListener", error, {
@@ -224,7 +225,7 @@ export class AgentEventService extends Service {
   }
 
   getLastHeartbeat(): HeartbeatEventPayload | null {
-    return this.lastHeartbeat
+    return this.lastHeartbeat ? { ...this.lastHeartbeat } : null
   }
 
   getCurrentSeq(runId: string): number {
