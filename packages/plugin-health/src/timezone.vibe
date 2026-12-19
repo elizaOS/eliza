@@ -72,7 +72,7 @@ function formatCivilDay(year: number, month: number, day: number): string {
 }
 
 function parseCivilDay(day: string): { readonly year: number; readonly month: number; readonly day: number } | undefined {
-  const matched = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day.trim())
+  const matched = /^(\d{4,})-(\d{2})-(\d{2})$/.exec(day.trim())
   if (matched === null) return undefined
   const year = Number.parseInt(matched[1], 10)
   const month = Number.parseInt(matched[2], 10)
