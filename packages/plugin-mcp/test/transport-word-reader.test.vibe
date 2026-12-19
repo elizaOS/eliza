@@ -1,0 +1,65 @@
+// spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, describe, it } from "@effect/vitest"
+import { parseMcpServersSetting, readMcpTransport } from "../src/service.vibe"
+
+describe("One reader for the transport a server config names, however it is spelled", () => {
+  it("reads the canonical transport names", () => {
+    assert.strictEqual(readMcpTransport("StdioTransport"), "StdioTransport")
+    assert.strictEqual(readMcpTransport("HttpTransport"), "HttpTransport")
+  })
+
+  it("reads the type words other MCP configs write", () => {
+    assert.strictEqual(readMcpTransport("stdio"), "StdioTransport")
+    assert.strictEqual(readMcpTransport("http"), "HttpTransport")
+    assert.strictEqual(readMcpTransport("streamable-http"), "HttpTransport")
+  })
+
+  it("reads the plain names for each transport", () => {
+    assert.strictEqual(readMcpTransport("STDIO"), "StdioTransport")
+    assert.strictEqual(readMcpTransport("standard io"), "StdioTransport")
+    assert.strictEqual(readMcpTransport("standard input/output"), "StdioTransport")
+    assert.strictEqual(readMcpTransport("HTTP"), "HttpTransport")
+    assert.strictEqual(readMcpTransport("https"), "HttpTransport")
+    assert.strictEqual(readMcpTransport("streamable http"), "HttpTransport")
+    assert.strictEqual(readMcpTransport("streamableHttp"), "HttpTransport")
+  })
+
+  it("folds padding, separators, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readMcpTransport(" stdio "), "StdioTransport")
+    assert.strictEqual(readMcpTransport("stdio_transport"), "StdioTransport")
+    assert.strictEqual(readMcpTransport("stdio."), "StdioTransport")
+    assert.strictEqual(readMcpTransport("ｓｔｄｉｏ"), "StdioTransport")
+    assert.strictEqual(readMcpTransport("streamable_http"), "HttpTransport")
+  })
+
+  it("names no transport this plugin cannot run", () => {
+    assert.strictEqual(readMcpTransport("sse"), undefined)
+    assert.strictEqual(readMcpTransport("websocket"), undefined)
+    assert.strictEqual(readMcpTransport("grpc"), undefined)
+    assert.strictEqual(readMcpTransport("constructor"), undefined)
+    assert.strictEqual(readMcpTransport("std\u200bio"), undefined)
+    assert.strictEqual(readMcpTransport(""), undefined)
+    assert.strictEqual(readMcpTransport(undefined), undefined)
+    assert.strictEqual(readMcpTransport(42), undefined)
+  })
+
+  it("keeps a server whose transport is spelled plainly", () => {
+    const servers = parseMcpServersSetting({
+      local: { type: "STDIO", command: "node", args: ["server.js"] },
+      remote: { type: "streamable http", url: "https://mcp.example.com/rpc" },
+      legacy: { type: "sse", url: "https://mcp.example.com/sse" },
+    })
+    assert.strictEqual(servers.local?.transport, "StdioTransport")
+    assert.strictEqual(servers.remote?.transport, "HttpTransport")
+    assert.strictEqual(servers.legacy, undefined)
+  })
+
+  it("lets the transport field name it before the type field", () => {
+    const servers = parseMcpServersSetting({
+      both: { transport: "HttpTransport", type: "stdio", url: "https://mcp.example.com/rpc" },
+      fallback: { transport: "unknown", type: "stdio", command: "node" },
+    })
+    assert.strictEqual(servers.both?.transport, "HttpTransport")
+    assert.strictEqual(servers.fallback?.transport, "StdioTransport")
+  })
+})
