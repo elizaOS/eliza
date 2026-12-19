@@ -1,0 +1,44 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import type { Service, ServiceTypeName, UUID } from "@elizaos/core"
+import { MeetingEventEmitter } from "../src/events.vibe"
+import { MeetingTranscriptWriter, type MeetingTranscriptRuntime, type StartMeetingTranscriptInput } from "../src/transcript-writer.vibe"
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+it("a wall-clock step backwards delays transcript events and writes by at most one throttle interval (spec/meetings/sessions.md)", async () => {
+  const sent: object[] = []
+  const setup = { broadcastWs: (data: object) => { sent.push(data) } }
+  const runtime = { services: new Map<ServiceTypeName, Service[]>([["connector-setup" as ServiceTypeName, [setup as unknown as Service]]]) }
+  let clock = 3_600_000
+  const emitter = new MeetingEventEmitter(runtime, () => clock)
+  const event = { type: "meeting-transcript" as const, sessionId: "session-1", transcriptId: "transcript-1", confirmed: [], pending: [] }
+  emitter.emitTranscript(event)
+  clock = 0
+  emitter.emitTranscript(event)
+  await wait(700)
+  assert.strictEqual(sent.length, 2)
+  emitter.disposeAll()
+
+  let updates = 0
+  const writerRuntime = {
+    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+    createMemory: async () => "00000000-0000-4000-8000-000000000002" as UUID,
+    getMemoryById: async () => null,
+    updateMemory: async () => { updates++; return true },
+  } as unknown as MeetingTranscriptRuntime
+  clock = 3_600_000
+  const writer = new MeetingTranscriptWriter(writerRuntime, 20, () => clock)
+  await writer.start({
+    sessionId: "00000000-0000-4000-8000-000000000003",
+    worldId: "00000000-0000-4000-8000-000000000004",
+    roomId: "00000000-0000-4000-8000-000000000005",
+    entityId: "00000000-0000-4000-8000-000000000006",
+    title: "Standup", platform: "zoom", meetingUrl: "https://example.invalid/meet",
+    nativeMeetingId: "native-1", consentState: "granted",
+  } as unknown as StartMeetingTranscriptInput)
+  clock = 0
+  writer.updateSegments([])
+  await wait(120)
+  assert.strictEqual(updates, 1)
+})
