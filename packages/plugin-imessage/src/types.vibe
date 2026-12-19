@@ -169,8 +169,10 @@ export function isPhoneNumber(input: string): boolean {
 export function isEmail(input: string): boolean {
   const at = input.indexOf("@")
   if (at <= 0 || at !== input.lastIndexOf("@")) return false
-  const dot = input.indexOf(".", at + 2)
-  if (dot < 0 || dot === input.length - 1) return false
+  const local = input.slice(0, at)
+  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false
+  const labels = input.slice(at + 1).split(".")
+  if (labels.length < 2 || labels.some((label) => label === "")) return false
   for (let index = 0; index < input.length; index += 1) {
     const character = input[index]
     if (character === "@") continue
