@@ -57,8 +57,24 @@ function reading(funs: Json[], vals: Json[], variants: ReadonlySet<string>) {
       case "eq": return same(value(a), value(b));
       case "neq": return !same(value(a), value(b));
       case "not": return !truth(value(a));
-      case "and": return e.args.every((x: Json) => truth(value(x)));
-      case "or": return e.args.some((x: Json) => truth(value(x)));
+      case "and": {
+        let unread = false;
+        for (const x of e.args) {
+          try { if (!truth(value(x))) return false; }
+          catch (error) { if (!(error instanceof Unread)) throw error; unread = true; }
+        }
+        if (unread) throw new Unread();
+        return true;
+      }
+      case "or": {
+        let unread = false;
+        for (const x of e.args) {
+          try { if (truth(value(x))) return true; }
+          catch (error) { if (!(error instanceof Unread)) throw error; unread = true; }
+        }
+        if (unread) throw new Unread();
+        return false;
+      }
       case "implies": return !truth(value(a)) || truth(value(b));
       case "iff": return truth(value(a)) === truth(value(b));
       case "ite": return truth(value(a)) ? value(b) : value(c);
