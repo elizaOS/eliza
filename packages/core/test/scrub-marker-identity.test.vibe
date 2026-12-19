@@ -1,0 +1,30 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  getScrubMarkerPromise,
+  hashScrubContent,
+  isScrubDonePromise,
+  type PiiScrubDoneMarker,
+  type ScrubMarkerCache,
+} from "../src/security/pii-scrub-markers.vibe"
+
+const cacheOf = (marker: PiiScrubDoneMarker): ScrubMarkerCache => ({
+  getCache: async () => marker as never,
+  setCache: async () => true,
+  deleteCache: async () => true,
+})
+
+describe("getScrubMarker", () => {
+  it.effect("ignores a cached marker for other content or another ruleset", effect () => {
+    const valid: PiiScrubDoneMarker = {
+      contentHash: hashScrubContent("hello"), rulesetVersion: "2",
+      modelId: "model-a", tier0Only: false, completedAt: 1,
+    }
+    assert.isTrue(try Effect.promise(() => isScrubDonePromise(cacheOf(valid), "hello", "2")))
+    assert.isFalse(try Effect.promise(() => isScrubDonePromise(cacheOf(valid), "other", "2")))
+    assert.isFalse(try Effect.promise(() => isScrubDonePromise(cacheOf(valid), "hello", "3")))
+    assert.isUndefined(try Effect.promise(() => getScrubMarkerPromise(
+      cacheOf({ ...valid, completedAt: Number.NaN }), "hello", "2",
+    )))
+  })
+})
