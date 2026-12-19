@@ -815,6 +815,7 @@ function unavailableCapacity(modelName: string, reason: string, cause?: unknown)
 
 const modelCapacitySchema = Schema.Struct({ max_tokens: Schema.Int.check(Schema.isGreaterThan(0)) })
 
+const MAX_READ_CAPACITIES = 128
 const readCapacities = new Map<string, number>()
 
 effect function readModelCapacity(options: ModelAccess): number!(AnthropicFailed | ElizaError) {
@@ -822,7 +823,11 @@ effect function readModelCapacity(options: ModelAccess): number!(AnthropicFailed
   if (auth === "AnthropicCli") throw unavailableCapacity(modelName, "the CLI model has no verified capacity")
   const capacityKey = JSON.stringify([baseUrl, auth, modelName])
   const known = readCapacities.get(capacityKey)
-  if (known !== undefined) return known
+  if (known !== undefined) {
+    readCapacities.delete(capacityKey)
+    readCapacities.set(capacityKey, known)
+    return known
+  }
 
   const modelSegment = try Effect.try({
     try: () => encodeURIComponent(modelName),
@@ -853,6 +858,11 @@ effect function readModelCapacity(options: ModelAccess): number!(AnthropicFailed
     throw unavailableCapacity(modelName, "the model metadata omitted a positive max_tokens", cause)
   }
   readCapacities.set(capacityKey, metadata.max_tokens)
+  while (readCapacities.size > MAX_READ_CAPACITIES) {
+    const oldest = readCapacities.keys().next().value
+    if (oldest === undefined) break
+    readCapacities.delete(oldest)
+  }
   return metadata.max_tokens
 }
 
