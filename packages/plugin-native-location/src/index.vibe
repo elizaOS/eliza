@@ -138,6 +138,7 @@ export effect function watchDeviceLocation(
       if (closed) return
       if (!ready || activeWatchId === undefined) {
         buffered.push(update)
+        if (buffered.length > 8) buffered.splice(0, buffered.length - 8)
         return
       }
       publish(update, activeWatchId)
@@ -162,7 +163,9 @@ export effect function watchDeviceLocation(
   )
   const watchId = started.watchId
   activeWatchId = watchId
-  for (const update of buffered.splice(0)) publish(update, watchId, started)
+  while (buffered.length > 0) {
+    for (const update of buffered.splice(0)) publish(update, watchId, started)
+  }
   ready = true
   return {
     watchId,
