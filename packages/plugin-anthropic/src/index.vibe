@@ -91,6 +91,7 @@ import {
   executeWithRetry,
   formatModelError,
   parseAnthropicHttpError,
+  readBoundedAnthropicErrorText,
   sanitizeUrlForLogs,
   toAnthropicStreamError,
 } from "./errors.vibe"
@@ -1513,7 +1514,7 @@ export class AnthropicVisionProvider {
         HTTP_TIMEOUT_MS,
       )
       if (!response.ok) {
-        const text = await response.text()
+        const text = await readBoundedAnthropicErrorText(response)
         return { success: false, error: `Anthropic error: ${text}` }
       }
       const data = (await response.json()) as {

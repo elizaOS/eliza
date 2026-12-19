@@ -92,3 +92,10 @@ it.effect("parseAnthropicHttpError reads RFC 850 two-digit years under the RFC 9
   const midMonthLeap = try failureOf({ "retry-after": "Mon, 15 Jun 2099 23:59:60 GMT" })
   assert.strictEqual(midMonthLeap.retryAfterMs, undefined, `expected no retryAfterMs for a leap second outside month end`)
 })
+
+it.effect("parseAnthropicHttpError keeps only a bounded prefix of an oversized error body", effect () => {
+  const response = try Effect.try(() => new Response("x".repeat(1_500_000), { status: 529 }))
+  const err = try parseAnthropicHttpError(response, "https://api.anthropic.com/v1/messages")
+  assert.strictEqual(err.responseBody?.length, 1_048_576)
+  assert.strictEqual(err.status, 529)
+})

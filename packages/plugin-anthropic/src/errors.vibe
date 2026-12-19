@@ -241,12 +241,38 @@ export function sanitizeUrlForLogs(url: string): string {
   }
 }
 
+const ANTHROPIC_ERROR_BODY_MAX_BYTES = 1_048_576
+
+export async function readBoundedAnthropicErrorText(response: Response): Promise<string> {
+  const reader = response.body?.getReader()
+  if (reader === undefined) return (await response.text()).slice(0, ANTHROPIC_ERROR_BODY_MAX_BYTES)
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let text = ""
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) return text + decoder.decode()
+      if (bytes + chunk.value.byteLength > ANTHROPIC_ERROR_BODY_MAX_BYTES) {
+        const keep = ANTHROPIC_ERROR_BODY_MAX_BYTES - bytes
+        text += decoder.decode(chunk.value.subarray(0, keep), { stream: true })
+        await reader.cancel().catch(() => undefined)
+        return text + decoder.decode()
+      }
+      bytes += chunk.value.byteLength
+      text += decoder.decode(chunk.value, { stream: true })
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 export effect function parseAnthropicHttpError(
   response: Response,
   url: string,
 ): AnthropicFailed!! {
   const responseBody = tryPromise({
-    try: () => response.text(),
+    try: () => readBoundedAnthropicErrorText(response),
     catch: () => new AnthropicFailed({ reason: "" }),
   }) catch () => ""
   const responseHeaders = collectResponseHeaders(response.headers)
