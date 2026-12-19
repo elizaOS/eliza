@@ -282,3 +282,16 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
   assert.deepEqual(fittedSize(4096, 2048), { width: 2048, height: 1024 })
   assert.deepEqual(fittedSize(40, 20), { width: 40, height: 20 })
 })
+
+it.effect('Share a selection whose names repeat across folders (spec/files/archive.md, "Story: Download exactly the files I selected")', effect () => {
+  const tab = indexedLibrary(`files-archive-names-${Date.now()}`)
+  try Effect.provide(effect {
+    const volume = try FilesVolume
+    assert.equal(try volume.createFolder("", "A"), "A")
+    assert.equal(try volume.createFolder("", "B"), "B")
+    assert.equal(try importLibraryFile("A", { name: "report.txt", mimeType: "text/plain", bytes: bytes("one") }), "A/report.txt")
+    assert.equal(try importLibraryFile("B", { name: "Report.txt", mimeType: "text/plain", bytes: bytes("two") }), "B/Report.txt")
+    const shared = (try map(Effect.flip(volume.share(["A/report.txt", "B/Report.txt"])), (failure) => failure.status)) catch () => "shared"
+    assert.notEqual(shared, "invalid")
+  }, libraryVolume()).pipe(Effect.provide(tab))
+})
