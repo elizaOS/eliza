@@ -224,6 +224,8 @@ it.effect(`Drive Inbox screen mailbox, message safety, ledger and grants (${stor
   const decodedLedger = readLedger(JSON.stringify(ledger))
   assert.deepEqual(decodedLedger, ledger)
   assert.equal(revisionOf(undefined), 0)
+  const cardAt = (historyId: string) => ({ metadata: { historyId } }) as Parameters<typeof revisionOf>[0]
+  assert.deepEqual(["16", "0", "0x10", "1e3", "-5", " 16", "0016", "9007199254740993"].map((id) => revisionOf(cardAt(id))), [16, 0, 0, 0, 0, 0, 0, 0])
 
   assert.isTrue(canPreviewAttachment({ partId: "p1", name: "photo.png", mimeType: "image/png", size: 2048, supported: true }))
   assert.isFalse(canPreviewAttachment({ partId: "p2", name: "archive.zip", mimeType: "application/zip", size: 2048, supported: false }))
