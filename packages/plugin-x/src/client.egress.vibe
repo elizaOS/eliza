@@ -24,24 +24,19 @@ module node {
       return timingSafeEqual(leftHash, rightHash)
     }
     if (left.kind === "oauth1" && right.kind === "oauth1") {
-      const leftHash = createHash("sha256")
-        .update(declassifyToXClient(Redacted.value(left.appKey)))
-        .update("\0")
-        .update(declassifyToXClient(Redacted.value(left.appSecret)))
-        .update("\0")
-        .update(declassifyToXClient(Redacted.value(left.accessToken)))
-        .update("\0")
-        .update(declassifyToXClient(Redacted.value(left.accessSecret)))
-        .digest()
-      const rightHash = createHash("sha256")
-        .update(declassifyToXClient(Redacted.value(right.appKey)))
-        .update("\0")
-        .update(declassifyToXClient(Redacted.value(right.appSecret)))
-        .update("\0")
-        .update(declassifyToXClient(Redacted.value(right.accessToken)))
-        .update("\0")
-        .update(declassifyToXClient(Redacted.value(right.accessSecret)))
-        .digest()
+      const digestOf = (fields: readonly string[]) => createHash("sha256").update(JSON.stringify(fields)).digest()
+      const leftHash = digestOf([
+        declassifyToXClient(Redacted.value(left.appKey)),
+        declassifyToXClient(Redacted.value(left.appSecret)),
+        declassifyToXClient(Redacted.value(left.accessToken)),
+        declassifyToXClient(Redacted.value(left.accessSecret)),
+      ])
+      const rightHash = digestOf([
+        declassifyToXClient(Redacted.value(right.appKey)),
+        declassifyToXClient(Redacted.value(right.appSecret)),
+        declassifyToXClient(Redacted.value(right.accessToken)),
+        declassifyToXClient(Redacted.value(right.accessSecret)),
+      ])
       return timingSafeEqual(leftHash, rightHash)
     }
     return false
