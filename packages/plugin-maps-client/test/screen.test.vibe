@@ -752,3 +752,12 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
     })
   }
 })
+
+it.live('Removing a saved place that no longer exists is refused instead of confirmed (spec/maps/savedPlaces.md, "A saved list is changed only when it reads back, and a change counts only once it is confirmed")', effect () => {
+  provide KeyValueStore.layerMemory {
+    const places = try savedPlaces("maps/saved-remove")
+    const home = try Effect.orDie(places.save({ label: "Home", coordinate: start }))
+    const refused = try (places.remove("missing-id") |> Effect.as(%, false) |> Effect.orElseSucceed(%, () => true))
+    try checked([refused, (try Effect.orDie(places.read())).map((saved) => saved.id)], [true, [home.id]])
+  }
+})
