@@ -1,0 +1,30 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, describe, it } from "@effect/vitest"
+import { createCloudflareClefAdapter } from "../src/index.vibe"
+
+const questions = {
+  should_reply: {
+    type: "noul",
+    instructions: "Did the user directly address the assistant?",
+    criteria: { true: "The message directly addresses the assistant.", false: "Side chatter." },
+  },
+} as const
+
+describe("createCloudflareClefAdapter", () => {
+  it.live("refuses a success envelope whose result is not an object", () => effect {
+    for (const payload of [{ success: true, result: [] }, { success: true }, { success: true, result: "ok" }]) {
+      const adapter = createCloudflareClefAdapter({
+        accountId: "acct_123",
+        apiToken: "cf-tok",
+        model: "clef-2",
+        fetchFn: (async () => new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })) as typeof fetch,
+      })
+      const detail = try promise(() => adapter.decide({ state: { message: "hi" }, questions })) catch (error) =>
+        typeof error === "object" && error !== null && "detail" in error ? String(error.detail) : "unexpected"
+      assert.include(detail, "success=true without a result object")
+    }
+  })
+})
