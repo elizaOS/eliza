@@ -621,6 +621,10 @@ export class VisionService extends Service {
       revision: subject.revision,
     }
     this.#namedSubjects.set(subject.subjectId, named)
+    const tracked = this.#trackedSubjects.get(subject.subjectId)
+    if (tracked !== undefined) {
+      this.#trackedSubjects.set(subject.subjectId, { ...tracked, label: trimmed })
+    }
     return named
   }
 

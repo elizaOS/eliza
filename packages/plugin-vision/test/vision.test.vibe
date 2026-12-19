@@ -258,6 +258,36 @@ describe('Name and track an observed subject with current evidence (spec/vision/
     }
   })
 
+  it('shows a tracked subject by a name given after it was selected for tracking (spec/vision/index.md, "Story: Name and track an observed subject with current evidence")', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: "0" },
+    })
+    const service = await VisionService.start(runtime, {
+      captureProvider: async () => ({ dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }),
+      subjectDetector: async ({ frameRef, revision }) => [
+        { subjectId: "person-1", frameRef, revision, visible: true },
+      ],
+    })
+    try {
+      const tracked = await service.trackScene("CameraSource")
+      const subject = tracked.subjects[0]!
+      const selected = await service.selectTrackedSubject(subject)
+      assert.strictEqual(selected.label, undefined)
+
+      await service.nameSubject(subject, "Alice", true)
+      assert.strictEqual(service.getTrackedSubject("person-1")?.label, "Alice")
+
+      await service.nameSubject(subject, "Alicia", true)
+      assert.strictEqual(service.getTrackedSubject("person-1")?.label, "Alicia")
+      assert.strictEqual(service.getNamedSubject("person-1")?.label, "Alicia")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('refuses a tracked scene when vision is turned off while subjects are being detected (spec/vision/index.md, "Story: Control which of my visual sources the assistant can use")', async () => {
     const runtime = new AgentRuntime({
       enableAutonomy: false,
