@@ -955,11 +955,13 @@ export function signalAccountProvider(account: SignalAccount, agent: SignalAgent
       if (!st.configured) return { text: "Signal is not available right now.", values: { signalSignedIn: false } }
       if (st.auth.stage !== "Authenticated") return { text: `Signal is ${stageLabel(st.auth.stage)}. Sign in to Signal first.`, values: { signalSignedIn: false, signalStage: st.auth.stage } }
       const page = account.chats({ filter: "all", query: "", cursor: "", limit: maxReadLimit }) catch () => undefined
-      const unread = page?.unread ?? 0
-      const requests = page?.requests ?? 0
+      if (page === undefined) return {
+        text: `Signal is signed in (${modeLabel(st.auth.mode)}, unread counts unavailable, ${policyModeLabel(pol.mode)}${pending.pending === undefined ? "" : `, 1 pending suggestion`}).`,
+        values: { signalSignedIn: true, signalMode: st.auth.mode, signalPolicyMode: pol.mode },
+      }
       return {
-        text: `Signal is signed in (${modeLabel(st.auth.mode)}, ${unread} unread, ${requests} message requests, ${policyModeLabel(pol.mode)}${pending.pending === undefined ? "" : `, 1 pending suggestion`}).`,
-        values: { signalSignedIn: true, signalMode: st.auth.mode, signalUnread: unread, signalRequests: requests, signalPolicyMode: pol.mode },
+        text: `Signal is signed in (${modeLabel(st.auth.mode)}, ${page.unread} unread, ${page.requests} message requests, ${policyModeLabel(pol.mode)}${pending.pending === undefined ? "" : `, 1 pending suggestion`}).`,
+        values: { signalSignedIn: true, signalMode: st.auth.mode, signalUnread: page.unread, signalRequests: page.requests, signalPolicyMode: pol.mode },
       }
     }),
   })

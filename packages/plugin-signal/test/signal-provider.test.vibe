@@ -1,0 +1,76 @@
+// spec/signal/agent.md, "Signal account and thread context providers are owner-only, and inbound triage evaluates decrypted remote envelopes as untrusted"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, Memory, State } from "@elizaos/core"
+import {
+  openSignalAccount,
+  openSignalAgent,
+  signalAccountProvider,
+  SignalWireError,
+  type SignalChatQuery,
+} from "../src/index.vibe"
+import { Schemas as AccountSchemas } from "../gen/signal__account.effect.vibe"
+import { createSignalFake } from "./signal-fake.vibe"
+
+module nodeHelpers {
+  import { mkdtempSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  /** @throws {never} */
+  export function tempDir(): { readonly file: string; readonly cleanup: () => void } {
+    const dir = mkdtempSync(join(tmpdir(), "eliza-signal-provider-test-"))
+    return { file: join(dir, "session.json"), cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+  }
+}
+import { tempDir } from nodeHelpers
+
+it.live("Signal account provider does not report zero unread when the chat read fails (spec/signal/agent.md, \"Signal account and thread context providers are owner-only, and inbound triage evaluates decrypted remote envelopes as untrusted\")", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake()
+  let failChats = false
+  const api = {
+    ...fake.api,
+    chats: async (query: SignalChatQuery, signal: AbortSignal) => {
+      if (failChats) throw new SignalWireError(500, "STORE_CORRUPT", "Local Signal state file is unreadable.")
+      return fake.api.chats(query, signal)
+    },
+  }
+  const account = try openSignalAccount({ api, sessionFile: tmp.file, publish: () => undefined, notices: undefined })
+  const agent = try openSignalAgent(account, () => undefined, { show: () => Promise.resolve(), withdraw: () => Promise.resolve() })
+  try account.registerStart("+15550100", "Sms")
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  try account.registerProfilePin("Alice", pin, false)
+  fake.seedChat({
+    chat: "aci:alice",
+    title: "Alice",
+    kind: "DirectChat",
+    unread: 3,
+    pinned: false,
+    muted: false,
+    archived: false,
+    blocked: false,
+    requestState: "Accepted",
+    safetyState: "Verified",
+    disappearingSeconds: 0,
+    isMember: true,
+    isAdmin: false,
+    adminOnly: false,
+    memberCount: 2,
+  })
+  const provider = signalAccountProvider(account, agent)
+  const runtime = {} as unknown as IAgentRuntime
+  const message = {} as unknown as Memory
+  const state = {} as unknown as State
+  const ok = try tryPromise(() => provider.get(runtime, message, state))
+  assert.include(ok.text ?? "", "3 unread")
+  failChats = true
+  const failed = try tryPromise(() => provider.get(runtime, message, state))
+  assert.notInclude(failed.text ?? "", "0 unread")
+  assert.notInclude(failed.text ?? "", "0 message requests")
+  assert.include(failed.text ?? "", "unread counts unavailable")
+  assert.notProperty(failed.values ?? {}, "signalUnread")
+  assert.notProperty(failed.values ?? {}, "signalRequests")
+  try Effect.try(() => tmp.cleanup())
+})
