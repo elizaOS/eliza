@@ -218,12 +218,12 @@ function answerCompletion(response: ServerResponse, reply: CloudReply, body: unk
       if (!streams(body)) {
         return json(response, 200, {
           id: "chatcmpl-fake", object: "chat.completion", model,
-          choices: [{ index: 0, message: { role: "assistant", content, ...(reply.reasoningContent === undefined ? {} : { reasoning_content: reply.reasoningContent }) }, finish_reason: reply.finishReason ?? "stop" }], usage,
+          choices: [{ index: 0, message: { role: "assistant", content, ...(reply.reasoningContent === undefined ? {} : { reasoning: "", reasoning_content: reply.reasoningContent }) }, finish_reason: reply.finishReason ?? "stop" }], usage,
         });
       }
       response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
       if (reply.reasoningContent !== undefined)
-        response.write(`data: ${JSON.stringify({ id: "chatcmpl-fake", object: "chat.completion.chunk", model, choices: [{ index: 0, delta: { reasoning_content: reply.reasoningContent }, finish_reason: null }] })}\n\n`);
+        response.write(`data: ${JSON.stringify({ id: "chatcmpl-fake", object: "chat.completion.chunk", model, choices: [{ index: 0, delta: { reasoning: "", reasoning_content: reply.reasoningContent }, finish_reason: null }] })}\n\n`);
       for (const chunk of reply.chunks) {
         response.write(`data: ${JSON.stringify({ id: "chatcmpl-fake", object: "chat.completion.chunk", model, choices: [{ index: 0, delta: { content: chunk }, finish_reason: null }] })}\n\n`);
       }
