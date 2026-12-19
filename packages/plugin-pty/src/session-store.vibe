@@ -31,6 +31,19 @@ export function scheduleEffectTimer(delayMs: number, run: () => void): PtyTimerH
   }
 }
 
+/** A read cursor clamped into [0, totalChars]; a non-finite cursor reads from the start instead of poisoning slice/omitted arithmetic with NaN. */
+export function boundedReadCursor(cursor: number, totalChars: number): number {
+  if (Number.isNaN(cursor) || cursor === Number.NEGATIVE_INFINITY) return 0
+  if (cursor === Number.POSITIVE_INFINITY) return totalChars
+  return Math.max(0, Math.min(Math.floor(cursor), totalChars))
+}
+
+/** An idle wait clamped into [10, waitMs]; a non-finite idle falls back to 200ms instead of a NaN timer. */
+export function boundedIdleMs(waitMs: number, idleMs: number): number {
+  const idle = Number.isNaN(idleMs) ? 200 : idleMs
+  return Math.max(10, Math.min(waitMs, idle))
+}
+
 export function formatBoundedTail(
   text: string,
   maxChars = 16_000,
@@ -542,7 +555,7 @@ module node {
       const session = this.sessions.get(sessionId)
       if (!session) return undefined
       const requestedCursor = opts.cursor ?? 0
-      const clampedCursor = Math.max(0, Math.min(requestedCursor, session.totalOutputChars))
+      const clampedCursor = boundedReadCursor(requestedCursor, session.totalOutputChars)
       const sliceIndex = Math.max(0, clampedCursor - session.bufferStartOffset)
       const delta = session.outputBuffer.slice(sliceIndex)
       const bounded = formatBoundedTail(delta, opts.maxChars ?? 16_000, opts.maxLines ?? 250)
@@ -579,7 +592,7 @@ module node {
       const startCursor = session.totalOutputChars
       const written = this.write(sessionId, input, by)
       const waitMs = clampWaitMs(Math.floor(opts.waitMs ?? 1_500))
-      const idleMs = Math.max(10, Math.min(waitMs, opts.idleMs ?? 200))
+      const idleMs = boundedIdleMs(waitMs, opts.idleMs ?? 200)
       const readDelta = () => {
         const live = this.sessions.get(sessionId)
         if (!live) return ""
