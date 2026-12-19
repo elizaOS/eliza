@@ -32,13 +32,13 @@ const MODES: { id: StudioView; label: string; icon: IconName; needsComponents?: 
 
 export function pipelineHeadline(steps: PipelineStep[]): { text: string; state: StageState } {
   const running = steps.find((s) => topBarNameText(s.state) === "running");
-  if (running) return { text: `${topBarNameText(running.name)}…`, state: "running" };
+  if (running) return { text: `${running.name}…`, state: "running" };
   const bad = steps.find((s) => topBarNameText(s.state) === "bad");
-  if (bad) return { text: topBarNameText(bad.label), state: "bad" };
+  if (bad) return { text: bad.label, state: "bad" };
   const active = steps.find((s) => topBarNameText(s.state) === "active");
-  if (active) return { text: topBarNameText(active.label), state: "active" };
+  if (active) return { text: active.label, state: "active" };
   const todo = steps.find((s) => topBarNameText(s.state) === "todo" && s.count > 0);
-  if (todo) return { text: topBarNameText(todo.label), state: "todo" };
+  if (todo) return { text: todo.label, state: "todo" };
   const check = steps.find((s) => topBarNameText(s.name) === "Check");
   if (check !== undefined && topBarNameText(check.state) === "ok") return { text: "All green", state: "ok" };
   return { text: "In step", state: "idle" };
