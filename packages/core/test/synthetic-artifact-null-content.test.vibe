@@ -1,0 +1,26 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { isSyntheticConversationArtifactMemory } from "../src/utils/synthetic-conversation-artifact.vibe"
+
+describe("isSyntheticConversationArtifactMemory", () => {
+  it("reads the metadata of a memory whose content is missing", () => {
+    assert.isTrue(isSyntheticConversationArtifactMemory(
+      { content: null, metadata: { source: "compaction" } } as never,
+    ))
+    assert.isFalse(isSyntheticConversationArtifactMemory(
+      { content: null, metadata: {} } as never,
+    ))
+    assert.isFalse(isSyntheticConversationArtifactMemory(
+      { metadata: { tags: ["user"] } } as never,
+    ))
+  })
+
+  it("still reads the text of a memory that has content", () => {
+    assert.isTrue(isSyntheticConversationArtifactMemory(
+      { content: { text: "[conversation summary] earlier" }, metadata: {} } as never,
+    ))
+    assert.isFalse(isSyntheticConversationArtifactMemory(
+      { content: { text: "hello there" }, metadata: {} } as never,
+    ))
+  })
+})
