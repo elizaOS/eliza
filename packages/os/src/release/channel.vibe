@@ -165,12 +165,13 @@ async function verifyArtifactDownload(
     }
     if (checkRange && expectedSizeBytes > 1) {
       const probe = await fetchConstrained(artifactUrl, checkUrl, {
-        maxBytes: 1,
+        maxBytes: expectedSizeBytes,
         collectBody: false,
         range: "bytes=0-0",
         timeoutMs,
       })
       const rangeSupported = probe.status === 206 && probe.sizeBytes === 1
+        && (probe.contentRange === `bytes 0-0/${expectedSizeBytes}` || probe.contentRange === "bytes 0-0/*")
       if (!rangeSupported) problems.push(`artifact endpoint did not honor Range bytes=0-0 (HTTP ${probe.status})`)
       return { problems, rangeSupported }
     }
