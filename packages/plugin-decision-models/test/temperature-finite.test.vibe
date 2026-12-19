@@ -1,0 +1,24 @@
+import { assert, it } from "@effect/vitest"
+import type { DecisionParams } from "@elizaos/core"
+import { createCalibratedMockDecisionModel } from "../src/mock.vibe"
+
+const params: DecisionParams = {
+  state: { message: "Please reply urgently right now" },
+  questions: {
+    route: { type: "choice", instructions: "pick a route", criteria: { reply: "reply urgently", wait: "wait quietly" } },
+  },
+}
+
+it.effect("the mock model scores at a real temperature when the configured one is not finite, so probabilities are never NaN", effect () => {
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 0, -1]) {
+    const result = try Effect.tryPromise(() => createCalibratedMockDecisionModel({ temperature: bad }).decide(params))
+    const answer = result.answers.route
+    assert.ok(answer?.type === "choice")
+    const probabilities = Object.values(answer.probabilities)
+    assert.isTrue(probabilities.every((value) => Number.isFinite(value)))
+    assert.isTrue(Math.abs(probabilities.reduce((acc, value) => acc + value, 0) - 1) < 0.01)
+    assert.isTrue(answer.confidence >= 0 && answer.confidence <= 1)
+  }
+  const explicit = try Effect.tryPromise(() => createCalibratedMockDecisionModel({ temperature: 0.5 }).decide(params))
+  assert.ok(explicit.answers.route?.type === "choice")
+})
