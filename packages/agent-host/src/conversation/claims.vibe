@@ -10,14 +10,14 @@ const workClaim = new RegExp([
 const readyClaim = /\b(?:composer|draft|form|editor|e-?mail|message|note|reminder|event)\s+is\s+(?:now\s+)?(?:open|ready)\b/i
 const ownersMove = /\b(?:tap|press)\b/i
 const whatIs = new RegExp(String.raw`${opener}(?:did|have|has|had|was|were|is|are|what(?:['’]s)?|which|where|who|why|how|do|does)\b`, "i")
-const theText = String.raw`(?:\b(?:it|text|message|sms)\b|["“][^"”]*["”])`
+const theText = String.raw`(?:\b(?:it|texts?|messages?|sms)\b|["“][^"”]*["”])`
 const sentClaim = new RegExp([
   String.raw`^(?:[✅✓]\s*)?(?:sent|texted|on\s+its\s+way)\b`,
   String.raw`${theText}\s*(?:(?:['’]s|is|has)\s+)?(?:now\s+)?(?:on\s+its\s+way|went\s+through|went\s+out|gone\s+out)\b`,
   String.raw`\b(?:I(?:['’]ve| have)?|it(?:['’]s| is| was| has been)?|(?:text|message|sms)\s+(?:is|was|has\s+been))\s+(?:(?:just|now|already)\s+)?(?:sent|texted)\b`,
   String.raw`\bsent\s+(?:it|that|your\s+(?:text|message))\b`,
 ].join("|"), "i")
-const deliveryClaim = new RegExp(String.raw`^(?:[✅✓]\s*)?delivered\b|\breceived\s+it\b|${theText}[^.!?]*?\b(?:(?:was|is|has\s+been|got)\s+delivered|arrived|got\s+there|been\s+received)\b`, "i")
+const deliveryClaim = new RegExp(String.raw`^(?:[✅✓]\s*)?delivered\b|\breceived\s+it\b|${theText}[^.!?]*?\b(?:(?:(?:was|is|has\s+been|got)\s+)?delivered|arrived|got\s+there|been\s+received)\b`, "i")
 
 function claimingSentences(reply: string): string[] {
   return reply.split(/(?<=[.!?])\s+|\n+|\s+[—–]\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence !== "" && !negation.test(sentence))
