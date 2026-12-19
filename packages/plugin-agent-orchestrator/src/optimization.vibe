@@ -46,7 +46,7 @@ export function storeOutputArtifact(content: string): StoredOutputArtifact {
     const oldest = artifactStore.keys().next().value
     if (oldest !== undefined) artifactStore.delete(oldest)
   }
-  return record
+  return { ...record }
 }
 
 export function readOutputArtifactSlice(
