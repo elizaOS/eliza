@@ -192,3 +192,24 @@ it.effect('A mirror paused while its rows are being listed withholds those rows 
     listCalls: 1,
   })
 })
+
+it.effect('A mirror whose revision changes while its rows are being listed withholds those rows instead of publishing them under the new owner (spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable")', effect () => {
+  const switchedDuringList = createFakeNotificationsBridge({
+    rows: [makeRow(1, { title: "Bank alert", text: "2FA code 999111" })],
+    mirrorAfterList: { revision: "mirror-rev-2" },
+  })
+  const result = try listMirroredNotifications({ unlocked: true, foreground: true }, switchedDuringList.client)
+  try equal({
+    outcome: result.outcome,
+    items: result.items.length,
+    scope: result.scope,
+    totalRows: result.totalRows,
+    listCalls: switchedDuringList.calls.list,
+  }, {
+    outcome: "MirrorWithheld",
+    items: 0,
+    scope: "",
+    totalRows: 0,
+    listCalls: 1,
+  })
+})

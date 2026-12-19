@@ -67,6 +67,11 @@ export effect function listMirroredNotifications(
   }
   const listed = try tryPromise(() => device.list())
   const currentStatus = try tryPromise(() => device.mirrorStatus())
+  // Identity, not just the fence: rows collected under one mirror revision
+  // must not publish under another, even when the new fence is green.
+  if (currentStatus.revision !== status.revision) {
+    return { outcome: "MirrorWithheld", items: [], scope: "", totalRows: 0 }
+  }
   const currentFence = noticeFenceFromStatus(currentStatus, context)
   const outcome = mirrorListOutcome(currentFence, listed.items.length)
   if (outcome !== "MirrorRows") {
