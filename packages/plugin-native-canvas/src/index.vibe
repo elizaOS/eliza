@@ -108,7 +108,7 @@ export effect function snapshotCanvas(input: { frame: CanvasFrame; canvasId: str
   if (options?.maxWidth !== undefined && (!Number.isSafeInteger(options.maxWidth) || !validCanvasSize(options.maxWidth, frame.heightPx))) {
     throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
   }
-  return try nativeReply("ElizaCanvas", "snapshot", SnapshotReply, () => port.snapshot(options))
+  return try nativeReply("ElizaCanvas", "snapshot", SnapshotReply, () => port.snapshot({ ...options, canvasId }))
 }
 
 export effect function pushCanvasUi(input: { frame: CanvasFrame; canvasId: string; options: A2UIPushOptions }, port: CanvasPlugin = Canvas) {
@@ -116,7 +116,7 @@ export effect function pushCanvasUi(input: { frame: CanvasFrame; canvasId: strin
   if (!hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "PushCanvasUi", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "PushCanvasUi" })
   }
-  try nativeCall("ElizaCanvas", "a2uiPush", () => port.a2uiPush(options))
+  try nativeCall("ElizaCanvas", "a2uiPush", () => port.a2uiPush({ ...options, canvasId }))
 }
 
 export effect function resetCanvasUi(input: { frame: CanvasFrame; canvasId: string }, port: CanvasPlugin = Canvas) {
@@ -124,7 +124,7 @@ export effect function resetCanvasUi(input: { frame: CanvasFrame; canvasId: stri
   if (!hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "ResetCanvasUi", true)) {
     throw new CanvasOperationRefused({ canvasId, operation: "ResetCanvasUi" })
   }
-  try nativeCall("ElizaCanvas", "a2uiReset", () => port.a2uiReset())
+  try nativeCall("ElizaCanvas", "a2uiReset", () => port.a2uiReset({ canvasId }))
 }
 
 export effect function observeCanvasTouch(frame: () => CanvasFrame, canvasId: string, forward: (event: CanvasTouchEvent) => void, port: CanvasPlugin = Canvas) {
