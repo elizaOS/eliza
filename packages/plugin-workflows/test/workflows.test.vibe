@@ -16,6 +16,7 @@ import { verifyWorkerArtifact, workerArtifactClosure, workerProvenance, WorkerAr
 import { createWorkflowDispatchService, generatedDraftPrompt, generatedWorkflows, hostedDigests, openWorkflows, registerWorkflowDispatchService, unregisterWorkflowDispatchService, workflowPlugin, WORKFLOW_DEVICE_SERVICE, WORKFLOW_DISPATCH_SERVICE_TYPE, WORKFLOW_NATIVE_DIGEST_SERVICE, type WorkflowDevicePort, type WorkflowDraftOptions, type WorkflowHost, type WorkflowNativeDigests, type WorkflowNotice, type WorkflowSql } from "../src/index.vibe"
 import { inProcessWorkerPort, type WorkflowWorkerPort } from "../src/service/host.vibe"
 import { workflowOwner } from "../src/owner.auth.vibe"
+import { namedAutomations, type AutomationRow } from "../src/automations.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
@@ -2279,4 +2280,29 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
   }))
+})
+
+it.effect(`Hear a scheduled prompt named without its Latin accents (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"; spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")`, effect () => {
+  const row = (id: string, name: string): AutomationRow => ({ kind: "prompt", label: "scheduled prompt", id, name, on: true, schedule: { kind: "manual" }, timeZone: "UTC", revision: 1, lastRan: "never" })
+  const cafe = row("1", "Café brief")
+  const ascii = row("2", "Cafe brief")
+  const archive = row("3", "Cafe brief archive")
+  const ids = (rows: readonly AutomationRow[]) => rows.map(({ id }) => id)
+  assert.deepStrictEqual({
+    accentless: ids(namedAutomations([cafe], "Cafe brief")),
+    filler: ids(namedAutomations([cafe], "the Cafe brief automation")),
+    accented: ids(namedAutomations([cafe], "Café brief")),
+    asciiTwin: ids(namedAutomations([cafe, ascii], "Cafe brief")),
+    accentedTwin: ids(namedAutomations([cafe, ascii], "Café brief")),
+    foldedFull: ids(namedAutomations([archive, cafe], "Cafe brief")),
+    unrelated: ids(namedAutomations([cafe], "Evening digest")),
+  }, {
+    accentless: ["1"],
+    filler: ["1"],
+    accented: ["1"],
+    asciiTwin: ["2"],
+    accentedTwin: ["1"],
+    foldedFull: ["1"],
+    unrelated: [],
+  })
 })
