@@ -90,7 +90,7 @@ export function defines(rule: Rule): string[] {
     const declared = line.match(/^\s*(?:pure\s+)?(?:def|val|type|import|var|const)\b/);
     if (declared) {
       flushType();
-      if (/^\s*type\s+\w+\s*=/.test(line)) typeBody = [line.slice(line.indexOf("=") + 1)];
+      if (/^\s*type\s+\w+(?:\s*\[[^\]]*\])?\s*=/.test(line)) typeBody = [line.slice(line.indexOf("=") + 1)];
       continue;
     }
     if (typeBody) typeBody.push(line);
