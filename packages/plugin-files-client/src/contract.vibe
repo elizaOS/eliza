@@ -2,13 +2,14 @@
 import type { ActionParameterSchema } from "@elizaos/core"
 import { bindsIdentity, filesCardNotice, formAdmitted, type FilesCardNotice, type FilesForm, type FilesKind } from "../gen/files__shownTargets.effect.vibe"
 import { baseName, filterLabel, FilesFilterOperation, validName, validPath, type FilesFilter } from "./storage/model.vibe"
+import { FILTER_KINDS, readFilesOperationType, withCanonicalFilesWords, type FilesOperationType } from "./words.vibe"
+
+export { FILES_OPERATION_TYPES, type FilesOperationType } from "./words.vibe"
 
 export const FILES_CAPABILITY = "files.browser.v1"
 export const FILES_SHOWN_TARGET_CAPABILITY = "files.shown-target.v1"
-export const FILES_OPERATION_TYPES = ["files_filter", "files_open", "files_share", "files_move", "files_trash", "files_folder_create"] as const
 export const FILES_PATHS_MAX = 50
 
-export type FilesOperationType = typeof FILES_OPERATION_TYPES[number]
 export type FilesIdentity = string
 
 const AgentPath = Schema.String.check(Schema.makeFilter((value: string) => !value.startsWith("/") && validPath(value) !== undefined))
@@ -56,11 +57,11 @@ function normalized(op: FilesAgentOperation): FilesAgentOperation {
 }
 
 export function isFilesOperation(value: unknown): value is { readonly type: FilesOperationType } {
-  return typeof value === "object" && value !== null && "type" in value && FILES_OPERATION_TYPES.some((type) => type === value.type)
+  return typeof value === "object" && value !== null && "type" in value && readFilesOperationType(value.type) !== null
 }
 
 export effect function decodeFilesOperation(input: unknown): FilesAgentOperation!FilesOperationRefused {
-  const op = try mapError(decodeOperation(input), (issue) => new FilesOperationRefused({ input, reason: issue.message }))
+  const op = try mapError(decodeOperation(withCanonicalFilesWords(input)), (issue) => new FilesOperationRefused({ input, reason: issue.message }))
   return normalized(op)
 }
 
@@ -141,7 +142,7 @@ const branch = (type: FilesOperationType, required: readonly string[], propertie
 const PATH_SCHEMAS = [
   branch("files_filter", [], {
     text: { type: "string", description: "Words in the file name" },
-    kind: { type: "string", enum: ["image", "video", "audio", "document", "pdf", "folder"] },
+    kind: { type: "string", enum: [...FILTER_KINDS] },
     folder: { type: "string", description: 'Folder path, for example "Download"; "" is Internal storage' },
     from: { type: "string", description: "Modified on or after, YYYY-MM-DD" },
     to: { type: "string", description: "Modified on or before, YYYY-MM-DD" },

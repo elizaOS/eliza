@@ -1,0 +1,120 @@
+// spec/files/shownTargets.md, "Story: Name what Files shows without leaking or guessing a file"; spec/files/shownTargets.md, "A Files card is reviewed, and a direct filter or open runs, only on the unlocked phone, and a change only with Files on screen"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readFilesOperationType,
+  readFilterKind,
+  withCanonicalFilesWords,
+} from "../src/words.vibe"
+
+describe("One reader for Files operation and filter kind words", () => {
+  it("reads an operation type however it is written", () => {
+    for (const [value, expected] of [
+      ["files_filter", "files_filter"],
+      ["Files_Filter", "files_filter"],
+      ["files-filter", "files_filter"],
+      ["filesFilter", "files_filter"],
+      ["files_open", "files_open"],
+      [" files open ", "files_open"],
+      ["files_share", "files_share"],
+      ["FilesShare.", "files_share"],
+      ["files_move", "files_move"],
+      ["\"files_move\"", "files_move"],
+      ["files_trash", "files_trash"],
+      ["Files_Trash", "files_trash"],
+      ["files-trash", "files_trash"],
+      ["filesTrash", "files_trash"],
+      ["files_folder_create", "files_folder_create"],
+      ["filesFolderCreate", "files_folder_create"],
+      ["files folder create", "files_folder_create"],
+      ["ｆｉｌｅｓ＿ｔｒａｓｈ", "files_trash"],
+      ["files\u200b_trash", "files_trash"],
+    ] as const) {
+      assert.strictEqual(readFilesOperationType(value), expected, value)
+    }
+    // No synonym is widened in and a negated or unknown operation
+    // still names nothing, so it is refused exactly as before.
+    for (const value of [
+      "trash",
+      "delete",
+      "file_trash",
+      "files_delete",
+      "files",
+      "not-files-trash",
+      "non-files-open",
+      "constructor",
+      "",
+      " ",
+      undefined,
+      null,
+      3,
+    ]) {
+      assert.strictEqual(readFilesOperationType(value), null, String(value))
+    }
+  })
+
+  it("reads a filter kind however it is written", () => {
+    for (const [value, expected] of [
+      ["image", "image"],
+      ["Image", "image"],
+      [" image ", "image"],
+      ["Image.", "image"],
+      ["video", "video"],
+      ["VIDEO", "video"],
+      ["audio", "audio"],
+      ["\"audio\"", "audio"],
+      ["document", "document"],
+      ["Document", "document"],
+      ["pdf", "pdf"],
+      ["PDF", "pdf"],
+      ["ｐｄｆ", "pdf"],
+      ["folder", "folder"],
+      ["Folder.", "folder"],
+      ["fol\u200bder", "folder"],
+    ] as const) {
+      assert.strictEqual(readFilterKind(value), expected, value)
+    }
+    // No plural or synonym is widened in: the category words name
+    // no filter kind, exactly as before.
+    for (const value of [
+      "images",
+      "videos",
+      "documents",
+      "folders",
+      "downloads",
+      "photo",
+      "not-pdf",
+      "constructor",
+      "",
+      undefined,
+      null,
+      3,
+    ]) {
+      assert.strictEqual(readFilterKind(value), null, String(value))
+    }
+  })
+
+  it("canonicalises only known words in an operation or filter body", () => {
+    assert.deepStrictEqual(
+      withCanonicalFilesWords({ type: "Files_Trash", shown: [1] }),
+      { type: "files_trash", shown: [1] },
+    )
+    assert.deepStrictEqual(
+      withCanonicalFilesWords({ type: "files-filter", kind: "PDF" }),
+      { type: "files_filter", kind: "pdf" },
+    )
+    assert.deepStrictEqual(
+      withCanonicalFilesWords({ kind: "Image." }),
+      { kind: "image" },
+    )
+    // An unknown or absent word is left exactly as written, so the
+    // decode refuses it exactly as before.
+    const unknown = { type: "files_delete", kind: "images" }
+    assert.strictEqual(withCanonicalFilesWords(unknown), unknown)
+    const exact = { type: "files_open", path: "Download/lease.pdf" }
+    assert.strictEqual(withCanonicalFilesWords(exact), exact)
+    const absent = { text: "notes" }
+    assert.strictEqual(withCanonicalFilesWords(absent), absent)
+    assert.strictEqual(withCanonicalFilesWords("files_trash"), "files_trash")
+    assert.strictEqual(withCanonicalFilesWords(null), null)
+  })
+})

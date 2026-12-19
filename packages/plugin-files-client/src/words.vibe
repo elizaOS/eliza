@@ -1,0 +1,87 @@
+// spec/files/shownTargets.md, "Story: Name what Files shows without leaking or guessing a file"; spec/files/shownTargets.md, "A Files card is reviewed, and a direct filter or open runs, only on the unlocked phone, and a change only with Files on screen"
+//
+// One reader for the words a Files operation names. The operation
+// type was matched exactly against "files_filter", "files_open",
+// "files_share", "files_move", "files_trash" and
+// "files_folder_create", and a filter kind exactly against "image",
+// "video", "audio", "document", "pdf" and "folder" -- so an
+// operation proposed as "Files_Trash", "files-trash" or
+// "filesTrash" was refused as naming no operation at all, and a
+// filter for "PDF" or "Image." was refused instead of showing the
+// files it named. Words are folded for case, camel-case humps,
+// padding, separators, trailing stops and fullwidth spellings
+// before the table lookup; invisible characters neither hide a
+// word nor invent one. Only a spelling of a word already named
+// reads as that word: no synonym or plural is widened in ("trash",
+// "delete", "images" and "documents" still name nothing), a negated
+// or unknown word still names nothing, and a body naming an unknown
+// type or kind is left exactly as written so it is refused exactly
+// as before. What an operation may then do is unchanged: a change
+// still goes through the same reviewed card.
+
+export const FILES_OPERATION_TYPES = ["files_filter", "files_open", "files_share", "files_move", "files_trash", "files_folder_create"] as const
+
+export type FilesOperationType = (typeof FILES_OPERATION_TYPES)[number]
+
+export const FILTER_KINDS = ["image", "video", "audio", "document", "pdf", "folder"] as const
+
+export type FilterKind = (typeof FILTER_KINDS)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldFilesWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+function tableOf<T extends string>(words: readonly T[]): ReadonlyMap<string, T> {
+  return new Map(words.map((word) => [foldFilesWord(word), word] as const))
+}
+
+const operationWords = tableOf(FILES_OPERATION_TYPES)
+const kindWords = tableOf(FILTER_KINDS)
+
+export function readFilesOperationType(value: unknown): FilesOperationType | null {
+  return operationWords.get(foldFilesWord(value)) ?? null
+}
+
+export function readFilterKind(value: unknown): FilterKind | null {
+  return kindWords.get(foldFilesWord(value)) ?? null
+}
+
+// An operation or filter body with its type and kind written the
+// canonical way, so a proposal naming "Files_Trash" or a filter
+// naming "PDF" reaches the same decode -- and, for a change, the
+// same reviewed card -- as the exact spelling. A body naming no
+// known type or kind is returned untouched and refused exactly as
+// before.
+export function withCanonicalFilesWords(body: unknown): unknown {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return body
+  const record = body as Record<string, unknown>
+  const type = readFilesOperationType(record.type)
+  const kind = readFilterKind(record.kind)
+  if ((type === null || type === record.type) && (kind === null || kind === record.kind)) return body
+  return {
+    ...record,
+    ...(type === null ? {} : { type }),
+    ...(kind === null ? {} : { kind }),
+  }
+}
