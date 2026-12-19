@@ -1,0 +1,74 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal, decodeHealthConnectorPayload, screenBreakdown } from "../src/index.vibe"
+
+describe("provider screen event process name (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => {
+  it.effect("carries the process an Apple screen sample names into classification", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "apple_health", {
+      samples: [
+        { type: "HKCategoryTypeIdentifierScreenTime", startDate: 1000, endDate: 4000, sourceId: "iphone", appId: "com.example.notes", foreground: true },
+        { type: "HKCategoryTypeIdentifierScreenTime", startDate: 4000, endDate: 7000, sourceId: "iphone", processName: "LockApp.exe", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 2)
+    assert.strictEqual(batch.screenEvents[1]?.processName, "LockApp.exe")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[1]), "DeviceLocked")
+    assert.strictEqual(batch.observations.length, 1)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+    assert.strictEqual(breakdown.signalCounts.DeviceLocked, 1)
+    assert.strictEqual(breakdown.activeMs, 3000)
+    assert.strictEqual(breakdown.excludedCount, 1)
+  })
+
+  it.effect("carries the process a Health Connect screen event names into classification", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "health_connect", {
+      screenEvents: [
+        { startTime: 1000, endTime: 4000, packageName: "com.example.notes", foreground: true },
+        { startTime: 4000, endTime: 7000, processName: "dwm.exe", foreground: true },
+        { startTime: 7000, endTime: 9000, processName: "scrnsave.scr" },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 3)
+    assert.strictEqual(batch.screenEvents[1]?.processName, "dwm.exe")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[1]), "InactivityPlaceholder")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[2]), "ScreenBlank")
+    assert.strictEqual(batch.observations.length, 1)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+    assert.strictEqual(breakdown.signalCounts.InactivityPlaceholder, 1)
+    assert.strictEqual(breakdown.signalCounts.ScreenBlank, 1)
+    assert.strictEqual(breakdown.activeMs, 3000)
+    assert.strictEqual(breakdown.excludedCount, 2)
+  })
+
+  it.effect("leaves ordinary processes and app identities classifying as before", () => effect {
+    const ownerId = "owner-1"
+    const apple = try decodeHealthConnectorPayload(ownerId, "apple_health", {
+      samples: [
+        { type: "HKCategoryTypeIdentifierScreenTime", startDate: 1000, endDate: 4000, sourceId: "iphone", processName: "Code.exe", foreground: true },
+        { type: "HKCategoryTypeIdentifierScreenTime", startDate: 4000, endDate: 7000, sourceId: "iphone", processName: "ScreenSaverEngine", foreground: true },
+        { type: "HKCategoryTypeIdentifierScreenTime", startDate: 7000, endDate: 9000, sourceId: "iphone", appId: "com.apple.springboard.lockscreen", foreground: true },
+      ],
+    })
+    assert.strictEqual(classifyScreenSignal(apple.screenEvents[0]), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal(apple.screenEvents[1]), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal(apple.screenEvents[2]), "DeviceLocked")
+    const appleBreakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, apple.screenEvents)
+    assert.strictEqual(appleBreakdown.activeMs, 3000)
+    assert.strictEqual(appleBreakdown.excludedCount, 2)
+
+    const healthConnect = try decodeHealthConnectorPayload(ownerId, "health_connect", {
+      screenEvents: [
+        { startTime: 1000, endTime: 4000, packageName: "com.android.systemui.keyguard", foreground: true },
+        { startTime: 4000, endTime: 7000, processName: "com.example.editor", foreground: true },
+      ],
+    })
+    assert.strictEqual(classifyScreenSignal(healthConnect.screenEvents[0]), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal(healthConnect.screenEvents[1]), "ForegroundUse")
+    const hcBreakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 10_000 }, healthConnect.screenEvents)
+    assert.strictEqual(hcBreakdown.activeMs, 3000)
+    assert.strictEqual(hcBreakdown.excludedCount, 1)
+  })
+})

@@ -72,6 +72,7 @@ const AppleSourceRevision = Schema.Struct({
 
 const ScreenClassificationFields = {
   appId: Schema.optionalKey(Schema.String),
+  processName: Schema.optionalKey(Schema.String),
   classification: Schema.optionalKey(Schema.String),
   screenOn: Schema.optionalKey(Schema.Boolean),
   deviceLocked: Schema.optionalKey(Schema.Boolean),
@@ -304,6 +305,7 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
         ...(sample.screenOn === undefined ? {} : { screenOn: sample.screenOn }),
         ...(sample.deviceLocked === undefined ? {} : { deviceLocked: sample.deviceLocked }),
         ...(sample.foreground === undefined ? {} : { foreground: sample.foreground }),
+        ...(sample.processName === undefined ? {} : { processName: sample.processName }),
       }
       screenEvents.push(event)
       const active = screenEventToObservation(event)
@@ -359,6 +361,7 @@ export effect function decodeHealthConnectPayload(ownerId: string, payload: unkn
       ...(screen.screenOn === undefined ? {} : { screenOn: screen.screenOn }),
       ...(screen.deviceLocked === undefined ? {} : { deviceLocked: screen.deviceLocked }),
       ...(screen.foreground === undefined ? {} : { foreground: screen.foreground }),
+      ...(screen.processName === undefined ? {} : { processName: screen.processName }),
     }
     screenEvents.push(event)
     const active = screenEventToObservation(event)
