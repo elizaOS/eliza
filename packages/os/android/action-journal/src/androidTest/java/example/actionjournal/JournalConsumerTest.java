@@ -32,6 +32,7 @@ public class JournalConsumerTest {
   ActionJournal reopened = journal(root);
   assertFalse(reopened.reserve(SCOPE, "proposal", "operation", HASH, record).created);
   assertEquals("applying", reopened.get(SCOPE, "proposal").getString("phase"));
+  assertEquals("applying", reopened.markApplying(SCOPE, "proposal", "attempt").getString("phase"));
   try { reopened.markApplying(SCOPE, "proposal", "second-attempt"); fail("Repeated dispatch admitted"); }
   catch (ActionJournal.Refused expected) { }
   try { reopened.reserve(SCOPE, "proposal", "different-operation", HASH, record); fail("Changed operation admitted"); }
