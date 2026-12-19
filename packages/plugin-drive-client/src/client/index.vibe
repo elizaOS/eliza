@@ -16,8 +16,8 @@ import {
   type DriveUploadChunkResult, type DriveUser, type GoogleDriveConnection,
 } from "../drive/types.vibe"
 import {
-  assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
-  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
+  assertPermissionShareAllowed, assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
+  isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
   DriveAboutWire, DriveAccessProposalsListWire, DriveAccountsWire, DriveBinaryPayloadWire, DriveCommentEnvelopeWire,
@@ -815,9 +815,7 @@ function driveCollabMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DrivePermission!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
-      if (!isPermissionTargetValid(input)) {
-        throw new DriveValidationFailed({ field: "permission", detail: "Permission target fields do not match permission type and role" })
-      }
+      try assertPermissionShareAllowed(input)
       const raw = try decoded(DrivePermissionEnvelopeWire, try call(`${driveBase}/files/${id}/permissions`, {
         method: "POST",
         body: { ...scopeBody(scope), ...input },
@@ -840,6 +838,13 @@ function driveCollabMethods(call: DriveCall) {
     ): DrivePermission!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const pid = try assertValidDriveId("permissionId", permissionId)
+      if (input.type !== undefined) {
+        try assertPermissionShareAllowed({ type: input.type, role: input.role, emailAddress: input.emailAddress, domain: input.domain, externalRecipient: input.externalRecipient, ownerConfirmed: input.ownerConfirmed })
+      } else if (input.role === "owner") {
+        throw new DriveValidationFailed({ field: "permission", detail: "Permission target fields do not match permission type and role" })
+      } else if (input.externalRecipient === true && input.ownerConfirmed !== true) {
+        throw new DriveValidationFailed({ field: "ownerConfirmed", detail: "Public or external shares require explicit owner confirmation" })
+      }
       const raw = try decoded(DrivePermissionEnvelopeWire, try call(`${driveBase}/files/${id}/permissions/${pid}`, {
         method: "PATCH",
         body: { ...scopeBody(scope), ...input },
@@ -887,6 +892,9 @@ function driveCollabMethods(call: DriveCall) {
     ): void!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const pid = try assertValidDriveId("proposalId", proposalId)
+      if (input.action === "ACCEPT" && input.ownerConfirmed !== true) {
+        throw new DriveValidationFailed({ field: "ownerConfirmed", detail: "Approving an access proposal requires explicit owner confirmation" })
+      }
       try decoded(DriveOkWire, try call(`${driveBase}/files/${id}/access-proposals/${pid}/resolve`, {
         method: "POST",
         body: { ...scopeBody(scope), ...input },

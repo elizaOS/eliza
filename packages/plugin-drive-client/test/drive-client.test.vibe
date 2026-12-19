@@ -35,6 +35,7 @@ import {
   isByteRangeValid,
   isExportPairSupported,
   isExternalImageUrlSafe,
+  isPermissionShareAllowed,
   isPermissionTargetValid,
   isResumableChunkValid,
   isValidDriveId,
@@ -199,6 +200,14 @@ it.effect(`Drive ID validation, single query escaper, export pairs, SSRF checks,
   assert.isFalse(isPermissionTargetValid({ type: "user", role: "owner", emailAddress: "a@b.com" }))
   assert.isFalse(isPermissionTargetValid({ type: "group", role: "owner", emailAddress: "group@b.com" }))
   assert.isFalse(isPermissionTargetValid({ type: "domain", role: "owner", domain: "b.com" }))
+
+  assert.isFalse(isPermissionShareAllowed({ type: "anyone", role: "reader" }))
+  assert.isTrue(isPermissionShareAllowed({ type: "anyone", role: "reader", ownerConfirmed: true }))
+  assert.isFalse(isPermissionShareAllowed({ type: "user", role: "writer", emailAddress: "a@b.com", externalRecipient: true }))
+  assert.isFalse(isPermissionShareAllowed({ type: "user", role: "writer", emailAddress: "a@b.com" }))
+  assert.isTrue(isPermissionShareAllowed({ type: "user", role: "reader", emailAddress: "a@b.com", externalRecipient: false }))
+  assert.isTrue(isPermissionShareAllowed({ type: "domain", role: "reader", domain: "b.com" }))
+  assert.isFalse(isPermissionShareAllowed({ type: "user", role: "owner", emailAddress: "a@b.com", ownerConfirmed: true }))
 })
 
 it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes, validates inputs, and falls back from 413 export to files.download (${story.exportCap})`, effect () => {
@@ -318,4 +327,12 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   assert.equal(badPage?._tag, "DriveValidationFailed")
   const unconfirmedDelete = Effect.flip(client.deleteFilePermanently("file_123", { ownerConfirmed: false })) catch () => null
   assert.equal(unconfirmedDelete?._tag, "DriveValidationFailed")
+  const unconfirmedPublicShare = Effect.flip(client.createPermission("file_123", { type: "anyone", role: "reader" })) catch () => null
+  assert.equal(unconfirmedPublicShare?._tag, "DriveValidationFailed")
+  const unconfirmedExternalShare = Effect.flip(client.createPermission("file_123", { type: "user", role: "writer", emailAddress: "a@b.com", externalRecipient: true })) catch () => null
+  assert.equal(unconfirmedExternalShare?._tag, "DriveValidationFailed")
+  const ownerTransfer = Effect.flip(client.updatePermission("file_123", "perm_123", { role: "owner", ownerConfirmed: true })) catch () => null
+  assert.equal(ownerTransfer?._tag, "DriveValidationFailed")
+  const unconfirmedProposalAccept = Effect.flip(client.resolveAccessProposal("file_123", "proposal_123", { action: "ACCEPT", role: "reader" })) catch () => null
+  assert.equal(unconfirmedProposalAccept?._tag, "DriveValidationFailed")
 })
