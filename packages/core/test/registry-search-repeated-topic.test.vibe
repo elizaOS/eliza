@@ -1,0 +1,16 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { searchRegistryEntries } from "../src/catalog/runtime-kernel.vibe"
+
+it("scores a registry entry once per topic and query term however often they repeat", () => {
+  const entry = {
+    name: "@elizaos/plugin-notes",
+    description: "Keep notes",
+    topics: ["chat", "chat", "Chat"],
+    stars: 0,
+  }
+  const [hit] = searchRegistryEntries([entry], "chat", 10)
+  assert.strictEqual(hit?.score, 33)
+  const [repeated] = searchRegistryEntries([entry], "chat chat", 10)
+  assert.strictEqual(repeated?.score, 8)
+})
