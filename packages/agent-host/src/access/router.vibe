@@ -112,7 +112,12 @@ module node {
       binding.route.path.split("/").slice(1).forEach((piece, index) => {
         if (piece.startsWith("{")) parameters.set(piece.slice(1, -1), segments[index])
       })
-      const body: unknown = request.body === undefined ? undefined : JSON.parse(new TextDecoder().decode(request.body))
+      let body: unknown
+      try {
+        body = request.body === undefined ? undefined : JSON.parse(new TextDecoder().decode(request.body))
+      } catch {
+        return json(400, { error: "invalid_json" })
+      }
       const result = await binding.handle({ parameters, query, headers: request.headers ?? new Map(), body, rawBodyBytes: request.body?.byteLength ?? 0, signal }, caller)
       return result instanceof Response ? result : json(result.status, result.body)
     }
