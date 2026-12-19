@@ -50,6 +50,11 @@ function bodyRecord(body: unknown): Record<string, unknown> {
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {}
 }
 
+/** A classify-only request however its boolean is spelled: true, 1, or the queryBool spellings. */
+export function classifyOnlyFlag(value: unknown): boolean {
+  return value === 1 || queryBool(value)
+}
+
 function queryBool(value: unknown): boolean {
   if (typeof value === "boolean") return value
   if (typeof value !== "string") return false
@@ -136,7 +141,7 @@ export function inboxRoutes(target: InboxRouteRuntimeTarget): LocalRoute[] {
       }
       const service = new InboxService(runtime)
       const outcome = await runPromise(Effect.result(service.triage(messages, {
-        classifyOnly: body.classifyOnly === true,
+        classifyOnly: classifyOnlyFlag(body.classifyOnly),
         ...(typeof body.ownerContext === "string" ? { ownerContext: body.ownerContext } : {}),
         ...(exampleLimit.value !== undefined ? { exampleLimit: exampleLimit.value } : {}),
       })))
