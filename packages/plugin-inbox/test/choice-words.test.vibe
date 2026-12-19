@@ -1,6 +1,7 @@
 // spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
 import { assert, describe, it } from "@effect/vitest"
 import { readInboxPlatform, readInboxSubaction } from "../src/inbox/choice-words.vibe"
+import { buildDeepLink } from "../src/inbox/deep-links.vibe"
 
 describe("One reader for the choice words the inbox is asked with", () => {
   it("reads a subaction however it is written", () => {
@@ -45,5 +46,16 @@ describe("One reader for the choice words the inbox is asked with", () => {
     assert.strictEqual(readInboxPlatform("mail"), null)
     assert.strictEqual(readInboxPlatform("constructor"), null)
     assert.strictEqual(readInboxPlatform(3), null)
+  })
+
+  it("builds a deep link for a variant platform spelling, none for an unknown source", () => {
+    assert.strictEqual(
+      buildDeepLink({ source: "i-message", room: { handle: "person@example.com" } }),
+      "imessage://person@example.com",
+    )
+    assert.strictEqual(
+      buildDeepLink({ source: "signal", room: { handle: "person@example.com" } }),
+      null,
+    )
   })
 })
