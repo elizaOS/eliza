@@ -642,6 +642,17 @@ function readCallerThinking(anthropicOpts: AnthropicProviderOptions | undefined)
   return { adaptive: false, budgetTokens: 0 }
 }
 
+export function assertAnthropicSampling(temperature: number | undefined, topP: number | undefined): void {
+  for (const [name, value] of [["temperature", temperature], ["topP", topP]] as const) {
+    if (value !== undefined && (!Number.isFinite(value) || value < 0 || value > 1)) {
+      throw new ElizaError(`Anthropic ${name} must be a finite number between 0 and 1`, {
+        code: "ANTHROPIC_SAMPLING_INVALID",
+        context: { provider: "anthropic", parameter: name, value },
+      })
+    }
+  }
+}
+
 effect function buildSamplingAndThinking(options: {
   runtime: IAgentRuntime
   params: GenerateTextParams
@@ -717,6 +728,7 @@ effect function buildSamplingAndThinking(options: {
           ? 0.7
           : undefined
   const topP = sampling === "RequestedTopP" ? params.topP : undefined
+  assertAnthropicSampling(temperature, topP)
 
   const thinkingWire =
     thinkingMode.tag === "ThinkingAdaptive"
