@@ -156,6 +156,8 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
     let screenTimeSnapshotWithHealthData = ""
     let healthAllowedWhenUnlocked = false
     let deviceSnapshotOk = false
+    let deviceSnapshotState: unknown = "unset"
+    let deviceSnapshotOnBattery: unknown = "unset"
 
     try Effect.scoped(effect {
       try observeMobileSignals(() => grants, (_sig, kind) => {
@@ -187,6 +189,8 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       healthAllowedWhenUnlocked = healthSnap.source === "mobile_health"
       const deviceSnap = try readMobileSignalSnapshot(() => grants, "DeviceBattery", port)
       deviceSnapshotOk = deviceSnap.source === "mobile_device"
+      deviceSnapshotState = "state" in deviceSnap ? deviceSnap.state : undefined
+      deviceSnapshotOnBattery = "onBattery" in deviceSnap ? deviceSnap.onBattery : undefined
     })
 
     const afterStop = try currentMobileMonitor()
@@ -207,6 +211,8 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       screenTimeSnapshotWithHealthData,
       healthAllowedWhenUnlocked,
       deviceSnapshotOk,
+      deviceSnapshotState,
+      deviceSnapshotOnBattery,
       afterRunning: afterStop.running,
       afterGeneration: afterStop.generation,
       stops: getStops(),
@@ -220,6 +226,8 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       screenTimeSnapshotWithHealthData: "health-denied",
       healthAllowedWhenUnlocked: true,
       deviceSnapshotOk: true,
+      deviceSnapshotState: "active",
+      deviceSnapshotOnBattery: true,
       afterRunning: false,
       afterGeneration: 1,
       stops: 1,
