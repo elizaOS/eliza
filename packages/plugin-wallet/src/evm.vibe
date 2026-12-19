@@ -24,7 +24,12 @@ module node {
   export function evmSigns(chainId: string, address: string): boolean {
     if (chainId === "1" || chainId === "11155111") return true
     if (chainId !== "31337" && chainId !== "1337") return false
-    const rpc = new URL(address)
+    let rpc: URL
+    try {
+      rpc = new URL(address)
+    } catch {
+      return false
+    }
     return ["http:", "https:"].includes(rpc.protocol) && ["localhost", "127.0.0.1", "[::1]"].includes(rpc.hostname)
   }
 
