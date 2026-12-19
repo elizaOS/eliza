@@ -88,8 +88,25 @@ function addressOf(value: string) {
   return (bracketed?.[1] ?? value).trim()
 }
 
+export function mailRecipientEntries(value: string): ReadonlyArray<string> {
+  const entries: string[] = []
+  let start = 0
+  let quoted = false
+  for (let index = 0; index < value.length; index++) {
+    const character = value[index]
+    if (quoted && character === "\\") index++
+    else if (character === '"') quoted = !quoted
+    else if (character === "," && !quoted) {
+      entries.push(value.slice(start, index))
+      start = index + 1
+    }
+  }
+  entries.push(value.slice(start))
+  return entries.map((part) => part.trim()).filter(Boolean)
+}
+
 export function mailAddresses(value: string): ReadonlyArray<string> {
-  return value.split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(addressOf).filter(Boolean)
+  return mailRecipientEntries(value).map(addressOf).filter(Boolean)
 }
 
 function sender(value: string) {
@@ -145,7 +162,7 @@ effect function mailCard(message: MailMessage, selfEmail: string) {
   const headers = headerMap(message.payload)
   const labels = message.labelIds ?? []
   const from = headers.get("from") ?? ""
-  const split = (name: string) => (headers.get(name) ?? "").split(",").map((part) => part.trim()).filter(Boolean)
+  const split = (name: string) => mailRecipientEntries(headers.get(name) ?? "")
   return {
     ...mailTriageFields(labels, headers, selfEmail),
     id: message.id, externalId: message.id, threadId: message.threadId, subject: headers.get("subject") ?? "", from, fromEmail: sender(from),
