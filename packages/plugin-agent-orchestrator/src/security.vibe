@@ -279,12 +279,12 @@ export function verifySessionBridgeToken(
 
 export function isLoopbackRemoteAddress(address: string | undefined): boolean {
   const normalized = address?.trim().toLowerCase() ?? ""
-  return (
-    normalized === "127.0.0.1"
-    || normalized === "::1"
-    || normalized === "::ffff:127.0.0.1"
-    || normalized === "localhost"
-  )
+  if (normalized === "localhost") return true
+  const mapped = normalized.startsWith("::ffff:") ? normalized.slice("::ffff:".length) : normalized
+  const quad = parseIpv4Quad(mapped)
+  if (quad) return quad[0] === 127
+  const hextets = expandIpv6Hextets(normalized)
+  return hextets !== undefined && hextets.slice(0, 7).every((hextet) => hextet === 0) && hextets[7] === 1
 }
 
 function classifyIpv4Octets(a: number, b: number, c: number, _d: number): "loopback" | "private" | "metadata" | "public" {
