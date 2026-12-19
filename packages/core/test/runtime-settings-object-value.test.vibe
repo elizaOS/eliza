@@ -1,0 +1,18 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { flattenRuntimeSettings } from "../src/runtime-settings.vibe"
+
+it("flattens no object or array setting into a placeholder string", () => {
+  const flat = flattenRuntimeSettings(
+    {
+      settings: { MODEL: { name: "nested" }, LIST: ["a", "b"], COUNT: 2, FLAG: true },
+      secrets: { API_KEY: { value: "nested" } },
+    } as never,
+    { MODEL: "env-model", API_KEY: "env-key" },
+  )
+  assert.strictEqual(flat.MODEL, "env-model")
+  assert.strictEqual(flat.API_KEY, "env-key")
+  assert.strictEqual(flat.LIST, undefined)
+  assert.strictEqual(flat.COUNT, "2")
+  assert.strictEqual(flat.FLAG, "true")
+})
