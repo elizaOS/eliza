@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest";
+import { pipelineHeadline, topBarNameText } from "../src/page/TopBar.tsx";
+
+it("A studio pipeline reads past its spelling", () => {
+  assert.strictEqual(topBarNameText(" run\u2066ning "), "running");
+  assert.strictEqual(topBarNameText("Che\u2069ck"), "Check");
+  assert.strictEqual(topBarNameText("qu\u206aint"), "quint");
+  assert.deepStrictEqual(pipelineHeadline([{ name: "Build", label: "Bro\u2066ken", state: "ba\u200bd", count: 0 } as never]), { text: "Bro\u2066ken", state: "bad" });
+  assert.deepStrictEqual(pipelineHeadline([{ name: "Build", label: "Work\u2069ing", state: "act\u206aive", count: 0 } as never]), { text: "Work\u2069ing", state: "active" });
+  assert.deepStrictEqual(pipelineHeadline([{ name: "Build", label: "Que\u2066ued", state: "to\u200bdo", count: 2 } as never]), { text: "Que\u2066ued", state: "todo" });
+  assert.deepStrictEqual(pipelineHeadline([{ name: "Che\u2066ck", label: "Check", state: "o\u200bk", count: 0 } as never]), { text: "All green", state: "ok" });
+});
