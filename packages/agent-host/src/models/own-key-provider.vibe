@@ -16,13 +16,18 @@ export interface OwnKeyModels {
 
 const samplingControls = { "takes-temperature": "TakesTemperature", "default-temperature-only": "DefaultTemperatureOnly" } as const satisfies Record<OwnKeySampling, SamplingControl>
 
+export function ownKeyBaseUrl(baseUrl: string): string {
+  return baseUrl.trim().replace(/\/+$/, "")
+}
+
 function declaredOf(declared: OwnKeySampling | undefined): SamplingDeclaration {
   return declared === undefined ? { tag: "SamplingUndeclared" } : { tag: "SamplingDeclared", control: samplingControls[declared] }
 }
 
 export function registerOwnKeyModels(runtime: IAgentRuntime, binding: Binding, own: OwnKeyModels): void {
-  const cerebras = onCerebras(own.baseUrl)
-  const endpoint = { url: own.baseUrl + "/chat/completions", models: { TextSmall: own.small, TextLarge: own.large, ImageDescription: own.large }, sampling: { TextSmall: declaredOf(own.sampling?.small), TextLarge: declaredOf(own.sampling?.large), ImageDescription: declaredOf(own.sampling?.large) }, maxTokensField: "max_completion_tokens", reasoningHints: cerebras, uniformToolStrictness: cerebras, cloudRoute: false } as const
+  const baseUrl = ownKeyBaseUrl(own.baseUrl)
+  const cerebras = onCerebras(baseUrl)
+  const endpoint = { url: baseUrl + "/chat/completions", models: { TextSmall: own.small, TextLarge: own.large, ImageDescription: own.large }, sampling: { TextSmall: declaredOf(own.sampling?.small), TextLarge: declaredOf(own.sampling?.large), ImageDescription: declaredOf(own.sampling?.large) }, maxTokensField: "max_completion_tokens", reasoningHints: cerebras, uniformToolStrictness: cerebras, cloudRoute: false } as const
   registerTwice(runtime, "@elizaos/agent/own-key", {
     [ModelType.TEXT_SMALL]: generateText(binding, endpoint, "TextSmall"),
     [ModelType.TEXT_LARGE]: generateText(binding, endpoint, "TextLarge"),
@@ -33,7 +38,7 @@ export function registerOwnKeyModels(runtime: IAgentRuntime, binding: Binding, o
 type ProbeFailure = Refused | ShellRefused
 
 export effect function probeOwnKey(own: OwnKeyModels, key: Redacted.Redacted<string>): string[]!ProbeFailure!HttpClient.HttpClient {
-  const listed = try listModels(own.baseUrl, key)
+  const listed = try listModels(ownKeyBaseUrl(own.baseUrl), key)
   if (!listed.includes(own.small) || !listed.includes(own.large)) throw new Refused({ cloud: { tag: "CloudProviderIssue" } })
   return listed
 }
