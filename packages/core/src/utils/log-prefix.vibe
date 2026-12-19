@@ -14,8 +14,11 @@ import { processArgs } from node
 let cachedPrefix: string | null = null
 
 function prefixFromPackageName(name: string): string {
-  const packageName = name.startsWith("@") ? (name.split("/")[1] ?? name) : name
-  return packageName.includes("eliza") ? "[eliza]" : `[${packageName}]`
+  const packageName = name.startsWith("@") ? (name.split("/")[1] ?? "") : name
+  if (packageName === "") return "[eliza]"
+  return name.startsWith("@elizaos/") || packageName === "eliza" || packageName.startsWith("eliza-")
+    ? "[eliza]"
+    : `[${packageName}]`
 }
 
 function resolveLogPrefix(): string {
