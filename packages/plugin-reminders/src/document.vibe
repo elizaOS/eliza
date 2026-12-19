@@ -459,7 +459,13 @@ export function reconcileAgentTasks(document: RemindersSnapshot, now: number, ta
       if (kept.completed === completed) continue
       apply({ next: saved(current, now, { items: current.items.map((item) => item === kept ? { ...kept, completed, completedAtMs: completed ? now : null, revision: kept.revision + 1, updatedAtMs: now } : item) }), value: undefined })
     } else if (!tombstones.has(task.taskId)) {
-      apply({ next: saved(current, now, { items: [...current.items, itemOfTask(task, dueMs, now, timeZone)] }), value: undefined })
+      const namedId = metadataText(task, "reminderId")
+      const named = namedId === undefined ? undefined : current.items.find((item) => item.id === namedId && item.agentTaskId === null)
+      if (named !== undefined) {
+        apply(updateItem(current, now, named.id, { agentTaskId: task.taskId }))
+      } else {
+        apply({ next: saved(current, now, { items: [...current.items, itemOfTask(task, dueMs, now, timeZone)] }), value: undefined })
+      }
     }
   }
   return changed ? { next: { ...current, version: document.version + 1 }, value: advanced } : unchanged(advanced)
