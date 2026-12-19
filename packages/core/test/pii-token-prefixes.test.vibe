@@ -1,0 +1,68 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { detectPii } from "../src/index.vibe"
+
+// Fixtures are assembled from fragments so no credential-shaped literal
+// sits in the test source; the assembled values are the full tokens.
+const hex64 = "0123456789abcdef".repeat(4)
+const hex32 = "0123456789abcdef".repeat(2)
+const body40 = "Ab3dEf7hIjKlMnOpQrStUvWxYz0123456789abcd"
+const digitalOcean = "dop" + "_v1_" + hex64
+const supabase = "sb" + "p_" + body40
+const shopify = "sh" + "pat_" + hex32
+const linear = "lin" + "_api_" + body40
+const awsAbia = "AB" + "IAIOSFODNN7EXAMPLE"
+const awsAcca = "AC" + "CAIOSFODNN7EXAMPLE"
+
+it.effect('detectPii spans DigitalOcean, Supabase, Shopify, Linear, and ABIA/ACCA AWS credentials (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  assert.deepStrictEqual(detectPii(`key ${digitalOcean} end`), [
+    {
+      kind: "provider-api-token",
+      value: digitalOcean,
+      start: 4,
+      end: 75,
+    },
+  ])
+  assert.deepStrictEqual(detectPii(`key ${supabase} end`), [
+    {
+      kind: "provider-api-token",
+      value: supabase,
+      start: 4,
+      end: 48,
+    },
+  ])
+  assert.deepStrictEqual(detectPii(`key ${shopify} end`), [
+    {
+      kind: "provider-api-token",
+      value: shopify,
+      start: 4,
+      end: 42,
+    },
+  ])
+  assert.deepStrictEqual(detectPii(`key ${linear} end`), [
+    {
+      kind: "provider-api-token",
+      value: linear,
+      start: 4,
+      end: 52,
+    },
+  ])
+  assert.deepStrictEqual(detectPii(`key ${awsAbia} end`), [
+    {
+      kind: "aws-access-key",
+      value: awsAbia,
+      start: 4,
+      end: 24,
+    },
+  ])
+  assert.deepStrictEqual(detectPii(`key ${awsAcca} end`), [
+    {
+      kind: "aws-access-key",
+      value: awsAcca,
+      start: 4,
+      end: 24,
+    },
+  ])
+  assert.deepStrictEqual(detectPii("key sbp_short end"), [])
+  assert.deepStrictEqual(detectPii("key ZZZZIOSFODNN7EXAMPLE end"), [])
+})

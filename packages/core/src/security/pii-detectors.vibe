@@ -450,7 +450,7 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
 
   {
     kind: "aws-access-key",
-    pattern: /\b(?:AKIA|ASIA|AROA|AIDA|AGPA|ANPA|ANVA|AIPA)[0-9A-Z]{16}\b/g,
+    pattern: /\b(?:AKIA|ASIA|ABIA|ACCA|AROA|AIDA|AGPA|ANPA|ANVA|AIPA|APKA|ASCA)[0-9A-Z]{16}\b/g,
   },
 
   {
@@ -474,7 +474,7 @@ export const PII_DETECTORS: readonly PiiDetector[] = [
   {
     kind: "provider-api-token",
     pattern:
-      /\b(?:hf_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{20,}|pplx-[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|ya29\.[0-9A-Za-z_-]{30,}|xapp-\d-[A-Za-z0-9-]+-[A-Za-z0-9]+|r8_[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])/g,
+      /\b(?:hf_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{20,}|gsk_[A-Za-z0-9]{20,}|pplx-[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|ya29\.[0-9A-Za-z_-]{30,}|xapp-\d-[A-Za-z0-9-]+-[A-Za-z0-9]+|r8_[A-Za-z0-9]{20,}|do[opr]_v1_[0-9a-f]{64}|sbp_[A-Za-z0-9_-]{20,}|(?:shpat|shpca|shppa|shpss)_[0-9a-f]{32}|lin_api_[A-Za-z0-9]{20,})(?![A-Za-z0-9_-])/g,
   },
 
   {
