@@ -1,0 +1,69 @@
+// spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"
+import { assert, describe, it } from "@effect/vitest"
+import { normalizeMeetingOp, readMeetingOp } from "../src/actions.vibe"
+
+describe("One reader for the meeting operation a call names, however it is spelled", () => {
+  it("reads the five canonical operations", () => {
+    assert.strictEqual(readMeetingOp("join"), "join")
+    assert.strictEqual(readMeetingOp("leave"), "leave")
+    assert.strictEqual(readMeetingOp("transcript"), "transcript")
+    assert.strictEqual(readMeetingOp("status"), "status")
+    assert.strictEqual(readMeetingOp("import_zoom"), "import_zoom")
+  })
+
+  it("reads the promoted action names and similes the plugin advertises", () => {
+    assert.strictEqual(readMeetingOp("JOIN_MEETING"), "join")
+    assert.strictEqual(readMeetingOp("ATTEND_MEETING"), "join")
+    assert.strictEqual(readMeetingOp("LEAVE_MEETING"), "leave")
+    assert.strictEqual(readMeetingOp("EXIT_MEETING"), "leave")
+    assert.strictEqual(readMeetingOp("STOP_MEETING_TRANSCRIPTION"), "leave")
+    assert.strictEqual(readMeetingOp("GET_MEETING_TRANSCRIPT"), "transcript")
+    assert.strictEqual(readMeetingOp("MEETING_NOTES"), "transcript")
+    assert.strictEqual(readMeetingOp("LIST_MEETINGS"), "status")
+    assert.strictEqual(readMeetingOp("MEETING_STATUS"), "status")
+    assert.strictEqual(readMeetingOp("IMPORT_ZOOM_MEETING"), "import_zoom")
+  })
+
+  it("reads the plain synonyms the message inference already recognises", () => {
+    assert.strictEqual(readMeetingOp("exit"), "leave")
+    assert.strictEqual(readMeetingOp("quit"), "leave")
+    assert.strictEqual(readMeetingOp("hang up"), "leave")
+    assert.strictEqual(readMeetingOp("notes"), "transcript")
+    assert.strictEqual(readMeetingOp("minutes"), "transcript")
+    assert.strictEqual(readMeetingOp("list"), "status")
+    assert.strictEqual(readMeetingOp("active"), "status")
+    assert.strictEqual(readMeetingOp("attend"), "join")
+    assert.strictEqual(readMeetingOp("import"), "import_zoom")
+    assert.strictEqual(readMeetingOp("zoom import"), "import_zoom")
+  })
+
+  it("folds case, padding, separators, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readMeetingOp(" Leave. "), "leave")
+    assert.strictEqual(readMeetingOp("import-zoom"), "import_zoom")
+    assert.strictEqual(readMeetingOp("import zoom"), "import_zoom")
+    assert.strictEqual(readMeetingOp("ｌｅａｖｅ"), "leave")
+  })
+
+  it("names nothing for a word that names no operation", () => {
+    assert.strictEqual(readMeetingOp("frobnicate"), undefined)
+    assert.strictEqual(readMeetingOp(""), undefined)
+    assert.strictEqual(readMeetingOp(null), undefined)
+    assert.strictEqual(readMeetingOp(undefined), undefined)
+    assert.strictEqual(readMeetingOp("lea\u200bve"), undefined)
+    assert.strictEqual(readMeetingOp("constructor"), undefined)
+  })
+
+  it("lets an explicit operation win over message text inference", () => {
+    const message = { content: { text: "join https://meet.google.com/abc-defg-hij" } }
+    assert.strictEqual(normalizeMeetingOp({ action: "exit" }, message as never), "leave")
+    assert.strictEqual(normalizeMeetingOp({ subaction: "notes" }, message as never), "transcript")
+    assert.strictEqual(normalizeMeetingOp({ action: "import-zoom" }, message as never), "import_zoom")
+  })
+
+  it("keeps the old fallbacks when no operation is named", () => {
+    assert.strictEqual(normalizeMeetingOp({ meetingId: "123" }), "import_zoom")
+    assert.strictEqual(normalizeMeetingOp({}, { content: { text: "please leave the meeting" } } as never), "leave")
+    assert.strictEqual(normalizeMeetingOp({}, { content: { text: "show the transcript" } } as never), "transcript")
+    assert.strictEqual(normalizeMeetingOp({}), "join")
+  })
+})
