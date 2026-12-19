@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { parseFrontmatterDocument } from "../src/markdown/frontmatter.vibe"
+
+it("Frontmatter closes at the yaml document end its writer used", () => {
+  assert.deepStrictEqual(parseFrontmatterDocument("---\ntitle: Hi\n...\nBody\n"), { kind: "parsed", frontmatter: { title: "Hi" }, body: "Body\n", raw: "title: Hi" })
+  assert.strictEqual(parseFrontmatterDocument("---\ntitle: Hi\n---\nBody\n").kind, "parsed")
+})
