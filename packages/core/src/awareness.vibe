@@ -44,7 +44,7 @@ const SANITIZE_PATTERNS: RegExp[] = [
 ]
 
 function sanitize(input: string): string {
-  let output = input
+  let output = input.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1[REDACTED]")
   for (const pattern of SANITIZE_PATTERNS) {
     output = output.replace(pattern, "[REDACTED]")
   }
