@@ -114,8 +114,9 @@ function header(bytes: Uint8Array): boolean {
 function decodeDataUrl(url: string): Uint8Array<ArrayBuffer> | undefined {
   if (!url.startsWith("data:image/") || !url.includes(";base64,")) return undefined
   const text = url.slice(url.indexOf(",") + 1)
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined
-  return base64Bytes(text)
+  if (text.length === 0 || text.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined
+  const bytes = base64Bytes(text)
+  return bytes.length === 0 ? undefined : bytes
 }
 
 function json(value: unknown): string {
