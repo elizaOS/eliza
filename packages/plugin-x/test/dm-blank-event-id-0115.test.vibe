@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { recentDmId } from "../src/providers.vibe"
+
+it("a blank DM event id falls back to the message id", () => {
+  assert.strictEqual(recentDmId({ dmEventId: "" }, "m-1"), "m-1")
+  assert.strictEqual(recentDmId({ dmEventId: "  " }, "m-1"), "m-1")
+  assert.strictEqual(recentDmId({ dmEventId: " evt-1 " }, "m-1"), "evt-1")
+  assert.strictEqual(recentDmId({}, "m-1"), "m-1")
+})

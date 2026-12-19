@@ -53,6 +53,11 @@ export const xIdentityProvider: Provider = defineProvider(xIdentityProviderInsta
   },
 })
 
+export function recentDmId(metadata: Record<string, unknown>, fallback: unknown): string {
+  const named = typeof metadata.dmEventId === "string" ? metadata.dmEventId.trim() : ""
+  return named || String(fallback ?? "")
+}
+
 export const xContextProvider: Provider = defineProvider(xContextProviderInstance, {
   description:
     "Bounded live X account statuses, handles, rate-limit backoff, and deduplicated recent direct messages for the active turn.",
@@ -87,7 +92,7 @@ export const xContextProvider: Provider = defineProvider(xContextProviderInstanc
       dmRows = dms
         .flatMap((m) => {
           const meta = (m.content.metadata ?? {}) as Record<string, unknown>
-          const id = typeof meta.dmEventId === "string" ? meta.dmEventId : String(m.id ?? "")
+          const id = recentDmId(meta, m.id)
           if (!id || seen.has(id)) return []
           seen.add(id)
           return [
