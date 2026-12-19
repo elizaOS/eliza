@@ -1290,6 +1290,12 @@ it.effect('A check-in stores a summary only when the model wrote one for today (
     const commaYear = try runCheckin("night")
     const localReport = try checkinReport("2026-11-22", "night")
     try equal([localDay.date, localDay.stored, utcDay.result, commaYear.result, localReport?.summary], ["2026-11-22", true, "WrongDaySummary", "WrongDaySummary", rightLocal])
+    seen.answers.push("I can't help with that.", "I can't wait to see today's plan.", "Sorry, I missed nothing overnight; today is clear.")
+    const refused = try runCheckin("night")
+    const eager = try runCheckin("night")
+    const apologetic = try runCheckin("night")
+    const eagerKept = try checkinReport("2026-11-22", "night")
+    try equal([refused.stored, refused.result, eager.stored, apologetic.stored, eagerKept?.summary], [false, "GenerationRefused", true, true, "Sorry, I missed nothing overnight; today is clear."])
   }
 })
 
