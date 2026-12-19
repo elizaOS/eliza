@@ -62,6 +62,8 @@ effect function currentPosition(name: string, plugin: LocationPlugin, options: L
     return refused(readLocation(ask, fix))
   }
   const position = answered.success
+  const coords = position.coords
+  if (coords.latitude < -90 || coords.latitude > 90 || coords.longitude < -180 || coords.longitude > 180 || coords.accuracy < 0) return { kind: "unavailable" }
   const now = try Clock.currentTimeMillis
   const fix: FixFacts = {
     access,
