@@ -1,0 +1,136 @@
+// spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readCloudAudioExtension,
+  readCloudAudioMime,
+  readCloudImageMediaType,
+  readCloudResponseFormat,
+} from "../src/models.vibe"
+
+describe("One reader for the chat response format a caller names, however it is spelled", () => {
+  it("reads the canonical formats", () => {
+    assert.strictEqual(readCloudResponseFormat("json_object"), "json_object")
+    assert.strictEqual(readCloudResponseFormat("text"), "text")
+  })
+
+  it("reads the plain names for each format", () => {
+    assert.strictEqual(readCloudResponseFormat("json"), "json_object")
+    assert.strictEqual(readCloudResponseFormat("JSON"), "json_object")
+    assert.strictEqual(readCloudResponseFormat("json object"), "json_object")
+    assert.strictEqual(readCloudResponseFormat("json-object"), "json_object")
+    assert.strictEqual(readCloudResponseFormat("plain text"), "text")
+    assert.strictEqual(readCloudResponseFormat("plain"), "text")
+    assert.strictEqual(readCloudResponseFormat("TEXT"), "text")
+  })
+
+  it("folds padding, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readCloudResponseFormat(" text "), "text")
+    assert.strictEqual(readCloudResponseFormat("Json_Object."), "json_object")
+    assert.strictEqual(readCloudResponseFormat("ｊｓｏｎ"), "json_object")
+  })
+
+  it("names nothing for a word that names no format, sending no response_format", () => {
+    assert.strictEqual(readCloudResponseFormat("json_schema"), undefined)
+    assert.strictEqual(readCloudResponseFormat("xml"), undefined)
+    assert.strictEqual(readCloudResponseFormat("markdown"), undefined)
+    assert.strictEqual(readCloudResponseFormat("constructor"), undefined)
+    assert.strictEqual(readCloudResponseFormat("jso\u200bn"), undefined)
+    assert.strictEqual(readCloudResponseFormat(""), undefined)
+    assert.strictEqual(readCloudResponseFormat(null), undefined)
+    assert.strictEqual(readCloudResponseFormat(undefined), undefined)
+  })
+})
+
+describe("One reader for the transcription audio type a caller names, however it is spelled", () => {
+  it("reads the canonical mime types and their extensions", () => {
+    assert.strictEqual(readCloudAudioMime("audio/wav"), "audio/wav")
+    assert.strictEqual(readCloudAudioMime("audio/mpeg"), "audio/mpeg")
+    assert.strictEqual(readCloudAudioMime("audio/webm"), "audio/webm")
+    assert.strictEqual(readCloudAudioMime("audio/ogg"), "audio/ogg")
+    assert.strictEqual(readCloudAudioMime("audio/mp4"), "audio/mp4")
+    assert.strictEqual(readCloudAudioExtension("audio/wav"), "wav")
+    assert.strictEqual(readCloudAudioExtension("audio/mpeg"), "mp3")
+    assert.strictEqual(readCloudAudioExtension("audio/mp4"), "m4a")
+  })
+
+  it("reads the plain names for each audio type", () => {
+    assert.strictEqual(readCloudAudioMime("wav"), "audio/wav")
+    assert.strictEqual(readCloudAudioMime("wave"), "audio/wav")
+    assert.strictEqual(readCloudAudioMime(".wav"), "audio/wav")
+    assert.strictEqual(readCloudAudioMime("audio/wave"), "audio/wav")
+    assert.strictEqual(readCloudAudioMime("audio/vnd.wave"), "audio/wav")
+    assert.strictEqual(readCloudAudioMime("audio/x-wav"), "audio/wav")
+    assert.strictEqual(readCloudAudioMime("mp3"), "audio/mpeg")
+    assert.strictEqual(readCloudAudioMime("mpeg"), "audio/mpeg")
+    assert.strictEqual(readCloudAudioMime("audio/mp3"), "audio/mpeg")
+    assert.strictEqual(readCloudAudioMime("webm"), "audio/webm")
+    assert.strictEqual(readCloudAudioMime("ogg"), "audio/ogg")
+    assert.strictEqual(readCloudAudioMime("m4a"), "audio/mp4")
+    assert.strictEqual(readCloudAudioMime("audio/x-m4a"), "audio/mp4")
+    assert.strictEqual(readCloudAudioExtension("wave"), "wav")
+    assert.strictEqual(readCloudAudioExtension("mp3"), "mp3")
+    assert.strictEqual(readCloudAudioExtension("m4a"), "m4a")
+  })
+
+  it("names the flac, aac and opus types that used to upload as .bin", () => {
+    assert.strictEqual(readCloudAudioMime("flac"), "audio/flac")
+    assert.strictEqual(readCloudAudioMime("audio/flac"), "audio/flac")
+    assert.strictEqual(readCloudAudioMime("aac"), "audio/aac")
+    assert.strictEqual(readCloudAudioMime("opus"), "audio/opus")
+    assert.strictEqual(readCloudAudioExtension("audio/flac"), "flac")
+    assert.strictEqual(readCloudAudioExtension("aac"), "aac")
+    assert.strictEqual(readCloudAudioExtension("audio/opus"), "opus")
+  })
+
+  it("names nothing for a word that names no audio type, keeping the .bin upload", () => {
+    assert.strictEqual(readCloudAudioMime("audio/amr"), undefined)
+    assert.strictEqual(readCloudAudioMime("application/octet-stream"), undefined)
+    assert.strictEqual(readCloudAudioMime("constructor"), undefined)
+    assert.strictEqual(readCloudAudioMime("wa\u200bv"), undefined)
+    assert.strictEqual(readCloudAudioMime(""), undefined)
+    assert.strictEqual(readCloudAudioExtension("audio/amr"), undefined)
+    assert.strictEqual(readCloudAudioExtension(undefined), undefined)
+  })
+})
+
+describe("One reader for the image media type a caller names, however it is spelled", () => {
+  it("reads the canonical mime types", () => {
+    assert.strictEqual(readCloudImageMediaType("image/png"), "image/png")
+    assert.strictEqual(readCloudImageMediaType("image/jpeg"), "image/jpeg")
+    assert.strictEqual(readCloudImageMediaType("image/gif"), "image/gif")
+    assert.strictEqual(readCloudImageMediaType("image/webp"), "image/webp")
+    assert.strictEqual(readCloudImageMediaType("image/svg+xml"), "image/svg+xml")
+    assert.strictEqual(readCloudImageMediaType("IMAGE/PNG"), "image/png")
+  })
+
+  it("reads the plain names for each image type", () => {
+    assert.strictEqual(readCloudImageMediaType("png"), "image/png")
+    assert.strictEqual(readCloudImageMediaType(".png"), "image/png")
+    assert.strictEqual(readCloudImageMediaType("jpg"), "image/jpeg")
+    assert.strictEqual(readCloudImageMediaType("jpeg"), "image/jpeg")
+    assert.strictEqual(readCloudImageMediaType("image/jpg"), "image/jpeg")
+    assert.strictEqual(readCloudImageMediaType("gif"), "image/gif")
+    assert.strictEqual(readCloudImageMediaType("webp"), "image/webp")
+    assert.strictEqual(readCloudImageMediaType("svg"), "image/svg+xml")
+    assert.strictEqual(readCloudImageMediaType("bmp"), "image/bmp")
+    assert.strictEqual(readCloudImageMediaType("avif"), "image/avif")
+    assert.strictEqual(readCloudImageMediaType("tiff"), "image/tiff")
+    assert.strictEqual(readCloudImageMediaType("ico"), "image/x-icon")
+  })
+
+  it("folds padding, parameters and fullwidth spellings", () => {
+    assert.strictEqual(readCloudImageMediaType(" image/png "), "image/png")
+    assert.strictEqual(readCloudImageMediaType("image/png; charset=binary"), "image/png")
+    assert.strictEqual(readCloudImageMediaType("ｐｎｇ"), "image/png")
+  })
+
+  it("names nothing for a word that names no image type", () => {
+    assert.strictEqual(readCloudImageMediaType("image/heic"), undefined)
+    assert.strictEqual(readCloudImageMediaType("application/pdf"), undefined)
+    assert.strictEqual(readCloudImageMediaType("text/plain"), undefined)
+    assert.strictEqual(readCloudImageMediaType("constructor"), undefined)
+    assert.strictEqual(readCloudImageMediaType("pn\u200bg"), undefined)
+    assert.strictEqual(readCloudImageMediaType(""), undefined)
+    assert.strictEqual(readCloudImageMediaType(undefined), undefined)
+  })
+})
