@@ -1,0 +1,65 @@
+// spec/goals/index.md, "Only the owner's goals are returned in the selected status group"
+//
+// One reader for the filter word a goals list is asked with. The
+// route matched only nine exact spellings after trimming, so a list
+// asked for as "Active", "ACTIVE_GOALS", "active-goals", "active
+// goals", quoted, fullwidth or zero-width was refused as an invalid
+// filter instead of returning the selected group. Words are folded
+// for case, camel-case humps, padding, separators, trailing stops
+// and fullwidth spellings before the table lookup; invisible
+// characters neither hide a word nor invent one. Only a word naming
+// a known group reads as that group: an unknown or negated word
+// names nothing and is still refused, no synonym is widened into a
+// group, and a blank word keeps the unfiltered default.
+
+import type { GoalViewFilter } from "../gen/goals.effect.vibe"
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldGoalWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+// One table for the filter family, keyed by the folded spelling of
+// every word in it: "active", "active_goals", "active-goals",
+// "active goals", "activeGoals" and "ActiveGoals" all fold to a key
+// naming the same group.
+const filterWords = new Map<string, GoalViewFilter>([
+  ["active", "ActiveGoals"],
+  ["activegoals", "ActiveGoals"],
+  ["archived", "ArchivedGoals"],
+  ["archivedgoals", "ArchivedGoals"],
+  ["all", "AllGoals"],
+  ["allgoals", "AllGoals"],
+])
+
+export function readGoalFilterWord(value: unknown): GoalViewFilter | undefined {
+  return filterWords.get(foldGoalWord(value))
+}
+
+// The route's reading of its filter query: a missing or blank word
+// keeps the unfiltered default, a word naming a known group selects
+// it, and any other word names nothing so the route refuses it.
+export function readGoalFilter(value: string | undefined): GoalViewFilter | undefined {
+  if (value === undefined || foldGoalWord(value) === "") return "AllGoals"
+  return readGoalFilterWord(value)
+}
