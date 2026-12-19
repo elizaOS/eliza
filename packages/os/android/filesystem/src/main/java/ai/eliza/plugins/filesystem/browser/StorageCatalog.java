@@ -119,7 +119,7 @@ public final class StorageCatalog {
   return out;
  }
  /** One MediaStore category over the primary volume, newest first. Trash and pending rows are excluded by MediaStore. */
- public static JSObject category(ContentResolver resolver,String category){
+ public static JSObject category(ContentResolver resolver,String category)throws java.io.IOException{
   String selection=selection(category);String[] args=selection==null?null:DOCUMENT_TYPES;
   Tally tally=new Tally();JSArray entries=rows(resolver,collection(category),selection,args,CATEGORY_MAX,tally);
   JSObject out=new JSObject();out.put("entries",entries);out.put("count",tally.count);out.put("truncated",tally.count>entries.length());
@@ -131,7 +131,7 @@ public final class StorageCatalog {
  /** Every visible row of a category, counted, and grouped by folder (newest row first seen). */
  static final class Tally{int count;final java.util.LinkedHashMap<String,Object[]> folders=new java.util.LinkedHashMap<>();}
  /** Candidates for the agent's read-only filter; the renderer applies the exact filter rules. */
- public static JSObject query(ContentResolver resolver,String text,String mimePrefix,boolean documents,String folder,long from,long to){
+ public static JSObject query(ContentResolver resolver,String text,String mimePrefix,boolean documents,String folder,long from,long to)throws java.io.IOException{
   List<String> clauses=new ArrayList<>(),args=new ArrayList<>();
   // Documents are a set of types, so the newest rows of other types never crowd them out.
   if(documents){StringBuilder in=new StringBuilder();for(int i=0;i<DOCUMENT_TYPES.length;i++){in.append(i==0?"?":",?");args.add(DOCUMENT_TYPES[i]);}clauses.add(MediaStore.MediaColumns.MIME_TYPE+" IN ("+in+")");}
@@ -148,10 +148,10 @@ public final class StorageCatalog {
   JSObject out=new JSObject();out.put("entries",entries);out.put("truncated",truncated);return out;
  }
  /** Rows newest first, at most `limit`; with a tally every row is read so counts are not capped. */
- private static JSArray rows(ContentResolver resolver,Uri uri,String selection,String[] args,int limit,Tally tally){
+ private static JSArray rows(ContentResolver resolver,Uri uri,String selection,String[] args,int limit,Tally tally)throws java.io.IOException{
   JSArray out=new JSArray();
   try(Cursor cursor=resolver.query(uri,COLUMNS,selection,args,MediaStore.MediaColumns.DATE_MODIFIED+" DESC")){
-   if(cursor==null)return out;
+   if(cursor==null)throw new java.io.IOException("Media provider unavailable");
    while(cursor.moveToNext()&&(tally!=null||out.length()<limit)){
     String relative=cursor.getString(0),name=cursor.getString(1);if(relative==null||name==null)continue;
     String folder=relative.replaceAll("/+$","");
