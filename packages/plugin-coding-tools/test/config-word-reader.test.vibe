@@ -4,6 +4,8 @@ import {
   readCodingIntegerText,
   readCodingKillSwitch,
   readCodingListSetting,
+  readCodingPathListSetting,
+  readCodingPathSetting,
   readCodingTextSetting,
 } from "../src/lib/config-words.vibe"
 
@@ -80,5 +82,28 @@ describe("One reader for the words a coding-tools setting is written with", () =
     assert.deepEqual(readCodingListSetting(","), [])
     assert.deepEqual(readCodingListSetting("[]"), [])
     assert.deepEqual(readCodingListSetting(undefined), [])
+  })
+
+  it("reads path settings exact, without folding their characters", () => {
+    // A path is an identity, not a word: compatibility ligatures,
+    // zero-width non-joiners and fullwidth spellings name real directories
+    // and must survive byte-for-byte, or the blocked/allowed directory is
+    // silently a different one.
+    assert.strictEqual(readCodingPathSetting("/srv/\uFB01les"), "/srv/\uFB01les")
+    assert.strictEqual(readCodingPathSetting("/srv/\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"), "/srv/\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645")
+    assert.strictEqual(readCodingPathSetting("/srv/\uFF57ork"), "/srv/\uFF57ork")
+    assert.strictEqual(readCodingPathSetting("  /srv/work  "), "/srv/work")
+    assert.strictEqual(readCodingPathSetting("\"/srv/work\""), "/srv/work")
+    assert.strictEqual(readCodingPathSetting(""), undefined)
+    assert.strictEqual(readCodingPathSetting(undefined), undefined)
+    assert.deepEqual(
+      readCodingPathListSetting("/srv/\uFB01les,/srv/\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"),
+      ["/srv/\uFB01les", "/srv/\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645"],
+    )
+    assert.deepEqual(readCodingPathListSetting("[\"/srv/\uFB01les\"]"), ["/srv/\uFB01les"])
+    assert.deepEqual(readCodingPathListSetting("\"/srv/a\",'/srv/b'"), ["/srv/a", "/srv/b"])
+    assert.deepEqual(readCodingPathListSetting(""), [])
+    // Word/list settings keep folding; only paths are exact.
+    assert.deepEqual(readCodingListSetting("/srv/\uFB01les"), ["/srv/files"])
   })
 })
