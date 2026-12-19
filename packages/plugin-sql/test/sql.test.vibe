@@ -15,6 +15,7 @@ import {
   prepareEmbeddedPostgres,
   sqlPlugin,
   sqlRecordVisible,
+  SqlAdapterSessionController,
 } from "../src/index.vibe"
 
 const AGENT_A = "00000000-0000-0000-0000-000000000101" as UUID
@@ -244,4 +245,29 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     assert.strictEqual(fromUrl.kind, "postgres")
     await fromUrl.close()
   })
+})
+
+it.effect(`closeIfOpen reports the SQL session closed after closing its adapter (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const db = try tryPromise(() => PGlite.create({ extensions: { vector } }))
+  const client = try Effect.try(() => createPgliteClient(db))
+  try ensuring(effect {
+    const prepared = try openPostgresAdapter({ connection: client, actor: { tenantId: "tenant-close", agentId: AGENT_A } })
+    try tryPromise(() => prepared.close())
+    const controller = new SqlAdapterSessionController(client)
+    const attached = try controller.step({
+      type: "attachAdapter",
+      applied: [{ revision: 1, checksum: CORE_SCHEMA_MIGRATION.checksum }],
+      desired: [{ revision: 1, checksum: CORE_SCHEMA_MIGRATION.checksum }],
+      vectorReady: true,
+      tenantPolicyReady: true,
+      actor: { tenantId: "tenant-close", agentId: AGENT_A },
+    })
+    try Effect.try(() => assert.isTrue(attached.open))
+    try tryPromise(() => controller.closeIfOpen())
+    try Effect.try(() => {
+      assert.isFalse(controller.getState().open)
+      assert.isFalse(controller.getState().inTransaction)
+    })
+    try tryPromise(() => controller.closeIfOpen())
+  }, orDie(tryPromise(() => client.close())))
 })
