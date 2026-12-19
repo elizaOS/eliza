@@ -193,7 +193,7 @@ export function envelopeCorrection(missingCriteria: readonly string[]): string {
   return `Return a valid completion-envelope JSON addressing missing criteria: ${missingCriteria.join("; ")}`
 }
 
-const PATH_TOKEN_RE = /(?:^|[\s(`"'])((?:\/|\.\.?\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,10})([.:;!?]{0,3})(?=$|[\s)\]"'`]|$)/gu
+const PATH_TOKEN_RE = /(?:^|[\s(`"'])((?:\/|\.\.?\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+\.[A-Za-z0-9]{1,10})(?::\d+(?::\d+)?)?([.:;!?]{0,3})(?=$|[\s)\]"'`]|$)/gu
 
 function classifyFollower(after: string): PathFollower {
   if (after === "") return "FollowEnd"
