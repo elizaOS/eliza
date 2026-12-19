@@ -141,7 +141,9 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
 
   effect function sweep(now: number): void!! {
     for (const [key, scope] of scopes) {
-      if (scope.offer !== undefined && now - scope.offer.seenAt > limits.idleMs) {
+      if (scope.offer === undefined && scope.pending === undefined) {
+        scopes.delete(key)
+      } else if (scope.offer !== undefined && now - scope.offer.seenAt > limits.idleMs) {
         try abandon(scope)
         scope.offer = undefined
         scopes.delete(key)
@@ -193,6 +195,7 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
             try abandon(scope)
             scope.offer = undefined
             try wake(scope)
+            if (scope.pending === undefined) scopes.delete(key)
           }
           return { kind: "reply" as const, reply: idle }
         }
@@ -263,7 +266,10 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
 
   return {
     handle,
-    state: effect (key: string) => try (try scopeOf(key)).machine.get(),
+    state: effect (key: string) => {
+      const scope = scopes.get(key)
+      return scope === undefined ? idleRelay : try scope.machine.get()
+    },
     scopeFor: (conversationId: string): string | undefined => {
       for (const [key, scope] of scopes) if (scope.offer?.conversationId === conversationId) return key
       return undefined
