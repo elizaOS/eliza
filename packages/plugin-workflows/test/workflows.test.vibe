@@ -19,6 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
+import { workflowStore, type DefinitionRow, type WorkflowSql } from "../src/service/store.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
@@ -2302,4 +2303,29 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
   }))
+})
+
+it.effect('An imported workflow record is stored through the same U+0000-safe encoding as every other workflow record (spec/workflow/importedStore.md, "The source workflow store is imported once, in one commit, and never again"; spec/workflow/execution.md, "A run\'s stored record leaves out U+0000, which the store cannot hold")', effect () => {
+  const captured: unknown[][] = []
+  const sql: WorkflowSql = {
+    transaction: async (work) => work({
+      query: async (_text: string, params: unknown[] = []) => {
+        captured.push(params)
+        return { rows: [], affectedRows: 1 }
+      },
+    }),
+  }
+  const definition = { id: "run473-workflow", owner: "run473-owner", name: "before\u0000after" } as unknown as DefinitionRow
+  const committed = try workflowStore(sql).commitImport(
+    "run473-agent",
+    { importedAt: "2026-12-20T00:00:00.000Z", workflows: 1, runs: 0, sources: 0, notCarried: [{ id: "x", name: "a\u0000b", reason: "kept" }] },
+    [definition],
+    [],
+    [],
+    "run473-owner",
+  )
+  assert.strictEqual(committed, true)
+  const stored = captured.flatMap((params) => params.filter((param): param is string => typeof param === "string"))
+  assert.isTrue(stored.length >= 2)
+    assert.isTrue(stored.every((param) => !/(?<!\\)\\u0000/.test(param)))
 })
