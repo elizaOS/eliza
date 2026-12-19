@@ -117,6 +117,9 @@ export function collectActionResultSizeWarnings(
   result: ActionResult,
   thresholdTokens = ACTION_RESULT_OVERSIZE_WARNING_TOKENS,
 ): ActionResultSizeWarning[] {
+  const bound = Number.isFinite(thresholdTokens) && thresholdTokens >= 0
+    ? thresholdTokens
+    : ACTION_RESULT_OVERSIZE_WARNING_TOKENS
   const actionName = getActionResultActionName(result)
   const fields: Array<{ field: ActionResultTextField; text?: string }> = [
     { field: "text", text: result.text },
@@ -128,14 +131,14 @@ export function collectActionResultSizeWarnings(
       return []
     }
     const estimatedTokens = estimateActionResultTokens(text)
-    return estimatedTokens > thresholdTokens
+    return estimatedTokens > bound
       ? [
         {
           actionName,
           field,
           rawCharLength: text.length,
           estimatedTokens,
-          thresholdTokens,
+          thresholdTokens: bound,
         },
       ]
       : []
