@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("startTrajectory blank source", () => {
+  it.effect("records no trajectory under a source that renders as nothing", effect () => {
+    const service = new TrajectoryLoggerService(undefined, { maxActive: 4, maxCompleted: 4 })
+    const blank = service.startTrajectory("agent-1", { trajectoryId: "run-blank", source: "   " })
+    const padded = service.startTrajectory("agent-1", { trajectoryId: "run-padded", source: " chat " })
+    const zeroWidth = service.startTrajectory("agent-1", { trajectoryId: "run-zero-width", source: "\u200b" })
+    const braille = service.startTrajectory("agent-1", { trajectoryId: "run-braille", source: "\u2800" })
+    try Effect.try(() => {
+      assert.strictEqual(service.getTrajectory(blank)?.source, "runtime")
+      assert.strictEqual(service.getTrajectory(padded)?.source, "chat")
+      assert.strictEqual(service.getTrajectory(zeroWidth)?.source, "runtime")
+      assert.strictEqual(service.getTrajectory(braille)?.source, "runtime")
+    })
+  })
+})

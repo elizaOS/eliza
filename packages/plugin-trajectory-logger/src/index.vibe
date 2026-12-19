@@ -266,8 +266,9 @@ export class TrajectoryLoggerService extends Service {
     if (!ok) return ""
     const item = this.activeMap.get(trajectoryId)
     if (item) {
-      if (options?.source) {
-        this.activeMap.set(trajectoryId, { ...item, source: options.source, metadata: { ...(options.metadata ?? {}) } })
+      const source = options?.source?.trim()
+      if (source && source.replace(/[\s\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0]+/gu, "") !== "") {
+        this.activeMap.set(trajectoryId, { ...item, source, metadata: { ...(options.metadata ?? {}) } })
       } else if (options?.metadata) {
         item.metadata = { ...options.metadata }
       }
