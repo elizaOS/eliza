@@ -2782,3 +2782,37 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
   })
   try tryPromise(() => removeDir(root))
 })
+
+it.effect('A background session past the buffer cap keeps its latest output pollable and reports the true total (spec/codingTools/shellSession.md, "Background shell sessions enforce concurrency caps and monotone incremental output polling")', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("coding-tools-bg-tail-"))
+  const env = try tryPromise(() => createTestRuntime({}))
+  const bg = env.services.get(BACKGROUND_SHELL_SERVICE) as BackgroundShellService
+  const started = bg.startSession({
+    conversationId: "room-bg-tail",
+    command: "node -e \"process.stdout.write('x'.repeat(1100000) + '\\nFINAL-MARKER\\n')\"",
+    cwd: root,
+  })
+  try check(() => assert.strictEqual(started.ok, true))
+  const handle = started.ok ? started.snapshot.handle : ""
+  let polled = bg.poll({ conversationId: "room-bg-tail", handle, stdoutOffset: 0 })
+  for (let attempt = 0; attempt < 60 && polled.ok && polled.result.snapshot.status === "running"; attempt++) {
+    try tryPromise(() => waitBriefly(150))
+    polled = bg.poll({ conversationId: "room-bg-tail", handle, stdoutOffset: 0 })
+  }
+  try check(() => {
+    assert.strictEqual(polled.ok, true)
+    if (!polled.ok) return
+    const { snapshot, stdout } = polled.result
+    assert.strictEqual(snapshot.status, "exited")
+    assert.ok(snapshot.stdoutDroppedChars > 0)
+    assert.strictEqual(snapshot.stdoutTotalChars, stdout.totalChars)
+    assert.strictEqual(stdout.totalChars, snapshot.stdoutDroppedChars + 1_000_000)
+    assert.strictEqual(stdout.offset, snapshot.stdoutDroppedChars)
+    assert.strictEqual(stdout.hasMore, true)
+    const tail = bg.poll({ conversationId: "room-bg-tail", handle, stdoutOffset: stdout.totalChars - 40 })
+    assert.strictEqual(tail.ok, true)
+    if (tail.ok) assert.match(tail.result.stdout.text, /FINAL-MARKER/)
+  })
+  try tryPromise(() => env.stopAll())
+  try tryPromise(() => removeDir(root))
+})
