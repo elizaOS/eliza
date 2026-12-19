@@ -1,0 +1,27 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+import { assert, it } from "@effect/vitest"
+import { scoreChunksBm25AndCosine, type KnowledgeChunk } from "../src/retrieval.vibe"
+
+const chunks: KnowledgeChunk[] = [
+  { chunkId: "a#0", docId: "a", index: 0, text: "alpha beta", tokens: ["alpha", "beta"] },
+  { chunkId: "b#0", docId: "b", index: 0, text: "gamma delta", tokens: ["gamma", "delta"] },
+]
+
+it("invalid BM25 parameters fall back to the defaults instead of dropping every hit (spec/knowledge/index.md)", () => {
+  const ordinary = scoreChunksBm25AndCosine("alpha", chunks)
+  assert.strictEqual(ordinary.length, 1)
+  for (const options of [
+    { k1: Number.NaN },
+    { k1: -2 },
+    { b: Number.NaN },
+    { b: 2 },
+    { lexicalWeight: Number.NaN },
+    { lexicalWeight: -1 },
+    { semanticWeight: Number.POSITIVE_INFINITY },
+  ]) {
+    const scored = scoreChunksBm25AndCosine("alpha", chunks, options)
+    assert.strictEqual(scored.length, 1)
+    assert.strictEqual(Number.isFinite(scored[0].score), true)
+    assert.strictEqual(scored[0].score > 0, true)
+  }
+})
