@@ -108,11 +108,14 @@ const NEGATIVE_SYMBOLS = /[\u{1F44E}\u274C\u274E\u{1F6AB}\u2716]/u
 
 type ConfirmationReply = "affirmative" | "negative" | "unclear"
 
+const REASSURANCE_IDIOM = /\b(?:no\s+(?:problems?|worries|trouble)|not\s+a\s+problem)(?:\s+at\s+all)?\b/gu
+
 function classifyConfirmationReply(message: Memory): ConfirmationReply {
   const text = unwrapUserMessageText(message)
     .normalize("NFKC")
     .toLowerCase()
     .replace(/\u2019/g, "'")
+    .replace(REASSURANCE_IDIOM, " ")
   const words = (text.match(/[\p{L}\p{N}']+/gu) ?? [])
     .map((word) => word.replace(/^'+|'+$/g, ""))
     .filter(Boolean)
