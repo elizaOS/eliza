@@ -22,13 +22,19 @@ function degenerate(arc: number): boolean {
   return arc < 1e-12 || Math.PI - arc < 1e-12
 }
 
+function finiteCoordinate(coordinate: Coordinate): boolean {
+  return Number.isFinite(coordinate.latitude) && Number.isFinite(coordinate.longitude)
+}
+
 export function distanceToRoute(point: Coordinate, geometry: readonly Coordinate[]): number {
+  if (!finiteCoordinate(point)) return Infinity
   let nearest = Infinity
   geometry.forEach((start, index) => {
+    if (!finiteCoordinate(start)) return
     const fromStart = angle(start, point)
     nearest = Math.min(nearest, fromStart)
     const end = geometry[index + 1]
-    if (end === undefined) return
+    if (end === undefined || !finiteCoordinate(end)) return
     const length = angle(start, end)
     if (degenerate(length)) return
     const deltaBearing = bearing(start, point) - bearing(start, end)
