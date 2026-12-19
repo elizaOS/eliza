@@ -1,0 +1,63 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { foldSettingWord, settingWordIs } from "../src/utils/setting-words.vibe"
+
+it('a core setting reads as the word it names however that word is spelled (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  // The missed-occurrence setting names only "record".
+  for (const value of [
+    "record",
+    "Record",
+    "RECORD",
+    " record ",
+    "record.",
+    "\"record\"",
+    "'record'",
+    "ｒｅｃｏｒｄ",
+    "re\u200bcord",
+  ]) {
+    assert.strictEqual(settingWordIs(value, "record"), true, value)
+  }
+  // The canonical-capability settings name only "false".
+  for (const value of ["false", "False", " FALSE ", "false.", "\"false\"", false]) {
+    assert.strictEqual(settingWordIs(value, "false"), true, String(value))
+  }
+  // The outbound voice rewrite names "false", "0", "no" and "off".
+  for (const value of ["false", "0", 0, "no", "No", "off", "Off", " off ", "off.", false]) {
+    assert.strictEqual(
+      settingWordIs(value, "false", "0", "no", "off"),
+      true,
+      String(value),
+    )
+  }
+  // No synonym is widened in and a negated or unknown word names
+  // nothing, so each setting keeps exactly its old vocabulary.
+  for (const value of [
+    "records",
+    "recorded",
+    "not record",
+    "non-record",
+    "yes",
+    "true",
+    "on",
+    "enabled",
+    "1",
+    "",
+    " ",
+    undefined,
+    null,
+    {},
+    [],
+  ]) {
+    assert.strictEqual(settingWordIs(value, "record"), false, String(value))
+    assert.strictEqual(settingWordIs(value, "false"), false, String(value))
+  }
+  for (const value of ["true", "yes", "on", "1", 1, "enabled", "not off", "never", undefined, null]) {
+    assert.strictEqual(
+      settingWordIs(value, "false", "0", "no", "off"),
+      false,
+      String(value),
+    )
+  }
+  assert.strictEqual(foldSettingWord(" Record. "), "record")
+  assert.strictEqual(foldSettingWord(undefined), "")
+})

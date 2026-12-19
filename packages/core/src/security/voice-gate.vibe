@@ -9,6 +9,7 @@ import { ModelType } from "../types/model.vibe"
 import type { Content } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { readSystemNotice, systemNoticeText } from "../types/system-notice.vibe"
+import { settingWordIs } from "../utils/setting-words.vibe"
 import { stripReasoningBlocks } from "./model-failure.vibe"
 
 export interface EnsureAgentVoiceOptions {
@@ -99,13 +100,7 @@ export effect function ensureAgentVoice(
     return { ...status, text: systemNoticeText(notice) }
   }
   const rewriteOverride = runtime.getSetting?.("OUTBOUND_VOICE_REWRITE")
-  if (
-    rewriteOverride !== undefined
-    && rewriteOverride !== null
-    && ["false", "0", "no", "off"].includes(
-      String(rewriteOverride).trim().toLowerCase(),
-    )
-  ) {
+  if (settingWordIs(rewriteOverride, "false", "0", "no", "off")) {
     return content
   }
   const raw = typeof content.text === "string" ? content.text : ""

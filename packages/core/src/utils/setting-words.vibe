@@ -1,0 +1,53 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+//
+// One reader for the word a core setting is set to. Three settings
+// each read their word their own exact way -- the missed-occurrence
+// setting only as the bare word "record", the canonical-capability
+// settings only as a trimmed, lower-cased "false", and the outbound
+// voice rewrite only as a trimmed, lower-cased "false", "0", "no" or
+// "off" -- so a setting written "Record", " record ", "\"false\"",
+// "FALSE." or "Off" silently read as unset and the behaviour it
+// named never happened. Words are folded for case, camel-case humps,
+// padding, separators, trailing stops and fullwidth spellings before
+// the comparison; invisible characters neither hide a word nor
+// invent one. Only a spelling of a word a setting already names
+// reads as that word: no synonym is widened in, a negated or unknown
+// word still names nothing, and each setting keeps exactly the
+// vocabulary it had -- the capability and voice settings still only
+// ever read a disabling word, never an enabling one.
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldSettingWord(value: unknown): string {
+  if (typeof value !== "string"
+    && typeof value !== "number"
+    && typeof value !== "boolean") return ""
+  return cleanWord(String(value))
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+// Whether a setting value reads as one of the words its setting
+// names, however that word is spelled: "record", "Record" and
+// " record. " are the same word, and "records", "not record" and
+// "yes" are not.
+export function settingWordIs(value: unknown, ...words: string[]): boolean {
+  const folded = foldSettingWord(value)
+  return folded !== "" && words.some((word) => foldSettingWord(word) === folded)
+}
