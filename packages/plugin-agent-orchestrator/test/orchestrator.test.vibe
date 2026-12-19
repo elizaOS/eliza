@@ -1548,6 +1548,37 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   try tryPromise(() => Promise.resolve(agentOrchestratorPlugin.init?.({}, lifecycleRuntime)))
   try tryPromise(() => Promise.resolve(agentOrchestratorPlugin.dispose?.(lifecycleRuntime)))
 
+  const stoppedAfterFailure: string[] = []
+  const failingDisposeRuntime = makeMockRuntime({
+    [ACP_SUBPROCESS_SERVICE_TYPE]: { stop: async () => { throw new Error("acp stop failed") } },
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: { stop: async () => { stoppedAfterFailure.push("tasks") } },
+  })
+  const disposeFailure = try tryPromise(() => Promise.resolve(agentOrchestratorPlugin.dispose?.(failingDisposeRuntime)).then(
+    () => "stopped",
+    (error: unknown) => error instanceof Error ? error.message : String(error),
+  ))
+  assert.strictEqual(disposeFailure, "acp stop failed")
+  assert.deepStrictEqual(stoppedAfterFailure, ["tasks"])
+
+  const stoppedAfterCleanupFailure: string[] = []
+  const cleanupFailureRuntime = makeMockRuntime({
+    [ORCHESTRATOR_TASK_SERVICE_TYPE]: { stop: async () => { stoppedAfterCleanupFailure.push("tasks") } },
+  })
+  cleanupFailureRuntime.registerEvent = () => undefined
+  cleanupFailureRuntime.unregisterEvent = () => { throw new Error("unregisterEvent failed") }
+  try tryPromise(() => Promise.resolve(agentOrchestratorPlugin.init?.({}, cleanupFailureRuntime)))
+  const cleanupFailure = try tryPromise(() => Promise.resolve(agentOrchestratorPlugin.dispose?.(cleanupFailureRuntime)).then(
+    () => "stopped",
+    (error: unknown) => error instanceof Error ? error.message : String(error),
+  ))
+  assert.strictEqual(cleanupFailure, "unregisterEvent failed")
+  assert.deepStrictEqual(stoppedAfterCleanupFailure, ["tasks"])
+  const cleanupRetry = try tryPromise(() => Promise.resolve(agentOrchestratorPlugin.dispose?.(cleanupFailureRuntime)).then(
+    () => "stopped",
+    (error: unknown) => error instanceof Error ? error.message : String(error),
+  ))
+  assert.strictEqual(cleanupRetry, "stopped")
+
   const bigLog = Array.from({ length: 400 }, (_, i) => `line-${i + 1}: payload-${"x".repeat(40)}`).join("\n")
   const oneByte = truncateHead("🧪 test", 1, 1)
   assert.deepStrictEqual([oneByte.shownBytes, oneByte.shownLines], [0, 0])
