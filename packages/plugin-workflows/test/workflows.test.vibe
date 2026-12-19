@@ -2020,10 +2020,17 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatch.execute(receipt.workflowId, { source: "beta" }, { idempotencyKey: "k-conflict" }),
   ]))
   const missingDispatch = try promise(() => dispatch.execute("nonexistent-wf", {}, { idempotencyKey: "k-2" }))
+  const longKeyPrefix = "k".repeat(200)
+  const longKeyFirst = try promise(() => dispatch.execute(receipt.workflowId, { source: "long-key" }, { idempotencyKey: `${longKeyPrefix}-a` }))
+  const longKeySecond = try promise(() => dispatch.execute(receipt.workflowId, { source: "long-key" }, { idempotencyKey: `${longKeyPrefix}-b` }))
+  const longKeyRepeat = try promise(() => dispatch.execute(receipt.workflowId, { source: "long-key" }, { idempotencyKey: `${longKeyPrefix}-a` }))
   const noKeyPair = try promise(() => withFrozenDate(Date.now(), async () => [
     await dispatch.execute(receipt.workflowId, { source: "no-key-a" }),
     await dispatch.execute(receipt.workflowId, { source: "no-key-b" }),
   ]))
+  for (const entry of [longKeyFirst, longKeySecond]) {
+    if (entry.executionId !== undefined) try settled(rig.client, { id: entry.executionId, workflowId: receipt.workflowId })
+  }
   for (const entry of noKeyPair) {
     if (entry.executionId !== undefined) try settled(rig.client, { id: entry.executionId, workflowId: receipt.workflowId })
   }
@@ -2052,6 +2059,8 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatchConcurrentConflict: concurrentConflict.filter((entry) => entry.ok).length === 1 && concurrentConflict.filter((entry) => entry.ok === false).length === 1,
     dispatchVersionConflict: conflictVersionDispatch.ok === false,
     dispatchMissing: missingDispatch.ok === false && missingDispatch.code === "workflow_not_found",
+    dispatchLongKeysDistinct: longKeyFirst.ok && longKeySecond.ok && longKeyFirst.dedup !== true && longKeySecond.dedup !== true && longKeyFirst.executionId !== longKeySecond.executionId,
+    dispatchLongKeyRepeatDedup: longKeyRepeat.ok && longKeyRepeat.dedup === true && longKeyRepeat.executionId === longKeyFirst.executionId,
     dispatchNoKeyOk: noKeyPair.every((entry) => entry.ok && entry.dedup !== true),
     dispatchNoKeyDistinct: noKeyPair[0]?.executionId !== noKeyPair[1]?.executionId,
     suiteCount: suite.sampleCount >= 1 && suite.summary?.passRate === 1,
@@ -2068,6 +2077,8 @@ it.live('Dispatch workflows idempotently, serve revision and evaluation routes, 
     dispatchConcurrentConflict: true,
     dispatchVersionConflict: true,
     dispatchMissing: true,
+    dispatchLongKeysDistinct: true,
+    dispatchLongKeyRepeatDedup: true,
     dispatchNoKeyOk: true,
     dispatchNoKeyDistinct: true,
     suiteCount: true,
