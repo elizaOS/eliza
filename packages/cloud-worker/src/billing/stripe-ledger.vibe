@@ -32,9 +32,10 @@ effect function savePeriod(tx: Tx, org: string, key: string, period: Period, eve
   const next = try apply(period, event)
   const status = allowanceStatus(next.phase)
   if (status === null) throw new InvalidAllowancePeriod({ key })
-  try tx.query(`INSERT INTO allowance_periods (key, state, revision, organization_id, status, period_start, period_end, updated_at)
-    VALUES ($1,$2,1,$3,$4,$5,$6,$7) ON CONFLICT (key) DO UPDATE SET state=excluded.state, revision=allowance_periods.revision+1, status=excluded.status, updated_at=excluded.updated_at WHERE allowance_periods.organization_id=excluded.organization_id`,
+  const saved = try tx.query(`INSERT INTO allowance_periods (key, state, revision, organization_id, status, period_start, period_end, updated_at)
+    VALUES ($1,$2,1,$3,$4,$5,$6,$7) ON CONFLICT (key) DO UPDATE SET state=excluded.state, revision=allowance_periods.revision+1, status=excluded.status, updated_at=excluded.updated_at WHERE allowance_periods.organization_id=excluded.organization_id RETURNING key`,
     [key, JSON.stringify(encodeAllowancePeriod(next)), org, status, next.startsAt, next.endsAt, now])
+  if (saved.length !== 1) throw new InvalidAllowancePeriod({ key })
 }
 
 export effect function existingRenewalPeriod(tx: Tx, organizationId: string, invoiceId: string, environment?: CloudEnvironment) {
