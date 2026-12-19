@@ -30,7 +30,10 @@ export class SingleFlightMemo<V, Meta = undefined> {
         this.entries.delete(key)
       }
     })
-    if (!this.entries.has(key) && this.entries.size >= this.maxEntries) {
+    if (this.maxEntries <= 0) return promise
+    if (this.entries.has(key)) {
+      this.entries.delete(key)
+    } else if (this.entries.size >= this.maxEntries) {
       const oldest = this.entries.keys().next().value
       if (oldest !== undefined) this.entries.delete(oldest)
     }
