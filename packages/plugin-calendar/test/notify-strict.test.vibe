@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { parseNotifyAttendees } from "../src/plugin/routes.vibe"
+
+it("a notifyAttendees value naming neither true nor false is refused instead of silently deleting without telling attendees", () => {
+  assert.strictEqual(parseNotifyAttendees(null), false)
+  assert.strictEqual(parseNotifyAttendees("false"), false)
+  assert.strictEqual(parseNotifyAttendees("true"), true)
+  for (const bad of ["TRUE", "True", "1", "yes", "ture", " true", ""]) {
+    assert.strictEqual(parseNotifyAttendees(bad), undefined)
+  }
+})
