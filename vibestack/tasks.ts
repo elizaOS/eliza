@@ -68,7 +68,7 @@ function isRuntimeToolchainRef(value: string): boolean {
   return value.includes("toolchain-runtime.json");
 }
 
-function stripJsonc(text: string): string {
+export function stripJsonc(text: string): string {
   let out = "";
   let inString = false;
   let escape = false;
@@ -96,7 +96,24 @@ function stripJsonc(text: string): string {
     }
     out += ch;
   }
-  return out.replace(/,(\s*[}\]])/g, "$1");
+  // Drop trailing commas, but only outside strings: ",}" inside a string is its content.
+  let cleaned = "";
+  let quoted = false;
+  let escaped = false;
+  for (let i = 0; i < out.length; i++) {
+    const ch = out[i];
+    if (quoted) {
+      cleaned += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') quoted = false;
+      continue;
+    }
+    if (ch === '"') { quoted = true; cleaned += ch; continue; }
+    if (ch === "," && /^\s*[}\]]/.test(out.slice(i + 1))) continue;
+    cleaned += ch;
+  }
+  return cleaned;
 }
 
 function readJsonObject(file: string): Record<string, unknown> | undefined {
