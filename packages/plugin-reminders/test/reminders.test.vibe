@@ -777,3 +777,25 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("Editing a reminder's completed flag over PATCH keeps its completion instant paired (spec/reminders/lists.md, \"Completing a repeating reminder moves it to its next occurrence whose alert has not passed, and completing a one-off marks it completed\")", () => effect {
+  const phone = phoneOver(scratch(), scheduler().port)
+  const said = try tryPromise(async () => {
+    const created = await phone.call("POST", "/api/reminders/items", { title: "Water plants" })
+    const id = itemOf(created).id
+    const completed = await phone.call("PATCH", `/api/reminders/items/${id}`, { completed: true })
+    phone.clock.ms = start + 60_000
+    const renamed = await phone.call("PATCH", `/api/reminders/items/${id}`, { title: "Water the plants" })
+    const reopened = await phone.call("PATCH", `/api/reminders/items/${id}`, { completed: false })
+    return {
+      completed: [completed.status, itemOf(completed).completed, itemOf(completed).completedAtMs],
+      renamed: [renamed.status, itemOf(renamed).completed, itemOf(renamed).completedAtMs],
+      reopened: [reopened.status, itemOf(reopened).completed, itemOf(reopened).completedAtMs],
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    completed: [200, true, start],
+    renamed: [200, true, start],
+    reopened: [200, false, null],
+  }))
+})
