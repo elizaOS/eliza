@@ -319,3 +319,30 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   const unconfirmedDelete = Effect.flip(client.deleteFilePermanently("file_123", { ownerConfirmed: false })) catch () => null
   assert.equal(unconfirmedDelete?._tag, "DriveValidationFailed")
 })
+
+it.effect(`Drive comment and reply writes send the exact approved content, refusing only blank text (${story.workspace})`, effect () => {
+  const bodies: unknown[] = []
+  const transport: ManagedDriveTransport = {
+    effect request(path, options) {
+      bodies.push(options.body)
+      if (path.includes("/replies")) return { reply: { id: "reply_1", content: "ok" } }
+      return { comment: { id: "comment_1", content: "ok" } }
+    },
+  }
+  const client = managedDriveClient(transport)
+  const commentText = "  indented code\n    keep this shape\n"
+  try client.createComment("file_123", { content: commentText }, { grantId: "conn-1" })
+  assert.deepEqual(bodies[0], { side: "owner", grantId: "conn-1", content: commentText })
+  const replyText = "\n  quoted reply  \n"
+  try client.createReply("file_123", "comment_1", { content: replyText }, { grantId: "conn-1" })
+  assert.deepEqual(bodies[1], { side: "owner", grantId: "conn-1", content: replyText })
+  try client.updateReply("file_123", "comment_1", "reply_1", replyText, { grantId: "conn-1" })
+  assert.deepEqual(bodies[2], { side: "owner", grantId: "conn-1", content: replyText })
+  try client.updateComment("file_123", "comment_1", { content: commentText }, { grantId: "conn-1" })
+  assert.deepEqual(bodies[3], { side: "owner", grantId: "conn-1", content: commentText })
+  const blank = Effect.flip(client.createComment("file_123", { content: "  \n " })) catch () => null
+  assert.equal(blank?._tag, "DriveValidationFailed")
+  const blankUpdate = Effect.flip(client.updateComment("file_123", "comment_1", { content: "  \n " })) catch () => null
+  assert.equal(blankUpdate?._tag, "DriveValidationFailed")
+  assert.equal(bodies.length, 4)
+})
