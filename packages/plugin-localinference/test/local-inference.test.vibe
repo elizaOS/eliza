@@ -891,3 +891,15 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     try promise(() => Promise.resolve(plugin.dispose?.()))
   }
 })
+
+it.effect('A redacted disclosure read beside its share is never the empty payload of a grant whose variant has not landed yet (spec/localInference/transcriptPrivacy.md, "The full transcript is shared only by an admin; the redacted one by its owner or an admin")', effect () => {
+  const service = try openTranscriptPrivacy({ id: "meeting-run473", text: "Contact carol@example.com for details." })
+  try service.recordConsent("ConsentGranted")
+  const sharing = try Effect.forkChild(service.share("OwnerRequester", "participant-run473", "RedactedShare"))
+  const reading = try Effect.forkChild(service.disclosedTo("participant-run473"))
+  const shared = try Fiber.join(sharing)
+  const disclosed = try Fiber.join(reading)
+  assert.strictEqual(shared.disclosed.text, "Contact [REDACTED] for details.")
+  assert.isTrue(disclosed === undefined || disclosed.text === "Contact [REDACTED] for details.")
+  assert.strictEqual((try service.disclosedTo("participant-run473"))?.text, "Contact [REDACTED] for details.")
+})
