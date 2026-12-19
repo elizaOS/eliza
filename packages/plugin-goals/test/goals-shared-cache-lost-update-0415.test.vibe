@@ -1,0 +1,37 @@
+// spec/goals/index.md, "Story: Review my goals and check-in history"
+import { assert, it } from "@effect/vitest"
+import { runtimeGoalDirectory, type GoalCache } from "../src/index.vibe"
+
+it.effect("two goal directories sharing one cache keep both goals inserted at the same time", effect () => {
+  const entries = new Map<string, unknown>()
+  const cache: GoalCache = {
+    getCache: async <T>(key: string) => {
+      const snapshot = entries.get(key)
+      await new Promise((resolve) => setTimeout(() => resolve(undefined), 20))
+      return snapshot as T | undefined
+    },
+    setCache: async <T>(key: string, value: T) => { entries.set(key, value); return true },
+    deleteCache: async (key: string) => entries.delete(key),
+  }
+  const first = try runtimeGoalDirectory(cache)
+  const second = try runtimeGoalDirectory(cache)
+  const inserted = try Effect.all([
+    first.insertMissing({
+      ownerId: "owner-1",
+      goalId: "goal-a",
+      title: "Practice piano",
+      goalStatus: "GoalActive",
+      goalReview: "OnTrack",
+    }),
+    second.insertMissing({
+      ownerId: "owner-1",
+      goalId: "goal-b",
+      title: "Run half marathon",
+      goalStatus: "GoalActive",
+      goalReview: "ReviewIdle",
+    }),
+  ], { concurrency: "unbounded" })
+  const rows = try first.listForOwner("owner-1")
+  assert.deepStrictEqual(inserted, [true, true])
+  assert.deepStrictEqual(rows.map((row) => row.goalId).sort(), ["goal-a", "goal-b"])
+})
