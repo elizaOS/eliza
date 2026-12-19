@@ -80,7 +80,7 @@ export class SlackWebhookReplayGuard {
       return { verified: false, reason: "invalid_timestamp" }
     }
     const headerSec = Number.parseInt(rawTs, 10)
-    const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000)
+    const nowSec = Math.floor(input.nowSec ?? Date.now() / 1000)
     const replayKey = input.eventId?.trim() || `${rawTs}:${rawSig}`
     const expected = computeSlackV0Signature(input.signingSecret, rawTs, input.rawBody)
     const sigValid = rawSig.startsWith("v0=") && timingSafeSignatureEqual(expected, rawSig)
@@ -97,7 +97,10 @@ export class SlackWebhookReplayGuard {
       this.stepGuard({ type: "rejectWebhook", nowSec, headerSec, sigValid, replayKey })
       return { verified: false, reason: "replayed", replayKey }
     }
-    this.stepGuard({ type: "acceptWebhook", nowSec, headerSec, sigValid, replayKey })
+    const accepted = this.stepGuard({ type: "acceptWebhook", nowSec, headerSec, sigValid, replayKey })
+    if (!accepted.accepted) {
+      return { verified: false, reason: "replayed", replayKey }
+    }
     return { verified: true, replayKey }
   }
 
