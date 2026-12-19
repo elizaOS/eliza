@@ -292,13 +292,19 @@ module node {
     private poolState: PtyPool
     private readonly scheduleTimer: (delayMs: number, run: () => void) => PtyTimerHandle
 
-    /** @throws {never} */
+    /** @throws {ElizaError} */
     constructor(
       readonly bridge: PtyConsoleBridge,
       private readonly resolveSpawn: PtySpawnResolver = defaultSpawnResolver,
       private readonly opts: PtySessionStoreOptions,
       scheduleTimer: (delayMs: number, run: () => void) => PtyTimerHandle = scheduleEffectTimer,
     ) {
+      if (!Number.isSafeInteger(this.maxSessions) || this.maxSessions < 1) {
+        throw new ElizaError(`PTY maxSessions must be a positive whole number, got ${this.maxSessions}.`, {
+          code: "PTY_MAX_SESSIONS_INVALID",
+          context: { maxSessions: this.maxSessions },
+        })
+      }
       this.scheduleTimer = scheduleTimer
       this.poolState = { ...initialPool, maxSessions: this.maxSessions }
       bridge.attachStore(this)
