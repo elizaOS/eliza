@@ -1,6 +1,7 @@
 // spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start"; spec/os/android/deepLinks.md, "Story: Keep two links I followed apart, even when they are the same URL"
 import { assert, it } from "@effect/vitest"
 import { deepLinksClient } from "../../src/bridges/deep-links.vibe"
+import type { DeepLinksNativePlugin } from "../../src/bridges/definitions/deep-links.ts"
 
 module android {
   import type { DeepLinksNativePlugin, LinkOutcome } from "../../src/bridges/definitions/deep-links.ts"
@@ -103,5 +104,20 @@ it.live("Keep two links I followed apart, even when they are the same URL (spec/
   assert.deepStrictEqual([[...slot.acks].sort(), slot.pending], [[1, 2], 0])
   const after = try promise(() => links.state())
   assert.deepStrictEqual([after.captured, [...after.settled].sort(), after.acks], [2, [1, 2], []])
+  try promise(() => links.stop())
+})
+
+it.live("A receipt far ahead of every capture is refused instead of replaying captures up to it (spec/os/android/deepLinks.md, "Story: Open the link I followed exactly once, even across a cold start")", () => effect {
+  const opened: string[] = []
+  const plugin: DeepLinksNativePlugin = {
+    pending: async () => ({ link: { receipt: 1_000_000_000_000, url: "https://links.example.test/open/far" } }),
+    acknowledge: async () => ({ cleared: false }),
+    addListener: async () => ({ remove: async () => {} }),
+  }
+  const links = deepLinksClient(opener(opened, []), plugin)
+  try promise(() => links.start())
+  try promise(() => links.ready())
+  const state = try promise(() => links.state())
+  assert.deepStrictEqual([opened, state.captured, state.waiting, state.running], [[], 0, [], []])
   try promise(() => links.stop())
 })
