@@ -178,6 +178,25 @@ export effect function observeMobileSignals(
   port: MobileSignalsPlugin = MobileSignals,
 ) {
   const monitor = try Machine
+  let generation: number | undefined = undefined
+  const pending: MobileSignalsSignal[] = []
+  const publish = (signal: MobileSignalsSignal) => {
+    if (generation === undefined) {
+      pending.push(signal)
+      return
+    }
+    const current = runSync(monitor.get())
+    const kind = classifyMobileSignal(signal)
+    if (mayPublishSignal(current, generation, grants(), signal)) {
+      onSignal(signal, kind)
+    }
+  }
+  const handle = try acquireRelease(
+    tryPromise(() => port.addListener("signal", publish)),
+    (listener) => effect {
+      tryPromise(() => listener.remove()) catch () => undefined
+    },
+  )
   const acquired = try acquireRelease(
     startMobileMonitor(port, options),
     () => effect {
@@ -185,19 +204,10 @@ export effect function observeMobileSignals(
       nativeCall("MobileSignals", "stopMonitoring", () => port.stopMonitoring()) catch () => undefined
     },
   )
-  const generation = acquired.state.generation
-  const handle = try acquireRelease(
-    tryPromise(() => port.addListener("signal", (signal) => {
-      const current = runSync(monitor.get())
-      const kind = classifyMobileSignal(signal)
-      if (mayPublishSignal(current, generation, grants(), signal)) {
-        onSignal(signal, kind)
-      }
-    })),
-    (listener) => effect {
-      tryPromise(() => listener.remove()) catch () => undefined
-    },
-  )
+  generation = acquired.state.generation
+  for (const signal of pending.splice(0)) {
+    publish(signal)
+  }
   return { state: acquired.state, handle }
 }
 
