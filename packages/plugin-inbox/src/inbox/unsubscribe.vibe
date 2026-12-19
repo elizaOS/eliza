@@ -284,6 +284,7 @@ export effect function performSsrfGuardedUnsubscribe(args: {
 
 export class InboxUnsubscribeService {
   private readonly records: EmailUnsubscribeRecord[] = []
+  private nextRecordNumber = 1
   private readonly scannedSenders = new Map<string, EmailSubscriptionSender>()
 
   constructor(
@@ -430,7 +431,7 @@ export class InboxUnsubscribeService {
     }
 
     const record: EmailUnsubscribeRecord = {
-      id: `unsub-${this.records.length + 1}`,
+      id: `unsub-${this.nextRecordNumber++}`,
       agentId: this.agentId,
       senderEmail,
       senderDisplay: sender?.senderDisplay ?? senderEmail,
