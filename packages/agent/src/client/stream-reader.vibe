@@ -103,6 +103,8 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
   let refused: ReplyOutcome | undefined
   const deliver = (payload: string): void => {
     if (ending !== undefined) {
+      const late = typeOf(payload)
+      if (late._tag === "Some" && !knownTypes.has(late.value.type)) return
       refused = afterEnd
       return
     }
