@@ -226,6 +226,13 @@ effect function followRedirects(route: Route) {
   let hopHeaders = params.init?.headers
   let hopMethod = params.init?.method
   let hopBodyDropped = false
+  let hopBody = params.init?.body
+  let reservedBody: ReadableStream | undefined
+  const dropReservedBody = () => {
+    const reserved = reservedBody
+    reservedBody = undefined
+    if (reserved) void reserved.cancel().catch(() => undefined)
+  }
 
   while (true) {
     const target = currentUrl
@@ -242,41 +249,52 @@ effect function followRedirects(route: Route) {
     visited.add(requestKey)
     const pinned = try screenHost(route, parsedUrl.hostname, allowedHostnames)
 
+    if (signal?.aborted) {
+      throw new Foreign({ cause: signal.reason })
+    }
+    let sendBody = hopBody
+    if (!hopBodyDropped && hopBody instanceof ReadableStream) {
+      const [branch, reserved] = hopBody.tee()
+      sendBody = branch
+      reservedBody = reserved
+    }
     const init: RequestInit = {
       ...params.init,
       ...(hopHeaders ? { headers: hopHeaders } : {}),
       ...(hopMethod !== undefined ? { method: hopMethod } : {}),
-      ...(hopBodyDropped ? { body: undefined } : {}),
+      body: hopBodyDropped ? undefined : sendBody,
       redirect: "manual",
       ...(signal ? { signal } : {}),
     }
 
-    if (signal?.aborted) {
-      throw new Foreign({ cause: signal.reason })
-    }
-
-    const response = pinned && route.pinnedFetch
+    const response = (pinned && route.pinnedFetch
       ? try route.pinnedFetch({
         url: parsedUrl,
         init,
         lookup: pinned.lookup,
         addresses: pinned.addresses,
       })
-      : try foreign(() => route.fetcher(requestUrl, init))
+      : try foreign(() => route.fetcher(requestUrl, init))) catch effect (error) => {
+        dropReservedBody()
+        throw error
+      }
 
     if (!isRedirectStatus(response.status)) {
+      dropReservedBody()
       return { response, finalUrl: currentUrl }
     }
 
     try cancelResponseBody(response)
     const location = response.headers.get("location")
     if (!location) {
+      dropReservedBody()
       throw new MissingRedirectLocation({
         message: `Redirect missing location header (${response.status})`,
       })
     }
     redirectCount += 1
     if (redirectCount > route.maxRedirects) {
+      dropReservedBody()
       throw new SsrfBlockedError(
         `Too many redirects (limit: ${route.maxRedirects})`,
       )
@@ -285,11 +303,19 @@ effect function followRedirects(route: Route) {
     const nextParsedUrl = try Effect.try({
       try: () => new URL(location, parsedUrl),
       catch: (cause) => new Foreign({ cause }),
-    })
+    }) catch effect (error) => {
+      dropReservedBody()
+      throw error
+    }
     if (shouldRewriteToGet(response.status, hopMethod ?? "GET")) {
       hopMethod = "GET"
       hopBodyDropped = true
+      hopBody = undefined
+      dropReservedBody()
       hopHeaders = try withoutHeaders(hopHeaders, REDIRECT_BODY_STRIPPED_HEADERS)
+    } else {
+      hopBody = reservedBody ?? hopBody
+      reservedBody = undefined
     }
 
     if (parsedUrl.origin !== nextParsedUrl.origin) {

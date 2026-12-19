@@ -1,0 +1,44 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"; spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes"
+import { assert, describe, it } from "@effect/vitest"
+import { fetchWithSsrfGuard } from "../src/network/fetch-guard.vibe"
+
+module node {
+  import type { FetchLike } from "../src/media/fetch.vibe"
+
+  export function makeStreamBody(text: string): ReadableStream<Uint8Array> {
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(text))
+        controller.close()
+      },
+    })
+  }
+
+  export function makeRedirectingFetch(seen: string[]): FetchLike {
+    return async (input, init) => {
+      seen.push(await new Response(init?.body).text())
+      return String(input).endsWith("/first")
+        ? new Response(null, { status: 307, headers: { location: "/second" } })
+        : new Response("done", { status: 200 })
+    }
+  }
+}
+import { makeRedirectingFetch, makeStreamBody } from node
+
+describe("fetchWithSsrfGuard redirect body (spec/core/media.md, \"Story: Fetch an attachment through its correct trust boundary\")", () => {
+  it.effect("sends a stream body again on the hop a 307 redirect preserves", () => effect {
+    const seen: string[] = []
+    const reached = try fetchWithSsrfGuard({
+      url: "https://example.com/first",
+      fetchImpl: makeRedirectingFetch(seen),
+      init: { method: "POST", body: makeStreamBody("payload") },
+    })
+    const text = try tryPromise(() => reached.response.text())
+    try tryPromise(() => reached.release())
+    try Effect.try(() => {
+      assert.deepStrictEqual(seen, ["payload", "payload"])
+      assert.strictEqual(reached.finalUrl, "https://example.com/second")
+      assert.strictEqual(text, "done")
+    })
+  })
+})
