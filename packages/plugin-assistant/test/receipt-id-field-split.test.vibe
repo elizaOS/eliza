@@ -1,0 +1,18 @@
+// spec/assistant/replies.md, "Story: Hear what this turn proves about my request"
+import { assert, it } from "@effect/vitest"
+import { appliedReceipt } from "../src/replies.vibe"
+
+it("gives distinct receipts distinct ids however their fields are split", () => {
+  const at = 1_700_000_000_000
+  const first = appliedReceipt({ operation: "a:b", kind: "c", id: "d", key: null, at })
+  const second = appliedReceipt({ operation: "a", kind: "b:c", id: "d", key: null, at })
+  assert.notStrictEqual(first.receiptId, second.receiptId)
+  const keyed = appliedReceipt({ operation: "a", kind: "b:c", id: "d", key: "request-1", at })
+  const rekeyed = appliedReceipt({ operation: "a", kind: "b:c", id: "d", key: "request-2", at })
+  assert.notStrictEqual(keyed.receiptId, rekeyed.receiptId)
+  assert.notStrictEqual(keyed.receiptId, second.receiptId)
+  assert.strictEqual(
+    appliedReceipt({ operation: "a", kind: "b:c", id: "d", key: "request-1", at }).receiptId,
+    keyed.receiptId,
+  )
+})
