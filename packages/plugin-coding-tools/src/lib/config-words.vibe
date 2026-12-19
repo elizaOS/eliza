@@ -47,7 +47,10 @@ export function readCodingKillSwitch(value: unknown): boolean {
 
 // The text a setting names, without the padding, invisible characters or
 // one pair of surrounding quotes it was written with. A setting naming no
-// text reads as unset.
+// text reads as unset. Path-valued settings are the exception: a path is
+// an identity, not a word, so blocked paths and workspace roots keep their
+// exact characters (compatibility ligatures, zero-width joiners, fullwidth
+// spellings) and only lose padding and one pair of surrounding quotes.
 export function readCodingTextSetting(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const cleaned = cleanConfigText(value)
@@ -86,5 +89,46 @@ export function readCodingListSetting(value: unknown): string[] {
   return text.split(/[,;\n]/u).flatMap((item) => {
     const cleaned = readCodingTextSetting(item)
     return cleaned === undefined ? [] : [cleaned]
+  })
+}
+
+// The path a setting names, byte-for-byte apart from padding and one pair
+// of surrounding quotes: no NFKC folding and no format-character stripping,
+// so "/srv/\uFB01les" and a directory name holding U+200C stay themselves
+// instead of being silently redirected to a different directory.
+export function readCodingPathSetting(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.trim()
+  const pair = trimmed.length >= 2
+    && ((trimmed.startsWith("\"") && trimmed.endsWith("\""))
+      || (trimmed.startsWith("'") && trimmed.endsWith("'"))
+      || (trimmed.startsWith("`") && trimmed.endsWith("`")))
+  const path = (pair ? trimmed.slice(1, -1) : trimmed).trim()
+  return path === "" ? undefined : path
+}
+
+// The paths a list setting names, however the list is written (JSON array
+// of strings, or comma/semicolon/newline separated), each path exact as in
+// readCodingPathSetting.
+export function readCodingPathListSetting(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => {
+      const path = readCodingPathSetting(item)
+      return path === undefined ? [] : [path]
+    })
+  }
+  const text = readCodingPathSetting(value)
+  if (text === undefined) return []
+  if (text.startsWith("[")) {
+    try {
+      const parsed: unknown = JSON.parse(text)
+      if (Array.isArray(parsed)) return readCodingPathListSetting(parsed)
+    } catch {
+      // Not JSON after all; read it as a separated list below.
+    }
+  }
+  return text.split(/[,;\n]/u).flatMap((item) => {
+    const path = readCodingPathSetting(item)
+    return path === undefined ? [] : [path]
   })
 }
