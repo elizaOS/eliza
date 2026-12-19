@@ -1,0 +1,29 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { detectPii } from "../src/index.vibe"
+
+it.effect('detectPii spans a seed phrase written as a numbered or comma-separated list (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  assert.deepStrictEqual(
+    detectPii("1. abandon\n2. abandon\n3. abandon\n4. abandon\n5. abandon\n6. abandon\n7. abandon\n8. abandon\n9. abandon\n10. abandon\n11. abandon\n12. about"),
+    [
+      {
+        kind: "seed-phrase",
+        value: "abandon\n2. abandon\n3. abandon\n4. abandon\n5. abandon\n6. abandon\n7. abandon\n8. abandon\n9. abandon\n10. abandon\n11. abandon\n12. about",
+        start: 3,
+        end: 132,
+      },
+    ],
+  )
+  assert.deepStrictEqual(
+    detectPii("abandon, abandon, abandon, abandon, abandon, abandon, abandon, abandon, abandon, abandon, abandon, about"),
+    [
+      {
+        kind: "seed-phrase",
+        value: "abandon, abandon, abandon, abandon, abandon, abandon, abandon, abandon, abandon, abandon, abandon, about",
+        start: 0,
+        end: 104,
+      },
+    ],
+  )
+  assert.deepStrictEqual(detectPii("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon"), [])
+})
