@@ -521,6 +521,19 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     }
   })
 
+  it('counts no idle activity for a write or resize that failed (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const { store, fake } = makeStore({ idleTimeoutMs: 60 })
+    const a = await store.start(makeSpec())
+    fake.ptys[0].onWrite = () => { throw new Error("EIO") }
+    fake.ptys[0].resize = () => { throw new Error("EIO") }
+    await runPromise(sleep("40 millis"))
+    expect(() => store.write(a.sessionId, "x", routeOperator)).toThrow(expect.objectContaining({ code: "PTY_WRITE_FAILED" }))
+    expect(() => store.resize(a.sessionId, 80, 24, routeOperator)).toThrow(expect.objectContaining({ code: "PTY_RESIZE_FAILED" }))
+    await runPromise(sleep("50 millis"))
+    expect(fake.ptys[0].killed).toBe(true)
+    expect(store.has(a.sessionId)).toBe(false)
+  })
+
   it('keeps live session observable on failed stop and retries idle stop cleanly (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const unhandled: unknown[] = []
     const detach = fsTools.onUnhandled((reason) => unhandled.push(reason))
