@@ -155,10 +155,11 @@ export effect function stopTalkMode(session: TalkSession, port: TalkModePlugin =
 }
 
 export effect function speakTalkMode(session: TalkSession, options: SpeakOptions, port: TalkModePlugin = TalkMode) {
-  if (options.text.trim() === "" || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
+  const text = options.text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\ufe00-\ufe0f\ufeff\ufff0-\ufff8]/gu, "")
+  if (text.trim() === "" || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
   }
-  return try callTalkMode("speak", SpeakReply, () => port.speak(options))
+  return try callTalkMode("speak", SpeakReply, () => port.speak({ ...options, text }))
 }
 
 export effect function startTalkAudioFrames(session: TalkSession, options?: AudioFrameOptions, port: TalkModePlugin = TalkMode) {
