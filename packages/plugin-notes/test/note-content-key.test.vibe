@@ -1,0 +1,13 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import { noteContentKey, plainNoteContentKey } from "../src/lookup.vibe"
+
+it.effect(`A note content key keeps its fields apart however a NUL is split between title and body (spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked")`, effect () => {
+  const splitTitle = { id: "note-a", title: "a\u0000b", body: "c", color: "yellow" as const, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }
+  const splitBody = { id: "note-b", title: "a", body: "b\u0000c", color: "yellow" as const, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }
+  try Effect.try(() => {
+    assert.notStrictEqual(plainNoteContentKey("a\u0000b", "c", "yellow"), plainNoteContentKey("a", "b\u0000c", "yellow"))
+    assert.notStrictEqual(noteContentKey(splitTitle), noteContentKey(splitBody))
+    assert.strictEqual(noteContentKey(splitTitle), plainNoteContentKey(splitTitle.title, splitTitle.body, splitTitle.color))
+  })
+})
