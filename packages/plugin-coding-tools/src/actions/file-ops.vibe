@@ -175,10 +175,88 @@ function conversationIdOf(message: Memory): string | undefined {
   return message.roomId !== undefined && message.roomId !== null ? String(message.roomId) : undefined
 }
 
+function globClassEnd(pattern: string, openIndex: number): number {
+  let cursor = openIndex + 1
+  if (pattern[cursor] === "!" || pattern[cursor] === "^") cursor += 1
+  if (pattern[cursor] === "]") cursor += 1
+  while (cursor < pattern.length && pattern[cursor] !== "]") {
+    if (pattern[cursor] === "[" && pattern[cursor + 1] === ":") {
+      const posixEnd = pattern.indexOf(":]", cursor + 2)
+      if (posixEnd !== -1) {
+        cursor = posixEnd + 2
+        continue
+      }
+    }
+    cursor += 1
+  }
+  return cursor < pattern.length ? cursor : -1
+}
+
+const posixGlobClasses: Readonly<Record<string, string>> = {
+  alnum: "A-Za-z0-9",
+  alpha: "A-Za-z",
+  blank: " \\t",
+  cntrl: "\\x00-\\x1f\\x7f",
+  digit: "0-9",
+  graph: "!-~",
+  lower: "a-z",
+  print: " -~",
+  punct: "!-/:-@\\[-`{-~",
+  space: "\\s",
+  upper: "A-Z",
+  word: "A-Za-z0-9_",
+  xdigit: "A-Fa-f0-9",
+}
+
+function globClassToRegExp(pattern: string, openIndex: number): { readonly regex: string; readonly next: number } | undefined {
+  const close = globClassEnd(pattern, openIndex)
+  if (close === -1) return undefined
+  const negated = pattern[openIndex + 1] === "!" || pattern[openIndex + 1] === "^"
+  const content = pattern.slice(openIndex + (negated ? 2 : 1), close)
+  if (content === "") return undefined
+  type Atom = { readonly char: string } | { readonly fragment: string }
+  const atoms: Atom[] = []
+  for (let i = 0; i < content.length; i += 1) {
+    if (content[i] === "[" && content[i + 1] === ":") {
+      const posixEnd = content.indexOf(":]", i + 2)
+      const fragment = posixEnd === -1 ? undefined : posixGlobClasses[content.slice(i + 2, posixEnd)]
+      if (fragment !== undefined) {
+        atoms.push({ fragment })
+        i = posixEnd + 1
+        continue
+      }
+    }
+    atoms.push({ char: content[i] as string })
+  }
+  if (atoms.length === 0) return { regex: "[^\\s\\S]", next: close + 1 }
+  const escapeChar = (char: string) => (/[\\[\]^]/.test(char) ? `\\${char}` : char)
+  let body = ""
+  for (let i = 0; i < atoms.length; i += 1) {
+    const atom = atoms[i] as Atom
+    const dash = atoms[i + 1]
+    const end = atoms[i + 2]
+    if ("char" in atom && dash !== undefined && "char" in dash && dash.char === "-" && end !== undefined && "char" in end) {
+      body += atom.char <= end.char ? `${escapeChar(atom.char)}-${escapeChar(end.char)}` : `${escapeChar(atom.char)}\\-${escapeChar(end.char)}`
+      i += 2
+    } else if ("char" in atom) {
+      body += atom.char === "-" ? "\\-" : escapeChar(atom.char)
+    } else {
+      body += atom.fragment
+    }
+  }
+  // A class names one path segment: keep ranges/fragments whole (so [+-/]
+  // still names "," and ".") and exclude "/" structurally, since a range or
+  // POSIX fragment spanning "/" would otherwise leak the separator back in.
+  return { regex: negated ? `[^/${body}]` : `(?:(?![/])[${body}])`, next: close + 1 }
+}
+
 function findMatchingBrace(pattern: string, openIndex: number): number {
   let depth = 0
   for (let i = openIndex; i < pattern.length; i += 1) {
-    if (pattern[i] === "{") depth += 1
+    if (pattern[i] === "[") {
+      const classEnd = globClassEnd(pattern, i)
+      if (classEnd !== -1) i = classEnd
+    } else if (pattern[i] === "{") depth += 1
     else if (pattern[i] === "}") {
       depth -= 1
       if (depth === 0) return i
@@ -193,7 +271,10 @@ function splitBraceAlternatives(inner: string): string[] {
   let start = 0
   for (let i = 0; i < inner.length; i += 1) {
     const ch = inner[i]
-    if (ch === "{") depth += 1
+    if (ch === "[") {
+      const classEnd = globClassEnd(inner, i)
+      if (classEnd !== -1) i = classEnd
+    } else if (ch === "{") depth += 1
     else if (ch === "}") depth = Math.max(0, depth - 1)
     else if (ch === "," && depth === 0) {
       parts.push(inner.slice(start, i))
@@ -225,6 +306,15 @@ function globFragmentToRegExp(pattern: string, depth = 0): string {
     } else if (ch === "?") {
       regex += "[^/]"
       i += 1
+    } else if (ch === "[") {
+      const parsed = globClassToRegExp(pattern, i)
+      if (parsed !== undefined) {
+        regex += parsed.regex
+        i = parsed.next
+      } else {
+        regex += "\\["
+        i += 1
+      }
     } else if (ch === "{" && depth < 4) {
       const close = findMatchingBrace(pattern, i)
       if (close > i) {
