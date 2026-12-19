@@ -91,15 +91,18 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
   const chainId = setting(`${prefix}_CHAIN_ID`)
   if (rpc === "" || chainId === "") return undefined
   const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)
+  const labels = evm ? evmLabels : solanaLabels
+  const label = (Object.hasOwn(labels, chainId) ? labels[chainId] : undefined) ?? (evm ? `Chain ${chainId}` : "Solana cluster")
+  const defaultTokens = evm && Object.hasOwn(listedTokens, chainId) ? (listedTokens[chainId] ?? []) : []
   return {
     family,
     name: familyNames[family],
     chainId,
     rpc,
-    label: (evm ? evmLabels[chainId] : solanaLabels[chainId]) ?? (evm ? `Chain ${chainId}` : "Solana cluster"),
+    label,
     nativeSymbol: evm ? "ETH" : "SOL",
     nativeDecimals: evm ? 18 : 9,
-    tokens: evm ? [...(listedTokens[chainId] ?? []), ...listed(setting("WALLET_EVM_TOKENS"))] : [],
+    tokens: evm ? [...defaultTokens, ...listed(setting("WALLET_EVM_TOKENS"))] : [],
     feeCap: feeCap === "" ? (evm ? "20000000000000000" : "1000000") : feeCap,
   }
 }
