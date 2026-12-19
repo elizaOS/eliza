@@ -125,7 +125,12 @@ module node {
     if (!Array.isArray(content)) return undefined
     const texts: string[] = []
     for (const item of content) {
-      if (item && typeof item === "object" && typeof item.text === "string") {
+      if (
+        item &&
+        typeof item === "object" &&
+        (item.type === undefined || item.type === "text") &&
+        typeof item.text === "string"
+      ) {
         texts.push(item.text)
       }
     }
@@ -140,7 +145,7 @@ module node {
       if (data) events.push(data.join("\n"))
       data = undefined
     }
-    for (const line of body.split(/\r\n|\r|\n/)) {
+    for (const line of body.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)) {
       if (line === "") {
         flush()
         continue
@@ -201,7 +206,17 @@ module node {
   function parseRetryAfterMs(value: string | null, now = Date.now()): number | undefined {
     if (!value) return undefined
     const trimmed = value.trim()
-    if (/^\d+$/.test(trimmed)) return Number(trimmed) * 1000
+    if (/^\d+$/.test(trimmed)) {
+      const seconds = Number(trimmed)
+      return Number.isSafeInteger(seconds) && seconds <= Math.floor(Number.MAX_SAFE_INTEGER / 1000)
+        ? seconds * 1000
+        : undefined
+    }
+    const httpDate =
+      /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(trimmed) ||
+      /^(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), \d{2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT$/.test(trimmed) ||
+      /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d{2}:\d{2}:\d{2} \d{4}$/.test(trimmed)
+    if (!httpDate) return undefined
     const at = Date.parse(trimmed)
     return Number.isNaN(at) ? undefined : Math.max(0, at - now)
   }
