@@ -26,6 +26,10 @@ export interface SlackModuleOptions {
   readonly readMaxRetryWaitMs?: number
 }
 
+export function boundedSlackMessageLimit(limit: number | undefined): number {
+  return limit !== undefined && Number.isFinite(limit) ? Math.min(Math.max(Math.floor(limit), 1), 50) : 20
+}
+
 function settingOf(runtime: IAgentRuntime, key: string): string | undefined {
   const value = runtime.getSetting(key)
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
@@ -134,7 +138,7 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       fetchMessages: (_context, params) => runPromise(effect {
         const channel = params.target.channelId
         if (channel === undefined) return []
-        const limit = Math.min(Math.max(params.limit ?? 20, 1), 50)
+        const limit = boundedSlackMessageLimit(params.limit)
         const page = params.target.threadId === undefined
           ? try workspaces.history(account.accountId, channel, params.cursor, limit)
           : try workspaces.replies(account.accountId, channel, params.target.threadId, params.cursor, limit)
@@ -142,7 +146,7 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       }.pipe(Effect.orElseSucceed(() => []))),
       searchMessages: (_context, params) => runPromise(effect {
         const found = try workspaces.search(account.accountId, params.query)
-        return found.matches.slice(0, Math.min(Math.max(params.limit ?? 20, 1), 50)).map((match) => memoryOf(account, match.channel, match))
+        return found.matches.slice(0, boundedSlackMessageLimit(params.limit)).map((match) => memoryOf(account, match.channel, match))
       }.pipe(Effect.orElseSucceed(() => []))),
       resolveTargets: (query) => runPromise(effect {
         const wanted = query.trim().replace(/^[#@]/, "").toLowerCase()
