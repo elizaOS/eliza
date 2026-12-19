@@ -317,8 +317,7 @@ export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): 
     if (collectOptions.emulatorOrigins?.length && fetchImpl) {
       emulatorRequests = [];
       const ns = collectOptions.emulatorNamespace?.trim();
-      for (const origin of collectOptions.emulatorOrigins) {
-        const cleanOrigin = origin.replace(/\/+$/, "");
+      for (const cleanOrigin of new Set(collectOptions.emulatorOrigins.map((origin) => origin.replace(/\/+$/, "")))) {
         const reqUrl = ns
           ? `${cleanOrigin}/__control/requests?namespace=${encodeURIComponent(ns)}`
           : `${cleanOrigin}/__control/requests`;
