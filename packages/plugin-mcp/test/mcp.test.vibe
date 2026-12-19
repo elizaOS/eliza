@@ -228,7 +228,7 @@ const cases: ReadonlyArray<readonly [string, Record<string, unknown>, string | n
   ["resolve_target", { target: {} }, "Argument 'target' did not satisfy any anyOf branch", false],
   ["resolve_target", { target: { issue: "42" } }, "Argument 'target' did not satisfy any anyOf branch", false],
   ["set_payload", { payload: { a: "present", b: true } }, null, true],
-  ["set_payload", { payload: { a: "present" } }, null, false],
+  ["set_payload", { payload: { a: "present" } }, "Missing required argument 'payload.b'", false],
 ]
 
 it.live("An MCP tool's nested argument shapes and omitted schema constraints reach the planner and the server (spec/mcp/index.md, \"A tool's parameters keep the nested shape of its input schema down to a fixed depth\"; spec/mcp/index.md, \"Provider schema projections retain the meaning of omitted constraints in the prompt\")", () => scoped(effect {
@@ -337,7 +337,7 @@ it.live("An MCP tool's nested argument shapes and omitted schema constraints rea
       payload: {
         type: "object",
         properties: { a: { type: "string" } },
-        required: ["a"],
+        required: ["a", "b"],
         additionalProperties: true,
         description: `Payload JSON schema: ${JSON.stringify(payloadWithRequiredAdditionalName)}`,
       },

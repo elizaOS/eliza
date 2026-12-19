@@ -86,7 +86,9 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
       return {
         type,
         properties: Object.fromEntries(Object.entries(properties).map(([name, child]) => [name, parameterShape(child, depth + 1, false, unionDepth)])),
-        required: required.filter((name) => typeof name === "string" && Object.hasOwn(properties, name)),
+        // A required name need not be declared in properties (legal JSON
+        // Schema); keep it so the offered shape names every required input.
+        required: [...new Set(required.filter((name): name is string => typeof name === "string"))],
         additionalProperties: !has("OtherNames") || node.patternProperties !== undefined || node.additionalProperties === true
           ? true
           : isSchemaNode(node.additionalProperties) ? parameterShape(node.additionalProperties, depth + 1, false, unionDepth) : false,
@@ -184,10 +186,23 @@ function parameterDescription(node: unknown): string {
 export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
   const properties = isSchemaNode(inputSchema.properties) ? inputSchema.properties : {}
   const required = Array.isArray(inputSchema.required) ? inputSchema.required : []
-  return Object.entries(properties).map(([name, node]) => ({
+  const parameters: ActionParameter[] = Object.entries(properties).map(([name, node]) => ({
     name,
     description: parameterDescription(node),
     required: required.includes(name),
     schema: parameterShape(node, 0),
   }))
+  // A required name need not be declared in properties (legal JSON Schema,
+  // accepted by the SDK); offer it anyway, or the model is never told to
+  // supply an input the original schema demands at call time.
+  for (const name of required) {
+    if (typeof name !== "string" || Object.hasOwn(properties, name) || parameters.some((parameter) => parameter.name === name)) continue
+    parameters.push({
+      name,
+      description: "Required by the tool schema.",
+      required: true,
+      schema: anyValue(0),
+    })
+  }
+  return parameters
 }
