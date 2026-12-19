@@ -1,0 +1,31 @@
+// spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+it.effect("a check-in history cannot overwrite another owner's goal rows through a shared cache key", effect () => {
+  const store = try inMemoryGoalDirectory({
+    goals: [
+      {
+        ownerId: "owner:checkins:goal",
+        goalId: "goal-piano",
+        title: "Practice piano",
+        goalStatus: "GoalActive",
+        goalReview: "OnTrack",
+      },
+    ],
+    checkins: [
+      {
+        reviewOwner: "owner",
+        reviewGoal: "goal:rows",
+        recordedAt: 1000,
+        reviewText: "Played scales cleanly",
+      },
+    ],
+  })
+
+  const rows = try store.listForOwner("owner:checkins:goal")
+  const history = try store.checkinsForOwner("owner", "goal:rows")
+
+  assert.deepStrictEqual(rows.map((row) => row.goalId), ["goal-piano"])
+  assert.deepStrictEqual(history.map((entry) => entry.reviewText), ["Played scales cleanly"])
+})
