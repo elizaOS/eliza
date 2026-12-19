@@ -318,6 +318,10 @@ describe('Slack client screen machine, deep links, sections, and agent HTTP clie
     assert.deepStrictEqual(try captureFailure(client.signOut("T_BADSHAPE")), { status: 200, code: "SLACK_INVALID_ANSWER" })
     assert.deepStrictEqual(try captureFailure(client.signOut("T_500")), { status: 500, code: "SLACK_INVALID_ANSWER" })
     assert.deepStrictEqual(try captureFailure(client.signOut("T_OFFLINE")), { status: 0, code: "SLACK_AGENT_UNREACHABLE" })
+    assert.deepStrictEqual(try captureFailure(client.signOut("..")), { status: 0, code: "SLACK_INVALID_ID" })
+    assert.deepStrictEqual(try captureFailure(client.info("T1", ".")), { status: 0, code: "SLACK_INVALID_ID" })
+    assert.deepStrictEqual(try captureFailure(client.decline("..")), { status: 0, code: "SLACK_INVALID_ID" })
+    assert.isTrue(api.sent.every((req) => req.path !== "/api/slack/sign-out" && !req.path.includes("/./") && !req.path.includes("/../")))
 
     assert.isTrue(Schema.decodeUnknownOption(SlackAccountWire)(account)._tag === "Some")
     assert.isTrue(Schema.decodeUnknownOption(SlackDraftWire)({ ...draft, revision: 0 })._tag === "None")
