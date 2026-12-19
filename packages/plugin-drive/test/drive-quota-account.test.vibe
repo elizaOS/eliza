@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { driveQuotaAccountLabel } from "../src/agent/providers.vibe"
+
+it("the quota DRIVE_ACCESS reports is named for the account it belongs to", () => {
+  assert.strictEqual(driveQuotaAccountLabel({ label: "Work", email: "a@example.com" }), "Work")
+  assert.strictEqual(driveQuotaAccountLabel({ label: "", email: "a@example.com" }), "a@example.com")
+  assert.strictEqual(driveQuotaAccountLabel({ label: "", email: null }), "first connected account")
+})
