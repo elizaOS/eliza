@@ -74,6 +74,7 @@ const blankScreenAppIds = new Set([
   "com.android.dreams.basic",
   "com.android.dreams.phototable",
   "scrnsave.scr",
+  "scrnsave",
   "screensaver",
   "display_sleep",
 ])
@@ -90,6 +91,7 @@ const inactivityAppIds = new Set([
   "system_idle",
   "system_idle_process",
   "desktop_window_manager",
+  "dwm",
   "dwm.exe",
   "inactivity",
   "inactivity_placeholder",
@@ -100,10 +102,30 @@ const blankLabels = new Set(["screen_off", "screen_blank", "display_off", "displ
 const inactivityLabels = new Set(["idle", "inactivity", "inactivity_placeholder", "placeholder", "passive", "background", "system_idle"])
 const foregroundLabels = new Set(["foreground", "foreground_use", "active", "active_use", "interactive"])
 
+function tokenBasename(token: string): string {
+  const segments = token.split(/[\\/]+/).filter((segment) => segment !== "")
+  return segments[segments.length - 1] ?? token
+}
+
+function executableStem(token: string): string {
+  const base = tokenBasename(token)
+  for (const suffix of [".exe", ".scr", ".app"]) {
+    if (base.length > suffix.length && base.endsWith(suffix)) {
+      const stem = base.slice(0, -suffix.length)
+      return stem.includes(".") ? base : stem
+    }
+  }
+  return base
+}
+
 function normalizedTokens(input: ScreenEventInput): readonly string[] {
   return [input.appId, input.bundleId, input.processName]
     .filter((value): value is string => typeof value === "string" && value.trim() !== "")
     .map((value) => value.trim().toLowerCase())
+    .flatMap((token) => {
+      const stem = executableStem(token)
+      return stem === tokenBasename(token) ? [token] : [token, stem]
+    })
 }
 
 function normalizedClassification(raw: string | undefined): string {
