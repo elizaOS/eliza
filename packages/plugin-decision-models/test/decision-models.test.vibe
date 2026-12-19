@@ -21,6 +21,7 @@ import {
   decideWithFailOpen,
   resolveCloudflareClefOptions,
   resolveTypeSafeJevOptions,
+  encodeDecisionImages,
   validateDecisionParams,
   validateOriginUrl,
 } from "../src/index.vibe"
@@ -563,6 +564,18 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
 
     const loopbackOrigin = try validateOriginUrl("http://127.0.0.1:8787/", "test")
     assert.strictEqual(loopbackOrigin, "http://127.0.0.1:8787")
+
+    const mismatchedImageExit = try Effect.exit(
+      encodeDecisionImages([{ mediaType: "image/jpeg", data: "data:image/png;base64,iVBORw0KGgo=" }], "test", 4, 1024),
+    )
+    assert.isTrue(Exit.isFailure(mismatchedImageExit))
+    const jpgAlias = try encodeDecisionImages(
+      [{ mediaType: "image/jpeg", data: "data:image/jpg;base64,/9j/2Q==" }],
+      "test",
+      4,
+      1024,
+    )
+    assert.strictEqual(jpgAlias[0]?.mediaType, "image/jpeg")
   })
 
   it.live("calibrated mock is deterministic and supports custom resolver overrides", () => effect {
