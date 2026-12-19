@@ -23,6 +23,10 @@ import {
   type KnowledgeChunk,
 } from "./retrieval.vibe"
 
+export function boundedKnowledgeSearchLimit(limit: number | undefined): number {
+  return limit === undefined || !Number.isFinite(limit) ? 10 : Math.max(1, Math.min(Math.floor(limit), 50))
+}
+
 export error DocumentStoreUnavailable { reason: string; cause?: unknown }
 export error DocumentMissingOrDenied { docId: string }
 
@@ -472,7 +476,7 @@ export class KnowledgeService extends Service {
       const scored = scoreChunksBm25AndCosine(query, candidateChunks, {
         ...(queryEmbedding === undefined ? {} : { queryEmbedding }),
       })
-      const limit = Math.max(1, Math.min(options?.limit ?? 10, 50))
+      const limit = boundedKnowledgeSearchLimit(options?.limit)
       const hits: KnowledgeSearchHit[] = []
       for (const item of scored) {
         const lifecycle = byId.get(item.chunk.docId)

@@ -1,0 +1,16 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedKnowledgeSearchLimit } from "../src/service.vibe"
+
+describe("boundedKnowledgeSearchLimit", () => {
+  it("falls back on a non-finite search limit", () => {
+    assert.strictEqual(boundedKnowledgeSearchLimit(undefined), 10)
+    assert.strictEqual(boundedKnowledgeSearchLimit(5), 5)
+    assert.strictEqual(boundedKnowledgeSearchLimit(5.9), 5)
+    assert.strictEqual(boundedKnowledgeSearchLimit(0), 1)
+    assert.strictEqual(boundedKnowledgeSearchLimit(-3), 1)
+    assert.strictEqual(boundedKnowledgeSearchLimit(999), 50)
+    assert.strictEqual(boundedKnowledgeSearchLimit(Number.NaN), 10)
+    assert.strictEqual(boundedKnowledgeSearchLimit(Number.POSITIVE_INFINITY), 10)
+    assert.strictEqual(boundedKnowledgeSearchLimit(Number.NEGATIVE_INFINITY), 10)
+  })
+})
