@@ -58,6 +58,59 @@ describe('Log and tool text redaction for underscore/split/spaced keys and neste
     }
   })
 
+  it("redacts unquoted Cookie and Set-Cookie headers, a bare JWT, a Slack webhook URL, and a PGP private key block", () => {
+    const samples: Array<{ input: string; secretFragment: string }> = [
+      { input: "Cookie: sid=secret_cookie_987654321; theme=dark", secretFragment: "secret_cookie" },
+      { input: "Set-Cookie: session=abc123secretvalue456; HttpOnly; Secure; Path=/", secretFragment: "abc123secretvalue" },
+      { input: '{"Cookie": "sid=secret_cookie_json_987654321; theme=dark"}', secretFragment: "secret_cookie_json" },
+      { input: '{"Set-Cookie": "session=abc123secretjson456; HttpOnly; Secure"}', secretFragment: "abc123secretjson" },
+      { input: "'Cookie': 'sid=secret_cookie_single_987654321'", secretFragment: "secret_cookie_single" },
+      { input: 'Cookie: "sid=secret_cookie_quoted_987654321"', secretFragment: "secret_cookie_quoted" },
+      { input: "Cookie: sessionabc123secret", secretFragment: "abc123secret" },
+      { input: "Set-Cookie: sessionabc123secret; HttpOnly; Secure", secretFragment: "abc123secret" },
+      { input: '{"Cookie": "sessionabc123secret"}', secretFragment: "abc123secret" },
+      {
+        input: "upstream token eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 rejected",
+        secretFragment: "eyJzdWIiOiIxMjM0NTY3ODkwIn0",
+      },
+      {
+        input: "webhook https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX failed",
+        secretFragment: "hooks.slack.com/services/T00000000",
+      },
+      {
+        input: "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\nlQOYBGSampleSecretKeyMaterial1234567890abcdef\n-----END PGP PRIVATE KEY BLOCK-----",
+        secretFragment: "SampleSecretKeyMaterial",
+      },
+    ]
+
+    for (const { input, secretFragment } of samples) {
+      const redactedTools = redactSensitiveText(input)
+      const redactedLog = redactSensitiveLogText(input)
+      assert.isFalse(
+        redactedTools.includes(secretFragment),
+        `redactSensitiveText leaked ${secretFragment} in ${input} -> ${redactedTools}`,
+      )
+      assert.isFalse(
+        redactedLog.includes(secretFragment),
+        `redactSensitiveLogText leaked ${secretFragment} in ${input} -> ${redactedLog}`,
+      )
+    }
+
+    assert.strictEqual(
+      redactSensitiveLogText("the cookie: chocolate chip, still warm"),
+      "the cookie: chocolate chip, still warm",
+    )
+    assert.strictEqual(
+      redactSensitiveLogText("Cookie: chocolate chip cookies are ready"),
+      "Cookie: chocolate chip cookies are ready",
+    )
+    assert.strictEqual(
+      redactSensitiveText("the cookie: chocolate chip, still warm"),
+      "the cookie: chocolate chip, still warm",
+    )
+  })
+
+
   it("redacts credentials inside single-, double-, and triple-escaped JSON strings including inner escaped quotes and backslashes", () => {
     const level0Simple = JSON.stringify({ password: "inner secret 987654", room: "lobby" })
     const level1Simple = JSON.stringify({ payload: level0Simple })
