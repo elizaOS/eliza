@@ -255,6 +255,17 @@ export function handleCloudTextLarge(runtime: IAgentRuntime, params: GenerateTex
 export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmbeddingParams | string | null): Promise<number[]> {
   return runPromise(effect {
     const text = params === null ? "" : typeof params === "string" ? params : params.text
+    const rawDims = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS")
+    const dims = rawDims === "" ? undefined : /^\d+$/u.test(rawDims) ? Number.parseInt(rawDims, 10) : Number.NaN
+    if (dims !== undefined && (!Number.isSafeInteger(dims) || dims <= 0)) {
+      throw new CloudModelFailed({ stage: "embedding", status: 0, detail: "ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS must be a plain positive decimal integer." })
+    }
+    if (params === null) {
+      return Array.from({ length: dims ?? 1536 }, (_, index) => index === 0 ? 0.1 : 0)
+    }
+    if (text.trim() === "") {
+      throw new CloudModelFailed({ stage: "embedding", status: 400, detail: "Cloud embedding text must not be empty." })
+    }
     const embedKey = readCloudEmbeddingKey(runtime)
     const access = try requireCloudAccess(runtime, embedKey)
     const overrideUrl = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_EMBEDDING_URL")
@@ -263,11 +274,6 @@ export function handleCloudTextEmbedding(runtime: IAgentRuntime, params: TextEmb
       throw new CloudModelFailed({ stage: "embedding", status: 0, detail: "Configured ELIZAOS_CLOUD_EMBEDDING_URL is not a valid origin." })
     }
     const models = resolveEffectiveCloudModels(runtime)
-    const rawDims = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS")
-    const dims = rawDims === "" ? undefined : /^\d+$/u.test(rawDims) ? Number.parseInt(rawDims, 10) : Number.NaN
-    if (dims !== undefined && (!Number.isSafeInteger(dims) || dims <= 0)) {
-      throw new CloudModelFailed({ stage: "embedding", status: 0, detail: "ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS must be a plain positive decimal integer." })
-    }
     const payload = {
       model: models.embedding.modelId,
       input: text,
