@@ -1,0 +1,125 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readOpenAiProvider,
+  readOpenAiSwitch,
+  readOpenAiTranscriptionFormat,
+  readOpenAiTtsFormat,
+} from "../src/config.vibe"
+
+describe("One reader for the boolean setting a word switches, however it is spelled", () => {
+  it("reads the canonical switch words", () => {
+    assert.strictEqual(readOpenAiSwitch("true"), "on")
+    assert.strictEqual(readOpenAiSwitch("1"), "on")
+    assert.strictEqual(readOpenAiSwitch("yes"), "on")
+    assert.strictEqual(readOpenAiSwitch("false"), "off")
+    assert.strictEqual(readOpenAiSwitch("0"), "off")
+    assert.strictEqual(readOpenAiSwitch("no"), "off")
+    assert.strictEqual(readOpenAiSwitch("off"), "off")
+  })
+
+  it("reads the plain switch-on and switch-off names", () => {
+    assert.strictEqual(readOpenAiSwitch("on"), "on")
+    assert.strictEqual(readOpenAiSwitch("enable"), "on")
+    assert.strictEqual(readOpenAiSwitch("enabled"), "on")
+    assert.strictEqual(readOpenAiSwitch("activate"), "on")
+    assert.strictEqual(readOpenAiSwitch("activated"), "on")
+    assert.strictEqual(readOpenAiSwitch("activating"), "on")
+    assert.strictEqual(readOpenAiSwitch("disable"), "off")
+    assert.strictEqual(readOpenAiSwitch("disabled"), "off")
+    assert.strictEqual(readOpenAiSwitch("deactivated"), "off")
+  })
+
+  it("folds case, padding, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readOpenAiSwitch(" YES "), "on")
+    assert.strictEqual(readOpenAiSwitch("On."), "on")
+    assert.strictEqual(readOpenAiSwitch("ｅｎａｂｌｅｄ"), "on")
+  })
+
+  it("names nothing for a word that names neither, keeping the caller default", () => {
+    assert.strictEqual(readOpenAiSwitch("frobnicate"), undefined)
+    assert.strictEqual(readOpenAiSwitch("maybe"), undefined)
+    assert.strictEqual(readOpenAiSwitch("constructor"), undefined)
+    assert.strictEqual(readOpenAiSwitch("o\u200bn"), undefined)
+    assert.strictEqual(readOpenAiSwitch(""), undefined)
+    assert.strictEqual(readOpenAiSwitch(null), undefined)
+    assert.strictEqual(readOpenAiSwitch(undefined), undefined)
+  })
+})
+
+describe("One reader for the OpenAI-compatible provider a setting names, however it is spelled", () => {
+  it("reads the canonical providers", () => {
+    assert.strictEqual(readOpenAiProvider("openai"), "openai")
+    assert.strictEqual(readOpenAiProvider("cerebras"), "cerebras")
+    assert.strictEqual(readOpenAiProvider("evolink"), "evolink")
+    assert.strictEqual(readOpenAiProvider("OpenAI"), "openai")
+    assert.strictEqual(readOpenAiProvider(" Cerebras "), "cerebras")
+  })
+
+  it("reads the plain names for each provider", () => {
+    assert.strictEqual(readOpenAiProvider("open ai"), "openai")
+    assert.strictEqual(readOpenAiProvider("open-ai"), "openai")
+    assert.strictEqual(readOpenAiProvider("cerebras ai"), "cerebras")
+    assert.strictEqual(readOpenAiProvider("cerebras-ai"), "cerebras")
+    assert.strictEqual(readOpenAiProvider("evo link"), "evolink")
+    assert.strictEqual(readOpenAiProvider("evo-link"), "evolink")
+    assert.strictEqual(readOpenAiProvider("EvoLink."), "evolink")
+    assert.strictEqual(readOpenAiProvider("ｏｐｅｎａｉ"), "openai")
+  })
+
+  it("names nothing for a word that names no provider, keeping the hostname and key fallbacks", () => {
+    assert.strictEqual(readOpenAiProvider("openrouter"), undefined)
+    assert.strictEqual(readOpenAiProvider("anthropic"), undefined)
+    assert.strictEqual(readOpenAiProvider("constructor"), undefined)
+    assert.strictEqual(readOpenAiProvider("open\u200bai"), undefined)
+    assert.strictEqual(readOpenAiProvider(""), undefined)
+    assert.strictEqual(readOpenAiProvider(undefined), undefined)
+  })
+})
+
+describe("One reader for the text-to-speech format a caller names, however it is spelled", () => {
+  it("reads the canonical formats and the plain name for wav", () => {
+    assert.strictEqual(readOpenAiTtsFormat("mp3"), "mp3")
+    assert.strictEqual(readOpenAiTtsFormat("opus"), "opus")
+    assert.strictEqual(readOpenAiTtsFormat("aac"), "aac")
+    assert.strictEqual(readOpenAiTtsFormat("flac"), "flac")
+    assert.strictEqual(readOpenAiTtsFormat("wav"), "wav")
+    assert.strictEqual(readOpenAiTtsFormat("pcm"), "pcm")
+    assert.strictEqual(readOpenAiTtsFormat("MP3"), "mp3")
+    assert.strictEqual(readOpenAiTtsFormat(".mp3"), "mp3")
+    assert.strictEqual(readOpenAiTtsFormat("WAV"), "wav")
+    assert.strictEqual(readOpenAiTtsFormat("wave"), "wav")
+  })
+
+  it("names nothing for a word that names no format, keeping the mp3 default", () => {
+    assert.strictEqual(readOpenAiTtsFormat("ogg"), undefined)
+    assert.strictEqual(readOpenAiTtsFormat("m4a"), undefined)
+    assert.strictEqual(readOpenAiTtsFormat("constructor"), undefined)
+    assert.strictEqual(readOpenAiTtsFormat(""), undefined)
+    assert.strictEqual(readOpenAiTtsFormat(undefined), undefined)
+  })
+})
+
+describe("One reader for the transcription format a caller names, however it is spelled", () => {
+  it("reads the canonical formats and the plain names for each", () => {
+    assert.strictEqual(readOpenAiTranscriptionFormat("json"), "json")
+    assert.strictEqual(readOpenAiTranscriptionFormat("text"), "text")
+    assert.strictEqual(readOpenAiTranscriptionFormat("srt"), "srt")
+    assert.strictEqual(readOpenAiTranscriptionFormat("verbose_json"), "verbose_json")
+    assert.strictEqual(readOpenAiTranscriptionFormat("vtt"), "vtt")
+    assert.strictEqual(readOpenAiTranscriptionFormat("JSON"), "json")
+    assert.strictEqual(readOpenAiTranscriptionFormat("plain text"), "text")
+    assert.strictEqual(readOpenAiTranscriptionFormat("subrip"), "srt")
+    assert.strictEqual(readOpenAiTranscriptionFormat("verbose json"), "verbose_json")
+    assert.strictEqual(readOpenAiTranscriptionFormat("verbose-json"), "verbose_json")
+    assert.strictEqual(readOpenAiTranscriptionFormat("webvtt"), "vtt")
+    assert.strictEqual(readOpenAiTranscriptionFormat(".srt"), "srt")
+  })
+
+  it("names nothing for a word that names no format, keeping the provider default", () => {
+    assert.strictEqual(readOpenAiTranscriptionFormat("diarized_json"), undefined)
+    assert.strictEqual(readOpenAiTranscriptionFormat("constructor"), undefined)
+    assert.strictEqual(readOpenAiTranscriptionFormat(""), undefined)
+    assert.strictEqual(readOpenAiTranscriptionFormat(undefined), undefined)
+  })
+})
