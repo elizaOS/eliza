@@ -116,7 +116,9 @@ function readVarint(bytes: Uint8Array, offset: number): { readonly value: bigint
   let cursor = offset
   while (cursor < bytes.length) {
     const byte = bytes[cursor] ?? 0
-    result |= BigInt(byte & 0x7f) << shift
+    const payload = byte & 0x7f
+    if (shift === 63n && payload > 1) throw new SignalWireError(400, "SIGNAL_MALFORMED_PROTO", "Protobuf varint overflow.")
+    result |= BigInt(payload) << shift
     cursor += 1
     if ((byte & 0x80) === 0) return { value: result, next: cursor }
     shift += 7n
