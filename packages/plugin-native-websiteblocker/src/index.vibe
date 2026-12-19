@@ -48,9 +48,17 @@ schema WebBlockSuccess {
   readonly request: WebBlockRequest
 }
 
+schema WebBlockFailureStatus {
+  readonly active: boolean
+  readonly endsAt: string | null
+  readonly websites: readonly string[]
+  readonly requiresElevation: boolean
+}
+
 schema WebBlockFailure {
   readonly success: false
   readonly error: string
+  readonly status?: WebBlockFailureStatus
 }
 
 const WebBlockResult = Schema.Union([WebBlockSuccess, WebBlockFailure])
