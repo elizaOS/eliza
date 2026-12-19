@@ -33,7 +33,7 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
               blocked: false,
               requestState: "Accepted",
               safetyState: "Verified",
-              disappearingSeconds: 0,
+              disappearingSeconds: 28800,
               isMember: true,
               isAdmin: false,
               adminOnly: false,
@@ -168,6 +168,7 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
     assert.strictEqual(listView.chats.length, 1)
     assert.strictEqual(listView.chats[0]?.pinned, true)
     assert.strictEqual(listView.chats[0]?.unread, 0)
+    assert.strictEqual(listView.chats[0]?.disappearingSeconds, 28800)
     assert.strictEqual((markReadCalls[0]?.body as { upTo?: number } | undefined)?.upTo, 42)
     assert.strictEqual(sent, true)
     assert.strictEqual(afterSend.messages.length, 2)
@@ -246,3 +247,4 @@ it.effect("mark-read from the chat list sends the last message id (spec/signal/c
     assert.deepStrictEqual(readBodies, [{ chat: "aci:alice", upTo: 42 }])
 })
 })
+
