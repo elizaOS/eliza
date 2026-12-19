@@ -267,4 +267,34 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
       await runtime.stop()
     }
   })
+
+  it('publishes a visually blank page that still carries content-stream operators (spec/pdf/index.md, "Complete extraction visits every selected page in order")', async () => {
+    const pdf = buildMinimalPdf({
+      pages: [[" "], ["Real page"]],
+    })
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async (_runtime, params) => {
+        const prompt = typeof params.prompt === "string" ? params.prompt : ""
+        return {
+          title: "Page",
+          description: prompt.includes("page 1") ? "[BLANK PAGE]" : "Real page",
+        }
+      },
+      "pdf-blank-test",
+    )
+    const service = await PdfService.start(runtime)
+    try {
+      const extracted = await service.extractCompleteDocument(pdf, { renderScale: 1 })
+      assert.strictEqual(extracted.pages.length, 2)
+      assert.strictEqual(extracted.pages[0]?.method, "blank")
+      assert.strictEqual(extracted.pages[0]?.hasVisualContent, false)
+      assert.strictEqual(extracted.pages[1]?.visionText, "Real page")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
 })
