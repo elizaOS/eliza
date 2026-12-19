@@ -214,3 +214,418 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     unlabeled: '{"ok": true}',
   })
 })
+
+it.effect("parseJSONObjectFromText repairs missing colons, commas and guillemet strings in truncated json5 model output (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  assert.deepStrictEqual(
+    {
+      basic: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby\u00bb"),
+      cutGuillemet: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby"),
+      german: parseJSONObjectFromText("{a \u00bbx\u00ab b \u00bby\u00ab"),
+      germanCut: parseJSONObjectFromText("{a \u00bbx\u00ab b \u00bby"),
+      threeEntries: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby\u00bb c \u00abz\u00bb"),
+      trailingCommaCut: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby\u00bb,"),
+      mixedCommas: parseJSONObjectFromText("{a \u00abx\u00bb, b \u00aby\u00bb c \u00abz\u00bb"),
+      mixedColons: parseJSONObjectFromText("{a:\u00abx\u00bb b \u00aby\u00bb"),
+      mixedColons2: parseJSONObjectFromText("{a \u00abx\u00bb b:\u00aby\u00bb"),
+      guillemetKeys: parseJSONObjectFromText("{\u00aba\u00bb \u00abx\u00bb \u00abb\u00bb \u00aby\u00bb"),
+      guillemetKeyCutValue: parseJSONObjectFromText("{\u00aba\u00bb 1 \u00abb\u00bb \u00aby"),
+      guillemetOneSide: parseJSONObjectFromText("{a 1 b \u00aby\u00bb"),
+      guillemetFirst: parseJSONObjectFromText("{a \u00abx\u00bb b 2"),
+      nested: parseJSONObjectFromText("{a {x \u00abp\u00bb y \u00abq\u00bb} b \u00aby\u00bb"),
+      nestedTruncated: parseJSONObjectFromText("{a {x \u00abp\u00bb y \u00abq\u00bb"),
+      arrayGuillemets: parseJSONObjectFromText("{a [\u00abx\u00bb \u00aby\u00bb] b 2"),
+      arrayTruncated: parseJSONObjectFromText("{a [\u00abx\u00bb \u00aby\u00bb"),
+      arrayRootObjects: parseJSONObjectFromText("[{a \u00abx\u00bb} {b \u00aby\u00bb"),
+      normalStringsToo: parseJSONObjectFromText("{a \"n\" b \u00aby\u00bb c 's'"),
+      cutNormalString: parseJSONObjectFromText("{a \u00abx\u00bb b \"cut"),
+      cutSingleString: parseJSONObjectFromText("{a \u00abx\u00bb b 'cut"),
+      emptyGuillemet: parseJSONObjectFromText("{a \u00ab\u00bb b \u00aby\u00bb"),
+      emptyGuillemetCut: parseJSONObjectFromText("{a 1 b \u00ab"),
+      spacesInside: parseJSONObjectFromText("{a \u00ab bonjour \u00bb b 2"),
+      innerQuotes: parseJSONObjectFromText("{a \u00absay \"hi\" l'ami\u00bb b 2"),
+      innerBracesColonComma: parseJSONObjectFromText("{a \u00ab{x:1},y\u00bb b 2"),
+      escapedCloser: parseJSONObjectFromText("{a \u00abx\\\u00bby\u00bb b 2"),
+      escapeN: parseJSONObjectFromText("{a \u00abx\\ny\u00bb b 2"),
+      escapeXU: parseJSONObjectFromText("{a \u00ab\\x41\\u00e9\u00bb b 2"),
+      lineContinuation: parseJSONObjectFromText("{a \u00abx\\\ny\u00bb b 2"),
+      curlyInsideContent: parseJSONObjectFromText("{a \u00ab\u201cx\u201d\u00bb b 2"),
+      guillemetInNormalStringPlusReal: parseJSONObjectFromText("{a \"\u00abx\u00bb\" b \u00aby\u00bb"),
+      guillemetInComment: parseJSONObjectFromText("{a \u00abx\u00bb /* \u00abc\u00bb */ b 2"),
+      blockCommentCut: parseJSONObjectFromText("{a \u00abx\u00bb b 2 /* note"),
+      lineCommentCut: parseJSONObjectFromText("{a \u00abx\u00bb b 2 // note"),
+      commentBetweenKeyValue: parseJSONObjectFromText("{a /*c*/ \u00abx\u00bb b 2"),
+      boolNull: parseJSONObjectFromText("{a \u00abx\u00bb b true c null"),
+      numberAtEof: parseJSONObjectFromText("{a \u00abx\u00bb b 42"),
+      floatDotAtEof: parseJSONObjectFromText("{a \u00abx\u00bb b 2."),
+      literalAtEof: parseJSONObjectFromText("{a \u00abx\u00bb b true"),
+      hexNumber: parseJSONObjectFromText("{a \u00abx\u00bb b 0x10"),
+      trailingWhitespace: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby\u00bb  \n "),
+      deepNested: parseJSONObjectFromText("{a {b {c \u00bbdeep\u00ab d 2}} e \u00aby\u00bb"),
+      keyWithSpace: parseJSONObjectFromText("{\u00aba b\u00bb \u00abx\u00bb c 2"),
+      duplicateKeyLastWins: parseJSONObjectFromText("{\u00aba\u00bb 1 \"a\" 2 b \u00aby\u00bb"),
+      adjacentStringValue: parseJSONObjectFromText("{a\u00abx\u00bb b\u00aby\u00bb"),
+      adjacentKeyNumber: parseJSONObjectFromText("{\u00aba\u00bb1 \u00abb\u00bb2"),
+      unicodeContent: parseJSONObjectFromText("{a \u00abcaf\u00e9 \u4e2d\u6587\u00bb b 2"),
+      wsVariety: parseJSONObjectFromText("{\n a\t\u00abx\u00bb\r\nb \u00aby\u00bb "),
+      longContent: parseJSONObjectFromText("{a \u00abmot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot \u00bb b 2"),
+      nestedArrayObjects: parseJSONObjectFromText("{a [{x \u00abp\u00bb} {y \u00abq\u00bb"),
+      guillemetKeyNormalValueCut: parseJSONObjectFromText("{\u00aba\u00bb \u00abx\u00bb \u00abb\u00bb \"n"),
+      mixedDirections: parseJSONObjectFromText("{a \u00abx\u00bb b \u00bby\u00ab"),
+      negativeAndFloat: parseJSONObjectFromText("{a \u00abx\u00bb b -2.5 c .5"),
+      cutGuillemetEscape: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby\\u00e9z"),
+      cutGuillemetEscapedCloser: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby\\\u00bbz"),
+      emptyObjectValue: parseJSONObjectFromText("{a {} b \u00aby\u00bb"),
+      emptyArrayValue: parseJSONObjectFromText("{a [] b \u00aby\u00bb"),
+      arrayOfNumbersCut: parseJSONObjectFromText("{a \u00abx\u00bb b [1 2"),
+      commaInArrayOnly: parseJSONObjectFromText("{a [\u00abx\u00bb \u00aby\u00bb] b 2"),
+      colonInNestedOnly: parseJSONObjectFromText("{a {x \u00abp\u00bb} b:\u00aby\u00bb"),
+      completeQuad: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby\u00bb}"),
+      completeQuadTwo: parseJSONObjectFromText("{a 1 b \u00aby\u00bb}"),
+      colonGuillemetTrunc: parseJSONObjectFromText("{a \u00abx\u00bb, b \u00aby\u00bb"),
+      commaGuillemetTrunc: parseJSONObjectFromText("{a:\u00abx\u00bb b:\u00aby\u00bb"),
+      colonCommaTruncNoGuillemet: parseJSONObjectFromText("{a 1 b 2"),
+      colonCommaGuillemetComplete: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby\u00bb}"),
+      colonGuillemetComplete: parseJSONObjectFromText("{a \u00abx\u00bb}"),
+      commaGuillemetComplete: parseJSONObjectFromText("{a:\u00abx\u00bb b:\u00aby\u00bb}"),
+      guillemetTruncNoColonComma: parseJSONObjectFromText("{a:\u00abx\u00bb"),
+      colonTruncNoGuillemet: parseJSONObjectFromText("{a 1, b 2"),
+      commaTruncNoGuillemet: parseJSONObjectFromText("{a:1 b:2"),
+      guillemetOnlyComplete: parseJSONObjectFromText("{a:\u00abx\u00bb}"),
+      colonOnlyComplete: parseJSONObjectFromText("{a 1}"),
+      truncOnly: parseJSONObjectFromText("{a:1, b:2"),
+      keyAwaitingValue: parseJSONObjectFromText("{a \u00abx\u00bb b"),
+      colonAwaitingValue: parseJSONObjectFromText("{a \u00abx\u00bb b:"),
+      freshObject: parseJSONObjectFromText("{a \u00abx\u00bb b {"),
+      freshArray: parseJSONObjectFromText("{a \u00abx\u00bb b ["),
+      cutGuillemetKey: parseJSONObjectFromText("{a \u00abx\u00bb \u00abb"),
+      cutNormalKey: parseJSONObjectFromText("{a \u00abx\u00bb \"b"),
+      partialLiteral: parseJSONObjectFromText("{a \u00abx\u00bb b tru"),
+      exponentCut: parseJSONObjectFromText("{a \u00abx\u00bb b 1e"),
+      hexCut: parseJSONObjectFromText("{a \u00abx\u00bb b 0x"),
+      signCut: parseJSONObjectFromText("{a \u00abx\u00bb b -"),
+      dotCut: parseJSONObjectFromText("{a \u00abx\u00bb b ."),
+      trailingBackslashGuillemet: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby\\"),
+      partialUnicodeEscape: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby\\u00"),
+      nestedOpener: parseJSONObjectFromText("{a \u00abx\u00aby\u00bb b 2"),
+      nestedOpenerCut: parseJSONObjectFromText("{a \u00abx\u00bb b \u00aby\u00abz"),
+      nestedOpenerDe: parseJSONObjectFromText("{a \u00bbx\u00bby\u00ab b 2"),
+      equalsSeparator: parseJSONObjectFromText("{a=\u00abx\u00bb b 2"),
+      semicolonSeparator: parseJSONObjectFromText("{a \u00abx\u00bb; b 2"),
+      numericKey: parseJSONObjectFromText("{1 \u00abx\u00bb b 2"),
+      pythonValue: parseJSONObjectFromText("{a True b \u00aby\u00bb"),
+      pythonNone: parseJSONObjectFromText("{a None b \u00aby\u00bb"),
+      jsNumber: parseJSONObjectFromText("{a 0b10 b \u00aby\u00bb"),
+      separatorNumber: parseJSONObjectFromText("{a 1_000 b \u00aby\u00bb"),
+      leadingZero: parseJSONObjectFromText("{a 01 b \u00aby\u00bb"),
+      bareIdentValue: parseJSONObjectFromText("{a foo b \u00aby\u00bb"),
+      mergedNumberLiteral: parseJSONObjectFromText("{a 1true b \u00aby\u00bb"),
+      mergedLiteralNumber: parseJSONObjectFromText("{a true1 b \u00aby\u00bb"),
+      backtickToo: parseJSONObjectFromText("{a `x` b \u00aby\u00bb"),
+      curlyToo: parseJSONObjectFromText("{a \u201cx\u201d b \u00aby\u00bb"),
+      singleGuillemetToo: parseJSONObjectFromText("{a \u2039x\u203a b \u00aby\u00bb"),
+      zeroWidth: parseJSONObjectFromText("{a \u00abx\u00bb\u200b b 2"),
+      invalidEscapeX: parseJSONObjectFromText("{a \u00ab\\x4\u00bb b 2"),
+      invalidEscapeDigit: parseJSONObjectFromText("{a \u00ab\\1\u00bb b 2"),
+      rawTerminatorInGuillemet: parseJSONObjectFromText("{a \u00abx\ny\u00bb b 2"),
+      c0InGuillemet: parseJSONObjectFromText("{a \u00abx\u0001y\u00bb b 2"),
+      invalidEscapeNormal: parseJSONObjectFromText("{a \"\\x4\" b \u00aby\u00bb"),
+      unterminatedGuillemetMid: parseJSONObjectFromText("{a \u00abx b \u00aby\u00bb"),
+      arrayHole: parseJSONObjectFromText("{a [\u00abx\u00bb, , \u00aby\u00bb"),
+      strayCloser: parseJSONObjectFromText("{a \u00abx\u00bb b 2}}"),
+      guillemetAsRoot: parseJSONObjectFromText("\u00abx\u00bb"),
+      trailingGarbage: parseJSONObjectFromText("{a \u00abx\u00bb b 2} junk"),
+      shorthandKey: parseJSONObjectFromText("{a, b \u00aby\u00bb"),
+      rootClosedCommentCut: parseJSONObjectFromText("{a \u00abx\u00bb b 2} /* c"),
+      guillemetInCommentOnly: parseJSONObjectFromText("{a 1 /* \u00abc\u00bb */ b 2"),
+      cutStringNoGuillemet: parseJSONObjectFromText("{a 1 b \"cut"),
+      cutGuillemetKeyFirst: parseJSONObjectFromText("{\u00aba"),
+      allColonsPresent: parseJSONObjectFromText("{a:\u00abx\u00bb b:\u00aby\u00bb"),
+      allCommasPresent: parseJSONObjectFromText("{a \u00abx\u00bb, b \u00aby\u00bb"),
+      validJson5: parseJSONObjectFromText("{a:1,b:\"x\"}"),
+      validGuillemetContent: parseJSONObjectFromText("{a:\"\u00abx\u00bb\",b:2}"),
+      validSingleQuotes: parseJSONObjectFromText("{a:'x'}"),
+      guillemetOnlyPin: parseJSONObjectFromText("{a:\u00abx\u00bb}"),
+      fencedJson5: parseJSONObjectFromText("```json5\n{a \u00abx\u00bb b \u00aby\u00bb\n```"),
+    },
+    {
+      basic: {"a":"x","b":"y"},
+      cutGuillemet: {"a":"x","b":"y"},
+      german: {"a":"x","b":"y"},
+      germanCut: {"a":"x","b":"y"},
+      threeEntries: {"a":"x","b":"y","c":"z"},
+      trailingCommaCut: {"a":"x","b":"y"},
+      mixedCommas: {"a":"x","b":"y","c":"z"},
+      mixedColons: {"a":"x","b":"y"},
+      mixedColons2: {"a":"x","b":"y"},
+      guillemetKeys: {"a":"x","b":"y"},
+      guillemetKeyCutValue: {"a":1,"b":"y"},
+      guillemetOneSide: {"a":1,"b":"y"},
+      guillemetFirst: {"a":"x","b":2},
+      nested: {"a":{"x":"p","y":"q"},"b":"y"},
+      nestedTruncated: {"a":{"x":"p","y":"q"}},
+      arrayGuillemets: {"a":["x","y"],"b":2},
+      arrayTruncated: {"a":["x","y"]},
+      arrayRootObjects: null,
+      normalStringsToo: {"a":"n","b":"y","c":"s"},
+      cutNormalString: {"a":"x","b":"cut"},
+      cutSingleString: {"a":"x","b":"cut"},
+      emptyGuillemet: {"a":"","b":"y"},
+      emptyGuillemetCut: {"a":1,"b":""},
+      spacesInside: {"a":" bonjour ","b":2},
+      innerQuotes: {"a":"say \"hi\" l'ami","b":2},
+      innerBracesColonComma: {"a":"{x:1},y","b":2},
+      escapedCloser: {"a":"x\u00bby","b":2},
+      escapeN: {"a":"x\ny","b":2},
+      escapeXU: {"a":"A\u00e9","b":2},
+      lineContinuation: {"a":"xy","b":2},
+      curlyInsideContent: {"a":"\u201cx\u201d","b":2},
+      guillemetInNormalStringPlusReal: {"a":"\u00abx\u00bb","b":"y"},
+      guillemetInComment: {"a":"x","b":2},
+      blockCommentCut: {"a":"x","b":2},
+      lineCommentCut: {"a":"x","b":2},
+      commentBetweenKeyValue: {"a":"x","b":2},
+      boolNull: {"a":"x","b":true,"c":null},
+      numberAtEof: {"a":"x","b":42},
+      floatDotAtEof: {"a":"x","b":2},
+      literalAtEof: {"a":"x","b":true},
+      hexNumber: {"a":"x","b":16},
+      trailingWhitespace: {"a":"x","b":"y"},
+      deepNested: {"a":{"b":{"c":"deep","d":2}},"e":"y"},
+      keyWithSpace: {"a b":"x","c":2},
+      duplicateKeyLastWins: {"a":2,"b":"y"},
+      adjacentStringValue: {"a":"x","b":"y"},
+      adjacentKeyNumber: {"a":1,"b":2},
+      unicodeContent: {"a":"caf\u00e9 \u4e2d\u6587","b":2},
+      wsVariety: {"a":"x","b":"y"},
+      longContent: {"a":"mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot mot ","b":2},
+      nestedArrayObjects: {"a":[{"x":"p"},{"y":"q"}]},
+      guillemetKeyNormalValueCut: {"a":"x","b":"n"},
+      mixedDirections: {"a":"x","b":"y"},
+      negativeAndFloat: {"a":"x","b":-2.5,"c":0.5},
+      cutGuillemetEscape: {"a":"x","b":"y\u00e9z"},
+      cutGuillemetEscapedCloser: {"a":"x","b":"y\u00bbz"},
+      emptyObjectValue: {"a":{},"b":"y"},
+      emptyArrayValue: {"a":[],"b":"y"},
+      arrayOfNumbersCut: {"a":"x","b":[1,2]},
+      commaInArrayOnly: {"a":["x","y"],"b":2},
+      colonInNestedOnly: {"a":{"x":"p"},"b":"y"},
+      completeQuad: null,
+      completeQuadTwo: null,
+      colonGuillemetTrunc: null,
+      commaGuillemetTrunc: null,
+      colonCommaTruncNoGuillemet: null,
+      colonCommaGuillemetComplete: null,
+      colonGuillemetComplete: null,
+      commaGuillemetComplete: null,
+      guillemetTruncNoColonComma: null,
+      colonTruncNoGuillemet: null,
+      commaTruncNoGuillemet: null,
+      guillemetOnlyComplete: null,
+      colonOnlyComplete: null,
+      truncOnly: null,
+      keyAwaitingValue: null,
+      colonAwaitingValue: null,
+      freshObject: null,
+      freshArray: null,
+      cutGuillemetKey: null,
+      cutNormalKey: null,
+      partialLiteral: null,
+      exponentCut: null,
+      hexCut: null,
+      signCut: null,
+      dotCut: null,
+      trailingBackslashGuillemet: null,
+      partialUnicodeEscape: null,
+      nestedOpener: null,
+      nestedOpenerCut: null,
+      nestedOpenerDe: null,
+      equalsSeparator: null,
+      semicolonSeparator: null,
+      numericKey: null,
+      pythonValue: null,
+      pythonNone: null,
+      jsNumber: null,
+      separatorNumber: null,
+      leadingZero: null,
+      bareIdentValue: null,
+      mergedNumberLiteral: null,
+      mergedLiteralNumber: null,
+      backtickToo: null,
+      curlyToo: null,
+      singleGuillemetToo: null,
+      zeroWidth: null,
+      invalidEscapeX: null,
+      invalidEscapeDigit: null,
+      rawTerminatorInGuillemet: null,
+      c0InGuillemet: null,
+      invalidEscapeNormal: null,
+      unterminatedGuillemetMid: null,
+      arrayHole: null,
+      strayCloser: null,
+      guillemetAsRoot: null,
+      trailingGarbage: null,
+      shorthandKey: null,
+      rootClosedCommentCut: null,
+      guillemetInCommentOnly: null,
+      cutStringNoGuillemet: null,
+      cutGuillemetKeyFirst: null,
+      allColonsPresent: null,
+      allCommasPresent: null,
+      validJson5: {"a":1,"b":"x"},
+      validGuillemetContent: {"a":"\u00abx\u00bb","b":2},
+      validSingleQuotes: {"a":"x"},
+      guillemetOnlyPin: null,
+      fencedJson5: {"a":"x","b":"y"},
+    },
+  )
+})
+
+it.effect("parseJSONObjectFromText keeps the quadruple json5 repair partition under seeded fuzz (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  // Seeded property fuzz for the missing-colons + missing-commas + guillemet +
+  // truncation repair above. Deterministic (fixed LCG seed), so a failure
+  // reproduces exactly. Properties: (A) payloads JSON5 already accepts keep
+  // their exact value, so the repair never alters accepted tokens; (B) mutated
+  // payloads either refuse or round-trip stably through JSON.stringify;
+  // (C) generated refusal families (alternate separators, Python literals,
+  // numeric keys, nested guillemet openers, merged tokens) stay refused;
+  // (D) payloads carrying only three of the four defects stay refused, so the
+  // firing partition cannot silently widen; (E) payloads carrying all four
+  // defects salvage to the intended value.
+  let seed = 0x51183
+  const rnd = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff
+    return seed / 0x80000000
+  }
+  const pick = (arr) => arr[Math.floor(rnd() * arr.length)]
+  const ri = (n) => Math.floor(rnd() * n)
+  const deepEq = (a, b) => {
+    if (Object.is(a, b)) return true
+    if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
+    if (Array.isArray(a) !== Array.isArray(b)) return false
+    const ka = Object.keys(a)
+    const kb = Object.keys(b)
+    return ka.length === kb.length && ka.every((k, i) => k === kb[i] && deepEq(a[k], b[k]))
+  }
+  const failures = []
+  const STR_CHARS = ["a", "b", "x", "y", " ", "«", "»", "“", "”", "{", "}", ":", ",", "é", "中", "'", "\"", "\\", "\n", "\t", "mot", "l'ami", "«x»"]
+  const genString = () => {
+    let s = ""
+    const n = ri(6)
+    for (let i = 0; i < n; i++) s += pick(STR_CHARS)
+    return s
+  }
+  const genObject = (depth) => {
+    const o = {}
+    const n = 1 + ri(4)
+    for (let i = 0; i < n; i++) o[pick(["a", "b", "c", "key", "title", "x1", "nested"]) + (rnd() < 0.3 ? i : "")] = genValue(depth)
+    return o
+  }
+  const genValue = (depth) => {
+    const r = rnd()
+    if (depth > 2 || r < 0.45) return pick([genString(), ri(200) - 100, ri(20) + 0.5, true, false, null, genString()])
+    if (r < 0.7) {
+      const a = []
+      const n = ri(4)
+      for (let i = 0; i < n; i++) a.push(genValue(depth + 1))
+      return a
+    }
+    return genObject(depth + 1)
+  }
+  const serString = (s) => {
+    if (rnd() < 0.5) return JSON.stringify(s)
+    return "'" + s.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\n/g, "\\n").replace(/\t/g, "\\t") + "'"
+  }
+  const ser = (v) => {
+    if (v === null) return "null"
+    if (typeof v === "number" || typeof v === "boolean") return String(v)
+    if (typeof v === "string") return serString(v)
+    if (Array.isArray(v)) return "[" + v.map(ser).join(",") + (rnd() < 0.3 && v.length ? "," : "") + "]"
+    const ks = Object.keys(v)
+    return "{" + ks.map((k) => (rnd() < 0.5 ? k : JSON.stringify(k)) + ":" + ser(v[k])).join(",") + (rnd() < 0.3 ? "," : "") + "}"
+  }
+  for (let i = 0; i < 600; i++) {
+    const v = genObject(0)
+    const src = ser(v)
+    const got = parseJSONObjectFromText(src)
+    if (!deepEq(got, v)) failures.push(["A", src, JSON.stringify(got), JSON.stringify(v)])
+  }
+  const MUT = ["{", "}", "[", "]", ":", ",", "«", "»", "\"", "'", "=", ";", "a", "1", " ", "`", "“"]
+  for (let i = 0; i < 800; i++) {
+    let src = ser(genObject(0))
+    const n = 1 + ri(3)
+    for (let m = 0; m < n; m++) {
+      const op = ri(3)
+      const pos = ri(src.length + 1)
+      if (op === 0 && src.length > 1) src = src.slice(0, pos) + src.slice(pos + 1)
+      else if (op === 1) src = src.slice(0, pos) + pick(MUT) + src.slice(pos)
+      else src = src.slice(0, Math.max(1, pos))
+    }
+    const got = parseJSONObjectFromText(src)
+    if (got !== null) {
+      const again = parseJSONObjectFromText(JSON.stringify(got))
+      if (!deepEq(again, got)) failures.push(["B", src, JSON.stringify(got), JSON.stringify(again)])
+    }
+  }
+  const KEYS = ["a", "b", "k1", "title", "x"]
+  for (let i = 0; i < 300; i++) {
+    const k1 = pick(KEYS)
+    const k2 = pick(KEYS)
+    const v = genString().replace(/«|»/g, "q") || "x"
+    const fam = ri(5)
+    let src
+    if (fam === 0) src = "{" + k1 + " «" + v + "» " + k2 + " = " + ri(9)
+    else if (fam === 1) src = "{" + k1 + " «" + v + "» " + k2 + " " + pick(["True", "False", "None"])
+    else if (fam === 2) src = "{" + ri(9) + " «" + v + "» " + k2 + " «y»"
+    else if (fam === 3) src = "{" + k1 + " «x«" + v + "» " + k2 + " «y»"
+    else src = "{" + k1 + " «" + v + "» " + k2 + " " + ri(9) + "true"
+    const got = parseJSONObjectFromText(src)
+    if (got !== null) failures.push(["C" + fam, src, JSON.stringify(got)])
+  }
+  const SAFE = ["a", "b", "x", "y", " ", "{", "}", ":", ",", "é", "中", "“", "”", "mot", "ami", "q"]
+  const genSafeString = () => {
+    let s = ""
+    const n = 1 + ri(5)
+    for (let i = 0; i < n; i++) s += pick(SAFE)
+    return s
+  }
+  const renderDefects = (entries, defects, cutString) => {
+    const parts = entries.map((entry) => {
+      const val = typeof entry[1] === "string" ? (defects.guillemet ? "«" + entry[1] + "»" : JSON.stringify(entry[1])) : String(entry[1])
+      return entry[0] + (defects.colon ? " " : ":") + val
+    })
+    let src = "{" + parts.join(defects.comma ? " " : ",")
+    if (defects.trunc) {
+      if (cutString) src = src.slice(0, -2)
+    } else src += "}"
+    return src
+  }
+  for (let i = 0; i < 500; i++) {
+    const n = 2 + ri(3)
+    const entries = []
+    const want = {}
+    for (let e = 0; e < n; e++) {
+      const k = pick(KEYS) + e
+      const v = e === 0 ? genSafeString() : pick([genSafeString(), ri(99), true, null])
+      entries.push([k, v])
+      want[k] = v
+    }
+    const last = entries[entries.length - 1]
+    const cutString = rnd() < 0.4 && typeof last[1] === "string" && last[1].length > 1 && !last[1].endsWith(" ")
+    const wantE = {}
+    for (const k of Object.keys(want)) wantE[k] = want[k]
+    // The parser trims the whole source first, so a cut string loses trailing spaces.
+    if (cutString) wantE[last[0]] = last[1].slice(0, -1).replace(/ +$/, "")
+    const all = { colon: true, comma: true, guillemet: true, trunc: true }
+    const srcE = renderDefects(entries, all, cutString)
+    const gotE = parseJSONObjectFromText(srcE)
+    if (!deepEq(gotE, wantE)) failures.push(["E", srcE, JSON.stringify(gotE), JSON.stringify(wantE)])
+    const names = ["colon", "comma", "guillemet", "trunc"]
+    const drop = pick(names)
+    const three = { colon: all.colon, comma: all.comma, guillemet: all.guillemet, trunc: all.trunc }
+    three[drop] = false
+    const srcD = renderDefects(entries, three, three.trunc && cutString)
+    const gotD = parseJSONObjectFromText(srcD)
+    if (gotD !== null) failures.push(["D-" + drop, srcD, JSON.stringify(gotD)])
+  }
+  assert.deepStrictEqual(failures, [])
+})
