@@ -777,3 +777,40 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("Named-month timestamp due dates outside the supported civil year range are refused instead of silently dropping schedule fields (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () =>
+  effect {
+  const { dir, scheduled, phone, run } = setupActionPhone()
+  const items = "/api/reminders/items"
+  const results = try tryPromise(async () => {
+    await phone.call("GET", "/api/reminders")
+    const before = JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
+    const preEpochApi = await phone.call("POST", items, { title: "Pre-epoch", dueDate: "Dec 31, 1969 12:00:00 GMT", dueTime: "9am", recurrence: "daily", alertMinutes: 0 })
+    const leapPreEpochApi = await phone.call("POST", items, { title: "Impossible 1969 leap day", dueDate: "Feb 29, 1969 12:00:00 GMT", dueTime: "9am", alertMinutes: 0 })
+    const overYearApi = await phone.call("POST", items, { title: "Year 10000", dueDate: "Jan 1, 10000 12:00:00 GMT", dueTime: "9am", alertMinutes: 0 })
+    const preEpochChat = await run({ op: "create", title: "Pre-epoch chat", dueDate: "Dec 31, 1969 12:00:00 GMT", dueTime: "9am", recurrence: "daily" })
+    const kept = before === JSON.stringify([savedDocument(dir), [...scheduled.tasks.values()]])
+    const validCrossing = await phone.call("POST", items, { title: "Crosses into 1970", dueDate: "1969-12-31T23:30:00-07:00", dueTime: "9am", alertMinutes: 0 })
+    const validDue = Option.getOrUndefined(Schema.decodeUnknownOption(ReminderItemSchema)(validCrossing.body.item))?.dueDate
+    return {
+      api: [
+        [preEpochApi.status, preEpochApi.body.error],
+        [leapPreEpochApi.status, leapPreEpochApi.body.error],
+        [overYearApi.status, overYearApi.body.error],
+      ],
+      chat: preEpochChat?.success,
+      kept,
+      validCrossing: [validCrossing.status, validDue],
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(results, {
+    api: [
+      [400, "invalid_reminder_due_date"],
+      [400, "invalid_reminder_due_date"],
+      [400, "invalid_reminder_due_date"],
+    ],
+    chat: false,
+    kept: true,
+    validCrossing: [201, "1970-01-01"],
+  }))
+})
