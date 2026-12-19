@@ -1,0 +1,18 @@
+// spec/maps/screen/index.md, "The agent is told how its read ended: delivered, refused, or unknown when no answer can be trusted"
+import { assert, it } from "@effect/vitest"
+import { MapsReads, mapsReads } from "../src/screen/reads.vibe"
+
+it.effect("a ticket held twice stays held until its last release (spec/maps/screen/index.md, "The agent is told how its read ended: delivered, refused, or unknown when no answer can be trusted")", effect () => {
+  provide mapsReads {
+    const reads = try MapsReads
+    try reads.hold(7)
+    try reads.hold(7)
+    try reads.release(7)
+    assert.strictEqual(try reads.holds(7), true)
+    try reads.release(7)
+    assert.strictEqual(try reads.holds(7), false)
+    try reads.release(7)
+    assert.strictEqual(try reads.holds(7), false)
+    assert.strictEqual(try reads.holds(8), false)
+  }
+})
