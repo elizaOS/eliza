@@ -479,7 +479,9 @@ describe('Wire format, Unicode sanitization, index ordering, validation, and MOD
         total: 6,
       })
       assert.strictEqual((events[0]!.payload as { prompt: string }).prompt, "summarize this page \uFFFD")
+      assert.strictEqual((events[0]!.payload as { type: unknown }).type, ModelType.TEXT_EMBEDDING)
       assert.strictEqual((events[1]!.payload as { prompt: string }).prompt, "batch:3")
+      assert.strictEqual((events[1]!.payload as { type: unknown }).type, ModelType.TEXT_EMBEDDING_BATCH)
       assert.deepStrictEqual((events[1]!.payload as { tokens: unknown }).tokens, {
         prompt: 18,
         completion: 0,
