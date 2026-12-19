@@ -84,9 +84,17 @@ export function isAllowedStdioCommand(command: string, allowedCommands: readonly
   return allowedCommands.some((allowed) => normalizeMcpCommand(allowed) === normalized)
 }
 
-function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
+const CLUSTERED_INLINE_COMMAND: Readonly<Record<string, RegExp>> = {
+  python: /^-[bBdEiIOPqsSuvx]*c/,
+  python3: /^-[bBdEiIOPqsSuvx]*c/,
+  npx: /^-y*c/,
+}
+
+function findBlockedFlag(command: string, args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
+  const clustered = CLUSTERED_INLINE_COMMAND[command]
   for (const arg of args) {
     const trimmed = arg.trim()
+    if (clustered !== undefined && clustered.test(trimmed)) return "-c"
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) return flag
       if (/^-[A-Za-z]$/.test(flag) && trimmed.startsWith(flag) && trimmed.length > flag.length) return flag
@@ -110,7 +118,7 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
   const normalized = normalizeMcpCommand(command)
   const blockedFlags = BLOCKED_FLAGS_BY_COMMAND[normalized]
   if (blockedFlags !== undefined) {
-    const matched = findBlockedFlag(args, blockedFlags)
+    const matched = findBlockedFlag(normalized, args, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
