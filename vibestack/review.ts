@@ -96,7 +96,7 @@ export function defines(rule: Rule): string[] {
     if (typeBody) typeBody.push(line);
   }
   flushType();
-  cached = [...rule.defs, ...variants];
+  cached = [...new Set([...rule.defs, ...variants])];
   definesCache.set(rule, cached);
   return cached;
 }
