@@ -9,7 +9,7 @@ export interface ModelCapabilityView {
 }
 
 export function isLocalProvider(provider: string): boolean {
-  const normalized = provider.toLowerCase()
+  const normalized = provider.trim().toLowerCase()
   if ((LOCAL_MODEL_PROVIDERS as readonly string[]).includes(normalized)) {
     return true
   }
