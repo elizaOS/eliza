@@ -204,8 +204,30 @@ module node {
       },
     }
   }
+  export async function stalePreviews() {
+    let release: () => void = () => undefined
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const rigged = rig({}, { p1: "Old preview", p2: "New preview" })
+    rigged.options = {
+      ...rigged.options,
+      transcribe: async (audio, mimeType) => {
+        rigged.seen.transcribed.push([audio, mimeType])
+        if (audio === "p1") await held
+        return { text: audio === "p1" ? "Old preview" : "New preview" }
+      },
+    }
+    const controller = await open(rigged.options)
+    await controller.start(rigged.deliver, rigged.observePause)
+    const first = rigged.seen.receive?.({ size: 2, type: "audio/wav", label: "p1" })
+    await settle()
+    await rigged.seen.receive?.({ size: 2, type: "audio/wav", label: "p2" })
+    release()
+    await first
+    controller.cancel()
+    return { transcripts: rigged.seen.transcripts, transcribed: rigged.seen.transcribed }
+  }
 }
-import { cancelled, hostResult, previews, refusedBounds, secondStart, stoppedBy } from node
+import { cancelled, hostResult, previews, refusedBounds, secondStart, stalePreviews, stoppedBy } from node
 
 const recorded: RecordingPhase[] = ["RecordingConnecting", "RecordingActive", "RecordingTranscribing", "RecordingIdle"]
 
@@ -261,6 +283,14 @@ it.effect("Dictate into my draft: previews are only nonblank, non-final text of 
     transcripts: [["Hello there", false], ["Hello there, friend.", true]],
     encoded: [["p1", "audio/wav"], ["p2", "audio/wav"], ["rec", "audio/webm;codecs=opus"]],
     log: ["start:250", "close-preview", "unobserve"],
+  }))
+})
+
+it.effect('Dictate into my draft: a slower older preview never replaces a newer one (spec/agent/voice/clientAudio.md, "A stale transcription never replaces a newer draft")', () => effect {
+  const got = try tryPromise(() => stalePreviews())
+  try Effect.try(() => assert.deepStrictEqual(got, {
+    transcripts: [["New preview", false]],
+    transcribed: [["p1", "audio/wav"], ["p2", "audio/wav"]],
   }))
 })
 
