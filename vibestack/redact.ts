@@ -250,6 +250,7 @@ export function isSecretKeyName(key: string): boolean {
       return true;
     }
   }
+  if (words.at(-1) === "session" || (words.at(-2) === "session" && words.at(-1) === "id")) return true;
   const last = words.at(-1);
   if (
     last === "key" ||
@@ -272,7 +273,7 @@ export function isSecretKeyName(key: string): boolean {
 /** Determine whether an HTTP header name is sensitive and must be redacted. */
 export function isSecretHeaderName(name: string): boolean {
   const lower = name.toLowerCase();
-  return SECRET_HEADER_EXACT.has(lower) || SECRET_HEADER_FRAGMENT.test(lower);
+  return SECRET_HEADER_EXACT.has(lower) || SECRET_HEADER_FRAGMENT.test(lower) || /(?:^|-)session(?:-id)?$/.test(lower);
 }
 
 function isSecretParamName(name: string): boolean {
