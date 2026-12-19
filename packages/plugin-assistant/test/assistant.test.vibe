@@ -17,7 +17,7 @@ import { followupIndex, followupTick } from "../src/followups.vibe"
 import { changeGoal, goalCheckinKind, listGoals, deliverGoalCheckin } from "../src/goals.vibe"
 import { answerReminder, checkOriginalMessage, createReminder, deliverReminder, escalateReminder, listReminders, moveReminder, ownerRemindersAction, reminderKind, reminderReply, remindersContext, renameReminder, retractRecentSave, setReminderIntensity } from "../src/reminders.vibe"
 import type { ReminderDue } from "../src/requests.schema.vibe"
-import { Calendar, CalendarUnavailable, Model, Scheduler, issueReminderPresentation, onAgent, writeRecord } from "../src/host.vibe"
+import { Calendar, CalendarUnavailable, Model, Scheduler, issueReminderPresentation, onAgent, writeRecord, type AssistantTask } from "../src/host.vibe"
 import { deliverEscalation, escalationKind } from "../src/escalation.vibe"
 import { changeRoutine, createRoutine, deleteRoutine, deliverRoutine, deliverRoutineNudge, listRoutines, routineKind, routineNudgeKind, routineRoutes, updateRoutine } from "../src/routines.vibe"
 import { ownerCalendarZone, ownerClockAt, ownerFacts, recordTravel, stateOwnerZone } from "../src/timezone.vibe"
@@ -1141,6 +1141,29 @@ it.effect('A routine created twice with one key is created once, reached by its 
     const repeatAfterPause = try createRoutine({ idempotencyKey: "template:stretch", title: "Stretch", windows: ["afternoon"] })
     const deleted = try deleteRoutine(id)
     try equal([first.created, repeat.created, rowsOf(seen, "personal-assistant.routine").length, paused?.status, repeatAfterPause.routine?.status, deleted], [true, false, 1, "paused", "paused", true])
+  }
+})
+
+it.effect('A routine creation retried at the same moment with one key still creates one definition (spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const inner = try Scheduler
+    const yielding = {
+      effect create(task: AssistantTask) {
+        try Effect.yieldNow
+        return try inner.create(task)
+      },
+      answer: inner.answer,
+      edit: inner.edit,
+      find: inner.find,
+      list: inner.list,
+    }
+    provide Layer.succeed(Scheduler, yielding) {
+      const input = { idempotencyKey: "retry:stretch", title: "Stretch", windows: ["afternoon"] } as const
+      const both = try all([createRoutine(input), createRoutine(input)], { concurrency: 2 })
+      const listed = try listRoutines()
+      try equal([both.map((made) => made.created).sort(), listed.length, rowsOf(seen, "personal-assistant.routine").length], [[false, true], 1, 1])
+    }
   }
 })
 

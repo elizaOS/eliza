@@ -91,7 +91,13 @@ effect function routineState(routineId: string) {
   }
 }
 
+const routineCreation = Semaphore.makeUnsafe(1)
+
 export effect function createRoutine(input: RoutineCreate) {
+  return try routineCreation.withPermits(1)(createRoutineOnce(input))
+}
+
+effect function createRoutineOnce(input: RoutineCreate) {
   const index = try routineIndex()
   const known = index.keys[input.idempotencyKey]
   const routineId = known ?? `routine-${try Effect.orDie(Effect.try(() => stringToUuid(input.idempotencyKey)))}`
