@@ -26,7 +26,7 @@ module node {
     const client = HttpClient.make((request, url) => {
       const body = request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : ""
       sent.push({ method: request.method, url: url.href, body, authorization: request.headers.authorization })
-      const answer = answers[`${request.method} ${url.pathname}`]
+      const answer = answers[`${request.method} ${url.pathname}${url.search}`] ?? answers[`${request.method} ${url.pathname}`]
       return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(answer ?? { message: "Not Found" }), {
         status: answer === undefined ? 404 : successStatus,
         headers: { "x-github-request-id": "fixture-github-request" },
@@ -179,10 +179,53 @@ describe(`List pull requests and triage notifications under the selected account
       personal: { success: true, text: "- octo/private: Private review (mention)" },
       shared: { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" },
       sent: [
-        { url: "https://api.github.com/notifications?per_page=50", authorization: "Bearer github-local-personal-token" },
+        { url: "https://api.github.com/notifications?per_page=50&page=1", authorization: "Bearer github-local-personal-token" },
         { url: "https://api.github.com/user", authorization: "Bearer github-local-agent-token" },
         { url: "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1", authorization: "Bearer github-local-agent-token" },
       ],
+    }))
+  })
+
+  it.effect(`Notification triage follows pages past the first fifty notifications (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => effect {
+    const notice = (index: number) => ({ id: `notice-${index}`, reason: "mention", subject: { title: `Review ${index}`, type: "PullRequest" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" })
+    const firstPage = Array.from({ length: 50 }, (_, index) => notice(index + 1))
+    const api = try Effect.try(() => githubApi({
+      "GET /notifications?per_page=50": firstPage,
+      "GET /notifications?per_page=50&page=1": firstPage,
+      "GET /notifications?per_page=50&page=2": [notice(50), notice(51)],
+    }))
+    const runtime = try ownerRuntime()
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000011", "triage my notifications"), { parameters: { action: "notification_triage" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      success: result.success,
+      lines: result.text?.split("\n").length,
+      lastLine: result.text?.split("\n").at(-1),
+      sent: api.sent.map(({ url }) => url),
+    }, {
+      success: true,
+      lines: 51,
+      lastLine: "- octo/projects: Review 51 (mention)",
+      sent: [
+        "https://api.github.com/notifications?per_page=50&page=1",
+        "https://api.github.com/notifications?per_page=50&page=2",
+      ],
+    }))
+    const capped = try Effect.try(() => githubApi(Object.fromEntries(Array.from({ length: 20 }, (_, page) => [`GET /notifications?per_page=50&page=${page + 1}`, Array.from({ length: 50 }, (_, index) => notice(page * 50 + index + 1))]))))
+    const cappedResult = try run(runtime, turn("00000000-0000-4000-8000-000000000012", "triage my notifications"), { parameters: { action: "notification_triage" } }, capped.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      success: cappedResult.success,
+      lines: cappedResult.text?.split("\n").length,
+      lastLine: cappedResult.text?.split("\n").at(-1),
+      truncated: cappedResult.data?.truncated,
+      requests: capped.sent.length,
+      lastRequest: capped.sent.at(-1)?.url,
+    }, {
+      success: true,
+      lines: 1001,
+      lastLine: "Notification list truncated at 20 pages; more notifications may exist.",
+      truncated: true,
+      requests: 20,
+      lastRequest: "https://api.github.com/notifications?per_page=50&page=20",
     }))
   })
 })
