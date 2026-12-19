@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedLaneMaxParallel, createDeterministicLanePlan } from "../src/routing.vibe"
+
+describe("boundedLaneMaxParallel", () => {
+  it("falls back on a non-finite lane parallelism bound", () => {
+    assert.strictEqual(boundedLaneMaxParallel(undefined), 3)
+    assert.strictEqual(boundedLaneMaxParallel(5), 5)
+    assert.strictEqual(boundedLaneMaxParallel(5.9), 5)
+    assert.strictEqual(boundedLaneMaxParallel(0), 1)
+    assert.strictEqual(boundedLaneMaxParallel(99), 8)
+    assert.strictEqual(boundedLaneMaxParallel(Number.NaN), 3)
+    assert.strictEqual(boundedLaneMaxParallel(Number.POSITIVE_INFINITY), 3)
+    assert.strictEqual(boundedLaneMaxParallel(Number.NEGATIVE_INFINITY), 3)
+  })
+
+  it("keeps a non-finite plan bound at the default", () => {
+    for (const maxParallel of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      assert.strictEqual(createDeterministicLanePlan({ parts: ["a", "b"], maxParallel }).maxParallel, 3)
+    }
+  })
+})
