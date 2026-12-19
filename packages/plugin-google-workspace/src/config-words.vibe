@@ -1,0 +1,152 @@
+// spec/googleWorkspace/index.md, "Story: Use only the Google account and permissions I connected"; spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"
+//
+// One reader for every word the Google Workspace settings and scope
+// lists are written with. The connect route matched requested scopes
+// against the exact CamelCase spellings only, so a scope written
+// "gmail-read", "GMAIL_READ", "gmail read", quoted, fullwidth or with
+// zero-width characters was silently dropped, and a request naming
+// only such spellings fell back to GmailRead alone. Granted scope
+// text was matched against the exact lower-case URIs only, so a
+// granted scope written with URI case, a trailing slash or stop, a
+// quote pair or invisible characters read as no grant at all. The
+// Google Chat binding was trimmed only, so a quoted installation or
+// space id never matched a delivery, and a value rendering as
+// nothing still counted as a configured installation or an allowed
+// space. Words are folded for case, camel-case humps, padding,
+// separators, trailing stops and fullwidth spellings before the
+// table lookup; invisible characters neither hide a word nor invent
+// one. Only a word naming a known scope reads as that scope: an
+// unknown, negated or blank word names nothing, exactly as before,
+// and no scope is ever widened beyond the one its word names.
+
+import type { GoogleScope } from "../gen/googleWorkspace.effect.vibe"
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+function foldWord(value: string): string {
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.!?]+/gu, "")
+}
+
+// One table for every requested-scope word, keyed by its folded
+// spelling: "GmailRead", "gmail-read", "GMAIL_READ" and "gmail read"
+// all fold to a key naming the same scope, and the scope URI tails
+// ("gmail.readonly", "calendar.events", "drive.file") name the
+// scope they grant. A bare service word ("gmail", "drive") names no
+// single scope and stays outside the table, so it grants nothing.
+const SCOPE_WORDS: Readonly<Record<string, GoogleScope>> = {
+  gmailread: "GmailRead",
+  readgmail: "GmailRead",
+  gmailreadonly: "GmailRead",
+  gmailwrite: "GmailWrite",
+  writegmail: "GmailWrite",
+  gmailmodify: "GmailWrite",
+  gmailsend: "GmailWrite",
+  gmailcompose: "GmailWrite",
+  calendarread: "CalendarRead",
+  readcalendar: "CalendarRead",
+  calendarreadonly: "CalendarRead",
+  calendarwrite: "CalendarWrite",
+  writecalendar: "CalendarWrite",
+  calendarevents: "CalendarWrite",
+  driveread: "DriveRead",
+  readdrive: "DriveRead",
+  drivereadonly: "DriveRead",
+  drivewrite: "DriveWrite",
+  writedrive: "DriveWrite",
+  drivefile: "DriveWrite",
+  meetread: "MeetRead",
+  readmeet: "MeetRead",
+  meetingsspacereadonly: "MeetRead",
+  contactsread: "ContactsRead",
+  readcontacts: "ContactsRead",
+  contactsreadonly: "ContactsRead",
+}
+
+export function readGoogleScopeWord(value: unknown): GoogleScope | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = foldWord(value)
+  return folded.length > 0 && Object.hasOwn(SCOPE_WORDS, folded)
+    ? SCOPE_WORDS[folded]
+    : undefined
+}
+
+// One table for every granted-scope URI, keyed by its folded
+// spelling, so URI case, a trailing slash or stop, a quote pair and
+// invisible characters do not hide a grant. Only the URIs Google
+// grants are in the table; any other URI reads as no grant, and a
+// URI naming read and write together keeps naming both, no more.
+const SCOPE_URIS: Readonly<Record<string, readonly GoogleScope[]>> = {
+  "https://www.googleapis.com/auth/gmail.readonly": ["GmailRead"],
+  "https://www.googleapis.com/auth/gmail.send": ["GmailWrite"],
+  "https://www.googleapis.com/auth/gmail.compose": ["GmailWrite"],
+  "https://www.googleapis.com/auth/gmail.modify": ["GmailRead", "GmailWrite"],
+  "https://mail.google.com": ["GmailRead", "GmailWrite"],
+  "https://www.googleapis.com/auth/calendar.readonly": ["CalendarRead"],
+  "https://www.googleapis.com/auth/calendar.events": ["CalendarRead", "CalendarWrite"],
+  "https://www.googleapis.com/auth/calendar": ["CalendarRead", "CalendarWrite"],
+  "https://www.googleapis.com/auth/drive.readonly": ["DriveRead"],
+  "https://www.googleapis.com/auth/drive.file": ["DriveRead", "DriveWrite"],
+  "https://www.googleapis.com/auth/drive": ["DriveRead", "DriveWrite"],
+  "https://www.googleapis.com/auth/meetings.space.readonly": ["MeetRead"],
+  "https://www.googleapis.com/auth/contacts.readonly": ["ContactsRead"],
+  "https://www.googleapis.com/auth/contacts": ["ContactsRead"],
+}
+
+function foldUri(value: string): string {
+  return cleanWord(value)
+    .toLowerCase()
+    .replace(/[/.,;]+$/u, "")
+}
+
+const FOLDED_SCOPE_URIS: Readonly<Record<string, readonly GoogleScope[]>> =
+  Object.fromEntries(
+    Object.entries(SCOPE_URIS).map(([uri, scopes]) => [foldUri(uri), scopes]),
+  )
+
+export function readGoogleScopeUri(
+  value: unknown,
+): readonly GoogleScope[] | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = foldUri(value)
+  return folded.length > 0 && Object.hasOwn(FOLDED_SCOPE_URIS, folded)
+    ? FOLDED_SCOPE_URIS[folded]
+    : undefined
+}
+
+// The Google Chat installation or space a setting names: padding,
+// invisible characters and one surrounding quote pair are not part
+// of the id, and a value rendering as nothing names no installation
+// or space, so it reads as unset instead of counting as configured.
+// The id itself and its case are kept as written.
+export function readGoogleChatText(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+}
+
+// The allowed Google Chat spaces a setting names, however the list
+// is separated: commas, semicolons and spacing all separate ids,
+// each id is read as above, blank-rendering entries name no space,
+// and a space named twice is allowed once, in the order first named.
+export function readGoogleChatSpaces(value: unknown): string[] {
+  if (typeof value !== "string") return []
+  const spaces: string[] = []
+  for (const part of cleanWord(value).split(/[,;\s]+/u)) {
+    const space = cleanWord(part)
+    if (space !== "" && !spaces.includes(space)) spaces.push(space)
+  }
+  return spaces
+}

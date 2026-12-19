@@ -18,6 +18,7 @@ import {
   type WorkspaceAccount,
   type WorkspaceConnection,
 } from "../gen/googleWorkspace.effect.vibe"
+import { readGoogleScopeUri } from "./config-words.vibe"
 import {
   generateOAuthStateToken,
   googleOAuthExchangeRequest,
@@ -66,33 +67,14 @@ const SCOPE_TO_URI: Readonly<Record<GoogleScope, string>> = {
   ContactsRead: "https://www.googleapis.com/auth/contacts.readonly",
 }
 
-const URI_TO_SCOPES: Readonly<Record<string, readonly GoogleScope[]>> = {
-  "https://www.googleapis.com/auth/gmail.readonly": ["GmailRead"],
-  "https://www.googleapis.com/auth/gmail.send": ["GmailWrite"],
-  "https://www.googleapis.com/auth/gmail.compose": ["GmailWrite"],
-  "https://www.googleapis.com/auth/gmail.modify": ["GmailRead", "GmailWrite"],
-  "https://mail.google.com/": ["GmailRead", "GmailWrite"],
-  "https://www.googleapis.com/auth/calendar.readonly": ["CalendarRead"],
-  "https://www.googleapis.com/auth/calendar.events": ["CalendarRead", "CalendarWrite"],
-  "https://www.googleapis.com/auth/calendar": ["CalendarRead", "CalendarWrite"],
-  "https://www.googleapis.com/auth/drive.readonly": ["DriveRead"],
-  "https://www.googleapis.com/auth/drive.file": ["DriveRead", "DriveWrite"],
-  "https://www.googleapis.com/auth/drive": ["DriveRead", "DriveWrite"],
-  "https://www.googleapis.com/auth/meetings.space.readonly": ["MeetRead"],
-  "https://www.googleapis.com/auth/contacts.readonly": ["ContactsRead"],
-  "https://www.googleapis.com/auth/contacts": ["ContactsRead"],
-}
-
 export function formatGoogleScopes(scopes: readonly GoogleScope[]): string {
   return [...new Set(scopes.map((scope) => SCOPE_TO_URI[scope]))].join(" ")
 }
 
 export function parseGoogleScopes(scopeText: string): GoogleScope[] {
   const result = new Set<GoogleScope>()
-  for (const part of scopeText.split(/\s+/u)) {
-    const trimmed = part.trim()
-    if (trimmed === "") continue
-    const mapped = URI_TO_SCOPES[trimmed]
+  for (const part of scopeText.split(/[\s,;]+/u)) {
+    const mapped = readGoogleScopeUri(part)
     if (mapped !== undefined) {
       for (const scope of mapped) result.add(scope)
     }
