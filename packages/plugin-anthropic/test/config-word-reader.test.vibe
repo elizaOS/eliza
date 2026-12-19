@@ -1,0 +1,98 @@
+// spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readAnthropicAuthMode,
+  readAnthropicCacheTtl,
+  readAnthropicEffortLevel,
+  readAnthropicStreamDisabled,
+} from "../src/config.vibe"
+
+describe("One reader for the Anthropic effort level a setting names, however it is spelled", () => {
+  it("reads the five canonical levels", () => {
+    assert.strictEqual(readAnthropicEffortLevel("low"), "low")
+    assert.strictEqual(readAnthropicEffortLevel("medium"), "medium")
+    assert.strictEqual(readAnthropicEffortLevel("high"), "high")
+    assert.strictEqual(readAnthropicEffortLevel("xhigh"), "xhigh")
+    assert.strictEqual(readAnthropicEffortLevel("max"), "max")
+  })
+
+  it("reads the plain names for each level", () => {
+    assert.strictEqual(readAnthropicEffortLevel("med"), "medium")
+    assert.strictEqual(readAnthropicEffortLevel("extra high"), "xhigh")
+    assert.strictEqual(readAnthropicEffortLevel("very-high"), "xhigh")
+    assert.strictEqual(readAnthropicEffortLevel("maximum"), "max")
+  })
+
+  it("folds case, padding, separators, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readAnthropicEffortLevel(" High "), "high")
+    assert.strictEqual(readAnthropicEffortLevel("x-high"), "xhigh")
+    assert.strictEqual(readAnthropicEffortLevel("max."), "max")
+    assert.strictEqual(readAnthropicEffortLevel("ｌｏｗ"), "low")
+  })
+
+  it("names nothing for a word that names no level, keeping the warning fallback", () => {
+    assert.strictEqual(readAnthropicEffortLevel("minimal"), undefined)
+    assert.strictEqual(readAnthropicEffortLevel("frobnicate"), undefined)
+    assert.strictEqual(readAnthropicEffortLevel("constructor"), undefined)
+    assert.strictEqual(readAnthropicEffortLevel("hi\u200bgh"), undefined)
+    assert.strictEqual(readAnthropicEffortLevel(""), undefined)
+    assert.strictEqual(readAnthropicEffortLevel(null), undefined)
+    assert.strictEqual(readAnthropicEffortLevel(undefined), undefined)
+  })
+})
+
+describe("One reader for the Anthropic auth mode a setting names, however it is spelled", () => {
+  it("reads the canonical modes and the plain names for each", () => {
+    assert.strictEqual(readAnthropicAuthMode("cli"), "cli")
+    assert.strictEqual(readAnthropicAuthMode("claude-cli"), "cli")
+    assert.strictEqual(readAnthropicAuthMode("command line"), "cli")
+    assert.strictEqual(readAnthropicAuthMode("oauth"), "oauth")
+    assert.strictEqual(readAnthropicAuthMode("apikey"), "apikey")
+    assert.strictEqual(readAnthropicAuthMode("api-key"), "apikey")
+    assert.strictEqual(readAnthropicAuthMode("API key"), "apikey")
+    assert.strictEqual(readAnthropicAuthMode("claude_cli"), "cli")
+  })
+
+  it("names nothing for a word that names no mode, keeping the apikey fallback", () => {
+    assert.strictEqual(readAnthropicAuthMode("subscription"), undefined)
+    assert.strictEqual(readAnthropicAuthMode("constructor"), undefined)
+    assert.strictEqual(readAnthropicAuthMode(""), undefined)
+    assert.strictEqual(readAnthropicAuthMode(undefined), undefined)
+  })
+})
+
+describe("One reader for the Anthropic cache ttl a setting names, however it is spelled", () => {
+  it("reads the long ttl and the plain names for it", () => {
+    assert.strictEqual(readAnthropicCacheTtl("1h"), "1h")
+    assert.strictEqual(readAnthropicCacheTtl("1 hour"), "1h")
+    assert.strictEqual(readAnthropicCacheTtl("60m"), "1h")
+    assert.strictEqual(readAnthropicCacheTtl("60 minutes"), "1h")
+    assert.strictEqual(readAnthropicCacheTtl("hour"), "1h")
+  })
+
+  it("names nothing for a word that names no long ttl, keeping the default cache", () => {
+    assert.strictEqual(readAnthropicCacheTtl("5m"), undefined)
+    assert.strictEqual(readAnthropicCacheTtl("frobnicate"), undefined)
+    assert.strictEqual(readAnthropicCacheTtl(""), undefined)
+    assert.strictEqual(readAnthropicCacheTtl(undefined), undefined)
+  })
+})
+
+describe("One reader for the Anthropic stream switch a setting names, however it is spelled", () => {
+  it("reads every word that switches stream disabling on", () => {
+    assert.strictEqual(readAnthropicStreamDisabled("1"), true)
+    assert.strictEqual(readAnthropicStreamDisabled("true"), true)
+    assert.strictEqual(readAnthropicStreamDisabled("yes"), true)
+    assert.strictEqual(readAnthropicStreamDisabled("on"), true)
+    assert.strictEqual(readAnthropicStreamDisabled("disabled"), true)
+  })
+
+  it("keeps streaming on for a word that names no switch-on", () => {
+    assert.strictEqual(readAnthropicStreamDisabled("0"), false)
+    assert.strictEqual(readAnthropicStreamDisabled("false"), false)
+    assert.strictEqual(readAnthropicStreamDisabled("no"), false)
+    assert.strictEqual(readAnthropicStreamDisabled("off"), false)
+    assert.strictEqual(readAnthropicStreamDisabled(""), false)
+    assert.strictEqual(readAnthropicStreamDisabled(undefined), false)
+  })
+})
