@@ -313,6 +313,11 @@ effect function accumulateToolCallDeltas(
     const delta = deltas[i]
     if (!delta) continue
     let idx = delta.index ?? i
+    if (delta.index === undefined && !delta.id && state.lastToolSlot !== undefined) {
+      // Argument fragments after a call's first frame often carry neither
+      // index nor id; they continue the most recently touched call.
+      idx = state.lastToolSlot
+    }
     if (delta.index === undefined && delta.id) {
       // Providers that omit the delta index still name each call by id:
       // continue the slot already holding this id (interleaved A-B-A), and
@@ -338,6 +343,7 @@ effect function accumulateToolCallDeltas(
     existing.name += name
     existing.argumentsText += argumentsText
     slots.set(idx, existing)
+    state.lastToolSlot = idx
   }
 }
 
@@ -363,6 +369,7 @@ interface StreamState {
   usage: TokenUsage | undefined
   done: boolean
   publishedFirst: boolean
+  lastToolSlot: number | undefined
 }
 
 function streamOutputBytes(fragment: string): number {
@@ -643,7 +650,7 @@ effect function openStreamingAttempt(args: AttemptExecutionBase & { readonly cer
   const textSnapshots = try Queue.sliding<string, OpenAiFailure | ElizaError | Cause.Done>(1)
   const progressGuard = cerebrasMode && needsSchema ? createStructuredOutputProgressTracker() : undefined
   const toolSlots = new Map<number, AccumulatedToolCall>()
-  const state: StreamState = { text: "", outputBytesRemaining: STREAM_OUTPUT_LIMIT_BYTES, reason: undefined, usage: undefined, done: false, publishedFirst: false }
+  const state: StreamState = { text: "", outputBytesRemaining: STREAM_OUTPUT_LIMIT_BYTES, reason: undefined, usage: undefined, done: false, publishedFirst: false, lastToolSlot: undefined }
   const publishCurrentText = effect () => { try Queue.offer(textSnapshots, state.text) }
 
   const pumpFrames = effect (stopOnVisible: boolean) => {
