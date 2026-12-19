@@ -1,0 +1,11 @@
+// spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it("a blank agent id starts no trajectory and a padded one is stored trimmed (spec/trajectoryLogger/index.md)", () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 4, maxCompleted: 4 })
+  assert.strictEqual(service.startTrajectory("   ", { trajectoryId: "blank-agent" }), "")
+  assert.strictEqual(service.startTrajectory(" agent-1 ", { trajectoryId: "turn-1" }), "turn-1")
+  assert.strictEqual(service.listSummaries()[0]?.agentId, "agent-1")
+  assert.strictEqual(service.startTrajectory("agent-2", { trajectoryId: "turn-2" }), "turn-2")
+})
