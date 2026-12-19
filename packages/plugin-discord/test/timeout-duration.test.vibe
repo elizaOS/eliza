@@ -1,0 +1,30 @@
+import { assert, it } from "@effect/vitest"
+import { executeGuildManagement, resolveGuildManagementGates, type ManageableGuildBackend } from "../src/index.vibe"
+
+it("a timeout duration outside Discord's accepted range is refused instead of clamped", async () => {
+  const calls: number[] = []
+  const backend = {
+    id: "guild-1",
+    timeoutMember: async (_memberId: string, secs: number) => { calls.push(secs) },
+  } as unknown as ManageableGuildBackend
+  const base = {
+    accountId: "default",
+    guildId: "guild-1",
+    requesterId: "admin-1",
+    grant: { forAccount: "default", forGuild: "guild-1", requestedBy: "admin-1", operation: "DiscordManageMembers" as const },
+    providerAllows: true,
+    gates: resolveGuildManagementGates({ moderation: true }),
+    operation: "timeout" as const,
+    memberId: "member-1",
+    auditReason: "setup",
+  }
+  for (const durationSeconds of [0, -5, 0.5, 28 * 86400 + 1]) {
+    const result = await executeGuildManagement(backend, { ...base, durationSeconds })
+    assert.strictEqual(result.ok, false, String(durationSeconds))
+    assert.strictEqual(result.error, "DISCORD_INVALID_TIMEOUT_DURATION")
+  }
+  assert.deepStrictEqual(calls, [])
+  const omitted = await executeGuildManagement(backend, base)
+  assert.strictEqual(omitted.ok, true)
+  assert.deepStrictEqual(calls, [300])
+})
