@@ -1,0 +1,41 @@
+import { assert, describe, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+describe("listSummaries token totals", () => {
+  it.effect("totals no token count that cannot hold", effect () => {
+    const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+    const stepId = service.startStep(runId, { timestamp: 1000 })
+    service.logLlmCall({
+      stepId, runId, model: "gpt-5", purpose: "compose_state",
+      promptTokens: 10, completionTokens: 5, latencyMs: 12,
+    } as never)
+    service.logLlmCall({
+      stepId, runId, model: "gpt-5", purpose: "compose_state",
+      promptTokens: Number.NaN, completionTokens: -3, latencyMs: 12,
+    } as never)
+    service.logLlmCall({
+      stepId, runId, model: "gpt-5", purpose: "compose_state",
+      promptTokens: 10.5, completionTokens: 2.5, latencyMs: 12,
+    } as never)
+    const huge = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+    const hugeRun = huge.startTrajectory("agent-1", { trajectoryId: "turn-2", source: "chat" })
+    const hugeStep = huge.startStep(hugeRun, { timestamp: 1000 })
+    huge.logLlmCall({
+      stepId: hugeStep, runId: hugeRun, model: "gpt-5", purpose: "compose_state",
+      promptTokens: 1e308, completionTokens: Number.MAX_SAFE_INTEGER, latencyMs: 12,
+    } as never)
+    huge.logLlmCall({
+      stepId: hugeStep, runId: hugeRun, model: "gpt-5", purpose: "compose_state",
+      promptTokens: 1e308, completionTokens: Number.MAX_SAFE_INTEGER, latencyMs: 12,
+    } as never)
+    const summary = service.listSummaries()[0]
+    const hugeSummary = huge.listSummaries()[0]
+    try Effect.try(() => {
+      assert.strictEqual(summary?.totalPromptTokens, 10)
+      assert.strictEqual(summary?.totalCompletionTokens, 5)
+      assert.strictEqual(hugeSummary?.totalPromptTokens, 0)
+      assert.strictEqual(hugeSummary?.totalCompletionTokens, Number.MAX_SAFE_INTEGER)
+    })
+  })
+})
