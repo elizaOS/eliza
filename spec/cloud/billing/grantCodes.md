@@ -10,15 +10,7 @@ grant fields. The entitlement contains the effective plan summary as
 letters, digits or characters from `._:-`. One `Code` is one row of `grant_codes`,
 found by the keyed digest of the normalized code; text that matches no row
 is redeemed against `initial`, so an unknown code and an unusable code get
-the same answer. The grants a code issued are kept in its row, one per
-organization.
-
-Sources are develop `packages/cloud/shared/src/db/repositories/subscription-grants.ts`
-(redeem order, normalization, grant end, revocation), the route
-`packages/cloud/api/v1/subscription/redeem/route.ts` and
-`packages/cloud/scripts/admin/mint-subscription-grant-codes.ts`. Downstream,
-one product redeems codes from its plan screen and reads the grant in the
-billing snapshot; another vendors the call and keeps it switched off.
+the same answer. The grants a code issued are kept in its row, one per organization.
 
 When a request includes an expected account ID, the authenticated account
 must match. A mismatch returns `403 access_denied` before the shell looks
@@ -41,9 +33,9 @@ allowance months a grant opens are `spec/cloud/billing/allowance.md`.
 > account and get the same answer if I try again, so that I get the plan it
 > promises without being charged and without using it up twice.
 
-### A redeem accepts the idempotency header or a legacy body key and rejects conflicting values
+### A redeem accepts the idempotency header or body key and rejects conflicting values
 
-The caller can send `Idempotency-Key` or the legacy `idempotencyKey` body
+The caller can send `Idempotency-Key` or the `idempotencyKey` body
 field. The shell rejects an explicitly empty field. `agreedRequestKey`
 selects the key when the supplied fields agree or only one is present.
 The shell checks the result against the 8-to-128-character key format

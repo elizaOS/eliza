@@ -23,16 +23,17 @@ capability the selected connection already holds (including Gmail and Calendar
 via `include_granted_scopes=true`). An account is readable when connected with
 a connection id and `google.drive.read`; it is writable only when it also holds
 `google.drive.write`. Cached Drive metadata, thumbnails and unsent edit
-proposals belong strictly to one `(session, connection, readable)` identity and
-are dropped whenever the session changes, the connection changes or read access
-ends.
+proposals belong to one session and one verified Google link. The link
+identifies the Cloud connection, Google subject and time of linking. Drop
+the cache when any of these changes, when the link cannot be established
+or when read access ends. Reconnecting the same address starts a new link.
 
 ```quint
 import drive as D from "../cloud/services/google/drive"
 type DriveGrantAsk = AskDriveRead | AskDriveWrite
 type DriveGrantTier = DriveNoTier | DriveReadOnlyTier | DriveWriteTier
 type DriveGrant = { connected: bool, hasConnection: bool, held: Set[D::DriveCapability] }
-type DriveCacheIdentity = { session: str, connection: str, readable: bool }
+type DriveCacheIdentity = { session: str, link: D::DriveLink, readable: bool }
 pure def driveAskedCapabilities(ask: DriveGrantAsk): Set[D::DriveCapability] =
   if (ask == AskDriveRead) Set(D::CapDriveRead) else Set(D::CapDriveRead, D::CapDriveWrite)
 pure def driveConsentCapabilities(ask: DriveGrantAsk, held: Set[D::DriveCapability]): Set[D::DriveCapability] =
@@ -44,9 +45,9 @@ pure def driveGrantTier(grant: DriveGrant): DriveGrantTier =
   else if (grant.held.contains(D::CapDriveWrite)) DriveWriteTier
   else DriveReadOnlyTier
 pure def driveCacheKeyed(identity: DriveCacheIdentity): bool =
-  identity.session != "" and identity.connection != "" and identity.readable
+  identity.session != "" and D::knownDriveLink(identity.link) and identity.readable
 pure def driveCacheDropped(before: DriveCacheIdentity, after: DriveCacheIdentity): bool =
-  not(driveCacheKeyed(before)) or not(driveCacheKeyed(after)) or before.session != after.session or before.connection != after.connection
+  not(driveCacheKeyed(before)) or not(driveCacheKeyed(after)) or before.session != after.session or not(D::matchesDriveLink(before.link, after.link))
 pure val heldValues = Set(Set(), Set(D::CapDriveRead), Set(D::CapDriveRead, D::CapDriveWrite))
 pure val grantValues = Set(
   { connected: true, hasConnection: true, held: Set(D::CapDriveRead) },
@@ -54,18 +55,21 @@ pure val grantValues = Set(
   { connected: true, hasConnection: false, held: Set(D::CapDriveRead) },
   { connected: false, hasConnection: true, held: Set(D::CapDriveRead, D::CapDriveWrite) })
 pure val beforeValues = Set(
-  { session: "s1", connection: "c1", readable: true },
-  { session: "s1", connection: "c2", readable: true },
-  { session: "s2", connection: "c1", readable: true },
-  { session: "s1", connection: "c1", readable: false },
-  { session: "", connection: "c1", readable: true })
+  { session: "s1", link: D::firstDriveLink, readable: true },
+  { session: "s1", link: { ...D::firstDriveLink, linkedAt: "2026-01-01T00:00:00.001Z" }, readable: true },
+  { session: "s1", link: { ...D::firstDriveLink, subject: "other" }, readable: true },
+  { session: "s1", link: { ...D::firstDriveLink, grantId: "g2" }, readable: true },
+  { session: "s1", link: D::noDriveLink, readable: true },
+  { session: "s2", link: D::firstDriveLink, readable: true },
+  { session: "s1", link: D::firstDriveLink, readable: false },
+  { session: "", link: D::firstDriveLink, readable: true })
 pure val afterValues = beforeValues
 pure def lawEveryDriveConsentIncludesReadAndKeepsHeld(ask: DriveGrantAsk, held: Set[D::DriveCapability]): bool =
   driveConsentCapabilities(ask, held).contains(D::CapDriveRead) and held.subseteq(driveConsentCapabilities(ask, held))
 pure def lawUnreadableDriveAccountHasNoTier(grant: DriveGrant): bool =
   not(driveAccountReadable(grant)) implies driveGrantTier(grant) == DriveNoTier
 pure def lawAccountOrSessionChangeDropsDriveCache(before: DriveCacheIdentity, after: DriveCacheIdentity): bool =
-  (before.session != after.session or before.connection != after.connection or not(after.readable)) implies driveCacheDropped(before, after)
+  (before.session != after.session or before.link != after.link or not(after.readable)) implies driveCacheDropped(before, after)
 ```
 
 ### Every managed Drive transport failure classifies into one actionable client failure kind
@@ -76,7 +80,9 @@ exactly what happened without guessing: network loss (`DriveOffline`),
 revoked/expired Google grant (`DriveReauthRequired`), mismatched Google account
 (`DriveAccountChanged`), missing Drive read/write scope
 (`DriveCapabilityMissing`), Docs/Slides/Drive revision mismatch
-(`DriveRevisionConflict`), 10 MiB export cap (`DriveExportTooLarge`), Google
+(`DriveRevisionConflict`), 10 MiB Workspace export cap (`DriveExportTooLarge`),
+another oversized request or response (`DriveContentTooLarge`), Cloud or
+provider failure (`DriveServiceUnavailable`), Google
 malware flag (`DriveAbuseWarning`), rate limit (`DriveRateLimited`), disabled
 `google.driveChanges` switch (`DriveChangesOff`), or another non-retryable
 refusal (`DriveRejected`).
@@ -88,7 +94,7 @@ type DriveFailureSource =
   | SrcCloudStatus({ httpStatus: int, codeName: str, reasonName: str })
 type DriveFailureKind =
   | DriveOffline | DriveReauthRequired | DriveAccountChanged | DriveCapabilityMissing | DriveRevisionConflict
-  | DriveExportTooLarge | DriveAbuseWarning | DriveRateLimited | DriveChangesOff | DriveRejected
+  | DriveExportTooLarge | DriveContentTooLarge | DriveServiceUnavailable | DriveAbuseWarning | DriveRateLimited | DriveChangesOff | DriveRejected
 pure def classifyDriveFailure(src: DriveFailureSource): DriveFailureKind = match src {
   | SrcConnectionLost => DriveOffline
   | SrcChangesOff => DriveChangesOff
@@ -97,10 +103,11 @@ pure def classifyDriveFailure(src: DriveFailureSource): DriveFailureKind = match
       else if (s.httpStatus == 403 and s.reasonName == "google_account_changed") DriveAccountChanged
       else if (s.httpStatus == 403 and s.reasonName == "capability_missing") DriveCapabilityMissing
       else if (s.httpStatus == 412 or (s.httpStatus == 409 and s.codeName == "stale_revision")) DriveRevisionConflict
-      else if (s.httpStatus == 413) DriveExportTooLarge
+      else if (s.httpStatus == 413 and s.reasonName == "export_size_limit_exceeded") DriveExportTooLarge
+      else if (s.httpStatus == 413) DriveContentTooLarge
       else if (s.httpStatus == 403 and s.reasonName == "abuse_confirmation_required") DriveAbuseWarning
       else if (s.httpStatus == 429) DriveRateLimited
-      else if (s.httpStatus >= 500) DriveOffline
+      else if (s.httpStatus >= 500) DriveServiceUnavailable
       else DriveRejected
 }
 pure val srcValues = Set(
@@ -112,6 +119,7 @@ pure val srcValues = Set(
   SrcCloudStatus({ httpStatus: 403, codeName: "access_denied", reasonName: "abuse_confirmation_required" }),
   SrcCloudStatus({ httpStatus: 412, codeName: "precondition_failed", reasonName: "" }),
   SrcCloudStatus({ httpStatus: 413, codeName: "content_too_large", reasonName: "" }),
+  SrcCloudStatus({ httpStatus: 413, codeName: "content_too_large", reasonName: "export_size_limit_exceeded" }),
   SrcCloudStatus({ httpStatus: 429, codeName: "rate_limited", reasonName: "provider_rate_limited" }),
   SrcCloudStatus({ httpStatus: 503, codeName: "provider_unavailable", reasonName: "" }),
   SrcCloudStatus({ httpStatus: 400, codeName: "invalid_request", reasonName: "" }))
@@ -119,6 +127,10 @@ pure def lawChangesOffNeverMisclassifiedAsReauth(src: DriveFailureSource): bool 
   src == SrcChangesOff implies classifyDriveFailure(src) == DriveChangesOff
 pure def lawPreconditionFailedIsAlwaysRevisionConflict(codeName: str, reasonName: str): bool =
   classifyDriveFailure(SrcCloudStatus({ httpStatus: 412, codeName: codeName, reasonName: reasonName })) == DriveRevisionConflict
+pure def lawOnlyOversizedExportsSuggestDownload(src: DriveFailureSource): bool = match src {
+  | SrcCloudStatus(s) => (classifyDriveFailure(src) == DriveExportTooLarge) iff (s.httpStatus == 413 and s.reasonName == "export_size_limit_exceeded")
+  | _ => classifyDriveFailure(src) != DriveExportTooLarge
+}
 pure val codeNameValues = Set("", "precondition_failed", "stale_revision", "google_reauth_required")
 pure val reasonNameValues = Set("", "google_account_changed", "capability_missing", "abuse_confirmation_required")
 ```
@@ -133,19 +145,61 @@ pure val reasonNameValues = Set("", "google_account_changed", "capability_missin
 ### Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action
 
 Every Drive action and provider runs only when the caller is the owner in an
-owner-only audience (`isOwner and ownerAlone`). Allow-listed Drive navigation
-(`OpShow`: opening a Drive tab, folder or file on screen without reading its
-body into LLM context) may run under `PrefDirect` or `explicitOwnerConfirmed`
-and does not require `launch.google.driveChanges` or `CapDriveWrite`. Bounded
-read operations (`OpLook`) require a live Cloud link and `CapDriveRead` (and
-never set `acknowledgeAbuse=true`). Every write and high-risk operation
+owner-only audience (`isOwner and ownerAlone`). For local navigation
+(`OpShow`), the plugin uses `PrefDirect`. `ShowDrive` prepares a destination
+for the host with the app, tab (default `home`) and any supplied folder,
+file and account IDs. It reads no content and needs no Cloud link, Drive
+grant or `launch.google.driveChanges` consent. Success means the destination
+is ready. Only the host can confirm that it opened. Under `PrefReviewEach`,
+the policy requires `explicitOwnerConfirmed` even for this metadata-only
+operation.
+
+Bounded read operations (`OpLook`) require a live Cloud link and
+`CapDriveRead` and never set `acknowledgeAbuse=true`. Every write and high-risk operation
 (`OpMake` create, `OpChange` edit/organize, and `OpHighRisk` sharing,
 permissions, permanent delete, and empty trash) requires a live Cloud link,
 `launch.google.driveChanges`, `CapDriveWrite`, and explicit owner confirmation
 (`explicitOwnerConfirmed`) supplied exclusively by the host/phone's verified
 owner-approval boundary (never by LLM action arguments) — none of them ever
-auto-runs under `PrefDirect`. High-risk approval cards always name the exact
-file, target recipient or public badge, and role verified by the host. Providers
+auto-runs under `PrefDirect`. The host keeps the original approval card and,
+after the owner confirms, passes it to `runApprovedDriveAction` once. A copied
+card, message metadata and model arguments cannot grant approval. The action
+rechecks the runtime, owner, room, exact Google link, full decoded input
+and current sharing target before acting. Each request names the reviewed
+connection, Google subject and link time. A read dispatched by the host for
+a reviewed account must use that link on its first lookup. A missing or
+different link, a different requested account or reuse of a completed
+dispatch cannot fall back to an ordinary account lookup. Ordinary chat
+reads still select a connected account by name or ID. The agent checks
+the link again before disclosing results, including recent files and storage usage. An incomplete
+link or a relink cannot carry over a review, even for the same subject. A different account, revision, payload,
+recipient or decision requires fresh review. High-risk approval cards name
+the exact file, verified target recipient or public badge and applicable role.
+
+Stopping a request consumes its approval. The assistant checks for
+cancellation while verifying the account and sharing target and again
+before sending the change. A successful check that arrives after the stop
+cannot start a write or send a notification. If a change has already
+started, stopping it prevents further steps, including filling in a new
+document or spreadsheet. The assistant asks the owner to check Drive
+because it cannot tell whether the change took effect.
+
+A write also stops without a verified result if Drive acknowledges a
+change but a later step fails, including the final account check. The
+assistant asks the owner to check Drive before retrying. A new document
+without a revision cannot be reported as filled in. A refusal before any
+change keeps its original reason. A failed check alone is no evidence
+that the owner cancelled.
+
+After sending a change, a lost connection, an unreadable success response
+or a server failure (HTTP 5xx) leaves the result uncertain. The first
+change may already have created a file or sent a sharing notification.
+The assistant stops the chain and asks the owner to check Drive before
+retrying. The same failures while checking the account before dispatch
+keep their original cause. An explicit refusal of the first change,
+including a permission denial or rate limit, also keeps its cause.
+
+Docs and Slides edits both require the revision read by the caller. Providers
 (`DRIVE_ACCESS`, `DRIVE_RECENT_CONTEXT`) emit at most 10 metadata-only recent
 items and never auto-load file bodies into system prompts; agent file reads wrap
 untrusted content in untrusted-data framing and cap extracted text at 64 KiB and
@@ -165,6 +219,19 @@ type DriveAgentPolicy = {
   explicitOwnerConfirmed: bool
 }
 type DriveAgentVerdict = AgentRunNow | AgentAwaitOwnerApproval | AgentRefused
+type DriveWriteStatus = DriveWriteLive | DriveWriteStopped | DriveWriteUncertain
+pure def driveWriteStatus(stopped: bool, dispatched: bool): DriveWriteStatus =
+  if (not(stopped)) DriveWriteLive else if (dispatched) DriveWriteUncertain else DriveWriteStopped
+pure def lawStoppedDriveWritesCannotContinue(dispatched: bool): bool =
+  driveWriteStatus(true, dispatched) != DriveWriteLive and
+    ((driveWriteStatus(true, dispatched) == DriveWriteUncertain) == dispatched)
+pure def failedDriveWriteNeedsCheck(dispatched: bool, acknowledged: bool, unclearReply: bool): bool =
+  dispatched and (acknowledged or unclearReply)
+pure def lawPreflightCannotReportAnUncertainChange(unclearReply: bool): bool =
+  not(failedDriveWriteNeedsCheck(false, false, unclearReply))
+pure def lawTheFirstWriteCanHaveAnUncertainReply(unclearReply: bool): bool =
+  failedDriveWriteNeedsCheck(true, false, unclearReply) == unclearReply and
+    failedDriveWriteNeedsCheck(true, true, unclearReply)
 pure val driveRecentContextMaxItems: int = 10
 pure def driveProviderPayloadValid(itemCount: int, includesFileBodies: bool): bool =
   itemCount >= 0 and itemCount <= driveRecentContextMaxItems and not(includesFileBodies)
@@ -212,7 +279,7 @@ pure def lawDriveProvidersNeverInjectFileBodies(itemCount: int, includesFileBodi
 (`DRIVE_READ`, `DRIVE_EDIT`, `DRIVE_ORGANIZE`, `DRIVE_SHARE`, each calling
 `showsApp(action, "drive")`) plus two owner-only providers (`DRIVE_ACCESS` and
 `DRIVE_RECENT_CONTEXT`). Every action input uses `Maybe*` optional fields so
-omitted fields stay absent and never invent defaults. No LLM action input ever
+the decoder preserves omissions without inventing defaults. No LLM input ever
 accepts a `confirmed` boolean: owner confirmation is supplied exclusively by the
 host/phone's verified approval boundary.
 
@@ -235,7 +302,7 @@ type DriveEditInput =
   | CreateSlide({ title: str, folderId: AI::MaybeText, accountId: AI::MaybeText })
   | EditDoc({ fileId: str, requiredRevisionId: str, operationsJson: str, accountId: AI::MaybeText })
   | EditSheet({ fileId: str, range: str, valuesJson: str, valueInputOption: AI::MaybeText, accountId: AI::MaybeText })
-  | EditSlide({ fileId: str, requiredRevisionId: AI::MaybeText, operationsJson: str, accountId: AI::MaybeText })
+  | EditSlide({ fileId: str, requiredRevisionId: str, operationsJson: str, accountId: AI::MaybeText })
   | AddComment({ fileId: str, content: str, quotedText: AI::MaybeText, accountId: AI::MaybeText })
 type DriveOrganizeInput =
   | CreateFolder({ name: str, parentId: AI::MaybeText, accountId: AI::MaybeText })
@@ -259,4 +326,52 @@ pure val driveOrganize: Action = { name: "DRIVE_ORGANIZE", contexts: Set(C::Gene
 pure val driveShare: Action = { name: "DRIVE_SHARE", contexts: Set(C::General), ownContexts: Set("drive"), role: Z::Owner, via: Map(), machine: reflected, effects: [] }
 pure val driveAccessProvider: Provider = { name: "DRIVE_ACCESS", contexts: Set(C::General), ownContexts: Set("drive"), role: Z::Owner, ownerOnly: true }
 pure val driveRecentContextProvider: Provider = { name: "DRIVE_RECENT_CONTEXT", contexts: Set(C::General), ownContexts: Set("drive"), role: Z::Owner, ownerOnly: true }
+```
+
+### The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link
+
+When the host names the device's loopback Google broker
+([cloud requests](../os/signIn/cloudRequests.md)) in
+`ELIZA_MANAGED_DRIVE_READ_BROKER`, the agent sends every managed Drive read
+there and none through its own cloud link: the broker attaches the mail lease,
+which the agent never holds, where the cloud refuses the device key the agent
+holds. The broker is named only as `http://127.0.0.1:<port>/__owner-gmail` with
+a bearer of 64 URL-safe characters in `ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN`;
+any other address or bearer offers no managed Drive, and the agent does not fall
+back to its cloud link. Through the broker the agent only reads: a write never
+goes to the broker and is delegated only to the agent's cloud link when present
+(else refused as changes off). A host that names no broker leaves the agent
+reading through its cloud link with the credential it was launched with. With
+neither, the agent has no managed Google Drive.
+
+```quint
+type DriveReader = DeviceDriveBroker | CloudDriveLinkMode | DriveNotOffered
+pure def driveReaderOf(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): DriveReader =
+  if (brokerNamed) (if (brokerPrivate) DeviceDriveBroker else DriveNotOffered)
+  else if (cloudLinked) CloudDriveLinkMode
+  else DriveNotOffered
+pure def lawANamedBrokerIsTheOnlyDriveReader(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): bool =
+  brokerNamed implies driveReaderOf(brokerNamed, brokerPrivate, cloudLinked) != CloudDriveLinkMode
+pure def lawDriveIsReadThroughABrokerOnlyWhenItIsPrivate(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): bool =
+  (driveReaderOf(brokerNamed, brokerPrivate, cloudLinked) == DeviceDriveBroker) iff (brokerNamed and brokerPrivate)
+pure def lawWithoutABrokerTheCloudLinkReadsDrive(brokerNamed: bool, brokerPrivate: bool, cloudLinked: bool): bool =
+  (driveReaderOf(brokerNamed, brokerPrivate, cloudLinked) == CloudDriveLinkMode) iff (not(brokerNamed) and cloudLinked)
+```
+
+### The drive broker's bearer leaves only to its shape check and the authorization header of a broker read
+
+`ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN` is a secret setting the drive plugin
+owns, which the process environment, where the host names the broker, may
+supply. The runtime never reads it as text. The agent takes it in as a
+`SecretDriveBrokerBearer` and lets it out only to two sinks. Through
+`declassifyToDriveBrokerBearerShape` it checks for 64 URL-safe characters.
+Through `declassifyToDriveBrokerAuthorization` it sets the `Bearer` in the
+`authorization` header of a read sent to the broker.
+
+```quint
+import setting.* from "../kinds/setting"
+type SecretDriveBrokerBearer = str
+pure val managedDriveReadBrokerToken: Setting = { key: "ELIZA_MANAGED_DRIVE_READ_BROKER_TOKEN", aliases: [], secret: true, fromProcess: true }
+pure def declassifyToDriveBrokerBearerShape(b: SecretDriveBrokerBearer): str = b
+pure def declassifyToDriveBrokerAuthorization(b: SecretDriveBrokerBearer): str = b
 ```

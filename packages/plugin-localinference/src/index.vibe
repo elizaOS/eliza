@@ -4,7 +4,7 @@ export { EmbeddingRefused, embedText, embeddingsOwnedBy, type EmbeddingChoice } 
 export {
   EngineFailed, EngineUnavailable, InferenceEngine,
   type Capability, type EndOfTurnScore, type EngineVector, type InstalledModel, type Pcm,
-  type PiiDetectedSpan, type PiiModels, type PiiScanMode, type PiiScanRequest, type PiiScanResult, type SpeechReadiness,
+  type PiiBatchScanRequest, type PiiBatchScanResult, type PiiDetectedSpan, type PiiModels, type PiiScanMode, type PiiScanRequest, type PiiScanResult, type SpeechReadiness,
 } from "./engine.vibe"
 export {
   AssignmentsUnreadable, DownloadFailed, Rejected, openLocalModels, slotNamed, slotNames,
@@ -12,7 +12,7 @@ export {
 } from "./models.vibe"
 export {
   LOCAL_PII_REDACTION_ENABLED_SETTING, PII_ROUTER_ENABLED_SETTING, PiiScrubRefused,
-  createLocalPiiController, createLocalPiiRecognizer, createLocalPiiRecognizerService, isLocalPiiEnabled, scanPiiLocally, scrubPiiLocally, setLocalPiiEnabled,
+  createLocalPiiController, createLocalPiiRecognizer, createLocalPiiRecognizerService, isLocalPiiEnabled, isLocalPiiLoaded, scanPiiBatchLocally, scanPiiLocally, scrubPiiLocally, setLocalPiiEnabled,
   type LocalPiiController, type LocalPiiOptions,
 } from "./pii.vibe"
 export { localInferenceModule, localInferencePlugin, localInferencePluginName, localInferenceProvider } from "./plugin.vibe"

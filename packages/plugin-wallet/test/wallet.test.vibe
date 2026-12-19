@@ -322,7 +322,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       else assert.deepEqual([answer.status, answer.reason], [409, "This wallet was already made."])
     }
     const second = (try called<WalletStatus>(routes, "POST", "/api/wallet")).body
-    const sealed = files.asPreviousFormat()
+    const sealed = files.asUnsealedFormat()
     const reopened = try (try openWallet(hostOver(files, chain))).create()
     const off = (try called<WalletStatus>(routes, "POST", "/api/wallet/switch", { on: false })).body
     const whileOff = {
@@ -342,19 +342,19 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
     const transfer = { family: "evm", recipient: chain.recipient, amount: "1" }
     const requested = try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", transfer)
     const untouched = try sync(() => files.deskText())
-    const prefix = "wallet-requests-v3\n"
+    const prefix = "wallet-requests-chains\n"
     try Effect.try(() => assert.deepStrictEqual([requested.status, untouched.startsWith(prefix)], [200, true]))
     const payload = untouched.slice(prefix.length)
     const keptDesk = try Effect.try(() => JSON.parse(payload))
-    try sync(() => files.writeDesk(`wallet-requests-v2\n${JSON.stringify({ ...keptDesk, waiting: keptDesk.waiting.map((row: object) => ({ ...row, chain: undefined })) })}`))
+    try sync(() => files.writeDesk(`wallet-requests-senders\n${JSON.stringify({ ...keptDesk, waiting: keptDesk.waiting.map((row: object) => ({ ...row, chain: undefined })) })}`))
     const chainless = (try walletModule(try launched(files, chain))).plugin.routes ?? []
-    const beforeChains = {
+    const withoutChains = {
       waiting: (try called<{ readonly requests: readonly WalletRequestRow[] }>(chainless, "GET", "/api/wallet/requests")).body.requests.map(({ id }) => id),
       review: (try called<WalletReview>(chainless, "POST", `/api/wallet/requests/${requested.body.id}/review`, {})).status,
       decline: (try called<{ readonly status: string }>(chainless, "POST", `/api/wallet/requests/${requested.body.id}/decide`, { decision: "decline" })).body,
       rewritten: files.deskText().startsWith(prefix),
     }
-    const unreadableDesks = try Effect.forEach([`wallet-requests-v4\n${payload}`, `wallet-requests-v2\n${payload}`, payload], (contents) => effect {
+    const unreadableDesks = try Effect.forEach([`wallet-requests-unknown\n${payload}`, `wallet-requests-senders\n${payload}`, payload], (contents) => effect {
       try sync(() => files.writeDesk(contents))
       const unavailable = (try walletModule(try launched(files, chain))).plugin
       const closed = unavailable.routes ?? []
@@ -387,7 +387,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       malformed,
       offeredOn,
       hosted: [hosted.actions?.length ?? 0, hosted.providers?.length ?? 0, hosted.routes?.length ?? 0],
-      beforeChains,
+      withoutChains,
       unreadableDesks,
       unopened,
     }, {
@@ -409,7 +409,7 @@ it.live('Make the wallet once on the device, seal its keys, and serve nothing wh
       malformed: 400,
       offeredOn: [true, false],
       hosted: [1, 1, 11],
-      beforeChains: { waiting: [requested.body.id], review: 409, decline: { status: "declined" }, rewritten: true },
+      withoutChains: { waiting: [requested.body.id], review: 409, decline: { status: "declined" }, rewritten: true },
       unreadableDesks: [0, 1, 2].map(() => ({
         status: { custody: "unavailable", canHold: false, accounts: [] }, holdings: 404, request: 404, actions: 0, kept: true,
       })),
@@ -519,7 +519,7 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
   }
   evm.fund(primary.address, 1_000_000_000_000_000_000n)
   evm.fund(first.address, 2_000_000_000_000_000_000n)
-  files.writeLegacyDesk(evm.recipient)
+  files.writeSimpleDesk(evm.recipient)
   const addresses = valid.map(({ family, address }) => ({ family, address }))
   const senders = try Effect.forEach(addresses, (target) => effect {
     const asked = try promise(() => native.call(walletPaths.requests, {
@@ -569,8 +569,8 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
     addresses.map(({ address }) => ({ status: 200, noStore: true, address })),
   ]))
 
-  const oldReview = try promise(() => restart.call(`${walletPaths.requests}/1/review`, {}))
-  const oldDecline = try promise(() => restart.call(`${walletPaths.requests}/1/decide`, { decision: "decline" }))
+  const unscopedReview = try promise(() => restart.call(`${walletPaths.requests}/1/review`, {}))
+  const unscopedDecline = try promise(() => restart.call(`${walletPaths.requests}/1/decide`, { decision: "decline" }))
   const aggregate = try promise(() => restart.call(walletPaths.holdings))
   const defaults = try Effect.try(() => Schema.decodeUnknownSync(WalletHoldings)(aggregate.value))
   const wrongAccount = try promise(() => restart.call(holdingsAt({ family: "solana", address: first.address })))
@@ -625,7 +625,7 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
   const originalRef = sent[0]?.status === "submitted" ? sent[0].operationRef : undefined
   try Effect.try(() => assert.deepStrictEqual({
     refused: [unknown.status, wrongAccount.status, wrongApproval.status],
-    legacy: [oldReview.status, oldDecline.status, oldDecline.value],
+    unscoped: [unscopedReview.status, unscopedDecline.status, unscopedDecline.value],
     defaultScope: [defaults.account, defaults.holdings.find(({ family, asset }) => family === "evm" && asset === "native")?.atomicUnits],
     scoped: scopedHoldings,
     requested: senders.map(({ account }) => account),
@@ -638,7 +638,7 @@ it.live('Confirm imported accounts from native, keep them across a restart, reco
     broadcasts: [evm.sent.length, solana.sent.length],
   }, {
     refused: [409, 409, 409],
-    legacy: [409, 200, { status: "declined" }],
+    unscoped: [409, 200, { status: "declined" }],
     defaultScope: [undefined, "1000000000000000000"],
     scoped: addresses.map((account) => ({ account, unread: [], native: account.family === "evm" ? "2000000000000000000" : "2000000000" })),
     requested: addresses.map(({ address }) => address),

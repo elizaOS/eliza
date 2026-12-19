@@ -1,4 +1,5 @@
 /** Exercises what the call screen says and offers for each Telecom state, without Android views. */
+// spec/os/android/phone.md, "A queued call update changes a notice only while its call is still registered"; spec/os/android/phone.md, "A call offers Answer and Decline only while it rings, and each other control only when it can work"; spec/os/android/contacts.md, "A caller's name is shown only while the call service, the call and the read grant are all current"
 package ai.eliza.plugins.phone;
 
 import static org.junit.Assert.assertEquals;

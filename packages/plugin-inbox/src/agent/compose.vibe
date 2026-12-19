@@ -2,7 +2,7 @@
 import { defineAction, hasRoleAccess, OWNER_EXCLUSIVE_DISCLOSURE_GATE, type ActionResult, type Handled, type IAgentRuntime, type Memory, type Refused } from "@elizaos/core"
 import type { MaybeText, MaybeTexts } from "../../gen/core__actionInput.effect.vibe"
 import { composeAnswer, inboxCompose } from "../../gen/inbox__handoff.effect.vibe"
-import { admitEmailDraft, canonicalUuid, inboxComposeActionName } from "@elizaos/plugin-inbox-client"
+import { admitEmailDraft, canonicalUuid, emailDraftIn, inboxComposeActionName } from "@elizaos/plugin-inbox-client"
 import { agentGmailClient, observeReadableGrants } from "./cloud.vibe"
 
 const richerFields = ["accountId", "connectorAccountId", "from", "cc", "bcc", "attachments", "sendAt", "sendAtMs", "at"] as const
@@ -112,7 +112,13 @@ export const inboxComposeAction = defineAction(inboxCompose, {
       if (!answer.success) return { refused: answer.text ?? "Open Inbox on the phone to write this email.", ...(answer.data === undefined ? {} : { data: answer.data }) }
       switch (await runPromise(gmailSeen(runtime))) {
         case "Readable":
-        case "Unknown": return handedOver(answer, answer.text ?? draftHanded, opening)
+        case "Unknown": {
+          const result = handedOver(answer, answer.text ?? draftHanded, opening)
+          const draft = emailDraftIn([{ action: inboxComposeActionName, data: answer.data }], message.id)
+          return draft?.contacts?.length && draft.to.length === 0 && !message.content.attachments?.length
+            ? { ...result, turnComplete: true }
+            : result
+        }
         case "Unconnected": return handedOver(answer, draftWaits, unconnected)
       }
     },

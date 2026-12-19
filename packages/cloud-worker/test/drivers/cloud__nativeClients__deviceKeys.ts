@@ -12,7 +12,7 @@ import { routes as federatedRoutes } from "../../src/identity/federated.vibe";
 import { routes as factorRoutes } from "../../src/identity/second-factor.vibe";
 import { activateLease, endLease, issueSession, offerLease } from "../../src/identity/sessions.vibe";
 import { acknowledgeGrant, exchangeGrant, openGrant, renewGrant, retireGrant, routes } from "../../src/native-clients/device-keys.vibe";
-import { cancelLegacySuccessor, endGrantForLeaseTheft, observeGrant, phaseColumn, supersedeGrant } from "../../src/native-clients/grants.vibe";
+import { cancelUnleasedSuccessor, endGrantForLeaseTheft, observeGrant, phaseColumn, supersedeGrant } from "../../src/native-clients/grants.vibe";
 import { signInDevice } from "../../src/native-clients/mobile-google.vibe";
 import { decodeRegistration, readClient, registerClient, updateClient } from "../../src/native-clients/registry.vibe";
 import { deploymentLayer, parseProfile } from "@elizaos/cloud";
@@ -261,7 +261,7 @@ async function renew(key: string, event: Extract<Event, { type: "renew" }>) {
   const refresh = await run(within((tx) => Effect.gen(function* () {
     yield* tx.query("INSERT INTO device_grants (key, state, revision, user_id, client_id, phase, code_expires_at, device_epoch, issued_at, updated_at, key_expires_at) VALUES ($1, $2::jsonb, 1, $3, $4, $5, $6, $7, $8, $8, $9)", [
       predecessorKey, JSON.stringify(predecessor), held.person.userId, binding.clientId, phaseColumn(predecessor), predecessor.codeExpiresAt, predecessor.epoch, now,
-      predecessor.phase.tag === "Active" || predecessor.phase.tag === "LegacyActive" ? predecessor.phase.keyExpiresAt : 0,
+      predecessor.phase.tag === "Active" || predecessor.phase.tag === "ImportedActive" ? predecessor.phase.keyExpiresAt : 0,
     ]);
     const offered = yield* offerLease(tx, { userId: held.person.userId, grantKey: predecessorKey, now });
     if (event.leaseLive) yield* activateLease(tx, predecessorKey, now);
@@ -302,9 +302,9 @@ async function observe(key: string): Promise<Grant> {
   const grant = await run(within((tx) => observeGrant(tx, held.grantKey)));
   const stored = await row(held.grantKey);
   if (stored !== undefined) {
-    const phases: Readonly<Record<Grant["phase"]["tag"], string>> = { Unissued: "ended", CodeIssued: "code_issued", Exchanged: "exchanged", Active: "active", LegacyActive: "active", Expired: "expired", Ended: "ended" };
+    const phases: Readonly<Record<Grant["phase"]["tag"], string>> = { Unissued: "ended", CodeIssued: "code_issued", Exchanged: "exchanged", Active: "active", ImportedActive: "active", Expired: "expired", Ended: "ended" };
     if (stored.phase !== phases[grant.phase.tag] || Number(stored.code_expires_at) !== grant.codeExpiresAt) throw new Error("the grant columns disagree with the observed state");
-    if ((grant.phase.tag === "Active" || grant.phase.tag === "LegacyActive") && Number(stored.key_expires_at) !== grant.phase.keyExpiresAt) throw new Error("the active key expiry differs from the stored expiry");
+    if ((grant.phase.tag === "Active" || grant.phase.tag === "ImportedActive") && Number(stored.key_expires_at) !== grant.phase.keyExpiresAt) throw new Error("the active key expiry differs from the stored expiry");
     if (grant.phase.tag === "Exchanged" ? typeof stored.sealed_copy !== "string" : stored.sealed_copy !== null) throw new Error("the recoverable key copy disagrees with the stored phase");
   }
   const origin = grant.origin.tag === "Renewed" && held.renewedFrom?.grantKey === grant.origin.fromKey ? { tag: "Renewed" as const, fromKey: held.renewedFrom.logicalKey } : grant.origin;
@@ -328,11 +328,11 @@ async function dispatch(key: string, event: Event) {
     case "token": return token(key, event);
     case "ack": return ack(key, event);
     case "renew": return renew(key, event);
-    case "cancelLegacySuccessor": {
+    case "cancelUnleasedSuccessor": {
       const held = await device(key);
       const answer = await attempt(within((tx) => Effect.gen(function* () {
-        yield* tx.query("UPDATE device_grants SET sign_in_at = $2 WHERE key = $1", [held.grantKey, event.legacy ? now : null]);
-        return yield* cancelLegacySuccessor(tx, held.grantKey);
+        yield* tx.query("UPDATE device_grants SET sign_in_at = $2 WHERE key = $1", [held.grantKey, event.unleased ? now : null]);
+        return yield* cancelUnleasedSuccessor(tx, held.grantKey);
       })));
       if (!answer.accepted) return "refused" as const;
       outputs.set(key, answer.value.out.out);

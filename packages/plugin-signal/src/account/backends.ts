@@ -1,4 +1,4 @@
-// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+// spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
 import { randomBytes, randomInt, randomUUID } from "node:crypto"
 import { Option, Schema } from "effect"
 import {
@@ -856,13 +856,31 @@ function migrationAndAccountSettingsMethods(ctx: HttpServiceCtx): Pick<
   }
 }
 
+function newInboundChat(chat: string, senderName?: string): SignalChat {
+  const kind = chat === "note:self" ? "NoteToSelf" : chat.startsWith("group:") ? "GroupV2" : "DirectChat"
+  return {
+    chat,
+    title: senderName ?? chat,
+    kind,
+    unread: 0,
+    pinned: false,
+    muted: false,
+    archived: false,
+    blocked: false,
+    requestState: kind === "DirectChat" ? "PendingRequest" : "Accepted",
+    safetyState: kind === "NoteToSelf" ? "Verified" : "Unverified",
+    disappearingSeconds: 0,
+    isMember: true,
+    isAdmin: false,
+    adminOnly: false,
+  }
+}
+
 function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
   const { state, emit, appendMessage, persist } = ctx
   const deliverMessage = (chatRaw: string, senderRaw: string, text: string, timestamp: number, attachments?: readonly SignalAttachment[], out = false, senderName?: string) => {
     const chat = normalizeWireChatId(chatRaw)
-    const existingChat = state.chats.get(chat)
-    const kind = existingChat?.kind ?? (chat === "note:self" ? "NoteToSelf" : chat.startsWith("group:") ? "GroupV2" : "DirectChat")
-    const isPendingRequest = existingChat === undefined && kind === "DirectChat"
+    const current = state.chats.get(chat) ?? newInboundChat(chat, senderName)
     const msgId = state.nextMsgId++
     const message: SignalMessage = {
       id: msgId,
@@ -875,31 +893,11 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
       reactions: [],
       ...(attachments !== undefined && attachments.length > 0 ? { attachments } : {}),
     }
-    if (existingChat === undefined) {
-      state.chats.set(chat, {
-        chat,
-        title: senderName ?? chat,
-        kind,
-        unread: out ? 0 : 1,
-        pinned: false,
-        muted: false,
-        archived: false,
-        blocked: false,
-        requestState: isPendingRequest ? "PendingRequest" : "Accepted",
-        safetyState: kind === "NoteToSelf" ? "Verified" : "Unverified",
-        disappearingSeconds: 0,
-        isMember: true,
-        isAdmin: false,
-        adminOnly: false,
-        lastMessage: message,
-      })
-    } else if (!out) {
-      state.chats.set(chat, { ...existingChat, unread: existingChat.unread + 1, lastMessage: message })
-    }
+    state.chats.set(chat, { ...current, unread: current.unread + (out ? 0 : 1) })
     appendMessage(chat, message)
     void persist()
     state.point += 1
-    emit({ kind: "message", update: { point: state.point, message, kind, isPendingRequest: existingChat?.requestState === "PendingRequest" || isPendingRequest } })
+    emit({ kind: "message", update: { point: state.point, message, kind: current.kind, isPendingRequest: current.requestState === "PendingRequest" } })
   }
 
   if (typeof raw === "string") {
@@ -940,12 +938,12 @@ function handleInboundWsMessage(ctx: HttpServiceCtx, raw: unknown): void {
     if (type === "safety" && chatRaw !== "") {
       const chat = normalizeWireChatId(chatRaw)
       const requested = readStr(envelope, "state") === "Verified" ? "Verified" : "Changed"
-      const existing = state.chats.get(chat)
       if (requested === "Verified") return
+      const existing = state.chats.get(chat) ?? newInboundChat(chat, readStr(envelope, "senderName"))
       const newKey = readStr(envelope, "identityKey")
       if (newKey !== undefined && newKey !== "") state.peerIdentityKeys.set(chat, newKey)
       state.safetyNumbers.delete(chat)
-      if (existing !== undefined) state.chats.set(chat, { ...existing, safetyState: "Changed" })
+      state.chats.set(chat, { ...existing, safetyState: "Changed" })
       void persist()
       emit({ kind: "safety", chat, state: "Changed" })
       return

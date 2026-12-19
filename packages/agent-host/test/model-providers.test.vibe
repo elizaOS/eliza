@@ -38,8 +38,10 @@ module node {
 }
 import { cerebrasBaseUrl, digest, routedToFake } from node
 
-effect function modelRuntime(agentId?: AgentRuntime["agentId"]) {
-  return try Effect.try(() => new AgentRuntime({ agentId, character: { name: "Eliza", bio: [] } }))
+effect function modelRuntime(store?: Pick<AgentRuntime, "agentId" | "adapter">) {
+  const runtime = try Effect.try(() => new AgentRuntime({ agentId: store?.agentId, character: { name: "Eliza", bio: [] } }))
+  if (store !== undefined) try Effect.try(() => runtime.registerDatabaseAdapter(store.adapter))
+  return runtime
 }
 
 effect function bound(backend: Backend, key: string, { environment, runtime }: { environment?: Readonly<Record<string, string>>; runtime?: AgentRuntime } = {}) {
@@ -49,9 +51,7 @@ effect function bound(backend: Backend, key: string, { environment, runtime }: {
   const state = try scratch("model-providers")
   const store = try acquireRelease(host("device storage", () => openDeviceStorage({ stateDirectory: state.path, persistMemory: false, account: null, embeddingDimensions: 0 })),
     (opened) => orDie(host("device storage close", () => opened.adapter.close())))
-  const stored = try modelRuntime(store.agentId)
-  try Effect.try(() => stored.registerDatabaseAdapter(store.adapter))
-  return { binding, runtime: stored }
+  return { binding, runtime: try modelRuntime(store) }
 }
 
 effect function cloudAgent(cloud: CloudFake, { large = "large", runtime }: { large?: string; runtime?: AgentRuntime } = {}) {
@@ -110,7 +110,7 @@ it.live('A planner resend uses the remaining send and only keeps the origin of i
   const failedOver = try cloudFake(deviceKey)
   const retried = try cloudFake(deviceKey)
   const first = try cloudAgent(failedOver)
-  const second = try cloudAgent(retried)
+  const second = try cloudAgent(retried, { runtime: try modelRuntime(first.runtime) })
   try Effect.sync(() => {
     failedOver.script(unavailable(1), rateLimited(Date.now() + 300), text("Unexpected third request."))
     retried.script(rateLimited(Date.now() + 300), text("The second request answered."))
@@ -258,7 +258,7 @@ it.effect(`The own-key backend answers text and image description, classifies it
     const listed = try probeOwnKey(own, Redacted.make(cloud.ownKey))
     assert.deepStrictEqual(listed, ["small", "large"])
   }
-  const wrong = try bound({ kind: "ownKey", baseUrl: own.baseUrl, smallModel: "small", largeModel: "large" }, "wrong-key")
+  const wrong = try bound({ kind: "ownKey", baseUrl: own.baseUrl, smallModel: "small", largeModel: "large" }, "wrong-key", { runtime: try modelRuntime(good.runtime) })
   registerOwnKeyModels(wrong.runtime, wrong.binding, own)
   const refused = try refusalOf(wrong.runtime, { prompt: "Bad key." })
   assert.strictEqual(refused?.status, 401)
@@ -266,12 +266,12 @@ it.effect(`The own-key backend answers text and image description, classifies it
   assert.deepStrictEqual(cloud.calls.map((call) => call.path), [
     "/own-key/v1/chat/completions", "/own-key/v1/chat/completions", "/own-key/v1/chat/completions", "/own-key/v1/models", "/own-key/v1/chat/completions",
   ])
-  const quota = try bound({ kind: "ownKey", baseUrl: own.baseUrl, smallModel: "small", largeModel: "large" }, cloud.ownKey)
+  const quota = try bound({ kind: "ownKey", baseUrl: own.baseUrl, smallModel: "small", largeModel: "large" }, cloud.ownKey, { runtime: try modelRuntime(good.runtime) })
   registerOwnKeyModels(quota.runtime, quota.binding, own)
   try Effect.sync(() => cloud.script(refusal(429, "insufficient_quota")))
   const spent = try refusalOf(quota.runtime, { prompt: "Quota spent." })
   assert.deepStrictEqual([spent?.code, spent?.status, spent?.cloudCode, (try quota.binding.read()).accountState], ["MODEL_FUNDING_AUTHORITY_FAILED", 402, undefined, "insufficient_credits"])
-  const busy = try bound({ kind: "ownKey", baseUrl: own.baseUrl, smallModel: "small", largeModel: "large" }, cloud.ownKey)
+  const busy = try bound({ kind: "ownKey", baseUrl: own.baseUrl, smallModel: "small", largeModel: "large" }, cloud.ownKey, { runtime: try modelRuntime(good.runtime) })
   registerOwnKeyModels(busy.runtime, busy.binding, own)
   try Effect.sync(() => cloud.script(...Array.from({ length: 4 }, () => refusal(529, "overloaded_error"))))
   const overloaded = try refusalOf(busy.runtime, { prompt: "Overloaded." })
@@ -367,7 +367,7 @@ it.effect('A tool call and its token use reach the caller as one result, a strea
 it.effect('A Qwen call on a Cerebras route reads a tool call written as text as that call only when every block names an offered tool, and every other call keeps the text (spec/agent/models/binding.md, "A Qwen call on a Cerebras route reads a tool call the model wrote as text as that call, when it names an offered tool")', effect () => {
   const cloud = try cloudFake(deviceKey)
   const qwen = try cloudAgent(cloud, { large: "cerebras/qwen-3.8-27b" })
-  const plain = try cloudAgent(cloud)
+  const plain = try cloudAgent(cloud, { runtime: try modelRuntime(qwen.runtime) })
   const tools: NonNullable<GenerateTextParams["tools"]> = [
     { name: "MAPS_SEARCH", description: "Places.", parameters: { type: "object", properties: { query: { type: "string" }, limit: { type: "integer" }, open: { type: "boolean" } }, required: ["query"] } },
     { name: "CALCULATE", description: "Arithmetic.", parameters: { type: "object", properties: { expression: { type: "string" } }, required: ["expression"] } },
@@ -486,11 +486,11 @@ it.effect('A Cerebras own-key call, or a Cloud call for a model Cloud serves on 
   const onCerebras = try bound({ kind: "ownKey", baseUrl: cerebras.baseUrl, smallModel: cerebras.small, largeModel: cerebras.large }, cloud.ownKey)
   registerOwnKeyModels(onCerebras.runtime, onCerebras.binding, cerebras)
   const elsewhere = { baseUrl: cloud.ownKeyBaseUrl, small: "small", large: "large" }
-  const offCerebras = try bound({ kind: "ownKey", baseUrl: elsewhere.baseUrl, smallModel: elsewhere.small, largeModel: elsewhere.large }, cloud.ownKey)
+  const offCerebras = try bound({ kind: "ownKey", baseUrl: elsewhere.baseUrl, smallModel: elsewhere.small, largeModel: elsewhere.large }, cloud.ownKey, { runtime: try modelRuntime(onCerebras.runtime) })
   registerOwnKeyModels(offCerebras.runtime, offCerebras.binding, elsewhere)
-  const cloudQwen = try cloudAgent(cloud, { large: "qwen-3.8-27b" })
-  const cloudGptOss = try cloudAgent(cloud, { large: "cerebras/gpt-oss-120b" })
-  const cloudOther = try cloudAgent(cloud, { large: "anthropic/claude-sonnet-4.6" })
+  const cloudQwen = try cloudAgent(cloud, { runtime: try modelRuntime(onCerebras.runtime), large: "qwen-3.8-27b" })
+  const cloudGptOss = try cloudAgent(cloud, { runtime: try modelRuntime(onCerebras.runtime), large: "cerebras/gpt-oss-120b" })
+  const cloudOther = try cloudAgent(cloud, { runtime: try modelRuntime(onCerebras.runtime), large: "anthropic/claude-sonnet-4.6" })
   const sent = [
     try offered(onCerebras.runtime, [restore, calculate]),
     try offered(onCerebras.runtime, [calculate, { ...restore, strict: true }]),
@@ -527,9 +527,7 @@ it.effect('Read workflow usage from the same Cloud response without adding a com
   assert.deepStrictEqual([refused?.status, completions(interrupted)], [503, 1])
 
   const held = try cloudFake(deviceKey)
-  const heldRuntime = try modelRuntime(runtime.agentId)
-  try Effect.try(() => heldRuntime.registerDatabaseAdapter(runtime.adapter))
-  const halted = try cloudAgent(held, { runtime: heldRuntime })
+  const halted = try cloudAgent(held, { runtime: try modelRuntime(runtime) })
   const now = Date.now()
   const priorCall = try halted.binding.startCall("TextSmall", now)
   assert.strictEqual(typeof priorCall, "number")
@@ -562,9 +560,9 @@ it.effect(`A model that takes a temperature gets the one its caller names, and a
   const own = { baseUrl: cloud.ownKeyBaseUrl, small: "gpt-5-chat-latest", large: "o4-mini" }
   const made = try bound({ kind: "ownKey", baseUrl: own.baseUrl, smallModel: own.small, largeModel: own.large }, cloud.ownKey)
   registerOwnKeyModels(made.runtime, made.binding, own)
-  const reasoning = try bound({ kind: "ownKey", baseUrl: own.baseUrl, smallModel: "gpt-5-mini", largeModel: "openai/gpt-5.5:high" }, cloud.ownKey)
+  const reasoning = try bound({ kind: "ownKey", baseUrl: own.baseUrl, smallModel: "gpt-5-mini", largeModel: "openai/gpt-5.5:high" }, cloud.ownKey, { runtime: try modelRuntime(made.runtime) })
   registerOwnKeyModels(reasoning.runtime, reasoning.binding, { baseUrl: own.baseUrl, small: "gpt-5-mini", large: "openai/gpt-5.5:high" })
-  const viaCloud = try cloudAgent(cloud, { large: "openai/o3-mini" })
+  const viaCloud = try cloudAgent(cloud, { runtime: try modelRuntime(made.runtime), large: "openai/o3-mini" })
   try Effect.sync(() => cloud.script(text("chat"), text("reasoned"), text("small reasoned"), text("large reasoned"), text("cloud reasoned"), text("unnamed")))
   const answers = [
     try host("chat model at zero", () => made.runtime.useModel(ModelType.TEXT_SMALL, { prompt: "One.", temperature: 0 })),
@@ -614,7 +612,7 @@ it.effect(`A rate limit holds a cloud account for the provider's whole retry tim
   const still = blocked?.retryAfterMs
   assert.ok(typeof left === "number" && left > 4_000 && left <= 60_000 && typeof still === "number" && still <= left)
 
-  const cerebras = try bound({ kind: "ownKey", baseUrl: "https://api.cerebras.ai/v1", smallModel: "small", largeModel: "large" }, cloud.ownKey)
+  const cerebras = try bound({ kind: "ownKey", baseUrl: "https://api.cerebras.ai/v1", smallModel: "small", largeModel: "large" }, cloud.ownKey, { runtime: try modelRuntime(held.runtime) })
   const at = Date.now()
   const first = try cerebras.binding.startCall("TextSmall", at)
   try cerebras.binding.refuseCall(typeof first === "number" ? first : -1, at, { tag: "CloudRateLimited", retryAt: at + 60_000 })
@@ -623,7 +621,7 @@ it.effect(`A rate limit holds a cloud account for the provider's whole retry tim
   const afterHold = try cerebras.binding.startCall("TextSmall", at + 4_000)
   assert.deepStrictEqual([cerebrasView.lastCloudFailure?.retryAt, duringHold, typeof afterHold], [at + 4_000, { limitedUntil: at + 60_000, limitedByCallId: first }, "number"])
 
-  const hinted = try bound({ kind: "cloud", origin: cloud.origin, imageModel: "vision" }, deviceKey)
+  const hinted = try bound({ kind: "cloud", origin: cloud.origin, imageModel: "vision" }, deviceKey, { runtime: try modelRuntime(held.runtime) })
   registerCloudModels(hinted.runtime, hinted.binding, { baseUrl: cloud.origin, small: "small", large: "cerebras/qwen-3.8-27b", image: "vision" })
   const planner = agentCache(hinted.runtime, "planner")
   try Effect.sync(() => cloud.script(text("off"), text("low"), text("other"), text("keyed"), text("unkeyed")))
@@ -644,7 +642,7 @@ it.effect(`A rate limit holds a cloud account for the provider's whole retry tim
   assert.deepStrictEqual([faulted?.code, faulted?.status, completions(cloud) - beforeFault], ["PROVIDER_TOOL_CALL_PARSE_FAILED", 400, 1])
 
   const own = { baseUrl: cloud.ownKeyBaseUrl, small: "qwen-3.8-27b", large: "large" }
-  const ownKey = try bound({ kind: "ownKey", baseUrl: own.baseUrl, smallModel: own.small, largeModel: own.large }, cloud.ownKey)
+  const ownKey = try bound({ kind: "ownKey", baseUrl: own.baseUrl, smallModel: own.small, largeModel: own.large }, cloud.ownKey, { runtime: try modelRuntime(held.runtime) })
   registerOwnKeyModels(ownKey.runtime, ownKey.binding, own)
   try Effect.sync(() => cloud.script(refusal(400, "generation_error", { reason: "parser_error" }), text("not on cerebras")))
   const calls = completions(cloud)

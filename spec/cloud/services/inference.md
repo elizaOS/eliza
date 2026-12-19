@@ -4,10 +4,7 @@
 OpenAI-compatible chat completion, streamed or whole, from a model of
 [the price table](./models.md), with [metering](../shared/metering.md) tracking
 charges by organization and request ID. It is the only inference route; an image
-description is a chat completion with an image part. Sources are develop
-`packages/cloud/api/v1/chat/completions/route.ts`,
-`packages/cloud/shared/src/lib/services/{ai-billing,inference-provider-outcome}.ts`
-and the Quint models `ChatSdkStreamSettlement` and `sse_segmentation`.
+description is a chat completion with an image part.
 
 The shell runs the deployment's `inference` capability gate
 ([the deployment](../deployment.md)), `admitCompletion`, `dispatchVerdict`,

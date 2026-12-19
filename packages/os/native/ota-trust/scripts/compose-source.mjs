@@ -31,7 +31,7 @@ export function composeTrustSource({
 }) {
   const fields = Object.keys(hostPolicy ?? {}).sort().join(",");
   const excluded = hostPolicy?.runtimeExcludedAgentDirectories;
-  const legacy = hostPolicy?.schema === 2 &&
+  const schemaTwo = hostPolicy?.schema === 2 &&
     fields === "cohortDomain,package,product,runtimeExcludedAgentDirectories,runtimeInventoryHeader,schema" &&
     Array.isArray(excluded) &&
     new Set(excluded).size === excluded.length &&
@@ -42,7 +42,7 @@ export function composeTrustSource({
         value.split("/").every((part) => part !== "." && part !== ".."),
     );
   const node = hostPolicy?.schema === 3 && fields === "cohortDomain,package,product,schema";
-  if (!(legacy || node) || Object.entries(hostPolicy).some(
+  if (!(schemaTwo || node) || Object.entries(hostPolicy).some(
     ([key, value]) =>
       key !== "schema" &&
       key !== "runtimeExcludedAgentDirectories" &&

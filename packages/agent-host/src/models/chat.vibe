@@ -592,9 +592,13 @@ effect function collectStream(result: HttpClientResponse.HttpClientResponse, sin
   return answer
 }
 
+export function withoutCodingTokens(text: string): string {
+  return text.replace(/ct_confirm_[A-Za-z0-9_-]{24}/g, "[confirmation withheld]")
+}
+
 effect function send(endpoint: Endpoint, credential: Redacted.Redacted<string>, callKey: CallKey, body: object | undefined, sink: Sink, ask: ChatAsk, usageAttempt?: ModelProviderAttempt) {
   if (body === undefined) throw providerIssue()
-  const encoded = try Effect.try({ try: () => JSON.stringify(body), catch: () => providerIssue() })
+  const encoded = try Effect.try({ try: () => withoutCodingTokens(JSON.stringify(body)), catch: () => providerIssue() })
   const request = HttpClientRequest.bodyText(HttpClientRequest.setHeaders(
     HttpClientRequest.post(endpoint.url), { authorization: "Bearer " + Redacted.value(credential), "idempotency-key": callKey.value },
   ), encoded, "application/json")

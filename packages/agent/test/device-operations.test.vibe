@@ -67,9 +67,9 @@ it('Propose only operations the device can check: one schema per wire type of th
 
   const v1 = negotiation(true, "clock.handoff.v1")
   const v2 = negotiation(true, "clock.handoff.v2")
-  assert.deepStrictEqual(validate(alarm, v1, "NoBinding"), { operation: alarm, opType: "ClockHandoff", versionTwo: false, need: { required: [], oneOf: ["ClockHandoffV1", "ClockHandoffV2"] } })
+  assert.deepStrictEqual(validate(alarm, v1, "NoBinding"), { operation: alarm, opType: "ClockHandoff", extendedForm: false, need: { required: [], oneOf: ["ClockHandoffV1", "ClockHandoffV2"] } })
   assert.strictEqual(validate(repeating, v1, "NoBinding"), undefined)
-  assert.strictEqual(validate(repeating, v2, "NoBinding")?.versionTwo, true)
+  assert.strictEqual(validate(repeating, v2, "NoBinding")?.extendedForm, true)
   assert.strictEqual(validate(alarm, negotiation(true, "notes.local-record.v1"), "NoBinding"), undefined)
   assert.strictEqual(validate(alarm, negotiation(true, "clock.handoff.v1\n"), "NoBinding"), undefined)
   assert.strictEqual(validate(alarm, v1, "AgendaBinding"), undefined)
@@ -83,7 +83,7 @@ it('Propose only operations the device can check: one schema per wire type of th
   assert.isFalse(handoff !== undefined && mayRunDirectly(handoff, "NoBinding", true))
   const record = { type: "notes_record", action: "start" }
   assert.deepStrictEqual(validate(record, negotiation(true, "notes.record.v1"), "NoBinding")?.need, { required: ["NotesRecordV1"], oneOf: [] })
-  assert.strictEqual(validate(record, notes, "NoBinding")?.versionTwo, false)
+  assert.strictEqual(validate(record, notes, "NoBinding")?.extendedForm, false)
   assert.isUndefined(validate(record, negotiation(true, "notes.organize.v1"), "NoBinding"))
   assert.isUndefined(validate(filter, negotiation(true, "notes.record.v1"), "NoBinding"))
 })

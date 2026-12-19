@@ -6,12 +6,13 @@ import { headingsAreSound } from "../../gen/outline.ts";
 import { SIGN, edits, nodesOfOutline } from "../markdown.ts";
 import type { DeviceCommand, DeviceView, QrCode as QrModules } from "../device.ts";
 import type { JobView } from "../project.ts";
+import { formatAppCommand } from "./projectView.ts";
 import {
   S, can, dirtySpecs, discard, failing, findDevice, graphOf, locate, openComponent, openPrototype, openStateFocus, pipelineSteps, publish,
   publishedText, redraw, reveal, select, setCmdOpen, setDrawer, setReviewOpen, specLabel, stagesOf, start, studioVersion, toast,
   type StageMark, type StageState,
 } from "./studio.ts";
-import { Code, Dot, Icon, IconButton, Markdown, Quint, Tooltip } from "./text.tsx";
+import { Code, Dot, Icon, IconButton, Markdown, Quint, Tooltip, type StoryBinding } from "./text.tsx";
 
 const elapsed = (job: JobView, now: number) => { const s = Math.round(((job.finished ?? now) - job.started) / 1000); return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`; };
 /** A running job's time, ticking. */
@@ -98,8 +99,8 @@ function diff(a: string, b: string) {
 }
 
 /** A question before acting: what will happen, a way out, and the one action. `wide` for what needs reading. */
-export function Ask({ open, onOpenChange, title, action, disabled = false, wide = false, onConfirm, children }:
-  { open: boolean; onOpenChange: (open: boolean) => void; title: string; action?: ReactNode; disabled?: boolean; wide?: boolean; onConfirm: () => void; children?: ReactNode }) {
+export function Ask({ open, onOpenChange, title, action, disabled = false, wide = false, onConfirm, children, ...binding }:
+  StoryBinding & { open: boolean; onOpenChange: (open: boolean) => void; title: string; action?: ReactNode; disabled?: boolean; wide?: boolean; onConfirm: () => void; children?: ReactNode }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className={cn("max-h-[86vh] gap-0 p-0", wide && "max-w-230")}>
@@ -107,7 +108,7 @@ export function Ask({ open, onOpenChange, title, action, disabled = false, wide 
         {children ? <div className="flex flex-col gap-4 overflow-auto border-t border-border px-6 py-4">{children}</div> : null}
         <div className="flex justify-end gap-2 border-t border-border px-6 py-3">
           <DialogClose asChild><Button variant="outline">{action ? "Cancel" : "Close"}</Button></DialogClose>
-          {action ? <Button disabled={disabled} onClick={() => { onOpenChange(false); onConfirm(); }}>{action}</Button> : null}
+          {action ? <Button {...binding} disabled={disabled} onClick={() => { onOpenChange(false); onConfirm(); }}>{action}</Button> : null}
         </div>
       </DialogContent>
     </Dialog>
@@ -125,9 +126,9 @@ export function PublishDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   }));
   const unsound = dirty.filter((s) => !s.deleted && !headingsAreSound(s.outline)).map((s) => s.file);
   return (
-    <Ask wide open={open} onOpenChange={onOpenChange} title={`Publish ${dirty.length === 1 ? dirty[0].file : `${dirty.length} specs`}`}
+    <Ask data-story='spec/index.md, "Story: Edit, then publish"' data-quint="publish" wide open={open} onOpenChange={onOpenChange} title={`Publish ${dirty.length === 1 ? dirty[0].file : `${dirty.length} specs`}`}
       action={<><Icon name="check" />Publish</>} disabled={unsound.length > 0} onConfirm={() => void publish()}>
-      {unsound.length > 0 && <Alert variant="destructive">{unsound.join(", ")}</Alert>}
+      {unsound.length > 0 && <Alert data-story='spec/outline.md, "Story: Publish only what reads as a spec"' data-quint="headingsAreSound" variant="destructive">{unsound.join(", ")}</Alert>}
       {diffs.map((entry) => (
         <div key={entry.file} className="overflow-auto rounded-md border border-border font-mono text-xs leading-normal">
           <div className="border-b border-border bg-muted px-2.5 py-1.5 font-semibold">{entry.header}</div>
@@ -144,7 +145,7 @@ export function ReviewDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const review = S.snap?.review ?? [];
   const signOff = S.snap?.signOff;
   return (
-    <Ask wide open={open} onOpenChange={onOpenChange} title={`${signOff ? "Sign off" : "Review"} ${review.length}`}
+    <Ask data-story='spec/index.md, "Story: Sign off"' data-quint="signOff" wide open={open} onOpenChange={onOpenChange} title={`${signOff ? "Sign off" : "Review"} ${review.length}`}
       action={signOff ? <><Icon name="check" />Sign off</> : undefined} disabled={!can({ type: "signOff" })} onConfirm={() => start("accept")}>
       {review.map((r) => (
         <section key={r.where} aria-label={r.where} className="flex flex-col gap-2">
@@ -201,7 +202,7 @@ export function BuildDrawer() {
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-muted-foreground">Waiting for sync</span>
-            <Button variant="outline" size="sm" disabled={!can({ type: "markSynced" })} onClick={() => start("synced")}><Icon name="check" />Mark synced</Button>
+            <Button data-story='spec/index.md, "Story: Sync with an agent"' data-quint="markSynced" variant="outline" size="sm" disabled={!can({ type: "markSynced" })} onClick={() => start("synced")}><Icon name="check" />Mark synced</Button>
           </div>
           <ul className="m-0 flex max-h-52 list-none flex-col gap-1 overflow-auto rounded-md border border-border bg-background p-2 text-sm">
             {manifest.changes.map((c) => (
@@ -224,7 +225,7 @@ export function BuildDrawer() {
         {snap.agents.map((a) => (
           <div key={a.id} className="flex items-center gap-1.5">
             <span className="flex-1 text-sm font-medium">{a.label}</span>
-            <IconButton name="play" label={a.available ? `Run ${a.label}` : `${a.label} is not installed`} disabled={!a.available || !can({ type: "sync" })} align="right" onClick={() => start("agent", { agent: a.id })} />
+            <IconButton data-story='spec/index.md, "Story: Sync with an agent"' data-quint="sync" name="play" label={a.available ? `Run ${a.label}` : `${a.label} is not installed`} disabled={!a.available || !can({ type: "sync" })} align="right" onClick={() => start("agent", { agent: a.id })} />
             {a.link && (
               <Tooltip label={`Open ${a.label}`} align="right">
                 <Button variant="ghost" size="icon" className="size-7 text-muted-foreground hover:text-foreground" asChild>
@@ -240,7 +241,7 @@ export function BuildDrawer() {
         <div className="flex flex-col gap-2 border-t border-border pt-4">
           <div className="flex items-center gap-1.5">
             <Dot mark={snap.session.previewing || elsewhere ? "ok" : ""} label={snap.session.previewing ? "running" : elsewhere ? "running outside Studio" : "stopped"} />
-            <span className="flex-1 truncate text-sm font-semibold">App {snap.app.script && <span className="font-mono text-xs font-normal text-muted-foreground">pnpm {snap.app.script}</span>}</span>
+            <span className="flex-1 truncate text-sm font-semibold">App {snap.app.script && <span className="font-mono text-xs font-normal text-muted-foreground">{formatAppCommand(snap.app.script)}</span>}</span>
             {appUrl && (
               <Tooltip label="Open app in browser" align="right">
                 <Button variant="ghost" size="icon" className="size-7 text-muted-foreground hover:text-foreground" asChild>
@@ -249,9 +250,9 @@ export function BuildDrawer() {
               </Tooltip>
             )}
             <IconButton name="refresh" label="Look for the app on this computer again" align="right" onClick={findDevice} />
-            {snap.app.buildable && <IconButton name="check" label="Build app" disabled={!can({ type: "build" })} align="right" onClick={() => start("build")} />}
-            {snap.app.script && can({ type: "preview" }) && <IconButton name="play" label="Start app" align="right" onClick={() => start("app", { start: true })} />}
-            {can({ type: "endPreview" }) && <IconButton name="stop" label="Stop app" align="right" onClick={() => start("app", { start: false })} />}
+            {snap.app.buildable && <IconButton data-story='spec/index.md, "Story: Build the app"' data-quint="build" name="check" label="Build app" disabled={!can({ type: "build" })} align="right" onClick={() => start("build")} />}
+            {snap.app.script && can({ type: "preview" }) && <IconButton data-story='spec/index.md, "Story: Preview the app"' data-quint="preview" name="play" label="Start app" align="right" onClick={() => start("app", { start: true })} />}
+            {can({ type: "endPreview" }) && <IconButton data-story='spec/index.md, "Story: Preview the app"' data-quint="endPreview" name="stop" label="Stop app" align="right" onClick={() => start("app", { start: false })} />}
           </div>
           {S.device && <Devices device={S.device} />}
           {snap.app.log.length > 0 && <Code className="max-h-40">{snap.app.log.slice(-40).join("\n")}</Code>}
@@ -264,7 +265,7 @@ export function BuildDrawer() {
             <Dot mark={job.status === "running" ? "dirty" : job.status === "passed" ? "ok" : "bad"} label={job.status} />
             <span className="flex-1 font-semibold">{job.label}</span>
             <Elapsed job={job} />
-            {job.status === "running" && can({ type: "stop" }) && <IconButton name="stop" label="Stop" onClick={() => start("stop")} />}
+            {job.status === "running" && can({ type: "stop" }) && <IconButton data-story='spec/index.md, "Story: Check"' data-quint="stop" name="stop" label="Stop" onClick={() => start("stop")} />}
           </div>
           <pre ref={logRef} className="m-0 max-h-64 overflow-auto bg-muted px-3 py-2 font-mono text-xs leading-normal break-words whitespace-pre-wrap">{job.log.join("\n") || "…"}</pre>
         </div>
@@ -276,7 +277,7 @@ export function BuildDrawer() {
           <div className="flex items-start gap-2">
             <div className="flex-1"><Stages running={running === "Checking"} /></div>
             {jobs.check && <Elapsed job={jobs.check} />}
-            {running === "Checking" && <IconButton name="stop" label="Stop" onClick={() => start("stop")} />}
+            {running === "Checking" && <IconButton data-story='spec/index.md, "Story: Check"' data-quint="stop" name="stop" label="Stop" onClick={() => start("stop")} />}
           </div>
         )}
         {jobs.check?.status === "failed" && !check?.finished && (
@@ -290,7 +291,7 @@ export function BuildDrawer() {
             : <details key={key} className="text-xs"><summary className="cursor-pointer text-destructive">{r.stage}: {r.summary}</summary>{r.detail && <Code className="mt-1 max-h-65">{r.detail}</Code>}</details>;
         })}
         <div className="flex flex-wrap items-center gap-2 pt-1">
-          <Button variant="outline" size="sm" disabled={!can({ type: "check" })} onClick={() => start("check")}><Icon name="play" />Run check</Button>
+          <Button data-story='spec/index.md, "Story: Check"' data-quint="check" variant="outline" size="sm" disabled={!can({ type: "check" })} onClick={() => start("check")}><Icon name="play" />Run check</Button>
           <Button variant="outline" size="sm" disabled={!review} onClick={() => setReviewOpen(true)}><Icon name="check" />Review</Button>
           {check?.finished !== undefined && <span className="text-xs text-muted-foreground">{new Date(check.finished).toLocaleTimeString()}</span>}
         </div>
@@ -424,10 +425,10 @@ export function BuildOverlays({
       <PublishDialog open={publishing} onOpenChange={setPublishing} />
       <ReviewDialog open={S.reviewOpen} onOpenChange={setReviewOpen} />
       {discarding && (
-        <Ask open onOpenChange={setDiscarding} title={`Discard changes to ${dirty.map((s) => s.file).join(", ")}`} action="Discard" onConfirm={discard} />
+        <Ask data-story='spec/index.md, "Story: Edit, then publish"' data-quint="discard" open onOpenChange={setDiscarding} title={`Discard changes to ${dirty.map((s) => s.file).join(", ")}`} action="Discard" onConfirm={discard} />
       )}
       {S.overwrite.length > 0 && (
-        <Ask open onOpenChange={(nextOpen) => { if (!nextOpen) { S.overwrite = []; redraw(); } }} title={`${S.overwrite.join(", ")} changed on disk`} action="Overwrite" onConfirm={() => void publish(true)} />
+        <Ask data-story='spec/index.md, "Story: Edit, then publish"' data-quint="publish" open onOpenChange={(nextOpen) => { if (!nextOpen) { S.overwrite = []; redraw(); } }} title={`${S.overwrite.join(", ")} changed on disk`} action="Overwrite" onConfirm={() => void publish(true)} />
       )}
     </>
   );

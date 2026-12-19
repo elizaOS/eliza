@@ -27,7 +27,7 @@ module native {
     bookmarkReadFailures: string[]
     failSaves: number
     saveAck?: Promise<void>
-    legacySession?: boolean
+    omitNormalTabs?: boolean
     clearFailure?: "BeforeSession" | "AfterSession"
     clearAck?: Promise<void>
     questions: { text: string; truncated?: boolean }[]
@@ -171,7 +171,7 @@ module native {
         }
         const kept = {
           history: options.history, tabs: options.tabs, cur: options.cur,
-          ...(native.legacySession || options.normalTabsV1 === undefined ? {} : { normalTabsV1: options.normalTabsV1 }),
+          ...(native.omitNormalTabs || options.normalTabs === undefined ? {} : { normalTabs: options.normalTabs }),
         }
         native.saved = kept
         if (native.saveAck !== undefined) await native.saveAck
@@ -356,7 +356,7 @@ const presented = (device: Device) => {
 
 it.live(`Go where I typed, keep my tabs through a restart, and let the agent open the page I approved (spec/browser/screen/address.md, "Story: Go where I typed"; spec/browser/screen/index.md, "Story: Keep my tabs through a restart"; spec/browser/screen/index.md, "Story: Save the session"; spec/browser/screen/index.md, "Story: Let the agent open a page"; spec/browser/screen/address.md, "What was typed is classified by the device's address rule, assuming HTTPS where no scheme is typed"; spec/browser/screen/address.md, "Submitting text opens it, searches for it or says why not, and blank text is not submitted"; spec/browser/screen/address.md, "Text that is too long to be an address is refused, never searched nor opened"; spec/browser/screen/address.md, "A query with a colon in it is still a query"; spec/browser/screen/index.md, "A write that lands becomes the saved session, and one that fails waits longer each time, up to a minute"; spec/browser/screen/index.md, "The saved tabs replace an untouched launch tab, or join the open tabs when they all fit"; spec/browser/screen/index.md, "The agent opens only an HTTPS address with no user name or password in it, in a new normal tab, one at a time")`, effect () => {
   const device = deviceOf()
-  device.legacySession = true
+  device.omitNormalTabs = true
   device.failSaves = 1
   const restoring = try Deferred.make<void>()
   device.beforeRead = () => runPromise(Deferred.await(restoring))
@@ -511,7 +511,7 @@ it.live(`Restore the exact normal tabs when a native save reached storage before
         device.saveAck = held.promise
         try eventually(() => device.saved.tabs.some((row) => row.url === second))
         const pending = try tabs.get()
-        try checked([pending.writing, pending.kept.includes(currentTab), device.saved.cur, device.saved.normalTabsV1?.members],
+        try checked([pending.writing, pending.kept.includes(currentTab), device.saved.cur, device.saved.normalTabs?.members],
           [true, false, browserTabId(currentTab), [originalTab, currentTab, blankTab]])
         return [originalTab, currentTab, blankTab] as const
       }
@@ -539,7 +539,7 @@ it.live(`Restore the exact normal tabs when a native save reached storage before
   const members = Array.from({ length: 8 }, (_, index) => index + 1)
   excess.saved = {
     history: [second], tabs: [...members, 9].map((tab) => ({ id: browserTabId(tab), url: second, title: "Second" })), cur: "tab1",
-    normalTabsV1: { members, chosen: 1, issued: 9 },
+    normalTabs: { members, chosen: 1, issued: 9 },
   }
   const excessRead = try effect {
     provide Layer.provideMerge(running(excess), KeyValueStore.layerMemory) {
@@ -552,7 +552,7 @@ it.live(`Restore the exact normal tabs when a native save reached storage before
   const current = "https://example.net/current"
   const saved = {
     history: [second], tabs: [{ id: "tab8", url: second, title: "Second" }], cur: "tab8",
-    normalTabsV1: { members: [8, 9], chosen: 8, issued: 10 },
+    normalTabs: { members: [8, 9], chosen: 8, issued: 10 },
   }
   late.saved = { ...saved, tabs: [{ id: "tab10", url: second, title: "Unlisted" }] }
   late.failReads = 1
@@ -574,8 +574,8 @@ it.live(`Restore the exact normal tabs when a native save reached storage before
     const history = try (try BrowserPages).history()
     try checked([resumed.open, resumed.selected, resumed.issued, navigated(late), history.map(({ url }) => url)],
       [[active], active, 10, [current], [current, second]])
-    try eventually(() => late.saved.normalTabsV1?.members.length === 1)
-    try checked([late.saved.normalTabsV1, late.saved.history], [{ members: [active], chosen: active, issued: 10 }, [current, second]])
+    try eventually(() => late.saved.normalTabs?.members.length === 1)
+    try checked([late.saved.normalTabs, late.saved.history], [{ members: [active], chosen: active, issued: 10 }, [current, second]])
   }
 }, 20_000)
 

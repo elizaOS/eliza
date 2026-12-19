@@ -4,7 +4,7 @@ import android.content.Context;
 import java.io.File;
 import java.io.IOException;
 
-/** Compatibility facade for the shared installer and optional native session API. */
+/** Entry point for the shared voice bundle installer and optional native session API. */
 public final class VoiceAssets {
     public static final String ASSET_ROOT = VoiceBundleAssets.ASSET_ROOT;
 

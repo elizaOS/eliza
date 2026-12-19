@@ -1,5 +1,5 @@
 // spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"; spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"
-import { sha256Hex, type ActionResult, type Asked, type Memory, type Refused, type State } from "@elizaos/core"
+import { type ActionResult, type Asked, type Memory, type Refused, type State } from "@elizaos/core"
 import {
   DRIVE_AGENT_TEXT_MAX_BYTES, classifyDriveError,
   type DriveClientFailureKind, type DriveFailure,
@@ -64,35 +64,6 @@ export interface DriveApprovalBinding {
   readonly range?: string
 }
 
-export function canonicalDriveApprovalDigest(binding: DriveApprovalBinding): string {
-  return sha256Hex(JSON.stringify({
-    operation: binding.operation,
-    fileId: binding.fileId ?? "",
-    targetLabel: binding.targetLabel ?? "",
-    role: binding.role ?? "",
-    publicBadge: binding.publicBadge === true,
-    externalRecipient: binding.externalRecipient === true,
-    driveId: binding.driveId ?? "",
-    range: binding.range ?? "",
-  }))
-}
-
-function matchesBoundApproval(record: Readonly<Record<string, unknown>> | null, expectedDigest: string): boolean {
-  if (record === null || record.verified !== true || record.approved !== true) return false
-  return typeof record.approvalDigest === "string" && record.approvalDigest === expectedDigest
-}
-
-export function isHostOwnerConfirmed(message: Memory, state: State | undefined, expectedDigest: string): boolean {
-  if (expectedDigest === "") return false
-  const metadata = asRecord(message.metadata)
-  if (matchesBoundApproval(asRecord(metadata?.ownerApproval), expectedDigest)) return true
-  if (matchesBoundApproval(asRecord(metadata?.hostApproval), expectedDigest)) return true
-  const stateData = asRecord(state?.data)
-  if (matchesBoundApproval(asRecord(stateData?.ownerApproval), expectedDigest)) return true
-  if (matchesBoundApproval(asRecord(stateData?.hostApproval), expectedDigest)) return true
-  return false
-}
-
 export function isOwnerAloneTurn(message: Memory, state: State | undefined): boolean {
   const metadata = asRecord(message.metadata)
   if (metadata?.sharedAudience === true || metadata?.ownerAlone === false) return false
@@ -115,6 +86,8 @@ const failureMessages: Readonly<Record<DriveClientFailureKind, string>> = {
   "account-changed": "The connected Google account changed. Check your active account and try again.",
   "capability-missing": "Google Drive does not have the required read or write permission for this action.",
   "revision-conflict": "This file was modified elsewhere since it was last read. Refresh the file to get the latest revision before editing.",
+  "content-too-large": "This Drive request or response is too large. Try a smaller file, range or preview.",
+  "service-unavailable": "The Drive service could not complete this request. Try again later.",
   "export-too-large": "This Workspace file exceeds Google's 10 MiB export limit.",
   "abuse-warning": "Google flagged this file for abuse/malware. Autonomous downloads never bypass abuse warnings; open it directly in Drive if you trust it.",
   "rate-limited": "Google Drive rate limit reached. Try again shortly.",
@@ -155,10 +128,10 @@ export interface DriveApprovalRequest extends DriveApprovalBinding {
   readonly details?: Readonly<Record<string, unknown>>
 }
 
-export function buildDriveApprovalCard(request: DriveApprovalRequest): Asked {
-  const approvalDigest = canonicalDriveApprovalDigest(request)
+export function buildDriveApprovalCard(request: DriveApprovalRequest, approvalDigest: string, account: string) {
   const lines = [
     request.highRisk ? `Owner confirmation required (HIGH RISK): ${request.summary}` : `Owner confirmation required: ${request.summary}`,
+    `Account: ${sanitizeDriveLabel(account)}`,
   ]
   if (request.fileName || request.fileId) {
     lines.push(`File: ${sanitizeDriveLabel(request.fileName ?? "(unknown)")}${request.fileId ? ` [${request.fileId}]` : ""}`)
@@ -170,7 +143,7 @@ export function buildDriveApprovalCard(request: DriveApprovalRequest): Asked {
   return {
     asked: text,
     userFacingText: text,
-    data: {
+    data: Object.freeze({
       approvalRequired: true,
       approvalDigest,
       highRisk: request.highRisk,
@@ -184,8 +157,8 @@ export function buildDriveApprovalCard(request: DriveApprovalRequest): Asked {
       ...(request.range ? { range: request.range } : {}),
       ...(request.role ? { role: request.role } : {}),
       ...(request.details ? { details: request.details } : {}),
-    },
-  }
+    }),
+  } satisfies Asked
 }
 
 export function formatStorageBytes(bytes: number): string {

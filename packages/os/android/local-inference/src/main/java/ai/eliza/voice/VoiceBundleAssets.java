@@ -80,7 +80,7 @@ public final class VoiceBundleAssets {
 
     private VoiceBundleAssets() {}
 
-    /** Product storage identity; the default preserves existing downstream installations. */
+    /** Product storage identity. */
     public static File bundleRoot(Context context) throws IOException {
         Object value = metaData(context, DIRECTORY_METADATA);
         if (value != null && !(value instanceof String)) throw new IOException("Invalid voice storage identity");

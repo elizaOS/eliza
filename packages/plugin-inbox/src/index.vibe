@@ -182,7 +182,7 @@ turnNotes.set(inboxComposeAction, (_runtime, message) => namedRecipientNote(type
 
 export const inboxPlugin: AgentPlugin = {
   name: inboxPluginName,
-  description: "Unified cross-channel inbox triage, fresh bounded Gmail reads, phone composer handoff, email curation, SSRF-guarded unsubscribe, and owner-gated inbox providers",
+  description: "Cross-channel inbox triage, fresh bounded Gmail reads, phone composer handoff, email curation, SSRF-guarded unsubscribe, and owner-gated inbox providers",
   actions: allInboxActions,
   providers: [inboxPolicyProvider, inboxAccessProvider, inboxTriageProvider, crossChannelContextProvider],
   routes: inboxRoutes(() => pluginRuntimes.get(inboxPlugin)),

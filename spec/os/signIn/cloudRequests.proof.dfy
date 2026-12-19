@@ -163,17 +163,31 @@ lemma ServiceNotEliza(r: cloud__client_DeviceRoute)
   }
 }
 
+lemma GoogleDriveGetIsMail(r: cloud__client_DeviceRoute)
+  requires r in cloud__client_googleDriveRoutes
+  requires r.method_.Get?
+  ensures r.auth.Mail?
+{
+  assert r in cloud__client_driveFileRoutes || r in cloud__client_driveCollabRoutes || r in cloud__client_driveEditorRoutes;
+}
+
 lemma GoogleBrokerGetIsMail(r: cloud__client_DeviceRoute)
   requires r in cloud__client_googleRoutes
   requires r.method_.Get?
   requires |r.path| <= 6 || (|r.path| == 7 && r.path[4] == cloud__client_Segment.Literal("calendar"))
+    || (|r.path| >= 6 && r.path[4] == cloud__client_Segment.Literal("drive"))
   ensures r.auth.Mail?
 {
-  var i :| 0 <= i < |cloud__client_googleRoutes| && cloud__client_googleRoutes[i] == r;
-  if i == 8 {
-    assert r.path[4] == cloud__client_Segment.Literal("gmail");
-  } else if i == 17 {
-    assert |r.path| == 8;
+  if r in cloud__client_googleDriveRoutes {
+    GoogleDriveGetIsMail(r);
+  } else {
+    assert r in cloud__client_googleCoreRoutes;
+    var i :| 0 <= i < |cloud__client_googleCoreRoutes| && cloud__client_googleCoreRoutes[i] == r;
+    if i == 8 {
+      assert r.path[4] == cloud__client_Segment.Literal("gmail");
+    } else if i == 17 {
+      assert |r.path| == 8;
+    }
   }
 }
 
@@ -184,6 +198,19 @@ lemma BrokerRouteIsMail(r: cloud__client_DeviceRoute, parts: seq<string>)
     || parts == ["api", "v1", "eliza", "google", "calendar", "calendars"]
     || parts == ["api", "v1", "eliza", "google", "calendar", "feed"]
     || parts == ["api", "v1", "eliza", "google", "calendar", "events", "eventId"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "about"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "drives"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId", "content"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId", "export"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId", "permissions"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId", "access-proposals"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "files", "fileId", "comments"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "docs", "fileId"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "sheets", "fileId"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "sheets", "fileId", "values"]
+    || parts == ["api", "v1", "eliza", "google", "drive", "slides", "fileId"]
   requires cloud__client_routeMatches(r, cloud__client_HttpMethod.Get, parts)
   ensures r.auth.Mail?
 {
@@ -196,16 +223,29 @@ lemma BrokerRouteIsMail(r: cloud__client_DeviceRoute, parts: seq<string>)
     BillingNotEliza(r);
   } else if r in cloud__client_serviceRoutes {
     ServiceNotEliza(r);
+  } else if r in cloud__client_googleDriveRoutes {
+    GoogleDriveGetIsMail(r);
   } else {
     if |parts| == 7 {
-      assert parts[4] == "calendar";
-      assert cloud__client_segmentMatches(r.path[4], "calendar");
-      var i :| 0 <= i < |cloud__client_googleRoutes| && cloud__client_googleRoutes[i] == r;
-      if i == 8 {
-        assert r.path[4] == cloud__client_Segment.Literal("gmail");
-      } else if i == 17 {
-        assert |r.path| == 8;
+      assert parts[4] == "calendar" || parts[4] == "drive";
+      if parts[4] == "calendar" {
+        assert cloud__client_segmentMatches(r.path[4], "calendar");
+        var i :| 0 <= i < |cloud__client_googleCoreRoutes| && cloud__client_googleCoreRoutes[i] == r;
+        if i == 8 {
+          assert r.path[4] == cloud__client_Segment.Literal("gmail");
+        } else if i == 17 {
+          assert |r.path| == 8;
+        }
+      } else {
+        assert cloud__client_segmentMatches(r.path[4], "drive");
+        var i :| 0 <= i < |cloud__client_googleCoreRoutes| && cloud__client_googleCoreRoutes[i] == r;
+        assert r.path[4] != cloud__client_Segment.Literal("drive");
       }
+    } else if |parts| == 8 {
+      assert parts[4] == "drive";
+      assert cloud__client_segmentMatches(r.path[4], "drive");
+      var i :| 0 <= i < |cloud__client_googleCoreRoutes| && cloud__client_googleCoreRoutes[i] == r;
+      assert r.path[4] != cloud__client_Segment.Literal("drive");
     } else {
       GoogleBrokerGetIsMail(r);
     }

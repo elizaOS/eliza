@@ -33,7 +33,7 @@ move can avoid duplication. A copy uses bounded streaming and file sync.
 Then the pending file is renamed to `<id>.audio`. A failed pending copy
 or target rename attempts pending cleanup. The metadata write is next.
 It must read back the exact serialized encrypted slot before replacing
-the legacy sidecar with `{"encrypted":1}`. A failure can leave audio
+the metadata sidecar with `{"encrypted":1}`. A failure can leave audio
 with missing or unconfirmed metadata. No `saved` answer is owed until
 both stages report success. The port reports whether this attempt's
 bytes are installed and whether the exact encrypted row and marker
@@ -116,27 +116,27 @@ type AudioCustody = { owner: int, hasAudio: bool, activeOp: int, deletedAt: int,
   receiptCount: int, receipts: int -> AudioReceipt }
 pure val initial: AudioCustody = { owner: 1, hasAudio: true, activeOp: 0, deletedAt: 0, wall: 1, transcript: true,
   receiptCount: 0, receipts: Map() }
-pure def priorReceipt(s: AudioCustody, operation: int): AudioReceipt = s.receipts.getOr(operation, UnknownAudio)
+pure def savedReceipt(s: AudioCustody, operation: int): AudioReceipt = s.receipts.getOr(operation, UnknownAudio)
 pure def roomFor(s: AudioCustody, operation: int): bool = s.receipts.keys().contains(operation) or s.receiptCount < 128
 pure def countWith(s: AudioCustody, operation: int): int = if (s.receipts.keys().contains(operation)) s.receiptCount else s.receiptCount + 1
 pure def canTrashAudio(s: AudioCustody, noteOwner: int, operation: int): bool =
-  noteOwner == s.owner and operation > 0 and (priorReceipt(s, operation) != UnknownAudio or
+  noteOwner == s.owner and operation > 0 and (savedReceipt(s, operation) != UnknownAudio or
     ((s.deletedAt == 0 or s.activeOp == operation) and roomFor(s, operation)))
 pure def trashAudio(s: AudioCustody, noteOwner: int, operation: int, metadataConfirmed: bool): AudioCustody =
-  if (not(metadataConfirmed) or priorReceipt(s, operation) != UnknownAudio) s
+  if (not(metadataConfirmed) or savedReceipt(s, operation) != UnknownAudio) s
   else { ...s, activeOp: operation, deletedAt: s.wall, receiptCount: countWith(s, operation), receipts: s.receipts.put(operation, RemovedAudio) }
 pure def canRestoreAudio(s: AudioCustody, noteOwner: int, operation: int): bool =
-  noteOwner == s.owner and operation > 0 and (priorReceipt(s, operation) == RestoredAudio or
-    (priorReceipt(s, operation) != PurgedAudio and s.hasAudio and roomFor(s, operation) and
+  noteOwner == s.owner and operation > 0 and (savedReceipt(s, operation) == RestoredAudio or
+    (savedReceipt(s, operation) != PurgedAudio and s.hasAudio and roomFor(s, operation) and
       (s.deletedAt == 0 or (s.activeOp == operation and s.wall - s.deletedAt <= audioRestoreWindowMs))))
 pure def restoreAudio(s: AudioCustody, noteOwner: int, operation: int, metadataConfirmed: bool): AudioCustody =
-  if (not(metadataConfirmed) or priorReceipt(s, operation) == RestoredAudio) s
+  if (not(metadataConfirmed) or savedReceipt(s, operation) == RestoredAudio) s
   else { ...s, activeOp: 0, deletedAt: 0, receiptCount: countWith(s, operation), receipts: s.receipts.put(operation, RestoredAudio) }
 pure def canPurgeAudio(s: AudioCustody, noteOwner: int, operation: int): bool =
-  noteOwner == s.owner and operation > 0 and (priorReceipt(s, operation) == PurgedAudio or
-    (priorReceipt(s, operation) == RemovedAudio and s.deletedAt > 0 and s.activeOp == operation))
+  noteOwner == s.owner and operation > 0 and (savedReceipt(s, operation) == PurgedAudio or
+    (savedReceipt(s, operation) == RemovedAudio and s.deletedAt > 0 and s.activeOp == operation))
 pure def purgeAudio(s: AudioCustody, noteOwner: int, operation: int, bytesGone: bool, metadataConfirmed: bool): AudioCustody =
-  if (priorReceipt(s, operation) == PurgedAudio or (s.hasAudio and not(bytesGone))) s
+  if (savedReceipt(s, operation) == PurgedAudio or (s.hasAudio and not(bytesGone))) s
   else if (metadataConfirmed) { ...s, hasAudio: false, transcript: false, receipts: s.receipts.put(operation, PurgedAudio) }
   else { ...s, hasAudio: false }
 pure def canAdvanceAudioClock(s: AudioCustody, wall: int): bool = wall > 0 and wall != s.wall
@@ -154,9 +154,9 @@ pure def stepErasedAudioCannotReappear(before: AudioCustody, after: AudioCustody
 pure def stepOnlyPurgeErasesBytes(before: AudioCustody, via: str, after: AudioCustody): bool =
   before.hasAudio and not(after.hasAudio) implies via == "purgeAudio" and before.deletedAt > 0 and before.activeOp > 0
 pure def lawRestoredOperationCannotTrashAgain(s: AudioCustody, noteOwner: int, operation: int, metadataConfirmed: bool): bool =
-  priorReceipt(s, operation) == RestoredAudio implies trashAudio(s, noteOwner, operation, metadataConfirmed) == s
-pure def sometimesReceiptConfirmsPurge(s: AudioCustody): bool = priorReceipt(s, 1) == PurgedAudio
-pure def sometimesBytesGoneAwaitingReceipt(s: AudioCustody): bool = not(s.hasAudio) and priorReceipt(s, 1) == RemovedAudio
+  savedReceipt(s, operation) == RestoredAudio implies trashAudio(s, noteOwner, operation, metadataConfirmed) == s
+pure def sometimesReceiptConfirmsPurge(s: AudioCustody): bool = savedReceipt(s, 1) == PurgedAudio
+pure def sometimesBytesGoneAwaitingReceipt(s: AudioCustody): bool = not(s.hasAudio) and savedReceipt(s, 1) == RemovedAudio
 ```
 
 ## Story: Transcribe only a bounded window of the recording I selected
@@ -224,10 +224,10 @@ pure def lawCloseWithoutDeleteCannotConfirmAbsence(held: WindowFile): bool =
 > As the owner, I want a recording I stopped kept until it is saved to its
 > note, so that a lost reply or reload never loses or duplicates it.
 
-### A stopped recording is claimed once and committed only to its canonical note
+### A stopped recording is claimed once and committed only to its saved note
 
 A stopped recording is staged with its bytes. Its owner can claim it
-once, and a claimed recording is committed only to its canonical note.
+once, and a claimed recording is committed only to its saved note.
 The owner can discard a recording only while it is still unclaimed:
 discarding a claimed or committed recording is refused and changes
 nothing. Committing a committed recording again changes nothing either;
@@ -239,39 +239,39 @@ always has its bytes.
 
 ```quint
 type PendingPhase = PendingEmpty | PendingStopped | PendingClaimed | PendingCommitted | PendingDiscarded
-type PendingRecording = { phase: PendingPhase, bytes: bool, claims: int, canonicalNote: bool }
+type PendingRecording = { phase: PendingPhase, bytes: bool, claims: int, savedNote: bool }
 pure def stagePending(pending: PendingRecording): PendingRecording =
-  if (pending.phase == PendingEmpty or pending.phase == PendingDiscarded) { phase: PendingStopped, bytes: true, claims: 0, canonicalNote: false }
+  if (pending.phase == PendingEmpty or pending.phase == PendingDiscarded) { phase: PendingStopped, bytes: true, claims: 0, savedNote: false }
   else pending
 pure def claimPending(pending: PendingRecording, isOwner: bool): PendingRecording =
   if (pending.phase == PendingStopped and isOwner) { ...pending, phase: PendingClaimed, claims: pending.claims + 1 } else pending
-pure def commitPending(pending: PendingRecording, isOwner: bool, canonical: bool): PendingRecording =
-  if (pending.phase == PendingClaimed and isOwner and canonical) { ...pending, phase: PendingCommitted, canonicalNote: true } else pending
+pure def commitPending(pending: PendingRecording, isOwner: bool, saved: bool): PendingRecording =
+  if (pending.phase == PendingClaimed and isOwner and saved) { ...pending, phase: PendingCommitted, savedNote: true } else pending
 pure def discardPending(pending: PendingRecording, isOwner: bool): PendingRecording =
   if (pending.phase == PendingStopped and isOwner) { ...pending, phase: PendingDiscarded, bytes: false } else pending
 pure def pendingSafe(pending: PendingRecording): bool =
   pending.claims <= 1 and
   (pending.phase == PendingStopped implies pending.bytes and pending.claims == 0) and
   ((pending.phase == PendingClaimed or pending.phase == PendingCommitted) implies pending.bytes) and
-  (pending.phase == PendingCommitted iff pending.canonicalNote)
+  (pending.phase == PendingCommitted iff pending.savedNote)
 pure def lawClaimHappensOnce(pending: PendingRecording, isOwner: bool): bool =
   pendingSafe(pending) implies pendingSafe(claimPending(claimPending(pending, isOwner), isOwner))
-pure def lawCommitNeedsCanonicalNote(pending: PendingRecording, isOwner: bool): bool =
+pure def lawCommitNeedsSavedNote(pending: PendingRecording, isOwner: bool): bool =
   commitPending(pending, isOwner, false) == pending
 pure def lawClaimedRecordingCannotBeDiscarded(pending: PendingRecording, isOwner: bool): bool =
   pending.phase == PendingClaimed implies discardPending(pending, isOwner) == pending
-pure def lawCommittedRecordingStays(pending: PendingRecording, isOwner: bool, canonical: bool): bool =
-  pending.phase == PendingCommitted implies commitPending(pending, isOwner, canonical) == pending and
+pure def lawCommittedRecordingStays(pending: PendingRecording, isOwner: bool, saved: bool): bool =
+  pending.phase == PendingCommitted implies commitPending(pending, isOwner, saved) == pending and
     discardPending(pending, isOwner) == pending
-pure def lawStepsKeepRecordingSafe(pending: PendingRecording, isOwner: bool, canonical: bool): bool =
+pure def lawStepsKeepRecordingSafe(pending: PendingRecording, isOwner: bool, saved: bool): bool =
   pendingSafe(pending) implies pendingSafe(stagePending(pending)) and pendingSafe(claimPending(pending, isOwner)) and
-  pendingSafe(commitPending(pending, isOwner, canonical)) and pendingSafe(discardPending(pending, isOwner))
+  pendingSafe(commitPending(pending, isOwner, saved)) and pendingSafe(discardPending(pending, isOwner))
 pure val pendingValues = Set(
-  { phase: PendingEmpty, bytes: false, claims: 0, canonicalNote: false },
-  { phase: PendingStopped, bytes: true, claims: 0, canonicalNote: false },
-  { phase: PendingClaimed, bytes: true, claims: 1, canonicalNote: false },
-  { phase: PendingCommitted, bytes: true, claims: 1, canonicalNote: true },
-  { phase: PendingDiscarded, bytes: false, claims: 0, canonicalNote: false })
+  { phase: PendingEmpty, bytes: false, claims: 0, savedNote: false },
+  { phase: PendingStopped, bytes: true, claims: 0, savedNote: false },
+  { phase: PendingClaimed, bytes: true, claims: 1, savedNote: false },
+  { phase: PendingCommitted, bytes: true, claims: 1, savedNote: true },
+  { phase: PendingDiscarded, bytes: false, claims: 0, savedNote: false })
 ```
 
 ### A browser recording answers only to the connection that recorded it
@@ -294,23 +294,23 @@ type CommitAnswer = CommitApplied | CommitAlreadyApplied | CommitRefused
 pure def recordingOwner(ownerDigest: str, connection: str): bool = ownerDigest != "" and connection == ownerDigest
 pure def pendingRecoverable(pending: PendingRecording, ownerDigest: str, connection: str): bool =
   recordingOwner(ownerDigest, connection) and (pending.phase == PendingStopped or pending.phase == PendingClaimed)
-pure def commitAnswer(pending: PendingRecording, isOwner: bool, canonical: bool, committedNote: bool): CommitAnswer =
+pure def commitAnswer(pending: PendingRecording, isOwner: bool, saved: bool, committedNote: bool): CommitAnswer =
   if (pending.phase == PendingCommitted and isOwner and committedNote) CommitAlreadyApplied
-  else if (commitPending(pending, isOwner, canonical) != pending) CommitApplied else CommitRefused
+  else if (commitPending(pending, isOwner, saved) != pending) CommitApplied else CommitRefused
 pure val ownerDigestValues = Set("", "owner-1")
 pure val connectionValues = Set("", "owner-1", "owner-2")
-pure def lawAnotherConnectionChangesNothing(pending: PendingRecording, ownerDigest: str, connection: str, canonical: bool,
+pure def lawAnotherConnectionChangesNothing(pending: PendingRecording, ownerDigest: str, connection: str, saved: bool,
   committedNote: bool): bool =
   not(recordingOwner(ownerDigest, connection)) implies not(pendingRecoverable(pending, ownerDigest, connection)) and
     claimPending(pending, recordingOwner(ownerDigest, connection)) == pending and
-    commitAnswer(pending, recordingOwner(ownerDigest, connection), canonical, committedNote) == CommitRefused and
+    commitAnswer(pending, recordingOwner(ownerDigest, connection), saved, committedNote) == CommitRefused and
     discardPending(pending, recordingOwner(ownerDigest, connection)) == pending
-pure def lawAppliedCommitNamesItsCanonicalNote(pending: PendingRecording, isOwner: bool, canonical: bool, committedNote: bool): bool =
-  commitAnswer(pending, isOwner, canonical, committedNote) == CommitApplied implies
-    isOwner and canonical and pending.phase == PendingClaimed
-pure def lawRepeatedCommitAnswersUnchanged(pending: PendingRecording, isOwner: bool, canonical: bool, committedNote: bool): bool =
-  commitAnswer(pending, isOwner, canonical, committedNote) == CommitAlreadyApplied implies
-    commitPending(pending, isOwner, canonical) == pending
+pure def lawAppliedCommitNamesItsSavedNote(pending: PendingRecording, isOwner: bool, saved: bool, committedNote: bool): bool =
+  commitAnswer(pending, isOwner, saved, committedNote) == CommitApplied implies
+    isOwner and saved and pending.phase == PendingClaimed
+pure def lawRepeatedCommitAnswersUnchanged(pending: PendingRecording, isOwner: bool, saved: bool, committedNote: bool): bool =
+  commitAnswer(pending, isOwner, saved, committedNote) == CommitAlreadyApplied implies
+    commitPending(pending, isOwner, saved) == pending
 ```
 
 ### Notes exposes its collection and recording cleanup verifier as named services

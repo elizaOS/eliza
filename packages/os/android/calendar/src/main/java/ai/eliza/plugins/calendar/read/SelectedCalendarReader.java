@@ -23,7 +23,7 @@ public final class SelectedCalendarReader {
  public static org.json.JSONArray read(ContentResolver resolver,org.json.JSONArray selected,String start,String finish,Integer maximum)throws Exception {
   return read(resolver,selected,start,finish,maximum,null,null,null);
  }
- /** A reviewed workflow range measures its bound in the approved zone. */
+ // spec/calendar/screen/sharing.md, "Story: Let a reviewed step read my phone's calendars for the range I approved"
  public static org.json.JSONArray readWorkflowRange(ContentResolver resolver,org.json.JSONArray selected,
      String start,String finish,Integer maximum,String timeZone)throws Exception {
   return read(resolver,selected,start,finish,maximum,null,null,timeZone==null?null:ZoneId.of(timeZone));

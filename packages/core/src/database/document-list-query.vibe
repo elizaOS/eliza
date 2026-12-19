@@ -1,4 +1,4 @@
-// spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "Story: Preserve storage compatibility without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+// spec/core/storage.md, "Every page read checks current authorization and expected revision"; spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"; spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
 import { validPagination } from "../../gen/core__storage.effect.vibe"
 import { foreign, type Foreign, promised, thrown } from "../edge.vibe"
 import { ElizaError, elizaErrorOrForeign } from "../errors.vibe"
@@ -1268,7 +1268,7 @@ effect function requireDocumentListQueryCapability(adapter: IDatabaseAdapter): v
         advertisedVersion: candidate.documentListQueryCapability,
         hasQueryMethod: typeof candidate.queryDocuments === "function",
         migrationGuide:
-          "Implement IDatabaseAdapter documentListQueryCapability=4 and every document-store method, including replaceDocumentRevision and updateDocumentDirectGrants; no compatibility scan is supported.",
+          "Implement IDatabaseAdapter documentListQueryCapability=4 and every document-store method, including replaceDocumentRevision and updateDocumentDirectGrants; no fallback scan is supported.",
       },
       severity: "fatal",
     },

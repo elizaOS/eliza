@@ -24,27 +24,27 @@ final class OwnerResolutionStore {
     interface DeviceReader { OwnerResolution.Device read() throws IOException; }
 
     private final AtomicFile file;
-    private final AtomicFile legacyFile;
+    private final AtomicFile inlineWithdrawalFile;
 
     OwnerResolutionStore(File directory) {
         file = new AtomicFile(new File(directory, "owner-resolution.v2"));
-        legacyFile = new AtomicFile(new File(directory, "owner-resolution.v1"));
+        inlineWithdrawalFile = new AtomicFile(new File(directory, "owner-resolution.v1"));
     }
 
     UpdateJournal readJournal(JournalStore journal, DeviceReader device) throws IOException {
         UpdateJournal current = journal.read();
         if (current.phase != UpdateJournal.Phase.REBOOT_READY) return current;
-        Stored legacy = read(legacyFile, true);
-        if (legacy == null || !legacy.withdrawn()) return current;
-        OwnerResolution challenge = legacy.pending().challenge();
+        Stored inline = read(inlineWithdrawalFile, true);
+        if (inline == null || !inline.withdrawn()) return current;
+        OwnerResolution challenge = inline.pending().challenge();
         if (!challenge.matchesCandidate(current)) return current;
         OwnerResolution.Device observed = device.read();
         OwnerResolution.Device enrolled = challenge.device;
         if (!enrolled.boot().equals(current.intentBoot) || !enrolled.product().equals(observed.product())
                 || !enrolled.device().equals(observed.device()) || !enrolled.id().equals(observed.id())) {
-            throw new IOException("Legacy owner withdrawal needs review");
+            throw new IOException("Retained owner withdrawal needs review");
         }
-        UpdateJournal withdrawn = current.retainLegacyWithdrawal(observed.installed(), observed.boot());
+        UpdateJournal withdrawn = current.retainUnscopedWithdrawal(observed.installed(), observed.boot());
         if (withdrawn != current) journal.write(current, withdrawn);
         return withdrawn;
     }
@@ -52,16 +52,16 @@ final class OwnerResolutionStore {
     Pending read() throws IOException {
         Stored current = read(file, false);
         if (current != null) return current.pending();
-        Stored legacy = read(legacyFile, true);
-        return legacy == null || legacy.withdrawn() ? null : legacy.pending();
+        Stored inline = read(inlineWithdrawalFile, true);
+        return inline == null || inline.withdrawn() ? null : inline.pending();
     }
 
-    private static Stored read(AtomicFile file, boolean legacy) throws IOException {
+    private static Stored read(AtomicFile file, boolean hasInlineWithdrawal) throws IOException {
         try (DataInputStream input = new DataInputStream(file.openRead())) {
             byte[] challenge = readBytes(input, OwnerResolution.MAX_CHALLENGE_BYTES);
             byte[] signature = readBytes(input, OwnerResolution.MAX_SIGNATURE_BYTES);
             long expiresElapsed = input.readLong();
-            int withdrawal = legacy ? input.readUnsignedByte() : 0;
+            int withdrawal = hasInlineWithdrawal ? input.readUnsignedByte() : 0;
             if (withdrawal > 1 || input.read() != -1) throw new IOException("Invalid owner decision");
             if (challenge.length == 0) {
                 if (signature.length != 0 || expiresElapsed != 0 || withdrawal != 0) throw new IOException("Invalid empty owner decision");

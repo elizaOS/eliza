@@ -161,8 +161,8 @@ final class ElizaLocalInferenceTests: XCTestCase {
             ),
             (
                 "nym-pii-multilingual-small",
-                "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9",
-                154_836_832,
+                "8be597f7ad574c67cefe977885de7fa7eb13fe791cc31041069fcfb9b2a035c9",
+                116_666_464,
                 .modernBert,
                 .piiDetector
             ),
