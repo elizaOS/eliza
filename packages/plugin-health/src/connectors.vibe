@@ -419,7 +419,7 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
     const sourceId = googleFitSourceId(session.application?.packageName ?? session.application?.name ?? session.name)
     const isSleep = session.activityType !== undefined
       ? googleFitSleepActivities.has(session.activityType)
-      : /\bsleep\b/u.test(session.name?.toLowerCase() ?? "")
+      : /\b(?:sleep|sleeping|asleep)\b/u.test(session.name?.toLowerCase() ?? "")
     observations.push({ subjectId, sourceId, kind: isSleep ? "SleepInterval" : "ActivityInterval", span })
   }
   return {

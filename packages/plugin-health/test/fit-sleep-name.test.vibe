@@ -10,12 +10,14 @@ it.effect("a Google Fit session with an explicit non-sleep activityType is activ
       { startTimeMillis: t0 + 2 * hour, endTimeMillis: t0 + 3 * hour, name: "Night Sleep" },
       { startTimeMillis: t0 + 4 * hour, endTimeMillis: t0 + 5 * hour, activityType: 72, name: "Ride" },
       { startTimeMillis: t0 + 6 * hour, endTimeMillis: t0 + 7 * hour, name: "Sleepless run" },
+      { startTimeMillis: t0 + 8 * hour, endTimeMillis: t0 + 9 * hour, name: "Sleeping" },
+      { startTimeMillis: t0 + 10 * hour, endTimeMillis: t0 + 11 * hour, name: "Asleep" },
     ],
   })
   try Effect.try(() => {
     assert.deepStrictEqual(
       decoded.observations.map((item) => item.kind),
-      ["ActivityInterval", "SleepInterval", "SleepInterval", "ActivityInterval"],
+      ["ActivityInterval", "SleepInterval", "SleepInterval", "ActivityInterval", "SleepInterval", "SleepInterval"],
     )
   })
 })
