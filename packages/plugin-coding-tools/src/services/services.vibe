@@ -57,6 +57,7 @@ import {
 } from "../../gen/codingTools__worktree.effect.vibe"
 import { clearRuntimeOutputs, invalidateFileReadReferences } from "../lib/artifacts.vibe"
 import { DEFAULT_OUTPUT_MAX_BYTES, DEFAULT_OUTPUT_MAX_LINES, readStringSetting, truncateHead } from "../lib/format.vibe"
+import { readCodingListSetting } from "../lib/config-words.vibe"
 import {
   currentProcessCwd,
   defaultBlockedPaths,
@@ -444,8 +445,7 @@ import {
 export { fallbackGrepWalkNode, runShellProcessNode, statPathNode, type ExecOutcome, type ExecProcessOutput, type FileStatInfo }
 
 function parseCsvList(raw: string | undefined): string[] {
-  if (!raw) return []
-  return raw.split(",").map((item) => item.trim()).filter((item) => item.length > 0)
+  return readCodingListSetting(raw)
 }
 
 function dedupeStrings(items: readonly string[]): string[] {
@@ -484,7 +484,8 @@ export class SandboxService extends Service {
     const replace = readStringSetting(this.runtime, "CODING_TOOLS_BLOCKED_PATHS")
     const additions = readStringSetting(this.runtime, "CODING_TOOLS_BLOCKED_PATHS_ADD")
     const rootsRaw = readStringSetting(this.runtime, "CODING_TOOLS_WORKSPACE_ROOTS")
-    let rawBlocked = replace ? parseCsvList(replace) : defaultBlockedPaths()
+    const replaceList = parseCsvList(replace)
+    let rawBlocked = replaceList.length > 0 ? replaceList : defaultBlockedPaths()
     if (additions) rawBlocked = rawBlocked.concat(parseCsvList(additions))
     const resolvedBlocked = await Promise.all(
       rawBlocked.map((p) => resolveRealPathNode(pathResolve(expandHome(p)))),
