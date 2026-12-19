@@ -22,7 +22,7 @@ const RELEASE_VERSION = /^v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/;
 const LATEST_RELEASE_TIMEOUT_MS = 30_000;
 
 export function versionedReleaseTarballUrl(pkg: ReleasePackage, version: string): string {
-  const bare = version.startsWith("v") ? version.slice(1) : version;
+  const bare = version.trim().replace(/^v+/, "");
   return `${GITHUB_RELEASES_BASE}/download/v${bare}/${pkg}-${bare}.tgz`;
 }
 
