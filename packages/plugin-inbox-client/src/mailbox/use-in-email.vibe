@@ -33,21 +33,27 @@ export interface EmailTargetDescription {
   readonly blocked: boolean
 }
 
+const shownText = (value: string): string =>
+  value.replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim()
+
 export function describeEmailTarget(target: ReviewedEmailTarget): EmailTargetDescription {
   if (!target.ready) {
+    const account = shownText(target.account ?? "")
     return {
-      account: target.account ? `From ${target.account}` : "",
+      account: account ? `From ${account}` : "",
       destination: "No email draft can take this suggestion yet.",
-      effect: target.reason,
+      effect: shownText(target.reason),
       confirmLabel: "Insert into draft",
       blocked: true,
     }
   }
-  const to = target.to.length > 0 ? target.to.join(", ") : "no recipients yet"
-  const subject = target.subject.trim() || "(no subject)"
+  const recipients = target.to.map(shownText).filter((entry) => entry !== "")
+  const to = recipients.length > 0 ? recipients.join(", ") : "no recipients yet"
+  const subject = shownText(target.subject) || "(no subject)"
+  const from = shownText(target.from ?? "")
   const destination = target.kind === "reply"
-    ? target.to.length > 0
-      ? `New reply to ${to}${target.from ? ` (${target.from})` : ""} · ${subject}`
+    ? recipients.length > 0
+      ? `New reply to ${to}${from ? ` (${from})` : ""} · ${subject}`
       : `New reply · ${subject} · no recipients yet`
     : target.kind === "draft"
       ? `Your ${target.aside ? "unfinished" : "open"} ${target.reply ? "reply" : "email"} draft${target.aside ? " (not on screen)" : ""} · ${subject} · to ${to}`
@@ -58,7 +64,7 @@ export function describeEmailTarget(target: ReviewedEmailTarget): EmailTargetDes
       ? "The draft has no message text yet. The suggestion becomes its text."
       : "A local draft opens with this text for you to edit."
   return {
-    account: `From ${target.account || "the selected Gmail account"}`,
+    account: `From ${shownText(target.account ?? "") || "the selected Gmail account"}`,
     destination,
     effect: target.kind === "draft" && target.elsewhere
       ? `This is not a reply to the message on screen. ${baseEffect}`
