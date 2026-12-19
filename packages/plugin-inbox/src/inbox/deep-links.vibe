@@ -9,7 +9,7 @@ function str(value: unknown): string | null {
 function telegramChatIdFromChannelId(channelId: unknown): string | null {
   const value = str(channelId)
   if (!value) return null
-  const match = value.match(/^-100\d+/)
+  const match = value.match(/^-100\d+$/)
   return match ? match[0] : null
 }
 
