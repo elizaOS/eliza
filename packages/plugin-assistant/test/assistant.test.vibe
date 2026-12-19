@@ -1080,6 +1080,7 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
   }
   const today = isoDay(Date.now())
   const inThreeDays = isoDay(Date.now() + 3 * 86_400_000)
+  const inTwoDays = isoDay(Date.now() + 2 * 86_400_000)
   provide portsLayer(seen) {
     const away = try said("t1", "I'm traveling until Friday", { signal: "away", until: inThreeDays }, { zone: "" })
     const asked = owner.prompts.at(-1) ?? ""
@@ -1092,6 +1093,9 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
     const guest = try runEvaluators({ runtime: owner.runtime, message: { ...heard("guest-turn", "I moved to Central time"), entityId: "guest-1" as UUID }, state, options: {}, evaluators, postTurn: false })
     const guestPrompted = owner.prompts.length !== beforeGuest
     const back = try said("t6", "I'm back home now", { signal: "back", until: "" }, { zone: "" })
+    const travelled = try said("t6b", "I've travelled to Lisbon, back in two days", { signal: "away", until: inTwoDays }, { zone: "" })
+    const vacationing = try said("t6c", "I'm vacationing until Friday", { signal: "away", until: inThreeDays }, { zone: "" })
+    const backAgain = try said("t6d", "I'm back home now", { signal: "back", until: "" }, { zone: "" })
     const promptsBeforeOrdinary = owner.prompts.length
     const ordinary = try said("t8", "Set a timer for 5 minutes", { signal: "none", until: "" }, { zone: "" })
     try said("t9", "Open the clock", { signal: "none", until: "" }, { zone: "" })
@@ -1111,6 +1115,7 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
       zone: [zone.facts.zone, zone.receipts], unknownZone: [unknownZone.facts.zone, unknownZone.receipts],
       wrongShape: [wrongShape.invalid, tripDay(wrongShape.facts), wrongShape.facts.zone, wrongShape.receipts],
       guest: [guest.activeEvaluators, guest.results, guestPrompted], back: [tripDay(back.facts), back.facts.travel?.endAt],
+      travelled: tripDay(travelled.facts), vacationing: tripDay(vacationing.facts), backAgain: [tripDay(backAgain.facts), backAgain.facts.travel?.endAt],
       ordinary: [ordinaryModelCalls, ordinary.facts.zone],
       registeredServices,
     }, {
@@ -1119,6 +1124,7 @@ it.effect(`The model reads a trip, a return and the owner's own zone from the me
       zone: ["America/Los_Angeles", 1], unknownZone: ["America/Los_Angeles", 0],
       wrongShape: [["PERSONAL_ASSISTANT_OWNER_TIMEZONE", "PERSONAL_ASSISTANT_OWNER_TRAVEL"].sort(), inThreeDays, "America/Los_Angeles", 0],
       guest: [[], [], false], back: [undefined, 0],
+      travelled: inTwoDays, vacationing: inThreeDays, backAgain: [undefined, 0],
       ordinary: [0, "America/Los_Angeles"],
       registeredServices: ["personal-assistant"],
     })
