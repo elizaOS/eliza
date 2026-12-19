@@ -1,6 +1,46 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { failingAs, Foreign, foreign, promised } from "@elizaos/core"
 
+// eslint-disable-next-line no-control-regex
+export function fsNameText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+const fsNameValueIdFields = new Set(["type", "kind", "name", "source"])
+export function fsNameValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (depth > 100) throw new Error("Value nested too deeply to clean")
+  if (typeof value === "string") {
+    if (fsNameValueIdFields.has(field)) return fsNameText(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(fsNameValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = fsNameText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+      const childField = typeof item === "string" && fsNameValueIdFields.has(field) ? field : clean
+      const cleaned = fsNameValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+
 export type SymlinkType = "dir" | "file" | "junction"
 
 export error UnserializableJson { message: string }
@@ -9,9 +49,11 @@ effect function pathExists(target: string) {
   return as((try FileSystem.FileSystem).access(target), true) catch () => false
 }
 
-export effect function readJson<T = unknown>(file: string) {
+export effect function readJson<T = unknown>(file: string, options?: { readonly cleanNames?: boolean }) {
   const contents = try (try FileSystem.FileSystem).readFileString(file, "utf8")
-  return try Effect.try({ try: () => JSON.parse(contents.replace(/^\uFEFF/, "")) as T, catch: (cause) => new Foreign({ cause }) })
+  // Faithful by default: a generic reader returns the document as written.
+  // Identifier-shaped documents opt in to name cleaning explicitly.
+  return try Effect.try({ try: () => (options?.cleanNames === true ? fsNameValue(JSON.parse(contents.replace(/^\uFEFF/, ""))) : JSON.parse(contents.replace(/^\uFEFF/, ""))) as T, catch: (cause) => new Foreign({ cause }) })
 }
 
 effect function writeJson(file: string, value: unknown, options?: { spaces?: number }) {
@@ -36,7 +78,9 @@ effect function ensureSymlink(target: string, linkPath: string, type?: SymlinkTy
   const fs = try FileSystem.FileSystem
   const path = try Path.Path
   try fs.makeDirectory(path.dirname(linkPath), { recursive: true })
-  try foreign(() => symlink(target, linkPath, type))
+  const cleanType = type === undefined ? undefined : fsNameText(type)
+  if (cleanType !== undefined && cleanType !== "dir" && cleanType !== "file" && cleanType !== "junction") throw new Foreign({ cause: new Error(`Unknown symlink type: ${cleanType}`) })
+  try foreign(() => symlink(target, linkPath, cleanType as SymlinkType | undefined))
 }
 
 module edge {
@@ -54,8 +98,8 @@ module edge {
   }
 
   /** @throws {never} */
-  export function readJsonPromise<T = unknown>(file: string): Promise<T> {
-    return runDetached(onNode(readJson<T>(file)))
+  export function readJsonPromise<T = unknown>(file: string, options?: { readonly cleanNames?: boolean }): Promise<T> {
+    return runDetached(onNode(readJson<T>(file, options)))
   }
 }
 import { onNode, readJsonPromise } from edge
