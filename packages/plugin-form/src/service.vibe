@@ -25,6 +25,7 @@ export error MissingFormIdentity { field: "owner" | "session" }
 export error MismatchedFormOwner { sessionId: string }
 export error FormStorageUnavailable { reason: string; cause?: unknown }
 export error FormCallbackInvalid { reason: string }
+export error FormDefinitionExists { formId: string }
 
 export interface FormReference {
   readonly ownerId: string
@@ -248,6 +249,15 @@ export class FormService extends Service {
 
   effect registerDefinitionEffect(input: FormDefinitionInput) {
     const resolved = try resolveFormDefinition(input)
+    const existing = this.definitions.get(resolved.formId)
+    if (existing !== undefined) {
+      const same = existing.title === resolved.title
+        && existing.description === resolved.description
+        && existing.ttlMs === resolved.ttlMs
+        && JSON.stringify(existing.fields) === JSON.stringify(resolved.fields)
+      if (!same) throw new FormDefinitionExists({ formId: resolved.formId })
+      return existing
+    }
     this.definitions.set(resolved.formId, resolved)
     return resolved
   }
