@@ -181,3 +181,35 @@ it.effect(`iOS Family Controls requires opaque picker tokens and refuses package
     deniedRefused: "refused",
   })
 })
+
+it.effect(`An active block whose end the bridge cannot name stays active and keeps its early-unblock lock (spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval")`, effect () => {
+  const { port } = createFakeAppBlocker(buildAppBlockerStatus({
+    status: "active",
+    active: true,
+    blockedCount: 1,
+    blockedPackageNames: ["com.example.social"],
+    endsAt: "not-a-date",
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: false,
+      requiresFamilyControls: false,
+      requiresUsageAccess: true,
+      requiresOverlay: true,
+    },
+  }))
+
+  const status = try getStatus(port)
+  const earlyUnblockRefused = unblockApps(port) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+
+  try checkEqual({
+    active: status.active,
+    status: status.status,
+    earlyUnblockRefused,
+  }, {
+    active: true,
+    status: "active",
+    earlyUnblockRefused: "refused",
+  })
+})
