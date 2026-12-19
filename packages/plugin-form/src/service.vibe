@@ -324,7 +324,7 @@ export class FormService extends Service {
 
   effect getActiveSessionEffect(ownerId: string): (FormSessionRecord | undefined)!FormStorageUnavailable {
     const sessions = try this.listSessionsEffect(ownerId)
-    return sessions.find((record) => record.session.formPhase === "WorkingForm")
+    return sessions.findLast((record) => record.session.formPhase === "WorkingForm")
   }
 
   getActiveSession(ownerId: string): Promise<FormSessionRecord | undefined> {
