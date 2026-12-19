@@ -17,6 +17,6 @@ const RESERVED_NON_TOOL_ACTION_NAMES: ReadonlySet<string> = new Set([
 
 export function isReservedNonToolActionName(name: string): boolean {
   return RESERVED_NON_TOOL_ACTION_NAMES.has(
-    name.toUpperCase().replace(/_/g, ""),
+    name.toUpperCase().replace(/[\s_-]+/g, ""),
   )
 }
