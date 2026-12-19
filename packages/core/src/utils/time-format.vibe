@@ -33,7 +33,12 @@ function describeRelativeTime(
     if (hours < 24) {
       return tense(`${hours} hour${hours !== 1 ? "s" : ""}`)
     }
-    return tense(`${days} day${days !== 1 ? "s" : ""}`)
+    if (days < 365) return tense(`${days} day${days !== 1 ? "s" : ""}`)
+    return new Date(time).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    })
   }
   if (minutes < 60) {
     return tense(`${minutes}m`)
@@ -51,6 +56,7 @@ function describeRelativeTime(
   return new Date(time).toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
+    year: "numeric",
   })
 }
 
