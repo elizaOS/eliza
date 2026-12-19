@@ -76,9 +76,7 @@ const VALID_ENCODINGS: ReadonlySet<string> = new Set([
 function isO200kModel(modelName: string): boolean {
   const normalized = modelName.trim().toLowerCase()
   return (
-    normalized.includes("4o")
-    || normalized.includes("gpt-5")
-    || normalized.includes("gpt-4.1")
+    /(?:^|[/:_-])(?:chatgpt-4o|gpt-4o|gpt-5|gpt-4\.1)(?:$|[/:_-]|\.\d)/.test(normalized)
     || /(?:^|[/:_-])o[134](?:$|[/:_-])/.test(normalized)
   )
 }
