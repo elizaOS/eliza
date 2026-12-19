@@ -314,8 +314,8 @@ function parseExplore(raw: unknown, field: string, source: string): OwnerExplore
   }
   if (raw.readyPath !== undefined) {
     const readyPath = parseNonEmptyString(raw.readyPath, `${field}.readyPath`, source);
-    if (!readyPath.startsWith("/") || readyPath.includes("\0")) {
-      throw new Error(`${source}: ${field}.readyPath must start with "/"`);
+    if (!readyPath.startsWith("/") || readyPath.startsWith("//") || /[\\\s\0]/.test(readyPath)) {
+      throw new Error(`${source}: ${field}.readyPath must be a path on the served origin, starting with a single "/"`);
     }
     explore.readyPath = readyPath;
   }
