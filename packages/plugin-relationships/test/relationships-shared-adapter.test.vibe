@@ -1,0 +1,31 @@
+// spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"
+import { assert, it } from "@effect/vitest"
+import {
+  makeDatabaseGraphStore,
+  type GraphCacheAdapter,
+} from "../src/index.vibe"
+
+it.effect(`Serialize concurrent mutations from two database stores sharing one adapter so neither update is lost (spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges")`, effect () => {
+  const backing = new Map<string, unknown>()
+  const adapter: GraphCacheAdapter = {
+    getCaches: async <T,>(keys: string[]) => {
+      await Promise.resolve()
+      return new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))
+    },
+    setCaches: <T,>(entries: Array<{ key: string; value: T }>) => {
+      entries.forEach(({ key, value }) => backing.set(key, value))
+      return Promise.resolve(true)
+    },
+  }
+  const first = makeDatabaseGraphStore(adapter, "test:graph-shared-adapter")
+  const second = makeDatabaseGraphStore(adapter, "test:graph-shared-adapter")
+  try Effect.all([
+    first.mutate({ type: "addEntity", space: "owner", entityId: "ada", entityName: "Ada" }),
+    second.mutate({ type: "addEntity", space: "owner", entityId: "grace", entityName: "Grace" }),
+  ], { concurrency: "unbounded" })
+  const snap = try second.snapshot("owner")
+  try Effect.try(() => {
+    assert.deepStrictEqual(snap.entities.map((entity) => entity.entityId).sort(), ["ada", "grace"])
+    assert.strictEqual(snap.revision, 2)
+  })
+})
