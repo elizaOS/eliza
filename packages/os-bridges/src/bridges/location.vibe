@@ -66,7 +66,7 @@ effect function currentPosition(name: string, plugin: LocationPlugin, options: L
   const fix: FixFacts = {
     access,
     hasCached: position.cached,
-    cachedAgeMs: position.cached ? Math.max(0, now - position.coords.timestamp) : 0,
+    cachedAgeMs: position.cached ? now - position.coords.timestamp : 0,
     fixAvailable: !position.cached,
     fixWithinMs: 0,
   }
