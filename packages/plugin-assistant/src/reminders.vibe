@@ -648,6 +648,11 @@ function parameters(options: unknown): Readonly<Record<string, unknown>> {
   return typeof found === "object" && found !== null ? found as Record<string, unknown> : {}
 }
 
+/** The reminder op its case and padding name: Create and a padded list run as create and list. */
+export function normalizeReminderOp(op: unknown): unknown {
+  return typeof op === "string" ? op.trim().toLowerCase() : op
+}
+
 export const ownerRemindersAction: Action = {
   name: saveAction,
   description: "Follow-up nudges that escalate until acknowledged, in quiet hours or on an interval (re-checked against owner message). A plain reminder the owner asks for ('remind me to call mom at 6pm') goes to REMINDERS_MANAGE when it is offered, never here. create: one-off, date ('by the 20th'=that day), repeat/interval (re-call if answering missing time); retract undoes just-saved (call before create if replacing); skip skips 1 repeat.",
@@ -674,7 +679,7 @@ export const ownerRemindersAction: Action = {
   handler: async (runtime: IAgentRuntime, message, _state, options) => {
     const given = parameters(options)
     const request = requestOf(message)
-    switch (given.op) {
+    switch (normalizeReminderOp(given.op)) {
       case "retract": return onAgent(runtime, retractRecentSave(request, given.target))
       case "create": return reminderReply(await onAgent(runtime, createReminder({ ...request, plan: given.plan })))
       case "list": return onAgent(runtime, listReminders())
@@ -686,7 +691,8 @@ export const ownerRemindersAction: Action = {
         return onAgent(runtime, escalateReminder({ op: "escalate", ...asked }, request.messageId))
       }
       default: {
-        const { op, target, minutes, until } = given
+        const { target, minutes, until } = given
+        const op = normalizeReminderOp(given.op)
         return onAgent(runtime, answerReminder({ op, target, ...(minutes === undefined || minutes === null ? {} : { minutes }), ...(until === undefined || until === null ? {} : { until }) }, request.messageId))
       }
     }
