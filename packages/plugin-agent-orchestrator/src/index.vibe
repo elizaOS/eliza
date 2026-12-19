@@ -320,7 +320,14 @@ export function createAgentOrchestratorPlugin(opts?: {
       runtimeCleanups.set(runtime, cleanups)
     },
     dispose: async (runtime: IAgentRuntime) => {
-      for (const fn of runtimeCleanups.get(runtime) ?? []) fn()
+      const failures: unknown[] = []
+      for (const fn of runtimeCleanups.get(runtime) ?? []) {
+        try {
+          fn()
+        } catch (error) {
+          failures.push(error)
+        }
+      }
       runtimeCleanups.delete(runtime)
       const stoppableKeys = [
         ACP_SUBPROCESS_SERVICE_TYPE,
@@ -338,7 +345,6 @@ export function createAgentOrchestratorPlugin(opts?: {
             typeof svc === "object" && svc !== null && typeof (svc as { readonly stop?: unknown }).stop === "function",
         ),
       )
-      const failures: unknown[] = []
       for (const key of stoppableKeys) {
         const svc = serviceOf(runtime, key)
         if (!svc) continue
@@ -349,7 +355,7 @@ export function createAgentOrchestratorPlugin(opts?: {
         }
       }
       if (failures.length === 1) throw failures[0]
-      if (failures.length > 1) throw new AggregateError(failures, "Multiple orchestrator services failed to stop")
+      if (failures.length > 1) throw new AggregateError(failures, "Multiple orchestrator cleanups or services failed during dispose")
     },
     autoEnable: {
       envKeys: ["ELIZA_ACP_DEFAULT_AGENT", "ELIZA_PI_AGENT_ACP_COMMAND", "CEREBRAS_API_KEY"],
