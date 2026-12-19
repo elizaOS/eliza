@@ -491,7 +491,7 @@ export effect function assertSafeGitRef(ref: string): string!UnsafeGitRefError {
     || trimmed.includes("@{")
     || hasControlChar(trimmed)
     || /[\s~^:?*[\]\\]/u.test(trimmed)
-    || trimmed.endsWith(".lock")
+    || trimmed.split("/").some((component) => component.endsWith(".lock"))
     || trimmed.endsWith("/")
     || trimmed.endsWith(".")
   ) {
