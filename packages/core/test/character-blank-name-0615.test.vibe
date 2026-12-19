@@ -1,0 +1,9 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { mergeCharacterDefaults } from "../src/character.vibe"
+
+it("names a character whose name is only padding as unnamed", () => {
+  assert.strictEqual(mergeCharacterDefaults({ name: "   " }).name, "Unnamed Character")
+  assert.strictEqual(mergeCharacterDefaults({ name: "  Ada  " }).name, "Ada")
+  assert.strictEqual(mergeCharacterDefaults({}).name, "Unnamed Character")
+})
