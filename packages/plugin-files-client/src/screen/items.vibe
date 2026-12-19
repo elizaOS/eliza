@@ -4,10 +4,13 @@ import { DOCUMENT_MIME_TYPES } from "../storage/model.vibe"
 import type { Kind } from "../../gen/files__screen__shared.effect.vibe"
 import type { Kind as PreviewKind } from "../../gen/files__screen__preview.effect.vibe"
 
-const collator = new Intl.Collator()
+const collator = new Intl.Collator(undefined, { numeric: true })
+
+const foldName = (value: string): string =>
+  value.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase()
 
 export function nameContains(name: string, text: string): boolean {
-  return name.toLocaleLowerCase().includes(text.toLocaleLowerCase())
+  return foldName(name).includes(foldName(text))
 }
 
 export function compareFileNames(first: string, second: string): number {
