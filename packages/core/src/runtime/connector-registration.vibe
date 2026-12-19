@@ -1,4 +1,7 @@
-// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/concurrentConnectors.md, "Shared descriptors expose distinct capabilities to independent calls"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import type { Metadata } from "../types/primitives.vibe"
 import type {
   ConnectorAccountRef,
   ConnectorContentShaping,
@@ -8,63 +11,232 @@ import type {
   PostConnectorMetadata,
 } from "../types/runtime.vibe"
 
+const CONNECTOR_ACCOUNT_KEY_SEPARATOR = "\u0000"
+const MAX_CLONE_DEPTH = 16
+const MAX_CLONE_NODES = 1024
+
+function safeSync<T>(fn: () => T): { ok: true; value: T } | { ok: false } {
+  const exit = Effect.runSyncExit(Effect.sync(fn))
+  return Exit.isSuccess(exit) ? { ok: true, value: exit.value } : { ok: false }
+}
+
+function isArraySafe(value: unknown): value is readonly unknown[] {
+  const check = safeSync(() => Array.isArray(value))
+  return check.ok && check.value
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false
+  if (isArraySafe(value)) return false
+  return safeSync(() => Object.getPrototypeOf(value)).ok
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") return false
+  if (isArraySafe(value)) return false
+  const protoRes = safeSync(() => Object.getPrototypeOf(value))
+  if (!protoRes.ok) return false
+  return protoRes.value === Object.prototype || protoRes.value === null
+}
+
+function trimmedString(value: unknown): string | undefined {
+  return (typeof value === "string" && value.trim()) || undefined
+}
+
+function safeArrayCopy<T>(value: unknown, fallback: T[]): T[] {
+  if (!isArraySafe(value)) return fallback
+  const arr = value as readonly T[]
+  const lenRes = safeSync(() => arr.length)
+  if (!lenRes.ok || typeof lenRes.value !== "number") return fallback
+  const limit = Math.min(lenRes.value, MAX_CLONE_NODES)
+  const out: T[] = []
+  for (let i = 0; i < limit; i += 1) {
+    const itemRes = safeSync(() => arr[i])
+    if (itemRes.ok) out.push(itemRes.value)
+  }
+  return out
+}
+
+function copyOwnShallow(source: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  const keysRes = safeSync(() => Object.keys(source))
+  if (!keysRes.ok) return out
+  const limit = Math.min(keysRes.value.length, MAX_CLONE_NODES)
+  for (let i = 0; i < limit; i += 1) {
+    const key = keysRes.value[i]
+    const valRes = safeSync(() => source[key])
+    if (!valRes.ok) continue
+    Object.defineProperty(out, key, {
+      value: valRes.value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  return out
+}
+
+function cloneDataValue(
+  value: unknown,
+  depth: number,
+  budget: { nodes: number },
+  active: WeakSet<object>,
+): unknown {
+  if (budget.nodes <= 0) return undefined
+  budget.nodes -= 1
+  if (value === null || typeof value !== "object") return value
+  if (depth >= MAX_CLONE_DEPTH) return undefined
+  const activeCheck = safeSync(() => active.has(value))
+  if (!activeCheck.ok || activeCheck.value) return undefined
+
+  if (isArraySafe(value)) {
+    const lenRes = safeSync(() => value.length)
+    if (!lenRes.ok || typeof lenRes.value !== "number") return []
+    const addRes = safeSync(() => active.add(value))
+    if (!addRes.ok) return []
+    const out: unknown[] = []
+    for (let i = 0; i < lenRes.value && budget.nodes > 0; i += 1) {
+      const itemRes = safeSync(() => value[i])
+      if (itemRes.ok) {
+        out.push(cloneDataValue(itemRes.value, depth + 1, budget, active))
+      } else {
+        budget.nodes -= 1
+      }
+    }
+    safeSync(() => active.delete(value))
+    return out
+  }
+
+  if (!isPlainRecord(value)) return value
+
+  const keysRes = safeSync(() => Object.keys(value))
+  if (!keysRes.ok) return {}
+  const addRes = safeSync(() => active.add(value))
+  if (!addRes.ok) return {}
+  const out: Record<string, unknown> = {}
+  for (const key of keysRes.value) {
+    if (budget.nodes <= 0) break
+    const propRes = safeSync(() => value[key])
+    if (!propRes.ok) {
+      budget.nodes -= 1
+      continue
+    }
+    const cloned = cloneDataValue(propRes.value, depth + 1, budget, active)
+    Object.defineProperty(out, key, {
+      value: cloned,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  safeSync(() => active.delete(value))
+  return out
+}
+
+function cloneRecord<T extends Record<string, unknown>>(value: unknown): T | undefined {
+  if (!isPlainRecord(value)) return undefined
+  const cloned = cloneDataValue(value, 0, { nodes: MAX_CLONE_NODES }, new WeakSet<object>())
+  return isPlainRecord(cloned) ? (cloned as T) : undefined
+}
+
 function labelFromMessageConnectorSource(source: string): string {
-  const label = source
+  const safeSource = typeof source === "string" ? source : ""
+  const label = safeSource
     .replace(/[_-]+/g, " ")
     .trim()
     .replace(/\b\w/g, (char) => char.toUpperCase())
   return label || "Message Connector"
 }
 
-const CONNECTOR_ACCOUNT_KEY_SEPARATOR = "\u0000"
-
 export function normalizeConnectorAccountId(
   accountId: unknown,
 ): string | undefined {
-  return (typeof accountId === "string" && accountId.trim()) || undefined
+  return trimmedString(accountId)
 }
 
 export function connectorRouteKey(source: string, accountId?: string): string {
-  return accountId
-    ? `${source}${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${accountId}`
+  const normalizedAccountId = normalizeConnectorAccountId(accountId)
+  return normalizedAccountId
+    ? `${source}${CONNECTOR_ACCOUNT_KEY_SEPARATOR}${normalizedAccountId}`
     : source
 }
 
 export function connectorKeySource(key: string): string {
+  if (typeof key !== "string") return ""
   const separator = key.indexOf(CONNECTOR_ACCOUNT_KEY_SEPARATOR)
   return separator === -1 ? key : key.slice(0, separator)
 }
 
 function cloneContentShaping(
-  shaping: ConnectorContentShaping,
-): ConnectorContentShaping {
+  shaping: unknown,
+): ConnectorContentShaping | undefined {
+  if (!isObjectRecord(shaping)) return undefined
+  const base = copyOwnShallow(shaping)
+  const postProcessRes = safeSync(() => shaping.postProcess)
+  const constraintsRes = safeSync(() => shaping.constraints)
+  const postProcess = postProcessRes.ok && typeof postProcessRes.value === "function"
+    ? (postProcessRes.value as ConnectorContentShaping["postProcess"])
+    : undefined
+  const constraints = constraintsRes.ok
+    ? cloneRecord<NonNullable<ConnectorContentShaping["constraints"]>>(constraintsRes.value)
+    : undefined
   return {
-    ...shaping,
-    constraints: shaping.constraints ? { ...shaping.constraints } : undefined,
+    ...(base as ConnectorContentShaping),
+    postProcess,
+    constraints,
   }
 }
 
+function cloneAccountCapabilities(
+  capabilities: unknown,
+): ConnectorAccountRef["capabilities"] {
+  if (!isArraySafe(capabilities)) return undefined
+  const rawList = safeArrayCopy<unknown>(capabilities, [])
+  const out: NonNullable<ConnectorAccountRef["capabilities"]> = []
+  for (const capability of rawList) {
+    if (!isObjectRecord(capability)) continue
+    const base = copyOwnShallow(capability)
+    const targetKindsRes = safeSync(() => capability.targetKinds)
+    const scopesRes = safeSync(() => capability.scopes)
+    const metaRes = safeSync(() => capability.metadata)
+    out.push({
+      ...(base as unknown as NonNullable<ConnectorAccountRef["capabilities"]>[number]),
+      targetKinds: targetKindsRes.ok && isArraySafe(targetKindsRes.value)
+        ? safeArrayCopy(targetKindsRes.value, [])
+        : undefined,
+      scopes: scopesRes.ok && isArraySafe(scopesRes.value)
+        ? safeArrayCopy(scopesRes.value, [])
+        : undefined,
+      metadata: metaRes.ok ? cloneRecord<Metadata>(metaRes.value) : undefined,
+    })
+  }
+  return out
+}
+
 function cloneConnectorAccountRef(
-  account: ConnectorAccountRef,
+  account: unknown,
   source: string,
-): ConnectorAccountRef {
+): ConnectorAccountRef | undefined {
+  if (!isObjectRecord(account)) return undefined
+  const base = copyOwnShallow(account)
+  const accountSourceRes = safeSync(() => account.source)
+  const accountIdRes = safeSync(() => account.accountId)
+  const purposeRes = safeSync(() => account.purpose)
+  const capabilitiesRes = safeSync(() => account.capabilities)
+  const metadataRes = safeSync(() => account.metadata)
+  const purposeVal = purposeRes.ok ? purposeRes.value : undefined
+  const clonedPurpose = isArraySafe(purposeVal)
+    ? (safeArrayCopy(purposeVal, []) as ConnectorAccountRef["purpose"])
+    : (purposeVal as ConnectorAccountRef["purpose"])
   return {
-    ...account,
-    source: account.source || source,
-    accountId: normalizeConnectorAccountId(account.accountId),
-    capabilities: account.capabilities
-      ? account.capabilities.map((capability) => ({
-        ...capability,
-        targetKinds: capability.targetKinds
-          ? [...capability.targetKinds]
-          : undefined,
-        scopes: capability.scopes ? [...capability.scopes] : undefined,
-        metadata: capability.metadata
-          ? { ...capability.metadata }
-          : undefined,
-      }))
+    ...(base as unknown as ConnectorAccountRef),
+    source: (accountSourceRes.ok && trimmedString(accountSourceRes.value)) || source,
+    accountId: accountIdRes.ok ? normalizeConnectorAccountId(accountIdRes.value) : undefined,
+    ...(purposeVal !== undefined ? { purpose: clonedPurpose } : {}),
+    capabilities: capabilitiesRes.ok
+      ? cloneAccountCapabilities(capabilitiesRes.value)
       : undefined,
-    metadata: account.metadata ? { ...account.metadata } : undefined,
+    metadata: metadataRes.ok ? cloneRecord<Metadata>(metadataRes.value) : undefined,
   }
 }
 
@@ -73,19 +245,30 @@ function normalizeConnectorAccountRef(
   account?: ConnectorAccountRef,
   accountId?: string,
 ): ConnectorAccountRef | undefined {
+  const safeAccount = isObjectRecord(account) ? account : undefined
+  const accountIdFromRef = safeAccount
+    ? safeSync(() => safeAccount.accountId)
+    : ({ ok: false } as const)
   const normalizedAccountId = normalizeConnectorAccountId(accountId)
-    ?? normalizeConnectorAccountId(account?.accountId)
-  if (!account && !normalizedAccountId) {
+    ?? (accountIdFromRef.ok ? normalizeConnectorAccountId(accountIdFromRef.value) : undefined)
+  if (!safeAccount && !normalizedAccountId) {
     return undefined
   }
-  return cloneConnectorAccountRef(
-    {
-      ...account,
-      source: account?.source?.trim() || source,
+  const cloned = safeAccount
+    ? cloneConnectorAccountRef(safeAccount, source)
+    : undefined
+  if (!cloned) {
+    return {
+      source,
       accountId: normalizedAccountId,
-    },
-    source,
-  )
+      capabilities: undefined,
+      metadata: undefined,
+    }
+  }
+  return {
+    ...cloned,
+    accountId: normalizedAccountId,
+  }
 }
 
 type ConnectorCore = Pick<
@@ -94,6 +277,7 @@ type ConnectorCore = Pick<
 >
 
 const MESSAGE_CONNECTOR_HANDLERS = [
+  "resolveInteractionProfile",
   "resolveTargets",
   "resolveIdentityClaimTarget",
   "listRecentTargets",
@@ -124,26 +308,43 @@ const POST_CONNECTOR_HANDLERS = [
   "searchPosts",
 ] as const satisfies readonly (keyof PostConnector)[]
 
-function presentFields<T, K extends keyof T>(source: T, keys: readonly K[]): Partial<Pick<T, K>> {
+function presentFields<T extends object, K extends keyof T>(
+  source: T,
+  keys: readonly K[],
+): Partial<Pick<T, K>> {
   const picked: Partial<Pick<T, K>> = {}
+  if (!isObjectRecord(source)) return picked
   for (const key of keys) {
-    if (source[key]) picked[key] = source[key]
+    const ownRes = safeSync(() => Object.prototype.hasOwnProperty.call(source, key))
+    if (!ownRes.ok || !ownRes.value) continue
+    const valRes = safeSync(() => source[key])
+    if (valRes.ok && typeof valRes.value === "function") {
+      picked[key] = valRes.value
+    }
   }
   return picked
 }
 
 function cloneConnector<C extends ConnectorCore, K extends object>(connector: C, kindFields: K) {
+  const rawAccountId = safeSync(() => connector.accountId)
+  const rawAccount = safeSync(() => connector.account)
+  const accountObj = rawAccount.ok && isObjectRecord(rawAccount.value) ? rawAccount.value : undefined
+  const refAccountId = accountObj ? safeSync(() => accountObj.accountId) : ({ ok: false } as const)
+  const accountId = (rawAccountId.ok ? normalizeConnectorAccountId(rawAccountId.value) : undefined)
+    ?? (refAccountId.ok ? normalizeConnectorAccountId(refAccountId.value) : undefined)
+  const clonedAccount = accountObj
+    ? cloneConnectorAccountRef(accountObj, connector.source)
+    : undefined
   return {
     ...connector,
-    account: connector.account
-      ? cloneConnectorAccountRef(connector.account, connector.source)
+    accountId,
+    account: clonedAccount
+      ? { ...clonedAccount, accountId }
       : undefined,
     ...kindFields,
-    contexts: [...connector.contexts],
-    metadata: connector.metadata ? { ...connector.metadata } : undefined,
-    contentShaping: connector.contentShaping
-      ? cloneContentShaping(connector.contentShaping)
-      : undefined,
+    contexts: safeArrayCopy(connector.contexts, []),
+    metadata: cloneRecord<Metadata>(connector.metadata),
+    contentShaping: cloneContentShaping(connector.contentShaping),
   }
 }
 
@@ -151,13 +352,15 @@ export function cloneMessageConnector(
   connector: MessageConnector,
 ): MessageConnector {
   return cloneConnector(connector, {
-    capabilities: [...connector.capabilities],
-    supportedTargetKinds: [...connector.supportedTargetKinds],
+    capabilities: safeArrayCopy(connector.capabilities, []),
+    supportedTargetKinds: safeArrayCopy(connector.supportedTargetKinds, []),
   })
 }
 
 export function clonePostConnector(connector: PostConnector): PostConnector {
-  return cloneConnector(connector, { capabilities: [...connector.capabilities] })
+  return cloneConnector(connector, {
+    capabilities: safeArrayCopy(connector.capabilities, []),
+  })
 }
 
 function normalizeConnector<K extends object, H extends object>(
@@ -166,20 +369,38 @@ function normalizeConnector<K extends object, H extends object>(
   kindFields: K,
   handlers: H,
 ) {
-  const accountId = normalizeConnectorAccountId(metadata.accountId)
-    ?? normalizeConnectorAccountId(metadata.account?.accountId)
+  const safeMeta = isObjectRecord(metadata) ? (metadata as Partial<ConnectorCore>) : {}
+  const rawAccount = safeSync(() => safeMeta.account)
+  const safeAccount = rawAccount.ok && isObjectRecord(rawAccount.value)
+    ? (rawAccount.value as ConnectorAccountRef)
+    : undefined
+  const rawAccountId = safeSync(() => safeMeta.accountId)
+  const rawRefAccountId = safeAccount ? safeSync(() => safeAccount.accountId) : ({ ok: false } as const)
+  const accountId = (rawAccountId.ok ? normalizeConnectorAccountId(rawAccountId.value) : undefined)
+    ?? (rawRefAccountId.ok ? normalizeConnectorAccountId(rawRefAccountId.value) : undefined)
+  const rawLabel = safeSync(() => safeMeta.label)
+  const rawContexts = safeSync(() => safeMeta.contexts)
+  const rawRouting = safeSync(() => safeMeta.accountRouting)
+  const rawDesc = safeSync(() => safeMeta.description)
+  const rawMetaObj = safeSync(() => safeMeta.metadata)
+  const rawShaping = safeSync(() => safeMeta.contentShaping)
+  const clonedMeta = rawMetaObj.ok ? cloneRecord<Metadata>(rawMetaObj.value) : undefined
+  const clonedShaping = rawShaping.ok ? cloneContentShaping(rawShaping.value) : undefined
+  const description = rawDesc.ok && typeof rawDesc.value === "string" && rawDesc.value
+    ? rawDesc.value
+    : undefined
   return {
     source,
     accountId,
-    account: normalizeConnectorAccountRef(source, metadata.account, accountId),
-    label: metadata.label?.trim() || labelFromMessageConnectorSource(source),
+    account: normalizeConnectorAccountRef(source, safeAccount, accountId),
+    label: (rawLabel.ok && trimmedString(rawLabel.value)) || labelFromMessageConnectorSource(source),
     ...kindFields,
-    contexts: metadata.contexts ? [...metadata.contexts] : [],
-    ...(metadata.accountRouting === "connector" && !accountId && { accountRouting: metadata.accountRouting }),
-    ...(metadata.description && { description: metadata.description }),
-    ...(metadata.metadata && { metadata: { ...metadata.metadata } }),
+    contexts: rawContexts.ok ? safeArrayCopy<ConnectorCore["contexts"][number]>(rawContexts.value, []) : [],
+    ...(rawRouting.ok && rawRouting.value === "connector" && !accountId && { accountRouting: rawRouting.value }),
+    ...(description && { description }),
+    ...(clonedMeta && { metadata: clonedMeta }),
     ...handlers,
-    ...(metadata.contentShaping && { contentShaping: cloneContentShaping(metadata.contentShaping) }),
+    ...(clonedShaping && { contentShaping: clonedShaping }),
   }
 }
 
@@ -187,18 +408,21 @@ export function normalizeMessageConnector(
   source: string,
   metadata: MessageConnectorMetadata = {},
 ): MessageConnector {
+  const safeMeta = isObjectRecord(metadata) ? (metadata as MessageConnectorMetadata) : {}
+  const capsRes = safeSync(() => safeMeta.capabilities)
+  const kindsRes = safeSync(() => safeMeta.supportedTargetKinds)
   return normalizeConnector(
     source,
-    metadata,
+    safeMeta,
     {
-      capabilities: metadata.capabilities
-        ? [...metadata.capabilities]
+      capabilities: capsRes.ok && isArraySafe(capsRes.value)
+        ? safeArrayCopy<MessageConnector["capabilities"][number]>(capsRes.value, [])
         : ["send_message"],
-      supportedTargetKinds: metadata.supportedTargetKinds
-        ? [...metadata.supportedTargetKinds]
+      supportedTargetKinds: kindsRes.ok && isArraySafe(kindsRes.value)
+        ? safeArrayCopy<MessageConnector["supportedTargetKinds"][number]>(kindsRes.value, [])
         : [],
     },
-    presentFields(metadata, MESSAGE_CONNECTOR_HANDLERS),
+    presentFields(safeMeta, MESSAGE_CONNECTOR_HANDLERS),
   )
 }
 
@@ -206,10 +430,16 @@ export function normalizePostConnector(
   source: string,
   metadata: PostConnectorMetadata = {},
 ): PostConnector {
+  const safeMeta = isObjectRecord(metadata) ? (metadata as PostConnectorMetadata) : {}
+  const capsRes = safeSync(() => safeMeta.capabilities)
   return normalizeConnector(
     source,
-    metadata,
-    { capabilities: metadata.capabilities ? [...metadata.capabilities] : ["post"] },
-    presentFields(metadata, POST_CONNECTOR_HANDLERS),
+    safeMeta,
+    {
+      capabilities: capsRes.ok && isArraySafe(capsRes.value)
+        ? safeArrayCopy<PostConnector["capabilities"][number]>(capsRes.value, [])
+        : ["post"],
+    },
+    presentFields(safeMeta, POST_CONNECTOR_HANDLERS),
   )
 }
