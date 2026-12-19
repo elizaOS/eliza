@@ -146,6 +146,18 @@ it.effect(`Attach inspector routes onto trajectoryLoggerPlugin and drive RUN_STA
     assert.strictEqual(service.getTrajectory(runIdTimeout)?.status, "timeout")
     assert.strictEqual(service.getTrajectory(runIdTimeout)?.errored, true)
 
+    const runIdCancelled = "00000000-0000-4000-8000-000000000104" as UUID
+    const runIdDenied = "00000000-0000-4000-8000-000000000105" as UUID
+    const runIdFailed = "00000000-0000-4000-8000-000000000106" as UUID
+    for (const [runId, status] of [[runIdCancelled, "cancelled"], [runIdDenied, "denied"], [runIdFailed, "failed"]] as const) {
+      await runStarted!({ runtime, source: "task", runId, messageId: msgId, roomId, entityId, startTime: 2600, status: "started" })
+      await runEnded!({ runtime, source: "task", runId, messageId: msgId, roomId, entityId, startTime: 2600, endTime: 2700, duration: 100, status })
+    }
+    assert.strictEqual(service.getTrajectory(runIdCancelled)?.status, "terminated")
+    assert.strictEqual(service.getTrajectory(runIdDenied)?.status, "terminated")
+    assert.strictEqual(service.getTrajectory(runIdFailed)?.status, "error")
+    assert.strictEqual(service.getTrajectory(runIdFailed)?.errored, true)
+
     await service.stop()
     await runtime.stop()
   })
