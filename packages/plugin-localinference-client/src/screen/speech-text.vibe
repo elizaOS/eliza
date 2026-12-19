@@ -43,10 +43,10 @@ module pure {
     return names.flatMap((name) => (name.length > 3 ? [name, name.slice(0, 3)] : [name])).flatMap((name) => [name, name.toUpperCase()]).join("|")
   }
 
-  const weekdayNames = namesPattern(weekdays)
-  const monthNames = `${namesPattern(months)}|Sept|SEPT`
+  const weekdayNames = `${namesPattern(weekdays)}|${weekdays.map((name) => name.toLowerCase()).join("|")}|Tues|TUES|tues|Weds|WEDS|weds|Thurs|THURS|thurs`
+  const monthNames = `${namesPattern(months)}|Sept|SEPT|january|jan|february|feb|april|apr|june|jun|july|jul|august|aug|september|sep|sept|october|oct|november|nov|december|dec`
   const namedDate = new RegExp(
-    String.raw`\b(?:(${weekdayNames})\.?,?[ \t]+)?(${monthNames})\.?[ \t]+(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?![\p{L}\d/-]|[.:]\d)`,
+    String.raw`\b(?:(${weekdayNames})\.?,?[ \t]+)?(${monthNames})\.?[ \t]+(0?[1-9]|[12]\d|3[01])(?:[sS][tT]|[nN][dD]|[rR][dD]|[tT][hH])?(?![\p{L}\d/-]|[.:]\d)`,
     "gu",
   )
   const clock = String.raw`(?:0?[1-9]|1[0-2])(?::[0-5]\d)?`
@@ -128,7 +128,7 @@ module pure {
   export function spokenForm(sentence: string): string {
     return sentence
       .replace(namedDate, (_, day: string | undefined, month: string, date: string) => {
-        const fullDay = day === undefined ? undefined : weekdays.find((name) => name.toLowerCase().startsWith(day.toLowerCase()))
+        const fullDay = day === undefined ? undefined : weekdays.find((name) => name.toLowerCase().startsWith(day.toLowerCase().replace(/s$/, "")))
         const fullMonth = months.find((name) => name.toLowerCase().startsWith(month.toLowerCase())) ?? month
         return `${fullDay === undefined ? "" : `${fullDay}, `}${fullMonth} ${ordinals[Number(date)] ?? date}`
       })

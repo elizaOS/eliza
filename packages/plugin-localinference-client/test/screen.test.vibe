@@ -118,6 +118,10 @@ it.effect(`A streamed reply is said a sentence at a time, with dates, times, ran
   ]))
   const rest = takeCompleteSentences(`${speakableText(streamed, true).slice(said.consumed)}05.`, true)
   try Effect.try(() => assert.deepStrictEqual(rest.ready.map(spokenForm), ["Next, Dr. Lee at nine oh five."]))
+  try Effect.try(() => assert.deepStrictEqual(
+    ["Tues, Nov 24", "Thurs, nov 26", "Weds, november 25", "monday, november 23", "Nov 23RD", "march 5 miles", "may 5 people"].map(spokenForm),
+    ["Tuesday, November twenty-fourth", "Thursday, November twenty-sixth", "Wednesday, November twenty-fifth", "Monday, November twenty-third", "November twenty-third", "march 5 miles", "may 5 people"],
+  ))
   const dotted = takeCompleteSentences("J. K. Rowling wrote it. The U.S. economy grew. Done.", false)
   try Effect.try(() => assert.deepStrictEqual(dotted.ready, [
     "J. K. Rowling wrote it.",
