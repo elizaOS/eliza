@@ -194,9 +194,9 @@ export function extractBotCommands(infos: readonly tl.TypeBotInfo[]): readonly T
   for (const info of infos) {
     if (info.commands === undefined) continue
     for (const item of info.commands) {
-      const command = item.command.trim().replace(/^\/+/, "")
-      if (command === "") continue
-      const key = command.toLowerCase()
+      const command = item.command.trim().replace(/^\/+/, "").toLowerCase()
+      if (!/^[a-z0-9_]{1,32}$/.test(command)) continue
+      const key = command
       if (seen.has(key)) continue
       seen.add(key)
       commands.push({ command, description: item.description.trim() })
