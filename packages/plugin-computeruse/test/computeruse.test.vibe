@@ -10,6 +10,7 @@ import {
   buildApprovalPromptContent,
   Brain,
   ComputerOperationRefused,
+  ComputerUseSessionManager,
   ComputerUseService,
   OcrCoordinateGroundingActor,
   QEMUBackend,
@@ -954,4 +955,19 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       })
     },
   )
+})
+
+describe('bounded retained sessions (spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations")', () => {
+  it('refuses new sessions at the limit, evicts closed ones oldest-first, and does not grow on unknown stepMachine ids', () => {
+    const manager = new ComputerUseSessionManager({ maxSessions: 2 })
+    const first = manager.create({ target: { kind: "host" } })
+    const second = manager.create({ target: { kind: "host" } })
+    assert.throws(() => manager.create({ target: { kind: "host" } }))
+    assert.strictEqual(manager.stepMachine("never-seen", { type: "renewLease" }).accepted, false)
+    assert.strictEqual(manager.list().length, 2)
+    manager.close(first.id)
+    const third = manager.create({ target: { kind: "host" } })
+    assert.deepStrictEqual(manager.list().map((s) => s.id).sort(), [second.id, third.id].sort())
+    assert.strictEqual(manager.get(first.id), undefined)
+  })
 })
