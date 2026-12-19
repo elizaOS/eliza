@@ -724,6 +724,9 @@ function walletOperations(
       const quoteUntil = terms.quoteExpiresAt ?? (now + reviewTtlMs)
       const prepared = try prepareWalletOperationRun(intent, marketQuote, quoteUntil, now)
       if (prepared === undefined) throw new WalletRefused({ reason: "The operation review could not be opened." })
+      for (const [openId, open] of operationReviews) {
+        if (open.run.quoteUntil < now) operationReviews.delete(openId)
+      }
       operationReviews.set(intent.intentId, { net, terms, quoted, run: prepared.run, service })
       return { run: prepared.run, terms, quote: marketQuote, maximumFee: quoted.maximumFee, simulationOk: true, requiresReview: prepared.requiresReview }
     })
