@@ -9,17 +9,18 @@ export interface Shelf<T> {
 
 export function shelf<T>(initial: T): Shelf<T> {
   let current = initial
-  const listeners = new Set<() => void>()
+  const listeners = new Set<{ readonly listener: () => void }>()
   const set = (next: T) => {
     if (Object.is(current, next)) return
     current = next
-    for (const listener of [...listeners]) listener()
+    for (const entry of [...listeners]) entry.listener()
   }
   return {
     snapshot: () => current,
     subscribe: (listener) => {
-      listeners.add(listener)
-      return () => { listeners.delete(listener) }
+      const entry = { listener }
+      listeners.add(entry)
+      return () => { listeners.delete(entry) }
     },
     set,
     update: (change) => set(change(current)),
