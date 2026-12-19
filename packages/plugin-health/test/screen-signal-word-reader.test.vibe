@@ -1,0 +1,100 @@
+// spec/health/index.md, "An inactivity signal does not count as active use"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readScreenAppSignal,
+  readScreenClassification,
+} from "../src/screen-signal-words.vibe"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+describe("One reader for the words a screen event is written with", () => {
+  it("reads a classification label however it is written", () => {
+    assert.strictEqual(readScreenClassification("locked"), "DeviceLocked")
+    assert.strictEqual(readScreenClassification("device_locked"), "DeviceLocked")
+    assert.strictEqual(readScreenClassification("device-locked"), "DeviceLocked")
+    assert.strictEqual(readScreenClassification("deviceLocked"), "DeviceLocked")
+    assert.strictEqual(readScreenClassification("DeviceLocked"), "DeviceLocked")
+    assert.strictEqual(readScreenClassification("lock screen"), "DeviceLocked")
+    assert.strictEqual(readScreenClassification("\"locked\""), "DeviceLocked")
+    assert.strictEqual(readScreenClassification("ｌｏｃｋｅｄ"), "DeviceLocked")
+    assert.strictEqual(readScreenClassification("lock\u200bed"), "DeviceLocked")
+    assert.strictEqual(readScreenClassification("screen_off"), "ScreenBlank")
+    assert.strictEqual(readScreenClassification("screen saver"), "ScreenBlank")
+    assert.strictEqual(readScreenClassification("ScreenBlank"), "ScreenBlank")
+    assert.strictEqual(readScreenClassification("idle"), "InactivityPlaceholder")
+    assert.strictEqual(readScreenClassification("background"), "InactivityPlaceholder")
+    assert.strictEqual(readScreenClassification("InactivityPlaceholder"), "InactivityPlaceholder")
+    assert.strictEqual(readScreenClassification("foreground"), "ForegroundUse")
+    assert.strictEqual(readScreenClassification("active use"), "ForegroundUse")
+    // A word naming the opposite state, or no state, names no signal.
+    assert.strictEqual(readScreenClassification("unlocked"), undefined)
+    assert.strictEqual(readScreenClassification("not-locked"), undefined)
+    assert.strictEqual(readScreenClassification("screen-on"), undefined)
+    assert.strictEqual(readScreenClassification("maybe"), undefined)
+    assert.strictEqual(readScreenClassification(""), undefined)
+    assert.strictEqual(readScreenClassification("\u200b"), undefined)
+    assert.strictEqual(readScreenClassification("constructor"), undefined)
+    assert.strictEqual(readScreenClassification(undefined), undefined)
+  })
+
+  it("reads an app, bundle or process token however it is written", () => {
+    assert.strictEqual(readScreenAppSignal("com.apple.springboard.lockscreen"), "DeviceLocked")
+    assert.strictEqual(readScreenAppSignal("com.android.systemui.keyguard"), "DeviceLocked")
+    assert.strictEqual(readScreenAppSignal("LockApp.exe"), "DeviceLocked")
+    assert.strictEqual(readScreenAppSignal("C:\\Windows\\SystemApps\\LockApp.exe"), "DeviceLocked")
+    assert.strictEqual(readScreenAppSignal("/usr/bin/swaylock"), "DeviceLocked")
+    assert.strictEqual(readScreenAppSignal("lock app"), "DeviceLocked")
+    assert.strictEqual(readScreenAppSignal("\"logonui.exe\""), "DeviceLocked")
+    assert.strictEqual(readScreenAppSignal("org.example.lockscreen"), "DeviceLocked")
+    assert.strictEqual(readScreenAppSignal("com.apple.screensaver.engine"), "ScreenBlank")
+    assert.strictEqual(readScreenAppSignal("scrnsave.scr"), "ScreenBlank")
+    assert.strictEqual(readScreenAppSignal("gnome-screensaver"), "ScreenBlank")
+    assert.strictEqual(readScreenAppSignal("org.example.screensaver"), "ScreenBlank")
+    assert.strictEqual(readScreenAppSignal("com.android.launcher"), "InactivityPlaceholder")
+    assert.strictEqual(readScreenAppSignal("org.example.launcher"), "InactivityPlaceholder")
+    assert.strictEqual(readScreenAppSignal("dwm.exe"), "InactivityPlaceholder")
+    assert.strictEqual(readScreenAppSignal("Desktop Window Manager"), "InactivityPlaceholder")
+    // An ordinary app names no signal, however its name is spelled.
+    assert.strictEqual(readScreenAppSignal("com.example.notes"), undefined)
+    assert.strictEqual(readScreenAppSignal("com.example.locksmith"), undefined)
+    assert.strictEqual(readScreenAppSignal("com.example.idle"), undefined)
+    assert.strictEqual(readScreenAppSignal("notes.exe"), undefined)
+    assert.strictEqual(readScreenAppSignal(""), undefined)
+    assert.strictEqual(readScreenAppSignal("\u200b"), undefined)
+    assert.strictEqual(readScreenAppSignal(undefined), undefined)
+  })
+
+  it("keeps the signal precedence the flags and words already had", () => {
+    assert.strictEqual(
+      classifyScreenSignal({ bundleId: "com.apple.springboard.lockscreen", foreground: true }),
+      "DeviceLocked",
+    )
+    assert.strictEqual(
+      classifyScreenSignal({ classification: "foreground", processName: "/usr/bin/i3lock" }),
+      "DeviceLocked",
+    )
+    assert.strictEqual(
+      classifyScreenSignal({ classification: "deviceLocked", screenOn: false }),
+      "DeviceLocked",
+    )
+    assert.strictEqual(
+      classifyScreenSignal({ classification: "foreground", screenOn: false }),
+      "ScreenBlank",
+    )
+    assert.strictEqual(
+      classifyScreenSignal({ classification: "background", foreground: true }),
+      "InactivityPlaceholder",
+    )
+    assert.strictEqual(
+      classifyScreenSignal({ appId: "com.example.notes", foreground: true }),
+      "ForegroundUse",
+    )
+    assert.strictEqual(
+      classifyScreenSignal({ appId: "com.example.notes" }),
+      "UnconfirmedUse",
+    )
+    assert.strictEqual(
+      classifyScreenSignal({ classification: "unlocked", foreground: true }),
+      "ForegroundUse",
+    )
+  })
+})
