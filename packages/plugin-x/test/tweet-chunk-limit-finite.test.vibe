@@ -1,0 +1,23 @@
+import { assert, describe, it } from "@effect/vitest"
+import { boundedTweetChunkLimit, splitTweetContent } from "../src/limits-and-text.vibe"
+
+describe("boundedTweetChunkLimit", () => {
+  it("falls back on a non-finite chunk limit", () => {
+    assert.strictEqual(boundedTweetChunkLimit(undefined), 280)
+    assert.strictEqual(boundedTweetChunkLimit(100), 100)
+    assert.strictEqual(boundedTweetChunkLimit(100.9), 100)
+    assert.strictEqual(boundedTweetChunkLimit(0), 1)
+    assert.strictEqual(boundedTweetChunkLimit(Number.NaN), 280)
+    assert.strictEqual(boundedTweetChunkLimit(Number.POSITIVE_INFINITY), 280)
+    assert.strictEqual(boundedTweetChunkLimit(Number.NaN, 50), 50)
+  })
+
+  it("still splits when the chunk limit is non-finite", () => {
+    const text = "word ".repeat(100).trim()
+    for (const limit of [Number.NaN, Number.POSITIVE_INFINITY]) {
+      const chunks = splitTweetContent(text, limit)
+      assert.isAbove(chunks.length, 1)
+      for (const chunk of chunks) assert.isAtMost(chunk.length, 280)
+    }
+  })
+})
