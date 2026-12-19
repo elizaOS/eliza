@@ -1687,6 +1687,12 @@ export class ZoomSpeakerAttributor {
   }
 }
 
+function isZoomBotSpeaker(speakerName: string, botName: string): boolean {
+  const self = botName.trim().toLowerCase()
+  const name = speakerName.trim().toLowerCase()
+  return name === self || name.startsWith(`${self} (`) || name.startsWith(`${self},`)
+}
+
 async function snapshotZoomPage(page: PlaywrightPage): Promise<ZoomPageSnapshot> {
   const leaveButtonVisible = await page.locator('button[aria-label="Leave"]').first().isVisible({ timeout: 500 }).catch(() => false)
   const domState = await readZoomDomSnapshot(page)
@@ -1752,7 +1758,7 @@ export function createZoomStrategies(options: { pulseSinkName?: string } = {}): 
           await delayMs(2000, session.signal)
           if (session.signal.aborted) break
           const speakerName = await readZoomActiveSpeaker(page)
-          const isBotTile = Boolean(speakerName && speakerName.toLowerCase().includes(session.config.botName.toLowerCase()))
+          const isBotTile = speakerName !== null && isZoomBotSpeaker(speakerName, session.config.botName)
           attributor.onActiveSpeakerPoll(isBotTile ? null : speakerName)
         }
         return "requested_stop"

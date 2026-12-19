@@ -25,6 +25,7 @@ import {
   concatFloat32,
   createMeetingTranscriptionPipeline,
   createMsTeamsStrategies,
+  createZoomStrategies,
   delayMs,
   DisclosureAuditTracker,
   finishMeeting,
@@ -76,6 +77,7 @@ import {
   startLoopbackZoomServer,
 } from "./support/zoom-server.ts"
 import { fakeMeetStatePage } from "./support/fake-meet-state-page.ts"
+import { recordZoomSpeakers } from "./support/fake-zoom-speaker-page.ts"
 
 const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
 const OWNER_ID = "00000000-0000-4000-8000-000000000002" as UUID
@@ -1148,6 +1150,25 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         assert.strictEqual(lastStatus?.session.participants.find((p) => p.id === "p-1")?.leftAtMs, undefined)
       })
       try Effect.tryPromise(() => service.stop())
+    },
+  )
+
+  it.effect('Name a Zoom active speaker whose name contains the bot name instead of crediting their speech to the previous speaker (spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest")', () =>
+    effect {
+      const notBot = try Effect.tryPromise(() =>
+        recordZoomSpeakers(createZoomStrategies().startRecording, "Eliza", ["Bob", "Elizabeth Park", "Elizabeth Park"]),
+      )
+      try Effect.try(() => assert.strictEqual(notBot.reason, "requested_stop"))
+      try Effect.try(() =>
+        assert.deepStrictEqual(notBot.named, [
+          { key: "zoom-speaker-0", name: "Bob" },
+          { key: "zoom-speaker-1", name: "Elizabeth Park" },
+        ]),
+      )
+      const self = try Effect.tryPromise(() =>
+        recordZoomSpeakers(createZoomStrategies().startRecording, "Eliza", ["Bob", "Eliza (Me)", "Eliza (Me)", "Eliza, Muted", "Eliza, Muted", "Eliza", "Eliza"]),
+      )
+      try Effect.try(() => assert.deepStrictEqual(self.named, [{ key: "zoom-speaker-0", name: "Bob" }]))
     },
   )
 })
