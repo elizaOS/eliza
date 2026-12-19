@@ -36,6 +36,8 @@ export interface ParsedBrowserActivity {
 
 const GAP_ID_PATTERN = /^[0-9a-f-]{36}$/
 
+export const manualActivityEntryLimit = 512
+
 function parseSubmit(raw: unknown): ManualBrowserSubmit {
   const entry = record(raw)
   if (entry === undefined) {
@@ -88,15 +90,17 @@ export function parseBrowserActivity(raw: unknown): ParsedBrowserActivity {
     return { record: invalid, gapIdStrings: [], valid: false }
   }
   const rawEvents = field(obj, "events")
-  const eventsArray = Array.isArray(rawEvents)
+  const eventsListed = Array.isArray(rawEvents)
+  const eventsArray = eventsListed && rawEvents.length <= manualActivityEntryLimit
   const events = eventsArray ? rawEvents.map(parseSubmit) : []
   const rawOverflow = field(obj, "overflow")
   const rawCaptureGap = field(obj, "captureGap")
   const rawGapIds = field(obj, "gapIds")
   const idsPresent = rawGapIds !== undefined
-  const idsArray = !idsPresent || Array.isArray(rawGapIds)
-  const gapIds = Array.isArray(rawGapIds) ? rawGapIds.map(parseGapId) : []
-  const gapIdStrings = Array.isArray(rawGapIds) ? rawGapIds.filter((entry): entry is string => typeof entry === "string") : []
+  const idsListed = Array.isArray(rawGapIds)
+  const idsArray = !idsPresent || (idsListed && rawGapIds.length <= manualActivityEntryLimit)
+  const gapIds = idsArray && idsListed ? rawGapIds.map(parseGapId) : []
+  const gapIdStrings = idsArray && idsListed ? rawGapIds.filter((entry): entry is string => typeof entry === "string") : []
   const parsed: ManualActivityRecord = {
     present: true,
     eventsArray,
