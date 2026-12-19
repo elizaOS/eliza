@@ -18,7 +18,7 @@ module browser {
 }
 import { digestBytes, randomRequestId, utf8 } from browser
 
-const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 
 export effect function sha256Hex(text: string): string!! {
   return try promise(() => digestBytes(utf8(text)))
