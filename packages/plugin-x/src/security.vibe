@@ -375,7 +375,7 @@ export function classifyTwitterError(error: unknown): TwitterError {
   if (error instanceof TwitterError) return error
   const status = extractProviderStatusChain(error)
   const message = error instanceof Error ? error.message : String(error)
-  const code = directErrorCode(error)
+  const code = findInErrorChain(error, directErrorCode)
   if (status === 401 || status === 403 || code === "X_AUTH_REJECTED" || code === "X_AUTH_NOT_INITIALIZED") {
     return new TwitterError({ type: TwitterErrorType.AUTH, message, originalError: error, details: { status, code } })
   }
