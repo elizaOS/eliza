@@ -1,0 +1,17 @@
+// spec/cloud/index.md, "A choice answer names an offered candidate or no match and authorizes no browser action"
+import { assert, describe, it } from "@effect/vitest"
+import { decodeClefResult } from "../src/index.vibe"
+
+describe("Clef choice model", () => {
+  it.live("A choice answer from any model but the fixed Clef model is unavailable (spec/cloud/index.md, \"A choice answer names an offered candidate or no match and authorizes no browser action\")", () => Effect.try(() => {
+    const request = { kind: "choice", goal: "Find the hours", candidates: [{ id: "hours", label: "Opening hours" }] } as const
+    const answer = (model: string) => ({ status: "ok", model, kind: "choice", choice: "hours", confidence: 0.9, probabilities: { hours: 0.9, none: 0.1 } })
+    assert.notEqual(decodeClefResult(request, answer("clef-flash")), undefined)
+    assert.notEqual(decodeClefResult(request, answer("@cf/cloudflare/clef-flash")), undefined)
+    assert.equal(decodeClefResult(request, answer("some-other-model")), undefined)
+    assert.equal(decodeClefResult(request, answer("clef-omni")), undefined)
+    const mode = { kind: "mode", action: "Send the message" } as const
+    assert.notEqual(decodeClefResult(mode, { status: "ok", model: "clef-flash", kind: "mode", suggestedMode: "ask", askProbability: 0.9 }), undefined)
+    assert.equal(decodeClefResult(mode, { status: "ok", model: "some-other-model", kind: "mode", suggestedMode: "ask", askProbability: 0.9 }), undefined)
+  }))
+})
