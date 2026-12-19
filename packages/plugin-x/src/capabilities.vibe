@@ -8,8 +8,10 @@ export function shouldEnableX(ctx: PluginAutoEnableContext): boolean {
   for (const key of ["x", "twitter"] as const) {
     const entry = connectors[key]
     if (!entry || typeof entry !== "object") continue
-    if ((entry as Record<string, unknown>).enabled === false) continue
-    return true
+    const enabled = (entry as Record<string, unknown>).enabled
+    if (enabled === undefined || enabled === true || enabled === 1) return true
+    if (typeof enabled === "string" && ["true", "1", "yes", "on"].includes(enabled.trim().toLowerCase())) return true
+    continue
   }
   return false
 }
