@@ -127,7 +127,7 @@ export interface DiscordVoiceTarget extends DiscordVoiceTargetRegistration {
 }
 
 export class DiscordVoiceTargetRegistry {
-  private readonly targets = new Map<string, DiscordVoiceTargetRegistration>()
+  private readonly targets = new Map<string, DiscordVoiceTargetRegistration & { readonly joinedAt: number }>()
   private readonly states = new Map<string, VoiceChannelState>()
 
   private keyFor(guildId: string, channelId: string): string {
@@ -154,10 +154,11 @@ export class DiscordVoiceTargetRegistry {
   }
 
   register(reg: DiscordVoiceTargetRegistration): boolean {
+    if (this.targets.has(reg.targetId)) return false
     const channelKey = this.keyFor(reg.guildId, reg.channelId)
     const stepped = this.stepMachine(channelKey, { type: "joinVoice", account: reg.accountId })
     if (!stepped.accepted) return false
-    this.targets.set(reg.targetId, reg)
+    this.targets.set(reg.targetId, { ...reg, joinedAt: Date.now() })
     return true
   }
 
@@ -189,7 +190,7 @@ export class DiscordVoiceTargetRegistry {
       const st = this.stateFor(this.keyFor(reg.guildId, reg.channelId))
       out.push({
         ...reg,
-        joinedAt: Date.now(),
+        joinedAt: reg.joinedAt,
         transcribing: st.transcribing,
         activeLane: st.playing
           ? (st.activeLane === "LaneTts" ? "tts" : st.activeLane === "LaneSfx" ? "sfx" : st.activeLane === "LaneMusic" ? "music" : "ambient")
@@ -255,7 +256,11 @@ export class AudioMonitor {
   private ended = false
   private flaggedIndex = -1
 
-  constructor(private readonly maxBytes = 2 * 1024 * 1024) {}
+  private readonly maxBytes: number
+
+  constructor(maxBytes = 2 * 1024 * 1024) {
+    this.maxBytes = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.trunc(maxBytes) : 2 * 1024 * 1024
+  }
 
   push(chunk: Uint8Array): void {
     if (this.ended || chunk.byteLength === 0) return
@@ -424,8 +429,9 @@ export class VoiceManager {
   }
 
   getTranscriptSnapshot(guildId: string, channelId: string, limit = 20): readonly VoiceTranscriptEntry[] {
+    if (!Number.isFinite(limit) || limit <= 0) return []
     const list = this.transcripts.get(`${guildId}:${channelId}`) ?? []
-    return list.slice(-Math.max(1, limit))
+    return list.slice(-Math.trunc(limit))
   }
 
   getAudioSink(targetId: string): DiscordVoiceTargetAudioSink | undefined {
