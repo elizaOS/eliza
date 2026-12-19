@@ -1,0 +1,57 @@
+// spec/agent/conversation/planning.md, "Only a private device turn of the launch owner may use coding tools"
+// spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history"
+//
+// One reader for the tool_search kind word. Both tool_search entries
+// read the kind the same exact way -- trimmed and lower-cased, then
+// matched against "actions", "device_ops" and "app_guide", with
+// anything else searching every lane -- so a kind named "device-ops",
+// "deviceOps", "app guide" or "actions." silently searched all lanes
+// instead of the one lane that was named. Words are folded for case,
+// camel-case humps, padding, separators, trailing stops and
+// fullwidth spellings before the table lookup; invisible characters
+// neither hide a word nor invent one. Only a word naming a known
+// kind reads as that kind: an unknown or negated word still names
+// nothing and the search falls back to every lane exactly as before,
+// and no synonym is widened into a kind. The role and audience gates
+// inside the candidate collection are untouched, so reading a kind
+// can only narrow a search to the lane it names.
+
+export const TOOL_SEARCH_KINDS = ["all", "actions", "device_ops", "app_guide"] as const
+
+export type ToolSearchKind = (typeof TOOL_SEARCH_KINDS)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldToolSearchWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+// One table for the kind family, keyed by the folded spelling of
+// every word in it: "device_ops", "device-ops", "device ops" and
+// "deviceOps" all fold to a key naming the same lane.
+const toolSearchKindWords = new Map<string, ToolSearchKind>(
+  TOOL_SEARCH_KINDS.map((word) => [foldToolSearchWord(word), word] as const),
+)
+
+export function readToolSearchKind(value: unknown): ToolSearchKind | null {
+  return toolSearchKindWords.get(foldToolSearchWord(value)) ?? null
+}

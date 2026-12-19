@@ -9,6 +9,7 @@ import { admitsLiveScope } from "../../gen/agent__conversation__planning.ts"
 import { readTurnContext, type TurnContext } from "@elizaos/agent"
 import { availableNow, negotiatedPart, offeredForms, registeredFamilies, type DeviceProposalFamily, type DeviceTurn, type ProposalForm } from "../device-actions/proposal/registry.vibe"
 import { deviceTurnFor } from "../device-actions/proposal/turn.vibe"
+import { readToolSearchKind, type ToolSearchKind } from "./choice-words.vibe"
 
 export const TOOL_SEARCH_NAME = "tool_search"
 export const maxSearchPayloadChars = 2_800
@@ -637,7 +638,7 @@ export function collectToolSearchCandidates(
   message: Memory,
   allActions: readonly Action[],
   query: string,
-  kind: "all" | "actions" | "device_ops" | "app_guide",
+  kind: ToolSearchKind,
   callerRoles: readonly RoleGateRole[] = ["GUEST"],
   group = false,
 ): readonly ToolSearchCandidate[] {
@@ -794,8 +795,7 @@ export function executeToolSearch(
   if (query === "") {
     return { success: false, text: "tool_search requires a non-empty query string.", data: { readOnlyOperation: true, executionStatus: "not_started" } }
   }
-  const rawKind = typeof params.kind === "string" ? params.kind.trim().toLowerCase() : "all"
-  const kind = rawKind === "actions" || rawKind === "device_ops" || rawKind === "app_guide" ? rawKind : "all"
+  const kind = readToolSearchKind(params.kind) ?? "all"
   const rawLimit = typeof params.limit === "number" && Number.isFinite(params.limit) ? Math.trunc(params.limit) : 5
   const limit = Math.max(1, Math.min(8, rawLimit))
   const candidates = collectToolSearchCandidates(runtime, message, allActions, query, kind, callerRoles, group)
