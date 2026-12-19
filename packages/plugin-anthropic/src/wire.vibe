@@ -261,6 +261,41 @@ function stringifyToolResultContent(value: unknown): string {
   }
 }
 
+function toolResultContentForWire(items: readonly unknown[]): string | AnthropicWireContentBlock[] {
+  const blocks = items.map((item): AnthropicWireContentBlock => {
+    if (isRecord(item) && item.type === "text" && typeof item.text === "string") {
+      return { type: "text", text: item.text }
+    }
+    if (isRecord(item) && item.type === "image") {
+      if (isRecord(item.source)) return { type: "image", source: item.source }
+      const data = "data" in item ? item.data : "image" in item ? item.image : undefined
+      if (typeof data === "string" || data instanceof URL || data instanceof Uint8Array) {
+        return {
+          type: "image",
+          source: imageSourceForWire(data, typeof item.mediaType === "string" ? item.mediaType : undefined),
+        }
+      }
+    }
+    if (isRecord(item) && item.type === "file" && typeof item.mediaType === "string") {
+      const data = item.data
+      if (typeof data === "string" || data instanceof URL || data instanceof Uint8Array) {
+        return attachmentToWireBlock({
+          data,
+          mediaType: item.mediaType,
+          ...(typeof item.filename === "string" ? { filename: item.filename } : {}),
+        })
+      }
+    }
+    if (isRecord(item) && item.type === "document" && isRecord(item.source)) {
+      return item as AnthropicWireContentBlock
+    }
+    return { type: "text", text: stringifyToolResultContent(item) }
+  })
+  return blocks.every((block) => block.type === "text")
+    ? blocks.map((block) => block.text as string).join("\n")
+    : blocks
+}
+
 function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock | undefined {
   if (!isRecord(part) || typeof part.type !== "string") return undefined
   if (part.type === "text" && typeof part.text === "string") {
@@ -309,10 +344,23 @@ function normalizeContentPartForWire(part: unknown): AnthropicWireContentBlock |
             : "result" in part
               ? part.result
               : ""
+      const output = isRecord(content) && "value" in content ? content : undefined
+      const outputType = typeof output?.type === "string" ? output.type : undefined
+      const unwrapped =
+        outputType === "text" || outputType === "json" || outputType === "error-text" || outputType === "error-json"
+          ? output?.value
+          : outputType === "content" && Array.isArray(output?.value)
+            ? toolResultContentForWire(output.value)
+            : Array.isArray(content)
+              ? toolResultContentForWire(content)
+              : content
+      const isError =
+        outputType === "error-text" || outputType === "error-json" || part.is_error === true || part.isError === true
       return {
         type: "tool_result",
         tool_use_id: toolUseId,
-        content: stringifyToolResultContent(content),
+        content: Array.isArray(unwrapped) ? unwrapped : stringifyToolResultContent(unwrapped),
+        ...(isError ? { is_error: true } : {}),
       }
     }
   }
