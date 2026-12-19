@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { queryInt } from "../src/agent/routes.vibe"
+
+it("a triage limit is read only as the decimal count it states, never floored to an empty inbox", () => {
+  for (const bad of ["0.5", "1.9", "0x10", "1e2", "+5", " 10 ", "0", "-3", "abc"]) {
+    assert.strictEqual(queryInt(bad, 50), 50)
+  }
+  assert.strictEqual(queryInt(null, 50), 50)
+  assert.strictEqual(queryInt("1", 50), 1)
+  assert.strictEqual(queryInt("10", 50), 10)
+  assert.strictEqual(queryInt("999", 50), 200)
+})

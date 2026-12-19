@@ -56,10 +56,10 @@ function queryBool(value: unknown): boolean {
   return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase())
 }
 
-function queryInt(value: string | null, fallback: number): number {
-  if (!value) return fallback
+export function queryInt(value: string | null, fallback: number): number {
+  if (!value || !/^\d+$/.test(value)) return fallback
   const parsed = Number(value)
-  return Number.isFinite(parsed) && parsed > 0 ? Math.min(200, Math.floor(parsed)) : fallback
+  return Number.isSafeInteger(parsed) && parsed > 0 ? Math.min(200, parsed) : fallback
 }
 
 function parseExampleLimit(value: unknown): { readonly ok: true; readonly value?: number } | { readonly ok: false } {
