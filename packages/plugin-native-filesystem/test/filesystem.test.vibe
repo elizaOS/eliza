@@ -20,6 +20,7 @@ function createFakeFilesBridge(options: {
   readonly stateStatus?: FilesStatus
   readonly missingPaths?: readonly string[]
   readonly failTransfer?: boolean
+  readonly dropLastOutcome?: boolean
 } = {}) {
   const entries: readonly StorageEntry[] = [
     { path: "/Documents/notes.txt", name: "notes.txt", directory: false, mimeType: "text/plain", size: 42, modified: 1700000000000 },
@@ -47,13 +48,14 @@ function createFakeFilesBridge(options: {
       if (options.failTransfer === true) {
         return { status: "ready", outcomes: input.paths.map((path) => ({ path, status: "failed" as const })) }
       }
+      const outcomes = input.paths.map((path) => ({
+        path,
+        status: input.copy ? ("copied" as const) : ("moved" as const),
+        to: `${input.dest}/moved.txt`,
+      }))
       return {
         status: "ready",
-        outcomes: input.paths.map((path) => ({
-          path,
-          status: input.copy ? ("copied" as const) : ("moved" as const),
-          to: `${input.dest}/moved.txt`,
-        })),
+        outcomes: options.dropLastOutcome === true ? outcomes.slice(0, -1) : outcomes,
       }
     },
     storageRename: async (input) => ({ status: "ready", path: input.path }),
@@ -63,7 +65,8 @@ function createFakeFilesBridge(options: {
     },
     storageTrash: async (input) => {
       calls.trash += 1
-      return { status: "ready", outcomes: input.paths.map((path) => ({ path, status: "trashed" as const, to: "trash:1" })) }
+      const outcomes = input.paths.map((path) => ({ path, status: "trashed" as const, to: "trash:1" }))
+      return { status: "ready", outcomes: options.dropLastOutcome === true ? outcomes.slice(0, -1) : outcomes }
     },
     storageTrashList: async () => ({ status: "ready", items: [] }),
     storageRestore: async () => ({ status: "ready", outcomes: [] }),
@@ -161,5 +164,23 @@ it.effect('Escaped paths, link traversal, read-only roots, and ungranted storage
     ungrantedRead: "FileDenied",
     calls: { list: 1, select: 0, createFolder: 0, transfer: 0, trash: 0 },
     deniedCalls: { list: 0, select: 0, createFolder: 0, transfer: 0, trash: 0 },
+  })
+})
+
+it.effect('A batch reply that accounts for only some requested paths is not reported as applied (spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted")', effect () => {
+  const partial = createFakeFilesBridge({ dropLastOutcome: true })
+  const moved = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt", "/Documents/other.txt"], dest: "/Documents/reports" }, partial.client)
+  const deleted = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt", "/Documents/other.txt"] }, partial.client)
+
+  try equal({
+    movedOutcome: moved.outcome,
+    movedRows: moved.rows.length,
+    deletedOutcome: deleted.outcome,
+    deletedRows: deleted.rows.length,
+  }, {
+    movedOutcome: "FileUncertain",
+    movedRows: 1,
+    deletedOutcome: "FileUncertain",
+    deletedRows: 1,
   })
 })
