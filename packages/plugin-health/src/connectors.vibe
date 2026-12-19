@@ -417,8 +417,9 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
     const span = makeSpan(parseTimestampMs(session.startTimeMillis), parseTimestampMs(session.endTimeMillis))
     if (span === undefined) continue
     const sourceId = googleFitSourceId(session.application?.packageName ?? session.application?.name ?? session.name)
-    const isSleep = (session.activityType !== undefined && googleFitSleepActivities.has(session.activityType))
-      || (session.name?.toLowerCase().includes("sleep") ?? false)
+    const isSleep = session.activityType !== undefined
+      ? googleFitSleepActivities.has(session.activityType)
+      : /\b(?:sleep|sleeping|asleep)\b/u.test(session.name?.toLowerCase() ?? "")
     observations.push({ subjectId, sourceId, kind: isSleep ? "SleepInterval" : "ActivityInterval", span })
   }
   return {

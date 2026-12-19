@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import { decodeGoogleFitPayload } from "../src/index.vibe"
+
+it.effect("a Google Fit session with an explicit non-sleep activityType is activity even when its name mentions sleep", () => effect {
+  const t0 = Date.UTC(2026, 2, 10, 2, 0, 0)
+  const hour = 3_600_000
+  const decoded = try decodeGoogleFitPayload("owner-1", {
+    session: [
+      { startTimeMillis: t0, endTimeMillis: t0 + hour, activityType: 8, name: "Sleepy Hollow ride" },
+      { startTimeMillis: t0 + 2 * hour, endTimeMillis: t0 + 3 * hour, name: "Night Sleep" },
+      { startTimeMillis: t0 + 4 * hour, endTimeMillis: t0 + 5 * hour, activityType: 72, name: "Ride" },
+      { startTimeMillis: t0 + 6 * hour, endTimeMillis: t0 + 7 * hour, name: "Sleepless run" },
+      { startTimeMillis: t0 + 8 * hour, endTimeMillis: t0 + 9 * hour, name: "Sleeping" },
+      { startTimeMillis: t0 + 10 * hour, endTimeMillis: t0 + 11 * hour, name: "Asleep" },
+    ],
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(
+      decoded.observations.map((item) => item.kind),
+      ["ActivityInterval", "SleepInterval", "SleepInterval", "ActivityInterval", "SleepInterval", "SleepInterval"],
+    )
+  })
+})
