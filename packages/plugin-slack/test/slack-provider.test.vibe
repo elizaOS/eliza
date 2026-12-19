@@ -1,0 +1,68 @@
+// spec/slack/accounts.md, "The owner's connected workspaces are offered to the owner alone, and only where the owner alone hears them"
+import { assert, describe, it } from "@effect/vitest"
+import { slackAccessProvider } from "../src/user/agent.vibe"
+
+describe("Slack access provider unread totals (spec/slack/accounts.md, \"The owner's connected workspaces are offered to the owner alone\")", () => {
+  it.effect("marks first-page unread and mention sums as at least when more conversations or messages remain", () => effect {
+    const provider = slackAccessProvider({
+      accounts: {
+        effect list() {
+          return [{ accountId: "T1", teamName: "Acme", userName: "owner" }]
+        },
+      },
+      workspaces: {
+        effect conversations() {
+          return {
+            conversations: [
+              { unread: 100, unreadAtLeast: true, mentions: 3 },
+              { unread: 2, unreadAtLeast: false, mentions: 1 },
+            ],
+            nextCursor: "50",
+          }
+        },
+      },
+      drafts: {},
+    } as never)
+    const shown = (try tryPromise(() => provider.get(undefined as never, undefined as never, undefined as never))) as { readonly text: string }
+    assert.include(shown.text, "Acme (as owner): at least 102 unread in 2 or more conversations, at least 4 mentions")
+  })
+
+  it.effect("keeps exact unread and mention sums unhedged when the page is whole", () => effect {
+    const provider = slackAccessProvider({
+      accounts: {
+        effect list() {
+          return [{ accountId: "T1", teamName: "Acme", userName: "owner" }]
+        },
+      },
+      workspaces: {
+        effect conversations() {
+          return {
+            conversations: [{ unread: 5, unreadAtLeast: false, mentions: 2 }],
+          }
+        },
+      },
+      drafts: {},
+    } as never)
+    const shown = (try tryPromise(() => provider.get(undefined as never, undefined as never, undefined as never))) as { readonly text: string }
+    assert.include(shown.text, "Acme (as owner): 5 unread in 1 conversations, 2 mentions")
+  })
+
+  it.effect("does not present a failed unread read as zero unread", () => effect {
+    const provider = slackAccessProvider({
+      accounts: {
+        effect list() {
+          return [{ accountId: "T1", teamName: "Acme", userName: "owner" }]
+        },
+      },
+      workspaces: {
+        effect conversations() {
+          throw { _tag: "SlackLost", stage: "test" }
+        },
+      },
+      drafts: {},
+    } as never)
+    const shown = (try tryPromise(() => provider.get(undefined as never, undefined as never, undefined as never))) as { readonly text: string }
+    assert.include(shown.text, "Acme (as owner): unread counts could not be read right now")
+    assert.notInclude(shown.text, "0 unread")
+  })
+})
