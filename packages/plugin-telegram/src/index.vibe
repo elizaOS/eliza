@@ -50,8 +50,9 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
     const acquired = try delivery.tryAcquire()
     if (acquired === "draining") return { kind: "not_delivered", code: "TELEGRAM_STOPPING", message: "The Telegram connector is draining for shutdown." }
     if (acquired === "rate_limited") return { kind: "not_delivered", code: "TELEGRAM_RATE_LIMITED", message: "Telegram rate-limited outbound sends; wait for the retry-after cooldown." }
-    let settled = false
-    const finishOutbound = () => effect { if (!settled) { settled = true; try delivery.complete() } }
+    let completed = false
+    let rateLimitRecorded = false
+    const finishOutbound = () => effect { if (!completed) { completed = true; try delivery.complete() } }
     return try ensuring(effect {
       const reply = { ...(topic === undefined ? {} : { message_thread_id: topic }), ...(inReplyTo === undefined ? {} : { reply_parameters: { message_id: inReplyTo, allow_sending_without_reply: false } }) }
       const parts = text === "" ? [] : try Effect.try({ try: () => chunkText(text, 4096), catch: () => new TelegramRequestFailed({ stage: "text" }) })
@@ -69,8 +70,8 @@ export effect function connectTelegramAccount(runtime: IAgentRuntime, config: Te
       for (const write of writes) {
         if (!(try pollerRegistry.isOwner(key.fingerprint, key.instanceId))) break
         const response = tryPromise({ try: write, catch: cause => new OutboundWriteFailed({ retryAfter: extractTelegramRetryAfterSeconds(cause) }) }) catch effect failure => {
-          if (failure.retryAfter !== undefined && !settled) {
-            settled = true
+          if (failure.retryAfter !== undefined && !rateLimitRecorded) {
+            rateLimitRecorded = true
             rateLimited = true
             try delivery.recordRateLimit(failure.retryAfter)
           }
