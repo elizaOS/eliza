@@ -1,0 +1,13 @@
+// spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"; spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
+import { assert, it } from "@effect/vitest"
+import { classifyNativeSendParts } from "../src/index.vibe"
+
+it("part counts that cannot describe a send read as unknown (spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority")", () => {
+  assert.strictEqual(classifyNativeSendParts({ expectedParts: 0, appliedParts: 0, rejectedParts: 0, providerAccepted: true }), "MessageUnknown")
+  assert.strictEqual(classifyNativeSendParts({ expectedParts: 2, appliedParts: -1, rejectedParts: 0, providerAccepted: true }), "MessageUnknown")
+  assert.strictEqual(classifyNativeSendParts({ expectedParts: 2, appliedParts: 0, rejectedParts: -1, providerAccepted: false }), "MessageUnknown")
+  assert.strictEqual(classifyNativeSendParts({ expectedParts: 2, appliedParts: 2, rejectedParts: 1, providerAccepted: true }), "MessageUnknown")
+  assert.strictEqual(classifyNativeSendParts({ expectedParts: 2, appliedParts: 1, rejectedParts: 0, providerAccepted: true }), "MessageSending")
+  assert.strictEqual(classifyNativeSendParts({ expectedParts: 2, appliedParts: 2, rejectedParts: 0, providerAccepted: true }), "MessageSent")
+  assert.strictEqual(classifyNativeSendParts({ expectedParts: 2, appliedParts: 0, rejectedParts: 2, providerAccepted: false }), "MessageNotSent")
+})
