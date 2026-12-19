@@ -1,0 +1,11 @@
+// spec/localInference/models.md, "Only a model in the curated catalog is downloaded, and only when it is not already present"
+import { assert, it } from "@effect/vitest"
+import { modelNamed } from "../src/catalog.vibe"
+
+it("a catalog model is found by the name its padding and case spell (spec/localInference/models.md, \"Only a model in the curated catalog is downloaded, and only when it is not already present\")", () => {
+  assert.strictEqual(modelNamed("bge-small-en-v1.5")?.id, "model2")
+  assert.strictEqual(modelNamed(" BGE-Small-EN-v1.5 ")?.id, "model2")
+  assert.strictEqual(modelNamed("ELIZA-1-2B")?.id, "model1")
+  assert.isUndefined(modelNamed("   "))
+  assert.isUndefined(modelNamed("not-a-model"))
+})
