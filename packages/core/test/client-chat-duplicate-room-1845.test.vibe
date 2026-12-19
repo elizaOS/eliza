@@ -1,0 +1,20 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { getClientChatRoomsPromise } from "../src/client-chat-rooms.vibe"
+
+describe("getClientChatRoomsPromise", () => {
+  it("lists each client chat room once however often it is returned", async () => {
+    const runtime = {
+      agentId: "agent-1",
+      getRoomsForParticipant: async () => ["room-1", "room-1", "room-2", "room-3"],
+      getRoomsByIds: async () => [
+        { id: "room-1", source: "client_chat" },
+        { id: "room-1", source: "client_chat" },
+        { id: "room-2", source: "client_chat" },
+        { id: "room-3", source: "discord" },
+      ],
+    }
+    const rooms = await getClientChatRoomsPromise(runtime as never)
+    assert.deepStrictEqual(rooms.map((room) => room.id), ["room-1", "room-2"])
+  })
+})
