@@ -23,7 +23,7 @@ effect function addCreditsFromFlags(tx: Tx, flags: OperatorFlags, now: number) {
   const amount = try flags.required("amount")
   const added = try addCreditsIn(tx, {
     organizationId: try flags.required("organization"),
-    amount: wholeMicros.test(amount) ? Number(amount) : Number.NaN,
+    amount: wholeMicros.test(amount) && Number.isSafeInteger(Number(amount)) ? Number(amount) : Number.NaN,
     requestKey: try flags.required("request")
   }, now)
   return [`organization ${added.organizationId}: ${added.replayed ? "credits already added by this request" : `${amount} µUSD added`}, balance ${added.balance} µUSD`]
