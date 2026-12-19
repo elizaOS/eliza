@@ -5,7 +5,12 @@ import type { IAgentRuntime } from "./types/runtime.vibe"
 
 effect function getClientChatRooms(runtime: IAgentRuntime) {
   const roomIds = try foreign(() => runtime.getRoomsForParticipant(runtime.agentId))
-  const rooms = try foreign(() => runtime.getRoomsByIds(roomIds))
-  return rooms.filter((room) => room.source === MESSAGE_SOURCE_CLIENT_CHAT)
+  const rooms = try foreign(() => runtime.getRoomsByIds([...new Set(roomIds)]))
+  const seen = new Set<string>()
+  return rooms.filter((room) => {
+    if (room.source !== MESSAGE_SOURCE_CLIENT_CHAT || seen.has(room.id)) return false
+    seen.add(room.id)
+    return true
+  })
 }
 export const getClientChatRoomsPromise = promised(getClientChatRooms)
