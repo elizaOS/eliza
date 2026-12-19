@@ -80,6 +80,12 @@ export effect function normalizeControlPath(segments: readonly string[]): string
   return expanded.join(".")
 }
 
+// A definition is caller-supplied data: bound its nesting and size so a cyclic
+// or pathologically deep control tree is refused as an invalid definition
+// instead of recursing until the stack overflows.
+const MAX_CONTROL_DEPTH = 32
+const MAX_CONTROLS = 4096
+
 effect function collectControls(
   controls: readonly FormControlDefinition[],
   prefix: readonly string[],
@@ -87,8 +93,17 @@ effect function collectControls(
   parentDeps: readonly string[],
   out: NormalizedFormField[],
   seen: Set<string>,
+  depth: number,
+  budget: { remaining: number },
 ): void!InvalidFormDefinition {
+  if (depth > MAX_CONTROL_DEPTH) {
+    throw new InvalidFormDefinition({ reason: `Form controls nest deeper than ${MAX_CONTROL_DEPTH} levels.` })
+  }
   for (const control of controls) {
+    budget.remaining -= 1
+    if (budget.remaining < 0) {
+      throw new InvalidFormDefinition({ reason: `Form definition declares more than ${MAX_CONTROLS} controls.` })
+    }
     const rawParts = splitPathParts(control.name)
     const segments = [...prefix, ...rawParts]
     const path = try normalizeControlPath(segments)
@@ -102,7 +117,7 @@ effect function collectControls(
       if (!normalizedDeps.includes(depPath)) normalizedDeps.push(depPath)
     }
     if (control.children !== undefined && control.children.length > 0) {
-      try collectControls(control.children, segments, path, normalizedDeps, out, seen)
+      try collectControls(control.children, segments, path, normalizedDeps, out, seen, depth + 1, budget)
     } else {
       out.push({
         path,
@@ -157,7 +172,7 @@ export effect function resolveFormDefinition(input: FormDefinitionInput): Resolv
   }
   const fields: NormalizedFormField[] = []
   const seen = new Set<string>()
-  try collectControls(input.controls, [], undefined, [], fields, seen)
+  try collectControls(input.controls, [], undefined, [], fields, seen, 0, { remaining: MAX_CONTROLS })
   if (fields.length === 0) {
     throw new InvalidFormDefinition({ reason: "Form definition must declare at least one leaf control." })
   }
