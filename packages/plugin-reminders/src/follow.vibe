@@ -55,7 +55,14 @@ effect function answered(tasks: ReminderTasks, taskId: string, request: VerbRequ
     if (result.kind === "notFound") return "gone" as const
     const task = try tryPromise(() => tasks.get(taskId))
     if (task === undefined || task.status === "Dismissed") return "gone" as const
-    return task.status === restsAt ? "applied" as const : "refused" as const
+    if (task.status !== restsAt) return "refused" as const
+    const trigger = request.kind === "edit" ? request.edit.trigger : undefined
+    if (trigger !== undefined) return task.trigger.kind === trigger.kind && (trigger.kind !== "once" || (task.trigger.kind === "once" && task.trigger.atIso === trigger.atIso)) ? "applied" as const : "refused" as const
+    if (request.kind === "verb" && request.verb.tag === "SnoozeUntil") {
+      const until = request.verb.until
+      return task.firedAt === until || (task.trigger.kind === "once" && task.trigger.atIso === isoOf(until)) ? "applied" as const : "refused" as const
+    }
+    return "applied" as const
   } catch () => "refused" as const
 }
 

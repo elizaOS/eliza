@@ -57,14 +57,14 @@ type Row = ScheduledTaskView
 
 interface Scheduler {
   readonly tasks: Map<string, Row>
-  readonly down: { create: boolean; dismiss: string }
+  readonly down: { create: boolean; dismiss: string; refuse: string }
   readonly port: ReminderTasks
 }
 
 function scheduler(): Scheduler {
   const tasks = new Map<string, Row>()
   const keys = new Map<string, string>()
-  const down = { create: false, dismiss: "" }
+  const down = { create: false, dismiss: "", refuse: "" }
   const statusAfter = { Complete: "Completed", Dismiss: "Dismissed", Reopen: "Scheduled", SnoozeUntil: "Scheduled" } as const
   const answer = (taskId: string, request: VerbRequest) => {
     const row = tasks.get(taskId)
@@ -106,6 +106,7 @@ function scheduler(): Scheduler {
       list: async () => [...tasks.values()],
       applyVerb: async (taskId, request) => {
         if (taskId === down.dismiss && request.kind === "verb" && request.verb.tag === "Dismiss") throw new Error("the scheduler is busy")
+        if (taskId === down.refuse && ((request.kind === "edit" && request.edit.trigger !== undefined) || (request.kind === "verb" && request.verb.tag === "SnoozeUntil"))) return { kind: "refused", reason: "NotApplicable" } as const
         return answer(taskId, request)
       },
     },
@@ -776,4 +777,32 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
+})
+
+it.effect("A move or snooze the scheduler refuses while the task still waits is not read as applied: the reminder gets a task at the new time, and a refused snooze keeps the old one (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+  const scheduled = scheduler()
+  const phone = phoneOver(scratch(), scheduled.port)
+  const said = try tryPromise(async () => {
+    const list = await phone.call("POST", "/api/reminders/lists", { name: "Errands", color: "green", icon: "shopping" })
+    const listId = (list.body.list as { readonly id: string }).id
+    const created = await phone.call("POST", "/api/reminders/items", { title: "Buy milk", listId, dueDate: "2026-12-01", dueMinute: 18 * 60, alertMinutes: 0 })
+    const item = itemOf(created)
+    scheduled.down.refuse = item.agentTaskId ?? ""
+    const moved = await phone.call("PATCH", `/api/reminders/items/${item.id}`, { dueMinute: 19 * 60, expectedRevision: item.revision })
+    const movedItem = itemOf(moved)
+    const oldTask = scheduled.tasks.get(item.agentTaskId ?? "")
+    const newTask = scheduled.tasks.get(movedItem.agentTaskId ?? "")
+    scheduled.down.refuse = movedItem.agentTaskId ?? ""
+    const snoozed = await phone.call("POST", `/api/reminders/items/${item.id}/snooze`, { minutes: 30 })
+    const reread = await phone.call("GET", "/api/reminders")
+    const kept = bodySnapshot(reread).items.find((entry) => entry.id === item.id)
+    return {
+      moved: { status: moved.status, sameTask: movedItem.agentTaskId === item.agentTaskId, oldStatus: oldTask?.status, firesAt: newTask?.trigger },
+      snoozed: { status: snoozed.status, until: kept?.snoozedUntilMs ?? null, firesAt: scheduled.tasks.get(kept?.agentTaskId ?? "")?.trigger },
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, {
+    moved: { status: 200, sameTask: false, oldStatus: "Dismissed", firesAt: { kind: "once", atIso: "2026-12-02T00:00:00.000Z" } },
+    snoozed: { status: 409, until: null, firesAt: { kind: "once", atIso: "2026-12-02T00:00:00.000Z" } },
+  }))
 })
