@@ -1,0 +1,22 @@
+// spec/inbox/outgoing.md, "The retained recovery copy is read only whole, for its owner, within its bound"
+import { assert, describe, it } from "@effect/vitest"
+import { readInboxUnsaved } from "../src/mailbox/retained-draft.vibe"
+
+const rawOf = (owner: string): string => JSON.stringify({
+  version: 1, owner, baseRevision: null, toQ: "",
+  draft: {
+    version: 1, id: "d1", revision: "r1", owner,
+    to: ["bo@example.com"], subject: "Plan", body: "Hello",
+  },
+})
+
+describe("readInboxUnsaved", () => {
+  it.effect("refuses a retained draft whose owner is blank", effect () => {
+    const kept = try readInboxUnsaved(rawOf("ana"), "ana")
+    assert.strictEqual(kept.owner, "ana")
+    const refused = Effect.as(readInboxUnsaved(rawOf(""), ""), "ok") catch () => "refused"
+    assert.strictEqual(refused, "refused")
+    const padded = Effect.as(readInboxUnsaved(rawOf("  "), "  "), "ok") catch () => "refused"
+    assert.strictEqual(padded, "refused")
+  })
+})
