@@ -1,0 +1,8 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { BufferUtils } from "../src/utils/buffer.vibe"
+
+it("a buffer reads a hex string as hex, not as utf8 text (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.deepStrictEqual(Array.from(BufferUtils.fromString("abcd", "hex")), [0xab, 0xcd])
+  assert.strictEqual(BufferUtils.bufferToString(BufferUtils.fromString("abcd", "hex"), "hex"), "abcd")
+})
