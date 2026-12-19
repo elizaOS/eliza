@@ -190,6 +190,14 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
     assert.strictEqual(normalizeCaptionText(vtt.split("\n").join("\r")), "Hello & welcome 42 Turn left --> then right")
     assert.strictEqual(normalizeCaptionText(srt), "First line 42")
     assert.strictEqual(normalizeCaptionText("WEBVTT\nKind: captions\nLanguage: en\n"), "")
+    const karaoke = [
+      "WEBVTT",
+      "",
+      "00:01.000 --> 00:03.000",
+      "Hello<00:01.500> world<00:00:02.000> again",
+      "",
+    ].join("\n")
+    assert.strictEqual(normalizeCaptionText(karaoke), "Hello world again")
   })
 
   it('Read captionless audio through the bounded media guard and transition to VideoJobFailed on error (spec/video/index.md, "Media and caption sources have separate byte limits"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
