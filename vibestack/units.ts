@@ -320,8 +320,8 @@ function writeFaces(
  * from the workspace or repository root, "." for that root, or its directory's name where there is neither. Never
  * where a checkout happens to be, which would differ from one machine to the next in generated and built code.
  */
-function namespace(dir: string, name: unknown): string {
-  if (typeof name === "string" && name) return name;
+export function namespace(dir: string, name: unknown): string {
+  if (typeof name === "string" && name.trim()) return name.trim();
   const real = fs.realpathSync(dir);
   for (let up = real; ; up = path.dirname(up)) {
     if (["pnpm-workspace.yaml", ".git"].some((f) => fs.existsSync(path.join(up, f)))) return path.relative(up, real).split(path.sep).join("/") || ".";
