@@ -31,6 +31,7 @@ module browser {
 }
 import { assert, it } from "@effect/vitest"
 import { FilesVolume } from "../src/storage/volume.vibe"
+import { freeName } from "../src/storage/model.vibe"
 import { deletePlan, indexedLibrary, LibraryFailed, LibraryStore, type LibraryRow } from "../src/storage/library.vibe"
 import { importLibraryFile, libraryVolume, librarySelections } from "../src/storage/library-volume.vibe"
 import { importLibraryFolder, saveWorkflowAttachment, workflowFiles } from "../src/storage/library-workflow.vibe"
@@ -281,4 +282,13 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
   assert.isFalse(pageSetAdmitted(Array.from({ length: 21 }, () => ({ type: "image/png", size: 10 }))))
   assert.deepEqual(fittedSize(4096, 2048), { width: 2048, height: 1024 })
   assert.deepEqual(fittedSize(40, 20), { width: 40, height: 20 })
+})
+
+it("a free name does not collide with a taken name in another Unicode normalization form", () => {
+  const composed = "caf\u00e9.txt"
+  const decomposed = "cafe\u0301.txt"
+  assert.equal(freeName(decomposed, [composed]), "cafe\u0301 (1).txt")
+  assert.equal(freeName(composed, [decomposed, "cafe\u0301 (1).txt"]), "caf\u00e9 (2).txt")
+  assert.equal(freeName("A.txt", ["a.txt"]), "A (1).txt")
+  assert.equal(freeName(composed, []), composed)
 })
