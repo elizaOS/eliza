@@ -90,7 +90,7 @@ effect function runBatch(run: EvaluatorRun, route: EvaluatorInput, evaluators: r
     const prepared: unknown[] = []
     const prompts: string[] = []
     const resolvedOutput: Array<string | undefined> = []
-    const preparations = try.allSettled entries.map<unknown!string>((entry) => tryPromise({ try: async () => entry.evaluator.prepare === undefined ? undefined : await entry.evaluator.prepare({ ...context, state: composed }), catch: reason }))
+    const preparations = try.allSettled entries.map<unknown!string>((entry, position) => laneAt(state, position).phase !== "PreparePending" ? Effect.succeed(undefined) : tryPromise({ try: async () => entry.evaluator.prepare === undefined ? undefined : await entry.evaluator.prepare({ ...context, state: composed }), catch: reason }))
     for (const [position, entry] of entries.entries()) {
       if (laneAt(state, position).phase !== "PreparePending") continue
       const preparation = preparations[position]
