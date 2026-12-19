@@ -8,6 +8,7 @@ import {
 } from "@elizaos/plugin-wallet-client"
 import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
+import { evictExpiredOperationReviews } from "../src/wallet.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
@@ -1220,3 +1221,13 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
   }
 }, 60_000)
+
+it('evicts expired operation reviews but keeps unexpired and boundary ones (spec/wallet/requests.md, "Story: Let the agent ask, and decide myself")', () => {
+  const reviews = new Map([
+    ["expired", { run: { quoteUntil: 999 } }],
+    ["boundary", { run: { quoteUntil: 1000 } }],
+    ["unexpired", { run: { quoteUntil: 1001 } }],
+  ])
+  evictExpiredOperationReviews(reviews, 1000)
+  assert.deepStrictEqual([...reviews.keys()], ["boundary", "unexpired"])
+})

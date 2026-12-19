@@ -663,6 +663,18 @@ function walletSpend(base: WalletCustody) {
   return { ensureSpendFits, spendRoom, admitAutonomousTrade }
 }
 
+// Drops open reviews whose quote has expired. The comparison is strict: a
+// review with quoteUntil === now is still confirmable (decideOperation admits
+// now <= quoteUntil), so it is kept until a later preview passes its expiry.
+export function evictExpiredOperationReviews(
+  reviews: Map<string, { readonly run: { readonly quoteUntil: number } }>,
+  now: number,
+): void {
+  for (const [openId, open] of reviews) {
+    if (open.run.quoteUntil < now) reviews.delete(openId)
+  }
+}
+
 function walletOperations(
   base: WalletCustody,
   ensureSpendFits: ReturnType<typeof walletSpend>["ensureSpendFits"],
@@ -724,6 +736,7 @@ function walletOperations(
       const quoteUntil = terms.quoteExpiresAt ?? (now + reviewTtlMs)
       const prepared = try prepareWalletOperationRun(intent, marketQuote, quoteUntil, now)
       if (prepared === undefined) throw new WalletRefused({ reason: "The operation review could not be opened." })
+      evictExpiredOperationReviews(operationReviews, now)
       operationReviews.set(intent.intentId, { net, terms, quoted, run: prepared.run, service })
       return { run: prepared.run, terms, quote: marketQuote, maximumFee: quoted.maximumFee, simulationOk: true, requiresReview: prepared.requiresReview }
     })
