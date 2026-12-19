@@ -176,6 +176,7 @@ it.effect('Eliza agent plugin exposes Photo Graph search, saved places, deadline
   const deadlinesRes = try tryPromise(() => deadlines!.handler(runtime, message, state, { parameters: { withinDays: 30 } }))
   const askRes = try tryPromise(() => ask!.handler(runtime, message, state, { parameters: { question: "Any return windows closing soon?" } }))
   const emptyAskRes = try tryPromise(() => ask!.handler(runtime, message, state, { parameters: { question: "   " } }))
+  // spec/nativePhotoGraph/index.md, "Story: Ground the agent in my saved places and deadlines"
   const context = try tryPromise(() => provider!.get(runtime, message, state))
 
   try checkEqual({

@@ -5,7 +5,7 @@ import java.net.URI;
 import java.util.Objects;
 import org.json.JSONObject;
 
-/** Optional native-only atomic credential/verified-owner record. No legacy slot migration or bridge. */
+/** Optional native-only atomic credential/verified-owner record with no bridge exposure. */
 public final class VerifiedAccountCredentialStore {
   private static final String SLOT = "verified-account-credential:v1";
   private final JsonCredentialSlots slots;

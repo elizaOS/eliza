@@ -1,4 +1,4 @@
-// spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/hostedDigest.md, "Notice retry and an uncertain ACK preserve the committed journal"; spec/workflow/execution.md, "A run's stored record leaves out U+0000, which the store cannot hold"; spec/workflow/earlierStore.md, "The earlier workflow store is imported once, in one commit, and never again"
+// spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"; spec/workflow/hostedDigest.md, "Notice retry and an uncertain ACK preserve the committed journal"; spec/workflow/execution.md, "A run's stored record leaves out U+0000, which the store cannot hold"; spec/workflow/importedStore.md, "The source workflow store is imported once, in one commit, and never again"
 import type { Lifecycle } from "../../gen/workflow__lifecycle.effect.vibe"
 import type { Workflow as Admission } from "../../gen/workflow__admission.effect.vibe"
 import type { WakeupRun } from "../../gen/workflow__execution.effect.vibe"
@@ -108,27 +108,27 @@ export interface RunRow {
   readonly providerUsageOverage?: { readonly modelCall: number; readonly promptTokens: number; readonly completionTokens: number; readonly estimatedCostMicros: number }
   readonly compactedSteps?: number
 }
-export interface EarlierImportReceipt {
+export interface ImportedStoreReceipt {
   readonly importedAt: string
   readonly workflows: number
   readonly runs: number
   readonly sources: number
   readonly notCarried: readonly { readonly id: string; readonly name: string; readonly reason: string }[]
 }
-export interface EarlierWorkflowRow { readonly id: string; readonly name: string; readonly active: boolean; readonly workflow: unknown; readonly createdAt: string; readonly updatedAt: string; readonly versionId: string }
-export interface EarlierRevisionRow { readonly workflowId: string; readonly versionId: string; readonly workflow: unknown; readonly updatedAt: string }
-export interface EarlierExecutionRow { readonly id: string; readonly workflowId: string; readonly status: string; readonly finished: boolean; readonly startedAt: string; readonly stoppedAt: string | null; readonly execution: unknown }
-export interface EarlierSourceRow { readonly ownerId: string; readonly id: string; readonly source: unknown; readonly revoked: boolean }
-export interface EarlierRows {
-  readonly workflows: readonly EarlierWorkflowRow[]
-  readonly revisions: readonly EarlierRevisionRow[]
-  readonly executions: readonly EarlierExecutionRow[]
-  readonly sources: readonly EarlierSourceRow[]
+export interface ImportedWorkflowRow { readonly id: string; readonly name: string; readonly active: boolean; readonly workflow: unknown; readonly createdAt: string; readonly updatedAt: string; readonly versionId: string }
+export interface ImportedRevisionRow { readonly workflowId: string; readonly versionId: string; readonly workflow: unknown; readonly updatedAt: string }
+export interface ImportedExecutionRow { readonly id: string; readonly workflowId: string; readonly status: string; readonly finished: boolean; readonly startedAt: string; readonly stoppedAt: string | null; readonly execution: unknown }
+export interface ImportedSourceRow { readonly ownerId: string; readonly id: string; readonly source: unknown; readonly revoked: boolean }
+export interface ImportedRows {
+  readonly workflows: readonly ImportedWorkflowRow[]
+  readonly revisions: readonly ImportedRevisionRow[]
+  readonly executions: readonly ImportedExecutionRow[]
+  readonly sources: readonly ImportedSourceRow[]
   readonly takenWorkflows: readonly string[]
   readonly takenRuns: readonly string[]
   readonly takenSources: readonly string[]
 }
-type EarlierRead = { readonly kind: "kept"; readonly receipt: EarlierImportReceipt } | { readonly kind: "absent" } | { readonly kind: "readable"; readonly rows: EarlierRows }
+type ImportedRead = { readonly kind: "kept"; readonly receipt: ImportedStoreReceipt } | { readonly kind: "absent" } | { readonly kind: "readable"; readonly rows: ImportedRows }
 export interface ReceiptRow { readonly mutationId: string; readonly owner: string; readonly kind: "typed" | "metadata" | "lifecycle" | "digest" | "generated"; readonly data: Readonly<Record<string, unknown>> }
 
 const schema = `
@@ -301,28 +301,28 @@ module node {
     })
   }
 
-  async function earlierTable(q: WorkflowQuery, name: string): Promise<boolean> {
+  async function sourceTable(q: WorkflowQuery, name: string): Promise<boolean> {
     const found = await q.query<{ present: boolean }>("SELECT to_regclass($1) IS NOT NULL AS present", [`workflow.${name}`])
     return found.rows[0]?.present === true
   }
 
-  export function readEarlier<K, W, V, E, S>(sql: WorkflowSql, agentId: string, owner: string): Promise<
+  export function readImported<K, W, V, E, S>(sql: WorkflowSql, agentId: string, owner: string): Promise<
     { kind: "kept"; receipt: K } | { kind: "absent" } | { kind: "readable"; rows: { workflows: W[]; revisions: V[]; executions: E[]; sources: S[]; takenWorkflows: string[]; takenRuns: string[]; takenSources: string[] } }
   > {
     return sql.transaction(async (q) => {
       const kept = await q.query<{ data: unknown }>("SELECT data FROM workflow_imports WHERE agent_id = $1", [agentId])
       if (kept.rows[0] !== undefined) return { kind: "kept", receipt: parsed<K>(kept.rows[0].data) }
-      if (!(await earlierTable(q, "embedded_workflows"))) return { kind: "absent" }
+      if (!(await sourceTable(q, "embedded_workflows"))) return { kind: "absent" }
       const workflows = await q.query<W>(
         `SELECT id, name, active, workflow, created_at AS "createdAt", updated_at AS "updatedAt", version_id AS "versionId"
          FROM workflow.embedded_workflows WHERE agent_id = $1 ORDER BY created_at, id`, [agentId])
-      const revisions = await earlierTable(q, "workflow_revisions") ? (await q.query<V>(
+      const revisions = await sourceTable(q, "workflow_revisions") ? (await q.query<V>(
         `SELECT workflow_id AS "workflowId", version_id AS "versionId", workflow, updated_at AS "updatedAt"
          FROM workflow.workflow_revisions WHERE agent_id = $1 ORDER BY captured_at, id`, [agentId])).rows : []
-      const executions = await earlierTable(q, "embedded_executions") ? (await q.query<E>(
+      const executions = await sourceTable(q, "embedded_executions") ? (await q.query<E>(
         `SELECT id, workflow_id AS "workflowId", status, finished, started_at AS "startedAt", stopped_at AS "stoppedAt", execution
          FROM workflow.embedded_executions WHERE agent_id = $1 ORDER BY started_at, id`, [agentId])).rows : []
-      const sources = await earlierTable(q, "hosted_sources") ? (await q.query<S>(
+      const sources = await sourceTable(q, "hosted_sources") ? (await q.query<S>(
         `SELECT owner_id AS "ownerId", id, source, revoked FROM workflow.hosted_sources WHERE agent_id = $1 ORDER BY owner_id, id`, [agentId])).rows : []
       const ids = (rows: readonly unknown[], key: string) => rows.map((row) => String(Reflect.get(row as object, key)))
       const taken = async (text: string, params: unknown[]) => (await q.query<{ id: string }>(text, params)).rows.map((row) => row.id)
@@ -391,7 +391,7 @@ module node {
 }
 
 import {
-  acknowledgeDigest, admitRun, commitImport, definition, definitionRecords, definitions, digestPage, insertRun, migrate, readEarlier, readRecoveryRow, receipt, run, runRecords, runs, saveSource, sources, writeDefinition, writeRun,
+  acknowledgeDigest, admitRun, commitImport, definition, definitionRecords, definitions, digestPage, insertRun, migrate, readImported, readRecoveryRow, receipt, run, runRecords, runs, saveSource, sources, writeDefinition, writeRun,
   type Stored, type WorkflowSql,
 } from node
 export type { Stored, WorkflowQuery, WorkflowSql } from node
@@ -425,10 +425,10 @@ export function workflowStore(sql: WorkflowSql) {
     digestPage: (owner: string, clientId: string, limit: number) => stored("read digest results", () => digestPage(sql, owner, clientId, limit)),
     acknowledgeDigest: (owner: string, clientId: string, cursor: number, runId: string) =>
       stored("acknowledge digest results", () => acknowledgeDigest(sql, owner, clientId, cursor, runId)),
-    readEarlier: (agentId: string, owner: string) =>
-      stored("read the earlier workflow store", (): Promise<EarlierRead> => readEarlier<EarlierImportReceipt, EarlierWorkflowRow, EarlierRevisionRow, EarlierExecutionRow, EarlierSourceRow>(sql, agentId, owner)),
-    commitImport: (agentId: string, receipt: EarlierImportReceipt, definitions: readonly DefinitionRow[], runs: readonly { readonly row: RunRow; readonly at: number }[], sources: readonly DigestSourceRecord[], owner: string) =>
-      stored("import the earlier workflow store", () => commitImport(sql, agentId, receipt,
+    readImported: (agentId: string, owner: string) =>
+      stored("read the source workflow store", (): Promise<ImportedRead> => readImported<ImportedStoreReceipt, ImportedWorkflowRow, ImportedRevisionRow, ImportedExecutionRow, ImportedSourceRow>(sql, agentId, owner)),
+    commitImport: (agentId: string, receipt: ImportedStoreReceipt, definitions: readonly DefinitionRow[], runs: readonly { readonly row: RunRow; readonly at: number }[], sources: readonly DigestSourceRecord[], owner: string) =>
+      stored("import the source workflow store", () => commitImport(sql, agentId, receipt,
         definitions.map((row) => ({ id: row.id, owner: row.owner, data: row })),
         runs.map(({ row, at }) => ({ id: row.id, workflowId: row.workflowId, owner: row.owner, at, data: row })),
         sources.map((source) => ({ owner, id: source.id, data: source })))),

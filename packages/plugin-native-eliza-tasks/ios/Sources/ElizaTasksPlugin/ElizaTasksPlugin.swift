@@ -13,7 +13,7 @@ import UserNotifications
 ///                                     requires charger, no network)
 ///
 /// On wake, the plugin emits a `wake` event to the JS layer carrying
-/// `{kind, identifier, deadlineSec, firedAtMs, payload}`. The Wave 3D JS
+/// `{kind, identifier, deadlineSec, firedAtMs, payload}`. The JS
 /// runner under `runners/eliza-tasks.js` consumes the same event shape from
 /// the `@capacitor/background-runner` repeat poll, so the JS-side handler is
 /// shared between the two wake paths.

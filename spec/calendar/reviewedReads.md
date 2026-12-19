@@ -257,6 +257,14 @@ or that Calendar has no access to the phone's calendar yet. That answer
 completes the owner's message in fixed words built from the result, with
 every time in the phone's zone: the events in order, that nothing is on
 those days when the read is complete, or how to give Calendar access.
+When the owner gives a start and end time for a single day, the answer
+names that interval and shows just the events that overlap it. An event
+ending at the start or beginning at the end falls outside. An instant at
+the start counts. The phone's time zone determines both boundaries. If
+either time is ambiguous, missing in a clock change or repeated, or if
+the window spans days or uses another zone, ask for one clear interval
+on the phone's clock before listing events. An empty answer about an
+interval says nothing about the rest of the day.
 When an incomplete read finds nothing, the answer says that the phone
 found no events in the calendars it could read and that there may be
 more. The model writes none of it and says nothing about the calendar

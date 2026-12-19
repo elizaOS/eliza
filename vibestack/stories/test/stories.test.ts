@@ -498,3 +498,55 @@ it("resolves per-component @model tags, single boolean literals, meta onClick in
   expect(fnTextStory).toContain('const base = { sample: "x: fn()" };');
   expect(fnTextStory).not.toContain("storybook/test");
 });
+
+it("keeps component markup local, resolves custom spec roots and invalidates stale model links", () => {
+  const workspace = join(root, "traceability");
+  const panel = [
+    "// docs/models/member/index.md, \"Story: File header\"",
+    'import type { Member } from "../gen/member.ts";',
+    "const sample = 'docs/models/member/index.md, \"Story: Example string\"';",
+    '// docs/models/member/index.md, "Story: Panel only"',
+    "/** @model ./docs/models/member/index.md */",
+    "export function Panel({ member }: { member: Member }) {",
+    '  return <div data-story=\'docs/models/member/index.md, "Story: Greet"\' data-quint="greet">{member.name}</div>;',
+    "}",
+    "export function Badge() { return <span>{sample}</span>; }",
+  ].join("\n");
+  const model = 'export interface Member { name: string }\nexport type Event = { type: "greet" };\nexport const initial: Member = { name: "Ada" };\n';
+  const markdown = "# Member\n\n## Story: Greet\n\nA greeting.\n\n## Story: File header\n\nSome context.\n\n## Story: Panel only\n\nA member.\n";
+  const modelPath = "docs/models/member/index.md";
+  writeFiles(workspace, {
+    "package.json": '{"name":"@fixture/traceability"}',
+    "vibestack.json": '{"spec":{"dir":"docs/models"}}',
+    "tsconfig.json": readFileSync(join(root, "tsconfig.json"), "utf8"),
+    [modelPath]: markdown,
+    "gen/member.ts": model,
+    "src/Panel.tsx": panel,
+  });
+  const generate = generator({ root: workspace });
+  const linked = generate();
+  expect(linked.diagnostics).toEqual([]);
+  expect(component("Panel", linked).model).toEqual({ spec: modelPath, module: "member", state: "Member", events: ["greet"] });
+  expect(component("Panel", linked).citations).toEqual([
+    { spec: modelPath, heading: "Story: File header" },
+    { spec: modelPath, heading: "Story: Panel only" },
+    { spec: modelPath, heading: "Story: Greet" },
+  ]);
+  expect(component("Badge", linked).citations).toEqual([{ spec: modelPath, heading: "Story: File header" }]);
+  expect(generate().analyzed).toBe(0);
+  rmSync(join(workspace, modelPath));
+  const stale = generate();
+  expect(component("Panel", stale).model).toBeUndefined();
+  expect(stale.diagnostics.join("\n")).toContain("@model " + modelPath + " cannot find");
+  writeFiles(workspace, { [modelPath]: markdown });
+  expect(generate().index).toEqual(linked.index);
+  rmSync(join(workspace, "gen/member.ts"));
+  expect(generate().diagnostics.join("\n")).toContain("run pnpm gen");
+  writeFiles(workspace, { "gen/member.ts": model });
+  expect(generate().index).toEqual(linked.index);
+  writeFiles(workspace, { "vibestack.json": '{"spec":{"dir":"product"}}' });
+  const moved = generate();
+  expect(component("Panel", moved).model).toBeUndefined();
+  expect(component("Panel", moved).citations).toBeUndefined();
+  expect(moved.diagnostics.join("\n")).toContain("under product/");
+});

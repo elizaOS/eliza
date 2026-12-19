@@ -192,7 +192,7 @@ describe("Membership codes (spec/cloud/billing/grantCodes.md)", () => {
     ]))
   }))
 
-  it.live("Mint, redeem and retire a membership code (spec/cloud/billing/grantCodes.md, \"Story: Redeem a membership code once\"; spec/cloud/billing/grantCodes.md, \"A redeem accepts the idempotency header or a legacy body key and rejects conflicting values\"; spec/cloud/billing/grantCodes.md, \"Story: Stop a code or a grant\")", () => scoped(effect {
+  it.live("Mint, redeem and retire a membership code (spec/cloud/billing/grantCodes.md, \"Story: Redeem a membership code once\"; spec/cloud/billing/grantCodes.md, \"A redeem accepts the idempotency header or body key and rejects conflicting values\"; spec/cloud/billing/grantCodes.md, \"Story: Stop a code or a grant\")", () => scoped(effect {
     const now = try Clock.currentTimeMillis
     const stripe = try sync(() => createStripeFake({ now: () => now }))
     const cloud = try testHttp(billing.routes, stripe.handler)
@@ -585,7 +585,7 @@ describe("Node subscriptions", () => {
       try session(cloud, "buyer", staleToken, { ...live, authAt: now - 2 * 60 * minuteMs }, now)
       const plus = try paidReviewSubscription(cloud, fake, "org-buyer", "plus_monthly", now)
       const pro = try paidReviewSubscription(cloud, fake, "org-other", "pro_monthly", now)
-      try sql(cloud, "INSERT INTO quotes (id,organization_id,command_kind,target_plan_key,proration_date,due_now_cents,recurring_cents,adjustment_micros,expires_at) VALUES ('legacy','org-buyer','upgrade','pro_monthly',0,0,0,0,$1)", [now])
+      try sql(cloud, "INSERT INTO quotes (id,organization_id,command_kind,target_plan_key,proration_date,due_now_cents,recurring_cents,adjustment_micros,expires_at) VALUES ('unreviewed','org-buyer','upgrade','pro_monthly',0,0,0,0,$1)", [now])
       const target = { json: { targetPlanKey: "pro_monthly" } }
       const staleSession = try cloud.call(upgrade, staleToken, target)
       const previewed = try cloud.call(upgrade, token, target)
@@ -593,7 +593,7 @@ describe("Node subscriptions", () => {
       const readPath = "/probe/quotes/"
       const stored = try cloud.call(readPath + firstId, token)
       const foreign = try cloud.call(readPath + firstId, foreignToken)
-      const legacy = try cloud.call(readPath + "legacy", token)
+      const unreviewed = try cloud.call(readPath + "unreviewed", token)
       const second = try cloud.call(upgrade, token, target)
       const { quoteId: secondId } = try Schema.decodeUnknownEffect(Schema.Struct({ quoteId: Schema.String }))(second.body)
       const replaced = try cloud.call(readPath + firstId, token)
@@ -618,7 +618,7 @@ describe("Node subscriptions", () => {
       const mutations = try sync(() => cloud.fakes.seen.filter((request) => ["POST", "DELETE"].includes(request.method) &&
         (/\/v1\/subscriptions\//.test(request.path) || request.path.includes("/v1/subscription_schedules"))).length)
       try check(() => {
-        assert.deepStrictEqual([staleSession.status, previewed.status, stored.status, foreign.status, legacy.status, replaced.status,
+        assert.deepStrictEqual([staleSession.status, previewed.status, stored.status, foreign.status, unreviewed.status, replaced.status,
           unavailable.status, moved.status, kept.status, lowered.status, mutations], [428, 200, 200, 404, 404, 404, 503, 409, 200, 200, 0])
         assert.deepStrictEqual(previewed.body, { quoteId: firstId, review: { kind: "upgrade_estimate", targetPlanKey: "pro_monthly",
           dueNow: { amountDueCents: 7000 }, recurringEstimate: { amountDueCents: 10000 }, effectiveAt: providerAt, expiresAt: providerAt + minuteMs } })
@@ -627,7 +627,7 @@ describe("Node subscriptions", () => {
         assert.deepStrictEqual(projected, [["recurring", null], ["next", String(providerAt / 1000)], ["recurring", null],
           ["next", String(providerAt / 1000)], ["recurring", null], ["recurring", null], ["next", String(providerAt / 1000)], ["recurring", null]])
         assert.deepStrictEqual(rows.map((row) => [row.id, row.reviewer_user_id, Number(row.proration_date), row.revision]).sort(),
-          [[secondId, "buyer", providerAt / 1000, String(plus.revision)], [downId, "other", pro.periodEnd / 1000, String(pro.revision)], ["legacy", null, 0, null]].sort())
+          [[secondId, "buyer", providerAt / 1000, String(plus.revision)], [downId, "other", pro.periodEnd / 1000, String(pro.revision)], ["unreviewed", null, 0, null]].sort())
       })
     }
   }))
@@ -1061,14 +1061,14 @@ describe("Node subscriptions", () => {
     try session(cloud, owner, oldToken, { ...currentSession, authAt: now - 2 * 60 * minuteMs }, now)
     const { stripe, customerId, subscriptionId, readProvider } = try paidCheckout(cloud, fake, organizationId, "plus_monthly")
     const { observation } = try readProvider
-    const legacy = { customerId, subscriptionId, planKey: observation.plan, status: observation.status, periodEnd: observation.endsAt }
+    const storedRow = { customerId, subscriptionId, planKey: observation.plan, status: observation.status, periodEnd: observation.endsAt }
     try sql(cloud, "INSERT INTO subscriptions (key,state,revision,status,plan_key,customer_id,provider_subscription_id,period_end,updated_at) VALUES ($1,$2,3,$3,$4,$5,$6,$7,$8)",
-      [organizationId, JSON.stringify(legacy), legacy.status, legacy.planKey, legacy.customerId, subscriptionId, legacy.periodEnd, now])
+      [organizationId, JSON.stringify(storedRow), storedRow.status, storedRow.planKey, storedRow.customerId, subscriptionId, storedRow.periodEnd, now])
     const opened = try cloud.store.transaction((tx) => reconcileSubscription(tx, organizationId, observation, now))
     const before = try cloud.call("/api/v1/billing/limits", token)
     const beforeSnapshot = (before.body as { data: BillingSnapshot }).data
     const cancel = "/api/v1/subscriptions/cancel"
-    const json = { subscriptionId, expectedSubscriptionRevision: opened.revision, idempotencyKey: "cancel-after-legacy" }
+    const json = { subscriptionId, expectedSubscriptionRevision: opened.revision, idempotencyKey: "cancel-after-stored-row" }
     const staleProof = try cloud.call(cancel, oldToken, { json })
     const canceled = try cloud.call(cancel, token, { json })
     const again = try cloud.call(cancel, token, { json })
@@ -1105,9 +1105,9 @@ describe("Node subscriptions", () => {
       idempotencyKey: "cancel-again-after-reviewed-undo" } })
     const reCancelReceipt = reCanceled.body as CommandView
     const replacementReview = try cloud.call(undo + "/review", token)
-    const compatible = try cloud.call(undo, token, { json: { subscriptionId, expectedSubscriptionRevision: reCancelReceipt.resultRevision,
-      idempotencyKey: "undo-compatible-body-after-review" } })
-    const compatibleReceipt = compatible.body as CommandView
+    const directUndo = try cloud.call(undo, token, { json: { subscriptionId, expectedSubscriptionRevision: reCancelReceipt.resultRevision,
+      idempotencyKey: "undo-direct-body-after-review" } })
+    const directUndoReceipt = directUndo.body as CommandView
     const ended = try promise(() => stripe.subscriptions.cancel(subscriptionId))
     const terminal = try readProvider
     try cloud.store.transaction((tx) => reconcileSubscription(tx, organizationId, terminal.observation, now + 2000))
@@ -1120,10 +1120,10 @@ describe("Node subscriptions", () => {
     try session(cloud, "lapsed-worker", lapsedToken, currentSession, now)
     const lapsedPaid = try paidCheckout(cloud, fake, lapsedOrganization, "plus_monthly")
     const lapsedEnded = try promise(() => stripe.subscriptions.cancel(lapsedPaid.subscriptionId))
-    const lapsedLegacy = { customerId: lapsedPaid.customerId, subscriptionId: lapsedEnded.id, planKey: "plus_monthly", status: "canceled",
+    const lapsedStored = { customerId: lapsedPaid.customerId, subscriptionId: lapsedEnded.id, planKey: "plus_monthly", status: "canceled",
       periodEnd: (lapsedEnded.items.data[0]?.current_period_end ?? 0) * 1000 }
     try sql(cloud, "INSERT INTO subscriptions (key,state,revision,status,plan_key,customer_id,provider_subscription_id,period_end,updated_at) VALUES ($1,$2,3,$3,$4,$5,$6,$7,$8)",
-      [lapsedOrganization, JSON.stringify(lapsedLegacy), lapsedLegacy.status, lapsedLegacy.planKey, lapsedLegacy.customerId, lapsedLegacy.subscriptionId, lapsedLegacy.periodEnd, now])
+      [lapsedOrganization, JSON.stringify(lapsedStored), lapsedStored.status, lapsedStored.planKey, lapsedStored.customerId, lapsedStored.subscriptionId, lapsedStored.periodEnd, now])
     const unconverted = try cloud.call("/api/v1/billing/limits", lapsedToken)
     try cloud.inside(sweepSubscriptions())
     const converted = try cloud.call("/api/v1/billing/limits", lapsedToken)
@@ -1140,7 +1140,7 @@ describe("Node subscriptions", () => {
       staleRevision: staleRevision.status,
       undo: [withoutReview.status, preview.status, changedPreview.status, retainedQuote, lostUndo.status, unknown.status, waiting.body,
         whileUnknown.liveCommand.tag, undone.status, receiptUndo.status, replayUndo.body, conflictingUndo.status, consumed,
-        reviewedCommand, reCanceled.status, replacementReview.status, compatible.status, compatibleReceipt.status],
+        reviewedCommand, reCanceled.status, replacementReview.status, directUndo.status, directUndoReceipt.status],
       revoked: [ended.status, revoked.status, revokedSnapshot.plan.key, revokedSnapshot.allowance?.state, revokedSnapshot.allowance?.available]
     }, {
       before: [200, "plus_monthly", "cancel", 25_000_000],
@@ -1184,16 +1184,16 @@ describe("Speech session funding (spec/cloud/services/speechRelay.md, \"Story: S
       schema Consent { readonly consentNonce: string; readonly expiresAt: string }
       const consentPath = "/api/v1/voice/speech/consent"
       const consent = try cloud.call(consentPath, ownerToken, { json: {} })
-      const legacy = try Schema.decodeUnknownEffect(Consent)(consent.body)
-      const fromNonce = { json: { consentNonce: legacy.consentNonce } }
+      const nonceConsent = try Schema.decodeUnknownEffect(Consent)(consent.body)
+      const fromNonce = { json: { consentNonce: nonceConsent.consentNonce } }
       const foreignOwner = try cloud.call(sessionPath, tokens[1] ?? "", fromNonce)
       const foreignCredential = try cloud.call(sessionPath, otherCredential, fromNonce)
-      const mixed = try cloud.call(sessionPath, ownerToken, { json: { consent: false, consentNonce: legacy.consentNonce } })
+      const mixed = try cloud.call(sessionPath, ownerToken, { json: { consent: false, consentNonce: nonceConsent.consentNonce } })
       const raced = try Effect.all([cloud.call(sessionPath, ownerToken, fromNonce), cloud.call(sessionPath, ownerToken, fromNonce)], { concurrency: "unbounded" })
-      const legacyRows = try sql(cloud, "SELECT key FROM speech_sessions WHERE consent_nonce = $1", [legacy.consentNonce])
+      const nonceRows = try sql(cloud, "SELECT key FROM speech_sessions WHERE consent_nonce = $1", [nonceConsent.consentNonce])
       try check(() => assert.deepStrictEqual([
-        consent.status, Date.parse(legacy.expiresAt), outcome(foreignOwner), outcome(foreignCredential),
-        outcome(mixed), raced.map((answer) => answer.status === 200 ? "200" : outcome(answer)).sort(), legacyRows.length
+        consent.status, Date.parse(nonceConsent.expiresAt), outcome(foreignOwner), outcome(foreignCredential),
+        outcome(mixed), raced.map((answer) => answer.status === 200 ? "200" : outcome(answer)).sort(), nonceRows.length
       ], [200, now + 5 * minuteMs, "403 speech_consent_required", "403 speech_consent_required",
         "400 invalid_request", ["200", "403 speech_consent_required"], 1]))
       const first = try Schema.decodeUnknownEffect(Minted)(raced.find((answer) => answer.status === 200)?.body)

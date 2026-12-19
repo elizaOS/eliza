@@ -5,11 +5,8 @@ identity, lock, migrate, query, close and log retention. The store is PGlite,
 in memory unless the launch sets `persistMemory`, then over a data directory
 inside the `--state` directory. Every failure here fails boot as
 `Storage` (exit 74, `host/launch.md`). SQL, file I/O and the adapter
-methods stay in `storage/*.vibe`; this spec holds the decisions. Sources:
-`plugins/plugin-sql/src/pglite/manager.ts` (lock, corruption, close),
-`pglite/migrated-snapshot.ts` (snapshot), `packages/agent/src/runtime/logs-retention-service.ts`
-and `memory-retention.ts` (retention). A store of an older Eliza is never
-read or migrated: the v4 store uses a new directory name. There is no export.
+methods stay in `storage/*.vibe`; this spec holds the decisions. The store
+lives in its own data directory under `--state` and has no external export.
 
 ## Story: Keep one agent identity for my data across restarts
 

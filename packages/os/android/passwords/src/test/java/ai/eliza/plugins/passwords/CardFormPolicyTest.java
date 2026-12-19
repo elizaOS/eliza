@@ -1,0 +1,124 @@
+package ai.eliza.plugins.passwords;
+
+import java.util.Collections;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public final class CardFormPolicyTest {
+  private static final String HOST = "ai.eliza.host";
+  private static final String BROWSER = "org.trusted.browser";
+  private static final PasswordFormPolicy.BrowserTrust TRUST = BROWSER::equals;
+
+  private static PasswordFormPolicy.Node webField(String id, String domain, String scheme, String fieldOrigin, String autocomplete) {
+    PasswordFormPolicy.Node node = new PasswordFormPolicy.Node();
+    node.id = id;
+    node.webDomain = domain;
+    node.webScheme = scheme;
+    node.fieldOrigin = fieldOrigin;
+    node.htmlAutocomplete = autocomplete;
+    node.text = true;
+    node.visible = true;
+    return node;
+  }
+
+  private static PasswordFormPolicy.Node appField(String id, String hint) {
+    PasswordFormPolicy.Node node = new PasswordFormPolicy.Node();
+    node.id = id;
+    node.hints = Collections.singletonList(hint);
+    node.text = true;
+    node.visible = true;
+    return node;
+  }
+
+  @Test public void cardAutofillDisabledByDefaultPreservesLoginOnlyPolicy() {
+    PasswordFormPolicy.Node root = new PasswordFormPolicy.Node();
+    root.add(webField("cc-num", "shop.example.com", "https", "https://shop.example.com", "cc-number"));
+    root.add(webField("cc-name", "shop.example.com", "https", "https://shop.example.com", "cc-name"));
+
+    try {
+      PasswordFormPolicy.evaluate(BROWSER, HOST, false, root, TRUST, false);
+      fail("Expected default evaluation without autofillCards to reject card-only form");
+    } catch (PasswordFormPolicy.Rejected expected) {
+      assertEquals("No password field", expected.getMessage());
+    }
+  }
+
+  @Test public void detectsWebCreditCardAndAddressFormWithExactHttpsOrigin() throws Exception {
+    PasswordFormPolicy.Node root = new PasswordFormPolicy.Node();
+    root.topOrigin = "https://shop.example.com:8443";
+    root.add(webField("f-num", "shop.example.com", "https", "https://shop.example.com:8443", "billing cc-number"));
+    root.add(webField("f-name", "shop.example.com", "https", "https://shop.example.com:8443", "cc-name"));
+    root.add(webField("f-exp-m", "shop.example.com", "https", "https://shop.example.com:8443", "cc-exp-month"));
+    root.add(webField("f-exp-y", "shop.example.com", "https", "https://shop.example.com:8443", "cc-exp-year"));
+    root.add(webField("f-csc", "shop.example.com", "https", "https://shop.example.com:8443", "cc-csc"));
+    root.add(webField("f-zip", "shop.example.com", "https", "https://shop.example.com:8443", "billing postal-code"));
+    root.add(webField("f-addr", "shop.example.com", "https", "https://shop.example.com:8443", "street-address"));
+    root.add(webField("f-city", "shop.example.com", "https", "https://shop.example.com:8443", "address-level2"));
+    root.add(webField("f-state", "shop.example.com", "https", "https://shop.example.com:8443", "address-level1"));
+    root.add(webField("f-country", "shop.example.com", "https", "https://shop.example.com:8443", "country-name"));
+
+    PasswordFormPolicy.Target target = PasswordFormPolicy.evaluate(HOST, HOST, true, root, TRUST, false, true);
+    assertTrue(target.isCard());
+    assertTrue(target.web());
+    assertEquals("https://shop.example.com:8443", target.webOrigin);
+    assertEquals("f-num", target.cardNumberId);
+    assertEquals("f-name", target.cardholderNameId);
+    assertEquals("f-exp-m", target.expiryMonthId);
+    assertEquals("f-exp-y", target.expiryYearId);
+    assertEquals("f-csc", target.cvvId);
+    assertEquals("f-zip", target.postalCodeId);
+    assertEquals("f-addr", target.streetAddressId);
+    assertEquals("f-city", target.addressLocalityId);
+    assertEquals("f-state", target.addressRegionId);
+    assertEquals("f-country", target.addressCountryId);
+    assertEquals(10, target.autofillIds().size());
+  }
+
+  @Test public void rejectsCrossOriginCardFieldOrInsecureSchemeOrHostNativeUi() {
+    // Cross-origin CSC field in an iframe must reject the entire card form.
+    PasswordFormPolicy.Node cross = new PasswordFormPolicy.Node();
+    cross.add(webField("f-num", "shop.example.com", "https", "https://shop.example.com", "cc-number"));
+    cross.add(webField("f-csc", "shop.example.com", "https", "https://evil.example.com", "cc-csc"));
+    try {
+      PasswordFormPolicy.evaluate(BROWSER, HOST, false, cross, TRUST, false, true);
+      fail("Expected cross-origin field to be rejected");
+    } catch (PasswordFormPolicy.Rejected expected) {
+      assertEquals("Cross-origin frame", expected.getMessage());
+    }
+
+    // Insecure HTTP rejected.
+    PasswordFormPolicy.Node http = new PasswordFormPolicy.Node();
+    http.add(webField("f-num", "shop.example.com", "http", "http://shop.example.com", "cc-number"));
+    try {
+      PasswordFormPolicy.evaluate(BROWSER, HOST, false, http, TRUST, false, true);
+      fail("Expected HTTP origin to be rejected");
+    } catch (PasswordFormPolicy.Rejected expected) {
+      assertEquals("Insecure origin", expected.getMessage());
+    }
+
+    // Host's own native UI is never filled, even for cards.
+    PasswordFormPolicy.Node nativeHost = new PasswordFormPolicy.Node();
+    nativeHost.add(appField("f-num", "creditCardNumber"));
+    try {
+      PasswordFormPolicy.evaluate(HOST, HOST, true, nativeHost, TRUST, false, true);
+      fail("Expected host native UI to be rejected");
+    } catch (PasswordFormPolicy.Rejected expected) {
+      assertEquals("Host interface is never filled", expected.getMessage());
+    }
+  }
+
+  @Test public void detectsNativeAndroidAppCardFormWhenEnabled() throws Exception {
+    PasswordFormPolicy.Node root = new PasswordFormPolicy.Node();
+    root.add(appField("a-num", "creditCardNumber"));
+    root.add(appField("a-exp", "creditCardExpirationDate"));
+    root.add(appField("a-zip", "postalCode"));
+
+    PasswordFormPolicy.Target target = PasswordFormPolicy.evaluate("com.shop.app", HOST, false, root, TRUST, false, true);
+    assertTrue(target.isCard());
+    assertFalse(target.web());
+    assertEquals("com.shop.app", target.appPackage);
+    assertEquals("a-num", target.cardNumberId);
+    assertEquals("a-exp", target.expiryId);
+    assertEquals("a-zip", target.postalCodeId);
+  }
+}

@@ -49,7 +49,7 @@ type Call = { id: int, credentialVersion: int }
 type ModelBinding = { phase: BindPhase, backend: Backend, account: OwnerAccount, embeddings: Embeddings, google: GoogleConsent,
   credentialVersion: int, cerebrasRoute: bool, accountState: AccountState, providerRetryAt: int, rateLimitCallId: int, lastCloudFailure: LastCloudFailure, calls: List[Call], nextCall: int, clock: int }
 pure val initial: ModelBinding = { phase: Unbound, backend: NoBackend, account: NoAccount, embeddings: NoEmbeddings,
-  google: { gmailChanges: false, calendarEdits: false }, credentialVersion: 0, cerebrasRoute: false, accountState: Usable, providerRetryAt: 0, rateLimitCallId: -1, lastCloudFailure: NoCloudFailure, calls: List(), nextCall: 0, clock: 0 }
+  google: { gmailChanges: false, calendarEdits: false, driveChanges: false }, credentialVersion: 0, cerebrasRoute: false, accountState: Usable, providerRetryAt: 0, rateLimitCallId: -1, lastCloudFailure: NoCloudFailure, calls: List(), nextCall: 0, clock: 0 }
 pure val viewValues = Set({ epoch: 1, credentialVersion: 1 }, { epoch: 1, credentialVersion: 0 }, { epoch: 2, credentialVersion: 2 })
 pure def canBind(s: ModelBinding, doc: LaunchDocument, view: FrameView, cerebrasRoute: bool): bool =
   s.phase == Unbound and documentAdmitted(doc) and view.epoch >= 1 and view.credentialVersion >= 0 and (needsCredential(doc.backend) implies view.credentialVersion >= 1)
@@ -250,8 +250,7 @@ the token use. Any other call gets the text alone. Tool results follow the
 call that asked for them; a result no call asked for is sent as the person's
 text. An answer with neither text nor a tool call is a provider issue, and
 that is the only answer refused for what it holds: the text and the tool
-arguments reach the caller whole at any length, as develop's handlers
-returned them, so a long answer is never turned into a failure. A call
+arguments reach the caller whole at any length, so a long answer is never turned into a failure. A call
 sends an output cap only when the caller or its admitted lease sets one;
 otherwise the backend owns the output limit. A
 streamed call asks for its token use (`stream_options.include_usage`), which
@@ -726,19 +725,26 @@ pure def lawEachSlotIsWithinTheFrameBound(slot: KeySlot, shape: KeyShape): bool 
 
 The runtime service `cloud` hands plugins the authenticated cloud client;
 no plugin reads the credential. A managed Gmail change needs
-`launch.google.gmailChanges`, a calendar edit `launch.google.calendarEdits`
+`launch.google.gmailChanges`, a calendar edit `launch.google.calendarEdits`,
+and a Drive change `launch.google.driveChanges`
 (a refusal is `changes-off`, before any cloud call); reads need only the
 link for ordinary reads. The link refuses the private inbox arrival route
 before any cloud call. No plugin, native module or managed-Google host is a
 precondition of a cloud backend.
 
 ```quint
-type GoogleOperation = GmailChange | CalendarEdit | GoogleRead
+type GoogleOperation = GmailChange | CalendarEdit | DriveChange | GoogleRead
 pure def googleAdmitted(backend: Backend, consent: GoogleConsent, op: GoogleOperation): bool =
-  isCloud(backend) and (if (op == GmailChange) consent.gmailChanges else if (op == CalendarEdit) consent.calendarEdits else true)
-pure val consentValues = Set({ gmailChanges: false, calendarEdits: false }, { gmailChanges: true, calendarEdits: false }, { gmailChanges: false, calendarEdits: true })
+  isCloud(backend) and (if (op == GmailChange) consent.gmailChanges else if (op == CalendarEdit) consent.calendarEdits else if (op == DriveChange) consent.driveChanges else true)
+pure val consentValues = Set(
+  { gmailChanges: false, calendarEdits: false, driveChanges: false },
+  { gmailChanges: true, calendarEdits: false, driveChanges: false },
+  { gmailChanges: false, calendarEdits: true, driveChanges: false },
+  { gmailChanges: false, calendarEdits: false, driveChanges: true })
 pure def lawGoogleChangeNeedsConsent(backend: Backend, consent: GoogleConsent): bool =
-  (googleAdmitted(backend, consent, GmailChange) implies consent.gmailChanges) and (googleAdmitted(backend, consent, CalendarEdit) implies consent.calendarEdits)
+  (googleAdmitted(backend, consent, GmailChange) implies consent.gmailChanges)
+  and (googleAdmitted(backend, consent, CalendarEdit) implies consent.calendarEdits)
+  and (googleAdmitted(backend, consent, DriveChange) implies consent.driveChanges)
 pure def lawGoogleReadNeedsOnlyTheLink(backend: Backend, consent: GoogleConsent): bool = googleAdmitted(backend, consent, GoogleRead) iff isCloud(backend)
 pure val privateInboxArrivalPath = "/api/v1/eliza/google/gmail/inbox-v1/arrival"
 pure def pluginCloudPathAllowed(pathname: str): bool = pathname != privateInboxArrivalPath

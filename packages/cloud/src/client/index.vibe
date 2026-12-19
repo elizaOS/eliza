@@ -15,7 +15,7 @@ export {
   type PlanChangeReview, type PlanView, type RedeemFailure, type RedeemResult,
   type SnapshotAllowance, type SnapshotGrant, type SnapshotPlan, type SnapshotSubscription, type SubscriptionCommand, type SubscriptionView, type WirePlanKey
 } from "./views.vibe"
-export { admitsHeader, baseHeaders, deviceRoutes, httpVerb, idempotencyKey, ifMatch, lookupPath, renewedCredential, pathOf, routesByName, type AuthClass, type DeviceRoute, type DeviceRouteName, type HttpMethod, type NamedRoute, type ParamsOf, type RouteLookup, type Segment } from "./routes.vibe"
+export { admitsHeader, baseHeaders, deviceRoutes, httpVerb, idempotencyKey, ifMatch, lookupPath, rangeHeader, renewedCredential, pathOf, routesByName, type AuthClass, type DeviceRoute, type DeviceRouteName, type HttpMethod, type NamedRoute, type ParamsOf, type RouteLookup, type Segment } from "./routes.vibe"
 export { decodeRelayFrame, decodeServerFrame, encodeClientFrame, encodeRelayAudio, relayCloseCodes, type ClientFrame, type RelayAudio, type WireData, type WireServerFrame } from "./relay-codec.vibe"
 export { mailCardSchema, type GoogleCalls } from "./google.vibe"
 export { cacheDirectivesOf, deltaSecondsOf, mapsRefusalOf, type CacheDirectives, type MapsCalls } from "./maps.vibe"

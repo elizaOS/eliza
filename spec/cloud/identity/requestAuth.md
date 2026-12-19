@@ -7,16 +7,18 @@ the class says what credential it needs:
 |---|---|---|
 | Public | anyone; no credential is read | health, public service document, plans, entitlement keys, sign-in starts, return pages |
 | Signature | anyone; the route verifies the provider's signature | the payment provider's webhook |
-| Key or Session | a live device key or session | inference (with `/models`), speech, maps, Google native connect, billing reads (invoices too), checkout start and confirm, redeem, account read, referrals, self-revoke |
-| Mail | a live session or device lease, never a device key | Google status, accounts, Gmail reads, calendar reads |
-| Session | a live session | sign-in methods, factors, step-up send, app-auth connect, Google connect/disconnect, Gmail operations, calendar writes |
+| Key or Session | a live device key or session | inference (with `/models`), speech, maps, Google native connect and disconnect, billing reads (invoices too), checkout start and confirm, redeem, account read, referrals, self-revoke |
+| Mail | a live session or device lease, never a device key | Google status, accounts, browser connect initiation, Gmail reads, calendar reads, Drive reads including downloads and exports |
+| Session | a live session | sign-in methods, factors, step-up send, app-auth connect, Gmail operations, calendar writes, Drive mutations including Docs, Sheets and Slides edits |
 | Fresh | a live session signed in or stepped up within 60 minutes | cancel, undo, upgrade, downgrade, payment continuation, portal |
 | Step-up | a live session with a second factor within 5 minutes | unlink a method, change factors |
 | Session family | an issued token for the same family | sign out here |
 
-The Grace Google mount (`deployment`) answers its own paths before this
-table. There a recorded device key may also connect natively and disconnect
-its own owner's Google connection, and never another account's.
+The [Google mount](../deployment.md) answers its own paths before this
+table. Native connect requires a recorded device key. The same key can
+disconnect Google. Both operations require the key's current owner to match
+the original account. A web browser with a live session can initiate
+browser connect or disconnect, but cannot use native connect.
 
 The session-family route checks an issued access or refresh token in its
 header or body through the [session logout rules](./sessions.md). Its
@@ -32,8 +34,7 @@ device lease's access token (`eliza_lease_` + 43 base64url, the same
 store and reads the account's status and both revocation epochs in the same
 store operation, and passes them here as the `Standing`. The token itself
 never enters the model. The device half, which decides what a refusal means
-on the device, is os `signIn/credential.md`. The source is develop
-`packages/cloud/shared/src/lib/auth/` and `packages/cloud/api/src/bootstrap-app.ts`.
+on the device, is os `signIn/credential.md`.
 
 ## Story: Admit a request only for a live credential of an active account
 
@@ -270,19 +271,21 @@ pure val presentedValues: Set[Presented] = Set(NoCredential,
 
 ### A mail or calendar route admits a session or a device lease, and never the device key
 
-A live device key on a Mail route is refused `403 access_denied` with reason
-`device_key_not_allowed`: the on-device agent holds the key and reads
-untrusted mail, so it never reaches mail with it. A device lease is accepted
-only when its family is live, the presented generation is the current or the
-offered one and its access token has not expired (`S::sessionRefusal`), the
-family's epoch is the person's session epoch, the account is active, and its
-bound grant is not ended and of the person's current device epoch; the key's
-own expiry does not end the lease. Refusals use the credential reasons of a
-session. A device lease passes no other route: anywhere else it is refused
-`403 access_denied`. The caller's credential ends with the presented access
-token. These are the server table's routes; on the Grace Google mount
-(`deployment`) the recorded device key may also connect natively and
-disconnect only its own owner's connection, never another account's.
+The [device route table](../client.md) also assigns Drive reads to `Mail`.
+This includes `POST /api/v1/eliza/google/drive/files/{fileId}/download`,
+which starts a download. Uploads, edits, sharing changes and deletions
+require a live session. The agent holds the device key and reads untrusted
+content, so a live device key on any `Mail` route is refused with
+`403 access_denied` and reason `device_key_not_allowed`.
+
+The lease must belong to a live family at the person's session epoch.
+The presented generation must be current or offered and its access token
+unexpired (`S::sessionRefusal`). The account must be active and the bound
+grant must remain unended at the person's current device epoch. Expiry of
+the key alone does not end the lease. Refusals use the credential reasons
+of a session. Another protected route refuses an otherwise valid lease
+with `403 access_denied`. Public and signature routes ignore it.
+The caller's credential ends with the presented access token.
 
 ```quint
 pure def grantEnded(g: Dk::Grant): bool = Dk::isClosed(g) and g.phase != Dk::Expired
@@ -394,8 +397,8 @@ pure def lawServingACachedDecisionRequiresABoundedObservation(found: bool, check
 
 ### A read-only deployment returns inference before accounting and revalidates verified accounts after idle time
 
-A deployment that chooses read-only admission, such as a pinned Alpha
-Worker or the Grace Worker, checks the credential, its permissions, observed
+A deployment that chooses read-only admission, such as a read-only
+Worker or Google-mounted Worker, checks the credential, its permissions, observed
 rate counters and known replay state in a single read-only cache request.
 An eligible call dispatches without reserving funds. Concurrent requests can both
 dispatch, and a Worker that terminates before saving the outcome can lose its charge.

@@ -104,7 +104,7 @@ export function mobileRegistration(env: NativeRegistryEnv, clientId: string | nu
   return registration ? { kind: "registered", registration } as const : invalidClient
 }
 
-export function legacyRegistrations(env: NativeRegistryEnv): ReadonlyArray<Registration> | null | undefined {
+export function boundRegistrations(env: NativeRegistryEnv): ReadonlyArray<Registration> | null | undefined {
   if (env.NATIVE_CLIENT_REGISTRY === undefined) return undefined
   return registry(env)?.entries ?? null
 }

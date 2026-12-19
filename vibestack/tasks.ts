@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -9,7 +9,7 @@ import type * as TS from "typescript";
 import { memoryDir, memoryLimited, withPreload } from "./memory.ts";
 import { activePeerCount, bin, exec, startAttached, writeWhole } from "./run.ts";
 
-type GenerationLayout = { kind: "ordinary" | "proof-directory"; owners: [string, string | null][]; dirs: string[] } | { kind: "invalid" };
+type GenerationLayout = { kind: "ordinary" | "proof-directory"; owners: [string, string | null][]; dirs: string[]; configuration: string } | { kind: "invalid" };
 const inProofDirectory = (file: string) => file.includes(".proof.dfy/");
 const ledgerInput = /^!(?:[A-Za-z0-9][A-Za-z0-9._-]*\/\*\/)?spec\/lock\.json$/;
 
@@ -52,7 +52,7 @@ function bareTask(spec: string): string {
 function isFormalTask(spec: string): boolean {
   const name = bareTask(spec);
   return name === "check" || name === "verify" || name === "test:models"
-    || (name.startsWith("selftest") && name !== "selftest:docs");
+    || (name.startsWith("selftest") && name !== "selftest:docs" && name !== "selftest:diff-fuzz" && !name.startsWith("selftest:targets:"));
 }
 
 function isRuntimeToolchainTask(spec: string): boolean {
@@ -121,7 +121,11 @@ function isRecordObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const nativeKeys = { python: "VIBESTACK_PYTHON_TOOLCHAIN", rust: "VIBESTACK_RUST_TOOLCHAIN" } as const;
+type NativeTarget = keyof typeof nativeKeys;
+
 interface TaskNeeds {
+  readonly native?: ReadonlySet<NativeTarget>;
   readonly toolchainFormal: boolean;
   readonly toolchainRuntime: boolean;
   readonly evaluator: boolean;
@@ -150,7 +154,8 @@ function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly
   const conservative: TaskNeeds = { toolchainFormal: true, toolchainRuntime: true, evaluator: true, reachesGen: true };
   const boundary = args.indexOf("--");
   const options = boundary < 0 ? args : args.slice(0, boundary);
-  if (turboOption(options, "--cwd")) return conservative;
+  const cwd = turboOption(options, "--cwd");
+  if (cwd && (!cwd.value || path.resolve(root, cwd.value) !== path.resolve(root))) return conservative;
   const explicit = turboOption(options, "--root-turbo-json");
   const selected = explicit?.value ?? env.TURBO_ROOT_TURBO_JSON;
   if ((explicit && !explicit.value) || selected === "") return conservative;
@@ -170,6 +175,15 @@ function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly
   let toolchainFormal = globalFormalToolchain;
   let toolchainRuntime = globalRuntimeToolchain;
   let evaluator = globalEvaluator;
+  const native = new Set<NativeTarget>();
+  const readNativeKeys = (keys: unknown) => {
+    if (!Array.isArray(keys)) return;
+    for (const lang of Object.keys(nativeKeys) as NativeTarget[]) {
+      const key = nativeKeys[lang];
+      if (keys.includes(key) && !env[key]) native.add(lang);
+    }
+  };
+  readNativeKeys(config.globalEnv);
   let reachesGen = false;
   const only = options.includes("--only");
   const visited = new Set<string>();
@@ -200,6 +214,7 @@ function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly
         toolchainRuntime = true;
       }
     }
+    readNativeKeys(def.env);
     if (!evaluator && Array.isArray(def.env) && def.env.includes("VIBESTACK_QUINT_EVALUATOR")) {
       evaluator = true;
     }
@@ -215,23 +230,37 @@ function resolveTaskNeeds(root: string, args: readonly string[], tasks: readonly
       for (const nextKey of matchingTaskKeys(taskMap, dep, contextPkg)) enqueue(nextKey);
     }
   }
-  return { toolchainFormal, toolchainRuntime, evaluator, reachesGen };
+  return { toolchainFormal, toolchainRuntime, evaluator, reachesGen, native };
 }
 
 async function generationLayout(root: string): Promise<GenerationLayout> {
   try {
-    const [{ loadConfig }, { specFiles }, { codeDirs, owner }] = await Promise.all([
+    const [{ cargoWorkspaceMemberDirs, loadConfig, OWNER_MANIFEST_FILES }, { specFiles }, { codeDirs, digest, owner }] = await Promise.all([
       import("./config.ts"),
       import("./parse.ts"),
       import("./util.ts"),
     ]);
     const specDir = loadConfig(root).spec.dir;
     const files = specFiles(root);
-    const areas = [...new Set(files.map((file) => file.split("/")).filter((parts) => parts.length > 2).map((parts) => parts[1]))].sort();
+    const areas = [...new Set(files.map((file) => file.slice(specDir.length + 1).split("/")).filter((parts) => parts.length > 1).map((parts) => parts[0]))].sort();
+    const dirs = codeDirs(root);
+    const inputs = [
+      "vibestack.json",
+      ...dirs.flatMap((dir) => [
+        ...OWNER_MANIFEST_FILES.map((file) => dir + file),
+        ...[...cargoWorkspaceMemberDirs(path.join(root, dir))].sort().map((member) => `${dir}${member}/Cargo.toml`),
+      ]),
+      ...(specDir === "spec" ? [] : files),
+    ];
+    const configuration = digest(JSON.stringify(inputs.flatMap((file) => {
+      const absolute = path.join(root, file);
+      return fs.statSync(absolute, { throwIfNoEntry: false })?.isFile() ? [[file, digest(fs.readFileSync(absolute, "utf8"))]] : [];
+    })));
     return {
       kind: files.some(inProofDirectory) ? "proof-directory" : "ordinary",
       owners: areas.map((area) => [area, owner(root, `${specDir}/${area}/`) ?? null]),
-      dirs: codeDirs(root),
+      dirs,
+      configuration,
     };
   } catch {
     return { kind: "invalid" };
@@ -517,19 +546,33 @@ export async function runTasks(root: string, args: string[]): Promise<number | n
     return turboJsonCache.get(file);
   };
   const needs = resolveTaskNeeds(root, args, tasks, env, cachedJson);
-  if (needs.toolchainFormal || needs.toolchainRuntime || needs.evaluator) {
+  if (!needs.native) for (const key of Object.values(nativeKeys)) env[key] ||= randomUUID();
+  const native = [...(needs.native ?? [])];
+  if (needs.toolchainFormal || needs.toolchainRuntime || needs.evaluator || native.length) {
     const [toolchainMod, installedMod] = await Promise.all([
-      needs.toolchainFormal || needs.toolchainRuntime ? import("./toolchain.ts") : Promise.resolve(undefined),
+      needs.toolchainFormal || needs.toolchainRuntime || native.length ? import("./toolchain.ts") : Promise.resolve(undefined),
       needs.evaluator ? import("./installed.ts") : Promise.resolve(undefined),
     ]);
-    const toolchainPromise = toolchainMod
-      ? toolchainMod.toolchainFingerprint({ formal: needs.toolchainFormal })
+    const toolchainPromise = toolchainMod && (needs.toolchainFormal || needs.toolchainRuntime)
+      ? toolchainMod.toolchainFingerprint({
+          root,
+          formal: needs.toolchainFormal,
+          resolveTarget: async (lang) => (await import("./targets/index.ts")).loadTarget(lang),
+        })
       : undefined;
+    const nativePromise = native.length && toolchainMod ? (async () => {
+      const { loadTarget } = await import("./targets/index.ts");
+      const fingerprint = await toolchainMod.toolchainFingerprint({ root, formal: false, targets: native, resolveTarget: loadTarget });
+      for (const lang of native) {
+        const entries = Object.entries(fingerprint.targetToolchains ?? {}).filter(([key]) => key === lang || key.startsWith(`${lang}:`));
+        env[nativeKeys[lang]] = createHash("sha256").update(JSON.stringify(entries)).digest("hex");
+      }
+    })() : undefined;
     if (installedMod) {
       env.VIBESTACK_QUINT_EVALUATOR = installedMod.evaluatorIdentity(root) ?? randomUUID();
     }
-    if (toolchainPromise && toolchainMod) {
-      const computed = await toolchainPromise;
+    const [computed] = await Promise.all([toolchainPromise, nativePromise]);
+    if (computed && toolchainMod) {
       const writeIfChanged = (file: string, value: unknown) => {
         const text = JSON.stringify(value) + "\n";
         if (!fs.existsSync(file) || fs.readFileSync(file, "utf8") !== text) writeWhole(file, text);

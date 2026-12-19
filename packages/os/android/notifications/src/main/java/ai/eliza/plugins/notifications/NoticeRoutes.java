@@ -1,3 +1,4 @@
+// spec/os/android/deepLinks.md, "A tap opens only its confirmed route for the current owner"
 package ai.eliza.plugins.notifications;
 
 import java.nio.charset.StandardCharsets;

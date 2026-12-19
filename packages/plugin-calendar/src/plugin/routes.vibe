@@ -24,7 +24,7 @@ export interface CalendarRoute {
   readonly handler: (input: CalendarRouteInput) => Promise<CalendarRouteReply>
 }
 
-const base = "/api/lifeops/calendar"
+const base = "/api/calendar"
 const anyOf = (...keys: string[]) => keys.map((key) => ({ key, accepts: { kind: "any" as const } }))
 const sentTime = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d)(?::(\d\d)(?:\.(\d{1,3}))?)?(Z|[+-]\d\d:\d\d)?$/
 function realInstant(text: string): boolean {

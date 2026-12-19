@@ -947,10 +947,10 @@ export effect function resolveWorldForMessage(
 
 export const resolveWorldForMessagePromise = promised(failingAs(TypeError, resolveWorldForMessage))
 
-export effect function resolveCanonicalOwnerIdForMessage(
+export effect function resolveConfiguredOwnerIdForMessage(
   runtime: IAgentRuntime,
   message: Memory,
-): (string | null)!(ElizaError | Foreign | InvalidUuidSource) {
+): (string | null)!ElizaError {
   const configuredOwnerIds = try getConfiguredOwnerEntityIds(runtime)
   if (configuredOwnerIds.length > 0) {
     if (configuredOwnerIds.includes(message.entityId)) {
@@ -966,7 +966,15 @@ export effect function resolveCanonicalOwnerIdForMessage(
     }
     return configuredOwnerIds[0] ?? null
   }
+  return null
+}
 
+export effect function resolveCanonicalOwnerIdForMessage(
+  runtime: IAgentRuntime,
+  message: Memory,
+): (string | null)!(ElizaError | Foreign | InvalidUuidSource) {
+  const configured = try resolveConfiguredOwnerIdForMessage(runtime, message)
+  if (configured !== null) return configured
   const resolved = try resolveWorldForMessage(runtime, message)
   const recordedOwnerId = try resolveCanonicalOwnerId(runtime, resolved?.metadata)
 

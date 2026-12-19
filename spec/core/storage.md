@@ -1,6 +1,6 @@
 # Persistence and immutable source publication
 
-Sources are `database.ts`, `types/database.ts`, `types/environment.ts`, `types/memory.ts`, `database/document-source-segments.ts`, `database/world-metadata-cas.ts`, and `database/cache-cas.ts`. Concrete adapters own transactions and durable I/O. The replacement preserves batch-first CRUD for agents, entities, components, worlds, rooms, participants, relationships, memories, logs, tasks, pairing and connector accounts. Optional unsupported capabilities retain observable failure outcomes. The model below specifies publication and query consistency shared by those records.
+Sources are `database.vibe`, `types/database.vibe`, `types/environment.vibe`, `types/memory.vibe`, `database/document-source-segments.vibe`, `database/world-metadata-cas.vibe`, and `database/cache-cas.vibe`. Concrete adapters own transactions and durable I/O. The database contract provides batch-first CRUD for agents, entities, components, worlds, rooms, participants, relationships, memories, logs, tasks, pairing and connector accounts. Optional unsupported capabilities retain observable failure outcomes. The model below specifies publication and query consistency shared by those records.
 
 ## Story: Publish complete immutable source revisions
 
@@ -50,7 +50,7 @@ pure def sometimesConcurrentConflict(s: Store): bool = s.phase == Conflicted
 
 ### Every page read checks current authorization and expected revision
 
-A stale or unauthorized request, or one with a negative limit or offset, exposes no source page. Authorization evidence comes from the current storage boundary. Ordering, ranking and pagination happen only after scope filtering. Legacy context omission remains a separately authorized caller mode.
+A stale or unauthorized request, or one with a negative limit or offset, exposes no source page. Authorization evidence comes from the current storage boundary. Ordering, ranking and pagination happen only after scope filtering. Omitting `AccessContext` remains a separately authorized caller mode.
 
 ```quint
 pure def validPagination(limit: int, offset: int): bool = limit >= 0 and offset >= 0
@@ -65,13 +65,13 @@ pure def alwaysExposedPageHasCurrentAuthority(s: Store): bool = s.exposedRevisio
 pure def sometimesAuthorizedPage(s: Store): bool = s.exposedRevision > 0
 ```
 
-## Story: Preserve storage compatibility without hiding unsupported operations
+## Story: Enforce storage contracts without hiding unsupported operations
 
-> As an adapter author, I want to implement the canonical batch contract
+> As an adapter author, I want to implement the batch contract
 > and declare atomic capabilities explicitly, so that unsupported
 > operations fail visibly instead of silently.
 
-Empty results remain valid successful reads. Operational failure remains typed failure. Legacy rows with missing revisions start at zero. Malformed revisions and stale whole-world writes fail before mutation. Component natural keys retain entity, type, world and source entity.
+Empty results remain valid successful reads. Operational failure remains typed failure. Rows without a stored revision start at zero. Malformed revisions and stale whole-world writes fail before mutation. Component natural keys retain entity, type, world and source entity.
 
 ### A stale or malformed revision, or invalid pagination, exposes no page
 

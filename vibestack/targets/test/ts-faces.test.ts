@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type * as EffectNS from "effect/Effect";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { ADAPTER, effectAdapterTs } from "../../gen/effect-ts.ts";
+import { ADAPTER, effectAdapterTs, everyKindsTs } from "../../gen/effect-ts.ts";
 import { effectAdapter, effectAdapterVibe } from "../../gen/vibe.ts";
 import { plainStoreTs } from "../../gen/store-ts.ts";
 import { reactHook } from "../../gen/react.ts";
+import type { Held } from "../../kinds.ts";
 import { generateTests } from "../../testing/generate.ts";
 import { isKind, readSpecs } from "../../parse.ts";
+import { tsTarget } from "../ts.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const MACHINE_SRC = path.join(REPO_ROOT, "vibestack/machine.ts");
@@ -57,7 +59,7 @@ export function canCredit(current: Ledger, account: string, amount: Amount, by: 
 
 export function credit(current: Ledger, account: string, amount: Amount, by: Role): Stepped {
   const nextBalances = Object.assign(Object.create(null), current.balances) as Record<string, number>;
-  nextBalances[account] = (Object.hasOwn(nextBalances, account) ? nextBalances[account] : 0) + Number(amount);
+  nextBalances[account] = (Object.hasOwn(nextBalances, account) ? (nextBalances[account] as number) : 0) + Number(amount);
   const nextRoles = Object.assign(Object.create(null), current.roleCounts) as Record<Role, number>;
   nextRoles[by] = (Object.hasOwn(nextRoles, by) ? nextRoles[by] : 0) + 1;
   return {
@@ -181,6 +183,8 @@ function writeTsConfig(dir: string, include: string[]) {
       module: "nodenext",
       moduleResolution: "nodenext",
       strict: true,
+      // Projects that index strictly (the everything.dev template's api, for one) compile what gen/ holds too.
+      noUncheckedIndexedAccess: true,
       noEmit: true,
       rewriteRelativeImportExtensions: true,
       erasableSyntaxOnly: true,
@@ -214,6 +218,31 @@ async function emitAndTypecheckGen(dir: string, files: Record<string, string>): 
 }
 
 describe("Wave 1C TypeScript & VibeLang faces", () => {
+  it("compiles the generated adapter for a prose-only index without forced module detection", async () => {
+    const dir = makeWorkspace("vibestack-prose-index-");
+    try {
+      fs.mkdirSync(path.join(dir, "spec"));
+      fs.writeFileSync(path.join(dir, "spec/index.md"), "# Counter\n");
+      fs.writeFileSync(path.join(dir, "vibestack.json"), JSON.stringify({ mode: "typescript", defaults: { lang: "ts", runtime: "effect" } }));
+      writeTsConfig(dir, ["gen/*.ts"]);
+      const generated = await execAsync(process.execPath, [path.join(REPO_ROOT, "vibestack/spec.ts"), "gen", dir]);
+      expect(generated.status, generated.stderr).toBe(0);
+      expect(fs.existsSync(path.join(dir, "gen/index.effect.ts"))).toBe(true);
+      const tsc = await execAsync(TSC_BIN, ["--noEmit", "--moduleDetection", "legacy", "-p", path.join(dir, "tsconfig.json")]);
+      expect(tsc.status, tsc.stdout + tsc.stderr).toBe(0);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it.concurrent("ships conformance.ts and machine.ts, which gen/ copies into a project, compiling under noUncheckedIndexedAccess", async () => {
+    const dir = makeWorkspace("vibestack-shipped-ts-");
+    fs.copyFileSync(path.join(REPO_ROOT, "vibestack/conformance.ts"), path.join(dir, "gen/_conformance.ts"));
+    writeTsConfig(dir, ["gen/_machine.ts", "gen/_conformance.ts"]);
+    const tsc = await execAsync(TSC_BIN, ["--noEmit", "-p", path.join(dir, "tsconfig.json")]);
+    expect(tsc.status, `${tsc.stdout}\n${tsc.stderr}`).toBe(0);
+  });
+
   it.concurrent("reserves StandardSchemas and StandardJsonSchemas in ADAPTER", () => {
     expect(ADAPTER).toContain("StandardSchemas");
     expect(ADAPTER).toContain("StandardJsonSchemas");
@@ -570,4 +599,103 @@ export const meta = {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("emits gen/<m>.kinds.ts with EVERY_ENDPOINTS, EVERY_MOUNTS, and compile-time exhaustive bindEveryEndpoints when held contains EveryEndpoint/EveryMount", async () => {
+    const dir = makeWorkspace("vibestack-every-kinds-");
+    try {
+      expect(everyKindsTs("ledger", "spec/ledger.md", undefined)).toBeUndefined();
+
+      const fakeHeld = {
+        spec: { name: "counter", file: "spec/counter/index.md" },
+        reflect: "",
+        ts: [],
+        evaluated: [
+          {
+            spec: { name: "counter", file: "spec/counter/index.md" },
+            instance: { name: "getEndpoint", type: "Plugin::EveryEndpoint", line: 10 },
+            kind: { spec: { name: "everything__plugin", file: "std/everything/plugin.md" }, types: ["EveryEndpoint", "EveryMount"], rules: [] },
+            value: { procedure: "counter.get", does: "", auth: { tag: "Public" }, machine: { spec: "counter" } },
+          },
+          {
+            spec: { name: "counter", file: "spec/counter/index.md" },
+            instance: { name: "incEndpoint", type: "Plugin::EveryEndpoint", line: 15 },
+            kind: { spec: { name: "everything__plugin", file: "std/everything/plugin.md" }, types: ["EveryEndpoint", "EveryMount"], rules: [] },
+            value: { procedure: "counter.increment", does: "increment", auth: { tag: "Role", value: "Member" }, machine: { spec: "counter" } },
+          },
+          {
+            spec: { name: "counter", file: "spec/counter/index.md" },
+            instance: { name: "counterMount", type: "Plugin::EveryMount", line: 20 },
+            kind: { spec: { name: "everything__plugin", file: "std/everything/plugin.md" }, types: ["EveryEndpoint", "EveryMount"], rules: [] },
+            value: { route: "/counter", plugin: "everything-dev", auth: { tag: "Authenticated" }, machine: { spec: "counter" } },
+          },
+        ],
+      } as unknown as Held;
+
+      const effectOwner = {
+        area: "",
+        dir: "",
+        lang: "ts" as const,
+        targets: ["ts" as const],
+        runtime: "effect" as const,
+        faces: { effect: true, store: false, react: false, uniffi: false, hypothesis: false },
+        stages: { types: "tsc" as const, tests: "vitest" as const, explore: "skip" as const, verify: "none" as const },
+        drivers: {},
+      };
+
+      const emittedNoHeld = await tsTarget.emitOwner({
+        root: dir,
+        ownerDir: dir,
+        namespace: "demo",
+        owner: effectOwner,
+        specs: [{ name: "ledger", file: "spec/ledger.md" } as never],
+        models: new Map([["ledger", { name: "ledger", ts: LEDGER_TS, kind: false, stateType: true, transitions: [{}] } as never]]),
+        needed: ["ledger"],
+      });
+      expect(emittedNoHeld.files.some((f) => f.path.endsWith(".kinds.ts"))).toBe(false);
+
+      const emittedWithHeld = await tsTarget.emitOwner({
+        root: dir,
+        ownerDir: dir,
+        namespace: "demo",
+        owner: effectOwner,
+        specs: [{ name: "counter", file: "spec/counter/index.md" } as never],
+        models: new Map([["counter", { name: "counter", ts: SHARED_TS, kind: false, stateType: undefined, transitions: [] } as never]]),
+        needed: ["counter"],
+        held: new Map([["counter", fakeHeld]]),
+      });
+      const kindsFile = emittedWithHeld.files.find((f) => f.path === "counter.kinds.ts");
+      expect(kindsFile).toBeDefined();
+
+      await emitAndTypecheckGen(dir, {
+        "gen/counter.kinds.ts": kindsFile!.content,
+        "src/ok.ts": [
+          'import { assertEveryMounts, bindEveryEndpoints, EVERY_ENDPOINTS, EVERY_MOUNTS } from "../gen/counter.kinds.ts";',
+          "export const handlers = bindEveryEndpoints({",
+          '  "counter.get": () => 0,',
+          '  "counter.increment": () => 1,',
+          "});",
+          'export const mounts = assertEveryMounts([{ route: "/counter" as const }]);',
+          "export const count = EVERY_ENDPOINTS.length + EVERY_MOUNTS.length;",
+          "",
+        ].join("\n"),
+      });
+
+      const kindsMod = await import(pathToFileURL(path.join(dir, "gen/counter.kinds.ts")).href);
+      expect(kindsMod.EVERY_ENDPOINTS.map((e: { procedure: string }) => e.procedure)).toEqual(["counter.get", "counter.increment"]);
+      expect(kindsMod.EVERY_MOUNTS.map((m: { route: string }) => m.route)).toEqual(["/counter"]);
+      expect(() => kindsMod.bindEveryEndpoints({ "counter.get": () => 0 })).toThrow(/counter\.increment/);
+      expect(() => kindsMod.assertEveryMounts([])).toThrow(/\/counter/);
+
+      // Compile-time exhaustiveness check: missing procedure must fail tsc
+      fs.writeFileSync(
+        path.join(dir, "src/missing.ts"),
+        'import { bindEveryEndpoints } from "../gen/counter.kinds.ts";\nexport const bad = bindEveryEndpoints({ "counter.get": () => 0 });\n',
+      );
+      const tscMissing = spawnSync(TSC_BIN, ["--noEmit", "-p", path.join(dir, "tsconfig.json")], { encoding: "utf8" });
+      expect(tscMissing.status).not.toBe(0);
+      expect(`${tscMissing.stdout}\n${tscMissing.stderr}`).toContain("counter.increment");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

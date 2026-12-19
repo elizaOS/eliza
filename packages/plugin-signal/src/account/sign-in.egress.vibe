@@ -20,8 +20,9 @@ import {
   type SecretProvisionKey,
   type SecretVerifyCode,
 } from "../../gen/signal__account.effect.vibe"
+import type { SignalPinStatus } from "@elizaos/plugin-signal-client"
 import type { SignalAuthResult, SignalCodeDelivery, SignalUserApi } from "./api.vibe"
-import { createAndroidLoopbackSignalApi } from "./backends.ts"
+import { createAndroidLoopbackSignalApi, type SignalBackendStorage } from "./backends.ts"
 import { deriveSharedSecretPreview, openEncryptedPayload, sealEncryptedPayload, verifyBearerConstantTime } from "./wire.ts"
 
 export function submitVerifyCodeToServer(api: SignalUserApi, code: SecretVerifyCode, signal: AbortSignal): Promise<void> {
@@ -36,8 +37,24 @@ export function saveProfilePinToServer(api: SignalUserApi, displayName: string, 
   return api.saveProfilePin(displayName, declassifyToSignalServerPin(pin), regLock, signal)
 }
 
-export function submitSvr2PinToServer(api: SignalUserApi, pin: SecretPin, signal: AbortSignal): Promise<SignalAuthResult> {
-  return api.submitSvr2Pin(declassifyToSignalServerPin(pin), signal)
+export function submitSvr2PinToServer(api: SignalUserApi, pin: SecretPin, phone: string | undefined, signal: AbortSignal): Promise<SignalAuthResult> {
+  return api.submitSvr2Pin(declassifyToSignalServerPin(pin), phone, signal)
+}
+
+export function updatePinOnServer(
+  api: SignalUserApi,
+  input: { readonly pin?: SecretPin; readonly currentPin?: SecretPin; readonly regLock?: boolean; readonly removePin?: boolean },
+  signal: AbortSignal,
+): Promise<SignalPinStatus> {
+  if (api.updatePin === undefined) {
+    return Promise.reject(Object.assign(new Error("PIN management is not available for this connection."), { code: "BRIDGE_UNSUPPORTED", status: 501 }))
+  }
+  return api.updatePin({
+    ...(input.pin === undefined ? {} : { pin: declassifyToSignalServerPin(input.pin) }),
+    ...(input.currentPin === undefined ? {} : { currentPin: declassifyToSignalServerPin(input.currentPin) }),
+    ...(input.regLock === undefined ? {} : { regLock: input.regLock }),
+    ...(input.removePin === undefined ? {} : { removePin: input.removePin }),
+  }, signal)
 }
 
 export function importBackupWithPassphrase(api: SignalUserApi, passphrase: SecretBackupPassphrase, payload: string, mac: string, signal: AbortSignal): Promise<SignalAuthResult> {
@@ -56,8 +73,13 @@ export function verifyLoopbackToken(header: string | undefined, token: Redacted.
   return verifyBearerConstantTime(header, declassifyToSignalBridgeVerify(Redacted.value(token)))
 }
 
-export function androidLoopbackSignalApi(baseUrl: string, token: Redacted.Redacted<SecretSignalBridgeToken>, timeoutMs?: number): SignalUserApi {
-  return createAndroidLoopbackSignalApi(baseUrl, declassifyToSignalBridgeHeader(Redacted.value(token)), timeoutMs)
+export function androidLoopbackSignalApi(
+  baseUrl: string,
+  token: Redacted.Redacted<SecretSignalBridgeToken>,
+  timeoutMs?: number,
+  storage?: SignalBackendStorage,
+): SignalUserApi {
+  return createAndroidLoopbackSignalApi(baseUrl, declassifyToSignalBridgeHeader(Redacted.value(token)), timeoutMs, storage)
 }
 
 export function deriveProvisionFingerprint(provisionKey: SecretProvisionKey, identityKey: SecretIdentityKey): string {

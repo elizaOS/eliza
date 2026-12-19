@@ -1,10 +1,7 @@
 # Second factor
 
 A person's TOTP and SMS factors, the login challenge a first factor opens for
-a person who has one, and the step-up that marks a live session. Sources are
-develop `packages/auth/src/server/api/routes/auth.ts` (`/mfa/*`) and
-`auth/totp.ts`, and the server halves of the old `spec/auth/mfa.md` and
-`spec/auth/mfaCompletion.md`. Recovery codes are gone. The device half
+a person who has one, and the step-up that marks a live session. Recovery codes are not used. The device half
 (submitting a code, cancel, the saved receipt) is os.
 
 One machine follows one person's factors, their current login challenge and

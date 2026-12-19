@@ -16,6 +16,7 @@ type PolicyMode = ProposalOnly | AutoReplyAllowlist
 type OpKind =
   | SendText
   | ReplyText
+  | ForwardMsg
   | React
   | EditMsg
   | DeleteMsg
@@ -131,12 +132,14 @@ pure val weight_answered = 4
 pure val weight_readBackAnswered = 3
 pure val weight_approve = 3
 pure val weight_autoSend = 3
+pure val weight_releaseAutoSend = 4
+pure val weight_undoAutoSend = 3
 
 pure def isCriticalOp(k: OpKind): bool =
   k == LinkCompanion or k == UnlinkDevice or k == VerifySafety or k == ChangePolicy or k == DeleteMsg or k == ManageGroup
 
 pure def busy(s: AgentSignal): bool =
-  s.attempt.outcome == O::Sent or s.readback.status == O::Loading
+  s.attempt.outcome == O::Sent or s.readback.status == O::Loading or s.undoSlot.status == O::Held
 ```
 
 ### Signing out drops pending proposals and policy reviews and leaves any in-flight operation unknown
@@ -192,7 +195,7 @@ pure def stepReadsChangeNothing(before: AgentSignal, via: str, after: AgentSigna
 
 ```quint
 pure def requiresComposableTarget(k: OpKind): bool =
-  k == SendText or k == ReplyText or k == React or k == EditMsg or k == SetTimer
+  k == SendText or k == ReplyText or k == ForwardMsg or k == React or k == EditMsg or k == SetTimer
 
 pure def canPropose(s: AgentSignal, id: int, req: ProposeInput, by: Actor): bool =
   by == Agent and accountAvailable(s) and not(busy(s))
@@ -245,7 +248,12 @@ pure def canConfirmPolicyChange(s: AgentSignal, by: Actor): bool =
   by == Owner and O::canConfirm(s.policyReview)
 
 pure def confirmPolicyChange(s: AgentSignal, by: Actor): AgentSignal =
-  { ...s, policy: s.pendingPolicy, policyReview: O::confirm(s.policyReview) }
+  {
+    ...s,
+    policy: s.pendingPolicy,
+    policyReview: O::confirm(s.policyReview),
+    undoSlot: if (s.undoSlot.status == O::Held) O::undo(s.undoSlot) else s.undoSlot,
+  }
 
 pure def canDismissPolicyChange(s: AgentSignal, by: Actor): bool =
   by == Owner and s.policyReview.showing
@@ -254,7 +262,7 @@ pure def dismissPolicyChange(s: AgentSignal, by: Actor): AgentSignal =
   { ...s, policyReview: O::dismiss(s.policyReview), pendingPolicy: s.policy }
 ```
 
-### Autonomous replies fire only under AutoReplyAllowlist for non-critical same-chat replies on accepted, safe threads
+### Autonomous replies fire only under AutoReplyAllowlist for non-critical same-chat replies on accepted, safe threads, honoring any configured undo window before dispatch
 
 ```quint
 pure def autoOpAllowed(policy: AgentPolicy, opKind: OpKind): bool =
@@ -273,16 +281,51 @@ pure def canAutoSend(s: AgentSignal, id: int, auto: AutoSendInput, now: int, by:
 
 pure def autoSend(s: AgentSignal, id: int, auto: AutoSendInput, now: int, by: Actor): Acted =
   val p = { id: id, opKind: auto.opKind, chat: auto.targetChat, targetMsg: auto.targetMsg, text: auto.text, revision: 0 }
+  if (s.policy.undoWindowMs > 0)
+    {
+      state: {
+        ...s,
+        carrying: p,
+        attempt: O::record(O::plan(id)),
+        readbacks: 0,
+        undoSlot: O::hold(id, now + s.policy.undoWindowMs),
+        told: Untold,
+      },
+      out: List(),
+    }
+  else
+    {
+      state: {
+        ...s,
+        carrying: p,
+        attempt: O::dispatch(O::plan(id)),
+        readbacks: 0,
+        undoSlot: O::freeUndo,
+        told: Untold,
+      },
+      out: List(ExecuteOp({ id: id, opKind: auto.opKind, chat: auto.targetChat, targetMsg: auto.targetMsg, text: auto.text, autonomous: true })),
+    }
+
+pure def canUndoAutoSend(s: AgentSignal, id: int, now: int, by: Actor): bool =
+  by == Owner and accountAvailable(s) and s.attempt.outcome == O::Recorded and s.carrying.id == id and O::canUndo(s.undoSlot, id, now) and now >= 0
+
+pure def undoAutoSend(s: AgentSignal, id: int, now: int, by: Actor): Acted =
   {
-    state: {
-      ...s,
-      carrying: p,
-      attempt: O::dispatch(O::plan(id)),
-      readbacks: 0,
-      undoSlot: if (s.policy.undoWindowMs > 0) O::hold(id, now + s.policy.undoWindowMs) else O::freeUndo,
-      told: Untold,
-    },
-    out: List(ExecuteOp({ id: id, opKind: auto.opKind, chat: auto.targetChat, targetMsg: auto.targetMsg, text: auto.text, autonomous: true })),
+    state: { ...s, attempt: O::conclude(O::dispatch(s.attempt), false, true), undoSlot: O::undo(s.undoSlot), told: NotDelivered },
+    out: List(Report({ id: id, told: NotDelivered })),
+  }
+
+pure def canReleaseAutoSend(s: AgentSignal, id: int, now: int, by: Actor): bool =
+  by == Agent and accountAvailable(s) and s.attempt.outcome == O::Recorded and s.carrying.id == id
+    and s.policy.mode == AutoReplyAllowlist and autoOpAllowed(s.policy, s.carrying.opKind)
+    and s.policy.autoChats.contains(s.carrying.chat)
+    and O::canRelease(s.undoSlot, id, now) and now >= 0
+
+pure def releaseAutoSend(s: AgentSignal, id: int, now: int, by: Actor): Acted =
+  val p = s.carrying
+  {
+    state: { ...s, attempt: O::dispatch(s.attempt), undoSlot: O::release(s.undoSlot), told: Untold },
+    out: List(ExecuteOp({ id: id, opKind: p.opKind, chat: p.chat, targetMsg: p.targetMsg, text: p.text, autonomous: true })),
   }
 ```
 
@@ -332,13 +375,16 @@ pure def alwaysReviewMatchesProposal(s: AgentSignal): bool = and {
   s.readback.status == O::Loading implies s.readbacks == 1,
   s.policy.undoWindowMs >= 0,
   s.pendingPolicy.undoWindowMs >= 0,
+  s.undoSlot.status == O::Held implies (s.signedIn and s.attempt.outcome == O::Recorded and s.carrying.id == s.undoSlot.id and s.carrying.id > 0),
 }
 
 pure def stepExecuteOpPolicyAndReviewGate(before: AgentSignal, via: str, after: AgentSignal, out: List[Effect]): bool =
   out.every(e => match e {
     | ExecuteOp(x) =>
       if (x.autonomous)
-        via == "autoSend" and before.signedIn and before.policy.mode == AutoReplyAllowlist
+        ((via == "autoSend" and before.policy.undoWindowMs == 0)
+          or (via == "releaseAutoSend" and before.undoSlot.status == O::Held and before.undoSlot.id == x.id))
+          and before.signedIn and before.policy.mode == AutoReplyAllowlist
           and not(isCriticalOp(x.opKind)) and autoOpAllowed(before.policy, x.opKind)
           and before.policy.autoChats.contains(x.chat) and after.attempt.outcome == O::Sent
       else
@@ -358,6 +404,8 @@ pure def lawRemoteSenderNeverControls(
   not(canApprove(s, id, revision, RemoteSender)),
   not(canDecline(s, id, RemoteSender)),
   not(canAutoSend(s, id, { opKind: opKind, sourceChat: chat, targetChat: chat, targetMsg: targetMsg, text: text, safetyChanged: false, requestAccepted: true }, now, RemoteSender)),
+  not(canUndoAutoSend(s, id, now, RemoteSender)),
+  not(canReleaseAutoSend(s, id, now, RemoteSender)),
   not(canStagePolicyChange(s, { mode: AutoReplyAllowlist, autoChats: Set(chat), allowAutoReact: true, undoWindowMs: 0 }, RemoteSender)),
   not(canConfirmPolicyChange(s, RemoteSender)),
 }
@@ -397,7 +445,18 @@ pure val eval_witness_sometimesAutonomousAllowlistReply = (
   ("stagePolicyChange", { mode: AutoReplyAllowlist, autoChats: Set("aci:alice"), allowAutoReact: false, undoWindowMs: 5000 }, Owner),
   ("confirmPolicyChange", Owner),
   ("autoSend", 1, { opKind: ReplyText, sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 1, text: "on my way", safetyChanged: false, requestAccepted: true }, 0, Agent),
+  ("releaseAutoSend", 1, 5000, Agent),
   ("answered", 1, true, true, Network)
+)
+
+pure def sometimesHeldAutoSendUndone(s: AgentSignal): bool =
+  s.undoSlot.status == O::Undone and s.told == NotDelivered
+pure val eval_witness_sometimesHeldAutoSendUndone = (
+  ("sessionChanged", true, Agent),
+  ("stagePolicyChange", { mode: AutoReplyAllowlist, autoChats: Set("aci:alice"), allowAutoReact: false, undoWindowMs: 5000 }, Owner),
+  ("confirmPolicyChange", Owner),
+  ("autoSend", 1, { opKind: ReplyText, sourceChat: "aci:alice", targetChat: "aci:alice", targetMsg: 1, text: "on my way", safetyChanged: false, requestAccepted: true }, 0, Agent),
+  ("undoAutoSend", 1, 0, Owner)
 )
 
 pure def sometimesUnknownReadBackDelivered(s: AgentSignal): bool =
@@ -421,7 +480,7 @@ pure val eval_witness_sometimesStaleApprovalSendsNothing = (
 
 ### The Signal actions provide full read and owner-reviewed mutating control in the `signal` and general contexts
 
-Seven read-only actions (`SIGNAL_STATUS`, `SIGNAL_LIST_CHATS`, `SIGNAL_READ_MESSAGES`, `SIGNAL_SEARCH_MESSAGES`, `SIGNAL_SUMMARIZE_THREAD`, `SIGNAL_LIST_DEVICES`, `SIGNAL_GET_SAFETY_NUMBER`) read for the owner without changing state. Nine mutating actions (`SIGNAL_SEND_MESSAGE`, `SIGNAL_REPLY_MESSAGE`, `SIGNAL_REACT_MESSAGE`, `SIGNAL_EDIT_MESSAGE`, `SIGNAL_DELETE_MESSAGE`, `SIGNAL_MANAGE_CHAT`, `SIGNAL_MANAGE_GROUP`, `SIGNAL_VERIFY_SAFETY_NUMBER`, `SIGNAL_MANAGE_DEVICES`) stage proposals as `Agent` for `Owner` review; any caller below `Owner` acts as `Outsider`, whom `propose` refuses.
+Seven read-only actions (`SIGNAL_STATUS`, `SIGNAL_LIST_CHATS`, `SIGNAL_READ_MESSAGES`, `SIGNAL_SEARCH_MESSAGES`, `SIGNAL_SUMMARIZE_THREAD`, `SIGNAL_LIST_DEVICES`, `SIGNAL_GET_SAFETY_NUMBER`) read for the owner without changing state. Ten mutating actions (`SIGNAL_SEND_MESSAGE`, `SIGNAL_REPLY_MESSAGE`, `SIGNAL_FORWARD_MESSAGE`, `SIGNAL_REACT_MESSAGE`, `SIGNAL_EDIT_MESSAGE`, `SIGNAL_DELETE_MESSAGE`, `SIGNAL_MANAGE_CHAT`, `SIGNAL_MANAGE_GROUP`, `SIGNAL_VERIFY_SAFETY_NUMBER`, `SIGNAL_MANAGE_DEVICES`) stage proposals as `Agent` for `Owner` review; any caller below `Owner` acts as `Outsider`, whom `propose` refuses.
 
 ```quint
 import agent.* from "../kinds/agent"
@@ -429,8 +488,8 @@ import actionInput as I from "../core/actionInput"
 
 type SignalChatFilter = All | Unread | Direct | Groups | Requests | Archived | NoteToSelfFilter
 type MaybeSignalChatFilter = NoSignalChatFilter | SomeSignalChatFilter({ given: SignalChatFilter })
-type SignalChatAction = Pin | Unpin | Mute | Unmute | Archive | Unarchive | SetDisappearing | AcceptReq | DeleteReq | Block
-type SignalGroupAction = CreateGroup | Rename | Add | Remove | PromoteAdmin | DemoteAdmin | Leave
+type SignalChatAction = Pin | Unpin | Mute | Unmute | Archive | Unarchive | SetDisappearing | AcceptReq | DeleteReq | Block | Unblock
+type SignalGroupAction = CreateGroup | Rename | Add | Remove | PromoteAdmin | DemoteAdmin | SetAdminOnly | Leave
 type SignalDeviceAction = LinkCompanionDevice | UnlinkCompanion
 
 type SignalStatusInput = CheckSignalStatus({ includeDevices: I::MaybeFlag })
@@ -443,13 +502,14 @@ type SignalGetSafetyNumberInput = GetSignalSafetyNumber({ chat: str })
 
 type SignalSendMessageInput = ProposeSignalSend({ chat: str, text: str })
 type SignalReplyMessageInput = ProposeSignalReply({ chat: str, replyTo: int, text: str })
+type SignalForwardMessageInput = ProposeSignalForward({ fromChat: str, toChat: str, message: int })
 type SignalReactMessageInput = ProposeSignalReact({ chat: str, message: int, emoji: str })
 type SignalEditMessageInput = ProposeSignalEdit({ chat: str, message: int, text: str })
 type SignalDeleteMessageInput = ProposeSignalDelete({ chat: str, message: int, forEveryone: bool })
-type SignalManageChatInput = ProposeSignalManageChat({ chat: str, op: SignalChatAction, seconds: I::MaybeInt })
-type SignalManageGroupInput = ProposeSignalManageGroup({ chat: str, op: SignalGroupAction, target: I::MaybeText, members: I::MaybeTexts })
+type SignalManageChatInput = ProposeSignalManageChat({ chat: str, chatAction: SignalChatAction, seconds: I::MaybeInt })
+type SignalManageGroupInput = ProposeSignalManageGroup({ chat: str, groupAction: SignalGroupAction, target: I::MaybeText, members: I::MaybeTexts })
 type SignalVerifySafetyNumberInput = ProposeSignalVerifySafety({ chat: str })
-type SignalManageDevicesInput = ProposeSignalManageDevices({ op: SignalDeviceAction, uri: I::MaybeText, deviceId: I::MaybeInt })
+type SignalManageDevicesInput = ProposeSignalManageDevices({ deviceAction: SignalDeviceAction, uri: I::MaybeText, deviceId: I::MaybeInt })
 
 pure val signalStatus: Action = {
   name: "SIGNAL_STATUS", contexts: Set(C::General), ownContexts: Set("signal"), role: Z::Owner,
@@ -489,6 +549,11 @@ pure val signalReplyMessage: Action = {
   name: "SIGNAL_REPLY_MESSAGE", contexts: Set(C::General), ownContexts: Set("signal"), role: Z::Owner,
   via: Z::gateRoles.mapBy(r => if (r == Z::Owner) senderName(Agent) else senderName(Outsider)), machine: reflected,
   effects: [{ name: "signal.propose_reply", on: "ProposeSignalReply", resource: "signal.proposal", binding: Step("propose"), commit: Durable }],
+}
+pure val signalForwardMessage: Action = {
+  name: "SIGNAL_FORWARD_MESSAGE", contexts: Set(C::General), ownContexts: Set("signal"), role: Z::Owner,
+  via: Z::gateRoles.mapBy(r => if (r == Z::Owner) senderName(Agent) else senderName(Outsider)), machine: reflected,
+  effects: [{ name: "signal.propose_forward", on: "ProposeSignalForward", resource: "signal.proposal", binding: Step("propose"), commit: Durable }],
 }
 pure val signalReactMessage: Action = {
   name: "SIGNAL_REACT_MESSAGE", contexts: Set(C::General), ownContexts: Set("signal"), role: Z::Owner,

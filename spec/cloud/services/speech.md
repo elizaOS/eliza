@@ -7,10 +7,7 @@ and prices by the deployment's speech profile, with no fallback. Each request
 belongs to its organization. Reservation-backed deployments settle it through
 one [metering hold](../shared/metering.md). A Worker using [read-only
 admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time) records the outcome after responding. The device side is os `voice/cloudSpeech`;
-realtime speech is [the speech relay](./speechRelay.md). Sources are develop
-`packages/cloud/api/v1/voice/{tts,stt}/route.ts`,
-`packages/cloud/shared/src/lib/services/{timed-speech-stream,tts-synthesis-options}.ts`
-and `pricing-constants.ts`.
+realtime speech is [the speech relay](./speechRelay.md).
 
 For reservation-backed admission, the shell handles a request in this order: for transcription the body cap,
 then `requestAuth` on a key-or-session route (`speechEntry`), the deployment's
