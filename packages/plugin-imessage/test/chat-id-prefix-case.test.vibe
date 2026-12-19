@@ -1,0 +1,12 @@
+import { assert, describe, it } from "@effect/vitest"
+import { isValidIMessageTarget, normalizeIMessageConnectorHandle, normalizeIMessageTarget } from "../src/types.vibe"
+
+describe("chat_id target prefix", () => {
+  it("reads the chat target its prefix case and padding name", () => {
+    assert.strictEqual(isValidIMessageTarget("CHAT_ID:123"), true)
+    assert.strictEqual(normalizeIMessageTarget("CHAT_ID:123"), "chat_id:123")
+    assert.strictEqual(normalizeIMessageTarget("chat_id: 123"), "chat_id:123")
+    assert.strictEqual(normalizeIMessageConnectorHandle("CHAT_ID:123"), "chat_id:123")
+    assert.strictEqual(isValidIMessageTarget("chat_id: "), false)
+  })
+})
