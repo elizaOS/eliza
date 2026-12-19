@@ -435,8 +435,9 @@ export function telegramAccountProvider(account: TelegramAccount): Provider {
       if (!(try account.signedIn())) return { text: "Telegram is not signed in; reading or sending Telegram messages needs the owner to sign in to Telegram on the phone first.", values: { telegramSignedIn: false } }
       const page = account.chats({ filter: "unread", folderId: 0, query: "", cursor: "", limit: maxReadLimit }) catch () => undefined
       if (page === undefined) return { text: "Telegram is signed in; its unread counts could not be read right now.", values: { telegramSignedIn: true } }
+      const partial = page.cursor !== ""
       return {
-        text: `Telegram is signed in: ${page.chats.length}${page.cursor === "" ? "" : " or more"} recent chats with unread messages (${page.unread} unread, ${page.mentions} mentions). Sends are proposed for the owner's approval on the phone.`,
+        text: `Telegram is signed in: ${page.chats.length}${partial ? " or more" : ""} recent chats with unread messages (${partial ? "at least " : ""}${page.unread} unread, ${partial ? "at least " : ""}${page.mentions} mentions). Sends are proposed for the owner's approval on the phone.`,
         values: { telegramSignedIn: true, telegramUnreadChats: page.chats.length, telegramUnread: page.unread, telegramMentions: page.mentions },
       }
     }),
