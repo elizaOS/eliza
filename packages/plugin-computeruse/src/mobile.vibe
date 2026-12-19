@@ -234,7 +234,8 @@ export function unregisterOcrProvider(name: string, scope?: object): void {
 export function listOcrProviders(scope?: object): OcrProvider[] {
   const providers = scope ? mobileStateByScope.get(scope)?.ocrProviders : undefined
   if (!providers) return []
-  return [...providers.values()].sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name))
+  const rank = (provider: OcrProvider): number => (Number.isNaN(provider.priority) ? Number.NEGATIVE_INFINITY : provider.priority)
+  return [...providers.values()].sort((a, b) => rank(b) - rank(a) || a.name.localeCompare(b.name))
 }
 
 export function selectOcrProvider(scope?: object): OcrProvider | undefined {
