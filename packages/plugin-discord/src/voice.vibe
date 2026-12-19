@@ -78,12 +78,35 @@ export const DEFAULT_DISCORD_AUDIO_LANES: DiscordAudioLaneConfigMap = {
   },
 }
 
+function foldDiscordWord(value: string): string {
+  return value.normalize("NFKC").trim().toLowerCase().replace(/[-_\s'.!?]+/gu, "")
+}
+
+// One table for every word a caller names an audio lane with: the four
+// canonical lanes the voice action advertises (tts, music, sfx, ambient)
+// and the plain names for each (speech, song, sound effects, background).
+// A word that names no lane, including ambiguous audio and sound, reads
+// as nothing and keeps the tts fallback below.
+const DISCORD_AUDIO_LANE_WORDS: Readonly<Record<string, DiscordAudioLane>> = {
+  tts: "tts", texttospeech: "tts", speech: "tts", voice: "tts",
+  narration: "tts", spoken: "tts", readaloud: "tts",
+  music: "music", song: "music", songs: "music", soundtrack: "music",
+  sfx: "sfx", soundeffect: "sfx", soundeffects: "sfx", effects: "sfx",
+  fx: "sfx", soundfx: "sfx",
+  ambient: "ambient", ambience: "ambient", atmosphere: "ambient",
+  background: "ambient", backgroundmusic: "ambient", bgm: "ambient",
+}
+
+export function readDiscordAudioLane(raw?: string | null): DiscordAudioLane | undefined {
+  if (!raw) return undefined
+  const folded = foldDiscordWord(raw)
+  return folded.length > 0 && Object.hasOwn(DISCORD_AUDIO_LANE_WORDS, folded)
+    ? DISCORD_AUDIO_LANE_WORDS[folded]
+    : undefined
+}
+
 export function normalizeDiscordAudioLane(raw?: string | null): DiscordAudioLane {
-  const norm = (raw ?? "").trim().toLowerCase()
-  if (norm === "music") return "music"
-  if (norm === "sfx") return "sfx"
-  if (norm === "ambient") return "ambient"
-  return "tts"
+  return readDiscordAudioLane(raw) ?? "tts"
 }
 
 export function getDiscordAudioLaneConfig(lane?: string | null): DiscordAudioLaneConfig {
