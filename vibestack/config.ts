@@ -242,7 +242,7 @@ export function validateOwnerDir(value: unknown, field: string, source: string, 
   if (segments.some((seg) => !OWNER_SEGMENT.test(seg))) {
     throw new Error(`${source}: ${field} contains an invalid path segment: ${dir}`);
   }
-  if (RESERVED_OWNER_ROOTS.has(segments[0]) || dir === specDir || dir.startsWith(`${specDir}/`) || specDir.startsWith(`${dir}/`)) {
+  if (RESERVED_OWNER_ROOTS.has(segments[0]!.toLowerCase()) || dir === specDir || dir.startsWith(`${specDir}/`) || specDir.startsWith(`${dir}/`)) {
     throw new Error(`${source}: ${field} cannot point to reserved directory ${dir}`);
   }
   return dir;
