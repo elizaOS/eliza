@@ -5,10 +5,11 @@ import { makeRouteInput } from "./support/zoom-server.ts"
 it("a retain_audio spelling the route does not read is refused instead of retaining audio anyway", async () => {
   let joins = 0
   let imports = 0
+  let seenActive: boolean | undefined
   const service = {
     requestJoin: async () => { joins += 1; throw new Error("must not join") },
     importZoomMeeting: async () => { imports += 1; throw new Error("must not import") },
-    listSessions: () => [],
+    listSessions: (options?: { active?: boolean }) => { seenActive = options?.active; return [] },
     getRuntime: () => ({ agentId: "agent", getMemoryById: async () => null }),
   } as unknown as MeetingService
   const routes = meetingsRoutes(() => service)
@@ -25,4 +26,8 @@ it("a retain_audio spelling the route does not read is refused instead of retain
   assert.strictEqual((badActive as { status: number }).status, 400)
   const upperActive = await list.handler(makeRouteInput({ query: { active: "TRUE" } }))
   assert.strictEqual((upperActive as { status: number }).status, 200)
+  assert.strictEqual(seenActive, true)
+  const falseActive = await list.handler(makeRouteInput({ query: { active: "false" } }))
+  assert.strictEqual((falseActive as { status: number }).status, 200)
+  assert.strictEqual(seenActive, false)
 })
