@@ -104,6 +104,17 @@ it.live(`Choose where my speech goes: a restart keeps only the account and the d
     }
     const saved = try store.get("voice@saved")
     try Effect.try(() => assert.strictEqual(saved, oldLimit))
+
+    try store.set("voice@torn", "{torn")
+    try store.set("voice@older", stored)
+    provide storedVoice("voice@recovered", ["voice@torn", "voice@older"]) {
+      const voice = try VoiceScreen.Machine
+      const recovered = try voice.get()
+      try Effect.try(() => assert.deepStrictEqual(
+        [recovered.permission, recovered.route.consent],
+        [{ grant: "Granted", asked: true }, true],
+      ))
+    }
   }
 })
 
