@@ -262,3 +262,16 @@ it.live("Show only the methods the cloud is ready for (spec/os/signIn/readiness.
   const broken = try failure(() => client.serviceDocument({ environment: "broken" as EnvironmentName }))
   assert.instanceOf(broken, MalformedReply)
 })
+
+it.live('A granted cloud body whose chunks make no progress is refused instead of read for ever (spec/os/signIn/cloudRequests.md, "A reply body up to 8 MiB returns inline, up to 64 MiB through a one-use cache grant, and a larger one is refused")', () => effect {
+  let reads = 0
+  const cloud = cloudClient({
+    request: async () => ({ status: 200, grant: { id: "grant-1", size: 3, sha256: "0".repeat(64) } }),
+    readGrant: async () => { reads += 1; return { data: "", done: false } },
+    cancel: async () => ({ cancelled: false }),
+    openExternal: async () => ({ opened: true }),
+  })
+  const refused = try failure(() => cloud.request({ method: "GET", path: "/api/v1/example" as CloudPath }))
+  assert.instanceOf(refused, MalformedReply)
+  assert.strictEqual(reads, 1)
+})
