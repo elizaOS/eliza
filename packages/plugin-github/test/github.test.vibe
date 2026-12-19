@@ -210,6 +210,23 @@ describe(`List pull requests and triage notifications under the selected account
         "https://api.github.com/notifications?per_page=50&page=2",
       ],
     }))
+    const capped = try Effect.try(() => githubApi(Object.fromEntries(Array.from({ length: 20 }, (_, page) => [`GET /notifications?per_page=50&page=${page + 1}`, Array.from({ length: 50 }, (_, index) => notice(page * 50 + index + 1))]))))
+    const cappedResult = try run(runtime, turn("00000000-0000-4000-8000-000000000012", "triage my notifications"), { parameters: { action: "notification_triage" } }, capped.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      success: cappedResult.success,
+      lines: cappedResult.text?.split("\n").length,
+      lastLine: cappedResult.text?.split("\n").at(-1),
+      truncated: cappedResult.data?.truncated,
+      requests: capped.sent.length,
+      lastRequest: capped.sent.at(-1)?.url,
+    }, {
+      success: true,
+      lines: 1001,
+      lastLine: "Notification list truncated at 20 pages; more notifications may exist.",
+      truncated: true,
+      requests: 20,
+      lastRequest: "https://api.github.com/notifications?per_page=50&page=20",
+    }))
   })
 })
 
