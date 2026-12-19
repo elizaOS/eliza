@@ -474,6 +474,25 @@ describe("Route Discord messages and commands through the account that received 
     })
   })
 
+  it.effect('Keeps a cached Discord attachment media record apart from caller mutation (spec/discord/index.md, "Outbound payload limits enforce message length and attachment bounds")', () => effect {
+    const runtime = try makeRuntime()
+    const attachMgr = new AttachmentManager(runtime)
+    const attachment = { id: "att-cache-copy", url: "https://cdn.discordapp.com/attachments/1/2/file.bin", size: 100, contentType: "application/octet-stream", name: "file.bin" } as never
+    const first = try promise(() => attachMgr.processAttachment(attachment))
+    try Effect.try(() => {
+      assert.isNotNull(first)
+      if (first) Object.assign(first, { title: "mutated.bin", description: "mutated by the first caller" })
+    })
+    const second = try promise(() => attachMgr.processAttachment(attachment))
+    try Effect.try(() => {
+      assert.strictEqual(second?.title, "file.bin")
+      assert.strictEqual(second?.description, "Attachment (application/octet-stream, 100 bytes)")
+      if (second) Object.assign(second, { title: "mutated-again.bin" })
+    })
+    const third = try promise(() => attachMgr.processAttachment(attachment))
+    try Effect.try(() => assert.strictEqual(third?.title, "file.bin"))
+  })
+
   it.effect("Truncates a slash-command reply at the Discord limit without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
     addCommand({
       name: "astralcap",
