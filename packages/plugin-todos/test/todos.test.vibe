@@ -205,3 +205,27 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Apply distinct to-do requests that carry no message id instead of replaying the first (spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once")`, effect () => {
+  const runtime = makeRuntime("owner-noid")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (text: string): Memory => ({ entityId: ENTITY_ID, roomId: ROOM_ID, content: { text } })
+
+  try tryPromise(async () => {
+    const created = await todosAction.handler(runtime, msg("add milk"), undefined, {
+      parameters: { action: "create", content: "Buy milk" },
+    })
+    assert.isTrue(created?.success)
+    const deleted = await todosAction.handler(runtime, msg("delete milk"), undefined, {
+      parameters: { action: "delete", target: "t-1" },
+    })
+    assert.isTrue(deleted?.success)
+    const recreated = await todosAction.handler(runtime, msg("add milk again"), undefined, {
+      parameters: { action: "create", content: "Buy milk" },
+    })
+    assert.isTrue(recreated?.success)
+    const ctx = await currentTodosProvider.get(runtime, msg("show"), { values: {}, data: {}, text: "" })
+    assert.include(ctx.text ?? "", "Buy milk")
+  })
+})

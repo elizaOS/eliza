@@ -327,7 +327,7 @@ async function runTodoTargetMutation(
   return withOwnerTodos(runtime, async (service, ownerId) => {
     const before = await runPromise(service.getState(ownerId))
     const { content, todoId } = parseTarget(target, before)
-    const key = `${messageId ?? "msg"}:${actionTag}:${todoId || content}`
+    const key = `${messageId ?? globalThis.crypto.randomUUID()}:${actionTag}:${todoId || content}`
     const after = await mutate({ service, ownerId, before, content, todoId, key })
     if (after.lastOutcome === "Missed") {
       if (suggestNearMiss) {
@@ -357,7 +357,7 @@ export const todosAction = defineAction(todoActionInstance, {
       withOwnerTodos(tools.runtime, async (service, ownerId) => {
         const content = input.content.trim()
         if (content === "") return { refused: "To-do content cannot be blank." }
-        const key = `${tools.message.id ?? "msg"}:create:${content}`
+        const key = `${tools.message.id ?? globalThis.crypto.randomUUID()}:create:${content}`
         const affirmed = isAffirmativeConfirmationReply(tools.message)
         const after = await service.create(ownerId, key, content, affirmed)
         if (after.lastOutcome === "Duplicate") {
@@ -437,7 +437,7 @@ export const todosAction = defineAction(todoActionInstance, {
     Clear: (input, tools) =>
       withOwnerTodos(tools.runtime, async (service, ownerId) => {
         const before = await runPromise(service.getState(ownerId))
-        const key = `${tools.message.id ?? "msg"}:clear:${before.clearPreviewed ? "confirm" : "preview"}`
+        const key = `${tools.message.id ?? globalThis.crypto.randomUUID()}:clear:${before.clearPreviewed ? "confirm" : "preview"}`
         if (!before.clearPreviewed) {
           const previewed = await service.previewClear(ownerId, key)
           return {
