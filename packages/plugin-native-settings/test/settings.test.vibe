@@ -166,3 +166,16 @@ it.effect('Out-of-range levels, missing write grants, and refused settings hando
     calls: { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 1, openSettingsPage: 0 },
   })
 })
+
+it.effect('A brightness write revoked before it lands and a refused write-settings handoff report SettingDenied, not SettingUnconfirmed (spec/nativeSettings/index.md, "A setting write is admitted by its current capability and valid level")', effect () => {
+  const revokedAndRefused = createFakeSettingsBridge({ loseWriteOnApply: true, failHandoff: true })
+  const outcome = try applyBrightness(180, revokedAndRefused.client)
+
+  try equal({
+    outcome,
+    calls: revokedAndRefused.calls,
+  }, {
+    outcome: "SettingDenied",
+    calls: { setScreenBrightness: 0, setVolume: 0, openWriteSettings: 1, openDisplaySettings: 0, openSoundSettings: 0, openSettingsPage: 0 },
+  })
+})
