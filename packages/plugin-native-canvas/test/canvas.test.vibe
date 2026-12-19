@@ -89,15 +89,15 @@ function createFakeCanvas(initialLayers: readonly string[]) {
     setTouchEnabled: async () => {},
     navigate: async () => {},
     eval: async () => ({ result: "" }),
-    snapshot: async () => {
-      calls.push("snapshot")
+    snapshot: async (options) => {
+      calls.push(`snapshot:${options?.canvasId ?? "missing"}:${options?.maxWidth ?? "default"}`)
       return { base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" }
     },
-    a2uiPush: async () => {
-      calls.push("a2uiPush")
+    a2uiPush: async (options) => {
+      calls.push(`a2uiPush:${options.canvasId ?? "missing"}`)
     },
-    a2uiReset: async () => {
-      calls.push("a2uiReset")
+    a2uiReset: async (options) => {
+      calls.push(`a2uiReset:${options?.canvasId ?? "missing"}`)
     },
     addListener,
     removeAllListeners: async () => {},
@@ -152,9 +152,9 @@ it.effect('Detached live canvas supports draw, clear, snapshot, A2UI, and render
       "drawBatch:drawing:1",
       "getLayers:drawing",
       "clear:drawing:fg",
-      "snapshot",
-      "a2uiPush",
-      "a2uiReset",
+      "snapshot:drawing:400",
+      "a2uiPush:drawing",
+      "a2uiReset:drawing",
     ],
     snapFormat: "png",
     touchRefused: "ObserveCanvasTouch",
