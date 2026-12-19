@@ -19,6 +19,7 @@ import { deepLinksPlugin } from capacitor
 export { deepLinksPlugin }
 
 const PLUGIN = "ElizaDeepLinks"
+const maxReceiptGap = 10_000
 const Receipt = Schema.Int.check(Schema.isGreaterThan(0)).pipe(Schema.brand("LinkReceipt"))
 const Link = Schema.Struct({ receipt: Receipt, url: Schema.String.check(Schema.isPattern(/^\S(?:[^\r\n]*\S)?$/)) })
 const Pending = Schema.Struct({ link: Schema.NullOr(Link) })
@@ -30,6 +31,7 @@ interface Session {
   readonly plugin: DeepLinksNativePlugin
   readonly open: LinkOpener
   handle: PluginListenerHandle | undefined
+  refusedReceipt: number | undefined
 }
 
 effect function held() {
@@ -66,8 +68,15 @@ effect function begin(session: Session, before: DeepLinks, after: DeepLinks) {
 }
 
 effect function deliver(session: Session, link: FollowedLink) {
-  session.urls.set(link.receipt, link.url)
   let before = try session.links.get()
+  if (link.receipt - before.captured > maxReceiptGap) {
+    if (session.refusedReceipt !== link.receipt) {
+      session.refusedReceipt = link.receipt
+      try logError("A followed link names a receipt too far ahead of the captures held, so it stays in the native slot unopened", { receipt: link.receipt, captured: before.captured })
+    }
+    return
+  }
+  session.urls.set(link.receipt, link.url)
   while (before.captured < link.receipt) before = try orDie(session.links.send({ type: "capture" }))
   const after = try orDie(session.links.send({ type: "deliver", id: link.receipt }))
   try begin(session, before, after)
@@ -109,7 +118,7 @@ effect function stop(session: Session) {
 }
 
 export function deepLinksClient(open: LinkOpener, plugin: DeepLinksNativePlugin = deepLinksPlugin()): DeepLinksClient {
-  const session: Session = { links: Effect.runSync(held()), urls: new Map(), plugin, open, handle: undefined }
+  const session: Session = { links: Effect.runSync(held()), urls: new Map(), plugin, open, handle: undefined, refusedReceipt: undefined }
   return {
     start: () => settled(start(session)),
     ready: () => settled(ready(session)),
