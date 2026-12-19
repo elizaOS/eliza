@@ -508,7 +508,7 @@ describe('Wire format, Unicode sanitization, index ordering, validation, and MOD
     }
   })
 
-  it('rejects duplicate, out-of-range, wrong-count, wrong-width, and non-JSON responses (spec/embeddings/index.md, "Vectors cover every index exactly once and share one width")', async () => {
+  it('rejects duplicate, out-of-range, wrong-count, wrong-width, all-zero, and non-JSON responses (spec/embeddings/index.md, "Vectors cover every index exactly once and share one width")', async () => {
     let mode = "duplicate"
     const server = await startEmbeddingServer((_captured, _req, res) => {
       if (mode === "not-json") {
@@ -525,6 +525,8 @@ describe('Wire format, Unicode sanitization, index ordering, validation, and MOD
         res.end(JSON.stringify({ data: [] }))
       } else if (mode === "wrong-width") {
         res.end(JSON.stringify({ data: [{ index: 0, embedding: vectorOf(512, 1) }] }))
+      } else if (mode === "all-zero") {
+        res.end(JSON.stringify({ data: [{ index: 0, embedding: vectorOf(384, 0) }] }))
       }
     })
     try {
@@ -548,6 +550,10 @@ describe('Wire format, Unicode sanitization, index ordering, validation, and MOD
       mode = "wrong-width"
       const widthErr = await expectRejects(() => handleTextEmbedding(runtime, "a"))
       assert.ok(widthErr instanceof Error && widthErr.message.includes("dimension mismatch: got 512, expected 384"))
+
+      mode = "all-zero"
+      const zeroErr = await expectRejects(() => handleTextEmbedding(runtime, "a"))
+      assert.ok(zeroErr instanceof Error && zeroErr.message.includes("all-zero vector"))
 
       mode = "not-json"
       const jsonErr = await expectRejects(() => handleTextEmbedding(runtime, "a"))
