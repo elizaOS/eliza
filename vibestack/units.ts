@@ -574,7 +574,7 @@ export async function emitTargetOwners(
 export function keepLast(output: string, name: string) {
   const dir = path.join(output, "gen");
   const written = generations.get(output);
-  if (written && fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) if (f.startsWith(`${name}.`)) written.add(path.join(dir, f));
+  if (written && fs.existsSync(dir)) for (const f of fs.readdirSync(dir, { withFileTypes: true })) if (f.isFile() && f.name.startsWith(`${name}.`)) written.add(path.join(dir, f.name));
 }
 
 /**
