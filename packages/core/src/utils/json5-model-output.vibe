@@ -33,17 +33,35 @@ effect function backtickFenceCandidate(text: string, allowArray: boolean) {
   return { source, value, start, end: close + 3 }
 }
 
+effect function tildeFenceCandidate(text: string, allowArray: boolean) {
+  const start = text.indexOf("~~~")
+  if (start < 0) return null
+  const bodyStart = start + 3
+  const close = text.indexOf("~~~", bodyStart)
+  if (close < 0) return null
+  const raw = text.slice(bodyStart, close)
+  const source = raw.replace(backtickJsonLabel, "").trim()
+  const parsed = try parseCandidate(source, allowArray)
+  return { source, value: backtickJsonLabel.test(raw) ? parsed : null, start, end: close + 3 }
+}
+
 effect function parseCandidate(source: string, allowArray: boolean) {
   const parsed = parseJson5(source) catch effect (_) => null
   return isContainer(parsed, allowArray) ? parsed : null
 }
 
 effect function extractFencedJson5(text: string, allowArray: boolean) {
+  const spans = parseClosedFenceSpans(text)
   const backtick = try backtickFenceCandidate(text, allowArray)
   if (backtick?.value && text.lastIndexOf("~~~", backtick.start) < 0) return backtick.value
 
+  const tilde = try tildeFenceCandidate(text, allowArray)
+  const tildeInsideSpan = tilde ? spans.some((span) => span.start < tilde.start && tilde.start < span.end) : false
+  const tildeWins = tilde?.value && !tildeInsideSpan && (!backtick?.value || (tilde.start < backtick.start && backtick.end <= tilde.end - 3)) ? tilde : null
+
   let untagged: JsonContainer | null = null
-  for (const span of parseClosedFenceSpans(text)) {
+  for (const span of spans) {
+    if (tildeWins && tildeWins.start < span.start) return tildeWins.value
     const tilde = span.marker.startsWith("~")
     if (backtick?.value && (!tilde || span.start >= backtick.start || backtick.end > span.closeStart)) continue
     const label = span.openLine.slice(span.indent.length + span.marker.length).trim().toLowerCase()
@@ -57,7 +75,8 @@ effect function extractFencedJson5(text: string, allowArray: boolean) {
     if (tagged) return parsed
     untagged = parsed
   }
-  return backtick?.value ?? untagged
+  if (tildeWins && backtick?.value) return tildeWins.value
+  return backtick?.value ?? tildeWins?.value ?? untagged
 }
 
 effect function extractAndParseJSONObjectFromText(text: string, allowArray: boolean) {
