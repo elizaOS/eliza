@@ -365,6 +365,16 @@ describe("Keyless search and public article fetch transport", () => {
       searchKeylessWeb("oversized", { fetchImpl: async () => mcpResponse("x".repeat(2000)), maxResponseBytes: 100 }),
     ).rejects.toMatchObject({ reason: "response_too_large" })
 
+    await expect(
+      searchKeylessWeb("nan cap", { fetchImpl: async () => mcpResponse("x".repeat(300_000)), maxResponseBytes: Number.NaN }),
+    ).rejects.toMatchObject({ reason: "response_too_large" })
+    const nanTimeout = await searchKeylessWeb("nan timeout", {
+      fetchImpl: async () => mcpResponse("bounded"),
+      timeoutMs: Number.NaN,
+      maxResponseBytes: Number.POSITIVE_INFINITY,
+    })
+    expect(nanTimeout?.text).toBe("bounded")
+
     const unicode = await searchKeylessWeb("unicode", {
       fetchImpl: async () => mcpResponse(`${"x".repeat(19)}🤖${"y".repeat(20)}`),
       maxResultChars: 5,
