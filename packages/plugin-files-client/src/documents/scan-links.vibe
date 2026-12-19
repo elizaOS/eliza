@@ -13,13 +13,20 @@ module browser {
 import { addScanLink, initial, machineOver, type LinkStatus, type ScanLinkReview } from "../../gen/files__scan__links.effect.vibe"
 import { parsedUrl } from browser
 
-const token = /(?:^|[\s([{"'])((?:https?:\/\/|www\.)[^\s<>"'`]+)/gi
+const token = /(?:^|([\s([{"':=|«‹—–_~]))((?:https?:\/\/|www\.)[^\s<>"'`]+)/gi
 const closers: readonly (readonly [string, string])[] = [[")", "("], ["]", "["], ["}", "{"]]
 
-function trimmed(raw: string): string {
+function trimmed(raw: string, boundary: string): string {
   let text = raw
   while (text.length > 0) {
-    const withoutPunctuation = text.replace(/[.,;:!?]+$/, "")
+    if ((boundary === "_" || boundary === "~" || boundary === "«" || boundary === "‹") && text.length > 1) {
+      const closer = boundary === "«" ? "»" : boundary === "‹" ? "›" : boundary
+      if (text.endsWith(closer)) {
+        text = text.slice(0, -1)
+        continue
+      }
+    }
+    const withoutPunctuation = text.replace(/[.,;:!?…»›—–]+$/, "")
     if (withoutPunctuation !== text) {
       text = withoutPunctuation
       continue
@@ -37,7 +44,7 @@ export function scannedLinks(text: unknown): string[] {
   let urls: string[] = []
   if (!isText || units > 100_000) return urls
   for (const match of text.matchAll(token)) {
-    const raw = trimmed(match[1] ?? "")
+    const raw = trimmed(match[2] ?? "", match[1] ?? "")
     const url = parsedUrl(/^www\./i.test(raw) ? "https://" + raw : raw)
     urls = addScanLink(urls, url?.href ?? "", {
       textString: true, textUnits: units, explicitPrefix: true, boundaryRecognized: true, tokenUnits: raw.length,
