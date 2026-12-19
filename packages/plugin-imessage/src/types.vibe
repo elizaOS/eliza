@@ -176,7 +176,10 @@ export function isEmail(input: string): boolean {
     if (character === "@") continue
     if (character?.trim() === "") return false
   }
-  return true
+  const local = input.slice(0, at)
+  const domain = input.slice(at + 1)
+  if (local.split(".").some((part) => part === "")) return false
+  return domain.split(".").every((label) => label !== "" && !label.startsWith("-") && !label.endsWith("-"))
 }
 
 export function isValidIMessageTarget(target: string): boolean {
