@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { claimsWork } from "../src/conversation/claims.vibe"
+
+it("A work claim is heard with just now", () => {
+  assert.strictEqual(claimsWork("I've just now opened it"), true)
+  assert.strictEqual(claimsWork("I have already just created it"), true)
+  assert.strictEqual(claimsWork("I have not opened it"), false)
+})
