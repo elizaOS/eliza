@@ -437,9 +437,17 @@ export const todosAction = defineAction(todoActionInstance, {
     Clear: (input, tools) =>
       withOwnerTodos(tools.runtime, async (service, ownerId) => {
         const before = await runPromise(service.getState(ownerId))
-        const key = `${tools.message.id ?? "msg"}:clear:${before.clearPreviewed ? "confirm" : "preview"}`
-        if (!before.clearPreviewed) {
+        const awaitingConfirmation = before.clearPreviewed && before.previewIds.length > 0
+        const key = `${tools.message.id ?? "msg"}:clear:${awaitingConfirmation ? "confirm" : "preview"}`
+        if (!awaitingConfirmation) {
           const previewed = await service.previewClear(ownerId, key)
+          if (previewed.previewIds.length === 0) {
+            return {
+              filed: [] as const,
+              text: "Your to-do list is already empty.",
+              data: { outcome: "empty", count: 0 },
+            }
+          }
           return {
             asked: `This clears ${previewed.previewIds.length} to-dos. Reply yes to confirm.`,
             data: { outcome: "preview", count: previewed.previewIds.length },
