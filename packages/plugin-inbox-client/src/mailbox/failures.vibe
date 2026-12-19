@@ -80,9 +80,11 @@ export interface GmailDisconnectClient {
 }
 
 export effect function disconnectGmailAccount(client: GmailDisconnectClient, connectionId: string) {
-  const requestAnswered = Effect.as(client.disconnectGmail(connectionId), true) catch () => false
+  const target = connectionId.trim()
+  if (target === "") return { outcome: "unconfirmed" as const, accounts: null }
+  const requestAnswered = Effect.as(client.disconnectGmail(target), true) catch () => false
   const accounts: GmailAccount[] | null = client.gmailAccounts() catch () => null
   const readBack: ReadBack = accounts === null ? "ListUnreadable"
-    : accounts.some((account) => account.connectionId === connectionId && account.connected) ? "ListShowsConnected" : "ListShowsDisconnected"
+    : accounts.some((account) => account.connectionId?.trim() === target && account.connected) ? "ListShowsConnected" : "ListShowsDisconnected"
   return { outcome: outcomeNames[disconnectOutcome(requestAnswered, readBack)], accounts }
 }

@@ -22,6 +22,7 @@ import {
   compactMailSnippet,
   decodeMailPreview,
   describeEmailTarget,
+  disconnectGmailAccount,
   draftFilesOf,
   editableCopy,
   emailTargetTakes,
@@ -127,6 +128,24 @@ it.effect(`Read ahead one page at a time, clear pending on error, and respect TT
     return "recovered"
   })
   assert.equal(try ahead.take("k2", "c2"), "recovered")
+})
+
+it.effect(`Disconnect reads back the account its padded id names (${story.display})`, effect () => {
+  let disconnectedId = ""
+  const client = {
+    effect disconnectGmail(connectionId: string) {
+      disconnectedId = connectionId
+    },
+    effect gmailAccounts() {
+      return [{ configured: true, connected: true, reason: "", connectionId: "grant-a", grantedCapabilities: [], label: "ana@example.com" }]
+    },
+  }
+  const still = try disconnectGmailAccount(client, " grant-a ")
+  assert.equal(disconnectedId, "grant-a")
+  assert.equal(still.outcome, "still-connected")
+  const blank = try disconnectGmailAccount(client, "   ")
+  assert.equal(blank.outcome, "unconfirmed")
+  assert.equal(disconnectedId, "grant-a")
 })
 
 it.effect(`Enforce combined outgoing and forwarded attachment bounds and opaque safety (${story.outgoing})`, effect () => {
