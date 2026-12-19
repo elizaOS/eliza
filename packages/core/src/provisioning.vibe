@@ -204,53 +204,47 @@ effect function mergeDbSettings(
 ): Character!Foreign {
   const agents = try foreign(() => adapter.getAgentsByIds([agentId]))
   const existingAgent = agents[0] ?? null
-  if (!existingAgent?.settings) {
+  if (!existingAgent) {
     return character
   }
 
+  const dbSettings = existingAgent.settings
+      && typeof existingAgent.settings === "object"
+      && !Array.isArray(existingAgent.settings)
+    ? existingAgent.settings
+    : {}
   const mergedSettings = {
-    ...existingAgent.settings,
+    ...dbSettings,
     ...character.settings,
   }
 
-  const dbSecrets = existingAgent.secrets && typeof existingAgent.secrets === "object"
-    ? existingAgent.secrets
-    : {}
-  const dbSettingsSecrets = existingAgent.settings.secrets
-      && typeof existingAgent.settings.secrets === "object"
-    ? existingAgent.settings.secrets
-    : {}
-  const characterSecrets = character.secrets && typeof character.secrets === "object"
-    ? character.secrets
-    : {}
-  const characterSettingsSecrets = character.settings?.secrets
-      && typeof character.settings.secrets === "object"
-    ? character.settings.secrets
-    : {}
-  const mergedSecrets = {
-    ...dbSecrets,
-    ...dbSettingsSecrets,
-    ...characterSecrets,
-    ...characterSettingsSecrets,
-  }
-
-  if (Object.keys(mergedSecrets).length > 0) {
-    const filtered: Record<string, string> = {}
-    for (const [key, value] of Object.entries(mergedSecrets)) {
-      if (value !== null && value !== undefined) {
+  const secretSources = [
+    dbSettings.secrets,
+    existingAgent.secrets,
+    character.settings?.secrets,
+    character.secrets,
+  ]
+  const filtered: Record<string, string> = {}
+  for (const source of secretSources) {
+    if (!source || typeof source !== "object" || Array.isArray(source)) continue
+    for (const [key, value] of Object.entries(source)) {
+      if (value !== null && value !== undefined && value !== "") {
         filtered[key] = String(value)
       }
     }
-    if (Object.keys(filtered).length > 0) {
-      mergedSettings.secrets = filtered
-    }
+  }
+
+  if (Object.keys(filtered).length > 0) {
+    mergedSettings.secrets = { ...filtered }
+  } else {
+    delete mergedSettings.secrets
   }
 
   return {
     ...character,
     settings: mergedSettings,
-    secrets: Object.keys(mergedSecrets).length > 0
-      ? (mergedSettings.secrets as Record<string, string>)
+    secrets: Object.keys(filtered).length > 0
+      ? { ...filtered }
       : character.secrets,
   }
 }
