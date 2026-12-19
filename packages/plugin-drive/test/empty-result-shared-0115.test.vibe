@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { readDriveRecentContext } from "../src/agent/providers.vibe"
+
+it.effect("each empty Drive recent result is its own object", () => effect {
+  const runtime = {} as never
+  const first = try readDriveRecentContext(runtime)
+  ;(first.values as Record<string, unknown>).driveRecentCount = 99
+  const second = try readDriveRecentContext(runtime)
+  try Effect.try(() => {
+    assert.notStrictEqual(first, second)
+    assert.strictEqual(second.values?.driveRecentCount, 0)
+  })
+})
