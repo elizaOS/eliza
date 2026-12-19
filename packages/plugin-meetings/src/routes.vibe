@@ -123,8 +123,12 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
       }
     }),
     route("GET", "/api/meetings", async (input, service) => {
-      const activeParam = input.query.get("active")
-      const active = activeParam === "1" || activeParam === "true" ? true : undefined
+      const activeParam = input.query.get("active")?.trim().toLowerCase()
+      const active = activeParam === "1" || activeParam === "true"
+        ? true
+        : activeParam === "0" || activeParam === "false"
+          ? false
+          : undefined
       const sessions = await Promise.all(
         service.listSessions({ active }).map((session) => sessionForViewer(service, input, session, audit)),
       )
