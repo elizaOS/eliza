@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { authorizeUrl } from "../src/providers/google-identity.vibe"
+
+it("No google sign-in hides its parameters in a fragment", () => {
+  const google = { accountsUrl: "https://accounts.example/auth#top", clientId: "cid" } as never
+  const url = new URL(authorizeUrl(google, { state: "s", challenge: "c", callback: "https://app.example/cb" }))
+  assert.strictEqual(url.searchParams.get("client_id"), "cid")
+  assert.strictEqual(url.hash, "#top")
+  const plain = { accountsUrl: "https://accounts.example/auth", clientId: "cid" } as never
+  assert.strictEqual(new URL(authorizeUrl(plain, { state: "s", challenge: "c", callback: "https://app.example/cb" })).searchParams.get("client_id"), "cid")
+})
