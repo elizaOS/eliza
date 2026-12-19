@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { mapsFlag } from "../src/plugin.vibe"
+
+it("a current-location flag spelled as a string is read as the nearby search it asks for", () => {
+  for (const on of [true, 1, "true", " TRUE ", "1", "yes", "on"]) {
+    assert.strictEqual(mapsFlag(on), true, String(on))
+  }
+  for (const off of [false, 0, "false", "0", "no", undefined, null]) {
+    assert.strictEqual(mapsFlag(off), false, String(off))
+  }
+})
