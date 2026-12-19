@@ -70,7 +70,7 @@ const FRENCH_DIACRITICS = /[àâäæçéèêëîïôœùûüÿÀÂÄÆÇÉÈÊË
 export function detectLocaleFromText(
   text: string | null | undefined,
 ): SupportedLocale | null {
-  const trimmed = text?.trim()
+  const trimmed = text?.normalize("NFC").trim()
   if (!trimmed) {
     return null
   }

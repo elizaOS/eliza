@@ -1,0 +1,11 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { detectLocaleFromText } from "../src/runtime/locale-detection.vibe"
+
+it('detectLocaleFromText reads decomposed (NFD) accented text like its composed form (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
+  assert.strictEqual(detectLocaleFromText("mañana".normalize("NFD")), "es")
+  assert.strictEqual(detectLocaleFromText("Cómo estás".normalize("NFD")), "es")
+  assert.strictEqual(detectLocaleFromText("être".normalize("NFD")), "fr")
+  assert.strictEqual(detectLocaleFromText("mañana"), "es")
+  assert.strictEqual(detectLocaleFromText("hello there"), null)
+})
