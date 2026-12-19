@@ -1,0 +1,15 @@
+// spec/core/awarenessRegistry.md, "A registry keeps one ordered contributor and one cache per ID"
+import { assert, it } from "@effect/vitest"
+import { AwarenessRegistry } from "../src/awareness.vibe"
+
+it("redacts a bearer token an untrusted awareness summary carries", async () => {
+  const registry = new AwarenessRegistry()
+  registry.register({
+    id: "status",
+    position: 1,
+    summary: async () => "Authorization: Bearer abcdefgh12345678 and ok",
+  })
+  const composed = await registry.composeSummary({} as never)
+  assert.include(composed, "Bearer [REDACTED]")
+  assert.notInclude(composed, "abcdefgh12345678")
+})
