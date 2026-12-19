@@ -1,5 +1,5 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
-import { toWellFormedUnicode } from "../utils/unicode.vibe"
+import { stripInvisibleFormatChars, toWellFormedUnicode } from "../utils/unicode.vibe"
 import {
   detectObfuscatedKeywordMatches,
   EXTERNAL_CONTENT_RISK_PATTERNS,
@@ -221,7 +221,7 @@ export type WrapExternalContentOptions = {
 }
 
 function sanitizeMetadataField(value: string): string {
-  return replaceMarkers(value.replace(/[\r\n\u2028\u2029]+/g, " ")).trim()
+  return replaceMarkers(stripInvisibleFormatChars(value.replace(/[\r\n\u2028\u2029]+/g, " "), " ")).trim()
 }
 
 export function wrapExternalContent(
@@ -236,7 +236,7 @@ export function wrapExternalContent(
     purpose = "reference",
   } = options
 
-  const sanitized = replaceMarkers(content)
+  const sanitized = replaceMarkers(stripInvisibleFormatChars(content))
   const sourceLabel = EXTERNAL_SOURCE_LABELS[source]
   const metadataLines: string[] = [`Source: ${sourceLabel}`]
 

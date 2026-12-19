@@ -2539,7 +2539,9 @@ export {
 export {
   assertSchemaAnnotationsSerializableOrThrow as assertSchemaAnnotationsSerializable,
   deepToWellFormedUnicodeOrThrow as deepToWellFormedUnicode,
+  hasInvisibleFormatChars,
   MAX_WELL_FORMED_DEPTH,
+  stripInvisibleFormatChars,
   MAX_WELL_FORMED_VISITS,
   tailWellFormed,
   toWellFormedUnicode,
