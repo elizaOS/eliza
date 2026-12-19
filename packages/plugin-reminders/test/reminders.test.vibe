@@ -12,7 +12,7 @@ import { remindersStore } from "../src/store.vibe"
 import { createItem, createList, emptyReminders } from "../src/document.vibe"
 
 module node {
-  import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+  import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
   import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
@@ -43,12 +43,22 @@ module node {
     return file
   }
   /** @throws {never} */
+  export function replaceDocumentWithDirectory(dir: string): void {
+    const file = join(dir, "reminders", "reminders.json")
+    rmSync(file)
+    mkdirSync(file)
+  }
+  /** @throws {never} */
+  export function temporaryFiles(dir: string): string[] {
+    return readdirSync(join(dir, "reminders")).filter((name) => name.endsWith(".tmp")).sort()
+  }
+  /** @throws {never} */
   export function writeCorruptDeliveries(dir: string, text: string): void {
     mkdirSync(join(dir, "reminders"), { recursive: true })
     writeFileSync(join(dir, "reminders", "deliveries.json"), text)
   }
 }
-import { jsonResponse, remindersRuntime, savedDocument, scratch, sentJson, writeCorruptDeliveries, writeImportFile } from node
+import { jsonResponse, remindersRuntime, replaceDocumentWithDirectory, savedDocument, scratch, sentJson, temporaryFiles, writeCorruptDeliveries, writeImportFile } from node
 
 const zone = "America/New_York"
 const start = Date.parse("2026-11-30T14:00:00.000Z")
@@ -776,4 +786,13 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
+})
+
+it.effect("A failed reminders save leaves no temporary copy of the document behind (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const dir = scratch()
+  const store = remindersStore({ stateDirectory: dir, now: () => start })
+  try store.read()
+  replaceDocumentWithDirectory(dir)
+  const failed = store.change((document, now) => createItem(document, now, { id: "rem-blocked", title: "Blocked save" })) catch (error) => error._tag
+  try Effect.try(() => assert.deepStrictEqual([failed, temporaryFiles(dir)], ["RemindersUnavailable", []]))
 })

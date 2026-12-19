@@ -6,7 +6,7 @@ import { emptyReminders, withDefaultList, type Changed } from "./document.vibe"
 
 module edge {
   import { randomUUID } from "node:crypto"
-  import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+  import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
   import { dirname, join } from "node:path"
   /** @throws {never} */
   export function documentFile(stateDirectory: string): string {
@@ -39,8 +39,13 @@ module edge {
   export async function writeAtomic(file: string, text: string): Promise<void> {
     await mkdir(dirname(file), { recursive: true, mode: 0o700 })
     const temporary = `${file}.${randomUUID()}.tmp`
-    await writeFile(temporary, text, { mode: 0o600 })
-    await rename(temporary, file)
+    try {
+      await writeFile(temporary, text, { mode: 0o600 })
+      await rename(temporary, file)
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined)
+      throw error
+    }
   }
 }
 import { deliveriesFile, documentFile, newId, parsed, readText, writeAtomic } from edge
