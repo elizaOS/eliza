@@ -21,6 +21,7 @@ import {
   type SlackConnection,
 } from "../src/index.vibe"
 import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
+import { blockFallbackText } from "../src/user/rich.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
@@ -159,6 +160,16 @@ function baseConfig(overrides: Partial<SlackConnection> = {}): SlackConnection {
 describe("Answer one Slack message through its proper installation and thread (spec/slack/index.md, \"Story: Answer one Slack message through its proper installation and thread\")", () => {
   it("The agent reads the text the member typed, decoded once (spec/slack/index.md, \"The agent reads the &, < and > a Slack member typed\")", () => {
     assert.deepStrictEqual([decodeSlackText(wire), decodeSlackText("<@U0> &quot;hi&quot;"), decodeSlackText("&amp;amp;")], [typed, "<@U0> &quot;hi&quot;", "&amp;"])
+  })
+
+  it("Rich-text fallback reads deeply nested blocks without exhausting the stack", () => {
+    let node: Record<string, unknown> = { type: "text", text: "deep" }
+    for (let depth = 0; depth < 100_000; depth += 1) node = { type: "rich_text_section", elements: [node] }
+    assert.strictEqual(blockFallbackText([{ type: "rich_text", elements: [node] }]), "deep")
+    assert.strictEqual(
+      blockFallbackText([{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "user", user_id: "U1" }, { type: "text", text: " hi" }] }] }]),
+      "<@U1> hi",
+    )
   })
 
   it.effect("App Home events enforce DM policy without channel fallback, unknown channel records fail closed, and disallowed bots never trigger pairing (spec/slack/index.md, \"Slack events need the installed team and compatible enterprise identity\")", () => effect {
