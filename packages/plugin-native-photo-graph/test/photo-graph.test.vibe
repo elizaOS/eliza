@@ -46,7 +46,7 @@ function samplePlace(index: number): PhotoGraphRecord {
   }
 }
 
-function createFakePhotoGraphPort(placeCount = 3) {
+function createFakePhotoGraphPort(placeCount = 3, failures: { places?: boolean, deadlines?: boolean } = {}) {
   const places = Array.from({ length: placeCount }, (_, idx) => samplePlace(idx + 1))
   const receipt: PhotoGraphRecord = {
     id: "asset:demo-zara-receipt",
@@ -87,8 +87,8 @@ function createFakePhotoGraphPort(placeCount = 3) {
         : allRecords.filter((rec) => `${rec.title} ${rec.summary} ${rec.placeName ?? ""} ${rec.merchant ?? ""}`.toLowerCase().includes(needle))
       return { records: filtered.slice(0, options?.limit ?? 40) }
     },
-    getSavedPlaces: async () => ({ places }),
-    getUpcomingDeadlines: async () => ({ deadlines: [receipt] }),
+    getSavedPlaces: async () => { if (failures.places) throw new Error("places read failed"); return { places } },
+    getUpcomingDeadlines: async () => { if (failures.deadlines) throw new Error("deadlines read failed"); return { deadlines: [receipt] } },
     armGeofences: async (options) => {
       armCalls += 1
       lastArmOptions = options
@@ -244,4 +244,37 @@ it.effect('Persistent Photo Graph machine deduplicates indexed assets, disarms r
       afterDisarmRegions: ["spot-2", "spot-3"],
     })
   }
+})
+
+it.effect('Photo Graph provider keeps the half the native reply did return when the other read fails (spec/nativePhotoGraph/index.md, "Story: Ground the agent in my saved places and deadlines")', effect () => {
+  const { runtime, message, state } = try makePhotoGraphContext()
+  const deadlinesDown = createPhotoGraphPlugin(createFakePhotoGraphPort(3, { deadlines: true }).port).providers![0]
+  const placesDown = createPhotoGraphPlugin(createFakePhotoGraphPort(3, { places: true }).port).providers![0]
+  const bothDown = createPhotoGraphPlugin(createFakePhotoGraphPort(3, { places: true, deadlines: true }).port).providers![0]
+  const keptPlaces = try tryPromise(() => deadlinesDown.get(runtime, message, state))
+  const keptDeadlines = try tryPromise(() => placesDown.get(runtime, message, state))
+  const unavailable = try tryPromise(() => bothDown.get(runtime, message, state))
+  try checkEqual({
+    keptPlacesAvailable: keptPlaces.values?.photoGraphAvailable,
+    keptPlacesCount: keptPlaces.values?.savedPlacesCount,
+    keptPlacesDeadlines: keptPlaces.values?.upcomingDeadlinesCount,
+    keptPlacesText: (keptPlaces.text ?? "").includes("Saved geo-tagged places: 3"),
+    keptDeadlinesAvailable: keptDeadlines.values?.photoGraphAvailable,
+    keptDeadlinesCount: keptDeadlines.values?.upcomingDeadlinesCount,
+    keptDeadlinesPlaces: keptDeadlines.values?.savedPlacesCount,
+    keptDeadlinesText: (keptDeadlines.text ?? "").includes("Upcoming deadlines (45d): 1"),
+    unavailableAvailable: unavailable.values?.photoGraphAvailable,
+    unavailableText: unavailable.text,
+  }, {
+    keptPlacesAvailable: true,
+    keptPlacesCount: 3,
+    keptPlacesDeadlines: 0,
+    keptPlacesText: true,
+    keptDeadlinesAvailable: true,
+    keptDeadlinesCount: 1,
+    keptDeadlinesPlaces: 0,
+    keptDeadlinesText: true,
+    unavailableAvailable: false,
+    unavailableText: "",
+  })
 })

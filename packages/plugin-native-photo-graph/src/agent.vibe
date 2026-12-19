@@ -33,25 +33,34 @@ export function createPhotoGraphProvider(port: PhotoGraphPlugin = PhotoGraph): P
     descriptionCompressed: "saved screenshot places and upcoming deadlines",
     position: -4,
     get: () => runPromise(Effect.orElseSucceed(effect {
-      const saved = try listSavedPlaces(port)
-      const deadlines = try listUpcomingDeadlines(45, port)
-      const geofenced = selectGeofenceCandidates(saved.places)
+      const saved = try Effect.orElseSucceed(listSavedPlaces(port), () => null)
+      const deadlines = try Effect.orElseSucceed(listUpcomingDeadlines(45, port), () => null)
+      if (saved === null && deadlines === null) {
+        return {
+          text: "",
+          values: { photoGraphAvailable: false, savedPlacesCount: 0, upcomingDeadlinesCount: 0 },
+          data: { savedPlaces: [], upcomingDeadlines: [] },
+        } satisfies ProviderResult
+      }
+      const places = saved?.places ?? []
+      const upcoming = deadlines?.deadlines ?? []
+      const geofenced = selectGeofenceCandidates(places)
       const lines = [
         "# Photo Graph Memory",
-        `Saved geo-tagged places: ${saved.places.length} (${geofenced.length} within geofence cap). Upcoming deadlines (45d): ${deadlines.deadlines.length}.`,
-        ...deadlines.deadlines.slice(0, 5).map(formatRecordLine),
-        ...saved.places.slice(0, 5).map(formatRecordLine),
+        `Saved geo-tagged places: ${places.length} (${geofenced.length} within geofence cap). Upcoming deadlines (45d): ${upcoming.length}.`,
+        ...upcoming.slice(0, 5).map(formatRecordLine),
+        ...places.slice(0, 5).map(formatRecordLine),
       ]
       return {
         text: lines.join("\n"),
         values: {
           photoGraphAvailable: true,
-          savedPlacesCount: saved.places.length,
-          upcomingDeadlinesCount: deadlines.deadlines.length,
+          savedPlacesCount: places.length,
+          upcomingDeadlinesCount: upcoming.length,
         },
         data: {
-          savedPlaces: [...saved.places],
-          upcomingDeadlines: [...deadlines.deadlines],
+          savedPlaces: [...places],
+          upcomingDeadlines: [...upcoming],
         },
       } satisfies ProviderResult
     }, () => ({
