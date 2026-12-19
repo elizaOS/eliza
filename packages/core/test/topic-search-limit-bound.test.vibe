@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTopicSearchLimit, matchTopicRooms } from "../src/services/channel-topics.vibe"
+
+it("a NaN topic search limit reads as no limit instead of matching nothing", () => {
+  assert.strictEqual(boundedTopicSearchLimit(Number.NaN), undefined)
+  assert.strictEqual(boundedTopicSearchLimit(undefined), undefined)
+  assert.strictEqual(boundedTopicSearchLimit(-2), 0)
+  assert.strictEqual(matchTopicRooms({ room1: ["deploy"] }, "deploy", Number.NaN).length, 1)
+  assert.strictEqual(matchTopicRooms({ room1: ["deploy"] }, "deploy", 0).length, 0)
+})
