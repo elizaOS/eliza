@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { readXAccountConfig } from "../src/index.vibe"
+
+it.effect("an X policy flag written as 1, 0, yes, or off is read as the boolean it names, so a dry run stays a dry run", effect () => {
+  const runtime = try Effect.try(() => new AgentRuntime({ character: {
+    name: "X boolean vocab test",
+    bio: [],
+    secrets: { TWITTER_ACCESS_TOKEN: "tok", TWITTER_API_KEY: "key", TWITTER_API_SECRET_KEY: "secret", TWITTER_ACCESS_TOKEN_SECRET: "tsec" },
+    settings: { TWITTER_DRY_RUN: "1", TWITTER_ENABLE_POST: "yes", TWITTER_ENABLE_REPLIES: "no", TWITTER_ENABLE_DMS: "0", TWITTER_ENABLE_ACTIONS: "off" },
+  } }))
+  const config = readXAccountConfig(runtime)
+  assert.ok(config !== undefined)
+  assert.deepStrictEqual(config.policy, {
+    dryRun: true,
+    postsEnabled: true,
+    repliesEnabled: false,
+    directEnabled: false,
+    timelineActionsEnabled: false,
+  })
+})
