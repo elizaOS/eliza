@@ -5,6 +5,7 @@
  * {@link TelecomCallPresentation} decides what a call shows and offers; this class draws it.
  * The view tree is rebuilt only when what it shows changes; the call timer updates one line.
  */
+// spec/os/android/phone.md, "Story: Control a call only with what it can do"
 package ai.eliza.plugins.phone;
 
 import android.Manifest;

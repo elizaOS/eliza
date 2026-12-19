@@ -147,16 +147,16 @@ pure def remember(s: Recent, key: int, by: Actor): Moved =
   { state: updated, out: dropped(s, updated) }
 ```
 
-### Selections the device kept before this Recent existed are carried over once, while it is still empty: each document still held with access becomes a row of its own, the newest first; one held without access, and the document that was open, are not carried
+### Stored Recent selections are imported once, while Recent is still empty: each document with access becomes a row of its own, the newest first; one held without access, and any open document, are not carried
 
 A device may already hold picked documents by the selections Android gave
-before this Recent kept any list, for example from a store of its own. The
+in a store of its own before Recent kept any list. The
 shell gives those selections, the oldest first, at most twenty-four, each
 document once, by its newest row. A restart closes the viewer, so a
 document that was open then is not shown again. Once the carried rows are
-in, Android's access to every earlier document that was not carried, the
+in, Android's access to every stored document that was not carried, the
 one that was open among them, is given back, so that the app holds no
-access it does not list; while this Recent is in use the earlier store is
+access it does not list; while Recent is in use the source store is
 left as it is.
 
 ```quint

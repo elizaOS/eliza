@@ -48,7 +48,7 @@ public final class LifecycleAdapter {
   private final Path directory;
   private final Path stagedHold;
   private final Path fixtureFile;
-  private final boolean specMode;
+  private final boolean traceMode;
   private AgentPolicy policy;
   private boolean reopening;
   private boolean holdSyncBlocked;
@@ -65,10 +65,10 @@ public final class LifecycleAdapter {
   private int livePid;
   private long liveStartTime;
 
-  private LifecycleAdapter(Path directory, boolean reopening, boolean specMode) throws IOException {
+  private LifecycleAdapter(Path directory, boolean reopening, boolean traceMode) throws IOException {
     this.directory = directory;
     this.reopening = reopening;
-    this.specMode = specMode;
+    this.traceMode = traceMode;
     stagedHold = directory.resolve("hold.next");
     fixtureFile = directory.resolve("fixture.state");
     updateHold = new UpdateHoldFile(directory, path -> {
@@ -86,7 +86,7 @@ public final class LifecycleAdapter {
       if (failJournalSync) throw new IOException("The launch epoch directory sync failed");
       syncDirectory(path);
     });
-    policy = reopening ? restoreSpecPolicy() : readPolicy(specMode ? null : ACCOUNT);
+    policy = reopening ? restoreSpecPolicy() : readPolicy(traceMode ? null : ACCOUNT);
   }
 
   private long reserveLaunch(long next) throws IOException {
@@ -195,7 +195,7 @@ public final class LifecycleAdapter {
         Files.deleteIfExists(directory.resolve("child.epoch"));
         Files.deleteIfExists(directory.resolve("child.counters"));
         Files.deleteIfExists(fixtureFile);
-        policy = readPolicy(specMode ? null : ACCOUNT);
+        policy = readPolicy(traceMode ? null : ACCOUNT);
       }
       return "{\"state\":" + state(policy.state()) + ",\"out\":[]}";
     }
@@ -204,22 +204,22 @@ public final class LifecycleAdapter {
     AgentPolicy.Step step;
     try {
       Map<String, Object> fields = object(event);
-      step = specMode ? handleSpecEvent(fields) : handleLegacyEvent(fields, direct);
+      step = traceMode ? handleSpecEvent(fields) : handleDirectEvent(fields, direct);
     }
     catch (IllegalArgumentException | ArithmeticException malformed) { step = new AgentPolicy.Step(false, policy.state(), List.of()); }
     return "{\"outcome\":\"" + (step.accepted() ? "accepted" : "refused") + "\",\"state\":" + state(step.state()) + ",\"out\":" + effects(step.effects()) + "}";
   }
 
-  private AgentPolicy.Step handleLegacyEvent(Map<String, Object> fields, boolean direct) throws IOException {
+  private AgentPolicy.Step handleDirectEvent(Map<String, Object> fields, boolean direct) throws IOException {
     return switch (text(fields.get("type"))) {
       case "holdWriteFailed" -> observeFailedAcquire(artifact(fields.get("target")), flag(fields.get("absenceConfirmed")));
       case "observeHoldGrant" -> observeHoldGrant(flag(fields.get("grantSaved")));
-      case "processRestarted" -> prepareLegacyRecreation(fields);
+      case "processRestarted" -> prepareDirectRecreation(fields);
       case "releaseUpdateFailed" -> {
         AgentPolicy.ReleaseUpdate release = releaseEvent(fields, false);
         yield observeStagedWriteFailure(() -> updateHold.release(policy, release));
       }
-      default -> applyLegacy(decodeLegacy(fields, direct));
+      default -> applyDirect(decodeDirect(fields, direct));
     };
   }
 
@@ -522,7 +522,7 @@ public final class LifecycleAdapter {
     return new AgentPolicy.Step(true, live, List.of());
   }
 
-  private AgentPolicy.Step prepareLegacyRecreation(Map<String, Object> event) throws IOException {
+  private AgentPolicy.Step prepareDirectRecreation(Map<String, Object> event) throws IOException {
     AgentPolicy.State live = policy.state();
     if (event.size() != 1 || holdSyncBlocked || live.child() || live.credentialHeld() || live.credentialVersion() != 0
         || live.attempt() != 0 || live.delivered() != 0)
@@ -589,7 +589,7 @@ public final class LifecycleAdapter {
     if (!holdSyncBlocked || live.phase() != AgentPolicy.Phase.STOPPED || live.hold() == null)
       return refused(live);
     if (!grantSaved) {
-      if (!specMode) return refused(live);
+      if (!traceMode) return refused(live);
       holdSyncBlocked = false;
       Files.deleteIfExists(directory.resolve("hold"));
       syncDirectory(directory);
@@ -606,7 +606,7 @@ public final class LifecycleAdapter {
     }
   }
 
-  private AgentPolicy.Step applyLegacy(AgentPolicy.Event event) throws IOException {
+  private AgentPolicy.Step applyDirect(AgentPolicy.Event event) throws IOException {
     if (event instanceof AgentPolicy.HoldForUpdate hold) return updateHold.acquire(policy, journal, hold.target());
     if (event instanceof AgentPolicy.ReleaseUpdate release) return releaseHold(release);
     return policy.step(event);
@@ -625,16 +625,16 @@ public final class LifecycleAdapter {
     }
   }
 
-  private AgentPolicy.Event decodeLegacy(Map<String, Object> event, boolean direct) {
+  private AgentPolicy.Event decodeDirect(Map<String, Object> event, boolean direct) {
     return switch (text(event.get("type"))) {
       case "start" -> new AgentPolicy.Start();
       case "stop" -> new AgentPolicy.Stop();
       case "reapStale" -> new AgentPolicy.ReapStale();
       case "launchHook" -> new AgentPolicy.LaunchHook(flag(event.get("refused")), "the launch hook refused");
       case "refuse" -> new AgentPolicy.Refuse(named(AgentPolicy.Cause.values(), event.get("cause")), "a start check refused");
-      case "spawn" -> spawnLegacyEvent(event, direct);
+      case "spawn" -> spawnDirectEvent(event, direct);
       case "spawnFailed" -> new AgentPolicy.SpawnFailed("the agent could not be spawned");
-      case "observeReady" -> readyLegacyEvent(event, direct);
+      case "observeReady" -> readyDirectEvent(event, direct);
       case "readinessTimedOut" -> new AgentPolicy.ReadyTimeout();
       case "timeout" -> {
         if (!direct) throw new IllegalArgumentException("not an event of the agent service");
@@ -689,14 +689,14 @@ public final class LifecycleAdapter {
     };
   }
 
-  private AgentPolicy.Event spawnLegacyEvent(Map<String, Object> event, boolean direct) {
+  private AgentPolicy.Event spawnDirectEvent(Map<String, Object> event, boolean direct) {
     if ((direct && !event.containsKey("ok")) || flag(event.get("ok"))) return new AgentPolicy.Spawned();
     AgentPolicy.State state = policy.state();
     if (!state.reaped() || !state.hookRan()) throw new IllegalArgumentException("the launch prechecks did not complete");
     return new AgentPolicy.SpawnFailed("the agent could not be spawned");
   }
 
-  private AgentPolicy.ObserveReady readyLegacyEvent(Map<String, Object> event, boolean direct) {
+  private AgentPolicy.ObserveReady readyDirectEvent(Map<String, Object> event, boolean direct) {
     if (direct && !event.containsKey("reply")) return new AgentPolicy.ObserveReady(whole(event.get("epoch")));
     HealthPolicy.ProbeReply reply = probeReply(event.get("reply"));
     if (HealthPolicy.classify(reply, policy.state().epoch()) == HealthPolicy.Probe.OK && reply instanceof HealthPolicy.Answered answered)
@@ -799,7 +799,7 @@ public final class LifecycleAdapter {
       + ",\"reaped\":" + s.reaped() + ",\"hookRan\":" + s.hookRan() + ",\"credentialHeld\":" + s.credentialHeld()
       + ",\"credentialVersion\":" + s.credentialVersion() + ",\"delivered\":" + s.delivered() + ",\"account\":" + quote(s.account())
       + ",\"afterExit\":" + afterExit + ",\"hold\":" + hold(s.hold()) + ",\"recovery\":" + recovery;
-    if (!specMode) return base + "}";
+    if (!traceMode) return base + "}";
     return base
       + ",\"staleEpoch\":" + s.staleEpoch()
       + ",\"readyEpoch\":" + readyEpoch

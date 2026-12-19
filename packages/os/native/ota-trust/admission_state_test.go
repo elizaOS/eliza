@@ -192,17 +192,17 @@ type preRefreshEnvelope struct {
 	Hash  string          `json:"hash"`
 }
 
-// A device provisioned by a build from before refreshes were recorded, and
+// A device provisioned without refresh timestamps, and
 // never ratcheted since, holds exactly {version:1, lanes:{}}. It still reads,
-// admits, and stays readable by that older build after the ratchet.
+// admits, and stays decodable in that shape after the ratchet.
 func TestRememberedAdmissionReadsEmptyPreRefreshState(t *testing.T) {
 	dir, v := rememberedFixture(t)
-	legacy := preRefreshState{Version: 1, Repository: "example-org/example-app", Distribution: "launcher", Lanes: map[string]preRefreshFloor{}}
-	hash, err := admissionHash(legacy)
+	initial := preRefreshState{Version: 1, Repository: "example-org/example-app", Distribution: "launcher", Lanes: map[string]preRefreshFloor{}}
+	hash, err := admissionHash(initial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := json.Marshal(preRefreshEnvelope{State: legacy, Hash: hash})
+	data, err := json.Marshal(preRefreshEnvelope{State: initial, Hash: hash})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -222,16 +222,16 @@ func TestRememberedAdmissionReadsEmptyPreRefreshState(t *testing.T) {
 	if data, err = os.ReadFile(filepath.Join(dir, "admission.json")); err != nil {
 		t.Fatal(err)
 	}
-	var old preRefreshEnvelope
-	if err = decodeAdmission(data, &old); err != nil {
-		t.Fatal("an older build cannot decode the state:", err)
+	var decoded preRefreshEnvelope
+	if err = decodeAdmission(data, &decoded); err != nil {
+		t.Fatal("cannot decode the state:", err)
 	}
-	if digest, _ := admissionHash(old.State); old.State.Version != 1 || digest != old.Hash || len(old.State.Lanes) != 1 {
-		t.Fatalf("an older build refuses the state: %+v", old)
+	if digest, _ := admissionHash(decoded.State); decoded.State.Version != 1 || digest != decoded.Hash || len(decoded.State.Lanes) != 1 {
+		t.Fatalf("state failed verification: %+v", decoded)
 	}
 }
 
-func TestRefreshKeepsAdmissionStateReadableByOlderBuilds(t *testing.T) {
+func TestRefreshKeepsAdmissionStateDecodableWithoutRefreshFields(t *testing.T) {
 	dir, v := rememberedFixture(t)
 	var policy admissionPolicy
 	if err := json.Unmarshal(v.Policy, &policy); err != nil {
@@ -244,19 +244,19 @@ func TestRefreshKeepsAdmissionStateReadableByOlderBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var old preRefreshEnvelope
-	if err = decodeAdmission(data, &old); err != nil {
-		t.Fatal("an older build cannot decode the state:", err)
+	var decoded preRefreshEnvelope
+	if err = decodeAdmission(data, &decoded); err != nil {
+		t.Fatal("cannot decode admission state without refresh fields:", err)
 	}
-	if digest, _ := admissionHash(old.State); old.State.Version != 1 || digest != old.Hash || len(old.State.Lanes) != 1 {
-		t.Fatalf("an older build refuses the state: %+v", old)
+	if digest, _ := admissionHash(decoded.State); decoded.State.Version != 1 || digest != decoded.Hash || len(decoded.State.Lanes) != 1 {
+		t.Fatalf("admission state failed verification: %+v", decoded)
 	}
 	stored, err := readAdmission(dir)
 	if err != nil || stored.Lanes["stable"].Refreshed != policy.Lower {
 		t.Fatalf("refresh not recorded: %+v %v", stored, err)
 	}
-	// Rewriting admission.json without a fetch, as an older build does, leaves
-	// refreshed.json: the refresh it records still happened, and floors only grow.
+	// Rewriting admission.json without a fetch leaves refreshed.json intact:
+	// the refresh it records still happened, and floors only grow.
 	if _, err = EvaluateRememberedReleaseInterval(dir, v.Release, v.Device, v.Policy); err != nil {
 		t.Fatal(err)
 	}

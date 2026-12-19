@@ -13,6 +13,7 @@ export type ProcessingModality =
   | "pii_scrub"
   | "tokenizer"
   | "research"
+  | "decision"
 
 type BuiltInModelTypeValue = (typeof ModelType)[keyof typeof ModelType]
 
@@ -39,6 +40,7 @@ const MODEL_TYPE_MODALITY = {
   [ModelType.AUDIO]: "audio",
   [ModelType.VIDEO]: "video",
   [ModelType.RESEARCH]: "research",
+  [ModelType.DECISION]: "decision",
 } as const satisfies Record<BuiltInModelTypeValue, ProcessingModality>
 
 export function modalityForModelType(

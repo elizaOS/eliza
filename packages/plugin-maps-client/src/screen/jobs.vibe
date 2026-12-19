@@ -362,7 +362,7 @@ function keptIn(text: string): ReadonlyArray<KeptPlace> | undefined {
 
 const isCoordinate = Schema.is(Coordinate)
 
-function earlierKept(item: unknown): KeptPlace | undefined {
+function importedKept(item: unknown): KeptPlace | undefined {
   if (!isRecord(item) || typeof item.label !== "string" || !isCoordinate(item.coordinate)) return undefined
   const providerId = optionalText(item.providerId) ?? ""
   const id = optionalText(item.providerPlaceId) ?? ""
@@ -371,11 +371,11 @@ function earlierKept(item: unknown): KeptPlace | undefined {
   return { name, spot: { name, category: "", at: pointOf(item.coordinate), providerId, id, google: false } }
 }
 
-// spec/maps/screen/places.md, "A phone updated from the earlier Maps client keeps its saved places"
-function earlierKeptIn(text: string): ReadonlyArray<KeptPlace> {
+// spec/maps/screen/places.md, "Imported saved places are normalized once per place under a name"
+function importedKeptIn(text: string): ReadonlyArray<KeptPlace> {
   const data = parsed(text)
   if (!isRecord(data) || data.version !== 1 || !Array.isArray(data.items)) return []
-  return data.items.map(earlierKept).filter((entry) => entry !== undefined)
+  return data.items.map(importedKept).filter((entry) => entry !== undefined)
 }
 
 function savedOf(store: AtlasStore, kept: ReadonlyArray<KeptPlace>): Saved[] {
@@ -404,18 +404,18 @@ effect function keep(saved: ReadonlyArray<Saved>, change: Change): Ev!!(KeyValue
   return { type: "savedKept", change, ok: savedChangeDone({ readable: true, existing: !added, count: added ? saved.length - 1 : saved.length, confirmed }) }
 }
 
-// spec/maps/screen/index.md, "Saved places are kept on the phone, and are what survives a restart"; spec/maps/screen/index.md, "A list this version never wrote takes the earlier Maps client's places once, and keeps them"
+// spec/maps/screen/index.md, "Saved places are kept on the phone, and are what survives a restart"; spec/maps/screen/index.md, "An empty saved list imports stored places once, and keeps them"
 export effect function restoredSavedPlaces(): readonly [Ev]!!(KeyValueStore.KeyValueStore | MapsScreenHost | Atlas) {
   const kv = try KeyValueStore.KeyValueStore
-  const { savedKey, earlierSavedKey } = try MapsScreenHost
+  const { savedKey, importedSavedKey } = try MapsScreenHost
   const store = try Atlas
   const read = (key: string) => kv.get(key)
     |> Effect.match(%, { onSuccess: (value) => ({ ok: true as const, value }), onFailure: () => ({ ok: false as const, value: undefined }) })
   const primary = try read(savedKey)
   if (!primary.ok) return [{ type: "savedUnreadable" }]
   if (primary.value === undefined) {
-    const earlier = try read(earlierSavedKey)
-    return [{ type: "adoptPrevious", saved: !earlier.ok || earlier.value === undefined ? [] : savedOf(store, earlierKeptIn(earlier.value)).slice(0, maxSaved) }]
+    const imported = try read(importedSavedKey)
+    return [{ type: "importSavedPlaces", saved: !imported.ok || imported.value === undefined ? [] : savedOf(store, importedKeptIn(imported.value)).slice(0, maxSaved) }]
   }
   const kept = keptIn(primary.value)
   if (kept === undefined) return [{ type: "savedUnreadable" }]

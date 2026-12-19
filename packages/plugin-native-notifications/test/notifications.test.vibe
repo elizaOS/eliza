@@ -90,7 +90,16 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
     makeRow(1, { appLabel: "ChatApp", text: "See you at 5" }),
     makeRow(2, { appLabel: "ChatApp", title: "Bank alert", text: "2FA code 999111", redacted: true }),
     makeRow(3, { appLabel: "BankApp", title: "Balance update", text: "Balance $5000" }),
+    makeRow(4, { appLabel: "UnknownApp", title: "Unlisted alert", text: "Unlisted secret" }),
   ]
+  const ambiguous = createFakeNotificationsBridge({
+    mirror: { apps: [
+      { packageName: "com.chat", label: "ChatApp", preview: true, available: true },
+      { packageName: "com.chat.clone", label: "ChatApp", preview: false, available: true },
+    ] },
+    rows: [makeRow(5, { appLabel: "ChatApp", title: "Ambiguous alert", text: "Ambiguous secret" })],
+  })
+  const ambiguousListed = try listMirroredNotifications({ unlocked: true, foreground: true }, ambiguous.client)
   const { client, calls } = createFakeNotificationsBridge({ rows })
 
   const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, client)
@@ -100,6 +109,7 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
   try equal({
     outcome: listed.outcome,
     titles: listed.items.map((item) => item.title),
+    ambiguousTitles: ambiguousListed.items.map((item) => item.title),
     texts: listed.items.map((item) => item.text),
     redactedFlags: listed.items.map((item) => item.redacted === true),
     openedAction: opened.action,
@@ -107,9 +117,10 @@ it.effect('Permitted mirror rows keep opted-in previews, redact secret or non-pr
     calls,
   }, {
     outcome: "MirrorRows",
-    titles: ["Message 1", "", ""],
-    texts: ["See you at 5", "", ""],
-    redactedFlags: [false, true, true],
+    titles: ["Message 1", "", "", ""],
+    ambiguousTitles: [""],
+    texts: ["See you at 5", "", "", ""],
+    redactedFlags: [false, true, true, true],
     openedAction: "open",
     dismissedAction: "dismiss",
     calls: { list: 1, open: 1, dismiss: 1 },

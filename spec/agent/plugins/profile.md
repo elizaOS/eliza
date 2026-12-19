@@ -113,10 +113,12 @@ pure def sometimesListedFixedPluginRefused(s: PluginPlan): bool = s.phase == Ref
 
 ### Storage loads first, then the cloud link, the privacy service, the listed plugins in order and the product plugin last
 
-The privacy service is core's, in the launch's mode, and loads only when
-either privacy switch is on. Its mode is the launch's two switches, each
-turning its swap on or off for every model call the agent makes; stable
-references hold whenever secret swap is on
+The privacy service loads when any of `secretSwap`, `piiSwap` or
+`localPiiRedaction` is on. Both PII switches enable substitution on model
+calls. The local switch controls whether the assigned detector participates.
+When omitted it follows `piiSwap`. Turning off the detector leaves ordinary
+PII substitution on when `piiSwap` is on. Stable references hold whenever
+secret swap is on
 ([secret session](../../core/secretSession.md)), with no setting of their
 own. Each plugin registers through core plugins in
 this order, one at a time, and the product plugin registers only after every

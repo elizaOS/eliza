@@ -143,7 +143,7 @@ it.effect('A screen reaches the agent whole, only as the process instance the cl
   const stale = readTurnContext({ content: { text: "Summarize this page", metadata: { observation: browserTab, browserPage: { ...page, revision: "2" } } } })
   const unsent = encodeTurnContext({ observation: browserTab, browserPage: page }, { optionalFields: false })
 
-  const noteObs: Observation = { view: "notes", revision: 9, sensitive: false, selectedObject: { kind: "canonical-note", id: "note-1", revision: "4" } }
+  const noteObs: Observation = { view: "notes", revision: 9, sensitive: false, selectedObject: { kind: "saved-note", id: "note-1", revision: "4" } }
   const reviewedEmail: ReviewedEmail = {
     from: "Alice <alice@example.com>",
     to: ["owner@example.com"],

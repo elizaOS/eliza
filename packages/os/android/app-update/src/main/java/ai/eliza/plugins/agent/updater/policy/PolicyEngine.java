@@ -1,3 +1,4 @@
+// spec/os/appUpdate/policy.md, "Story: Update my apps only when it is safe and on time"
 package ai.eliza.plugins.agent.updater.policy;
 
 import java.io.IOException;

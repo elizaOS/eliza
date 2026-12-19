@@ -61,7 +61,7 @@ interface AndroidReminderRecordBase {
   completedAt?: number;
   cancelledAt?: number;
   snoozedAt?: number;
-  legacyAlarm?: boolean;
+  untaggedAlarm?: boolean;
   pendingDeletion?: string;
 }
 
@@ -203,7 +203,7 @@ export type ReminderAction = "schedule" | "cancel";
 
 export type ReminderStanding =
   | { kind: "Absent" }
-  | { kind: "Untimed" }
+  | { kind: "Untimed"; deletion: DeletionMark }
   | { kind: "Stored"; status: StoredStatus; deletion: DeletionMark };
 
 export interface RemindersClient {

@@ -82,9 +82,11 @@ export {
   Watching,
 } from "./bridges/media.schema.vibe"
 export {
+  CardsListed,
   Copied,
   Listed,
   Locked,
+  MatchingLogin,
   PasswordBinding,
   PasswordEditorInput,
   PasswordEditorResult,
@@ -93,6 +95,8 @@ export {
   PasswordImportResult,
   PasswordsErrorCode,
   PasswordsStatus,
+  PaymentCardSummary,
+  RedactedSecrets,
   Rejection,
   Removed,
   Reset as PasswordResetSchema,

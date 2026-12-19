@@ -5,17 +5,15 @@ reserves funding and marks a hold dispatched before calling the provider.
 It settles that hold once. The standalone Eliza Worker reserves and records
 dispatch for chat, batch speech and each realtime speech direction before
 provider work, including sponsored work. The deployment's supplier permit
-is linked to the same receipt. Alpha releases pinned to the read-only Worker
-and the Grace Worker use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time)
+is linked to the same receipt. Deployments pinned to the read-only Worker
+or the Google-mounted Worker use [read-only admission](../identity/requestAuth.md#a-read-only-deployment-returns-inference-before-accounting-and-revalidates-verified-accounts-after-idle-time)
 for chat, speech and map tiles. Their calls can share a funding observation and finish
 before the Worker records an outcome. Sponsored inference, speech and maps
 record the provider's cost against the deployment. This spec owns the `Hold` machine
 and the one lost-reply and replay policy; the services keep only validation,
 quote, actual cost and admission order. `billing/funds` and `billing/allowance`
 apply each hold step to the credit balance and the allowance period in the
-same transaction. Sources are develop `packages/cloud/shared/src/lib/services/credits.ts`
-(`reserve`, `reconcile`, `COST_BUFFER`) and the Quint models
-`billing_reservations`, `billing_sweep` and `subscription_funding_reservations`.
+same transaction.
 
 One hold is one row keyed by its `HoldKey`. The shell loads the row, steps it
 with the generated adapter and writes it back by compare-and-set; the 5 minute
@@ -326,11 +324,11 @@ the marker too. A realtime window retains its marker until the session
 credential expires, after which the session can never open or resume again.
 Pending ledger receipts survive every replay deadline until acknowledged.
 
-At deployment cutover, stop admitting new metered calls on the old revision,
+When switching deployments, stop admitting new metered calls on the outgoing revision,
 including speech consent, session mint and socket claim, and drain work
 already admitted there before opening the cache-backed revision on the same
 ledger. Staging and production use distinct namespaces. On its first
-credential refresh for each organization the new deployment imports the
+credential refresh for each organization the cache-backed deployment imports the
 ledger's replayable keys in bounded pages before making the grant available.
 Its persisted cursor lets another refresh resume after interruption.
 
@@ -339,13 +337,13 @@ cache namespace and keep its scheduled sweeps running. The cache refuses
 new chat, batch and realtime speech admissions and new Maps returns from
 the lease, while already admitted work can finish. Maps can still reserve
 available funds in the database outside the lease. The sweeps reconcile
-interrupted SQL retirement of existing cached tickets without migrating new
+interrupted SQL retirement of existing cached tickets without transferring new
 tickets. Wait for those sweeps to finish, for the due queues for usage, Maps
 returns, funding leases, speech receipts and speech days to empty, and for
 the corresponding database ownership rows to be released before reopening
 admission on the database revision. The database keeps each daily quota and
-each settled idempotency key. Preserve the drained cache. A new cutover
-after database admission uses a fresh durable cache that imports from the
+each settled idempotency key. Preserve the drained cache. Reopening cache-backed
+admission after database admission uses a fresh durable cache that imports from the
 reconciled ledger.
 
 The shell commits `markDispatched` before the first provider byte; a crash

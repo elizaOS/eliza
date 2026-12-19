@@ -126,8 +126,8 @@ public final class SmsSendJournal {
 
  public interface Storage { String read() throws IOException; void write(String value) throws IOException; }
  /**
-  * Salt of the retired-ID filter. Migration-sensitive: a host that already has compacted IDs must keep
-  * the namespace it wrote them with, or those IDs would stop being refused.
+  * Salt of the retired-ID filter. Keep the namespace stable once compacted IDs exist, or those IDs
+  * would stop being refused.
   */
  public static final String DEFAULT_RETIRED_NAMESPACE = "eliza-sms-operation:v1:";
  private final Storage storage;

@@ -4,10 +4,8 @@ The cloud hosts two kinds of page and nothing else. ReturnToApp is what a
 browser shows when an Android App Link to a registered return on the
 environment's web origin did not open the app; it offers one link that opens
 the app. CheckoutOutcome is what a different payer of a shared checkout lands
-on. Neither page signs anyone in, shows an account or takes a payment. Sources
-are develop `packages/cloud/shared/src/lib/auth/native-callback-fallback.ts`,
-`api/v1/subscriptions/checkout/payer/route.ts` and `api/src/bootstrap-app.ts`
-(the return routes); downstream readers are the products' App Link filters,
+on. Neither page signs anyone in, shows an account or takes a payment.
+Downstream readers are the products' App Link filters,
 their Google connection return parser and the shared checkout screen.
 
 This library has no state. The pages are React templates rendered to static

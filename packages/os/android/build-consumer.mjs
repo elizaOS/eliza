@@ -333,7 +333,7 @@ export function buildAndroidConsumer({
   };
   for (const { name, source, variant, mode } of artifacts) {
     if (mode === "release")
-      // Exactly one release name per variant: drop the other form from older builds.
+      // Exactly one release name per variant: remove any conflicting signed/unsigned APK.
       fs.rmSync(
         path.join(
           outputDirectory,
