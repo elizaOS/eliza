@@ -105,7 +105,9 @@ export effect function observeActivityCollectorExit(generation: number) {
 export effect function receiveCollectorEvent(input: unknown) {
   const collector = try Machine
   const asked = typeof input === "object" && input !== null && !Array.isArray(input) ? input as Record<string, unknown> : undefined
-  const named: Record<string, unknown> = {}
+  // Null-prototype: an own "__proto__" field stays inert data instead of
+  // becoming the rebuilt event's prototype and smuggling type/platform.
+  const named: Record<string, unknown> = Object.create(null)
   if (asked !== undefined) {
     for (const [field, value] of Object.entries(asked)) {
       // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters

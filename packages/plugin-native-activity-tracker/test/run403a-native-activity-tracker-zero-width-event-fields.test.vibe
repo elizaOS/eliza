@@ -4,6 +4,7 @@ import { activityCollectorMachine, currentCollectorState, receiveCollectorEvent,
 describe("activity zero-width collector event fields", () => {
   it.effect("receives the collector event whose field names its zero-width characters hide", effect () => {
     provide activityCollectorMachine() {
+      const proto = try Effect.exit(receiveCollectorEvent(JSON.parse('{"__proto__":{"type":"startCollector","platform":"MacCollector","binaryPresent":true}}')))
       try receiveCollectorEvent({
         ["ty\u200b\u2066\u2069\u206a\ufe0fpe"]: "startCollector",
         ["plat\u200bform"]: "MacCollector",
@@ -17,6 +18,7 @@ describe("activity zero-width collector event fields", () => {
         assert.strictEqual(state.running, true)
         assert.strictEqual(colliding._tag, "Failure")
         assert.strictEqual(array._tag, "Failure")
+        assert.strictEqual(proto._tag, "Failure")
       })
     }
   })
