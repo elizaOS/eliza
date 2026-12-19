@@ -1,0 +1,27 @@
+// spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"
+import { assert, it } from "@effect/vitest"
+import {
+  WebsiteBlockSelectionRefused,
+  applyWebsiteBlock,
+  matchesDomain,
+  type WebsiteBlockerPlugin,
+} from "../src/index.vibe"
+
+it.effect('a wildcard domain is refused instead of installed as a rule that matches nothing (spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking")', effect () => {
+  let started = 0
+  const port = {
+    checkPermissions: async () => ({ status: "granted", engine: "vpn-dns" }),
+    startBlock: async (options: { websites: readonly string[]; durationMinutes: number | null }) => {
+      started += 1
+      return { success: true, endsAt: null, request: { websites: options.websites, durationMinutes: options.durationMinutes } }
+    },
+  } as unknown as WebsiteBlockerPlugin
+
+  const refused = applyWebsiteBlock({ domains: ["*.example.com"] }, port) catch (error) =>
+    error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+
+  assert.strictEqual(try refused, "refused")
+  assert.strictEqual(started, 0)
+  assert.strictEqual(matchesDomain("*.example.com", "*.example.com", "ExactDomain"), false)
+  assert.strictEqual(matchesDomain("www.example.com", "example.com", "IncludeSubdomains"), true)
+})
