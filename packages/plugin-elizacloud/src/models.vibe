@@ -151,9 +151,9 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
     messages: [firstMessage, ...restMessages],
-    ...(params.maxTokens === undefined ? {} : { max_tokens: params.maxTokens }),
-    ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
-    ...(params.topP === undefined ? {} : { top_p: params.topP }),
+    ...(params.maxTokens === undefined || !Number.isFinite(params.maxTokens) ? {} : { max_tokens: params.maxTokens }),
+    ...(params.temperature === undefined || !Number.isFinite(params.temperature) ? {} : { temperature: params.temperature }),
+    ...(params.topP === undefined || !Number.isFinite(params.topP) ? {} : { top_p: params.topP }),
     ...(firstStop === undefined ? {} : { stop: [firstStop, ...restStop] }),
     ...(format === "json_object" || format === "text" ? { response_format: { type: format } } : {}),
   }
@@ -293,7 +293,7 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
       model: models.image.modelId,
       prompt: params.prompt,
       ...(params.size === undefined ? {} : { size: params.size }),
-      ...(params.count === undefined ? {} : { n: params.count }),
+      ...(params.count === undefined || !Number.isFinite(params.count) ? {} : { n: params.count }),
     }
     const raw = try executeAuthorizedJson(`${access.origin}/api/v1/images/generations`, access.key, payload, false, "image", access.fetchFn)
     const decoded = Schema.decodeUnknownEffect(ImageResponse)(raw) catch effect () => {
