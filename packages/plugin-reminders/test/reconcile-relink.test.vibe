@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { createItem, emptyReminders, reconcileAgentTasks, reminderTaskKind } from "../src/document.vibe"
+
+it("a task whose metadata names an unlinked reminder relinks to it instead of duplicating it", () => {
+  const now = Date.UTC(2026, 11, 19, 12)
+  const due = now + 3_600_000
+  const made = createItem(emptyReminders(now), now, { id: "rem-1", title: "Take pills", dueDate: "2026-12-20", dueMinute: 60 })
+  const document = made.next!
+  const task = {
+    taskId: "t1", kind: reminderTaskKind, promptInstructions: "Take pills", status: "Scheduled",
+    trigger: { kind: "once", atIso: new Date(due).toISOString() },
+    metadata: { reminderId: "rem-1", title: "Take pills" },
+  }
+  const relinked = reconcileAgentTasks(document, now, [task], "UTC")
+  assert.strictEqual(relinked.next?.items.length, 1)
+  assert.strictEqual(relinked.next?.items[0]?.agentTaskId, "t1")
+  const foreign = reconcileAgentTasks(document, now, [{ ...task, taskId: "t2", metadata: { title: "Foreign" } }], "UTC")
+  assert.strictEqual(foreign.next?.items.length, 2)
+})
