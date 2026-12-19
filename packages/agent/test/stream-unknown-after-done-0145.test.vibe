@@ -1,0 +1,20 @@
+import { assert, it } from "@effect/vitest"
+import { readReplyStream } from "../src/client/stream-reader.vibe"
+
+const bytesOf = (text: string): AsyncIterable<Uint8Array> => ({
+  async *[Symbol.asyncIterator]() {
+    yield new TextEncoder().encode(text)
+  },
+})
+
+it.effect("an unknown frame after the done frame does not turn a finished reply into a protocol failure", () => effect {
+  const frame = (value: unknown) => `data: ${JSON.stringify(value)}\n\n`
+  const payload = frame({ type: "done", fullText: "hello", messageId: "m1", userMessageId: "u1", agentName: "Eliza", actionResults: [] })
+    + frame({ type: "ping" })
+    + frame({ type: "heartbeat", at: 1 })
+  const outcome = try Effect.tryPromise(() => readReplyStream(bytesOf(payload)))
+  try Effect.try(() => {
+    assert.strictEqual(outcome.kind, "Done")
+    assert.strictEqual(outcome.kind === "Done" ? outcome.text : undefined, "hello")
+  })
+})
