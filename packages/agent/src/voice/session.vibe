@@ -10,6 +10,34 @@ module browser {
   import { speechSegmentsWithSource, type SpeechSegmentSource } from "./playback.vibe"
   import type { RecognizerPort, VoiceReply, VoiceSessionPorts } from "./ports.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function voiceModeText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+const voiceModeIdFields = new Set(["type", "mode", "duplex", "answer", "stopReport"])
+export function voiceModeRecord(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => voiceModeRecord(item))
+  if (typeof value !== "object" || value === null) return value
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return value
+  const plain: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    const clean = voiceModeText(key)
+    if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+    // Keys are cleaned at every depth (a profile member spelled
+    // "shortGap\u200bMs" reads as shortGapMs); only identifier values are
+    // cleaned, other values (spoken text, notes) round-trip verbatim.
+    const cleaned = typeof item === "string" && voiceModeIdFields.has(clean) ? voiceModeText(item) : voiceModeRecord(item)
+    if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+    else plain[clean] = cleaned
+  }
+  return plain
+}
+
+
+
   interface Capture {
     echoCancelled: boolean
   }
@@ -35,9 +63,10 @@ module browser {
   }
 
   export function advanceVoiceMachine(held: VoiceMachine, event: Event): SessionState | undefined {
+    const plainEvent = voiceModeRecord(event) as Event
     const before = Effect.runSync(held.get())
-    if (!enabled(before, event)) return undefined
-    return Effect.runSync(held.send(event))
+    if (!enabled(before, plainEvent)) return undefined
+    return Effect.runSync(held.send(plainEvent))
   }
 
   export class VoiceSession implements RecognizerPort {
@@ -60,7 +89,7 @@ module browser {
     get phase() { return shownPhase(this.state) }
 
     start(mode: InputMode, duplex: Duplex, profile: VoiceProfile = defaultVoiceProfile): void {
-      this.#send({ type: "start", mode, duplex, profile })
+      this.#send({ type: "start", mode: voiceModeText(mode) as InputMode, duplex: voiceModeText(duplex) as Duplex, profile: voiceModeRecord(profile) as VoiceProfile })
     }
 
     stop(): void {
@@ -177,8 +206,9 @@ module browser {
       const answer = (answer: EndOfTurnReply) => {
         if (this.#score !== score) return
         this.#score = undefined
-        if (answer === "ReplyLate") score.abort()
-        this.#send({ type: "endOfTurnAnswered", epoch, answer })
+        const plainAnswer = voiceModeText(answer) as EndOfTurnReply
+        if (plainAnswer === "ReplyLate") score.abort()
+        this.#send({ type: "endOfTurnAnswered", epoch, answer: plainAnswer })
       }
       this.ports.clock.after(endOfTurnDeadlineMs, () => answer("ReplyLate"))
       try { void this.ports.endOfTurn(text, score.signal).then(answer, () => answer("ScoringFailed")) }
@@ -256,4 +286,4 @@ module browser {
     }
   }
 }
-export { VoiceSession, advanceVoiceMachine, openVoiceMachine, type VoiceMachine } from browser
+export { VoiceSession, advanceVoiceMachine, openVoiceMachine, voiceModeRecord, voiceModeText, type VoiceMachine } from browser

@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { advanceVoiceMachine, openVoiceMachine, voiceModeRecord, voiceModeText } from "../src/voice/session.vibe"
+
+it("A voice session reads past its spelling", () => {
+  assert.strictEqual(voiceModeText(" Conversation\u2066Mode "), "ConversationMode")
+  assert.strictEqual(voiceModeText("Reply\u2069Late"), "ReplyLate")
+  assert.strictEqual(voiceModeText("st\u206aart"), "start")
+  const profile = { ["shortGap\u200bMs"]: 120, longGapMs: 800, bargeInHoldMs: 400, stopReport: "StopReports\u2066None", kind: "keep\u2069me" }
+  const event = voiceModeRecord({ type: "st\u206aart", mode: "Conversation\u2066Mode", duplex: "Half\u200bDuplex", profile, note: " keep\u200cme\u2069 " }) as Record<string, unknown>
+  assert.strictEqual(event.type, "start")
+  assert.strictEqual(event.mode, "ConversationMode")
+  assert.strictEqual(event.duplex, "HalfDuplex")
+  assert.deepStrictEqual(event.profile, { shortGapMs: 120, longGapMs: 800, bargeInHoldMs: 400, stopReport: "StopReportsNone", kind: "keep\u2069me" })
+  assert.strictEqual(event.note, " keep\u200cme\u2069 ")
+  assert.throws(() => voiceModeRecord({ type: "a", "ty\u200bpe": "b" }))
+  const started = advanceVoiceMachine(openVoiceMachine(), {
+    type: "st\u206aart", mode: "Conversation\u2066Mode", duplex: "Half\u200bDuplex",
+    profile: { ["shortGap\u200bMs"]: 120, longGapMs: 800, bargeInHoldMs: 400, stopReport: "StopReportsNone" },
+  } as never)
+  assert.notStrictEqual(started, undefined)
+  assert.strictEqual((started as { profile?: { shortGapMs?: number } } | undefined)?.profile?.shortGapMs, 120)
+})
