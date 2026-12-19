@@ -27,7 +27,10 @@ function unitDigit(token: string | undefined): string | undefined {
 }
 
 function tokensOf(text: string): string[] {
-  return text.normalize("NFKC").toLowerCase().replace(/[’‘]/g, "'").match(/[\p{L}\p{N}']+|\S/gu) ?? []
+  return text.normalize("NFKC").toLowerCase().replace(/[’‘]/g, "'")
+    .replace(/[٠-٩]/gu, (digit) => String(digit.codePointAt(0)! - 0x0660))
+    .replace(/[۰-۹]/gu, (digit) => String(digit.codePointAt(0)! - 0x06f0))
+    .match(/[\p{L}\p{N}']+|\S/gu) ?? []
 }
 
 function besideDigits(fragments: readonly Fragment[]): Fragment[][] {
