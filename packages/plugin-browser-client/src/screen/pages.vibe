@@ -74,9 +74,12 @@ export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Sco
     rev += 1
     for (const listener of [...listeners]) listener()
   }
-  const note = (url: string, title?: string, at?: number): HistoryRow => ({
-    url, stamp: ++stamp, ...(title === undefined || title === "" || title === url ? {} : { title }), ...(at === undefined ? {} : { at }),
-  })
+  const note = (url: string, title?: string, at?: number): HistoryRow => {
+    const named = title?.replace(/\s+/g, " ").trim()
+    return {
+      url, stamp: ++stamp, ...(named === undefined || named === "" || named === url ? {} : { title: named }), ...(at === undefined ? {} : { at }),
+    }
+  }
   effect function held(tab: number): { readonly machine: PageMachine; runtime?: PageRuntime }!! {
     const known = made.get(tab)
     if (known !== undefined) return known
@@ -120,7 +123,9 @@ export effect function browserPages(making: PageMaking): BrowserPages.Shape!!Sco
     history: () => sync(() => history),
     keepVisits: (urls: readonly string[], times: Readonly<Record<string, number>> | undefined, titles: ReadonlyMap<string, string>) => sync(() => {
       const live = new Map(history.map((row) => [row.url, row]))
-      history = urls.map((url) => live.get(url) ?? note(url, titles.get(url), times?.[url]))
+      history = [...new Set(urls)]
+        .slice(0, DEFAULT_BROWSING_LIMITS.history)
+        .map((url) => live.get(url) ?? note(url, titles.get(url), times?.[url]))
       notifyListeners()
     }),
     visit: (url: string, at: number, title: string | undefined) => sync(() => {
