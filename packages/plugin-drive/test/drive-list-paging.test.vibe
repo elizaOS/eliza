@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { findInDrivePages } from "../src/agent/write-actions.vibe"
+
+it("a sharing target past the first fifty is found by paging, and the walk stays bounded", async () => {
+  const pages: Record<string, { items: readonly { id: string }[]; nextPageToken: string | null }> = {
+    first: { items: [{ id: "perm_1" }], nextPageToken: "T" },
+    T: { items: [{ id: "perm_51" }], nextPageToken: null },
+  }
+  const found = await findInDrivePages(
+    async (pageToken) => pages[pageToken ?? "first"]!,
+    (item) => item.id === "perm_51",
+  )
+  assert.deepStrictEqual(found, { found: { id: "perm_51" } })
+  let loads = 0
+  const looped = await findInDrivePages(
+    async () => { loads += 1; return { items: [{ id: "perm_1" }], nextPageToken: "same" } },
+    (item) => item.id === "perm_51",
+  )
+  assert.deepStrictEqual(looped, { found: undefined })
+  assert.strictEqual(loads, 2)
+})

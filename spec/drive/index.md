@@ -292,9 +292,9 @@ type DriveReadInput =
   | SearchFiles({ query: str, mimeType: AI::MaybeText, limit: AI::MaybeInt, pageToken: AI::MaybeText, accountId: AI::MaybeText })
   | GetFileMetadata({ fileId: str, accountId: AI::MaybeText })
   | ReadFile({ fileId: str, range: AI::MaybeText, maxBytes: AI::MaybeInt, accountId: AI::MaybeText })
-  | ListComments({ fileId: str, limit: AI::MaybeInt, accountId: AI::MaybeText })
-  | ListPermissions({ fileId: str, accountId: AI::MaybeText })
-  | ListAccessProposals({ fileId: str, accountId: AI::MaybeText })
+  | ListComments({ fileId: str, limit: AI::MaybeInt, pageToken: AI::MaybeText, accountId: AI::MaybeText })
+  | ListPermissions({ fileId: str, pageToken: AI::MaybeText, accountId: AI::MaybeText })
+  | ListAccessProposals({ fileId: str, pageToken: AI::MaybeText, accountId: AI::MaybeText })
   | StorageQuota({ accountId: AI::MaybeText })
 type DriveEditInput =
   | CreateDoc({ title: str, folderId: AI::MaybeText, initialText: AI::MaybeText, accountId: AI::MaybeText })
