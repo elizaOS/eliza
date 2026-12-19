@@ -40,7 +40,46 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairTrailingCommas(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairTrailingCommas(repairJsonStringEscapes(text)),
+        extent,
+      )
   )
+}
+
+function repairTrailingCommas(raw: string): string {
+  let output = ""
+  let inString = false
+  let escaped = false
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (inString) {
+      output += char
+      if (escaped) {
+        escaped = false
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === "\"") {
+        inString = false
+      }
+      continue
+    }
+    if (char === "\"") {
+      inString = true
+      output += char
+      continue
+    }
+    if (char === ",") {
+      let next = index + 1
+      while (next < raw.length && " \n\r\t".includes(raw[next] ?? "")) next++
+      if (raw[next] === "}" || raw[next] === "]") continue
+    }
+    output += char
+  }
+
+  return output
 }
 
 function parseFirstObjectRegion<T extends object>(text: string): T | null {
