@@ -1,0 +1,30 @@
+import { assert, describe, it } from "@effect/vitest"
+import { MirrorActionRefused, actOnMirroredNotification } from "../src/index.vibe"
+
+describe("actOnMirroredNotification blank-rendering row identity", () => {
+  it.effect("acts on no mirrored notice whose identity renders as nothing", effect () => {
+    let opens = 0
+    const device = {
+      mirrorStatus: async () => ({
+        enabled: true, accessGranted: true, connected: true, paused: false, apps: [],
+      }),
+      open: async () => { opens += 1 },
+      dismiss: async () => undefined,
+    }
+    const row = {
+      id: "\u200b", revision: "rev-1", source: "external", appLabel: "ChatApp",
+      title: "Message 1", text: "Private text 1", at: 1700000000001, clearable: true, canOpen: true,
+    }
+    const refused = actOnMirroredNotification(
+      { row: row as never, action: "open", context: { unlocked: true, foreground: true } }, device as never,
+    ) catch (error) => error instanceof MirrorActionRefused ? "refused" : "unexpected"
+    const blankSource = actOnMirroredNotification(
+      { row: { ...row, id: "row-1", source: "\u00ad\u2800" } as never, action: "open", context: { unlocked: true, foreground: true } }, device as never,
+    ) catch (error) => error instanceof MirrorActionRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refused, "refused")
+      assert.strictEqual(blankSource, "refused")
+      assert.strictEqual(opens, 0)
+    })
+  })
+})

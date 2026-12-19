@@ -87,6 +87,11 @@ export effect function actOnMirroredNotification(
   if (mirrorListOutcome(fence, 1) !== "MirrorRows") {
     throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
   }
+  if (input.row.id.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\ufe00-\ufe0f\ufeff\ufff0-\ufff8]/gu, "") === "" ||
+      input.row.revision.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\ufe00-\ufe0f\ufeff\ufff0-\ufff8]/gu, "") === "" ||
+      input.row.source.replace(/[\s\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\ufe00-\ufe0f\ufeff\ufff0-\ufff8]/gu, "") === "") {
+    throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
+  }
   const ref = { id: input.row.id, revision: input.row.revision, source: input.row.source }
   if (input.action === "open") {
     try tryPromise(() => device.open(ref))
