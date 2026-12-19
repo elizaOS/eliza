@@ -734,6 +734,29 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const clickablesRes = try promise(() => service.executeBrowserAction({ action: "clickables" }))
       const browserClick = try promise(() => service.executeBrowserAction({ action: "click", coordinate: [25, 35] }))
       const browserShot = try promise(() => service.executeBrowserAction({ action: "screenshot" }))
+      const tabSvc = new ComputerUseService(undefined, {
+        config: { approvalMode: "full_control" },
+        driver: makeFakeDriver(png, log),
+        cdpTransport: {
+          fetchJson: async (url) => url.endsWith("/json/list")
+            ? {
+                status: 200,
+                body: ["tab-1", "tab-2", "tab-3"].map((id) => ({
+                  id,
+                  type: "page",
+                  title: id,
+                  url: `https://${id}.example.com`,
+                  webSocketDebuggerUrl: `ws://127.0.0.1:9222/devtools/page/${id}`,
+                })),
+              }
+            : { status: 200, body: {} },
+          sendCommand: async () => ({}),
+        },
+      })
+      try promise(() => tabSvc.executeBrowserAction({ action: "open", url: "https://tab-1.example.com" }))
+      try promise(() => tabSvc.executeBrowserAction({ action: "switch_tab", tabId: "tab-3" }))
+      const closedBackgroundTab = try promise(() => tabSvc.executeBrowserAction({ action: "close_tab", tabId: "tab-1" }))
+      const tabInfoAfterClose = try promise(() => tabSvc.executeBrowserAction({ action: "info" }))
 
       const delegatedCalls: string[] = []
       const delegatedRuntime = try Effect.orDie(Effect.try({ try: () => new TestComputerUseRuntime({ character: { name: "DelegatedTest", bio: [] } }), catch: (e) => e }))
@@ -805,6 +828,12 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(clickablesRes.clickables?.length, 1)
         assert.strictEqual(browserClick.success, true)
         assert.strictEqual(browserShot.screenshot, png)
+        assert.strictEqual(closedBackgroundTab.success, true)
+        assert.deepStrictEqual(
+          (closedBackgroundTab.tabs ?? []).map((t) => [t.id, t.active]),
+          [["tab-2", false], ["tab-3", true]],
+        )
+        assert.strictEqual(tabInfoAfterClose.info?.url, "https://tab-3.example.com")
         assert.strictEqual(cdpLog.some((e) => e.startsWith("cdp:Page.navigate:")), true)
         assert.strictEqual(cdpLog.some((e) => e.startsWith("cdp:Input.dispatchMouseEvent:")), true)
         assert.strictEqual(delegatedRes.success, true)
