@@ -40,6 +40,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonZeroWidthChars(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonZeroWidthChars(repairJsonStringEscapes(text)),
+        extent,
+      )
   )
 }
 
@@ -51,6 +56,65 @@ function parseFirstObjectRegion<T extends object>(text: string): T | null {
     }
   }
   return null
+}
+
+function repairJsonZeroWidthChars(raw: string): string {
+  let output = ""
+  let changed = false
+  let inString = false
+  let escaped = false
+  let previous = ""
+
+  for (let index = 0; index < raw.length; index++) {
+    const char = raw[index] ?? ""
+    if (inString) {
+      output += char
+      previous = char
+      if (escaped) {
+        escaped = false
+      } else if (char === "\\") {
+        escaped = true
+      } else if (char === "\"") {
+        inString = false
+      }
+      continue
+    }
+    if (char === "\"") {
+      inString = true
+      output += char
+      previous = char
+      continue
+    }
+    if (isZeroWidthChar(char)) {
+      let runEnd = index + 1
+      while (runEnd < raw.length && isZeroWidthChar(raw[runEnd] ?? "")) {
+        runEnd++
+      }
+      const after = runEnd < raw.length ? (raw[runEnd] ?? "") : ""
+      if (isTokenChar(previous) && isTokenChar(after)) {
+        return raw
+      }
+      changed = true
+      index = runEnd - 1
+      continue
+    }
+    output += char
+    previous = char
+  }
+
+  return changed ? output : raw
+}
+
+function isZeroWidthChar(char: string): boolean {
+  return char === "\u200B"
+    || char === "\u200C"
+    || char === "\u200D"
+    || char === "\u2060"
+    || char === "\uFEFF"
+}
+
+function isTokenChar(char: string): boolean {
+  return /^[0-9A-Za-z.]$/.test(char)
 }
 
 function parseObjectCandidate<T extends object>(candidate: string, extent: ObjectExtent = "region"): T | null {
