@@ -40,6 +40,11 @@ function parseObjectCandidateWithRepairs<T extends object>(
         extent,
       )
       ?? parseObjectCandidate<T>(repairJsonStringEscapes(text), extent)
+      ?? parseObjectCandidate<T>(repairJsonMissingCommas(text), extent)
+      ?? parseObjectCandidate<T>(
+        repairJsonMissingCommas(repairJsonStringEscapes(text)),
+        extent,
+      )
   )
 }
 
@@ -185,6 +190,138 @@ export function extractJsonObjectSpans(
     start = raw.indexOf("{", end >= 0 ? end : start + 1)
   }
   return spans
+}
+
+// Insert a comma only between a completed value token (string, number,
+// true/false/null, } or ]) and a following value-start token (string, {, [,
+// number, true/false/null). Number or literal adjacency requires intervening
+// whitespace, so merged tokens such as 1-2 or 1true stay unrepaired. String
+// contents are copied verbatim. Valid JSON is unchanged: a value there is
+// always followed by , } ] or : (after a key), never by another value start.
+function repairJsonMissingCommas(raw: string): string {
+  let output = ""
+  let previousValueEnd: "number" | "literal" | "other" | null = null
+  let sawWhitespace = false
+  let index = 0
+
+  while (index < raw.length) {
+    const char = raw[index] ?? ""
+    if (char === " " || char === "\n" || char === "\r" || char === "\t") {
+      output += char
+      sawWhitespace = true
+      index++
+      continue
+    }
+    if (char === "\"") {
+      const end = scanJsonStringEnd(raw, index)
+      if (previousValueEnd !== null) output += ","
+      if (end === -1) {
+        output += raw.slice(index)
+        break
+      }
+      output += raw.slice(index, end + 1)
+      previousValueEnd = "other"
+      sawWhitespace = false
+      index = end + 1
+      continue
+    }
+    if (char === "{" || char === "[") {
+      if (previousValueEnd !== null) output += ","
+      output += char
+      previousValueEnd = null
+      sawWhitespace = false
+      index++
+      continue
+    }
+    if (char === "}" || char === "]") {
+      output += char
+      previousValueEnd = "other"
+      sawWhitespace = false
+      index++
+      continue
+    }
+    if (char === "," || char === ":") {
+      output += char
+      previousValueEnd = null
+      sawWhitespace = false
+      index++
+      continue
+    }
+    if (isJsonDigitChar(char) || (char === "-" && isJsonDigitChar(raw[index + 1]))) {
+      let end = index
+      while (end < raw.length && isJsonNumberRunChar(raw[end])) end++
+      if (
+        previousValueEnd !== null
+        && !(
+          (previousValueEnd === "number" || previousValueEnd === "literal")
+          && !sawWhitespace
+        )
+      ) {
+        output += ","
+      }
+      output += raw.slice(index, end)
+      previousValueEnd = "number"
+      sawWhitespace = false
+      index = end
+      continue
+    }
+    if (isJsonWordRunChar(char)) {
+      let end = index
+      while (end < raw.length && isJsonWordRunChar(raw[end])) end++
+      const token = raw.slice(index, end)
+      if (token === "true" || token === "false" || token === "null") {
+        if (
+          previousValueEnd !== null
+          && !(
+            (previousValueEnd === "number" || previousValueEnd === "literal")
+            && !sawWhitespace
+          )
+        ) {
+          output += ","
+        }
+        previousValueEnd = "literal"
+      } else {
+        previousValueEnd = null
+      }
+      output += token
+      sawWhitespace = false
+      index = end
+      continue
+    }
+    output += char
+    previousValueEnd = null
+    sawWhitespace = false
+    index++
+  }
+
+  return output
+}
+
+function scanJsonStringEnd(raw: string, start: number): number {
+  let escaped = false
+  for (let index = start + 1; index < raw.length; index++) {
+    const char = raw[index]
+    if (escaped) {
+      escaped = false
+    } else if (char === "\\") {
+      escaped = true
+    } else if (char === "\"") {
+      return index
+    }
+  }
+  return -1
+}
+
+function isJsonDigitChar(char: string | undefined): boolean {
+  return char !== undefined && char >= "0" && char <= "9"
+}
+
+function isJsonNumberRunChar(char: string | undefined): boolean {
+  return char !== undefined && /[0-9.eE+-]/.test(char)
+}
+
+function isJsonWordRunChar(char: string | undefined): boolean {
+  return char !== undefined && /[A-Za-z0-9_$]/.test(char)
 }
 
 function repairJsonStringEscapes(
