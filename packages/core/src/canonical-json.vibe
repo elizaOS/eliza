@@ -180,6 +180,9 @@ module walk {
       if (typeof value === "bigint") {
         ctx.options.onUnbounded({ bigint: true })
       }
+      if (typeof value === "number" && !Number.isFinite(value)) {
+        ctx.options.onUnbounded({ nonFiniteNumber: true })
+      }
       return emit(ctx, JSON.stringify(value))
     }
 

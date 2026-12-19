@@ -9,6 +9,10 @@ module stable {
     }
 
     const type = typeof value
+    if (type === "number" && !Number.isFinite(value as number)) {
+      throw new UnstableJsonFault("Cannot stable stringify non-finite numbers as JSON")
+    }
+
     if (type === "string" || type === "number" || type === "boolean") {
       return JSON.stringify(value)
     }
