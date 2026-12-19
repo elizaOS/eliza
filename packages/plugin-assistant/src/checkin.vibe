@@ -10,6 +10,7 @@ import { followReminderClock, liveReminders } from "./reminders.vibe"
 import { followRoutineClock } from "./routines.vibe"
 import { currentTodos, renderTodos } from "./todos.vibe"
 import { ownerClockAt } from "./timezone.vibe"
+import { isCheckinOffWord } from "./brief-words.vibe"
 
 export const checkinKind = "personal-assistant.checkin"
 
@@ -240,7 +241,7 @@ export effect function followOwnerClock(key: string) {
 function settingOf(given: unknown): CheckinSetting | "invalid" | undefined {
   if (given === undefined || given === null) return undefined
   if (typeof given !== "string") return "invalid"
-  if (given.trim().toLowerCase() === "off") return { tag: "CheckinOff" }
+  if (isCheckinOffWord(given)) return { tag: "CheckinOff" }
   const minute = minuteOf(given)
   return minute !== undefined && checkinMinuteValid(minute) ? { tag: "CheckinAt", minute } : "invalid"
 }

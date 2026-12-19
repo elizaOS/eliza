@@ -1,0 +1,71 @@
+// spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/checkin.md, "Story: Check in on me at the times I chose"
+import { assert, describe, it } from "@effect/vitest"
+import { isCheckinOffWord, readBriefAsk, readBriefPeriod, readBriefSection } from "../src/brief-words.vibe"
+
+describe("One reader for the choice words a brief and a check-in are asked with", () => {
+  it("reads a brief kind however it is written", () => {
+    assert.strictEqual(readBriefAsk("compose_morning"), "AskedMorning")
+    assert.strictEqual(readBriefAsk("compose-morning"), "AskedMorning")
+    assert.strictEqual(readBriefAsk("compose morning"), "AskedMorning")
+    assert.strictEqual(readBriefAsk("composeMorning"), "AskedMorning")
+    assert.strictEqual(readBriefAsk("COMPOSE_EVENING"), "AskedEvening")
+    assert.strictEqual(readBriefAsk("\"compose_weekly\""), "AskedWeekly")
+    assert.strictEqual(readBriefAsk("ｃｏｍｐｏｓｅ＿ｗｅｅｋｌｙ"), "AskedWeekly")
+    assert.strictEqual(readBriefAsk("compose_morn\u200bing"), "AskedMorning")
+    // A word naming no kind, a negated word and a bare synonym leave
+    // the kind to the owner's clock.
+    assert.strictEqual(readBriefAsk(undefined), "AskedNoKind")
+    assert.strictEqual(readBriefAsk(""), "AskedNoKind")
+    assert.strictEqual(readBriefAsk("morning"), "AskedNoKind")
+    assert.strictEqual(readBriefAsk("not_compose_morning"), "AskedNoKind")
+    assert.strictEqual(readBriefAsk("constructor"), "AskedNoKind")
+    assert.strictEqual(readBriefAsk(3), "AskedNoKind")
+  })
+
+  it("reads a brief period however it is written", () => {
+    assert.strictEqual(readBriefPeriod("today"), "PeriodToday")
+    assert.strictEqual(readBriefPeriod("Today"), "PeriodToday")
+    assert.strictEqual(readBriefPeriod("TOMORROW"), "PeriodTomorrow")
+    assert.strictEqual(readBriefPeriod("this_week"), "PeriodThisWeek")
+    assert.strictEqual(readBriefPeriod("this-week"), "PeriodThisWeek")
+    assert.strictEqual(readBriefPeriod("this week"), "PeriodThisWeek")
+    assert.strictEqual(readBriefPeriod("thisWeek"), "PeriodThisWeek")
+    assert.strictEqual(readBriefPeriod("'tomorrow'"), "PeriodTomorrow")
+    assert.strictEqual(readBriefPeriod("to\u200bday"), "PeriodToday")
+    assert.strictEqual(readBriefPeriod(undefined), "PeriodUnstated")
+    assert.strictEqual(readBriefPeriod("next_week"), "PeriodUnstated")
+    assert.strictEqual(readBriefPeriod("not_today"), "PeriodUnstated")
+    assert.strictEqual(readBriefPeriod("constructor"), "PeriodUnstated")
+  })
+
+  it("reads a brief section however it is written", () => {
+    assert.strictEqual(readBriefSection("calendar"), "calendar")
+    assert.strictEqual(readBriefSection("Todos"), "todos")
+    assert.strictEqual(readBriefSection("to-dos"), "todos")
+    assert.strictEqual(readBriefSection(" GOALS "), "goals")
+    assert.strictEqual(readBriefSection("\"routines\""), "routines")
+    assert.strictEqual(readBriefSection("ｒｅｍｉｎｄｅｒｓ"), "reminders")
+    assert.strictEqual(readBriefSection("cal\u200bendar"), "calendar")
+    // A word naming no section names nothing, so it is refused.
+    assert.strictEqual(readBriefSection("weather"), undefined)
+    assert.strictEqual(readBriefSection("not_todos"), undefined)
+    assert.strictEqual(readBriefSection(""), undefined)
+    assert.strictEqual(readBriefSection(undefined), undefined)
+    assert.strictEqual(readBriefSection(3), undefined)
+  })
+
+  it("reads the check-in off word however it is written", () => {
+    assert.strictEqual(isCheckinOffWord("off"), true)
+    assert.strictEqual(isCheckinOffWord("Off"), true)
+    assert.strictEqual(isCheckinOffWord(" off "), true)
+    assert.strictEqual(isCheckinOffWord("off."), true)
+    assert.strictEqual(isCheckinOffWord("\"off\""), true)
+    assert.strictEqual(isCheckinOffWord("ｏｆｆ"), true)
+    assert.strictEqual(isCheckinOffWord("o\u200bff"), true)
+    assert.strictEqual(isCheckinOffWord("on"), false)
+    assert.strictEqual(isCheckinOffWord("not_off"), false)
+    assert.strictEqual(isCheckinOffWord("07:30"), false)
+    assert.strictEqual(isCheckinOffWord(""), false)
+    assert.strictEqual(isCheckinOffWord(undefined), false)
+  })
+})

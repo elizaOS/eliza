@@ -1,9 +1,10 @@
 // spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask"; spec/assistant/checkin.md, "A brief is the kind the owner named, else the morning one before five in the evening and the evening one from then"; spec/assistant/checkin.md, "Story: Check in on me at the times I chose"; spec/assistant/checkin.md, "BRIEF composes owner briefs, recalibrates sections and schedules check-ins for the owner"
 // spec/assistant/ownerBrief.md, "Story: See a private brief assembled from my connected data"; spec/calendar/actions.md, "The calendar reaches the agent only in a turn whose audience is the owner alone"
 import { OWNER_EXCLUSIVE_DISCLOSURE_GATE, defineAction, type Action, type ActionResult } from "@elizaos/core"
-import { briefKind, briefPeriod, ownerBriefAction, recapsTheDay, type BriefActionPeriod, type BriefActionSection, type BriefAsked, type BriefKind, type BriefPeriod, type MaybeBriefActionPeriod, type MaybeBriefActionSection } from "../gen/assistant__checkin.effect.vibe"
+import { briefKind, briefPeriod, ownerBriefAction, recapsTheDay, type BriefActionPeriod, type BriefActionSection, type BriefKind, type BriefPeriod, type MaybeBriefActionPeriod, type MaybeBriefActionSection } from "../gen/assistant__checkin.effect.vibe"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { setCheckinTimes } from "./checkin.vibe"
+import { briefSectionNames, readBriefAsk, readBriefPeriod, readBriefSection, type BriefSection } from "./brief-words.vibe"
 import { goalStanding, listGoals } from "./goals.vibe"
 import { Calendar, Facts, Model, onAgent, readRecord, requestOf, writeRecord, type CalendarEventFacts } from "./host.vibe"
 import { liveReminders, reminderDueWithin, reminderWhen, remindersDoneSince } from "./reminders.vibe"
@@ -13,20 +14,11 @@ import { forTheOwner, settledActionResult } from "./replies.vibe"
 import { ownerClockAt } from "./timezone.vibe"
 import { currentTodos, renderTodos } from "./todos.vibe"
 
-const asks = { compose_morning: "AskedMorning", compose_evening: "AskedEvening", compose_weekly: "AskedWeekly" } as const satisfies Record<string, BriefAsked>
-const periods = { today: "PeriodToday", tomorrow: "PeriodTomorrow", this_week: "PeriodThisWeek" } as const satisfies Record<string, BriefPeriod>
 const kindWords: Readonly<Record<BriefKind, string>> = { MorningBrief: "morning", EveningBrief: "evening", WeeklyBrief: "weekly" }
 const periodWords: Readonly<Record<BriefPeriod, string>> = { PeriodToday: "today", PeriodTomorrow: "tomorrow", PeriodThisWeek: "this week", PeriodUnstated: "today" }
 const standingWords: Readonly<Record<string, string>> = { GroupOnTrack: "on track", GroupAtRisk: "at risk", GroupNeedsAttention: "needs attention", GroupUnanswered: "no check-in answered yet" }
-const sectionNames = ["calendar", "todos", "goals", "routines", "reminders"] as const
-type Section = typeof sectionNames[number]
-const isSection = (name: unknown): name is Section => typeof name === "string" && (sectionNames as readonly string[]).includes(name)
-
-const askedIn = (action: unknown): BriefAsked =>
-  typeof action === "string" && Object.hasOwn(asks, action) ? asks[action as keyof typeof asks] : "AskedNoKind"
-
-const periodAsked = (period: unknown): BriefPeriod =>
-  typeof period === "string" && Object.hasOwn(periods, period) ? periods[period as keyof typeof periods] : "PeriodUnstated"
+type Section = BriefSection
+const sectionNames = briefSectionNames
 
 error BriefDayHasNoStart { date: string; zone: string }
 
@@ -103,8 +95,8 @@ effect function briefFacts(kind: BriefKind, covers: BriefPeriod, now: number, zo
 export effect function composeBrief(action: unknown, period: unknown) {
   const now = try (try Facts).now()
   const zone = try ownerClockAt(now)
-  const kind = briefKind(askedIn(action), localMinutes(now, zone) % 1440)
-  const covers = briefPeriod(kind, periodAsked(period))
+  const kind = briefKind(readBriefAsk(action), localMinutes(now, zone) % 1440)
+  const covers = briefPeriod(kind, readBriefPeriod(period))
   const { from } = try daysOf(covers, now, zone)
   const days = covers === "PeriodThisWeek" ? `the week from ${longDate(from)}` : `${periodWords[covers]}, ${longDate(from)}`
   const facts = try briefFacts(kind, covers, now, zone)
@@ -125,13 +117,14 @@ export effect function recalibrateBrief(op: "recalibrate" | "reset_recalibration
     try writeRecord(hiddenKey, { sections: [] })
     return { success: true, text: previous?.size === 0 ? "Your briefs already include everything." : "Your briefs include every section again.", data: { hidden: [] } } satisfies ActionResult
   }
-  if (!isSection(section)) {
+  const named = readBriefSection(section)
+  if (named === undefined) {
     return { success: false, text: `Say which part to leave out of your briefs: ${sectionNames.join(", ")}.`, data: { outcome: "BRIEF_SECTION_INVALID" } } satisfies ActionResult
   }
   const hidden = try hiddenSections()
-  const sections = [...new Set([...hidden, section])]
+  const sections = [...new Set([...hidden, named])]
   try writeRecord(hiddenKey, { sections })
-  return { success: true, text: `Your briefs leave out ${section} until you ask for it back.`, data: { hidden: sections } } satisfies ActionResult
+  return { success: true, text: `Your briefs leave out ${named} until you ask for it back.`, data: { hidden: sections } } satisfies ActionResult
 }
 
 const failedWith = (text: string) => (failed: { readonly _tag: string }) => Effect.succeed({ success: false, text, ...forTheOwner(text), data: { outcome: failed._tag } } satisfies ActionResult)
