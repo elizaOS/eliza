@@ -132,6 +132,7 @@ export async function clearRuntimeOutputs(runtime: object): Promise<void> {
 }
 
 const MAX_FILE_READ_REFS = 512
+const MAX_OUTPUT_ARTIFACTS = 128
 
 export function publishFileReadReference(input: {
   readonly runtime?: object
@@ -240,6 +241,13 @@ export async function persistShellOutputArtifact(options: {
       await removeArtifactDir(item.directory)
     }
   }
+  while (artifactRegistry.size >= MAX_OUTPUT_ARTIFACTS) {
+    const oldest = artifactRegistry.keys().next().value
+    if (typeof oldest !== "string") break
+    const evicted = artifactRegistry.get(oldest)
+    artifactRegistry.delete(oldest)
+    if (evicted) await removeArtifactDir(evicted.directory)
+  }
   const handle = `${options.kind ?? "shell"}_${newUuid().replace(/-/g, "").slice(0, 20)}`
   const directory = `${artifactBaseDir()}/${handle}`
   const [stdoutPath, stderrPath] = await Promise.allSettled([
@@ -342,6 +350,7 @@ export function renewShellOutputArtifactLease(options: {
     return { ok: false, message: `artifact unavailable: ${options.handle}` }
   }
   const expiresAt = now + Math.max(60_000, options.ttlMs ?? DEFAULT_ARTIFACT_TTL_MS)
+  artifactRegistry.delete(options.handle)
   artifactRegistry.set(options.handle, { ...artifact, expiresAt })
   return { ok: true, expiresAt }
 }
