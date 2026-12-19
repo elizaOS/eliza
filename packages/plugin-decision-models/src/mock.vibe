@@ -72,7 +72,16 @@ function softmax(logits: readonly number[], temperature: number): number[] {
   const maxVal = Math.max(...scaled)
   const exps = scaled.map((v) => Math.exp(v - maxVal))
   const total = exps.reduce((acc, v) => acc + v, 0)
-  return exps.map((v) => Number((v / total).toFixed(6)))
+  const rounded = exps.map((v) => Number((v / total).toFixed(6)))
+  const residual = Number((1 - rounded.reduce((acc, v) => acc + v, 0)).toFixed(6))
+  if (residual !== 0 && rounded.length > 0) {
+    let largest = 0
+    for (let i = 1; i < rounded.length; i++) {
+      if (rounded[i]! > rounded[largest]!) largest = i
+    }
+    rounded[largest] = Number((rounded[largest]! + residual).toFixed(6))
+  }
+  return rounded
 }
 
 function normalizedEntropyConfidence(probs: readonly number[]): number {

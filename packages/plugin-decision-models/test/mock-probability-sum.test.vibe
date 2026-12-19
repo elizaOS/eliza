@@ -1,0 +1,30 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"
+import { assert, it } from "@effect/vitest"
+import { createCalibratedMockDecisionModel } from "../src/mock.vibe"
+
+it("mock choice probabilities sum to one after rounding", async () => {
+  const mock = createCalibratedMockDecisionModel()
+  const result = await mock.decide({
+    state: { message: "qqq" },
+    questions: {
+      route: {
+        type: "choice",
+        instructions: "Pick one route.",
+        criteria: {
+          alpha: "first option",
+          beta: "second option",
+          gamma: "third option",
+        },
+      },
+    },
+  })
+  const answer = result.answers.route
+  assert.strictEqual(answer?.type, "choice")
+  if (answer?.type === "choice") {
+    assert.strictEqual(answer.probabilities.alpha, 0.333334)
+    assert.strictEqual(answer.probabilities.beta, 0.333333)
+    assert.strictEqual(answer.probabilities.gamma, 0.333333)
+    const sum = Object.values(answer.probabilities).reduce((acc, v) => acc + v, 0)
+    assert.strictEqual(sum, 1)
+  }
+})
