@@ -77,7 +77,7 @@ export function isRedirectResponse(response: Response): boolean {
   ) {
     return false
   }
-  return response.status >= 300 && response.status < 400
+  return [301, 302, 303, 307, 308].includes(response.status)
 }
 
 export const errorMessage = formatError
