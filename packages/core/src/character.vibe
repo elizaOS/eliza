@@ -224,8 +224,9 @@ export function validateCharacterConfig(character: Character): {
 
 export function mergeCharacterDefaults(char: CharacterInput): Character {
   const normalized = normalizeCharacterInput(char)
+  const name = normalized.name?.trim()
   return {
     ...normalized,
-    name: normalized.name || "Unnamed Character",
+    name: name ? name : "Unnamed Character",
   } as Character
 }
