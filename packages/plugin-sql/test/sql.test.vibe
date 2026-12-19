@@ -60,6 +60,20 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
 
     await adapter.createTasks([{ id: TASK_1, agentId: AGENT_A, roomId: ROOM_1, worldId: WORLD_1, entityId: ENTITY_1, name: "sync", tags: ["sql"], createdAt: 100 }])
     assert.strictEqual((await adapter.getTasksByName("sync")).length, 1)
+    for (const [search, code] of [
+      [{ tableName: "messages", embedding: [0.9, 0.1, 0], match_threshold: Number.NaN }, "SQL_INVALID_THRESHOLD"],
+      [{ tableName: "messages", embedding: [Number.NaN, 0, 0] }, "SQL_INVALID_EMBEDDING"],
+      [{ tableName: "messages", embedding: [] }, "SQL_INVALID_EMBEDDING"],
+    ] as const) {
+      let searchErr: unknown
+      try {
+        await adapter.searchMemories(search)
+      } catch (err) {
+        searchErr = err
+      }
+      assert.strictEqual((searchErr as { readonly code?: string } | undefined)?.code, code)
+    }
+    assert.strictEqual((await adapter.searchMemories({ tableName: "messages", embedding: [0.9, 0.1, 0], match_threshold: 0.5, count: 1 }))[0]?.id, MEM_1)
 
     assert.isTrue(await adapter.compareAndSetCache("state", undefined, { v: 1 }))
     assert.isFalse(await adapter.compareAndSetCache("state", undefined, { v: 2 }))

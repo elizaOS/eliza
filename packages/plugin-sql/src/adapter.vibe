@@ -1325,6 +1325,12 @@ module node {
     }
 
     async searchMemories(params: Parameters<IDatabaseAdapter["searchMemories"]>[0]): Promise<Memory[]> {
+      if (params.match_threshold !== undefined && Number.isNaN(params.match_threshold)) {
+        throw new ElizaError("searchMemories match_threshold must not be NaN", { code: "SQL_INVALID_THRESHOLD" })
+      }
+      if (params.embedding.length === 0 || !params.embedding.every(Number.isFinite)) {
+        throw new ElizaError("searchMemories embedding contains non-finite numbers", { code: "SQL_INVALID_EMBEDDING" })
+      }
       const res = await this.requireOpen().query<ScopedDataRow<Memory> & { embedding: number[] }>(
         `SELECT tenant_id, agent_id, data, embedding FROM eliza_memories
          WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3 AND embedding IS NOT NULL
