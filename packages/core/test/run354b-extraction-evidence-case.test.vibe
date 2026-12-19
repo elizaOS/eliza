@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { isActiveMemoryEvidence, isProtectedMemoryEvidence } from "../src/utils/extraction-evidence.vibe"
+
+it("Extraction evidence protects however its source is cased", () => {
+  assert.strictEqual(isProtectedMemoryEvidence({ source: " memory " }), true)
+  assert.strictEqual(isProtectedMemoryEvidence({ metadata: { verificationStatus: "Confirmed" } }), true)
+  assert.strictEqual(isActiveMemoryEvidence({ metadata: { extractionStatus: "SOURCE_INVALIDATED" } }), false)
+  assert.strictEqual(isProtectedMemoryEvidence({ source: "chat" }), false)
+})
