@@ -1,4 +1,6 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import { resolveCanonicalOwnerIdForMessage } from "../roles.vibe"
 import type { RoleGateRole } from "../types/contexts.vibe"
 import type { Memory } from "../types/memory.vibe"
@@ -17,20 +19,79 @@ const MAX_ALIAS_SCAN_NODES = 2_048
 
 const EMPTY_ALIASES: EntityAliasCapabilityMap = Object.freeze({})
 
+type SafeSyncResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false }
+
+function safeSync<T>(fn: () => T): SafeSyncResult<T> {
+  const exit = Effect.runSyncExit(Effect.sync(fn))
+  if (Exit.isSuccess(exit)) {
+    return { ok: true, value: exit.value }
+  }
+  return { ok: false }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object") {
+    return false
+  }
+  const check = safeSync(() => {
+    if (Array.isArray(value)) return false
+    const proto = Object.getPrototypeOf(value)
+    return proto === Object.prototype || proto === null
+  })
+  return check.ok && check.value
+}
+
+function isNonTraversableValue(value: object): boolean {
+  const check = safeSync(
+    () =>
+      ArrayBuffer.isView(value)
+      || value instanceof ArrayBuffer
+      || value instanceof Date
+      || value instanceof RegExp
+      || value instanceof URL,
+  )
+  return !check.ok || check.value
+}
+
+function hasOwnerRole(
+  userRoles: readonly RoleGateRole[] | undefined,
+): boolean {
+  const isArr = safeSync(() => Array.isArray(userRoles))
+  if (!isArr.ok || !isArr.value) return false
+  const roles = userRoles as readonly unknown[]
+  const lenRes = safeSync(() => roles.length)
+  if (!lenRes.ok || typeof lenRes.value !== "number") return false
+  for (let i = 0; i < lenRes.value; i += 1) {
+    const item = safeSync(() => roles[i])
+    if (!item.ok) return false
+    if (item.value === "OWNER") return true
+  }
+  return false
+}
+
 function statePresentsEntityAlias(
   state: State | undefined,
   name: string,
 ): boolean {
-  if (!state) return false
+  if (!state || typeof state !== "object") return false
   const token = `[REDACTED:${name}]`
-  if (typeof state.text === "string" && state.text.includes(token)) {
+  const textRes = safeSync(() => state.text)
+  if (textRes.ok && typeof textRes.value === "string" && textRes.value.includes(token)) {
     return true
   }
   const budget = { nodes: MAX_ALIAS_SCAN_NODES }
-  return (
-    containsToken(state.values, token, 0, budget)
-    || containsToken(state.data, token, 0, budget)
-  )
+  const seen = new WeakSet<object>()
+  const valuesRes = safeSync(() => state.values)
+  if (valuesRes.ok && containsToken(valuesRes.value, token, 0, budget, seen)) {
+    return true
+  }
+  const dataRes = safeSync(() => state.data)
+  if (dataRes.ok && containsToken(dataRes.value, token, 0, budget, seen)) {
+    return true
+  }
+  return false
 }
 
 function containsToken(
@@ -38,17 +99,82 @@ function containsToken(
   token: string,
   depth: number,
   budget: { nodes: number },
+  seen: WeakSet<object>,
 ): boolean {
   if (budget.nodes <= 0 || depth > MAX_ALIAS_SCAN_DEPTH) return false
   budget.nodes -= 1
   if (typeof value === "string") return value.includes(token)
-  if (Array.isArray(value)) {
-    return value.some((entry) => containsToken(entry, token, depth + 1, budget))
+  if (value === null || typeof value !== "object") return false
+  const boxedRes = safeSync(() => (value instanceof String ? value.valueOf() : undefined))
+  if (boxedRes.ok && typeof boxedRes.value === "string") {
+    return boxedRes.value.includes(token)
   }
-  if (value !== null && typeof value === "object") {
-    return Object.values(value as Record<string, unknown>).some((entry) =>
-      containsToken(entry, token, depth + 1, budget)
-    )
+  if (isNonTraversableValue(value)) return false
+  const seenCheck = safeSync(() => {
+    if (seen.has(value)) return true
+    seen.add(value)
+    return false
+  })
+  if (!seenCheck.ok || seenCheck.value) return false
+
+  const arrCheck = safeSync(() => Array.isArray(value))
+  if (arrCheck.ok && arrCheck.value) {
+    const arr = value as readonly unknown[]
+    const lenRes = safeSync(() => arr.length)
+    if (!lenRes.ok || typeof lenRes.value !== "number") return false
+    for (let i = 0; i < lenRes.value; i += 1) {
+      if (budget.nodes <= 0) return false
+      const entry = safeSync(() => arr[i])
+      if (entry.ok && containsToken(entry.value, token, depth + 1, budget, seen)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  const mapCheck = safeSync(() => value instanceof Map)
+  if (mapCheck.ok && mapCheck.value) {
+    const iterRes = safeSync(() => Map.prototype.entries.call(value as Map<unknown, unknown>))
+    if (!iterRes.ok) return false
+    const iter = iterRes.value
+    while (budget.nodes > 0) {
+      const nextRes = safeSync(() => iter.next())
+      if (!nextRes.ok || nextRes.value.done) return false
+      const [k, v] = nextRes.value.value
+      if (
+        containsToken(k, token, depth + 1, budget, seen)
+        || containsToken(v, token, depth + 1, budget, seen)
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+
+  const setCheck = safeSync(() => value instanceof Set)
+  if (setCheck.ok && setCheck.value) {
+    const iterRes = safeSync(() => Set.prototype.values.call(value as Set<unknown>))
+    if (!iterRes.ok) return false
+    const iter = iterRes.value
+    while (budget.nodes > 0) {
+      const nextRes = safeSync(() => iter.next())
+      if (!nextRes.ok || nextRes.value.done) return false
+      if (containsToken(nextRes.value.value, token, depth + 1, budget, seen)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  const keysRes = safeSync(() => Object.keys(value))
+  if (!keysRes.ok) return false
+  const record = value as Record<string, unknown>
+  for (const key of keysRes.value) {
+    if (budget.nodes <= 0) return false
+    const entry = safeSync(() => record[key])
+    if (entry.ok && containsToken(entry.value, token, depth + 1, budget, seen)) {
+      return true
+    }
   }
   return false
 }
@@ -62,7 +188,7 @@ export effect function buildTurnEntityAliases(
   if (!statePresentsEntityAlias(state, CANONICAL_OWNER_ENTITY_ALIAS)) {
     return EMPTY_ALIASES
   }
-  if (!userRoles?.includes("OWNER")) {
+  if (!hasOwnerRole(userRoles)) {
     return EMPTY_ALIASES
   }
   const ownerId = validateUuid(try resolveCanonicalOwnerIdForMessage(runtime, message))
@@ -72,46 +198,128 @@ export effect function buildTurnEntityAliases(
   return Object.freeze({ [CANONICAL_OWNER_ENTITY_ALIAS]: ownerId })
 }
 
+function collectValidOwnAliases(
+  aliases: EntityAliasCapabilityMap,
+): Record<string, string> | null {
+  if (aliases === null || typeof aliases !== "object") {
+    return null
+  }
+  const isArr = safeSync(() => Array.isArray(aliases))
+  if (!isArr.ok || isArr.value) {
+    return null
+  }
+  const keysRes = safeSync(() => Object.keys(aliases))
+  if (!keysRes.ok || keysRes.value.length === 0) {
+    return null
+  }
+  const collected: Record<string, string> = Object.create(null)
+  let count = 0
+  for (const key of keysRes.value) {
+    const hasOwn = safeSync(() => Object.hasOwn(aliases, key))
+    if (!hasOwn.ok || !hasOwn.value) continue
+    const valRes = safeSync(() => aliases[key])
+    if (!valRes.ok) continue
+    const valid = validateUuid(valRes.value)
+    if (valid) {
+      collected[key] = valid
+      count += 1
+    }
+  }
+  return count > 0 ? collected : null
+}
+
 export function resolveEntityAliasRefs(
   aliases: EntityAliasCapabilityMap,
   args: Record<string, unknown>,
 ): Record<string, unknown> {
-  if (Object.keys(aliases).length === 0) return args
-  return resolveNode(aliases, args, 0, {
-    nodes: MAX_ALIAS_SCAN_NODES,
-  }) as Record<string, unknown>
+  const validAliases = collectValidOwnAliases(aliases)
+  if (!validAliases) return args
+  if (!isPlainRecord(args)) return args
+  return resolveNode(
+    validAliases,
+    args,
+    0,
+    { nodes: MAX_ALIAS_SCAN_NODES },
+    new WeakSet<object>(),
+  ) as Record<string, unknown>
 }
 
 function resolveNode(
-  aliases: EntityAliasCapabilityMap,
+  aliases: Record<string, string>,
   value: unknown,
   depth: number,
   budget: { nodes: number },
+  active: WeakSet<object>,
 ): unknown {
   if (budget.nodes <= 0 || depth > MAX_ALIAS_SCAN_DEPTH) return value
   budget.nodes -= 1
   if (typeof value === "string") {
     const match = REDACTED_ENTITY_ALIAS_REF.exec(value)
     if (!match?.[1]) return value
-    return validateUuid(aliases[match[1]]) ?? value
+    const aliasKey = match[1]
+    if (!Object.hasOwn(aliases, aliasKey)) return value
+    return aliases[aliasKey] ?? value
   }
-  if (Array.isArray(value)) {
-    let changed = false
-    const next = value.map((entry) => {
-      const resolved = resolveNode(aliases, entry, depth + 1, budget)
-      if (resolved !== entry) changed = true
-      return resolved
+  const arrCheck = safeSync(() => Array.isArray(value))
+  if (arrCheck.ok && arrCheck.value) {
+    const arr = value as unknown[]
+    const cycleCheck = safeSync(() => {
+      if (active.has(arr)) return true
+      active.add(arr)
+      return false
     })
+    if (!cycleCheck.ok || cycleCheck.value) return value
+    const lenRes = safeSync(() => arr.length)
+    if (!lenRes.ok || typeof lenRes.value !== "number") {
+      safeSync(() => active.delete(arr))
+      return value
+    }
+    let changed = false
+    const next: unknown[] = new Array(lenRes.value)
+    for (let i = 0; i < lenRes.value; i += 1) {
+      const entryRes = safeSync(() => arr[i])
+      if (!entryRes.ok) {
+        const descRes = safeSync(() => Object.getOwnPropertyDescriptor(arr, i))
+        if (descRes.ok && descRes.value) {
+          Object.defineProperty(next, i, descRes.value)
+        }
+        continue
+      }
+      const resolved = resolveNode(aliases, entryRes.value, depth + 1, budget, active)
+      if (resolved !== entryRes.value) changed = true
+      next[i] = resolved
+    }
+    safeSync(() => active.delete(arr))
     return changed ? next : value
   }
-  if (value !== null && typeof value === "object") {
-    const record = value as Record<string, unknown>
+  if (isPlainRecord(value)) {
+    const cycleCheck = safeSync(() => {
+      if (active.has(value)) return true
+      active.add(value)
+      return false
+    })
+    if (!cycleCheck.ok || cycleCheck.value) return value
+    const keysRes = safeSync(() => Object.keys(value))
+    if (!keysRes.ok) {
+      safeSync(() => active.delete(value))
+      return value
+    }
     let changed = false
-    const next: Record<string, unknown> = {}
-    for (const [key, entry] of Object.entries(record)) {
-      const resolved = resolveNode(aliases, entry, depth + 1, budget)
-      if (resolved !== entry) changed = true
-
+    const protoRes = safeSync(() => Object.getPrototypeOf(value))
+    const next: Record<string, unknown> = protoRes.ok && protoRes.value === null
+      ? Object.create(null)
+      : {}
+    for (const key of keysRes.value) {
+      const entryRes = safeSync(() => value[key])
+      if (!entryRes.ok) {
+        const descRes = safeSync(() => Object.getOwnPropertyDescriptor(value, key))
+        if (descRes.ok && descRes.value) {
+          Object.defineProperty(next, key, descRes.value)
+        }
+        continue
+      }
+      const resolved = resolveNode(aliases, entryRes.value, depth + 1, budget, active)
+      if (resolved !== entryRes.value) changed = true
       Object.defineProperty(next, key, {
         value: resolved,
         enumerable: true,
@@ -119,6 +327,7 @@ function resolveNode(
         configurable: true,
       })
     }
+    safeSync(() => active.delete(value))
     return changed ? next : value
   }
   return value

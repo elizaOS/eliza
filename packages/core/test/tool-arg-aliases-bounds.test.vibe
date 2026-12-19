@@ -1,0 +1,223 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { describe, expect, it } from "@effect/vitest"
+import * as Effect from "effect/Effect"
+import {
+  buildTurnEntityAliases,
+  resolveEntityAliasRefs,
+  type EntityAliasCapabilityMap,
+} from "../src/runtime/tool-arg-aliases.vibe"
+import type { RoleGateRole } from "../src/types/contexts.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { State } from "../src/types/state.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const OWNER_UUID = "11111111-1111-4111-8111-111111111111" as UUID
+const ALIAS_TOKEN = "[REDACTED:ELIZA_ADMIN_ENTITY_ID]"
+
+function makeRuntime(): IAgentRuntime {
+  return {
+    getSetting(key: string) {
+      return key === "ELIZA_ADMIN_ENTITY_ID" ? OWNER_UUID : undefined
+    },
+  } as unknown as IAgentRuntime
+}
+
+function makeMessage(): Memory {
+  return {
+    entityId: OWNER_UUID,
+    roomId: "22222222-2222-4222-8222-222222222222" as UUID,
+    content: { text: "hello" },
+  } as unknown as Memory
+}
+
+function makeRevokedProxy(): Record<string, unknown> {
+  const { proxy, revoke } = Proxy.revocable<Record<string, unknown>>({ safe: "ok" }, {})
+  revoke()
+  return proxy
+}
+
+describe("tool-arg-aliases fail-closed bounds", () => {
+  it.effect("rejects non-array userRoles substring spoofing and survives hostile/cyclic/binary state trees", () =>
+    Effect.gen(function* () {
+      const runtime = makeRuntime()
+      const message = makeMessage()
+      const stateWithToken = { text: `target ${ALIAS_TOKEN}`, values: {}, data: {} } as unknown as State
+
+      const spoofedStringRoles = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        stateWithToken,
+        "NON_OWNER" as unknown as readonly RoleGateRole[],
+      )
+      expect(spoofedStringRoles).toEqual({})
+
+      const revokedRoles = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        stateWithToken,
+        makeRevokedProxy() as unknown as readonly RoleGateRole[],
+      )
+      expect(revokedRoles).toEqual({})
+
+      const cyclic: Record<string, unknown> = { label: "loop" }
+      cyclic.self = cyclic
+      const revokedBranch = makeRevokedProxy()
+      const hostStateValues: Record<string, unknown> = {
+        blob: new Uint8Array(4096),
+        cyclic,
+        broken: revokedBranch,
+        metaMap: new Map<string, unknown>([["nested", new Set<string>([ALIAS_TOKEN])]]),
+      }
+      const ownerAliases = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        { text: "", values: hostStateValues, data: {} } as unknown as State,
+        ["OWNER"],
+      )
+      expect(ownerAliases).toEqual({ ELIZA_ADMIN_ENTITY_ID: OWNER_UUID })
+
+      const revokedStateResult = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        makeRevokedProxy() as unknown as State,
+        ["OWNER"],
+      )
+      expect(revokedStateResult).toEqual({})
+    }),
+  )
+
+  it("enforces own-property alias lookup and handles nullish or revoked aliases and args safely", () => {
+    const protoAliases = Object.create({
+      ELIZA_ADMIN_ENTITY_ID: OWNER_UUID,
+    }) as EntityAliasCapabilityMap
+    const args = { targetId: ALIAS_TOKEN }
+
+    expect(resolveEntityAliasRefs(protoAliases, args)).toBe(args)
+
+    const protoWithUnrelatedOwn = Object.assign(
+      Object.create({ ELIZA_ADMIN_ENTITY_ID: OWNER_UUID }),
+      { OTHER_ENTITY_ID: "33333333-3333-4333-8333-333333333333" },
+    ) as EntityAliasCapabilityMap
+    const resolvedFromProto = resolveEntityAliasRefs(protoWithUnrelatedOwn, args)
+    expect(resolvedFromProto.targetId).toBe(ALIAS_TOKEN)
+
+    expect(
+      resolveEntityAliasRefs(null as unknown as EntityAliasCapabilityMap, args),
+    ).toBe(args)
+    expect(
+      resolveEntityAliasRefs(
+        makeRevokedProxy() as unknown as EntityAliasCapabilityMap,
+        args,
+      ),
+    ).toBe(args)
+    expect(
+      resolveEntityAliasRefs(
+        { ELIZA_ADMIN_ENTITY_ID: OWNER_UUID },
+        null as unknown as Record<string, unknown>,
+      ),
+    ).toBeNull()
+  })
+
+  it("preserves non-plain objects and cyclic graphs without burning scan budget on binary buffers", () => {
+    const aliases: EntityAliasCapabilityMap = { ELIZA_ADMIN_ENTITY_ID: OWNER_UUID }
+    const createdAt = new Date("2026-12-17T00:00:00.000Z")
+    const pattern = /owner/gi
+    const payload = new Uint8Array(4096)
+    const cyclic: Record<string, unknown> = { tag: "cycle" }
+    cyclic.self = cyclic
+
+    const args: Record<string, unknown> = {
+      payload,
+      cyclic,
+      createdAt,
+      pattern,
+      targetId: ALIAS_TOKEN,
+    }
+
+    const resolved = resolveEntityAliasRefs(aliases, args)
+    expect(resolved.targetId).toBe(OWNER_UUID)
+    expect(resolved.createdAt).toBe(createdAt)
+    expect(resolved.pattern).toBe(pattern)
+    expect(resolved.payload).toBe(payload)
+    expect(resolved.cyclic).toBe(cyclic)
+
+    const cleanArgs = { createdAt, payload, text: "plain" }
+    expect(resolveEntityAliasRefs(aliases, cleanArgs)).toBe(cleanArgs)
+  })
+
+  it("isolates throwing getters and revoked proxies inside args while still resolving valid sibling fields", () => {
+    const aliases: EntityAliasCapabilityMap = { ELIZA_ADMIN_ENTITY_ID: OWNER_UUID }
+    const revoked = makeRevokedProxy()
+    const args: Record<string, unknown> = {
+      nestedRevoked: revoked,
+      targetId: ALIAS_TOKEN,
+    }
+    Object.defineProperty(args, "exploding", {
+      enumerable: true,
+      get() {
+        return revoked.boom
+      },
+    })
+
+    const resolved = resolveEntityAliasRefs(aliases, args)
+    expect(resolved.targetId).toBe(OWNER_UUID)
+    expect(resolved.nestedRevoked).toBe(revoked)
+    expect(resolveEntityAliasRefs(aliases, revoked)).toBe(revoked)
+  })
+
+  it.effect("iterates large Map and Set state values lazily under the node budget without eager materialization", () =>
+    Effect.gen(function* () {
+      const runtime = makeRuntime()
+      const message = makeMessage()
+
+      const bigMap = new Map<string, string>()
+      for (let i = 0; i < 3000; i += 1) {
+        bigMap.set(`k${i}`, i === 2500 ? ALIAS_TOKEN : "pad")
+      }
+      const beyondBudgetMap = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        { text: "", values: { bigMap }, data: {} } as unknown as State,
+        ["OWNER"],
+      )
+      expect(beyondBudgetMap).toEqual({})
+
+      const earlyMap = new Map<string, string>([["first", ALIAS_TOKEN]])
+      for (let i = 0; i < 3000; i += 1) {
+        earlyMap.set(`k${i}`, "pad")
+      }
+      const matchedEarlyMap = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        { text: "", values: { earlyMap }, data: {} } as unknown as State,
+        ["OWNER"],
+      )
+      expect(matchedEarlyMap).toEqual({ ELIZA_ADMIN_ENTITY_ID: OWNER_UUID })
+
+      const bigSet = new Set<string>()
+      for (let i = 0; i < 3000; i += 1) {
+        bigSet.add(i === 2500 ? ALIAS_TOKEN : `v${i}`)
+      }
+      const beyondBudgetSet = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        { text: "", values: { bigSet }, data: {} } as unknown as State,
+        ["OWNER"],
+      )
+      expect(beyondBudgetSet).toEqual({})
+
+      const earlySet = new Set<string>([ALIAS_TOKEN])
+      for (let i = 0; i < 3000; i += 1) {
+        earlySet.add(`v${i}`)
+      }
+      const matchedEarlySet = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        { text: "", values: { earlySet }, data: {} } as unknown as State,
+        ["OWNER"],
+      )
+      expect(matchedEarlySet).toEqual({ ELIZA_ADMIN_ENTITY_ID: OWNER_UUID })
+    }),
+  )
+})
