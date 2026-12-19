@@ -423,4 +423,24 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       })
     }),
   )
+  it.live('answers the embedding dimension probe locally without an empty-input request (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS: "512",
+    }), (server, runtime) => effect {
+      const probe = try tryPromise(() => handleCloudTextEmbedding(runtime, null))
+      const refused = (tryPromise({
+        try: () => handleCloudTextEmbedding(runtime, { text: "   " }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(probe.length, 512)
+        assert.strictEqual(probe[0], 0.1)
+        assert.isTrue(probe.slice(1).every((value) => value === 0))
+        assert.strictEqual(refused, "refused")
+        assert.isFalse(server.state.seenPaths.includes("/api/v1/embeddings"))
+      })
+    }),
+  )
+
 })
