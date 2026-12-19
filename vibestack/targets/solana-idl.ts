@@ -635,7 +635,7 @@ function checkTypeParity(
   }
 }
 
-function readRecordedSdkHash(sdkDir: string): string | undefined {
+export function readRecordedSdkHash(sdkDir: string): string | undefined {
   for (const name of [".vibestack-idl-hash", "codama.hash", ".idl-hash"]) {
     const file = path.join(sdkDir, name);
     if (fs.existsSync(file)) {
@@ -648,6 +648,24 @@ function readRecordedSdkHash(sdkDir: string): string | undefined {
     if (!fs.existsSync(file)) continue;
     const match = fs.readFileSync(file, "utf8").match(/vibestack-idl-hash:\s*([0-9a-f]{64})/i);
     if (match?.[1]) return match[1];
+  }
+  return undefined;
+}
+
+export function checkCodamaSdkHash(
+  idl: unknown,
+  opts: { readonly sdkHash?: string; readonly sdkDir?: string; readonly subject: string },
+): CodamaParityIssue | undefined {
+  if (opts.sdkHash === undefined && opts.sdkDir === undefined) return undefined;
+  const expectedHash = computeIdlHash(idl);
+  const actualHash = opts.sdkHash ?? (opts.sdkDir ? readRecordedSdkHash(opts.sdkDir) : undefined);
+  if (!actualHash || actualHash !== expectedHash) {
+    return {
+      code: "sdk-stale",
+      severity: "error",
+      subject: opts.sdkDir ?? opts.subject,
+      message: `Codama TypeScript SDK hash (${actualHash ?? "missing"}) does not match current IDL hash (${expectedHash}); regenerate the Codama client`,
+    };
   }
   return undefined;
 }
@@ -870,7 +888,7 @@ export function validateCodamaParity(
     }
 
     for (const [argNorm, idlArg] of ixArgsByNorm) {
-      if (!matchedArgs.has(argNorm)) {
+      if (!matchedArgs.has(argNorm) && argNorm !== "discriminator") {
         issues.push({
           code: "arg-extra",
           severity: "error",
@@ -895,18 +913,12 @@ export function validateCodamaParity(
   checkAccountsParity(ir, program, definedTypes, issues);
   checkErrorsParity(ir, program, issues);
 
-  if (options.sdkHash !== undefined || options.sdkDir !== undefined) {
-    const expectedHash = computeIdlHash(root);
-    const actualHash = options.sdkHash ?? (options.sdkDir ? readRecordedSdkHash(options.sdkDir) : undefined);
-    if (!actualHash || actualHash !== expectedHash) {
-      issues.push({
-        code: "sdk-stale",
-        severity: "error",
-        subject: options.sdkDir ?? ir.name,
-        message: `Codama TypeScript SDK hash (${actualHash ?? "missing"}) does not match current IDL hash (${expectedHash}); regenerate the Codama client`,
-      });
-    }
-  }
+  const sdkIssue = checkCodamaSdkHash(root, {
+    sdkHash: options.sdkHash,
+    sdkDir: options.sdkDir,
+    subject: ir.name,
+  });
+  if (sdkIssue) issues.push(sdkIssue);
 
   return issues;
 }

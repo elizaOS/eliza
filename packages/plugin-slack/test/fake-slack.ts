@@ -123,6 +123,7 @@ export interface FakeSlack {
   readonly origin: string;
   readonly owner: string;
   readonly calls: string[];
+  readonly teamCalls: readonly { readonly method: string; readonly teamId?: string }[];
   readonly searchQueries: string[];
   readonly uploadedFiles: readonly FakeUploadedFile[];
   consent(challenge: string, redirectUri: string, workspace?: FakeWorkspace): string;
@@ -133,7 +134,9 @@ export interface FakeSlack {
   postRaw(channel: string, message: Omit<FakeMessage, "ts"> & { ts?: string }): string;
   messages(channel: string): readonly FakeMessage[];
   loseNextAnswerOf(method: string): void;
-  limitNext(method: string): void;
+  limitNext(method: string, retryAfterSeconds?: number, count?: number, teamId?: string): void;
+  failStatusNext(method: string, status: number, count?: number, teamId?: string): void;
+  clearQueuedLimits(): void;
   failNext(method: string, errors: readonly string[]): void;
   overrideNextUploadUrl(url: string): void;
   returnEmptyNextCompleteUpload(): void;
@@ -212,11 +215,13 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const expired = new Set<string>();
   const mailbox: (FakeMessage & { channel: string })[] = [];
   const lose = new Set<string>();
-  const limit = new Set<string>();
+  const limits = new Map<string, { readonly retryAfter: number; readonly teamId?: string }[]>();
+  const statusFailures = new Map<string, { readonly status: number; readonly teamId?: string }[]>();
   const failing = new Map<string, string[]>();
   const refusedIn = new Map<string, string>();
   let grantSeconds: number | undefined = 43200;
   const calls: string[] = [];
+  const teamCalls: { readonly method: string; readonly teamId?: string }[] = [];
   const searchQueries: string[] = [];
   const uploadedFiles: FakeUploadedFile[] = [];
   const pendingUploads = new Map<string, { fileName: string; expectedLength: number; bytes?: Buffer; mimeType?: string; hadAuthHeader: boolean }>();
@@ -234,6 +239,22 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
     grants.set(grant.access, grant);
     grants.set(grant.refresh, grant);
     return grant;
+  };
+  const takeLimit = (method: string, teamId?: string): { readonly retryAfter: number; readonly teamId?: string } | undefined => {
+    const queue = limits.get(method);
+    if (queue === undefined || queue.length === 0) return undefined;
+    const index = queue.findIndex((entry) => entry.teamId === undefined || entry.teamId === teamId);
+    if (index < 0) return undefined;
+    const [entry] = queue.splice(index, 1);
+    return entry;
+  };
+  const takeStatusFailure = (method: string, teamId?: string): number | undefined => {
+    const queue = statusFailures.get(method);
+    if (queue === undefined || queue.length === 0) return undefined;
+    const index = queue.findIndex((entry) => entry.teamId === undefined || entry.teamId === teamId);
+    if (index < 0) return undefined;
+    const [entry] = queue.splice(index, 1);
+    return entry?.status;
   };
   const waitForReply = async (method: string, channel?: string) => {
     const held = heldReplies.get(method);
@@ -270,7 +291,8 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
         }
         calls.push("external-upload");
-        if (limit.delete("external-upload")) return reply(response, { ok: false, error: "ratelimited" }, 429, { "retry-after": "0" });
+        const limitedUpload = takeLimit("external-upload");
+        if (limitedUpload !== undefined) return reply(response, { ok: false, error: "ratelimited" }, 429, { "retry-after": String(limitedUpload.retryAfter) });
         if (lose.delete("external-upload")) { request.socket.destroy(); return; }
         const pending = pendingUploads.get(fileId);
         if (pending === undefined) { response.writeHead(404); response.end("unknown upload"); return; }
@@ -283,8 +305,14 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
       }
       const method = url.pathname.replace(/^\/api\//, "");
       const fields = { ...Object.fromEntries(url.searchParams), ...await fieldsOf(request) };
+      const bearerHeader = (request.headers.authorization ?? "").replace(/^Bearer /, "");
+      const requestTeamId = grants.get(bearerHeader)?.workspace.id;
       calls.push(method);
-      if (limit.delete(method)) return reply(response, { ok: false, error: "ratelimited" }, 429, { "retry-after": "0" });
+      teamCalls.push(requestTeamId === undefined ? { method } : { method, teamId: requestTeamId });
+      const limited = takeLimit(method, requestTeamId);
+      if (limited !== undefined) return reply(response, { ok: false, error: "ratelimited" }, 429, { "retry-after": String(limited.retryAfter) });
+      const failedStatus = takeStatusFailure(method, requestTeamId);
+      if (failedStatus !== undefined) return reply(response, { ok: false, error: `status_${failedStatus}` }, failedStatus);
       if (method === "oauth.v2.access") {
         if (fields.grant_type === "refresh_token") {
           const grant = grants.get(fields.refresh_token ?? "");
@@ -332,7 +360,10 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           revoked.add(bearer);
           return answer({ revoked: true });
         }
-        case "users.conversations": return answer({ channels: state.filter((candidate) => candidate.members.includes(user)).map((candidate) => view(candidate, user)), response_metadata: { next_cursor: "" } });
+        case "users.conversations": {
+          if (heldReplies.has(method)) await waitForReply(method, workspace.id);
+          return answer({ channels: state.filter((candidate) => candidate.members.includes(user)).map((candidate) => view(candidate, user)), response_metadata: { next_cursor: "" } });
+        }
         case "conversations.info": return member ? answer({ channel: view(channel, user) }) : reply(response, { ok: false, error: "channel_not_found" });
         case "conversations.history": {
           if (!member) return reply(response, { ok: false, error: "channel_not_found" });
@@ -481,7 +512,10 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
             matches: matches.slice(start, start + count),
           } });
         }
-        case "users.list": return answer({ members: slackUsers, response_metadata: { next_cursor: "" } });
+        case "users.list": {
+          if (heldReplies.has(method)) await waitForReply(method, workspace.id);
+          return answer({ members: slackUsers, response_metadata: { next_cursor: "" } });
+        }
         case "users.info": {
           const person = [...slackUsers, ...strangers].find((candidate) => candidate.id === fields.user);
           return person === undefined ? reply(response, { ok: false, error: "user_not_found" }) : answer({ user: person });
@@ -496,7 +530,7 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
   const port = typeof address === "object" && address !== null ? address.port : 0;
   const origin = `http://127.0.0.1:${port}`;
   return {
-    api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls, searchQueries, uploadedFiles,
+    api: `${origin}/api/`, authorize: `${origin}/oauth/v2/authorize`, origin, owner, calls, teamCalls, searchQueries, uploadedFiles,
     consent: (challenge, redirectUri, workspace = { id: "T1", name: "Acme", user: owner }) => {
       minted += 1;
       const code = `code-${minted}`;
@@ -518,7 +552,21 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
     },
     messages: (channel) => find(channel)?.messages ?? [],
     loseNextAnswerOf: (method) => { lose.add(method); },
-    limitNext: (method) => { limit.add(method); },
+    limitNext: (method, retryAfterSeconds = 0, count = 1, teamId) => {
+      const queue = limits.get(method) ?? [];
+      for (let index = 0; index < count; index++) {
+        queue.push(teamId === undefined ? { retryAfter: retryAfterSeconds } : { retryAfter: retryAfterSeconds, teamId });
+      }
+      limits.set(method, queue);
+    },
+    failStatusNext: (method, status, count = 1, teamId) => {
+      const queue = statusFailures.get(method) ?? [];
+      for (let index = 0; index < count; index++) {
+        queue.push(teamId === undefined ? { status } : { status, teamId });
+      }
+      statusFailures.set(method, queue);
+    },
+    clearQueuedLimits: () => { limits.clear(); },
     failNext: (method, errors) => { failing.set(method, [...errors]); },
     overrideNextUploadUrl: (url) => { nextUploadUrlOverride = url; },
     returnEmptyNextCompleteUpload: () => { emptyNextCompleteUpload = true; },

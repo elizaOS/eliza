@@ -33,6 +33,25 @@ names a plugin the bundle lacks or the action allowlist does not match what
 the plugins register; opening or migrating the store fails as a storage
 error (locked, blocked migration, corrupt or another account's store).
 
+When a launch loads the coding orchestrator as a listed plugin or as the
+product plugin, the host keeps its task store
+and audit log inside the private device state directory, separate for each
+agent, caller role, organization and user. Launch environment overrides
+cannot redirect those files into another account's store. The host never
+imports tasks from a shared home directory. Unless the launch specifies a
+workspace root, the orchestrator works only in this account's workspaces
+subdirectory, subject to any stricter operator limits. In that case the
+host creates the private workspace and gives the same directory to the
+coding tools if loaded with the orchestrator. A linked or non-private
+directory or a path that would split into multiple roots fails migration.
+The host releases the open store before another launch may retry.
+
+A launch that loads coding tools or the orchestrator waits for that
+plugin's services in InitializeRuntime. If a required service cannot
+start, initialization fails before the socket or HTTP endpoint opens.
+This includes the bundle load smoke, so an immediate first request sees
+the same workspace policy as a later request.
+
 ```quint
 import runtime as R from "../../core/runtime"
 import resources as RS from "./resources"

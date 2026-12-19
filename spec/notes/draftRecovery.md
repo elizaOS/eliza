@@ -2,61 +2,61 @@
 
 The notes client keeps the owner's unsaved edits in one encrypted draft
 slot on the device, apart from the saved collection, so that a failed save
-loses nothing. It also opens the notes collection an earlier version of
-the client left on the device, the previous notes, without changing it.
-The [Notes client](./client.md) owns canonical saves, [Trash](./trash.md)
+loses nothing. It also opens a saved device notes collection without
+changing it.
+The [Notes client](./client.md) owns saves, [Trash](./trash.md)
 owns removed notes and recordings, and the [secure store](../os/android/secureStore.md)
 owns slot storage and compare-and-exchange.
 
-## Story: Keep the unsaved text from my previous notes
+## Story: Keep the unsaved text from my saved notes
 
 > As the owner, I want an encrypted draft held on my device even when a
 > save fails, and my saved notes to open with the contents I last saved.
 
-### Opening previous notes preserves the saved collection and any earlier draft
+### Opening saved notes preserves the saved collection and any saved draft
 
-Only the current owner's explicit selection opens previous notes, and only
+Only the current owner's explicit selection opens saved notes, and only
 an existing validated collection. A retired open publishes nothing. When
 only the draft slot has a value, the view offers recovery guidance without
 decoding that value or initializing a collection. If both slots and the
-earlier sources are absent, the view reports there are no previous notes.
-An unavailable collection, or earlier data that needs migration, requires
+saved sources are absent, the view reports there are no saved notes.
+An unavailable collection, or saved data that needs repair, requires
 review. An unreadable draft beside a validated collection leaves the saved
 list available but blocks edits. When the draft is readable, the view opens
 the saved collection and keeps the draft for a later failed-save merge. The
 open neither applies the draft nor writes or removes saved data.
 
 ```quint
-type PreviousCollection = SavedPreviousNotes | NoPreviousNotes | PreviousNotesNeedReview
-type PreviousDraftSlot = DraftAbsent | DraftReadable | DraftInvalid | DraftUnavailable
-type PreviousOpen = OpenRetired | OpenAbsent | OpenReview | OpenDraftOnly | OpenSavedReadOnly | OpenSavedWithDraft | OpenSaved
-pure def previousNotesOpen(ownerCurrent: bool, collection: PreviousCollection, draftSlot: PreviousDraftSlot): PreviousOpen =
+type SavedCollection = SavedNotesPresent | NoSavedNotes | SavedNotesNeedReview
+type SavedDraftSlot = DraftAbsent | DraftReadable | DraftInvalid | DraftUnavailable
+type SavedOpen = OpenRetired | OpenAbsent | OpenReview | OpenDraftOnly | OpenSavedReadOnly | OpenSavedWithDraft | OpenSaved
+pure def savedNotesOpen(ownerCurrent: bool, collection: SavedCollection, draftSlot: SavedDraftSlot): SavedOpen =
   if (not(ownerCurrent)) OpenRetired
-  else if (collection == PreviousNotesNeedReview) OpenReview
-  else if (collection == NoPreviousNotes)
+  else if (collection == SavedNotesNeedReview) OpenReview
+  else if (collection == NoSavedNotes)
     (if (draftSlot == DraftAbsent) OpenAbsent else if (draftSlot == DraftUnavailable) OpenReview else OpenDraftOnly)
   else if (draftSlot == DraftInvalid or draftSlot == DraftUnavailable) OpenSavedReadOnly
   else if (draftSlot == DraftReadable) OpenSavedWithDraft
   else OpenSaved
-pure def lawDraftAloneDoesNotOpenACollection(ownerCurrent: bool, draftSlot: PreviousDraftSlot): bool =
+pure def lawDraftAloneDoesNotOpenACollection(ownerCurrent: bool, draftSlot: SavedDraftSlot): bool =
   ownerCurrent and (draftSlot == DraftReadable or draftSlot == DraftInvalid) implies
-    previousNotesOpen(ownerCurrent, NoPreviousNotes, draftSlot) == OpenDraftOnly
-pure def lawUnreadableDraftWithSavedNotesBlocksEditing(ownerCurrent: bool, draftSlot: PreviousDraftSlot): bool =
+    savedNotesOpen(ownerCurrent, NoSavedNotes, draftSlot) == OpenDraftOnly
+pure def lawUnreadableDraftWithSavedNotesBlocksEditing(ownerCurrent: bool, draftSlot: SavedDraftSlot): bool =
   ownerCurrent and (draftSlot == DraftInvalid or draftSlot == DraftUnavailable) implies
-    previousNotesOpen(ownerCurrent, SavedPreviousNotes, draftSlot) == OpenSavedReadOnly
-pure def lawRetiredReadDoesNotOpen(collection: PreviousCollection, draftSlot: PreviousDraftSlot): bool =
-  previousNotesOpen(false, collection, draftSlot) == OpenRetired
+    savedNotesOpen(ownerCurrent, SavedNotesPresent, draftSlot) == OpenSavedReadOnly
+pure def lawRetiredReadDoesNotOpen(collection: SavedCollection, draftSlot: SavedDraftSlot): bool =
+  savedNotesOpen(false, collection, draftSlot) == OpenRetired
 ```
 
-### A failed save merges untouched changes and replaces only the editor's own prior attempt
+### A failed save merges untouched changes and replaces only the editor's own attempt
 
 A failed, uncertain or storage-full collection write can keep the attempted
 changes in the encrypted slot. New changes take precedence for every note ID
-they touch, removals included. Other IDs keep their previous authored
+they touch, removals included. Other IDs keep their existing authored
 records and exact saved bytes. If the slot still exactly matches the
-editor's last stored draft, the earlier session's kept draft is merged with
+editor's last stored draft, the session's kept draft is merged with
 the editor's current changes instead, which lets the editor revert its own
-attempted edit. An empty slot contributes no prior changes. If its value
+attempted edit. An empty slot contributes no kept changes. If its value
 cannot be read or validated, the write stops. After a compare-and-exchange
 reply other than saved, the slot operation re-reads and merges again, for
 at most three attempts. A read or write error stops the operation. Only a
@@ -64,11 +64,11 @@ saved reply confirms encrypted retention; if retention fails, the editor
 keeps the unsaved text on screen.
 
 ```quint
-type PriorDraftChoice = NoPriorDraft | EarlierSessionDraft | CurrentSlotDraft | DraftWriteBlocked
-pure def priorDraftChoice(draftSlot: PreviousDraftSlot, matchesEditorDraft: bool): PriorDraftChoice =
-  if (draftSlot == DraftAbsent) NoPriorDraft
+type SavedDraftChoice = NoSavedDraft | SessionDraft | CurrentSlotDraft | DraftWriteBlocked
+pure def savedDraftChoice(draftSlot: SavedDraftSlot, matchesEditorDraft: bool): SavedDraftChoice =
+  if (draftSlot == DraftAbsent) NoSavedDraft
   else if (draftSlot == DraftInvalid or draftSlot == DraftUnavailable) DraftWriteBlocked
-  else if (matchesEditorDraft) EarlierSessionDraft else CurrentSlotDraft
+  else if (matchesEditorDraft) SessionDraft else CurrentSlotDraft
 type DraftChange = NoDraftChange | AddedDraftNote({ authored: str }) |
   EditedDraftNote({ beforeText: str, authored: str }) | RemovedDraftNote({ beforeText: str })
 pure val keptChangeValues: Set[DraftChange] = Set(NoDraftChange, AddedDraftNote({ authored: "older" }),
@@ -81,11 +81,11 @@ pure def mergeDraftChange(keptChange: DraftChange, newChange: DraftChange): Draf
 type DraftWriteReply = DraftSaved | DraftNotSaved | DraftVaultError
 pure def retryDraftSave(attempts: int, reply: DraftWriteReply): bool =
   reply == DraftNotSaved and attempts >= 1 and attempts < 3
-pure def lawReplacedOwnDraftUsesEarlierSessionCopy(draftSlot: PreviousDraftSlot): bool =
-  draftSlot == DraftReadable implies priorDraftChoice(draftSlot, true) == EarlierSessionDraft
-pure def lawUnreadableSlotCannotBeReplaced(draftSlot: PreviousDraftSlot, matchesEditorDraft: bool): bool =
+pure def lawReplacedOwnDraftUsesSessionCopy(draftSlot: SavedDraftSlot): bool =
+  draftSlot == DraftReadable implies savedDraftChoice(draftSlot, true) == SessionDraft
+pure def lawUnreadableSlotCannotBeReplaced(draftSlot: SavedDraftSlot, matchesEditorDraft: bool): bool =
   (draftSlot == DraftInvalid or draftSlot == DraftUnavailable) implies
-    priorDraftChoice(draftSlot, matchesEditorDraft) == DraftWriteBlocked
+    savedDraftChoice(draftSlot, matchesEditorDraft) == DraftWriteBlocked
 pure def lawUntouchedDraftChangeSurvives(keptChange: DraftChange): bool =
   mergeDraftChange(keptChange, NoDraftChange) == keptChange
 pure def lawLatestTouchedDraftChangeWins(keptChange: DraftChange, newChange: DraftChange): bool =

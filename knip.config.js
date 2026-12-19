@@ -5,7 +5,7 @@
 //   ignoreIssues server.vibe exports        AGENTS is used in its own file, in a body ignoreExportsUsedInFile cannot see
 //   ignoreIssues sse.ts, relay-frames.ts exports  verified //@ modules whose laws and helpers the proof stage reads, not another module
 //   ignoreIssues assistant host.vibe exports  RecordUnreadable is thrown only in its own file, yet the declarations of the exported reads must name it
-//   ignoreIssues clock adopt.vibe exports  ClockEarlierUnreadable is thrown only in its own file, yet the declarations of the keeper's exported reads must name it
+//   ignoreIssues clock import.vibe exports  ClockImportUnreadable is thrown only in its own file, yet the declarations of the keeper's exported reads must name it
 //   root lemmascript                       run as an executable by vibestack/prove.ts
 //   root @vitest/browser                    loaded by Vitest's browser mode, beside @vitest/browser-playwright
 //   root @repo/design-system                read as files by vibestack/design/test/design.test.ts
@@ -37,7 +37,7 @@ export default {
     "packages/cloud/src/services/sse.ts": ["exports"],
     "packages/cloud/src/client/relay-frames.ts": ["exports"],
     "packages/plugin-assistant/src/host.vibe": ["exports"],
-    "packages/plugin-clock/src/adopt.vibe": ["exports"],
+    "packages/plugin-clock/src/import.vibe": ["exports"],
     "packages/plugin-agent-orchestrator/src/index.vibe": ["duplicates"],
     "packages/plugin-anthropic/src/index.vibe": ["duplicates"],
     "packages/plugin-coding-tools/src/index.vibe": ["duplicates"],
@@ -60,6 +60,7 @@ export default {
     "packages/plugin-assistant/src/index.vibe": ["duplicates"],
     "packages/plugin-browser/src/index.vibe": ["duplicates"],
     "packages/plugin-calendar/src/index.vibe": ["duplicates"],
+    "packages/plugin-drive/src/index.vibe": ["duplicates"],
     "packages/plugin-files/src/index.vibe": ["duplicates"],
     "packages/plugin-inbox/src/index.vibe": ["duplicates"],
     "packages/plugin-maps/src/index.vibe": ["duplicates"],
@@ -80,7 +81,7 @@ export default {
   },
   "workspaces": {
     ".": {
-      "ignoreBinaries": ["boat", "forge", "ruff", "semgrep", "systemd-run", "xz"],
+      "ignoreBinaries": ["boat", "forge", "ruff", "rustc", "semgrep", "systemd-run", "xz"],
       "entry": [
         "alchemy.run.ts",
         "vibestack/design/cli.ts",
@@ -252,6 +253,9 @@ export default {
     },
     "packages/plugin-calendar-client": {
       "entry": ["gen/calendar__screen{,__editor,__deletions,__agent,__link,__sharing,__reminderReopen}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]
+    },
+    "packages/plugin-drive-client": {
+      "entry": ["src/**/*.{schema,contract}.{ts,vibe}"]
     },
     "packages/plugin-inbox-client": {
       "entry": ["gen/inbox__screen{,__message,__drafts,__adding,__suggestion,__sending,__marking}.react.ts", "src/**/*.{schema,contract}.{ts,vibe}"]

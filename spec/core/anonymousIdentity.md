@@ -1,8 +1,7 @@
 # Anonymous character naming
 
 The source is the `AgentRuntime` constructor and its static
-`anonymousAgentCounter` in `packages/core/src/runtime.ts` at
-`72fed7e4069ecd35d61d886ab6eec5c02c137517`. Explicit characters retain
+`anonymousAgentCounter` in `packages/core/src/runtime.vibe`. Explicit characters retain
 their supplied identity. A constructor without a character uses the next
 process-local ordinal in `Agent-<ordinal>` and the existing anonymous
 character defaults before the normal agent-ID derivation.
@@ -18,7 +17,7 @@ without overwriting the identity of an explicitly supplied character.
 ### Only anonymous construction advances the shared name counter
 
 The ordinal is an internal naming input. String formatting and UUID
-derivation retain the concrete source contracts in the baseline.
+derivation follow the core identity rules.
 
 ```quint
 type NamingState = { nextOrdinal: int, anonymousCount: int, explicitCount: int }

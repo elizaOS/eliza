@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongSupplier;
 
 public final class DeviceCredentialStore implements CredentialReader {
@@ -325,13 +326,31 @@ public final class DeviceCredentialStore implements CredentialReader {
     return Outcome.ACCEPTED;
   }
 
-  public void signOut() {
+  // spec/os/signIn/credential.md, "Android removes only the credential and generation reviewed for sign-out"
+  BooleanSupplier reviewedSignOut(String credentialId) {
+    synchronized (lock) {
+      if (credentialId == null || credentialId.isBlank() || !canSignOut(credentialId)) return () -> false;
+      int generation = state.generation();
+      return () -> signOut(() -> state.generation() == generation && canSignOut(credentialId));
+    }
+  }
+
+  private boolean canSignOut(String credentialId) {
+    return state.attempt() instanceof Attempt.NoAttempt && state.custody() instanceof Custody.Active active
+        && credentialId.equals(active.credentialId());
+  }
+
+  public void signOut() { signOut(() -> true); }
+
+  private boolean signOut(BooleanSupplier approved) {
     List<Notice> out;
     synchronized (lock) {
+      if (!approved.getAsBoolean()) return false;
       advance();
       out = commit(CredentialPolicy.signOut(state));
     }
     deliver(out);
+    return true;
   }
 
   public void reset() {

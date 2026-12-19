@@ -52,3 +52,75 @@ describe("nodePinnedFetch abort handling", () => {
     assert.strictEqual(caught, customReason)
   })
 })
+
+module encodingServer {
+  import { createServer, type Server } from "node:http"
+  import type { AddressInfo } from "node:net"
+  import { gzipSync } from "node:zlib"
+
+  export interface EncodingServer {
+    readonly port: number
+    readonly seenAcceptEncoding: Array<string | undefined>
+    close(): Promise<void>
+  }
+
+  /** @throws {never} */
+  export function startEncodingServer(plain: string): Promise<EncodingServer> {
+    const seenAcceptEncoding: Array<string | undefined> = []
+    const server: Server = createServer((req, res) => {
+      seenAcceptEncoding.push(req.headers["accept-encoding"])
+      if (req.headers["accept-encoding"]?.includes("identity")) {
+        res.writeHead(200, { "content-type": "text/plain" })
+        res.end(plain)
+      } else {
+        res.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" })
+        res.end(gzipSync(plain))
+      }
+    })
+    return new Promise((resolve) => {
+      server.listen(0, "127.0.0.1", () => {
+        resolve({
+          port: (server.address() as AddressInfo).port,
+          seenAcceptEncoding,
+          close: () => new Promise<void>((done) => server.close(() => done())),
+        })
+      })
+    })
+  }
+}
+import { startEncodingServer } from encodingServer
+
+describe('nodePinnedFetch content-encoding negotiation (spec/core/media.md, "Fetching requires a screened endpoint and finishing requires complete bounded bytes")', () => {
+  it("asks for identity encoding so a gzip-capable server returns bytes this transport can hand back verbatim, and preserves a caller-set accept-encoding", async () => {
+    const plain = "hello media bytes ".repeat(50)
+    const server = await startEncodingServer(plain)
+    const lookup: PinnedLookupFetchParams["lookup"] = ((_hostname: string, options: unknown, callback: (err: NodeJS.ErrnoException | null, address: string | Array<{ address: string; family: number }>, family?: number) => void) => {
+      if (typeof options === "object" && options !== null && (options as { all?: boolean }).all) {
+        callback(null, [{ address: "127.0.0.1", family: 4 }])
+      } else {
+        callback(null, "127.0.0.1", 4)
+      }
+    }) as PinnedLookupFetchParams["lookup"]
+    try {
+      const response = await nodePinnedFetchPromise({
+        url: new URL(`http://127.0.0.1:${server.port}/note.txt`),
+        init: { method: "GET" },
+        lookup,
+        addresses: ["127.0.0.1"],
+      })
+      assert.strictEqual(await response.text(), plain)
+
+      const explicit = await nodePinnedFetchPromise({
+        url: new URL(`http://127.0.0.1:${server.port}/note.txt`),
+        init: { method: "GET", headers: { "accept-encoding": "gzip" } },
+        lookup,
+        addresses: ["127.0.0.1"],
+      })
+      assert.strictEqual(explicit.headers.get("content-encoding"), "gzip")
+      await explicit.body?.cancel()
+    } finally {
+      await server.close()
+    }
+    assert.deepStrictEqual(server.seenAcceptEncoding, ["identity", "gzip"])
+  })
+})

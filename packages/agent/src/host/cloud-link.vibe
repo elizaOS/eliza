@@ -1,7 +1,7 @@
 // spec/agent/models/binding.md, "Plugins reach the cloud only through the cloud service of a cloud backend, and a managed Google change needs the owner's consent"
 import type { Service } from "@elizaos/core"
 
-export type GoogleChange = "gmail_change" | "calendar_edit" | "read"
+export type GoogleChange = "gmail_change" | "calendar_edit" | "drive_change" | "read"
 
 export type GoogleAdmission =
   | { readonly kind: "admitted" }
@@ -13,6 +13,7 @@ export interface CloudLinkRequest {
   readonly body?: unknown
   readonly idempotencyKey?: string
   readonly ifMatch?: string
+  readonly range?: string
   readonly signal?: AbortSignal
 }
 

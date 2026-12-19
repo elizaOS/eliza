@@ -163,7 +163,7 @@ function createSession(): Session {
     listDevices: () => Promise.resolve([]),
     sendProvisionEnvelope: () => pauseCall<readonly SignalDevice[]>("companionLink", currentAuth(session).companionOp.id),
     unlinkDevice: () => pauseCall<readonly SignalDevice[]>("unlinkDevice", currentAuth(session).unlinkOp.id),
-    submitSvr2Pin: () => pauseCall<SignalAuthResult>("migratePin"),
+    submitSvr2Pin: (_pin, _phone) => pauseCall<SignalAuthResult>("migratePin"),
     startTransferSession: () => pauseCall<SignalTransferStartResult>("transferStart"),
     applyTransfer: () => pauseCall<SignalAuthResult>("transferApply"),
     abortTransfer: () => Promise.resolve(),

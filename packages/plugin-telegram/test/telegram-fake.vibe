@@ -164,6 +164,7 @@ module fake {
     holdNextPhoto(): { readonly started: Promise<void>; finish(): void }
     holdNextMedia(): { readonly started: Promise<void>; finish(): void }
     holdNextProfile(): { readonly started: Promise<void>; finish(): void }
+    holdNextDifference(): { readonly started: Promise<void>; finish(): void }
     setPhoto(chat: string, revision: number, bytes: Uint8Array): void
     setBio(chat: string, about: string): void
     setCanViewParticipants(chat: string, allowed: boolean): void
@@ -322,6 +323,7 @@ module fake {
     let heldPhoto: typeof heldList
     const heldMedia: Array<NonNullable<typeof heldList>> = []
     let heldProfile: typeof heldList
+    let heldDifference: typeof heldList
     const freshRef = new TextEncoder().encode("fresh-ref")
     const staleRef = new TextEncoder().encode("stale-ref")
 
@@ -614,6 +616,12 @@ module fake {
         case "updates.getState":
           return state()
         case "updates.getDifference": {
+          if (heldDifference !== undefined) {
+            const held = heldDifference
+            heldDifference = undefined
+            held.started()
+            await held.finished
+          }
           const missed = log.filter((entry) => entry.pts > request.pts)
           if (missed.length === 0) return { _: "updates.differenceEmpty", date: now(), seq: 0 }
           return {
@@ -1154,6 +1162,7 @@ module fake {
       holdNextPhoto() { return createHold((gate) => { heldPhoto = gate }) },
       holdNextMedia() { return createHold((gate) => { if (gate !== undefined) heldMedia.push(gate) }) },
       holdNextProfile() { return createHold((gate) => { heldProfile = gate }) },
+      holdNextDifference() { return createHold((gate) => { heldDifference = gate }) },
       refuseNextHistory(chat) { refusedHistory = chat },
       holdNextHistory(chat) { return createHold((gate) => { heldHistory = gate === undefined ? undefined : { chat, ...gate } }) },
       setPhoto(chat, revision, bytes) { photoHistory.set(chat, [{ revision, bytes }]) },

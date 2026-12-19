@@ -146,6 +146,7 @@ function ComponentTree({ index }: { index: ComponentIndex }) {
         const meta = c.model ? specLabel(c.model.spec).split("/").pop() : "";
         return (
           <button key={c.id} type="button" aria-current={active || undefined}
+            data-story='spec/components.md, "Story: Inspect a component and its stories"' data-quint="chooseComponent"
             style={{ paddingLeft: 8 + depth * 12 }}
             onClick={() => openComponent(c.id)}
             className={cn(focusRing, "flex items-center justify-between gap-2 rounded-md py-1 pr-2 text-left text-xs hover:bg-accent",
@@ -161,6 +162,7 @@ function ComponentTree({ index }: { index: ComponentIndex }) {
         const meta = parts > 0 ? `${parts}p` : String(c.stories.length);
         return (
           <button key={c.id} type="button" aria-current={active || undefined}
+            data-story='spec/components.md, "Story: Inspect a component and its stories"' data-quint="chooseComponent"
             onClick={() => openComponent(c.id)}
             className={cn(focusRing, "flex items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-accent",
               active ? "bg-accent font-medium text-primary" : "text-foreground")}>

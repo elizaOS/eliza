@@ -319,10 +319,6 @@ export default withWorkspaceBarrels(defineConfig(
     files: ["packages/core/src/memory.vibe", "packages/core/src/messaging/interaction-profiles.vibe", "packages/core/src/messaging/task-events.vibe", "packages/core/src/messaging/task-widgets.vibe", "packages/core/src/runtime/context-registry.vibe", "packages/core/src/runtime/model-dispatch.vibe", "packages/core/src/runtime/room-handler-queue.vibe", "packages/core/src/runtime/run-terminal-owner.vibe", "packages/core/src/security/pii-pseudonymizer.vibe", "packages/core/src/security/pii-scrub-seam.vibe", "packages/core/src/types/provider-integrations.vibe", "packages/core/src/utils/unicode.vibe"],
     rules: { "@typescript-eslint/no-unused-vars": ["error", { ...coreUnused, varsIgnorePattern: "^(?:_|ContextRegistryError$|ElizaError$|Foreign$|PiiScrubFabricationError$)" }] },
   },
-  {
-    files: ["packages/core/src/catalog/loader.vibe"],
-    rules: { "no-warning-comments": ["error", { terms: ["todo", "fixme", "deprecated"], location: "anywhere" }] },
-  },
   // React belongs to interfaces: the tools apart from Studio's page, the owners apart from cloud-worker's pages, and schemas, contracts, drivers and the shell everywhere, do without it.
   {
     files: ["vibestack/**", "packages/{core,core-node,cloud,cloud-worker,agent,agent-host,os,os-bridges}/**", "**/*.{schema,contract}.ts", "**/test/drivers/**", "**/*.vibe"],
@@ -459,6 +455,8 @@ if (import.meta.main) {
       "packages/plugin-calendar-client",
       "packages/plugin-clock",
       "packages/plugin-clock-client",
+      "packages/plugin-drive",
+      "packages/plugin-drive-client",
       "packages/plugin-files",
       "packages/plugin-files-client",
       "packages/plugin-inbox",
@@ -481,6 +479,7 @@ if (import.meta.main) {
       "packages/plugin-blocker",
       "packages/plugin-coding-tools",
       "packages/plugin-computeruse",
+      "packages/plugin-decision-models",
       "packages/plugin-discord",
       "packages/plugin-elizacloud",
       "packages/plugin-embeddings",
@@ -590,7 +589,7 @@ if (import.meta.main) {
     }
   }
 
-  async function overlap([vibe, ...typed]) {
+  async function overlap([vibe, ...typed], typedWorkers) {
     const active = new Set()
     const held = []
     let stoppingGroups
@@ -658,8 +657,6 @@ if (import.meta.main) {
     }
     for (const signal of signals) process.on(signal, interrupt)
     try {
-      const memGb = process.availableMemory() / (1024 ** 3)
-      const typedWorkers = Math.max(1, Math.min(typed.length, availableParallelism() - 1, memGb >= 12 ? 3 : 2))
       const first = run(vibe, false)
       const rest = runPool(typed, typedWorkers)
       const firstResult = await first
@@ -681,8 +678,10 @@ if (import.meta.main) {
     }
   }
 
+  const workerBytes = 4 * 1024 ** 3
+  const workers = Math.min(4, availableParallelism(), Math.floor(process.availableMemory() / workerBytes))
   const parallel = extra.length === 0 && process.env.npm_lifecycle_event === "lint:js"
-    && process.platform !== "win32" && availableParallelism() > 1 && process.availableMemory() >= 6 * 1024 ** 3
+    && process.platform !== "win32" && workers > 1
 
-  process.exitCode = parallel ? await overlap(passes) : serial()
+  process.exitCode = parallel ? await overlap(passes, workers - 1) : serial()
 }

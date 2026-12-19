@@ -79,7 +79,7 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
   const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
   try promise(() => writeFiles(dir.path, {
     ...baseWorkerFiles(
-      'import "./protocol.js"\nimport "cjs-dep"\nimport "exports-dep/internal/tool"\nimport "exports-dep/legacy.cjs"\n',
+      'import "./protocol.js"\nimport "cjs-dep"\nimport "exports-dep/internal/tool"\nimport "exports-dep/cjs-entry.cjs"\n',
       'export const g = (neverCalled: boolean) => neverCalled ? require("esm-ignored-require") : 1\n',
     ),
     "node_modules/cjs-dep/package.json": JSON.stringify({ name: "cjs-dep", version: "1.2.0", main: "./index.js" }),
@@ -102,7 +102,7 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
       },
     }),
     "node_modules/exports-dep/dist/overlap/.js": "export const bad = 0\n",
-    "node_modules/exports-dep/dist/cjs/legacy.cjs": 'module.exports = require("cjs-leaf")\n',
+    "node_modules/exports-dep/dist/cjs/cjs-entry.cjs": 'module.exports = require("cjs-leaf")\n',
     "node_modules/exports-dep/dist/internal/tool/tool.js": "export const tool = true\n",
   }))
   const closure = try workerArtifactClosure(dir.path)
@@ -145,7 +145,7 @@ it.live('Closure traces CommonJS .js require graphs and specific exports pattern
   try Effect.try(() => assert.deepStrictEqual(
     {
       hasCjsHelper: paths.includes("node_modules/cjs-dep/lib/helper.js"),
-      hasCjsInModulePkg: paths.includes("node_modules/exports-dep/dist/cjs/legacy.cjs"),
+      hasCjsInModulePkg: paths.includes("node_modules/exports-dep/dist/cjs/cjs-entry.cjs"),
       cjsLeafVersion: closure.dependencies["cjs-leaf"],
       cjsOptionalVersion: closure.dependencies["cjs-optional"],
       hasSpecificExport: paths.includes("node_modules/exports-dep/dist/internal/tool/tool.js"),

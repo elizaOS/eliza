@@ -306,7 +306,7 @@ function parseScratchOutcome(line: string): ScratchOutcome {
 export const SCRATCH_SLOT = "pre-apply-payload-scratch-v1";
 export const SCRATCH_KEPT = "keep these bytes";
 const SCRATCH_HELD_PAYLOAD = `${"b".repeat(64)}.payload`;
-const SCRATCH_PROTECTED = ["payload-legacy.partial", SCRATCH_HELD_PAYLOAD, `${"b".repeat(64)}.zip`];
+const SCRATCH_PROTECTED = ["payload-untracked.partial", SCRATCH_HELD_PAYLOAD, `${"b".repeat(64)}.zip`];
 const SCRATCH_FAULTS: readonly (readonly [string, number])[] = [
   [`mkdir:${SCRATCH_SLOT}`, 28],
   ["open:owner", 28],
@@ -327,20 +327,20 @@ function scratchTrace(classpath: string, work: string) {
   const interruptions: ScratchFailure[] = ["write", "fsync"].map((operation) =>
     ({ operation, ...parseScratchOutcome(replay(fresh(work, `interrupt-${operation}`), `interrupt:${operation}`)) }));
   const owned = fresh(work, "owned");
-  const legacy = fresh(work, "legacy");
+  const untracked = fresh(work, "untracked");
   const slot = path.join(owned, SCRATCH_SLOT);
   for (const name of SCRATCH_PROTECTED) writeFileSync(path.join(owned, name), SCRATCH_KEPT);
   mkdirSync(slot);
   const crashes = [0, 1].map(() => {
     replay(owned, "cut", 73);
-    replay(legacy, "legacy-cut", 73);
+    replay(untracked, "untracked-cut", 73);
     return {
       slot: readdirSync(slot).sort(),
       partialBytes: statSync(path.join(slot, "payload.partial")).size,
       published: existsSync(path.join(owned, "candidate.payload")),
     };
   });
-  const legacyPartials = readdirSync(legacy).filter((name) => /^payload-.*\.partial$/.test(name)).length;
+  const untrackedPartials = readdirSync(untracked).filter((name) => /^payload-.*\.partial$/.test(name)).length;
   const publish = { said: replay(owned, "publish"), slot: readdirSync(slot), bytes: statSync(path.join(owned, "candidate.payload")).size };
   const unknownSlot = path.join(fresh(work, "unknown"), SCRATCH_SLOT);
   const unknownPartial = path.join(unknownSlot, "payload.partial");
@@ -363,7 +363,7 @@ function scratchTrace(classpath: string, work: string) {
     faults,
     interruptions,
     crashes,
-    legacyPartials,
+    untrackedPartials,
     publish,
     refusals: [unowned, linked, unrelated],
     dangling: danglingFinal,

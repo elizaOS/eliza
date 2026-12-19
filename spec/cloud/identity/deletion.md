@@ -3,10 +3,7 @@
 An account is deleted only by the operator, through `elizaos-cloud account
 delete --user <user> --confirmed-with-owner`, after the operator has confirmed the request with the person
 (no app has a deletion route; the person asks support). There is no recovery
-window and no cancel. Sources are develop
-`lib/services/account-deletion-saga.ts`,
-`db/repositories/account-deletion-requests.ts` and the Quint models
-`AccountDeletionOrder` and `AccountDeletionPhase`, reduced to three steps.
+window and no cancel.
 
 One machine instance is one deletion request row, keyed by the user. The
 request fences the account; a sweep then runs the steps in order: cancel
@@ -94,9 +91,9 @@ revoking Google is a `GoogleGrant` per connection. The shell derives each
 provider key from the request, the step, the connection and a call number.
 Before sending, the shell records the exact Stripe subscription and its
 customer or the exact Google connection and its storage format. Stripe
-lookup and retry use that recorded subscription. An unresolved older receipt
+lookup and retry use that recorded subscription. An unresolved receipt
 holding only an organization id needs operator diagnosis because it does
-not identify what was sent. A completed older receipt can finish its step.
+not identify what was sent. A completed receipt can finish its step.
 Claiming, sending, a reply, a lost sender and a lookup are those of
 `shared/dispatchOnce`, so each call reaches the provider at most once and an
 unknown outcome is settled only by a lookup.
@@ -152,7 +149,7 @@ revoked. Before a step finishes, the shell confirms that no owned checkout
 or its linked subscription can still charge.
 After a connection is revoked, the shell erases its sealed tokens in the
 same transaction. If another connection remains, it starts with a fresh
-budget. The shell checks both server and legacy Worker token
+budget. The shell checks both server and direct Worker token
 custody with their original keys and OAuth client configuration. A missing
 required credential leaves the cleanup unresolved and preserves the sealed
 record for recovery.
@@ -217,8 +214,7 @@ recipient digest. Provider usage and previous ordinary billing keep their audit 
 
 
 Erasure needs a settled billing result. The same check
-applies to a retained deletion that had already advanced under an earlier
-version. Unresolved billing keeps its recorded phase and receipts.
+applies to a retained deletion that has already advanced. Unresolved billing keeps its recorded phase and receipts.
 In the erasing transaction the shell applies `erase` of `identity/accounts`
 to the account (identities and referral code removed, user and organization
 ids kept) and deletes the person's personal data and sealed secrets: device

@@ -28,9 +28,68 @@ with the reason.
 | `tests` | the package's [tests](AGENTS.md#tests) pass, each cites a story or rule the spec has and reaches past `gen/`, and its drivers import `gen/` as types only | a stage above failed |
 | `traces` | the application, through its drivers, `driver:` programs and recorded traces, agrees with the spec ([Conformance](#conformance)) | a stage above failed |
 | `explore` | Bombadil explores the package's page, served by its `start` or `dev` script, and the properties of `test/bombadil.ts`, or Bombadil's defaults, hold in every state it reaches ([Exploring the page](#exploring-the-page)) | a stage above failed; a `-` line on a platform Bombadil has no executable for |
+| `prototype` | Studio notes are resolved and [story links](#story-links) match controls to the model, source and journeys | no notes, prototype pages or bindings |
 | `review` | every story, rule and contract changed since `spec/lock.json` was recorded; without sign-off a check that passes everything else records it ([Review](#review)) | never |
 
 Types and proofs start once every model is valid, and run while the simulations do; they are reported only if every simulation passed, and otherwise finish unreported before the check returns. Tests, traces and explore wait for all three.
+
+### Story links
+
+One story has one address, the project-relative spec path and its exact `##`
+heading. A project with a custom spec directory uses that directory. Put the
+address in the prototype and the rendered interface, including HTML served by
+Rust or Python. In JSX, use a literal or a string literal in braces. For a
+control, `data-quint` names a definition introduced in a rule of that story.
+
+```html
+<button data-story='spec/index.md, "Story: Check out"' data-quint="submit">Submit order</button>
+```
+
+Each HTML page under `prototype/` needs at least one real element with
+`data-story`. Comments, script text, metadata, hidden inputs, literal
+`display: none` and statically disabled JSX branches do not count. When a
+story has both a prototype and a rendered interface, the two must link the
+same set of Quint actions. A cited JSX interface or configured exploration
+page needs a matching control. Studio opens the linked story from a prototype and shows
+the prototype on the story card. Stories in a specs-only owner can use the markup before a shell
+exists. Owners implementing that story need a source citation and an active
+journey. Keep prototype notes until their edits have been applied. Pending
+notes and broken bindings block review recording.
+
+Use `// spec/index.md, "Story: Check out"` in TypeScript, VibeLang or Rust,
+and `# spec/index.md, "Story: Check out"` in Python. The exact `###` heading
+also works. If several stories use the same rule heading, qualify it with the
+story title and ` / `, as in `spec/index.md, "Story: Check out / Payment is bounded"`.
+A test title can carry a citation. A string literal used as sample data cannot.
+Keep shared headers for journeys that really share a requirement. Place other
+citations immediately before or inside their own test.
+
+Run `pnpm qa trace --json` to inspect the graph, or filter its
+output with `--story`. The full project is validated even for filtered output.
+`qa trace` also checks source and test links on stories without markup. A story
+with neither link appears separately. Inspect it against the product scope.
+Each implemented story needs both links. `pnpm check --only prototype` runs the markup
+checks after model generation. A full `check` also runs the configured proof,
+replay, type, test and exploration stages.
+
+A successful trace validates links. Its `summary.passing` counts linked
+stories with a current automated pass. Read `stories[].qa` for the status,
+reason, fingerprint and, when available, the receipt's time, result, branch
+and manual flag. `cached` means the automated pass matches this fingerprint.
+For `new`, `stale` or `failed` run `qa run --changed` and trace again.
+For `uncovered` inspect the missing journey. Trace uses the same branch
+fallback as the planner and reads inputs without changing the cache. A
+malformed result cannot certify a story.
+
+Each linked test must run. A skipped row of a linked table or parameterized
+test leaves the story without a pass even if another row succeeds. Read the
+case name in the failure and run it in the environment it needs. If a runner
+cannot resolve a computed Vitest setup path or pytest plugin, QA reruns
+the affected journeys. Use literal paths inside the project and assign
+`pytest_plugins` directly to a list of module names. If Cargo reports an
+ambiguous module, give each source its own module name and link the journey
+to a single test target. Rerun `qa run --changed` and confirm the pass
+with `qa trace --json`.
 
 ## Writing a spec
 

@@ -95,4 +95,7 @@ export const migrations: readonly Migration[] = [
   );` },
   { kind: "Additive", sql: `ALTER TABLE device_enrollment ADD COLUMN incarnation uuid;
   UPDATE device_enrollment SET incarnation = gen_random_uuid() WHERE state->'enrollment'->>'tag' = 'Enrolled';` },
+  { kind: "Additive", sql: `ALTER TABLE device_enrollment ADD COLUMN owner_controls jsonb NOT NULL DEFAULT '[]'::jsonb
+    CHECK (jsonb_typeof(owner_controls) = 'array' AND jsonb_array_length(owner_controls) <= 2
+      AND (incarnation IS NOT NULL OR owner_controls = '[]'::jsonb));` },
 ]
