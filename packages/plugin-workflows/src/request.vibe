@@ -20,8 +20,8 @@ function withoutFiller(value: string): string {
 }
 
 export function namedInWords(name: string, words: string): boolean {
-  const said = new Set(spokenName(words).split(" "))
-  const named = withoutFiller(spokenName(name)).split(" ").filter((word) => word !== "")
+  const said = new Set(spokenName(foldLatinMarks(words)).split(" "))
+  const named = withoutFiller(spokenName(foldLatinMarks(name))).split(" ").filter((word) => word !== "")
   return named.length > 0 && named.every((word) => said.has(word))
 }
 

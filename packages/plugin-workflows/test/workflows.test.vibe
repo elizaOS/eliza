@@ -5,6 +5,7 @@ import { TestClock } from "effect/testing"
 import { activityLabel, turnReadsFirst, getScheduledTask, parseLaunch, promptTriggersServiceType, scheduledTasksServiceType, startAgent, type SavedTrigger, type ScheduledTasksApi, type TriggerDraft } from "@elizaos/agent-host"
 import { assertModelOutputComplete, ChannelType, computeNextCronRunAtMs, ContextRegistry, MODEL_USAGE_RESULT, Service, stringToUuid, type ActionResult, type Content, type IAgentRuntime, type JsonObject, type Memory, type Provider, type Room, type ServiceClass, type UUID } from "@elizaos/core"
 import { activeWorkflowsProvider, workflowAction, workflowInstances, workflowsContext, workflowStatusProvider } from "../src/agent.vibe"
+import { namedInWords } from "../src/request.vibe"
 import {
   compactStepOutput, digestZoneNote, keyValueIntentBackend, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice, revalidateWorkflowResultNotice, workflowApprovalNoticeIdentity, workflowResultNoticeIdentity, workflowApprovalProposalId, workflowNoticeReads, resolvePhoneCalendarRange, workflowClient, workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, validatePhoneWorkflowSpec, workflowRecovery, workflowSha, WorkflowLifecycleRejected, type PhoneWorkflowSpec, type WorkflowClient, type WorkflowRequest, type WorkflowRun, digestInbox, hostedDigestProtocol, missedRunNowOffers, DIGEST_MISSED_TEXT, workflowHttpError,
   DraftWords, WorkflowDefinitions, WorkflowRows, WorkflowsBuilder, WorkflowsDraftDevice, WorkflowsList, WorkflowsScreenHost,
@@ -2278,5 +2279,19 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     genericList: [false, [], true, true],
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
+  }))
+})
+
+it.effect(`Owner words name an accented workflow without its accents (spec/workflow/lifecycle.md, "A remove or rename acts only on what the owner's own words name")`, effect () => {
+  try check(() => assert.deepStrictEqual({
+    unaccentedWords: namedInWords("Café brief", "remove Cafe brief"),
+    accentedWords: namedInWords("Cafe brief", "remove Café brief"),
+    partialWords: namedInWords("Café brief", "remove Cafe"),
+    otherWords: namedInWords("Café brief", "remove Tea brief"),
+  }, {
+    unaccentedWords: true,
+    accentedWords: true,
+    partialWords: false,
+    otherWords: false,
   }))
 })
