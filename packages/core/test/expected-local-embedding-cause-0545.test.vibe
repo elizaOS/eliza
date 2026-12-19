@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isExpectedLocalEmbeddingUnavailability } from "../src/utils/expected-local-embedding-unavailability.vibe"
+
+it("hears an expected local embedding outage through the error that wraps it", () => {
+  const outage = { code: "LOCAL_INFERENCE_UNAVAILABLE", modelType: "TEXT_EMBEDDING", reason: "backend_unavailable" }
+  assert.strictEqual(isExpectedLocalEmbeddingUnavailability(outage), true)
+  assert.strictEqual(isExpectedLocalEmbeddingUnavailability({ cause: outage }), true)
+  assert.strictEqual(isExpectedLocalEmbeddingUnavailability(new Error("wrap", { cause: outage })), true)
+  assert.strictEqual(isExpectedLocalEmbeddingUnavailability({ cause: { ...outage, reason: "boom" } }), false)
+  const cyclic: { cause?: unknown } = {}
+  cyclic.cause = cyclic
+  assert.strictEqual(isExpectedLocalEmbeddingUnavailability(cyclic), false)
+})
