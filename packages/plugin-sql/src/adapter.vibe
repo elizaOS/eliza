@@ -1767,10 +1767,12 @@ module node {
         }
         if (query.order === "newest") items.reverse()
         const offset = query.offset ?? 0
+        const hasMore = query.limit !== undefined && items.length > offset + query.limit
         results.push({
           channel: query.channel,
           agentId: query.agentId,
           requests: items.slice(offset, query.limit === undefined ? undefined : offset + query.limit),
+          ...(query.limit === undefined ? {} : { pageInfo: { limit: query.limit, offset, hasMore, nextOffset: hasMore ? offset + query.limit : null } }),
         })
       }
       return results
@@ -1788,10 +1790,12 @@ module node {
         const items = this.filterVisible(res.rows).map((r) => ({ ...r, createdAt: new Date(r.createdAt) }))
         if (query.order === "newest") items.reverse()
         const offset = query.offset ?? 0
+        const hasMore = query.limit !== undefined && items.length > offset + query.limit
         results.push({
           channel: query.channel,
           agentId: query.agentId,
           entries: items.slice(offset, query.limit === undefined ? undefined : offset + query.limit),
+          ...(query.limit === undefined ? {} : { pageInfo: { limit: query.limit, offset, hasMore, nextOffset: hasMore ? offset + query.limit : null } }),
         })
       }
       return results

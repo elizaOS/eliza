@@ -4498,6 +4498,26 @@ it.live("Pair a sender and approve an action across a restart (spec/core/pairing
       pending: (try host(() => pairing.listPendingRequests(channel))).map((request) => request.senderId).sort(),
     }
     const retried = (try host(() => pairing.approveCode({ channel, code: codes.bob })))?.senderId
+    // spec/core/pairing/grants.md, "Story: Receive the actual stored grant identity"
+    const pageChannel = "discord"
+    for (const senderId of ["p1", "p2", "p3"]) {
+      try host(() => pairing.addToAllowlist(pageChannel, senderId))
+    }
+    const allowPage1 = try host(() => pairing.getAllowlistPage(pageChannel, { limit: 2, offset: 0 }))
+    const allowPage2 = try host(() => pairing.getAllowlistPage(pageChannel, { limit: 2, offset: 2 }))
+    for (const senderId of ["p4", "p5", "p6"]) {
+      try host(() => pairing.upsertRequest({ channel: pageChannel, senderId }))
+    }
+    const pendingPage1 = try host(() => pairing.listPendingRequestsPage(pageChannel, { limit: 2, offset: 0 }))
+    const pendingPage2 = try host(() => pairing.listPendingRequestsPage(pageChannel, { limit: 2, offset: 2 }))
+    const pages = {
+      allowFirst: [allowPage1.items.length, allowPage1.hasMore, allowPage1.nextOffset],
+      allowSecond: [allowPage2.items.length, allowPage2.hasMore, allowPage2.nextOffset],
+      allowSeen: [...allowPage1.items, ...allowPage2.items].map((entry) => entry.senderId).sort(),
+      pendingFirst: [pendingPage1.items.length, pendingPage1.hasMore, pendingPage1.nextOffset],
+      pendingSecond: [pendingPage2.items.length, pendingPage2.hasMore, pendingPage2.nextOffset],
+      pendingSeen: [...pendingPage1.items, ...pendingPage2.items].map((request) => request.senderId).sort(),
+    }
     const grants = {
       same: both[0]?.allowlistEntry.id === both[1]?.allowlistEntry.id && JSON.stringify(both[0]) === JSON.stringify(both[1]),
       grantId: both[0]?.allowlistEntry.id,
@@ -4509,6 +4529,7 @@ it.live("Pair a sender and approve an action across a restart (spec/core/pairing
       retried,
       allowed: try host(() => isInAllowlist(runtime, channel, "bob")),
       pending: (try host(() => pairing.listPendingRequests(channel))).map((request) => request.senderId),
+      pages,
     }
 
     // spec/core/approvals.md, "Persisting a request precedes publishing its in-memory callback"; spec/core/approvalService.md, "Successful registrations retain one name and failed registrations retain none"
@@ -4668,6 +4689,14 @@ it.live("Pair a sender and approve an action across a restart (spec/core/pairing
       retried: "bob",
       allowed: true,
       pending: ["carol"],
+      pages: {
+        allowFirst: [2, true, 2],
+        allowSecond: [1, false, null],
+        allowSeen: ["p1", "p2", "p3"],
+        pendingFirst: [2, true, 2],
+        pendingSecond: [1, false, null],
+        pendingSeen: ["p4", "p5", "p6"],
+      },
     },
     claiming: {
       unpublished: 0,
