@@ -205,3 +205,33 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Match no to-do by punctuation alone (spec/assistant/todos.md, "A change by text applies only when exactly one item matches")`, effect () => {
+  const runtime = makeRuntime("owner-punctuation")
+  const service = new TodosService(runtime)
+  void service
+  const msg = (n: number, text: string): Memory => ({
+    id: `00000000-0000-0000-0000-0000000007${String(n).padStart(2, "0")}` as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text },
+  })
+  try tryPromise(async () => {
+    const created = await todosAction.handler(runtime, msg(30, "add marks"), undefined, {
+      parameters: { action: "create", content: "!!!" },
+    })
+    assert.isTrue(created?.success)
+    const wrong = await todosAction.handler(runtime, msg(31, "delete marks"), undefined, {
+      parameters: { action: "delete", target: "???" },
+    })
+    assert.isFalse(wrong?.success)
+    const listed = await todosAction.handler(runtime, msg(32, "list"), undefined, {
+      parameters: { action: "list_todos" },
+    })
+    assert.include(listed?.text ?? "", "!!! (t-1)")
+    const exact = await todosAction.handler(runtime, msg(33, "delete exact"), undefined, {
+      parameters: { action: "delete", target: "!!!" },
+    })
+    assert.isTrue(exact?.success)
+  })
+})
