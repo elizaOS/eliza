@@ -41,18 +41,8 @@ export interface IMessageAccountConfig {
   groups?: Record<string, IMessageGroupConfig>
 }
 
-export interface IMessageMultiAccountConfig {
-  enabled?: boolean
-  dbPath?: string
-  service?: "iMessage" | "SMS"
-  region?: string
-  dmPolicy?: "open" | "allowlist" | "pairing" | "disabled"
-  groupPolicy?: "open" | "allowlist" | "disabled"
-  includeAttachments?: boolean
-  mediaMaxMb?: number
-  textChunkLimit?: number
+export interface IMessageMultiAccountConfig extends IMessageAccountConfig {
   accounts?: Record<string, IMessageAccountConfig>
-  groups?: Record<string, IMessageGroupConfig>
 }
 
 export type IMessageConfig = {
@@ -102,15 +92,26 @@ export function normalizeAccountId(accountId?: string | null): string {
 export function getMultiAccountConfig(runtime: IAgentRuntime): IMessageMultiAccountConfig {
   const raw = runtime.character?.settings?.imessage as IMessageMultiAccountConfig | undefined
   return {
+    name: raw?.name,
+    capabilities: raw?.capabilities,
+    configWrites: raw?.configWrites,
     enabled: raw?.enabled,
     dbPath: raw?.dbPath,
     service: raw?.service,
     region: raw?.region,
+    allowFrom: raw?.allowFrom,
+    groupAllowFrom: raw?.groupAllowFrom,
     dmPolicy: raw?.dmPolicy,
     groupPolicy: raw?.groupPolicy,
     includeAttachments: raw?.includeAttachments,
+    historyLimit: raw?.historyLimit,
+    dmHistoryLimit: raw?.dmHistoryLimit,
     mediaMaxMb: raw?.mediaMaxMb,
     textChunkLimit: raw?.textChunkLimit,
+    chunkMode: raw?.chunkMode,
+    blockStreaming: raw?.blockStreaming,
+    reactionNotifications: raw?.reactionNotifications,
+    reactionAllowlist: raw?.reactionAllowlist,
     accounts: raw?.accounts,
     groups: raw?.groups,
   }
