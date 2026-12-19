@@ -49,9 +49,16 @@ export function flattenTrajectoryMessages(
       }
       const record = message as { role?: unknown; content?: unknown }
       const role = typeof record.role === "string" ? record.role : "message"
-      const content = typeof record.content === "string"
-        ? record.content
-        : JSON.stringify(record.content ?? null)
+      let content: string
+      if (typeof record.content === "string") {
+        content = record.content
+      } else {
+        try {
+          content = JSON.stringify(record.content ?? null) ?? "null"
+        } catch {
+          content = "[unserializable content]"
+        }
+      }
       return `${role}:\n${content}`
     })
     .join("\n\n")
