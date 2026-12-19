@@ -1,0 +1,31 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  MAX_RESTORABLE_AGENT_BACKUP_BYTES,
+  resolveRetainableAgentBackupBytesOrThrow,
+} from "../src/agent-backup-limits.vibe"
+
+describe("resolveRetainableAgentBackupBytesOrThrow", () => {
+  it("treats a blank override as no override", () => {
+    assert.strictEqual(
+      resolveRetainableAgentBackupBytesOrThrow(undefined),
+      MAX_RESTORABLE_AGENT_BACKUP_BYTES,
+    )
+    assert.strictEqual(
+      resolveRetainableAgentBackupBytesOrThrow(""),
+      MAX_RESTORABLE_AGENT_BACKUP_BYTES,
+    )
+    assert.strictEqual(
+      resolveRetainableAgentBackupBytesOrThrow("   "),
+      MAX_RESTORABLE_AGENT_BACKUP_BYTES,
+    )
+    assert.strictEqual(resolveRetainableAgentBackupBytesOrThrow("1024"), 1024)
+    let refused = false
+    try {
+      resolveRetainableAgentBackupBytesOrThrow("0")
+    } catch {
+      refused = true
+    }
+    assert.strictEqual(refused, true)
+  })
+})
