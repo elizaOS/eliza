@@ -120,20 +120,34 @@ module node {
   }
 
   function target(exportsField: unknown, subpath: string, mode: ModuleMode): string | undefined {
-    const pick = (value: unknown): string | undefined => {
+    // A null target blocks the subpath for the matching condition (Node
+    // refuses the load); it must not fall through to a later condition such
+    // as "default". Null entries inside an array are skipped, as in Node.
+    const pick = (value: unknown): string | null | undefined => {
+      if (value === null) return null
       if (typeof value === "string") return value
-      if (Array.isArray(value)) return value.map(pick).find((found) => found !== undefined)
-      if (typeof value === "object" && value !== null) for (const [condition, candidate] of Object.entries(value)) if (conditions[mode].has(condition)) {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          const found = pick(item)
+          if (typeof found === "string") return found
+        }
+        return undefined
+      }
+      if (typeof value === "object") for (const [condition, candidate] of Object.entries(value)) if (conditions[mode].has(condition)) {
         const found = pick(candidate)
         if (found !== undefined) return found
       }
       return undefined
     }
-    if (typeof exportsField === "string" || Array.isArray(exportsField)) return subpath === "." ? pick(exportsField) : undefined
+    const picked = (value: unknown): string | undefined => {
+      const found = pick(value)
+      return typeof found === "string" ? found : undefined
+    }
+    if (typeof exportsField === "string" || Array.isArray(exportsField)) return subpath === "." ? picked(exportsField) : undefined
     if (typeof exportsField !== "object" || exportsField === null) return undefined
     const keys = Object.keys(exportsField)
-    if (keys.every((key) => !key.startsWith("."))) return subpath === "." ? pick(exportsField) : undefined
-    if (subpath in exportsField) return pick(Reflect.get(exportsField, subpath))
+    if (keys.every((key) => !key.startsWith("."))) return subpath === "." ? picked(exportsField) : undefined
+    if (subpath in exportsField) return picked(Reflect.get(exportsField, subpath))
     const patternKeys = keys
       .filter((key) => key.includes("*"))
       .sort((left, right) => right.indexOf("*") - left.indexOf("*") || right.length - left.length)
@@ -142,7 +156,7 @@ module node {
       const prefix = key.slice(0, star)
       const suffix = key.slice(star + 1)
       if (subpath.length < prefix.length + suffix.length || !subpath.startsWith(prefix) || !subpath.endsWith(suffix)) continue
-      const found = pick(Reflect.get(exportsField, key))
+      const found = picked(Reflect.get(exportsField, key))
       return found?.replaceAll("*", subpath.slice(prefix.length, subpath.length - suffix.length))
     }
     return undefined
