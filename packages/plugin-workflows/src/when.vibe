@@ -50,8 +50,9 @@ export function instantWords(at: number, timeZone: string): string {
 }
 
 export function dayWords(day: string): string {
-  const at = Date.parse(`${day}T12:00:00Z`)
-  return Number.isFinite(at) ? formatted(at, "UTC", { weekday: "short", month: "short", day: "numeric" }) ?? day : day
+  const visible = day.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}]/gu, "")
+  const at = Date.parse(`${visible}T12:00:00Z`)
+  return Number.isFinite(at) ? formatted(at, "UTC", { weekday: "short", month: "short", day: "numeric" }) ?? visible : visible
 }
 
 function following(nextCron: NextCron, expression: string, after: number, timeZone: string, before = Number.POSITIVE_INFINITY): number | undefined {
