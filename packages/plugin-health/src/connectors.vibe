@@ -390,7 +390,8 @@ export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown)
       const span = makeSpan(fromMs, untilMs)
       if (span === undefined) continue
       const sourceId = googleFitSourceId(point.originDataSourceId ?? datasetSource)
-      const dataType = (point.dataTypeName ?? datasetSource ?? "").toLowerCase()
+      const namedType = point.dataTypeName !== undefined && point.dataTypeName.trim() !== "" ? point.dataTypeName : datasetSource
+      const dataType = (namedType ?? "").toLowerCase()
       if (dataType.includes("sleep")) {
         const segmentCode = point.value?.[0]?.intVal
         if (segmentCode === 1 || segmentCode === 3) continue
