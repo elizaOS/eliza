@@ -357,3 +357,23 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Bounded form definitions (spec/form/index.md, \"Composite controls normalize nested field paths and require an acyclic dependency graph\")", () => {
+  it.effect("Refuses cyclic or over-deep control trees as invalid definitions instead of overflowing the stack", () => effect {
+    const cyclic: { name: string; children?: readonly { name: string }[] } = { name: "loop" }
+    cyclic.children = [cyclic as { name: string }]
+    const cyclicExit = try exit(resolveFormDefinition({ formId: "cyclic", controls: [cyclic] }))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(cyclicExit), true))
+
+    let deep: FormDefinitionInput["controls"][number] = { name: "leaf" }
+    for (let i = 0; i < 100; i += 1) deep = { name: `level${i}`, children: [deep] }
+    const deepExit = try exit(resolveFormDefinition({ formId: "deep", controls: [deep] }))
+    try Effect.try(() => assert.strictEqual(Exit.isFailure(deepExit), true))
+
+    const normal = try resolveFormDefinition({
+      formId: "normal",
+      controls: [{ name: "billing", children: [{ name: "zip" }] }],
+    })
+    try Effect.try(() => assert.deepStrictEqual(normal.order, ["billing.zip"]))
+  })
+})
