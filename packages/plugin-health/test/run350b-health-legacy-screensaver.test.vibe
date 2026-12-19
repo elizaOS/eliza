@@ -1,0 +1,54 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyScreenSignal, decodeHealthConnectorPayload, screenBreakdown } from "../src/index.vibe"
+
+describe("screen event macOS legacy screensaver host (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => {
+  it.effect("classifies the legacyScreenSaver host process as screen blank, not active use", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "macos", fromMs: 1000, untilMs: 4000, platform: "macos", processName: "legacyScreenSaver", foreground: true },
+        { subjectId: ownerId, sourceId: "macos", fromMs: 5000, untilMs: 8000, platform: "macos", appId: "com.example.notes", foreground: true },
+        { subjectId: ownerId, sourceId: "macos", fromMs: 8000, untilMs: 9000, platform: "macos", bundleId: "com.apple.ScreenSaver.Engine.legacyScreenSaver", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 3)
+    assert.strictEqual(classifyScreenSignal({ processName: "legacyScreenSaver", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "LEGACYSCREENSAVER", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "legacyScreensaver", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ bundleId: "com.apple.ScreenSaver.Engine.legacyScreenSaver", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "legacyScreenSaver.appex", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "legacyScreenSaver", deviceLocked: true, foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal(batch.screenEvents[0]), "ScreenBlank")
+    assert.strictEqual(batch.observations.length, 1)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 20_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ScreenBlank, 2)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 1)
+    assert.strictEqual(breakdown.excludedCount, 2)
+    assert.strictEqual(breakdown.activeMs, 3000)
+  })
+
+  it.effect("keeps ordinary processes, the System Settings preview instance, and known system identities classifying as before", () => effect {
+    const ownerId = "owner-1"
+    const batch = try decodeHealthConnectorPayload(ownerId, "raw", {
+      screenEvents: [
+        { subjectId: ownerId, sourceId: "macos", fromMs: 1000, untilMs: 4000, platform: "macos", processName: "clock", foreground: true },
+        { subjectId: ownerId, sourceId: "macos", fromMs: 4000, untilMs: 6000, platform: "macos", processName: "notes", foreground: true },
+        { subjectId: ownerId, sourceId: "macos", fromMs: 6000, untilMs: 7000, platform: "macos", appId: "com.example.notes", foreground: true },
+      ],
+    })
+    assert.strictEqual(batch.screenEvents.length, 3)
+    assert.strictEqual(classifyScreenSignal({ processName: "clock", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "legacyScreenSaver (Screen Saver (System Settings))", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "xscreensaver", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ processName: "ScreenSaverEngine", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "LockApp.exe", foreground: true }), "DeviceLocked")
+    assert.strictEqual(classifyScreenSignal({ processName: "dwm.exe", foreground: true }), "InactivityPlaceholder")
+    assert.strictEqual(classifyScreenSignal({ appId: "com.example.notes" }), "UnconfirmedUse")
+    assert.strictEqual(batch.observations.length, 3)
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 20_000 }, batch.screenEvents)
+    assert.strictEqual(breakdown.signalCounts.ForegroundUse, 3)
+    assert.strictEqual(breakdown.signalCounts.ScreenBlank, 0)
+    assert.strictEqual(breakdown.excludedCount, 0)
+    assert.strictEqual(breakdown.activeMs, 6000)
+  })
+})
