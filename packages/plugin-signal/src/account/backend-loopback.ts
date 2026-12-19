@@ -154,10 +154,14 @@ function fnv1aPositive31(input: string): number {
 }
 
 function numericMessageId(rawId: unknown, timestamp: number, state: LoopbackState, scope = ""): number {
-  if (typeof rawId === "number" && Number.isSafeInteger(rawId) && rawId > 0) return rawId
+  // An already-numeric id is only returned as-is when unscoped: within a chat
+  // scope the same numeric id in two chats must not share one alias.
+  if (scope === "" && typeof rawId === "number" && Number.isSafeInteger(rawId) && rawId > 0) return rawId
   const rawKey = typeof rawId === "string" && rawId.trim() !== ""
     ? rawId.trim()
-    : `ts:${Math.max(0, Math.trunc(timestamp))}`
+    : typeof rawId === "number" && Number.isSafeInteger(rawId) && rawId > 0
+      ? String(rawId)
+      : `ts:${Math.max(0, Math.trunc(timestamp))}`
   // Bridge ids and timestamp fallbacks are only unique within a chat, so the
   // numeric alias must be scoped by chat or two chats share one message id.
   const key = scope === "" ? rawKey : `${scope}\u0000${rawKey}`
