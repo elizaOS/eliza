@@ -193,6 +193,19 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
       domain: access.domain || action.targetDomain,
     })
   }
+  const destinationUrl = action.kind === "navigate" ? action.url?.trim() : undefined
+  if (action.kind === "navigate") {
+    const parsed = destinationUrl !== undefined && destinationUrl !== "" ? URL.parse(destinationUrl) : null
+    const destination = parsed === null ? "" : normalizeSafariDomain(parsed.hostname)
+    const withinTarget = destination === access.domain || destination.endsWith(`.${access.domain}`)
+    if (parsed === null || parsed.protocol !== "https:" || parsed.username !== "" || parsed.password !== "" ||
+        destination === "" || !withinTarget || !evaluateSafariDomainAccess(destination, status).permitted) {
+      throw new SafariActionRefused({
+        reason: `Safari navigate destination "${destination || destinationUrl || ""}" is not on the permitted target domain "${access.domain}".`,
+        domain: destination || access.domain,
+      })
+    }
+  }
   const nowMs = try Clock.currentTimeMillis
   const actionId = action.id !== undefined ? action.id.trim() : `safari-action-${nowMs}`
   const gate = try Machine
@@ -211,6 +224,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
   }
   const queued = try nativeReply("ElizaSafariExtension", "enqueueAction", SafariEnqueueReplySchema, () => port.enqueueAction({
     ...action,
+    ...(destinationUrl === undefined ? {} : { url: destinationUrl }),
     id: actionId,
     targetDomain: access.domain,
     reason,
