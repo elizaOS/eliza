@@ -118,12 +118,13 @@ export class AttachmentManager {
 
   private readCached(id: string): Media | undefined {
     this.sweepCache()
-    return this.attachmentCache.get(id)?.media
+    const cached = this.attachmentCache.get(id)?.media
+    return cached === undefined ? undefined : { ...cached }
   }
 
   private storeCached(id: string, media: Media): void {
     this.sweepCache()
-    this.attachmentCache.set(id, { media, cachedAt: Date.now() })
+    this.attachmentCache.set(id, { media: { ...media }, cachedAt: Date.now() })
     while (this.attachmentCache.size > DISCORD_ATTACHMENT_CACHE_MAX_ENTRIES) {
       const oldest = this.attachmentCache.keys().next().value
       if (oldest === undefined) break
