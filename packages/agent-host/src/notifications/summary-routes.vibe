@@ -9,6 +9,7 @@ import {
   summarizeRoute,
 } from "../../gen/agent__notificationSummaries.effect.vibe"
 import { isValidPackageName } from "./classifier.vibe"
+import { withCanonicalVisibility } from "./words.vibe"
 import type { NotificationSummaryCoordinator } from "./summaries.vibe"
 
 const NonblankString = Schema.String.check(Schema.isPattern(/\S/))
@@ -78,7 +79,7 @@ export function notificationSummaryRoutes(summaries: NotificationSummaryCoordina
     localRoute(instances.Endpoint, summarizeRoute, {
       maxBodyBytes: 32768,
       handle: effect (input) => {
-        const parsed = decodeSummarizeBody(input.body)
+        const parsed = decodeSummarizeBody(withCanonicalVisibility(input.body))
         if (parsed._tag !== "Some") {
           throw new EndpointRefused({ status: 400, code: "invalid_notification_summary_request" })
         }

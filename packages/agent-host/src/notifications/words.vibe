@@ -1,0 +1,79 @@
+// spec/agent/notificationSummaries.md, "One canonical privacy screen blocks sensitive, locked, invalid, opted-out and disabled notifications"; spec/agent/notificationSummaries.md, "Conversations stay out of promotional bundles"
+//
+// One reader for the words a notification summary names. The bundle
+// hint and the conversation check each read the category the same
+// exact way -- trimmed and lower-cased, then matched against
+// "promo", "social", "recommendation" and "msg" -- and the
+// summarize route only accepted a visibility spelled exactly
+// "public", "private" or "secret", so a notice categorised
+// "\"promo\"" or "social." bundled as other, a conversation
+// categorised "msg." could land in a promotional bundle, and a
+// notice marked "Secret"
+// was refused outright instead of being screened as secret. Words
+// are folded for case, camel-case humps, padding, separators,
+// trailing stops and fullwidth spellings before the table lookup;
+// invisible characters neither hide a word nor invent one. Only a
+// spelling of a word already named reads as that word: no synonym
+// is widened in ("promotion" and "message" still name nothing), a
+// negated or unknown word still names nothing, and an unknown
+// visibility is left exactly as written so the route refuses it
+// exactly as before.
+
+export const NOTIFICATION_CATEGORIES = ["promo", "social", "recommendation", "msg"] as const
+
+export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number]
+
+export const NOTIFICATION_VISIBILITIES = ["public", "private", "secret"] as const
+
+export type NotificationVisibilityWord = (typeof NOTIFICATION_VISIBILITIES)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldNotificationWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+function tableOf<T extends string>(words: readonly T[]): ReadonlyMap<string, T> {
+  return new Map(words.map((word) => [foldNotificationWord(word), word] as const))
+}
+
+const categoryWords = tableOf(NOTIFICATION_CATEGORIES)
+const visibilityWords = tableOf(NOTIFICATION_VISIBILITIES)
+
+export function readNotificationCategory(value: unknown): NotificationCategory | null {
+  return categoryWords.get(foldNotificationWord(value)) ?? null
+}
+
+export function readNotificationVisibility(value: unknown): NotificationVisibilityWord | null {
+  return visibilityWords.get(foldNotificationWord(value)) ?? null
+}
+
+// The summarize body with its visibility written the canonical way,
+// so a notice marked "Secret" reaches the privacy screen as secret
+// instead of being refused for its spelling. A body naming no known
+// visibility is returned untouched and refused exactly as before.
+export function withCanonicalVisibility(body: unknown): unknown {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return body
+  const record = body as Record<string, unknown>
+  const visibility = readNotificationVisibility(record.visibility)
+  return visibility === null ? body : { ...record, visibility }
+}
