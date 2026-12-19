@@ -915,13 +915,19 @@ function conventionalOwner(resolvedRoot: string, config: ResolvedVibestackConfig
 
 export function isExcludedSpecPath(relPosixPath: string, specConfig: Pick<ResolvedVibestackConfig["spec"], "dir" | "exclude">): boolean {
   if (!specConfig.exclude.length) return false;
-  const normalized = relPosixPath.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
-  const prefix = `${specConfig.dir}/`;
-  const withinSpec = normalized.startsWith(prefix) ? normalized.slice(prefix.length) : normalized;
-  for (const excluded of specConfig.exclude) {
+  // The same path spelled with repeated separators or `.` segments (`./spec//drafts/x`,
+  // `spec/./drafts/x`) is still the excluded path; `..` segments are left alone.
+  const clean = (value: string) => value.replaceAll("\\", "/").split("/").filter((segment) => segment !== "" && segment !== ".").join("/");
+  const normalized = clean(relPosixPath);
+  const dir = clean(specConfig.dir);
+  const prefix = dir ? `${dir}/` : "";
+  const withinSpec = prefix && normalized.startsWith(prefix) ? normalized.slice(prefix.length) : normalized;
+  for (const rawExcluded of specConfig.exclude) {
+    const excluded = clean(rawExcluded);
+    if (!excluded) continue;
     if (normalized === excluded || normalized.startsWith(`${excluded}/`)) return true;
     if (withinSpec === excluded || withinSpec.startsWith(`${excluded}/`)) return true;
-    const qualified = `${specConfig.dir}/${excluded}`;
+    const qualified = dir ? `${dir}/${excluded}` : excluded;
     if (normalized === qualified || normalized.startsWith(`${qualified}/`)) return true;
   }
   return false;
