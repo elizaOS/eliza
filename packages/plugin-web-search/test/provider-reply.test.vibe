@@ -1,0 +1,59 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"; spec/webSearch/index.md, "A citation needs a usable web destination and a heading"
+import { describe, expect, it } from "@effect/vitest"
+import { canSearchInBrowser, searchKeylessWeb } from "../src/index.vibe"
+
+const envelope = (content: unknown) =>
+  JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content } })
+
+describe("Keyless provider reply reading", () => {
+  it("reads an SSE reply behind a byte-order mark and only text content", async () => {
+    const sse = await searchKeylessWeb("bom", {
+      fetchImpl: async () =>
+        new Response(`\uFEFFdata: ${envelope([{ type: "text", text: "sse-ok" }])}\n\n`, {
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    })
+    expect(sse?.text).toBe("sse-ok")
+
+    const mixed = await searchKeylessWeb("mixed", {
+      fetchImpl: async () =>
+        Response.json(JSON.parse(envelope([
+          { type: "image", text: "not text" },
+          { type: "text", text: "real" },
+        ]))),
+    })
+    expect(mixed?.text).toBe("real")
+
+    await expect(
+      searchKeylessWeb("image only", {
+        fetchImpl: async () =>
+          Response.json(JSON.parse(envelope([{ type: "image", text: "not text" }]))),
+      }),
+    ).rejects.toMatchObject({ reason: "malformed_response" })
+  })
+
+  it("keeps a retry delay only when the header names one", async () => {
+    for (const header of ["9".repeat(400), "120.5", "+120", "Dec 25 2026"]) {
+      const failure = await searchKeylessWeb("retry", {
+        fetchImpl: async () =>
+          new Response("unavailable", { status: 429, headers: { "Retry-After": header } }),
+      }).catch((error: unknown) => error)
+      expect(failure).toMatchObject({ reason: "rate_limited" })
+      expect((failure as { retryAfterMs?: number }).retryAfterMs).toBeUndefined()
+    }
+    await expect(
+      searchKeylessWeb("retry", {
+        fetchImpl: async () =>
+          new Response("unavailable", { status: 429, headers: { "Retry-After": "2" } }),
+      }),
+    ).rejects.toMatchObject({ reason: "rate_limited", retryAfterMs: 2000 })
+  })
+
+  it("routes a result limit the browser cannot honour to the keyless provider", () => {
+    expect(canSearchInBrowser({ limit: 0 })).toBe(true)
+    expect(canSearchInBrowser({ limit: 3 })).toBe(true)
+    expect(canSearchInBrowser({ limit: -1 })).toBe(false)
+    expect(canSearchInBrowser({ limit: 1.5 })).toBe(false)
+    expect(canSearchInBrowser({ limit: Number.NaN })).toBe(false)
+  })
+})
