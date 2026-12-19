@@ -124,17 +124,19 @@ export function digestStatusLabel(status: string): string {
 }
 
 export function digestSummaryText(result: Pick<DigestResult, "runId" | "output" | "error">): string {
-  if (result.error !== null) return result.error
+  const readable = (value: unknown): value is string =>
+    typeof value === "string" && value.trim() !== ""
+  if (readable(result.error)) return result.error
   const output = result.output
-  if (typeof output === "string") return output
+  if (readable(output)) return output
   if (Array.isArray(output) && output.length === 1) {
     const value: unknown = output[0]
     if (typeof value === "object" && value !== null && "nodeId" in value && value.nodeId === "typed-steps" && "runId" in value && value.runId === result.runId
-      && "text" in value && typeof value.text === "string") return value.text
+      && "text" in value && readable(value.text)) return value.text
   }
   if (typeof output === "object" && output !== null && !Array.isArray(output)) {
-    if ("summary" in output && typeof output.summary === "string") return output.summary
-    if ("text" in output && typeof output.text === "string") return output.text
+    if ("summary" in output && readable(output.summary)) return output.summary
+    if ("text" in output && readable(output.text)) return output.text
   }
   return "No readable summary was returned. Open execution details to inspect this result."
 }
