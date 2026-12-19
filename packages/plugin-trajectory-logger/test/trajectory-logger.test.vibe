@@ -168,3 +168,20 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Stamp a step at the current time when its timestamp cannot hold (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-nan-ts" })
+  const before = Date.now()
+  service.startStep(runId, { timestamp: Number.NaN })
+  service.startStep(runId, { timestamp: Number.POSITIVE_INFINITY })
+  const after = Date.now()
+  try Effect.try(() => {
+    const steps = service.getTrajectory(runId)?.steps ?? []
+    assert.strictEqual(steps.length, 2)
+    for (const step of steps) {
+      assert.isTrue(Number.isFinite(step.timestamp))
+      assert.isTrue((step.timestamp ?? 0) >= before && (step.timestamp ?? 0) <= after)
+    }
+  })
+})
