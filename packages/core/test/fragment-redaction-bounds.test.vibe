@@ -1,0 +1,198 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/valueGuards.md, "Plain records require the intrinsic object prototype or a null prototype"
+import { assert, it } from "@effect/vitest"
+import {
+  locateConfiguredSecretFragmentTaint,
+  type SecretFragment,
+} from "../src/security/fragment-redaction.vibe"
+
+it("merges overlapping and adjacent taint ranges for the same source even when another source compares equal under localeCompare", () => {
+  const secret = "sk_live_0123456789"
+  const fragments: SecretFragment[] = [
+    { source: "a", startOffset: 0, text: secret },
+    { source: "a\u200b", startOffset: 2, text: secret },
+    { source: "a", startOffset: 6, text: secret },
+    { source: "a\u0000", startOffset: 1, text: secret },
+  ]
+  const result = locateConfiguredSecretFragmentTaint(fragments, {
+    API_KEY: secret,
+  })
+  assert.strictEqual(result.status, "complete")
+  assert.strictEqual(result.maxSecretLength, secret.length)
+  assert.deepStrictEqual(result.ranges, [
+    { source: "a", startOffset: 0, endOffset: 6 + secret.length },
+    { source: "a\u0000", startOffset: 1, endOffset: 1 + secret.length },
+    { source: "a\u200b", startOffset: 2, endOffset: 2 + secret.length },
+  ])
+})
+
+it("validates fragments fail-closed even when secrets is empty or contains only sub-threshold values", () => {
+  const emptySecrets: Record<string, string> = {}
+  const shortSecrets: Record<string, string> = { SHORT: "1234567" }
+
+  for (const secrets of [emptySecrets, shortSecrets]) {
+    assert.deepStrictEqual(
+      locateConfiguredSecretFragmentTaint(
+        null as unknown as readonly SecretFragment[],
+        secrets,
+      ),
+      { status: "incomplete", reason: "invalid-input", ranges: [], maxSecretLength: 0 },
+    )
+
+    const sparse = new Array<SecretFragment>(1)
+    assert.deepStrictEqual(
+      locateConfiguredSecretFragmentTaint(sparse, secrets),
+      { status: "incomplete", reason: "invalid-input", ranges: [], maxSecretLength: 0 },
+    )
+
+    assert.deepStrictEqual(
+      locateConfiguredSecretFragmentTaint(
+        [{ source: "msg", startOffset: -1, text: "hello" }],
+        secrets,
+      ),
+      { status: "incomplete", reason: "invalid-input", ranges: [], maxSecretLength: 0 },
+    )
+
+    const tooMany: SecretFragment[] = Array.from({ length: 257 }, (_, i) => ({
+      source: "msg",
+      startOffset: i,
+      text: "x",
+    }))
+    assert.deepStrictEqual(
+      locateConfiguredSecretFragmentTaint(tooMany, secrets),
+      { status: "incomplete", reason: "resource-limit", ranges: [], maxSecretLength: 0 },
+    )
+  }
+})
+
+it("rejects non-plain built-in objects for secrets and prioritizes invalid-input over resource-limit regardless of key order", () => {
+  const validFragments: SecretFragment[] = [
+    { source: "msg", startOffset: 0, text: "sk_live_0123456789" },
+  ]
+
+  const mapSecrets = new Map([["API_KEY", "sk_live_0123456789"]])
+  assert.deepStrictEqual(
+    locateConfiguredSecretFragmentTaint(
+      validFragments,
+      mapSecrets as unknown as Record<string, string>,
+    ),
+    { status: "incomplete", reason: "invalid-input", ranges: [], maxSecretLength: 0 },
+  )
+
+  const setSecrets = new Set(["sk_live_0123456789"])
+  assert.deepStrictEqual(
+    locateConfiguredSecretFragmentTaint(
+      validFragments,
+      setSecrets as unknown as Record<string, string>,
+    ),
+    { status: "incomplete", reason: "invalid-input", ranges: [], maxSecretLength: 0 },
+  )
+
+  const dateSecrets = new Date()
+  assert.deepStrictEqual(
+    locateConfiguredSecretFragmentTaint(
+      validFragments,
+      dateSecrets as unknown as Record<string, string>,
+    ),
+    { status: "incomplete", reason: "invalid-input", ranges: [], maxSecretLength: 0 },
+  )
+
+  const oversizedThenInvalid = {
+    BIG: "a".repeat(32 * 1024 + 1),
+    BAD: 42 as unknown as string,
+  }
+  assert.deepStrictEqual(
+    locateConfiguredSecretFragmentTaint(validFragments, oversizedThenInvalid),
+    { status: "incomplete", reason: "invalid-input", ranges: [], maxSecretLength: 0 },
+  )
+})
+
+it("fails closed on accessor getters, inherited fragment properties, and array-shaped fragment elements without invoking getters", () => {
+  const secret = "sk_live_9876543210"
+  const validFragments: SecretFragment[] = [
+    { source: "msg", startOffset: 0, text: secret },
+  ]
+
+  let secretGetterCalls = 0
+  const accessorSecrets = Object.defineProperty({}, "API_KEY", {
+    enumerable: true,
+    get() {
+      secretGetterCalls += 1
+      return secret
+    },
+  }) as Record<string, string>
+  assert.deepStrictEqual(
+    locateConfiguredSecretFragmentTaint(validFragments, accessorSecrets),
+    { status: "incomplete", reason: "invalid-input", ranges: [], maxSecretLength: 0 },
+  )
+  assert.strictEqual(secretGetterCalls, 0)
+
+  let fragmentGetterCalls = 0
+  const accessorFragment = {
+    source: "msg",
+    startOffset: 0,
+    get text(): string {
+      fragmentGetterCalls += 1
+      return secret
+    },
+  }
+  assert.deepStrictEqual(
+    locateConfiguredSecretFragmentTaint([accessorFragment], { API_KEY: secret }),
+    {
+      status: "incomplete",
+      reason: "invalid-input",
+      ranges: [],
+      maxSecretLength: secret.length,
+    },
+  )
+  assert.strictEqual(fragmentGetterCalls, 0)
+
+  const inheritedFragment = Object.create({
+    source: "msg",
+    startOffset: 0,
+    text: secret,
+  }) as SecretFragment
+  assert.deepStrictEqual(
+    locateConfiguredSecretFragmentTaint([inheritedFragment], { API_KEY: secret }),
+    {
+      status: "incomplete",
+      reason: "invalid-input",
+      ranges: [],
+      maxSecretLength: secret.length,
+    },
+  )
+
+  const arrayFragment = Object.assign([] as unknown as SecretFragment, {
+    source: "msg",
+    startOffset: 0,
+    text: secret,
+  })
+  assert.deepStrictEqual(
+    locateConfiguredSecretFragmentTaint([arrayFragment], { API_KEY: secret }),
+    {
+      status: "incomplete",
+      reason: "invalid-input",
+      ranges: [],
+      maxSecretLength: secret.length,
+    },
+  )
+})
+
+it("preserves split-fragment secret detection and null-prototype secret records for valid inputs", () => {
+  const secret = "sk_live_split_secret_42"
+  const nullProtoSecrets = Object.create(null) as Record<string, string>
+  nullProtoSecrets["API_KEY"] = secret
+
+  const result = locateConfiguredSecretFragmentTaint(
+    [
+      { source: "chunk-1", startOffset: 10, text: "prefix sk_live_split_" },
+      { source: "chunk-2", startOffset: 0, text: "secret_42 suffix" },
+    ],
+    nullProtoSecrets,
+  )
+  assert.strictEqual(result.status, "complete")
+  assert.strictEqual(result.maxSecretLength, secret.length)
+  assert.deepStrictEqual(result.ranges, [
+    { source: "chunk-1", startOffset: 17, endOffset: 31 },
+    { source: "chunk-2", startOffset: 0, endOffset: 9 },
+  ])
+})
