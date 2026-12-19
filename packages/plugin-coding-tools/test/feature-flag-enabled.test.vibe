@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isFeatureFlagEnabled } from "../src/index.vibe"
+
+it("a feature flag spelled off in config does not auto-enable the shell coding tools", () => {
+  assert.strictEqual(isFeatureFlagEnabled(true), true)
+  assert.strictEqual(isFeatureFlagEnabled({ enabled: true }), true)
+  assert.strictEqual(isFeatureFlagEnabled({}), true)
+  for (const off of [{ enabled: false }, { enabled: "false" }, { enabled: 0 }, { enabled: "true" }, [], "true", 1, false, undefined, null]) {
+    assert.strictEqual(isFeatureFlagEnabled(off), false)
+  }
+})
