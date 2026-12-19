@@ -36,8 +36,9 @@ export effect function resolveActionEventWorldId(
   message: ActionEventWorldMessage,
   reportScope: string,
 ): UUID!Foreign {
-  if (message.worldId) {
-    return message.worldId
+  const namedWorld = message.worldId?.trim()
+  if (namedWorld) {
+    return namedWorld as UUID
   }
 
   const lookup = try result(foreign(() => runtime.getRoom(message.roomId)))
@@ -54,14 +55,15 @@ export effect function resolveActionEventWorldId(
   }
   const room = lookup.success
 
-  if (!room) {
+  if (!room || room.id !== message.roomId) {
     return try fallBackToAgentWorld(runtime, reportScope, message, "Action event room was not found", "ACTION_EVENT_ROOM_NOT_FOUND")
   }
 
-  if (!room.worldId) {
+  const roomWorld = room.worldId?.trim()
+  if (!roomWorld) {
     return try fallBackToAgentWorld(runtime, reportScope, message, "Action event room has no world", "ACTION_EVENT_ROOM_WORLD_MISSING")
   }
 
-  return room.worldId
+  return roomWorld as UUID
 }
 
