@@ -1,0 +1,60 @@
+// spec/knowledge/index.md, "Story: Track each document through ingestion, indexing, pinning, sharing, and removal"
+import { assert, describe, it } from "@effect/vitest"
+import { chunkText, KnowledgeService } from "../src/index.vibe"
+
+describe("Stored knowledge chunk payloads", () => {
+  it.effect("Keeps the indexed chunks the service stored when a caller writes to the chunks it was handed (spec/knowledge/index.md, \"Story: Track each document through ingestion, indexing, pinning, sharing, and removal\")", () => effect {
+    const cache = new Map<string, unknown>()
+    const service = new KnowledgeService(undefined, {
+      getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+      setCache: async <T,>(key: string, value: T) => {
+        cache.set(key, value)
+        return true
+      },
+    })
+
+    const ingested = try service.ingestDocumentEffect({
+      docId: "doc-alias",
+      ownerId: "owner-1",
+      title: "Consensus Notes",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+    })
+    ;(ingested.chunks[0].tokens as string[]).push("zebra")
+    ;(ingested.chunks[0] as { text: string }).text = "zebra stripes on the savanna."
+
+    const detail = try service.readDocumentEffect("owner-1", "doc-alias")
+    ;(detail!.chunks[0].tokens as string[]).push("giraffe")
+
+    const pending = try service.ingestDocumentEffect({
+      docId: "doc-alias-complete",
+      ownerId: "owner-1",
+      title: "Garden Notes",
+      content: "Gardening notes about soil and basil.",
+      scope: "OwnerDocument",
+      autoIndex: false,
+    })
+    try Effect.try(() => assert.strictEqual(pending.doc.documentState, "IndexingDocument"))
+    const supplied = chunkText("doc-alias-complete", "Gardening notes about soil and basil.")
+    try service.completeDocumentIndexEffect("doc-alias-complete", supplied)
+    ;(supplied[0].tokens as string[]).push("zebra")
+    supplied.splice(0, supplied.length)
+
+    const zebraHits = try service.searchDocumentsEffect("owner-1", "zebra")
+    const giraffeHits = try service.searchDocumentsEffect("owner-1", "giraffe")
+    const consensusHits = try service.searchDocumentsEffect("owner-1", "consensus")
+    const basilHits = try service.searchDocumentsEffect("owner-1", "basil")
+    const reread = try service.readDocumentEffect("owner-1", "doc-alias")
+    try Effect.try(() => {
+      assert.strictEqual(zebraHits.length, 0)
+      assert.strictEqual(giraffeHits.length, 0)
+      assert.strictEqual(consensusHits.length, 1)
+      assert.strictEqual(consensusHits[0].chunk.text, "Architecture notes about distributed consensus.")
+      assert.strictEqual(basilHits.length, 1)
+      assert.strictEqual(reread?.chunks.length, 1)
+      assert.strictEqual(reread?.chunks[0].text, "Architecture notes about distributed consensus.")
+      assert.strictEqual(reread?.chunks[0].tokens.includes("zebra"), false)
+      assert.strictEqual(reread?.chunks[0].tokens.includes("giraffe"), false)
+    })
+  })
+})
