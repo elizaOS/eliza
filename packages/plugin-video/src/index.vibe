@@ -510,6 +510,8 @@ export class VideoService extends Service {
     const previous = this.#sessions.get(key)
     if (previous !== undefined) {
       await previous.dispose()
+      const raced = this.#inFlight.get(key)
+      if (raced !== undefined) return Uint8Array.from(await raced)
       this.#sessions.delete(key)
     }
     const session = new VideoRunSession()
