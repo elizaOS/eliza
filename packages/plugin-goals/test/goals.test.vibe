@@ -5,10 +5,12 @@ import type { GoalReviewEntry, GoalViewRow } from "../gen/goals.effect.vibe"
 import {
   createGoalsPlugin,
   createMemoryGoalCache,
+  goalCheckinHistoryLimit,
   goalViewsAction,
   goalsOverviewProvider,
   goalsPlugin,
   importGoal,
+  inMemoryGoalDirectory,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
   listGoals,
@@ -265,4 +267,20 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(overview.data?.total, 0)
     })
   })
+})
+
+it.effect("A goal keeps only its most recent check-ins however many are recorded (spec/goals/index.md, \"Story: Review my goals and check-in history\")", effect () => {
+  const directory = try inMemoryGoalDirectory()
+  for (let index = 0; index < goalCheckinHistoryLimit + 8; index += 1) {
+    assert.equal(try directory.recordCheckin({
+      reviewOwner: ownerId,
+      reviewGoal: "goal-piano",
+      recordedAt: index,
+      reviewText: `check-in ${index}`,
+    }), true)
+  }
+  const entries = try directory.checkinsForOwner(ownerId, "goal-piano")
+  assert.equal(entries.length, goalCheckinHistoryLimit)
+  assert.equal(entries[0]?.recordedAt, 8)
+  assert.equal(entries.at(-1)?.recordedAt, goalCheckinHistoryLimit + 7)
 })
