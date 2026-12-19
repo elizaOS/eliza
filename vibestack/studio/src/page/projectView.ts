@@ -6,6 +6,7 @@ const missingComponentsProjects = new Set<string>();
 /** Display a package.json script with `pnpm ` and a full configured `studio.dev` command as-is. */
 export function formatAppCommand(script: string): string {
   const trimmed = script.trim();
+  if (trimmed === "") return trimmed;
   return /[\s=/]/.test(trimmed) ? trimmed : `pnpm ${trimmed}`;
 }
 
