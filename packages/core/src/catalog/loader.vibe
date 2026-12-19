@@ -43,12 +43,19 @@ function validated({ file, data }: RawEntry): RegistryEntry | RegistryValidation
 
 export effect function loadRegistryFromRawEntries(raws: RawEntry[]) {
   const seenIds = new Set<string>()
+  const seenNpmNames = new Set<string>()
   const all: RegistryEntry[] = []
   for (const raw of raws) {
     const entry = validated(raw)
     if (entry instanceof RegistryValidationError) throw entry
     if (seenIds.has(entry.id)) {
       throw new RegistryValidationError(raw.file, `duplicate id "${entry.id}" — every registry entry must have a unique id`)
+    }
+    if (entry.npmName) {
+      if (seenNpmNames.has(entry.npmName)) {
+        throw new RegistryValidationError(raw.file, `duplicate npmName "${entry.npmName}" — every registry entry must have a unique npm name`)
+      }
+      seenNpmNames.add(entry.npmName)
     }
     seenIds.add(entry.id)
     all.push(entry)

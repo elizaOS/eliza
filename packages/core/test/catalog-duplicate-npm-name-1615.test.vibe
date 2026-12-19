@@ -1,0 +1,24 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, describe, it } from "@effect/vitest"
+import { loadRegistryFromRawEntriesOrThrow, RegistryValidationError } from "../src/catalog/loader.vibe"
+
+const entry = (id: string) => ({
+  file: `${id}.json`,
+  data: {
+    id,
+    name: id,
+    npmName: "@elizaos/plugin-shared",
+    render: { group: "media" },
+    kind: "plugin",
+    subtype: "other",
+  },
+})
+
+describe("catalog loading", () => {
+  it("refuses two entries that share one npm name instead of indexing only the last", () => {
+    assert.throws(
+      () => loadRegistryFromRawEntriesOrThrow([entry("first"), entry("second")]),
+      RegistryValidationError,
+    )
+  })
+})
