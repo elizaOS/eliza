@@ -13,6 +13,7 @@ import { validateToolArgsOrThrow } from "../src/actions/validate-tool-args.vibe"
 import { SqliteAdapter, SqliteStore } from "./support/sqlite-adapter.ts"
 import { sha1Digest, sha256HexDigest } from "../src/utils/crypto-primitives.vibe"
 import { redactSensitiveText } from "../src/security/redact.vibe"
+import { fragmentScanWorkUnits, locateConfiguredSecretFragmentTaint } from "../src/security/fragment-redaction.vibe"
 import { assertNoUnresolvedSecretPlaceholders, restoreSecretText } from "../src/security/secret-swap.vibe"
 import { Schemas as SettingsSchemas } from "../gen/core__settings.effect.vibe"
 import { parseToonKeyValue } from "../src/utils.vibe"
@@ -6712,3 +6713,21 @@ it.effect('A later send handler keeps the message connector it shares a source w
     [["send_message", "edit_message"], "function", "function", false, ["late:hello"], ["edited"], ["typing"]],
   ))
 })
+
+it.effect('Secret fragment scans charge the work budget for the text they scan (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  assert.equal(fragmentScanWorkUnits(1024), 64)
+  assert.equal(fragmentScanWorkUnits(1), 1)
+  const adversarial = locateConfiguredSecretFragmentTaint(
+    Array.from({ length: 256 }, () => ({ source: "run476", startOffset: 0, text: "a".repeat(1024) })),
+    { run476: "b".repeat(8000) },
+  )
+  assert.deepEqual([adversarial.status, adversarial.status === "incomplete" ? adversarial.reason : ""], ["incomplete", "resource-limit"])
+  const secret = "sk-run476-1234567890abcdefghij"
+  const legitimate = locateConfiguredSecretFragmentTaint(
+    [{ source: "run476", startOffset: 0, text: `before ${secret} after` }],
+    { run476: secret },
+  )
+  assert.equal(legitimate.status, "complete")
+  assert.isTrue(legitimate.ranges.length >= 1)
+})
+
