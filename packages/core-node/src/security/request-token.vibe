@@ -15,7 +15,7 @@ module node {
     a.copy(paddedA)
     b.copy(paddedB)
     const contentMatches = timingSafeEqual(paddedA, paddedB)
-    return a.length === b.length && contentMatches
+    return a.length > 0 && a.length === b.length && contentMatches
   }
 }
 import { tokenMatches } from node
