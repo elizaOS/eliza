@@ -480,111 +480,116 @@ export class VisionService extends Service {
         (tryPromise(() => failCapture({ captureId, revision }))) catch () => undefined
       }
 
-      const captured = (tryPromise({
-        try: (signal) => captureProvider(source, camera, purpose === "ReadControls" || purpose === "ReadText", signal),
-        catch: () => new VisionRefused({ reason: "The device could not capture and process the selected source." }),
-      })) catch effect (err) => {
-        try failCurrent
-        throw err
-      }
-
-      const latestProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
-      if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || latestProtected) {
-        (tryPromise(() => configure({
-          mode: visionMode(runtime),
-          cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
-          screenConnected,
-          protectedScreen: latestProtected,
-          revision: revision + 1,
-        }))) catch () => undefined
-        throw new VisionRefused({ reason: "The capture authorization changed while the device was processing it." })
-      }
-
-      const elements = words(captured.controlTable, captureScale(captured.width, captured.sourceWidth), captureScale(captured.height, captured.sourceHeight))
-      const ocr = elements.map((word) => word.text).join(" ")
-
-      let title = ocr
-      if (purpose === "DescribeScene") {
-        const snapshot = resourceProbe()
-        if (!visionDescriptionAllowed({
-          memoryCritical: snapshot.memoryCritical,
-          modelAvailable: snapshot.modelAvailable,
-          outstanding: getOutstanding(),
-          concurrencyLimit,
-        })) {
+      const work = effect {
+        const captured = (tryPromise({
+          try: (signal) => captureProvider(source, camera, purpose === "ReadControls" || purpose === "ReadText", signal),
+          catch: () => new VisionRefused({ reason: "The device could not capture and process the selected source." }),
+        })) catch effect (err) => {
           try failCurrent
-          throw new VisionRefused({ reason: "Scene description is paused due to memory pressure, model unavailability, or concurrency limits." })
+          throw err
         }
-        addOutstanding(1)
-        title = try ensuring(
-          effect {
-            const described = (tryPromise({
-              try: (signal) => runtime.useModel(ModelType.IMAGE_DESCRIPTION, {
-                imageUrl: captured.dataUrl,
-                prompt: prompt || "Describe the current scene.",
-                signal,
-                stream: false,
-              }),
-              catch: () => new VisionRefused({ reason: "No image description provider could answer this capture." }),
-            })) catch effect (err) => {
-              try failCurrent
-              throw err
-            }
-            return described.description
-          },
-          sync(() => {
-            addOutstanding(-1)
-          }),
-        )
-      }
 
-      const postProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
-      if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || postProtected) {
-        (tryPromise(() => configure({
-          mode: visionMode(runtime),
-          cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
-          screenConnected,
-          protectedScreen: postProtected,
-          revision: revision + 1,
-        }))) catch () => undefined
-        throw new VisionRefused({ reason: "The capture authorization changed while its result was being prepared." })
-      }
-
-      const snapshot = try tryPromise({
-        try: () => acceptCapture({ captureId, source, revision, frameRef: captureId }),
-        catch: () => new VisionRefused({ reason: "The capture could not be accepted into the current revision." }),
-      })
-
-      let subjects: readonly SubjectObservation[] = []
-      if (purpose === "TrackScene" && subjectDetector !== undefined) {
-        const detected = try tryPromise({
-          try: (signal) => subjectDetector({ dataUrl: captured.dataUrl, frameRef: captureId, revision, signal }),
-          catch: () => new VisionRefused({ reason: "Scene subject detection failed." }),
-        })
-        subjects = detected.filter((candidate) => subjectIsCurrent(snapshot, candidate))
-        const detectorProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
-        if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || detectorProtected) {
+        const latestProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
+        if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || latestProtected) {
           (tryPromise(() => configure({
             mode: visionMode(runtime),
             cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
             screenConnected,
-            protectedScreen: detectorProtected,
+            protectedScreen: latestProtected,
             revision: revision + 1,
           }))) catch () => undefined
-          throw new VisionRefused({ reason: "The capture authorization changed while its subjects were being detected." })
+          throw new VisionRefused({ reason: "The capture authorization changed while the device was processing it." })
         }
-      }
 
-      return {
-        text: title,
-        width: captured.width,
-        height: captured.height,
-        elements,
-        image: releaseVisionImage(snapshot, revision) ? captured.dataUrl : undefined,
-        revision,
-        frameRef: captureId,
-        subjects,
-      } satisfies VisionObservation
+        const elements = words(captured.controlTable, captureScale(captured.width, captured.sourceWidth), captureScale(captured.height, captured.sourceHeight))
+        const ocr = elements.map((word) => word.text).join(" ")
+
+        let title = ocr
+        if (purpose === "DescribeScene") {
+          const snapshot = resourceProbe()
+          if (!visionDescriptionAllowed({
+            memoryCritical: snapshot.memoryCritical,
+            modelAvailable: snapshot.modelAvailable,
+            outstanding: getOutstanding(),
+            concurrencyLimit,
+          })) {
+            try failCurrent
+            throw new VisionRefused({ reason: "Scene description is paused due to memory pressure, model unavailability, or concurrency limits." })
+          }
+          addOutstanding(1)
+          title = try ensuring(
+            effect {
+              const described = (tryPromise({
+                try: (signal) => runtime.useModel(ModelType.IMAGE_DESCRIPTION, {
+                  imageUrl: captured.dataUrl,
+                  prompt: prompt || "Describe the current scene.",
+                  signal,
+                  stream: false,
+                }),
+                catch: () => new VisionRefused({ reason: "No image description provider could answer this capture." }),
+              })) catch effect (err) => {
+                try failCurrent
+                throw err
+              }
+              return described.description
+            },
+            sync(() => {
+              addOutstanding(-1)
+            }),
+          )
+        }
+
+        const postProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
+        if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || postProtected) {
+          (tryPromise(() => configure({
+            mode: visionMode(runtime),
+            cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
+            screenConnected,
+            protectedScreen: postProtected,
+            revision: revision + 1,
+          }))) catch () => undefined
+          throw new VisionRefused({ reason: "The capture authorization changed while its result was being prepared." })
+        }
+
+        const snapshot = try tryPromise({
+          try: () => acceptCapture({ captureId, source, revision, frameRef: captureId }),
+          catch: () => new VisionRefused({ reason: "The capture could not be accepted into the current revision." }),
+        })
+
+        let subjects: readonly SubjectObservation[] = []
+        if (purpose === "TrackScene" && subjectDetector !== undefined) {
+          const detected = try tryPromise({
+            try: (signal) => subjectDetector({ dataUrl: captured.dataUrl, frameRef: captureId, revision, signal }),
+            catch: () => new VisionRefused({ reason: "Scene subject detection failed." }),
+          })
+          subjects = detected.filter((candidate) => subjectIsCurrent(snapshot, candidate))
+          const detectorProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
+          if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || detectorProtected) {
+            (tryPromise(() => configure({
+              mode: visionMode(runtime),
+              cameraConnected: readSetting(runtime, "VISION_CAMERA_INPUT") !== "",
+              screenConnected,
+              protectedScreen: detectorProtected,
+              revision: revision + 1,
+            }))) catch () => undefined
+            throw new VisionRefused({ reason: "The capture authorization changed while its subjects were being detected." })
+          }
+        }
+
+        return {
+          text: title,
+          width: captured.width,
+          height: captured.height,
+          elements,
+          image: releaseVisionImage(snapshot, revision) ? captured.dataUrl : undefined,
+          revision,
+          frameRef: captureId,
+          subjects,
+        } satisfies VisionObservation
+      }
+      return try onExit(work, (outcome) => effect {
+        if (!Exit.isSuccess(outcome)) try failCurrent
+      })
     }
   }
 

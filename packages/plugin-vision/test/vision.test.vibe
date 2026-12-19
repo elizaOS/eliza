@@ -27,8 +27,20 @@ module node {
       await rm(root, { recursive: true, force: true })
     }
   }
+
+  export function delayMs(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms))
+  }
+
+  export function makeSignal(): { readonly promise: Promise<void>; readonly fire: () => void } {
+    let fire = (): void => undefined
+    const promise = new Promise<void>((resolve) => {
+      fire = resolve
+    })
+    return { promise, fire }
+  }
 }
-import { withGrimShadowedByDirectory } from node
+import { delayMs, makeSignal, withGrimShadowedByDirectory } from node
 
 const OWNER_ID = "11111111-1111-4111-8111-111111111111" as UUID
 const GUEST_ID = "22222222-2222-4222-8222-222222222222" as UUID
@@ -37,8 +49,10 @@ class ProtectionStub extends Service {
   static override serviceType = "screen-capture-protection"
   override capabilityDescription = "Test screen protection stub."
   protectedNow = false
+  failNow = false
 
   isScreenProtected(): Promise<boolean> {
+    if (this.failNow) return Promise.reject(new Error("protection check unavailable"))
     return Promise.resolve(this.protectedNow)
   }
 
@@ -231,6 +245,62 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
       releaseFirst?.()
       const firstResult = await firstPromise
       assert.strictEqual(firstResult.text, "Desk lamp")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
+  it('fails the capture request when the protection recheck errors or the caller aborts, so the next capture can proceed (spec/vision/index.md, "A capture uses one available and authorized source")', async () => {
+    const protection = new ProtectionStub()
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "screen" },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    const originalGetService = runtime.getService.bind(runtime)
+    runtime.getService = (<T extends Service>(name: string): T | null =>
+      name === "screen-capture-protection" ? (protection as unknown as T) : originalGetService<T>(name)) as typeof runtime.getService
+    let armProtectionFailure = true
+    let slowCapture = false
+    let signalCaptureEntered: (() => void) | undefined
+    const service = await VisionService.start(runtime, {
+      screenAvailable: true,
+      captureProvider: async () => {
+        if (armProtectionFailure) protection.failNow = true
+        if (slowCapture) {
+          signalCaptureEntered?.()
+          await delayMs(50)
+        }
+        return { dataUrl: SAMPLE_DATA_URL, width: 1280, height: 720, controlTable: SAMPLE_TSV }
+      },
+    })
+    try {
+      const refused = await service.observe("ScreenSource", "ReadControls", false).catch((err: unknown) => err)
+      assert.ok(refused instanceof VisionRefused)
+      assert.strictEqual((await service.state()).phase, "CaptureFailed")
+
+      protection.failNow = false
+      armProtectionFailure = false
+      const recovered = await service.observe("ScreenSource", "ReadControls", false)
+      assert.strictEqual(recovered.text, "Submit Order")
+      assert.strictEqual((await service.state()).phase, "FrameReady")
+
+      slowCapture = true
+      const controller = new AbortController()
+      const entered = makeSignal()
+      signalCaptureEntered = entered.fire
+      const aborted = service.observe("ScreenSource", "ReadControls", false, "", controller.signal).catch((err: unknown) => err)
+      await entered.promise
+      controller.abort()
+      const abortErr = await aborted
+      assert.ok(abortErr instanceof Error)
+      assert.strictEqual((await service.state()).phase, "CaptureFailed")
+
+      slowCapture = false
+      const afterAbort = await service.observe("ScreenSource", "ReadControls", false)
+      assert.strictEqual(afterAbort.text, "Submit Order")
     } finally {
       await service.stop()
       await runtime.stop()
