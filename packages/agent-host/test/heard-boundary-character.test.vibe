@@ -1,0 +1,12 @@
+// spec/agent/conversation/turns.md, "The heard part and the unheard remainder together are the whole reply"
+import { assert, describe, it } from "@effect/vitest"
+import { heardView } from "../src/conversation/heard.vibe"
+
+describe("heardView", () => {
+  it("keeps a character whole on the unheard side of its boundary", () => {
+    const view = heardView({ content: { heardBoundary: 2 } } as never, "a\u{1f600}b")
+    assert.strictEqual(view.heard, "a")
+    assert.strictEqual(view.unheard, "\u{1f600}b")
+    assert.strictEqual(view.heard + view.unheard, "a\u{1f600}b")
+  })
+})

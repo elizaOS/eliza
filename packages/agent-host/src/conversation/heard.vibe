@@ -90,7 +90,17 @@ module node {
   }
 
   export function heardView(memory: Memory, text: string) {
-    const boundary = boundaryOf(memory, text.length) ?? text.length
+    let boundary = boundaryOf(memory, text.length) ?? text.length
+    if (
+      boundary > 0
+      && boundary < text.length
+      && text.charCodeAt(boundary - 1) >= 0xd800
+      && text.charCodeAt(boundary - 1) <= 0xdbff
+      && text.charCodeAt(boundary) >= 0xdc00
+      && text.charCodeAt(boundary) <= 0xdfff
+    ) {
+      boundary -= 1
+    }
     return { heard: text.slice(0, boundary), unheard: text.slice(boundary) }
   }
 
