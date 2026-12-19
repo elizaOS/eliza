@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { parseExampleLimit } from "../src/agent/routes.vibe"
+
+it("an example limit is accepted only as a whole count, never floored to zero examples", () => {
+  assert.deepStrictEqual(parseExampleLimit(0.5), { ok: false })
+  assert.deepStrictEqual(parseExampleLimit(1.9), { ok: false })
+  assert.deepStrictEqual(parseExampleLimit(Number.NaN), { ok: false })
+  assert.deepStrictEqual(parseExampleLimit(0), { ok: false })
+  assert.deepStrictEqual(parseExampleLimit(2), { ok: true, value: 2 })
+  assert.deepStrictEqual(parseExampleLimit(undefined), { ok: true })
+})
