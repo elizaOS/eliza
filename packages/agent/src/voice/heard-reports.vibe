@@ -6,6 +6,25 @@ module node {
   import { decodeHeardResult, heardBody } from "./heuristics.vibe"
   import type { ClockPort, HeardBody, HeardPort } from "./ports.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function heardPhaseText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+export function heardPhaseRecord(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const plain: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    const clean = heardPhaseText(key)
+    if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+    plain[clean] = typeof item === "string" && ["tag", "phase", "outcome", "type", "conversationId", "messageId"].includes(clean) ? heardPhaseText(item) : item
+  }
+  return plain
+}
+
+
+
   export interface HeardReport {
     readonly reply: number
     readonly conversationId: string
@@ -33,14 +52,15 @@ module node {
     const pending = new Map<number, Promise<SettledHeard>>()
     const receipt = (reply: number) => machine.read().receipts.find((item) => item.reply === reply)
 
-    function report(asked: HeardReport): Promise<SettledHeard> {
+    function report(rawAsked: HeardReport): Promise<SettledHeard> {
+      const asked = heardPhaseRecord(rawAsked) as HeardReport
       const { conversationId, messageId, reply } = asked
       const repeated = pending.get(reply)
       if (repeated !== undefined) return repeated
       const reserved = receipt(reply)
-      if (reserved?.phase.tag === "ReportSettled") return Promise.resolve(reserved.phase.outcome)
+      if (reserved !== undefined && heardPhaseText(reserved.phase.tag) === "ReportSettled") return Promise.resolve((heardPhaseRecord(reserved.phase) as typeof reserved.phase).outcome)
       const payload: HeardBody = asked.nothingHeard ? { nothingHeard: true } : heardBody(asked.heardText)
-      if (reserved?.phase.tag !== "ReportDue" || reserved.attempts !== 0 ||
+      if (reserved === undefined || heardPhaseText(reserved.phase.tag) !== "ReportDue" || reserved.attempts !== 0 ||
           reserved.nothingHeard !== ("nothingHeard" in payload)) {
         return Promise.reject(new Error("The report does not match a reserved reply"))
       }
@@ -55,7 +75,7 @@ module node {
       }
 
       function post(waitedMs: number): void {
-        if (!machine.send({ type: "dispatchHeard", reply, waitedMs })) {
+        if (!machine.send(heardPhaseRecord({ type: "dispatchHeard", reply, waitedMs }) as Event)) {
           complete.reject(new Error("The reserved report could not be dispatched"))
           return
         }
@@ -63,17 +83,18 @@ module node {
           (answer) => ({ status: answer.status, body: decodeHeardResult(messageId, answer.body) }),
           () => ({ status: 0, body: "BodyOther" as const }),
         ).then((answer) => {
-          if (!machine.send({ type: "heardAnswered", reply, ...answer })) {
+          if (!machine.send(heardPhaseRecord({ type: "heardAnswered", reply, ...answer }) as Event)) {
             complete.reject(new Error("The reserved report could not accept its answer"))
             return
           }
           const phase = receipt(reply)?.phase
-          if (phase?.tag === "ReportDue") {
+          if (phase !== undefined && heardPhaseText(phase.tag) === "ReportDue") {
             const since = clock.now()
             clock.after(heardRetryMs, () => wait(since))
-          } else if (phase?.tag === "ReportSettled") {
-            complete.resolve(phase.outcome)
-            options.onOutcome?.(asked, phase.outcome)
+          } else if (phase !== undefined && heardPhaseText(phase.tag) === "ReportSettled") {
+            const outcome = (heardPhaseRecord(phase) as typeof phase).outcome
+            complete.resolve(outcome)
+            options.onOutcome?.(asked, outcome)
           } else {
             complete.reject(new Error("The heard report did not settle or schedule its retry"))
           }
@@ -87,4 +108,4 @@ module node {
     return { report, receipt }
   }
 }
-export { createHeardReports, type HeardReport, type HeardReports, type HeardReportsOptions, type SettledHeard } from node
+export { createHeardReports, heardPhaseRecord, heardPhaseText, type HeardReport, type HeardReports, type HeardReportsOptions, type SettledHeard } from node

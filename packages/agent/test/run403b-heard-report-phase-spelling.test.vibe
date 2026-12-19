@@ -1,0 +1,32 @@
+import { assert, it } from "@effect/vitest"
+import { createHeardReports, heardPhaseText } from "../src/voice/heard-reports.vibe"
+
+it("A heard report reads past its spelling", async () => {
+  assert.strictEqual(heardPhaseText(" Report\u2066Due "), "ReportDue")
+  assert.strictEqual(heardPhaseText("Report\u2069Settled"), "ReportSettled")
+  assert.strictEqual(heardPhaseText("nothing\u206aHeard"), "nothingHeard")
+  const outcome = { status: "settled", note: " keep\u200cme\u2069 " }
+  const reports = createHeardReports({
+    heard: async () => ({ status: 200, body: { ok: true } }),
+    clock: { now: () => 0, after: () => {} },
+    machine: {
+      read: () => ({ receipts: [{ reply: 1, attempts: 0, nothingHeard: false, phase: { tag: "Report\u2066Settled", outcome } }] }),
+      send: () => true,
+    },
+  } as never)
+  const settled = await reports.report({ reply: 1, conversationId: "c1", messageId: "m1", heardText: " keep\u200cme\u2069 ", nothingHeard: false })
+  assert.strictEqual(settled, outcome)
+  // Ids are cleaned too: no canonical-id guarantee is assumed from the port.
+  const seen: string[] = []
+  const due = createHeardReports({
+    heard: async (conversationId: string, messageId: string) => { seen.push(conversationId, messageId); return { status: 200, body: { ok: true } } },
+    clock: { now: () => 0, after: () => {} },
+    machine: {
+      read: () => ({ receipts: [{ reply: 2, attempts: 0, nothingHeard: false, phase: { tag: "ReportDue" } }] }),
+      send: () => true,
+    },
+  } as never)
+  void due.report({ reply: 2, conversationId: "c\u200b2", messageId: "m\u20662", heardText: "hello", nothingHeard: false }).catch(() => {})
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.deepStrictEqual(seen, ["c2", "m2"])
+})
