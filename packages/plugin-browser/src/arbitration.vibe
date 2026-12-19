@@ -138,9 +138,26 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
   let fenceOrder: readonly string[] = []
   let lastPeer: ArbitrationPeer = "NoPeer"
 
+  // Fence eviction only runs on bind/revoke events, so tasks created via
+  // stateFor/receive/other steps would otherwise be retained without bound.
+  const MAX_RETAINED_TASKS = 256
+
   effect function ensureTask(taskKey: string): TaskEntry!! {
     const existing = tasks.get(taskKey)
     if (existing !== undefined) return existing
+    while (tasks.size >= MAX_RETAINED_TASKS) {
+      const oldestKey = tasks.keys().next().value
+      if (oldestKey === undefined) break
+      const removed = tasks.get(oldestKey)
+      if (removed !== undefined) {
+        for (const bKey of removed.bindings.keys()) {
+          bindingOwner.delete(bKey)
+        }
+        bindingOrder = bindingOrder.filter((key) => !removed.bindings.has(key))
+      }
+      fenceOrder = fenceOrder.filter((key) => key !== oldestKey)
+      tasks.delete(oldestKey)
+    }
     const built = try Layer.buildWithScope(Arbitration.machine(Arbitration.initial), scope)
     const entry: TaskEntry = { machine: Context.get(built, Arbitration.Machine), bindings: new Map() }
     tasks.set(taskKey, entry)
@@ -347,7 +364,12 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
   return {
     composition,
     activePeer: () => Effect.sync(currentActivePeer),
-    stateFor: effect (taskKey) => try (try ensureTask(taskKey)).machine.get(),
+    // Read-only: an unknown task is at the initial state; do not retain
+    // an entry for every key ever queried.
+    stateFor: effect (taskKey) => {
+      const existing = tasks.get(taskKey)
+      return existing === undefined ? Arbitration.initial : try existing.machine.get()
+    },
     step,
     receive,
     readCurrentPage,
