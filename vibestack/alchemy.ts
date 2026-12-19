@@ -452,7 +452,8 @@ function validateProbeResponse(
   }
   const expectedSha = check.expectedCommitSha ?? (check.expectJson ? defaultCommitSha : undefined);
   let parsedJson: unknown;
-  const needsJson = check.expectJson !== undefined || (expectedSha !== undefined && headers.get("content-type")?.includes("application/json"));
+  const mediaType = headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  const needsJson = check.expectJson !== undefined || (expectedSha !== undefined && (mediaType === "application/json" || (mediaType?.endsWith("+json") ?? false)));
   if (needsJson) {
     try {
       parsedJson = JSON.parse(bodyText) as unknown;
