@@ -60,6 +60,15 @@ const productGoogleAction: Action = {
         (response) => response,
         () => ({ kind: "refused", status: 403, body: null }),
       ),
+      disconnect: await cloud.request({ method: "POST", path: `${google}/disconnect`, body: {} }).then(
+        (response) => response,
+        () => ({ kind: "refused", status: 403, body: null }),
+      ),
+      encodedGmailChange: await cloud.request({ method: "POST", path: `${google}/%67mail/send`, body: {} }),
+      encodedPrivateInboxArrival: await cloud.request({ method: "GET", path: `${google}/gmail/inbox-v1/%61rrival` }).then(
+        (response) => response,
+        () => ({ kind: "refused", status: 403, body: null }),
+      ),
     };
     return { success: true, text: "Tried the cloud link.", data: { linked: true, attempts } };
   },
