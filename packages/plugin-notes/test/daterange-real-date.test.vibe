@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { bound } from "../src/collection.vibe"
+
+it.effect("a dateRange bound naming a day that does not exist is refused instead of shifting the filter", effect () => {
+  for (const bad of ["2026-02-30T00:00:00Z", "2026-04-31T00:00:00Z", "2026-02-29T00:00:00Z", "2026-01-01T25:00:00Z"]) {
+    const result = try Effect.result(bound(bad))
+    assert.isTrue(Result.isFailure(result))
+  }
+  assert.strictEqual(try bound("2024-02-29T00:00:00Z"), Date.parse("2024-02-29T00:00:00Z"))
+  assert.strictEqual(try bound("2026-01-01T09:00:00+07:00"), Date.parse("2026-01-01T09:00:00+07:00"))
+  assert.strictEqual(try bound(undefined), undefined)
+})
