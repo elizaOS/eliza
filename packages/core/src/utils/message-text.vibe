@@ -14,15 +14,51 @@ type UserRequestBounds = {
 }
 
 function lastUserRequestBounds(text: string): UserRequestBounds | null {
-  const close = [...text.matchAll(USER_REQUEST_CLOSE_TAG_RE)].at(-1)
+  const closes = [...text.matchAll(USER_REQUEST_CLOSE_TAG_RE)]
+  const close = closes.at(-1)
   if (!close) return null
   const closeStart = close.index
-  const open = [...text.matchAll(USER_REQUEST_OPEN_TAG_RE)].findLast(
+  // Pair the last close with its matching open by nesting depth, not with the
+  // nearest open before it: a user request that itself contains a paired
+  // <user_request>...</user_request> (asking about the tag, pasting an earlier
+  // augmented prompt) otherwise loses everything before the inner open, and
+  // the captured text keeps the inner close tag. Depth counting from the last
+  // close still lands on the envelope's own open when a document embeds a
+  // spoofed pair, because that pair is balanced before the real block starts.
+  const tags = [
+    ...[...text.matchAll(USER_REQUEST_OPEN_TAG_RE)].map((match) => ({
+      index: match.index,
+      end: match.index + match[0].length,
+      open: true,
+    })),
+    ...closes.map((match) => ({
+      index: match.index,
+      end: match.index + match[0].length,
+      open: false,
+    })),
+  ]
+    .filter((tag) => tag.index < closeStart)
+    .sort((a, b) => a.index - b.index)
+  let depth = 1
+  let matched: { index: number; end: number; open: boolean } | undefined
+  for (let i = tags.length - 1; i >= 0; i -= 1) {
+    depth += tags[i].open ? -1 : 1
+    if (depth === 0) {
+      matched = tags[i]
+      break
+    }
+  }
+  const fallback = [...text.matchAll(USER_REQUEST_OPEN_TAG_RE)].findLast(
     (match) => match.index + match[0].length <= closeStart,
   )
-  if (!open) return null
+  const openEnd = matched
+    ? matched.end
+    : fallback
+      ? fallback.index + fallback[0].length
+      : undefined
+  if (openEnd === undefined) return null
   return {
-    openEnd: open.index + open[0].length,
+    openEnd,
     closeStart,
     closeEnd: closeStart + close[0].length,
   }
