@@ -53,12 +53,67 @@ function query(entries: Readonly<Record<string, string | undefined>>): string {
 
 const piece = (value: string) => encodeURIComponent(value)
 
+const inSection = (section: SlackSectionName, row: SlackConversationView): boolean =>
+  section === "all" ? true
+  : section === "unread" ? row.unread > 0
+  : section === "mentions" ? row.mentions > 0 || row.threadReplies > 0
+  : section === "channels" ? row.kind === "channel" || row.kind === "private"
+  : row.kind === "direct" || row.kind === "group"
+
+function conversationsAnswer(section: SlackSectionName, cursor: string | undefined, page: SlackConversationsPage): boolean {
+  const ids = page.conversations.map((row) => row.id)
+  if (new Set(ids).size !== ids.length || ids.some((id) => id.trim() === "")) return false
+  if (!page.conversations.every((row) => inSection(section, row))) return false
+  if (page.nextCursor === undefined) return true
+  const asked = cursor === undefined ? 0 : Number(cursor)
+  const offset = Number.isSafeInteger(asked) && asked >= 0 ? asked : 0
+  const next = Number(page.nextCursor)
+  return page.nextCursor.trim() !== "" && Number.isSafeInteger(next) && next > offset
+}
+
+const repliesAnswer = (thread: string, page: SlackMessagesPage): boolean =>
+  page.messages.every((message) => message.ts === thread || message.threadTs === thread)
+
+function uploadAnswer(channelId: string, request: SlackUploadFileRequest, answer: SlackUploadedFileView): boolean {
+  if (answer.fileId.trim() === "" || answer.channelId !== channelId.trim()) return false
+  if (answer.fileName !== request.fileName.trim()) return false
+  if (answer.mimeType !== request.mimeType.trim().toLowerCase()) return false
+  const thread = request.threadTs?.trim()
+  if ((thread === undefined ? undefined : thread) !== answer.threadTs) return false
+  if (/^[A-Za-z0-9+/]+={0,2}$/.test(request.base64) && request.base64.length % 4 === 0) {
+    const padding = request.base64.endsWith("==") ? 2 : request.base64.endsWith("=") ? 1 : 0
+    if (answer.size !== (request.base64.length / 4) * 3 - padding) return false
+  }
+  return true
+}
+
+function commandAnswer(command: string, answer: SlackCommandResult): boolean {
+  const name = command.trim().replace(/^\/+/, "").toLowerCase()
+  const kind = name === "me" || name === "shrug" ? "posted"
+    : name === "topic" ? "updated"
+    : name === "leave" ? "left"
+    : name === "mute" || name === "unmute" ? "muted"
+    : undefined
+  if (kind === undefined || answer.kind !== kind) return false
+  return kind === "posted" ? answer.ts !== undefined && answer.ts.trim() !== "" : answer.ts === undefined
+}
+
+function activityAnswer(after: number, page: SlackActivityPage): boolean {
+  let previous = 0
+  for (const event of page.events) {
+    if (event.sequence <= previous || event.sequence > page.sequence) return false
+    if (page.sequence >= after && event.sequence <= after) return false
+    previous = event.sequence
+  }
+  return true
+}
+
 schema Done {
   readonly ok: true
 }
 
 export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<HttpClient.HttpClient>): SlackAgent {
-  effect function call<A, I>(method: "GET" | "POST", path: string, schema: Schema.Codec<A, I>, body?: unknown): A!SlackAgentFailed {
+  effect function call<A, I>(method: "GET" | "POST", path: string, schema: Schema.Codec<A, I>, body?: unknown, check?: (answer: A) => boolean): A!SlackAgentFailed {
     const base = method === "GET" ? HttpClientRequest.get(connection.base + path) : HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(connection.base + path), body ?? {})
     const request = connection.authorization === undefined ? base : HttpClientRequest.setHeader(base, "authorization", Redacted.value(connection.authorization))
     const exchange = effect {
@@ -70,7 +125,9 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
           ? new SlackAgentFailed({ status: response.status, code: failure.value.error.code, message: failure.value.error.message })
           : unreadable(response.status)
       }
-      return Schema.decodeUnknownEffect(schema)(json) catch effect () => { throw unreadable(response.status) }
+      const answer = Schema.decodeUnknownEffect(schema)(json) catch effect () => { throw unreadable(response.status) }
+      if (check !== undefined && !check(answer)) throw unreadable(response.status)
+      return answer
     }
     provide http {
       return try exchange
@@ -83,28 +140,28 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
     startSignIn: (request) => call("POST", "/api/slack/oauth/start", SlackSignInStartWire, request),
     finishSignIn: (code, state) => call("POST", "/api/slack/oauth/complete", SlackAccountWire, { code, state }),
     signOut: (accountId) => Effect.map(call("POST", `${account(accountId)}/sign-out`, SlackSignedOutWire), (answer) => answer.revoked),
-    conversations: (accountId, section, search, cursor) => call("GET", `${account(accountId)}/conversations${query({ section, query: search, cursor })}`, SlackConversationsWire),
-    info: (accountId, channel) => call("GET", `${conversation(accountId, channel)}/info`, SlackConversationWire),
+    conversations: (accountId, section, search, cursor) => call("GET", `${account(accountId)}/conversations${query({ section, query: search, cursor })}`, SlackConversationsWire, undefined, (page) => conversationsAnswer(section, cursor, page)),
+    info: (accountId, channel) => call("GET", `${conversation(accountId, channel)}/info`, SlackConversationWire, undefined, (row) => row.id === channel),
     history: (accountId, channel, cursor) => call("GET", `${conversation(accountId, channel)}/history${query({ cursor })}`, SlackMessagesWire),
-    replies: (accountId, channel, thread, cursor) => call("GET", `${conversation(accountId, channel)}/replies${query({ thread, cursor })}`, SlackMessagesWire),
+    replies: (accountId, channel, thread, cursor) => call("GET", `${conversation(accountId, channel)}/replies${query({ thread, cursor })}`, SlackMessagesWire, undefined, (page) => repliesAnswer(thread, page)),
     markRead: (accountId, channel, ts) => Effect.asVoid(call("POST", `${conversation(accountId, channel)}/mark`, Done, { ts })),
     mute: (accountId, channel, muted) => Effect.asVoid(call("POST", `${conversation(accountId, channel)}/mute`, Done, { muted })),
     users: (accountId, search) => Effect.map(call("GET", `${account(accountId)}/users${query({ query: search })}`, SlackUsersWire), (page) => page.users),
     openDirect: (accountId, user) => Effect.map(call("POST", `${account(accountId)}/direct`, SlackOpenedWire, { user }), (opened) => opened.channel),
     send: (accountId, request) => call("POST", `${account(accountId)}/messages`, SlackSendOutcomeWire, request),
-    uploadFile: (accountId, channelId, request) => call("POST", `${account(accountId)}/channels/${piece(channelId)}/files`, SlackUploadedFileWire, request),
+    uploadFile: (accountId, channelId, request) => call("POST", `${account(accountId)}/channels/${piece(channelId)}/files`, SlackUploadedFileWire, request, (answer) => uploadAnswer(channelId, request, answer)),
     edit: (accountId, channel, ts, text) => Effect.asVoid(call("POST", `${account(accountId)}/messages/edit`, Done, { channel, ts, text })),
     remove: (accountId, channel, ts) => Effect.asVoid(call("POST", `${account(accountId)}/messages/delete`, Done, { channel, ts })),
     react: (accountId, channel, ts, name, add) => Effect.asVoid(call("POST", `${account(accountId)}/reactions`, Done, { channel, ts, name, add })),
     search: (accountId, search, page) => call("GET", `${account(accountId)}/search${query({ query: search, page: page === undefined ? undefined : String(page) })}`, SlackSearchWire),
     commands: (accountId) => Effect.map(call("GET", `${account(accountId)}/commands`, SlackCommandsWire), (listed) => listed.commands),
-    runCommand: (accountId, request) => call("POST", `${account(accountId)}/commands`, SlackCommandResultWire, request),
+    runCommand: (accountId, request) => call("POST", `${account(accountId)}/commands`, SlackCommandResultWire, request, (answer) => commandAnswer(request.command, answer)),
     drafts: () => Effect.map(call("GET", "/api/slack/drafts", SlackDraftsWire), (listed) => listed.drafts),
     revise: (draftId, text) => call("POST", `/api/slack/drafts/${piece(draftId)}/revise`, SlackDraftWire, { text }),
     approve: (draftId, revision) => call("POST", `/api/slack/drafts/${piece(draftId)}/approve`, SlackDraftWire, { revision }),
     decline: (draftId) => call("POST", `/api/slack/drafts/${piece(draftId)}/decline`, SlackDraftWire),
     front: (accountId, channel) => Effect.asVoid(call("POST", "/api/slack/front", Done, { ...(accountId === undefined ? {} : { accountId }), ...(channel === undefined ? {} : { channel }) })),
-    activity: (after, shown) => call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId, channel: shown?.channel })}`, SlackActivityPageWire),
+    activity: (after, shown) => call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId, channel: shown?.channel })}`, SlackActivityPageWire, undefined, (page) => activityAnswer(after, page)),
   }
 }
 

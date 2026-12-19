@@ -1,0 +1,61 @@
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/activity.md, "Each section lists the conversations it names"; spec/slack/rich.md, "Show rich Slack messages and run built-in workspace commands"
+import { assert, describe, it } from "@effect/vitest"
+import { slackAgent, type SlackAgentFailed } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  /** @throws {never} */
+  export function answering(body: unknown) {
+    const client = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(
+      request,
+      new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } }),
+    )))
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
+}
+import { answering } from node
+
+const conversation = (id: string, kind = "channel", unread = 0, mentions = 0, threadReplies = 0) => ({
+  id, kind, name: id, title: id, latestTs: "1700.1", lastRead: "1700.0",
+  counted: true, unread, unreadAtLeast: false, mentions, threadReplies, muted: false,
+})
+const message = (ts: string, threadTs?: string) => ({
+  ts, user: "U2", userName: "Bob", text: "hello", ...(threadTs === undefined ? {} : { threadTs }),
+  replyCount: 0, reactions: [], edited: false, own: false,
+})
+const uploaded = { ok: true, fileId: "F1", fileName: "note.txt", mimeType: "text/plain", size: 4, channelId: "C1", threadTs: "1700.1" }
+
+describe('Slack client answer identity (spec/slack/activity.md, "Each section lists the conversations it names")', () => {
+  it.effect('refuses answers naming another conversation, section, thread, upload, command, or activity window', effect () => {
+    const capture = (work: unknown!SlackAgentFailed) =>
+      Effect.match(work, { onFailure: (failure) => failure.code, onSuccess: () => "OK" })
+    const clientFor = (body: unknown) => slackAgent({ base: "http://agent.local" }, answering(body))
+
+    assert.strictEqual(try capture(clientFor(conversation("C2")).info("T1", "C1")), "SLACK_INVALID_ANSWER")
+    assert.strictEqual((try clientFor(conversation("C1")).info("T1", "C1")).id, "C1")
+
+    assert.strictEqual(try capture(clientFor({ conversations: [conversation("D1", "direct")] }).conversations("T1", "channels", "")), "SLACK_INVALID_ANSWER")
+    assert.strictEqual(try capture(clientFor({ conversations: [conversation("C1")] }).conversations("T1", "unread", "")), "SLACK_INVALID_ANSWER")
+    assert.strictEqual(try capture(clientFor({ conversations: [conversation("C1"), conversation("C1")] }).conversations("T1", "all", "")), "SLACK_INVALID_ANSWER")
+    assert.strictEqual(try capture(clientFor({ conversations: [], nextCursor: "50" }).conversations("T1", "all", "", "50")), "SLACK_INVALID_ANSWER")
+    assert.strictEqual((try clientFor({ conversations: [conversation("C1", "private", 0, 0, 2)], nextCursor: "50" }).conversations("T1", "mentions", "")).conversations.length, 1)
+
+    assert.strictEqual(try capture(clientFor({ messages: [message("1700.2", "1699.9")] }).replies("T1", "C1", "1700.1")), "SLACK_INVALID_ANSWER")
+    assert.strictEqual((try clientFor({ messages: [message("1700.1"), message("1700.2", "1700.1")] }).replies("T1", "C1", "1700.1")).messages.length, 2)
+
+    const uploadRequest = { base64: "dGVzdA==", fileName: " note.txt ", mimeType: " Text/Plain ", threadTs: " 1700.1 " }
+    assert.strictEqual(try capture(clientFor({ ...uploaded, channelId: "C2" }).uploadFile("T1", "C1", uploadRequest)), "SLACK_INVALID_ANSWER")
+    assert.strictEqual(try capture(clientFor({ ...uploaded, size: 99 }).uploadFile("T1", "C1", uploadRequest)), "SLACK_INVALID_ANSWER")
+    assert.strictEqual((try clientFor(uploaded).uploadFile("T1", "C1", uploadRequest)).fileId, "F1")
+
+    assert.strictEqual(try capture(clientFor({ ok: true, kind: "posted", message: "x", ts: "1700.2" }).runCommand("T1", { channel: "C1", command: "/topic", text: "hi" })), "SLACK_INVALID_ANSWER")
+    assert.strictEqual(try capture(clientFor({ ok: true, kind: "posted", message: "x" }).runCommand("T1", { channel: "C1", command: "/shrug", text: "hi" })), "SLACK_INVALID_ANSWER")
+    assert.strictEqual((try clientFor({ ok: true, kind: "muted", message: "x" }).runCommand("T1", { channel: "C1", command: "/unmute" })).kind, "muted")
+
+    assert.strictEqual(try capture(clientFor({ events: [{ sequence: 5, kind: "message", accountId: "T1" }], sequence: 9 }).activity(5)), "SLACK_INVALID_ANSWER")
+    assert.strictEqual(try capture(clientFor({ events: [{ sequence: 9, kind: "message", accountId: "T1" }], sequence: 4 }).activity(0)), "SLACK_INVALID_ANSWER")
+    assert.strictEqual((try clientFor({ events: [{ sequence: 3, kind: "message", accountId: "T1" }], sequence: 3 }).activity(999)).sequence, 3)
+  })
+})
