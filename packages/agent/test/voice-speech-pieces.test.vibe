@@ -96,3 +96,13 @@ it.live("Cloud speech goes in pieces: Stop ends the reply and a failed piece nam
     assert.strictEqual(failed instanceof CloudSpeechFailed ? failed.piece : -1, 1)
   })
 })
+
+it.effect("Cloud speech goes in pieces: a first sentence ending in an ellipsis ends the first piece", () => effect {
+  const lead = "I waited by the river and watched the boats go past the bridge\u2026"
+  const rest = Array.from({ length: 40 }, () => sentence).join(" ")
+  const pieces = try planCloudSpeechChunks(`${lead} ${rest}`)
+  try Effect.try(() => {
+    assert.strictEqual(pieces[0], lead)
+    assert.isTrue(accepted(pieces))
+  })
+})
