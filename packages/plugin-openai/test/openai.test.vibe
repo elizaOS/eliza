@@ -1198,3 +1198,28 @@ it('Wire strict gating inspects objects nested in combinator and definition subs
     await srv.stop()
   }
 })
+
+it('Streamed tool calls without a delta index stay separate calls when their ids differ (spec/openai/index.md, "An attempt can change upstream only before publishing any output")', async () => {
+  const srv = await startOpenAiTestServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    res.write('data: {"choices":[{"delta":{"tool_calls":[{"id":"tc_a","type":"function","function":{"name":"lookup","arguments":"{\\"q\\":\\"a\\"}"}}]},"finish_reason":null}]}\n\n')
+    res.write('data: {"choices":[{"delta":{"tool_calls":[{"id":"tc_b","type":"function","function":{"name":"lookup","arguments":"{\\"q\\":\\"b\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n')
+    res.end("data: [DONE]\n\n")
+  })
+  try {
+    const runtime = makeRuntime({ OPENAI_API_KEY: "sk-test", OPENAI_BASE_URL: srv.endpoint })
+    const handler = plugin.models?.[ModelType.TEXT_LARGE] as (runtime: IAgentRuntime, params: unknown) => Promise<unknown>
+    const streamed = await handler(runtime, {
+      prompt: "Call tools",
+      stream: true,
+      tools: [{ name: "lookup", parameters: { type: "object", properties: { q: { type: "string" } } } }],
+    }) as TextStreamResult
+    assert.strictEqual(await streamed.finishReason, "tool_calls")
+    assert.deepStrictEqual(await streamed.toolCalls, [
+      { id: "tc_a", name: "lookup", arguments: { q: "a" } },
+      { id: "tc_b", name: "lookup", arguments: { q: "b" } },
+    ])
+  } finally {
+    await srv.stop()
+  }
+})

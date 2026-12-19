@@ -312,7 +312,20 @@ effect function accumulateToolCallDeltas(
   for (let i = 0; i < deltas.length; i++) {
     const delta = deltas[i]
     if (!delta) continue
-    const idx = delta.index ?? i
+    let idx = delta.index ?? i
+    if (delta.index === undefined && delta.id) {
+      // Providers that omit the delta index still name each call by id:
+      // continue the slot already holding this id (interleaved A-B-A), and
+      // never merge a new id into a slot holding a different call.
+      let held: number | undefined
+      let maxKey = -1
+      for (const [key, slot] of slots) {
+        if (key > maxKey) maxKey = key
+        if (slot.id === delta.id) held = key
+      }
+      if (held !== undefined) idx = held
+      else if (slots.get(idx)?.id) idx = maxKey + 1
+    }
     const prior = slots.get(idx)
     const existing = prior ?? { id: "", name: "", argumentsText: "" }
     const id = delta.id || existing.id
