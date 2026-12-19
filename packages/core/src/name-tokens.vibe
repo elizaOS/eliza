@@ -2,7 +2,7 @@
 import { escapeRegExp } from "./utils/string-boundaries.vibe"
 export function replaceNameTokens(text: string, name: string): string {
   if (!text) return text
-  return text.replace(/\{\{\s*(?:name|agentName)\s*\}\}/g, () => name)
+  return text.replace(/\{\{\s*(?:name|agentName)\s*\}\}/gi, () => name)
 }
 
 export function replaceIndexedNameTokens(
@@ -11,7 +11,7 @@ export function replaceIndexedNameTokens(
 ): string {
   if (!text) return text
   return text.replace(
-    /\{\{\s*(?:name|user)(\d+)\s*\}\}/g,
+    /\{\{\s*(?:name|user)(\d+)\s*\}\}/gi,
     (match, slot: string) => {
       const name = names[Number(slot) - 1]
       return name === undefined ? match : name
