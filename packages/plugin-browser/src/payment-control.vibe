@@ -48,7 +48,7 @@ export function evaluatePaymentControl(input: PaymentControlReviewInput): Paymen
       input.agentHandoff.convertedToPerson,
       input.agentHandoff.pressOrFollow,
       input.agentHandoff.floorMoney,
-      input.agentHandoff.handedControlRef === input.control.ref,
+      input.control.ref.trim() !== "" && input.agentHandoff.handedControlRef === input.control.ref,
     )
   )
   const guidance: PaymentGuidanceEvidence = { ...input.guidance, handedMoneyForRef }
