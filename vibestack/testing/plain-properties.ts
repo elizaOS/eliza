@@ -211,6 +211,16 @@ function unwrapNextState(store: PlainStoreModule, stepped: unknown): unknown {
   return stepped;
 }
 
+export function boundedPropertyRuns(runs: number | undefined, fallback: number): number {
+  return runs !== undefined && Number.isFinite(runs) ? Math.max(1, Math.floor(runs)) : fallback;
+}
+
+export function boundedPropertyTraceLength(maxTraceLength: number | undefined): number {
+  return maxTraceLength !== undefined && Number.isFinite(maxTraceLength)
+    ? Math.max(1, Math.floor(maxTraceLength))
+    : 25;
+}
+
 /**
  * Zero-Effect property-based test suite for generated plain TypeScript stores (`gen/*.store.ts`).
  * Verifies `parseState`/`decodeState`, `parseEvent`/`decodeEvent`, `parseSender`/`decodeSender`,
@@ -222,9 +232,9 @@ export function describeStoreProperties(
   options: StorePropertyOptions = {},
 ): void {
   const fuzz = profile(mode);
-  const runs = options.runs ?? Math.min(fuzz.runs, 200);
+  const runs = boundedPropertyRuns(options.runs, Math.min(fuzz.runs, 200));
   const seed = options.seed ?? fuzz.seed;
-  const maxTraceLength = options.maxTraceLength ?? 25;
+  const maxTraceLength = boundedPropertyTraceLength(options.maxTraceLength);
 
   describe(name, () => {
     it("parseState / decodeState / StandardSchemas.State roundtrip initial state stably", () => {
