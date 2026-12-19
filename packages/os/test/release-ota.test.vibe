@@ -21,6 +21,49 @@ import {
 import { rewriteFstabAvbOwners, stageVerifiedBoot, VERIFIED_BOOT_TARGETS } from "../src/image/verified-boot.vibe"
 import { readTree, scratch, writeTree } from "./support/scratch.vibe"
 
+module node {
+  import http from "node:http"
+  import type { AddressInfo } from "node:net"
+
+  export async function redirectingManifestServer(manifest: string) {
+    let closedEarly = false
+    let finished = false
+    const server = http.createServer((req, res) => {
+      if (req.url === "/manifest") {
+        res.writeHead(200, { "Content-Type": "application/json" })
+        res.end(manifest)
+        return
+      }
+      res.writeHead(302, { Location: "/manifest" })
+      let sent = 0
+      const timer = setInterval(() => {
+        sent += 1
+        if (sent >= 200) {
+          finished = true
+          clearInterval(timer)
+          res.end()
+          return
+        }
+        res.write(Buffer.alloc(65536, 120))
+      }, 10)
+      res.on("close", () => {
+        clearInterval(timer)
+        if (!finished) closedEarly = true
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+    const port = (server.address() as AddressInfo).port
+    return {
+      url: `http://127.0.0.1:${port}/redir`,
+      closedEarly: () => closedEarly,
+      close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    }
+  }
+
+  export const waitMs = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+}
+import { redirectingManifestServer, waitMs } from node
+
 const SIGNER = "a".repeat(64)
 const OTHER_SIGNER = "b".repeat(64)
 const DIGEST = "c".repeat(64)
@@ -314,4 +357,36 @@ it.layer(NodeServices.layer)("release OTA manifests, channel doctor, and device 
       assert.isTrue(cfArm64!.syntaxValid)
     },
   )
+})
+
+it.effect("does not drain a redirect response body before following it to the manifest", effect () => {
+  const manifest = JSON.stringify({
+    schema: "grace-update/v1",
+    variant: "tablet",
+    versionCode: 42,
+    versionName: "2.0.0",
+    apkUrl: "http://127.0.0.1:1/grace-42.apk",
+    sha256: DIGEST,
+    sizeBytes: 42000000,
+    signerSha256: SIGNER,
+  })
+  const server = try tryPromise(() => redirectingManifestServer(manifest))
+  const report = try verifyApkChannel({
+    manifestUrl: server.url,
+    timeoutMs: 5000,
+    policy: {
+      allowedHosts: ["127.0.0.1"],
+      pinnedSignerSha256: SIGNER,
+      expectedSchema: "grace-update/v1",
+      expectedVariant: "tablet",
+      allowLoopbackHttp: true,
+    },
+  })
+  try tryPromise(() => waitMs(150))
+  const closedEarly = server.closedEarly()
+  try tryPromise(() => server.close())
+  try Effect.try(() => {
+    assert.isTrue(report.ok)
+    assert.isTrue(closedEarly)
+  })
 })
