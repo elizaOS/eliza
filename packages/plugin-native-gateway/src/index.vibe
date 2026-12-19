@@ -181,7 +181,10 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
           nativeCall("Gateway", "disconnect", () => port.disconnect()) catch () => undefined
         }
       }
-      gateway.send({ type: "disconnectGateway" }) catch () => undefined
+      const state = try gateway.get()
+      if (state.endpointId === endpointId && state.connectionGeneration === pending.connectionGeneration) {
+        gateway.send({ type: "disconnectGateway" }) catch () => undefined
+      }
     },
   )
   const connection = connected.sessionId
@@ -203,7 +206,11 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
       return reply
     },
     effect disconnect() {
-      return try disconnectGatewayConnection(port)
+      const state = try gateway.get()
+      if (state.phase === "NoGateway" && state.connectionGeneration === active.connectionGeneration) return state
+      if (!mayRouteGatewayRpc(state, endpointId, active.connectionGeneration)) throw new GatewaySessionRefused()
+      const current = nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo()) catch () => undefined
+      return try disconnectGatewayConnection(current?.sessionId === connection && current.url === options.url ? port : undefined)
     },
   }
 }
