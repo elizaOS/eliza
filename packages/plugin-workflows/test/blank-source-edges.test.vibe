@@ -32,6 +32,9 @@ it("publish or import no workflow source by a blank-rendering key or directory",
   assert.strictEqual(workflowsSourcePublication("/tmp/worker", "flow.mjs", "key-1", 0), false)
   assert.strictEqual(workflowsSourceImport("/tmp/worker", "flow.mjs", 128), true)
   assert.strictEqual(workflowsSourceImport("/tmp/worker", "\u200b", 128), false)
+  assert.strictEqual(workflowsSourcePublication("/tmp/worker/", "flow.mjs", "key-1", 128), true)
+  assert.strictEqual(workflowsSourcePublication("/", "flow.mjs", "key-1", 128), false)
+  assert.strictEqual(workflowsSourcePublication("/tmp/worker", "flow.mjs", "key 1", 128), false)
   assert.strictEqual(workflowsSourceValue(" owner "), "owner")
 })
 

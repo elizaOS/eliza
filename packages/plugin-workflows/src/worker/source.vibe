@@ -125,7 +125,10 @@ export function workflowsSourceText(value: string | undefined): string | undefin
       break
     }
   }
-  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && anchored(extenderIndex)) {
+  if (extenderIndex >= 0 && extenderIndex >= graphemeEnd && (anchored(extenderIndex)
+    || (base !== undefined && cleaned !== "" && extenderIndex > suffixStart
+      && chars.slice(suffixStart, extenderIndex).every(isSelector)
+      && /^\p{Me}$/u.test(chars[extenderEnd] ?? "")))) {
     const extender = chars.slice(extenderIndex, extenderEnd).join("")
     let enclosing = ""
     let keptEnclosing = false
@@ -192,8 +195,8 @@ export function workflowsSourceExactId(value: unknown): string | undefined {
 
 export function workflowsSourcePath(value: unknown): string | undefined {
   if (typeof value !== "string" || workflowsSourceText(value) === undefined) return undefined
-  const segments = value.trim().split(/[\\/]+/u)
-  const visible = segments.every((segment) => segment === "." || segment === ".."
+  const segments = value.trim().split(/[\\/]+/u).filter((segment) => segment !== "")
+  const visible = segments.length > 0 && segments.every((segment) => segment === "." || segment === ".."
     || (segment.trim() !== "" && workflowsSourceId(segment.trim()) === segment.trim()))
   return visible ? value : undefined
 }
