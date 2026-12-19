@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { classifyOnlyFlag } from "../src/agent/routes.vibe"
+
+it("a classifyOnly flag spelled as a string or 1 is honoured, so triage persists nothing", () => {
+  for (const on of [true, 1, "true", " TRUE ", "1", "yes", "on"]) {
+    assert.strictEqual(classifyOnlyFlag(on), true, String(on))
+  }
+  for (const off of [false, 0, "false", "0", "no", undefined, null]) {
+    assert.strictEqual(classifyOnlyFlag(off), false, String(off))
+  }
+})
