@@ -1,0 +1,44 @@
+// spec/browser/screen/site.md, "Story: Clear a site's data"; spec/browser/screen/site.md, "Clearing a site's data needs a loaded site, and runs one at a time"; spec/browser/screen/site.md, "Cleared data remembers the site that was cleared; a clearing that fails changes nothing"
+import { assert, it } from "@effect/vitest"
+import * as Tabs from "../../gen/browser__screen.effect.vibe"
+import * as Site from "../../gen/browser__screen__site.effect.vibe"
+import { BrowserScreenHost, BrowserTabHost } from "../src/screen/host.vibe"
+import { clearSiteShown, siteRows } from "../src/screen/site.vibe"
+
+it.effect("clearing refuses a reviewed page whose host is not the shown site (spec/browser/screen/site.md, \"Clearing a site's data needs a loaded site, and runs one at a time\")", effect () => {
+  const binding = { id: "tab-1", url: "https://example.com/page", navigation: "nav-1", revision: 3, private: false }
+  const said: string[] = []
+  const tabHost = Layer.succeed(BrowserTabHost, {
+    plugin: Option.some({} as never),
+    session: {
+      pageBinding: () => binding,
+      info: () => ({}),
+      guard: () => ({ session: "s", id: binding.id, url: binding.url, navigation: binding.navigation }),
+    } as never,
+    told: Stream.empty,
+    observing: () => succeed(true),
+    presented: () => undefined,
+  })
+  const screenHost = Layer.succeed(BrowserScreenHost, {
+    inFront: () => succeed(true),
+    inFrontChanges: Stream.empty,
+    showing: () => succeed(true),
+    visible: Stream.empty,
+    foreground: () => succeed(true),
+    showBrowser: () => succeed(true),
+    lowerAssistant: () => succeed(undefined),
+    say: (text: string) => sync(() => { said.push(text) }),
+    copyText: () => succeed(true),
+    emailLink: () => succeed(true),
+    openWindow: () => succeed(true),
+    stage: () => succeed({ clear: true, raised: false, place: undefined, over: [] }),
+    stages: Stream.empty,
+    underlay: () => succeed(undefined),
+    asksBeforeActing: () => succeed(false),
+  })
+  provide Layer.mergeAll(Tabs.machine(), Site.machine(), siteRows, tabHost, screenHost) {
+    const refused = try clearSiteShown({ ...binding, host: "other.example" })
+    assert.strictEqual(refused, false)
+    assert.strictEqual(said.length, 1)
+  }
+})
