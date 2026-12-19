@@ -479,6 +479,16 @@ export function applyDiscordStalenessGuard(
 
 export type DebouncerFlushCallback = (messages: readonly DiscordMessage[]) => void
 
+export function boundedDebouncerMaxBatch(maxBatch: number | undefined): number {
+  if (maxBatch === undefined || !Number.isFinite(maxBatch)) return 5
+  return Math.max(1, Math.min(Math.floor(maxBatch), 50))
+}
+
+export function boundedDebouncerDelayMs(value: number | undefined, fallback: number): number {
+  if (value === undefined || !Number.isFinite(value)) return fallback
+  return Math.max(0, Math.floor(value))
+}
+
 export interface ChannelDebouncerOptions {
   readonly debounceMs?: number
   readonly botUserId?: string
@@ -508,10 +518,10 @@ export function createChannelDebouncer(
   onFlush: DebouncerFlushCallback,
   options: ChannelDebouncerOptions = {},
 ): ChannelDebouncer {
-  const debounceMs = Math.max(0, options.debounceMs ?? 3_000)
-  const maxBatch = Math.max(1, Math.min(options.maxBatch ?? 5, 50))
+  const debounceMs = boundedDebouncerDelayMs(options.debounceMs, 3_000)
+  const maxBatch = boundedDebouncerMaxBatch(options.maxBatch)
   const bufferUnaddressed = options.shouldRespondOnlyToMentions === true && options.coalesceEnabled !== true
-  const bufferTtlMs = Math.max(options.bufferTtlMs ?? 90_000, debounceMs)
+  const bufferTtlMs = Math.max(boundedDebouncerDelayMs(options.bufferTtlMs, 90_000), debounceMs)
 
   const pending = new Map<string, PendingChannelBucket>()
   const recentUnaddressed = new Map<string, Array<{ readonly message: DiscordMessage; readonly at: number }>>()
