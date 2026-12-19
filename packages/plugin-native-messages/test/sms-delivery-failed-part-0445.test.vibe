@@ -1,0 +1,27 @@
+// spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"
+import { assert, it } from "@effect/vitest"
+import { inspectSmsSendStatus, type MessagesClient } from "../src/index.vibe"
+
+it.effect("a part whose delivery failed counts as rejected, not applied (spec/nativeMessages/index.md, \"Story: Read my inbox and see the evidence for the message I reviewed\")", effect () => {
+  const device = {
+    smsSendResult: async () => ({
+      kind: "sms-send",
+      operationId: "op-delivery-failed",
+      subscriptionId: 1,
+      bindingHash: "binding",
+      status: "sent",
+      parts: [
+        { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "failed" },
+        { index: 1, recipientIndex: 0, partIndex: 1, sent: "success", delivery: "success" },
+      ],
+      createdAt: 1,
+    }),
+  } as unknown as MessagesClient
+  const inspected = try inspectSmsSendStatus({ review: undefined as never, operationId: undefined as never }, device)
+  assert.deepStrictEqual(inspected.parts, {
+    expectedParts: 2,
+    appliedParts: 1,
+    rejectedParts: 1,
+    providerAccepted: true,
+  })
+})
