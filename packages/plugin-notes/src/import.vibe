@@ -10,6 +10,11 @@ export interface NoteDocumentText {
 
 export error ImportRefused { reason: string }
 
+export const importedNotesLimit = 10_000
+export const importedTrashLimit = 10_000
+export const importedCleanupLimit = 10_000
+export const importedRecordMapLimit = 20_000
+
 const NoteDocumentShape = Schema.Struct({
   schemaVersion: Schema.Literals([1, 2, 3]),
   revision: Revision,
@@ -31,6 +36,15 @@ function framed(note: unknown, schemaVersion: 1 | 2 | 3): unknown {
 
 export effect function importNoteDocument(source: NoteDocumentText, importedAt: string): NotesDocument!ImportRefused {
   const shape = try mapError(decodeShape(source.raw), () => new ImportRefused({ reason: "The saved Notes document is not a Notes document of schema 1, 2 or 3." }))
+  if (
+    shape.notes.length > importedNotesLimit
+    || (shape.trash ?? []).length > importedTrashLimit
+    || (shape.trashRecordingCleanup ?? []).length > importedCleanupLimit
+    || Object.keys(shape.noteCreations ?? {}).length > importedRecordMapLimit
+    || Object.keys(shape.noteRevisions ?? {}).length > importedRecordMapLimit
+  ) {
+    throw new ImportRefused({ reason: "The saved Notes document holds more records than a Notes document can hold." })
+  }
   const ids = new Set([...shape.notes, ...(shape.trash ?? []).map((entry) => entry.note)]
     .map((note) => typeof note === "object" && note !== null && "id" in note ? note.id : undefined))
   if (Object.keys(shape.noteRevisions ?? {}).some((id) => !ids.has(id)) || Object.values(shape.noteRevisions ?? {}).some((value) => value > shape.revision)) {
