@@ -2,6 +2,47 @@
 import type { AgentContext, ContextDefinition } from "../types/contexts.vibe"
 import { normalizeContextId, normalizeContextList } from "./context-normalization.vibe"
 
+// eslint-disable-next-line no-control-regex
+export function contextText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+const CONTEXT_FIELDS = new Set(["id", "parent", "parents", "subcontexts", "aliases"])
+
+export function contextValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+  // Keys read however they are spelled; only the identifier fields above
+  // are canonicalised as values, every other string round-trips verbatim
+  // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
+  // through, cycles/shared references stay shared via the memo, colliding
+  // keys keep the first value, and __proto__ lands as an own property.
+  if (typeof value === "string") return field !== undefined && CONTEXT_FIELDS.has(field) ? contextText(value) : value
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(contextValue(item, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const name = contextText(key)
+      if (Object.hasOwn(plain, name)) continue
+      Object.defineProperty(plain, name, { value: contextValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+    }
+    return plain
+  }
+  return value
+}
+
+export function contextName(value: unknown): string {
+  return typeof value === "string" ? contextText(value) : ""
+}
+
 const EMPTY_CONTEXTS: readonly AgentContext[] = []
 
 type ContextDefinitions = ReadonlyMap<AgentContext, ContextDefinition>
@@ -14,6 +55,7 @@ export class ContextRegistryError extends Data.TaggedError("ContextRegistryError
 }
 
 function normalizeDefinition(definition: ContextDefinition): ContextDefinition {
+  definition = contextValue(definition) as ContextDefinition
   return {
     ...definition,
     id: normalizeContextId(definition.id),
@@ -82,7 +124,14 @@ export effect function registerContextDefinitions(
   current: ContextDefinitions,
   definitions: readonly ContextDefinition[],
 ): Map<AgentContext, ContextDefinition>!ContextRegistryError {
-  const next = new Map(current)
+  const next = new Map<AgentContext, ContextDefinition>()
+  for (const [key, definition] of current.entries()) {
+    const id = contextText(key) as AgentContext
+    // Pre-existing keys that clean to the same id are a duplicate, not a
+    // silent overwrite.
+    if (next.has(id)) throw new ContextRegistryError(`Duplicate context definition: ${id}`)
+    next.set(id, contextValue(definition) as ContextDefinition)
+  }
   for (const definition of definitions) {
     const normalized = normalizeDefinition(definition)
     if (next.has(normalized.id)) {
@@ -119,7 +168,7 @@ module edge {
   import { runDetachedSync } from "../edge.vibe"
   import type { AgentContext, ContextDefinition, RoleGateRole } from "../types/contexts.vibe"
   import { normalizeContextId } from "./context-normalization.vibe"
-  import { registerContextDefinitions, tryRegisterContextDefinitions, type ContextRegistryError } from "./context-registry.vibe"
+  import { contextText, contextValue, registerContextDefinitions, tryRegisterContextDefinitions, type ContextRegistryError } from "./context-registry.vibe"
 
   export class ContextRegistry {
     #definitions: ReadonlyMap<AgentContext, ContextDefinition> = new Map()
@@ -136,12 +185,12 @@ module edge {
 
     /** @throws {never} */
     get(context: AgentContext): ContextDefinition | undefined {
-      return this.#definitions.get(normalizeContextId(context))
+      return this.#definitions.get(normalizeContextId(contextText(context)) as AgentContext)
     }
 
     /** @throws {never} */
     has(context: AgentContext): boolean {
-      return this.#definitions.has(normalizeContextId(context))
+      return this.#definitions.has(normalizeContextId(contextText(context)) as AgentContext)
     }
 
     /** @throws {ContextRegistryError} */
@@ -173,7 +222,7 @@ module edge {
         : Array.isArray(roles)
         ? (roles as readonly RoleGateRole[])
         : [roles as RoleGateRole]
-      return this.list().filter((definition) => satisfiesRoleGate(normalizedRoles, definition.roleGate))
+      return this.list().filter((definition) => satisfiesRoleGate(contextValue(normalizedRoles) as typeof normalizedRoles, contextValue(definition.roleGate) as typeof definition.roleGate))
     }
   }
 }
