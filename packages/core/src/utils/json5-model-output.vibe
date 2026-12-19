@@ -39,11 +39,18 @@ effect function parseCandidate(source: string, allowArray: boolean) {
 }
 
 effect function extractFencedJson5(text: string, allowArray: boolean) {
-  const backtick = try backtickFenceCandidate(text, allowArray)
+  const spans = parseClosedFenceSpans(text)
+  const backtickCandidate = try backtickFenceCandidate(text, allowArray)
+  const backtickStart = backtickCandidate?.start
+  const backtick = backtickStart !== undefined && spans.some((span) => {
+    const label = span.openLine.slice(span.indent.length + span.marker.length).trim().toLowerCase()
+    const [infoToken] = label.split(/\s+/, 1)
+    return infoToken !== "json" && infoToken !== "json5" && backtickStart >= span.start + span.openLine.length && backtickStart < span.closeStart
+  }) ? null : backtickCandidate
   if (backtick?.value && text.lastIndexOf("~~~", backtick.start) < 0) return backtick.value
 
   let untagged: JsonContainer | null = null
-  for (const span of parseClosedFenceSpans(text)) {
+  for (const span of spans) {
     const tilde = span.marker.startsWith("~")
     if (backtick?.value && (!tilde || span.start >= backtick.start || backtick.end > span.closeStart)) continue
     const label = span.openLine.slice(span.indent.length + span.marker.length).trim().toLowerCase()
