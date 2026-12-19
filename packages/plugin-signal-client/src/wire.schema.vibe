@@ -25,7 +25,7 @@ export const SignalLinkUriWire = Schema.String.check(
 
 export const SignalFilterWire = Schema.Literals(["all", "unread", "direct", "groups", "requests", "archived", "note-to-self"])
 
-export const SignalDisappearingTimerWire = Schema.Literals([0, 30, 300, 3600, 86400, 604800, 2419200])
+export const SignalDisappearingTimerWire = Schema.Literals([0, 30, 300, 3600, 28800, 86400, 604800, 2419200])
 
 export const SignalAttachmentMimeWire = Schema.Literals([
   "image/jpeg",
@@ -308,3 +308,4 @@ export type SignalDecision = typeof SignalDecisionWire.Type
 export type SignalAccountEvent = typeof SignalAccountEventWire.Type
 
 export type { Account, AccountMode, AgentPolicy, ChatKind, OpKind, PolicyMode, RequestState, SafetyState, Stage, Told, TransferMethod, Transport, Trouble, Work }
+
