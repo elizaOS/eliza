@@ -477,6 +477,16 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     await store.stopAll()
   })
 
+  it('refuses a session capacity that is not a whole number of sessions (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    for (const maxSessions of [1.5, 2.5, Infinity, Number.NaN, 0, -1]) {
+      expect(() => makeStore({ maxSessions })).toThrow(expect.objectContaining({ code: "PTY_MAX_SESSIONS_INVALID" }))
+    }
+    const { store } = makeStore({ maxSessions: 1, idleTimeoutMs: 0 })
+    await store.start(makeSpec())
+    await expect(store.start(makeSpec({ label: "second" }))).rejects.toThrow(/session limit reached/)
+    await store.stopAll()
+  })
+
   it('confines cwd, blocks symlink escapes, and rechecks after lazy spawn resolver (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const root = fsTools.mkdtempSync(fsTools.path.join(fsTools.tmpdir(), "pty-jail-"))
     const outside = fsTools.mkdtempSync(fsTools.path.join(fsTools.tmpdir(), "pty-outside-"))
