@@ -205,6 +205,15 @@ function parseTimestampMs(raw: string | number | undefined): number | undefined 
     const parsed = Number.parseInt(trimmed, 10)
     return Number.isSafeInteger(parsed) ? parsed : undefined
   }
+  const isoDay = /^(\d{4})-(\d{2})-(\d{2})(?=$|[Tt ])/.exec(trimmed)
+  if (isoDay !== null) {
+    const year = Number(isoDay[1])
+    const month = Number(isoDay[2])
+    const day = Number(isoDay[3])
+    const check = new Date(Date.UTC(2000, month - 1, day))
+    check.setUTCFullYear(year)
+    if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return undefined
+  }
   const parsed = Date.parse(trimmed)
   return Number.isFinite(parsed) ? Math.trunc(parsed) : undefined
 }
