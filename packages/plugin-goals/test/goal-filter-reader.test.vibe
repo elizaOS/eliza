@@ -1,0 +1,46 @@
+// spec/goals/index.md, "Only the owner's goals are returned in the selected status group"
+import { assert, describe, it } from "@effect/vitest"
+import { readGoalFilter, readGoalFilterWord } from "../src/goal-words.vibe"
+
+describe("One reader for the filter word a goals list is asked with", () => {
+  it("reads a filter however it is written", () => {
+    assert.strictEqual(readGoalFilterWord("active"), "ActiveGoals")
+    assert.strictEqual(readGoalFilterWord("Active"), "ActiveGoals")
+    assert.strictEqual(readGoalFilterWord("ACTIVE"), "ActiveGoals")
+    assert.strictEqual(readGoalFilterWord("active_goals"), "ActiveGoals")
+    assert.strictEqual(readGoalFilterWord("active-goals"), "ActiveGoals")
+    assert.strictEqual(readGoalFilterWord("active goals"), "ActiveGoals")
+    assert.strictEqual(readGoalFilterWord("activeGoals"), "ActiveGoals")
+    assert.strictEqual(readGoalFilterWord("ActiveGoals"), "ActiveGoals")
+    assert.strictEqual(readGoalFilterWord("archived"), "ArchivedGoals")
+    assert.strictEqual(readGoalFilterWord("Archived_Goals"), "ArchivedGoals")
+    assert.strictEqual(readGoalFilterWord("\"all\""), "AllGoals")
+    assert.strictEqual(readGoalFilterWord("all_goals."), "AllGoals")
+    assert.strictEqual(readGoalFilterWord("ａｃｔｉｖｅ"), "ActiveGoals")
+    assert.strictEqual(readGoalFilterWord("act\u200bive"), "ActiveGoals")
+    assert.strictEqual(readGoalFilterWord(" archived "), "ArchivedGoals")
+    // An unknown, negated or blank word names no group, and a
+    // synonym is not widened into one.
+    assert.strictEqual(readGoalFilterWord("invalid"), undefined)
+    assert.strictEqual(readGoalFilterWord("not-active"), undefined)
+    assert.strictEqual(readGoalFilterWord("open"), undefined)
+    assert.strictEqual(readGoalFilterWord("done"), undefined)
+    assert.strictEqual(readGoalFilterWord("goal_active"), undefined)
+    assert.strictEqual(readGoalFilterWord("constructor"), undefined)
+    assert.strictEqual(readGoalFilterWord(""), undefined)
+    assert.strictEqual(readGoalFilterWord("\u200b"), undefined)
+    assert.strictEqual(readGoalFilterWord(undefined), undefined)
+    assert.strictEqual(readGoalFilterWord(3), undefined)
+  })
+
+  it("keeps the route's blank default and refusal", () => {
+    assert.strictEqual(readGoalFilter(undefined), "AllGoals")
+    assert.strictEqual(readGoalFilter(""), "AllGoals")
+    assert.strictEqual(readGoalFilter("  "), "AllGoals")
+    assert.strictEqual(readGoalFilter("\u200b"), "AllGoals")
+    assert.strictEqual(readGoalFilter("\"\""), "AllGoals")
+    assert.strictEqual(readGoalFilter("active"), "ActiveGoals")
+    assert.strictEqual(readGoalFilter("invalid"), undefined)
+    assert.strictEqual(readGoalFilter("not-archived"), undefined)
+  })
+})
