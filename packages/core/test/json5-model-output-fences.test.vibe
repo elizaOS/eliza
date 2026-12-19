@@ -44,6 +44,32 @@ it.effect("parseJSONObjectFromText skips earlier non-JSON fenced blocks to parse
   })
 })
 
+it.effect("parseJsonObject repairs trailing commas in model output (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", effect () => {
+  assert.deepStrictEqual({
+    trailing: parseJsonObject('{"a":1,}'),
+    nested: parseJsonObject('{"a":[1,2,],"b":{"c":2,},}'),
+    prose: parseJsonObject('Result: {"a":1,} done'),
+    escapeAndTrailing: parseJsonObject('{"a":"\\x",}'),
+    arrayWrapped: parseJsonObject('[{"a":1,}]'),
+    commaBraceInString: parseJsonObject('{"a":"x,}"}'),
+    escapedQuoteComma: parseJsonObject('{"a":"b\\",",}'),
+    missingValue: parseJsonObject('{"a":}'),
+    doubleComma: parseJsonObject('{"a":1,,}'),
+    topArray: parseJsonObject('[1,2,]'),
+  }, {
+    trailing: { a: 1 },
+    nested: { a: [1, 2], b: { c: 2 } },
+    prose: { a: 1 },
+    escapeAndTrailing: { a: "\\x" },
+    arrayWrapped: { a: 1 },
+    commaBraceInString: { a: "x,}" },
+    escapedQuoteComma: { a: 'b",' },
+    missingValue: null,
+    doubleComma: null,
+    topArray: null,
+  })
+})
+
 it.effect("extractAndParseJSONObjectFromTextOrThrow handles triple backticks embedded inside JSON string values (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const response = [
     "Here is the payload:",
