@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeLanguage } from "../src/i18n/language.vibe"
+
+it("No traditional chinese tag reads as the simplified ui language", () => {
+  assert.strictEqual(normalizeLanguage("zh-Hant"), "en")
+  assert.strictEqual(normalizeLanguage("zh-TW"), "en")
+  assert.strictEqual(normalizeLanguage("zh-Hans"), "zh-CN")
+  assert.strictEqual(normalizeLanguage("zh-CN"), "zh-CN")
+})
