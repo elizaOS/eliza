@@ -359,10 +359,26 @@ export async function readDiscordAccountPolicy(
   return policy
 }
 
+const policyWriteChains = new WeakMap<object, Promise<unknown>>()
+
 export async function persistDiscordAccountDisabled(
   runtime: Pick<IAgentRuntime, "getCache" | "setCache">,
   account: Pick<ResolvedDiscordAccount, "accountId" | "token" | "secretToken">,
   now = Date.now(),
+): Promise<DiscordDisabledAccountPolicy> {
+  const previous = policyWriteChains.get(runtime) ?? Promise.resolve()
+  const run = previous.then(
+    () => persistDiscordAccountDisabledNow(runtime, account, now),
+    () => persistDiscordAccountDisabledNow(runtime, account, now),
+  )
+  policyWriteChains.set(runtime, run.catch(() => undefined))
+  return run
+}
+
+async function persistDiscordAccountDisabledNow(
+  runtime: Pick<IAgentRuntime, "getCache" | "setCache">,
+  account: Pick<ResolvedDiscordAccount, "accountId" | "token" | "secretToken">,
+  now: number,
 ): Promise<DiscordDisabledAccountPolicy> {
   const accountId = normalizeAccountId(account.accountId)
   const policy = await readDiscordAccountPolicy(runtime)
