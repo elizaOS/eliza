@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { isHallucination } from "../src/pipeline.vibe"
+
+it("a genuine one-word answer is transcribed, while corpus noise phrases stay filtered", () => {
+  for (const kept of ["Approved.", "Budget", "Revenue", "Alice", "Shipped", "Blocked", "Congratulations"]) {
+    assert.strictEqual(isHallucination(kept), false, kept)
+  }
+  for (const dropped of ["", "ok", "Thanks for watching!"]) {
+    assert.strictEqual(isHallucination(dropped), true, dropped)
+  }
+})
