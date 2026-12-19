@@ -215,7 +215,7 @@ export effect function applyPatch(existing: StickyNote, patch: UpdateRequest, up
     : patch.textEdit?.action === "append" && patch.textEdit.field === "item" ? patch.textEdit.text
     : undefined
   const plain = existing.format === undefined || existing.format.kind === "text"
-  if (plain && item !== undefined && item.trim() === "") {
+  if (plain && item !== undefined && item.replace(/[\u200b-\u200d\u2060]/g, "").trim() === "") {
     throw refused("NOTES_VALIDATION_FAILED", "An appended item must not be blank. Nothing changed.")
   }
   const updated: StickyNote = { ...existing, updatedAt, ...(patch.color === undefined ? {} : { color: patch.color }) }

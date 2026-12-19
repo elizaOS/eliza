@@ -12,10 +12,14 @@ it.effect('Appending a blank item to a plain note is refused instead of adding a
   const at = "2026-12-19T01:00:00.000Z"
   const blankText = try map(Effect.flip(applyPatch(note("\n- milk"), { textEdit: { action: "append", field: "item", text: "   " } }, at)), (error) => error.code)
   const blankAuthored = try map(Effect.flip(applyPatch(note("\n- milk"), { authoredEdit: { field: "checklist", action: "append", text: "" } }, at)), (error) => error.code)
+  const zeroWidth = try map(Effect.flip(applyPatch(note("\n- milk"), { textEdit: { action: "append", field: "item", text: "\u200b" } }, at)), (error) => error.code)
+  const paddedZeroWidth = try map(Effect.flip(applyPatch(note("\n- milk"), { authoredEdit: { field: "checklist", action: "append", text: " \u2060 " } }, at)), (error) => error.code)
   const ordinary = try applyPatch(note("\n- milk"), { textEdit: { action: "append", field: "item", text: "eggs" } }, at)
   try Effect.try(() => {
     assert.strictEqual(blankText, "NOTES_VALIDATION_FAILED")
     assert.strictEqual(blankAuthored, "NOTES_VALIDATION_FAILED")
+    assert.strictEqual(zeroWidth, "NOTES_VALIDATION_FAILED")
+    assert.strictEqual(paddedZeroWidth, "NOTES_VALIDATION_FAILED")
     assert.strictEqual(ordinary.body, "\n- milk\n- eggs")
   })
 })
