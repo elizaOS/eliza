@@ -58,7 +58,17 @@ function serviceRegistry(runtime: IAgentRuntime): RuntimeServiceRegistry | undef
 }
 
 function dispatchSubmissionId(idempotencyKey: string): string {
-  return `dispatch:${idempotencyKey}`.slice(0, 128)
+  const full = `dispatch:${idempotencyKey}`
+  if (full.length <= 128) return full
+  let fnv = 0x811c9dc5
+  let djb = 5381
+  for (let i = 0; i < idempotencyKey.length; i += 1) {
+    const code = idempotencyKey.charCodeAt(i)
+    fnv = Math.imul(fnv ^ code, 0x01000193) >>> 0
+    djb = (Math.imul(djb, 33) ^ code) >>> 0
+  }
+  const digest = `${fnv.toString(16).padStart(8, "0")}${djb.toString(16).padStart(8, "0")}`
+  return `${full.slice(0, 111)}:${digest}`
 }
 
 function dispatchFailure(error: unknown): WorkflowDispatchResult {
@@ -88,7 +98,7 @@ export function createWorkflowDispatchService(resolveService: () => WorkflowServ
       const version = current.row.admission.version
       const submissionId = idempotencyKey !== undefined && idempotencyKey.trim() !== ""
         ? dispatchSubmissionId(idempotencyKey.trim())
-        : `dispatch:${workflowId}:${try Clock.currentTimeMillis}:${try workflowUuid()}`.slice(0, 128)
+        : `dispatch:${try workflowUuid()}:${try Clock.currentTimeMillis}:${workflowId}`.slice(0, 128)
       const input: Record<string, unknown> = {
         ...triggerData,
         ...(triggerChainDepth === undefined ? {} : { triggerChainDepth }),
