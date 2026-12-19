@@ -879,3 +879,20 @@ it.live(
   'Optimized actions, providers, setup/data/local routes, contacts CRUD, accounts, and adapters (spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"; spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety")',
   () => tryPromise(() => runActionsProvidersRoutesJourney()),
 )
+
+it.effect('A blank channel id does not hide the sensitive-request origin handle (spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed")', effect () => {
+  const harness = makeRuntimeHarness()
+  const result = try tryPromise(() => imessageDmSensitiveRequestAdapter.deliver({
+    request: {
+      id: "req-blank-channel",
+      originUserId: "+15551234567",
+      delivery: { reason: "API token needed", linkBaseUrl: "https://app.eliza.ai/secure/1" },
+    } as never,
+    channelId: "   ",
+    runtime: harness.runtime,
+  }))
+  try Effect.try(() => {
+    assert.strictEqual(result.delivered, false)
+    assert.strictEqual(result.error, "iMessage service unavailable")
+  })
+})
