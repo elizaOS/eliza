@@ -10,9 +10,27 @@ import type {
 import type { UUID } from "../types/primitives.vibe"
 import { validateUuid } from "../utils/uuid.vibe"
 import { actorFromAccessContext, canReadScope } from "./filter.vibe"
-import { isMemoryScope, parseShareGrantList } from "./memory-scope.vibe"
+import { isMemoryScope } from "./memory-scope.vibe"
 
 export type ArtifactDisclosure = "full" | "redacted" | "none"
+
+const INVISIBLE_TEXT_RE =
+  /[\p{Cc}\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\u{e0100}-\u{e01ef}]+/gu
+
+const LEADING_COMBINING_MARK_RE = /^\p{M}/u
+
+const corruptGrantLists = new WeakSet<object>()
+const corruptShareMetadata = new WeakSet<object>()
+
+function hasVisibleText(value: unknown): value is string {
+  if (typeof value !== "string") return false
+  const visible = value.replace(INVISIBLE_TEXT_RE, "").trim()
+  return visible.length > 0 && !LEADING_COMBINING_MARK_RE.test(visible)
+}
+
+function isRecordObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
 
 export interface ParsedArtifactShareMetadata {
   grants: ArtifactShareGrant[]
@@ -20,20 +38,72 @@ export interface ParsedArtifactShareMetadata {
   roomSnapshot?: ArtifactRoomSnapshot
 }
 
+function parseStrictArtifactShareGrants(
+  value: unknown,
+): { grants: ArtifactShareGrant[]; corrupt: boolean } {
+  if (value === undefined) return { grants: [], corrupt: false }
+  if (!Array.isArray(value)) return { grants: [], corrupt: true }
+  const out: ArtifactShareGrant[] = []
+  for (let index = 0; index < value.length; index++) {
+    if (!(index in value)) return { grants: [], corrupt: true }
+    const entry = value[index]
+    if (!isRecordObject(entry)) return { grants: [], corrupt: true }
+    const entityId = validateUuid(entry.entityId)
+    const mode = entry.mode
+    if (!entityId || (mode !== "full" && mode !== "redacted")) {
+      return { grants: [], corrupt: true }
+    }
+    let grantedBy: UUID | undefined
+    if (entry.grantedBy !== undefined) {
+      const parsedGrantedBy = validateUuid(entry.grantedBy)
+      if (!parsedGrantedBy) return { grants: [], corrupt: true }
+      grantedBy = parsedGrantedBy
+    }
+    let grantedAtMs: number | undefined
+    if (entry.grantedAtMs !== undefined) {
+      if (
+        typeof entry.grantedAtMs !== "number"
+        || !Number.isFinite(entry.grantedAtMs)
+        || entry.grantedAtMs < 0
+      ) {
+        return { grants: [], corrupt: true }
+      }
+      grantedAtMs = entry.grantedAtMs
+    }
+    out.push({
+      entityId,
+      mode,
+      ...(grantedBy ? { grantedBy } : {}),
+      ...(grantedAtMs !== undefined ? { grantedAtMs } : {}),
+    })
+  }
+  return { grants: out, corrupt: false }
+}
+
 export function parseArtifactShareMetadata(
   metadata: unknown,
 ): ParsedArtifactShareMetadata {
-  if (!metadata || typeof metadata !== "object") return { grants: [] }
-  const share = (metadata as { share?: unknown }).share
-  if (!share || typeof share !== "object") return { grants: [] }
-  const grants = parseShareGrantList((share as { grants?: unknown }).grants)
-  const roomSnapshot = parseArtifactShareRoomSnapshot(
-    (share as { roomSnapshot?: unknown }).roomSnapshot,
-  )
-  return {
-    grants,
+  if (!isRecordObject(metadata)) return { grants: [] }
+  const share = metadata.share
+  if (share === undefined) return { grants: [] }
+  if (!isRecordObject(share)) {
+    const grants: ArtifactShareGrant[] = []
+    const result: ParsedArtifactShareMetadata = { grants }
+    corruptGrantLists.add(grants)
+    corruptShareMetadata.add(result)
+    return result
+  }
+  const parsedGrants = parseStrictArtifactShareGrants(share.grants)
+  const roomSnapshot = parseArtifactShareRoomSnapshot(share.roomSnapshot)
+  const result: ParsedArtifactShareMetadata = {
+    grants: parsedGrants.grants,
     ...(roomSnapshot ? { roomSnapshot } : {}),
   }
+  if (parsedGrants.corrupt) {
+    corruptGrantLists.add(parsedGrants.grants)
+    corruptShareMetadata.add(result)
+  }
+  return result
 }
 
 export function parseArtifactShareGrants(
@@ -45,20 +115,25 @@ export function parseArtifactShareGrants(
 function parseArtifactShareRoomSnapshot(
   value: unknown,
 ): ArtifactRoomSnapshot | undefined {
-  if (!value || typeof value !== "object") return undefined
-  const snapshot = value as Record<string, unknown>
-  const roomId = validateUuid(snapshot.roomId)
+  if (!isRecordObject(value)) return undefined
+  const roomId = validateUuid(value.roomId)
   if (!roomId) return undefined
-  const atMs = snapshot.atMs
-  if (typeof atMs !== "number") return undefined
-  const entityIds = snapshot.entityIds
-  if (!Array.isArray(entityIds)) return undefined
-  if (!entityIds.every((entityId) => validateUuid(entityId) !== null)) {
+  const atMs = value.atMs
+  if (typeof atMs !== "number" || !Number.isFinite(atMs) || atMs < 0) {
     return undefined
+  }
+  const entityIds = value.entityIds
+  if (!Array.isArray(entityIds)) return undefined
+  const validated: UUID[] = []
+  for (let index = 0; index < entityIds.length; index++) {
+    if (!(index in entityIds)) return undefined
+    const id = validateUuid(entityIds[index])
+    if (!id) return undefined
+    validated.push(id)
   }
   return {
     roomId,
-    entityIds: entityIds as UUID[],
+    entityIds: validated,
     atMs,
   }
 }
@@ -76,12 +151,11 @@ export interface ArtifactDisclosureRecord {
 export function artifactDisclosureRecordFromMemory(
   memory: Pick<Memory, "entityId" | "metadata">,
 ): ArtifactDisclosureRecord {
-  const metadata = memory.metadata && typeof memory.metadata === "object"
-    ? (memory.metadata as Record<string, unknown>)
-    : undefined
+  const metadata = isRecordObject(memory.metadata) ? memory.metadata : undefined
   const scopedEntityId = validateUuid(metadata?.scopedToEntityId)
     ?? validateUuid(metadata?.addedBy)
-    ?? memory.entityId
+    ?? validateUuid(memory.entityId)
+    ?? undefined
   const scope = metadata?.scope
   return {
     scope: isMemoryScope(scope) ? scope : "owner-private",
@@ -95,18 +169,55 @@ export function resolveArtifactDisclosure(
   ctx: AccessContext | undefined,
   agentId: UUID,
 ): ArtifactDisclosure {
+  if (!isRecordObject(record)) return "none"
+  if (!isMemoryScope(record.scope)) return "none"
   if (!ctx) return "full"
-  if (ctx.requesterEntityId === agentId) return "full"
+  if (!isRecordObject(ctx)) return "none"
+  if (!hasVisibleText(ctx.requesterEntityId)) return "none"
+  if (hasVisibleText(agentId) && ctx.requesterEntityId === agentId) {
+    return "full"
+  }
   const actor = actorFromAccessContext(ctx, agentId)
 
   if (actor.role === "OWNER" || actor.role === "ADMIN") return "full"
-  const grants = record.grants ?? record.share?.grants
-  let hasFullGrant = false
-  for (const grant of grants ?? []) {
-    if (grant.entityId !== ctx.requesterEntityId) continue
-    if (grant.mode !== "full") return "redacted"
-    hasFullGrant = true
+  let grants: readonly ArtifactShareGrant[] | undefined
+  if (record.grants !== undefined) {
+    if (!Array.isArray(record.grants) || corruptGrantLists.has(record.grants)) {
+      return "none"
+    }
+    grants = record.grants
+  } else if (record.share !== undefined) {
+    if (!isRecordObject(record.share) || corruptShareMetadata.has(record.share)) {
+      return "none"
+    }
+    if (record.share.grants !== undefined) {
+      if (
+        !Array.isArray(record.share.grants)
+        || corruptGrantLists.has(record.share.grants)
+      ) {
+        return "none"
+      }
+      grants = record.share.grants
+    }
   }
+  let hasFullGrant = false
+  let hasRedactedGrant = false
+  if (grants !== undefined) {
+    for (let index = 0; index < grants.length; index++) {
+      if (!(index in grants)) return "none"
+      const grant = grants[index]
+      if (!isRecordObject(grant)) return "none"
+      if (!hasVisibleText(grant.entityId)) return "none"
+      if (grant.mode !== "full" && grant.mode !== "redacted") return "none"
+      if (grant.entityId !== ctx.requesterEntityId) continue
+      if (grant.mode === "full") {
+        hasFullGrant = true
+      } else {
+        hasRedactedGrant = true
+      }
+    }
+  }
+  if (hasRedactedGrant) return "redacted"
   if (hasFullGrant) return "full"
 
   if (
@@ -138,13 +249,16 @@ export function selectDisclosedArtifactUrl(
   disclosure: ArtifactDisclosure,
   urls: ArtifactVariantUrls,
 ): DisclosedArtifactUrl | null {
-  if (disclosure === "none") return null
+  if (!isRecordObject(urls)) return null
   if (disclosure === "redacted") {
-    return typeof urls.redactedUrl === "string" && urls.redactedUrl.length > 0
+    return hasVisibleText(urls.redactedUrl)
       ? { disclosure, url: urls.redactedUrl, redacted: true }
       : null
   }
-  return typeof urls.fullUrl === "string" && urls.fullUrl.length > 0
-    ? { disclosure, url: urls.fullUrl, redacted: false }
-    : null
+  if (disclosure === "full") {
+    return hasVisibleText(urls.fullUrl)
+      ? { disclosure, url: urls.fullUrl, redacted: false }
+      : null
+  }
+  return null
 }

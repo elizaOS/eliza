@@ -1,0 +1,323 @@
+// spec/core/authorization.md, "Memory and artifact scopes preserve their distinct compatibility decisions"
+import { assert, it } from "@effect/vitest"
+import type { UUID } from "../src/types/primitives.vibe"
+import {
+  type ArtifactDisclosure,
+  type ArtifactDisclosureRecord,
+  type ArtifactVariantUrls,
+  artifactDisclosureRecordFromMemory,
+  parseArtifactShareMetadata,
+  resolveArtifactDisclosure,
+  selectDisclosedArtifactUrl,
+} from "../src/access-control/artifact-disclosure.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const OWNER_ID = "00000000-0000-4000-8000-000000000002" as UUID
+const VIEWER_ID = "00000000-0000-4000-8000-000000000003" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-000000000004" as UUID
+
+it.effect("resolveArtifactDisclosure fails closed on unknown grant modes, corrupt grant lists, and blank requester or agent ids", effect () => {
+  const viewer = { requesterEntityId: VIEWER_ID, role: "USER" } as const
+  const unknownOnly = resolveArtifactDisclosure(
+    {
+      scope: "owner-private",
+      scopedEntityId: OWNER_ID,
+      grants: [{ entityId: VIEWER_ID, mode: "none" as unknown as "redacted" }],
+    },
+    viewer,
+    AGENT_ID,
+  )
+  assert.strictEqual(unknownOnly, "none")
+
+  const redactedThenUnknown = resolveArtifactDisclosure(
+    {
+      scope: "room",
+      scopedEntityId: OWNER_ID,
+      grants: [
+        { entityId: VIEWER_ID, mode: "redacted" },
+        { entityId: VIEWER_ID, mode: "revoked" as unknown as "redacted" },
+      ],
+    },
+    viewer,
+    AGENT_ID,
+  )
+  assert.strictEqual(redactedThenUnknown, "none")
+
+  const corruptGrants = resolveArtifactDisclosure(
+    {
+      scope: "room",
+      scopedEntityId: OWNER_ID,
+      grants: {} as unknown as ArtifactDisclosureRecord["grants"],
+    },
+    viewer,
+    AGENT_ID,
+  )
+  assert.strictEqual(corruptGrants, "none")
+
+  const blankAgentMatch = resolveArtifactDisclosure(
+    {
+      scope: "owner-private",
+      scopedEntityId: OWNER_ID,
+    },
+    { requesterEntityId: "" as UUID, role: "GUEST" },
+    "" as UUID,
+  )
+  assert.strictEqual(blankAgentMatch, "none")
+
+  const blankGrantMatch = resolveArtifactDisclosure(
+    {
+      scope: "owner-private",
+      scopedEntityId: OWNER_ID,
+      grants: [{ entityId: "" as UUID, mode: "full" }],
+    },
+    { requesterEntityId: "" as UUID, role: "USER" },
+    AGENT_ID,
+  )
+  assert.strictEqual(blankGrantMatch, "none")
+})
+
+it.effect("selectDisclosedArtifactUrl fails closed on unrecognized disclosure values, null url objects, and invisible urls", effect () => {
+  const urls: ArtifactVariantUrls = {
+    fullUrl: "https://example.invalid/full.png",
+    redactedUrl: "https://example.invalid/redacted.png",
+  }
+  assert.strictEqual(
+    selectDisclosedArtifactUrl("unknown" as unknown as ArtifactDisclosure, urls),
+    null,
+  )
+  assert.strictEqual(
+    selectDisclosedArtifactUrl("" as unknown as ArtifactDisclosure, urls),
+    null,
+  )
+  assert.strictEqual(
+    selectDisclosedArtifactUrl(undefined as unknown as ArtifactDisclosure, urls),
+    null,
+  )
+  assert.strictEqual(
+    selectDisclosedArtifactUrl("full", null as unknown as ArtifactVariantUrls),
+    null,
+  )
+  assert.strictEqual(
+    selectDisclosedArtifactUrl("full", { fullUrl: "   \t\n" }),
+    null,
+  )
+  assert.strictEqual(
+    selectDisclosedArtifactUrl("redacted", { redactedUrl: "\u200b\u2063\u2800" }),
+    null,
+  )
+  assert.deepStrictEqual(
+    selectDisclosedArtifactUrl("full", urls),
+    { disclosure: "full", url: "https://example.invalid/full.png", redacted: false },
+  )
+  assert.deepStrictEqual(
+    selectDisclosedArtifactUrl("redacted", urls),
+    { disclosure: "redacted", url: "https://example.invalid/redacted.png", redacted: true },
+  )
+})
+
+it.effect("parseArtifactShareMetadata rejects non-finite or negative atMs, sparse entityIds, and array containers while cloning valid snapshots", effect () => {
+  const sparseEntityIds: unknown[] = []
+  sparseEntityIds[0] = OWNER_ID
+  sparseEntityIds[2] = VIEWER_ID
+
+  const sparseParsed = parseArtifactShareMetadata({
+    share: {
+      roomSnapshot: {
+        roomId: ROOM_ID,
+        entityIds: sparseEntityIds,
+        atMs: 1_700_000_000_000,
+      },
+    },
+  })
+  assert.strictEqual(sparseParsed.roomSnapshot, undefined)
+
+  for (const badAtMs of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -1]) {
+    const parsed = parseArtifactShareMetadata({
+      share: {
+        roomSnapshot: {
+          roomId: ROOM_ID,
+          entityIds: [OWNER_ID],
+          atMs: badAtMs,
+        },
+      },
+    })
+    assert.strictEqual(parsed.roomSnapshot, undefined)
+  }
+
+  const arraySnapshot = Object.assign([], {
+    roomId: ROOM_ID,
+    entityIds: [OWNER_ID],
+    atMs: 0,
+  })
+  assert.strictEqual(
+    parseArtifactShareMetadata({ share: { roomSnapshot: arraySnapshot } }).roomSnapshot,
+    undefined,
+  )
+
+  const originalIds = [OWNER_ID, VIEWER_ID]
+  const validParsed = parseArtifactShareMetadata({
+    share: {
+      roomSnapshot: {
+        roomId: ROOM_ID,
+        entityIds: originalIds,
+        atMs: 0,
+      },
+    },
+  })
+  assert.deepStrictEqual(validParsed.roomSnapshot, {
+    roomId: ROOM_ID,
+    entityIds: [OWNER_ID, VIEWER_ID],
+    atMs: 0,
+  })
+  originalIds.push(AGENT_ID)
+  assert.strictEqual(validParsed.roomSnapshot?.entityIds.length, 2)
+})
+
+it.effect("artifactDisclosureRecordFromMemory validates fallback entityId as UUID and ignores array metadata", effect () => {
+  const invalidFallback = artifactDisclosureRecordFromMemory({
+    entityId: "not-a-uuid" as UUID,
+    metadata: { scope: "user-private" },
+  })
+  assert.strictEqual(invalidFallback.scopedEntityId, undefined)
+  assert.strictEqual(
+    resolveArtifactDisclosure(
+      invalidFallback,
+      { requesterEntityId: "not-a-uuid" as UUID, role: "USER" },
+      AGENT_ID,
+    ),
+    "none",
+  )
+
+  const arrayMeta = Object.assign([], { scope: "global", scopedToEntityId: OWNER_ID })
+  const fromArrayMeta = artifactDisclosureRecordFromMemory({
+    entityId: VIEWER_ID,
+    metadata: arrayMeta as unknown as Record<string, unknown>,
+  })
+  assert.strictEqual(fromArrayMeta.scope, "owner-private")
+  assert.strictEqual(fromArrayMeta.scopedEntityId, VIEWER_ID)
+})
+
+it.effect("parseArtifactShareMetadata and artifactDisclosureRecordFromMemory preserve fail-closed corruption for open scopes", effect () => {
+  const viewer = { requesterEntityId: VIEWER_ID, role: "USER" } as const
+
+  const unknownModeMeta = {
+    scope: "room" as const,
+    share: {
+      grants: [{ entityId: VIEWER_ID, mode: "none" }],
+    },
+  }
+  const parsedUnknown = parseArtifactShareMetadata(unknownModeMeta)
+  assert.deepStrictEqual(parsedUnknown.grants, [])
+  assert.strictEqual(
+    resolveArtifactDisclosure({ scope: "room", scopedEntityId: OWNER_ID, share: parsedUnknown }, viewer, AGENT_ID),
+    "none",
+  )
+  assert.strictEqual(
+    resolveArtifactDisclosure(
+      artifactDisclosureRecordFromMemory({
+        entityId: OWNER_ID,
+        metadata: unknownModeMeta as unknown as Record<string, unknown>,
+      }),
+      viewer,
+      AGENT_ID,
+    ),
+    "none",
+  )
+
+  const sparseGrants: unknown[] = []
+  sparseGrants[1] = { entityId: VIEWER_ID, mode: "full" }
+  const sparseMeta = {
+    scope: "shared" as const,
+    share: { grants: sparseGrants },
+  }
+  assert.strictEqual(
+    resolveArtifactDisclosure(
+      artifactDisclosureRecordFromMemory({
+        entityId: OWNER_ID,
+        metadata: sparseMeta as unknown as Record<string, unknown>,
+      }),
+      viewer,
+      AGENT_ID,
+    ),
+    "none",
+  )
+
+  const invalidEntityMeta = {
+    scope: "global" as const,
+    share: {
+      grants: [{ entityId: "not-a-uuid", mode: "full" }],
+    },
+  }
+  assert.strictEqual(
+    resolveArtifactDisclosure(
+      artifactDisclosureRecordFromMemory({
+        entityId: OWNER_ID,
+        metadata: invalidEntityMeta as unknown as Record<string, unknown>,
+      }),
+      viewer,
+      AGENT_ID,
+    ),
+    "none",
+  )
+
+  const corruptShareContainer = {
+    scope: "room" as const,
+    share: "broken",
+  }
+  assert.strictEqual(
+    resolveArtifactDisclosure(
+      artifactDisclosureRecordFromMemory({
+        entityId: OWNER_ID,
+        metadata: corruptShareContainer as unknown as Record<string, unknown>,
+      }),
+      viewer,
+      AGENT_ID,
+    ),
+    "none",
+  )
+
+  const cleanOpenRoom = artifactDisclosureRecordFromMemory({
+    entityId: OWNER_ID,
+    metadata: { scope: "room" },
+  })
+  assert.strictEqual(resolveArtifactDisclosure(cleanOpenRoom, viewer, AGENT_ID), "full")
+})
+
+it.effect("resolveArtifactDisclosure validates scope before grants and preserves spec UNRESOLVED compatibility for open vs private scopes", effect () => {
+  const viewer = { requesterEntityId: VIEWER_ID, role: "USER" } as const
+  const owner = { requesterEntityId: OWNER_ID, role: "OWNER" } as const
+  const corruptScopeRecord = {
+    scope: "garbage" as unknown as ArtifactDisclosureRecord["scope"],
+    scopedEntityId: OWNER_ID,
+    grants: [{ entityId: VIEWER_ID, mode: "full" as const }],
+  }
+  assert.strictEqual(resolveArtifactDisclosure(corruptScopeRecord, viewer, AGENT_ID), "none")
+  assert.strictEqual(resolveArtifactDisclosure(corruptScopeRecord, owner, AGENT_ID), "none")
+  assert.strictEqual(resolveArtifactDisclosure(corruptScopeRecord, undefined, AGENT_ID), "none")
+
+  const unresolvedCtx = { requesterEntityId: VIEWER_ID } as const
+  for (const openScope of ["global", "shared", "room"] as const) {
+    assert.strictEqual(
+      resolveArtifactDisclosure({ scope: openScope, scopedEntityId: OWNER_ID }, unresolvedCtx, AGENT_ID),
+      "full",
+    )
+  }
+  for (const privateScope of ["private", "user-private", "owner-private", "agent-private"] as const) {
+    assert.strictEqual(
+      resolveArtifactDisclosure({ scope: privateScope, scopedEntityId: VIEWER_ID }, unresolvedCtx, AGENT_ID),
+      "none",
+    )
+  }
+  assert.strictEqual(
+    resolveArtifactDisclosure(
+      {
+        scope: "room",
+        scopedEntityId: OWNER_ID,
+        grants: [{ entityId: VIEWER_ID, mode: "redacted" }],
+      },
+      unresolvedCtx,
+      AGENT_ID,
+    ),
+    "redacted",
+  )
+})
