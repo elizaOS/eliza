@@ -1097,10 +1097,22 @@ export class XService extends Service {
       const clearedVerb =
         params.verb === "unlike" ? "like" : params.verb === "unrepost" ? "repost" : undefined
       if (clearedVerb !== undefined) {
-        this.engageBarriers.delete(`${handle.accountId}:${clearedVerb}:${params.targetId}`)
-        await this.runtime.deleteCache(
-          `twitter/${handle.accountId}/engage_barrier/${clearedVerb}/${params.targetId}`,
-        )
+        const clearedBarrierKey = `${handle.accountId}:${clearedVerb}:${params.targetId}`
+        const clearedCacheKey = `twitter/${handle.accountId}/engage_barrier/${clearedVerb}/${params.targetId}`
+        const clearedBarrier =
+          this.engageBarriers.get(clearedBarrierKey) ??
+          (await this.runtime.getCache<string>(clearedCacheKey))
+        if (clearedBarrier === "engaged") {
+          this.engageBarriers.delete(clearedBarrierKey)
+          await this.runtime.deleteCache(clearedCacheKey)
+          const clearedSeqId = this.engageTargetSeq.get(clearedBarrierKey)
+          if (clearedSeqId !== undefined) {
+            this.engagementMachine.step(`${handle.accountId}:${clearedVerb}`, {
+              type: "clearEngagement",
+              tweetId: clearedSeqId,
+            })
+          }
+        }
       }
       return { ok: true }
     } catch (error) {

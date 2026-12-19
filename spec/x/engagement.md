@@ -4,11 +4,11 @@ Pagination cycle guards, engage-once write barriers, bounded context windows, an
 
 ## Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once
 
-> As an X account owner, I want pagination to fail fast if X repeats a cursor and each tweet to be engaged at most once even if a later action fails.
+> As an X account owner, I want pagination to fail fast if X repeats a cursor and each tweet to be engaged at most once even if a later action fails, until a confirmed unlike or unrepost clears an accepted engagement.
 
 ### Pagination tracks seen cursors and refuses cycles while engagement barriers prevent duplicate writes
 
-Each page cursor is recorded in `seenCursors`. Encountering a cursor already in `seenCursors` stalls pagination immediately instead of looping. Recording an accepted or indeterminate engagement on a tweet blocks any further engagement on that tweet.
+Each page cursor is recorded in `seenCursors`. Encountering a cursor already in `seenCursors` stalls pagination immediately instead of looping. Recording an accepted or indeterminate engagement on a tweet blocks any further engagement on that tweet. A confirmed unlike or unrepost clears only an accepted engagement, so the tweet may be engaged again; an indeterminate engagement is never cleared, because the original write may still have landed.
 
 ```quint
 type XEngagementState = {
@@ -42,17 +42,19 @@ pure def canEngageAccepted(s: XEngagementState, tweetId: int): bool = xCanEngage
 pure def engageAccepted(s: XEngagementState, tweetId: int): XEngagementState = { ...s, engagedTweets: s.engagedTweets.union(Set(tweetId)) }
 pure def canEngageIndeterminate(s: XEngagementState, tweetId: int): bool = xCanEngageTweet(s, tweetId)
 pure def engageIndeterminate(s: XEngagementState, tweetId: int): XEngagementState = { ...s, indeterminateTweets: s.indeterminateTweets.union(Set(tweetId)) }
+pure def canClearEngagement(s: XEngagementState, tweetId: int): bool = tweetId > 0 and s.engagedTweets.contains(tweetId) and not(s.indeterminateTweets.contains(tweetId))
+pure def clearEngagement(s: XEngagementState, tweetId: int): XEngagementState = { ...s, engagedTweets: s.engagedTweets.exclude(Set(tweetId)) }
 pure def canRecordRecentPost(s: XEngagementState, textWeight: int): bool = textWeight > 0
 pure def recordRecentPost(s: XEngagementState, textWeight: int): XEngagementState = { ...s, recentPostCount: if (s.recentPostCount < s.maxRecentPosts) s.recentPostCount + 1 else s.maxRecentPosts }
 ```
 
 ### Engaged and indeterminate sets remain disjoint, monotonic, and recent post memory stays bounded
 
-Once a tweet is accepted or marked indeterminate, it never leaves that set, the two sets stay disjoint, and the recent post ring buffer records only non-empty posts and never exceeds `X_MAX_RECENT_POSTS`.
+Once a tweet is marked indeterminate, it never leaves that set. An accepted tweet leaves `engagedTweets` only through the explicit clear transition after a confirmed unlike or unrepost, one tweet per step. The two sets stay disjoint, and the recent post ring buffer records only non-empty posts and never exceeds `X_MAX_RECENT_POSTS`.
 
 ```quint
 pure def alwaysEngagementInvariants(s: XEngagementState): bool = s.recentPostCount >= 0 and s.recentPostCount <= s.maxRecentPosts and s.maxRecentPosts == X_MAX_RECENT_POSTS and s.engagedTweets.forall(id => not(s.indeterminateTweets.contains(id)))
-pure def stepEngagedSetsMonotonic(before: XEngagementState, after: XEngagementState): bool = before.engagedTweets.subseteq(after.engagedTweets) and before.indeterminateTweets.subseteq(after.indeterminateTweets)
+pure def stepEngagedSetsMonotonic(before: XEngagementState, after: XEngagementState): bool = before.indeterminateTweets.subseteq(after.indeterminateTweets) and before.engagedTweets.exclude(after.engagedTweets).size() <= 1 and after.engagedTweets.exclude(before.engagedTweets).size() <= 1
 pure def sometimesTweetEngaged(s: XEngagementState): bool = s.engagedTweets.size() >= 1 and s.indeterminateTweets.size() >= 1
 pure def sometimesPaginationStalled(s: XEngagementState): bool = s.paginationStalled
 pure def sometimesRecentWindowCapped(s: XEngagementState): bool = s.recentPostCount == X_MAX_RECENT_POSTS
