@@ -19,6 +19,7 @@ function makeFakeLocationClient(config: {
   permission: LocationPermissionStatus
   reading: LocationReading
   watchId?: string
+  emitOnWatch?: LocationResult
 }) {
   let listener: ((location: LocationResult) => void) | undefined
   let clearedIds: string[] = []
@@ -34,6 +35,7 @@ function makeFakeLocationClient(config: {
       return config.reading
     },
     async watchPosition() {
+      if (config.emitOnWatch) listener?.(config.emitOnWatch)
       return { watchId: config.watchId ?? "watch-1" }
     },
     async clearWatch(options) {
@@ -179,6 +181,34 @@ it.effect('A watch the machine refuses is cleared natively instead of leaking (s
         currentWatchId: "watch-first",
         secondClearedIds: ["watch-second"],
       })
+    })
+  }
+})
+
+it.effect('A fix the native watch emits while registering reaches the observer (spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const granted = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-initial",
+    emitOnWatch: {
+      coords: { latitude: 37.79, longitude: -122.43, accuracy: 5, timestamp: nowMs },
+      cached: false,
+    },
+  })
+  const published: number[] = []
+
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      const handle = try watchDeviceLocation(granted.client, (res) => {
+        published.push(res.coords.latitude)
+      }, { maxAge: 1000 })
+      try equal({ watchId: handle.watchId, published }, { watchId: "watch-initial", published: [37.79] })
+    })
+    try equal({ published, clearedIds: granted.getClearedIds(), removed: granted.getRemoved() }, {
+      published: [37.79],
+      clearedIds: ["watch-initial"],
+      removed: 1,
     })
   }
 })
