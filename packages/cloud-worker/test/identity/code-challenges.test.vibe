@@ -27,7 +27,11 @@ describe("WP1 Identity: code challenges", () => {
     const second = pkce()
     const startedAt = try Clock.currentTimeMillis
     const malformed = try send(cloud, "email", { email: "not-an-address" }, first.challenge)
-    const sentFirst = try send(cloud, "email", { email: "Grace@Example.com" }, first.challenge)
+    const emptyLabels: Array<string> = []
+    for (const email of ["grace@.example.com", "grace@example..com", ".grace@example.com", "grace.@example.com", "gra..ce@example.com", "grace@example.com.."]) {
+      emptyLabels.push(refusal(try send(cloud, "email", { email }, first.challenge)))
+    }
+    const sentFirst = try send(cloud, "email", { email: "Grace@Example.com." }, first.challenge)
     const firstCode = try latestCode(cloud, email.email)
     const sentSecond = try send(cloud, "email", email, second.challenge)
     const secondCode = try latestCode(cloud, email.email)
@@ -41,6 +45,7 @@ describe("WP1 Identity: code challenges", () => {
     try check(() => assert.deepStrictEqual(
       {
         malformed: refusal(malformed),
+        emptyLabels,
         sent: [sentFirst.status, sentSecond.status, sent.codeLength, sent.expiresAt >= startedAt + 10 * 60_000 && sent.expiresAt <= Date.now() + 10 * 60_000],
         superseded: refusal(superseded),
         wrongVerifier: refusal(wrongVerifier),
@@ -50,6 +55,7 @@ describe("WP1 Identity: code challenges", () => {
       },
       {
         malformed: "400 invalid_request",
+        emptyLabels: Array(6).fill("400 invalid_request"),
         sent: [200, 200, 6, true],
         superseded: "401 authentication_required credential_unknown",
         wrongVerifier: "401 credential_proof_invalid",
