@@ -1,0 +1,45 @@
+// spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  MirrorActionRefused,
+  actOnMirroredNotification,
+  type NoticeRow,
+  type NoticesClient,
+} from "../src/index.vibe"
+
+describe("actOnMirroredNotification", () => {
+  it.effect("refuses an action that names neither open nor dismiss instead of dismissing", effect () => {
+    const calls = { open: 0, dismiss: 0 }
+    const device = {
+      mirrorStatus: async () => ({
+        revision: "mirror-rev-1",
+        enabled: true,
+        accessGranted: true,
+        connected: true,
+        paused: false,
+        history: true,
+        historyUnavailable: false,
+        apps: [],
+      }),
+      open: async () => { calls.open += 1; return {} },
+      dismiss: async () => { calls.dismiss += 1; return {} },
+    } as unknown as NoticesClient
+    const row: NoticeRow = {
+      id: "notice-1",
+      revision: "rev-1",
+      source: "external",
+      appLabel: "ChatApp",
+      title: "Message 1",
+      text: "Private text 1",
+      at: 1700000000000,
+      clearable: true,
+      canOpen: true,
+    }
+    const refused = actOnMirroredNotification(
+      { row, action: "delete" as never, context: { unlocked: true, foreground: true } },
+      device,
+    ) catch (error) => error instanceof MirrorActionRefused ? "refused" : "unexpected"
+    assert.strictEqual(refused, "refused")
+    assert.deepStrictEqual(calls, { open: 0, dismiss: 0 })
+  })
+})
