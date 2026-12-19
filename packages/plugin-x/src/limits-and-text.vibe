@@ -119,6 +119,22 @@ function splitTokenToBudget(token: string, limit: number): string[] {
   return parts
 }
 
+function splitUrlTokenToBudget(token: string, limit: number): string[] | undefined {
+  if (limit < URL_WEIGHT) return undefined
+  const match = /^https?:\/\/[^\s<>"']+/iu.exec(token)
+  if (match === null) return undefined
+  const coreLength = urlMatchLength(match[0])
+  const core = token.slice(0, coreLength)
+  const suffix = token.slice(coreLength)
+  if (suffix === "") return [core]
+  const budget = limit - URL_WEIGHT
+  if (budget === 0) return [core, ...splitTokenToBudget(suffix, limit)]
+  const pieces = splitTokenToBudget(suffix, budget)
+  const first = `${core}${pieces[0] ?? ""}`
+  if (countTwitterWeightedLength(first) > limit) return [core, ...splitTokenToBudget(suffix, limit)]
+  return [first, ...pieces.slice(1)]
+}
+
 export function splitTweetContent(
   text: string,
   maxLength: number = X_TWEET_MAX_LENGTH,
@@ -156,10 +172,8 @@ export function splitTweetContent(
     const limit = currentLimit()
     if (countTwitterWeightedLength(token) <= limit) {
       current = token
-    } else if (/^https?:\/\//iu.test(token) && URL_WEIGHT <= limit) {
-      current = token
     } else {
-      const pieces = splitTokenToBudget(token, limit)
+      const pieces = splitUrlTokenToBudget(token, limit) ?? splitTokenToBudget(token, limit)
       for (let i = 0; i < pieces.length - 1; i++) {
         chunks.push(pieces[i]!)
       }

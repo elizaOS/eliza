@@ -1,0 +1,15 @@
+// spec/x/threads.md, "Publish long posts and quote tweets as ordered threads without exceeding X limits"
+import { assert, it } from "@effect/vitest"
+import { countTwitterWeightedLength, splitTweetContent } from "../src/limits-and-text.vibe"
+
+it.effect("a link followed by trailing punctuation splits within the weighted limit (spec/x/threads.md, \"Publish long posts and quote tweets as ordered threads without exceeding X limits\")", () => effect {
+  const text = `https://example.com${".".repeat(300)}`
+  const chunks = splitTweetContent(text, 280)
+  const small = splitTweetContent("https://example.com...", 23)
+  try Effect.try(() => {
+    assert.strictEqual(chunks.join(""), text)
+    assert.strictEqual(chunks.length, 2)
+    assert.ok(chunks.every((chunk) => countTwitterWeightedLength(chunk) <= 280))
+    assert.deepStrictEqual(small, ["https://example.com", "..."])
+  })
+})
