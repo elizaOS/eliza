@@ -2162,3 +2162,14 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
 })
+
+it.effect('A parallel batch is bounded by a concurrency that can hold (spec/agentOrchestrator/lanesAndRouting.md, "Output truncation and shift-handoff compaction keep context within token budgets")', effect () => {
+  const nanBound = try dispatchParallelBatch([1, 2, 3], Number.NaN, (n) => effect { return n * 10 })
+  const infiniteBound = try dispatchParallelBatch([1, 2, 3], Number.POSITIVE_INFINITY, (n) => effect { return n * 10 })
+  const zeroBound = try dispatchParallelBatch([1, 2, 3], 0, (n) => effect { return n * 10 })
+  try Effect.try(() => {
+    assert.deepStrictEqual(nanBound, [10, 20, 30])
+    assert.deepStrictEqual(infiniteBound, [10, 20, 30])
+    assert.deepStrictEqual(zeroBound, [10, 20, 30])
+  })
+})
