@@ -1,0 +1,77 @@
+// spec/x/engagement.md, "Fast read/engage/status subactions route to TEXT_SMALL while generation writes route to TEXT_LARGE"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"
+import { assert, describe, it } from "@effect/vitest"
+import { readTwitterDmPolicy, readXOp, readXReadKind, resolveTwitterDmPolicy, xAction } from "../src/index.vibe"
+
+describe("One reader for an X operation and a DM policy, however they are spelled", () => {
+  it("reads the canonical operations", () => {
+    assert.deepStrictEqual(
+      ["post", "reply", "quote", "dm", "engage", "read", "status"].map(readXOp),
+      ["post", "reply", "quote", "dm", "engage", "read", "status"],
+    )
+  })
+
+  it("reads the words a model writes for them", () => {
+    assert.deepStrictEqual(
+      ["tweet", "publish", "quote post", "direct message", "direct-message", "like", "retweet", "timeline", "mentions", "account status"].map(readXOp),
+      ["post", "post", "quote", "dm", "dm", "engage", "engage", "read", "read", "status"],
+    )
+    assert.strictEqual(readXOp("dm\u200b"), "dm")
+    assert.strictEqual(readXOp("ｄｍ"), "dm")
+  })
+
+  it("carries a read-kind spelling into readKind when none was given", () => {
+    assert.deepStrictEqual(
+      ["timeline", "feed", "mentions", "mention", "search", "profile", "dms"].map(readXReadKind),
+      ["timeline", "timeline", "mentions", "mentions", "search", "profile", "dms"],
+    )
+    assert.deepStrictEqual(
+      ["read", "post", "dm", "tweet", ""].map(readXReadKind),
+      [undefined, undefined, undefined, undefined, undefined],
+    )
+    const search: Record<string, unknown> = { action: "search", query: "eliza" }
+    assert.strictEqual(xAction.inferSubaction?.(search), "read")
+    assert.strictEqual(search.readKind, "search")
+    const dms: Record<string, unknown> = { action: "dms", conversationId: "c1" }
+    assert.strictEqual(xAction.inferSubaction?.(dms), "read")
+    assert.strictEqual(dms.readKind, "dms")
+    const mentions: Record<string, unknown> = { op: "Mentions" }
+    assert.strictEqual(xAction.inferSubaction?.(mentions), "read")
+    assert.strictEqual(mentions.readKind, "mentions")
+    const profile: Record<string, unknown> = { action: "profile", username: "eliza" }
+    assert.strictEqual(xAction.inferSubaction?.(profile), "read")
+    assert.strictEqual(profile.readKind, "profile")
+    const explicit: Record<string, unknown> = { action: "search", readKind: "mentions", query: "eliza" }
+    assert.strictEqual(xAction.inferSubaction?.(explicit), "read")
+    assert.strictEqual(explicit.readKind, "mentions")
+    const plain: Record<string, unknown> = { action: "read" }
+    assert.strictEqual(xAction.inferSubaction?.(plain), "read")
+    assert.strictEqual(plain.readKind, undefined)
+  })
+
+  it("reads the canonical DM policies and their words", () => {
+    assert.deepStrictEqual(
+      ["open", "pairing", "allowlist", "disabled"].map(readTwitterDmPolicy),
+      ["open", "pairing", "allowlist", "disabled"],
+    )
+    assert.deepStrictEqual(
+      ["allow-list", "allow list", "AllowList", "off", "closed", "pair"].map(readTwitterDmPolicy),
+      ["allowlist", "allowlist", "allowlist", "disabled", "disabled", "pairing"],
+    )
+    assert.strictEqual(resolveTwitterDmPolicy("allow-list"), "allowlist")
+  })
+
+  it("leaves an unread operation or policy unread", () => {
+    assert.deepStrictEqual(
+      ["", "  ", "block", "mute", "post reply"].map(readXOp),
+      [undefined, undefined, undefined, undefined, undefined],
+    )
+    assert.deepStrictEqual(
+      ["", "public", "everyone", "friends"].map(readTwitterDmPolicy),
+      [undefined, undefined, undefined, undefined],
+    )
+    assert.strictEqual(readXOp(undefined), undefined)
+    assert.strictEqual(readTwitterDmPolicy(3), undefined)
+    assert.strictEqual(resolveTwitterDmPolicy("friends"), "pairing")
+    assert.strictEqual(resolveTwitterDmPolicy(undefined), "pairing")
+  })
+})
