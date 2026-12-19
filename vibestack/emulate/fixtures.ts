@@ -384,6 +384,9 @@ export function createPngFixture(options?: PngFixtureOptions): Buffer {
     throw new Error(`PNG height must be an integer between 1 and 4096, got ${height}`);
   }
   const rgba = options?.rgba ?? [64, 128, 224, 255];
+  if (!rgba.every((channel) => Number.isFinite(channel))) {
+    throw new Error(`PNG rgba channels must be finite numbers, got [${rgba.join(", ")}]`);
+  }
   const r = Math.max(0, Math.min(255, Math.round(rgba[0])));
   const g = Math.max(0, Math.min(255, Math.round(rgba[1])));
   const b = Math.max(0, Math.min(255, Math.round(rgba[2])));
