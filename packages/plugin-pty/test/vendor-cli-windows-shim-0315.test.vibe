@@ -1,0 +1,11 @@
+// spec/pty/policy.md, "Interactive and vendor CLI spawning fail closed"
+import { assert, it } from "@effect/vitest"
+import { resolveClaudeCliBin } from "../src/vendor-cli-spec.vibe"
+
+it("a vendor CLI installed as a Windows command shim is found on PATH", () => {
+  const found = resolveClaudeCliBin({
+    env: { PATH: "/tools", PATHEXT: ".EXE;.CMD" },
+    exists: (candidate) => candidate.endsWith("claude.cmd"),
+  })
+  assert.strictEqual(found.endsWith("claude.cmd"), true)
+})
