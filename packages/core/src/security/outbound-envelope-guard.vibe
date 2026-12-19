@@ -8,25 +8,58 @@ import { containsExternalEnvelopeMaterial } from "./external-content.vibe"
 export const ENVELOPE_LEAK_NOTICE = "i caught an internal formatting leak and stopped it — try again."
 
 const REPORT_PREVIEW_CHARS = 400
+const MAX_ATTACHMENT_SCAN_DEPTH = 16
+const MAX_ATTACHMENT_SCAN_NODES = 1024
+const UNREADABLE_ENVELOPE_PREVIEW = "[UNREADABLE_OUTBOUND_CONTENT]"
+
+type ExtractedText =
+  | { kind: "text"; text: string }
+  | { kind: "non-text" }
+  | { kind: "unreadable" }
+
+function extractBoxedString(value: unknown): ExtractedText {
+  try {
+    if (value instanceof String) {
+      return { kind: "text", text: String.prototype.valueOf.call(value) }
+    }
+    return { kind: "non-text" }
+  } catch {
+    return { kind: "unreadable" }
+  }
+}
 
 export function reportOutboundEnvelopeBlock(
   runtime: Pick<IAgentRuntime, "reportError">,
   blockedText: string,
   seam: string,
 ): void {
-  runtime.reportError(
-    "outbound-envelope-guard",
-    new Error(
-      "blocked outbound message carrying external-content envelope material",
-    ),
-    {
-      seam,
-      blockedPreview: truncateWellFormed(
-        toWellFormedUnicode(blockedText),
-        REPORT_PREVIEW_CHARS,
+  if (!runtime || typeof runtime !== "object") {
+    return
+  }
+  try {
+    const reportError = runtime.reportError
+    if (typeof reportError !== "function") {
+      return
+    }
+    const previewSource = typeof blockedText === "string" ? blockedText : ""
+    const safeSeam = typeof seam === "string" ? seam : ""
+    reportError.call(
+      runtime,
+      "outbound-envelope-guard",
+      new Error(
+        "blocked outbound message carrying external-content envelope material",
       ),
-    },
-  )
+      {
+        seam: safeSeam,
+        blockedPreview: truncateWellFormed(
+          toWellFormedUnicode(previewSource),
+          REPORT_PREVIEW_CHARS,
+        ),
+      },
+    )
+  } catch {
+    return
+  }
 }
 
 export function guardOutboundEnvelopeText(
@@ -34,11 +67,30 @@ export function guardOutboundEnvelopeText(
   text: string,
   seam: string,
 ): string {
-  if (!text || !containsExternalEnvelopeMaterial(text)) {
+  if (typeof text === "string") {
+    if (text.length === 0 || !containsExternalEnvelopeMaterial(text)) {
+      return text
+    }
+    reportOutboundEnvelopeBlock(runtime, text, seam)
+    return ENVELOPE_LEAK_NOTICE
+  }
+  if (text === null || text === undefined) {
     return text
   }
-  reportOutboundEnvelopeBlock(runtime, text, seam)
-  return ENVELOPE_LEAK_NOTICE
+  const extracted = extractBoxedString(text)
+  if (extracted.kind === "unreadable") {
+    reportOutboundEnvelopeBlock(runtime, UNREADABLE_ENVELOPE_PREVIEW, seam)
+    return ENVELOPE_LEAK_NOTICE
+  }
+  if (
+    extracted.kind === "text"
+    && extracted.text.length > 0
+    && containsExternalEnvelopeMaterial(extracted.text)
+  ) {
+    reportOutboundEnvelopeBlock(runtime, extracted.text, seam)
+    return ENVELOPE_LEAK_NOTICE
+  }
+  return text
 }
 
 const ATTACHMENT_ENVELOPE_FIELDS = [
@@ -48,16 +100,103 @@ const ATTACHMENT_ENVELOPE_FIELDS = [
   "filename",
   "source",
   "notProcessed",
+  "url",
+  "thumbnailUrl",
+  "mimeType",
+  "id",
+  "checksum",
 ] as const
 
 function findLeakedAttachmentField(attachment: Media | null | undefined): string | null {
-  if (!attachment || typeof attachment !== "object") return null
-  for (const field of ATTACHMENT_ENVELOPE_FIELDS) {
-    const value = attachment[field]
-    if (typeof value === "string" && value.length > 0 && containsExternalEnvelopeMaterial(value)) {
-      return value
+  if (attachment === null || attachment === undefined) {
+    return null
+  }
+  const stack: Array<{ value: unknown; depth: number }> = [{ value: attachment, depth: 0 }]
+  const visited = new WeakSet<object>()
+  let scannedNodes = 0
+
+  while (stack.length > 0) {
+    const entry = stack.pop()
+    if (!entry) {
+      continue
+    }
+    const { value, depth } = entry
+    if (typeof value === "string") {
+      if (value.length > 0 && containsExternalEnvelopeMaterial(value)) {
+        return value
+      }
+      continue
+    }
+    if (value === null || value === undefined || typeof value !== "object") {
+      continue
+    }
+    try {
+      if (value instanceof String) {
+        const raw = String.prototype.valueOf.call(value)
+        if (raw.length > 0 && containsExternalEnvelopeMaterial(raw)) {
+          return raw
+        }
+        continue
+      }
+      if (
+        ArrayBuffer.isView(value)
+        || value instanceof ArrayBuffer
+        || value instanceof Date
+        || value instanceof RegExp
+      ) {
+        continue
+      }
+      if (visited.has(value)) {
+        continue
+      }
+      visited.add(value)
+      scannedNodes += 1
+      if (depth > MAX_ATTACHMENT_SCAN_DEPTH || scannedNodes > MAX_ATTACHMENT_SCAN_NODES) {
+        return UNREADABLE_ENVELOPE_PREVIEW
+      }
+
+      const nextDepth = depth + 1
+      if (Array.isArray(value)) {
+        for (let i = value.length - 1; i >= 0; i -= 1) {
+          stack.push({ value: value[i], depth: nextDepth })
+        }
+        continue
+      }
+      if (value instanceof Map) {
+        for (const [k, v] of value.entries()) {
+          stack.push({ value: v, depth: nextDepth })
+          stack.push({ value: k, depth: nextDepth })
+        }
+        continue
+      }
+      if (value instanceof Set) {
+        for (const item of value.values()) {
+          stack.push({ value: item, depth: nextDepth })
+        }
+        continue
+      }
+
+      const record = value as Record<string, unknown>
+      const seenKeys = depth === 0 ? new Set<string>() : undefined
+      if (seenKeys) {
+        for (const field of ATTACHMENT_ENVELOPE_FIELDS) {
+          seenKeys.add(field)
+          stack.push({ value: record[field], depth: nextDepth })
+        }
+      }
+      const ownKeys = Object.keys(record)
+      for (let i = ownKeys.length - 1; i >= 0; i -= 1) {
+        const key = ownKeys[i]
+        if (key === undefined || (seenKeys && seenKeys.has(key))) {
+          continue
+        }
+        stack.push({ value: record[key], depth: nextDepth })
+      }
+    } catch {
+      return UNREADABLE_ENVELOPE_PREVIEW
     }
   }
+
   return null
 }
 
@@ -66,15 +205,29 @@ export function guardOutboundEnvelopeAttachments(
   attachments: Media[],
   seam: string,
 ): Media[] {
-  const safe = attachments.filter((attachment) => {
+  if (!Array.isArray(attachments)) {
+    return []
+  }
+  const safe: Media[] = []
+  let blockedAny = false
+  for (let i = 0; i < attachments.length; i += 1) {
+    let attachment: Media
+    try {
+      attachment = attachments[i] as Media
+    } catch {
+      blockedAny = true
+      reportOutboundEnvelopeBlock(runtime, UNREADABLE_ENVELOPE_PREVIEW, seam)
+      continue
+    }
     const leaked = findLeakedAttachmentField(attachment)
     if (!leaked) {
-      return true
+      safe.push(attachment)
+      continue
     }
+    blockedAny = true
     reportOutboundEnvelopeBlock(runtime, leaked, seam)
-    return false
-  })
-  return safe.length === attachments.length ? attachments : safe
+  }
+  return blockedAny ? safe : attachments
 }
 
 export function createOutboundEnvelopeStreamLatch(
@@ -86,10 +239,24 @@ export function createOutboundEnvelopeStreamLatch(
     if (latch.tripped) {
       return true
     }
-    const found = Boolean(accumulated) && containsExternalEnvelopeMaterial(accumulated)
+    let found = false
+    let preview = ""
+    if (typeof accumulated === "string") {
+      found = accumulated.length > 0 && containsExternalEnvelopeMaterial(accumulated)
+      preview = accumulated
+    } else if (accumulated !== null && accumulated !== undefined) {
+      const extracted = extractBoxedString(accumulated)
+      if (extracted.kind === "unreadable") {
+        found = true
+        preview = UNREADABLE_ENVELOPE_PREVIEW
+      } else if (extracted.kind === "text") {
+        found = extracted.text.length > 0 && containsExternalEnvelopeMaterial(extracted.text)
+        preview = extracted.text
+      }
+    }
     latch = observeChunk(latch, found)
     if (found) {
-      reportOutboundEnvelopeBlock(runtime, accumulated, seam)
+      reportOutboundEnvelopeBlock(runtime, preview, seam)
     }
     return latch.tripped
   }
