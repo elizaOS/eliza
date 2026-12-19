@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { createSurfaceClient } from "../src/client/surface-client.vibe"
+
+it("No surface command runs named only by spaces", async () => {
+  let handled = 0
+  const request = async (path: string) => path.endsWith("/connect") ? { connectionId: "c1" } : path.endsWith("/pull") ? { command: { id: " ", sequence: 1, effect: false, expiresAt: Date.now() + 60000, input: {} }, cancellations: [] } : {}
+  const client = await createSurfaceClient({ request: request as never, clientId: "client-1", epoch: 1, handleCommand: async () => { handled += 1; return {} } })
+  await assert.rejects(client.completion)
+  assert.strictEqual(handled, 0)
+  const blankCancel = async (path: string) => path.endsWith("/connect") ? { connectionId: "c1" } : path.endsWith("/pull") ? { command: null, cancellations: [" "] } : {}
+  const cancelling = await createSurfaceClient({ request: blankCancel as never, clientId: "client-1", epoch: 1, handleCommand: async () => { handled += 1; return {} } })
+  await assert.rejects(cancelling.completion)
+  assert.strictEqual(handled, 0)
+})
