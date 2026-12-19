@@ -134,6 +134,12 @@ it.effect(`Drive all 9 TODO umbrella action branches and currentTodosProvider th
     assert.isTrue(listedCancelled?.success)
     assert.include(listedCancelled?.text ?? "", "Buy organic oat milk")
 
+    const unknownStatus = await todosAction.handler(runtime, msg(25, "list archived"), undefined, {
+      parameters: { action: "list_todos", status: "archived" },
+    })
+    assert.isFalse(unknownStatus?.success)
+    assert.include(unknownStatus?.text ?? "", "Unknown to-do status filter")
+
     const deleted = await todosAction.handler(runtime, msg(21, "delete"), undefined, {
       parameters: { action: "delete", target: "t-1" },
     })
