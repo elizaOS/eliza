@@ -57,7 +57,9 @@ import { currentPlatform, hasBinary } from node
 
 effect function runHooks(registrations: readonly HookRegistration[], payload: EventPayload) {
   for (const registration of registrations) {
-    try foreign(() => registration.handler(payload))
+    // Isolate each handler: one throwing hook must not skip the hooks
+    // registered after it for the same event.
+    foreign(() => registration.handler(payload)) catch () => undefined
   }
 }
 
