@@ -45,7 +45,7 @@ export effect function readInboxUnsaved(raw: string, owner: string): InboxUnsave
   const admitted = retainedAdmitted({
     bytes,
     versionOne: true,
-    sameOwner: value.owner === owner && draft.owner === owner,
+    sameOwner: owner.trim() !== "" && value.owner === owner && draft.owner === owner,
     knownFields: true,
     subjectUnits: draft.subject.length,
     bodyUnits: draft.body.length,
