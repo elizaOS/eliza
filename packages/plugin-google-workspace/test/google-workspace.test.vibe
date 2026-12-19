@@ -30,6 +30,7 @@ module node {
     sentMessages: Array<{ readonly raw: string }>
     createdEvents: Array<{ readonly summary: string }>
     uploadedFiles: string[]
+    uploadedContentTypes: string[]
   }
 
   export interface LoopbackGoogleServer {
@@ -52,7 +53,7 @@ module node {
   /** @throws {never} */
   export async function startLoopbackGoogle(): Promise<LoopbackGoogleServer> {
     const state: LoopbackGoogleState = {
-      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [],
+      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [], uploadedContentTypes: [],
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -147,6 +148,7 @@ module node {
         if (req.method === "POST" && path === "/upload/drive/v3/files") {
           const body = await readBody(req)
           state.uploadedFiles.push(body)
+          state.uploadedContentTypes.push(typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : "")
           sendJson(res, 200, { id: "file-2", name: "report.txt" })
           return
         }
@@ -271,6 +273,9 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       const driveList = try runAction({ action: "drive_list", accountId: "work", query: "name contains 'spec'" })
       const driveRead = try runAction({ action: "drive_fetch", accountId: "work", fileId: "file-1" })
       const driveUpload = try runAction({ action: "drive_upload", accountId: "work", name: "report.txt", mimeType: "text/plain", content: "hello drive" })
+      const boundaryContent = "before\r\n--eliza_workspace_drive_boundary\r\nContent-Type: application/json\r\n\r\n{\"name\":\"injected\"}\r\nafter"
+      const boundaryUpload = try runAction({ action: "drive_upload", accountId: "work", name: "notes.txt", mimeType: "text/plain", content: boundaryContent })
+      const injectedMime = try runAction({ action: "drive_upload", accountId: "work", name: "evil.txt", mimeType: "text/plain\r\n--eliza_workspace_drive_boundary\r\nContent-Type: application/json\r\n\r\n{}", content: "x" })
       const meetGet = try runAction({ action: "meet_get", accountId: "work", meetingCode: "abc-defg-hij" })
       const contacts = try runAction({ action: "contacts_search", accountId: "work", query: "Ada" })
       try Effect.try(() => {
@@ -280,7 +285,14 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.deepStrictEqual(driveRead?.data, { value: "drive-file-contents" })
         assert.strictEqual(server.state.sentMessages.length, 1)
         assert.strictEqual(server.state.createdEvents.length, 1)
-        assert.strictEqual(server.state.uploadedFiles.length, 1)
+        assert.strictEqual(server.state.uploadedFiles.length, 2)
+        assert.isTrue(boundaryUpload?.success)
+        assert.include(server.state.uploadedFiles[1] ?? "", boundaryContent)
+        const uploadBoundary = /boundary=([^;]+)/.exec(server.state.uploadedContentTypes[1] ?? "")?.[1] ?? ""
+        assert.isTrue(uploadBoundary.length > 0 && uploadBoundary.length <= 70)
+        assert.isFalse(boundaryContent.includes(uploadBoundary))
+        assert.isTrue((server.state.uploadedFiles[1] ?? "").endsWith(`--${uploadBoundary}--`))
+        assert.isFalse(injectedMime?.success)
       })
       const refreshed = try tryPromise(() => svc.refreshToken(OWNER_ID, "work"))
       try Effect.try(() => {
