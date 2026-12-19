@@ -42,8 +42,8 @@ async function resolveTargetSession(
   const service = serviceOf(runtime, formServiceKey)
   if (service === null) return undefined
   if (requestedId !== undefined) {
-    const session = await service.readSession({ ownerId, sessionId: requestedId })
-    return expectedPhases.includes(session.formPhase) ? { sessionId: requestedId, session } : undefined
+    const session = await service.readSession({ ownerId, sessionId: requestedId }).catch(() => undefined)
+    return session !== undefined && expectedPhases.includes(session.formPhase) ? { sessionId: requestedId, session } : undefined
   }
   const sessions = await service.listSessions(ownerId)
   return sessions.find((record) => expectedPhases.includes(record.session.formPhase))
