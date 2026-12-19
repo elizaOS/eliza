@@ -87,6 +87,20 @@ public final class StorageCatalogCountTest {
     }
   }
 
+  @Test public void anUnavailableMediaProviderFailsACategoryAndAQueryToo() throws Exception {
+    unavailable = true;
+    try {
+      StorageCatalog.category(RuntimeEnvironment.getApplication().getContentResolver(), browser(), "images");
+      org.junit.Assert.fail("category");
+    } catch (java.io.IOException expected) {
+    }
+    try {
+      StorageCatalog.query(RuntimeEnvironment.getApplication().getContentResolver(), null, null, false, null, 0, 0);
+      org.junit.Assert.fail("query");
+    } catch (java.io.IOException expected) {
+    }
+  }
+
   @Test public void anEmptyCategoryCountsNothing() throws Exception {
     JSObject counted = StorageCatalog.count(RuntimeEnvironment.getApplication().getContentResolver(), browser(), "images");
     assertEquals(0, counted.getInt("count"));
@@ -113,7 +127,7 @@ public final class StorageCatalogCountTest {
     assertEquals(0L, counted.getLong("bytes"));
   }
 
-  @Test public void aQueryPastTheCapReportsTruncation() {
+  @Test public void aQueryPastTheCapReportsTruncation() throws Exception {
     queryRows = StorageCatalog.QUERY_MAX + 1;
     JSObject found = StorageCatalog.query(RuntimeEnvironment.getApplication().getContentResolver(), null, null, false, null, 0, 0);
     assertEquals(StorageCatalog.QUERY_MAX, found.optJSONArray("entries").length());
