@@ -323,8 +323,21 @@ function extractDocBodyElements(elements: unknown, chunks: string[]): void {
     const paragraph = asRecord(item.paragraph)
     if (paragraph !== null && Array.isArray(paragraph.elements)) {
       for (const part of paragraph.elements) {
-        const run = asRecord(asRecord(part)?.textRun)
+        const element = asRecord(part)
+        const run = asRecord(element?.textRun)
         if (run !== null && typeof run.content === "string") chunks.push(run.content)
+        const person = asRecord(asRecord(element?.person)?.personProperties)
+        const personText = typeof person?.name === "string" && person.name !== "" ? person.name
+          : typeof person?.email === "string" ? person.email : undefined
+        if (personText !== undefined) chunks.push(personText)
+        const richLink = asRecord(asRecord(element?.richLink)?.richLinkProperties)
+        const richLinkText = typeof richLink?.title === "string" && richLink.title !== "" ? richLink.title
+          : typeof richLink?.uri === "string" ? richLink.uri : undefined
+        if (richLinkText !== undefined) chunks.push(richLinkText)
+        const date = asRecord(asRecord(element?.dateElement)?.dateElementProperties)
+        const dateText = typeof date?.displayText === "string" && date.displayText !== "" ? date.displayText
+          : typeof date?.timestamp === "string" ? date.timestamp : undefined
+        if (dateText !== undefined) chunks.push(dateText)
       }
     }
     const table = asRecord(item.table)
