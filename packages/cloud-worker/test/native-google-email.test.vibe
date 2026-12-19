@@ -1,0 +1,48 @@
+// spec/cloud/nativeClients/registry.md, "Native Google sign-in is refused as google_not_configured when Google is off, and as invalid_client when the registration does not enable it"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { generateKeyPairSync } from "node:crypto"
+  import { Effect } from "effect"
+  import { createLocalJWKSet, exportJWK, SignJWT } from "jose"
+  import { verifyNativeGoogle } from "../src/native-google.vibe"
+
+  const audience = "1234567890-abcdef.apps.googleusercontent.com"
+
+  export async function verifiedEmails(): Promise<Array<string | null>> {
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
+    const jwk = await exportJWK(publicKey)
+    const keys = createLocalJWKSet({ keys: [{ ...jwk, kid: "native-google-test", alg: "RS256", use: "sig" }] })
+    const issuedAt = Math.floor(Date.now() / 1000)
+    const sign = (email: string, hostedDomain?: string) =>
+      new SignJWT({
+        email,
+        email_verified: true,
+        nonce: "a".repeat(64),
+        ...(hostedDomain === undefined ? {} : { hd: hostedDomain }),
+      })
+        .setProtectedHeader({ alg: "RS256", kid: "native-google-test" })
+        .setIssuer("https://accounts.google.com")
+        .setAudience(audience)
+        .setSubject("google-subject-1")
+        .setIssuedAt(issuedAt)
+        .setExpirationTime(issuedAt + 300)
+        .sign(privateKey)
+    const emails: Array<string | null> = []
+    for (const [email, hostedDomain] of [
+      ["person@other.example", "example.com"],
+      ["person@example.com", "EXAMPLE.com"],
+      ["person@gmail.com", undefined],
+    ] as const) {
+      const verified = await Effect.runPromise(verifyNativeGoogle(await sign(email, hostedDomain), audience, keys))
+      emails.push(verified.identity.email)
+    }
+    return emails
+  }
+}
+import { verifiedEmails } from node
+
+it.live("a native Google email is authoritative only for Gmail or its own hosted domain", () => effect {
+  const emails = try tryPromise(() => verifiedEmails())
+  assert.deepStrictEqual(emails, [null, "person@example.com", "person@gmail.com"])
+})

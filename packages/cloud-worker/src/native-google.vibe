@@ -29,7 +29,8 @@ export effect function verifyNativeGoogle(idToken: string, audience: string, key
       typeof claims.nonce !== "string" || !nonce.test(claims.nonce) ||
       typeof claims.exp !== "number" || !Number.isSafeInteger(claims.exp) || !Number.isSafeInteger(claims.iat)) throw new GoogleCredentialRejected()
   const address = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : ""
-  const authoritative = address.endsWith("@gmail.com") || (typeof claims.hd === "string" && claims.hd.length > 0)
+  const hostedDomain = typeof claims.hd === "string" ? claims.hd.trim().toLowerCase() : ""
+  const authoritative = address.endsWith("@gmail.com") || (hostedDomain !== "" && address.endsWith(`@${hostedDomain}`))
   const email = claims.email_verified === true && authoritative && address.length <= 254 &&
     /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) ? address : null
   return {
