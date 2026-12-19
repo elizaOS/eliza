@@ -6,4 +6,6 @@ it("readBoundedOpenAiErrorText keeps only a bounded prefix of an oversized error
   assert.strictEqual((await readBoundedOpenAiErrorText(oversized)).length, 1_048_576)
   const small = new Response('{"error":{"message":"nope"}}', { status: 400 })
   assert.strictEqual(await readBoundedOpenAiErrorText(small), '{"error":{"message":"nope"}}')
+  const noReader = { body: {}, text: async () => "x".repeat(9_999_999) } as unknown as Response
+  assert.strictEqual(await readBoundedOpenAiErrorText(noReader), "")
 })

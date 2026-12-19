@@ -56,8 +56,10 @@ export interface PostOptions {
 const OPENAI_ERROR_BODY_MAX_BYTES = 1_048_576
 
 export async function readBoundedOpenAiErrorText(response: Response): Promise<string> {
-  const reader = response.body?.getReader()
-  if (reader === undefined) return (await response.text()).slice(0, OPENAI_ERROR_BODY_MAX_BYTES)
+  // Fail closed when there is no reader: response.text() would buffer the
+  // whole error body before any slice, defeating the bound.
+  if (typeof response.body?.getReader !== "function") return ""
+  const reader = response.body.getReader()
   const decoder = new TextDecoder()
   let bytes = 0
   let text = ""
