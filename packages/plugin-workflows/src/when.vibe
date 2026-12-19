@@ -41,12 +41,20 @@ export function askedDay(named: string | undefined, now: number, timeZone: strin
   return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === named ? named : today
 }
 
+function isoWords(at: number): string {
+  try {
+    return new Date(at).toISOString()
+  } catch {
+    return "an unknown time"
+  }
+}
+
 export function clockWords(at: number, timeZone: string): string {
-  return formatted(at, timeZone, { hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
+  return formatted(at, timeZone, { hour: "numeric", minute: "2-digit" }) ?? isoWords(at)
 }
 
 export function instantWords(at: number, timeZone: string): string {
-  return formatted(at, timeZone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
+  return formatted(at, timeZone, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) ?? isoWords(at)
 }
 
 export function dayWords(day: string): string {

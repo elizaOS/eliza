@@ -1,0 +1,12 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { clockWords, instantWords } from "../src/when.vibe"
+
+it("an impossible instant is named unknown instead of throwing while describing a workflow (spec/workflow/lifecycle.md)", () => {
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 9e15]) {
+    assert.strictEqual(clockWords(bad, "UTC"), "an unknown time")
+    assert.strictEqual(instantWords(bad, "UTC"), "an unknown time")
+  }
+  assert.include(clockWords(Date.UTC(2026, 0, 2, 3, 4), "UTC"), "3:04")
+  assert.include(instantWords(Date.UTC(2026, 0, 2, 3, 4), "UTC"), "Jan 2")
+})
