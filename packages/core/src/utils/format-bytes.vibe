@@ -27,6 +27,14 @@ export function formatByteSize(
     return unknownLabel
   }
 
+  if (bytes < 1024) {
+    const roundedBytes = Math.round(bytes)
+    if (roundedBytes < 1024) {
+      return `${roundedBytes} B`
+    }
+    return `${(roundedBytes / 1024).toFixed(kbPrecision)} KB`
+  }
+
   const units = [
     { size: 1024 ** 4, suffix: "TB", precision: tbPrecision },
     { size: 1024 ** 3, suffix: "GB", precision: gbPrecision },
