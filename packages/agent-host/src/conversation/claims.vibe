@@ -20,7 +20,7 @@ const sentClaim = new RegExp([
 const deliveryClaim = new RegExp(String.raw`^(?:[✅✓]\s*)?delivered\b|\breceived\s+it\b|${theText}[^.!?]*?\b(?:(?:was|is|has\s+been|got)\s+delivered|arrived|got\s+there|been\s+received)\b`, "i")
 
 function claimingSentences(reply: string): string[] {
-  return reply.split(/(?<=[.!?])\s+|\n+|\s+[—–]\s+/).map((sentence) => sentence.trim()).filter((sentence) => sentence !== "" && !negation.test(sentence))
+  return reply.split(/(?<=[.!?])\s+|\n+|\s+[—–]\s+/).map((sentence) => sentence.trim().replace(/^(?:(?:hey|ok(?:ay)?|so|and|also|alpha|now)[\s,]+)*no (?:problem|worries|trouble)\b[,.!]?\s*/i, "")).filter((sentence) => sentence !== "" && !negation.test(sentence))
 }
 
 export function claimsWork(reply: string): boolean {
