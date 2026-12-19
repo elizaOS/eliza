@@ -1,0 +1,12 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { parseMcpServersSetting } from "../src/index.vibe"
+
+it("Refuse a server whose enabled flag is not a boolean instead of enabling it (spec/mcp/index.md, \"A server connection needs enabled configuration and a validated transport\")", () => {
+  assert.deepStrictEqual(parseMcpServersSetting({ off: { transport: "StdioTransport", command: "node", enabled: "false" } }), {})
+  assert.deepStrictEqual(parseMcpServersSetting({ off: { transport: "HttpTransport", url: "https://example.com/mcp", enabled: 0 } }), {})
+  assert.deepStrictEqual(parseMcpServersSetting({ off: { transport: "StdioTransport", command: "node", enabled: null } }), {})
+  assert.strictEqual(parseMcpServersSetting({ off: { transport: "StdioTransport", command: "node", enabled: false } }).off?.enabled, false)
+  assert.strictEqual(parseMcpServersSetting({ on: { transport: "StdioTransport", command: "node", enabled: true } }).on?.enabled, true)
+  assert.strictEqual(parseMcpServersSetting({ on: { transport: "StdioTransport", command: "node" } }).on?.enabled, true)
+})
