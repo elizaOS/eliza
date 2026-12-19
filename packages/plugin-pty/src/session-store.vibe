@@ -442,12 +442,12 @@ module node {
     write(sessionId: string, data: string, by: StoreDriver): PoolProof<"writePoolSession"> {
       const session = this.liveSession(sessionId)
       const written = this.settle(apply(this.poolState, { type: "writePoolSession", sessionId }, by), sessionExited(sessionId))
-      this.touch(sessionId)
       try {
         session.pty.write(data)
       } catch (cause) {
         throw new ElizaError(`Writing to PTY session ${sessionId} failed.`, { code: "PTY_WRITE_FAILED", cause, context: { sessionId } })
       }
+      this.touch(sessionId)
       return written
     }
 
@@ -456,12 +456,12 @@ module node {
       const session = this.liveSession(sessionId)
       this.assertGeometry(cols, rows, { sessionId })
       const resized = this.settle(apply(this.poolState, { type: "resizePoolSession", sessionId }, by), sessionExited(sessionId))
-      this.touch(sessionId)
       try {
         session.pty.resize(cols, rows)
       } catch (cause) {
         throw new ElizaError(`Resizing PTY session ${sessionId} failed.`, { code: "PTY_RESIZE_FAILED", cause, context: { sessionId } })
       }
+      this.touch(sessionId)
       return resized
     }
 
