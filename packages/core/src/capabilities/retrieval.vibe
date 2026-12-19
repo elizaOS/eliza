@@ -56,9 +56,11 @@ const SUMMARY_WEIGHT = 1
 
 export function tokenizeCapabilityIntent(text: string): string[] {
   return text
+    .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2")
+    .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, "$1 $2")
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token.length > 1)
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((token) => [...token].length > 1 || /[^\x00-\x7F]/u.test(token))
 }
 
 function invalidRetrievalInput(message: string, context: Record<string, unknown>): ElizaError {
@@ -75,12 +77,12 @@ effect function validateCatalog(catalog: readonly CapabilityCatalogEntry[]): voi
     if (entry.capabilityId.trim().length === 0) {
       throw invalidRetrievalInput("Capability catalog entry has an empty capabilityId.", {})
     }
-    if (seen.has(entry.capabilityId)) {
+    if (seen.has(entry.capabilityId.trim())) {
       throw invalidRetrievalInput("Capability catalog contains a duplicate capabilityId.", {
         capabilityId: entry.capabilityId,
       })
     }
-    seen.add(entry.capabilityId)
+    seen.add(entry.capabilityId.trim())
     if (!Number.isSafeInteger(entry.promptTokenEstimate) || entry.promptTokenEstimate <= 0) {
       throw invalidRetrievalInput("Capability catalog entry promptTokenEstimate must be a positive safe integer.", {
         capabilityId: entry.capabilityId,
@@ -95,7 +97,7 @@ function scoreEntry(
   queryTokens: ReadonlySet<string>,
 ): { score: number; matchedTokens: string[] } {
   const keywordSet = new Set(
-    entry.keywords.map((keyword) => keyword.toLowerCase()),
+    entry.keywords.flatMap((keyword) => tokenizeCapabilityIntent(keyword)),
   )
   const identityTokens = new Set([
     ...tokenizeCapabilityIntent(entry.capabilityId),
@@ -146,7 +148,7 @@ effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): Capabili
   const queryTokens = tokenizeCapabilityIntent(input.intentText)
   const uniqueQueryTokens = new Set(queryTokens)
 
-  const scored = input.catalog
+  const ranked = input.catalog
     .map((entry) => ({ entry, ...scoreEntry(entry, uniqueQueryTokens) }))
     .filter((candidate) => candidate.score > 0)
     .sort((a, b) => {
@@ -154,7 +156,7 @@ effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): Capabili
       if (a.entry.capabilityId === b.entry.capabilityId) return 0
       return a.entry.capabilityId < b.entry.capabilityId ? -1 : 1
     })
-    .slice(0, limit)
+  const scored = ranked.slice(0, limit)
 
   const results: CapabilityRetrievalMatch[] = scored.map(
     (candidate, index) => ({
@@ -170,8 +172,8 @@ effect function retrieveCapabilities(input: RetrieveCapabilitiesInput): Capabili
     margin: null,
     contenders: Object.freeze([]),
   }
-  if (results.length >= 2) {
-    const [first, second] = results
+  if (ranked.length >= 2) {
+    const [first, second] = ranked
     const margin = (first.score - second.score) / first.score
     if (
       first.entry.domain !== second.entry.domain
