@@ -175,6 +175,15 @@ it.effect(`Persist, reload, isolate owners, and reject corrupt data via makeData
     try createTodoItem("alice", "db-1", "Ship release")
     try createTodoItem("bob", "db-1", "Private task")
     try setTodoItemStatus("alice", "db-2", "t-1", 1, "TodoCompleted", 5000)
+    const raced = try Effect.all(
+      [createTodoItem("carol", "db-race-1", "Ship release"), createTodoItem("carol", "db-race-2", "Buy oat milk")],
+      { concurrency: 2 },
+    )
+    const carolRows = try listTodos("carol", { tag: "EveryTodo" })
+    try Effect.try(() => {
+      assert.deepStrictEqual(raced.map((todos) => todos.lastOutcome), ["Applied", "Applied"])
+      assert.deepStrictEqual(carolRows.map((row) => row.value.todoId).sort(), [1, 2])
+    })
   }
 
   const reopened = makeDatabaseTodoStore(adapter, "todos:db:")
