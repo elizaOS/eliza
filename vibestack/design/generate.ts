@@ -59,7 +59,7 @@ export const themeCss = (tokens: Tokens) =>
     block(":focus-visible", [`outline: ${focus(tokens).width} solid var(--ring);`, `outline-offset: ${focus(tokens).offset};`], "  ")}}\n`
 
 const [start, end] = ["<!-- tokens:start -->", "<!-- tokens:end -->"]
-const cell = (value: string) => value.replace(/\r?\n|\r/g, " ").replaceAll("|", "\\|")
+const cell = (value: string) => value.replace(/\r?\n|\r/g, " ").replaceAll("\\", "\\\\").replaceAll("|", "\\|")
 const table = (head: string[], rows: string[][]) =>
   [head, head.map(() => "---"), ...rows].map((row) => `| ${row.map(cell).join(" | ")} |`).join("\n")
 
