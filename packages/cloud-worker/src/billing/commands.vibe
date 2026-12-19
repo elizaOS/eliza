@@ -119,7 +119,7 @@ effect function refuseRetainedCommandConflict(tx: Tx, organizationId: string, co
 }
 
 export function commandIdOf(organizationId: string, userId: string, idempotencyKey: string): string {
-  return `cmd_${sha256Hex(`${organizationId}\n${userId}\n${idempotencyKey}`).slice(0, 32)}`
+  return `cmd_${sha256Hex(JSON.stringify([organizationId, userId, idempotencyKey])).slice(0, 32)}`
 }
 
 function viewOf(row: CommandRow, now: number): CommandView {
