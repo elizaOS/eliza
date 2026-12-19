@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { cacheKey } from "../src/inbox/priority-scoring.vibe"
+
+it("a priority score cache entry is keyed by its exact model and message, never by a joined spelling another pair shares", () => {
+  const runtime = { agentId: "agent-1" } as unknown as IAgentRuntime
+  const message = (id: string) => ({ id, senderName: "Priya", channel: "gmail", snippet: "hello" })
+  const first = cacheKey(runtime, message("z"), "x::y", {})
+  const second = cacheKey(runtime, message("y::z"), "x", {})
+  assert.notStrictEqual(first, second)
+  assert.strictEqual(cacheKey(runtime, message("z"), "x::y", {}), first)
+})
