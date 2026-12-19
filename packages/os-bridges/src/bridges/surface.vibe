@@ -4,9 +4,50 @@ import type { BrowserDockState, ElizaSurfaceManagerPlugin, KeyboardChangedEvent,
 
 export type * from "./definitions/surface.ts"
 
+// eslint-disable-next-line no-control-regex
+export function surfaceBridgeText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
+
+const surfaceBridgeValueIdFields = new Set(["owner", "session", "process", "storage", "reason", "presentation", "kind", "source"])
+export function surfaceBridgeValue(value: unknown, depth = 0, seen: WeakMap<object, unknown> = new WeakMap(), field = ""): unknown {
+  if (depth > 100) throw new Error("Value nested too deeply to clean")
+  if (typeof value === "string") {
+    if (surfaceBridgeValueIdFields.has(field)) return surfaceBridgeText(value)
+    return value
+  }
+  if (Array.isArray(value)) {
+    if (seen.has(value)) return seen.get(value)
+    const items: unknown[] = []
+    seen.set(value, items)
+    for (const item of value) items.push(surfaceBridgeValue(item, depth + 1, seen, field))
+    return items
+  }
+  if (typeof value === "object" && value !== null) {
+    const proto = Object.getPrototypeOf(value)
+    if (proto !== Object.prototype && proto !== null) return value
+    if (seen.has(value)) return seen.get(value)
+    const plain: Record<string, unknown> = {}
+    seen.set(value, plain)
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      const clean = surfaceBridgeText(key)
+      if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+      const childField = typeof item === "string" && surfaceBridgeValueIdFields.has(field) ? field : clean
+      const cleaned = surfaceBridgeValue(item, depth + 1, seen, childField)
+      if (clean === "__proto__") Object.defineProperty(plain, clean, { value: cleaned, writable: true, enumerable: true, configurable: true })
+      else plain[clean] = cleaned
+    }
+    return plain
+  }
+  return value
+}
+
+
 module capacitor {
   import { CapacitorException, ExceptionCode, registerPlugin, WebPlugin } from "@capacitor/core"
   import type { ElizaSurfaceManagerPlugin } from "./definitions/surface.ts"
+  import { surfaceBridgeText } from "./surface.vibe"
 
   const UNAVAILABLE = "ElizaSurfaceManager is a native-only plugin: a web host has no native child web surface."
   const registered = new Map<string, ElizaSurfaceManagerPlugin>()
@@ -57,7 +98,8 @@ module capacitor {
   }
 
   /** @throws {never} */
-  export function surfacePlugin(name = "ElizaSurfaceManager"): ElizaSurfaceManagerPlugin {
+  export function surfacePlugin(rawName = "ElizaSurfaceManager"): ElizaSurfaceManagerPlugin {
+    const name = surfaceBridgeText(rawName)
     const plugin = registered.get(name) ?? registerPlugin<ElizaSurfaceManagerPlugin>(name, { web: webSurface })
     registered.set(name, plugin)
     return plugin
@@ -136,13 +178,24 @@ schema HelperReturned { presentation: "full-screen" }
 schema HelperReturnFailed { code: string }
 schema HelperWindowClosed { reason: "website-opened" | "permission-revoked" }
 
-function sameRealm(realm: SurfaceOwnerOptions, event: SurfaceOwnerOptions): boolean {
-  return event.owner === realm.owner && event.session === realm.session && event.epoch === realm.epoch
+export function sameRealm(realm: SurfaceOwnerOptions, event: SurfaceOwnerOptions): boolean {
+  // Realm ids are issued canonically: a non-canonical realm never matches,
+  // so two issued realms differing only by invisible characters cannot
+  // collide. A canonical realm still hears a notice whose owner/session
+  // spelling carries invisible characters.
+  return surfaceBridgeText(realm.owner) === realm.owner && surfaceBridgeText(realm.session) === realm.session &&
+    surfaceBridgeText(event.owner) === realm.owner && surfaceBridgeText(event.session) === realm.session && event.epoch === realm.epoch
 }
 
 function heard<A>(shape: Schema.Codec<A>, deliver: (value: A) => void): (raw: unknown) => void {
   return (raw) => {
-    const decoded = Schema.decodeUnknownOption(shape)(raw)
+    let cleaned: unknown
+    try {
+      cleaned = surfaceBridgeValue(raw)
+    } catch {
+      return // cleaned-key collision / over-deep: drop like a failed decode
+    }
+    const decoded = Schema.decodeUnknownOption(shape)(cleaned)
     if (Option.isSome(decoded)) deliver(decoded.value)
   }
 }
@@ -153,11 +206,11 @@ async function listening(handles: Promise<SurfaceListeners>[]): Promise<SurfaceL
 }
 
 export function surfaceState(realm: SurfaceOwnerOptions, id: string, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceState> {
-  return settled(nativeReply(PLUGIN, "getSurfaceState", State, () => plugin.getSurfaceState({ ...realm, id })))
+  return settled(nativeReply(PLUGIN, "getSurfaceState", State, () => plugin.getSurfaceState({ ...(surfaceBridgeValue(realm) as SurfaceOwnerOptions), id: surfaceBridgeText(id) })))
 }
 
 export function surfaceStates(realm: SurfaceOwnerOptions, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceStateList> {
-  return settled(nativeReply(PLUGIN, "listSurfaceStates", StateList, () => plugin.listSurfaceStates(realm)))
+  return settled(nativeReply(PLUGIN, "listSurfaceStates", StateList, () => plugin.listSurfaceStates(surfaceBridgeValue(realm) as SurfaceOwnerOptions)))
 }
 
 export function dockState(plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<BrowserDockState> {
