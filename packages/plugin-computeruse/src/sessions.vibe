@@ -19,6 +19,11 @@ import { nextUniqueId, sha256Hex } from "./platform-native.vibe"
 
 export const COMPUTER_USE_INTERACTION_CONTRACT_VERSION = "2.0.0"
 
+export function boundedLeaseTtlMs(ttlMs: number | undefined, fallbackMs: number): number {
+  const requested = typeof ttlMs === "number" && !Number.isNaN(ttlMs) ? ttlMs : fallbackMs
+  return Math.max(5_000, Math.min(3_600_000, requested))
+}
+
 export type ComputerUseSessionTargetKind = "host" | "browser" | "sandbox" | "remote_guest"
 export type ComputerUseSessionStatus = "idle" | "running" | "paused" | "stopping" | "closed"
 export type InteractionOutcomeStatus = "completed" | "failed" | "blocked" | "cancelled"
@@ -380,7 +385,7 @@ export class ComputerUseSessionManager {
     const ownerId = (input.ownerId ?? LOCAL_HOST_PRINCIPAL).trim() || LOCAL_HOST_PRINCIPAL
     const nowMs = this.now()
     const ts = new Date(nowMs).toISOString()
-    const clampedTtl = Math.max(5_000, Math.min(3_600_000, input.leaseTtlMs ?? this.defaultLeaseTtlMs))
+    const clampedTtl = boundedLeaseTtlMs(input.leaseTtlMs, this.defaultLeaseTtlMs)
     const openedRes = Effect.runSync(
       Effect.result(applySession(initialSessionMachine, { type: "openSession", target: toSpecTargetKind(input.target.kind) })),
     )
@@ -424,7 +429,7 @@ export class ComputerUseSessionManager {
     if (!rec) return undefined
     this.syncLeaseExpiry(rec)
     if (rec.machine.status === "Closed" || rec.machine.status === "Stopping") return undefined
-    const clampedTtl = Math.max(5_000, Math.min(3_600_000, ttlMs ?? this.defaultLeaseTtlMs))
+    const clampedTtl = boundedLeaseTtlMs(ttlMs, this.defaultLeaseTtlMs)
     rec.leaseExpiresAtMs = this.now() + clampedTtl
     if (!rec.machine.leaseActive) {
       this.stepMachine(sessionId, { type: "renewLease" })
