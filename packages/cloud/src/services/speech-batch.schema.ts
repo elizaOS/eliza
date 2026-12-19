@@ -11,7 +11,7 @@ export const SynthesisBody = Schema.Struct({
   modelId: Schema.optionalKey(Schema.String),
   format: Schema.optionalKey(Schema.Literals(["mp3", "wav"])),
   speed: Schema.optionalKey(Schema.Number.check(Schema.isBetween({ minimum: 0.7, maximum: 1.2 }))),
-  applyTextNormalization: Schema.optionalKey(Schema.Literals(["auto", "off"])),
+  applyTextNormalization: Schema.optionalKey(Schema.Literals(["auto", "on", "off"])),
   withTimestamps: Schema.optionalKey(Schema.Boolean),
 });
 export type SynthesisBody = typeof SynthesisBody.Type;
