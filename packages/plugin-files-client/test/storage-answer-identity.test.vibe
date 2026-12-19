@@ -1,0 +1,138 @@
+// spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/trash.md, "Story: See what is in the Trash"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import type { ElizaFilesPlugin, StorageEntry } from "@elizaos/os-bridges"
+import {
+  FileHandles, FilesBrowsing, FilesScreenHost, FilesTrash, FilesTrashFacts,
+  fileHandles, filesAnswers, filesCategoryGroups, filesJob, filesTrashing, trashJob,
+} from "../src/screen/index.vibe"
+
+const entry = (path: string, over: Partial<StorageEntry> = {}): StorageEntry => ({
+  path, name: path.slice(path.lastIndexOf("/") + 1), directory: false,
+  mimeType: "text/plain", size: 10, modified: 1000, ...over,
+})
+
+it.effect('Browse my storage (spec/files/screen/index.md, "Story: Browse my storage")', effect () => {
+  const answers = {
+    state: { status: "ready", access: "granted", volumes: [{ id: "primary", name: "Internal storage", primary: true, free: 50, total: 100 }] } as Awaited<ReturnType<ElizaFilesPlugin["storageState"]>>,
+    list: { status: "ready", truncated: false, entries: [entry("Download/a.txt")] } as Awaited<ReturnType<ElizaFilesPlugin["storageList"]>>,
+    category: { status: "ready", truncated: false, entries: [entry("DCIM/a.jpg", { mimeType: "image/jpeg" })], folders: [] } as Awaited<ReturnType<ElizaFilesPlugin["storageCategory"]>>,
+    query: { status: "ready", truncated: false, entries: [entry("Download/lease.pdf", { mimeType: "application/pdf" })] } as Awaited<ReturnType<ElizaFilesPlugin["storageQuery"]>>,
+    trash: { status: "ready", items: [{ id: "x", name: "a.txt", origin: "Download", directory: false, mimeType: "text/plain", size: 10, deletedAt: 1000 }] } as Awaited<ReturnType<ElizaFilesPlugin["storageTrashList"]>>,
+  }
+  const plugin: ElizaFilesPlugin = {
+    storageState: async () => answers.state,
+    storageRequestAccess: async () => ({ status: "ready", access: "granted" }),
+    storageList: async () => answers.list,
+    storageCategory: async () => answers.category,
+    storageQuery: async () => answers.query,
+    storageReviewedIdentities: async ({ paths }) => ({ status: "ready", reviewed: paths.map(() => "token") }),
+    storageTransfer: async () => ({ status: "ready", outcomes: [] }),
+    storageRename: async () => ({ status: "failed" }),
+    storageCreateFolder: async () => ({ status: "failed" }),
+    storageTrash: async () => ({ status: "ready", outcomes: [] }),
+    storageTrashList: async () => answers.trash,
+    storageRestore: async () => ({ status: "ready", outcomes: [] }),
+    storageEmptyTrash: async ({ ids }) => ({ status: "ready", count: ids.length }),
+    storageShare: async ({ paths }) => ({ status: "opened", count: paths.length }),
+    storageOpen: async () => ({ status: "unsupported" }),
+    storageSelect: async () => ({ status: "missing" }),
+    storageWatch: async () => ({ status: "ready" }),
+    storageUnwatch: async () => ({ status: "ready" }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+  const host = Layer.succeed(FilesScreenHost, {
+    plugin: Option.some(plugin),
+    pageShown: () => sync(() => true),
+    filesShown: () => sync(() => true),
+    showFiles: () => sync(() => true),
+    copyText: () => sync(() => false),
+  })
+  const layers = Layer.mergeAll(
+    host, Layer.provideMerge(fileHandles("files/answer-identity"), KeyValueStore.layerMemory),
+    filesAnswers, filesCategoryGroups, filesTrashing,
+    Layer.succeed(FilesTrashFacts, { hold: () => Effect.void }),
+  )
+  provide layers, FilesBrowsing.machine(), FilesTrash.machine() {
+    const numbered = try FileHandles
+    const download = try numbered.of({ volume: "primary", path: "Download" })
+    const measure = effect () => {
+      const job = filesJob({ tag: "Measure", ticket: 1 })
+      return job?.kind === "answer" ? try job.answered : undefined
+    }
+    const look = effect () => {
+      const job = filesJob({ tag: "Look", ticket: 2, trail: [download], category: "Other", inCategory: false })
+      return job?.kind === "answer" ? try job.answered : undefined
+    }
+    const lookCategory = effect () => {
+      const job = filesJob({ tag: "Look", ticket: 3, trail: [], category: "Image", inCategory: true })
+      return job?.kind === "answer" ? try job.answered : undefined
+    }
+    const search = effect () => {
+      const job = filesJob({
+        tag: "Search", ticket: 4,
+        where: { trail: [download], inCategory: false, category: "Other" },
+        filter: { text: "lease", kind: "Pdf", anyKind: false, from: 0, to: 2000 },
+      })
+      return job?.kind === "answer" ? try job.answered : undefined
+    }
+    const bin = effect () => {
+      const job = trashJob({ tag: "Look", ticket: 5 })
+      return job?.kind === "answer" ? try job.answered : undefined
+    }
+
+    // Legit answers are adopted unchanged.
+    assert.deepEqual([(try measure())?.ok, (try look())?.ok, (try lookCategory())?.ok, (try search())?.ok, (try bin())?.ok],
+      [true, true, true, true, true])
+
+    // A volume list naming one volume twice, two primaries, or room past the
+    // volume is not the storage that was measured.
+    answers.state = { status: "ready", volumes: [
+      { id: "primary", name: "Internal", primary: true, free: 50, total: 100 },
+      { id: "primary", name: "Again", primary: false, free: 1, total: 2 },
+    ] }
+    assert.isFalse((try measure())?.ok)
+    answers.state = { status: "ready", volumes: [{ id: "primary", name: "Internal", primary: true, free: 150, total: 100 }] }
+    assert.isFalse((try measure())?.ok)
+    answers.state = { status: "ready", access: "granted", volumes: [{ id: "primary", name: "Internal storage", primary: true, free: 50, total: 100 }] }
+
+    // A folder listing holds only that folder's own entries, each once.
+    answers.list = { status: "ready", entries: [entry("Pictures/a.jpg", { mimeType: "image/jpeg" })] }
+    assert.isFalse((try look())?.ok)
+    answers.list = { status: "ready", entries: [entry("Download/a.txt"), entry("Download/a.txt")] }
+    assert.isFalse((try look())?.ok)
+    answers.list = { status: "ready", entries: [entry("Download/a.txt", { size: Number.NaN })] }
+    assert.isFalse((try look())?.ok)
+    answers.list = { status: "ready", truncated: false, entries: [entry("Download/a.txt")] }
+    assert.isTrue((try look())?.ok)
+
+    // A category holds only its own kind, and its folder groups name their
+    // own latest entry.
+    answers.category = { status: "ready", entries: [entry("Download/a.pdf", { mimeType: "application/pdf" })], folders: [] }
+    assert.isFalse((try lookCategory())?.ok)
+    answers.category = { status: "ready", entries: [entry("DCIM/a.jpg", { mimeType: "image/jpeg" })],
+      folders: [{ folder: "Pictures", count: 1, latest: entry("DCIM/a.jpg", { mimeType: "image/jpeg" }) }] }
+    assert.isFalse((try lookCategory())?.ok)
+
+    // A search answer holds only hits for the filter and folder asked.
+    answers.query = { status: "ready", entries: [entry("Download/other.pdf", { mimeType: "application/pdf" })] }
+    assert.isFalse((try search())?.ok)
+    answers.query = { status: "ready", entries: [entry("Pictures/lease.pdf", { mimeType: "application/pdf" })] }
+    assert.isFalse((try search())?.ok)
+    answers.query = { status: "ready", truncated: false, entries: [entry("Download/sub/lease.pdf", { mimeType: "application/pdf" })] }
+    assert.isTrue((try search())?.ok)
+
+    // A trash list names each record once; a record that cannot name where
+    // it came from is listed unreadable, not readable.
+    answers.trash = { status: "ready", items: [
+      { id: "x", name: "a.txt", origin: "Download", directory: false, mimeType: "text/plain", size: 10, deletedAt: 1000 },
+      { id: "x", name: "b.txt", origin: "Download", directory: false, mimeType: "text/plain", size: 10, deletedAt: 1000 },
+    ] }
+    assert.isFalse((try bin())?.ok)
+    answers.trash = { status: "ready", items: [
+      { id: "x", name: "a.txt", origin: "../etc", directory: false, mimeType: "text/plain", size: 10, deletedAt: 1000 },
+    ] }
+    const listed = try bin()
+    assert.deepEqual([listed?.ok, listed?.rows.map((row) => row.unreadable)], [true, [true]])
+  }
+}))
