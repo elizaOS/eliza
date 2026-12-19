@@ -285,6 +285,21 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     })
     expect(outageCb).toHaveBeenCalledWith({ text: "Web search is temporarily unavailable.", transcriptVisibility: "internal" })
 
+    for (const retryAfter of ["999999999999999999999", "9".repeat(400), "Wed, 16 Dec 2027 00:00:00 GMT"]) {
+      setGlobalFetch(vi.fn(async () => httpResponse("unavailable", { status: 429, headers: { "Retry-After": retryAfter } })) as typeof fetch)
+      const bounded = await webSearchEdgeAction.handler(
+        {} as IAgentRuntime,
+        {} as Memory,
+        undefined,
+        { parameters: { query: "Tessera" } },
+        vi.fn(),
+      )
+      expect(bounded).toMatchObject({
+        success: false,
+        data: { reason: "rate_limited", status: 429, retryAfterMs: 3_600_000 },
+      })
+    }
+
     setGlobalFetch(vi.fn(async () => mcpResponse(JSON.stringify({ search_id: "s1", results: [] }))) as typeof fetch)
     expect(await runWebSearchEdge("empty")).toMatchObject({
       success: true,
