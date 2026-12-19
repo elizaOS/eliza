@@ -82,8 +82,14 @@ module node {
     placed.find(({ memory }) => memory.id === messageId)?.message.id ?? 0
 
   export async function forkRecords(runtime: AgentRuntime, record: ConversationRecord): Promise<readonly ForkRecord[]> {
-    const found = kept((await runtime.adapter.getCaches<unknown>([forkKey(record)])).get(forkKey(record)))
-    return found._tag === "Some" ? found.value.forks : []
+    const stored = (await runtime.adapter.getCaches<unknown>([forkKey(record)])).get(forkKey(record))
+    if (stored === undefined) return []
+    const found = kept(stored)
+    // A present-but-malformed record is not an empty history: treating it
+    // as [] would let begin() create a duplicate fork and overwrite the
+    // stored priors with setCaches, losing the earlier fork records.
+    if (found._tag !== "Some") throw new Error(`The stored fork records for conversation ${record.id} are malformed; repair or clear that record before forking again`)
+    return found.value.forks
   }
 
   function prefixOf(source: ConversationRecord, placed: readonly Placed[], boundary: number): StoredMessage[] {
