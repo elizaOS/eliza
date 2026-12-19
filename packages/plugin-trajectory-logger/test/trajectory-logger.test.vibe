@@ -168,3 +168,22 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`A generated trajectory id skips a name a caller already took (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 4, maxCompleted: 4 })
+  const custom = service.startTrajectory("agent-1", { trajectoryId: "traj-2" })
+  const generated = service.startTrajectory("agent-1")
+  try Effect.try(() => {
+    assert.strictEqual(custom, "traj-2")
+    assert.notStrictEqual(generated, "")
+    assert.notStrictEqual(generated, custom)
+    assert.strictEqual(service.getTrajectory(generated)?.trajectoryId, generated)
+  })
+  try tryPromise(() => service.endTrajectory(custom, "completed"))
+  const afterFinish = service.startTrajectory("agent-1")
+  try Effect.try(() => {
+    assert.notStrictEqual(afterFinish, "")
+    assert.notStrictEqual(afterFinish, custom)
+    assert.notStrictEqual(afterFinish, generated)
+  })
+})
