@@ -4,6 +4,7 @@ import { type Action, type ActionParameters, actionToTool, AgentRuntime, service
 import defaultMcpPlugin, {
   callMcpTool,
   createMcpConnectionPolicy,
+  createMcpInvocationSession,
   createMcpPlugin,
   filterMcpEnv,
   listMcpTools,
@@ -604,3 +605,38 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.effect('An invocation session validates arguments against a JSON Schema 2020-12 tool input schema (spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments")', effect () => {
+  const tupleSchema = {
+    $schema: "https://json-schema.org/draft/2020-12/schema",
+    type: "object",
+    properties: {
+      pair: {
+        type: "array",
+        prefixItems: [{ type: "string" }, { type: "integer" }],
+        minItems: 2,
+        maxItems: 2,
+      },
+    },
+    required: ["pair"],
+    additionalProperties: false,
+  }
+  const invoked: Array<Readonly<Record<string, unknown>>> = []
+  const session = try createMcpInvocationSession("tuple-server", tupleSchema, effect (args) => {
+    invoked.push(args)
+    return "sent"
+  })
+  const ready = try session.submitArguments({ pair: ["count", 3] })
+  const sent = try session.authorizeAndInvoke()
+  const refusedSession = try createMcpInvocationSession("tuple-server", tupleSchema, effect (args) => {
+    invoked.push(args)
+    return "sent"
+  })
+  const refused = try refusedSession.submitArguments({ pair: ["count", "three"] })
+  try Effect.try(() => {
+    assert.strictEqual(ready.phase, "ReadyToInvoke")
+    assert.strictEqual(sent, "sent")
+    assert.notStrictEqual(refused.phase, "ReadyToInvoke")
+    assert.deepStrictEqual(invoked, [{ pair: ["count", 3] }])
+  })
+})
