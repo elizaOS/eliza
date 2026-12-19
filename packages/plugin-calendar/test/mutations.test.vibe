@@ -89,3 +89,11 @@ it.effect('A restart quarantines an executing claim instead of retrying it (spec
     assert.deepStrictEqual([confirmed.state.attempt, confirmed.state.approval, confirmed.state.ownerConfirmed, try working.calls], ["Ambiguous", "Done", true, 0])
   }
 })
+
+it.effect('A review digest names no absent or non-finite value as the null it is not (spec/calendar/actions.md, "An approved change runs only with its reviewed fields for the account that approved it")', effect () => {
+  try Effect.try(() => {
+    assert.notStrictEqual(reviewDigest({ ...payload, recurrence: undefined } as never), reviewDigest(payload))
+    assert.notStrictEqual(reviewDigest({ ...payload, recurrence: Number.NaN } as never), reviewDigest(payload))
+    assert.notStrictEqual(reviewDigest({ ...payload, recurrence: Number.POSITIVE_INFINITY } as never), reviewDigest({ ...payload, recurrence: Number.NaN } as never))
+  })
+})
