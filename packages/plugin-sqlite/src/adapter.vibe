@@ -1,5 +1,6 @@
 // spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"; spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions"
 module node {
+  import { AsyncLocalStorage } from "node:async_hooks"
   import { randomUUID } from "node:crypto"
   import type { DatabaseSync, SQLInputValue, StatementSync } from "node:sqlite"
   import * as Core from "@elizaos/core"
@@ -139,6 +140,8 @@ module node {
 
     private closed = false
     private txDepth = 0
+    private txQueue: Promise<void> = Promise.resolve()
+    private readonly txContext = new AsyncLocalStorage<true>()
     private embeddingDimension: number | undefined
 
     constructor(
@@ -264,6 +267,21 @@ module node {
     }
 
     async transaction<T>(callback: (tx: Core.IDatabaseAdapter<DatabaseSync>) => Promise<T>): Promise<T> {
+      // txDepth alone cannot tell a nested call from a concurrent one: two
+      // independent transactions would share BEGIN/SAVEPOINT/COMMIT and corrupt
+      // each other. Serialize outermost transactions; only calls made from
+      // inside a running transaction (same async context) nest as savepoints.
+      if (this.txContext.getStore() !== true) {
+        let release!: () => void
+        const previous = this.txQueue
+        this.txQueue = new Promise<void>((resolve) => { release = resolve })
+        await previous
+        try {
+          return await this.txContext.run(true, () => this.transaction(callback))
+        } finally {
+          release()
+        }
+      }
       const db = this.openDb()
       const depth = this.txDepth
       const savepoint = `eliza_sp_${depth}`
