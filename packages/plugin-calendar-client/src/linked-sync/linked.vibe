@@ -60,7 +60,8 @@ function semanticText(event: LinkedCalendarSemanticEvent, normalize: boolean): s
     timeZone: event.isAllDay ? null : event.timeZone,
     ...(event.isAllDay ? { isAllDay: true } : {}),
     attendees: event.attendees.map((attendee) => ({ email: attendee.email.trim().toLowerCase(), optional: attendee.optional }))
-      .sort((left, right) => left.email < right.email ? -1 : left.email > right.email ? 1 : 0),
+      .sort((left, right) => left.email < right.email ? -1 : left.email > right.email ? 1
+        : left.optional === right.optional ? 0 : left.optional ? 1 : -1),
     deleted: event.deleted === true,
     ...(event.recurrence?.length ? { recurrence: event.recurrence.map((line) => line.trim()).sort() } : {}),
   })
