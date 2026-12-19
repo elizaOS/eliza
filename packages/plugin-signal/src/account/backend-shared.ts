@@ -1,7 +1,7 @@
 // spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/chats.md, "Choosing a filter, searching, refreshing or paging loads pages under ticketed reads and single-use cursors"
 import { randomBytes } from "node:crypto"
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { dirname } from "node:path"
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 import type {
   SignalAttachmentMime,
   SignalChat,
@@ -263,6 +263,11 @@ export function wipePersistedState(storage: SignalBackendStorage | undefined): P
   const run = prior.catch(() => undefined).then(async () => {
     await rm(targetFile, { force: true }).catch(() => undefined)
     await rm(`${targetFile}.tmp`, { force: true }).catch(() => undefined)
+    const prefix = `${basename(targetFile)}.`
+    const entries = await readdir(dirname(targetFile)).catch(() => [] as string[])
+    await Promise.all(entries
+      .filter((entry) => entry.startsWith(prefix) && /^[0-9a-f]{12}\.tmp$/.test(entry.slice(prefix.length)))
+      .map((entry) => rm(join(dirname(targetFile), entry), { force: true }).catch(() => undefined)))
   })
   const tracked = run.catch(() => undefined).finally(() => {
     if (fileWriteQueues.get(targetFile) === tracked) fileWriteQueues.delete(targetFile)
