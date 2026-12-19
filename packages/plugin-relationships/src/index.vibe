@@ -87,8 +87,24 @@ export function makeMemoryGraphStoreLayer(start: RelationshipGraph = initial) {
 
 export type GraphCacheAdapter = Pick<IDatabaseAdapter, "getCaches" | "setCaches">
 
+const databaseGraphLocks = new WeakMap<GraphCacheAdapter, Map<string, Semaphore.Semaphore>>()
+
+function databaseGraphLock(adapter: GraphCacheAdapter, cacheKey: string): Semaphore.Semaphore {
+  let locksByKey = databaseGraphLocks.get(adapter)
+  if (locksByKey === undefined) {
+    locksByKey = new Map()
+    databaseGraphLocks.set(adapter, locksByKey)
+  }
+  let lock = locksByKey.get(cacheKey)
+  if (lock === undefined) {
+    lock = Semaphore.makeUnsafe(1)
+    locksByKey.set(cacheKey, lock)
+  }
+  return lock
+}
+
 export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GRAPH_CACHE_KEY): GraphStore.Shape {
-  const lock = Semaphore.makeUnsafe(1)
+  const lock = databaseGraphLock(adapter, cacheKey)
   const load = effect {
     const map = try tryPromise({
       try: () => adapter.getCaches<unknown>([cacheKey]),
