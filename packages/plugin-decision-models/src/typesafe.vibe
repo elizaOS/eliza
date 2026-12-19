@@ -43,11 +43,20 @@ export function resolveTypeSafeJevOptions(runtime?: IAgentRuntime): TypeSafeJevA
 }
 
 function serializedContains(value: unknown, needle: string): boolean {
+  if (needle === "") return false
+  let serialized: string
   try {
-    return JSON.stringify(value).includes(needle)
+    serialized = JSON.stringify(value) ?? ""
   } catch {
     return false
   }
+  const identifierChar = /[A-Za-z0-9_-]/u
+  for (let index = serialized.indexOf(needle); index !== -1; index = serialized.indexOf(needle, index + 1)) {
+    const before = index === 0 ? "" : serialized[index - 1]!
+    const after = serialized[index + needle.length] ?? ""
+    if (!identifierChar.test(before) && !identifierChar.test(after)) return true
+  }
+  return false
 }
 
 function attachMissingImageRefs(state: DecisionJsonValue, missingRefs: readonly string[]): DecisionJsonValue {

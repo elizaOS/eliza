@@ -1,0 +1,36 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "@elizaos/core"
+import { createTypeSafeJevAdapter } from "../src/index.vibe"
+
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+function runAsync<T>(fn: () => Promise<T>) {
+  return Effect.tryPromise({
+    try: fn,
+    catch: (cause) => new Foreign({ cause }),
+  })
+}
+
+it.live("auto-references an image whose refId only appears inside a longer identifier, and leaves an exactly referenced image alone", () => effect {
+  const bodies: Record<string, unknown>[] = []
+  const fetchFn: typeof fetch = async (_input, init) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+    return new Response(JSON.stringify({ model: "jev-2", answers: { q1: { type: "noul", noul: 0.9 } } }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })
+  }
+  const betaJev = createTypeSafeJevAdapter({ apiKey: "ts-key", allowBetaImages: true, fetchFn })
+  try runAsync(() => betaJev.decide({
+    state: { note: "Already references shot_a" },
+    questions: { q1: { type: "noul", instructions: "Is shot_a clear?" } },
+    images: [
+      { mediaType: "image/png", data: PNG_BYTES, refId: "shot" },
+      { mediaType: "image/png", data: PNG_BYTES, refId: "shot_a" },
+    ],
+  }))
+  assert.strictEqual(bodies.length, 1)
+  const sentState = bodies[0]!.state as Record<string, unknown>
+  assert.deepStrictEqual(sentState._decision_images, ["shot"])
+})
