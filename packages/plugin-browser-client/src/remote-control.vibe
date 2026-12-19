@@ -31,7 +31,7 @@ export interface PairedResultEnvelope {
 
 export function parsePairedResultBody(rawBody: string): { readonly ok: true; readonly body: Readonly<Record<string, unknown>> } | { readonly ok: false } {
   try {
-    const parsed: unknown = JSON.parse(rawBody)
+    const parsed: unknown = JSON.parse(rawBody.replace(/^\uFEFF/, ""))
     if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
       return { ok: true, body: parsed as Readonly<Record<string, unknown>> }
     }
