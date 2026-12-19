@@ -1,0 +1,95 @@
+// spec/maps/cloudConnection.md, "The newest qualifying coverage read can install the Cloud provider"; spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/maps/navigation.md, "Story: Plan directions and keep me in control of guidance"
+import { assert, it } from "@effect/vitest"
+import { cloudMaps, type MapsCloud } from "../src/client/cloud-provider.vibe"
+import { MapsFailure, type MapsProvider } from "../src/client/contracts.vibe"
+
+it.effect(`Adopt a Cloud Maps answer only for the provider, place, and trip that were asked for (spec/maps/cloudConnection.md, "The newest qualifying coverage read can install the Cloud provider")`, effect () => {
+  const start = { latitude: 37.7749, longitude: -122.4194 }
+  const ferry = { latitude: 37.7955, longitude: -122.3937 }
+  const offer = {
+    available: true as const, providerId: "google", connectionId: "conn_0123456789abcdef", revision: "2026-11",
+    attribution: "Google Maps Platform via Eliza Cloud",
+    sources: { data: "Google", search: "Google", routing: "Google" },
+    disclosure: { recipients: [{ role: "gateway" as const, name: "Eliza Cloud", operator: "Eliza Labs" }], cloudRecords: "operation-and-result-code" as const },
+    regions: [{ id: "world", name: "World", bounds: [-180, -90, 180, 90] as const }],
+    capabilities: {
+      map: false, search: true as const, placeDetails: true as const, geocode: true as const, reverseGeocode: true as const,
+      placeLookup: true, modes: ["drive", "walk"] as const, alternatives: true, traffic: "live" as const, transit: "none" as const,
+      offline: { map: false as const, search: false as const, routing: false as const },
+    },
+  }
+  const place = (id: string) => ({ providerId: "google", id, name: "Ferry Building", coordinate: ferry, attribution: "Google", fetchedAt: 1 })
+  const route = (id: string) => ({
+    providerId: "google", id, from: start, to: ferry, mode: "drive" as const, geometry: [start, ferry],
+    distanceMeters: 3200, durationSeconds: 600, steps: [], attribution: "Google", fetchedAt: 1, traffic: "live" as const,
+  })
+
+  let capabilities: Awaited<ReturnType<MapsCloud["mapsCapabilities"]>> = offer
+  let search: Awaited<ReturnType<MapsCloud["mapsPlacesSearch"]>> = { providerId: "google", attribution: "Google", places: [place("node/1")] }
+  let detail: Awaited<ReturnType<MapsCloud["mapsPlaceDetails"]>> = { providerId: "google", attribution: "Google", place: place("node/1") }
+  let routes: Awaited<ReturnType<MapsCloud["mapsRoutes"]>> = { providerId: "google", attribution: "Google", routes: [route("route-1")] }
+  let viewport: Awaited<ReturnType<MapsCloud["mapsViewport"]>> = { providerId: "google", copyright: "© Google" }
+  const client: MapsCloud = {
+    mapsCapabilities: () => Promise.resolve(capabilities),
+    mapsPlacesSearch: () => Promise.resolve(search),
+    mapsPlaceDetails: () => Promise.resolve(detail),
+    mapsRoutes: () => Promise.resolve(routes),
+    mapsViewport: () => Promise.resolve(viewport),
+    mapsTile: () => Promise.resolve({ contentType: "image/png", bytes: new Uint8Array([1]), maxAgeSeconds: 0 }),
+  }
+
+  // A capabilities offer that does not describe one provider installs nothing.
+  capabilities = { ...offer, regions: [...offer.regions, ...offer.regions] }
+  let installed: MapsProvider | undefined
+  const refused = try cloudMaps((_config, provider) => { installed = provider })
+  try refused.bind({ session: "s1", credential: "k1", client })
+  try refused.initialize()
+  assert.strictEqual(installed, undefined)
+  assert.strictEqual(refused.diagnostics().error, "invalid-response")
+
+  capabilities = { ...offer, capabilities: { ...offer.capabilities, modes: ["drive", "transit"] as const } }
+  const unscheduled = try cloudMaps((_config, provider) => { installed = provider })
+  try unscheduled.bind({ session: "s1", credential: "k1", client })
+  try unscheduled.initialize()
+  assert.strictEqual(installed, undefined)
+
+  // The tiled offer installs; its answers must name what was asked for.
+  capabilities = {
+    ...offer, capabilities: { ...offer.capabilities, map: true },
+    tiles: { urlTemplate: "/api/v1/maps/tiles/{z}/{x}/{y}" as const, mapType: "roadmap" as const, minZoom: 0, maxZoom: 18, tileSize: 256 as const, attribution: "Map data © Google" },
+  }
+  const maps = try cloudMaps((_config, provider) => { installed = provider })
+  try maps.bind({ session: "s1", credential: "k1", client })
+  try maps.initialize()
+  assert.isTrue(installed !== undefined)
+  const provider = installed as MapsProvider
+
+  assert.strictEqual((try provider.search("ferry"))[0]?.id, "node/1")
+  search = { providerId: "osm", attribution: "OSM", places: [place("node/1")] }
+  assert.isTrue((try Effect.flip(provider.search("ferry"))) instanceof MapsFailure)
+  search = { providerId: "google", attribution: "Google", places: [place("node/1"), place("node/1")] }
+  assert.isTrue((try Effect.flip(provider.search("ferry"))) instanceof MapsFailure)
+
+  assert.strictEqual((try provider.detail("node/1"))?.id, "node/1")
+  detail = { providerId: "google", attribution: "Google", place: place("node/2") }
+  assert.isTrue((try Effect.flip(provider.detail("node/1"))) instanceof MapsFailure)
+  detail = { providerId: "google", attribution: "Google", place: null }
+  assert.strictEqual(try provider.detail("node/1"), null)
+
+  assert.strictEqual((try provider.route(start, ferry, "drive")).id, "route-1")
+  routes = { providerId: "google", attribution: "Google", routes: [{ ...route("route-1"), to: start }] }
+  assert.isTrue((try Effect.flip(provider.route(start, ferry, "drive"))) instanceof MapsFailure)
+  routes = { providerId: "google", attribution: "Google", routes: [{ ...route("route-1"), mode: "walk" as const }] }
+  assert.isTrue((try Effect.flip(provider.route(start, ferry, "drive"))) instanceof MapsFailure)
+  routes = { providerId: "google", attribution: "Google", routes: [route("route-1"), route("route-1")] }
+  assert.isTrue((try Effect.flip(provider.routes(start, ferry, "drive"))) instanceof MapsFailure)
+  routes = { providerId: "google", attribution: "Google", routes: [route("route-1"), route("route-2")] }
+  assert.strictEqual((try provider.routes(start, ferry, "drive")).length, 2)
+
+  const basemap = try maps.basemap()
+  assert.isTrue(basemap !== undefined)
+  const view = { zoom: 12, north: 38, south: 37, east: -122, west: -123 }
+  assert.strictEqual(try (basemap as NonNullable<typeof basemap>).copyright(view), "© Google")
+  viewport = { providerId: "osm", copyright: "© OpenStreetMap" }
+  assert.strictEqual(try (basemap as NonNullable<typeof basemap>).copyright(view), "Map data © Google")
+})

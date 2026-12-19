@@ -131,6 +131,26 @@ function pauseOf(failure: CloudFailure, now: number): number {
 const changed = () => new MapsFailure({ code: "cancelled", message: "Maps connection changed." })
 const placeIdPattern = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$/
 
+const invalidAnswer = (message: string) => new MapsFailure({ code: "invalid-response", message })
+
+// An answer is adopted only for the provider, place, and trip it answers: the
+// envelope names the installed provider, a detail names the asked place, and
+// a route names the asked endpoints and mode (the server echoes all three).
+function offerAnswer(offer: Offer): boolean {
+  const caps = offer.capabilities
+  const roles = offer.disclosure.recipients.map((recipient) => recipient.role)
+  const regionIds = offer.regions.map((region) => region.id)
+  return boundedText(offer.providerId, 80) && /^conn_[A-Za-z0-9_-]{16,}$/.test(offer.connectionId)
+    && boundedText(offer.revision, 100) && boundedText(offer.attribution, 2000)
+    && offer.regions.length > 0 && new Set(regionIds).size === regionIds.length
+    && roles.length > 0 && new Set(roles).size === roles.length
+    && caps.modes.length > 0 && new Set(caps.modes).size === caps.modes.length
+    && (!caps.modes.includes("transit") || caps.transit === "scheduled")
+    && caps.map === (offer.tiles !== undefined)
+}
+
+const samePoint = (a: Coordinate, b: Coordinate) => a.latitude === b.latitude && a.longitude === b.longitude
+
 function identities() {
   const numbers = new Map<string, number>()
   const clients = new WeakMap<object, number>()
@@ -213,9 +233,17 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
       const start = try coordinate(from)
       const end = try coordinate(to)
       const answer = try read((client, signal) => client.mapsRoutes({ from: start, to: end, mode, ...(alternatives ? { alternatives: true } : {}) }, { signal }))
-      if (answer.routes.length > (alternatives ? 3 : 1)) throw new MapsFailure({ code: "invalid-response", message: "The Maps route response is invalid." })
+      if (answer.providerId !== providerId || !boundedText(answer.attribution, 2000)
+        || answer.routes.length === 0 || answer.routes.length > (alternatives ? 3 : 1)) {
+        throw invalidAnswer("The Maps route response is invalid.")
+      }
       const planned: Route[] = []
-      for (const item of answer.routes) planned.push(try route(item, providerId))
+      for (const item of answer.routes) {
+        const one = try route(item, providerId)
+        if (!samePoint(one.from, start) || !samePoint(one.to, end) || one.mode !== mode
+          || planned.some((kept) => kept.id === one.id)) throw invalidAnswer("The Maps route response is invalid.")
+        planned.push(one)
+      }
       return planned
     }
     return {
@@ -227,14 +255,27 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
         if (text.length > 300) throw new MapsFailure({ code: "unsupported", message: "Search text is too long." })
         const near = options?.near === undefined ? undefined : try coordinate(options.near)
         const answer = try read((client, signal) => client.mapsPlacesSearch({ query: text, ...(near === undefined ? {} : { near }) }, { signal }))
+        if (answer.providerId !== providerId || !boundedText(answer.attribution, 2000)) {
+          throw invalidAnswer("The Maps search response is invalid.")
+        }
         const places: Place[] = []
-        for (const item of answer.places) places.push(try place(item, providerId))
+        for (const item of answer.places) {
+          const one = try place(item, providerId)
+          if (places.some((kept) => kept.id === one.id)) throw invalidAnswer("The Maps search response is invalid.")
+          places.push(one)
+        }
         return places
       },
       detail: effect (id) => {
         if (!placeIdPattern.test(id)) return null
         const answer = try read((client, signal) => client.mapsPlaceDetails({ id }, { signal }))
-        return answer.place === null ? null : try place(answer.place, providerId)
+        if (answer.providerId !== providerId || !boundedText(answer.attribution, 2000)) {
+          throw invalidAnswer("The Maps place response is invalid.")
+        }
+        if (answer.place === null) return null
+        const one = try place(answer.place, providerId)
+        if (one.id !== id) throw invalidAnswer("The Maps place response is invalid.")
+        return one
       },
       route: effect (from, to, mode) => {
         const [first] = try routes(from, to, mode, false)
@@ -300,6 +341,10 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
         if (try settle(started.attempt, "CoverageUnavailable")) diagnostics = { configured: true, error: "unconfigured", message: "Cloud Maps is not available yet." }
         return
       }
+      if (!offerAnswer(offer)) {
+        if (try settle(started.attempt, "CoverageUnavailable")) diagnostics = { configured: true, error: "invalid-response", message: unusableMapsAnswer }
+        return
+      }
       if (!(try settle(started.attempt, "ValidCoverage"))) return
       coverage = coverageOf(offer)
       installed = true
@@ -329,6 +374,7 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
     if (tiles === undefined || state.phase !== "PublishedCoverage") return undefined
     const owner = state.publisher
     const generation = state.generation
+    const providerId = coverage?.providerId
     return {
       kind: "cloud-raster", attribution: tiles.attribution, minZoom: tiles.minZoom, maxZoom: tiles.maxZoom, tileSize: tiles.tileSize,
       tile: effect (z, x, y) => {
@@ -341,7 +387,7 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
         const answer = try fenced("ProviderOperation", owner, generation, (client, signal) => client.mapsViewport({
           zoom: Math.max(0, Math.min(22, Math.round(view.zoom))), north: view.north, south: view.south, east: view.east, west: view.west,
         }, { signal }))
-        return boundedText(answer.copyright, 500) ? answer.copyright : tiles.attribution
+        return answer.providerId === providerId && boundedText(answer.copyright, 500) ? answer.copyright : tiles.attribution
       },
     }
   }
