@@ -108,7 +108,8 @@ function isMeetingsFeatureEnabled(config: Record<string, unknown> | undefined): 
   const entry = (features as Record<string, unknown>).meetings
   if (entry === true) return true
   if (entry && typeof entry === "object") {
-    return (entry as Record<string, unknown>).enabled !== false
+    const enabled = (entry as Record<string, unknown>).enabled
+    return enabled === undefined || enabled === true
   }
   return false
 }
