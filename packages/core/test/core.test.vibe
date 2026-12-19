@@ -15,7 +15,7 @@ import { sha1Digest, sha256HexDigest } from "../src/utils/crypto-primitives.vibe
 import { redactSensitiveText } from "../src/security/redact.vibe"
 import { assertNoUnresolvedSecretPlaceholders, restoreSecretText } from "../src/security/secret-swap.vibe"
 import { Schemas as SettingsSchemas } from "../gen/core__settings.effect.vibe"
-import { parseToonKeyValue } from "../src/utils.vibe"
+import { parseKeyValueXml, parseToonKeyValue } from "../src/utils.vibe"
 import { asError, formatError } from "../src/utils/errors.vibe"
 import { validateHeaderRecord, validateHeaderSafeString } from "../src/capabilities/decoder.vibe"
 import { CapabilityError } from "../src/capabilities/protocol.vibe"
@@ -6652,6 +6652,15 @@ it('Keep a TOON __proto__ key as own data instead of mutating the result prototy
     wrapped: ["[object Object]", "[object Object]", "42"],
     preserved: true,
   })
+})
+
+it("parseKeyValueXml keeps prototype-named tags as own data instead of crashing on inherited lookups (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const parsed = parseKeyValueXml("<response><constructor>Widget</constructor><toString>hello</toString><__proto__>polluted</__proto__><name>x</name></response>")
+  assert.isNotNull(parsed)
+  const record = parsed as Record<string, unknown>
+  assert.deepStrictEqual([Object.hasOwn(record, "__proto__"), Object.keys(record), Object.getPrototypeOf(record) === Object.prototype], [true, ["constructor", "toString", "__proto__", "name"], true])
+  assert.deepStrictEqual([record["constructor"], record["toString"], record["__proto__"], record["name"]], ["Widget", "hello", "polluted", "x"])
+  assert.deepStrictEqual(parseKeyValueXml("<response><hasOwnProperty></hasOwnProperty><actions>REPLY, SEARCH</actions></response>"), { hasOwnProperty: "", actions: ["REPLY", "SEARCH"] })
 })
 
 it.live('A header value carrying any control character except tab fails as a typed capability decode error (spec/core/capabilityRouting.md, "A failed request carries a typed failure")', () => effect {
