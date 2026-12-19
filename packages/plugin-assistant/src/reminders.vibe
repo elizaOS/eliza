@@ -69,7 +69,11 @@ const repeatWords = (repeat: Repeat) => "every" in repeat ? `every ${durationWor
   : `${repeat.days.length === 0 ? "every day" : `every ${repeat.days.map((day) => weekdayWords[day]).join(", ")}`} at ${repeat.time}`
 
 const unevenInterval = "I can repeat a reminder every 5, 6, 10, 12, 15, 20 or 30 minutes, or every 1, 2, 3, 4, 6, 8, 12 or 24 hours."
-const stepOf = (field: string | undefined) => field !== undefined && field.includes("/") ? Number(field.split("/")[1]) : undefined
+const stepOf = (field: string | undefined) => {
+  const match = field === undefined ? null : /^(?:\*|\d+)\/(\d+)$/.exec(field)
+  const step = match === null ? undefined : Number(match[1])
+  return step !== undefined && Number.isSafeInteger(step) && step > 0 ? step : undefined
+}
 
 export function reminderWhen(task: TaskRow, zone: string): string {
   if (task.trigger.kind === "once") return wallText(Date.parse(task.trigger.atIso), zone)
@@ -79,6 +83,7 @@ export function reminderWhen(task: TaskRow, zone: string): string {
   const everyHours = stepOf(hour)
   if (everyMinutes !== undefined) return repeatWords({ every: everyMinutes })
   if (everyHours !== undefined) return repeatWords({ every: everyHours * 60 })
+  if (minute === undefined || hour === undefined || !/^\d+$/.test(minute) || !/^\d+$/.test(hour) || Number(minute) > 59 || Number(hour) > 23) return "on a repeating schedule"
   const cronDays = parseCronExpression(task.trigger.expression)?.dayOfWeek
   const days = cronDays?.size === weekdayOrder.length ? [] : weekdayOrder.filter((day) => cronDays?.has(weekdayNumbers[day]))
   return repeatWords({ time: hhmm(Number(hour) * 60 + Number(minute)), days })
