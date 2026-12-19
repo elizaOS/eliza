@@ -1,0 +1,14 @@
+import { assert, describe, it } from "@effect/vitest"
+import { sanitizeLaneBranchName } from "../src/index.vibe"
+
+describe("sanitizeLaneBranchName git rules", () => {
+  it.effect("names no lane branch git cannot hold", effect () => {
+    try Effect.try(() => {
+      assert.strictEqual(sanitizeLaneBranchName("feature..lock"), "feature")
+      assert.strictEqual(sanitizeLaneBranchName("orch//lane-1"), "orch/lane-1")
+      assert.strictEqual(sanitizeLaneBranchName(".."), "lane")
+      assert.strictEqual(sanitizeLaneBranchName("orch/lane-1"), "orch/lane-1")
+      assert.strictEqual(sanitizeLaneBranchName(`${"a".repeat(59)}.lockx`), "a".repeat(59))
+    })
+  })
+})
