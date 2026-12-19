@@ -22,8 +22,8 @@ import {
   type ServiceClass,
 } from "@elizaos/core"
 import {
+  EngineFailed,
   InferenceEngine,
-  type EngineFailed,
   type EngineUnavailable,
   type InstalledModel,
   type PiiBatchScanResult,
@@ -179,6 +179,12 @@ export effect function scanPiiBatchLocally(
         nerThreshold: options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
         mode: options.mode ?? DEFAULT_SCAN_MODE,
       })
+      if (result.results.length !== texts.length) {
+        throw new EngineFailed({
+          capability: "pii",
+          reason: `batch scan returned ${result.results.length} results for ${texts.length} texts`,
+        })
+      }
       return { detector, result }
     }
     const results: PiiScanResult[] = []
