@@ -265,13 +265,14 @@ export class AudioMonitor {
       const dropped = this.chunks.shift()
       if (!dropped) break
       this.totalBytes -= dropped.byteLength
-      if (this.flaggedIndex > 0) this.flaggedIndex -= 1
+      if (this.flaggedIndex === 0) this.flaggedIndex = -1
+      else if (this.flaggedIndex > 0) this.flaggedIndex -= 1
     }
   }
 
   flag(): void {
-    if (this.flaggedIndex < 0) {
-      this.flaggedIndex = Math.max(0, this.chunks.length - 1)
+    if (this.flaggedIndex < 0 && this.chunks.length > 0) {
+      this.flaggedIndex = this.chunks.length - 1
     }
   }
 
