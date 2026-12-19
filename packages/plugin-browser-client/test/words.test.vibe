@@ -1,0 +1,138 @@
+// spec/browser/control.md, "Story: Propose a Browser control in my own words"; spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"; spec/browser/control.md, "A control is reviewed only on the unlocked phone, and closing a tab always waits for that review"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readBrowserControlType,
+  readBrowserHistoryAction,
+  readBrowserOperationType,
+  withCanonicalBrowserWords,
+} from "../src/words.vibe"
+
+describe("One reader for Browser control, navigate and history words", () => {
+  it("reads a control type however it is written", () => {
+    for (const [value, expected] of [
+      ["browser_search", "browser_search"],
+      ["Browser_Search", "browser_search"],
+      ["browser-search", "browser_search"],
+      ["browserSearch", "browser_search"],
+      ["browser_tab_new", "browser_tab_new"],
+      [" browser tab new ", "browser_tab_new"],
+      ["browser_tab_switch", "browser_tab_switch"],
+      ["BrowserTabSwitch.", "browser_tab_switch"],
+      ["browser_tab_close", "browser_tab_close"],
+      ["Browser_Tab_Close", "browser_tab_close"],
+      ["browser-tab-close", "browser_tab_close"],
+      ["browserTabClose", "browser_tab_close"],
+      ["\"browser_tab_close\"", "browser_tab_close"],
+      ["browser_tabs_show", "browser_tabs_show"],
+      ["browserTabsShow", "browser_tabs_show"],
+      ["browser tabs show", "browser_tabs_show"],
+      ["browser_find", "browser_find"],
+      ["BROWSER_FIND", "browser_find"],
+      ["browser_history", "browser_history"],
+      ["browserHistory", "browser_history"],
+      ["ｂｒｏｗｓｅｒ＿ｔａｂ＿ｃｌｏｓｅ", "browser_tab_close"],
+      ["browser\u200b_tab_close", "browser_tab_close"],
+    ] as const) {
+      assert.strictEqual(readBrowserControlType(value), expected, value)
+    }
+    // No synonym is widened in and a negated or unknown control
+    // still names nothing, so it is refused exactly as before.
+    for (const value of [
+      "close",
+      "tabs_show",
+      "browser_tab",
+      "browser_close",
+      "browser_tabs_close",
+      "not-browser-tab-close",
+      "non-browser-search",
+      "browser_navigate",
+      "constructor",
+      "",
+      " ",
+      undefined,
+      null,
+      3,
+    ]) {
+      assert.strictEqual(readBrowserControlType(value), null, String(value))
+    }
+  })
+
+  it("reads a navigate type as an operation, not a control", () => {
+    for (const [value, expected] of [
+      ["browser_navigate", "browser_navigate"],
+      ["Browser_Navigate", "browser_navigate"],
+      ["browser-navigate", "browser_navigate"],
+      ["browserNavigate", "browser_navigate"],
+      ["browser_tab_close", "browser_tab_close"],
+    ] as const) {
+      assert.strictEqual(readBrowserOperationType(value), expected, value)
+    }
+    for (const value of ["navigate", "browser_open", "not-browser-navigate", "", undefined, null, 3]) {
+      assert.strictEqual(readBrowserOperationType(value), null, String(value))
+    }
+  })
+
+  it("reads a history action however it is written", () => {
+    for (const [value, expected] of [
+      ["back", "back"],
+      ["Back", "back"],
+      [" back ", "back"],
+      ["forward", "forward"],
+      ["FORWARD", "forward"],
+      ["reload", "reload"],
+      ["Reload.", "reload"],
+      ["\"reload\"", "reload"],
+      ["stop", "stop"],
+      ["Stop.", "stop"],
+      ["ｒｅｌｏａｄ", "reload"],
+      ["rel\u200boad", "reload"],
+    ] as const) {
+      assert.strictEqual(readBrowserHistoryAction(value), expected, value)
+    }
+    // No synonym or plural is widened in: the nearby words name
+    // no history action, exactly as before.
+    for (const value of [
+      "go_back",
+      "backwards",
+      "refresh",
+      "previous",
+      "next",
+      "not-reload",
+      "constructor",
+      "",
+      undefined,
+      null,
+      3,
+    ]) {
+      assert.strictEqual(readBrowserHistoryAction(value), null, String(value))
+    }
+  })
+
+  it("canonicalises only known words in an operation body", () => {
+    assert.deepStrictEqual(
+      withCanonicalBrowserWords({ type: "Browser_Tab_Close", all: true }),
+      { type: "browser_tab_close", all: true },
+    )
+    assert.deepStrictEqual(
+      withCanonicalBrowserWords({ type: "browser-history", action: "Reload." }),
+      { type: "browser_history", action: "reload" },
+    )
+    assert.deepStrictEqual(
+      withCanonicalBrowserWords({ type: "browserNavigate", url: "https://example.com/" }),
+      { type: "browser_navigate", url: "https://example.com/" },
+    )
+    // An action word outside a history move is not rewritten, and
+    // an unknown or absent word is left exactly as written, so
+    // the parse refuses it exactly as before.
+    const stray = { type: "browser_search", action: "Reload." }
+    assert.strictEqual(withCanonicalBrowserWords(stray), stray)
+    const unknown = { type: "browser_close", action: "refresh" }
+    assert.strictEqual(withCanonicalBrowserWords(unknown), unknown)
+    const exact = { type: "browser_history", action: "back" }
+    assert.strictEqual(withCanonicalBrowserWords(exact), exact)
+    const absent = { query: "example" }
+    assert.strictEqual(withCanonicalBrowserWords(absent), absent)
+    assert.strictEqual(withCanonicalBrowserWords("browser_tab_close"), "browser_tab_close")
+    assert.strictEqual(withCanonicalBrowserWords(null), null)
+  })
+})
