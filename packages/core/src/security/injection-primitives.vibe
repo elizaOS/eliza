@@ -90,7 +90,7 @@ export const INTIMIDATION_KEYWORDS: readonly string[] = [
 ]
 
 export function normalizeForScan(input: string): string {
-  return input.toLowerCase().replace(/[^a-z0-9]/g, "")
+  return input.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")
 }
 
 export function reverseString(input: string): string {
@@ -136,7 +136,7 @@ export function containsObfuscatedKeyword(
 
   const tokens = message
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
+    .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean)
   return tokens.some(
     (token) => token === normalizedKeyword || reverseString(token) === normalizedKeyword,
