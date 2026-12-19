@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { SingleFlightMemo } from "../src/runtime/single-flight-memo.vibe"
+
+it("No memo entry keeps past a lifetime that is not a number", async () => {
+  const memo = new SingleFlightMemo<number>(Number.NaN, 4)
+  await memo.put("k", undefined, Promise.resolve(1))
+  assert.strictEqual(memo.peek("k"), null)
+  const live = new SingleFlightMemo<number>(60000, 4)
+  await live.put("k", undefined, Promise.resolve(2))
+  assert.strictEqual(await live.peek("k")?.promise, 2)
+})
