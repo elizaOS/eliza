@@ -97,7 +97,11 @@ module node {
   }
 
   export async function boundedJsonProbe(opts: BoundedJsonProbeOptions): Promise<BoundedJsonProbeResult> {
-    const signal = AbortSignal.timeout(Math.max(100, opts.timeoutMs))
+    if (!Number.isFinite(opts.timeoutMs) || !Number.isFinite(opts.maxBytes) || opts.maxBytes < 0) {
+      return { ok: false, kind: "response" }
+    }
+    const maxBytes = Math.floor(opts.maxBytes)
+    const signal = AbortSignal.timeout(Math.max(100, Math.trunc(opts.timeoutMs)))
     let response: Response
     try {
       response = await globalThis.fetch(opts.url, {
@@ -113,7 +117,7 @@ module node {
 
     const contentLength = response.headers.get("content-length")
     if (contentLength !== null) {
-      if (!/^\d+$/.test(contentLength) || Number(contentLength) > opts.maxBytes) {
+      if (!/^\d+$/.test(contentLength) || Number(contentLength) > maxBytes) {
         await response.body?.cancel().catch(() => undefined)
         return { ok: false, kind: "response", status: response.status }
       }
@@ -137,7 +141,7 @@ module node {
         if (step.done) break
         if (step.value) {
           total += step.value.byteLength
-          if (total > opts.maxBytes) {
+          if (total > maxBytes) {
             await reader.cancel().catch(() => undefined)
             return { ok: false, kind: "response", status: response.status }
           }
