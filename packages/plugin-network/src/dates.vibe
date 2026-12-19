@@ -18,8 +18,13 @@ export function isoEpochDay(value: string | undefined): number {
   if (value === undefined || value === "") return absentDay
   const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/u.exec(value)
   if (match === null || typeof parseIsoInstant(`${match[1]}T00:00:00Z`) !== "object") return -2
-  const parsed = Date.parse(value)
-  return Number.isFinite(parsed) ? Math.floor(parsed / dayMs) : -2
+  if (!Number.isFinite(Date.parse(value))) return -2
+  // The stated calendar date is the member's own day: an offset datetime such
+  // as 2026-12-15T00:30:00+07:00 names 15 December, even though that instant
+  // falls on 14 December in UTC. Only the end-of-day 24:00 spelling rolls
+  // into the next calendar day.
+  const stated = Date.parse(`${match[1]}T00:00:00Z`) / dayMs
+  return /^\d{4}-\d{2}-\d{2}T24:/u.test(value) ? stated + 1 : stated
 }
 
 function monthOf(named: string | undefined): NetworkDayMonth {

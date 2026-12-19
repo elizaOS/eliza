@@ -97,6 +97,9 @@ describe(`Network calendar dates (spec/network/index.md, "A stated weekday or da
     const spelled = ["2024-02-29", "2026-02-28", "0000-02-29", "0099-12-31", "2024-02-29T24:00:00Z"]
     try equal(spelled.map((value) => new Date(on(value) * 86_400_000).toISOString().slice(0, 10)),
       ["2024-02-29", "2026-02-28", "0000-02-29", "0099-12-31", "2024-03-01"])
+    const offset = ["2026-12-15T00:30:00+07:00", "2026-12-15T23:30:00-05:00", "2026-12-15T24:00:00+07:00"]
+    try equal(offset.map((value) => new Date(on(value) * 86_400_000).toISOString().slice(0, 10)),
+      ["2026-12-15", "2026-12-15", "2026-12-16"])
     const win = statedNetworkWindow("I'm in Lisbon until 2026-02-30", on("2026-02-15"))
     try equal(win, { begins: -1, ends: -2 })
   })
