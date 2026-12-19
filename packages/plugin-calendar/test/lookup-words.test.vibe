@@ -1,0 +1,16 @@
+// spec/calendar/actions.md, "A lookup finds the events that hold the most asked words, preferring their titles"
+import { assert, it } from "@effect/vitest"
+import type { CalendarEvent } from "@elizaos/plugin-calendar-client"
+import { lookupMatches } from "../src/plugin/lookup.vibe"
+
+const event = (id: string, title: string): CalendarEvent => ({
+  id, title, description: "", location: "", attendees: [],
+  startAt: "2030-03-06T18:00:00.000Z", endAt: "2030-03-06T19:00:00.000Z",
+} as CalendarEvent)
+
+it("a lookup matches asked words, not letters inside other words (spec/calendar/actions.md)", () => {
+  const events = [event("1", "Vacation"), event("2", "Cat sitting"), event("3", "Concatenate files"), event("4", "New Yorker meetup")]
+  assert.deepStrictEqual(lookupMatches(events, "cat").map((row) => row.id), ["2"])
+  assert.deepStrictEqual(lookupMatches(events, "york").map((row) => row.id), [])
+  assert.deepStrictEqual(lookupMatches(events, "vacation").map((row) => row.id), ["1"])
+})
