@@ -15,6 +15,13 @@ function observedLevel(reading: ControlReading, requestedLevel: number): boolean
   return reading.kind === "reported" && reading.level === requestedLevel
 }
 
+function writeOutcome(limits: ControlLimit, requestedLevel: number, reading: ControlReading, openedNativeSettings: boolean): SettingsOutcome {
+  if (reading.kind === "not-allowed" && !openedNativeSettings) {
+    return settingsOutcome({ ...limits, canWrite: false }, requestedLevel, false, false)
+  }
+  return settingsOutcome(limits, requestedLevel, observedLevel(reading, requestedLevel), openedNativeSettings)
+}
+
 effect function handoffSettingsTarget(target: ProtectedSettingsTarget, device: SystemClient): SettingsHandoff!Cause.UnknownError {
   return match (target) {
     when "write-settings": try tryPromise(() => device.openWriteSettings());
@@ -44,7 +51,7 @@ export effect function applyBrightness(requestedLevel: number, device: SystemCli
   const openedNativeSettings = changed.reading.kind === "not-allowed"
     ? (try tryPromise(() => device.openWriteSettings())).outcome === "Opened"
     : false
-  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
+  return writeOutcome(limits, requestedLevel, changed.reading, openedNativeSettings)
 }
 
 export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: number, device: SystemClient = System) {
@@ -58,5 +65,5 @@ export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: n
   const openedNativeSettings = changed.reading.kind === "not-allowed"
     ? (try tryPromise(() => device.openSoundSettings())).outcome === "Opened"
     : false
-  return settingsOutcome(limits, requestedLevel, observedLevel(changed.reading, requestedLevel), openedNativeSettings)
+  return writeOutcome(limits, requestedLevel, changed.reading, openedNativeSettings)
 }
