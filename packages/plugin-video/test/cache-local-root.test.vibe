@@ -1,0 +1,59 @@
+// spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { VideoFailure, VideoService } from "../src/index.vibe"
+
+module node {
+  import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export interface CacheRootEnv {
+    readonly cacheDir: string
+    readonly allowedRoot: string
+    readonly insideClip: string
+    readonly outsideClip: string
+  }
+
+  export async function withCacheRootEnv(run: (env: CacheRootEnv) => Promise<void>): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), "eliza-video-cache-root-"))
+    const allowedRoot = join(dir, "allowed")
+    const insideClip = join(allowedRoot, "inside.mp4")
+    const outsideClip = join(dir, "outside.mp4")
+    try {
+      await mkdir(allowedRoot, { recursive: true })
+      await writeFile(insideClip, Buffer.from("inside-clip-bytes"))
+      await writeFile(outsideClip, Buffer.from("outside-clip-bytes"))
+      await run({ cacheDir: join(dir, "cache"), allowedRoot, insideClip, outsideClip })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+}
+import { withCacheRootEnv } from node
+
+it("a cache hit does not serve a local video outside the allowed root, while a clip inside the root still reuses the cache (spec/video/index.md, \"Story: Transcribe a video and reuse only completed work\")", async () => {
+  await withCacheRootEnv(async (env) => {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    const unrestricted = await VideoService.start(runtime, { cacheDir: env.cacheDir })
+    try {
+      const seeded = await unrestricted.downloadVideo(env.outsideClip)
+      assert.strictEqual(new TextDecoder().decode(seeded), "outside-clip-bytes")
+    } finally {
+      await unrestricted.stop()
+    }
+    const restricted = await VideoService.start(runtime, { cacheDir: env.cacheDir, allowedLocalRoot: env.allowedRoot })
+    try {
+      const refused = await restricted.downloadVideo(env.outsideClip).catch((err: unknown) => err)
+      assert.ok(refused instanceof VideoFailure)
+      const inside = await restricted.downloadVideo(env.insideClip)
+      assert.strictEqual(new TextDecoder().decode(inside), "inside-clip-bytes")
+      const insideCached = await restricted.downloadVideo(env.insideClip)
+      assert.deepStrictEqual(insideCached, inside)
+    } finally {
+      await restricted.stop()
+      await runtime.stop()
+    }
+  })
+})
