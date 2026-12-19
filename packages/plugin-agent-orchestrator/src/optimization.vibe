@@ -316,7 +316,7 @@ export effect function dispatchParallelBatch<I, O, E>(
   concurrency: number,
   worker: (item: I, index: number) => O!E,
 ): O[]!E {
-  const limit = Math.max(1, Math.trunc(concurrency))
+  const limit = Number.isFinite(concurrency) ? Math.max(1, Math.trunc(concurrency)) : 1
   return try Effect.forEach(items, (item, index) => worker(item, index), { concurrency: limit })
 }
 
