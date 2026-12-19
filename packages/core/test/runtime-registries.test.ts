@@ -47,6 +47,28 @@ it("rejects a dangling context without replacing the live graph", () => {
   expect(updated.skipped).toEqual(["inbox"]);
 });
 
+// spec/core/settings.md, "Story: Isolate settings between agents and keys"
+it("reads runtime boolean, mode and conversation-length settings as written", () => {
+  const runtime = createRuntime({
+    character: {
+      name: "Host",
+      bio: ["local"],
+      settings: {
+        ACTION_PLANNING: " true ",
+        CHECK_SHOULD_RESPOND: " false ",
+        LLM_MODE: " large ",
+      },
+    },
+  });
+  expect(runtime.isActionPlanningEnabled()).toBe(true);
+  expect(runtime.isCheckShouldRespondEnabled()).toBe(false);
+  expect(runtime.getLLMMode()).toBe("LARGE");
+  expect(createRuntime({ conversationLength: -5 }).getConversationLength()).toBe(100);
+  expect(createRuntime({ conversationLength: Number.NaN }).getConversationLength()).toBe(100);
+  expect(createRuntime({ settings: { CONVERSATION_LENGTH: "25" } }).getConversationLength()).toBe(25);
+  expect(createRuntime({ settings: { CONVERSATION_LENGTH: "10abc" } }).getConversationLength()).toBe(100);
+});
+
 // spec/core/identityGroups.md, "Story: Merge identity groups without losing their members"
 it("preserves all members when two identity groups join", () => {
   const identities = new UnionFind(["alice", "a", "bob", "b", "carol"]);
