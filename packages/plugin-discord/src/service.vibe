@@ -683,6 +683,11 @@ function wrapDiscordGuildBackend(guild: Guild): ManageableGuildBackend {
   }
 }
 
+export function boundedConnectorLimit(limit: number | undefined, fallback: number, max: number): number {
+  const requested = limit === undefined || Number.isNaN(limit) ? fallback : limit
+  return Math.max(1, Math.min(requested, max))
+}
+
 export class DiscordService extends Service {
   static override serviceType = DISCORD_SERVICE_NAME
   override capabilityDescription = "Account-scoped Discord gateway, messaging, voice, and server management service"
@@ -940,7 +945,7 @@ export class DiscordService extends Service {
     if (!client) return []
     const channel = await client.channels.fetch(params.channelId).catch(() => null)
     if (!channel || !("messages" in channel)) return []
-    const boundedLimit = Math.max(1, Math.min(params.limit ?? 20, 50))
+    const boundedLimit = boundedConnectorLimit(params.limit, 20, 50)
     const fetched = await (channel as { messages: { fetch: (opts: { limit: number }) => Promise<Map<string, Message>> } }).messages.fetch({ limit: boundedLimit }).catch(() => new Map<string, Message>())
     return Array.from(fetched.values())
       .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
@@ -970,7 +975,7 @@ export class DiscordService extends Service {
     const q = params.query.trim().toLowerCase()
     if (!q) return []
     const recent = await this.fetchConnectorMessages({ channelId: params.channelId, limit: 50, accountId: params.accountId })
-    const cap = Math.max(1, Math.min(params.limit ?? 10, 25))
+    const cap = boundedConnectorLimit(params.limit, 10, 25)
     return recent.filter((m) => m.content.toLowerCase().includes(q)).slice(-cap)
   }
 
