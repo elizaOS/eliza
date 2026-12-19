@@ -1,0 +1,47 @@
+// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"
+import { assert, it } from "@effect/vitest"
+import { knowledgeRoutes, type KnowledgeRouteInput, type KnowledgeRouteService } from "../src/routes.vibe"
+import { DocumentStoreUnavailable } from "../src/service.vibe"
+
+const input = (body: unknown = {}): KnowledgeRouteInput => ({
+  principalId: "owner-1",
+  parameters: new Map([["docId", "doc-1"]]),
+  query: new Map(),
+  body,
+})
+
+it("a document store outage answers 503 on every knowledge route, not a refusal", async () => {
+  const down = async (): Promise<never> => {
+    throw new DocumentStoreUnavailable({ reason: "store is down" })
+  }
+  const service = {
+    listDocuments: down,
+    readDocument: down,
+    ingestDocument: down,
+    searchDocuments: down,
+    pinDocument: down,
+    shareDocument: down,
+    removeDocument: down,
+  } as unknown as KnowledgeRouteService
+  const routes = knowledgeRoutes(async () => service)
+  const byPath = (method: string, path: string) => routes.find((route) => route.method === method && route.path === path)!
+
+  assert.strictEqual((await byPath("GET", "/api/knowledge/documents").handler(input())).status, 503)
+  assert.strictEqual((await byPath("POST", "/api/knowledge/search").handler(input({ query: "hello" }))).status, 503)
+  assert.strictEqual((await byPath("POST", "/api/knowledge/documents").handler(input({ title: "T", content: "C" }))).status, 503)
+  assert.strictEqual((await byPath("PATCH", "/api/knowledge/documents/{docId}/pin").handler(input({ pinned: true }))).status, 503)
+
+  const refusing = {
+    ...service,
+    pinDocument: async (): Promise<never> => {
+      throw new Error("not the owner")
+    },
+    ingestDocument: async (): Promise<never> => {
+      throw new Error("refused")
+    },
+  } as unknown as KnowledgeRouteService
+  const refusingRoutes = knowledgeRoutes(async () => refusing)
+  const refusingByPath = (method: string, path: string) => refusingRoutes.find((route) => route.method === method && route.path === path)!
+  assert.strictEqual((await refusingByPath("PATCH", "/api/knowledge/documents/{docId}/pin").handler(input({ pinned: true }))).status, 403)
+  assert.strictEqual((await refusingByPath("POST", "/api/knowledge/documents").handler(input({ title: "T", content: "C" }))).status, 400)
+})
