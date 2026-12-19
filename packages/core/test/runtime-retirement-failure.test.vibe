@@ -1,0 +1,22 @@
+// spec/core/retirementTracker.md, "Story: Drain every owned retirement operation and report retained failures"
+import { assert, it } from "@effect/vitest"
+import { RuntimeRetirement } from "../src/runtime/retirement.vibe"
+
+it("drain reports a retirement operation that failed, even when nobody awaited it (spec/core/retirementTracker.md, \"Story: Drain every owned retirement operation and report retained failures\")", async () => {
+  const retirement = new RuntimeRetirement()
+  void retirement.run(async () => {
+    throw new Error("close failed")
+  })
+  let drained: unknown
+  try {
+    await retirement.drain()
+  } catch (error) {
+    drained = error
+  }
+  assert.isTrue(drained instanceof Error)
+  assert.include(String((drained as Error).message), "quiescence is not established")
+
+  const clean = new RuntimeRetirement()
+  await clean.run(async () => "done")
+  await clean.drain()
+})
