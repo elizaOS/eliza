@@ -45,6 +45,42 @@ describe('on-device inference socket framing and base64 float decoding (spec/os/
     })
   })
 
+  it("refuses a request frame over the 16 MiB limit before connecting", async () => {
+    await expect(exchange("/nonexistent/eliza-infer.sock", { op: "synthesize", text: "x".repeat(16 * 1024 * 1024) })).rejects.toThrow(/exceeds the inference frame limit/i)
+  })
+
+  it("keeps at most eight idle host connections", async () => {
+    const dir = await fsp.mkdtemp(path.join(os.tmpdir(), "eliza-infer-idle-"))
+    const servers: Array<ReturnType<typeof createServer>> = []
+    const open = new Set<Socket>()
+    let closed = 0
+    try {
+      for (let i = 0; i < 10; i += 1) {
+        const sockPath = path.join(dir, `host-${i}.sock`)
+        const server = createServer((socket) => {
+          open.add(socket)
+          socket.on("close", () => { closed += 1; open.delete(socket) })
+          socket.once("data", () => {
+            const body = Buffer.from(JSON.stringify({ ok: true }), "utf8")
+            const head = Buffer.alloc(4)
+            head.writeInt32BE(body.length, 0)
+            socket.write(Buffer.concat([head, body]))
+          })
+        })
+        servers.push(server)
+        await new Promise<void>((resolve) => server.listen(sockPath, () => resolve()))
+        await expect(exchange(sockPath, { op: "capabilities" })).resolves.toEqual({ ok: true })
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(closed).toBeGreaterThanOrEqual(2)
+      expect(open.size).toBeLessThanOrEqual(8)
+    } finally {
+      for (const socket of open) socket.destroy()
+      await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))))
+      await fsp.rm(dir, { recursive: true, force: true })
+    }
+  })
+
   it("accepts a well-formed JSON frame over a local socket", async () => {
     await withSocketServer("eliza-infer-ok-", (socket) => {
       const body = Buffer.from(JSON.stringify({ ok: true, synthesis: true, transcription: false }), "utf8")
