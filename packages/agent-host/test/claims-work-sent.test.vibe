@@ -1,0 +1,33 @@
+import { assert, it } from "@effect/vitest"
+import { claimsWork, sendClaimOf } from "../src/conversation/claims.vibe"
+
+const planning = "spec/agent/conversation/planning.md"
+
+it(`A reply that names the thing set up, says a draft is ready, or reports a message sent is heard as claiming work or a send, while a negated reply claims nothing (${planning}, "A reply that says it opened, started or created something while nothing ran in this turn is asked to do it, and a sentence that it was not done is the last resort"; ${planning}, "A reply that says a text was sent or delivered past the phone's newest text receipt is asked for again, and that receipt's own status is the last resort")`, () => {
+  const work: ReadonlyArray<readonly [string, boolean]> = [
+    ["I set the reminder up for you.", true],
+    ["I pulled the draft up.", true],
+    ["I brought our form up.", true],
+    ["Your draft is all ready.", true],
+    ["Your draft's ready.", true],
+    ["I created the note, no problem.", true],
+    ["I set the reminder down.", false],
+    ["I have not opened it yet.", false],
+    ["The draft is not ready.", false],
+  ]
+  assert.deepStrictEqual(
+    work.map(([reply]) => [reply, claimsWork(reply)]),
+    work.map(([reply, claimed]) => [reply, claimed]),
+  )
+  const send: ReadonlyArray<readonly [string, string]> = [
+    ["Message sent.", "ClaimsSent"],
+    ["SMS sent to Sam.", "ClaimsSent"],
+    ["I sent it, no worries.", "ClaimsSent"],
+    ["Message not sent.", "ClaimsNoSend"],
+    ["It has not been sent yet.", "ClaimsNoSend"],
+  ]
+  assert.deepStrictEqual(
+    send.map(([reply]) => [reply, sendClaimOf(reply)]),
+    send.map(([reply, claim]) => [reply, claim]),
+  )
+})
