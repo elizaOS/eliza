@@ -34,6 +34,10 @@ module node {
   const digestPattern = /^[a-f0-9]{64}$/
   const pathPattern = /^[A-Za-z0-9@_.+/-]+$/
 
+  function escapesRelative(inside: string): boolean {
+    return inside === ".." || inside.startsWith("../") || inside.startsWith("..\\")
+  }
+
   function validRelativePath(path: string): boolean {
     return pathPattern.test(path) && !path.split("/").some((part) => part === "" || part === "." || part === "..")
   }
@@ -204,7 +208,7 @@ module node {
       if (seen.has(current)) continue
       seen.add(current)
       const inside = relative(dist, current)
-      if (!inside.startsWith("..") && !isAbsolute(inside)) entries.push({ path: inside.split("\\").join("/"), from: current })
+      if (!escapesRelative(inside) && !isAbsolute(inside)) entries.push({ path: inside.split("\\").join("/"), from: current })
       else {
         const owner = await owningPackage(current)
         if (owner === undefined) return refuse(`A worker dependency file has no package: ${current}`)
@@ -279,7 +283,7 @@ module node {
   export async function build(input: { outputDir: string; identity: WorkerIdentity; entries: readonly { readonly path: string; readonly from: string }[]; generated: Readonly<Record<string, string>>; compiler: CompilerDescriptor }): Promise<Checked<string>> {
     const output = resolve(input.outputDir)
     if (!isAbsolute(input.outputDir) || await exists(output)) return refuse("The worker artifact output must be fresh")
-    if (input.entries.some((entry) => { const inside = relative(output, entry.from); return inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)) })) return refuse("The worker artifact cannot replace its source")
+    if (input.entries.some((entry) => { const inside = relative(output, entry.from); return inside === "" || (!escapesRelative(inside) && !isAbsolute(inside)) })) return refuse("The worker artifact cannot replace its source")
     if (!await noSymlinks(dirname(output))) return refuse("The worker artifact path contains a symlink")
     try {
       const listed: Record<string, string> = {}
