@@ -1,0 +1,40 @@
+// spec/core/environment.md, "Story: Cache environment reads with explicit invalidation"
+import { assert, describe, it } from "@effect/vitest"
+import { resolveSetting } from "../src/utils/environment.vibe"
+
+describe("resolveSetting", () => {
+  it("falls through a blank runtime setting to the environment", () => {
+    const runtime = { getSetting: () => "   " }
+    assert.strictEqual(
+      resolveSetting(runtime, "MODEL", { env: { MODEL: " env-model " } }),
+      "env-model",
+    )
+  })
+
+  it("falls through a blank runtime setting to the default", () => {
+    const runtime = { getSetting: () => "" }
+    assert.strictEqual(
+      resolveSetting(runtime, "MODEL", { env: {}, defaultValue: "fallback" }),
+      "fallback",
+    )
+  })
+
+  it("trims a runtime setting like an environment value", () => {
+    const runtime = { getSetting: () => "  chosen-model  " }
+    assert.strictEqual(
+      resolveSetting(runtime, "MODEL", { env: { MODEL: "env-model" } }),
+      "chosen-model",
+    )
+  })
+
+  it("keeps boolean and numeric runtime settings", () => {
+    assert.strictEqual(
+      resolveSetting({ getSetting: () => false }, "FLAG", { env: {} }),
+      "false",
+    )
+    assert.strictEqual(
+      resolveSetting({ getSetting: () => 0 }, "COUNT", { env: {} }),
+      "0",
+    )
+  })
+})
