@@ -68,10 +68,17 @@ module node {
       const filtered = await adapter.getMemories({ ...scope, limit: 1, textContains: "older" })
       const empty = await adapter.getMemories({ ...scope, limit: 0 })
       const counted = await adapter.countMemories({ roomIds: [roomId], tableName: scope.tableName })
+      await adapter.upsertMemories([{
+        memory: { ...memory("older", [0, 1, 0]).memory, id: "00000000-0000-4000-8000-000000000001" as UUID, createdAt: 400 },
+        tableName: "messages",
+      }])
+      const afterUpsert = texts(await adapter.getMemories({ ...scope, limit: 2 }))
+      await adapter.updateMemories([{ id: "00000000-0000-4000-8000-000000000002" as UUID, createdAt: 500 }])
+      const afterUpdate = texts(await adapter.getMemories({ ...scope, limit: 2 }))
       return {
         recent: texts(recent), ascending: texts(ascending), unbounded: texts(unbounded), filtered: texts(filtered),
         noEmbedding: recent.every(({ embedding }) => embedding === undefined),
-        empty: empty.length, counted,
+        empty: empty.length, counted, afterUpsert, afterUpdate,
       }
     } finally { await adapter.close() }
   }
@@ -117,5 +124,6 @@ it.effect('A bounded room message page and its count agree with the full query (
     recent: ["last-tie", "first-tie"], ascending: ["older", "first-tie"],
     unbounded: ["last-tie", "first-tie", "older"], filtered: ["older"],
     noEmbedding: true, empty: 0, counted: 3,
+    afterUpsert: ["older", "last-tie"], afterUpdate: ["first-tie", "older"],
   })
 })
