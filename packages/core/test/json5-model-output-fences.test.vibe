@@ -214,3 +214,85 @@ it.effect("Read whole model responses with formal and compact fences (spec/core/
     unlabeled: '{"ok": true}',
   })
 })
+
+it.effect("parseJsonObject repairs non-canonical numbers in model output (spec/core/execution.md, \"Story: Settle an action before publishing its callback\")", effect () => {
+  assert.deepStrictEqual(
+    {
+      leadingDot: parseJsonObject('{"a":.5}'),
+      trailingDot: parseJsonObject('{"a":1.}'),
+      leadingPlus: parseJsonObject('{"a":+1}'),
+      leadingZeros: parseJsonObject('{"a":007}'),
+      hexLiteral: parseJsonObject('{"a":0x1F}'),
+      binaryLiteral: parseJsonObject('{"a":0b101}'),
+      octalLiteral: parseJsonObject('{"a":0o17}'),
+      negativeLeadingDot: parseJsonObject('{"a":-.5}'),
+      digitSeparator: parseJsonObject('{"a":1_000}'),
+      leadingDotExponent: parseJsonObject('{"a":.5e2}'),
+      trailingDotExponent: parseJsonObject('{"a":1.e3}'),
+      arrayForms: parseJsonObject('{"a":[.5,1.,+2]}'),
+      nestedForm: parseJsonObject('{"a":{"b":0xA}}'),
+      proseWrapped: parseJsonObject('Result: {"a":.5} done'),
+      withBadEscape: parseJsonObject('{"a":"x\\y","b":.5}'),
+      // Radix literals beyond Number.MAX_SAFE_INTEGER keep their exact
+      // digits through BigInt (0x20000000000001 is 9007199254740993);
+      // JSON.parse then rounds like the decimal path, and a huge
+      // literal overflows to Infinity like a canonical huge decimal.
+      largeHex: parseJsonObject('{"a":0x20000000000001}'),
+      largeHexNegative: parseJsonObject('{"a":-0x20000000000001}'),
+      largeBinary: parseJsonObject('{"a":0b1' + "0".repeat(60) + "}"),
+      hugeHex: parseJsonObject('{"a":0x' + "F".repeat(400) + "}"),
+    },
+    {
+      leadingDot: { a: 0.5 },
+      trailingDot: { a: 1 },
+      leadingPlus: { a: 1 },
+      leadingZeros: { a: 7 },
+      hexLiteral: { a: 31 },
+      binaryLiteral: { a: 5 },
+      octalLiteral: { a: 15 },
+      negativeLeadingDot: { a: -0.5 },
+      digitSeparator: { a: 1000 },
+      leadingDotExponent: { a: 50 },
+      trailingDotExponent: { a: 1000 },
+      arrayForms: { a: [0.5, 1, 2] },
+      nestedForm: { a: { b: 10 } },
+      proseWrapped: { a: 0.5 },
+      withBadEscape: { a: "x\\y", b: 0.5 },
+      largeHex: { a: 9007199254740992 },
+      largeHexNegative: { a: -9007199254740992 },
+      largeBinary: { a: 1152921504606846976 },
+      hugeHex: { a: Infinity },
+    },
+  )
+
+  // Canonical numbers and number-shaped string content are untouched,
+  // and ambiguous tokens stay unsalvaged.
+  assert.deepStrictEqual(
+    {
+      canonical: parseJsonObject('{"a":1e+3}'),
+      stringDigits: parseJsonObject('{"a":"007"}'),
+      stringHex: parseJsonObject('{"a":"0x1F"}'),
+      incompleteExponent: parseJsonObject('{"a":1e}'),
+      doubleDot: parseJsonObject('{"a":1.5.2}'),
+      emptyHex: parseJsonObject('{"a":0x}'),
+      trailingSeparator: parseJsonObject('{"a":5_}'),
+      letterSuffix: parseJsonObject('{"a":1a}'),
+      mergedNumber: parseJsonObject('{"a":1-2}'),
+      numericKey: parseJsonObject('{007:1}'),
+      cutOffNumber: parseJsonObject('{"a":1.'),
+    },
+    {
+      canonical: { a: 1000 },
+      stringDigits: { a: "007" },
+      stringHex: { a: "0x1F" },
+      incompleteExponent: null,
+      doubleDot: null,
+      emptyHex: null,
+      trailingSeparator: null,
+      letterSuffix: null,
+      mergedNumber: null,
+      numericKey: null,
+      cutOffNumber: null,
+    },
+  )
+})
