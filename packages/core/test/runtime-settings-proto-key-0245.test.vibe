@@ -1,0 +1,21 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { flattenRuntimeSettings } from "../src/runtime-settings.vibe"
+
+it("a runtime setting named __proto__ is kept as a setting, not swallowed", () => {
+  const character = JSON.parse(
+    '{"settings":{"__proto__":"from-settings","plain":"kept"},"secrets":{"__proto__":"from-secrets"}}',
+  )
+  const flattened = flattenRuntimeSettings(character, {})
+  assert.deepStrictEqual({
+    proto: flattened["__proto__"],
+    plain: flattened["plain"],
+    own: Object.prototype.hasOwnProperty.call(flattened, "__proto__"),
+    keys: Object.keys(flattened).sort(),
+  }, {
+    proto: "from-secrets",
+    plain: "kept",
+    own: true,
+    keys: ["__proto__", "plain"],
+  })
+})
