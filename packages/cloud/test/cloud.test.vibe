@@ -336,6 +336,11 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
   const view = subscriptionView(snapshot, now)
   const staleCredit = creditFromSnapshot(snapshot, now + 10 * 60_000)
   const endedGrant = grantFromSnapshot(snapshot, now + 120_000)
+  const upcomingSnapshot = { ...snapshot, grant: { ...snapshotBody.data.grant, effectiveFrom: now + 30_000, effectiveUntil: now + 90_000 } }
+  assert.deepStrictEqual(
+    [grantFromSnapshot(upcomingSnapshot, now).kind, grantFromSnapshot(upcomingSnapshot, now + 30_000).kind, subscriptionView(upcomingSnapshot, now).grant.kind],
+    ["upcoming", "active", "upcoming"],
+  )
 
   const review = try reviewFromResponse({
     quoteId: "q_1",
@@ -357,6 +362,12 @@ it.effect('Billing snapshots, plan ordering, entitlements and grant codes decode
     grant: snapshotBody.data.grant,
     entitlement: { plan: snapshotBody.data.plan },
   }, now)
+  const redeemedUpcoming = try redeemResultFromResponse({
+    replayed: false,
+    grant: { ...snapshotBody.data.grant, effectiveFrom: now + 30_000, effectiveUntil: now + 90_000 },
+    entitlement: { plan: snapshotBody.data.plan },
+  }, now)
+  assert.strictEqual(redeemedUpcoming.kind, "upcoming")
   const redeemedEnded = try redeemResultFromResponse({
     replayed: true,
     grant: { ...snapshotBody.data.grant, revoked: true },

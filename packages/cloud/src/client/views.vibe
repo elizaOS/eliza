@@ -256,6 +256,7 @@ export interface ActiveGrant {
 export type GrantView =
   | { readonly kind: "none" }
   | { readonly kind: "ended"; readonly id: string; readonly planKey: PaidWirePlanKey }
+  | { readonly kind: "upcoming"; readonly grant: ActiveGrant; readonly paidPlanTakesPrecedence: boolean }
   | { readonly kind: "active"; readonly grant: ActiveGrant; readonly paidPlanTakesPrecedence: boolean }
 
 function activeGrant(grant: SnapshotGrant): ActiveGrant {
@@ -270,7 +271,9 @@ export function grantFromSnapshot(snapshot: BillingSnapshot, now: Millis): Grant
   const grant = snapshot.grant
   if (grant === null) return { kind: "none" }
   if (grantEndedInSnapshot(termOf(grant), snapshot.observedAt, now)) return { kind: "ended", id: grant.id, planKey: grant.planKey }
-  return { kind: "active", grant: activeGrant(grant), paidPlanTakesPrecedence: snapshot.plan.source === "subscription" }
+  const paidPlanTakesPrecedence = snapshot.plan.source === "subscription"
+  if (grant.effectiveFrom > Math.max(snapshot.observedAt, now)) return { kind: "upcoming", grant: activeGrant(grant), paidPlanTakesPrecedence }
+  return { kind: "active", grant: activeGrant(grant), paidPlanTakesPrecedence }
 }
 
 export interface SubscriptionView {
@@ -317,6 +320,7 @@ export type RedeemAnswer = typeof redeemAnswerSchema.Type
 
 export type RedeemResult =
   | { readonly kind: "redeemed"; readonly replayed: boolean; readonly grant: ActiveGrant; readonly plan: SnapshotPlan; readonly paidPlanTakesPrecedence: boolean }
+  | { readonly kind: "upcoming"; readonly replayed: boolean; readonly grant: ActiveGrant; readonly plan: SnapshotPlan; readonly paidPlanTakesPrecedence: boolean }
   | { readonly kind: "ended"; readonly id: string; readonly planKey: PaidWirePlanKey }
 
 export effect function redeemResultFromResponse(body: unknown, now: Millis): RedeemResult!CloudError {
@@ -324,7 +328,9 @@ export effect function redeemResultFromResponse(body: unknown, now: Millis): Red
   const grant = answer.grant
   if (grantEndedAt(termOf(grant), now)) return { kind: "ended", id: grant.id, planKey: grant.planKey }
   const plan = answer.entitlement.plan
-  return { kind: "redeemed", replayed: answer.replayed, grant: activeGrant(grant), plan, paidPlanTakesPrecedence: plan.source === "subscription" }
+  const paidPlanTakesPrecedence = plan.source === "subscription"
+  if (grant.effectiveFrom > now) return { kind: "upcoming", replayed: answer.replayed, grant: activeGrant(grant), plan, paidPlanTakesPrecedence }
+  return { kind: "redeemed", replayed: answer.replayed, grant: activeGrant(grant), plan, paidPlanTakesPrecedence }
 }
 
 export type RedeemFailure =
