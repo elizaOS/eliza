@@ -1,0 +1,19 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { replaceIndexedNameTokens, replaceNameTokens } from "../src/name-tokens.vibe"
+
+describe("name tokens", () => {
+  it("replaces a name token however its case is written", () => {
+    assert.strictEqual(
+      replaceNameTokens("Hi {{AgentName}}, I am {{NAME}} ({{ name }})", "Eliza"),
+      "Hi Eliza, I am Eliza (Eliza)",
+    )
+  })
+
+  it("replaces an indexed token however its case is written", () => {
+    assert.strictEqual(
+      replaceIndexedNameTokens("{{User1}} meets {{USER2}} and {{User3}}", ["Avery", "Blake"]),
+      "Avery meets Blake and {{User3}}",
+    )
+  })
+})
