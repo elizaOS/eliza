@@ -34,8 +34,8 @@ export class MeetingEventEmitter {
 
   emitTranscript(event: MeetingTranscriptEvent): void {
     const key = event.sessionId
-    const last = this.lastTranscriptEmitAt.get(key) ?? 0
-    const elapsed = this.now() - last
+    const last = this.lastTranscriptEmitAt.get(key)
+    const elapsed = last === undefined ? TRANSCRIPT_EVENT_MIN_INTERVAL_MS : this.now() - last
     const queued = this.pendingTranscript.get(key)
     if (elapsed >= TRANSCRIPT_EVENT_MIN_INTERVAL_MS && !queued) {
       this.lastTranscriptEmitAt.set(key, this.now())

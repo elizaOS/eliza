@@ -1,0 +1,22 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import type { Service, ServiceTypeName } from "@elizaos/core"
+import { MeetingEventEmitter } from "../src/events.vibe"
+
+it.effect("the first transcript event for a session is emitted at once, whatever the clock reads (spec/meetings/sessions.md, \"Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle\")", effect () => {
+  const sent: object[] = []
+  const setup = { broadcastWs: (data: object) => { sent.push(data) } }
+  const runtime = { services: new Map<ServiceTypeName, Service[]>([["connector-setup" as ServiceTypeName, [setup as unknown as Service]]]) }
+  const emitter = new MeetingEventEmitter(runtime, () => 100)
+  const event = { type: "meeting-transcript" as const, sessionId: "session-1", transcriptId: "transcript-1", confirmed: [], pending: [] }
+  emitter.emitTranscript(event)
+  const afterFirst = sent.length
+  emitter.emitTranscript(event)
+  const afterSecondInsideWindow = sent.length
+  emitter.disposeAll()
+  try Effect.try(() => {
+    assert.strictEqual(afterFirst, 1)
+    assert.strictEqual(afterSecondInsideWindow, 1)
+    assert.strictEqual(sent.length, 2)
+  })
+})
