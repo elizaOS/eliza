@@ -1,0 +1,20 @@
+// spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device's list"
+import { assert, it } from "@effect/vitest"
+import { decodeNotesOrganizeOperation, findNoteFolder, readNoteFolders } from "../src/organize.vibe"
+
+it.effect('A folder is found and kept unique under its full case folding, and filter text is bounded as admitted (spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device\'s list")', () => effect {
+  const folders = [{ id: "strasse", name: "Straße" }, { id: "odos", name: "ΟΔΟΣ" }, { id: "shop", name: "ſhop" }]
+  const duplicate = readNoteFolders({ notesFolders: [{ id: "a", name: "STRASSE" }, { id: "b", name: "Straße" }] })
+  const distinct = readNoteFolders({ notesFolders: folders })
+  const padded = try decodeNotesOrganizeOperation({ type: "notes_list_filter", text: `${" ".repeat(250)}groceries` })
+  const overlong = try Effect.exit(decodeNotesOrganizeOperation({ type: "notes_list_filter", text: "x".repeat(201) }))
+  try Effect.try(() => {
+    assert.strictEqual(findNoteFolder(folders, "STRASSE")?.id, "strasse")
+    assert.strictEqual(findNoteFolder(folders, "οδοσ")?.id, "odos")
+    assert.strictEqual(findNoteFolder(folders, "Shop")?.id, "shop")
+    assert.strictEqual(duplicate, undefined)
+    assert.deepStrictEqual(distinct, folders)
+    assert.deepStrictEqual(padded, { type: "notes_list_filter", text: "groceries" })
+    assert.strictEqual(overlong._tag, "Failure")
+  })
+})
