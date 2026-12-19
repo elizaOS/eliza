@@ -1,0 +1,49 @@
+// spec/maps/savedPlaces.md, "A saved list is changed only when it reads back, and a change counts only once it is confirmed"; spec/maps/screen/places.md, "Story: Keep my saved places"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { place } from "../src/client/contracts.vibe"
+import { savedPlaces } from "../src/client/saved-places.vibe"
+
+const wirePlace = (extra: Record<string, unknown>) => ({
+  providerId: "openstreetmap",
+  id: "node/1",
+  name: "Cafe",
+  coordinate: { latitude: 0, longitude: 0 },
+  attribution: "OpenStreetMap contributors",
+  fetchedAt: 1,
+  ...extra,
+})
+
+it.effect('A place lists each category once however it is spelled, and a website is read as written (spec/maps/screen/places.md, "Story: Keep my saved places")', () => effect {
+  const found = try place(wirePlace({
+    categories: ["Cafe", "CAFE", "Café", "Cafe\u0301", "coffee  shop", "coffee shop"],
+  }))
+  const emptyUserinfo = try Effect.exit(place(wirePlace({ website: "https://@example.com/" })))
+  const tabbed = try Effect.exit(place(wirePlace({ website: "https://exa\tmple.com/" })))
+  const padded = try Effect.exit(place(wirePlace({ website: " https://example.com/" })))
+  const plain = try place(wirePlace({ website: "https://example.com/@cafe" }))
+  try Effect.try(() => {
+    assert.deepStrictEqual(found.categories, ["Cafe", "Café", "coffee  shop"])
+    assert.strictEqual(emptyUserinfo._tag, "Failure")
+    assert.strictEqual(tabbed._tag, "Failure")
+    assert.strictEqual(padded._tag, "Failure")
+    assert.strictEqual(plain.website, "https://example.com/@cafe")
+  })
+})
+
+it.effect('Saving the same point across the antimeridian or at a pole updates the saved place (spec/maps/savedPlaces.md, "A saved list is changed only when it reads back, and a change counts only once it is confirmed")', () => effect {
+  provide KeyValueStore.layerMemory {
+    const places = try savedPlaces("maps/saved-identity")
+    const dateline = try places.save({ label: "Dateline", coordinate: { latitude: -16.9, longitude: 180 } })
+    const datelineAgain = try places.save({ label: "Dateline renamed", coordinate: { latitude: -16.9, longitude: -180 } })
+    const pole = try places.save({ label: "Pole", coordinate: { latitude: 90, longitude: 0 } })
+    const poleAgain = try places.save({ label: "Pole renamed", coordinate: { latitude: 90, longitude: 120 } })
+    const listed = try places.read()
+    try Effect.try(() => {
+      assert.strictEqual(datelineAgain.id, dateline.id)
+      assert.strictEqual(poleAgain.id, pole.id)
+      assert.strictEqual(listed.length, 2)
+      assert.deepStrictEqual(listed.map((saved) => saved.label), ["Dateline renamed", "Pole renamed"])
+    })
+  }
+})
