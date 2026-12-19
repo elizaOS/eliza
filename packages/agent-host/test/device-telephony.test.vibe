@@ -979,12 +979,12 @@ it.effect(`A written number is read as its one dial form: one digit may follow a
   const forms = [
     "+33 1 23 45 67 89", "+61 2 9876 5432", "+54 9 11 1234-5678", "+33 1 2 34 56 78",
     "+44 (0)20 7946 0958", "+49(0)30 1234567", "+41 (0) 44 668 18 00", "+39 (0)55 123 4567", "+39 (0)6 1234 5678",
-    "+378 (0)549 882 123", "+225 (0)7 07 12 34 56", "+44 (0)",
+    "+378 (0)549 882 123", "+225 (0)7 07 12 34 56", "+44 (0)", "+0044 20 7946 0958", "+01144 20 7946 0958",
   ]
   const call = (number: string) => ({ type: "phone_call", target: { kind: "number", number } }) as DeviceOperation
   try Effect.try(() => assert.deepStrictEqual({
     dialForms: forms.map((written) => [written, phoneDialNumber(written)]),
-    written: [writtenPhoneNumbers("+39 (0)55 123 4567"), writtenPhoneNumbers("+44 (0)20 7946 0958")],
+    written: [writtenPhoneNumbers("+39 (0)55 123 4567"), writtenPhoneNumbers("+44 (0)20 7946 0958"), writtenPhoneNumbers("order_4155550132 shipped"), writtenPhoneNumbers("call 415-555-0132")],
     grounded: [
       groundTelephonyTarget(withDialNumber(call("+39 (0)55 123 4567")) as DeviceOperation, "call +39 (0)55 123 4567", [], false),
       groundTelephonyTarget(call("+390551234567"), "call +39 (0)55 123 4567", [], false),
@@ -996,9 +996,9 @@ it.effect(`A written number is read as its one dial form: one digit may follow a
       ["+33 1 23 45 67 89", "+33123456789"], ["+61 2 9876 5432", "+61298765432"], ["+54 9 11 1234-5678", "+5491112345678"], ["+33 1 2 34 56 78", undefined],
       ["+44 (0)20 7946 0958", "+442079460958"], ["+49(0)30 1234567", "+49301234567"], ["+41 (0) 44 668 18 00", "+41446681800"],
       ["+39 (0)55 123 4567", "+390551234567"], ["+39 (0)6 1234 5678", "+390612345678"], ["+378 (0)549 882 123", "+3780549882123"],
-      ["+225 (0)7 07 12 34 56", "+2250707123456"], ["+44 (0)", undefined],
+      ["+225 (0)7 07 12 34 56", "+2250707123456"], ["+44 (0)", undefined], ["+0044 20 7946 0958", undefined], ["+01144 20 7946 0958", undefined],
     ],
-    written: [["+390551234567"], ["+442079460958"]],
+    written: [["+390551234567"], ["+442079460958"], [], ["4155550132"]],
     grounded: [
       { kind: "grounded", operation: call("+390551234567") },
       { kind: "grounded", operation: call("+390551234567") },
@@ -1073,6 +1073,7 @@ it.effect(`A text keeps the recipient's name when the words to send are inside i
 it(`A denial or a report of an emergency is never itself an emergency request, while a plain need and a written emergency number stay ones (${telephony}, "An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad")`, () => {
   const requests: ReadonlyArray<readonly [string, boolean]> = [
     ["call an ambulance", true], ["I need an ambulance", true], ["please get the police now", true], ["call for help", true],
+    ["call an ambulance for my mom", true], ["I need an ambulance for our neighbor", true], ["call an ambulance for my mom yesterday", false],
     ["I need help, call emergency services now", true], ["call 911", true],
     ["don't wait, I need an ambulance", true], ["don't forget I need an ambulance at 4", true], ["no, I need an ambulance now", true],
     ["don't you think we need an ambulance?", true],
