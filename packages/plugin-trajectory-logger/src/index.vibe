@@ -7,6 +7,7 @@ import {
   type TrajectoryDetailRecord,
   type TrajectoryFinalStatus,
   type TrajectoryLlmCallRecord,
+  type TrajectoryAnnotateParams,
   type TrajectoryProviderAccessParams,
   type TrajectoryRuntimeLlmCallParams,
   type TrajectoryStepRecord,
@@ -373,8 +374,30 @@ export class TrajectoryLoggerService extends Service {
     }
   }
 
-  annotateStep(params: { readonly trajectoryId?: string; readonly stepId: string; readonly evaluatorName?: string; readonly actionName?: string }): void {
+  annotateStep(
+    params: TrajectoryAnnotateParams & {
+      readonly trajectoryId?: string
+      readonly evaluatorName?: string
+      readonly actionName?: string
+    },
+  ): void {
     const trajectoryId = params.trajectoryId ?? this.stepToTrajectory.get(params.stepId)
+    if (!trajectoryId) return
+    const target = this.activeMap.get(trajectoryId)
+    const step = target?.steps.find((s) => s.stepId === params.stepId)
+    if (step) {
+      if (params.kind !== undefined) step.kind = params.kind
+      if (params.script !== undefined) step.script = params.script
+      if (params.childSteps !== undefined) step.childSteps = [...params.childSteps]
+      if (params.appendChildSteps !== undefined) {
+        step.childSteps = [...new Set([...(step.childSteps ?? []), ...params.appendChildSteps])]
+      }
+      if (params.usedSkills !== undefined) step.usedSkills = [...params.usedSkills]
+      if (params.appendSkillInvocations !== undefined) {
+        step.skillInvocations = [...(step.skillInvocations ?? []), ...params.appendSkillInvocations]
+      }
+    }
+    if (!params.evaluatorName && !params.actionName) return
     const kind: TraceKind = params.evaluatorName ? { tag: "EvaluationRecord" } : { tag: "ToolInvocation" }
     this.recordActiveTrace(trajectoryId, kind, (last) => ({
       ...last,
