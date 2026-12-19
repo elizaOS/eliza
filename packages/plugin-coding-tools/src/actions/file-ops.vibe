@@ -1214,11 +1214,25 @@ async function readDeviceFile(runtime: IAgentRuntime, message: Memory, read: Fil
   const quantum = encoding === "base64" ? 4 : 1
   const requested = given(read.offset) ?? 0
   if (requested < 0) return failureToActionResult({ reason: "invalid_param", message: "offset must be nonnegative" })
+  const limit = given(read.limit)
+  if (limit !== undefined && limit < 1) return failureToActionResult({ reason: "invalid_param", message: "limit must be positive" })
   const start = Math.min(content.length, requested - (requested % quantum))
   if (start < content.length && content.charCodeAt(start) >= 0xdc00 && content.charCodeAt(start) <= 0xdfff) {
     return failureToActionResult({ reason: "invalid_param", message: "use the next offset provided by the previous page" })
   }
-  const { text, nextOffset: end } = outputPage(content.slice(start), start, content.length,
+  let page = content.slice(start)
+  if (limit !== undefined && encoding === "utf8") {
+    let seen = 0
+    let cut = 0
+    while (seen < Math.floor(limit)) {
+      const newline = page.indexOf("\n", cut)
+      if (newline === -1) { cut = page.length; break }
+      cut = newline + 1
+      seen++
+    }
+    page = page.slice(0, cut)
+  }
+  const { text, nextOffset: end } = outputPage(page, start, content.length,
     (next) => `[Showing chars ${start}..${next} of ${content.length} (rev=${revision}). Continue with offset=${next}.]`, quantum)
   if (end > start || content.length === 0) {
     fileState.recordDeviceRead(conversationId, targetPath, revision, content.length)

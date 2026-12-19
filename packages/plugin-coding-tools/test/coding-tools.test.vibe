@@ -1623,6 +1623,15 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       assert.ok(new TextEncoder().encode(deviceUnicode.text).byteLength <= 16384)
       assert.equal(Number(deviceUnicode.data?.nextOffset) % 2, 0)
       deviceFiles.delete("unicode.txt")
+      deviceFiles.set("lines.txt", Array.from({ length: 100 }, (_, i) => `l${i + 1}`).join("\n"))
+      const deviceLimited = try deviceFile({ action: "read", file_path: "lines.txt", limit: 1 })
+      assert.equal(deviceLimited.success, true)
+      assert.equal(deviceLimited.data?.nextOffset, 3)
+      assert.equal(deviceLimited.text?.startsWith("l1\n"), true)
+      assert.equal(deviceLimited.text?.includes("l2"), false)
+      const deviceLimitZero = try deviceFile({ action: "read", file_path: "lines.txt", limit: 0 })
+      assert.equal(deviceLimitZero.success, false)
+      deviceFiles.delete("lines.txt")
       deviceFailing = true
       const deviceBridgeError = try deviceFile({ action: "read", file_path: "f-1.txt" })
       deviceFailing = false
