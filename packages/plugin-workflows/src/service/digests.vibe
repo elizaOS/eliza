@@ -137,9 +137,11 @@ export function hostedDigests(service: WorkflowService) {
   effect function digestMutation(mutationId: string, spec: DigestSpec, source: DigestSourceRecord, workflowId?: string, expectedVersionId?: string) {
     const phone = digestPhoneSpec(spec, source)
     const specDigest = try workflowSha(phone)
+    const mutationDigest = try workflowSha([spec, workflowId ?? null, expectedVersionId ?? null])
     const prior = try db(store.receipt(mutationId))
     if (prior !== undefined) {
-      if (prior.owner !== owner || prior.kind !== "digest" || prior.data.specDigest !== specDigest || prior.data.workflowId !== (workflowId ?? prior.data.workflowId)) {
+      if (prior.owner !== owner || prior.kind !== "digest" || prior.data.specDigest !== specDigest || prior.data.workflowId !== (workflowId ?? prior.data.workflowId)
+        || (prior.data.mutationDigest !== undefined && prior.data.mutationDigest !== mutationDigest)) {
         throw new WorkflowRefused({ status: 409, message: "This save identity was used for another change", code: "WORKFLOW_TYPED_NOT_APPLIED", mutationId })
       }
       return prior.data.receipt as Bag
@@ -155,7 +157,7 @@ export function hostedDigests(service: WorkflowService) {
       const enabled = spec.enabled ? try service.admitted({ ...fresh, admission: defined }, { type: "changeActivation", form: "ExactRequest", expected: defined.version, enable: true }) : defined
       const receipt = { mutationId, workflowId: id, operation: "create", previousVersionId: null, versionId: versionId(enabled.version), specDigest, compilerRevision: PHONE_COMPILER_REVISION, appliedAt: at }
       const next = { ...fresh, admission: enabled }
-      try service.writeDefinition(undefined, next, { mutationId, owner, kind: "digest", data: { specDigest, workflowId: id, receipt } })
+      try service.writeDefinition(undefined, next, { mutationId, owner, kind: "digest", data: { specDigest, workflowId: id, mutationDigest, receipt } })
       try service.arm(next)
       return receipt
     }
@@ -168,7 +170,7 @@ export function hostedDigests(service: WorkflowService) {
     const settled = edited.active !== spec.enabled ? try service.admitted(changed, { type: "changeActivation", form: "ExactRequest", expected: edited.version, enable: spec.enabled }) : edited
     const receipt = { mutationId, workflowId, operation: "edit", previousVersionId: expectedVersionId, versionId: versionId(settled.version), specDigest, compilerRevision: PHONE_COMPILER_REVISION, appliedAt: at }
     const next = { ...changed, admission: settled }
-    try service.writeDefinition(current, next, { mutationId, owner, kind: "digest", data: { specDigest, workflowId, receipt } })
+    try service.writeDefinition(current, next, { mutationId, owner, kind: "digest", data: { specDigest, workflowId, mutationDigest, receipt } })
     try service.arm(next)
     return receipt
   }
