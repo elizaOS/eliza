@@ -1,0 +1,355 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/privacy.md, "A marker follows successful scrub and persisted pseudonym assignments"
+import { assert, it } from "@effect/vitest"
+import {
+  assertValidScrubResult,
+  PiiScrubFabricationError,
+  scrubWithEscalation,
+} from "../src/security/pii-scrub-seam.vibe"
+import type { PiiScrubResult } from "../src/types/model.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const RULESET_VERSION = "bounds-ruleset-1"
+
+function assertFabricationError(error: unknown, fragment: string): void {
+  assert.isTrue(error instanceof PiiScrubFabricationError)
+  assert.isTrue((error as PiiScrubFabricationError).message.includes(fragment))
+}
+
+function fakeScrubRuntime(result: PiiScrubResult): IAgentRuntime {
+  const handler = async () => result
+  return {
+    getModel: () => handler,
+    useModel: async () => result,
+  } as unknown as IAgentRuntime
+}
+
+it.effect("rejects replacements that obfuscate raw-span echoes with invisible chars, Unicode dashes, or invisible-only output", effect () => {
+  const invisibleEcho = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          { kind: "pii", span: "Alice Smith", replacement: "Ali\u200bce Smith" },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+      },
+    ),
+  )
+  assertFabricationError(invisibleEcho, "echoes the raw span")
+
+  const unicodeDashEcho = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          { kind: "pii", span: "Jean-Luc", replacement: "Jean\u2011Luc" },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Ask Jean-Luc today",
+        requiredSpans: ["Jean-Luc"],
+      },
+    ),
+  )
+  assertFabricationError(unicodeDashEcho, "echoes the raw span")
+
+  const invisibleSeparatorEcho = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          { kind: "pii", span: "Alice Smith", replacement: "Ali\u2063ce Smith" },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+      },
+    ),
+  )
+  assertFabricationError(invisibleSeparatorEcho, "echoes the raw span")
+
+  const invisibleOnly = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          { kind: "pii", span: "Alice Smith", replacement: "\u200b\ufeff" },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+      },
+    ),
+  )
+  assertFabricationError(invisibleOnly, "missing a replacement")
+
+  const formatOnly = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          { kind: "pii", span: "Alice Smith", replacement: "\u2063" },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+      },
+    ),
+  )
+  assertFabricationError(formatOnly, "missing a replacement")
+
+  const fillerOnly = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          { kind: "pii", span: "Alice Smith", replacement: "\u2800\u3164" },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+      },
+    ),
+  )
+  assertFabricationError(fillerOnly, "missing a replacement")
+
+  try assertValidScrubResult(
+    {
+      modelId: "test-scrub-model",
+      rulesetVersion: RULESET_VERSION,
+      verdicts: [
+        { kind: "pii", span: "Jean-Luc", replacement: "Mateo\u2011Ruiz" },
+      ],
+    },
+    {
+      rulesetVersion: RULESET_VERSION,
+      text: "Ask Jean-Luc today",
+      requiredSpans: ["Jean-Luc"],
+    },
+  )
+})
+
+it.effect("enforces assigned and intra-batch surrogate consistency across whitespace-padded entityClusterId values", effect () => {
+  const paddedMismatch = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          {
+            kind: "pii",
+            span: "Alice Smith",
+            replacement: "Fabricated Person",
+            entityClusterId: " cluster-1 ",
+          },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+        pseudonymAssignments: [
+          {
+            entityClusterId: "cluster-1",
+            surrogate: "Elena Vance",
+            kind: "person",
+          },
+        ],
+      },
+    ),
+  )
+  assertFabricationError(paddedMismatch, "mismatches assigned surrogate")
+
+  const invisiblePrefixedMismatch = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          {
+            kind: "pii",
+            span: "Alice Smith",
+            replacement: "Fabricated Person",
+            entityClusterId: "\u200bcluster-1",
+          },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+        pseudonymAssignments: [
+          {
+            entityClusterId: "cluster-1",
+            surrogate: "Elena Vance",
+            kind: "person",
+          },
+        ],
+      },
+    ),
+  )
+  assertFabricationError(invisiblePrefixedMismatch, "mismatches assigned surrogate")
+
+  const invisibleClusterId = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          {
+            kind: "pii",
+            span: "Alice Smith",
+            replacement: "Elena Vance",
+            entityClusterId: "\u200b\u2063",
+          },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Contact Alice Smith soon",
+        requiredSpans: ["Alice Smith"],
+      },
+    ),
+  )
+  assertFabricationError(invisibleClusterId, "invalid entityClusterId")
+
+  const intraBatchConflict = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [
+          {
+            kind: "pii",
+            span: "Bob Jones",
+            replacement: "Marcus Reed",
+            entityClusterId: "cluster-new",
+          },
+          {
+            kind: "pii",
+            span: "Bob",
+            replacement: "David Cole",
+            entityClusterId: " cluster-new ",
+          },
+        ],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Bob Jones met Bob yesterday",
+        requiredSpans: ["Bob Jones", "Bob"],
+      },
+    ),
+  )
+  assertFabricationError(intraBatchConflict, "conflicting replacements for entityClusterId")
+
+  try assertValidScrubResult(
+    {
+      modelId: "test-scrub-model",
+      rulesetVersion: RULESET_VERSION,
+      verdicts: [
+        {
+          kind: "pii",
+          span: "Alice Smith",
+          replacement: "Elena Vance",
+          entityClusterId: " cluster-1 ",
+        },
+      ],
+    },
+    {
+      rulesetVersion: RULESET_VERSION,
+      text: "Contact Alice Smith soon",
+      requiredSpans: ["Alice Smith"],
+      pseudonymAssignments: [
+        {
+          entityClusterId: "cluster-1",
+          surrogate: "Elena Vance",
+          kind: "person",
+        },
+      ],
+    },
+  )
+})
+
+it.effect("does not let a whitespace-padded safe verdict satisfy an uncovered occurrence of a required span", effect () => {
+  const uncovered = try Effect.flip(
+    assertValidScrubResult(
+      {
+        modelId: "test-scrub-model",
+        rulesetVersion: RULESET_VERSION,
+        verdicts: [{ kind: "safe", span: " Alice " }],
+      },
+      {
+        rulesetVersion: RULESET_VERSION,
+        text: "Alice called.  Alice  left.",
+        requiredSpans: ["Alice"],
+      },
+    ),
+  )
+  assertFabricationError(uncovered, "received no verdict")
+
+  try assertValidScrubResult(
+    {
+      modelId: "test-scrub-model",
+      rulesetVersion: RULESET_VERSION,
+      verdicts: [{ kind: "safe", span: " Alice " }],
+    },
+    {
+      rulesetVersion: RULESET_VERSION,
+      text: "Only  Alice  appeared here.",
+      requiredSpans: ["Alice"],
+    },
+  )
+})
+
+it.effect("scrubWithEscalation counts Tier-0 coverage when verifying broader escalation verdicts but stays fail-closed on uncovered occurrences", effect () => {
+  const text = "Email alice@example.com, ask alice"
+  const coveredRuntime = fakeScrubRuntime({
+    modelId: "test-scrub-model",
+    rulesetVersion: RULESET_VERSION,
+    verdicts: [
+      { kind: "pii", span: "ask alice", replacement: "ask Jordan" },
+    ],
+  })
+
+  const ok = try scrubWithEscalation(coveredRuntime, {
+    text,
+    candidateSpans: ["alice"],
+    rulesetVersion: RULESET_VERSION,
+  })
+  assert.isTrue(ok.escalated)
+  assert.strictEqual(ok.tier0.length, 1)
+  assert.strictEqual(ok.tier0[0]?.span, "alice@example.com")
+
+  const droppedRuntime = fakeScrubRuntime({
+    modelId: "test-scrub-model",
+    rulesetVersion: RULESET_VERSION,
+    verdicts: [],
+  })
+  const failed = try Effect.flip(
+    scrubWithEscalation(droppedRuntime, {
+      text,
+      candidateSpans: ["alice"],
+      rulesetVersion: RULESET_VERSION,
+    }),
+  )
+  assertFabricationError(failed, "received no verdict")
+})

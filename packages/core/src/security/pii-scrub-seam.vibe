@@ -85,8 +85,22 @@ const ECHO_PROCLITIC_SUFFIX_RE = new RegExp(
   "u",
 )
 
+const ECHO_INVISIBLE_RE =
+  /[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\u{e0100}-\u{e01ef}]+/gu
+const ECHO_SEPARATOR_RE = /[\s_\-\u2010-\u2015\u2212]+/gu
+
+function stripInvisibleChars(value: string): string {
+  return value.replace(ECHO_INVISIBLE_RE, "")
+}
+
+function normalizeClusterId(value: string): string {
+  return stripInvisibleChars(value).trim()
+}
+
 function normalizeEchoCandidate(value: string): string {
-  return value.normalize("NFKC").toLowerCase().replace(/[\s_-]+/gu, " ").trim()
+  return stripInvisibleChars(value.normalize("NFKC").toLowerCase())
+    .replace(ECHO_SEPARATOR_RE, " ")
+    .trim()
 }
 
 function hasMinCodePoints(value: string, minCodePoints: number): boolean {
@@ -323,12 +337,16 @@ export effect function scrubWithEscalation(
 
   const result = try foreign(() => runtime.useModel(ModelType.PII_SCRUB, params))
 
-  try assertValidScrubResult(result, {
-    rulesetVersion: request.rulesetVersion,
-    text: request.text,
-    requiredSpans: residue,
-    pseudonymAssignments: request.pseudonymAssignments,
-  })
+  try validateScrubResult(
+    result,
+    {
+      rulesetVersion: request.rulesetVersion,
+      text: request.text,
+      requiredSpans: residue,
+      pseudonymAssignments: request.pseudonymAssignments,
+    },
+    tier0,
+  )
 
   return { tier0, escalation: result, escalated: true }
 }
@@ -348,6 +366,14 @@ export interface ScrubResultAssertionOptions {
 export effect function assertValidScrubResult(
   result: unknown,
   options: ScrubResultAssertionOptions,
+): void!PiiScrubFabricationError {
+  try validateScrubResult(result, options)
+}
+
+effect function validateScrubResult(
+  result: unknown,
+  options: ScrubResultAssertionOptions,
+  preCoveredRanges?: readonly ScrubSpanRange[],
 ): void!PiiScrubFabricationError {
   if (result === null || typeof result !== "object") {
     throw new PiiScrubFabricationError("result is not an object")
@@ -373,9 +399,13 @@ export effect function assertValidScrubResult(
   const assignedSurrogates = new Map<string, string>()
   if (options.pseudonymAssignments) {
     for (const assignment of options.pseudonymAssignments) {
-      assignedSurrogates.set(assignment.entityClusterId, assignment.surrogate)
+      const normalizedKey = normalizeClusterId(assignment.entityClusterId)
+      if (normalizedKey.length > 0) {
+        assignedSurrogates.set(normalizedKey, assignment.surrogate)
+      }
     }
   }
+  const seenClusterSurrogates = new Map<string, string>()
 
   const seenByTrimmedSpan = new Map<
     string,
@@ -386,7 +416,7 @@ export effect function assertValidScrubResult(
     }
   >()
   const exactSafeTrimmed = new Set<string>()
-  const uniquePiiSpans = new Set<string>()
+  const uniqueCoveredSpans = new Set<string>()
 
   for (const verdict of r.verdicts as readonly PiiScrubVerdict[]) {
     if (verdict === null || typeof verdict !== "object") {
@@ -405,10 +435,12 @@ export effect function assertValidScrubResult(
         } is not present in the source text`,
       )
     }
+    const clusterKey = typeof verdict.entityClusterId === "string"
+      ? normalizeClusterId(verdict.entityClusterId)
+      : undefined
     if (
       verdict.entityClusterId !== undefined
-      && (typeof verdict.entityClusterId !== "string"
-        || verdict.entityClusterId.trim().length === 0)
+      && (clusterKey === undefined || clusterKey.length === 0)
     ) {
       throw new PiiScrubFabricationError(
         `verdict for ${JSON.stringify(verdict.span)} has invalid entityClusterId`,
@@ -417,7 +449,7 @@ export effect function assertValidScrubResult(
     if (verdict.kind === "pii") {
       if (
         typeof verdict.replacement !== "string"
-        || verdict.replacement.trim().length === 0
+        || stripInvisibleChars(verdict.replacement).trim().length === 0
       ) {
         throw new PiiScrubFabricationError(
           `pii verdict for ${
@@ -436,8 +468,8 @@ export effect function assertValidScrubResult(
           } echoes the raw span as its replacement`,
         )
       }
-      if (verdict.entityClusterId !== undefined) {
-        const expectedSurrogate = assignedSurrogates.get(verdict.entityClusterId)
+      if (clusterKey !== undefined) {
+        const expectedSurrogate = assignedSurrogates.get(clusterKey)
         if (
           expectedSurrogate !== undefined
           && verdict.replacement !== expectedSurrogate
@@ -458,8 +490,23 @@ export effect function assertValidScrubResult(
             }`,
           )
         }
+        const priorSurrogate = seenClusterSurrogates.get(clusterKey)
+        if (priorSurrogate !== undefined && priorSurrogate !== verdict.replacement) {
+          throw new PiiScrubFabricationError(
+            `pii verdict for ${
+              JSON.stringify(
+                verdict.span,
+              )
+            } has conflicting replacements for entityClusterId ${
+              JSON.stringify(
+                clusterKey,
+              )
+            }`,
+          )
+        }
+        seenClusterSurrogates.set(clusterKey, verdict.replacement)
       }
-      uniquePiiSpans.add(verdict.span)
+      uniqueCoveredSpans.add(verdict.span)
     } else if (verdict.kind === "safe") {
       if (verdict.replacement !== undefined) {
         throw new PiiScrubFabricationError(
@@ -479,7 +526,11 @@ export effect function assertValidScrubResult(
           } must not carry an entityClusterId`,
         )
       }
-      exactSafeTrimmed.add(trimmedSpan)
+      if (verdict.span === trimmedSpan) {
+        exactSafeTrimmed.add(trimmedSpan)
+      } else {
+        uniqueCoveredSpans.add(verdict.span)
+      }
     } else {
       throw new PiiScrubFabricationError(
         `verdict has unknown kind ${
@@ -495,7 +546,7 @@ export effect function assertValidScrubResult(
       if (
         prior.kind !== verdict.kind
         || prior.replacement !== verdict.replacement
-        || prior.entityClusterId !== verdict.entityClusterId
+        || prior.entityClusterId !== clusterKey
       ) {
         throw new PiiScrubFabricationError(
           `conflicting verdicts for span ${JSON.stringify(trimmedSpan)}`,
@@ -505,27 +556,27 @@ export effect function assertValidScrubResult(
       seenByTrimmedSpan.set(trimmedSpan, {
         kind: verdict.kind,
         replacement: verdict.replacement,
-        entityClusterId: verdict.entityClusterId,
+        entityClusterId: clusterKey,
       })
     }
   }
 
   if (options.requiredSpans) {
-    let piiRanges: ScrubSpanRange[] | null = null
+    let coveredRanges: ScrubSpanRange[] | null = null
     for (const required of options.requiredSpans) {
       const needle = required.trim()
       if (needle.length === 0) continue
       if (exactSafeTrimmed.has(needle)) continue
 
-      if (piiRanges === null) {
-        const rawRanges: ScrubSpanRange[] = []
-        for (const span of uniquePiiSpans) {
+      if (coveredRanges === null) {
+        const rawRanges: ScrubSpanRange[] = preCoveredRanges ? [...preCoveredRanges] : []
+        for (const span of uniqueCoveredSpans) {
           appendSpanOccurrences(rawRanges, options.text, span)
         }
-        piiRanges = mergeOverlappingRanges(rawRanges)
+        coveredRanges = mergeOverlappingRanges(rawRanges)
       }
 
-      if (!coveredBySortedRanges(needle, options.text, piiRanges)) {
+      if (!coveredBySortedRanges(needle, options.text, coveredRanges)) {
         throw new PiiScrubFabricationError(
           `escalated candidate ${
             JSON.stringify(
