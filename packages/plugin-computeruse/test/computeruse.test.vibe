@@ -11,6 +11,7 @@ import {
   Brain,
   ComputerOperationRefused,
   ComputerUseService,
+  DockerBackend,
   OcrCoordinateGroundingActor,
   QEMUBackend,
   SandboxDriver,
@@ -895,6 +896,15 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       try promise(() => sandboxDriver.start())
       try promise(() => sandboxDriver.mouseClick(10, 20))
       const rpcReq = sandboxOpToRpc({ kind: "mouse_click", x: 10, y: 20 })
+      let dockerSent = 0
+      const unstartedDocker = new DockerBackend({
+        transport: { send: async () => { dockerSent += 1; return { ok: true } } },
+      })
+      const unstartedInvoke = try exit(promise(() => unstartedDocker.invoke({ kind: "run_command", command: "id" })))
+      try Effect.try(() => {
+        assert.strictEqual(Exit.isFailure(unstartedInvoke), true)
+        assert.strictEqual(dockerSent, 0)
+      })
 
       const capsProv = try promise(() => computerCapabilitiesProvider.get(runtime, makeMessage(""), {} as State))
       const stateProv = try promise(() => computerStateProvider.get(runtime, makeMessage(""), {} as State))
