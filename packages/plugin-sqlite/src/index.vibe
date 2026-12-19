@@ -44,7 +44,7 @@ module node {
 
   export function sqliteVersion(database: DatabaseSync): number {
     const row = database.prepare("PRAGMA user_version").get()
-    if (typeof row?.user_version !== "number" || !Number.isSafeInteger(row.user_version)) throw new Error("Invalid SQLite schema version")
+    if (typeof row?.user_version !== "number" || !Number.isSafeInteger(row.user_version) || row.user_version < 0) throw new Error("Invalid SQLite schema version")
     return row.user_version
   }
 
