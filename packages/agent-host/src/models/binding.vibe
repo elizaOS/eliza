@@ -89,6 +89,7 @@ effect function held() {
 }
 
 export effect function openModelBinding() {
+  const clock = try Clock.Clock
   const models = try held()
   let key: HeldCredential = noKey
 
@@ -151,7 +152,7 @@ export effect function openModelBinding() {
     routes,
     // Never hand out a key past its expiry; callers send this as a bearer
     // credential, and an expired secret should not leave the process.
-    credential: () => key.expiresAt !== undefined && key.expiresAt <= Date.now() ? noKey.value : key.value,
+    credential: () => key.expiresAt !== undefined && key.expiresAt <= clock.currentTimeMillisUnsafe() ? noKey.value : key.value,
     startCall: effect (handler: ModelHandler, now: number) => {
       const next = models.send({ type: "startCall", handler, now }) catch effect (rejected) => {
         const state = rejected.state
