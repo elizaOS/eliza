@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { Effect, Stream } from "effect"
+import { boundedWorkspaceReply } from "../src/api.vibe"
+
+it("boundedWorkspaceReply refuses a reply past the cap and returns a small one whole", async () => {
+  const small = await Effect.runPromise(boundedWorkspaceReply({ stream: Stream.make(new TextEncoder().encode('{"ok":true}')) }, false))
+  assert.deepStrictEqual(small, { ok: true })
+  const text = await Effect.runPromise(boundedWorkspaceReply({ stream: Stream.make(new TextEncoder().encode("plain")) }, true))
+  assert.strictEqual(text, "plain")
+  const oversized = await Effect.runPromise(Effect.result(boundedWorkspaceReply({ stream: Stream.make(new Uint8Array(16_777_217)) }, false)))
+  assert.strictEqual(oversized._tag, "Failure")
+})

@@ -18,6 +18,23 @@ import { DEFAULT_GOOGLE_API_ENDPOINTS, type GoogleApiEndpoints } from "./store.v
 
 export error WorkspaceAccessRefused { accountId: string }
 export error GoogleWorkspaceFailure { source: string; status: number }
+
+const WORKSPACE_REPLY_MAX_BYTES = 16_777_216
+
+export effect function boundedWorkspaceReply(response: { readonly stream: Stream.Stream<Uint8Array, unknown> }, expectText: boolean): unknown!unknown {
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for try (const chunk of response.stream) {
+    size += chunk.length
+    if (size > WORKSPACE_REPLY_MAX_BYTES) break
+    chunks.push(chunk)
+  }
+  if (size > WORKSPACE_REPLY_MAX_BYTES) throw new Error("workspace reply too large")
+  const bytes = new Uint8Array(size)
+  chunks.reduce((offset, chunk) => { bytes.set(chunk, offset); return offset + chunk.length }, 0)
+  const text = new TextDecoder().decode(bytes)
+  return expectText ? text : JSON.parse(text) as unknown
+}
 export error RecipientRefused { decision: "NoAddress" | "AddressConflict" }
 export error ChatDeliveryRefused { reason: string }
 
@@ -85,9 +102,7 @@ effect function authorizedWorkspaceRequest(
   }
   const data = response.status === 204
     ? { deleted: true }
-    : expectText === true
-      ? (response.text catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
-      : (response.json catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
+    : (boundedWorkspaceReply(response, expectText === true) catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
   try verifyCredential(principal, permissions)
   return data
 }
