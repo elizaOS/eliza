@@ -188,6 +188,13 @@ const editTargets = {
   "link-clip": { kind: "link", key: "clips", check: false },
 } as const
 
+effect function boundedAuthoredEdit(next: NoteFormat): NoteFormat!AuthoredEditRefused {
+  if (parseNoteFormat(next) === undefined) {
+    throw new AuthoredEditRefused({ reason: "Authored note edit would exceed the bounded note format; nothing was edited." })
+  }
+  return next
+}
+
 export effect function editAuthoredNoteFormat(format: NoteFormat | undefined, edit: AuthoredNoteEdit): NoteFormat!AuthoredEditRefused {
   if (edit.action === "append") {
     if (format === undefined || format.kind !== "list" || !Array.isArray(format.data.items)) {
@@ -197,7 +204,7 @@ export effect function editAuthoredNoteFormat(format: NoteFormat | undefined, ed
     const next = structuredClone(format)
     const items = next.data.items
     if (Array.isArray(items)) items.push({ t: edit.text, done: false })
-    return next
+    return try boundedAuthoredEdit(next)
   }
   if (edit.action === "remove") {
     if (format === undefined || format.kind !== "list" || !Array.isArray(format.data.items)) {
@@ -231,7 +238,7 @@ export effect function editAuthoredNoteFormat(format: NoteFormat | undefined, ed
     if (edit.text !== undefined) item.t = edit.text
     if (edit.done !== undefined) item.done = edit.done
   }
-  return next
+  return try boundedAuthoredEdit(next)
 }
 
 function checklist(rows: readonly AuthoredNotePart[]): string {
