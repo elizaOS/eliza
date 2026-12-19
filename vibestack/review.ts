@@ -313,7 +313,12 @@ const readLock = (root: string, file: string, locks: Map<string, Lock>): Lock =>
 };
 
 /** The ledger key an item to reconcile is recorded under. */
-export const pendingKey = (p: Pending) => p.rule?.key ?? (p.story ? storyKey(p.story) : p.where.includes("  ") ? p.where.slice(p.where.indexOf("  ") + 2) : "@document");
+export const pendingKey = (p: Pending) => {
+  if (p.rule) return p.rule.key;
+  if (p.story) return storyKey(p.story);
+  const key = p.where.slice(p.where.lastIndexOf("  ") + 2);
+  return p.where.includes("  ") && key ? key : "@document";
+};
 
 export function citationLookup(root: string, precomputed?: readonly Citation[], bindings: readonly Citation[] = []) {
   let byRule: Map<string, string[]> | undefined;
