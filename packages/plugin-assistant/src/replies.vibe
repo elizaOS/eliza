@@ -73,9 +73,20 @@ interface ReceiptFacts {
   readonly at: number
 }
 
+function keyMark(key: string | null): string {
+  if (key === null) return "nokey"
+  let hash = 0x811c9dc5
+  for (let index = 0; index < key.length; index += 1) {
+    hash ^= key.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return `key${(hash >>> 0).toString(16)}`
+}
+
 function base({ operation, kind, id, key, at }: ReceiptFacts, replayed: boolean, outcome: string) {
+  const segment = (value: string) => `${value.length}:${value}`
   return {
-    receiptId: `personal-assistant:${operation}:${kind}:${id}:${outcome}:${at}`, operation, resource: { kind, id }, artifacts: [],
+    receiptId: `personal-assistant:${segment(operation)}:${segment(kind)}:${segment(id)}:${outcome}:${at}:${keyMark(key)}`, operation, resource: { kind, id }, artifacts: [],
     idempotency: { key, replayed }, observedAt: new Date(at).toISOString(),
   }
 }
