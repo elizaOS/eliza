@@ -1,5 +1,5 @@
 // spec/openai/index.md, "Confidential and capability requirements are routing constraints"; spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for"
-import { logger, processEnv, type IAgentRuntime } from "@elizaos/core"
+import { logger, normalizeTextSettingValue, processEnv, type IAgentRuntime } from "@elizaos/core"
 import { cerebrasApiKey, credentialMayAuthorizeOrigin, evoLinkApiKey, instances, openAiApiKey, openAiBaseUrlAllowedForProvider, openAiEmbeddingApiKey, openAiImageDescriptionApiKey, openAiModelId, openRouterApiKey, Schemas, type OpenAiProviderMode, type SecretOpenAiKey } from "../gen/openai.effect.vibe"
 
 export const DEFAULT_CEREBRAS_TEXT_MODEL = "qwen-3.8-27b"
@@ -50,8 +50,7 @@ function readProcessEnv(key: string): string | undefined {
 }
 
 function normalizeEndpointSetting(value: string | undefined): string | undefined {
-  const normalized = value?.trim()
-  return normalized ? normalized : undefined
+  return normalizeTextSettingValue(value)
 }
 
 export function getSetting(runtime: IAgentRuntime, key: string, defaultValue?: string): string | undefined {
@@ -63,8 +62,7 @@ export function getSetting(runtime: IAgentRuntime, key: string, defaultValue?: s
 }
 
 export function getTrimmedSetting(runtime: IAgentRuntime, key: string): string {
-  const value = getSetting(runtime, key)
-  return value === undefined ? "" : value.trim()
+  return normalizeTextSettingValue(getSetting(runtime, key)) ?? ""
 }
 
 export function hasNonEmptySetting(runtime: IAgentRuntime, key: string): boolean {
@@ -87,7 +85,7 @@ export function getBooleanSetting(runtime: IAgentRuntime, key: string, defaultVa
 }
 
 function compatibleProvider(value: string | undefined): "openai" | "cerebras" | "evolink" | undefined {
-  const provider = value?.trim().toLowerCase()
+  const provider = normalizeTextSettingValue(value)?.toLowerCase()
   return provider === "openai" || provider === "cerebras" || provider === "evolink"
     ? provider
     : undefined
@@ -416,7 +414,7 @@ export function getResearchTimeout(runtime: IAgentRuntime): number {
 export function shouldEnable(env: Record<string, string | undefined>): boolean {
   return AUTO_ENABLE_ENV_KEYS.some((key) => {
     const value = env[key]
-    return typeof value === "string" && value.trim() !== ""
+    return normalizeTextSettingValue(value) !== undefined
   })
 }
 

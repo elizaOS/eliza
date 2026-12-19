@@ -1,6 +1,7 @@
 // spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import {
   logger,
+  normalizeTextSettingValue,
   rawEnv,
   resolveSetting,
   VECTOR_DIMS,
@@ -103,8 +104,7 @@ export function getBooleanSetting(
 }
 
 function nonEmptySetting(runtime: IAgentRuntime, key: string): string | undefined {
-  const value = getSetting(runtime, key)?.trim()
-  return value && value.length > 0 ? value : undefined
+  return normalizeTextSettingValue(getSetting(runtime, key))
 }
 
 export function getEmbeddingBaseURL(runtime: IAgentRuntime): string | undefined {
@@ -132,8 +132,7 @@ export function getEmbeddingFallbackModel(runtime: IAgentRuntime): string {
 }
 
 export function hasExplicitDimensions(runtime: IAgentRuntime): boolean {
-  const value = getSetting(runtime, "EMBEDDING_DIMENSIONS")
-  return typeof value === "string" && value.trim().length > 0
+  return normalizeTextSettingValue(getSetting(runtime, "EMBEDDING_DIMENSIONS")) !== undefined
 }
 
 export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): VectorDimension!EmbeddingProviderFailed {
@@ -146,10 +145,8 @@ export effect function resolveEmbeddingDimension(runtime: IAgentRuntime): Vector
 }
 
 export function shouldEnable(ctx: PluginAutoEnableContext): boolean {
-  const hasBaseUrl = typeof ctx.env.EMBEDDING_BASE_URL === "string"
-    && ctx.env.EMBEDDING_BASE_URL.trim() !== ""
-  const hasApiKey = typeof ctx.env.EMBEDDING_API_KEY === "string"
-    && ctx.env.EMBEDDING_API_KEY.trim() !== ""
+  const hasBaseUrl = normalizeTextSettingValue(ctx.env.EMBEDDING_BASE_URL) !== undefined
+  const hasApiKey = normalizeTextSettingValue(ctx.env.EMBEDDING_API_KEY) !== undefined
   return autoEnableEmbedding(hasBaseUrl, hasApiKey)
 }
 
@@ -162,11 +159,11 @@ export function hasEmbeddingConfig(runtime: IAgentRuntime): boolean {
 
 export function readInitialPluginConfig(): Record<string, string | null> {
   return {
-    EMBEDDING_BASE_URL: rawEnv("EMBEDDING_BASE_URL") ?? null,
-    EMBEDDING_MODEL: rawEnv("EMBEDDING_MODEL") ?? null,
-    EMBEDDING_FALLBACK_BASE_URL: rawEnv("EMBEDDING_FALLBACK_BASE_URL") ?? null,
-    EMBEDDING_FALLBACK_MODEL: rawEnv("EMBEDDING_FALLBACK_MODEL") ?? null,
-    EMBEDDING_DIMENSIONS: rawEnv("EMBEDDING_DIMENSIONS") ?? null,
+    EMBEDDING_BASE_URL: normalizeTextSettingValue(rawEnv("EMBEDDING_BASE_URL")) ?? null,
+    EMBEDDING_MODEL: normalizeTextSettingValue(rawEnv("EMBEDDING_MODEL")) ?? null,
+    EMBEDDING_FALLBACK_BASE_URL: normalizeTextSettingValue(rawEnv("EMBEDDING_FALLBACK_BASE_URL")) ?? null,
+    EMBEDDING_FALLBACK_MODEL: normalizeTextSettingValue(rawEnv("EMBEDDING_FALLBACK_MODEL")) ?? null,
+    EMBEDDING_DIMENSIONS: normalizeTextSettingValue(rawEnv("EMBEDDING_DIMENSIONS")) ?? null,
   }
 }
 
@@ -174,7 +171,7 @@ export function logResolvedConfig(runtime: IAgentRuntime): void {
   const baseURL = getEmbeddingBaseURL(runtime)
   const fallbackBaseURL = getEmbeddingFallbackBaseURL(runtime)
   const model = getEmbeddingModel(runtime)
-  const dimensions = getSetting(runtime, "EMBEDDING_DIMENSIONS")?.trim() || String(DEFAULT_EMBEDDING_DIMENSIONS)
+  const dimensions = normalizeTextSettingValue(getSetting(runtime, "EMBEDDING_DIMENSIONS")) ?? String(DEFAULT_EMBEDDING_DIMENSIONS)
   logger.info(
     `[Embeddings] model=${model} dimensions=${dimensions} endpoint=${baseURL ?? "(unset)"} fallback=${fallbackBaseURL ?? "(unset)"}`,
   )

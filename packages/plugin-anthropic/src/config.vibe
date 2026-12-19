@@ -2,6 +2,7 @@
 import {
   ElizaError,
   logger,
+  normalizeTextSettingValue,
   processEnv,
   readSecretSetting,
   thrown,
@@ -43,7 +44,7 @@ export const DEFAULT_LARGE_MODEL = "claude-opus-4-8"
 export const DEFAULT_BASE_URL = "https://api.anthropic.com/v1"
 
 effect function createModelNameEffect(name: string): ModelName!ElizaError {
-  const trimmed = name.trim()
+  const trimmed = normalizeTextSettingValue(name) ?? ""
   if (trimmed.length === 0) {
     throw new ElizaError("Model name cannot be empty", { code: "ANTHROPIC_INVALID_MODEL_NAME" })
   }
@@ -53,14 +54,14 @@ effect function createModelNameEffect(name: string): ModelName!ElizaError {
 export const createModelName = thrown(createModelNameEffect)
 
 function envValue(key: string): string | undefined {
-  const raw = processEnv()[key]
-  return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined
+  return normalizeTextSettingValue(processEnv()[key])
 }
 
 function getRawSetting(runtime: IAgentRuntime, key: string): string | undefined {
   const runtimeValue = runtime.getSetting(key)
-  if (typeof runtimeValue === "string" && runtimeValue.trim().length > 0) {
-    return runtimeValue.trim()
+  const normalizedRuntime = normalizeTextSettingValue(runtimeValue)
+  if (normalizedRuntime !== undefined) {
+    return normalizedRuntime
   }
   if (typeof runtimeValue === "number" && Number.isFinite(runtimeValue)) {
     return String(runtimeValue)
@@ -71,8 +72,8 @@ function getRawSetting(runtime: IAgentRuntime, key: string): string | undefined 
 export function shouldEnable(ctx: Pick<PluginAutoEnableContext, "env">): boolean {
   const env = ctx.env
   return Boolean(
-    (typeof env.ANTHROPIC_API_KEY === "string" && env.ANTHROPIC_API_KEY.trim() !== "")
-      || (typeof env.CLAUDE_API_KEY === "string" && env.CLAUDE_API_KEY.trim() !== ""),
+    (normalizeTextSettingValue(env.ANTHROPIC_API_KEY) !== undefined)
+      || (normalizeTextSettingValue(env.CLAUDE_API_KEY) !== undefined),
   )
 }
 
@@ -85,7 +86,7 @@ export function anthropicApiKeyFrom(text: string): AnthropicApiKey | undefined {
 }
 
 export function resolveAnthropicBaseURL(readSetting: EndpointSettingReader): string {
-  return readSetting("ANTHROPIC_BASE_URL")?.trim() || DEFAULT_BASE_URL
+  return normalizeTextSettingValue(readSetting("ANTHROPIC_BASE_URL")) ?? DEFAULT_BASE_URL
 }
 
 export function getBaseURL(runtime: IAgentRuntime): string {
@@ -172,10 +173,8 @@ export function getImageModel(runtime: IAgentRuntime): ModelName {
 }
 
 export function resolveRequestedModelName(params: GenerateTextParams, fallback: ModelName): ModelName {
-  const requested = params.model
-  return typeof requested === "string" && requested.trim().length > 0
-    ? (requested.trim() as ModelName)
-    : fallback
+  const requested = normalizeTextSettingValue(params.model)
+  return requested !== undefined ? (requested as ModelName) : fallback
 }
 
 function isAnthropicEffortLevel(value: string): value is AnthropicEffortLevel {
@@ -299,8 +298,9 @@ export function supportsExtendedEffort(modelName: string): boolean {
 export function isTemperatureLockedModel(runtime: IAgentRuntime, modelName: string): boolean {
   const raw = getRawSetting(runtime, "ANTHROPIC_TEMPERATURE_LOCKED_MODELS")
   if (!raw) return false
-  const target = modelName.trim().toLowerCase()
-  return target !== "" && raw.split(",").some((entry) => entry.trim().toLowerCase() === target)
+  const target = normalizeTextSettingValue(modelName)?.toLowerCase()
+  return target !== undefined
+    && raw.split(",").some((entry) => normalizeTextSettingValue(entry)?.toLowerCase() === target)
 }
 
 const modelsWith128kOutput = new Set([
