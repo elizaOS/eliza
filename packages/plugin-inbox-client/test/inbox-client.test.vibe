@@ -129,6 +129,24 @@ it.effect(`Read ahead one page at a time, clear pending on error, and respect TT
   assert.equal(try ahead.take("k2", "c2"), "recovered")
 })
 
+it.effect(`Preparing a kept page again cancels another speculative read (${story.display})`, effect () => {
+  const ahead = try mailReadAhead<string, string>()
+  try ahead.prepare("k1", "c1", effect {
+    return "page-1"
+  })
+  try Effect.yieldNow
+  const gate = try Deferred.make<string>()
+  try ahead.prepare("k2", "c2", Deferred.await(gate))
+  try Effect.yieldNow
+  try ahead.prepare("k1", "c1", effect {
+    return "page-1-again"
+  })
+  try Deferred.succeed(gate, "page-2")
+  try Effect.yieldNow
+  assert.isUndefined(try ahead.take("k2", "c2"))
+  assert.equal(try ahead.take("k1", "c1"), "page-1")
+})
+
 it.effect(`Enforce combined outgoing and forwarded attachment bounds and opaque safety (${story.outgoing})`, effect () => {
   const localFiles = Array.from({ length: 6 }, (_, i) => ({ name: `f${i}.txt`, dataBase64: "QUJD" }))
   const forwarded = Array.from({ length: 5 }, (_, i) => ({ name: `orig${i}.pdf`, size: 100 }))
