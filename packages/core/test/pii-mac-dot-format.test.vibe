@@ -1,0 +1,40 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { detectPii } from "../src/index.vibe"
+
+it.effect('detectPii spans a MAC address written with dot separators (spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work")', effect () => {
+  assert.deepStrictEqual(
+    detectPii("mac 0123.4567.89ab end"),
+    [
+      {
+        kind: "mac-address",
+        value: "0123.4567.89ab",
+        start: 4,
+        end: 18,
+      },
+    ],
+  )
+  assert.deepStrictEqual(
+    detectPii("mac 01.23.45.67.89.ab end"),
+    [
+      {
+        kind: "mac-address",
+        value: "01.23.45.67.89.ab",
+        start: 4,
+        end: 21,
+      },
+    ],
+  )
+  assert.deepStrictEqual(
+    detectPii("mac aa:bb:cc:dd:ee:ff end"),
+    [
+      {
+        kind: "mac-address",
+        value: "aa:bb:cc:dd:ee:ff",
+        start: 4,
+        end: 21,
+      },
+    ],
+  )
+  assert.deepStrictEqual(detectPii("version 1.2.3.4.5.6 end"), [])
+})
