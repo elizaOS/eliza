@@ -23,9 +23,23 @@ module pure {
       if (ascii(bytes, at, "fmt ") && size >= 16) {
         format = { encoding: view.getUint16(body, true), channels: view.getUint16(body + 2, true), sampleRate: view.getUint32(body + 4, true), bits: view.getUint16(body + 14, true) }
       } else if (ascii(bytes, at, "data")) {
-        if (format === undefined || format.encoding !== 1 || format.channels !== 1 || format.bits !== 16 || format.sampleRate === 0) return undefined
-        const samples = new Float32Array(Math.floor(size / 2))
-        for (let index = 0; index < samples.length; index++) samples[index] = view.getInt16(body + index * 2, true) / 32768
+        if (format === undefined || format.channels !== 1 || format.sampleRate === 0) return undefined
+        const pcm = format.encoding === 1 && (format.bits === 8 || format.bits === 16 || format.bits === 24 || format.bits === 32)
+        const ieeeFloat = format.encoding === 3 && (format.bits === 32 || format.bits === 64)
+        if (!pcm && !ieeeFloat) return undefined
+        const width = format.bits / 8
+        const samples = new Float32Array(Math.floor(size / width))
+        for (let index = 0; index < samples.length; index++) {
+          const atSample = body + index * width
+          const sample = ieeeFloat
+            ? format.bits === 32 ? view.getFloat32(atSample, true) : view.getFloat64(atSample, true)
+            : format.bits === 8 ? (bytes[atSample]! - 128) / 128
+            : format.bits === 16 ? view.getInt16(atSample, true) / 32768
+            : format.bits === 24 ? ((bytes[atSample]! | (bytes[atSample + 1]! << 8) | (bytes[atSample + 2]! << 16)) << 8 >> 8) / 8388608
+            : view.getInt32(atSample, true) / 2147483648
+          if (!Number.isFinite(sample)) return undefined
+          samples[index] = sample
+        }
         return { sampleRate: format.sampleRate, samples }
       }
       at = body + size + (size % 2)
