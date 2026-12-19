@@ -1,0 +1,7 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeSubscriptionCode } from "../src/billing/grant-code.vibe"
+
+it("No grant code reads shorter than the code itself", () => {
+  assert.strictEqual(normalizeSubscriptionCode("abc"), null)
+  assert.strictEqual(normalizeSubscriptionCode("0123-4567-89ab-cdef"), "0123456789ABCDEF")
+})
