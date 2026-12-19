@@ -1,0 +1,62 @@
+// spec/slack/reviewedSend.md, "Only the revision the owner approved is posted, and only once"
+import { assert, describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { slackDrafts } from "../src/user/drafts.vibe"
+import type { SlackWorkspaces } from "../src/user/workspace.vibe"
+
+const workspaces: SlackWorkspaces = {
+  conversations: () => Effect.die("unused"),
+  conversation: () => Effect.die("unused"),
+  info: () => Effect.die("unused"),
+  recent: () => Effect.die("unused"),
+  allConversations: () => Effect.die("unused"),
+  selectConversation: () => Effect.die("unused"),
+  countSome: () => Effect.die("unused"),
+  noteActivity: () => Effect.void,
+  history: () => Effect.die("unused"),
+  replies: () => Effect.die("unused"),
+  rawSince: () => Effect.die("unused"),
+  ownerInThread: () => Effect.die("unused"),
+  markRead: () => Effect.void,
+  lastRead: () => Effect.die("unused"),
+  users: () => Effect.die("unused"),
+  userName: () => Effect.die("unused"),
+  openDirect: () => Effect.die("unused"),
+  send: () => Effect.succeed({ kind: "sent" as const, ts: "1.000001" }),
+  uploadFile: () => Effect.die("unused"),
+  findPosted: () => Effect.succeed(undefined),
+  edit: () => Effect.void,
+  remove: () => Effect.void,
+  react: () => Effect.void,
+  search: () => Effect.die("unused"),
+  runCommand: () => Effect.die("unused"),
+  forget: () => Effect.void,
+}
+
+const request = (text: string) => ({ accountId: "T1", teamName: "Acme", channel: "C1", destination: "#general", text })
+
+describe("slack draft retention", () => {
+  it("keeps an open draft awaiting review when newer drafts pass the kept cap", async () => {
+    const drafts = slackDrafts(workspaces, () => Effect.void)
+    const first = await Effect.runPromise(drafts.create(request("first awaiting review")))
+    for (let index = 0; index < 50; index += 1) {
+      await Effect.runPromise(drafts.create(request(`later ${index}`)))
+    }
+    const listed = await Effect.runPromise(drafts.list())
+    assert.isTrue(listed.some((draft) => draft.id === first.id && draft.phase === "open"))
+    const approved = await Effect.runPromise(drafts.approve(first.id, first.revision))
+    assert.equal(approved.phase, "sent")
+  })
+
+  it("still evicts settled drafts past the kept cap", async () => {
+    const drafts = slackDrafts(workspaces, () => Effect.void)
+    const settled = await Effect.runPromise(drafts.create(request("declined")))
+    await Effect.runPromise(drafts.decline(settled.id))
+    for (let index = 0; index < 50; index += 1) {
+      await Effect.runPromise(drafts.create(request(`open ${index}`)))
+    }
+    const listed = await Effect.runPromise(drafts.list())
+    assert.equal(listed.length, 50)
+    assert.isFalse(listed.some((draft) => draft.id === settled.id))
+  })
+})
