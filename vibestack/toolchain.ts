@@ -101,12 +101,12 @@ export function cacheCredentials(env: NodeJS.ProcessEnv, args: string[], declare
   const token = credentials.writeToken ?? credentials.boxToken;
   const options = args.slice(0, args.includes("--") ? args.indexOf("--") : args.length);
   const supplied = (name: string) => options.some((arg) => arg === name || arg.startsWith(`${name}=`));
-  let endpoint = env.TURBO_API ?? declared;
+  let endpoint = env.TURBO_API || declared;
   for (const [index, arg] of options.entries()) {
     if (arg === "--api") endpoint = options[index + 1];
     else if (arg.startsWith("--api=")) endpoint = arg.slice("--api=".length);
   }
-  return { ...env, ...token !== undefined && env.TURBO_TOKEN === undefined && !supplied("--token") && endpoint === credentials.apiUrl
+  return { ...env, ...token !== undefined && env.TURBO_TOKEN === undefined && !supplied("--token") && endpoint !== undefined && endpoint.replace(/\/+$/, "") === credentials.apiUrl.replace(/\/+$/, "")
     ? { TURBO_API: credentials.apiUrl, TURBO_TOKEN: token } : {} };
 }
 
