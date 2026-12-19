@@ -749,7 +749,7 @@ export function createDraftStreamController(opts: {
       return enqueue(async () => {
         if (closed) return
         const clipped = truncateWellFormed(toWellFormedUnicode(text), MAX_MESSAGE_LENGTH)
-        if (!clipped || clipped === pendingText) return
+        if (!clipped || (clipped === pendingText && clipped === displayedText)) return
         pendingText = clipped
         const now = Date.now()
         if (!messageId) {
@@ -781,8 +781,12 @@ export function createDraftStreamController(opts: {
         return messageId
       })
     },
-    async cancel(): Promise<void> {
-      closed = true
+    cancel(): Promise<void> {
+      // Queued like update/finalize: an in-flight sendInitial settles first,
+      // and updates enqueued after cancel observe closed and drop.
+      return enqueue(async () => {
+        closed = true
+      })
     },
   }
 }
