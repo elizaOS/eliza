@@ -66,6 +66,8 @@ export function searchOf(folder: Folder, query: string): string {
 }
 
 export function revisionOf(card: MailCard | undefined): number {
-  const history = Number(card?.metadata.historyId ?? "0")
+  const written = card?.metadata.historyId
+  if (written === undefined || !/^(0|[1-9][0-9]*)$/.test(written)) return 0
+  const history = Number(written)
   return Number.isSafeInteger(history) ? history : 0
 }
