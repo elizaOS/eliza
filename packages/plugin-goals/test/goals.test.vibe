@@ -184,6 +184,12 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     const listedResult = try tryPromise(() => goalViewsAction.handler(runtime, ownerMsg, undefined, {
       parameters: { action: "list_goals", filter: "active_goals" },
     }))
+    const uppercaseOwnerResult = try tryPromise(() => goalViewsAction.handler(
+      runtime,
+      messageFrom(ownerId.toUpperCase() as UUID, "list my goals"),
+      undefined,
+      { parameters: { action: "list_goals", filter: "active_goals" } },
+    ))
     const historyResult = try tryPromise(() => goalViewsAction.handler(runtime, ownerMsg, undefined, {
       parameters: { action: "goal_history", goalId: "goal-piano" },
     }))
@@ -232,6 +238,7 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(importedResult.effectReceipts?.[0]?.operation, "goals.import")
       assert.strictEqual(duplicateResult.success, false)
       assert.strictEqual(listedResult.success, true)
+      assert.strictEqual(uppercaseOwnerResult.success, true)
       assert.ok(listedResult.text?.includes("Practice piano"))
       assert.strictEqual(historyResult.success, true)
       assert.ok(historyResult.text?.includes("Practiced etude"))
