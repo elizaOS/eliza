@@ -217,3 +217,40 @@ it.effect('A stale session handle cannot disconnect its successor (spec/nativeGa
     })
   }
 })
+
+it.effect('Disconnect leaves a native session this handle does not own untouched when connection info disagrees or fails (spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies")', effect () => {
+  const { port, hijackSession, getDisconnects } = makeFakeGatewayPort()
+  provide gatewayMachine() {
+    let hijackedPhase = ""
+    let disconnectsAfterHijack = -1
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port)
+      hijackSession("wss://gw-b.local", "sess-other")
+      const state = try session.disconnect()
+      hijackedPhase = state.phase
+      disconnectsAfterHijack = getDisconnects()
+    })
+    let failedInfoPhase = ""
+    let disconnectsAfterFailedInfo = -1
+    const originalInfo = port.getConnectionInfo
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw-c.local" }, port)
+      port.getConnectionInfo = async () => { throw new Error("native unavailable") }
+      const state = try session.disconnect()
+      failedInfoPhase = state.phase
+      disconnectsAfterFailedInfo = getDisconnects()
+      port.getConnectionInfo = originalInfo
+    })
+    try equal({
+      hijackedPhase,
+      disconnectsAfterHijack,
+      failedInfoPhase,
+      disconnectsAfterFailedInfo,
+    }, {
+      hijackedPhase: "NoGateway",
+      disconnectsAfterHijack: 0,
+      failedInfoPhase: "NoGateway",
+      disconnectsAfterFailedInfo: 0,
+    })
+  }
+})
