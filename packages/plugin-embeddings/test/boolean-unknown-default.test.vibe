@@ -1,0 +1,29 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"
+import { assert, it } from "@effect/vitest"
+import { getBooleanSetting } from "../src/index.vibe"
+
+module node {
+  import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeRuntime(settings: Record<string, string>): IAgentRuntime {
+    return new AgentRuntime({ enableAutonomy: false, logLevel: "fatal", character: { name: "Agent", bio: [] }, settings })
+  }
+}
+import { makeRuntime } from node
+
+it("Keep the default for a boolean setting spelled neither true nor false (spec/embeddings/index.md, \"An endpoint attempt uses the configured representation and count\")", () => {
+  const typo = makeRuntime({ FEATURE_FLAG: "treu" })
+  assert.strictEqual(getBooleanSetting(typo, "FEATURE_FLAG", true), true)
+  assert.strictEqual(getBooleanSetting(typo, "FEATURE_FLAG", false), false)
+  const blank = makeRuntime({ FEATURE_FLAG: "  " })
+  assert.strictEqual(getBooleanSetting(blank, "FEATURE_FLAG", true), true)
+  for (const spelled of ["false", "0", "no", "off", " OFF "]) {
+    assert.strictEqual(getBooleanSetting(makeRuntime({ FEATURE_FLAG: spelled }), "FEATURE_FLAG", true), false)
+  }
+  for (const spelled of ["true", "1", "yes", "on", " YES "]) {
+    assert.strictEqual(getBooleanSetting(makeRuntime({ FEATURE_FLAG: spelled }), "FEATURE_FLAG", false), true)
+  }
+  assert.strictEqual(getBooleanSetting(makeRuntime({}), "FEATURE_FLAG", true), true)
+  assert.strictEqual(getBooleanSetting(makeRuntime({}), "FEATURE_FLAG", false), false)
+})
