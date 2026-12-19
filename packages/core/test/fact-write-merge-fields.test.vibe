@@ -1,0 +1,68 @@
+// spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"
+import { assert, it } from "@effect/vitest"
+import { mergeStrongerFactMetadata } from "../src/runtime/fact-write-dedupe.vibe"
+import { stringToUuid, type Memory } from "../src/index.vibe"
+
+const fact = (metadata: Record<string, unknown>): Memory => ({
+  id: stringToUuid("fact-write-merge-fields-test"),
+  entityId: stringToUuid("fact-write-merge-fields-entity"),
+  roomId: stringToUuid("fact-write-merge-fields-room"),
+  content: { text: "The locker code is 42" },
+  metadata: { type: "custom", ...metadata } as Memory["metadata"],
+})
+
+it('A merge keeps every stronger field a contribution carries (spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact")', () => {
+  const merged = mergeStrongerFactMetadata(
+    fact({
+      confidence: Number.NaN,
+      kind: "  ",
+      verificationStatus: "self_reported",
+      keywords: [" locker "],
+      lastReinforced: "2026-12-01T00:00:00.000Z",
+    }),
+    fact({
+      confidence: 0.8,
+      kind: "preference",
+      category: "schedule_context",
+      verificationStatus: "confirmed",
+      keywords: ["locker", " gym "],
+      lastReinforced: "2026-12-19T00:00:00.000Z",
+    }),
+  ) as Record<string, unknown> | null
+  assert.deepStrictEqual(
+    merged && {
+      confidence: merged.confidence,
+      kind: merged.kind,
+      category: merged.category,
+      verificationStatus: merged.verificationStatus,
+      keywords: merged.keywords,
+      lastReinforced: merged.lastReinforced,
+    },
+    {
+      confidence: 0.8,
+      kind: "preference",
+      category: "schedule_context",
+      verificationStatus: "confirmed",
+      keywords: ["locker", "gym"],
+      lastReinforced: "2026-12-19T00:00:00.000Z",
+    },
+  )
+})
+
+it('A merge reads evidence ids as written, without padding or blanks (spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact")', () => {
+  const merged = mergeStrongerFactMetadata(
+    fact({ extractionEvidenceIds: [" ev-a ", ""] }),
+    fact({ extractionEvidenceIds: ["ev-a", " ev-b "] }),
+  ) as Record<string, unknown> | null
+  assert.deepStrictEqual(merged?.extractionEvidenceIds, ["ev-a", "ev-b"])
+})
+
+it('A merge never downgrades a confirmed, confident fact (spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact")', () => {
+  assert.strictEqual(
+    mergeStrongerFactMetadata(
+      fact({ confidence: 0.9, verificationStatus: "confirmed" }),
+      fact({ confidence: 0.4, verificationStatus: "self_reported" }),
+    ),
+    null,
+  )
+})

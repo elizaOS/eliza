@@ -18,10 +18,19 @@ export effect function findEquivalentFact(
     textContains: key,
     unique: false,
   }))
+  const scopeOf = (row: Memory): string | null => {
+    const scope = (row.metadata as { scope?: unknown } | undefined)?.scope
+    return typeof scope === "string" && scope.trim() ? scope.trim() : null
+  }
+  const knownMismatch = (left: string | null | undefined, right: string | null | undefined): boolean =>
+    left != null && right != null && left !== right
   for (const candidate of existing) {
     if (!isActiveMemoryEvidence(candidate)) continue
     if (!candidate.id || candidate.id === memory.id) continue
     if ((candidate.entityId ?? null) !== (memory.entityId ?? null)) continue
+    if (knownMismatch(candidate.agentId, memory.agentId)) continue
+    if (knownMismatch(candidate.worldId, memory.worldId)) continue
+    if (knownMismatch(scopeOf(candidate), scopeOf(memory))) continue
     if (candidate.content.text?.trim() === key) return candidate
   }
   return null
@@ -47,18 +56,16 @@ export function mergeStrongerFactMetadata(
     const keptEvidence = Array.isArray(keptMetadata?.extractionEvidenceIds)
       ? keptMetadata.extractionEvidenceIds
       : []
-    const keptIds = [
+    const normalizeIds = (ids: readonly unknown[]): string[] => [
       ...new Set(
-        keptEvidence.filter((id): id is string => typeof id === "string"),
+        ids
+          .filter((id): id is string => typeof id === "string")
+          .map((id) => id.trim())
+          .filter(Boolean),
       ),
     ]
-    const evidenceIds = [
-      ...new Set(
-        [...keptIds, ...incomingEvidence].filter(
-          (id): id is string => typeof id === "string",
-        ),
-      ),
-    ]
+    const keptIds = normalizeIds(keptEvidence)
+    const evidenceIds = normalizeIds([...keptIds, ...incomingEvidence])
     if (evidenceIds.length !== keptIds.length) {
       upgrades.extractionEvidenceIds = evidenceIds
     }
@@ -95,17 +102,44 @@ export function mergeStrongerFactMetadata(
       : ({ ...existing.metadata, ...upgrades } as MemoryMetadata)
   }
 
+  const keptConfidence = typeof kept.confidence === "number" && Number.isFinite(kept.confidence)
+    ? kept.confidence
+    : undefined
   if (
     typeof next.confidence === "number"
     && Number.isFinite(next.confidence)
-    && (typeof kept.confidence !== "number" || next.confidence > kept.confidence)
+    && (keptConfidence === undefined || next.confidence > keptConfidence)
   ) {
     upgrades.confidence = next.confidence
   }
-  if (next.kind && !kept.kind) {
+  const blank = (value: unknown): boolean => typeof value !== "string" || value.trim() === ""
+  if (!blank(next.kind) && blank(kept.kind) && next.kind) {
     upgrades.kind = next.kind
   }
-  for (const field of ["validAt", "lastConfirmedAt"] as const) {
+  if (!blank(next.category) && blank(kept.category) && next.category) {
+    upgrades.category = next.category
+  }
+  const verificationRank = (value: unknown): number =>
+    value === "confirmed" || value === "contradicted" ? 2 : value === "self_reported" ? 1 : 0
+  if (next.verificationStatus && verificationRank(next.verificationStatus) > verificationRank(kept.verificationStatus)) {
+    upgrades.verificationStatus = next.verificationStatus
+  }
+  if (Array.isArray(next.keywords)) {
+    const normalizeKeywords = (keywords: readonly unknown[]): string[] => [
+      ...new Set(
+        keywords
+          .filter((keyword): keyword is string => typeof keyword === "string")
+          .map((keyword) => keyword.trim())
+          .filter(Boolean),
+      ),
+    ]
+    const keptKeywords = normalizeKeywords(Array.isArray(kept.keywords) ? kept.keywords : [])
+    const keywords = normalizeKeywords([...keptKeywords, ...next.keywords])
+    if (keywords.length !== keptKeywords.length) {
+      upgrades.keywords = keywords
+    }
+  }
+  for (const field of ["validAt", "lastConfirmedAt", "lastReinforced"] as const) {
     const incomingAt = Date.parse(next[field] ?? "")
     if (Number.isNaN(incomingAt)) continue
     const keptAt = Date.parse(kept[field] ?? "")
