@@ -48,7 +48,7 @@ export function registerTelegramAccountConnector(runtime: IAgentRuntime, account
     contexts: [telegramContext.id],
     listRooms: async () => {
       const page = await runPromise(account.chats({ filter: "all", folderId: 0, query: "", cursor: "", limit: maxReadLimit }))
-      return page.chats.map(targetOf)
+      return [...new Map(page.chats.map((chat) => [chat.chat, chat] as const)).values()].map(targetOf)
     },
     resolveTargets: async (query) => {
       const found = await runPromise(effect { return findChat(account, query.trim()) catch () => ({ kind: "none" as const }) })
