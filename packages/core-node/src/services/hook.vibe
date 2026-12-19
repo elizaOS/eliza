@@ -55,9 +55,16 @@ module node {
 }
 import { currentPlatform, hasBinary } from node
 
-effect function runHooks(registrations: readonly HookRegistration[], payload: EventPayload) {
+export effect function runHooks(
+  registrations: readonly HookRegistration[],
+  payload: EventPayload,
+  onError?: (registration: HookRegistration, error: unknown) => void,
+) {
   for (const registration of registrations) {
-    try foreign(() => registration.handler(payload))
+    // Isolate each handler: one throwing hook must not skip the hooks
+    // registered after it for the same event, and report the failure so
+    // a permanently broken hook stays visible.
+    foreign(() => registration.handler(payload)) catch (error) => onError?.(registration, error)
   }
 }
 
@@ -137,7 +144,11 @@ export class HookService extends Service implements IHookService {
     eventType: EventType,
     payload: EventPayload,
   ): Promise<void> {
-    return runDetached(suspend(() => runHooks(this.eligibleHooks(eventType), payload)))
+    return runDetached(suspend(() => runHooks(this.eligibleHooks(eventType), payload, (registration, error) =>
+      this.runtime.logger.error(
+        { src: "hook-service", hookId: registration.id, hookName: registration.metadata.name, error },
+        `Hook handler failed: ${registration.metadata.name}`,
+      ))))
   }
 
   private eligibleHooks(eventType: EventType): HookRegistration[] {
