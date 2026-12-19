@@ -4,7 +4,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices"
 import { NotificationService, type ActionResult, type AgentNotification, type IAgentRuntime, type Memory, type NotificationInput } from "@elizaos/core"
 import type { ModuleContext } from "@elizaos/agent-host"
 import { cities, cityById, cityForZone, clockClient, deviceAlerts, findCity, searchCities, type ClockClient, type ClockFailure } from "@elizaos/plugin-clock-client"
-import { clockAlarmActionName, clockContextProviderName, clockModuleWith, clockTimerActionName, clockWorldActionName } from "../src/index.vibe"
+import { clockAlarmActionName, clockContextProviderName, clockModuleWith, clockTimerActionName, clockWorldActionName, openClockKeeper } from "../src/index.vibe"
 
 module host {
   import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
@@ -464,4 +464,30 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   const again = await startAgent(dir)
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
+})
+
+it("A burst of Clock changes coalesces into one pending wake instead of queueing a settle per change (spec/clock/alarms.md, \"The agent wakes when an alarm comes due, when a ring times out, and when a held deletion's Undo window ends\")", async () => {
+  const dir = scratch()
+  let moments = 0
+  const keeper = await runPromise(Effect.provide(openClockKeeper({
+    directory: `${dir}/clock`,
+    now: Effect.sync(() => { moments += 1; return morning }),
+    zone: () => "UTC",
+    notices: { post: () => Effect.void, withdraw: () => Effect.void },
+  }), NodeServices.layer))
+  try {
+    moments = 0
+    const changes = 50
+    for (let i = 0; i < changes; i += 1) {
+      await runPromise(keeper.world(i % 2 === 0 ? { type: "addCity", cityId: 1 } : { type: "removeCity", cityId: 1 }))
+    }
+    await runPromise(sleep("300 millis"))
+    // Each change reads the moment once; the waker must not then settle once per
+    // queued poke (that was ~2 extra moment reads per change).
+    assert.isBelow(moments, changes + 20)
+    assert.deepStrictEqual((await runPromise(keeper.snapshot())).world.cities, [])
+  } finally {
+    await runPromise(keeper.close())
+    forget(dir)
+  }
 })
