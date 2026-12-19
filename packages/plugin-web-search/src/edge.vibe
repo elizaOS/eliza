@@ -127,13 +127,16 @@ module node {
           break
         }
         if (Array.isArray(value)) {
-          for (const item of value) pending.push(item)
+          const room = MAX_PROVIDER_JSON_NODES + 1 - visited - pending.length
+          if (room > 0) pending.push(...value.slice(-room))
           continue
         }
         if (!value || typeof value !== "object") continue
         const record = value as Record<string, unknown>
         const recordUrls = new Set<string>()
         const scalarRecord: Record<string, unknown> = {}
+        const childObjects: unknown[] = []
+        const childRoom = MAX_PROVIDER_JSON_NODES + 1 - visited - pending.length
         let recordContainsUnsafeUrl = false
         for (const [key, item] of Object.entries(record)) {
           if (SOURCE_URL_KEYS.has(key)) {
@@ -157,7 +160,10 @@ module node {
               recordContainsUnsafeUrl = true
             }
           } else if (item && typeof item === "object") {
-            pending.push(item)
+            if (childRoom > 0) {
+              childObjects.push(item)
+              if (childObjects.length > 2 * childRoom) childObjects.splice(0, childObjects.length - childRoom)
+            }
           } else {
             scalarRecord[key] = item
             if (typeof item === "string" && containsUnsafeHttpUrl(item)) {
@@ -165,6 +171,7 @@ module node {
             }
           }
         }
+        if (childRoom > 0 && childObjects.length > 0) pending.push(...childObjects.slice(-childRoom))
         for (const url of recordUrls) sourceUrls.add(url)
         if (recordUrls.size === 1 && !recordContainsUnsafeUrl) {
           const [recordUrl] = recordUrls
