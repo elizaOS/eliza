@@ -438,6 +438,11 @@ export interface GuildManagementExecutionResult {
   readonly error?: string
 }
 
+export function boundedTimeoutSeconds(durationSeconds: number | undefined): number {
+  const requested = durationSeconds === undefined || Number.isNaN(durationSeconds) ? 300 : durationSeconds
+  return Math.max(10, Math.min(requested, 28 * 86400))
+}
+
 export async function executeGuildManagement(
   backend: ManageableGuildBackend,
   input: GuildManagementExecutionInput,
@@ -561,7 +566,7 @@ export async function executeGuildManagement(
     }
     case "timeout": {
       if (!input.memberId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "memberId is required.", error: "DISCORD_MISSING_MEMBER_ID" }
-      const secs = Math.max(10, Math.min(input.durationSeconds ?? 300, 28 * 86400))
+      const secs = boundedTimeoutSeconds(input.durationSeconds)
       await backend.timeoutMember(input.memberId, secs, reason)
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Timed out member ${input.memberId} for ${secs}s.` }
     }
