@@ -33,9 +33,11 @@ export const MobileSignals = native
 schema DeviceObservation {
   readonly source: "mobile_device"
   readonly platform: "android" | "ios" | "web"
+  readonly state: "active" | "idle" | "background" | "locked" | "sleeping"
   readonly observedAt: number
   readonly idleState: "active" | "idle" | "locked" | "unknown" | null
   readonly idleTimeSeconds: number | null
+  readonly onBattery: boolean | null
 }
 
 schema HealthSleepSchema {
