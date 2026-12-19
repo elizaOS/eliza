@@ -44,6 +44,92 @@ it.effect("parseJSONObjectFromText skips earlier non-JSON fenced blocks to parse
   })
 })
 
+it.effect("parseJSONObjectFromText repairs missing commas in model JSON (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
+  assert.deepStrictEqual(
+    {
+      unquotedKeys: parseJSONObjectFromText("{a:1 b:2}"),
+      quotedKeys: parseJSONObjectFromText("{\"a\":1 \"b\":2}"),
+      noSpaceQuotedKey: parseJSONObjectFromText("{\"a\":1\"b\":2}"),
+      stringThenKey: parseJSONObjectFromText("{\"a\":\"x\" \"b\":2}"),
+      literalThenKey: parseJSONObjectFromText("{\"a\":true \"b\":null}"),
+      nestedThenKey: parseJSONObjectFromText("{\"a\":{\"x\":1} \"b\":2}"),
+      arrayNumbers: parseJSONObjectFromText("{\"a\":[1 2 3]}"),
+      arrayStrings: parseJSONObjectFromText("{\"a\":[\"x\" \"y\"]}"),
+      arrayLiterals: parseJSONObjectFromText("{\"a\":[true false null]}"),
+      arrayObjects: parseJSONObjectFromText("{\"a\":[{\"x\":1} {\"y\":2}]}"),
+      arrayNegative: parseJSONObjectFromText("{\"a\":[1 -2]}"),
+      arrayJson5Numbers: parseJSONObjectFromText("{\"a\":[.5 0x10 +2]}"),
+      singleQuoted: parseJSONObjectFromText("{'a':1 'b':'y'}"),
+      commentSeparator: parseJSONObjectFromText("{\"a\":1 /*c*/ \"b\":2}"),
+      lineCommentSeparator: parseJSONObjectFromText("{\"a\":1 // note\n \"b\":2}"),
+      literalNamedKeys: parseJSONObjectFromText("{true:1 false:2}"),
+      stringContentPreserved: parseJSONObjectFromText("{\"a\":\"1 \\\"b\\\" 2\" \"c\":3}"),
+      trailingCommaAfterRepair: parseJSONObjectFromText("{\"a\":1 \"b\":2,}"),
+      fencedJson: parseJSONObjectFromText("```json\n{\"a\":1 \"b\":2}\n```"),
+      fencedJson5: parseJSONObjectFromText("```json5\n{a:1 b:2}\n```"),
+      validObject: parseJSONObjectFromText("{\"a\":1,\"b\":2}"),
+      validTrailingComma: parseJSONObjectFromText("{a:1,}"),
+      mergedNumber: parseJSONObjectFromText("{\"a\":1-2}"),
+      mergedLiteral: parseJSONObjectFromText("{\"a\":1true}"),
+      mergedKey: parseJSONObjectFromText("{\"a\":1b:2}"),
+      missingColon: parseJSONObjectFromText("{\"a\" 1}"),
+      missingValue: parseJSONObjectFromText("{\"a\":1 \"b\":}"),
+      missingKeyValue: parseJSONObjectFromText("{\"a\":1 \"b\"}"),
+      doubleComma: parseJSONObjectFromText("{\"a\":1,,\"b\":2}"),
+      semicolonSeparator: parseJSONObjectFromText("{\"a\":1;\"b\":2}"),
+      numberAfterValue: parseJSONObjectFromText("{\"a\":1 2}"),
+      malformedNumber: parseJSONObjectFromText("{\"a\":1e \"b\":2}"),
+      pythonLiteralStillRefused: parseJSONObjectFromText("{\"a\":True \"b\":2}"),
+    },
+    {
+      unquotedKeys: { a: 1, b: 2 },
+      quotedKeys: { a: 1, b: 2 },
+      noSpaceQuotedKey: { a: 1, b: 2 },
+      stringThenKey: { a: "x", b: 2 },
+      literalThenKey: { a: true, b: null },
+      nestedThenKey: { a: { x: 1 }, b: 2 },
+      arrayNumbers: { a: [1, 2, 3] },
+      arrayStrings: { a: ["x", "y"] },
+      arrayLiterals: { a: [true, false, null] },
+      arrayObjects: { a: [{ x: 1 }, { y: 2 }] },
+      arrayNegative: { a: [1, -2] },
+      arrayJson5Numbers: { a: [0.5, 16, 2] },
+      singleQuoted: { a: 1, b: "y" },
+      commentSeparator: { a: 1, b: 2 },
+      lineCommentSeparator: { a: 1, b: 2 },
+      literalNamedKeys: { true: 1, false: 2 },
+      stringContentPreserved: { a: "1 \"b\" 2", c: 3 },
+      trailingCommaAfterRepair: { a: 1, b: 2 },
+      fencedJson: { a: 1, b: 2 },
+      fencedJson5: { a: 1, b: 2 },
+      validObject: { a: 1, b: 2 },
+      validTrailingComma: { a: 1 },
+      mergedNumber: null,
+      mergedLiteral: null,
+      mergedKey: null,
+      missingColon: null,
+      missingValue: null,
+      missingKeyValue: null,
+      doubleComma: null,
+      semicolonSeparator: null,
+      numberAfterValue: null,
+      malformedNumber: null,
+      pythonLiteralStillRefused: null,
+    },
+  )
+
+  assert.deepStrictEqual(
+    {
+      array: extractAndParseJSONObjectFromTextOrThrow("[1 2]"),
+      arrayObjects: extractAndParseJSONObjectFromTextOrThrow("[{a:1} {b:2}]"),
+    },
+    {
+      array: [1, 2],
+      arrayObjects: [{ a: 1 }, { b: 2 }],
+    },
+  )
+})
+
 it.effect("extractAndParseJSONObjectFromTextOrThrow handles triple backticks embedded inside JSON string values (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", effect () => {
   const response = [
     "Here is the payload:",
