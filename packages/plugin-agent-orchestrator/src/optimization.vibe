@@ -28,6 +28,8 @@ export interface StoredOutputArtifact {
   readonly createdAt: number
 }
 
+const MAX_STORED_ARTIFACTS = 256
+const MAX_STORED_ARTIFACT_BYTES = 16 * 1024 * 1024
 const artifactStore = new Map<string, StoredOutputArtifact>()
 
 export function storeOutputArtifact(content: string): StoredOutputArtifact {
@@ -42,9 +44,16 @@ export function storeOutputArtifact(content: string): StoredOutputArtifact {
     createdAt: Date.now(),
   }
   artifactStore.set(ref, record)
-  if (artifactStore.size > 256) {
+  // The count cap alone retains up to 256 full raw outputs of arbitrary
+  // size; also bound total retained bytes, evicting oldest first and
+  // always keeping the artifact just stored so its ref stays readable.
+  let retainedBytes = 0
+  for (const stored of artifactStore.values()) retainedBytes += stored.totalBytes
+  while (artifactStore.size > 1 && (artifactStore.size > MAX_STORED_ARTIFACTS || retainedBytes > MAX_STORED_ARTIFACT_BYTES)) {
     const oldest = artifactStore.keys().next().value
-    if (oldest !== undefined) artifactStore.delete(oldest)
+    if (oldest === undefined) break
+    retainedBytes -= artifactStore.get(oldest)?.totalBytes ?? 0
+    artifactStore.delete(oldest)
   }
   return record
 }
