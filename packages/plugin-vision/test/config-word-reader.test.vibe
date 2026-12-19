@@ -33,6 +33,8 @@ describe("One reader for the words the vision settings are written with", () => 
     assert.strictEqual(readVisionModeWord("disabled"), "VisionOff")
     assert.strictEqual(readVisionModeWord("none"), "VisionOff")
     assert.strictEqual(readVisionModeWord("maybe"), "VisionOff")
+    assert.strictEqual(readVisionModeWord("all"), "VisionOff")
+    assert.strictEqual(readVisionModeWord("ALL"), "VisionOff")
     assert.strictEqual(readVisionModeWord("camera2"), "VisionOff")
     assert.strictEqual(readVisionModeWord("constructor"), "VisionOff")
     assert.strictEqual(readVisionModeWord(""), "VisionOff")
