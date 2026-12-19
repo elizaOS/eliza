@@ -15,6 +15,16 @@ module words {
     const parts = expression.trim().split(/\s+/)
     if (parts.length !== 5) return undefined
     const [minute = "", hour = "", date = "", month = "", weekday = ""] = parts
+    if (/^\d+$/.test(minute) && /^\d+$/.test(hour) && /^\d+$/.test(date) && /^\d+$/.test(month) && weekday === "*") {
+      const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+      const monthNumber = Number(month)
+      const dayNumber = Number(date)
+      const daysInMonth = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][monthNumber - 1] ?? 0
+      if (Number(minute) <= 59 && Number(hour) <= 23 && dayNumber >= 1 && dayNumber <= daysInMonth) {
+        const time = clockWords(Number(hour), Number(minute))
+        return monthNumber === 2 && dayNumber === 29 ? `Every February 29 at ${time}` : `Every year on ${monthNames[monthNumber - 1] ?? ""} ${String(dayNumber)} at ${time}`
+      }
+    }
     if (month !== "*") return undefined
     const step = /^\*\/(\d+)$/.exec(minute)
     if (step && hour === "*" && date === "*" && weekday === "*") {
