@@ -702,7 +702,7 @@ function driveFileWriteMethods(call: DriveCall) {
       for (const p of patch.removeParents ?? []) try assertValidDriveId("removeParents", p)
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files/${id}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), ...patch },
+        body: { ...patch, ...scopeBody(scope) },
       }))
       return fileOf(raw.file)
     },
@@ -820,7 +820,7 @@ function driveCollabMethods(call: DriveCall) {
       }
       const raw = try decoded(DrivePermissionEnvelopeWire, try call(`${driveBase}/files/${id}/permissions`, {
         method: "POST",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...input, ...scopeBody(scope) },
       }))
       return permissionOf(raw.permission)
     },
@@ -842,7 +842,7 @@ function driveCollabMethods(call: DriveCall) {
       const pid = try assertValidDriveId("permissionId", permissionId)
       const raw = try decoded(DrivePermissionEnvelopeWire, try call(`${driveBase}/files/${id}/permissions/${pid}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...input, ...scopeBody(scope) },
       }))
       return permissionOf(raw.permission)
     },
@@ -889,7 +889,7 @@ function driveCollabMethods(call: DriveCall) {
       const pid = try assertValidDriveId("proposalId", proposalId)
       try decoded(DriveOkWire, try call(`${driveBase}/files/${id}/access-proposals/${pid}/resolve`, {
         method: "POST",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...input, ...scopeBody(scope) },
       }))
     },
 
@@ -945,7 +945,7 @@ function driveCollabMethods(call: DriveCall) {
       const cid = try assertValidDriveId("commentId", commentId)
       const raw = try decoded(DriveCommentEnvelopeWire, try call(`${driveBase}/files/${id}/comments/${cid}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...input, ...scopeBody(scope) },
       }))
       return commentOf(raw.comment)
     },
