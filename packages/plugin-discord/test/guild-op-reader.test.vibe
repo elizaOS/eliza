@@ -1,0 +1,57 @@
+// spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  GUILD_MANAGEMENT_OPERATIONS,
+  normalizeGuildManagementOperation,
+  normalizePermissionList,
+  normalizePermissionName,
+} from "../src/guild-management.vibe"
+
+describe("One reader for a guild management operation and its permissions, however they are spelled", () => {
+  it("reads the canonical operations and permission names", () => {
+    assert.deepStrictEqual(
+      GUILD_MANAGEMENT_OPERATIONS.map(normalizeGuildManagementOperation),
+      [...GUILD_MANAGEMENT_OPERATIONS],
+    )
+    assert.deepStrictEqual(
+      ["ViewChannel", "SendMessages", "ManageRoles", "CreateInstantInvite", "ModerateMembers", "Administrator"].map(normalizePermissionName),
+      ["ViewChannel", "SendMessages", "ManageRoles", "CreateInstantInvite", "ModerateMembers", "Administrator"],
+    )
+  })
+
+  it("reads the words a model writes for them", () => {
+    assert.deepStrictEqual(
+      ["templates", "add category", "add channel", "rename channel", "remove channel", "new role", "rename role", "drop role", "set permissions", "give role", "unassign role", "invite", "kick member", "lift ban", "mute", "use template"].map(normalizeGuildManagementOperation),
+      ["list_templates", "create_category", "create_channel", "edit_channel", "delete_channel", "create_role", "edit_role", "delete_role", "edit_permissions", "assign_role", "remove_role", "create_invite", "kick", "unban", "timeout", "apply_template"],
+    )
+    assert.deepStrictEqual(
+      ["view channels", "send message", "attach file", "read history", "add reaction", "manage channel", "instant invite", "join voice", "timeout members"].map(normalizePermissionName),
+      ["ViewChannel", "SendMessages", "AttachFiles", "ReadMessageHistory", "AddReactions", "ManageChannels", "CreateInstantInvite", "Connect", "ModerateMembers"],
+    )
+  })
+
+  it("folds case, padding, separators and fullwidth spellings, and keeps remove_role apart from delete_role", () => {
+    assert.strictEqual(normalizeGuildManagementOperation(" List Templates "), "list_templates")
+    assert.strictEqual(normalizeGuildManagementOperation("create-channel"), "create_channel")
+    assert.strictEqual(normalizeGuildManagementOperation("ｋｉｃｋ"), "kick")
+    assert.strictEqual(normalizeGuildManagementOperation("remove role"), "remove_role")
+    assert.strictEqual(normalizeGuildManagementOperation("delete role"), "delete_role")
+    assert.strictEqual(normalizePermissionName("ｖｉｅｗ ｃｈａｎｎｅｌｓ"), "ViewChannel")
+  })
+
+  it("refuses what names no operation or permission, and admin is still rejected, never granted", () => {
+    assert.strictEqual(normalizeGuildManagementOperation("frobnicate"), undefined)
+    assert.strictEqual(normalizeGuildManagementOperation("delete_server"), undefined)
+    assert.strictEqual(normalizeGuildManagementOperation(""), undefined)
+    assert.strictEqual(normalizeGuildManagementOperation("ki\u200bck"), undefined)
+    assert.strictEqual(normalizePermissionName("frobnicate"), undefined)
+    assert.strictEqual(normalizePermissionName(""), undefined)
+    const admin = normalizePermissionList(["admin"])
+    assert.strictEqual(admin.valid, false)
+    assert.strictEqual(admin.rejectedAdmin, true)
+    assert.deepStrictEqual(admin.permissions, [])
+    const listed = normalizePermissionList(["view channels", "send message", "ViewChannel"])
+    assert.strictEqual(listed.valid, true)
+    assert.deepStrictEqual(listed.permissions, ["ViewChannel", "SendMessages"])
+  })
+})
