@@ -1,0 +1,26 @@
+import { assert, it } from "@effect/vitest"
+import { stableJson } from "../src/runtime/stable-json.vibe"
+
+it("stableJson writes a date as its instant and refuses values with no JSON object form", () => {
+  const refused = (value: unknown) => {
+    try {
+      stableJson(value)
+      return false
+    } catch {
+      return true
+    }
+  }
+  assert.deepStrictEqual({
+    date: stableJson({ at: new Date(0) }),
+    invalidDate: stableJson({ at: new Date(Number.NaN) }),
+    map: refused({ held: new Map([["a", 1]]) }),
+    set: refused({ held: new Set([1]) }),
+    plain: stableJson({ b: 1, a: 2 }),
+  }, {
+    date: "{\"at\":\"1970-01-01T00:00:00.000Z\"}",
+    invalidDate: "{\"at\":null}",
+    map: true,
+    set: true,
+    plain: "{\"a\":2,\"b\":1}",
+  })
+})
