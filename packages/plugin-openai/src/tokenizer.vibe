@@ -80,6 +80,7 @@ function isO200kModel(modelName: string): boolean {
     || normalized.includes("gpt-5")
     || normalized.includes("gpt-4.1")
     || /(?:^|[/:_-])o[134](?:$|[/:_-])/.test(normalized)
+    || /(?:^|[/:_-])codex-mini(?:$|[/:_-])/.test(normalized)
   )
 }
 
