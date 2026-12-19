@@ -128,6 +128,9 @@ export class DockerBackend implements SandboxBackend {
   }
 
   async invoke<TResult>(op: SandboxOp): Promise<TResult> {
+    if (!this.started) {
+      throw new SandboxBackendUnavailableError({ backend: this.name, reason: "docker sandbox is not started" })
+    }
     const rpc = sandboxOpToRpc(op)
     const response = await this.transport.send<TResult>(rpc)
     if (!response.ok) {
