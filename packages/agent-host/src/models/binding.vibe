@@ -89,6 +89,7 @@ effect function held() {
 }
 
 export effect function openModelBinding() {
+  const clock = try Clock.Clock
   const models = try held()
   let key: HeldCredential = noKey
 
@@ -116,6 +117,10 @@ export effect function openModelBinding() {
     const parsed = decodePush(body)
     if (parsed._tag !== "Some") return { status: 400, body: { error: "malformed" } }
     const { version, credential, expiresAt, account } = parsed.value
+    // An already-expired push must not replace the held key: expiresAt is
+    // the credential's expiry, so accepting it would swap a usable key
+    // for one that can only be refused.
+    if (expiresAt <= (try Clock.currentTimeMillis)) return { status: 400, body: { error: "malformed" } }
     const owner = { tag: "SignedIn", userId: account.userId, organizationId: account.organizationId } as const
     const verdict = pushVerdict(try models.get(), version, owner)
     if (verdict !== "PushAccepted") return { status: 409, body: { error: "credential_refused", reason: refusals[verdict] } }
@@ -145,7 +150,9 @@ export effect function openModelBinding() {
   return {
     bind,
     routes,
-    credential: () => key.value,
+    // Never hand out a key past its expiry; callers send this as a bearer
+    // credential, and an expired secret should not leave the process.
+    credential: () => key.expiresAt !== undefined && key.expiresAt <= clock.currentTimeMillisUnsafe() ? noKey.value : key.value,
     startCall: effect (handler: ModelHandler, now: number) => {
       const next = models.send({ type: "startCall", handler, now }) catch effect (rejected) => {
         const state = rejected.state
