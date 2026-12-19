@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedKnowledgeSearchLimit } from "../src/service.vibe"
+
+it("boundedKnowledgeSearchLimit reads a NaN limit as the default instead of returning every hit", () => {
+  assert.strictEqual(boundedKnowledgeSearchLimit(Number.NaN), 10)
+  assert.strictEqual(boundedKnowledgeSearchLimit(undefined), 10)
+  assert.strictEqual(boundedKnowledgeSearchLimit(999), 50)
+  assert.strictEqual(boundedKnowledgeSearchLimit(0), 1)
+})

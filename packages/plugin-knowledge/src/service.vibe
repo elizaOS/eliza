@@ -24,6 +24,11 @@ import {
 } from "./retrieval.vibe"
 
 export error DocumentStoreUnavailable { reason: string; cause?: unknown }
+
+export function boundedKnowledgeSearchLimit(limit: number | undefined): number {
+  const requested = limit === undefined || Number.isNaN(limit) ? 10 : limit
+  return Math.max(1, Math.min(requested, 50))
+}
 export error DocumentMissingOrDenied { docId: string }
 
 export service KnowledgeStore {
@@ -472,7 +477,7 @@ export class KnowledgeService extends Service {
       const scored = scoreChunksBm25AndCosine(query, candidateChunks, {
         ...(queryEmbedding === undefined ? {} : { queryEmbedding }),
       })
-      const limit = Math.max(1, Math.min(options?.limit ?? 10, 50))
+      const limit = boundedKnowledgeSearchLimit(options?.limit)
       const hits: KnowledgeSearchHit[] = []
       for (const item of scored) {
         const lifecycle = byId.get(item.chunk.docId)
