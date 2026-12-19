@@ -144,6 +144,9 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
       const { name, value } = field(line)
       if (name === "data") data = [...(data ?? []), value]
     }
+    const payload = data
+    data = undefined
+    if (payload !== undefined && refused === undefined) try sync(() => deliver(payload.join("\n")))
   }
   const broken = consume catch (error) => error.cause
   if (ending === undefined && refused === undefined && isRefusal(broken)) return { kind: "Refused", refusal: broken }

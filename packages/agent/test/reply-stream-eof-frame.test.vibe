@@ -1,0 +1,21 @@
+// spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written"
+import { assert, it } from "@effect/vitest"
+import { readReplyStream } from "../src/client/stream-reader.vibe"
+
+async function* bytesOf(text: string): AsyncIterable<Uint8Array> {
+  yield new TextEncoder().encode(text)
+}
+
+const doneFrame = '{"type":"done","fullText":"hi there","messageId":"m1","userMessageId":"u1","agentName":"Agent","actionResults":[]}'
+
+it('readReplyStream delivers a terminal frame that ends at EOF without a trailing blank line (spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written")', async () => {
+  const withNewline = await readReplyStream(bytesOf(`data: ${doneFrame}\n`))
+  assert.strictEqual(withNewline.kind, "Done")
+  if (withNewline.kind === "Done") assert.strictEqual(withNewline.text, "hi there")
+
+  const withoutNewline = await readReplyStream(bytesOf(`data: ${doneFrame}`))
+  assert.strictEqual(withoutNewline.kind, "Done")
+
+  const withBlankLine = await readReplyStream(bytesOf(`data: ${doneFrame}\n\n`))
+  assert.strictEqual(withBlankLine.kind, "Done")
+})
