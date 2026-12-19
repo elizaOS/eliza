@@ -26,6 +26,7 @@ module node {
   export interface LoopbackGoogleState {
     tokenCounter: number
     revokedTokens: string[]
+    revokeStatus: number
     seenAuthHeaders: string[]
     sentMessages: Array<{ readonly raw: string }>
     createdEvents: Array<{ readonly summary: string }>
@@ -52,7 +53,7 @@ module node {
   /** @throws {never} */
   export async function startLoopbackGoogle(): Promise<LoopbackGoogleServer> {
     const state: LoopbackGoogleState = {
-      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [],
+      tokenCounter: 0, revokedTokens: [], revokeStatus: 200, seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [],
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -87,7 +88,7 @@ module node {
           const params = new URLSearchParams(body)
           const token = params.get("token") ?? ""
           state.revokedTokens.push(token)
-          res.writeHead(200)
+          res.writeHead(state.revokeStatus)
           res.end("")
           return
         }
@@ -299,12 +300,23 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       try Effect.try(() => assert.strictEqual(staleRead, "WorkspaceAccessRefused"))
       const guestValid = try tryPromise(() => googleWorkspaceAction.validate(runtime, makeMessage(OTHER_ID, "gmail")))
       try Effect.try(() => assert.isFalse(guestValid))
+      server.state.revokeStatus = 500
+      const failedRevoke = (tryPromise({
+        try: () => svc.revokeConnection(OWNER_ID, "work"),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(failedRevoke, "refused")
+        assert.strictEqual(svc.currentConnection(OWNER_ID, "work").phase, "Connected")
+        assert.strictEqual(svc.listConnectedAccounts(OWNER_ID).length, 1)
+      })
+      server.state.revokeStatus = 200
       const revoked = try tryPromise(() => svc.revokeConnection(OWNER_ID, "work"))
       try Effect.try(() => {
         assert.strictEqual(revoked.phase, "Revoked")
         assert.strictEqual(revoked.credentialEpoch, 4)
         assert.deepStrictEqual(revoked.scopes, [])
-        assert.strictEqual(server.state.revokedTokens.length, 1)
+        assert.strictEqual(server.state.revokedTokens.length, 2)
         assert.strictEqual(svc.listConnectedAccounts(OWNER_ID).length, 0)
       })
   }))
