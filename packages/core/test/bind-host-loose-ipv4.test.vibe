@@ -1,0 +1,24 @@
+// spec/core/security.md, "Story: Trust only a request from this machine"
+import { assert, describe, it } from "@effect/vitest"
+import { isLoopbackBindHost, isWildcardBindHost } from "../src/security/bind-host.vibe"
+
+describe("bind-host loose IPv4 forms", () => {
+  it("reads loopback written in inet_aton shorthand", () => {
+    assert.isTrue(isLoopbackBindHost("127.1"))
+    assert.isTrue(isLoopbackBindHost("127.1:8080"))
+    assert.isTrue(isLoopbackBindHost("2130706433"))
+    assert.isTrue(isLoopbackBindHost("0x7f000001"))
+    assert.isTrue(isLoopbackBindHost("0177.0.0.1"))
+    assert.isFalse(isLoopbackBindHost("128.1"))
+    assert.isFalse(isLoopbackBindHost("0x7f000001.example.com"))
+  })
+
+  it("reads the wildcard written as a bare zero", () => {
+    assert.isTrue(isWildcardBindHost("0"))
+    assert.isTrue(isWildcardBindHost("0:8080"))
+    assert.isTrue(isWildcardBindHost("0.0"))
+    assert.isTrue(isWildcardBindHost("0.0.0.0"))
+    assert.isFalse(isWildcardBindHost("0.0.0.1"))
+    assert.isFalse(isWildcardBindHost("localhost"))
+  })
+})
