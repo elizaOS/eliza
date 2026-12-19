@@ -156,15 +156,17 @@ it.effect(`A build that lists the product plugin among the plugins, or groups a 
 
 it.effect('The payload refuses weights, addons and, without local inference, versioned shared libraries and anything off the root (spec/agent/plugins/bundle.md, "No bundle carries a model weight file or a Node addon"; spec/agent/plugins/bundle.md, "A bundle without the local inference plugin carries only its required files and manifest, all at its root")', effect () => {
   const staging = try scratch("bundle-payload")
-  try host("payload files", () => plant(staging.path, [...baseFiles, "vector.tar.gz", "models/base.GGUF", "lib/libggml.so.1.2", "addon.node", "tts/voice.bin"]))
+  try host("payload files", () => plant(staging.path, [...baseFiles, "vector.tar.gz", "models/base.GGUF", "models/embed.gguf.1", "lib/libggml.so.1.2", "addon.node", "addon.node.2", "tts/voice.bin"]))
   const cloudOnly = try host("cloud payload", () => admitPayload(staging.path, false))
   const local = try host("local payload", () => admitPayload(staging.path, true))
   const paths = (files: readonly { readonly name: string; readonly directories: readonly string[] }[]) =>
     files.map(({ name, directories }) => [...directories, name].join("/")).sort()
   try Effect.try(() => {
-    assert.deepStrictEqual(paths(cloudOnly.refused), ["addon.node", "lib/libggml.so.1.2", "models/base.GGUF", "tts/voice.bin", "vector.tar.gz"])
-    assert.deepStrictEqual(paths(local.refused), ["addon.node", "models/base.GGUF"])
+    assert.deepStrictEqual(paths(cloudOnly.refused), ["addon.node", "addon.node.2", "lib/libggml.so.1.2", "models/base.GGUF", "models/embed.gguf.1", "tts/voice.bin", "vector.tar.gz"])
+    assert.deepStrictEqual(paths(local.refused), ["addon.node", "addon.node.2", "models/base.GGUF", "models/embed.gguf.1"])
     assert.strictEqual(cloudOnly.files.find(({ name }) => name === "libggml.so.1.2")?.extension, "so")
+    assert.strictEqual(cloudOnly.files.find(({ name }) => name === "embed.gguf.1")?.extension, "gguf")
+    assert.strictEqual(cloudOnly.files.find(({ name }) => name === "addon.node.2")?.extension, "node")
   })
 })
 
