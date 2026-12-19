@@ -745,3 +745,16 @@ it.effect('Refuse an image before it can exhaust the device (spec/files/images.m
     fittedSize(640, 480),
   ], [true, false, false, false, true, false, false, false, { width: 2048, height: 1024 }, { width: 640, height: 480 }])
 })
+
+it.effect('Answer every waiter on one request (spec/files/screen/index.md, "Story: Let the agent read my files")', effect () => {
+  provide filesAnswers {
+    const answers = try FilesAnswers
+    const first = try answers.expect(7)
+    const second = try answers.expect(7)
+    try answers.tell(7, { ok: true, items: [], complete: true })
+    assert.deepEqual([try Deferred.await(first), try Deferred.await(second)], [
+      { ok: true, items: [], complete: true },
+      { ok: true, items: [], complete: true },
+    ])
+  }
+})
