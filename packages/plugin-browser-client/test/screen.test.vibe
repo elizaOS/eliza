@@ -10,7 +10,7 @@ import {
   BrowserLibrary, BrowserPage, BrowserPages, BrowserReader, BrowserReadingHost, BrowserScreenHost, BrowserShare, BrowserSite, BrowserTabHost, BrowserTabs, BrowserWebStore, LibraryRows, PageReading, Reviewing,
   WebBrowsingStoreFailed, approve, browserScreenRunning, browserTabId, clearSiteShown, confirmExternal, confirmQuestion, decline, deviceTabHost, markPage,
   offerNativeHandoff, offerShare, openAgentPage, openApproved, openFindFromMenu, pageInFront, pageOf, readingLabelOf, reviewPage, setMark, siteShown, submitTyped, tellPage, toggleDesktopSite,
-  truncateCodePoints, webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
+  WebFrames, frameHistoryLimit, truncateCodePoints, webTabHost, type PagePlace, type PageStage, type ViewIntentDetail,
 } from "../src/screen/index.vibe"
 
 module native {
@@ -1163,4 +1163,17 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       "https://example.com/", "Example",
     ],
   )
+})
+
+it.effect('A tab keeps only its most recent addresses however far it navigates (spec/browser/screen/address.md, "A browser frame can be shown for the latest request, with no secure mark")', effect () => {
+  const web = new WebFrames(() => {})
+  web.create("run474-tab", false)
+  for (let index = 0; index < frameHistoryLimit + 8; index += 1) {
+    assert.isTrue(web.navigate("run474-tab", index, `https://example.com/${index}`))
+  }
+  assert.equal(web.address("run474-tab"), `https://example.com/${frameHistoryLimit + 7}`)
+  let back = 0
+  while (web.move("run474-tab", frameHistoryLimit + 8 + back, "Backward")) back += 1
+  assert.equal(back, frameHistoryLimit - 1)
+  assert.equal(web.address("run474-tab"), "https://example.com/8")
 })
