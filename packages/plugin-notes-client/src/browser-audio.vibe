@@ -213,7 +213,7 @@ module indexed {
         await withRow(audioId, "readwrite", (prior, store) => {
           if (prior) {
             const { save } = ownSave(prior, binding.ownerDigest);
-            if (save.folderId !== binding.folderId || !sameClip(prior, clip, bytes))
+            if (save.folderId !== binding.folderId || prior.transcript !== transcript || !sameClip(prior, clip, bytes))
               throw refused("binding");
             return;
           }
