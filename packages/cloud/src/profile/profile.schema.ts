@@ -20,7 +20,21 @@ function text(maximum: number) {
 export const HttpsOrigin = pattern(/^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/);
 export const FirstPartyOrigin = pattern(/^(?:https:\/\/[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?(?::[1-9]\d{0,4})?|http:\/\/(?:localhost|127\.0\.0\.1)(?::[1-9]\d{0,4})?)$/);
 export const HttpsUrl = pattern(/^https:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/);
-export const ProviderUrl = pattern(/^https?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/);
+const hostLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+function hostCanExist(hostname: string): boolean {
+  return hostname.startsWith("[") || (hostname.length <= 253 && hostname.split(".").every((label) => hostLabel.test(label)));
+}
+function providerUrl(secure: string, plaintext: string) {
+  return Schema.String.check(Schema.makeFilter((value: string) => {
+    if (/[\s\\\u0000-\u001f\u007f?#]/.test(value) || !URL.canParse(value)) return false;
+    const url = new URL(value);
+    if (url.username !== "" || url.password !== "" || url.port === "0" || !hostCanExist(url.hostname)) return false;
+    const loopback = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]";
+    return url.protocol === secure || (url.protocol === plaintext && loopback);
+  }));
+}
+export const ProviderUrl = providerUrl("https:", "http:");
+export const RealtimeUrl = providerUrl("wss:", "ws:");
 export const SecretName = pattern(/^[A-Z][A-Z0-9_]{1,63}$/);
 export const Digest = pattern(/^[0-9a-f]{64}$/);
 export const MailAddress = pattern(/^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/);
@@ -98,7 +112,7 @@ export const SpeechSettings = Schema.Struct({
   operations: Schema.optionalKey(SpeechOperations),
   provider: Identifier,
   baseUrl: ProviderUrl,
-  realtimeUrl: pattern(/^wss?:\/\/[^\s/?#]+(?:\/[^\s?#]*)?$/),
+  realtimeUrl: RealtimeUrl,
   apiKeyEnv: SecretName,
   tts: Schema.Struct({
     defaultVoiceId: Identifier,
