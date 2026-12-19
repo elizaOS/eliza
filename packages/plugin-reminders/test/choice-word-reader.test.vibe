@@ -56,6 +56,8 @@ describe("One reader for the choice words reminder requests are written with", (
     assert.strictEqual(readRemovalMode("Cascade"), "cascade")
     assert.strictEqual(readRemovalMode(" cascade "), "cascade")
     assert.strictEqual(readRemovalMode("\"cascade\""), "cascade")
+    assert.strictEqual(readRemovalMode("CASCADE"), "cascade")
+    assert.strictEqual(readRemovalMode("ｃａｓｃａｄｅ"), "cascade")
     assert.strictEqual(readRelativeDueWord("today"), "today")
     assert.strictEqual(readRelativeDueWord("next week"), "next week")
     assert.strictEqual(readRelativeDueWord("next-week"), "next week")
@@ -65,6 +67,10 @@ describe("One reader for the choice words reminder requests are written with", (
     // relative word names no day.
     assert.strictEqual(readRemovalMode("reassign"), "reassign")
     assert.strictEqual(readRemovalMode("delete"), "reassign")
+    // Separator-split spellings never name the destructive mode.
+    assert.strictEqual(readRemovalMode("cas-cade"), "reassign")
+    assert.strictEqual(readRemovalMode("c.a.s.c.a.d.e"), "reassign")
+    assert.strictEqual(readRemovalMode("cas cade"), "reassign")
     assert.strictEqual(readRemovalMode(undefined), "reassign")
     assert.strictEqual(readRelativeDueWord("next month"), undefined)
     assert.strictEqual(readRelativeDueWord("yesterday"), undefined)
