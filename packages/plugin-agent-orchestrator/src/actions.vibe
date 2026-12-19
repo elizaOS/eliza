@@ -905,6 +905,20 @@ async function handleStopOrCancel(
   return directiveResult(acp, op, attempts, message, tasks, cancelledWaveIds)
 }
 
+export const HISTORY_WINDOWS: readonly string[] = ["active", "today", "yesterday", "last_7_days", "last_30_days"]
+export const HISTORY_METRICS: readonly string[] = ["count", "detail", "list"]
+
+/** A stated window/metric outside the advertised enum is invalid (null), never a silent fallback. */
+export function parseHistoryWindow(raw: string | undefined): string | undefined | null {
+  if (raw === undefined) return undefined
+  return HISTORY_WINDOWS.includes(raw) ? raw : null
+}
+
+export function parseHistoryMetric(raw: string | undefined): string | null {
+  if (raw === undefined) return "list"
+  return HISTORY_METRICS.includes(raw) ? raw : null
+}
+
 function matchesHistoryWindow(lastActivityAt: number, window: string | undefined, nowMs: number): boolean {
   if (!window || window === "active") return true
   const dayMs = 24 * 60 * 60 * 1_000
@@ -931,9 +945,11 @@ function handleHistory(acp: AcpService | undefined, tasks: OrchestratorTaskServi
     if (!Object.hasOwn(TASK_STATUS_ALIASES, key)) return failResult("history", "INVALID_STATUS", `Unknown task status: ${raw}`)
     parsedStatuses.push(TASK_STATUS_ALIASES[key]!)
   }
-  const window = strParam(bag, "window")
+  const window = parseHistoryWindow(strParam(bag, "window"))
+  if (window === null) return failResult("history", "INVALID_WINDOW", `Unknown history window: ${strParam(bag, "window")}. Use active, today, yesterday, last_7_days, or last_30_days.`)
   const statuses = parsedStatuses.length > 0 ? parsedStatuses : (window === "active" ? [...IN_FLIGHT_TASK_STATUSES] : undefined)
-  const metric = strParam(bag, "metric") ?? "list"
+  const metric = parseHistoryMetric(strParam(bag, "metric"))
+  if (metric === null) return failResult("history", "INVALID_METRIC", `Unknown history metric: ${strParam(bag, "metric")}. Use count, detail, or list.`)
   const limit = Math.max(1, Math.min(Math.trunc(numParam(bag, "limit") ?? (metric === "detail" ? 1 : 10)), 100))
   if (!tasks) {
     const sessions = acp?.listSessions().slice(0, limit) ?? []
