@@ -59,6 +59,9 @@ schema Done {
 
 export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<HttpClient.HttpClient>): SlackAgent {
   effect function call<A, I>(method: "GET" | "POST", path: string, schema: Schema.Codec<A, I>, body?: unknown): A!SlackAgentFailed {
+    if (path.split("/").some((segment) => segment === "." || segment === "..")) {
+      throw new SlackAgentFailed({ status: 0, code: "SLACK_INVALID_ID", message: "The Slack identifier could not be read." })
+    }
     const base = method === "GET" ? HttpClientRequest.get(connection.base + path) : HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(connection.base + path), body ?? {})
     const request = connection.authorization === undefined ? base : HttpClientRequest.setHeader(base, "authorization", Redacted.value(connection.authorization))
     const exchange = effect {
