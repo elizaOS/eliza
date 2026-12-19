@@ -1,0 +1,32 @@
+// spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"
+import { assert, it } from "@effect/vitest"
+import type { GenerateTextParams, IAgentRuntime } from "@elizaos/core"
+import { resolveSystemAndMessages } from "../src/wire.vibe"
+
+it('an OpenAI-shaped image_url or input_text part reaches the wire as an Anthropic block (spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response")', () => {
+  const runtime = { character: { name: "Ada", bio: [] } } as unknown as IAgentRuntime
+  const params = {
+    messages: [{
+      role: "user",
+      content: [
+        { type: "input_text", text: "What is in this picture?" },
+        { type: "image_url", image_url: { url: "https://example.com/cat.png" } },
+        { type: "input_image", image_url: "data:image/jpeg;base64,/9j/2Q==" },
+        { type: "output_text", text: "Earlier answer." },
+      ],
+    }],
+  } as unknown as GenerateTextParams
+  const { messages } = resolveSystemAndMessages({
+    runtime, params, anthropicOptions: undefined, cacheControl: undefined,
+    cacheSystem: false, cacheTools: false, cacheTrajectory: false,
+  })
+  assert.deepStrictEqual(messages, [{
+    role: "user",
+    content: [
+      { type: "text", text: "What is in this picture?" },
+      { type: "image", source: { type: "url", url: "https://example.com/cat.png" } },
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "/9j/2Q==" } },
+      { type: "text", text: "Earlier answer." },
+    ],
+  }])
+})
