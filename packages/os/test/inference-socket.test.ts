@@ -65,10 +65,16 @@ describe('on-device inference socket framing and base64 float decoding (spec/os/
       const body = Buffer.from(JSON.stringify({ n: requests }), "utf8")
       const head = Buffer.alloc(4)
       head.writeInt32BE(body.length, 0)
+      if (requests === 3) {
+        socket.write(head)
+        setTimeout(() => socket.write(body), 25)
+        return
+      }
       socket.write(requests === 1 ? Buffer.concat([head, body, Buffer.from([0, 0])]) : Buffer.concat([head, body]))
     }, async (sockPath) => {
       await expect(exchange(sockPath, { op: "capabilities" })).resolves.toEqual({ n: 1 })
       await expect(exchange(sockPath, { op: "capabilities" })).resolves.toEqual({ n: 2 })
+      await expect(exchange(sockPath, { op: "capabilities" })).resolves.toEqual({ n: 3 })
     })
   })
 })
