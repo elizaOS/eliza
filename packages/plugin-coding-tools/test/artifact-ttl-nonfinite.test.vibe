@@ -1,0 +1,25 @@
+// spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration"
+import { assert, it } from "@effect/vitest"
+import { deleteShellOutputArtifact, persistShellOutputArtifact, renewShellOutputArtifactLease } from "../src/index.vibe"
+
+it("Expire a leased output artifact whose ttl is not finite (spec/codingTools/shellSession.md, \"Leased output artifacts allow bounded paging until lease expiration\")", async () => {
+  const runtime = {}
+  const now = 1_700_000_000_000
+  const nanTtl = await persistShellOutputArtifact({ runtime, conversationId: "ttl-test", stdout: "out", stderr: "", ttlMs: Number.NaN, now })
+  assert.strictEqual(nanTtl.expiresAt, now + 30 * 60 * 1000)
+  assert.deepStrictEqual(
+    renewShellOutputArtifactLease({ runtime, conversationId: "ttl-test", handle: nanTtl.handle, ttlMs: Number.POSITIVE_INFINITY, now }),
+    { ok: true, expiresAt: now + 30 * 60 * 1000 },
+  )
+  assert.deepStrictEqual(
+    renewShellOutputArtifactLease({ runtime, conversationId: "ttl-test", handle: nanTtl.handle, ttlMs: 120_000, now }),
+    { ok: true, expiresAt: now + 120_000 },
+  )
+  assert.strictEqual(await deleteShellOutputArtifact({ runtime, conversationId: "ttl-test", handle: nanTtl.handle }), true)
+  const infiniteTtl = await persistShellOutputArtifact({ runtime, conversationId: "ttl-test", stdout: "out", stderr: "", ttlMs: Number.POSITIVE_INFINITY, now })
+  assert.strictEqual(infiniteTtl.expiresAt, now + 30 * 60 * 1000)
+  assert.strictEqual(await deleteShellOutputArtifact({ runtime, conversationId: "ttl-test", handle: infiniteTtl.handle }), true)
+  const shortTtl = await persistShellOutputArtifact({ runtime, conversationId: "ttl-test", stdout: "out", stderr: "", ttlMs: 1, now })
+  assert.strictEqual(shortTtl.expiresAt, now + 60_000)
+  assert.strictEqual(await deleteShellOutputArtifact({ runtime, conversationId: "ttl-test", handle: shortTtl.handle }), true)
+})
