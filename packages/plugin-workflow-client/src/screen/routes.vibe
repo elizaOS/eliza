@@ -51,12 +51,14 @@ export schema ScheduledTask {
   readonly trigger: { readonly kind: "once" | "cron" | "manual"; readonly atIso?: string; readonly expression?: string; readonly tz?: string }
 }
 
-export schema PromptRun {
-  readonly startedAt: Schema.Int
-  readonly finishedAt: Schema.Int
-  readonly status: string
-  readonly error?: string
-}
+export const PromptRun = Schema.Struct({
+  startedAt: Schema.Int,
+  finishedAt: Schema.Int,
+  status: Schema.String,
+  error: Schema.optionalKey(Schema.String),
+}).check(Schema.makeFilter((run: { readonly startedAt: number; readonly finishedAt: number }) =>
+  run.startedAt >= 0 && run.finishedAt >= run.startedAt))
+export type PromptRun = typeof PromptRun.Type
 
 export effect function agentAsk<A>(request: HttpClientRequest.HttpClientRequest, decoder: Schema.Decoder<A>) {
   const raw = try (try WorkflowsScreenHost).call(request)
