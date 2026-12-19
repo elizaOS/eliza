@@ -10,7 +10,7 @@ module node {
   import { resolveCaptureCommand } from "../src/index.vibe"
 
   /** @throws {never} */
-  export function linuxScreenToolBins(): readonly [string, string, string] {
+  export function linuxScreenToolBins(): readonly [string, string, string, string, string] {
     const toolDir = mkdtempSync(join(tmpdir(), "eliza-vision-tools-"))
     const savedEnv = { ...process.env }
     try {
@@ -26,7 +26,19 @@ module node {
       process.env.WAYLAND_DISPLAY = "wayland-1"
       process.env.XDG_SESSION_TYPE = "wayland"
       const wayland = resolveCaptureCommand("linux", "ScreenSource", "/dev/video0", "/tmp/a.png").bin
-      return [toolDir, x11, wayland]
+      rmSync(join(toolDir, "scrot"))
+      delete process.env.WAYLAND_DISPLAY
+      process.env.XDG_SESSION_TYPE = "x11"
+      let x11GrimOnly = ""
+      try { resolveCaptureCommand("linux", "ScreenSource", "/dev/video0", "/tmp/a.png") } catch (err) { x11GrimOnly = err instanceof Error ? err.message : String(err) }
+      rmSync(join(toolDir, "grim"))
+      writeFileSync(join(toolDir, "scrot"), "#!/bin/sh\nexit 0\n")
+      chmodSync(join(toolDir, "scrot"), 0o755)
+      process.env.WAYLAND_DISPLAY = "wayland-1"
+      process.env.XDG_SESSION_TYPE = "wayland"
+      let waylandScrotOnly = ""
+      try { resolveCaptureCommand("linux", "ScreenSource", "/dev/video0", "/tmp/a.png") } catch (err) { waylandScrotOnly = err instanceof Error ? err.message : String(err) }
+      return [toolDir, x11, wayland, x11GrimOnly, waylandScrotOnly]
     } finally {
       for (const key of Object.keys(process.env)) {
         if (!(key in savedEnv)) delete process.env[key]
@@ -328,9 +340,11 @@ describe('Name and track an observed subject with current evidence (spec/vision/
     })
     assert.deepStrictEqual(linuxScreen, { bin: "/usr/bin/grim", args: ["/tmp/a.png"] })
 
-    const [toolDir, x11Bin, waylandBin] = linuxScreenToolBins()
+    const [toolDir, x11Bin, waylandBin, x11GrimOnly, waylandScrotOnly] = linuxScreenToolBins()
     assert.strictEqual(x11Bin, `${toolDir}/scrot`)
     assert.strictEqual(waylandBin, `${toolDir}/grim`)
+    assert.ok(x11GrimOnly.startsWith("No supported Linux screen capture tool"), x11GrimOnly)
+    assert.ok(waylandScrotOnly.startsWith("No supported Linux screen capture tool"), waylandScrotOnly)
 
     const linuxCam = resolveCaptureCommand("linux", "CameraSource", "/dev/video0", "/tmp/a.png")
     assert.deepStrictEqual(linuxCam, { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", "/dev/video0", "-frames:v", "1", "/tmp/a.png"] })

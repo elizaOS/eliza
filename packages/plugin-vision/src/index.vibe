@@ -132,8 +132,7 @@ module node {
       { name: "scrot", wayland: false, args: (file: string) => [file] },
       { name: "import", wayland: false, args: (file: string) => ["-window", "root", file] },
     ]
-    const ordered = [...tools.filter((tool) => tool.wayland === waylandSession), ...tools.filter((tool) => tool.wayland !== waylandSession)]
-    for (const tool of ordered) {
+    for (const tool of tools.filter((tool) => tool.wayland === waylandSession)) {
       const bin = findExecutable(tool.name)
       if (bin !== undefined) return { bin, args: tool.args }
     }
