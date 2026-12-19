@@ -53,6 +53,32 @@ export interface PostOptions {
   readonly allowKeyless?: boolean
 }
 
+const OPENAI_ERROR_BODY_MAX_BYTES = 1_048_576
+
+export async function readBoundedOpenAiErrorText(response: Response): Promise<string> {
+  const reader = response.body?.getReader()
+  if (reader === undefined) return (await response.text()).slice(0, OPENAI_ERROR_BODY_MAX_BYTES)
+  const decoder = new TextDecoder()
+  let bytes = 0
+  let text = ""
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) return text + decoder.decode()
+      if (bytes + chunk.value.byteLength > OPENAI_ERROR_BODY_MAX_BYTES) {
+        const keep = OPENAI_ERROR_BODY_MAX_BYTES - bytes
+        text += decoder.decode(chunk.value.subarray(0, keep), { stream: true })
+        await reader.cancel().catch(() => undefined)
+        return text + decoder.decode()
+      }
+      bytes += chunk.value.byteLength
+      text += decoder.decode(chunk.value, { stream: true })
+    }
+  } finally {
+    reader.releaseLock()
+  }
+}
+
 export effect function openAiPost(options: PostOptions) {
   const url = options.baseURL.replace(/\/+$/, "") + options.path
   if (options.apiKey === undefined && !options.allowKeyless) {
@@ -102,7 +128,7 @@ export effect function openAiPost(options: PostOptions) {
   })
   if (!response.ok) {
     const responseHeaders = collectHeaders(response.headers)
-    const rawBody = tryPromise(() => response.text()) catch () => ""
+    const rawBody = tryPromise(() => readBoundedOpenAiErrorText(response)) catch () => ""
     const bodyText = typeof rawBody === "string" ? rawBody : try rawBody
     const bodyMessage = extractErrorBodyMessage(bodyText)
     const baseReason = `OpenAI endpoint returned HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ""}`

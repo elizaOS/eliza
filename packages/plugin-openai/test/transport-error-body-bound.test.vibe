@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { readBoundedOpenAiErrorText } from "../src/transport.vibe"
+
+it("readBoundedOpenAiErrorText keeps only a bounded prefix of an oversized error body", async () => {
+  const oversized = new Response("x".repeat(1_500_000), { status: 529 })
+  assert.strictEqual((await readBoundedOpenAiErrorText(oversized)).length, 1_048_576)
+  const small = new Response('{"error":{"message":"nope"}}', { status: 400 })
+  assert.strictEqual(await readBoundedOpenAiErrorText(small), '{"error":{"message":"nope"}}')
+})
