@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { tokenDigest } from "../src/shared/credential-crypto.vibe"
+
+it("No ill-formed token digests as the replacement character", () => {
+  assert.throws(() => tokenDigest("\uD800"))
+  assert.strictEqual(tokenDigest("token-1").length, 64)
+  assert.notStrictEqual(tokenDigest("\uFFFD"), tokenDigest("token-1"))
+})
