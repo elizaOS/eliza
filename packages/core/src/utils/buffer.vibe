@@ -81,8 +81,9 @@ export function fromHex(hex: string): BufferLike {
   return out
 }
 
-export function fromString(str: string, encoding: "utf8" | "utf-8" | "base64" = "utf8"): BufferLike {
+export function fromString(str: string, encoding: "utf8" | "utf-8" | "base64" | "hex" = "utf8"): BufferLike {
   if (encoding === "base64") return decodeBase64(str)
+  if (encoding === "hex") return fromHex(str)
   return textEncoder.encode(str)
 }
 
