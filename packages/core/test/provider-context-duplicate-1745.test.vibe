@@ -1,0 +1,18 @@
+// spec/kinds/agent.md, "A provider is offered in contexts to callers of a least role, and what it composes may be for the owner alone"
+import { assert, describe, it } from "@effect/vitest"
+import { defineProvider, type ProviderInstance } from "../src/kinds/provider.vibe"
+
+describe("defineProvider", () => {
+  it("offers a provider in each of its contexts once", () => {
+    const instance = {
+      name: "example",
+      contexts: ["Finance", "Finance"],
+      ownContexts: ["finance", "wallet", "wallet"],
+      role: "Guest",
+      ownerOnly: false,
+    } as unknown as ProviderInstance
+    const provider = defineProvider({ instance }, { get: async () => ({ text: "" }) })
+    assert.deepStrictEqual(provider.contexts, ["finance", "wallet"])
+    assert.deepStrictEqual(provider.contextGate, { anyOf: ["finance", "wallet"] })
+  })
+})
