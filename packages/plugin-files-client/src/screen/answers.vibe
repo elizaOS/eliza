@@ -50,6 +50,8 @@ function waitingFor<A>() {
   const waiting = new Map<number, Deferred.Deferred<A>>()
   return {
     expect: (key: number) => sync(() => {
+      const held = waiting.get(key)
+      if (held !== undefined) return held
       const made = Deferred.makeUnsafe<A>()
       waiting.set(key, made)
       return made
