@@ -1,6 +1,7 @@
 // spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists"; spec/agentOrchestrator/verification.md, "Bounded verification and classification tasks route to fast low-latency evaluators"
 module node {
-  import { execFileSync } from "node:child_process"
+  import { accessSync, constants, statSync } from "node:fs"
+  import * as path from "node:path"
 
   /** @throws {never} */
   export function readHostEnv(): Readonly<Record<string, string | undefined>> {
@@ -13,14 +14,19 @@ module node {
   }
 
   /** @throws {never} */
-  export function executableExists(binary: string): boolean {
-    const cmd = process.platform === "win32" ? "where" : "which"
-    try {
-      execFileSync(cmd, [binary], { stdio: "ignore", timeout: 1_500 })
-      return true
-    } catch {
-      return false
-    }
+  export function executableExists(binary: string, env: Readonly<Record<string, string | undefined>>): boolean {
+    const dirs = path.isAbsolute(binary) ? [""] : (env.PATH ?? "").split(path.delimiter).filter((dir) => path.isAbsolute(dir))
+    const extensions = process.platform === "win32" && !path.extname(binary) ? (env.PATHEXT ?? ".EXE;.CMD").split(";") : [""]
+    return dirs.some((dir) => extensions.some((extension) => {
+      const candidate = path.join(dir, binary + extension)
+      try {
+        if (!statSync(candidate, { throwIfNoEntry: false })?.isFile()) return false
+        accessSync(candidate, constants.X_OK)
+        return true
+      } catch {
+        return false
+      }
+    }))
   }
 }
 import { executableExists, hostPlatformName, readHostEnv } from node
@@ -31,7 +37,7 @@ import {
   type CodingAgentSelection,
   type IAgentRuntime,
 } from "@elizaos/core"
-import { cerebrasChatCompletion, hasCerebrasKey } from "@elizaos/plugin-openai"
+import { DEFAULT_CEREBRAS_TEXT_MODEL, cerebrasChatCompletion, hasCerebrasKey } from "@elizaos/plugin-openai"
 import {
   resolveBackendPrecedence,
   type BackendId,
@@ -49,7 +55,7 @@ import {
   type KnownAdapterId,
   type SubscriptionExecutionMode,
 } from "./types.vibe"
-import { subscriptionExecutionAuthorizationFromMetadata } from "./security.vibe"
+import { launchSetting, subscriptionExecutionAuthorizationFromMetadata } from "./security.vibe"
 
 export const KNOWN_ADAPTER_TYPES: ReadonlySet<KnownAdapterId> = new Set([
   "elizaos",
@@ -180,7 +186,7 @@ export const PI_PROVIDER_ROUTES: Readonly<Record<PiProviderRouteId, PiProviderRo
     billing: "fast-eval",
     terms: "standard-api",
     credentialEnv: "CEREBRAS_API_KEY",
-    defaultModel: "qwen-3-coder-480b",
+    defaultModel: DEFAULT_CEREBRAS_TEXT_MODEL,
     supportsPromptCaching: true,
     cacheBlockTokens: 128,
   },
@@ -268,7 +274,7 @@ export const PI_PROVIDER_CREDENTIAL_ENVS: readonly string[] = [
 ].sort()
 
 export function isPiProviderRouteId(value: string | undefined): value is PiProviderRouteId {
-  return typeof value === "string" && value in PI_PROVIDER_ROUTES
+  return typeof value === "string" && Object.hasOwn(PI_PROVIDER_ROUTES, value)
 }
 
 export function enforcePiProviderCredentialIsolation(
@@ -361,7 +367,7 @@ function parseCodingAxis(raw: unknown): BackendAxisRouting | undefined {
   const defaultVal = typeof coding.default === "string" ? coding.default : undefined
   const allow = Array.isArray(coding.allow)
     ? coding.allow.filter((entry): entry is string => typeof entry === "string")
-    : undefined
+    : Object.hasOwn(coding, "allow") ? [] : undefined
   const byTag = typeof coding.byTag === "object" && coding.byTag !== null && !Array.isArray(coding.byTag)
     ? Object.fromEntries(
         Object.entries(coding.byTag as Record<string, unknown>).filter(([, v]) => typeof v === "string") as [string, string][],
@@ -371,22 +377,36 @@ function parseCodingAxis(raw: unknown): BackendAxisRouting | undefined {
   return { default: defaultVal, allow, byTag }
 }
 
+function environmentRouting(env: Readonly<Record<string, string | undefined>>): BackendAxisRouting | undefined {
+  const raw = env.ELIZA_BACKEND_ROUTING?.trim()
+  if (!raw) return undefined
+  try {
+    return parseCodingAxis(JSON.parse(raw))
+  } catch {
+    logger.warn({ src: "agent-orchestrator:routing" }, "Failed to parse ELIZA_BACKEND_ROUTING")
+    return { allow: [] }
+  }
+}
+
+function routingPolicy(runtime: IAgentRuntime | undefined, env: Readonly<Record<string, string | undefined>>) {
+  const character = parseCodingAxis(runtime?.character?.settings?.routing)
+  const operator = environmentRouting(env)
+  const launch = environmentRouting({ ELIZA_BACKEND_ROUTING: launchSetting(runtime, "ELIZA_BACKEND_ROUTING") })
+  const environment = launch ? { ...operator, ...launch, default: launch.default ?? operator?.default, byTag: { ...operator?.byTag, ...launch.byTag } } : operator
+  const restrictions = [character?.allow, operator?.allow, launch?.allow].filter((set) => set !== undefined)
+  const allow = restrictions.length === 0 ? undefined : ORDERED_ADAPTER_IDS.filter((id) =>
+    restrictions.every((set) => set.some((candidate) => normalizeTaskAgentAdapter(candidate) === id)),
+  )
+  return { character, environment, allow }
+}
+
 export function readCodingRouting(
   runtime: IAgentRuntime | undefined,
   env: Readonly<Record<string, string | undefined>> = readHostEnv(),
 ): { readonly routing: BackendAxisRouting; readonly source: "character" | "env" } | undefined {
-  const charSettings = runtime?.character?.settings as Record<string, unknown> | undefined
-  const fromChar = parseCodingAxis(charSettings?.routing)
-  if (fromChar) return { routing: fromChar, source: "character" }
-  const rawEnv = env.ELIZA_BACKEND_ROUTING?.trim()
-  if (!rawEnv) return undefined
-  try {
-    const parsed = parseCodingAxis(JSON.parse(rawEnv))
-    return parsed ? { routing: parsed, source: "env" } : undefined
-  } catch {
-    logger.warn({ src: "agent-orchestrator:routing" }, "Failed to parse ELIZA_BACKEND_ROUTING")
-    return undefined
-  }
+  const { character, environment, allow } = routingPolicy(runtime, env)
+  if (!character && !environment) return undefined
+  return { routing: { ...(character ?? environment), allow }, source: character ? "character" : "env" }
 }
 
 interface CodingBackendResolveArgs {
@@ -399,37 +419,28 @@ interface CodingBackendResolveArgs {
 
 export function resolveCodingBackend(args: CodingBackendResolveArgs): CodingBackendResolution | undefined {
   const env = args.env ?? readHostEnv()
-  const entry = readCodingRouting(args.runtime, env)
-  const allowConfigured = Array.isArray(entry?.routing.allow)
-  const allowSet: BackendId[] = allowConfigured
-    ? (entry?.routing.allow ?? [])
-        .map((name) => toSpecBackendId(normalizeTaskAgentAdapter(name)))
-        .filter((id) => id !== "BackendNone")
-    : []
-  const tagKey = args.tag?.trim().toLowerCase()
+  const { character, environment, allow } = routingPolicy(args.runtime, env)
+  const allowSet = (allow ?? []).map(toSpecBackendId)
+  const tag = args.tag?.trim().toLowerCase()
+  const byTag = (routing?: BackendAxisRouting): BackendId => tag && routing?.byTag && Object.hasOwn(routing.byTag, tag)
+    ? toSpecBackendId(normalizeTaskAgentAdapter(routing.byTag[tag]))
+    : "BackendNone"
   const explicitId = toSpecBackendId(normalizeTaskAgentAdapter(args.explicit))
-  const policyTagId = tagKey && entry?.routing.byTag ? toSpecBackendId(normalizeTaskAgentAdapter(entry.routing.byTag[tagKey])) : "BackendNone"
-  const policyDefaultId = toSpecBackendId(normalizeTaskAgentAdapter(entry?.routing.default))
+  const charTag = byTag(character)
+  const charDefault = toSpecBackendId(normalizeTaskAgentAdapter(character?.default))
+  const envTag = byTag(environment)
+  const envDefault = toSpecBackendId(normalizeTaskAgentAdapter(environment?.default))
   const pinnedId = toSpecBackendId(resolvePinnedAdapter(args.runtime, env))
   const plannerId = toSpecBackendId(normalizeTaskAgentAdapter(args.plannerGuess))
-  const chosenId = resolveBackendPrecedence(
-    explicitId,
-    policyTagId,
-    policyDefaultId,
-    pinnedId,
-    plannerId,
-    allowConfigured,
-    allowSet,
-  )
+  const fallback = resolveBackendPrecedence("BackendNone", envTag, envDefault, pinnedId, plannerId, allow !== undefined, allowSet)
+  const chosenId = resolveBackendPrecedence(explicitId, charTag, charDefault, "BackendNone", fallback, allow !== undefined, allowSet)
   const chosen = fromSpecBackendId(chosenId)
   if (!chosen) return undefined
   if (chosenId === explicitId) return { agentType: chosen, source: "explicit" }
-  if (entry && chosenId === policyTagId) {
-    return { agentType: chosen, source: entry.source === "character" ? "character:byTag" : "env:byTag" }
-  }
-  if (entry && chosenId === policyDefaultId) {
-    return { agentType: chosen, source: entry.source === "character" ? "character:default" : "env:default" }
-  }
+  if (chosenId === charTag) return { agentType: chosen, source: "character:byTag" }
+  if (chosenId === charDefault) return { agentType: chosen, source: "character:default" }
+  if (chosenId === envTag) return { agentType: chosen, source: "env:byTag" }
+  if (chosenId === envDefault) return { agentType: chosen, source: "env:default" }
   if (chosenId === pinnedId) return { agentType: chosen, source: "pin" }
   return { agentType: chosen, source: "planner" }
 }
@@ -463,7 +474,7 @@ export function resolveFastEvalTarget(
     return {
       lane,
       provider: "cerebras",
-      model: env.ELIZA_CEREBRAS_EVAL_MODEL?.trim() || route.defaultModel,
+      model: env.ELIZA_CEREBRAS_EVAL_MODEL?.trim() || env.CEREBRAS_SMALL_MODEL?.trim() || env.CEREBRAS_MODEL?.trim() || route.defaultModel,
       cacheBlockTokens: route.cacheBlockTokens,
     }
   }
@@ -492,7 +503,16 @@ export effect function runFastCodeEval(args: {
   readonly runtime?: IAgentRuntime
   readonly env?: Readonly<Record<string, string | undefined>>
 }): FastEvalResponse!FastEvalFailure {
-  const target = resolveFastEvalTarget(args.kind, args.runtime !== undefined && hasCerebrasKey(args.runtime), args.env ?? readHostEnv())
+  const env = args.env ?? readHostEnv()
+  const setting = (key: string) => {
+    const value = args.runtime?.getSetting?.(key)
+    return typeof value === "string" && value.trim() ? value : env[key]
+  }
+  const target = resolveFastEvalTarget(args.kind, args.runtime !== undefined && hasCerebrasKey(args.runtime), {
+    ELIZA_CEREBRAS_EVAL_MODEL: setting("ELIZA_CEREBRAS_EVAL_MODEL"),
+    CEREBRAS_SMALL_MODEL: setting("CEREBRAS_SMALL_MODEL"),
+    CEREBRAS_MODEL: setting("CEREBRAS_MODEL"),
+  })
   const startedAt = Date.now()
   if (target.provider === "cerebras" && args.runtime !== undefined) {
     const json = cerebrasChatCompletion(args.runtime, {
@@ -512,7 +532,7 @@ export effect function runFastCodeEval(args: {
       const usage = reply.usage as Record<string, unknown> | undefined
       const details = usage?.prompt_tokens_details as Record<string, unknown> | undefined
       const cached = typeof details?.cached_tokens === "number" ? details.cached_tokens : 0
-      if (content) {
+      if (content.trim() && (!choices[0]?.finish_reason || choices[0]?.finish_reason === "stop")) {
         return {
           lane: target.lane,
           provider: "cerebras",
@@ -535,7 +555,7 @@ export effect function runFastCodeEval(args: {
       catch: (cause) => new FastEvalFailure({ reason: cause instanceof Error ? cause.message : "Model evaluation failed" }),
     })
     return {
-      lane: target.lane,
+      lane: selectEvalModelLane(args.kind, false),
       provider: target.provider === "runtime_text_large" ? "runtime_text_large" : "runtime_text_small",
       model: fallbackModel,
       content: typeof out === "string" ? out : JSON.stringify(out),
@@ -546,6 +566,15 @@ export effect function runFastCodeEval(args: {
   throw new FastEvalFailure({ reason: `No evaluator is configured for ${args.kind}: set CEREBRAS_API_KEY or provide a runtime model` })
 }
 
+export function adapterEnvironment(runtime: IAgentRuntime | undefined): Readonly<Record<string, string | undefined>> {
+  const env = { ...readHostEnv() }
+  for (const adapter of ORDERED_ADAPTER_IDS) {
+    const key = `ELIZA_${adapter.toUpperCase().replaceAll("-", "_")}_ACP_COMMAND` as const
+    if (!env[key]?.trim()) env[key] = launchSetting(runtime, key)
+  }
+  return env
+}
+
 export function resolveAdapterCommand(
   adapter: KnownAdapterId,
   env: Readonly<Record<string, string | undefined>> = readHostEnv(),
@@ -553,11 +582,19 @@ export function resolveAdapterCommand(
   switch (adapter) {
     case "elizaos": return env.ELIZA_ELIZAOS_ACP_COMMAND?.trim() || "eliza-code-acp"
     case "pi-agent": return env.ELIZA_PI_AGENT_ACP_COMMAND?.trim() || "pi-agent"
-    case "claude": return env.ELIZA_CLAUDE_ACP_COMMAND?.trim() || "npx -y @agentclientprotocol/claude-agent-acp@0.34.0"
-    case "codex": return env.ELIZA_CODEX_ACP_COMMAND?.trim() || "npx -y @agentclientprotocol/codex-acp@1.10.0"
-    case "kimi": return env.ELIZA_KIMI_ACP_COMMAND?.trim() || "kimi acp"
-    case "grok": return env.ELIZA_GROK_ACP_COMMAND?.trim() || "grok --no-auto-update agent stdio"
+    case "claude": return env.ELIZA_CLAUDE_ACP_COMMAND?.trim() || "claude-agent-acp"
+    case "codex": return env.ELIZA_CODEX_ACP_COMMAND?.trim() || "codex-acp"
+    case "kimi":
+    case "grok": {
+      const descriptor = SUBSCRIPTION_CODING_ADAPTERS[adapter]
+      return env[descriptor.envCommandKey]?.trim() || descriptor.defaultCommand
+    }
   }
+}
+
+export function adapterInstalled(adapter: KnownAdapterId, env: Readonly<Record<string, string | undefined>> = readHostEnv()): boolean {
+  const command = resolveAdapterCommand(adapter, env)
+  return executableExists(command.split(/\s+/u)[0] ?? command, env)
 }
 
 export function probeAvailableAdapters(
@@ -565,8 +602,7 @@ export function probeAvailableAdapters(
 ): readonly AvailableAgentInfo[] {
   return ORDERED_ADAPTER_IDS.map((adapter) => {
     const command = resolveAdapterCommand(adapter, env)
-    const binary = command.split(/\s+/u)[0] ?? command
-    const installed = executableExists(binary)
+    const installed = adapterInstalled(adapter, env)
     const hasKey =
       (adapter === "claude" && Boolean(env.ANTHROPIC_API_KEY?.trim()))
       || (adapter === "codex" && Boolean(env.OPENAI_API_KEY?.trim()))

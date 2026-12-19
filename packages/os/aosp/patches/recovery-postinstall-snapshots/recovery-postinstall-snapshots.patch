@@ -1,0 +1,110 @@
+diff --git a/Android.bp b/Android.bp
+index 1a85511..93baf29 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -1344,6 +1344,8 @@ cc_test {
+ // Main unittest file.
+ cc_test {
+     name: "update_engine_recovery_unittests",
++    require_root: true,
++    data: [":ue_unittest_disk_imgs"],
+     defaults: [
+         "ue_defaults",
+         "update_metadata-protos_exports",
+diff --git a/payload_consumer/postinstall_runner_action.cc b/payload_consumer/postinstall_runner_action.cc
+index 2807fa0..a8ac68d 100644
+--- a/payload_consumer/postinstall_runner_action.cc
++++ b/payload_consumer/postinstall_runner_action.cc
+@@ -114,7 +114,8 @@ void PostinstallRunnerAction::PerformAction() {
+   // as FinishUpdate() requires all partitions to be mapped.
+   // And switching slots requires FinishUpdate() to be called first
+   if (dynamic_control->GetVirtualAbFeatureFlag().IsEnabled() &&
+-      !constants::kIsRecovery) {
++      (!constants::kIsRecovery ||
++       dynamic_control->UpdateUsesSnapshotCompression())) {
+     if (!install_plan_.partitions.empty() ||
+         install_plan_.switch_slot_on_reboot) {
+       if (!dynamic_control->MapAllPartitions()) {
+diff --git a/payload_consumer/postinstall_runner_action_recovery_unittest.cc b/payload_consumer/postinstall_runner_action_recovery_unittest.cc
+index 3a869c9..2d8fa16 100644
+--- a/payload_consumer/postinstall_runner_action_recovery_unittest.cc
++++ b/payload_consumer/postinstall_runner_action_recovery_unittest.cc
+@@ -28,6 +28,7 @@
+
+ #include <base/bind.h>
+ #include <base/files/file_util.h>
++#include <base/files/scoped_temp_dir.h>
+ #include <base/message_loop/message_loop.h>
+ #include <android-base/stringprintf.h>
+ #include <brillo/message_loops/base_message_loop.h>
+@@ -37,6 +38,7 @@
+
+ #include "update_engine/common/fake_boot_control.h"
+ #include "update_engine/common/fake_hardware.h"
++#include "update_engine/common/subprocess.h"
+ #include "update_engine/common/test_utils.h"
+ #include "update_engine/common/utils.h"
+ #include "update_engine/common/mock_dynamic_partition_control.h"
+@@ -190,6 +192,7 @@ void PostinstallRunnerActionTest::RunPostinstallActionWithInstallPlan(
+ TEST_F(PostinstallRunnerActionTest, RunAsRootSimpleTest) {
+   EXPECT_CALL(*mock_dynamic_control_, GetVirtualAbFeatureFlag())
+       .WillOnce(Return(FeatureFlag(FeatureFlag::Value::LAUNCH)));
++  EXPECT_CALL(*mock_dynamic_control_, MapAllPartitions()).Times(0);
+   RunPostinstallAction(false, false);
+   ASSERT_EQ(ErrorCode::kSuccess, processor_delegate_.code_);
+   ASSERT_TRUE(processor_delegate_.processing_done_called_);
+@@ -199,4 +202,54 @@ TEST_F(PostinstallRunnerActionTest, RunAsRootSimpleTest) {
+   ASSERT_FALSE(fake_hardware_.GetIsRollbackPowerwashScheduled());
+ }
+
++TEST_F(PostinstallRunnerActionTest, MountsVerifiedSystemAfterFullSnapshotUpdate) {
++  base::ScopedTempDir mapper;
++  ASSERT_TRUE(mapper.CreateUniqueTempDir());
++  const auto system = mapper.GetPath().Append("system_b");
++  const auto image =
++      test_utils::GetBuildArtifactsPath("gen/disk_ext2_unittest.img");
++  ScopedLoopbackDeviceBinder loop(image, false, nullptr);
++  ASSERT_TRUE(loop.is_bound());
++  ASSERT_FALSE(base::PathExists(system));
++  brillo::AsynchronousSignalHandler signal_handler;
++  signal_handler.Init();
++  Subprocess subprocess;
++  subprocess.Init(&signal_handler);
++
++  InstallPlan plan;
++  plan.download_url = "file:///sideload/package.zip";
++  plan.source_slot = 0;
++  plan.target_slot = 1;
++  plan.write_verity = false;
++  InstallPlan::Partition part;
++  part.name = "system";
++  part.readonly_target_path = system.value();
++  part.filesystem_type = "ext4";
++  part.run_postinstall = true;
++  part.postinstall_optional = true;
++  part.postinstall_path = "postinst";
++  plan.partitions = {part};
++
++  EXPECT_CALL(*mock_dynamic_control_, UpdateUsesSnapshotCompression())
++      .WillOnce(Return(true));
++  testing::InSequence order;
++  EXPECT_CALL(*mock_dynamic_control_, MapAllPartitions()).WillOnce([&] {
++    return base::CreateSymbolicLink(base::FilePath(loop.dev()), system);
++  });
++  EXPECT_CALL(*mock_dynamic_control_, FinishUpdate(false))
++      .WillOnce(Return(true));
++  RunPostinstallActionWithInstallPlan(plan);
++  EXPECT_EQ(ErrorCode::kSuccess, processor_delegate_.code_);
++}
++
++TEST_F(PostinstallRunnerActionTest, FailedSnapshotRemapLeavesUpdateUnfinished) {
++  EXPECT_CALL(*mock_dynamic_control_, UpdateUsesSnapshotCompression())
++      .WillOnce(Return(true));
++  EXPECT_CALL(*mock_dynamic_control_, MapAllPartitions())
++      .WillOnce(Return(false));
++  EXPECT_CALL(*mock_dynamic_control_, FinishUpdate(_)).Times(0);
++  RunPostinstallAction(false, false);
++  EXPECT_EQ(ErrorCode::kPostInstallMountError, processor_delegate_.code_);
++}
++
+ }  // namespace chromeos_update_engine

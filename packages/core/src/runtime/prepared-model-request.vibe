@@ -151,6 +151,7 @@ function freezePreparedJsonGraph(value: unknown): void {
   visit(value)
 }
 
+// spec/core/preparedRequestSerialization.md, "Story: Prepare a request without silently losing model input"
 effect function serializePreparedRequest(value: unknown): string!ElizaError {
   const violation = preparedJsonGraphViolation(value)
   if (violation) throw violation
@@ -204,8 +205,9 @@ effect function countPreparedInputTokens(
 }
 
 effect function createPreparedModelRequestGuard(
-  args: CreatePreparedModelRequestGuardArgs,
+  options: CreatePreparedModelRequestGuardArgs,
 ): PreparedModelRequestGuard!(ElizaError | Foreign) {
+  const args = { ...options }
   const provider = args.provider.trim()
   const model = args.model.trim()
   if (!provider || !model) {

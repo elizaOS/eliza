@@ -1,13 +1,20 @@
 // spec/files/screen/index.md, "Story: Browse my storage"; spec/files/screen/index.md, "Story: Arrange and filter what I see"; spec/files/screen/index.md, "Story: Let the agent read my files"; spec/files/screen/change.md, "Story: Change my files"; spec/files/screen/destination.md, "Story: Choose a destination"; spec/files/screen/search.md, "Story: Filter what I see"; spec/files/screen/recent.md, "Story: Find what I opened lately"; spec/files/screen/trash.md, "Story: Delete into the Trash"; spec/files/screen/preview.md, "Story: Look at a file"; spec/files/screen/shared.md, "Story: Name files once, and keep draft revisions aligned"
+// spec/files/screen/index.md, "Story: Come back after a restart"
 import * as FilesBrowsing from "../../gen/files__screen.effect.vibe"
 import { compareFileNames, nameContains } from "./items.vibe"
 
 export { FilesBrowsing }
+// spec/files/screen/change.md, "Story: Share what I selected"
+// spec/files/screen/change.md, "Story: Come back to my changes after a restart"
 export * as FilesChange from "../../gen/files__screen__change.effect.vibe"
 export * as FilesDestination from "../../gen/files__screen__destination.effect.vibe"
 export * as FilesSearch from "../../gen/files__screen__search.effect.vibe"
+// spec/files/screen/recent.md, "Story: Pick a file with the system picker"
 export * as FilesRecent from "../../gen/files__screen__recent.effect.vibe"
+// spec/files/screen/trash.md, "Story: Come back to the Trash after a restart"
 export * as FilesTrash from "../../gen/files__screen__trash.effect.vibe"
+// spec/files/screen/preview.md, "Story: Get a file back when access was lost"
+// spec/files/screen/preview.md, "Story: Come back to a preview after a restart"
 export * as FilesPreview from "../../gen/files__screen__preview.effect.vibe"
 export * as FilesItems from "../../gen/files__screen__shared.effect.vibe"
 

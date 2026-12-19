@@ -230,8 +230,8 @@ public final class BrowserDownloadPolicy {
     private final LinkedHashMap<Long, Entry> entries = new LinkedHashMap<>();
 
     /**
-     * Restores persisted entries; an ephemeral or running entry (written by an older build or
-     * interrupted by process death) is dropped.
+     * Restores persisted entries; an ephemeral or running entry (such as one interrupted by
+     * process death) is dropped.
      */
     public void restore(List<Entry> persisted) {
       entries.clear();

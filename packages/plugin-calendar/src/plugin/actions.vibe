@@ -422,7 +422,7 @@ export function calendarAsk(message: Memory, ownerZone?: string): CalendarAsk {
   const context = readTurnContext(message)
   const clientZone = context.observation?.timeZone ?? context.voiceUi?.uiTimeZone
   const observation = context.observation
-  const selected = observation?.sensitive === false && observation.selectedObject?.kind === "canonical-calendar-event" ? observation.selectedObject.id : undefined
+  const selected = observation?.sensitive === false && observation.selectedObject?.kind === "calendar-event" && observation.selectedObject.accountId === undefined ? observation.selectedObject.id : undefined
   return {
     by: String(message.entityId), id: String(message.id ?? `${message.roomId}:${message.createdAt ?? 0}`),
     conversation: `${message.roomId}:${message.entityId}`, text: ownerWords(message),

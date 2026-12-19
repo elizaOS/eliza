@@ -59,20 +59,54 @@ public final class PasswordFormPolicy {
 
   public interface BrowserTrust { boolean trusted(String packageName); }
 
-  /** Admitted login target. Exactly one of {@code webOrigin} or {@code appPackage} is set. */
+  public enum TargetKind { LOGIN, CARD }
+
+  /** Admitted autofill target. Exactly one of {@code webOrigin} or {@code appPackage} is set. */
   public static final class Target {
+    public final TargetKind kind;
     public final String webOrigin, appPackage;
     public final Object usernameId, passwordId;
     public final String username, password;
+    public final Object cardNumberId, cardholderNameId, expiryId, expiryMonthId, expiryYearId, cvvId;
+    public final Object postalCodeId, streetAddressId, addressLocalityId, addressRegionId, addressCountryId;
+
     Target(String webOrigin, String appPackage, Object usernameId, Object passwordId, String username, String password) {
-      this.webOrigin = webOrigin; this.appPackage = appPackage; this.usernameId = usernameId; this.passwordId = passwordId;
-      this.username = username; this.password = password;
+      this(TargetKind.LOGIN, webOrigin, appPackage, usernameId, passwordId, username, password,
+        null, null, null, null, null, null, null, null, null, null, null);
     }
+
+    Target(TargetKind kind, String webOrigin, String appPackage, Object usernameId, Object passwordId, String username, String password,
+        Object cardNumberId, Object cardholderNameId, Object expiryId, Object expiryMonthId, Object expiryYearId, Object cvvId,
+        Object postalCodeId, Object streetAddressId, Object addressLocalityId, Object addressRegionId, Object addressCountryId) {
+      this.kind = kind;
+      this.webOrigin = webOrigin; this.appPackage = appPackage;
+      this.usernameId = usernameId; this.passwordId = passwordId;
+      this.username = username; this.password = password;
+      this.cardNumberId = cardNumberId; this.cardholderNameId = cardholderNameId;
+      this.expiryId = expiryId; this.expiryMonthId = expiryMonthId; this.expiryYearId = expiryYearId; this.cvvId = cvvId;
+      this.postalCodeId = postalCodeId; this.streetAddressId = streetAddressId;
+      this.addressLocalityId = addressLocalityId; this.addressRegionId = addressRegionId; this.addressCountryId = addressCountryId;
+    }
+
     public boolean web() { return webOrigin != null; }
+    public boolean isCard() { return kind == TargetKind.CARD; }
     /** Display identity: the origin or the package name. Not a secret. */
     public String subject() { return web() ? webOrigin : appPackage; }
     /** Copy without captured values, for holding a fill offer. */
-    public Target withoutValues() { return new Target(webOrigin, appPackage, usernameId, passwordId, null, null); }
+    public Target withoutValues() {
+      return new Target(kind, webOrigin, appPackage, usernameId, passwordId, null, null,
+        cardNumberId, cardholderNameId, expiryId, expiryMonthId, expiryYearId, cvvId,
+        postalCodeId, streetAddressId, addressLocalityId, addressRegionId, addressCountryId);
+    }
+    /** All non-null autofill field ids targeted by this offer, in deterministic order. */
+    public List<Object> autofillIds() {
+      List<Object> ids = new ArrayList<>();
+      for (Object id : new Object[]{passwordId, usernameId, cardNumberId, cardholderNameId, expiryId, expiryMonthId, expiryYearId, cvvId,
+          postalCodeId, streetAddressId, addressLocalityId, addressRegionId, addressCountryId}) {
+        if (id != null && !ids.contains(id)) ids.add(id);
+      }
+      return ids;
+    }
   }
 
   private static final class Field {
@@ -81,6 +115,10 @@ public final class PasswordFormPolicy {
   }
 
   public static Target evaluate(String packageName, String hostPackage, boolean hostIsBrowser, Node root, BrowserTrust trust, boolean forSave) throws Rejected {
+    return evaluate(packageName, hostPackage, hostIsBrowser, root, trust, forSave, false);
+  }
+
+  public static Target evaluate(String packageName, String hostPackage, boolean hostIsBrowser, Node root, BrowserTrust trust, boolean forSave, boolean autofillCards) throws Rejected {
     if (packageName == null || packageName.isEmpty() || root == null || trust == null) throw new Rejected("Missing request identity");
     List<Field> fields = new ArrayList<>();
     Set<String> domains = new LinkedHashSet<>(), schemes = new LinkedHashSet<>(), topOrigins = new LinkedHashSet<>();
@@ -93,20 +131,45 @@ public final class PasswordFormPolicy {
       if (!forSave && !field.node.visible) continue;
       if (isPassword(field.node)) passwords.add(field); else others.add(field);
     }
-    if (passwords.isEmpty()) throw new Rejected("No password field");
+    if (passwords.isEmpty()) {
+      if (!forSave && autofillCards) {
+        Target card = evaluateCardFields(packageName, hostPackage, hostIsBrowser, trust, others, domains, schemes, topOrigins);
+        if (card != null) return card;
+      }
+      throw new Rejected("No password field");
+    }
     if (!forSave && passwords.size() != 1) throw new Rejected("Ambiguous password fields");
     if (forSave && passwords.size() > 2) throw new Rejected("Ambiguous password fields");
     Field password = passwords.get(0);
     Field username = username(others, password, fields);
 
-    String webOrigin = null;
+    List<Field> login = new ArrayList<>(passwords);
+    if (username != null) login.add(username);
+    String webOrigin = admitOrigin(packageName, hostPackage, hostIsBrowser, trust, domains, schemes, topOrigins, login);
+
+    String capturedPassword = null, capturedUsername = null;
+    if (forSave) {
+      for (Field field : passwords) {
+        String value = field.node.value;
+        if (value == null || value.isEmpty()) continue;
+        if (capturedPassword != null && !capturedPassword.equals(value)) throw new Rejected("Different passwords entered");
+        capturedPassword = value;
+      }
+      if (capturedPassword == null) throw new Rejected("No password entered");
+      capturedUsername = username == null || username.node.value == null ? "" : username.node.value;
+    }
+    return new Target(webOrigin, webOrigin == null ? packageName : null, username == null ? null : username.node.id, password.node.id, capturedUsername, capturedPassword);
+  }
+
+  private static String admitOrigin(String packageName, String hostPackage, boolean hostIsBrowser, BrowserTrust trust,
+      Set<String> domains, Set<String> schemes, Set<String> topOrigins, List<Field> formFields) throws Rejected {
     if (!domains.isEmpty()) {
       boolean hostRequest = packageName.equals(hostPackage);
       if (hostRequest ? !hostIsBrowser : !trust.trusted(packageName)) throw new Rejected("Untrusted browser");
       if (domains.size() != 1) throw new Rejected("Cross-origin frame");
       if (schemes.size() != 1 || !schemes.contains("https")) throw new Rejected("Insecure origin");
-      List<Field> login = new ArrayList<>(passwords); if (username != null) login.add(username);
-      for (Field field : login) if (field.domain == null) throw new Rejected("Mixed native and web fields");
+      for (Field field : formFields) if (field.domain == null) throw new Rejected("Mixed native and web fields");
+      String webOrigin;
       try { webOrigin = PasswordFacets.webDomain("https", domains.iterator().next()); }
       catch (Exception invalid) { throw new Rejected("Unsupported web origin"); }
       if (hostRequest) {
@@ -122,29 +185,60 @@ public final class PasswordFormPolicy {
       // inputs into the top-level form, and Android drops the URL's port.
       // Require the existing native per-field origin contract; never infer it
       // from the form or the host's top-level extra.
-      for (Field field : login) {
+      for (Field field : formFields) {
         String exact;
         try { exact = PasswordFacets.web(field.node.fieldOrigin); }
         catch (Exception unavailable) { throw new Rejected("Field origin unavailable"); }
         if (!webOrigin.equals(exact)) throw new Rejected("Cross-origin frame");
       }
-    } else {
-      if (!topOrigins.isEmpty()) throw new Rejected("Top-level origin without web fields");
-      if (packageName.equals(hostPackage)) throw new Rejected("Host interface is never filled");
+      return webOrigin;
     }
+    if (!topOrigins.isEmpty()) throw new Rejected("Top-level origin without web fields");
+    if (packageName.equals(hostPackage)) throw new Rejected("Host interface is never filled");
+    return null;
+  }
 
-    String capturedPassword = null, capturedUsername = null;
-    if (forSave) {
-      for (Field field : passwords) {
-        String value = field.node.value;
-        if (value == null || value.isEmpty()) continue;
-        if (capturedPassword != null && !capturedPassword.equals(value)) throw new Rejected("Different passwords entered");
-        capturedPassword = value;
-      }
-      if (capturedPassword == null) throw new Rejected("No password entered");
-      capturedUsername = username == null || username.node.value == null ? "" : username.node.value;
+  private static Target evaluateCardFields(String packageName, String hostPackage, boolean hostIsBrowser, BrowserTrust trust,
+      List<Field> candidates, Set<String> domains, Set<String> schemes, Set<String> topOrigins) throws Rejected {
+    List<Field> cardNumbers = new ArrayList<>();
+    for (Field field : candidates) if (isCardNumber(field.node)) cardNumbers.add(field);
+    if (cardNumbers.isEmpty()) return null;
+    if (cardNumbers.size() != 1) throw new Rejected("Ambiguous card fields");
+    Field cardNumber = cardNumbers.get(0);
+    Field holder = null, exp = null, expMonth = null, expYear = null, cvv = null;
+    Field zip = null, street = null, locality = null, region = null, country = null;
+    for (Field field : candidates) {
+      if (field == cardNumber || !Objects.equals(field.domain, cardNumber.domain)) continue;
+      if (holder == null && isCardholderName(field.node)) holder = field;
+      else if (exp == null && isCardExpiry(field.node)) exp = field;
+      else if (expMonth == null && isCardExpiryMonth(field.node)) expMonth = field;
+      else if (expYear == null && isCardExpiryYear(field.node)) expYear = field;
+      else if (cvv == null && isCardCvv(field.node)) cvv = field;
+      else if (zip == null && isPostalCode(field.node)) zip = field;
+      else if (street == null && isStreetAddress(field.node)) street = field;
+      else if (locality == null && isAddressLocality(field.node)) locality = field;
+      else if (region == null && isAddressRegion(field.node)) region = field;
+      else if (country == null && isAddressCountry(field.node)) country = field;
     }
-    return new Target(webOrigin, webOrigin == null ? packageName : null, username == null ? null : username.node.id, password.node.id, capturedUsername, capturedPassword);
+    List<Field> formFields = new ArrayList<>();
+    formFields.add(cardNumber);
+    for (Field optional : new Field[]{holder, exp, expMonth, expYear, cvv, zip, street, locality, region, country}) {
+      if (optional != null) formFields.add(optional);
+    }
+    String webOrigin = admitOrigin(packageName, hostPackage, hostIsBrowser, trust, domains, schemes, topOrigins, formFields);
+    return new Target(TargetKind.CARD, webOrigin, webOrigin == null ? packageName : null,
+      null, null, null, null,
+      cardNumber.node.id,
+      holder == null ? null : holder.node.id,
+      exp == null ? null : exp.node.id,
+      expMonth == null ? null : expMonth.node.id,
+      expYear == null ? null : expYear.node.id,
+      cvv == null ? null : cvv.node.id,
+      zip == null ? null : zip.node.id,
+      street == null ? null : street.node.id,
+      locality == null ? null : locality.node.id,
+      region == null ? null : region.node.id,
+      country == null ? null : country.node.id);
   }
 
   private static String host(String origin) {
@@ -186,6 +280,64 @@ public final class PasswordFormPolicy {
     if ("email".equalsIgnoreCase(node.htmlType)) return true;
     int type = node.inputType, variation = type & VARIATION_MASK;
     return (type & CLASS_MASK) == CLASS_TEXT && (variation == TEXT_EMAIL || variation == TEXT_WEB_EMAIL);
+  }
+
+  private static boolean hasSignal(Node node, String... tokens) {
+    for (String hint : node.hints) {
+      if (hint == null) continue;
+      String value = hint.trim().toLowerCase(Locale.ROOT);
+      for (String token : tokens) if (value.equals(token)) return true;
+    }
+    if (node.htmlAutocomplete != null && !node.htmlAutocomplete.isEmpty()) {
+      for (String part : node.htmlAutocomplete.toLowerCase(Locale.ROOT).split("\\s+")) {
+        for (String token : tokens) if (part.equals(token)) return true;
+      }
+    }
+    return false;
+  }
+
+  static boolean isCardNumber(Node node) {
+    return hasSignal(node, "cc-number", "creditcardnumber", "credit-card-number");
+  }
+
+  static boolean isCardholderName(Node node) {
+    return hasSignal(node, "cc-name", "creditcardname", "credit-card-name");
+  }
+
+  static boolean isCardExpiry(Node node) {
+    return hasSignal(node, "cc-exp", "creditcardexpirationdate", "credit-card-exp");
+  }
+
+  static boolean isCardExpiryMonth(Node node) {
+    return hasSignal(node, "cc-exp-month", "creditcardexpirationmonth", "credit-card-exp-month");
+  }
+
+  static boolean isCardExpiryYear(Node node) {
+    return hasSignal(node, "cc-exp-year", "creditcardexpirationyear", "credit-card-exp-year");
+  }
+
+  static boolean isCardCvv(Node node) {
+    return hasSignal(node, "cc-csc", "creditcardsecuritycode", "credit-card-csc");
+  }
+
+  static boolean isPostalCode(Node node) {
+    return hasSignal(node, "postal-code", "postalcode");
+  }
+
+  static boolean isStreetAddress(Node node) {
+    return hasSignal(node, "street-address", "address-line1", "postaladdress", "streetaddress");
+  }
+
+  static boolean isAddressLocality(Node node) {
+    return hasSignal(node, "address-level2", "addresslocality");
+  }
+
+  static boolean isAddressRegion(Node node) {
+    return hasSignal(node, "address-level1", "addressregion");
+  }
+
+  static boolean isAddressCountry(Node node) {
+    return hasSignal(node, "country", "country-name", "addresscountry");
   }
 
   /** Explicit username hint first; otherwise the nearest text field before the password. */

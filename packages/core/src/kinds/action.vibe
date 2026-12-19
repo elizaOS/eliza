@@ -91,6 +91,7 @@ export type ActionShell<B extends ActionBound, By> = Omit<Action, "name" | "cont
   readonly validate?: Validator
   readonly describe: { readonly [F in FieldOf<InputOf<B>>]: string } & { readonly action?: string }
   readonly bounds?: { readonly [F in FieldOf<InputOf<B>>]?: Bounds }
+  readonly allowEmptyText?: readonly OptionalTextFieldOf<InputOf<B>>[]
   readonly preserveTextPresence?: readonly OptionalTextFieldOf<InputOf<B>>[]
   readonly assumed?: TagOf<InputOf<B>>
   readonly aliases?: Readonly<Record<string, TagOf<InputOf<B>>>>
@@ -252,11 +253,12 @@ function fromWire(ast: SchemaAST.AST, value: unknown, exact = false): unknown {
 }
 
 interface WireOptions {
+  readonly allowEmptyText?: readonly string[]
   readonly preserveTextPresence?: readonly string[]
   readonly discriminator?: "action" | "kind" | null
 }
 
-export function raw(variant: Variant, params: Record<string, unknown>, { preserveTextPresence = [], discriminator }: WireOptions = {}): unknown {
+export function raw(variant: Variant, params: Record<string, unknown>, { allowEmptyText = [], preserveTextPresence = [], discriminator }: WireOptions = {}): unknown {
   const exact = discriminator !== undefined
   if (exact && Object.keys(params).some((key) => key !== discriminator && !variant.fields.some((field) => field.name === key))) return undefined
   if (variant.bare) return variant.tag
@@ -267,7 +269,7 @@ export function raw(variant: Variant, params: Record<string, unknown>, { preserv
       const present = preserveTextPresence.includes(field.name) && Object.hasOwn(params, field.name) ? optionalOf(field.ast) : undefined
       return [field.name, present?.given._tag === "String"
         ? { tag: present.some, given: typeof value === "string" ? value : "" }
-        : fromWire(field.ast, value, exact)]
+        : fromWire(field.ast, value, exact || allowEmptyText.includes(field.name))]
     })),
   }
 }
@@ -332,7 +334,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
     : [Unbound<B>] extends [never] ? ActionShell<B, By>
     : `an effect is on ${Unbound<B>}, which is no variant of the action's input`,
 ): Action {
-  const { describe, bounds, preserveTextPresence, assumed, aliases, sign, handle, validate, ...rest } = shell as ActionShell<B, By>
+  const { describe, bounds, allowEmptyText, preserveTextPresence, assumed, aliases, sign, handle, validate, ...rest } = shell as ActionShell<B, By>
   const instance = bound.instance
   const variants = variantsIn(bound.input.ast)
   const contexts: AgentContext[] = [...instance.contexts.map((context) => snake(context) as AgentContext), ...instance.ownContexts]
@@ -355,7 +357,7 @@ export function defineAction<B extends ActionBound, By = undefined>(
       })
       const variant = variants.find((v) => v.wire === wire)
       if (!variant) return refusal(`Unsupported ${instance.name} operation "${String(DEFAULT_SUBACTION_KEYS.map((key) => params[key]).find((named) => named !== undefined) ?? "")}".`)
-      const decoded = Schema.decodeUnknownExit(bound.input)(raw(variant, params, { preserveTextPresence }))
+      const decoded = Schema.decodeUnknownExit(bound.input)(raw(variant, params, { allowEmptyText, preserveTextPresence }))
       if (Exit.isFailure(decoded)) return refusal(`Invalid ${instance.name} ${variant.wire} parameters: ${String(Cause.squash(decoded.cause))}`)
       const sender = instance.actsAs.length === 0 ? undefined : instance.role === "Guest" && instance.actsAs.length === 1 ? instance.actsAs[0] : await senderOf(instance, runtime, message)
       if (instance.actsAs.length > 0 && (sender === undefined || signed === undefined)) return refusal(`${instance.name} is not available to this caller.`)

@@ -15,13 +15,13 @@ module node {
 
 import type { AgentRuntime } from "@elizaos/core"
 import { deviceContext, enrolledKey, enrolledOwner, isEnrolled, Rejected, type DeviceRequest } from "../../gen/agent__deviceActions.effect.vibe"
-import { allCapabilities, capabilityName, distinctNames, isCapabilityName } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
+import { acceptsOwnerControls, allCapabilities, capabilityName, distinctNames, isCapabilityName } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
 import type { SessionOwner } from "../../gen/core__sessions.effect.vibe"
 import { type LocalRoute, type RouteInput, capabilitiesHeader, negotiation, offeredViewNames, readViewProfileChange, viewProfileWire } from "@elizaos/agent"
 import type { ModuleContext } from "../host/module.vibe"
 import type { Sender } from "../../gen/_machine.ts"
 import { deviceOwner } from "./device-owner.auth.vibe"
-import { changeEnrollment, changeViewProfile, enrollment, viewProfile, DeviceStoreUnavailable, EnrollmentKeyChanged, type EnrollmentChange } from "./store.vibe"
+import { addOwnerControls, changeEnrollment, changeViewProfile, currentEnrollment, viewProfile, DeviceStoreUnavailable, EnrollmentKeyChanged, type EnrollmentChange } from "./store.vibe"
 import { hashOf, sameHash } from node
 
 const deviceIdHeader = "x-eliza-device-id"
@@ -38,12 +38,20 @@ const Registration = Schema.Struct({
 })
 const decodeRegistration = Schema.decodeUnknownOption(Registration, { onExcessProperty: "error" })
 
+const contextHeader = "x-eliza-device-context"
+const upgradeBody = Schema.Struct({
+  registrationRevision: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+  addedCapabilities: Schema.Array(Schema.String).check(Schema.isMinLength(1), Schema.isMaxLength(2)),
+  ownerConfirmed: Schema.Literal(true),
+})
+const decodeUpgrade = Schema.decodeUnknownOption(upgradeBody, { onExcessProperty: "error" })
+
 type Answer = { readonly status: number; readonly body: object }
 
 const failure = (status: number, error: string): Answer => ({ status, body: { error } })
 
 export interface DeviceEnrollment {
-  readonly deviceSender: (input: Pick<RouteInput, "headers">) => (Sender<SessionOwner> | undefined)!DeviceStoreUnavailable
+  readonly deviceSender: (input: Pick<RouteInput, "headers">, revision?: (value: number) => void) => (Sender<SessionOwner> | undefined)!DeviceStoreUnavailable
   readonly routes: LocalRoute[]
 }
 
@@ -56,7 +64,7 @@ export function enrollmentId(state: DeviceRequest): string {
   return hashOf(JSON.stringify([by.agentId, by.actorId, by.connector, enrolledKey(state.enrollment)]))
 }
 
-export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launch" | "ownerEntityId">): DeviceEnrollment {
+export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launch" | "ownerEntityId">, localSocket = false): DeviceEnrollment {
   const runtime: AgentRuntime = context.runtime
   const adapter = runtime.adapter
   const agentId = runtime.agentId
@@ -72,10 +80,13 @@ export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launc
     return isEnrolled(state.enrollment) && sameOwner(enrolledOwner(state.enrollment), owner) && sameHash(keyHash, enrolledKey(state.enrollment))
   }
 
-  effect function deviceSender(input: Pick<RouteInput, "headers">): (Sender<SessionOwner> | undefined)!DeviceStoreUnavailable {
+  effect function deviceSender(input: Pick<RouteInput, "headers">, revision?: (value: number) => void): (Sender<SessionOwner> | undefined)!DeviceStoreUnavailable {
     const keyHash = presentedKeyHash(input)
     if (keyHash === undefined) return undefined
-    return liveFor(try enrollment(adapter), keyHash) ? owner : undefined
+    const read = try currentEnrollment(adapter)
+    if (!liveFor(read.state, keyHash)) return undefined
+    if (localSocket && context.launch.callerRole === "owner" && read.incarnation !== undefined) revision?.(read.revision)
+    return owner
   }
 
   effect function changed(event: EnrollmentChange, by: Sender<SessionOwner>): (DeviceRequest | undefined)!(DeviceStoreUnavailable | EnrollmentKeyChanged) {
@@ -114,11 +125,19 @@ export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launc
     }
   }
 
-  effect function served(input: RouteInput): Answer!DeviceStoreUnavailable {
+  effect function served(input: RouteInput, upgrade = false): Answer!DeviceStoreUnavailable {
     const keyHash = presentedKeyHash(input)
     if (keyHash === undefined) return failure(401, "device_unauthorized")
-    const state = try enrollment(adapter)
+    const read = try currentEnrollment(adapter)
+    const state = read.state
     if (!liveFor(state, keyHash)) return failure(401, "device_unauthorized")
+    const detail = input.headers.get(contextHeader)
+    if (upgrade || detail !== undefined) {
+      if (!localSocket || context.launch.callerRole !== "owner" || input.signal.aborted) return failure(401, "device_unauthorized")
+      if (input.query.size !== 0 || (upgrade ? detail !== undefined : detail !== "registered-capabilities-v1" || input.body !== undefined)) {
+        return failure(400, "invalid_device_context")
+      }
+    }
     const reply = deviceContext(state)
     switch (reply.tag) {
       case "ContextRefused": return failure(401, "device_unauthorized")
@@ -128,7 +147,29 @@ export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launc
           try: () => hashOf(JSON.stringify(identity)),
           catch: (cause) => new DeviceStoreUnavailable({ step: "device context", cause })
         })
-        return { status: 200, body: { ...identity, scope } }
+        if (!upgrade && detail === undefined) return { status: 200, body: { ...identity, scope } }
+        const [device, duplicate] = state.bridge.devices.filter((row) => row.id === reply.installationId)
+        if (read.incarnation === undefined || device === undefined || duplicate !== undefined ||
+            !device.capabilities.every(isCapabilityName) || !distinctNames([...device.capabilities, ...read.ownerControls])) {
+          return failure(503, "store_unavailable")
+        }
+        const registeredCapabilities = [...device.capabilities, ...read.ownerControls]
+        const revision = (value: number) => hashOf(JSON.stringify([scope, read.incarnation, value]))
+        const registrationRevision = revision(read.revision)
+        if (!upgrade) return { status: 200, body: { ...identity, scope, registrationRevision, registeredCapabilities } }
+        const parsed = decodeUpgrade(input.body)
+        if (Option.isNone(parsed)) return failure(400, "invalid_device_upgrade")
+        const added = [...parsed.value.addedCapabilities]
+        if (registrationRevision !== parsed.value.registrationRevision) return failure(409, "registration_changed")
+        const offered = negotiation(true, input.headers.get(capabilitiesHeader))
+        if (!acceptsOwnerControls(registeredCapabilities, added, offered, parsed.value.ownerConfirmed, state.phase.tag === "Unoffered")) {
+          return failure(400, "invalid_device_upgrade")
+        }
+        const written = try addOwnerControls(adapter, read, owner, keyHash, added, input.signal)
+        if (written !== "written") return failure(409, written === "busy" ? "device_busy" : "registration_changed")
+        return { status: 200, body: {
+          ...identity, scope, registrationRevision: revision(read.revision + 1), registeredCapabilities: [...registeredCapabilities, ...added],
+        } }
       }
     }
   }
@@ -166,7 +207,11 @@ export function deviceEnrollment(context: Pick<ModuleContext, "runtime" | "launc
       { method: "POST", path: "/api/client-devices/capabilities", handler: () => offer },
       { method: "POST", path: "/api/client-devices/register", handler: (input) => answered(register(input)) },
       { method: "POST", path: "/api/client-devices/revoke", handler: (input) => answered(revoke(input)) },
-      { method: "GET", path: "/api/client-devices/context", handler: (input) => answered(served(input)) },
+      { method: "GET", path: "/api/client-devices/context", handler: (input) => answered(lock.withPermits(1)(served(input))) },
+      ...(localSocket && context.launch.callerRole === "owner" ? [{
+        method: "POST", path: "/api/client-devices/upgrade", maxBodyBytes: 1024,
+        handler: (input: RouteInput) => answered(lock.withPermits(1)(served(input, true))),
+      } satisfies LocalRoute] : []),
       { method: "GET", path: "/api/client-devices/view-profile", handler: (input) => answered(profile(input)) },
       { method: "POST", path: "/api/client-devices/view-profile", handler: (input) => answered(setProfile(input)) },
     ],

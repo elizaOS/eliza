@@ -5,11 +5,18 @@
 package ai.eliza.plugins.system
 
 import android.app.role.RoleManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -20,6 +27,53 @@ class SystemDeviceReaderInstrumentedTest {
 
     private val context: Context
         get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test
+    fun readConnectivityAndLocationWhileThePowerReportWaits() {
+        val reading = CountDownLatch(2)
+        val release = CountDownLatch(1)
+        val delayed = object : ContextWrapper(context) {
+            override fun registerReceiver(receiver: BroadcastReceiver?, filter: IntentFilter): Intent? {
+                if (filter.hasAction(Intent.ACTION_BATTERY_CHANGED)) {
+                    reading.countDown()
+                    check(release.await(8, TimeUnit.SECONDS))
+                }
+                return super.registerReceiver(receiver, filter)
+            }
+        }
+        fun request(field: String?): CompletableFuture<Map<String, Any>?> {
+            val reply = CompletableFuture<Map<String, Any>?>()
+            SystemFacts.request(delayed, field) { reply.complete(it) }
+            return reply
+        }
+        val report = request(null)
+        val battery = request("battery")
+        try {
+            assertTrue(reading.await(3, TimeUnit.SECONDS))
+            for (field in listOf("wifiActive", "locationEnabled")) {
+                val facts = requireNotNull(request(field).get(2, TimeUnit.SECONDS))
+                assertEquals(setOf(field), facts.keys)
+                assertTrue(facts[field] is Boolean)
+            }
+            for (field in listOf("wifiEnabled", "bluetoothEnabled", "mobileDataEnabled", "interruptionFilter")) {
+                val facts = requireNotNull(request(field).get(2, TimeUnit.SECONDS))
+                assertTrue(facts.keys.all { it == field })
+                if (field == "interruptionFilter" || field == "wifiEnabled") assertTrue(facts.containsKey(field))
+            }
+            assertEquals(null, request("invalid").get(1, TimeUnit.SECONDS))
+            assertEquals(null, request("battery").get(1, TimeUnit.SECONDS))
+            assertEquals(null, request(null).get(1, TimeUnit.SECONDS))
+            assertTrue(!battery.isDone)
+            assertTrue(!report.isDone)
+        } finally {
+            release.countDown()
+        }
+        val complete = requireNotNull(report.get(3, TimeUnit.SECONDS))
+        assertTrue(complete["batteryPercent"] is Int)
+        val power = requireNotNull(battery.get(3, TimeUnit.SECONDS))
+        assertEquals(complete.filterKeys { it in setOf("batteryPercent", "charging", "plugged") }, power)
+        assertEquals(power, request("battery").get(2, TimeUnit.SECONDS))
+    }
 
     @Test
     fun readStatus_returnsRealPackageNameAndRoles() {

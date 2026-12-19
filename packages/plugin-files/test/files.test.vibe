@@ -435,6 +435,8 @@ it.effect('Name what Files shows without leaking or guessing a file (spec/files/
         const lockedScreen = try chat(both, { type: "files_filter", text: "lease" }, { observation: { view: "files", revision: 2, sensitive: true } })
         const unseenScreen = try chat(both, { type: "files_open", path: "Download/lease.pdf" }, {})
         const directOpen = try chat(both, { type: "files_open", path: "Download/lease.pdf" }, { ...onHome, direct: "direct-request-v1" })
+        const shownOpen = try chat([FILES_CAPABILITY], { type: "files_open", shown: 2 }, { ...onFiles, direct: "direct-request-v1" })
+        const reviewedOpen = try chat([FILES_CAPABILITY], { type: "files_open", shown: 2 }, onFiles)
         const filesOnlyOpen = try chat(both, { type: "files_open", path: "Download/lease.pdf" }, { ...onHome, direct: "direct-files-v1" })
         const cardlessFilter = try chat(both, { type: "files_filter", text: "lease" }, { ...onHome, direct: "direct-files-only-v1" })
         const cardlessChanges = try Effect.forEach([
@@ -472,7 +474,7 @@ it.effect('Name what Files shows without leaking or guessing a file (spec/files/
             rival: rival._tag, asked, unnegotiated: refusal(unnegotiatedAsk), chosenIdentity,
             hiddenFolder: hiddenFolder?.kind === "Refused" && hiddenFolder.code === "FILES_OPERATION_INVALID" &&
               hiddenFolder.forModel.startsWith("Invalid Files operation: ") && hiddenFolder.forModel.endsWith('Use paths on Internal storage such as "Download/lease.pdf".'),
-            trashFromHome, filterFromHome, lockedScreen, unseenScreen, directOpen, filesOnlyOpen, cardlessFilter,
+            trashFromHome, filterFromHome, lockedScreen, unseenScreen, directOpen, shownOpen, reviewedOpen, filesOnlyOpen, cardlessFilter,
             cardlessChanges: cardlessChanges.map(refusal),
             cards: [
               filesContextNotice({ type: "files_trash", paths: ["Download/lease.pdf"] }, { view: "home", sensitive: false }),
@@ -492,6 +494,8 @@ it.effect('Name what Files shows without leaking or guessing a file (spec/files/
             lockedScreen: { kind: "Grounded", operation: { type: "files_filter", text: "lease" }, grounding: "GroundedForReview" },
             unseenScreen: { kind: "Grounded", operation: { type: "files_open", path: "Download/lease.pdf" }, grounding: "GroundedForReview" },
             directOpen: { kind: "Grounded", operation: { type: "files_open", path: "Download/lease.pdf" }, grounding: "GroundedAsAsked" },
+            shownOpen: { kind: "Grounded", operation: { type: "files_open", shown: 2 }, grounding: "GroundedAsAsked" },
+            reviewedOpen: { kind: "Grounded", operation: { type: "files_open", shown: 2 }, grounding: "GroundedForReview" },
             filesOnlyOpen: { kind: "Grounded", operation: { type: "files_open", path: "Download/lease.pdf" }, grounding: "GroundedAsAsked" },
             cardlessFilter: { kind: "Grounded", operation: { type: "files_filter", text: "lease" }, grounding: "GroundedAsAsked" },
             cardlessChanges: Array.from({ length: 4 }, () => ({ code: "FILES_REVIEW_UNAVAILABLE", forOwner: "Ask me in the chat, so you can review that on your phone." })),

@@ -2,6 +2,9 @@ packages:
   - apps/*
   - packages/*
 
+patchedDependencies:
+  vibelang-vite@0.0.13: patches/vibelang-vite@0.0.13.patch
+
 catalog:
   "@alchemy.run/cloudflare": 2.0.0-beta.85
   "@alchemy.run/test": 2.0.0-beta.85

@@ -175,7 +175,12 @@ pure def stepFramesRebuildTheText(before: ReplyStream, after: ReplyStream, out: 
 ### A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark
 
 Resident chat sends model text, action callbacks and corrected previews as
-provisional until the turn has decided its reply. A tool call or reply check
+provisional until the turn has decided its reply, unless the host opts into
+`streamCleanRepliesImmediately` for clean `[answer]`-declared responses with
+no open failures, unsatisfied owed reads, coding providers, reply checks,
+grounding risks, or task presentations (in which case clean tokens may append
+unmarked from the first token and are never silently wiped with a provisional
+restart). A tool call or reply check
 can still change the preview. Once planning and the reply check
 ([planning](./planning.md)) have decided the reply the turn will store, and
 nothing left in the turn can change it, the turn queues the whole reply

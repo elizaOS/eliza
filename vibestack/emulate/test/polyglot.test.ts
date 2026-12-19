@@ -9,14 +9,17 @@ import {
   computeContractHash,
   createEmulatorServer,
   findSecrets,
+  loadManifest,
   REDACTED,
   redactHeaders,
   redactPayload,
   redactStringSecrets,
   redactUrl,
+  runEmulateCommand,
   saveManifest,
   SecretLeakError,
   sendJson,
+  stopEmulators,
   stripCommentsPreservingLines,
   verifyEmulatorParity,
   type RunningEmulator,
@@ -44,6 +47,7 @@ afterEach(async () => {
     await server.stop();
   }
   for (const dir of cleanupDirs.splice(0)) {
+    await stopEmulators(dir).catch(() => undefined);
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -220,6 +224,35 @@ describe("emulate/polyglot audit & comment stripping", () => {
     expect(audit.warnings).toHaveLength(4);
   });
 
+  it("discovers nested Rust workspace members under owner dirs and multiline Python imports", () => {
+    const root = makeTempDir("vs-emu-nested-multiline-");
+    writeFiles(root, {
+      "vibestack.json": JSON.stringify({
+        spec: {
+          owners: {
+            api: { dir: "apps/api", lang: "rust" },
+            ml: { dir: "services/ml", lang: "python" },
+          },
+        },
+      }),
+      "apps/api/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',
+      "apps/api/crates/worker/Cargo.toml": '[package]\nname = "worker"\nversion = "0.1.0"\n',
+      "apps/api/crates/worker/src/lib.rs": "use async_openai::Client;\n",
+      "services/ml/pyproject.toml": '[project]\nname = "ml"\n',
+      "services/ml/src/client.py": [
+        "from google import (",
+        "    genai,",
+        ")",
+        "from openai import \\",
+        "    OpenAI",
+      ].join("\n"),
+    });
+
+    const audit = auditExternalServices(root);
+    expect(audit.scannedFiles).toBe(2);
+    expect(audit.uncovered.map((s) => s.service).sort()).toEqual(["google-ai", "openai"]);
+  });
+
   it("rejects symlinks escaping project root in computeContractHash", () => {
     const outside = makeTempDir("vs-emu-outside-");
     const secretFile = path.join(outside, "secret.txt");
@@ -380,5 +413,162 @@ describe("redact/polyglot & web3 secret redaction", () => {
       method: "POST",
     });
     expect(parity.ok).toBe(true);
+  });
+
+  it("supports grpc kind, http/ws/grpc URL detection, and Python urllib.request/websockets/grpc client detection", () => {
+    const root = makeTempDir("emulate-proto-py-");
+    writeFiles(root, {
+      "pyproject.toml": '[project]\nname = "svc"\n',
+      "emulators/grpc_mock.py": "# grpc emulator\n",
+      "src/net.py": [
+        "import urllib.request",
+        "from urllib.parse import urlparse",
+        "import websockets",
+        "import grpc",
+        'HTTP_API = "http://api.stripe.com/v1/charges"',
+        'WS_API = "ws://realtime.deepgram.com/v1/listen"',
+        'GRPC_API = "grpc://payments.acme.io:443"',
+        'PATH_PARAM_API = "https://api.openai.com/v1/runs/{run_id}"',
+        'FMT_HOST = "http://{addr}/health"',
+        'LOCAL_API = "http://127.0.0.1:8000/health"',
+        'IPV6_LOCAL = "http://[::1]:8000/health"',
+      ].join("\n"),
+    });
+
+    saveManifest(root, {
+      version: 1,
+      entries: [
+        {
+          service: "acme",
+          kind: "grpc",
+          provider: "vibestack-custom",
+          baseUrlEnv: "ACME_GRPC_URL",
+          files: ["emulators/grpc_mock.py"],
+          status: "unverified",
+          contractHash: computeContractHash(root, ["emulators/grpc_mock.py"]),
+          startCommand: "python3 emulators/grpc_mock.py",
+          port: 50051,
+          healthPath: "/health",
+        },
+      ],
+    });
+
+    const loaded = loadManifest(root);
+    expect(loaded.entries[0]).toMatchObject({
+      service: "acme",
+      kind: "grpc",
+      startCommand: "python3 emulators/grpc_mock.py",
+      port: 50051,
+      healthPath: "/health",
+    });
+
+    const audit = auditExternalServices(root);
+    expect(audit.covered.map((s) => s.service)).toContain("acme");
+    expect(audit.uncovered.map((s) => s.service)).toEqual(["deepgram", "openai", "stripe"]);
+    expect(audit.services.some((s) => s.service === "addr")).toBe(false);
+    expect(audit.services.some((s) => s.service.includes("127"))).toBe(false);
+    expect(audit.services.some((s) => s.service.includes("::1"))).toBe(false);
+
+    const detectedClients = audit.httpClients.map((c) => c.service);
+    expect(detectedClients).toContain("urllib.request");
+    expect(detectedClients).toContain("websockets");
+    expect(detectedClients).toContain("grpc");
+    expect(detectedClients).not.toContain("urllib.parse");
+  });
+
+  it("manages emulator process lifecycle via vibestack emulate start, ps, and stop with readiness probes", async () => {
+    const net = await import("node:net");
+    const freePort = await new Promise<number>((resolve, reject) => {
+      const s = net.createServer();
+      s.listen(0, "127.0.0.1", () => {
+        const addr = s.address();
+        const port = typeof addr === "object" && addr ? addr.port : 0;
+        s.close((err) => (err ? reject(err) : resolve(port)));
+      });
+      s.on("error", reject);
+    });
+
+    const root = makeTempDir("emulate-lifecycle-");
+    writeFiles(root, {
+      "emulators/mock.mjs": [
+        'import http from "node:http";',
+        "const port = Number(process.env.PORT);",
+        "const server = http.createServer((req, res) => {",
+        '  if (req.url === "/health") { res.writeHead(200); res.end("ok"); return; }',
+        '  res.writeHead(200, { "content-type": "application/json" });',
+        '  res.end(JSON.stringify({ service: process.env.EMU_TAG ?? "default" }));',
+        "});",
+        'server.listen(port, "127.0.0.1");',
+      ].join("\n"),
+    });
+
+    saveManifest(root, {
+      version: 1,
+      entries: [
+        {
+          service: "telemetry",
+          kind: "http",
+          provider: "vibestack-custom",
+          baseUrlEnv: "TELEMETRY_BASE_URL",
+          files: ["emulators/mock.mjs"],
+          status: "unverified",
+          contractHash: computeContractHash(root, ["emulators/mock.mjs"]),
+          startCommand: `EMU_TAG="v1" "${process.execPath}" emulators/mock.mjs`,
+          port: freePort,
+          healthPath: "/health",
+        },
+      ],
+    });
+
+    const runCli = async (args: string[]): Promise<{ code: number; stdout: string; stderr: string }> => {
+      let stdout = "";
+      let stderr = "";
+      const code = await runEmulateCommand(args, root, {
+        stdout: (c) => { stdout += c; },
+        stderr: (c) => { stderr += c; },
+      });
+      return { code, stdout, stderr };
+    };
+
+    const startRes = await runCli(["start", "telemetry", "--json"]);
+    expect(startRes.code, startRes.stderr).toBe(0);
+    const startJson = JSON.parse(startRes.stdout) as { ok: boolean; started: Array<{ service: string; pid: number; healthy: boolean; alreadyRunning: boolean; url: string }> };
+    expect(startJson.ok).toBe(true);
+    expect(startJson.started).toHaveLength(1);
+    expect(startJson.started[0]).toMatchObject({
+      service: "telemetry",
+      healthy: true,
+      alreadyRunning: false,
+      url: `http://127.0.0.1:${freePort}`,
+    });
+
+    const liveResp = await fetch(`http://127.0.0.1:${freePort}/ping`);
+    expect(await liveResp.json()).toEqual({ service: "v1" });
+
+    // Second start is idempotent and returns the same PID
+    const startAgain = await runCli(["start", "telemetry", "--json"]);
+    expect(startAgain.code).toBe(0);
+    const startAgainJson = JSON.parse(startAgain.stdout) as { started: Array<{ pid: number; alreadyRunning: boolean }> };
+    expect(startAgainJson.started[0]!.alreadyRunning).toBe(true);
+    expect(startAgainJson.started[0]!.pid).toBe(startJson.started[0]!.pid);
+
+    // ps reports the running healthy emulator
+    const psRes = await runCli(["ps", "--json"]);
+    expect(psRes.code).toBe(0);
+    const psJson = JSON.parse(psRes.stdout) as { ok: boolean; total: number; running: Array<{ service: string; running: boolean; healthy: boolean }> };
+    expect(psJson.ok).toBe(true);
+    expect(psJson.total).toBe(1);
+    expect(psJson.running[0]).toMatchObject({ service: "telemetry", running: true, healthy: true });
+
+    // stop shuts it down and cleans PID state
+    const stopRes = await runCli(["stop", "telemetry", "--json"]);
+    expect(stopRes.code).toBe(0);
+    const stopJson = JSON.parse(stopRes.stdout) as { ok: boolean; stopped: Array<{ service: string; stopped: boolean; wasRunning: boolean }> };
+    expect(stopJson.ok).toBe(true);
+    expect(stopJson.stopped[0]).toMatchObject({ service: "telemetry", stopped: true, wasRunning: true });
+
+    const psAfter = await runCli(["ps", "--json"]);
+    expect(psAfter.code).toBe(0);
+    expect((JSON.parse(psAfter.stdout) as { total: number }).total).toBe(0);
   });
 });

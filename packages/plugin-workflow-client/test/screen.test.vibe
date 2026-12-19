@@ -1,4 +1,4 @@
-// spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/list.md, "Story: Keep the list to its owner"; spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/index.md, "Story: Keep a workflow to its owner and through a restart"; spec/workflow/screen/runs.md, "Story: See how a workflow ran"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/runs.md, "Story: Stop a run"; spec/workflow/screen/runs.md, "Story: Keep runs to their owner and through a restart"; spec/workflow/screen/request.md, "Story: Ask the agent once"; spec/workflow/screen/automations.md, "Story: See my automations"; spec/workflow/screen/automations.md, "Story: Keep automations through a restart and to their owner"; spec/workflow/screen/builder.md, "Story: Write a workflow step by step"; spec/workflow/screen/builder.md, "Story: Keep the draft on the phone"; spec/workflow/screen/builder.md, "Story: Keep the workflow draft I was writing before this version"; spec/workflow/screen/clock.md, "Story: Describe an alarm for Clock"; spec/workflow/screen/clock.md, "Story: Review, then hand over to Clock"; spec/workflow/screen/clock.md, "Story: Know what happened"; spec/workflow/screen/generate.md, "Story: Have the agent draft a workflow"; spec/workflow/screen/schedule.md, "Story: Say when it runs"; spec/workflow/screen/sheet.md, "Story: See a workflow's history"; spec/workflow/screen/sheet.md, "Story: Read a run's sheet"; spec/workflow/screen/sheet.md, "Story: Keep the sheet to its owner"; spec/workflow/screen/sheet.md, "Story: Open a finished workflow from its notification"; spec/workflow/screen/steps.md, "Story: Describe a step"
+// spec/workflow/screen/list.md, "Story: Find a workflow"; spec/workflow/screen/list.md, "Story: Keep the list to its owner"; spec/workflow/screen/index.md, "Story: Open a workflow"; spec/workflow/screen/index.md, "Story: Change a workflow"; spec/workflow/screen/index.md, "Story: Keep a workflow to its owner and through a restart"; spec/workflow/screen/runs.md, "Story: See how a workflow ran"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/runs.md, "Story: Stop a run"; spec/workflow/screen/runs.md, "Story: Keep runs to their owner and through a restart"; spec/workflow/screen/request.md, "Story: Ask the agent once"; spec/workflow/screen/automations.md, "Story: See my automations"; spec/workflow/screen/automations.md, "Story: Keep automations through a restart and to their owner"; spec/workflow/screen/builder.md, "Story: Write a workflow step by step"; spec/workflow/screen/builder.md, "Story: Keep the draft on the phone"; spec/workflow/screen/builder.md, "Story: Import a saved workflow draft into the builder"; spec/workflow/screen/clock.md, "Story: Describe an alarm for Clock"; spec/workflow/screen/clock.md, "Story: Review, then hand over to Clock"; spec/workflow/screen/clock.md, "Story: Know what happened"; spec/workflow/screen/generate.md, "Story: Have the agent draft a workflow"; spec/workflow/screen/schedule.md, "Story: Say when it runs"; spec/workflow/screen/sheet.md, "Story: See a workflow's history"; spec/workflow/screen/sheet.md, "Story: Read a run's sheet"; spec/workflow/screen/sheet.md, "Story: Keep the sheet to its owner"; spec/workflow/screen/sheet.md, "Story: Open a finished workflow from its notification"; spec/workflow/screen/steps.md, "Story: Describe a step"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import type { Accepted } from "../gen/_machine.ts"
@@ -286,7 +286,11 @@ function journeyServices(agent: Agent, device: WorkflowApprovalDevice.Shape = qu
 
 effect function sendRun(runs: WorkflowsRuns.Machine.Shape): void!WorkflowsRuns.Rejected {
   try ignore(runs.send({ type: "reviewRun", version: 1, removed: false }))
+  const changed = runs.send({ type: "confirmRun", version: 2, removed: false }) catch () => undefined
+  assert.equal(changed, undefined)
   try ignore(runs.send({ type: "confirmRun", version: 1, removed: false }))
+  const repeated = runs.send({ type: "confirmRun", version: 1, removed: false }) catch () => undefined
+  assert.equal(repeated, undefined)
   try ignore(runs.send({ type: "sendRun" }))
 }
 
@@ -365,6 +369,7 @@ effect function journey(agent: Agent): void!unknown!Needs {
   assert.deepStrictEqual(flipped, [{ active: true, held: true }, { active: false, held: false }])
 }
 
+// spec/core/review.md, "Story: Confirm what was shown"
 it.effect(`Find a workflow, turn it on, and run it once when the reply is lost (spec/workflow/screen/list.md, "The list is read from the agent for the owner signed in, one reading at a time"; spec/workflow/screen/index.md, "Turning a workflow off, or one with no schedule on, takes one tap"; spec/workflow/screen/index.md, "The agent's answer settles the change, and the open workflow is read again"; spec/workflow/screen/runs.md, "Story: Run a workflow now"; spec/workflow/screen/request.md, "The agent's record settles a request with no answer: applied, never to apply, or free to send again")`, effect () => {
   const agent: Agent = { active: false, runs: [], submissions: new Map(), asked: [], loseNextRunReply: false, nextRunResult: "running" }
   provide journeyServices(agent) {
@@ -825,7 +830,7 @@ it.effect(`Choose when a workflow runs, adopt a generated draft on its baseline,
     calendars: () => succeed({ status: "ready", calendars: [] }),
     calendarAccess: () => succeed("Denied"),
     openSettings: () => Effect.void,
-    earlierDraft: () => succeed(undefined),
+    importedDraft: () => succeed(undefined),
   })
 
   provide Layer.mergeAll(

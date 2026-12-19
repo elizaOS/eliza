@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.INTERNET" />
     <application>
+        <activity
+            android:name="ai.eliza.plugins.location.LocationBridgeTestActivity"
+            android:exported="false"
+            android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" />
         <!-- Test-only showcase activity for #9967 screenshot/recording evidence;
              renders live LocationFixReader output. Exported so it can be
              launched via `am start`; showWhenLocked so capture works on locked

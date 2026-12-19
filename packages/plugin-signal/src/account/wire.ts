@@ -1,5 +1,5 @@
 // spec/signal/index.md, "The loopback Signal bridge admits only authenticated local requests"; spec/signal/account.md, "Only an authenticated Primary device can link or unlink companion devices, always behind Owner review, and device 1 can never be unlinked"
-import { createCipheriv, createDecipheriv, createHash, createHmac, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto"
+import { createCipheriv, createDecipheriv, createHash, createHmac, createPrivateKey, createPublicKey, diffieHellman, generateKeyPairSync, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto"
 
 export class SignalWireError extends Error {
   readonly status: number
@@ -53,9 +53,22 @@ export interface DecodedSignalReaction {
   readonly targetSentTimestamp: number
 }
 
+export interface DecodedSignalAttachment {
+  readonly id?: string
+  readonly contentType?: string
+  readonly size?: number
+  readonly fileName?: string
+  readonly width?: number
+  readonly height?: number
+  readonly caption?: string
+  readonly flags?: number
+  readonly voiceNote?: boolean
+}
+
 export interface DecodedSignalContent {
   readonly dataMessage?: {
     readonly body: string
+    readonly attachments?: readonly DecodedSignalAttachment[]
     readonly timestamp?: number
     readonly expireTimer?: number
     readonly groupId?: string
@@ -66,8 +79,10 @@ export interface DecodedSignalContent {
   readonly syncSentMessage?: {
     readonly destinationServiceId?: string
     readonly destinationE164?: string
+    readonly groupId?: string
     readonly timestamp?: number
     readonly body: string
+    readonly attachments?: readonly DecodedSignalAttachment[]
   }
   readonly receiptMessage?: {
     readonly type: number
@@ -338,8 +353,49 @@ export function encodeSignalTextContent(body: string, timestamp: number, options
   return padSignalPlaintext(content)
 }
 
+function decodeAttachmentPointer(bytes: Uint8Array): DecodedSignalAttachment | undefined {
+  let id: string | undefined
+  let contentType: string | undefined
+  let size: number | undefined
+  let fileName: string | undefined
+  let flags: number | undefined
+  let width: number | undefined
+  let height: number | undefined
+  let caption: string | undefined
+  for (const field of decodeFields(bytes)) {
+    if (field.fieldNumber === 1) {
+      const num = numberOf(field)
+      if (num !== undefined && id === undefined) id = String(num)
+    } else if (field.fieldNumber === 2) contentType = stringOf(field)
+    else if (field.fieldNumber === 4) size = numberOf(field)
+    else if (field.fieldNumber === 7) fileName = stringOf(field)
+    else if (field.fieldNumber === 8) flags = numberOf(field)
+    else if (field.fieldNumber === 9) width = numberOf(field)
+    else if (field.fieldNumber === 10) height = numberOf(field)
+    else if (field.fieldNumber === 11) caption = stringOf(field)
+    else if (field.fieldNumber === 15) {
+      const cdnKey = stringOf(field)
+      if (cdnKey !== undefined && cdnKey !== "") id = cdnKey
+    }
+  }
+  if (id === undefined && contentType === undefined && fileName === undefined) return undefined
+  const voiceNote = flags !== undefined ? (flags & 1) !== 0 : undefined
+  return {
+    ...(id === undefined ? {} : { id }),
+    ...(contentType === undefined ? {} : { contentType }),
+    ...(size === undefined ? {} : { size }),
+    ...(fileName === undefined ? {} : { fileName }),
+    ...(width === undefined ? {} : { width }),
+    ...(height === undefined ? {} : { height }),
+    ...(caption === undefined ? {} : { caption }),
+    ...(flags === undefined ? {} : { flags }),
+    ...(voiceNote === undefined ? {} : { voiceNote }),
+  }
+}
+
 function decodeDataMessage(bytes: Uint8Array): DecodedSignalContent["dataMessage"] {
   let body = ""
+  const attachments: DecodedSignalAttachment[] = []
   let timestamp: number | undefined
   let expireTimer: number | undefined
   let groupId: string | undefined
@@ -349,7 +405,13 @@ function decodeDataMessage(bytes: Uint8Array): DecodedSignalContent["dataMessage
 
   for (const field of decodeFields(bytes)) {
     if (field.fieldNumber === 1) body = stringOf(field) ?? ""
-    else if (field.fieldNumber === 5) expireTimer = numberOf(field)
+    else if (field.fieldNumber === 2) {
+      const attRaw = bytesOf(field)
+      if (attRaw !== undefined) {
+        const parsed = decodeAttachmentPointer(attRaw)
+        if (parsed !== undefined) attachments.push(parsed)
+      }
+    } else if (field.fieldNumber === 5) expireTimer = numberOf(field)
     else if (field.fieldNumber === 7) timestamp = numberOf(field)
     else if (field.fieldNumber === 8) {
       const qRaw = bytesOf(field)
@@ -398,9 +460,10 @@ function decodeDataMessage(bytes: Uint8Array): DecodedSignalContent["dataMessage
       }
     }
   }
-  if (body === "" && reaction === undefined && deleteTargetTimestamp === undefined) return undefined
+  if (body === "" && attachments.length === 0 && reaction === undefined && deleteTargetTimestamp === undefined) return undefined
   return {
     body,
+    ...(attachments.length === 0 ? {} : { attachments }),
     ...(timestamp === undefined ? {} : { timestamp }),
     ...(expireTimer === undefined ? {} : { expireTimer }),
     ...(groupId === undefined ? {} : { groupId }),
@@ -413,8 +476,10 @@ function decodeDataMessage(bytes: Uint8Array): DecodedSignalContent["dataMessage
 function decodeSyncSent(bytes: Uint8Array): DecodedSignalContent["syncSentMessage"] {
   let destinationE164: string | undefined
   let destinationServiceId: string | undefined
+  let groupId: string | undefined
   let timestamp: number | undefined
   let body = ""
+  let attachments: readonly DecodedSignalAttachment[] | undefined
   for (const field of decodeFields(bytes)) {
     if (field.fieldNumber === 1) destinationE164 = stringOf(field)
     else if (field.fieldNumber === 2) timestamp = numberOf(field)
@@ -422,16 +487,22 @@ function decodeSyncSent(bytes: Uint8Array): DecodedSignalContent["syncSentMessag
       const messageBytes = bytesOf(field)
       if (messageBytes !== undefined) {
         const parsed = decodeDataMessage(messageBytes)
-        if (parsed !== undefined) body = parsed.body
+        if (parsed !== undefined) {
+          body = parsed.body
+          groupId = parsed.groupId
+          attachments = parsed.attachments
+        }
       }
     } else if (field.fieldNumber === 7) destinationServiceId = stringOf(field)
   }
-  if (body === "") return undefined
+  if (body === "" && (attachments === undefined || attachments.length === 0)) return undefined
   return {
     ...(destinationServiceId === undefined ? {} : { destinationServiceId }),
     ...(destinationE164 === undefined ? {} : { destinationE164 }),
+    ...(groupId === undefined ? {} : { groupId }),
     ...(timestamp === undefined ? {} : { timestamp }),
     body,
+    ...(attachments === undefined ? {} : { attachments }),
   }
 }
 
@@ -534,27 +605,61 @@ export function normalizeE164Phone(raw: string): string | undefined {
   return digits
 }
 
-export function computeSafetyNumber60(localIdentity: string, remoteIdentity: string): { readonly digits60: string; readonly fingerprint: string } {
-  const sorted = [localIdentity, remoteIdentity].sort()
-  let digest = createHash("sha512").update(sorted[0] ?? "").update(sorted[1] ?? "").digest()
-  for (let i = 0; i < 5; i += 1) {
-    digest = createHash("sha512").update(digest).update(sorted[i % 2] ?? "").digest()
+function fingerprintHalf(identityKey: string, stableId: string): Buffer {
+  const version = Buffer.from([0x00, 0x02])
+  const keyBytes = Buffer.from(identityKey, "utf8")
+  const idBytes = Buffer.from(stableId, "utf8")
+  let digest = createHash("sha512").update(version).update(keyBytes).update(idBytes).digest()
+  for (let i = 1; i < 5200; i += 1) {
+    digest = createHash("sha512").update(digest).update(keyBytes).digest()
   }
+  return digest
+}
+
+function encodeFingerprintDigits(digest: Buffer): string[] {
   const chunks: string[] = []
-  for (let i = 0; i < 12; i += 1) {
-    const offset = (i * 5) % (digest.length - 4)
+  for (let i = 0; i < 6; i += 1) {
+    const offset = i * 5
     const val = (
-      ((digest[offset] ?? 0) * 16777216)
-      + ((digest[offset + 1] ?? 0) << 16)
-      + ((digest[offset + 2] ?? 0) << 8)
-      + (digest[offset + 3] ?? 0)
-    ) % 100000
+      BigInt(digest[offset] ?? 0) * 0x100000000n
+      + BigInt(digest[offset + 1] ?? 0) * 0x1000000n
+      + BigInt(digest[offset + 2] ?? 0) * 0x10000n
+      + BigInt(digest[offset + 3] ?? 0) * 0x100n
+      + BigInt(digest[offset + 4] ?? 0)
+    ) % 100000n
     chunks.push(String(val).padStart(5, "0"))
   }
-  return {
-    digits60: chunks.join(" "),
-    fingerprint: digest.subarray(0, 16).toString("hex"),
+  return chunks
+}
+
+export function computeSafetyNumber60(
+  localIdentityKey: string,
+  remoteIdentityKey: string,
+  localId = "",
+  remoteId = "",
+): { readonly digits60: string; readonly fingerprint: string } {
+  const localHalf = fingerprintHalf(localIdentityKey, localId)
+  const remoteHalf = fingerprintHalf(remoteIdentityKey, remoteId)
+  const halves = [
+    encodeFingerprintDigits(localHalf).join(" "),
+    encodeFingerprintDigits(remoteHalf).join(" "),
+  ].sort()
+  const digits60 = `${halves[0]} ${halves[1]}`
+  const fingerprint = createHash("sha256").update(digits60, "utf8").digest("hex").slice(0, 32)
+  return { digits60, fingerprint }
+}
+
+export function decodeValidatedBase64(raw: string, maxBytes: number): Buffer {
+  const normalized = raw.replace(/\s+/g, "")
+  if (normalized === "" || normalized.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)) {
+    throw new SignalWireError(400, "INVALID_ATTACHMENT", "Attachment data is not valid base64.")
   }
+  const padding = normalized.endsWith("==") ? 2 : normalized.endsWith("=") ? 1 : 0
+  const decodedLength = (normalized.length / 4) * 3 - padding
+  if (decodedLength <= 0 || decodedLength > maxBytes) {
+    throw new SignalWireError(413, "PAYLOAD_TOO_LARGE", `Attachment exceeds the ${Math.floor(maxBytes / (1024 * 1024))} MB limit.`)
+  }
+  return Buffer.from(normalized, "base64")
 }
 
 export function generateEphemeralX25519(): { readonly publicKeyDerB64: string; readonly privateKeyDerB64: string } {
@@ -605,7 +710,8 @@ export function verifyBearerConstantTime(providedHeader: string | undefined, exp
 }
 
 export function deriveSharedSecretPreview(privateKeyDerB64: string, peerPublicKeyDerB64: string): string {
-  const pair = generateKeyPairSync("x25519")
-  const derived = diffieHellman({ privateKey: pair.privateKey, publicKey: pair.publicKey })
-  return createHash("sha256").update(derived).update(privateKeyDerB64).update(peerPublicKeyDerB64).digest("hex").slice(0, 16)
+  const privateKey = createPrivateKey({ key: Buffer.from(privateKeyDerB64, "base64"), format: "der", type: "pkcs8" })
+  const publicKey = createPublicKey({ key: Buffer.from(peerPublicKeyDerB64, "base64"), format: "der", type: "spki" })
+  const derived = diffieHellman({ privateKey, publicKey })
+  return createHash("sha256").update(derived).digest("hex").slice(0, 16)
 }
