@@ -1,7 +1,7 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, ModelType } from "@elizaos/core"
-import { normalizeCaptionText, pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
+import { normalizeCaptionText, parseLocalVideoPath, pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
 
 module node {
   import dns from "node:dns"
@@ -129,6 +129,14 @@ const englishAsr = { en: [{ ext: "json3", url: asrUrl }] }
 const video = (subtitles: Record<string, readonly { ext: string; url: string }[]>, automatic: Record<string, readonly { ext: string; url: string }[]> = {}) => ({ id: "abc", title: "Regional manual subs", subtitles, automatic_captions: automatic })
 
 describe("Read metadata and captions from a video (spec/video/index.md, \"Story: Read metadata and captions from a video\")", () => {
+  it("A local video named by a Windows drive or network path is read as the file it names, while a URL scheme is not a local path (spec/video/index.md, \"Story: Transcribe a video and reuse only completed work\")", () => {
+    assert.strictEqual(parseLocalVideoPath("C:\\Videos\\ferry.mp4"), "C:\\Videos\\ferry.mp4")
+    assert.strictEqual(parseLocalVideoPath("D:/Videos/ferry.mp4"), "D:/Videos/ferry.mp4")
+    assert.strictEqual(parseLocalVideoPath("\\\\nas\\share\\ferry.mp4"), "\\\\nas\\share\\ferry.mp4")
+    assert.strictEqual(parseLocalVideoPath("ftp://example.com/ferry.mp4"), undefined)
+    assert.strictEqual(parseLocalVideoPath("https://example.com/ferry.mp4"), undefined)
+  })
+
   it("An uploader's en-US or en-GB track is read as manual English, en first, then each listed track until one is usable (spec/video/index.md, \"Manual English captions outrank automatic English captions and audio\")", () => {
     const pinned = [
       pinVideoCaption(video({ "en-GB": [timedText("en-GB", "srt")] }, englishAsr)),
