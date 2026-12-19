@@ -77,6 +77,7 @@ effect function field(value: unknown, maximum: number): string!WorkflowRefused {
 export effect function readHostedGoogleSource(google: ManagedGoogleReads, input: HostedLiveSelection, at: number): string!WorkflowRefused {
   const selection = try assertHostedGoogleSource(google, input)
   const span = selection.windowHours * 3_600_000
+  if (!Number.isSafeInteger(at) || !Number.isSafeInteger(at - span) || !Number.isSafeInteger(at + span)) return try unavailable()
   const items: Bag[] = []
   let truncated: boolean
   if (selection.kind === "email") {
