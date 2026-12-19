@@ -374,3 +374,22 @@ it.effect(`An open-mic profile submits without gaps, confirms a barge-in after i
     assert.deepStrictEqual(h.live.state.profile, openMic)
   })
 })
+
+it.effect('A session owns one microphone capture, and a half-duplex session reopens it only after the turn: a restarted session hears a turn id it finished before Stop (spec/agent/voice/session.md, "A session owns one microphone capture, and a half-duplex session reopens it only after the turn")', () => effect {
+  const h = harness()
+  try promise(() => h.open(true))
+  try promise(() => h.say("turn-1", "What is on my calendar today?"))
+  try promise(() => h.advance(300))
+  h.live.stop()
+  h.captures[0]?.closed()
+  try promise(() => h.settle())
+  h.live.start()
+  h.captures[1]?.opened({ echoCancelled: true })
+  try promise(() => h.settle())
+  try promise(() => h.say("turn-1", "Call Sam instead."))
+  try promise(() => h.advance(300))
+  try Effect.try(() => {
+    assert.deepStrictEqual(h.sent.map((turn) => turn.text), ["What is on my calendar today?", "Call Sam instead."])
+    assert.strictEqual(h.captures.length, 2)
+  })
+})
