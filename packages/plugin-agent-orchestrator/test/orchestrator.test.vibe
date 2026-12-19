@@ -275,6 +275,7 @@ import {
   runFastCodeEval,
   sanitizeCompletionRelay,
   sendChildDirective,
+  storeOutputArtifact,
   stripAnsi,
   stripSubscriptionApiEnvironment,
   subAgentCompletionResponseEvaluator,
@@ -1555,6 +1556,14 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
   const headTrunc = truncateHead(bigLog, 50, 2_048)
   const tailTrunc = truncateTail(bigLog, 50, 2_048)
   const recovered = headTrunc.artifactRef ? readOutputArtifactSlice(headTrunc.artifactRef, 50, 10) : undefined
+  const storedArtifact = storeOutputArtifact("alpha\nbeta")
+  const mutableArtifact = storedArtifact as { content: string; totalLines: number }
+  mutableArtifact.content = "mutated"
+  mutableArtifact.totalLines = 99
+  assert.deepStrictEqual(
+    [readOutputArtifactSlice(storedArtifact.ref, 0, 10).text, readOutputArtifactSlice(storedArtifact.ref, 0, 10).totalLines],
+    ["alpha\nbeta", 2],
+  )
   const compacted = compactContextWindow({
     turns: Array.from({ length: 20 }, (_, i) => `Turn ${i + 1}: ${"detail ".repeat(120)}`),
     windowTokens: 1_000,
