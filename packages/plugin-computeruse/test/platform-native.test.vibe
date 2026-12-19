@@ -1,6 +1,6 @@
 // spec/computerUse/index.md, "Story: Control an authorized computer session"
 import { assert, describe, it } from "@effect/vitest"
-import { listNativeDirectory, resolveCanonicalPath, sendCdpCommand } from "../src/index.vibe"
+import { fetchJsonOverHttp, listNativeDirectory, resolveCanonicalPath, sendCdpCommand } from "../src/index.vibe"
 import { createFileJourneyFixture, startClosingCdpWsServer } from "./support/native-fixtures.ts"
 
 describe('platform-native path canonicalization, directory listing, and CDP transport (spec/computerUse/index.md, "Story: Control an authorized computer session")', () => {
@@ -53,4 +53,17 @@ describe('platform-native path canonicalization, directory listing, and CDP tran
       )
     },
   )
+
+  it.effect('refuses an HTTP JSON reply past the allowed size instead of reading it whole (spec/computerUse/index.md, "Story: Control an authorized computer session")', effect {
+    const originalFetch = globalThis.fetch
+    const message = try promise(async () => {
+      try {
+        globalThis.fetch = async () => new Response("x".repeat(64 * 1024 * 1024 + 1), { status: 200 })
+        return await fetchJsonOverHttp("http://127.0.0.1:9/json/list").then(() => "", (e: Error) => e.message)
+      } finally {
+        globalThis.fetch = originalFetch
+      }
+    })
+    assert.match(message, /exceeded the allowed size/)
+  })
 })
