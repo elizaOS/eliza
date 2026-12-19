@@ -184,8 +184,9 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
         const filterText = queryText(input, "filter")
         const filter = filterText === "" ? "all" : (Schema.decodeUnknownEffect(FilterWire)(filterText) catch effect () => { throw invalid("filter") })
         const folderText = queryText(input, "folder")
+        if (folderText !== "" && !/^(?:0|[1-9][0-9]*)$/.test(folderText)) throw invalid("folder")
         const folderId = folderText === "" ? 0 : Number(folderText)
-        if (filter === "folder" && (!Number.isSafeInteger(folderId) || folderId <= 0)) throw invalid("folder")
+        if (!Number.isSafeInteger(folderId) || (filter === "folder" && folderId <= 0)) throw invalid("folder")
         return try account.chats({ filter, folderId, query: queryText(input, "query").slice(0, 128), cursor: queryText(input, "cursor").slice(0, 256), limit: try limitQuery(input) })
       }),
     },

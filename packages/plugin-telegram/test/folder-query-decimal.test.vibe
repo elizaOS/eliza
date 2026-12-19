@@ -1,0 +1,35 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"
+import { assert, it } from "@effect/vitest"
+import { telegramAccountRoutes } from "../src/account/routes.vibe"
+import type { TelegramAgent } from "../src/account/agent.vibe"
+import type { TelegramAccount } from "../src/account/service.vibe"
+
+it("Read a chats folder query as the decimal folder id it names, and no other (spec/telegram/chats.md, \"Story: Browse and search my Telegram chats\")", async () => {
+  const seen: Array<{ readonly filter: string; readonly folderId: number }> = []
+  const account = {
+    chats: (query: { readonly filter: string; readonly folderId: number }) => {
+      seen.push(query)
+      return Effect.succeed({ chats: [], folders: [], found: 0, unread: 0, mentions: 0, now: 0, cursor: "" })
+    },
+  } as unknown as TelegramAccount
+  const routes = telegramAccountRoutes(account, {} as TelegramAgent)
+  const chatsRoute = routes.find((route) => route.method === "GET" && route.path.endsWith("/chats"))
+  assert.isDefined(chatsRoute)
+  const call = async (query: ReadonlyArray<readonly [string, string]>) => {
+    const reply = await chatsRoute!.handler({
+      body: undefined,
+      query: new Map(query),
+      parameters: new Map(),
+      headers: new Map(),
+      signal: new AbortController().signal,
+    })
+    return reply instanceof Response ? { status: reply.status } : reply
+  }
+
+  assert.strictEqual((await call([["filter", "folder"], ["folder", "0x2"]])).status, 400)
+  assert.strictEqual((await call([["filter", "folder"], ["folder", "1e1"]])).status, 400)
+  assert.strictEqual((await call([["filter", "all"], ["folder", "abc"]])).status, 400)
+  assert.strictEqual((await call([["filter", "folder"], ["folder", "2"]])).status, 200)
+  assert.strictEqual((await call([["filter", "all"]])).status, 200)
+  assert.deepStrictEqual(seen.map((query) => query.folderId), [2, 0])
+})
