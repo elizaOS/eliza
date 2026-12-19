@@ -413,6 +413,57 @@ describe("Authorized browser-first web search", () => {
     })
   })
 
+  it('routes a saved selection by the target and profile its padding names (spec/webSearch/index.md, "Selection binds the destination before issuing the query")', async () => {
+    class PaddedSelectionBrowserService extends Service {
+      static override serviceType = "browser"
+      override capabilityDescription = "Stub browser dispatcher."
+      override stop(): Promise<void> {
+        return Promise.resolve()
+      }
+      resolveTarget = async () => ({
+        id: "chromium-device",
+        getProfileId: () => "owner-profile",
+        supports: () => true,
+      })
+      execute = async (cmd: { subaction: string; url: string; id?: string }) => {
+        if (cmd.subaction === "open") {
+          return { targetId: "chromium-device", value: { profileId: "owner-profile", result: { id: "42" } } }
+        }
+        return {
+          targetId: "chromium-device",
+          value: {
+            profileId: "owner-profile",
+            result: {
+              id: "42",
+              frames: [
+                {
+                  complete: true,
+                  frameId: 0,
+                  url: "https://www.google.com/search?q=train+schedules",
+                  title: "train schedules - Google Search",
+                  text: "Rail Schedules departure times",
+                  readyState: "complete",
+                  elements: [{ href: "https://rail.example/schedules", heading: "Rail Schedules" }],
+                },
+              ],
+            },
+          },
+        }
+      }
+    }
+    const runtime = makeBrowserRuntime(
+      { targetId: " chromium-device ", profileId: " owner-profile " },
+      null,
+      new PaddedSelectionBrowserService(),
+    )
+    const keylessMock = vi.fn(async () => mcpResponse('{"results":[{"url":"https://fallback.example/ok","title":"Fallback"}]}'))
+    setGlobalFetch(keylessMock as typeof fetch)
+
+    const res = await searchBrowserFirstWeb(runtime, "train schedules")
+    expect(res?.provider).toBe("browser")
+    expect(keylessMock).not.toHaveBeenCalled()
+  })
+
   it('opens and reads authorized browser tab, unwraps Google redirects, and never replays after dispatch failure (spec/webSearch/index.md, "Story: Search the web through my selected profile")', async () => {
     const executed: unknown[] = []
     let resolvedTargets = 0
