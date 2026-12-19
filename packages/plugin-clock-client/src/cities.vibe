@@ -172,7 +172,18 @@ export function findCity(query: string): City | undefined {
     const name = fold(entry.city)
     return name.startsWith(needle) || needle.startsWith(`${name},`) || needle.startsWith(`${name} `)
   })
-  return named.length === 1 ? named[0] : undefined
+  if (named.length !== 1) return undefined
+  const entry = named[0]!
+  const qualifier = needle.startsWith(`${fold(entry.city)},`)
+    ? fold(needle.slice(fold(entry.city).length + 1))
+    : ""
+  if (qualifier === "") return entry
+  const zoneName = fold(entry.timeZone.replace(/[_/]+/gu, " "))
+  return qualifier === fold(entry.region)
+    || entry.aliases.some((alias) => fold(alias) === qualifier)
+    || qualifier === zoneName
+    ? entry
+    : undefined
 }
 
 export function searchCities(query: string): readonly City[] {
