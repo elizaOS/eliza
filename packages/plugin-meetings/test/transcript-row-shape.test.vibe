@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { readTranscriptRow } from "../src/transcript-writer.vibe"
+
+const row = (transcript: string) => ({ content: { transcript } }) as never
+
+it("a stored transcript row that is valid JSON but not a transcript reads as missing, not as a crash", () => {
+  for (const bad of ["[]", "{}", '{"segments":"x"}', '{"segments":[{"startMs":0}]}', '{"segments":[{"text":"hi","startMs":0}]}', "not json"]) {
+    assert.strictEqual(readTranscriptRow(row(bad)), null, bad)
+  }
+  const good = readTranscriptRow(row('{"segments":[{"text":"hi","startMs":0,"endMs":1000}]}'))
+  assert.strictEqual(good?.segments.length, 1)
+  assert.strictEqual(good?.segments[0]?.text, "hi")
+})
