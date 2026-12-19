@@ -296,6 +296,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
   const { start, recorded, installedFile, assignmentsFile, directoryOf, readText, files, kept } = recovered
   let unreadable = recovered.unreadable
   const fibers = new Map<CatalogId, Fiber.Fiber<void, never>>()
+  const generations = new Map<CatalogId, object>()
   let loading: Fiber.Fiber<void, never> | undefined = undefined
   const lock = Semaphore.makeUnsafe(1)
   const piiListeners = new Set<() => void>()
@@ -369,7 +370,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
 
   effect function settleAbandoned(model: CatalogModel) {
     if (modelOf(try models.get(), model.id).install === "Downloading") {
-      change({ type: "cancelDownload", modelId: model.id }) catch () => undefined
+      changed({ type: "cancelDownload", modelId: model.id }) catch () => undefined
     }
     if (!installed(try models.get(), model.id)) files.delete(model.id)
     try discard(model)
@@ -419,18 +420,25 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       return modelsView(try models.get(), catalog, unreadable)
     },
     effect download(id) {
-      const started = try change({ type: "startDownload", modelId: id })
-      const model = catalog[id]
-      const work = onExit(fetchModel(model), effect (exit) => {
-        fibers.delete(id)
-        if (Exit.isFailure(exit)) {
-          try logWarning("A model download stopped before it was installed", { model: model.name, cause: String(Cause.squash(exit.cause)) })
-          try settleAbandoned(model)
-        }
+      return try lock.withPermits(1)(effect {
+        const started = try changed({ type: "startDownload", modelId: id })
+        const model = catalog[id]
+        const generation = {}
+        generations.set(id, generation)
+        const work = onExit(fetchModel(model), effect (exit) => {
+          try lock.withPermits(1)(effect {
+            if (generations.get(id) !== generation) return
+            generations.delete(id)
+            fibers.delete(id)
+            if (Exit.isFailure(exit)) {
+              try logWarning("A model download stopped before it was installed", { model: model.name, cause: String(Cause.squash(exit.cause)) })
+              try settleAbandoned(model)
+            }
+          })
+        })
+        fibers.set(id, fork.detached Effect.ignore(work))
+        return started
       })
-      const fiber = fork.detached Effect.ignore(work)
-      fibers.set(id, fiber)
-      return started
     },
     effect cancelDownload(id) {
       const held = try lock.withPermits(1)(effect {

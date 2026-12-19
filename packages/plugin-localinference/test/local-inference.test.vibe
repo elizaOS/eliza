@@ -8,7 +8,7 @@ import {
   PII_ENTITY_RECOGNIZER_SERVICE, PII_SWAP_ENABLED_SETTING, privacyPlugin, withOwnerReplyScope,
   type CachingEntityRecognizer, type PiiEntityRecognizerService, type PiiScrubResult,
 } from "@elizaos/core"
-import { HttpClient } from "effect/http"
+import { HttpClient, HttpClientResponse } from "effect/http"
 import { instances, modelOf } from "../gen/localInference__models.effect.vibe"
 import { curatedModels, type Catalog, type CatalogId } from "../src/catalog.vibe"
 import { embedText } from "../src/embeddings.vibe"
@@ -26,7 +26,7 @@ import {
 } from "@elizaos/plugin-local-inference-client"
 import { decodeWav, encodeWav } from "../src/wav.vibe"
 import { misuseCompiled } from "./support/endpoints.vibe"
-import { digestOf, hub } from "./support/hub.ts"
+import { digestOf, hub, webResponse } from "./support/hub.ts"
 
 const textWeights = "chat model text weights"
 const voiceWeights = "chat model voice weights"
@@ -288,6 +288,44 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
     assert.strictEqual(try refusalOf(staged.download("model2")), "Rejected")
     assert.isUndefined(try staged.embeddingModel())
     try staged.close()
+  }
+})
+
+it.effect('Cancelling a download and immediately starting it again keeps the new download (spec/localInference/models.md, "Story: Run a model of my choice on my device"; spec/localInference/models.md, "A download is installed only when every file matches its published digest")', effect () => {
+  const { engine } = fakeEngine()
+  const oldStarted = try Deferred.make<void>()
+  const releaseOld = try Deferred.make<void>()
+  const newStarted = try Deferred.make<void>()
+  const releaseNew = try Deferred.make<void>()
+  let requests = 0
+  const client = HttpClient.make((request) => effect {
+    requests += 1
+    if (requests === 1) {
+      try Deferred.succeed(oldStarted, undefined)
+      try Effect.uninterruptible(Deferred.await(releaseOld))
+      return HttpClientResponse.fromWeb(request, webResponse("gone", 500))
+    }
+    try Deferred.succeed(newStarted, undefined)
+    try Deferred.await(releaseNew)
+    return HttpClientResponse.fromWeb(request, webResponse(embeddingWeights, 200))
+  })
+  provide NodeServices.layer, Layer.succeed(HttpClient.HttpClient, client), InferenceEngine = engine {
+    const { fs, path, state, modelsDirectory } = try modelState("local-inference-cancel-restart-")
+    const models = try openLocalModels(state, testCatalog)
+    try models.download("model2")
+    try Deferred.await(oldStarted)
+    const cancelling = fork models.cancelDownload("model2")
+    while (modelOf(try models.state(), "model2").install === "Downloading") try Effect.yieldNow
+    try models.download("model2")
+    try Deferred.await(newStarted)
+    try Deferred.succeed(releaseOld, undefined)
+    try Fiber.join(cancelling)
+    assert.strictEqual(modelOf(try models.state(), "model2").install, "Downloading")
+    try Deferred.succeed(releaseNew, undefined)
+    try settled(models, "model2")
+    assert.strictEqual(modelOf(try models.state(), "model2").install, "Installed")
+    assert.isTrue(try fs.exists(path.join(modelsDirectory, "bge-small-en-v1.5-f16.gguf")))
+    try models.close()
   }
 })
 
