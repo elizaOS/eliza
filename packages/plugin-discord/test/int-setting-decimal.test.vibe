@@ -1,0 +1,17 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { parseIntSetting } from "../src/types.vibe"
+
+it("a Discord integer setting written in hex, binary, or exponent form falls back instead of being read as a different decimal, while plain decimal settings still apply", () => {
+  assert.strictEqual(parseIntSetting("0x10", 2000, 200, 2000), 2000)
+  assert.strictEqual(parseIntSetting("0b101", 17, 5, 100), 17)
+  assert.strictEqual(parseIntSetting("1e3", 20, 1, 100), 20)
+  assert.strictEqual(parseIntSetting("0o17", 20, 1, 100), 20)
+  assert.strictEqual(parseIntSetting("1500", 2000, 200, 2000), 1500)
+  assert.strictEqual(parseIntSetting(" 42 ", 20, 1, 100), 42)
+  assert.strictEqual(parseIntSetting("42.9", 20, 1, 100), 42)
+  assert.strictEqual(parseIntSetting("-5", 20, 1, 100), 1)
+  assert.strictEqual(parseIntSetting(42, 20, 1, 100), 42)
+  assert.strictEqual(parseIntSetting(undefined, 20, 1, 100), 20)
+  assert.strictEqual(parseIntSetting("soon", 20, 1, 100), 20)
+})
