@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest"
 import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
+import { guidanceIdLimit, internedGuidanceIds } from "../src/client/guidance.vibe"
 import { savedPlaces } from "../src/client/saved-places.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
@@ -751,4 +752,20 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it.effect('Guidance instruction ids stay bounded however many instructions are offered (spec/maps/guidanceVoice.md, "Each instruction key owns one attempt until the voice is paused or muted")', effect () => {
+  const table = new Map<string, number>()
+  const numbered = internedGuidanceIds(table)
+  const first = numbered("run475-instruction:first")
+  let recent = 0
+  for (let index = 0; index < guidanceIdLimit + 8; index += 1) {
+    recent = numbered(`run475-instruction:${index}`)
+  }
+  assert.equal(table.size, guidanceIdLimit)
+  assert.equal(numbered(`run475-instruction:${guidanceIdLimit + 7}`), recent)
+  const firstAgain = numbered("run475-instruction:first")
+  assert.isTrue(firstAgain > recent)
+  assert.notEqual(firstAgain, first)
+  assert.equal(numbered(""), 0)
 })

@@ -87,14 +87,27 @@ const replies: Record<GuidanceSpeechStopped["reason"], GuidanceReply> = {
   "cleanup-unconfirmed": "CleanupUnconfirmed",
 }
 
-function interned(table: Map<string, number>): (value: string) => number {
+export const guidanceIdLimit = 512
+
+export function internedGuidanceIds(table: Map<string, number>): (value: string) => number {
+  let next = 1
   return (value) => {
     if (value === "") return 0
     const known = table.get(value)
-    if (known !== undefined) return known
-    const next = table.size + 1
-    table.set(value, next)
-    return next
+    if (known !== undefined) {
+      table.delete(value)
+      table.set(value, known)
+      return known
+    }
+    const assigned = next
+    next += 1
+    table.set(value, assigned)
+    while (table.size > guidanceIdLimit) {
+      const oldest = table.keys().next().value
+      if (oldest === undefined) break
+      table.delete(oldest)
+    }
+    return assigned
   }
 }
 
@@ -104,12 +117,12 @@ export effect function navigationVoice(speaker: GuidanceSpeaker, onMuted: () => 
   const serialize = (try Semaphore.make(1)).withPermits(1)
   const texts = new Map<string, number>()
   const keys = new Map<string, number>()
-  const textId = interned(texts)
-  const keyId = interned(keys)
+  const textId = internedGuidanceIds(texts)
+  const keyId = internedGuidanceIds(keys)
   const allowed = try Ref.make(true)
   const speaking = try Ref.make<{ readonly attempt: number; readonly fiber: Fiber.Fiber<void> } | undefined>(undefined)
   const authorities = new Map<string, number>()
-  const authorityId = interned(authorities)
+  const authorityId = internedGuidanceIds(authorities)
 
   function textOf(id: number): string {
     for (const [text, known] of texts) if (known === id) return text
