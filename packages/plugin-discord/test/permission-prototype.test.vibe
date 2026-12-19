@@ -1,0 +1,13 @@
+// spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"
+import { assert, it } from "@effect/vitest"
+import { normalizePermissionList, normalizePermissionName } from "../src/guild-management.vibe"
+
+it("a guild permission named after an Object prototype member is unknown instead of resolving to the inherited member, while known permissions still normalize", () => {
+  assert.strictEqual(normalizePermissionName("constructor"), undefined)
+  assert.strictEqual(normalizePermissionName("toString"), undefined)
+  assert.strictEqual(normalizePermissionName("hasOwnProperty"), undefined)
+  assert.deepStrictEqual(normalizePermissionList(["constructor"]), { valid: false, permissions: [], rejectedAdmin: false, unknown: ["constructor"] })
+  assert.strictEqual(normalizePermissionName("Manage Messages"), "ManageMessages")
+  assert.strictEqual(normalizePermissionName("administrator"), "Administrator")
+  assert.deepStrictEqual(normalizePermissionList(["view_channel", "SendMessages"]), { valid: true, permissions: ["ViewChannel", "SendMessages"], rejectedAdmin: false, unknown: [] })
+})
