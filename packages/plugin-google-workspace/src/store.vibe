@@ -360,15 +360,21 @@ export class GoogleWorkspaceService extends Service {
       : entry.sealedAccess !== undefined
         ? unsealGoogleSecret(entry.sealedAccess, key, parseToken)
         : undefined
-    const next = await this.stepEntry(entry, { type: "revokeConnection", ownerId, accountId })
-    entry.sealedAccess = undefined
-    entry.sealedRefresh = undefined
     if (options?.notifyProvider !== false && tokenToRevoke !== undefined) {
       const request = googleOAuthRevokeRequest(this.endpoints.oauthRevokeUrl, tokenToRevoke)
       await runPromise(Effect.provide(effect {
-        return timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "10 seconds") catch () => undefined
+        const response = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "10 seconds") catch effect () => {
+          throw new WorkspaceOAuthFailed({ stage: "revoke", detail: "OAuth revoke request failed." })
+        }
+        if (response.status < 200 || response.status >= 300) {
+          throw new WorkspaceOAuthFailed({ stage: "revoke", detail: `OAuth revoke returned HTTP ${response.status}.` })
+        }
+        return response
       }, FetchHttpClient.layer))
     }
+    const next = await this.stepEntry(entry, { type: "revokeConnection", ownerId, accountId })
+    entry.sealedAccess = undefined
+    entry.sealedRefresh = undefined
     return next
   }
 
