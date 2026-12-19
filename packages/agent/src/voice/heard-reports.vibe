@@ -18,7 +18,7 @@ export function heardPhaseRecord(value: unknown): unknown {
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
     const clean = heardPhaseText(key)
     if (Object.prototype.hasOwnProperty.call(plain, clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
-    plain[clean] = typeof item === "string" && ["tag", "phase", "outcome", "type"].includes(clean) ? heardPhaseText(item) : item
+    plain[clean] = typeof item === "string" && ["tag", "phase", "outcome", "type", "conversationId", "messageId"].includes(clean) ? heardPhaseText(item) : item
   }
   return plain
 }
