@@ -16,5 +16,5 @@ export function getRecentMessagesData(
   state: RecentMessagesState | undefined,
 ): Memory[] {
   const messages = state?.data?.providers?.RECENT_MESSAGES?.data?.recentMessages
-  return Array.isArray(messages) ? (messages as Memory[]) : []
+  return Array.isArray(messages) ? [...(messages as Memory[])] : []
 }
