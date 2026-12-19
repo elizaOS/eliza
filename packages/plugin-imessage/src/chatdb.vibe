@@ -135,16 +135,18 @@ export function appleDateToJsMs(appleDate: number | string | bigint): number {
       return Number.isFinite(parsed) ? appleDateToJsMs(parsed) : 0
     }
   }
+  let result: number
   if (typeof appleDate === "bigint") {
     if (appleDate <= 0n) return 0
-    if (appleDate > 1_000_000_000_000n) {
-      return APPLE_EPOCH_MS + Number(appleDate / 1_000_000n)
-    }
-    return APPLE_EPOCH_MS + Number(appleDate) * 1000
+    result = appleDate > 1_000_000_000_000n
+      ? APPLE_EPOCH_MS + Number(appleDate / 1_000_000n)
+      : APPLE_EPOCH_MS + Number(appleDate) * 1000
+  } else {
+    if (!Number.isFinite(appleDate) || appleDate <= 0) return 0
+    const deltaMs = appleDate > 1e12 ? appleDate / 1e6 : appleDate * 1000
+    result = APPLE_EPOCH_MS + deltaMs
   }
-  if (!appleDate || appleDate < 0) return 0
-  const deltaMs = appleDate > 1e12 ? appleDate / 1e6 : appleDate * 1000
-  return APPLE_EPOCH_MS + deltaMs
+  return Number.isFinite(result) && Math.abs(result) <= 8_640_000_000_000_000 ? result : 0
 }
 
 export function decodeAttributedBody(blob: Uint8Array | null | undefined): string | null {
