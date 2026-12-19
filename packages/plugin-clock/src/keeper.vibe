@@ -109,8 +109,8 @@ effect function machinesAt(directory: string, importFile: string | undefined, to
     timers: try openKept(file("timers"), decodeTimers, at.now),
     world: try openKept(file("world"), decodeWorld, at.now),
   }
-  const whole = found.alarms !== undefined && found.timers !== undefined && found.world !== undefined
-  const start = whole ? emptyClock : (try readImport(importFile, at)) ?? emptyClock
+  const noneKept = found.alarms === undefined && found.timers === undefined && found.world === undefined
+  const start = noneKept ? (try readImport(importFile, at)) ?? emptyClock : emptyClock
   const alarms = try keeping(file("alarms"), found.alarms, start.alarms, touched)
   const timers = try keeping(file("timers"), found.timers, start.timers, touched)
   const world = try keeping(file("world"), found.world, start.world, touched)
