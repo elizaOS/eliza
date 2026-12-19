@@ -317,8 +317,7 @@ export class SqlAdapterSessionController {
 
   async closeIfOpen(): Promise<void> {
     if (this.adapter) {
-      await this.adapter.close()
-      this.adapter = undefined
+      await runPromise(this.step({ type: "closeAdapter" }))
     }
   }
 }
