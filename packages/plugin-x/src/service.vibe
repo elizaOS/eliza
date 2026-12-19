@@ -1094,6 +1094,14 @@ export class XService extends Service {
         await this.runtime.setCache(cacheBarrierKey, "engaged")
         this.engagementMachine.step(engageKey, { type: "engageAccepted", tweetId: seqId })
       }
+      const clearedVerb =
+        params.verb === "unlike" ? "like" : params.verb === "unrepost" ? "repost" : undefined
+      if (clearedVerb !== undefined) {
+        this.engageBarriers.delete(`${handle.accountId}:${clearedVerb}:${params.targetId}`)
+        await this.runtime.deleteCache(
+          `twitter/${handle.accountId}/engage_barrier/${clearedVerb}/${params.targetId}`,
+        )
+      }
       return { ok: true }
     } catch (error) {
       if (isIdempotentEngage) {
