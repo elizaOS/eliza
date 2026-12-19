@@ -12,6 +12,7 @@ function safeChoiceId(value: string): string {
 
 export function appendInboxDraftChoiceMarker(text: string, entryId: string): string {
   const id = safeChoiceId(entryId)
+  if (!id) return text
   return `${text}
 [CHOICE:inbox-draft-${id} id=${id}]
 inbox approve ${id}=Send
@@ -20,7 +21,13 @@ inbox archive ${id}=Archive
 }
 
 export function appendInboxTriageChoiceMarkers(text: string, entries: readonly TriageEntry[], maxEntries = 8): string {
-  const bounded = entries.slice(0, maxEntries)
+  const seen = new Set<string>()
+  const bounded = entries.filter((entry) => {
+    const id = safeChoiceId(entry.id)
+    if (!id || seen.has(id)) return false
+    seen.add(id)
+    return true
+  }).slice(0, Math.max(0, Math.floor(maxEntries) || 0))
   if (bounded.length === 0) return text
   const blocks = bounded.map((entry) => {
     const id = safeChoiceId(entry.id)

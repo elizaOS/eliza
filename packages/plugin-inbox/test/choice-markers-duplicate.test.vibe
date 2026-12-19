@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { appendInboxDraftChoiceMarker, appendInboxTriageChoiceMarkers } from "../src/agent/choice-markers.vibe"
+
+it("No inbox thread is named twice in its choice markers", () => {
+  const entry = { id: "t-1", senderName: "Ana" }
+  const marked = appendInboxTriageChoiceMarkers("hi", [entry, entry, { id: "!!!", senderName: "Bo" }] as never)
+  assert.strictEqual(marked.match(/\[CHOICE:/gu)?.length, 1)
+  assert.strictEqual(appendInboxDraftChoiceMarker("hi", "!!!"), "hi")
+})
