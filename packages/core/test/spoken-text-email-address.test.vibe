@@ -1,0 +1,8 @@
+// spec/core/packageExports.md, "Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+
+it("a bare email address is not spoken (spec/core/packageExports.md, \"Spoken text keeps the prose of a reply and drops reasoning, tool calls, code, addresses, markup and stage directions\")", () => {
+  assert.strictEqual(sanitizeSpeechText("Mail me at jane.doe+tag@example.co.id please"), "Mail me at please")
+  assert.strictEqual(sanitizeSpeechText("Meet at 5, ping jane"), "Meet at 5, ping jane")
+})
