@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { distanceToRoute } from "../src/client/route-distance.vibe"
+
+it("a route distance from a coordinate that is not a number is no distance", () => {
+  const origin = { latitude: 0, longitude: 0 }
+  assert.deepStrictEqual({
+    nanPoint: distanceToRoute({ latitude: Number.NaN, longitude: 0 }, [origin]),
+    infinitePoint: distanceToRoute({ latitude: 0, longitude: Number.POSITIVE_INFINITY }, [origin]),
+    nanGeometry: distanceToRoute(origin, [{ latitude: Number.NaN, longitude: Number.NaN }]),
+    pastNanGeometry: distanceToRoute(origin, [{ latitude: Number.NaN, longitude: 0 }, origin]),
+    onRoute: distanceToRoute(origin, [origin, { latitude: 0, longitude: 1 }]),
+  }, {
+    nanPoint: Number.POSITIVE_INFINITY,
+    infinitePoint: Number.POSITIVE_INFINITY,
+    nanGeometry: Number.POSITIVE_INFINITY,
+    pastNanGeometry: 0,
+    onRoute: 0,
+  })
+})
