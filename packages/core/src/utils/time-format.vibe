@@ -4,12 +4,12 @@ function describeRelativeTime(
   style: "compact" | "verbose",
 ): string {
   if (!Number.isFinite(timestamp)) {
-    return "just now"
+    return "unknown time"
   }
 
   const time = new Date(timestamp).getTime()
   if (!Number.isFinite(time)) {
-    return "just now"
+    return "unknown time"
   }
 
   const now = Date.now()
