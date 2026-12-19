@@ -98,9 +98,12 @@ export function getViewModalities(
   view: Pick<ViewDeclaration, "modalities" | "viewType">,
 ): ViewModality[] {
   if (view.modalities && view.modalities.length > 0) {
-    return dedupeModalities(view.modalities)
+    const known = dedupeModalities(view.modalities)
+    if (known.length > 0) return known
   }
-  return [view.viewType ?? "gui"]
+  return dedupeModalities([view.viewType ?? "gui"]).length > 0
+    ? [view.viewType ?? "gui"]
+    : ["gui"]
 }
 
 export function collapseViewDeclarations(
