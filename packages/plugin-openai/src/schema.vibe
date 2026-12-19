@@ -707,12 +707,13 @@ function bytesToBase64(bytes: Uint8Array): string {
 }
 
 function attachmentToWirePart(attachment: { data: string | Uint8Array | URL; mediaType: string; filename?: string }): Record<string, unknown> {
+  const mediaType = attachment.mediaType.split(";")[0]?.trim().toLowerCase() ?? ""
   const rawData = attachment.data instanceof URL
     ? attachment.data.toString()
     : attachment.data instanceof Uint8Array
-    ? `data:${attachment.mediaType};base64,${bytesToBase64(attachment.data)}`
+    ? `data:${mediaType};base64,${bytesToBase64(attachment.data)}`
     : attachment.data
-  if (attachment.mediaType.startsWith("image/")) {
+  if (mediaType.startsWith("image/")) {
     return { type: "image_url", image_url: { url: rawData } }
   }
   return {
@@ -727,6 +728,13 @@ function attachmentToWirePart(attachment: { data: string | Uint8Array | URL; med
 function contentToWireString(content: unknown): string {
   if (typeof content === "string") return toWellFormedUnicode(content)
   if (content === null || content === undefined) return ""
+  if (Array.isArray(content)) {
+    const textParts = content.flatMap((part) => {
+      const record = asOptionalRecord(part)
+      return record?.type === "text" && typeof record.text === "string" ? [record.text] : []
+    })
+    if (textParts.length > 0) return toWellFormedUnicode(textParts.join("\n"))
+  }
   return toWellFormedUnicode(safeJsonStringify(content))
 }
 
@@ -812,15 +820,21 @@ function normalizeMessageContentToWire(
         },
       })
     }
+    const seenToolCallIds = new Set<string>()
+    const dedupedWireCalls = wireCalls.filter((call) => {
+      if (seenToolCallIds.has(call.id)) return false
+      seenToolCallIds.add(call.id)
+      return true
+    })
     const contentValue = text.length > 0
       ? text
-      : wireCalls.length > 0 || reasoning.length > 0
+      : dedupedWireCalls.length > 0 || reasoning.length > 0
       ? null
       : ""
     return [{
       role: "assistant",
       content: contentValue,
-      ...(wireCalls.length > 0 ? { tool_calls: wireCalls } : {}),
+      ...(dedupedWireCalls.length > 0 ? { tool_calls: dedupedWireCalls } : {}),
       ...(reasoning.length > 0 ? { reasoning } : {}),
     }]
   }
@@ -909,13 +923,40 @@ export function buildWireMessages(
     for (const msg of cleaned) {
       normalized.push(...normalizeMessageContentToWire(msg, reasoningModel, toolNameMap))
     }
+    if ((params.attachments?.length ?? 0) > 0) {
+      const attachmentParts = (params.attachments ?? []).map(attachmentToWirePart)
+      let lastUserIndex = -1
+      for (let i = normalized.length - 1; i >= 0; i--) {
+        if (normalized[i]?.role === "user") {
+          lastUserIndex = i
+          break
+        }
+      }
+      if (lastUserIndex >= 0) {
+        const target = normalized[lastUserIndex] as WireMessage
+        const existingParts = Array.isArray(target.content)
+          ? target.content
+          : typeof target.content === "string" && target.content.length > 0
+          ? [{ type: "text", text: target.content }]
+          : []
+        normalized[lastUserIndex] = { ...target, content: [...existingParts, ...attachmentParts] }
+      } else {
+        normalized.push({ role: "user", content: attachmentParts })
+      }
+    }
     return repairToolMessagePairing(normalized)
   }
   const out: WireMessage[] = []
   if (effectiveSystem) {
     out.push({ role: "system", content: toWellFormedUnicode(effectiveSystem) })
   }
-  const promptText = toWellFormedUnicode(params.prompt ?? "")
+  const segmentText = (params.promptSegments ?? [])
+    .map((segment) => segment.content)
+    .filter((content) => content.trim().length > 0)
+    .join("\n\n")
+  const promptText = toWellFormedUnicode(
+    params.prompt !== undefined && params.prompt.trim().length > 0 ? params.prompt : segmentText,
+  )
   if ((params.attachments?.length ?? 0) > 0) {
     out.push({
       role: "user",
