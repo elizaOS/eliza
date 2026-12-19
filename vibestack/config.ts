@@ -1008,7 +1008,7 @@ function splitYamlFlowItems(flowBody: string): string[] {
 }
 
 export function parsePnpmWorkspacePackages(yamlText: string): string[] | undefined {
-  const lines = yamlText.split(/\r?\n/);
+  const lines = yamlText.replace(/^\uFEFF/, "").split(/\r?\n/);
   const patterns: string[] = [];
   let inPackages = false;
   let inFlow = false;
