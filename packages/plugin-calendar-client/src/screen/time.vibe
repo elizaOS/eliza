@@ -53,7 +53,8 @@ export function wallDateTime(civil: number, hour: number, minute: number): numbe
 
 export function shiftDays(ms: number, days: number): ResolvedWallTime {
   const at = new Date(ms)
-  return localWallTime(civilDay(ms) + days, at.getHours(), at.getMinutes())
+  const shifted = localWallTime(civilDay(ms) + days, at.getHours(), at.getMinutes())
+  return { kind: shifted.kind, ms: shifted.ms + at.getSeconds() * 1000 + at.getMilliseconds() }
 }
 
 export function monthStart(civil: number, months: number): number {
