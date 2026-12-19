@@ -35,4 +35,13 @@ it("system and developer text parts reach the Anthropic system prompt (spec/anth
     { role: "user", content: "Hi" },
   ])
   assert.strictEqual(stringForm.systemPrompt, "Base.\n\nString system.")
+
+  const malformedParts = resolve([
+    {
+      role: "system",
+      content: [null, undefined, "loose", 42, { type: "text", text: "Kept." }, { type: "text", text: 7 }],
+    },
+    { role: "user", content: "Hi" },
+  ])
+  assert.strictEqual(malformedParts.systemPrompt, "Base.\n\nKept.")
 })

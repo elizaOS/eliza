@@ -448,8 +448,8 @@ export function resolveSystemAndMessages(options: {
     if (typeof message.content === "string") return [message.content.trim()]
     if (!Array.isArray(message.content)) return []
     return message.content.flatMap((part) => {
-      const text = (part as { readonly text?: unknown }).text
-      return part.type === "text" && typeof text === "string" ? [text.trim()] : []
+      if (!isRecord(part) || part.type !== "text" || typeof part.text !== "string") return []
+      return [part.text.trim()]
     })
   }).filter((part) => part.length > 0 && part !== baseSystem?.trim())
 
