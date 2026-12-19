@@ -51,7 +51,7 @@ export const digest = (text: string) => createHash("sha256").update(text).digest
 /** A hash of several texts, in which no two lists of texts give the same input. */
 export const sha = (...parts: string[]) => digest(JSON.stringify(parts));
 export const short = (text: string) => digest(text).slice(0, 12);
-export const indent = (s: string, by = 6) => s.split("\n").map((l) => " ".repeat(by) + l).join("\n");
+export const indent = (s: string, by = 6) => s.split("\n").map((l) => (l ? " ".repeat(by) + l : l)).join("\n");
 /** What each promise gives, once every one has finished: a failure is thrown only then, so that nothing is left running. */
 export function allDone<const T extends readonly unknown[]>(promises: T): Promise<{ -readonly [I in keyof T]: Awaited<T[I]> }>;
 export async function allDone(promises: readonly unknown[]): Promise<unknown[]> {
