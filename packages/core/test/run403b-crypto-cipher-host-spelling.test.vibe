@@ -21,4 +21,6 @@ it("A secret cipher host reads past its spelling", () => {
   const sealed = cipher!.encryptAes256Gcm(new Uint8Array(32), new Uint8Array(12), new Uint8Array([9]), new Uint8Array())
   assert.deepStrictEqual([...sealed.ciphertext], [1, 2])
   assert.deepStrictEqual([...sealed.tag], [3])
+  const colliding = { createCipheriv: () => new FakeCipher(), "create\u2066Cipheriv": () => new FakeCipher(), createDecipheriv: () => new FakeCipher() }
+  assert.strictEqual(nodeSecretCipher(colliding), undefined)
 })

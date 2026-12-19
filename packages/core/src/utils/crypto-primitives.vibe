@@ -23,13 +23,13 @@ export function cipherHostHost(value: unknown): unknown {
   for (const key of keys) {
     if (typeof key !== "string") continue
     const clean = cipherHostText(key)
-    if (cleaned.has(clean)) throw new Error(`Two fields clean to the same name: ${clean}`)
+    if (cleaned.has(clean)) return null
     cleaned.add(clean)
   }
   const copy: Record<string, unknown> = Object.create(Object.getPrototypeOf(value))
   for (const key of keys) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    if (descriptor !== undefined) Object.defineProperty(copy, typeof key === "string" ? cipherHostText(key) : key, descriptor)
+    if (descriptor !== undefined) Object.defineProperty(copy, typeof key === "string" ? cipherHostText(key) : key, typeof descriptor.value === "function" ? { ...descriptor, value: descriptor.value.bind(value) } : descriptor)
   }
   for (const entry of protos) {
     for (const key of Reflect.ownKeys(entry)) {
@@ -127,6 +127,7 @@ module platform {
         requireLength("AES-256 key", key, AES_256_KEY_BYTES)
         requireLength("AES-GCM IV", iv, GCM_IV_BYTES)
         const cipher = cipherHostHost(nodeCrypto.createCipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES })) as ReturnType<NodeCipherModule["createCipheriv"]>
+        if (cipher === null) throw new Error("Cipher object fields clean to the same name")
         cipher.setAAD(aad)
         const ciphertext = joined(cipher.update(plaintext), cipher.final())
         return { ciphertext, tag: Uint8Array.from(cipher.getAuthTag()) }
@@ -137,6 +138,7 @@ module platform {
         requireLength("AES-GCM IV", iv, GCM_IV_BYTES)
         requireLength("AES-GCM tag", tag, GCM_TAG_BYTES)
         const decipher = cipherHostHost(nodeCrypto.createDecipheriv("aes-256-gcm", key, iv, { authTagLength: GCM_TAG_BYTES })) as ReturnType<NodeCipherModule["createDecipheriv"]>
+        if (decipher === null) throw new Error("Cipher object fields clean to the same name")
         decipher.setAAD(aad)
         decipher.setAuthTag(tag)
         return joined(decipher.update(ciphertext), decipher.final())
@@ -146,6 +148,7 @@ module platform {
         requireLength("AES-256 key", key, AES_256_KEY_BYTES)
         requireLength("AES-CBC IV", iv, CBC_IV_BYTES)
         const decipher = cipherHostHost(nodeCrypto.createDecipheriv("aes-256-cbc", key, iv)) as ReturnType<NodeCipherModule["createDecipheriv"]>
+        if (decipher === null) throw new Error("Cipher object fields clean to the same name")
         return joined(decipher.update(ciphertext), decipher.final())
       },
     }
@@ -167,7 +170,7 @@ module platform {
 
   /** @throws {never} */
   export function registerSecretCipher(cipher: SecretCipher | undefined): void {
-    activeCipher = cipher === undefined ? undefined : cipherHostHost(cipher) as SecretCipher
+    activeCipher = cipher === undefined ? undefined : (cipherHostHost(cipher) as SecretCipher | null) ?? undefined
   }
 
   /** @throws {SecretCipherUnavailableError} */
