@@ -1,0 +1,25 @@
+// spec/core/ambientManagers.md, "A symbol slot is the single source of manager identity"; spec/core/accountBridges.md, "Each bridge slot preserves the last installed object identity"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  deleteAmbientSlot,
+  getAmbientSingleton,
+  setAmbientSingleton,
+} from "../src/ambient-context.vibe"
+
+describe("getAmbientSingleton", () => {
+  it("builds an undefined singleton once and retains an explicit undefined", () => {
+    const key = Symbol("ambient-undefined-singleton-1845")
+    let builds = 0
+    try {
+      assert.strictEqual(getAmbientSingleton(key, () => { builds += 1; return undefined }), undefined)
+      assert.strictEqual(getAmbientSingleton(key, () => { builds += 1; return undefined }), undefined)
+      assert.strictEqual(builds, 1)
+      deleteAmbientSlot(key)
+      setAmbientSingleton(key, undefined)
+      assert.strictEqual(getAmbientSingleton(key, () => { builds += 1; return undefined }), undefined)
+      assert.strictEqual(builds, 1)
+    } finally {
+      deleteAmbientSlot(key)
+    }
+  })
+})
