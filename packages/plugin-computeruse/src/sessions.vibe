@@ -560,7 +560,10 @@ export class ComputerUseSessionManager {
       }
     }
 
-    this.stepMachine(sessionId, { type: "completeAction", forEpoch: epochAtStart, forActionSeq: activeSeq })
+    const completed = this.stepMachine(sessionId, { type: "completeAction", forEpoch: epochAtStart, forActionSeq: activeSeq })
+    if (!completed.accepted) {
+      return { snapshot: this.toSnapshot(rec), result }
+    }
     const completedAt = new Date(this.now()).toISOString()
     rec.activeActionId = undefined
     rec.lastActionId = action.actionId
