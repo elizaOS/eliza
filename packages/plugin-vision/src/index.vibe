@@ -126,12 +126,16 @@ module node {
   }
 
   function resolveLinuxScreenTool(): { readonly bin: string; readonly args: (file: string) => readonly string[] } | undefined {
-    const grim = findExecutable("grim")
-    if (grim !== undefined) return { bin: grim, args: (file) => [file] }
-    const scrot = findExecutable("scrot")
-    if (scrot !== undefined) return { bin: scrot, args: (file) => [file] }
-    const importBin = findExecutable("import")
-    if (importBin !== undefined) return { bin: importBin, args: (file) => ["-window", "root", file] }
+    const waylandSession = (process.env.WAYLAND_DISPLAY?.trim() ?? "") !== "" || process.env.XDG_SESSION_TYPE === "wayland"
+    const tools = [
+      { name: "grim", wayland: true, args: (file: string) => [file] },
+      { name: "scrot", wayland: false, args: (file: string) => [file] },
+      { name: "import", wayland: false, args: (file: string) => ["-window", "root", file] },
+    ]
+    for (const tool of tools.filter((tool) => tool.wayland === waylandSession)) {
+      const bin = findExecutable(tool.name)
+      if (bin !== undefined) return { bin, args: tool.args }
+    }
     return undefined
   }
 
