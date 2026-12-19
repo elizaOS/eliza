@@ -1,0 +1,58 @@
+// spec/imessage/context.md, "The iMessage actions and providers are offered to the owner in messaging contexts"
+import { assert, describe, it } from "@effect/vitest"
+import { readIMessageContactOp } from "../src/actions.vibe"
+
+describe("One reader for the contacts sub-operation a call names, however it is spelled", () => {
+  it("reads the five canonical operations", () => {
+    assert.strictEqual(readIMessageContactOp("list"), "list")
+    assert.strictEqual(readIMessageContactOp("search"), "search")
+    assert.strictEqual(readIMessageContactOp("create"), "create")
+    assert.strictEqual(readIMessageContactOp("update"), "update")
+    assert.strictEqual(readIMessageContactOp("delete"), "delete")
+  })
+
+  it("reads the canonical names carrying the contact noun", () => {
+    assert.strictEqual(readIMessageContactOp("list_contacts"), "list")
+    assert.strictEqual(readIMessageContactOp("search-contacts"), "search")
+    assert.strictEqual(readIMessageContactOp("create contact"), "create")
+    assert.strictEqual(readIMessageContactOp("UPDATE_CONTACT"), "update")
+    assert.strictEqual(readIMessageContactOp("delete_contact"), "delete")
+    assert.strictEqual(readIMessageContactOp("IMESSAGE_CONTACTS"), "list")
+  })
+
+  it("reads the plain synonyms for each operation", () => {
+    assert.strictEqual(readIMessageContactOp("show"), "list")
+    assert.strictEqual(readIMessageContactOp("browse"), "list")
+    assert.strictEqual(readIMessageContactOp("find"), "search")
+    assert.strictEqual(readIMessageContactOp("look up"), "search")
+    assert.strictEqual(readIMessageContactOp("add"), "create")
+    assert.strictEqual(readIMessageContactOp("new"), "create")
+    assert.strictEqual(readIMessageContactOp("edit"), "update")
+    assert.strictEqual(readIMessageContactOp("modify"), "update")
+    assert.strictEqual(readIMessageContactOp("remove"), "delete")
+    assert.strictEqual(readIMessageContactOp("del"), "delete")
+  })
+
+  it("folds case, padding, separators, trailing stops and fullwidth spellings", () => {
+    assert.strictEqual(readIMessageContactOp(" Delete. "), "delete")
+    assert.strictEqual(readIMessageContactOp("LIST"), "list")
+    assert.strictEqual(readIMessageContactOp("add-contact"), "create")
+    assert.strictEqual(readIMessageContactOp("ｓｅａｒｃｈ"), "search")
+  })
+
+  it("names nothing for a word that names no operation", () => {
+    assert.strictEqual(readIMessageContactOp("frobnicate"), undefined)
+    assert.strictEqual(readIMessageContactOp(""), undefined)
+    assert.strictEqual(readIMessageContactOp(null), undefined)
+    assert.strictEqual(readIMessageContactOp(undefined), undefined)
+    assert.strictEqual(readIMessageContactOp("dele\u200bte"), undefined)
+    assert.strictEqual(readIMessageContactOp("constructor"), undefined)
+  })
+
+  it("names nothing for ambiguous words that could mean two operations", () => {
+    assert.strictEqual(readIMessageContactOp("get"), undefined)
+    assert.strictEqual(readIMessageContactOp("save"), undefined)
+    assert.strictEqual(readIMessageContactOp("set"), undefined)
+    assert.strictEqual(readIMessageContactOp("send"), undefined)
+  })
+})
