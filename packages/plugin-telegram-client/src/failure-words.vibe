@@ -12,8 +12,8 @@
 // it does not know and read as a plain unreachable account
 // instead of the revoked one it named, and the rows a revoked
 // account must clear stayed on screen. Those words are now read
-// once, here, folded for case, camel-case humps, padding and
-// separators before any comparison. Only a spelling of a word
+// once, here, folded for case, camel-case humps, padding,
+// separators and run-together segments before any comparison. Only a spelling of a word
 // the client already knows reads as that word: an unknown code
 // or outcome is returned trimmed but otherwise exactly as
 // written, no synonym is widened in, and the HTTP status and
@@ -30,6 +30,14 @@ const telegramFailureWords: ReadonlyMap<string, string> = new Map([
   ["unknown", "unknown"],
 ])
 
+// The eight keys stay distinct with separators removed, so a
+// run-together spelling whose boundary is carried by neither a
+// hump nor a separator ("TELEGRAMSIGNEDOUT", "TelegramSIGNEDOUT")
+// still reads as the word it names.
+const telegramFailureWordsRunTogether: ReadonlyMap<string, string> = new Map(
+  [...telegramFailureWords].map(([key, word]) => [key.replace(/_/gu, ""), word]),
+)
+
 export function readTelegramFailureWord(value: unknown): string {
   if (typeof value !== "string") return ""
   const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
@@ -40,5 +48,5 @@ export function readTelegramFailureWord(value: unknown): string {
     .replace(/[\s\-./]+/gu, "_")
     .replace(/_+/gu, "_")
     .replace(/^_+|_+$/gu, "")
-  return telegramFailureWords.get(folded) ?? trimmed
+  return telegramFailureWords.get(folded) ?? telegramFailureWordsRunTogether.get(folded.replace(/_/gu, "")) ?? trimmed
 }
