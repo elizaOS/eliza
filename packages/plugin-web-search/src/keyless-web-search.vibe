@@ -315,6 +315,14 @@ module node {
     return outcome.text
   }
 
+  function boundedTimeoutMs(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : fallback
+  }
+
+  function boundedResponseBytes(value: number | undefined): number {
+    return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : DEFAULT_RESPONSE_BYTES
+  }
+
   function optionalSessionParam(sessionId?: string): Record<string, string> {
     return sessionId && /^[A-Za-z0-9_-]{1,100}$/.test(sessionId) ? { session_id: sessionId } : {}
   }
@@ -328,8 +336,8 @@ module node {
     const transport = {
       fetchImpl:
         options.fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)),
-      timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      maxResponseBytes: options.maxResponseBytes ?? DEFAULT_RESPONSE_BYTES,
+      timeoutMs: boundedTimeoutMs(options.timeoutMs, DEFAULT_TIMEOUT_MS),
+      maxResponseBytes: boundedResponseBytes(options.maxResponseBytes),
       signal: options.signal,
     }
     const text = await callMcp(
@@ -404,8 +412,8 @@ module node {
       },
       {
         fetchImpl: options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init)),
-        timeoutMs: options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS,
-        maxResponseBytes: options.maxResponseBytes ?? DEFAULT_RESPONSE_BYTES,
+        timeoutMs: boundedTimeoutMs(options.timeoutMs, DEFAULT_FETCH_TIMEOUT_MS),
+        maxResponseBytes: boundedResponseBytes(options.maxResponseBytes),
         signal: options.signal,
       },
     )
