@@ -127,3 +127,15 @@ it.effect('Preview a perspective correction and replace my page only by adoption
   assert.equal((try stale.state()).hasText, true)
   assert.equal(replaced.length, 1)
 })
+
+it.effect('Refuse an encoded image whose blob type is not the requested type (spec/files/images.md, "An image is admitted only within its byte, pixel and page bounds")', effect () => {
+  const fallback = {
+    width: 1, height: 1,
+    pixels: () => new Uint8ClampedArray(4),
+    put: () => undefined,
+    blank: () => new Uint8ClampedArray(4),
+    encode: async () => new Blob(["png-bytes"], { type: "image/png" }),
+  }
+  assert.equal(try reason(encoded(fallback, "image/webp")), "conversion-failed")
+  assert.equal((try orDie(encoded(fallback, "image/png"))).type, "image/png")
+})
