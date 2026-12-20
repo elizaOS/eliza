@@ -1,0 +1,27 @@
+// spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import { slackUserAccounts } from "../src/user/accounts.vibe"
+
+it.live("a changed Slack registration URL is fetched again instead of signing in with the cached client id (spec/slack/accounts.md, \"Story: Connect my Slack account in each of my workspaces\")", effect () => {
+  const http = Layer.succeed(HttpClient.HttpClient, HttpClient.make((request) =>
+    Effect.succeed(HttpClientResponse.fromWeb(request, new Response(
+      JSON.stringify({ clientId: request.url.includes("second") ? "222.222" : "111.111" }),
+      { headers: { "content-type": "application/json" } },
+    )))))
+  let registrationUrl = "https://host.example/first/registration"
+  const accounts = try slackUserAccounts({
+    web: { api: "https://slack.com/api/", authorize: "https://slack.com/oauth/v2/authorize", http },
+    file: "/tmp/slack-registration-cache-test/accounts.json",
+    signInRedirects: new Map(),
+    settings: () => ({ registrationUrl, redirectUri: "https://example.com/slack/callback" }),
+    changed: () => Effect.void,
+  })
+  const first = try accounts.startSignIn()
+  registrationUrl = "https://host.example/second/registration"
+  const second = try accounts.startSignIn()
+  try Effect.try(() => {
+    assert.include(first.authorizeUrl, "client_id=111.111")
+    assert.include(second.authorizeUrl, "client_id=222.222")
+  })
+})
