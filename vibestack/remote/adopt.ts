@@ -133,8 +133,11 @@ export async function seal(request: SealRequest, now = Date.now()): Promise<Seal
 /** `from`: the box this one was a copy of, null when it was none. `removed`: the worktrees it dropped. */
 export interface Adopted { readonly from: string | null; readonly removed: readonly string[] }
 
-export const isAdopted = (value: unknown): value is Adopted => isRecord(value) && (value.from === null || typeof value.from === "string")
-  && Array.isArray(value.removed) && value.removed.every((dir) => typeof dir === "string");
+export const isAdopted = (value: unknown): value is Adopted => isRecord(value)
+  && (value.from === null || (typeof value.from === "string" && value.from.trim() !== ""))
+  && Array.isArray(value.removed)
+  && value.removed.every((dir) => typeof dir === "string" && dir.trim() !== "")
+  && new Set(value.removed).size === value.removed.length;
 
 const inside = (parent: string, child: string) => {
   const rel = path.relative(parent, child);
