@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLeaseBound, HELD_FOR_THE_RUN } from "../src/image/device.vibe"
+
+it("NaN lease bounds fall back to the defaults instead of a stale lease and an endless wait", () => {
+  assert.strictEqual(boundedLeaseBound(Number.NaN, 30 * 60 * 1000), 30 * 60 * 1000)
+  assert.strictEqual(boundedLeaseBound(Number.POSITIVE_INFINITY, 10 * 60 * 1000), 10 * 60 * 1000)
+  assert.strictEqual(boundedLeaseBound(undefined, 2000), 2000)
+  assert.strictEqual(boundedLeaseBound(HELD_FOR_THE_RUN, 30 * 60 * 1000), HELD_FOR_THE_RUN)
+})
