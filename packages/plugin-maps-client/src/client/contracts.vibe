@@ -7,6 +7,9 @@ module browser {
   }
 }
 import { webAddress } from browser
+import { readMapsWord, readMapsWords } from "./answer-words.vibe"
+
+export { readMapsWord, readMapsWords } from "./answer-words.vibe"
 
 // eslint-disable-next-line no-control-regex -- Maps display text allows tab and line breaks and rejects the listed C0 controls.
 const controlCharacters = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/
@@ -30,7 +33,10 @@ export const TravelMode = Schema.Literals(travelModes)
 export type TravelMode = typeof TravelMode.Type
 
 export schema Maneuver = "depart" | "continue" | "slight-left" | "left" | "sharp-left" | "slight-right" | "right" | "sharp-right" | "keep-left" | "keep-right" | "u-turn" | "roundabout" | "arrive"
-export const isManeuver = Schema.is(Maneuver)
+const isManeuverWord = Schema.is(Maneuver)
+export function isManeuver(value: unknown): boolean {
+  return isManeuverWord(readMapsWord(value))
+}
 
 export const Coordinate = Schema.Struct({ latitude: Between(-90, 90), longitude: Between(-180, 180) })
 export type Coordinate = typeof Coordinate.Type
@@ -178,12 +184,13 @@ export effect function transitDetails(value: unknown): TransitDetails!MapsFailur
 }
 
 export effect function route(value: unknown, expectedProvider?: string): Route!MapsFailure {
-  const planned = try mapError(Schema.decodeUnknownEffect(Route)(value), () => invalid("The Maps route response is invalid."))
+  const planned = try mapError(Schema.decodeUnknownEffect(Route)(readMapsWords(value)), () => invalid("The Maps route response is invalid."))
   if (expectedProvider !== undefined && planned.providerId !== expectedProvider) throw invalid("The Maps route response is invalid.")
   return planned
 }
 
-export effect function configuredProvider(config: ProviderConfig, provider?: MapsProvider): MapsProvider!MapsFailure {
+export effect function configuredProvider(configInput: ProviderConfig, provider?: MapsProvider): MapsProvider!MapsFailure {
+  const config = readMapsWords(configInput) as ProviderConfig
   if (config.status === "unconfigured") throw new MapsFailure({ code: "unconfigured", message: "Connect a Maps provider to search places and plan routes." })
   if (provider === undefined || !boundedText(config.revision, 100) || !/^conn_[A-Za-z0-9_-]{16,}$/.test(config.connectionId)
     || provider.connectionId !== config.connectionId || provider.providerId !== config.providerId) {
