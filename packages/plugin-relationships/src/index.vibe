@@ -62,10 +62,7 @@ export function graphMergeTenantText(value: string | undefined): string | undefi
 
 export function graphMergeTenantId(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (graphMergeTenantText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(GRAPH_MERGE_TENANT_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+  return graphMergeTenantText(value) === undefined ? undefined : value
 }
 
 const GRAPH_CACHE_KEY = "eliza:relationships:graph"
