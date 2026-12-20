@@ -5,7 +5,7 @@ import { routes as entitlementRoutes } from "../src/billing/entitlements.vibe"
 import { routes as grantRoutes } from "../src/billing/grant-codes.vibe"
 import { routes as invoiceRoutes } from "../src/billing/invoices.vibe"
 import { routes as snapshotRoutes } from "../src/billing/snapshot.vibe"
-import { json, matchRoute, type Method, type Route, type RouteArea, type RouteContext } from "../src/http/routes.vibe"
+import { json, jsonBody, matchRoute, type Method, type Route, type RouteArea, type RouteContext } from "../src/http/routes.vibe"
 import { signedCaller } from "./support/caller.vibe"
 import { check, serveOnStore, testCloud, type TestCloud } from "./support/cloud.vibe"
 import { callCloud, type Answer, type CallInit } from "./support/http.ts"
@@ -180,4 +180,12 @@ describe("WP0 Foundation: HTTP shell", () => {
       }
     ))
   })
+  it.live("Answer an undeclared oversized JSON body as content too large, like a declared one (spec/cloud/shared/types.md, \"Story: Speak one refusal language\")", () => effect {
+    const oversized = { request: { headers: { "content-type": "application/json" }, json: Effect.fail({ reason: { _tag: "RequestParseError", reason: "BodyTooLarge" } } as never) } }
+    const malformed = { request: { headers: { "content-type": "application/json" }, json: Effect.fail({ reason: { _tag: "RequestParseError", reason: "InvalidJson" } } as never) } }
+    const tooLarge = jsonBody(oversized as never, Schema.Struct({})) catch effect (failure) => failure.refusal.code
+    const invalid = jsonBody(malformed as never, Schema.Struct({})) catch effect (failure) => failure.refusal.code
+    try check(() => assert.deepStrictEqual([tooLarge, invalid], ["ContentTooLarge", "InvalidRequest"]))
+  })
+
 })
