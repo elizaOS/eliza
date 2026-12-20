@@ -36,6 +36,7 @@ function makeFakeGatewayPort() {
   let activeSession: string | null = null
   let disconnects = 0
   let listener: ((event: GatewayEvent) => void) | undefined
+  let capturedListener: ((event: GatewayEvent) => void) | undefined
   let listenerRemoved = 0
   const endpoint: GatewayEndpoint = {
     stableId: "gw-1",
@@ -48,6 +49,7 @@ function makeFakeGatewayPort() {
   async function addListener(...args: GatewaySubscription): Promise<PluginListenerHandle> {
     if (args[0] === "gatewayEvent") {
       listener = args[1]
+      capturedListener = args[1]
     }
     return {
       remove: async () => {
@@ -93,6 +95,7 @@ function makeFakeGatewayPort() {
   return {
     port,
     emitGatewayEvent: (event: GatewayEvent) => listener?.(event),
+    emitCapturedGatewayEvent: (event: GatewayEvent) => capturedListener?.(event),
     hijackSession: (url: string, sessionId: string) => {
       activeUrl = url
       activeSession = sessionId
@@ -103,7 +106,7 @@ function makeFakeGatewayPort() {
 }
 
 it.effect('Discovery stays separate from connection, RPCs isolate per-generation replies, and disconnect cleans up (spec/nativeGateway/index.md, "Discovery does not create a connected gateway"; spec/nativeGateway/index.md, "Connection generation never decreases across gateway transitions")', effect () => {
-  const { port, emitGatewayEvent, hijackSession, getDisconnects, getListenerRemoved } = makeFakeGatewayPort()
+  const { port, emitGatewayEvent, emitCapturedGatewayEvent, hijackSession, getDisconnects, getListenerRemoved } = makeFakeGatewayPort()
   const received: string[] = []
 
   provide gatewayMachine() {
@@ -120,10 +123,13 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
     try Effect.scoped(effect {
       const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port)
       firstGeneration = session.generation
-      try observeGatewayEvents("wss://gw-a.local", session.generation, (ev) => {
-        received.push(ev.event)
-      }, port)
-      emitGatewayEvent({ event: "tick", seq: 1 })
+      try Effect.scoped(effect {
+        try observeGatewayEvents("wss://gw-a.local", session.generation, (ev) => {
+          received.push(ev.event)
+        }, port)
+        emitGatewayEvent({ event: "tick", seq: 1 })
+      })
+      emitCapturedGatewayEvent({ event: "stale-after-observer-close", seq: 2 })
       const reply = try session.send({ method: "status" })
       rpcOk = reply.ok
       hijackSession("wss://gw-b.local", "sess-other")
@@ -131,7 +137,7 @@ it.effect('Discovery stays separate from connection, RPCs isolate per-generation
       hijackedRefused = typeof hijacked === "string" ? hijacked : "unexpected"
     })
     const afterFirst = try currentGatewayConnection()
-    emitGatewayEvent({ event: "stale-after-close", seq: 2 })
+    emitGatewayEvent({ event: "stale-after-close", seq: 3 })
 
     let secondGeneration = 0
     try Effect.scoped(effect {
