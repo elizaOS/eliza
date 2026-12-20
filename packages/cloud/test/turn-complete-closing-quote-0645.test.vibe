@@ -1,0 +1,10 @@
+// spec/cloud/services/speechSession.md, "Story: Start speech only from a consent I gave"
+import { assert, it } from "@effect/vitest"
+import { turnLooksComplete } from "../src/clef-decisions.vibe"
+
+it("hears no finished turn in a quoted word that trails off", () => {
+  assert.strictEqual(turnLooksComplete('she said "meet me at the store and"'), false)
+  assert.strictEqual(turnLooksComplete("(meet me at the store and)"), false)
+  assert.strictEqual(turnLooksComplete('"meet me at the store."'), true)
+  assert.strictEqual(turnLooksComplete("meet me at the store"), true)
+})
