@@ -368,6 +368,33 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(maxResultsFor(3, 10), 10)
               assert.strictEqual(maxResultsFor(3, 5), 5)
               assert.strictEqual(maxResultsFor(500, 10), 100)
+              assert.deepStrictEqual(
+                splitTweetContent("a".repeat(600), 280, 100).map((c) => c.length),
+                [100, 280, 220],
+              )
+              assert.deepStrictEqual(
+                splitTweetContent("東".repeat(300), 280, 100).map((c) => c.length),
+                [50, 140, 110],
+              )
+              const parsedEntities = parseTweetPayload({
+                id: "11",
+                text: "hi",
+                entities: {
+                  hashtags: [{ tag: "Eliza" }, { tag: "eliza" }, { tag: "AI" }],
+                  mentions: [
+                    { id: "42", username: "alice" },
+                    { id: "42", username: "alice" },
+                    { id: "43", username: "bob" },
+                  ],
+                  urls: [
+                    { url: "https://t.co/a", expanded_url: "https://example.com" },
+                    { url: "https://t.co/b", expanded_url: "https://example.com" },
+                  ],
+                },
+              })
+              assert.deepStrictEqual(parsedEntities.hashtags, ["Eliza", "AI"])
+              assert.deepStrictEqual(parsedEntities.mentions.map((m) => m.id), ["42", "43"])
+              assert.deepStrictEqual(parsedEntities.urls, ["https://example.com"])
             })
 
             tweetSeq = 0
