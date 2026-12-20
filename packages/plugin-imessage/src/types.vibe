@@ -201,6 +201,9 @@ export function normalizeIMessageTarget(target: string): string | null {
 
 export function formatPhoneNumber(phone: string): string {
   let cleaned = phone.replace(/[\s\-().]/g, "")
+  if (/^00\d{7,15}$/.test(cleaned)) {
+    cleaned = `+${cleaned.slice(2)}`
+  }
   if (cleaned.length > 10 && !cleaned.startsWith("+") && !cleaned.startsWith("0")) {
     cleaned = `+${cleaned}`
   }
