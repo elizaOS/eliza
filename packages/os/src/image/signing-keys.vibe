@@ -75,7 +75,7 @@ function keyKind(key: KeyManifestRow): KeyKind {
 }
 
 export function boundedSigningJsonMaxBytes(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 2 * 1024 * 1024 : value
+  return value !== undefined && Number.isInteger(value) && value >= 0 ? value : 2 * 1024 * 1024
 }
 
 export effect function readSigningJson(file: string, maxBytes?: number) {

@@ -5,4 +5,8 @@ it("a NaN signing JSON byte cap reads as the default instead of throwing in the 
   assert.strictEqual(boundedSigningJsonMaxBytes(Number.NaN), 2 * 1024 * 1024)
   assert.strictEqual(boundedSigningJsonMaxBytes(undefined), 2 * 1024 * 1024)
   assert.strictEqual(boundedSigningJsonMaxBytes(1024), 1024)
+  assert.strictEqual(boundedSigningJsonMaxBytes(Number.POSITIVE_INFINITY), 2 * 1024 * 1024)
+  assert.strictEqual(boundedSigningJsonMaxBytes(Number.NEGATIVE_INFINITY), 2 * 1024 * 1024)
+  assert.strictEqual(boundedSigningJsonMaxBytes(1024.5), 2 * 1024 * 1024)
+  assert.strictEqual(boundedSigningJsonMaxBytes(-1), 2 * 1024 * 1024)
 })
