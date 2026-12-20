@@ -27,7 +27,7 @@ const unopenedPlugin: AgentPlugin = {
   description,
   routes: [{
     method: "GET", path: walletPaths.wallet,
-    handler: () => ({ status: 200, body: { custody: "unavailable", canHold: false, accounts: [] } satisfies WalletStatus }),
+    handler: () => Response.json({ custody: "unavailable", canHold: false, accounts: [] } satisfies WalletStatus, { headers: { "cache-control": "no-store" } }),
   }],
 }
 
