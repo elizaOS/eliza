@@ -22,6 +22,7 @@ import {
   type TalkModeErrorEvent,
   type TalkModePlaybackFrameEvent,
   type TalkModePlaybackStartEvent,
+  type SpeakOptions,
   type TalkModePlugin,
   type TalkModeStateEvent,
   type TalkModeTranscriptEvent,
@@ -254,5 +255,45 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     deliveredOnCall: 0,
     forwardedTranscripts: ["check calendar"],
     missingRecognizer: undefined,
+  })
+})
+
+it.effect('Speak refuses directive values the native validators would silently drop or default (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port, calls } = createFakeTalkMode()
+  const session: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+  const refused = (directive: SpeakOptions["directive"]) =>
+    speakTalkMode(session, { text: "hello", directive }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const fastSpeed = try refused({ speed: 5 })
+  const wildStability = try refused({ stability: 5 })
+  const negativeSimilarity = try refused({ similarity: -1 })
+  const fractionalSeed = try refused({ seed: 1.5 })
+  const highTier = try refused({ latencyTier: 9 })
+  const zeroRate = try refused({ rateWpm: 0 })
+  const spoken = try speakTalkMode(session, { text: "hello", directive: { speed: 1.2, stability: 0.5, seed: 42, latencyTier: 2, rateWpm: 175 } }, port)
+  try equal({
+    fastSpeed,
+    wildStability,
+    negativeSimilarity,
+    fractionalSeed,
+    highTier,
+    zeroRate,
+    spokenCompleted: spoken.completed,
+    calls,
+  }, {
+    fastSpeed: "TalkPlaybackFrame",
+    wildStability: "TalkPlaybackFrame",
+    negativeSimilarity: "TalkPlaybackFrame",
+    fractionalSeed: "TalkPlaybackFrame",
+    highTier: "TalkPlaybackFrame",
+    zeroRate: "TalkPlaybackFrame",
+    spokenCompleted: true,
+    calls: ["speak:hello"],
   })
 })
