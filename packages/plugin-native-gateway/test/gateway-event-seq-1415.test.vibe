@@ -1,0 +1,58 @@
+// spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies"
+import { assert, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
+import {
+  gatewayMachine,
+  observeGatewayEvents,
+  openManagedGatewaySession,
+  type GatewayEvent,
+  type GatewayPlugin,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function makeFakeGatewayPort() {
+  let activeUrl: string | null = null
+  let activeSession: string | null = null
+  let listener: ((event: GatewayEvent) => void) | undefined
+  const port = {
+    async startDiscovery() { return { gateways: [], status: "ready" } },
+    async stopDiscovery() { return undefined },
+    async getDiscoveredGateways() { return { gateways: [], status: "ready" } },
+    async connect(options: { url: string }) {
+      activeUrl = options.url
+      activeSession = `sess-${options.url}`
+      return { connected: true, sessionId: activeSession }
+    },
+    async disconnect() { activeUrl = null; activeSession = null },
+    async isConnected() { return { connected: activeSession !== null } },
+    async send(options: { method: string }) { return { ok: true, payload: { echoed: options.method } } },
+    async getConnectionInfo() { return { url: activeUrl, sessionId: activeSession, protocol: 1, role: "owner" } },
+    async addListener(name: string, fn: (event: GatewayEvent) => void): Promise<PluginListenerHandle> {
+      if (name === "gatewayEvent") listener = fn
+      return { remove: async () => { listener = undefined } }
+    },
+    async removeAllListeners() { listener = undefined },
+  } as unknown as GatewayPlugin
+  return { port, emit: (event: GatewayEvent) => listener?.(event) }
+}
+
+it.effect('Gateway events forward once in sequence order, dropping repeats, stale, and malformed sequence numbers (spec/nativeGateway/index.md, "Story: Connect to the gateway I chose and isolate its replies")', effect () => {
+  const { port, emit } = makeFakeGatewayPort()
+  const received: string[] = []
+  provide gatewayMachine() {
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "wss://gw-a.local" }, port)
+      try observeGatewayEvents("wss://gw-a.local", session.generation, (ev) => { received.push(ev.event) }, port)
+      emit({ event: "first", seq: 2 })
+      emit({ event: "repeat", seq: 2 })
+      emit({ event: "stale", seq: 1 })
+      emit({ event: "next", seq: 3 })
+      emit({ event: "unsequenced" })
+      emit({ event: "fractional", seq: 3.5 })
+      emit({ event: "negative", seq: -1 })
+      emit({ event: "later", seq: 4 })
+    })
+  }
+  try equal(received, ["first", "next", "unsequenced", "later"])
+})
