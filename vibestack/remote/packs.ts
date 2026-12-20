@@ -213,9 +213,14 @@ export function poolPath(item: string): { slug: string; name: string } | null {
 export function boxCache(home: string): BoxCache | null {
   let cache: unknown;
   try { cache = JSON.parse(fs.readFileSync(path.join(home, ".config", "vibestack", "turbo-cache.json"), "utf8")); } catch { return null; }
-  if (!isRecord(cache) || typeof cache.apiUrl !== "string") return null;
-  if (typeof cache.boxToken === "string") return { apiUrl: cache.apiUrl, token: cache.boxToken, role: "box" };
-  return typeof cache.writeToken === "string" ? { apiUrl: cache.apiUrl, token: cache.writeToken, role: "write" } : null;
+  if (!isRecord(cache)) return null;
+  const text = (value: unknown) => typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+  const apiUrl = text(cache.apiUrl);
+  if (!apiUrl) return null;
+  const boxToken = text(cache.boxToken);
+  if (boxToken) return { apiUrl, token: boxToken, role: "box" };
+  const writeToken = text(cache.writeToken);
+  return writeToken ? { apiUrl, token: writeToken, role: "write" } : null;
 }
 
 /** Whether the cache worker turns this token away: true only when /v8/artifacts/status answers 401 or 403, so a worker that cannot be reached refuses nothing. */
