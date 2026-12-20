@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTelegramPageSize } from "../src/account/mtproto.vibe"
+
+it("a NaN telegram page size falls back to one instead of being sent as the limit", () => {
+  assert.strictEqual(boundedTelegramPageSize(Number.NaN), 1)
+  assert.strictEqual(boundedTelegramPageSize(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedTelegramPageSize(20), 20)
+  assert.strictEqual(boundedTelegramPageSize(500), 100)
+})
