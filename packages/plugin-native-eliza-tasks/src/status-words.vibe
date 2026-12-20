@@ -8,12 +8,6 @@ const taskWords: ReadonlyMap<string, string> = new Map([
   ["processing", "processing"],
   ["remote_push", "remote-push"],
   ["remotepush", "remote-push"],
-  ["ai_eliza_tasks_refresh", "ai.eliza.tasks.refresh"],
-  ["aielizatasksrefresh", "ai.eliza.tasks.refresh"],
-  ["ai_eliza_tasks_processing", "ai.eliza.tasks.processing"],
-  ["aielizatasksprocessing", "ai.eliza.tasks.processing"],
-  ["ai_eliza_tasks_remote_push", "ai.eliza.tasks.remote-push"],
-  ["aielizatasksremotepush", "ai.eliza.tasks.remote-push"],
 ])
 
 function trimmedTaskWord(value: unknown): string {
@@ -37,7 +31,11 @@ export function readTaskWord(value: unknown): string {
   return taskWords.get(folded) ?? taskWords.get(folded.replace(/_/gu, "")) ?? trimmed
 }
 
-const taskWordFields = ["platform", "lastWakeKind", "kind", "identifier"] as const
+// Registered task identifiers (ai.eliza.tasks.*) are exact-match only: a
+// differently-cased or differently-separated string is a different
+// identifier, not a respelling of the registered one, so `identifier`
+// is deliberately not read through this folding reader.
+const taskWordFields = ["platform", "lastWakeKind", "kind"] as const
 
 export function readTaskReply(value: unknown): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return value
