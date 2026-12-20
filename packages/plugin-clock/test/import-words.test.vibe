@@ -22,6 +22,10 @@ it("One reader for the imported Clock phase, status and sound words (spec/clock/
   for (const word of ["idle", "ringing", "snoozed", "ready", "running", "paused", "Radar", "Chime", "Pulse", "Gentle", "Classic", "dismissed", "stopped", "snooze", "run", "pause", "bell", "__proto__", "constructor", ""]) {
     assert.strictEqual(readClockImportWord(word), word, word)
   }
+  for (const word of ["ring-ing", "r i n g i n g", "run_ning", "snoo.zed", "paus/ed", "Ｒｉｎｇｉｎｇ", "ring\u200bing", "chi-me"]) {
+    assert.strictEqual(readClockImportWord(word), word, word)
+  }
+  assert.strictEqual(readClockImportWord(" chi-me "), "chi-me")
   assert.strictEqual(readClockImportWord("   "), "")
   assert.strictEqual(readClockImportWord(undefined), "")
   assert.strictEqual(readClockImportWord(503), "")

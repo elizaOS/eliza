@@ -16,7 +16,6 @@ const clockImportWords: ReadonlyMap<string, string> = new Map([
 
 export function readClockImportWord(value: unknown): string {
   if (typeof value !== "string") return ""
-  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
-  const folded = trimmed.toLowerCase().replace(/[\s\-_./]+/gu, "")
-  return clockImportWords.get(folded) ?? trimmed
+  const trimmed = value.trim()
+  return clockImportWords.get(trimmed.toLowerCase()) ?? trimmed
 }
