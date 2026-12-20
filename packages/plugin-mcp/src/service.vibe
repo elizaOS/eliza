@@ -104,7 +104,12 @@ export function mcpParseEnvId(value: string | undefined): string | undefined {
 // space is legitimate credential content and passes through unchanged.
 export function mcpParseEnvValue(value: string): boolean {
   if (value === "") return true
-  return mcpParseEnvText(value) !== undefined
+  const cleaned = mcpParseEnvText(value)
+  if (cleaned === undefined) return false
+  // Blank-only and blank-rendering edge contamination do not parse, while
+  // exact space/tab/newline credential content (PEM, trailing space) passes:
+  // the cleaned text must equal the value minus only that exact whitespace.
+  return cleaned === value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")
 }
 
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
@@ -117,8 +122,8 @@ function parseServerConfig(raw: unknown): McpServerConfig | undefined {
     const env: Record<string, string> = {}
     if (isSchemaNode(raw.env)) {
       for (const [k, v] of Object.entries(raw.env)) {
-        // Only a blank-only value (or a contaminated key) drops here;
-        // exact values with whitespace or newlines pass unchanged.
+        // A blank-only or edge-contaminated value (or a contaminated key)
+        // drops here; exact values with whitespace/newlines pass unchanged.
         if (typeof v === "string" && mcpParseEnvId(k) === k && mcpParseEnvValue(v)) env[k] = v
       }
     }
