@@ -202,11 +202,11 @@ module node {
     if (!value) return undefined
     const trimmed = value.trim()
     if (/^\d+$/.test(trimmed)) {
-      const seconds = Number(trimmed) * 1000
-      return Number.isFinite(seconds) ? Math.min(seconds, 3_600_000) : undefined
+      const ms = Number(trimmed) * 1000
+      return Number.isFinite(ms) ? Math.min(ms, 3_600_000) : undefined
     }
     const at = Date.parse(trimmed)
-    return Number.isNaN(at) ? undefined : Math.max(0, at - now)
+    return Number.isNaN(at) ? undefined : Math.min(Math.max(0, at - now), 3_600_000)
   }
 
   async function readTextCapped(
@@ -420,6 +420,7 @@ import {
   fetchKeylessWebTransport,
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
+  parseRetryAfterMs,
   searchKeylessWeb,
 } from node
 
@@ -427,5 +428,6 @@ export {
   fetchKeylessWebTransport,
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
+  parseRetryAfterMs,
   searchKeylessWeb,
 }

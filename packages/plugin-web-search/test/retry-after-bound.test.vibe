@@ -7,3 +7,10 @@ it("an over-long Retry-After digit string does not yield an infinite wait", () =
   assert.strictEqual(parseRetryAfterMs("99999"), 3_600_000)
   assert.strictEqual(parseRetryAfterMs(null), undefined)
 })
+
+it("a far-future HTTP-date Retry-After is capped at the same one hour", () => {
+  const now = Date.parse("Wed, 01 Jan 2025 00:00:00 GMT")
+  assert.strictEqual(parseRetryAfterMs("Wed, 01 Jan 9999 00:00:00 GMT", now), 3_600_000)
+  assert.strictEqual(parseRetryAfterMs("Wed, 01 Jan 2025 00:02:00 GMT", now), 120_000)
+  assert.strictEqual(parseRetryAfterMs("Tue, 31 Dec 2024 23:00:00 GMT", now), 0)
+})
