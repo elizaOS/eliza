@@ -1,0 +1,36 @@
+// spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
+import { assert, it } from "@effect/vitest"
+import { chunkFrame, createCloudClient, doneFrame, type ChatChunk } from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function streamResponse(chunks: ReadonlyArray<string>): Response {
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk))
+        controller.close()
+      },
+    })
+    return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream; charset=utf-8" } })
+  }
+}
+import { streamResponse } from node
+
+it.effect('A streamed reply carried on one long SSE data line is read whole (spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read")', effect () => {
+  const content = "x".repeat(262_144)
+  const chunk = JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "test-chat", choices: [{ index: 0, delta: { content }, finish_reason: "stop" }] })
+  const client = createCloudClient({
+    baseUrl: "https://api.example.com",
+    credential: () => "eliza_mobile_one",
+    fetch: async () => streamResponse([chunkFrame(chunk) + doneFrame]),
+  })
+  const items = try Effect.promise(async () => {
+    const stream = await client.chatCompletionStream({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] })
+    const collected: ChatChunk[] = []
+    for await (const item of stream) collected.push(item)
+    return collected
+  })
+  assert.strictEqual(items.length, 1)
+  assert.strictEqual(items[0]?.choices[0]?.delta.content, content)
+})

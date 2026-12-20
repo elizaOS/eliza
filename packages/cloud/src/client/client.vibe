@@ -2,7 +2,7 @@
 import { callOf, originAccepted } from "../../gen/cloud__client.effect.vibe"
 import { answerOf, bodyOf, queryOf, unreadable, type CallOptions, type CloudAnswer } from "./answer.vibe"
 import type { ChatRequest } from "../services/chat-request.schema.ts"
-import { isDone, pushByte, segmenter } from "../services/sse.ts"
+import { feed, isDone, segmenter } from "../services/sse.ts"
 import { parseEntitlementKeys, type EntitlementKey } from "./entitlement.vibe"
 import { CloudError, networkError, readCloudError } from "./errors.vibe"
 import { googleCalls } from "./google.vibe"
@@ -235,13 +235,11 @@ async function* chunksOf(call: () => Promise<TransportAnswer>, signal: AbortSign
       }
       signal?.throwIfAborted()
       if (read.done) throw networkError("stream ended before [DONE]")
-      for (const byte of read.value) {
-        const fed = pushByte(state, byte)
-        state = fed.segmenter
-        for (const event of fed.events) {
-          if (isDone(event)) return
-          yield await chunkOf(event)
-        }
+      const fed = feed(state, Array.from(read.value))
+      state = fed.segmenter
+      for (const event of fed.events) {
+        if (isDone(event)) return
+        yield await chunkOf(event)
       }
     }
   } finally {
