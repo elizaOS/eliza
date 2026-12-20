@@ -2,6 +2,7 @@
 import { initial as initialNoteView, machineOver as noteViewOver, type Event as NoteViewEvent, type NoteView } from "../gen/notes__client.effect.vibe"
 import { sameJson } from "./json-equality.vibe"
 import { NoteRow, Revision, TrashRow } from "./records.schema.vibe"
+import { readNotesRequestWords, readNotesRowWords, readNotesSnapshotWords, readNotesWord } from "./record-words.vibe"
 import type { NoteJson, NotesSnapshot, NotesTrashErase, NotesTrashRecordingCleanup, StickyNote } from "./types.vibe"
 
 module browser {
@@ -62,11 +63,11 @@ const decodeErased = Schema.decodeUnknownEffect(Erased)
 const decodeCleanups = Schema.decodeUnknownEffect(Schema.Array(Cleanup))
 const decodeAcknowledged = Schema.decodeUnknownEffect(Acknowledged)
 
-const snapshotOf = (value: unknown) => mapError(decodeSnapshot(value), refusal("Notes returned an invalid state snapshot."))
+const snapshotOf = (value: unknown) => mapError(decodeSnapshot(readNotesSnapshotWords(value)), refusal("Notes returned an invalid state snapshot."))
 const envelopeOf = (value: unknown) => mapError(decodeEnvelope(value), refusal("Notes returned an invalid success envelope."))
 const brokerOf = (value: unknown) => mapError(decodeBroker(value), refusal("Notes returned an invalid broker envelope."))
 const resultOf = (value: unknown) => mapError(decodeResult(value), refusal("Notes returned an invalid broker result."))
-const noteOf = (value: unknown) => mapError(decodeNote(value), refusal("Notes returned an invalid note."))
+const noteOf = (value: unknown) => mapError(decodeNote(readNotesRowWords(value)), refusal("Notes returned an invalid note."))
 const erasedOf = (value: unknown) => mapError(decodeErased(value), refusal("Notes returned an invalid Trash erase result."))
 const cleanupsOf = (value: unknown) => mapError(decodeCleanups(value), refusal("Notes returned an invalid recording cleanup list."))
 const acknowledgedOf = (value: unknown) => mapError(decodeAcknowledged(value), refusal("Notes returned an invalid recording cleanup result."))
@@ -130,7 +131,7 @@ export function createNotesClient(api: NotesTransport) {
     async interact(capability: string, params?: Record<string, unknown>, signal?: AbortSignal): Promise<NotesInteractResult> {
       signal?.throwIfAborted()
       if (!NOTES_CAPABILITY_IDS.has(capability)) throw new NotesClientRefused({ message: `Notes does not support capability "${capability}".` })
-      const value = await request("/api/notes/interact", { capability, ...(params === undefined ? {} : { params }) }, signal, { skipResume: true })
+      const value = await request("/api/notes/interact", { capability, ...(params === undefined ? {} : { params: readNotesRequestWords(params) }) }, signal, { skipResume: true })
       return run(brokerResult(value, capability, params))
     },
     async eraseTrash(review: NotesTrashErase, signal?: AbortSignal): Promise<{ erased: number; recordingCleanup: NotesTrashRecordingCleanup[]; state: NotesSnapshot }> {
@@ -325,7 +326,8 @@ export async function recordNoteOriginFor(note: { id: string; title?: unknown; b
   return recordNoteOriginOf({ version: 2, noteId: note.id, revision: await recordNoteRevision(note) })
 }
 
-export function noteOriginKey(kind: NoteOriginKind, id: string): string {
+export function noteOriginKey(kindInput: NoteOriginKind, id: string): string {
+  const kind = readNotesWord(kindInput)
   return `${kind}:${kind === "event" ? id.replace(/:occ:-?\d+$/, "") : id}`
 }
 
@@ -377,7 +379,8 @@ export function noteScheduleText(note: StickyNote): string {
   return note.body.trim()
 }
 
-export async function noteScheduleDraft(note: StickyNote, kind: NoteScheduleKind): Promise<NoteScheduleDraftResult> {
+export async function noteScheduleDraft(note: StickyNote, kindInput: NoteScheduleKind): Promise<NoteScheduleDraftResult> {
+  const kind = readNotesWord(kindInput) as NoteScheduleKind
   const notes = noteScheduleText(note)
   if (notes === "") return { status: "empty", message: "This note has no open items or text to schedule." }
   if (notes.length > NOTE_SCHEDULE_TEXT_LIMIT) {
