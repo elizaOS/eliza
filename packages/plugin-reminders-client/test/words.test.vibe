@@ -1,0 +1,102 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/recurrence.md, "Story: Repeat reminders cleanly across months and leap years"; spec/reminders/app.md, "Story: Organize reminders across smart views and custom lists"
+import { assert, it } from "@effect/vitest"
+import {
+  readReminderWord, readReminderWords, reminderWriteRequest, RemindersSnapshot,
+  type ReminderWrite,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words a reminder write and answer carry (spec/reminders/lists.md, "Story: Keep my reminder lists on the agent")', () => effect {
+  for (const [written, word] of [
+    ["CREATE_ITEM", "createItem"],
+    ["Update Item", "updateItem"],
+    ["complete-item", "completeItem"],
+    ["REOPENITEM", "reopenItem"],
+    ["Snooze Item", "snoozeItem"],
+    ["restore_item", "restoreItem"],
+    ["DELETE_ITEM", "deleteItem"],
+    ["Create List", "createList"],
+    ["update-list", "updateList"],
+    ["DELETELIST", "deleteList"],
+    ["REASSIGN", "reassign"],
+    [" Cascade ", "cascade"],
+    ["ACCENT", "accent"],
+    ["Blue", "blue"],
+    [" GREEN ", "green"],
+    ["Amber", "amber"],
+    ["ROSE", "rose"],
+    ["Violet", "violet"],
+    ["LIST", "list"],
+    ["Home", "home"],
+    ["WORK", "work"],
+    ["Shopping", "shopping"],
+    ["HEART", "heart"],
+    ["Star", "star"],
+    ["BOOKMARK", "bookmark"],
+    ["Bolt", "bolt"],
+    ["NONE", "none"],
+    ["Daily", "daily"],
+    ["WEEKDAYS", "weekdays"],
+    ["Weekly", "weekly"],
+    ["MONTHLY", "monthly"],
+    ["Yearly", "yearly"],
+    ["LOW", "low"],
+    ["Medium", "medium"],
+    [" HIGH ", "high"],
+  ] as const) {
+    assert.strictEqual(readReminderWord(written), word, written)
+  }
+  for (const word of ["createItem", "updateItem", "completeItem", "reopenItem", "snoozeItem", "restoreItem", "deleteItem", "createList", "updateList", "deleteList", "reassign", "cascade", "accent", "blue", "green", "amber", "rose", "violet", "list", "home", "work", "shopping", "heart", "star", "bookmark", "bolt", "none", "daily", "weekdays", "weekly", "monthly", "yearly", "low", "medium", "high", "create", "delete", "complete", "snooze", "urgent", "pink", ""]) {
+    assert.strictEqual(readReminderWord(word), word, word)
+  }
+  assert.strictEqual(readReminderWord(undefined), "")
+  assert.strictEqual(readReminderWord(503), "")
+  assert.strictEqual(readReminderWord(null), "")
+
+  assert.deepStrictEqual(
+    readReminderWords({
+      kind: "CREATE_LIST",
+      list: { name: "HIGH", color: "GREEN", icon: "Shopping" },
+      item: { title: "DAILY", notes: "Cascade", recurrence: "WEEKLY", priority: "High" },
+    }),
+    {
+      kind: "createList",
+      list: { name: "HIGH", color: "green", icon: "shopping" },
+      item: { title: "DAILY", notes: "Cascade", recurrence: "weekly", priority: "high" },
+    },
+  )
+
+  const snapshot = {
+    version: 3,
+    updatedAtMs: 1_700_000_002_000,
+    lists: [{ id: "default", name: "Reminders", color: "ACCENT", icon: "List", isDefault: true, order: 0, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_000_000 }],
+    items: [{
+      id: "rem-1", listId: "default", title: "Pay rent", notes: "", dueDate: "2026-12-01", dueMinute: 540,
+      alertMinutes: 0, recurrence: "MONTHLY", priority: "High", flagged: true, subtasks: [],
+      completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null,
+      agentTaskId: null, revision: 2, createdAtMs: 1_700_000_000_000, updatedAtMs: 1_700_000_002_000,
+    }],
+    deletedAgentTaskIds: [],
+  }
+  const write = { kind: "DELETE_LIST", id: "list-work", removal: "Cascade" } as unknown as ReminderWrite
+  const create = { kind: "create_item", item: { title: "Buy milk", recurrence: "DAILY", priority: "LOW" } } as unknown as ReminderWrite
+  try Effect.try(() => {
+    assert.isTrue(Option.isSome(Schema.decodeUnknownOption(RemindersSnapshot)(readReminderWords(snapshot))))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(RemindersSnapshot)(snapshot)))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(RemindersSnapshot)(readReminderWords({
+      ...snapshot,
+      items: [{ ...snapshot.items[0], priority: "urgent" }],
+    }))))
+    const removed = reminderWriteRequest(write, "idem-words-1")
+    assert.strictEqual(removed.method, "DELETE")
+    assert.strictEqual(removed.url, "/api/reminders/lists/list-work")
+    assert.deepStrictEqual(removed.urlParams.params, [["mode", "cascade"]])
+    const created = reminderWriteRequest(create, "idem-words-2")
+    assert.strictEqual(created.method, "POST")
+    assert.strictEqual(created.url, "/api/reminders/items")
+    const canonical = reminderWriteRequest({ kind: "deleteList", id: "list-work", removal: "cascade" }, "idem-words-1")
+    assert.deepStrictEqual(
+      [removed.method, removed.url, removed.urlParams.params],
+      [canonical.method, canonical.url, canonical.urlParams.params],
+    )
+  })
+})
