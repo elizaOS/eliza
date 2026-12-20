@@ -7,4 +7,5 @@ it("NaN span cap falls back to the default", () => {
   assert.strictEqual(boundedInferenceMaxSpans(undefined), 512)
   assert.strictEqual(boundedInferenceMaxSpans(0), 1)
   assert.strictEqual(boundedInferenceMaxSpans(10), 10)
+  assert.strictEqual(boundedInferenceMaxSpans(2.5), 2)
 })

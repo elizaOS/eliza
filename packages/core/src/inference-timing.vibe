@@ -293,7 +293,7 @@ module edge {
   const DEFAULT_MAX_SPANS = 512
 
   export function boundedInferenceMaxSpans(value: number | undefined): number {
-    return typeof value === "number" && Number.isFinite(value) ? Math.max(1, value) : DEFAULT_MAX_SPANS
+    return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : DEFAULT_MAX_SPANS
   }
 
   export class InferenceTurnTimer {
