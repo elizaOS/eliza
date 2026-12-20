@@ -1,0 +1,73 @@
+// spec/os/launcherUpdate/index.md, "Story: Check for updates"; spec/os/launcherUpdate/index.md, "Story: Install an update"; spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"; spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to"
+
+const updateNoticeWords: ReadonlyMap<string, string> = new Map([
+  ["starting", "starting"],
+  ["permission_required", "permission-required"],
+  ["supported", "supported"],
+  ["unsupported", "unsupported"],
+  ["offer_unavailable", "offer-unavailable"],
+  ["offer_withdrawn", "offer-withdrawn"],
+  ["offer_response_changed", "offer-response-changed"],
+  ["preparing", "preparing"],
+  ["paused", "paused"],
+  ["opened", "opened"],
+  ["installed", "installed"],
+  ["canceled", "canceled"],
+  ["cancelled", "cancelled"],
+  ["failed", "failed"],
+  ["launcher", "launcher"],
+  ["posted", "posted"],
+  ["applying", "applying"],
+  ["unknown", "unknown"],
+  ["succeeded", "succeeded"],
+  ["withdrawn", "withdrawn"],
+  ["expired", "expired"],
+  ["owner_changed", "owner-changed"],
+  ["not_suspended", "not-suspended"],
+  ["suspended", "suspended"],
+  ["all", "all"],
+  ["priority", "priority"],
+  ["alarms", "alarms"],
+  ["none", "none"],
+  ["own", "own"],
+  ["external", "external"],
+  ["requested", "requested"],
+  ["unavailable", "unavailable"],
+])
+
+const updateNoticeWordKeys: ReadonlySet<string> = new Set([
+  "appAutomaticUpdates", "status", "phase", "outcome", "variant",
+  "interruption", "source",
+])
+
+function trimmedUpdateNoticeWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedUpdateNoticeWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readUpdateNoticeWord(value: unknown): string {
+  const trimmed = trimmedUpdateNoticeWord(value)
+  return updateNoticeWords.get(foldedUpdateNoticeWord(trimmed)) ?? trimmed
+}
+
+export function readUpdateNoticeReplyWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readUpdateNoticeReplyWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = typeof item === "string" && updateNoticeWordKeys.has(key)
+      ? readUpdateNoticeWord(item)
+      : readUpdateNoticeReplyWords(item)
+  }
+  return reply
+}
