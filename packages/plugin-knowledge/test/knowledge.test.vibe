@@ -36,7 +36,7 @@ function knowledgeRuntime(refuse?: (key: string) => boolean) {
   const runtime: IAgentRuntime = runtimeStub as IAgentRuntime
   const knowledgeService = new KnowledgeService(runtime)
   services.set(KnowledgeService.serviceType, knowledgeService)
-  return { runtime, knowledgeService }
+  return { runtime, knowledgeService, cache }
 }
 
 const viewerMessage = (entityId: string, text: string): Memory => ({
@@ -307,6 +307,26 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
     try Effect.try(() => {
       assert.strictEqual(detail?.lifecycle.chunkCount, firstChunks.length)
       assert.deepStrictEqual(detail?.chunks.map((chunk) => chunk.text), firstChunks.map((chunk) => chunk.text))
+    })
+  })
+
+  it.effect("Lists a document once however often its identifier is stored in the index (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\")", () => effect {
+    const { cache, knowledgeService } = knowledgeRuntime()
+    try knowledgeService.ingestDocumentEffect({
+      docId: "doc-duplicated-index",
+      ownerId: "owner-1",
+      title: "Duplicated Index",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+    })
+    cache.set("knowledge:documents:index", { ids: ["doc-duplicated-index", "doc-duplicated-index"] })
+    const listed = try knowledgeService.listDocumentsEffect("owner-1", false)
+    const searchable = try knowledgeService.listDocumentsEffect("owner-1", true)
+    const hits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => {
+      assert.strictEqual(listed.length, 1)
+      assert.strictEqual(searchable.length, 1)
+      assert.strictEqual(hits.length, 1)
     })
   })
 })

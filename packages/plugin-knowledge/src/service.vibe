@@ -213,7 +213,7 @@ export class KnowledgeService extends Service {
     })
     if (raw === undefined) return []
     const parsed = decodeIndex(raw)
-    return Option.isSome(parsed) ? parsed.value.ids : []
+    return Option.isSome(parsed) ? [...new Set(parsed.value.ids)] : []
   }
 
   private effect trackDocId(docId: string): void!DocumentStoreUnavailable {
