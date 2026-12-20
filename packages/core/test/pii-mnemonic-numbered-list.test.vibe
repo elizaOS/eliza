@@ -25,5 +25,35 @@ it.effect('detectPii spans a seed phrase written as a numbered or comma-separate
       },
     ],
   )
+  // The same valid phrase with plain spaces (the pre-existing gap form)
+  // is detected, isolating separators from word choice.
+  assert.deepStrictEqual(
+    detectPii("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"),
+    [
+      {
+        kind: "seed-phrase",
+        value: "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+        start: 0,
+        end: 93,
+      },
+    ],
+  )
+  // Hyphen gaps are accepted by the gap pattern, so pin them too.
+  assert.deepStrictEqual(
+    detectPii("abandon-abandon-abandon-abandon-abandon-abandon-abandon-abandon-abandon-abandon-abandon-about"),
+    [
+      {
+        kind: "seed-phrase",
+        value: "abandon-abandon-abandon-abandon-abandon-abandon-abandon-abandon-abandon-abandon-abandon-about",
+        start: 0,
+        end: 93,
+      },
+    ],
+  )
+  // Negative control: twelve identical "abandon" words are excluded by
+  // the BIP39 checksum gate (checksumMatches), not by the separators:
+  // the phrase's checksum bits are 0000 where zero entropy requires
+  // 0011, which is why the valid space-separated phrase above (ending
+  // in "about") is detected while this one is not.
   assert.deepStrictEqual(detectPii("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon"), [])
 })
