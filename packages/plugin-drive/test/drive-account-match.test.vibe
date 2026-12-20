@@ -1,0 +1,38 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"
+import { assert, it } from "@effect/vitest"
+import { matchDriveAccount, observeDriveGrants, type ManagedDriveClient, type ReadableDriveAccount } from "../src/index.vibe"
+
+const account = (connectionId: string, email: string, label: string, grantedCapabilities: readonly string[] = ["google.drive.read"]): ReadableDriveAccount => ({
+  configured: true,
+  connected: true,
+  reason: "connected",
+  connectionId,
+  googleAccountId: `subject-${connectionId}`,
+  linkedAt: "2026-12-10T12:00:00.000Z",
+  grantedCapabilities,
+  label,
+  email,
+})
+
+it.effect('Drive account selection names one account or none (spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts")', effect () => {
+  const personalA = account("conn-a", "a@example.com", "Personal")
+  const personalB = account("conn-b", "b@example.com", "Personal")
+  const labelledAsId = account("conn-c", "c@example.com", "conn-b")
+  assert.isUndefined(matchDriveAccount([personalA, personalB], "Personal"))
+  assert.equal(matchDriveAccount([labelledAsId, personalB], "conn-b")?.connectionId, "conn-b")
+  assert.equal(matchDriveAccount([personalA, personalB], "B@EXAMPLE.COM")?.connectionId, "conn-b")
+  assert.equal(matchDriveAccount([personalA, personalB], "a@example.com")?.connectionId, "conn-a")
+  const duplicateRows = {
+    effect driveAccounts() {
+      return [
+        account("conn-a", "a@example.com", "Google account"),
+        account("conn-a", "a@example.com", "Personal", ["google.drive.read", "google.drive.write"]),
+      ]
+    },
+  } as unknown as ManagedDriveClient
+  const observed = try observeDriveGrants(duplicateRows)
+  assert.equal(observed.grants.length, 1)
+  assert.equal(observed.grants[0]?.label, "Personal")
+  assert.equal(observed.tier, "write")
+  assert.equal(observed.writableGrants.length, 1)
+})
