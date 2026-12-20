@@ -182,6 +182,8 @@ interface Lobby {
 
 const forever = 2147483647
 const noticeLength = 200
+const serviceAccount = "user:777000"
+const serviceWithheld = "[Telegram service message withheld]"
 const settingsHold = 600_000
 const updatesHeld = 1024
 
@@ -409,7 +411,7 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
     const chat = mayNotify(state, asked, now) ? try settingsOf(message.chat, now) : undefined
     if (chat !== undefined) try notices.chatSettingsChanged(message.chat, chat.muteUntil > Math.floor(now / 1000), chat.archived)
     const incoming: Incoming = { ...asked, kind: chat?.kind ?? asked.kind }
-    const noticeBody = message.text !== "" ? message.text : message.media?.kind === "photo" ? "Photo" : message.media?.kind === "document" ? (message.media.name ?? "File") : "New message"
+    const noticeBody = message.chat === serviceAccount || message.from === serviceAccount ? serviceWithheld : message.text !== "" ? message.text : message.media?.kind === "photo" ? "Photo" : message.media?.kind === "document" ? (message.media.name ?? "File") : "New message"
     try notices.arrived(point, incoming, now, chat?.title ?? message.fromName ?? "Telegram", noticeBody)
     try publish({ kind: "messages", chat: message.chat })
     try publish({ kind: "chats" })
