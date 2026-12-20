@@ -1,0 +1,38 @@
+// spec/os/voice/cloudSpeech.md, "Story: Talk to the agent through the cloud speech relay"; spec/os/voice/cloudSpeech.md, "A provider speech edge belongs to the capture live when it began, and a retired capture owns none"; spec/os/voice/cloudSpeech.md, "A reply settles once: completed when all its audio has played, or cancelled"
+
+const voiceEventWords: ReadonlyMap<string, string> = new Map([
+  ["error", "error"],
+  ["audio_start", "audio-start"],
+  ["audio_end", "audio-end"],
+  ["speech_start", "speech-start"],
+  ["speech_end", "speech-end"],
+  ["transcript", "transcript"],
+  ["level", "level"],
+])
+
+function trimmedVoiceEventWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedVoiceEventWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readVoiceEventWord(value: unknown): string {
+  const trimmed = trimmedVoiceEventWord(value)
+  return voiceEventWords.get(foldedVoiceEventWord(trimmed)) ?? trimmed
+}
+
+export function readVoiceEventWords(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const event: Record<string, unknown> = { ...value }
+  if (typeof event.type === "string") event.type = readVoiceEventWord(event.type)
+  return event
+}
