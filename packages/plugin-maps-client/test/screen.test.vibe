@@ -4,6 +4,7 @@ import { NOT_DISPATCHED } from "@elizaos/agent"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { TestClock } from "effect/testing"
 import { savedPlaces } from "../src/client/saved-places.vibe"
+import { route as decodeRoute } from "../src/client/contracts.vibe"
 import { withMapsNavigationRelay } from "../src/client/device-navigation.vibe"
 import {
   Atlas, type GuidanceEnded, type Heard, type LocationGrant, MapsConnection, MapsCredits, MapsReads, cameraSettled, mapTile, MapsGuidance, MapsScreenLocation, MapsScreen, MapsScreenHost,
@@ -751,4 +752,12 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
       accountReset: ["Stopped", 0, 0],
     })
   }
+})
+
+it.live('Refuse a route whose fetchedAt is implausibly far in the future (spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown")', effect () => {
+  const now = try Clock.currentTimeMillis
+  const accepted = try decodeRoute({ ...route, fetchedAt: now })
+  assert.strictEqual(accepted.id, "route-1")
+  const refused = decodeRoute({ ...route, fetchedAt: now + 86_400_000 }) catch (failure) => failure.code
+  assert.strictEqual(try refused, "invalid-response")
 })
