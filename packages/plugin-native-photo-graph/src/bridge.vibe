@@ -116,7 +116,8 @@ export effect function currentPhotoGraphIndex() {
 
 export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string) {
   const index = try Machine
-  return index.send({ type: "indexAsset", access, assetId: assetId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() }) catch effect () => {\n    throw new PhotoGraphRefused({
+  return index.send({ type: "indexAsset", access, assetId: assetId.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim() }) catch effect () => {
+    throw new PhotoGraphRefused({
       reason: access === "PhotosDenied"
         ? "Photos access is denied; cannot index asset."
         : `Asset "${assetId}" is invalid or already indexed.`,
