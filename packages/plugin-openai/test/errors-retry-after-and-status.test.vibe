@@ -58,6 +58,11 @@ it("OpenAI error helpers honor explicit retryAfterMs, handle NaN statusCode fall
   assert.strictEqual(readErrorStatus({ statusCode: Number.NaN, status: 429 }), 429)
   assert.strictEqual(readErrorStatus({ statusCode: Number.POSITIVE_INFINITY, status: 503 }), 503)
   assert.strictEqual(readErrorStatus({ statusCode: 400, status: 500 }), 400)
+  assert.strictEqual(readErrorStatus({ statusCode: 429.5, status: 503 }), 503)
+  assert.strictEqual(readErrorStatus({ statusCode: 0, status: 429 }), 429)
+  assert.strictEqual(readErrorStatus({ statusCode: -1, status: 400 }), 400)
+  assert.strictEqual(readErrorStatus({ statusCode: 9999, status: 503 }), 503)
+  assert.strictEqual(readErrorStatus({ statusCode: 99, status: 600 }), undefined)
 
   const reported: Array<{ source: string; error: unknown }> = []
   const fakeRuntime = makeSyncThrowingRuntime(reported)
