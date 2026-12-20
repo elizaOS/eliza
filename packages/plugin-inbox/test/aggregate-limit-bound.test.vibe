@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedInboxLimit } from "../src/inbox/aggregate.vibe"
+
+it("a NaN inbox limit reads as no limit instead of a NaN probe size", () => {
+  assert.strictEqual(boundedInboxLimit(Number.NaN), undefined)
+  assert.strictEqual(boundedInboxLimit(Number.POSITIVE_INFINITY), undefined)
+  assert.strictEqual(boundedInboxLimit(undefined), undefined)
+  assert.strictEqual(boundedInboxLimit(20.9), 20)
+})
