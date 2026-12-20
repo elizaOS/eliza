@@ -130,11 +130,13 @@ export effect function reconcileFocus(ownerId: string, blockKind: BlockKind) {
     const gate = try Machine
     const block = try gate.get()
     if (block.phase === "ApplyingBlock") {
-      const applied = try backend.read(block)
+      const applied: boolean | undefined = backend.read(block) catch () => undefined
+      if (applied === undefined) return block
       return try gate.send({ type: "observeApplied", generation: block.generation, applied }, From.device)
     }
     if (block.phase === "ClearingBlock") {
-      const stillBlocked = try backend.read(block)
+      const stillBlocked: boolean | undefined = backend.read(block) catch () => undefined
+      if (stillBlocked === undefined) return block
       return try gate.send({ type: "observeCleared", generation: block.generation, cleared: !stillBlocked }, From.device)
     }
     return block
