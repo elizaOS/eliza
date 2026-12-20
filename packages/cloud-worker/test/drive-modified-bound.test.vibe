@@ -1,0 +1,34 @@
+// spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+import { assert, describe, it } from "@effect/vitest"
+import type { Refused } from "../src/http/refusal.vibe"
+import { buildDriveQuery } from "../src/services/google/drive-validation.vibe"
+import { check } from "./support/cloud.vibe"
+
+effect function refusalOf(built: string!Refused) {
+  return built catch (failure) => failure.refusal.code
+}
+
+describe("Drive modified bounds", () => {
+  it.live("A modified bound that is not a real date and time is refused before the provider is asked (spec/cloud/services/google/drive.md, \"Story: List, search, read, stream and export Drive files safely within bounds\")", () => effect {
+    const leap = try buildDriveQuery({ modifiedAfter: "2028-02-29T23:59:59.123456789+14:00", modifiedBefore: "2028-03-01T00:00:00Z" })
+    const impossible = [
+      "2027-02-31T00:00:00Z",
+      "2027-02-29T00:00:00Z",
+      "2027-13-01T00:00:00Z",
+      "2027-01-01T99:99:99Z",
+      "2027-01-01T00:00:00+99:99"
+    ]
+    const afterCodes: string[] = []
+    const beforeCodes: string[] = []
+    for (const bound of impossible) {
+      afterCodes.push(try refusalOf(buildDriveQuery({ modifiedAfter: bound })))
+      beforeCodes.push(try refusalOf(buildDriveQuery({ modifiedBefore: bound })))
+    }
+    try check(() => {
+      assert.include(leap, "modifiedTime > '2028-02-29T23:59:59.123456789+14:00'")
+      assert.include(leap, "modifiedTime < '2028-03-01T00:00:00Z'")
+      assert.deepStrictEqual(afterCodes, impossible.map(() => "InvalidRequest"))
+      assert.deepStrictEqual(beforeCodes, impossible.map(() => "InvalidRequest"))
+    })
+  })
+})
