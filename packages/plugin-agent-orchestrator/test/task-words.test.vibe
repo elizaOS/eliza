@@ -1,0 +1,201 @@
+// spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"
+import { assert, it } from "@effect/vitest"
+import {
+  FileTaskStore,
+  OrchestratorTaskService,
+  readTaskDocumentWords,
+  readTaskWord,
+} from "../src/tasks-service.vibe"
+
+module node {
+  import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+  import * as os from "node:os"
+  import * as path from "node:path"
+
+  /** @throws {never} */
+  export function makeStoreDir(): string {
+    return mkdtempSync(path.join(os.tmpdir(), "orch-task-words-"))
+  }
+
+  /** @throws {never} */
+  export function readStore(filePath: string): string {
+    return readFileSync(filePath, "utf8")
+  }
+
+  /** @throws {never} */
+  export function writeStore(filePath: string, content: string): void {
+    writeFileSync(filePath, content, "utf8")
+  }
+}
+import { makeStoreDir, readStore, writeStore } from node
+
+it.effect('One reader for the words a stored orchestrator task document carries (spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result")', effect () => {
+  for (const [written, word] of [
+    ["OPEN", "open"],
+    ["Active", "active"],
+    ["waitingOnUser", "waiting_on_user"],
+    ["BLOCKED", "blocked"],
+    ["Validating", "validating"],
+    ["DONE", "done"],
+    ["Failed", "failed"],
+    ["ARCHIVED", "archived"],
+    ["Interrupted", "interrupted"],
+    ["LOW", "low"],
+    ["Normal", "normal"],
+    ["HIGH", "high"],
+    ["Urgent", "urgent"],
+    ["ElizaOS", "elizaos"],
+    ["piAgent", "pi-agent"],
+    ["CLAUDE", "claude"],
+    ["Codex", "codex"],
+    ["KIMI", "kimi"],
+    ["Grok", "grok"],
+    ["RUNNING", "running"],
+    ["Ready", "ready"],
+    ["BUSY", "busy"],
+    ["Authenticating", "authenticating"],
+    ["COMPLETED", "completed"],
+    ["Stopped", "stopped"],
+    ["ERRORED", "errored"],
+    ["Cancelled", "cancelled"],
+    ["toolRunning", "tool_running"],
+    ["Coordinator", "coordinator"],
+    ["CONTRIBUTOR", "contributor"],
+    ["USER", "user"],
+    ["Orchestrator", "orchestrator"],
+    ["subAgent", "sub_agent"],
+    ["SYSTEM", "system"],
+    ["STDOUT", "stdout"],
+    ["StdErr", "stderr"],
+    ["STDIN", "stdin"],
+    ["Keys", "keys"],
+    ["Measured", "measured"],
+    ["ESTIMATED", "estimated"],
+    ["Unavailable", "unavailable"],
+    ["PENDING", "pending"],
+    ["Passed", "passed"],
+    ["UNKNOWN", "unknown"],
+    [" Waiting On User ", "waiting_on_user"],
+    ["pi_agent", "pi-agent"],
+  ] as const) {
+    assert.strictEqual(readTaskWord(written), word, written)
+  }
+  for (const word of ["open", "active", "waiting_on_user", "blocked", "validating", "done", "failed", "archived", "interrupted", "low", "normal", "high", "urgent", "elizaos", "pi-agent", "claude", "codex", "kimi", "grok", "running", "ready", "busy", "authenticating", "completed", "stopped", "errored", "cancelled", "tool_running", "coordinator", "contributor", "user", "orchestrator", "sub_agent", "system", "stdout", "stderr", "stdin", "keys", "measured", "estimated", "unavailable", "pending", "passed", "unknown", "rainbow", "paused", ""]) {
+    assert.strictEqual(readTaskWord(word), word, word)
+  }
+  assert.strictEqual(readTaskWord(undefined), "")
+  assert.strictEqual(readTaskWord(503), "")
+  assert.strictEqual(readTaskWord(null), "")
+
+  assert.deepStrictEqual(
+    readTaskDocumentWords({
+      task: {
+        id: "task-1",
+        title: "ACTIVE",
+        status: "WaitingOnUser",
+        priority: "URGENT",
+        providerPolicy: { framework: "PiAgent", allowBackends: ["CLAUDE", "Codex", "custom-backend"] },
+        metadata: { status: "ACTIVE", priority: "URGENT" },
+      },
+      sessions: [{ sessionId: "s1", agentType: "CLAUDE", label: "Ready", status: "ToolRunning", role: "Coordinator" }],
+      events: [{ id: "e1", type: "task_created", data: { priority: "URGENT" } }],
+      messages: [{ id: "m1", senderKind: "SubAgent", direction: "STDOUT", content: "DONE" }],
+      usage: [{ id: "u1", state: "Measured" }],
+      artifacts: [{ id: "a1", verificationStatus: "Passed", label: "Pending" }],
+    }),
+    {
+      task: {
+        id: "task-1",
+        title: "ACTIVE",
+        status: "waiting_on_user",
+        priority: "urgent",
+        providerPolicy: { framework: "pi-agent", allowBackends: ["claude", "codex", "custom-backend"] },
+        metadata: { status: "ACTIVE", priority: "URGENT" },
+      },
+      sessions: [{ sessionId: "s1", agentType: "CLAUDE", label: "Ready", status: "tool_running", role: "coordinator" }],
+      events: [{ id: "e1", type: "task_created", data: { priority: "URGENT" } }],
+      messages: [{ id: "m1", senderKind: "sub_agent", direction: "stdout", content: "DONE" }],
+      usage: [{ id: "u1", state: "measured" }],
+      artifacts: [{ id: "a1", verificationStatus: "passed", label: "Pending" }],
+    },
+  )
+  assert.strictEqual(readTaskDocumentWords("ACTIVE"), "ACTIVE")
+  assert.strictEqual(readTaskDocumentWords(null), null)
+
+  const storeDir = makeStoreDir()
+  const filePath = `${storeDir}/tasks.json`
+  const tasks = new OrchestratorTaskService(undefined, try Effect.try(() => new FileTaskStore(filePath)))
+  const created = tasks.createTask({
+    title: "ACTIVE",
+    priority: "urgent",
+    providerPolicy: { framework: "pi-agent", allowBackends: ["claude", "codex"] },
+    metadata: { status: "ACTIVE" },
+  })
+  assert.ok(created)
+  const taskId = created.task.id
+  const attached = tasks.attachSession(taskId, { id: "coord-1", agentType: "pi-agent", label: "Ada", status: "ready", workdir: "/tmp/w" })
+  assert.ok(attached)
+  type StoredDocument = {
+    task: { status: string; priority: string; createdAt: string; providerPolicy: { framework: string; allowBackends: string[] } }
+    sessions: { status: string; role: string }[]
+    messages: unknown[]
+    usage: unknown[]
+    artifacts: unknown[]
+  }
+  const stored = JSON.parse(readStore(filePath)) as StoredDocument[]
+  const doc = stored[0]
+  assert.ok(doc)
+  doc.task.status = "ACTIVE"
+  doc.task.priority = "URGENT"
+  doc.task.providerPolicy.framework = "PiAgent"
+  doc.task.providerPolicy.allowBackends = ["CLAUDE", "Codex"]
+  const session = doc.sessions[0]
+  assert.ok(session)
+  session.status = "READY"
+  session.role = "Coordinator"
+  doc.messages = [{ id: "m1", taskId, senderKind: "SubAgent", direction: "STDOUT", sessionId: "coord-1", content: "DONE", createdAt: doc.task.createdAt }]
+  doc.usage = [{ id: "u1", taskId, sessionId: "coord-1", model: "m", inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, state: "Measured", createdAt: doc.task.createdAt }]
+  doc.artifacts = [{ id: "a1", taskId, kind: "report", label: "Pending", verificationStatus: "Passed", createdAt: doc.task.createdAt }]
+  writeStore(filePath, JSON.stringify(stored))
+  const reloaded = (try Effect.try(() => new FileTaskStore(filePath))).getDocument(taskId)
+  assert.ok(reloaded)
+  assert.deepStrictEqual(
+    {
+      title: reloaded.task.title,
+      status: reloaded.task.status,
+      priority: reloaded.task.priority,
+      framework: reloaded.task.providerPolicy?.framework,
+      allowBackends: reloaded.task.providerPolicy?.allowBackends,
+      metadataStatus: reloaded.task.metadata.status,
+      sessionStatus: reloaded.sessions[0]?.status,
+      sessionRole: reloaded.sessions[0]?.role,
+      senderKind: reloaded.messages[0]?.senderKind,
+      direction: reloaded.messages[0]?.direction,
+      content: reloaded.messages[0]?.content,
+      usageState: reloaded.usage[0]?.state,
+      verificationStatus: reloaded.artifacts[0]?.verificationStatus,
+      artifactLabel: reloaded.artifacts[0]?.label,
+    },
+    {
+      title: "ACTIVE",
+      status: "active",
+      priority: "urgent",
+      framework: "pi-agent",
+      allowBackends: ["claude", "codex"],
+      metadataStatus: "ACTIVE",
+      sessionStatus: "ready",
+      sessionRole: "coordinator",
+      senderKind: "sub_agent",
+      direction: "stdout",
+      content: "DONE",
+      usageState: "measured",
+      verificationStatus: "passed",
+      artifactLabel: "Pending",
+    },
+  )
+
+  doc.task.status = "rainbow"
+  writeStore(filePath, JSON.stringify(stored))
+  const refused = try Effect.flip(Effect.try(() => new FileTaskStore(filePath)))
+  assert.ok(refused)
+})
