@@ -5,4 +5,6 @@ it("A receipt number that is not finite digests as itself, not as null", () => {
   assert.notStrictEqual(digestOf({ amount: Number.NaN }), digestOf({ amount: null }))
   assert.notStrictEqual(digestOf({ amount: Number.POSITIVE_INFINITY }), digestOf({ amount: Number.NaN }))
   assert.strictEqual(digestOf({ amount: 1 }), digestOf({ amount: 1 }))
+  assert.notStrictEqual(digestOf({ amount: Number.NaN }), digestOf({ amount: { __digestNonFinite: "NaN" } }))
+  assert.notStrictEqual(digestOf({ amount: Number.NaN }), digestOf({ amount: "\u0000digest-non-finite:NaN" }))
 })
