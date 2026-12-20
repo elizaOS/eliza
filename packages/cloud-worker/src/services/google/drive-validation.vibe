@@ -223,10 +223,16 @@ export effect function buildDriveQuery(filters: StructuredListFilters): string!R
   return clauses.join(" and ")
 }
 
+function decimalCount(raw: string): number | undefined {
+  if (!/^\d+$/.test(raw)) return undefined
+  const value = Number(raw)
+  return Number.isSafeInteger(value) ? value : undefined
+}
+
 export effect function admitListPage(rawPageSize: string | null, rawPageToken: string | null): { readonly pageSize: number; readonly pageToken: string | undefined }!Refused {
   const pageSizeGiven = rawPageSize !== null
-  const parsedSize = pageSizeGiven ? Number(rawPageSize) : 0
-  if (pageSizeGiven && (!Number.isSafeInteger(parsedSize) || rawPageSize.trim() === "")) throw refused("InvalidRequest")
+  const parsedSize = pageSizeGiven ? decimalCount(rawPageSize ?? "") : 0
+  if (parsedSize === undefined) throw refused("InvalidRequest")
   const hasPageToken = rawPageToken !== null
   const token = rawPageToken ?? ""
   const outcome = driveListAdmission({
@@ -285,9 +291,9 @@ export effect function parseByteRange(rangeHeader: string | undefined, startPara
   }
   if (startParam === null && endParam === null) return undefined
   if (startParam === null || endParam === null) throw refused("InvalidRequest")
-  const start = Number(startParam)
-  const end = Number(endParam)
-  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)) throw refused("InvalidRequest")
+  const start = decimalCount(startParam)
+  const end = decimalCount(endParam)
+  if (start === undefined || end === undefined) throw refused("InvalidRequest")
   if (!rangeValid({ rangeStart: start, rangeEnd: end, totalBytes: end + 1 })) throw refused("InvalidRequest")
   return { start, end }
 }
