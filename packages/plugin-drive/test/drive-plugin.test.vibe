@@ -695,7 +695,16 @@ it.effect(`A failed Drive step after creation requires checking before retry (sp
 
 it.effect(`Drive doc creation and comment anchors keep the exact text given (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
   const server = createFakeDriveServer()
-  const cloud = new FakeCloudLinkService(server.handler, true)
+  const cloud = new FakeCloudLinkService(async (request): Promise<CloudLinkReply> => {
+    const reply = await server.handler(request)
+    if (request.method === "GET" && request.path.startsWith("/api/v1/eliza/google/drive/docs/created_1")) {
+      return { kind: "answered", status: 200, body: { document: { revisionId: "created-rev" } } }
+    }
+    if (request.method === "POST" && request.path === "/api/v1/eliza/google/drive/docs/created_1/batch-update") {
+      return { kind: "answered", status: 200, body: { documentId: "created_1" } }
+    }
+    return reply
+  }, true)
   const runtime = try createDriveRuntime("drive-exact-text", cloud)
   const message = ownerMessage("drive-exact-text")
   const initialText = "  indented first line\n\n"
@@ -714,6 +723,13 @@ it.effect(`Drive doc creation and comment anchors keep the exact text given (spe
   const comment = server.state.calls.find(call => call.method === "POST" && call.path.includes("/files/file_1/comments"))
   assert.isDefined(comment)
   assert.include(JSON.stringify(comment?.body), JSON.stringify(quotedText))
+  const whitespace = " \n "
+  const blank = try promise(() => approvedWrite(runtime, message, driveEditAction, {
+    action: "create_doc", title: "Whitespace", initialText: whitespace,
+  }))
+  assert.isTrue(blank?.success)
+  const inserts = server.state.calls.filter(call => call.path.includes("/docs/created_1/batch-update"))
+  assert.include(JSON.stringify(inserts[inserts.length - 1]?.body), JSON.stringify(whitespace))
 })
 
 it.effect(`A lost first Drive reply can conceal a saved file or a sharing notification (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
