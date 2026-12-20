@@ -22,6 +22,9 @@ it("blank-rendering text reads as unset", () => {
 it("list no goals or history for a blank-rendering owner id", () => {
   assert.strictEqual(goalListOwnerId("owner-1"), "owner-1")
   assert.strictEqual(goalListOwnerId("\u200b"), undefined)
-  assert.strictEqual(goalListOwnerId("owner\u200b-1"), undefined)
-  assert.strictEqual(goalListOwnerId("owner-1 \u0301"), undefined)
+  assert.strictEqual(goalListOwnerId("owner\u200b-1"), "owner\u200b-1")
+  assert.strictEqual(goalListOwnerId("owner-1 \u0301"), "owner-1 \u0301")
+  assert.strictEqual(goalListOwnerId(" owner-1 "), " owner-1 ")
+  assert.strictEqual(goalListOwnerId("owner\uE000-1"), "owner\uE000-1")
+  assert.strictEqual(goalListOwnerId("\u2800\u200b"), undefined)
 })
