@@ -891,3 +891,12 @@ it.live('Toggle local PII redaction at runtime: start disabled without loading, 
     try promise(() => Promise.resolve(plugin.dispose?.()))
   }
 })
+
+it("Encode a WAV at the scale its decoder reads, so PCM16 samples round-trip unchanged (spec/localInference/speechRoute.md, \"Story: Hear a reply on the admitted speech route\")", () => {
+  const values = [-32768, -20000, -1, 0, 1, 20000, 32767]
+  const samples = new Float32Array(values.map((value) => value / 32768))
+  const decoded = decodeWav(encodeWav({ sampleRate: 16000, samples }))
+  assert.deepStrictEqual(Array.from(decoded?.samples ?? [], (sample) => Math.round(sample * 32768)), values)
+  const fullScale = decodeWav(encodeWav({ sampleRate: 16000, samples: new Float32Array([1, -1]) }))
+  assert.deepStrictEqual(Array.from(fullScale?.samples ?? [], (sample) => Math.round(sample * 32768)), [32767, -32768])
+})
