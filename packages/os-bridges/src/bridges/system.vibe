@@ -378,6 +378,10 @@ function reading(report: ControlReport): ControlReading {
 }
 
 effect function changeVolume(plugin: string, system: SystemPlugin, stream: SystemVolumeStream, volume: number, showUi: boolean | undefined) {
+  if (!Number.isSafeInteger(volume)) {
+    const report = controlReport(true, true, { tag: "LevelUnreadable" })
+    return { stream, reading: reading(report), muted: SWITCH[mutedFact(report)] }
+  }
   const written = try result(nativeReply(plugin, "setVolume", Volume, () => system.setVolume({ stream, volume, ...(showUi === undefined ? {} : { showUi }) })))
   if (Result.isFailure(written) && written.failure._tag === "BridgeUnavailable") throw written.failure
   const threw = Result.isFailure(written) && written.failure._tag === "NativeRejection"
@@ -392,7 +396,9 @@ effect function changeBrightness(plugin: string, system: SystemPlugin, brightnes
   const settings = try nativeReply(plugin, "getDeviceSettings", DeviceSettings, () => system.getDeviceSettings())
   const allowed = brightnessAllowed("SystemBrightness", settings.canWriteSettings, true)
   if (!allowed) return { reading: reading(controlReport(false, false, { tag: "LevelUnreadable" })) }
-  const written = try result(nativeReply(plugin, "setScreenBrightness", DeviceSettings, () => system.setScreenBrightness({ brightness })))
+  if (!Number.isFinite(brightness)) return { reading: reading(controlReport(true, true, { tag: "LevelUnreadable" })) }
+  const target = Math.min(1, Math.max(0, brightness))
+  const written = try result(nativeReply(plugin, "setScreenBrightness", DeviceSettings, () => system.setScreenBrightness({ brightness: target })))
   if (Result.isFailure(written) && written.failure._tag === "BridgeUnavailable") throw written.failure
   const threw = Result.isFailure(written) && written.failure._tag === "NativeRejection"
   const readback: LevelReadback = Result.isSuccess(written) && written.success.brightness >= 0 && written.success.brightness <= 1
