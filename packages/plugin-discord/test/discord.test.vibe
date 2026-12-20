@@ -294,6 +294,27 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     })
   })
 
+  it.effect("Keeps a code fence spanning a blank line whole in newline chunk mode (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const fenced = "```ts\nconst a = 1\n\nconst b = 2\n```\n\nDone."
+    const parts = try Effect.try(() => chunkDiscordTextWithMode(fenced, { maxChars: 25, chunkMode: "newline" }))
+    try Effect.try(() => {
+      assert.isTrue(parts.every((p) => p.length <= 25))
+      assert.isTrue(parts.every((p) => !p.startsWith("```") || p.trimEnd().endsWith("```")))
+      assert.isTrue(parts.some((p) => p.includes("const a = 1") && p.includes("const b = 2")))
+    })
+  })
+
+  it.effect("Refuses a line limit that is not a positive whole number (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const text = "one\ntwo\nthree"
+    try Effect.try(() => {
+      assert.deepStrictEqual(chunkDiscordText(text, { maxLines: 0 }), [])
+      assert.deepStrictEqual(chunkDiscordText(text, { maxLines: -1 }), [])
+      assert.deepStrictEqual(chunkDiscordText(text, { maxLines: 1.5 }), [])
+      assert.deepStrictEqual(chunkDiscordText(text, { maxLines: Number.NaN }), [])
+      assert.deepStrictEqual(chunkDiscordText(text, { maxLines: 2 }), ["one\ntwo", "three"])
+    })
+  })
+
   it.effect("Clips CHOICE values and labels without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
     const rendered = try Effect.try(() => renderDiscordInteractions(`Pick one\n[CHOICE:pick]\n${"x".repeat(99)}😀=${"x".repeat(79)}😀${"y".repeat(10)}\n[/CHOICE]`))
     try Effect.try(() => {
