@@ -4,17 +4,43 @@ export type { ContactId, ContactVersion, ContactCursor, ContactPhoneKind, Contac
 export type { ContactCapability, ContactGrant, ContactPage } from "../gen/nativeContacts.effect.vibe"
 
 import { ADDRESS_BOOK_DEFAULT_PAGE } from "@elizaos/os-bridges"
-import type { AddressBookClient, ContactDraft, ContactPageAsk } from "@elizaos/os-bridges"
+import type { AddressBookClient, AddressBookPage, AddressBookStatus, ContactDraft, ContactPageAsk, ContactSaveResult } from "@elizaos/os-bridges"
 import { mayUseContacts, validContactsPage } from "../gen/nativeContacts.effect.vibe"
 
 export error NativeContactsUnavailable
 
+function usableStatus(status: AddressBookStatus): boolean {
+  return typeof status === "object" && status !== null &&
+    status.available === true &&
+    typeof status.readable === "boolean" &&
+    typeof status.writable === "boolean"
+}
+
+function usablePage(page: AddressBookPage): boolean {
+  return typeof page === "object" && page !== null &&
+    Array.isArray(page.contacts) &&
+    (page.next === null || (typeof page.next === "string" && page.next.length > 0))
+}
+
+function usableSaveResult(result: ContactSaveResult): ContactSaveResult {
+  if (typeof result !== "object" || result === null) return { status: "unknown" }
+  if (result.status === "saved") {
+    const identified = typeof result.id === "string" && typeof result.version === "string"
+    const unidentified = result.id === null && result.version === null
+    return identified || unidentified ? result : { status: "unknown" }
+  }
+  if (result.status === "stale" || result.status === "not-found" || result.status === "failed" || result.status === "unknown") {
+    return result
+  }
+  return { status: "unknown" }
+}
+
 export effect function readNativeContacts(device: AddressBookClient, ask: ContactPageAsk) {
   const status = try tryPromise(() => device.status())
-  if (!status.available || !mayUseContacts(status, "BrowseContacts")) throw new NativeContactsUnavailable()
+  if (!usableStatus(status) || !mayUseContacts(status, "BrowseContacts")) throw new NativeContactsUnavailable()
   const page = try tryPromise(() => device.list(ask))
   const maxRows = ask.limit ?? ADDRESS_BOOK_DEFAULT_PAGE
-  if (!Number.isSafeInteger(maxRows) || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
+  if (!usablePage(page) || !Number.isSafeInteger(maxRows) || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
     throw new NativeContactsUnavailable()
   }
   return page
@@ -22,6 +48,7 @@ export effect function readNativeContacts(device: AddressBookClient, ask: Contac
 
 export effect function createNativeContact(device: AddressBookClient, draft: ContactDraft) {
   const status = try tryPromise(() => device.status())
-  if (!status.available || !mayUseContacts(status, "CreateNativeContact")) throw new NativeContactsUnavailable()
-  return try tryPromise(() => device.createContact(draft))
+  if (!usableStatus(status) || !mayUseContacts(status, "CreateNativeContact")) throw new NativeContactsUnavailable()
+  const result = try tryPromise(() => device.createContact(draft))
+  return usableSaveResult(result)
 }
