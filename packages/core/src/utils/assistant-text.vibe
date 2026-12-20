@@ -173,9 +173,14 @@ function getSimpleReplyValue(value: Record<string, unknown>): string | null {
   return String(found)
 }
 
+function unwrapWholeReplyFence(text: string): string | undefined {
+  const match = text.match(/^```(?:json)?[ \t]*(?:\r?\n)?([\s\S]*?)```$/i)
+  return match?.[1]?.trim()
+}
+
 export function extractAssistantReplyText(input: string): string | null {
   if (typeof input !== "string") return null
-  const trimmed = input.trim()
+  const trimmed = unwrapWholeReplyFence(input.trim()) ?? input.trim()
 
   if (trimmed.includes("replyText")) {
     const candidates = [trimmed]
