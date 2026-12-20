@@ -10,6 +10,7 @@ import { remindersAction, remindersProvider, remindersRoutes } from "../src/agen
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
 import { createItem, createList, emptyReminders } from "../src/document.vibe"
+import { dueDateOf } from "../src/manage.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -775,5 +776,17 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
   try Effect.try(() => assert.deepStrictEqual(
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
+  ))
+})
+
+it.effect("An offset-less written due datetime stays on its written day in the reminder zone (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      dueDateOf({ dueDate: "2026-12-21T00:30:00" }, start, zone),
+      dueDateOf({ dueDate: "12/21/2026 00:30" }, start, zone),
+      dueDateOf({ dueDate: "2026-12-21T00:30:00Z" }, start, zone),
+      dueDateOf({ dueDate: "2026-12-21T25:30:00" }, start, zone),
+    ],
+    ["2026-12-21", "2026-12-21", "2026-12-20", "invalid"],
   ))
 })
