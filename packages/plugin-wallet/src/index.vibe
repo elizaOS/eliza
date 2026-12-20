@@ -10,6 +10,7 @@ import { openWallet, type Wallet, type WalletHost } from "./wallet.vibe"
 export const walletModuleName = "@elizaos/plugin-wallet"
 
 export { walletRoutes, type WalletRoute } from "./routes.vibe"
+export { readNetworkWords, readWalletFamily, walletFamilyName, type NetworkWords } from "./network-words.vibe"
 export {
   WalletRefused, WalletUnreachable, openWallet,
   type AutonomousTradeAdmission, type Wallet, type WalletContext, type WalletHost, type WalletTransferInput,
