@@ -1,0 +1,37 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  buildAgentMainSessionKey,
+  normalizeAccountId,
+  normalizeAgentId,
+} from "../src/utils/session-key.vibe"
+
+it("keeps distinct long agent and account ids in distinct session namespaces", () => {
+  const valid64 = "a".repeat(64)
+  assert.strictEqual(normalizeAgentId(valid64), valid64)
+  assert.notStrictEqual(normalizeAgentId(`${valid64}b`), valid64)
+  assert.notStrictEqual(
+    normalizeAgentId(`${"a".repeat(70)}x`),
+    normalizeAgentId(`${"a".repeat(70)}y`),
+  )
+  assert.notStrictEqual(
+    normalizeAccountId(`${"a".repeat(1030)}x`),
+    normalizeAccountId(`${"a".repeat(1030)}y`),
+  )
+  assert.notStrictEqual(
+    normalizeAgentId(`${"a".repeat(63)} b`),
+    normalizeAgentId("a".repeat(63)),
+  )
+  assert.notStrictEqual(
+    buildAgentMainSessionKey({ agentId: valid64 }),
+    buildAgentMainSessionKey({ agentId: `${valid64}b` }),
+  )
+  const validIdRe = /^[a-z0-9][a-z0-9_-]{0,63}$/i
+  for (const raw of [`${valid64}b`, `${"a".repeat(70)}x`, `${"x".repeat(62)}--y`]) {
+    assert.match(normalizeAgentId(raw), validIdRe)
+    assert.strictEqual(normalizeAgentId(raw), normalizeAgentId(raw))
+  }
+  assert.strictEqual(normalizeAgentId("main"), "main")
+  assert.strictEqual(normalizeAgentId("hello world"), "hello-world")
+  assert.strictEqual(normalizeAccountId("___"), "default")
+})
