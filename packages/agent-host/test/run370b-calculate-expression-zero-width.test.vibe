@@ -10,4 +10,5 @@ it("No calculate expression renders as nothing", () => {
   assert.isFalse(expressionWritten("\u0301"))
   assert.isFalse(expressionWritten("  "))
   assert.isTrue(expressionWritten("3847 * 292"))
+  assert.isTrue(expressionWritten("1\u200b000"))
 })
