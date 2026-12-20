@@ -1,0 +1,108 @@
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes"
+//
+// One reader for the words a wallet answer carries: the
+// family and custody words in a status, the asker on a
+// request row, the decided and operation statuses, the
+// operation kind, backend and preview mode in a preview,
+// the import-finished kind, and the refusal code. Every
+// answer was decoded exactly as written, so an answer
+// whose custody was spelled "READY", whose family was
+// spelled "EVM", whose operation was spelled "token-swap"
+// or whose refusal code was spelled "invalid-request"
+// failed its schema and read as a malformed answer (or,
+// for a refusal, as a plain refused one) instead of the
+// answer it named. Those words are now read once, here,
+// folded for case, camel-case humps, padding and
+// separators before any decoding, and only under the
+// keys that carry them: addresses, amounts, commitments,
+// proofs, keys and messages travelling in the same answer
+// stay byte-for-byte exact, and no other key is touched.
+// Only a spelling of a word the client already knows
+// reads as that word: an unknown word is returned
+// trimmed but otherwise exactly as written, so it still
+// fails its schema exactly as before, and no synonym is
+// widened in (a bare "denied", "sent" or "swap" stays
+// exactly as written).
+//
+// The consent words stay exact, deliberately: a decision
+// ("approve"/"decline") and a native-import action
+// ("commit"/"cancel"/"recover") are what the owner
+// chose, not words an answer reports, so they are not in
+// this table and their keys are never rewritten here.
+
+const walletWords: ReadonlyMap<string, string> = new Map([
+  ["evm", "evm"],
+  ["solana", "solana"],
+  ["none", "none"],
+  ["ready", "ready"],
+  ["off", "off"],
+  ["unavailable", "unavailable"],
+  ["added", "added"],
+  ["already_held", "alreadyHeld"],
+  ["cancelled", "cancelled"],
+  ["owner", "owner"],
+  ["agent", "agent"],
+  ["declined", "declined"],
+  ["submitted", "submitted"],
+  ["unresolved", "unresolved"],
+  ["not_sent", "notSent"],
+  ["pending", "pending"],
+  ["confirmed", "confirmed"],
+  ["failed", "failed"],
+  ["asset_transfer", "AssetTransfer"],
+  ["token_swap", "TokenSwap"],
+  ["bridge_transfer", "BridgeTransfer"],
+  ["governance_write", "GovernanceWrite"],
+  ["token_launch", "TokenLaunch"],
+  ["open_liquidity", "OpenLiquidity"],
+  ["close_liquidity", "CloseLiquidity"],
+  ["reposition_liquidity", "RepositionLiquidity"],
+  ["lend_asset", "LendAsset"],
+  ["withdraw_loan", "WithdrawLoan"],
+  ["open_perpetual", "OpenPerpetual"],
+  ["close_perpetual", "ClosePerpetual"],
+  ["prediction_trade", "PredictionTrade"],
+  ["pay_for_service", "PayForService"],
+  ["raw_wallet_call", "RawWalletCall"],
+  ["local_signer", "LocalSigner"],
+  ["remote_signer", "RemoteSigner"],
+  ["wallet_quote", "WalletQuote"],
+  ["wallet_simulation", "WalletSimulation"],
+  ["refused", "refused"],
+  ["unreachable", "unreachable"],
+  ["invalid_request", "invalid_request"],
+])
+
+const walletWordKeys: ReadonlySet<string> = new Set([
+  "family", "custody", "kind", "asker", "status", "operation", "backend", "intentMode", "code",
+])
+
+export function readWalletWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return walletWords.get(folded) ?? trimmed
+}
+
+// The same answer with its word-bearing keys read through
+// readWalletWord (the unread family list included) and
+// every other value left exactly as it arrived.
+export function readWalletAnswerWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readWalletAnswerWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const answer: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    answer[key] = walletWordKeys.has(key) && typeof item === "string"
+      ? readWalletWord(item)
+      : key === "unread" && Array.isArray(item)
+        ? item.map((family) => typeof family === "string" ? readWalletWord(family) : family)
+        : readWalletAnswerWords(item)
+  }
+  return answer
+}
