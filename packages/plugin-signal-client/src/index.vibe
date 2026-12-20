@@ -1,5 +1,6 @@
 // spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
 export * from "./wire.schema.vibe"
+export { readSignalWord, readSignalWords } from "./words.vibe"
 export {
   readSignalAccountEvent,
   signalAccountClient,
