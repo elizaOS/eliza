@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedGeofenceCap, selectGeofenceCandidates } from "../src/bridge.vibe"
+
+it("a NaN geofence cap reads as the default instead of selecting no places", () => {
+  assert.strictEqual(boundedGeofenceCap(Number.NaN), 18)
+  assert.strictEqual(boundedGeofenceCap(undefined), 18)
+  assert.strictEqual(boundedGeofenceCap(3), 3)
+  const places = [{ id: "a", latitude: 1, longitude: 2 }, { id: "b", latitude: 3, longitude: 4 }]
+  assert.strictEqual(selectGeofenceCandidates(places, Number.NaN).length, 2)
+})
