@@ -6,6 +6,7 @@ const deletionWords: ReadonlyMap<string, string> = new Map([
   ["message", "message"],
   ["thread", "thread"],
   ["voicemail", "voicemail"],
+  ["voice_mail", "voicemail"],
   ["contact", "contact"],
   ["queued", "queued"],
   ["paused", "paused"],
