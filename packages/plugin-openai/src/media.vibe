@@ -353,12 +353,16 @@ function researchOffset(value: unknown): number | undefined {
 
 function extractUrlAnnotations(raw: unknown): ResearchAnnotation[] {
   if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
   return raw.flatMap((entry) => {
     if (!isPlainObject(entry) || (entry.type !== undefined && entry.type !== "url_citation")) return []
     const url = researchUrl(entry.url)
     const startIndex = researchOffset(entry.start_index)
     const endIndex = researchOffset(entry.end_index)
     if (url === undefined || startIndex === undefined || endIndex === undefined || endIndex < startIndex) return []
+    const key = JSON.stringify([url, startIndex, endIndex])
+    if (seen.has(key)) return []
+    seen.add(key)
     return [{ url, title: researchString(entry.title) ?? "", startIndex, endIndex }]
   })
 }
