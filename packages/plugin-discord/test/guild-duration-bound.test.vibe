@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { boundedInviteMaxAgeSeconds, boundedInviteMaxUses, boundedTimeoutSeconds } from "../src/guild-management.vibe"
+
+it("a NaN guild duration falls back to its default instead of reaching Discord", () => {
+  assert.strictEqual(boundedTimeoutSeconds(Number.NaN), 300)
+  assert.strictEqual(boundedTimeoutSeconds(Number.POSITIVE_INFINITY), 300)
+  assert.strictEqual(boundedTimeoutSeconds(undefined), 300)
+  assert.strictEqual(boundedTimeoutSeconds(5), 10)
+  assert.strictEqual(boundedTimeoutSeconds(600), 600)
+  assert.strictEqual(boundedTimeoutSeconds(99 * 86400), 28 * 86400)
+  assert.strictEqual(boundedInviteMaxAgeSeconds(Number.NaN), 86400)
+  assert.strictEqual(boundedInviteMaxAgeSeconds(3600), 3600)
+  assert.strictEqual(boundedInviteMaxUses(Number.NaN), 0)
+  assert.strictEqual(boundedInviteMaxUses(10), 10)
+})
