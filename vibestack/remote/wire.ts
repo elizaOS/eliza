@@ -244,7 +244,7 @@ const PHASES = new Set<string>(["seeding", "worktree", "setup", "provision", "st
 
 function fromBox(frame: Record<string, unknown>): FromBox {
   switch (frame.t) {
-    case "need": if (isSha(frame.state) && typeof frame.repo === "string") return { t: "need", state: frame.state, repo: frame.repo }; break;
+    case "need": if (isSha(frame.state) && typeof frame.repo === "string" && /^~\/\.vibestack\/repos\/[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.git$/.test(frame.repo)) return { t: "need", state: frame.state, repo: frame.repo }; break;
     case "ask-token": return { t: "ask-token" };
     case "phase": if (typeof frame.phase === "string" && PHASES.has(frame.phase) && typeof frame.detail === "string") return frame as unknown as FromBox; break;
     case "out": case "err": if (typeof frame.data === "string") return { t: frame.t, data: frame.data }; break;
