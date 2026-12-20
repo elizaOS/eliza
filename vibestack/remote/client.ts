@@ -278,7 +278,7 @@ const HISTORY_BYTES = 50 * 1024 * 1024;
 
 /** Pure. Whether an upload of `bytes` of history the box lacks is refused: past the limit, and not when the user asked for it. */
 export const refusesUpload = (bytes: number, env: NodeJS.ProcessEnv): boolean =>
-  bytes > HISTORY_BYTES && !/^(?:1|true|yes)$/.test(env.VSR_UPLOAD_HISTORY ?? "");
+  bytes > HISTORY_BYTES && !/^(?:1|true|yes)$/i.test((env.VSR_UPLOAD_HISTORY ?? "").trim());
 
 /** What a push of `sha` takes on disk beyond the commits of `held` this clone has: the history a box holding `held` lacks. */
 async function uploadBytes(worktree: Worktree, sha: string, held: readonly string[]): Promise<number> {
