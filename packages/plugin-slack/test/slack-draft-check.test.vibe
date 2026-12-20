@@ -1,0 +1,30 @@
+// spec/slack/reviewedSend.md, "A post ends sent, not sent, or unconfirmed, and an unconfirmed post is read back, never sent again"
+import { assert, describe, it } from "@effect/vitest"
+import { TestClock } from "effect/testing"
+import { slackDrafts } from "../src/user/drafts.vibe"
+import type { SlackWorkspaces } from "../src/user/workspace.vibe"
+
+describe("Slack unconfirmed draft check", () => {
+  it.effect("reads an unconfirmed post back from when it was approved, not from when it is checked", effect () => {
+    provide TestClock.layer() {
+      const sinces: number[] = []
+      let reads = 0
+      const workspaces = {
+        send: () => Effect.succeed({ kind: "unconfirmed" as const }),
+        findPosted: (_accountId: string, _channel: string, _text: string, since: number) => {
+          sinces.push(since)
+          reads += 1
+          return Effect.succeed(reads > 1 && since < 0 ? "1700000000.000001" : undefined)
+        },
+      } as unknown as SlackWorkspaces
+      const drafts = slackDrafts(workspaces, () => Effect.void)
+      const draft = try drafts.create({ accountId: "T1", teamName: "Acme", channel: "CGENERAL", destination: "#general", text: "posted though unanswered" })
+      const approved = try drafts.approve(draft.id, draft.revision)
+      assert.equal(approved.phase, "unconfirmed")
+      try TestClock.adjust("1 hour")
+      const checked = try drafts.check(draft.id)
+      assert.equal(checked.phase, "sent")
+      assert.deepEqual(sinces, [sinces[0], sinces[0]])
+    }
+  })
+})
