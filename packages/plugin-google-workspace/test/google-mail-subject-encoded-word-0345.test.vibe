@@ -1,0 +1,17 @@
+// spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"
+import { assert, it } from "@effect/vitest"
+import { buildRfc2822Raw } from "../src/api.vibe"
+
+function decodedRaw(raw: string): string {
+  const base64 = raw.replaceAll("-", "+").replaceAll("_", "/")
+  const binary = atob(base64 + "=".repeat((4 - (base64.length % 4)) % 4))
+  return new TextDecoder().decode(Uint8Array.from(binary, (char) => char.charCodeAt(0)))
+}
+
+it("a non-ASCII mail subject is sent as an RFC 2047 encoded word", () => {
+  const message = decodedRaw(buildRfc2822Raw("ada@example.com", "Réunion — café", "See you there."))
+  assert.include(message, "Subject: =?UTF-8?B?UsOpdW5pb24g4oCUIGNhZsOp?=")
+  assert.include(message, "See you there.")
+  const plain = decodedRaw(buildRfc2822Raw("ada@example.com", "Weekly sync", "Notes."))
+  assert.include(plain, "Subject: Weekly sync")
+})
