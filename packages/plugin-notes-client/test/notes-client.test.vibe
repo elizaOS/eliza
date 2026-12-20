@@ -5,6 +5,7 @@ import {
   clipLongTranscript,
   createNotesClient,
   draftRecoveryMode,
+  editAuthoredNoteFormat,
   evaluateTranscriptionWindow,
   mayPublishSilence,
   mayUploadWindow,
@@ -13,6 +14,7 @@ import {
   notesListFilterSession,
   notesViewController,
   openSavedNotes,
+  parseNoteFormat,
   planAudioRetention,
   resetFixtureDraft,
   retainFailedSaveDraft,
@@ -20,6 +22,7 @@ import {
   temporaryAfterClose,
   type DraftChangeMap,
   type DraftSlotPort,
+  type NoteFormat,
   type DraftSlotRead,
   type DraftWriteReply,
   type NotesSnapshot,
@@ -248,5 +251,20 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isTrue(mayUploadWindow(win.result, true, true, false))
     assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
+  })
+})
+
+it.effect('An authored edit that would outgrow the bounded format is refused instead of stored unreadable (spec/notes/read.md, "Wire and authored content have different boundaries")', () => effect {
+  const format: NoteFormat = { kind: "list", data: { items: [{ t: "milk", done: false }] } }
+  const edited = try editAuthoredNoteFormat(format, { field: "checklist", index: 0, expectedText: "milk", text: "oat milk" })
+  const refused = try exit(editAuthoredNoteFormat(format, { field: "checklist", index: 0, expectedText: "milk", text: "x".repeat(300_000) }))
+  const appended = try exit(editAuthoredNoteFormat(
+    { kind: "list", data: { items: [{ t: "y".repeat(262_000), done: false }] } },
+    { field: "checklist", action: "append", text: "z".repeat(1_000) },
+  ))
+  try Effect.try(() => {
+    assert.isDefined(parseNoteFormat(edited))
+    assert.isTrue(Exit.isFailure(refused))
+    assert.isTrue(Exit.isFailure(appended))
   })
 })
