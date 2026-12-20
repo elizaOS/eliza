@@ -590,10 +590,6 @@ export async function executeGuildManagement(
           createdChannels.push(created.id)
         }
       } catch (err) {
-        // A template is many creates with no transaction behind it. Undo
-        // what this attempt made, newest first, so a retry starts clean
-        // instead of duplicating every role/category/channel already made;
-        // anything that cannot be undone is named in the result.
         const leftovers: string[] = []
         for (const id of [...createdChannels].reverse()) {
           await backend.deleteChannel(id, reason).catch(() => { leftovers.push(`channel ${id}`) })
