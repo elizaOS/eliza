@@ -258,7 +258,7 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     confirmCompanionLink: () => call(SignalStatusWire, "POST", "/devices/link-companion/confirm", {}),
     dismissCompanionLink: () => call(SignalStatusWire, "POST", "/devices/link-companion/dismiss", {}),
     effect unlinkDevice(deviceId, confirm = true) {
-      if (!Number.isSafeInteger(deviceId) || deviceId < 0) throw new SignalAccountInvalid({ path: "/devices/unlink" })
+      if (!Number.isSafeInteger(deviceId) || deviceId < 1) throw new SignalAccountInvalid({ path: "/devices/unlink" })
       return try call(SignalStatusWire, "POST", "/devices/unlink", { deviceId, confirm })
     },
     confirmUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/confirm", {}),

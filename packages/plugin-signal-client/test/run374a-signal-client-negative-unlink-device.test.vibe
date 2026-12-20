@@ -13,8 +13,11 @@ describe("signalAccountClient negative unlink device", () => {
     const client = signalAccountClient(transport as never)
     const refused = client.unlinkDevice(-5) catch (error) =>
       error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const refusedZero = client.unlinkDevice(0) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
     try Effect.try(() => {
       assert.strictEqual(refused, "refused")
+      assert.strictEqual(refusedZero, "refused")
       assert.deepStrictEqual(calls, [])
     })
   })
