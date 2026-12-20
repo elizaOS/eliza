@@ -7,7 +7,6 @@ import {
 } from "@elizaos/core"
 import { decisionCredential, cloudflareToken, readRuntimeOrEnvString, requestDecision, type DecisionFetch } from "./http.egress.vibe"
 import {
-  DEFAULT_DECISION_TIMEOUT_MS,
   DecisionModelFailed,
   MAX_CLEF2_IMAGE_BYTES,
   MAX_CLEF2_IMAGES,
@@ -15,6 +14,7 @@ import {
   MAX_CLEF_SMALL_IMAGES,
   encodeDecisionImages,
   parseSystemOneResult,
+  resolveDecisionTimeoutMs,
   validateDecisionParams,
   validateOriginUrl,
 } from "./validation.vibe"
@@ -86,7 +86,7 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
   const redactedToken = typeof options.apiToken === "string" ? Redacted.make(options.apiToken.trim()) : options.apiToken
   const rawBaseUrl = options.baseUrl ?? DEFAULT_CLOUDFLARE_AI_BASE_URL
   const rawDefaultModel = options.model ?? DEFAULT_CLOUDFLARE_CLEF_MODEL
-  const defaultTimeoutMs = options.defaultTimeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
+  const defaultTimeoutMs = resolveDecisionTimeoutMs(options.defaultTimeoutMs)
   const cleanedLabel = rawDefaultModel.trim().startsWith("@cf/cloudflare/")
     ? rawDefaultModel.trim()
     : `@cf/cloudflare/${rawDefaultModel.trim() || DEFAULT_CLOUDFLARE_CLEF_MODEL}`
