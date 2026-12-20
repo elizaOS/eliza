@@ -857,6 +857,10 @@ effect function clear(inbox: Inbox) {
   for (const notification of removed) broadcast(inbox, notification, "notification_update", true)
 }
 
+export function boundedNotificationLimit(value: number): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0
+}
+
 export class NotificationService extends Service {
   static serviceType: string = ServiceType.NOTIFICATION
   capabilityDescription = "Creates, persists, and fans out user-facing notifications across every client surface"
@@ -923,8 +927,8 @@ export class NotificationService extends Service {
     if (query.category) {
       result = result.filter((n) => n.category === query.category)
     }
-    if (typeof query.limit === "number" && query.limit >= 0) {
-      result = result.slice(0, query.limit)
+    if (typeof query.limit === "number") {
+      result = result.slice(0, boundedNotificationLimit(query.limit))
     }
     return result.map((n) => withNativeCoordinates(this.inbox, n))
   }

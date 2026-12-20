@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedNotificationLimit } from "../src/services/notification.vibe"
+
+it("a NaN notification limit reads as zero instead of returning the whole inbox", () => {
+  assert.strictEqual(boundedNotificationLimit(Number.NaN), 0)
+  assert.strictEqual(boundedNotificationLimit(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedNotificationLimit(-1), 0)
+  assert.strictEqual(boundedNotificationLimit(10), 10)
+  assert.strictEqual([1, 2, 3].slice(0, boundedNotificationLimit(Number.NaN)).length, 0)
+})
