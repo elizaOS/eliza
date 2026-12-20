@@ -3,6 +3,8 @@ import { SchemaGetter } from "effect"
 import { authoredNoteText, parseNoteFormat } from "./format.vibe"
 import { STICKY_COLORS, type NoteFormat } from "./types.vibe"
 
+export { readNotesDocumentWords, readNotesOperationWords, readNotesRequestWords, readNotesRowWords, readNotesSnapshotWords, readNotesWord } from "./record-words.vibe"
+
 export const noteIdPattern = /^(?:[a-z][a-z0-9-]{2,127}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$/
 
 export const recordingIdPattern = /^[A-Za-z0-9_-]{1,100}$/
