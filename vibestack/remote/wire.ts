@@ -207,10 +207,13 @@ export const decodeFromBox = (line: string): Numbered<FromBox> | Link => numbere
 
 const isMs = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value > 0;
 
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const isLifetimeMs = (value: unknown): value is number => isMs(value) && value <= WEEK_MS;
+
 function isLifetime(value: unknown): value is Lifetime {
   if (!isRecord(value)) return false;
-  if (value.kind === "result") return isMs(value.ceilingMs) && isMs(value.stallMs);
-  return value.kind === "service" && isMs(value.orphanMs);
+  if (value.kind === "result") return isLifetimeMs(value.ceilingMs) && isLifetimeMs(value.stallMs);
+  return value.kind === "service" && isLifetimeMs(value.orphanMs);
 }
 
 const isStayOn = (value: unknown): value is StayOn => isRecord(value) && Array.isArray(value.argv) && value.argv.length > 0 &&
