@@ -12,8 +12,8 @@ it("blank-rendering text reads as unset", () => {
   assert.strictEqual(embeddingInputText("\u0301"), undefined)
   assert.strictEqual(embeddingInputText("\uFFFF"), undefined)
   assert.strictEqual(embeddingInputText("\uD800"), undefined)
-  assert.strictEqual(embeddingInputText("\uE000"), undefined)
-  assert.strictEqual(embeddingInputText("\u0378"), undefined)
+  assert.strictEqual(embeddingInputText("\uE000"), "\uE000")
+  assert.strictEqual(embeddingInputText("\u0378"), "\u0378")
   assert.strictEqual(embeddingInputText("e\u0301"), "e\u0301")
   assert.strictEqual(embeddingInputText("report\u200b"), "report")
   assert.strictEqual(embeddingInputText("Ana \u0301"), "Ana")
@@ -21,6 +21,7 @@ it("blank-rendering text reads as unset", () => {
 
 it("embed no blank-rendering text", () => {
   assert.strictEqual(embeddingInputText("hello world"), "hello world")
+  assert.strictEqual(embeddingInputText("\uE001\uE002"), "\uE001\uE002")
   assert.strictEqual(embeddingInputText("\u200b"), undefined)
   assert.strictEqual(embeddingInputText("hello\u200bworld"), "hello\u200bworld")
   assert.strictEqual(embeddingInputId("input-1"), "input-1")
