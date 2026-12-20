@@ -1149,6 +1149,14 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       family: "evm", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
       account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", slippageBps: 50,
     })
+    const unknownVenuePreview = try Effect.flip(wallet.previewOperation({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", venueId: "missing-venue",
+    }))
+    const unknownVenueReview = try Effect.flip(wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "GovernanceWrite", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000", venueId: "missing-venue",
+    }))
     const badPreviewRoute = try called<WalletOperationPreviewResponse>(routes, "POST", walletPaths.previewOperation, {
       family: "evm", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletExecution",
       account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000",
@@ -1196,6 +1204,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       secondOverDaily: secondOverDaily.status,
       auto: [freshAutoAllowed, staleAutoRefused],
       swapSim: [swapSim.run.phase, swapSim.requiresReview],
+      unknownVenue: [unknownVenuePreview._tag, unknownVenueReview._tag],
       previewRoute: [previewRoute.status, previewRoute.body.operation, previewRoute.body.requiresReview, previewRoute.body.simulationOk, badPreviewRoute.status],
       remoteDenied: deniedDecision._tag,
       remoteDisallowedReview: remoteDisallowedReview._tag,
@@ -1212,6 +1221,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       secondOverDaily: 409,
       auto: [true, false],
       swapSim: ["WalletPreview", false],
+      unknownVenue: ["WalletRefused", "WalletRefused"],
       previewRoute: [200, "TokenSwap", false, true, 400],
       remoteDenied: "WalletRefused",
       remoteDisallowedReview: "WalletRefused",
