@@ -115,6 +115,25 @@ function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "")
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "")
+  return host === "localhost" || host.endsWith(".localhost") || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host)
+}
+
+effect function assertEndpointMayReceiveKey(endpoint: EndpointConfig): void!EmbeddingProviderFailed {
+  const parsed = URL.parse(endpoint.baseUrl)
+  if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
+    throw providerFailure({
+      reason: `${endpoint.role} embedding base URL must be an http(s) URL.`,
+    })
+  }
+  if (endpoint.apiKey !== undefined && parsed.protocol === "http:" && !isLoopbackHost(parsed.hostname)) {
+    throw providerFailure({
+      reason: `${endpoint.role} embedding API key would be sent over plaintext HTTP to a non-loopback host; use an HTTPS base URL or a loopback endpoint.`,
+    })
+  }
+}
+
 function isConfidentialDenial(code: string | undefined): boolean {
   return code !== undefined && code.startsWith("CONFIDENTIAL_INFERENCE_")
 }
@@ -160,6 +179,7 @@ effect function requestEndpoint(
   explicitWidth: boolean,
   callerSignal: AbortSignal | undefined,
 ): EndpointReply!EmbeddingProviderFailed {
+  try assertEndpointMayReceiveKey(endpoint)
   const url = `${endpoint.baseUrl}/embeddings`
   logger.debug(`[Embeddings] POST ${url} model=${endpoint.model} role=${endpoint.role}`)
   const response = try tryPromise({
