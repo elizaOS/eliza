@@ -1,0 +1,102 @@
+// spec/reminders/editor.md, "Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+import { assert, it } from "@effect/vitest"
+import type { ScheduledTaskView, VerbRequest } from "@elizaos/agent-host"
+import type { ReminderItem, RemindersSnapshot } from "@elizaos/plugin-reminders-client"
+import { remindersRoutes } from "../src/agent.vibe"
+import { remindersBook, type ReminderTasks } from "../src/follow.vibe"
+import { remindersStore } from "../src/store.vibe"
+
+module node {
+  import { mkdtempSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+  /** @throws {never} */
+  export function scratch(): string {
+    return mkdtempSync(join(tmpdir(), "reminders-"))
+  }
+}
+import { scratch } from node
+
+const start = Date.parse("2026-11-30T14:00:00.000Z")
+
+it.effect("An alert offset with no due date is refused instead of being silently dropped (spec/reminders/editor.md, \"Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded\")", () => effect {
+  const tasks = new Map<string, ScheduledTaskView>()
+  let made = 0
+  const port: ReminderTasks = {
+    create: async (task) => {
+      made += 1
+      const row: ScheduledTaskView = {
+        taskId: `task-${made}`, kind: task.kind, ownerVisible: task.ownerVisible, promptInstructions: task.promptInstructions,
+        trigger: task.trigger, metadata: task.metadata ?? {}, status: "Scheduled", firedAt: undefined, lastDecisionLog: undefined, revision: 1,
+      }
+      tasks.set(row.taskId, row)
+      return { kind: "created", task: row }
+    },
+    get: async (taskId) => tasks.get(taskId),
+    list: async () => [...tasks.values()],
+    applyVerb: async (taskId, request: VerbRequest) => {
+      const row = tasks.get(taskId)
+      if (row === undefined) return { kind: "notFound" } as const
+      if (request.kind === "edit") {
+        const edited: ScheduledTaskView = {
+          ...row, ...(request.edit.trigger === undefined ? {} : { trigger: request.edit.trigger }),
+          ...(request.edit.promptInstructions === undefined ? {} : { promptInstructions: request.edit.promptInstructions }), revision: row.revision + 1,
+        }
+        tasks.set(taskId, edited)
+        return { kind: "applied", task: edited } as const
+      }
+      return { kind: "applied", task: row } as const
+    },
+  }
+  const book = remindersBook({
+    store: remindersStore({ stateDirectory: scratch(), now: () => start }), tasks: () => port, timeZone: "America/New_York",
+  })
+  const routes = remindersRoutes(book)
+  const call = async (method: string, path: string, body?: unknown) => {
+    const route = routes.find((candidate) => candidate.method === method
+      && new RegExp(`^${candidate.path.replace(/\{id\}/g, "([^/]+)")}$`).test(path))
+    if (route === undefined) return { status: 404, body: {} as Record<string, unknown> }
+    const id = new RegExp(`^${route.path.replace(/\{id\}/g, "([^/]+)")}$`).exec(path)?.[1]
+    const answered = await route.handler({
+      parameters: new Map(id === undefined ? [] : [["id", decodeURIComponent(id)]]),
+      query: new Map(), headers: new Map(), body, signal: new AbortController().signal,
+    })
+    return "ok" in answered ? { status: answered.status, body: {} as Record<string, unknown> } : { status: answered.status, body: { ...answered.body } }
+  }
+  const results = try tryPromise(async () => {
+    const refusedCreate = await call("POST", "/api/reminders/items", { title: "No day alert", alertMinutes: 30 })
+    const unscheduled = await call("POST", "/api/reminders/items", { title: "Unscheduled" })
+    const unscheduledItem = unscheduled.body.item as ReminderItem
+    const refusedPatch = await call("PATCH", `/api/reminders/items/${unscheduledItem.id}`, { alertMinutes: 30 })
+    const dated = await call("POST", "/api/reminders/items", {
+      title: "Dated", dueDate: "2026-12-01", dueMinute: 18 * 60, alertMinutes: 0,
+    })
+    const datedItem = dated.body.item as ReminderItem
+    const refusedClear = await call("PATCH", `/api/reminders/items/${datedItem.id}`, { dueDate: null, alertMinutes: 30 })
+    const kept = (await call("GET", "/api/reminders")).body as unknown as RemindersSnapshot
+    const warned = await call("PATCH", `/api/reminders/items/${datedItem.id}`, { alertMinutes: 15 })
+    const warnedItem = warned.body.item as ReminderItem | undefined
+    const control = await call("POST", "/api/reminders/items", {
+      title: "Warn me", dueDate: "2026-12-02", dueMinute: 9 * 60, alertMinutes: 30,
+    })
+    const controlItem = control.body.item as ReminderItem | undefined
+    return {
+      refusedCreate: [refusedCreate.status, refusedCreate.body.error],
+      refusedPatch: [refusedPatch.status, refusedPatch.body.error],
+      refusedClear: [refusedClear.status, refusedClear.body.error],
+      kept: kept.items.map((item) => [item.title, item.dueDate, item.alertMinutes, item.revision]),
+      warned: [warned.status, warnedItem?.alertMinutes ?? null, tasks.get(warnedItem?.agentTaskId ?? "")?.trigger ?? null],
+      control: [control.status, controlItem?.alertMinutes ?? null, tasks.get(controlItem?.agentTaskId ?? "")?.trigger ?? null],
+      tasks: tasks.size,
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(results, {
+    refusedCreate: [400, "invalid_reminder_due_date"],
+    refusedPatch: [400, "invalid_reminder_due_date"],
+    refusedClear: [400, "invalid_reminder_due_date"],
+    kept: [["Unscheduled", null, null, 1], ["Dated", "2026-12-01", 0, 2]],
+    warned: [200, 15, { kind: "once", atIso: "2026-12-01T22:45:00.000Z" }],
+    control: [201, 30, { kind: "once", atIso: "2026-12-02T13:30:00.000Z" }],
+    tasks: 2,
+  }))
+})
