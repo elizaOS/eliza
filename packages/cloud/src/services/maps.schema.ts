@@ -141,7 +141,7 @@ export const MapsTransitDetails = Schema.Struct({
   departureTime: Schema.optionalKey(instant),
   arrivalTime: Schema.optionalKey(instant),
   stopCount: Schema.optionalKey(nonNegative),
-  color: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/))),
+  color: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/))),
 });
 export type MapsTransitDetails = typeof MapsTransitDetails.Type;
 
