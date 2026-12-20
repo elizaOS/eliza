@@ -1050,6 +1050,7 @@ it.effect('SHELL destructive confirmation challenge, redaction, artifact spill &
       assert.equal(shellVerificationReceipt({ command: "pnpm exec vitest list", exitCode: 0, output: "one test" }), undefined)
       assert.equal(shellVerificationReceipt({ command: "pnpm exec test -e index.ts", exitCode: 0, output: "" }), undefined)
       assert.equal(shellVerificationReceipt({ command: "pnpm test", exitCode: 0, output: "0 tests" })?.status, "no_tests")
+      assert.equal(shellVerificationReceipt({ command: "pnpm test", exitCode: 0, output: "Test Suites: 0 of 0 total\nTests:       0 total" })?.status, "no_tests")
       const unmatched = 'No projects matched the filters in "/repo"'
       const partial = 'No projects matched the filters "absent" in "/repo"'
       const scope = "Scope: 2 of 4 workspace projects"
@@ -2779,6 +2780,35 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
     assert.match(bareStar.stdout, /src\/b\.ts:1:const needle = 2/)
     assert.match(bareStar.stdout, /top\.test\.ts:1:const needle = 3/)
     assert.notMatch(bareStar.stdout, /other\.txt/)
+  })
+  try tryPromise(() => removeDir(root))
+})
+
+it.effect('A ripgrep fallback search invents no line past a trailing newline or in an empty file', effect () => {
+  const root = try tryPromise(() => makeTempWorkspace("coding-tools-grep-lines-"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "hit.txt"), "hit\n"))
+  try tryPromise(() => writeDiskFile(joinFs(root, "empty.txt"), ""))
+  const search = (regex: RegExp) => tryPromise(() => fallbackGrepWalkNode({
+    root,
+    admit: async (_filePath: string) => true,
+    regex,
+    mode: "content",
+    showLineNumbers: true,
+    contextBefore: 0,
+    contextAfter: 1,
+    headLimit: 500,
+    maxOutputBytes: 65536,
+    deadline: Date.now() + 30_000,
+  }))
+  const blank = try search(/^$/)
+  const every = try search(/.*/)
+  try check(() => {
+    assert.equal(blank.matchCount, 0)
+    assert.equal(blank.stdout, "")
+    assert.equal(every.matchCount, 1)
+    assert.match(every.stdout, /hit\.txt:1:hit/)
+    assert.notMatch(every.stdout, /hit\.txt:2:/)
+    assert.notMatch(every.stdout, /empty\.txt/)
   })
   try tryPromise(() => removeDir(root))
 })
