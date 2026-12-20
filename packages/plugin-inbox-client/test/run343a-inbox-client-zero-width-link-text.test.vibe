@@ -20,6 +20,14 @@ describe("safeMailLink zero-width link text", () => {
         safeMailLink({ href: "https://example.com/path", text: "Read more" }),
         { href: "https://example.com/path", text: "Read more" },
       )
+      assert.deepStrictEqual(
+        safeMailLink({ href: "https://example.com/path", text: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645" }),
+        { href: "https://example.com/path", text: "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645" },
+      )
+      assert.deepStrictEqual(
+        safeMailLink({ href: "https://example.com/path", text: "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}" }),
+        { href: "https://example.com/path", text: "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}" },
+      )
     })
   })
 })
