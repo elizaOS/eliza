@@ -1,0 +1,37 @@
+// spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"; spec/anthropic/index.md, "Completion follows the provider terminal reason"
+import { assert, it } from "@effect/vitest"
+import { parseCliWholeOutput } from "../src/cli.vibe"
+
+function failureOf(stdout: string): string {
+  try {
+    parseCliWholeOutput(stdout)
+  } catch (cause) {
+    const reason = typeof cause === "object" && cause !== null && "reason" in cause ? cause.reason : undefined
+    return typeof reason === "string" ? reason : String(cause)
+  }
+  return "no failure"
+}
+
+it("a whole CLI error result is a failure, not the reply text (spec/anthropic/index.md)", () => {
+  assert.strictEqual(
+    failureOf(JSON.stringify({ type: "result", subtype: "error_during_execution", is_error: true, result: "boom: quota", stop_reason: "end_turn" })),
+    "[Anthropic CLI] claude -p reported an error (error_during_execution): boom: quota",
+  )
+  assert.strictEqual(
+    failureOf(JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "boom" })),
+    "[Anthropic CLI] claude -p reported an error (success): boom",
+  )
+  assert.strictEqual(failureOf("null"), "[Anthropic CLI] Failed to parse JSON. Raw: null")
+  assert.strictEqual(failureOf("[1]"), "[Anthropic CLI] Failed to parse JSON. Raw: [1]")
+  assert.deepStrictEqual(
+    parseCliWholeOutput(JSON.stringify({
+      type: "result", subtype: "success", is_error: false, result: "whole reply", stop_reason: "end_turn",
+      modelUsage: { "claude-sonnet-5": { inputTokens: 12, outputTokens: 5 } },
+    })),
+    { text: "whole reply", usage: { promptTokens: 12, completionTokens: 5, totalTokens: 17 }, stopReason: "end_turn" },
+  )
+  assert.deepStrictEqual(
+    parseCliWholeOutput(JSON.stringify({ result: "legacy reply" })),
+    { text: "legacy reply", usage: undefined, stopReason: undefined },
+  )
+})
