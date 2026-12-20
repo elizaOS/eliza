@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLocalChangeDelayMs } from "../src/linked-sync/sync-host.vibe"
+
+it("boundedLocalChangeDelayMs reads a NaN delay as the default instead of a NaN debounce", () => {
+  assert.strictEqual(boundedLocalChangeDelayMs(Number.NaN), 400)
+  assert.strictEqual(boundedLocalChangeDelayMs(undefined), 400)
+  assert.strictEqual(boundedLocalChangeDelayMs(50), 50)
+})
