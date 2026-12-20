@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { deterministicSample, hashArtworkSeed } from "../src/utils/deterministic.vibe"
+
+it("An artwork seed stays inside the signed range and a sample takes whole items only (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  assert.strictEqual(hashArtworkSeed("xfjfxtf"), 2147483647)
+  assert.ok(hashArtworkSeed("eliza") >= 0)
+  assert.ok(hashArtworkSeed("eliza") <= 2147483647)
+  assert.deepStrictEqual(deterministicSample(["a", "b", "c"], Number.NaN, "seed"), [])
+  assert.strictEqual(deterministicSample(["a", "b", "c"], 2.9, "seed").length, 2)
+  assert.strictEqual(deterministicSample(["a", "b", "c"], Number.POSITIVE_INFINITY, "seed").length, 3)
+})
