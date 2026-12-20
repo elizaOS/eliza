@@ -1,0 +1,51 @@
+import { assert, describe, it } from "@effect/vitest"
+import { inspectSmsSendStatus, sendNativeMms, sendNativeSms } from "../src/index.vibe"
+
+describe("native message send result operation id", () => {
+  it.effect("reports a send result naming another operation as unknown, not as this send", effect () => {
+    const device = {
+      status: async () => ({
+        smsCapable: true,
+        permissions: { sms: "granted", sendSms: "granted", phoneState: "granted" },
+        roles: { sms: { held: true } },
+      }),
+      sendSms: async () => ({
+        kind: "sms-send",
+        operationId: "op-other",
+        subscriptionId: 1,
+        bindingHash: "hash",
+        status: "sent",
+        parts: [{ index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" }],
+        createdAt: 1700000000000,
+      }),
+      sendMms: async () => ({
+        kind: "mms-send",
+        operationId: "op-other",
+        subscriptionId: 1,
+        bindingHash: "hash",
+        status: "sent",
+        createdAt: 1700000000000,
+      }),
+      smsSendResult: async () => ({
+        kind: "sms-send",
+        operationId: "op-other",
+        subscriptionId: 1,
+        bindingHash: "hash",
+        status: "sent",
+        parts: [{ index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" }],
+        createdAt: 1700000000000,
+      }),
+    }
+    const review = { recipients: ["+14155550101"], body: "Two-part check", subscriptionId: 1 }
+    const sms = try sendNativeSms({ review, operationId: "op-mine", confirmedExactContent: true }, device as never)
+    const mms = try sendNativeMms({ review: { ...review, attachments: [] }, operationId: "op-mine", confirmedExactContent: true }, device as never)
+    const inspected = try inspectSmsSendStatus({ review, operationId: "op-mine" }, device as never)
+    try Effect.try(() => {
+      assert.strictEqual(sms.sendStatus, "MessageUnknown")
+      assert.strictEqual(mms.sendStatus, "MessageUnknown")
+      assert.strictEqual(inspected.sendStatus, "MessageUnknown")
+      assert.deepStrictEqual(sms.parts, { expectedParts: 0, appliedParts: 0, rejectedParts: 0, providerAccepted: false })
+      assert.deepStrictEqual(inspected.parts, { expectedParts: 0, appliedParts: 0, rejectedParts: 0, providerAccepted: false })
+    })
+  })
+})
