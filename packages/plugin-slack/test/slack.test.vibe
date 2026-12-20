@@ -1262,6 +1262,10 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://evil.example/upload"))
         assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://slack.com.evil.example/upload"))
         assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack.com@evil.example/upload"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack.com:8443/upload/v1/abc"))
+        assert.isFalse(isAllowedSlackUploadUrl("https://slack.com/api/", "https://files.slack-gov.com:8443/upload/v1/abc"))
+        assert.isTrue(isAllowedSlackUploadUrl("https://files.slack.com:8443/api/", "https://files.slack.com:8443/upload/v1/abc"))
+        assert.isTrue(isAllowedSlackUploadUrl("http://127.0.0.1:9999/api/", "http://127.0.0.1:9999/external-upload"))
 
         const fakePort = new URL(slack.origin).port
         for (const rogueUrl of [
