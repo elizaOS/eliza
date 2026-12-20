@@ -56,17 +56,28 @@ module node {
       : { to: getAddress(transfer.asset.address), value: 0n, data: erc20.encodeFunctionData("transfer", [transfer.recipient, amount]) }
   }
 
+  async function simulateTransfer(rpc: Rpc, account: string, transfer: AssetTransfer): Promise<void> {
+    if (transfer.asset.kind === "native") return
+    const sent = call(account, transfer)
+    const answered = await rpc("eth_call", [{ from: account, to: sent.to, value: toQuantity(sent.value), data: sent.data }, "latest"])
+    if (typeof answered !== "string" || (answered !== "0x" && !/^0x[0-9a-fA-F]{64}$/.test(answered)) || (answered.length === 66 && BigInt(answered) !== 1n)) {
+      throw new Error("The token transfer would not move the reviewed amount")
+    }
+  }
+
   async function quote(rpc: Rpc, account: string, transfer: AssetTransfer): Promise<TransferQuote> {
     const sent = call(account, transfer)
     const [estimate, block, tip] = await Promise.all([
       rpc("eth_estimateGas", [{ from: account, to: sent.to, value: toQuantity(sent.value), data: sent.data }]),
       rpc("eth_getBlockByNumber", ["latest", false]),
       rpc("eth_maxPriorityFeePerGas", []),
+      simulateTransfer(rpc, account, transfer),
     ])
     const units = quantity(estimate, "gas estimate")
     const priority = quantity(tip, "priority fee")
     const gasLimit = sent.data === "0x" ? units : (units * 12n) / 10n
-    const maxFeePerGas = quantity(field(block, "baseFeePerGas"), "base fee") * 2n + priority
+    const quotedMaxFeePerGas = quantity(field(block, "baseFeePerGas"), "base fee") * 2n + priority
+    const maxFeePerGas = quotedMaxFeePerGas > 0n ? quotedMaxFeePerGas : 1n
     return {
       maximumFee: (gasLimit * maxFeePerGas).toString(),
       evm: { gasLimit: gasLimit.toString(), maxFeePerGas: maxFeePerGas.toString(), maxPriorityFeePerGas: priority.toString() },
@@ -97,14 +108,19 @@ module node {
       nativeBalance: async () => quantity(await rpc("eth_getBalance", [address, "latest"]), "balance").toString(),
       tokenFacts: (token) => tokenFacts(rpc, token),
       tokenHoldings: async (listed) => {
-        const unique = [...new Set(listed.map(getAddress))]
-        const rows = await Promise.all(unique.map(async (token): Promise<TokenHolding> => {
-          const facts = await tokenFacts(rpc, token)
-          const held = await read(rpc, facts.address, "balanceOf", [address])
-          if (typeof held !== "bigint") throw new Error("The token contract gave no exact balance")
-          return { ...facts, atomicUnits: held.toString() }
+        const unique = [...new Set(listed.map((token) => token.toLowerCase()))]
+        const rows = await Promise.all(unique.map(async (token): Promise<TokenHolding | undefined> => {
+          try {
+            const facts = await tokenFacts(rpc, token)
+            const held = await read(rpc, facts.address, "balanceOf", [address])
+            if (typeof held !== "bigint") throw new Error("The token contract gave no exact balance")
+            return { ...facts, atomicUnits: held.toString() }
+          } catch (error) {
+            if (unique.length === 1) throw error
+            return undefined
+          }
         }))
-        return rows.filter((row) => row.atomicUnits !== "0")
+        return rows.filter((row): row is TokenHolding => row !== undefined && row.atomicUnits !== "0")
       },
       quote: (transfer) => quote(rpc, address, transfer),
       receipt: (operationRef) => receipt(rpc, operationRef),
@@ -151,6 +167,7 @@ module node {
           throw new Error("The transaction exceeds the reviewed fee budget")
         }
         if (!(await onChain(rpc, network.chainId))) throw new Error("The EVM chain changed before signing")
+        await simulateTransfer(rpc, address, transfer)
         const nonce = quantity(await rpc("eth_getTransactionCount", [address, "pending"]), "nonce")
         const transaction = Transaction.from({ type: 2, chainId: BigInt(network.chainId), nonce: Number(nonce), ...call(address, transfer), gasLimit, maxFeePerGas, maxPriorityFeePerGas })
         transaction.signature = key.sign(transaction.unsignedHash)
@@ -159,7 +176,8 @@ module node {
         return {
           operationRef,
           broadcast: async () => {
-            if ((await rpc("eth_sendRawTransaction", [raw])) !== operationRef) throw new Error("The wallet RPC did not acknowledge the signed transaction")
+            const acknowledged = await rpc("eth_sendRawTransaction", [raw])
+            if (typeof acknowledged !== "string" || acknowledged.toLowerCase() !== operationRef.toLowerCase()) throw new Error("The wallet RPC did not acknowledge the signed transaction")
           },
         }
       },
