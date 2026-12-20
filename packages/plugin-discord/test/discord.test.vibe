@@ -364,6 +364,77 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual(searchReplies[0], searchReplies[0]?.toWellFormed())
     })
   })
+
+  it.effect("Search honors the advertised limit of 50 instead of silently capping at 25 (spec/discord/index.md, \"Discord messaging and server actions and providers declare their contexts, roles, and inputs\")", () => effect {
+    const service = new DiscordService()
+    const fetched = new Map(try Effect.try(() => Array.from({ length: 50 }, (_, i) => {
+      const id = String(800000000000000001n + BigInt(i))
+      return [id, {
+        id,
+        channelId: "800000000000000001",
+        author: { id: "111111111111111111", username: "alice", displayName: "Alice" },
+        content: `needle ${i}`,
+        createdTimestamp: i + 1,
+        attachments: new Map(),
+      }] as const
+    })))
+    const fakeChannel = { messages: { fetch: async () => fetched } }
+    const fakeClient = { channels: { fetch: async (_id: string) => fakeChannel } }
+    service.pool.set(service.getDefaultAccountId(), {
+      accountId: service.getDefaultAccountId(),
+      account: {} as never,
+      client: fakeClient as never,
+      settings: {} as never,
+      dynamicChannelIds: new Set(),
+      clientReadyPromise: null,
+      loginFailed: false,
+      connected: true,
+      epoch: 0,
+    } as never)
+    const hits = try promise(() => service.searchConnectorMessages({ channelId: "800000000000000001", query: "needle", limit: 50 }))
+    let actionLimit = 0
+    service.searchConnectorMessages = async (params) => {
+      actionLimit = params.limit ?? 0
+      return hits
+    }
+    const actionRuntime = try makeRuntime(
+      { DISCORD_APPLICATION_ID: "123456789012345678" },
+      { discord: service },
+    )
+    const actionRes = try promise(() => discordMessageAction.handler(actionRuntime, makeMemory("search-50"), {} as State, { parameters: { op: "search", channelId: "800000000000000001", query: "needle", limit: 50 } }))
+    let slashLimit = 0
+    const slashSvc = {
+      searchConnectorMessages: async (params: { limit?: number }) => {
+        slashLimit = params.limit ?? 0
+        return hits
+      },
+      getAccountSettings: () => ({ dmPolicy: "DiscordDmPairing", groupMode: "DiscordGroupAllowlist", shouldRespondOnlyToMentions: false, shouldIgnoreBotMessages: false }),
+      voice: {},
+    }
+    const slashRuntime = try makeRuntime(
+      { DISCORD_APPLICATION_ID: "123456789012345678" },
+      { discord: slashSvc },
+    )
+    const slashReplies: string[] = []
+    const slashRes = try promise(() => handleSlashCommand("search", {
+      runtime: slashRuntime,
+      accountId: "default",
+      userId: "123456789012345678",
+      username: "alice",
+      channelId: "222222222222222222",
+      role: "USER",
+      options: { query: "needle", limit: 50 },
+      reply: async (text) => { slashReplies.push(text) },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(hits.length, 50)
+      assert.isTrue(actionRes.success)
+      assert.strictEqual(actionLimit, 50)
+      assert.isTrue(slashRes.handled)
+      assert.strictEqual(slashLimit, 50)
+      assert.strictEqual(slashReplies[0]?.split("\n").length, 50)
+    })
+  })
 })
 
 describe("Route Discord messages and commands through the account that received them (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => {
