@@ -284,6 +284,7 @@ function readRecordString(rec: Record<string, unknown>, keys: readonly string[])
 function normalizeAuthMode(raw: unknown): TwitterAuthMode | undefined {
   if (typeof raw !== "string") return undefined
   const lower = raw.trim().toLowerCase()
+  if (lower === "oauth2") return "oauth"
   return lower === "env" || lower === "oauth" || lower === "broker" ? lower : undefined
 }
 
@@ -311,7 +312,7 @@ export async function resolveTwitterAccountConfig(
         : {}),
     }
     const mode =
-      merged.authMethod === "oauth"
+      normalizeAuthMode(readRecordString(merged, ["authMethod"])) === "oauth"
         ? "oauth"
         : normalizeAuthMode(readRecordString(merged, ["TWITTER_AUTH_MODE", "authMode", "mode"]))
     return {
