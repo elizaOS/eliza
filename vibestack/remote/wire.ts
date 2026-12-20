@@ -225,7 +225,7 @@ function isRunRequest(run: unknown): run is RunRequest {
     && typeof run.cwd === "string" && (run.cwd === "" || safePath(run.cwd))
     && Array.isArray(run.argv) && run.argv.length > 0 && run.argv.every((arg) => typeof arg === "string")
     && isJobKey(run.job) && (run.stayOn === null || isStayOn(run.stayOn)) && (run.packs === null || isPackRemote(run.packs))
-    && isRecord(run.needs) && isLifetime(run.needs.lifetime);
+    && isRecord(run.needs) && isLifetime(run.needs.lifetime) && isMs(run.needs.memoryBytes) && isMs(run.needs.reserveBytes) && typeof run.needs.watch === "boolean";
 }
 
 function toBox(frame: Record<string, unknown>): ToBox {
