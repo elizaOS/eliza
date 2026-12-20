@@ -38,7 +38,7 @@ function refusal(refused: EndpointRefused): Answer {
 }
 
 function declares(declared: readonly EndpointInstance[], instance: EndpointInstance): boolean {
-  return declared.some((entry) => entry.method === instance.method && entry.path === instance.path && entry.does === instance.does && entry.as === instance.as)
+  return declared.some((entry) => entry.method === instance.method && entry.path === instance.path && entry.does === instance.does && entry.as === instance.as && entry.machine.spec === instance.machine.spec)
 }
 
 function answered(work: object!EndpointRefused, status: number, signal: AbortSignal): Promise<Answer> {
