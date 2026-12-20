@@ -349,6 +349,16 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Serves the configured owner when the admin entity id is uppercase (spec/health/index.md, \"HEALTH_SUMMARY reads sleep, screen, and activity intervals for the owner\")", () => effect {
+    const runtime = try Effect.try(() => makeRuntime(ownerId.toUpperCase() as UUID))
+    const ownerAllowed = try tryPromise(() => healthSummaryAction.validate(runtime, messageFrom(ownerId, "health")))
+    const guestAllowed = try tryPromise(() => healthSummaryAction.validate(runtime, messageFrom(otherId, "health")))
+    try Effect.try(() => {
+      assert.strictEqual(ownerAllowed, true)
+      assert.strictEqual(guestAllowed, false)
+    })
+  })
+
   it.effect("Runs HEALTH_SUMMARY action, health-summary provider, and HTTP routes end-to-end (spec/health/index.md, \"HEALTH_SUMMARY reads sleep, screen, and activity intervals for the owner\"; spec/health/index.md, \"The owner's recent health summary is offered in the health and screen-time contexts\")", () => effect {
     const runtime = try Effect.try(() => makeRuntime(ownerId))
     const plugin = createHealthPlugin()

@@ -121,7 +121,7 @@ function ownerIdOf(runtime: IAgentRuntime): string | undefined {
 
 function isOwnerMessage(runtime: IAgentRuntime, message: Memory): string | undefined {
   const owner = ownerIdOf(runtime)
-  return owner !== undefined && message.entityId === owner ? owner : undefined
+  return owner !== undefined && message.entityId.toLowerCase() === owner.toLowerCase() ? owner : undefined
 }
 
 function formatDurationMs(ms: number): string {
