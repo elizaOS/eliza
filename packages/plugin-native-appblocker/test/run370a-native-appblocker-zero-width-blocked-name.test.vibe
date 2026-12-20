@@ -23,5 +23,7 @@ describe("getStatus zero-width blocked package name", () => {
       assert.deepStrictEqual(status.blockedPackageNames, ["com.example.social"])
       assert.strictEqual(status.blockedCount, 1)
     })
+    const truncated = try getStatus({ getStatus: async () => ({ ...(await port.getStatus()), blockedCount: 5 }) } as never)
+    try Effect.try(() => assert.strictEqual(truncated.blockedCount, 4))
   })
 })
