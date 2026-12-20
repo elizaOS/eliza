@@ -6,6 +6,7 @@ import { browserProposalFamily } from "./proposal.vibe"
 import { browserOpenAction, opensOnScreen } from "./screen-open.vibe"
 
 export { BROWSER_VIEW, NativeBrowser, browserAction, browserViewAsker, historyActionResult, viewNativeBrowser } from "./native-browser.vibe"
+export { readNativeHistoryReplyWords, readNativeRefusalCode, readNativeReplyFlag, TYPED_REFUSAL_CODES, type NativeHistoryReplyWords, type NativeRefusalCode } from "./native-reply-words.vibe"
 export type { BrowserFailureCode, BrowserViewAsked, BrowserViewAsker, BrowserViewGrant, BrowserViewWait, HistoryOutcome, HistoryRequest } from "./native-browser.vibe"
 export { BROWSER_PROPOSAL_TYPES, browserProposalFamily } from "./proposal.vibe"
 export { BROWSER_OPEN, browserOpenAction, opensOnScreen, type ScreenOpenResult } from "./screen-open.vibe"
