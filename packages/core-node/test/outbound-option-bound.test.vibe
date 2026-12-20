@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOutboundOption } from "../src/media/outbound.vibe"
+
+it("boundedOutboundOption reads NaN attachment options as their defaults instead of an unbounded fetch that throws", () => {
+  assert.strictEqual(boundedOutboundOption(Number.NaN, 50 * 1024 * 1024), 50 * 1024 * 1024)
+  assert.strictEqual(boundedOutboundOption(Number.NaN, 30_000), 30_000)
+  assert.strictEqual(boundedOutboundOption(undefined, 30_000), 30_000)
+  assert.strictEqual(boundedOutboundOption(123, 30_000), 123)
+})
