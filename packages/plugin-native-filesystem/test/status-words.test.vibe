@@ -1,0 +1,79 @@
+// spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"; spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+import { assert, it } from "@effect/vitest"
+import {
+  listDeviceFiles,
+  makeDeviceDirectory,
+  moveDeviceFiles,
+  readDeviceFile,
+  readFilesWord,
+  type ElizaFilesPlugin,
+} from "../src/index.vibe"
+
+it.effect('One reader for the status and access words device-file replies carry (spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted")', effect () => {
+  for (const [written, word] of [
+    ["Ready", "ready"],
+    ["READY", "ready"],
+    ["Missing", "missing"],
+    ["DENIED", "denied"],
+    ["Invalid", "invalid"],
+    ["UNAVAILABLE", "unavailable"],
+    ["Unsupported", "unsupported"],
+    ["FAILED", "failed"],
+    ["Changed", "changed"],
+    ["EXISTS", "exists"],
+    ["ConfirmationRequired", "confirmation-required"],
+    ["confirmation_required", "confirmation-required"],
+    ["confirmation required", "confirmation-required"],
+    ["Superseded", "superseded"],
+    ["UNCHANGED", "unchanged"],
+    ["Selected", "selected"],
+    ["Granted", "granted"],
+    [" granted ", "granted"],
+  ] as const) {
+    assert.strictEqual(readFilesWord(written), word, written)
+  }
+  for (const word of ["ready", "missing", "denied", "invalid", "unavailable", "unsupported", "failed", "changed", "exists", "confirmation-required", "superseded", "unchanged", "selected", "granted", "confirmation", "required", "grant", "select", "sideways", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readFilesWord(word), word, word)
+  }
+  assert.strictEqual(readFilesWord(undefined), "")
+  assert.strictEqual(readFilesWord(503), "")
+  assert.strictEqual(readFilesWord(null), "")
+
+  const entry = { path: "/Documents/notes.txt", name: "notes.txt", directory: false, mimeType: "text/plain", size: 42, modified: 1700000000000 }
+  const device = (overrides: Record<string, unknown>) => ({
+    storageState: async () => ({ status: "Ready", access: "Granted", volumes: [] }),
+    storageList: async () => ({ status: "READY", entries: [entry], truncated: false }),
+    storageSelect: async () => ({ status: "Selected", action: "files", selectionId: "sel-1", name: "notes.txt", mimeType: "text/plain", canRename: true }),
+    storageCreateFolder: async () => ({ status: "ConfirmationRequired" }),
+    storageTransfer: async () => ({ status: "Ready", outcomes: [{ path: "/Documents/notes.txt", status: "Missing" }] }),
+    ...overrides,
+  }) as unknown as ElizaFilesPlugin
+
+  const listed = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device({}))
+  const read = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt" }, device({}))
+  const created = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "reports" }, device({}))
+  const movedMissing = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents/reports" }, device({}))
+  const movedFailed = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents/reports" }, device({
+    storageTransfer: async () => ({ status: "READY", outcomes: [{ path: "/Documents/notes.txt", status: "Failed" }] }),
+  }))
+  const deniedList = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device({
+    storageList: async () => ({ status: "DENIED" }),
+  }))
+  const unknownAccess = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device({
+    storageState: async () => ({ status: "Ready", access: "sideways", volumes: [] }),
+  }))
+
+  try Effect.try(() => {
+    assert.strictEqual(listed.outcome, "FileApplied")
+    assert.strictEqual(listed.entries.length, 1)
+    assert.strictEqual(read.outcome, "FileApplied")
+    assert.strictEqual(created.outcome, "FileUncertain")
+    assert.strictEqual(created.path, undefined)
+    assert.strictEqual(movedMissing.outcome, "FileMissing")
+    assert.strictEqual(movedFailed.outcome, "FileUncertain")
+    assert.strictEqual(deniedList.outcome, "FileDenied")
+    assert.strictEqual(deniedList.entries.length, 0)
+    assert.strictEqual(unknownAccess.outcome, "FileDenied")
+    assert.strictEqual(unknownAccess.entries.length, 0)
+  })
+})
