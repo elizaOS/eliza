@@ -1,0 +1,35 @@
+// spec/webSearch/index.md, "Story: Search the web through my selected profile"; spec/webSearch/edge.md, "Fallback search requires explicit host opt-in"
+
+const searchWords: ReadonlyMap<string, string> = new Map([
+  ["offset", "offset"],
+  ["limit", "limit"],
+  ["type", "type"],
+  ["topic", "topic"],
+  ["includeanswer", "includeAnswer"],
+  ["searchdepth", "searchDepth"],
+  ["includeimages", "includeImages"],
+  ["days", "days"],
+  ["query", "query"],
+  ["provider", "provider"],
+  ["numresults", "numResults"],
+  ["general", "general"],
+  ["news", "news"],
+  ["basic", "basic"],
+  ["advanced", "advanced"],
+  ["default", "default"],
+  ["fallback", "fallback"],
+  ["browser", "browser"],
+])
+
+export function readSearchWord(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return searchWords.get(folded) ?? searchWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
