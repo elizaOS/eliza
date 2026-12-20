@@ -1,7 +1,7 @@
 // spec/core/numbers.md, "Canonical integers reject signs, leading zeroes, padding, fractions and unsafe values"
 import { Arbitrary, Effect, Exit, Schema } from "effect";
 import { contract } from "vibestack/testing";
-import { parseCanonicalInteger } from "./number-parsing.vibe";
+import { parseCanonicalInteger, parseClampedFloat, parseClampedInteger } from "./number-parsing.vibe";
 
 const parsed = (text: string) => {
   const exit = Effect.runSyncExit(parseCanonicalInteger(text));
@@ -27,4 +27,35 @@ export const signedDigitsAreNeverValues = contract({
   run: parsed,
   deterministic: true,
   invariant: (_, result) => typeof result !== "number",
+});
+
+const bound = Arbitrary.schema(Schema.Literals([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, -10, 0, 5, 10]));
+const clampedCase = Arbitrary.all([
+  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: -20, maximum: 20 }))),
+  bound,
+  bound,
+]);
+
+const withinBounds = (min: number, max: number, result: number | undefined) => {
+  if (result === undefined || !Number.isFinite(result)) return false;
+  if (Number.isFinite(min) && Number.isFinite(max)) {
+    return result >= Math.min(min, max) && result <= Math.max(min, max);
+  }
+  return true;
+};
+
+export const clampedFloatStaysFiniteAndBounded = contract({
+  input: clampedCase,
+  run: ([value, min, max]: readonly [number, number, number]) =>
+    parseClampedFloat(String(value), { min, max, fallback: 7 }),
+  deterministic: true,
+  invariant: ([, min, max], result) => withinBounds(min, max, result),
+});
+
+export const clampedIntegerStaysFiniteAndBounded = contract({
+  input: clampedCase,
+  run: ([value, min, max]: readonly [number, number, number]) =>
+    parseClampedInteger(String(value), { min, max, fallback: 7 }),
+  deterministic: true,
+  invariant: ([, min, max], result) => withinBounds(min, max, result),
 });
