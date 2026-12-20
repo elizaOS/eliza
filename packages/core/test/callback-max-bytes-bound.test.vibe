@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCallbackMaxBytes, encodeReplyCallback } from "../src/messaging/interaction-serialize.vibe"
+
+it("a NaN callback byte cap reads as the default instead of refusing every callback", () => {
+  assert.strictEqual(boundedCallbackMaxBytes(Number.NaN), 64)
+  assert.strictEqual(boundedCallbackMaxBytes(undefined), 64)
+  assert.strictEqual(boundedCallbackMaxBytes(10), 10)
+  assert.strictEqual(encodeReplyCallback("ok", { maxBytes: Number.NaN }), "ia1:ok")
+})
