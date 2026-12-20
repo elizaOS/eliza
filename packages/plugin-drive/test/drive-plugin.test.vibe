@@ -73,6 +73,9 @@ import {
   observeDriveGrants,
   runApprovedDriveAction,
   runReviewedDriveRead,
+  sanitizeDriveLabel,
+  truncateUtf8,
+  utf8ByteLength,
   wrapUntrustedDriveData,
 } from "../src/index.vibe"
 
@@ -1044,4 +1047,24 @@ it.effect(`Drive read_file falls back to Drive export when Docs/Sheets/Slides AP
   assert.equal(missing?.data?.failure, "rejected")
   assert.equal(missing?.data?.reason, "not-found")
   assert.isTrue(missing?.verifiedUserFacing)
+})
+
+it.effect(`Drive text truncation never splits a surrogate pair, so truncated Drive content shown to the agent stays well-formed Unicode within its byte budget (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
+  const text = `ab${"\u{1F600}".repeat(10)}`
+  const cut = truncateUtf8(text, 5)
+  assert.isTrue(cut.truncated)
+  assert.equal(cut.text, "ab")
+  const exact = truncateUtf8(text, 6)
+  assert.equal(exact.text, "ab\u{1F600}")
+  const whole = truncateUtf8(text, 42)
+  assert.isFalse(whole.truncated)
+  assert.equal(whole.text, text)
+  for (let cap = 1; cap <= 42; cap += 1) {
+    const out = truncateUtf8(text, cap).text
+    const lastUnit = out.charCodeAt(out.length - 1)
+    assert.isFalse(lastUnit >= 0xd800 && lastUnit <= 0xdbff, `cap ${cap} ends with a lone high surrogate`)
+    assert.isTrue(utf8ByteLength(out) <= cap, `cap ${cap} exceeds its byte budget`)
+  }
+  const label = sanitizeDriveLabel(`x${"\u{1F600}".repeat(10)}`, 4)
+  assert.equal(label, "x\u{1F600}…")
 })
