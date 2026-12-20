@@ -15,6 +15,10 @@ import { localTime } from browser
 
 export type MapsCloud = Pick<CloudClient, "mapsCapabilities" | "mapsPlacesSearch" | "mapsPlaceDetails" | "mapsRoutes" | "mapsViewport" | "mapsTile">
 
+export function boundedMapsViewportZoom(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, Math.min(22, Math.round(value))) : 0
+}
+
 error CloudRequestFailed { cause: unknown }
 
 export interface CloudMapsAccount {
@@ -339,7 +343,7 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
       },
       copyright: effect (view) => {
         const answer = try fenced("ProviderOperation", owner, generation, (client, signal) => client.mapsViewport({
-          zoom: Math.max(0, Math.min(22, Math.round(view.zoom))), north: view.north, south: view.south, east: view.east, west: view.west,
+          zoom: boundedMapsViewportZoom(view.zoom), north: view.north, south: view.south, east: view.east, west: view.west,
         }, { signal }))
         return boundedText(answer.copyright, 500) ? answer.copyright : tiles.attribution
       },

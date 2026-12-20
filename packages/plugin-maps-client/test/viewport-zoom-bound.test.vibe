@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMapsViewportZoom } from "../src/client/cloud-provider.vibe"
+
+it("a NaN viewport zoom falls back to zero", () => {
+  assert.strictEqual(boundedMapsViewportZoom(Number.NaN), 0)
+  assert.strictEqual(boundedMapsViewportZoom(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedMapsViewportZoom(99), 22)
+  assert.strictEqual(boundedMapsViewportZoom(-3), 0)
+  assert.strictEqual(boundedMapsViewportZoom(7.6), 8)
+})
