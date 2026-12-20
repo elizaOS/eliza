@@ -1,0 +1,30 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+import { assert, it } from "@effect/vitest"
+import { readAutomationWord } from "../src/index.vibe"
+
+it("One reader for the automation schedule and status words (spec/workflow/lifecycle.md, \"Story: Hear, run and schedule from chat everything my Workflows list holds\")", () => {
+  for (const [written, word] of [
+    ["CRON", "cron"],
+    [" Cron ", "cron"],
+    ["ONCE", "once"],
+    ["Event", "event"],
+    ["MANUAL", "manual"],
+    ["owner-local", "owner_local"],
+    ["Owner_Local", "owner_local"],
+    ["scheduled", "Scheduled"],
+    ["FIRED", "Fired"],
+    [" acknowledged ", "Acknowledged"],
+  ] as const) {
+    assert.strictEqual(readAutomationWord(written), word, written)
+  }
+  for (const word of ["cron", "once", "event", "manual", "owner_local", "Scheduled", "Fired", "Acknowledged", "crontab", "one-time", "automatic", "owner", "local", "pending", "completed", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readAutomationWord(word), word, word)
+  }
+  assert.strictEqual(readAutomationWord("   "), "")
+  assert.strictEqual(readAutomationWord(undefined), "")
+  assert.strictEqual(readAutomationWord(503), "")
+  assert.strictEqual(readAutomationWord(null), "")
+  assert.notStrictEqual(readAutomationWord("CRON"), readAutomationWord("ONCE"))
+  assert.notStrictEqual(readAutomationWord("manual"), readAutomationWord("event"))
+  assert.notStrictEqual(readAutomationWord("scheduled"), readAutomationWord("fired"))
+})
