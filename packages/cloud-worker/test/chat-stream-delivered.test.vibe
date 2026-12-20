@@ -1,0 +1,13 @@
+// spec/cloud/services/inference.md, "A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported"
+import { assert, it } from "@effect/vitest"
+import { deliveredCharsOf } from "../src/services/chat-stream.vibe"
+
+it.effect("mirrored reasoning aliases count once toward what a hang-up delivered", () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(deliveredCharsOf({ delta: { reasoning: "abcd", reasoning_content: "abcd" } }), 4)
+    assert.strictEqual(deliveredCharsOf({ delta: { content: "hi", reasoning_content: "abcd" } }), 6)
+    assert.strictEqual(deliveredCharsOf({ delta: { content: "hi", reasoning: "abcd" } }), 6)
+    assert.strictEqual(deliveredCharsOf({ delta: { reasoning: "", reasoning_content: "abcd" } }), 4)
+    assert.strictEqual(deliveredCharsOf({ delta: { content: "hi" } }), 2)
+  })
+})
