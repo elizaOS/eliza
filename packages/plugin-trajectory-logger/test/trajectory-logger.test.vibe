@@ -168,3 +168,18 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Complete a step only once so a repeated completion adds no second reward or action record (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-once", source: "chat" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+  service.completeStep(runId, stepId, { actionName: "TODO", success: true }, 1.0)
+  service.completeStep(runId, stepId, { actionName: "TODO_RETRY", success: false }, 5.0)
+  try Effect.try(() => {
+    const captured = service.getTrajectory(runId)
+    assert.strictEqual(captured?.reward, 1.0)
+    assert.strictEqual(captured?.records.filter((record) => record.label === "TODO" || record.label === "TODO_RETRY").length, 1)
+    assert.strictEqual(captured?.steps[0]?.action?.actionName, "TODO")
+    assert.strictEqual(captured?.steps[0]?.action?.success, true)
+  })
+})
