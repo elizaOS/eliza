@@ -564,6 +564,9 @@ export class VideoService extends Service {
   async downloadVideo(source: string, signal?: AbortSignal): Promise<Uint8Array> {
     const url = approvedVideoSource(source)
     if (url !== undefined) {
+      if (supportedVideoPage(url)) {
+        throw new VideoFailure({ reason: "A supported video page is not direct media; pass a direct media URL or local file path." })
+      }
       return this.#runCachedBytes(
         url.href,
         "DownloadOriginal",
@@ -590,6 +593,9 @@ export class VideoService extends Service {
     const localPath = url === undefined ? parseLocalVideoPath(source) : undefined
     if (url === undefined && localPath === undefined) {
       throw new VideoFailure({ reason: "A media source must be an HTTPS URL or local file path." })
+    }
+    if (url !== undefined && supportedVideoPage(url)) {
+      throw new VideoFailure({ reason: "A supported video page is not direct media; pass a direct media URL or local file path." })
     }
     const sourceRef = url !== undefined ? url.href : localPath!
     const limit = requestedDownloadLimit(url !== undefined ? "DirectVideo" : "LocalVideo")
