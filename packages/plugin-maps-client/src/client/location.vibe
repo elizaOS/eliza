@@ -3,6 +3,7 @@ import { maxFixAgeMs } from "../../gen/maps__navigation.effect.vibe"
 import { finishWatch, nextWatch } from "../../gen/maps__navigationService.effect.vibe"
 import { type Coordinate, MapsFailure } from "./contracts.vibe"
 import { reportableWatchFix } from "./navigation-fix.vibe"
+import { readMapsFailureWord } from "./failure-words.vibe"
 
 module browser {
   /** @throws {never} */
@@ -148,7 +149,7 @@ export effect function nativeMapsLocation(bridge: LocationBridge, platform: Loca
         if (!active()) return try removeFixes
         current.removals.push(removeFixes)
         const removeErrors = try bridge.onError((error) => report(new MapsFailure({
-          code: error.code === "PERMISSION_DENIED" ? "permission-denied" : "unavailable",
+          code: readMapsFailureWord(error.code) === "permission-denied" ? "permission-denied" : "unavailable",
           message: "Location is unavailable. Check device location settings or choose an origin manually.",
         })))
         if (!active()) return try removeErrors
