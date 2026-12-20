@@ -19,6 +19,10 @@ import {
 } from "./native.vibe"
 import { parseBoolSetting } from "./types.vibe"
 
+export function boundedTranscriptSnapshotLimit(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 20 : value
+}
+
 export const DISCORD_AUDIO_LANE_TTS = "tts" as const
 export const DISCORD_AUDIO_LANE_MUSIC = "music" as const
 export const DISCORD_AUDIO_LANE_SFX = "sfx" as const
@@ -425,7 +429,7 @@ export class VoiceManager {
 
   getTranscriptSnapshot(guildId: string, channelId: string, limit = 20): readonly VoiceTranscriptEntry[] {
     const list = this.transcripts.get(`${guildId}:${channelId}`) ?? []
-    return list.slice(-Math.max(1, limit))
+    return list.slice(-Math.max(1, boundedTranscriptSnapshotLimit(limit)))
   }
 
   getAudioSink(targetId: string): DiscordVoiceTargetAudioSink | undefined {

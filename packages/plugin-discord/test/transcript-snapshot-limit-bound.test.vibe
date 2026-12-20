@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTranscriptSnapshotLimit } from "../src/voice.vibe"
+
+it("a NaN transcript snapshot limit reads as the default instead of returning every entry", () => {
+  assert.strictEqual(boundedTranscriptSnapshotLimit(Number.NaN), 20)
+  assert.strictEqual(boundedTranscriptSnapshotLimit(undefined), 20)
+  assert.strictEqual(boundedTranscriptSnapshotLimit(5), 5)
+  assert.strictEqual(Array.from({ length: 30 }).slice(-Math.max(1, boundedTranscriptSnapshotLimit(Number.NaN))).length, 20)
+})
