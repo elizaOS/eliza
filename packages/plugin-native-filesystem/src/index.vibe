@@ -6,9 +6,6 @@ export type { DeviceRootFence, FileEffect, FilesystemOperation } from "../gen/na
 import { filesClient } from "@elizaos/os-bridges"
 import type { ElizaFilesPlugin, FileOutcomeRow, FilesSelection, FilesStatus, StorageEntry } from "@elizaos/os-bridges"
 import { deviceFileOutcome, mayUseDeviceFilesystem, type DeviceRootFence, type FileEffect, type FilesystemOperation } from "../gen/nativeFilesystem.effect.vibe"
-import { readFilesWord } from "./status-words.vibe"
-
-export * from "./status-words.vibe"
 
 export interface DeviceRootRequest {
   readonly rootPath: string
@@ -41,28 +38,27 @@ function isSafeChildName(name: string): boolean {
   return name.length > 0 && name !== "." && name !== ".." && !name.includes("/") && !name.includes("\\") && !name.includes("\0")
 }
 
+// Status, access, and outcome words are exact literals only: no shipped
+// producer respells them, so a respelled or unknown word must never be
+// read as the canonical one. Anything that is not an exact status word
+// is uncertain rather than applied, denied, or missing.
 function filesStatusToEffect(status: FilesStatus): FileEffect {
-  return match (readFilesWord(status) as FilesStatus) {
-    when "ready": "FileApplied";
-    when "missing": "FileMissing";
-    when "denied": "FileDenied";
-    when "invalid": "FileDenied";
-    when "unavailable": "FileUnavailable";
-    when "unsupported": "FileUnavailable";
-    when "failed": "FileUncertain";
-    when "changed": "FileUncertain";
-    when "exists": "FileUncertain";
-    when "confirmation-required": "FileUncertain";
-    when "superseded": "FileUncertain";
-  }
+  if (status === "ready") return "FileApplied"
+  if (status === "missing") return "FileMissing"
+  if (status === "denied" || status === "invalid") return "FileDenied"
+  if (status === "unavailable" || status === "unsupported") return "FileUnavailable"
+  return "FileUncertain"
 }
 
 function outcomeRowsToEffect(status: FilesStatus, outcomes: readonly FileOutcomeRow[] | undefined): FileEffect {
-  if (readFilesWord(status) !== "ready") return filesStatusToEffect(status)
+  if (status !== "ready") return filesStatusToEffect(status)
   if (outcomes === undefined || outcomes.length === 0) return "FileApplied"
-  if (outcomes.some((row) => readFilesWord(row.status) === "missing")) return "FileMissing"
-  if (outcomes.some((row) => readFilesWord(row.status) === "invalid")) return "FileDenied"
-  if (outcomes.some((row) => readFilesWord(row.status) === "failed" || readFilesWord(row.status) === "changed" || readFilesWord(row.status) === "unchanged")) return "FileUncertain"
+  if (outcomes.some((row) => row.status === "missing")) return "FileMissing"
+  if (outcomes.some((row) => row.status === "invalid")) return "FileDenied"
+  if (outcomes.some((row) => row.status === "failed" || row.status === "changed" || row.status === "unchanged")) return "FileUncertain"
+  // Only an exact applied outcome word may report FileApplied; a respelled
+  // or unknown row word (Missing, Failed, Moved, ...) stays uncertain.
+  if (outcomes.some((row) => row.status !== "copied" && row.status !== "moved" && row.status !== "trashed" && row.status !== "restored")) return "FileUncertain"
   return "FileApplied"
 }
 
@@ -143,7 +139,7 @@ export effect function readDeviceFile(
     return { outcome: deviceFileOutcome(fence, "DeviceRead", "FileDenied"), selection: undefined }
   }
   const reply = tryPromise(() => device.storageSelect({ path: input.path, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
-  const observed: FileEffect = reply === undefined ? "FileUnavailable" : readFilesWord(reply.status) === "selected" ? "FileApplied" : filesStatusToEffect(reply.status)
+  const observed: FileEffect = reply === undefined ? "FileUnavailable" : reply.status === "selected" ? "FileApplied" : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceRead", observed)
   return {
     outcome,

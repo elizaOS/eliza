@@ -5,78 +5,110 @@ import {
   makeDeviceDirectory,
   moveDeviceFiles,
   readDeviceFile,
-  readFilesWord,
   type ElizaFilesPlugin,
 } from "../src/index.vibe"
 
-it.effect('One reader for the status words device-file replies carry (spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted")', effect () => {
-  for (const [written, word] of [
-    ["Ready", "ready"],
-    ["READY", "ready"],
-    ["Missing", "missing"],
-    ["DENIED", "denied"],
-    ["Invalid", "invalid"],
-    ["UNAVAILABLE", "unavailable"],
-    ["Unsupported", "unsupported"],
-    ["FAILED", "failed"],
-    ["Changed", "changed"],
-    ["EXISTS", "exists"],
-    ["ConfirmationRequired", "confirmation-required"],
-    ["confirmation_required", "confirmation-required"],
-    ["confirmation required", "confirmation-required"],
-    ["Superseded", "superseded"],
-    ["UNCHANGED", "unchanged"],
-    ["Selected", "selected"],
-  ] as const) {
-    assert.strictEqual(readFilesWord(written), word, written)
-  }
-  for (const word of ["ready", "missing", "denied", "invalid", "unavailable", "unsupported", "failed", "changed", "exists", "confirmation-required", "superseded", "unchanged", "selected", "granted", "Granted", "GRANTED", "confirmation", "required", "grant", "select", "sideways", "__proto__", "constructor", ""]) {
-    assert.strictEqual(readFilesWord(word), word, word)
-  }
-  assert.strictEqual(readFilesWord(undefined), "")
-  assert.strictEqual(readFilesWord(503), "")
-  assert.strictEqual(readFilesWord(null), "")
-
+it.effect('Status, access, and outcome words are exact literals only, so a respelled reply never applies or opens the fence (spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted")', effect () => {
   const entry = { path: "/Documents/notes.txt", name: "notes.txt", directory: false, mimeType: "text/plain", size: 42, modified: 1700000000000 }
   const device = (overrides: Record<string, unknown>) => ({
     storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
-    storageList: async () => ({ status: "READY", entries: [entry], truncated: false }),
-    storageSelect: async () => ({ status: "Selected", action: "files", selectionId: "sel-1", name: "notes.txt", mimeType: "text/plain", canRename: true }),
-    storageCreateFolder: async () => ({ status: "ConfirmationRequired" }),
-    storageTransfer: async () => ({ status: "Ready", outcomes: [{ path: "/Documents/notes.txt", status: "Missing" }] }),
+    storageList: async () => ({ status: "ready", entries: [entry], truncated: false }),
+    storageSelect: async () => ({ status: "selected", action: "files", selectionId: "sel-1", name: "notes.txt", mimeType: "text/plain", canRename: true }),
+    storageCreateFolder: async () => ({ status: "ready", path: "/Documents/reports" }),
+    storageTransfer: async () => ({ status: "ready", outcomes: [{ path: "/Documents/notes.txt", status: "moved", to: "/Documents/reports/notes.txt" }] }),
     ...overrides,
   }) as unknown as ElizaFilesPlugin
+  const list = (overrides: Record<string, unknown>) => listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device(overrides))
+  const read = (overrides: Record<string, unknown>) => readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt" }, device(overrides))
+  const create = (overrides: Record<string, unknown>) => makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "reports" }, device(overrides))
+  const move = (overrides: Record<string, unknown>) => moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents/reports" }, device(overrides))
 
-  const listed = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device({}))
-  const read = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt" }, device({}))
-  const created = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "reports" }, device({}))
-  const movedMissing = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents/reports" }, device({}))
-  const movedFailed = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents/reports" }, device({
-    storageTransfer: async () => ({ status: "READY", outcomes: [{ path: "/Documents/notes.txt", status: "Failed" }] }),
-  }))
-  const deniedList = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device({
-    storageList: async () => ({ status: "DENIED" }),
-  }))
-  const unknownAccess = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device({
+  // Exact literals pass, exactly as the shipped bridge sends them.
+  const listed = try list({})
+  const readExact = try read({})
+  const created = try create({})
+  const moved = try move({})
+  const movedMissing = try move({
+    storageTransfer: async () => ({ status: "ready", outcomes: [{ path: "/Documents/notes.txt", status: "missing" }] }),
+  })
+  const movedFailed = try move({
+    storageTransfer: async () => ({ status: "ready", outcomes: [{ path: "/Documents/notes.txt", status: "failed" }] }),
+  })
+  const deniedList = try list({
+    storageList: async () => ({ status: "denied" }),
+  })
+  const confirmation = try create({
+    storageCreateFolder: async () => ({ status: "confirmation-required" }),
+  })
+
+  // Respelled status/access/outcome words do not apply and do not open.
+  const respelledList = try list({
+    storageList: async () => ({ status: "READY", entries: [entry], truncated: false }),
+  })
+  const paddedList = try list({
+    storageList: async () => ({ status: " ready", entries: [entry], truncated: false }),
+  })
+  const respelledDenied = try list({
+    storageList: async () => ({ status: "DENIED", entries: [entry], truncated: false }),
+  })
+  const respelledRead = try read({
+    storageSelect: async () => ({ status: "Selected", action: "files", selectionId: "sel-1", name: "notes.txt", mimeType: "text/plain", canRename: true }),
+  })
+  const respelledCreate = try create({
+    storageCreateFolder: async () => ({ status: "Ready", path: "/Documents/reports" }),
+  })
+  const respelledConfirmation = try create({
+    storageCreateFolder: async () => ({ status: "ConfirmationRequired", path: "/Documents/reports" }),
+  })
+  const respelledMoveStatus = try move({
+    storageTransfer: async () => ({ status: "Ready", outcomes: [{ path: "/Documents/notes.txt", status: "moved", to: "/Documents/reports/notes.txt" }] }),
+  })
+  const respelledMovedRow = try move({
+    storageTransfer: async () => ({ status: "ready", outcomes: [{ path: "/Documents/notes.txt", status: "Moved", to: "/Documents/reports/notes.txt" }] }),
+  })
+  const respelledMissingRow = try move({
+    storageTransfer: async () => ({ status: "ready", outcomes: [{ path: "/Documents/notes.txt", status: "Missing" }] }),
+  })
+  const unknownAccess = try list({
     storageState: async () => ({ status: "ready", access: "sideways", volumes: [] }),
-  }))
-  const respelledAccess = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device({
+  })
+  const respelledAccess = try list({
     storageState: async () => ({ status: "ready", access: "Granted", volumes: [] }),
-  }))
-  const respelledState = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device({
+  })
+  const respelledState = try list({
     storageState: async () => ({ status: "Ready", access: "granted", volumes: [] }),
-  }))
+  })
 
   try Effect.try(() => {
     assert.strictEqual(listed.outcome, "FileApplied")
     assert.strictEqual(listed.entries.length, 1)
-    assert.strictEqual(read.outcome, "FileApplied")
-    assert.strictEqual(created.outcome, "FileUncertain")
-    assert.strictEqual(created.path, undefined)
+    assert.strictEqual(readExact.outcome, "FileApplied")
+    assert.notStrictEqual(readExact.selection, undefined)
+    assert.strictEqual(created.outcome, "FileApplied")
+    assert.strictEqual(created.path, "/Documents/reports")
+    assert.strictEqual(moved.outcome, "FileApplied")
     assert.strictEqual(movedMissing.outcome, "FileMissing")
     assert.strictEqual(movedFailed.outcome, "FileUncertain")
     assert.strictEqual(deniedList.outcome, "FileDenied")
     assert.strictEqual(deniedList.entries.length, 0)
+    assert.strictEqual(confirmation.outcome, "FileUncertain")
+    assert.strictEqual(confirmation.path, undefined)
+
+    assert.strictEqual(respelledList.outcome, "FileUncertain")
+    assert.strictEqual(respelledList.entries.length, 0)
+    assert.strictEqual(paddedList.outcome, "FileUncertain")
+    assert.strictEqual(paddedList.entries.length, 0)
+    assert.strictEqual(respelledDenied.outcome, "FileUncertain")
+    assert.strictEqual(respelledDenied.entries.length, 0)
+    assert.strictEqual(respelledRead.outcome, "FileUncertain")
+    assert.strictEqual(respelledRead.selection, undefined)
+    assert.strictEqual(respelledCreate.outcome, "FileUncertain")
+    assert.strictEqual(respelledCreate.path, undefined)
+    assert.strictEqual(respelledConfirmation.outcome, "FileUncertain")
+    assert.strictEqual(respelledConfirmation.path, undefined)
+    assert.strictEqual(respelledMoveStatus.outcome, "FileUncertain")
+    assert.strictEqual(respelledMovedRow.outcome, "FileUncertain")
+    assert.strictEqual(respelledMissingRow.outcome, "FileUncertain")
     assert.strictEqual(unknownAccess.outcome, "FileDenied")
     assert.strictEqual(unknownAccess.entries.length, 0)
     assert.strictEqual(respelledAccess.outcome, "FileDenied")
