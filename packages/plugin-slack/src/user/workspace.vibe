@@ -337,6 +337,10 @@ function messageUserImage(message: SlackMessageRecord, people: UserDirectory): s
   return person?.view.image ?? botIcon
 }
 
+function countOf(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
+}
+
 function buildMessageView(
   accountId: string,
   channel: string,
@@ -356,9 +360,9 @@ function buildMessageView(
     ts: message.ts, user, userName: messageUserName(message, people),
     ...(userImage === undefined ? {} : { userImage }),
     text: resolveText(fallbackMessageText(message)),
-    ...(message.thread_ts === undefined ? {} : { threadTs: message.thread_ts }), replyCount: message.reply_count ?? 0,
+    ...(message.thread_ts === undefined ? {} : { threadTs: message.thread_ts }), replyCount: countOf(message.reply_count),
     ...(message.latest_reply === undefined ? {} : { latestReply: message.latest_reply }),
-    reactions: (message.reactions ?? []).map((reaction) => ({ name: reaction.name, count: reaction.count, mine: (reaction.users ?? []).includes(owner) })),
+    reactions: (message.reactions ?? []).map((reaction) => ({ name: reaction.name, count: countOf(reaction.count), mine: (reaction.users ?? []).includes(owner) })),
     edited: message.edited !== undefined, own: message.user === owner,
     permalink: slackMessagePermalink(accountId, channel, message.permalink),
     ...(blocks.length === 0 ? {} : { blocks }),
