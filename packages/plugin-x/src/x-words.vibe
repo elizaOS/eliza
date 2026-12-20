@@ -1,0 +1,9 @@
+// spec/x/engagement.md, "Fast read/engage/status subactions route to TEXT_SMALL while generation writes route to TEXT_LARGE"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"
+
+export const X_OP_WORDS = ["post", "reply", "quote", "dm", "engage", "read", "status"] as const
+export const X_ENGAGE_VERB_WORDS = ["like", "unlike", "repost", "unrepost", "delete", "follow"] as const
+export const X_READ_KIND_WORDS = ["timeline", "mentions", "search", "post", "profile", "dms"] as const
+
+export function readXWord(value: unknown, allowed: readonly string[]): string | undefined {
+  return typeof value === "string" && allowed.includes(value) ? value : undefined
+}
