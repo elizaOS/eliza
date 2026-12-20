@@ -3,6 +3,8 @@ import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 
 module jsonb {
+  const MAX_CACHE_VALUE_DEPTH = 1000
+
   /** @throws {Error} */
   export function encodeJsonb(value: unknown): string {
     const ancestors = new Set<object>()
@@ -12,7 +14,7 @@ module jsonb {
       }
       return JSON.stringify(text)
     }
-    const encode = (item: unknown): string => {
+    const encode = (item: unknown, depth: number): string => {
       if (item === null) return "null"
       if (typeof item === "string") return string(item)
       if (typeof item === "boolean") return String(item)
@@ -20,6 +22,9 @@ module jsonb {
         return JSON.stringify(item)
       }
       if (typeof item !== "object") throw new Error("Expected JSON value")
+      if (depth > MAX_CACHE_VALUE_DEPTH) {
+        throw new Error("Cache value nesting exceeds 1000 levels")
+      }
       if (ancestors.has(item)) throw new Error("Cyclic cache value")
       const array = Array.isArray(item)
       const prototype = Object.getPrototypeOf(item)
@@ -48,19 +53,19 @@ module jsonb {
           ) {
             throw new Error("Expected dense JSON array")
           }
-          return `[${keys.map((key) => encode(descriptors[key]?.value)).join(",")}]`
+          return `[${keys.map((key) => encode(descriptors[key]?.value, depth + 1)).join(",")}]`
         }
         return `{${
           keys
             .sort()
-            .map((key) => `${string(key)}:${encode(descriptors[key]?.value)}`)
+            .map((key) => `${string(key)}:${encode(descriptors[key]?.value, depth + 1)}`)
             .join(",")
         }}`
       } finally {
         ancestors.delete(item)
       }
     }
-    return encode(value)
+    return encode(value, 0)
   }
 }
 import { encodeJsonb } from jsonb

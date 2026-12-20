@@ -1,0 +1,59 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"; spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, describe, it } from "@effect/vitest"
+import { encodeCacheCasValueOrThrow } from "../src/database/cache-cas.vibe"
+import { stableJson, UnstableJsonFault } from "../src/runtime/stable-json.vibe"
+
+function faultOf(run: () => unknown): unknown {
+  try {
+    run()
+    return undefined
+  } catch (error) {
+    return error
+  }
+}
+
+describe("stable json and cache encoding refuse lossy values", () => {
+  it("refuses symbol-keyed and named array properties instead of dropping them", () => {
+    const symbolKeyed = { a: 1, [Symbol("extra")]: 2 }
+    const namedArray: unknown[] & { extra?: number } = [1]
+    namedArray.extra = 2
+    assert.instanceOf(faultOf(() => stableJson(symbolKeyed)), UnstableJsonFault)
+    assert.instanceOf(faultOf(() => stableJson(namedArray)), UnstableJsonFault)
+    assert.strictEqual(stableJson({ a: 1 }), "{\"a\":1}")
+    assert.strictEqual(stableJson([1]), "[1]")
+  })
+
+  it("refuses accessor properties without invoking their getters", () => {
+    let calls = 0
+    const record: Record<string, unknown> = {}
+    Object.defineProperty(record, "a", {
+      enumerable: true,
+      get() {
+        calls += 1
+        return 1
+      },
+    })
+    const array: unknown[] = []
+    Object.defineProperty(array, "0", {
+      enumerable: true,
+      get() {
+        calls += 1
+        return 1
+      },
+    })
+    array.length = 1
+    assert.instanceOf(faultOf(() => stableJson(record)), UnstableJsonFault)
+    assert.instanceOf(faultOf(() => stableJson(array)), UnstableJsonFault)
+    assert.strictEqual(calls, 0)
+  })
+
+  it("bounds cache value nesting with a clear refusal instead of a stack overflow", () => {
+    let shallow: unknown = 1
+    for (let index = 0; index < 100; index += 1) shallow = [shallow]
+    assert.isTrue(encodeCacheCasValueOrThrow(shallow).startsWith("[[[["))
+    let deep: unknown = 1
+    for (let index = 0; index < 1100; index += 1) deep = [deep]
+    const fault = faultOf(() => encodeCacheCasValueOrThrow(deep)) as { cause?: unknown } | undefined
+    assert.include(String((fault?.cause as Error | undefined)?.message), "nesting exceeds 1000")
+  })
+})
