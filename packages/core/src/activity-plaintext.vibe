@@ -63,6 +63,10 @@ const DEFAULT_ACTIVITY_MAX_LENGTH = 120
 const DEFAULT_TRAJECTORY_MAX_ITEMS = 6
 const DEFAULT_TRAJECTORY_FIELD_LENGTH = 180
 
+function boundedPlaintextOption(value: number | undefined, fallback: number): number {
+  return value === undefined || Number.isNaN(value) ? fallback : Math.max(0, Math.floor(value))
+}
+
 function readString(value: unknown): string | undefined {
   return typeof value === "string" ? value.trim() : undefined
 }
