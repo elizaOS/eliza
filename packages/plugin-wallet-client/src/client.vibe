@@ -6,6 +6,7 @@ import {
   type WalletAsk, type WalletDecision, type WalletFamilyName, type WalletKeyAddress, type WalletNativeExport,
   type WalletNativeImportFinish, type WalletNativeImportPreview, type WalletOperationPreviewRequest,
 } from "./wire.schema.vibe"
+import { readWalletAnswerWords } from "./words.vibe"
 
 export error WalletClientRefused { status: number; code: "refused" | "unreachable" | "invalid_request"; reason: string }
 export error WalletClientUnreachable { cause: unknown }
@@ -67,15 +68,16 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     }
     const response = (http.execute(req) catch effect (cause) => { throw new WalletClientUnreachable({ cause }) })
     const raw = (response.json catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) })
+    const answer = readWalletAnswerWords(raw)
     if (response.status < 200 || response.status >= 300) {
-      const refusal = Option.getOrUndefined(decodeRefusal(raw))
+      const refusal = Option.getOrUndefined(decodeRefusal(answer))
       throw new WalletClientRefused({
         status: response.status,
         code: refusal?.code ?? "refused",
         reason: refusal?.error ?? `HTTP ${response.status}`,
       })
     }
-    return Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
+    return Schema.decodeUnknownEffect(schema)(answer) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
   }
 
   return {
