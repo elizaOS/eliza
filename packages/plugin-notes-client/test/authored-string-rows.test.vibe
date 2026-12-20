@@ -1,0 +1,41 @@
+// spec/notes/read.md, "Wire and authored content have different boundaries"
+import { assert, it } from "@effect/vitest"
+import { authoredNoteText, noteShareText, projectAuthoredNoteContent } from "../src/format.vibe"
+
+it.effect("the authored projection keeps checklist rows stored as plain strings, at their original indexes", () => effect {
+  const format = { kind: "list", data: { items: ["Milk", { t: "Eggs", done: true }] } } as const
+  try Effect.try(() => {
+    assert.deepStrictEqual(projectAuthoredNoteContent(format as never), {
+      items: [{ index: 0, text: "Milk" }, { index: 1, text: "Eggs", done: true }],
+    })
+    assert.strictEqual(authoredNoteText(format as never), "Milk\nEggs")
+  })
+})
+
+it.effect("the authored projection keeps voice lines and actions stored as plain strings", () => effect {
+  const format = {
+    kind: "voice",
+    data: { lines: ["first line", { t: "second line" }], actions: ["Call Sam"] },
+  } as const
+  try Effect.try(() => {
+    assert.deepStrictEqual(projectAuthoredNoteContent(format as never), {
+      lines: [{ index: 0, text: "first line" }, { index: 1, text: "second line" }],
+      actions: [{ index: 0, text: "Call Sam" }],
+    })
+  })
+})
+
+it.effect("sharing a checklist note includes its plain-string items", () => effect {
+  const note = {
+    id: "n1",
+    title: "Groceries",
+    body: "",
+    color: "yellow",
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    format: { kind: "list", data: { items: ["Milk", { t: "Eggs", done: true }] } },
+  } as const
+  try Effect.try(() => {
+    assert.strictEqual(noteShareText(note as never).text, "Groceries\n\n[ ] Milk\n[x] Eggs")
+  })
+})
