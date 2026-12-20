@@ -1,4 +1,7 @@
 /** Fixed isolated-world renderer. Call only from the trusted browser task host. */
+export function guidanceTextWritten(value) {
+  return typeof value === "string" && value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff\u2800\u3164]/g, "").trim().length > 0;
+}
 export function pageGuidance(request, hostOptions = undefined) {
   const key = "__elizaPageGuidanceV1";
   const previous = globalThis[key];
@@ -70,18 +73,15 @@ export function pageGuidance(request, hostOptions = undefined) {
     typeof request.id !== "string" ||
     !request.id ||
     request.id.length > 256 ||
-    typeof request.text !== "string" ||
-    !request.text.trim() ||
+    !guidanceTextWritten(request.text) ||
     request.text.length > 600 ||
     (request.detail !== undefined &&
-      (typeof request.detail !== "string" ||
-        !request.detail.trim() ||
+      (!guidanceTextWritten(request.detail) ||
         request.detail.length > 300)) ||
     (request.tone !== undefined &&
       !["instruction", "active", "offer", "success"].includes(request.tone)) ||
     (request.assistantName !== undefined &&
-      (typeof request.assistantName !== "string" ||
-        !request.assistantName.trim() ||
+      (!guidanceTextWritten(request.assistantName) ||
         request.assistantName.length > 32)) ||
     !Array.isArray(answers) ||
     answers.length > 5 ||
@@ -89,7 +89,7 @@ export function pageGuidance(request, hostOptions = undefined) {
       (answer) =>
         !answer ||
         typeof answer.id !== "string" ||
-        typeof answer.text !== "string" ||
+        !guidanceTextWritten(answer.text) ||
         !["card", "primary", "secondary"].includes(answer.kind) ||
         (answer.tag !== undefined && typeof answer.tag !== "string"),
     ) ||
