@@ -250,7 +250,7 @@ function fromBox(frame: Record<string, unknown>): FromBox {
     case "out": case "err": if (typeof frame.data === "string") return { t: frame.t, data: frame.data }; break;
     case "port": if (Number.isInteger(frame.port) && typeof frame.open === "boolean") return { t: "port", port: frame.port as number, open: frame.open }; break;
     case "synced": if (isSha(frame.state)) return { t: "synced", state: frame.state }; break;
-    case "stay-on": if ((frame.by === "self" || frame.by === "laptop") && typeof frame.why === "string") return { t: "stay-on", by: frame.by, why: frame.why }; break;
+    case "stay-on": if (typeof frame.why === "string" && ((frame.by === "self" && frame.why === "") || (frame.by === "laptop" && frame.why !== ""))) return { t: "stay-on", by: frame.by, why: frame.why }; break;
     case "result": if (isSha(frame.base) && isSha(frame.result) && typeof frame.ref === "string") return { t: "result", base: frame.base, result: frame.result, ref: frame.ref }; break;
     case "exit": if (isRecord(frame.record) && Number.isInteger(frame.record.exitCode)) return frame as unknown as FromBox; break;
     case "fatal": if (typeof frame.message === "string") return { t: "fatal", message: frame.message }; break;
