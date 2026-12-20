@@ -1,5 +1,6 @@
 // spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"; spec/knowledge/index.md, "Ownership is required for changes to a document or its audience"
 import type { DocumentScope } from "../gen/knowledge.effect.vibe"
+import { readKnowledgeFlag, readKnowledgeWord } from "./knowledge-words.vibe"
 import type { KnowledgeService } from "./service.vibe"
 
 export type KnowledgeRouteService = Pick<
@@ -88,7 +89,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       method: "GET",
       path: `${base}/documents`,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
-        const indexedOnly = input.query.get("indexedOnly") === "true"
+        const indexedOnly = readKnowledgeFlag(input.query.get("indexedOnly"))
         const documents = await service.listDocuments(viewer, indexedOnly)
         return { status: 200, body: { documents } }
       }),
@@ -116,7 +117,10 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       path: `${base}/documents`,
       maxBodyBytes: 1_048_576,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
-        const parsed = decodeIngest(input.body)
+        const ingestBody = typeof input.body === "object" && input.body !== null && !Array.isArray(input.body) && typeof (input.body as { scope?: unknown }).scope === "string"
+          ? { ...input.body, scope: readKnowledgeWord((input.body as { scope: string }).scope) }
+          : input.body
+        const parsed = decodeIngest(ingestBody)
         if (Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_BODY", "Invalid document ingestion payload.")
         const body = parsed.value
         const scope: DocumentScope = body.scope ?? "OwnerDocument"
@@ -176,7 +180,10 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       maxBodyBytes: 16_384,
       handler: (input) => withService(input.principalId, async (service, viewer) => {
         const docId = (input.parameters.get("docId") ?? "").trim()
-        const parsed = decodeShare(input.body)
+        const shareBody = typeof input.body === "object" && input.body !== null && !Array.isArray(input.body) && typeof (input.body as { scope?: unknown }).scope === "string"
+          ? { ...input.body, scope: readKnowledgeWord((input.body as { scope: string }).scope) }
+          : input.body
+        const parsed = decodeShare(shareBody)
         if (docId === "" || Option.isNone(parsed)) return refused(400, "KNOWLEDGE_INVALID_SHARE", "Invalid share request.")
         const updated = await service.shareDocument(viewer, docId, parsed.value.scope, parsed.value.audience ?? []).catch(() => undefined)
         if (updated === undefined) return refused(403, "KNOWLEDGE_SHARE_REFUSED", "Share update was refused.")

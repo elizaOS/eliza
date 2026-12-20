@@ -1,0 +1,99 @@
+// spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"; spec/knowledge/index.md, "Ownership is required for changes to a document or its audience"
+import { assert, it } from "@effect/vitest"
+import { knowledgeRoutes, type KnowledgeRouteService } from "../src/index.vibe"
+import { readKnowledgeFlag, readKnowledgeWord } from "../src/knowledge-words.vibe"
+
+it.effect('One reader for the scope and indexedOnly words knowledge is driven by (spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document\'s removal state")', effect () => {
+  for (const [written, word] of [
+    ["OWNER", "OwnerDocument"],
+    ["OWNER-DOCUMENT", "OwnerDocument"],
+    ["OWNER_SCOPE", "OwnerDocument"],
+    ["OwnerScope", "OwnerDocument"],
+    ["ownerDocument", "OwnerDocument"],
+    ["ownerscope", "OwnerDocument"],
+    ["SHARED", "SharedDocument"],
+    ["SHARED-DOCUMENT", "SharedDocument"],
+    ["shared_scope", "SharedDocument"],
+    ["SharedScope", "SharedDocument"],
+    ["sharedDocument", "SharedDocument"],
+    ["PUBLIC", "PublicDocument"],
+    ["PUBLIC_DOCUMENT", "PublicDocument"],
+    ["public-scope", "PublicDocument"],
+    ["Public Scope", "PublicDocument"],
+    ["publicscope", "PublicDocument"],
+    ["TRUE", "true"],
+    ["Yes", "true"],
+    ["on", "true"],
+    ["1", "true"],
+    ["FALSE", "false"],
+    ["No", "false"],
+    ["off", "false"],
+    ["0", "false"],
+  ] as const) assert.strictEqual(readKnowledgeWord(written), word)
+  for (const word of ["OwnerDocument", "SharedDocument", "PublicDocument", "true", "false"]) assert.strictEqual(readKnowledgeWord(word), word)
+  assert.strictEqual(readKnowledgeWord("  OwnerDocument  "), "OwnerDocument")
+  assert.strictEqual(readKnowledgeWord("  everyone  "), "everyone")
+  assert.strictEqual(readKnowledgeWord(""), "")
+  assert.strictEqual(readKnowledgeFlag("TRUE"), true)
+  assert.strictEqual(readKnowledgeFlag(" true "), true)
+  assert.strictEqual(readKnowledgeFlag("maybe"), false)
+  assert.strictEqual(readKnowledgeFlag(undefined), false)
+
+  const seen: { scope?: string; indexedOnly?: boolean } = {}
+  const service = {
+    listDocuments: async (_viewer: string, indexedOnly: boolean) => {
+      seen.indexedOnly = indexedOnly
+      return []
+    },
+    readDocument: async () => undefined,
+    ingestDocument: async (params: { scope?: string }) => {
+      seen.scope = params.scope
+      return { docId: "doc-1", doc: { docId: "doc-1" }, chunks: [{}], lifecycle: { revision: 1 }, indexed: {} }
+    },
+    searchDocuments: async () => [],
+    pinDocument: async () => undefined,
+    shareDocument: async (_actor: string, _docId: string, scope: string) => {
+      seen.scope = scope
+      return { docId: "doc-1", doc: { docId: "doc-1", documentScope: scope }, lifecycle: { revision: 2 } }
+    },
+    removeDocument: async () => undefined,
+  } as unknown as KnowledgeRouteService
+  const routes = knowledgeRoutes(async () => service)
+  const listRoute = routes.find((route) => route.method === "GET" && route.path === "/api/knowledge/documents")
+  const ingestRoute = routes.find((route) => route.method === "POST" && route.path === "/api/knowledge/documents")
+  const shareRoute = routes.find((route) => route.method === "PATCH" && route.path === "/api/knowledge/documents/{docId}/share")
+  assert.notStrictEqual(listRoute, undefined)
+  assert.notStrictEqual(ingestRoute, undefined)
+  assert.notStrictEqual(shareRoute, undefined)
+
+  const listed = try promise(() => listRoute!.handler({ principalId: "owner-1", parameters: new Map(), query: new Map([["indexedOnly", "TRUE"]]), body: undefined }))
+  const ingested = try promise(() => ingestRoute!.handler({
+    principalId: "owner-1",
+    parameters: new Map(),
+    query: new Map(),
+    body: { docId: "doc-1", title: "Guide", content: "Indexed words.", scope: "owner_scope" },
+  }))
+  const ingestedScope = seen.scope
+  const shared = try promise(() => shareRoute!.handler({
+    principalId: "owner-1",
+    parameters: new Map([["docId", "doc-1"]]),
+    query: new Map(),
+    body: { scope: "public-scope", audience: [] },
+  }))
+  const sharedScope = seen.scope
+  const refused = try promise(() => ingestRoute!.handler({
+    principalId: "owner-1",
+    parameters: new Map(),
+    query: new Map(),
+    body: { docId: "doc-2", title: "Guide", content: "Indexed words.", scope: "everyone" },
+  }))
+  try Effect.try(() => {
+    assert.strictEqual(listed.status, 200)
+    assert.strictEqual(seen.indexedOnly, true)
+    assert.strictEqual(ingested.status, 201)
+    assert.strictEqual(ingestedScope, "OwnerDocument")
+    assert.strictEqual(shared.status, 200)
+    assert.strictEqual(sharedScope, "PublicDocument")
+    assert.strictEqual(refused.status, 400)
+  })
+})
