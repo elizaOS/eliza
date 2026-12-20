@@ -972,6 +972,8 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
         },
         "malformed research": { id: "resp_bad", status: "completed", output: "not-an-array" },
         "queued research": { id: "resp_queued", status: "queued", output: null },
+        "incomplete research": { id: "resp_incomplete", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output_text: "Partial synthesis.", output: [] },
+        "cancelled research": { id: "resp_cancelled", status: "cancelled", output_text: "Partial synthesis.", output: [] },
       }
       const requested = req.json?.input
       if (typeof requested === "string" && requested in replies) {
