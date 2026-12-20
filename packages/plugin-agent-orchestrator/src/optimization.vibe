@@ -205,7 +205,7 @@ export function buildCacheStableOrchestratorPrefix(options?: {
   readonly enabledAdapters?: readonly string[]
   readonly fastEvalEnabled?: boolean
 }): string {
-  const adapters = [...(options?.enabledAdapters ?? ORDERED_ADAPTER_IDS)].sort().join(",")
+  const adapters = [...new Set((options?.enabledAdapters ?? ORDERED_ADAPTER_IDS).map((adapter) => adapter.trim()).filter((adapter) => adapter !== ""))].sort().join(",")
   const fastEval = options?.fastEvalEnabled ? "cerebras-fast|text-small" : "text-small"
   return [
     "# Agent Orchestrator Policy",
