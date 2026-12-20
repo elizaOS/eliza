@@ -118,14 +118,35 @@ export function readDriveWord(value: unknown): string {
   return driveWords.get(folded) ?? trimmed
 }
 
+const driveOpaqueKeys: ReadonlySet<string> = new Set([
+  "properties",
+  "appProperties",
+  "document",
+  "spreadsheet",
+  "presentation",
+  "exportLinks",
+  "exportFormats",
+  "importFormats",
+  "values",
+])
+
+const driveBatchIdKeys: ReadonlySet<string> = new Set([
+  "documentId",
+  "spreadsheetId",
+  "presentationId",
+])
+
 export function readDriveWords(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => readDriveWords(item))
   if (typeof value !== "object" || value === null) return value
+  const batch = Object.keys(value).some((key) => driveBatchIdKeys.has(key))
   const read: Record<string, unknown> = {}
   for (const [key, item] of Object.entries(value)) {
-    read[key] = driveWordKeys.has(key) && typeof item === "string"
-      ? readDriveWord(item)
-      : readDriveWords(item)
+    read[key] = driveOpaqueKeys.has(key) || (batch && key === "replies")
+      ? item
+      : driveWordKeys.has(key) && typeof item === "string"
+        ? readDriveWord(item)
+        : readDriveWords(item)
   }
   return read
 }

@@ -83,6 +83,48 @@ it.effect('One reader for the words a Drive answer and request carry (spec/drive
     list: { corpora: "allDrives", orderBy: "folder,modifiedTime desc" },
   })
 
+  assert.deepStrictEqual(readDriveWords({
+    permission: { type: "USER", role: "WRITER" },
+    file: {
+      mimeType: "TEXT/PLAIN",
+      properties: { type: "USER", action: "accept", nested: { role: "WRITER" } },
+      appProperties: { type: "USER", mimeType: "APPLICATION/PDF" },
+      exportLinks: { type: "USER", "APPLICATION/PDF": "https://example.com/export" },
+    },
+    about: {
+      exportFormats: { type: ["USER"] },
+      importFormats: { action: ["accept"] },
+    },
+    document: { title: "USER", body: { type: "USER", action: "accept" }, properties: { role: "WRITER" } },
+    spreadsheet: { properties: { title: "ROWS" }, sheets: [{ properties: { title: "accept" } }], values: [[{ type: "USER" }]] },
+    presentation: { title: "accept", slides: [{ slideProperties: { type: "USER" } }] },
+    sheet: { majorDimension: "columns", values: [["USER", { action: "accept" }]] },
+    docBatch: { documentId: "doc_1", replies: [{ type: "USER", action: "accept" }] },
+    sheetBatch: { spreadsheetId: "sheet_1", replies: [{ role: "WRITER" }] },
+    slideBatch: { presentationId: "deck_1", replies: [{ mimeType: "APPLICATION/PDF" }] },
+    comment: { id: "comment_1", content: "USER", replies: [{ id: "reply_1", content: "accept", action: "RESOLVE" }] },
+  }), {
+    permission: { type: "user", role: "writer" },
+    file: {
+      mimeType: "text/plain",
+      properties: { type: "USER", action: "accept", nested: { role: "WRITER" } },
+      appProperties: { type: "USER", mimeType: "APPLICATION/PDF" },
+      exportLinks: { type: "USER", "APPLICATION/PDF": "https://example.com/export" },
+    },
+    about: {
+      exportFormats: { type: ["USER"] },
+      importFormats: { action: ["accept"] },
+    },
+    document: { title: "USER", body: { type: "USER", action: "accept" }, properties: { role: "WRITER" } },
+    spreadsheet: { properties: { title: "ROWS" }, sheets: [{ properties: { title: "accept" } }], values: [[{ type: "USER" }]] },
+    presentation: { title: "accept", slides: [{ slideProperties: { type: "USER" } }] },
+    sheet: { majorDimension: "COLUMNS", values: [["USER", { action: "accept" }]] },
+    docBatch: { documentId: "doc_1", replies: [{ type: "USER", action: "accept" }] },
+    sheetBatch: { spreadsheetId: "sheet_1", replies: [{ role: "WRITER" }] },
+    slideBatch: { presentationId: "deck_1", replies: [{ mimeType: "APPLICATION/PDF" }] },
+    comment: { id: "comment_1", content: "USER", replies: [{ id: "reply_1", content: "accept", action: "resolve" }] },
+  })
+
   const rawPermission = { id: "perm_1", type: "USER", role: "WRITER", emailAddress: "owner@example.com" }
   assert.isTrue(Option.isNone(Schema.decodeUnknownOption(DrivePermissionWire)(rawPermission)))
   assert.isTrue(Option.isSome(Schema.decodeUnknownOption(DrivePermissionWire)(readDriveWords(rawPermission))))
@@ -94,7 +136,7 @@ it.effect('One reader for the words a Drive answer and request carry (spec/drive
       const method = options.method ?? "GET"
       calls.push({ method, path, ...(options.body === undefined ? {} : { body: options.body }) })
       if (path.startsWith("/api/v1/eliza/google/drive/files?")) {
-        return { files: [{ id: "file_123", name: "ROWS", mimeType: "APPLICATION/VND.GOOGLE-APPS.DOCUMENT" }], nextPageToken: null, incompleteSearch: false }
+        return { files: [{ id: "file_123", name: "ROWS", mimeType: "APPLICATION/VND.GOOGLE-APPS.DOCUMENT", exportLinks: { type: "USER" } }], nextPageToken: null, incompleteSearch: false }
       }
       if (path === "/api/v1/eliza/google/drive/files/file_123/permissions" && method === "POST") {
         return { permission: rawPermission }
@@ -103,6 +145,12 @@ it.effect('One reader for the words a Drive answer and request carry (spec/drive
       if (path.includes("/sheets/sheet_1/values/update")) return { spreadsheetId: "sheet_1", updatedRange: "Sheet1!A1", updatedRows: 1, updatedColumns: 1, updatedCells: 1 }
       if (path.includes("/sheets/sheet_1/values/append")) return { spreadsheetId: "sheet_1", tableRange: "Sheet1!A1", updates: { spreadsheetId: "sheet_1", updatedRange: "Sheet1!A2", updatedRows: 1, updatedColumns: 1, updatedCells: 1 } }
       if (path.includes("/sheets/sheet_1/values")) return { spreadsheetId: "sheet_1", valueRanges: [{ range: "Sheet1!A1:B2", majorDimension: "columns", values: [["Item", "Cost"]] }] }
+      if (path.startsWith("/api/v1/eliza/google/drive/docs/")) {
+        return { document: { documentId: "doc_1", title: "USER", body: { type: "USER", action: "accept" }, properties: { role: "WRITER" } } }
+      }
+      if (path.includes("/comments?")) {
+        return { comments: [{ id: "comment_1", content: "USER", replies: [{ id: "reply_1", content: "accept", action: "RESOLVE" }] }], nextPageToken: null }
+      }
       if (path.includes("/thumbnail")) return { fileId: "deck_1", pageObjectId: "page_1", size: 123, mimeType: "IMAGE/PNG", width: 640, height: 360, dataBase64: "AAAA", sha256: "a".repeat(64), issuedAt: 1, expiresAt: 2 }
       return { ok: true }
     },
@@ -112,6 +160,7 @@ it.effect('One reader for the words a Drive answer and request carry (spec/drive
   const listed = try client.listFiles({ corpora: "ALL_DRIVES", orderBy: "FOLDER_MODIFIED_TIME_DESC", mimeType: "APPLICATION/PDF" } as unknown as DriveListFilter)
   assert.strictEqual(listed.files[0]?.mimeType, "application/vnd.google-apps.document")
   assert.strictEqual(listed.files[0]?.name, "ROWS")
+  assert.deepStrictEqual(listed.files[0]?.exportLinks, { type: "USER" })
   assert.include(calls[0]?.path ?? "", "corpora=allDrives")
   assert.include(calls[0]?.path ?? "", "orderBy=folder%2CmodifiedTime+desc")
   assert.include(calls[0]?.path ?? "", "mimeType=application%2Fpdf")
@@ -155,6 +204,15 @@ it.effect('One reader for the words a Drive answer and request carry (spec/drive
   assert.deepStrictEqual(calls.find((c) => c.path.includes("/values/append"))?.body, {
     side: "owner", range: "Sheet1!A1", values: [["ACCEPT"]], valueInputOption: "RAW", insertDataOption: "INSERT_ROWS",
   })
+
+  const doc = try client.getDoc("doc_1")
+  assert.strictEqual(doc.title, "USER")
+  assert.deepStrictEqual(doc.raw, { documentId: "doc_1", title: "USER", body: { type: "USER", action: "accept" }, properties: { role: "WRITER" } })
+
+  const comments = try client.listComments("file_123")
+  assert.strictEqual(comments.comments[0]?.content, "USER")
+  assert.strictEqual(comments.comments[0]?.replies[0]?.content, "accept")
+  assert.strictEqual(comments.comments[0]?.replies[0]?.action, "resolve")
 
   const thumbnail = try client.getSlideThumbnail("deck_1", "page_1", "large" as unknown as "LARGE")
   assert.strictEqual(thumbnail.mimeType, "image/png")
