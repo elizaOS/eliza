@@ -7,3 +7,13 @@ it("NaN lease bounds fall back to the defaults instead of a stale lease and an e
   assert.strictEqual(boundedLeaseBound(undefined, 2000), 2000)
   assert.strictEqual(boundedLeaseBound(HELD_FOR_THE_RUN, 30 * 60 * 1000), HELD_FOR_THE_RUN)
 })
+
+it("explicit zero lease bounds are kept, not replaced by the defaults", () => {
+  // waitMs: 0 must fail immediately on a contended claim, not wait 10 minutes.
+  assert.strictEqual(boundedLeaseBound(0, 10 * 60 * 1000), 0)
+  // ttlMs: 0 writes an immediately-stale lease, not a 30-minute hold.
+  assert.strictEqual(boundedLeaseBound(0, 30 * 60 * 1000), 0)
+  // pollMs: 0 retries without sleeping, not after 2s.
+  assert.strictEqual(boundedLeaseBound(0, 2000), 0)
+  assert.strictEqual(boundedLeaseBound(-1, 2000), 2000)
+})

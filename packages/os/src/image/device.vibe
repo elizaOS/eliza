@@ -312,8 +312,12 @@ const LEASE_TTL_MS = 30 * 60 * 1000
 const LEASE_WAIT_MS = 10 * 60 * 1000
 const LEASE_POLL_MS = 2000
 
+// Zero is a real setting for every lease bound: waitMs 0 fails immediately on a
+// contended claim, ttlMs 0 writes an immediately-stale lease, and pollMs 0
+// retries without sleeping. Only non-finite or negative values (which had no
+// usable meaning) fall back to the default.
 export function boundedLeaseBound(value: number | undefined, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback
 }
 
 const UNPARSABLE_GRACE_MS = 60 * 1000
