@@ -134,15 +134,22 @@ export interface TelegramUserApi {
 }
 
 export function troubleOf(cause: unknown): TelegramTrouble {
+  const waitSeconds = (value: unknown): number =>
+    typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
   if (typeof cause === "object" && cause !== null && "text" in cause && typeof cause.text === "string") {
-    const seconds = "seconds" in cause && typeof cause.seconds === "number" ? cause.seconds : 0
-    const flood = /^FLOOD_WAIT_(\d+)$/.exec(cause.text)
-    if (flood !== null) return { code: "FLOOD_WAIT", seconds: Number(flood[1]) }
-    if (cause.text === "FLOOD_WAIT_%d") return { code: "FLOOD_WAIT", seconds }
-    if (cause.text === "TIMEOUT") return { code: "UNREACHABLE", seconds: 0 }
-    return { code: cause.text, seconds: 0 }
+    const text = cause.text.trim()
+    const flood = /^FLOOD_WAIT_(\d+)$/.exec(text)
+    if (flood !== null) {
+      const parsed = Number(flood[1])
+      return { code: "FLOOD_WAIT", seconds: Number.isSafeInteger(parsed) ? parsed : Number.MAX_SAFE_INTEGER }
+    }
+    if (text === "FLOOD_WAIT_%d") return { code: "FLOOD_WAIT", seconds: waitSeconds("seconds" in cause ? cause.seconds : undefined) }
+    if (text === "TIMEOUT" || text === "") return { code: "UNREACHABLE", seconds: 0 }
+    return { code: text, seconds: 0 }
   }
-  if (typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "string") return { code: cause.code, seconds: 0 }
+  if (typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "string" && cause.code.trim() !== "") {
+    return { code: cause.code.trim(), seconds: 0 }
+  }
   return { code: "UNREACHABLE", seconds: 0 }
 }
 
