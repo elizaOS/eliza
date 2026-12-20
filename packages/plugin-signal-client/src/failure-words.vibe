@@ -1,0 +1,43 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"
+//
+// One reader for the failure words the Signal client classifies
+// by: the SIGNAL_SIGNED_OUT / SIGNAL_REFUSED refusal codes the
+// account service answers with, the SignalAccountUnreachable /
+// SignalAccountRefused / SignalAccountInvalid failure tags, and
+// the delivered / not-delivered / unknown change outcomes. Each
+// site read those words exactly as written, so a refusal whose
+// code was spelled "signal-signed-out", "SignalSignedOut" or
+// " SIGNAL SIGNED OUT " reached the classifier under a name it
+// does not know and read as a plain unreachable account instead
+// of the revoked one it named, and the rows a revoked account
+// must clear stayed on screen. Those words are now read once,
+// here, folded for case, camel-case humps, padding and
+// separators before any comparison. Only a spelling of a word
+// the client already knows reads as that word: an unknown code
+// or outcome is returned trimmed but otherwise exactly as
+// written, no synonym is widened in, and the HTTP status and
+// message travelling with the words stay exact.
+
+const signalFailureWords: ReadonlyMap<string, string> = new Map([
+  ["signal_signed_out", "SIGNAL_SIGNED_OUT"],
+  ["signal_refused", "SIGNAL_REFUSED"],
+  ["signal_account_unreachable", "SignalAccountUnreachable"],
+  ["signal_account_refused", "SignalAccountRefused"],
+  ["signal_account_invalid", "SignalAccountInvalid"],
+  ["delivered", "delivered"],
+  ["not_delivered", "not-delivered"],
+  ["unknown", "unknown"],
+])
+
+export function readSignalFailureWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return signalFailureWords.get(folded) ?? trimmed
+}
