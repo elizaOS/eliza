@@ -109,6 +109,11 @@ export function createTypeSafeJevAdapter(options: TypeSafeJevAdapterOptions): De
       assets = Object.create(null) as Record<string, { readonly type: "image"; readonly format: "png" | "jpg"; readonly data_base64: string }>
       const missingRefs: string[] = []
       const existingRefs = new Set<string>()
+      const callerRefs = new Set<string>()
+      for (const img of encodedImages) {
+        const callerRef = img.refId?.trim()
+        if (callerRef && callerRef.length > 0) callerRefs.add(callerRef)
+      }
       for (let idx = 0; idx < encodedImages.length; idx++) {
         const img = encodedImages[idx]!
         if (img.mediaType === "image/webp") {
@@ -122,7 +127,14 @@ export function createTypeSafeJevAdapter(options: TypeSafeJevAdapterOptions): De
         }
         const format: "png" | "jpg" = img.mediaType === "image/png" ? "png" : "jpg"
         const rawRef = img.refId?.trim()
-        const refId = rawRef && rawRef.length > 0 ? rawRef : `eliza-decision-img-${idx}`
+        let refId = rawRef && rawRef.length > 0 ? rawRef : `eliza-decision-img-${idx}`
+        if (!rawRef || rawRef.length === 0) {
+          let suffix = 2
+          while (existingRefs.has(refId) || callerRefs.has(refId)) {
+            refId = `eliza-decision-img-${idx}-${suffix}`
+            suffix += 1
+          }
+        }
         if (existingRefs.has(refId)) {
           throw new DecisionModelFailed({
             provider: TYPESAFE_DECISION_PROVIDER,
