@@ -400,6 +400,18 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       assert.equal(slack.messages("CGENERAL").filter((message) => message.text === "posted though unanswered").length, 1)
 
       slack.loseNextAnswerOf("chat.postMessage")
+      const buriedReadBack = slack.holdNextReplyOf("conversations.history", "CGENERAL")
+      const buriedSend = run(agent.send("T1", { channel: "CGENERAL", text: "buried though posted" }))
+      try {
+        await buriedReadBack.started
+        for (let index = 0; index < 51; index++) slack.post("UBOB", "CGENERAL", `later channel note ${index}`)
+      } finally {
+        buriedReadBack.finish()
+      }
+      assert.equal((await buriedSend).kind, "sent")
+      assert.equal(slack.messages("CGENERAL").filter((message) => message.text === "buried though posted").length, 1)
+
+      slack.loseNextAnswerOf("chat.postMessage")
       assert.equal((await run(agent.send("T1", { channel: "CDESIGN", text: "Q3 & Q4 look good" }))).kind, "sent")
       assert.equal(slack.messages("CDESIGN").filter((message) => message.text === "Q3 & Q4 look good").length, 1)
 
