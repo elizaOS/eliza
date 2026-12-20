@@ -43,10 +43,12 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpParseEnvText("\u034F"), undefined)
 })
 
-it("interior blank-rendering env values do not parse", () => {
-  assert.strictEqual(mcpParseEnvValue("tok\u200ben"), false)
-  assert.strictEqual(mcpParseEnvValue("tok\uFEFFen"), false)
-  assert.strictEqual(mcpParseEnvValue("tok\u00ADen"), false)
+it("only blank-only env values do not parse", () => {
+  assert.strictEqual(mcpParseEnvValue("\u200b"), false)
+  assert.strictEqual(mcpParseEnvValue("tok\u200ben"), true)
+  assert.strictEqual(mcpParseEnvValue("-----BEGIN KEY-----\nabc\n-----END KEY-----\n"), true)
+  assert.strictEqual(mcpParseEnvValue("a\tb"), true)
+  assert.strictEqual(mcpParseEnvValue("password "), true)
   assert.strictEqual(mcpParseEnvValue("token-1"), true)
   assert.strictEqual(mcpParseEnvValue(""), true)
   assert.strictEqual(mcpParseEnvValue("e\u0301"), true)
@@ -55,7 +57,8 @@ it("interior blank-rendering env values do not parse", () => {
 })
 
 it("parsed server env drops blank entries and keeps exact ones", () => {
-  const parsed = parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", env: { KEEP: "token", EMPTY: "", BLANK: "\u200b", INNER: "tok\u200ben", "\u200b": "x" } } })
+  const pem = "-----BEGIN KEY-----\nabc\ndef\n-----END KEY-----\n"
+  const parsed = parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", env: { KEEP: "token", EMPTY: "", BLANK: "\u200b", PEM: pem, TABBED: "a\tb", PADDED: "password ", "\u200b": "x" } } })
   const config = parsed.srv as { env: Record<string, string> }
-  assert.deepStrictEqual(config.env, { KEEP: "token", EMPTY: "" })
+  assert.deepStrictEqual(config.env, { KEEP: "token", EMPTY: "", PEM: pem, TABBED: "a\tb", PADDED: "password " })
 })
