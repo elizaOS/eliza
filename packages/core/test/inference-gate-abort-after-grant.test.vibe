@@ -1,0 +1,63 @@
+// spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"
+import { assert, describe, it } from "@effect/vitest"
+import { InferencePriorityGate } from "../src/utils/inference-priority-gate.vibe"
+
+describe("InferencePriorityGate abort after grant", () => {
+  it("does not start work whose signal aborted as the lane was granted", async () => {
+    const controller = new AbortController()
+    let armAbort = false
+    const gate = new InferencePriorityGate({
+      now: () => {
+        if (armAbort) {
+          armAbort = false
+          controller.abort()
+        }
+        return 1_000
+      },
+    })
+    let releaseHolder: (() => void) | undefined
+    const holder = gate.runExclusive({ priority: "interactive", label: "holder" }, () => new Promise<void>((resolve) => {
+      releaseHolder = resolve
+    }))
+    let started = false
+    const waiter = gate.runExclusive(
+      { priority: "background", label: "waiter", signal: controller.signal },
+      async () => {
+        started = true
+      },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    armAbort = true
+    releaseHolder?.()
+    await holder
+    let rejected = false
+    try {
+      await waiter
+    } catch {
+      rejected = true
+    }
+    assert.isTrue(rejected)
+    assert.isFalse(started)
+    assert.isFalse(gate.snapshot().held)
+  })
+
+  it("does not expire a background waiter on a NaN wait budget", async () => {
+    const gate = new InferencePriorityGate()
+    let releaseHolder: (() => void) | undefined
+    const holder = gate.runExclusive({ priority: "interactive", label: "holder" }, () => new Promise<void>((resolve) => {
+      releaseHolder = resolve
+    }))
+    let started = false
+    const waiter = gate.runExclusive(
+      { priority: "background", label: "waiter", waitMs: Number.NaN },
+      async () => {
+        started = true
+      },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    releaseHolder?.()
+    await holder
+    await waiter
+    assert.isTrue(started)
+  })
+})
