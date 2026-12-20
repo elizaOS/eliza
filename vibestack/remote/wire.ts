@@ -134,7 +134,12 @@ export interface Numbered<F> { readonly n: number; readonly frame: F }
 /** How often a linked client acknowledges; also its keepalive. */
 export const PING_MS = 15_000;
 /** A job no client confirmed within this long is dropped: nothing of the user's ran for it. */
-export const LEASE_MS = Number(process.env.VS_LEASE_MS ?? 240_000);
+/** The lease a setting names, or the default: a blank, unreadable, or non-positive one names no wait at all. */
+export function leaseMs(value: string | undefined = process.env.VS_LEASE_MS): number {
+  const parsed = Number(value?.trim());
+  return value?.trim() && Number.isFinite(parsed) && parsed > 0 ? parsed : 240_000;
+}
+export const LEASE_MS = leaseMs();
 
 export type Phase = "seeding" | "worktree" | "setup" | "provision" | "start" | "waiting";
 
