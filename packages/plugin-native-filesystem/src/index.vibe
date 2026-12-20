@@ -139,7 +139,8 @@ export effect function readDeviceFile(
     return { outcome: deviceFileOutcome(fence, "DeviceRead", "FileDenied"), selection: undefined }
   }
   const reply = tryPromise(() => device.storageSelect({ path: input.path, ...(input.volume === undefined ? {} : { volume: input.volume }) })) catch () => undefined
-  const observed: FileEffect = reply === undefined ? "FileUnavailable" : reply.status === "selected" ? "FileApplied" : filesStatusToEffect(reply.status)
+  const requestedName = cleanSegments(input.path)?.at(-1)
+  const observed: FileEffect = reply === undefined ? "FileUnavailable" : reply.status === "selected" ? (reply.name === requestedName ? "FileApplied" : "FileUncertain") : filesStatusToEffect(reply.status)
   const outcome = deviceFileOutcome(fence, "DeviceRead", observed)
   return {
     outcome,
