@@ -1,0 +1,21 @@
+// spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts"
+import { assert, it } from "@effect/vitest"
+import { findMeetingUrlInText } from "../src/actions.vibe"
+
+it.effect('a meeting link wrapped in backticks in a message is read as that link (spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts")', effect () => {
+  try Effect.try(() => {
+    const meet = findMeetingUrlInText("join `https://meet.google.com/abc-defg-hij` please")
+    assert.strictEqual(meet?.platform, "google_meet")
+    assert.strictEqual(meet?.nativeMeetingId, "abc-defg-hij")
+    assert.strictEqual(meet?.meetingUrl, "https://meet.google.com/abc-defg-hij")
+
+    const zoom = findMeetingUrlInText("join `https://zoom.us/j/84512339087?pwd=TopSecret123` please")
+    assert.strictEqual(zoom?.platform, "zoom")
+    assert.strictEqual(zoom?.nativeMeetingId, "84512339087")
+    assert.strictEqual(zoom?.meetingUrl, "https://app.zoom.us/wc/84512339087/join?pwd=TopSecret123")
+
+    const plain = findMeetingUrlInText("join https://meet.google.com/abc-defg-hij.")
+    assert.strictEqual(plain?.nativeMeetingId, "abc-defg-hij")
+    assert.strictEqual(findMeetingUrlInText("no link here"), null)
+  })
+})
