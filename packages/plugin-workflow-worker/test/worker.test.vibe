@@ -67,11 +67,14 @@ it.live('Build, verify, stage, and install a workflow worker artifact and reject
   const staged = try provenance.stage(outDir, stageDir, "pkg-1", identity)
   const index = try promise(() => readText(childPath(stageDir, "files.sha256")))
   const installed = try provenance.install(stageDir, "pkg-1", index)
+  const stagedVerified = try verifyWorkerArtifact(stageDir, identity)
+  try promise(() => writeFiles(stageDir, { "files.sha256": `${"0".repeat(64)}\tsrc/worker/main.js\n` }))
+  const indexRefused = try Effect.flip(verifyWorkerArtifact(stageDir, identity))
   try promise(() => writeFiles(outDir, { "src/worker/main.js": "modified\n" }))
   const refused = try Effect.flip(verifyWorkerArtifact(outDir, identity))
   try Effect.try(() => assert.deepStrictEqual(
-    [closure.dependencies.typescript, built.phase, staged.files > 0, installed.phase, installed.enabled, refused instanceof WorkerArtifactRefused],
-    ["6.0.3", "WorkerBuilt", true, "WorkerInstalled", true, true],
+    [closure.dependencies.typescript, built.phase, staged.files > 0, installed.phase, installed.enabled, refused instanceof WorkerArtifactRefused, stagedVerified.files.length > 0, indexRefused instanceof WorkerArtifactRefused],
+    ["6.0.3", "WorkerBuilt", true, "WorkerInstalled", true, true, true, true],
   ))
 })
 
