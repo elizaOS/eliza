@@ -722,6 +722,57 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(cacheBrain.getStats().cacheHits, 0)
         assert.strictEqual(replanned.proposed_action.kind, "finish")
       })
+
+      let loopTextCalls = 0
+      const loopBrain = new Brain({
+        imagePolicy: "on-escalation",
+        invokeTextModel: async () => {
+          loopTextCalls += 1
+          return JSON.stringify({
+            scene_summary: "Plan",
+            target_display_id: 0,
+            roi: [],
+            proposed_action: { kind: "type", text: "hello", rationale: "Type hello" },
+          })
+        },
+      })
+      const loopReport = try promise(() =>
+        runComputerUseAgentLoop(runtime, { goal: "Type hello", maxSteps: 4, imagePolicy: "on-escalation" }, service, {
+          brain: loopBrain,
+          captureAll: async () => cacheCapture,
+        }),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(loopTextCalls, 1)
+        assert.ok(loopBrain.getStats().cacheHits >= 1)
+        assert.ok(loopReport.steps.length >= 2)
+      })
+
+      const failingCaptureService = new ComputerUseService(undefined, {
+        config: { approvalMode: "full_control" },
+        driver: makeFakeDriver(pngA, log),
+        sceneBuilder,
+      })
+      ;(failingCaptureService as unknown as { captureScreen: () => Promise<never> }).captureScreen =
+        async () => { throw new Error("tool_missing: screencapture") }
+      const failingCaptureBrain = new Brain({
+        imagePolicy: "always",
+        invokeTextModel: async () => JSON.stringify({
+          scene_summary: "Text-only plan",
+          target_display_id: 0,
+          roi: [],
+          proposed_action: { kind: "finish", rationale: "Goal achieved" },
+        }),
+      })
+      const failingCaptureReport = try promise(() =>
+        runComputerUseAgentLoop(runtime, { goal: "Click Save", maxSteps: 2, imagePolicy: "always" }, failingCaptureService, {
+          brain: failingCaptureBrain,
+        }),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(failingCaptureReport.finished, true)
+        assert.ok(failingCaptureReport.steps[0]?.captureError?.includes("tool_missing"))
+      })
     },
   )
 

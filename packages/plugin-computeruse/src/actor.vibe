@@ -293,7 +293,7 @@ export class Brain {
       maxAxNodes: 40,
       maxApps: 12,
     })
-    const sceneDigest = `${compactScene}\n${input.historySummary ?? ""}`
+    const sceneDigest = compactScene
     if (primaryCapture) {
       for (let i = this.cache.length - 1; i >= 0; i -= 1) {
         const entry = this.cache[i]
