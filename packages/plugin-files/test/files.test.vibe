@@ -4,7 +4,7 @@ import type { ServiceTypeName } from "@elizaos/core"
 import * as NodeServices from "@effect/platform-node/NodeServices"
 import type { ElizaFilesPlugin, FileOutcomeRow } from "@elizaos/os-bridges"
 import {
-  decodeFilesFilter, FilesVolume, filesReviews, filesView, nativeVolume, runBatch, undoBatch, type OpenPorts, FILES_CAPABILITY, FILES_SHOWN_TARGET_CAPABILITY, FILES_SHOWN_TARGET_GUIDANCE, FilesOperationRefused, filesContextAllowed, filesContextNotice, filesOperationAdmitted, filesToolSurface, type FilesAgentRunner,
+  decodeFilesFilter, FilesVolume, formatSize, freeName, validName, filesReviews, filesView, nativeVolume, runBatch, undoBatch, type OpenPorts, FILES_CAPABILITY, FILES_SHOWN_TARGET_CAPABILITY, FILES_SHOWN_TARGET_GUIDANCE, FilesOperationRefused, filesContextAllowed, filesContextNotice, filesOperationAdmitted, filesToolSurface, type FilesAgentRunner,
 } from "@elizaos/plugin-files-client"
 import { localVolume } from "../src/storage/local-volume.vibe"
 import { workspace } from "../src/workspace.vibe"
@@ -576,4 +576,20 @@ it.effect('Concurrent transfers of same-named files keep both copies (spec/os/an
       }
     })
   }
+})
+
+it.effect('Storage names fit the 255-byte component limit and sizes never round up to 1024 of a unit (spec/files/requests.md, "Story: Claim an empty or complete folder only when the listing knows")', effect () => {
+  const longName = `${"a".repeat(248)}.txt`
+  const fitted = freeName(longName, [longName]) ?? ""
+  try Effect.try(() => {
+    assert.strictEqual(validName("😀".repeat(100)), undefined)
+    assert.strictEqual(validName("😀".repeat(63)), "😀".repeat(63))
+    assert.strictEqual(fitted.endsWith(" (1).txt"), true)
+    assert.strictEqual(new TextEncoder().encode(fitted).length <= 255, true)
+    assert.strictEqual(freeName("lease.pdf", ["lease.pdf"]), "lease (1).pdf")
+    assert.strictEqual(formatSize(1023.6), "1 KB")
+    assert.strictEqual(formatSize(1048575), "1 MB")
+    assert.strictEqual(formatSize(1073741823), "1 GB")
+    assert.strictEqual(formatSize(512), "512 B")
+  })
 })
