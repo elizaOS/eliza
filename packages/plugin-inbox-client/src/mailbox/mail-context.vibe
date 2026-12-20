@@ -32,11 +32,11 @@ const maxHeaderLength = 512
 const maxSubjectLength = 1000
 
 function headerLine(value: string, maxLength: number): string {
-  return value.toWellFormed().replace(/[\p{Cc}\u2028\u2029]/gu, " ").slice(0, maxLength).toWellFormed()
+  return value.toWellFormed().replace(/[\p{Cc}\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu, " ").slice(0, maxLength).toWellFormed()
 }
 
 function bodyText(value: string): string {
-  return value.toWellFormed().replace(/[\u2028\u2029]/gu, "\n").replace(/[^\P{Cc}\t\n\r]/gu, "")
+  return value.toWellFormed().replace(/[\u2028\u2029]/gu, "\n").replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "").replace(/[^\P{Cc}\t\n\r]/gu, "")
 }
 
 export function mailContextSource(grant: string, mail: MailMessage): MailContextSource {
