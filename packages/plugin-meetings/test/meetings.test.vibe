@@ -747,6 +747,8 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         ["https://zoom.us/j/84512339087?zak=HostToken123", "https://zoom.us/j/84512339087?zak=[redacted]"],
         ["https://user:TopSecret123@zoom.us/j/84512339087", "https://user:[redacted]@zoom.us/j/84512339087"],
         ["https://zoom.us/j/84512339087?foo=bar#section", "https://zoom.us/j/84512339087?foo=bar#section"],
+        ["https://teams.microsoft.com/meet/1234567890123?p=TopSecret123", "https://teams.microsoft.com/meet/1234567890123?p=[redacted]"],
+        ["https://zoom.us/j/84512339087?p=2", "https://zoom.us/j/84512339087?p=2"],
       ] as const) {
         try Effect.try(() => assert.strictEqual(redactMeetingUrl(raw), expected))
       }
