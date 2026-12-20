@@ -1,0 +1,132 @@
+// spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"
+import { assert, it } from "@effect/vitest"
+import {
+  WebsiteBlockSelectionRefused,
+  applyWebsiteBlock,
+  getStatus,
+  readWebsiteReply,
+  readWebsiteWord,
+  type WebsiteBlockerPlugin,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words website-block status and permission replies carry (spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking")', effect () => {
+  for (const [written, word] of [
+    ["Active", "active"],
+    ["INACTIVE", "inactive"],
+    ["Unavailable", "unavailable"],
+    ["HostsFile", "hosts-file"],
+    ["hosts_file", "hosts-file"],
+    ["VPN-DNS", "vpn-dns"],
+    ["vpnDns", "vpn-dns"],
+    ["NetworkExtension", "network-extension"],
+    ["network_extension", "network-extension"],
+    ["Granted", "granted"],
+    ["DENIED", "denied"],
+    ["NotDetermined", "not-determined"],
+    ["not_determined", "not-determined"],
+    ["NotApplicable", "not-applicable"],
+    ["not applicable", "not-applicable"],
+    ["Exact", "exact"],
+    ["SUBDOMAIN", "subdomain"],
+    ["Osascript", "osascript"],
+    ["PKEXEC", "pkexec"],
+    ["PowershellRunas", "powershell-runas"],
+    ["powershell_runas", "powershell-runas"],
+    ["VpnConsent", "vpn-consent"],
+    ["vpn_consent", "vpn-consent"],
+    ["VPN", "vpn"],
+    ["Runtime", "runtime"],
+  ] as const) {
+    assert.strictEqual(readWebsiteWord(written), word, written)
+  }
+  for (const word of ["active", "inactive", "unavailable", "hosts-file", "vpn-dns", "network-extension", "granted", "denied", "not-determined", "not-applicable", "exact", "subdomain", "osascript", "pkexec", "powershell-runas", "vpn-consent", "vpn", "runtime", "content-blocker", "contentBlocker", "system-settings", "systemSettings", "blocked", "hosts", "file", "network", "extension", "content", "blocker", "system", "settings", "not", "applicable", "determined", "sub", "domain", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readWebsiteWord(word), word, word)
+  }
+  assert.strictEqual(readWebsiteWord(undefined), "")
+  assert.strictEqual(readWebsiteWord(503), "")
+  assert.strictEqual(readWebsiteWord(null), "")
+  // The two fold-alike pairs are read by the field they arrive in.
+  assert.strictEqual(readWebsiteWord("ContentBlocker", "engine"), "content-blocker")
+  assert.strictEqual(readWebsiteWord("content-blocker", "settingsTarget"), "content-blocker")
+  assert.strictEqual(readWebsiteWord("CONTENT_BLOCKER", "settingsTarget"), "contentBlocker")
+  assert.strictEqual(readWebsiteWord("SystemSettings", "elevationPromptMethod"), "system-settings")
+  assert.strictEqual(readWebsiteWord("system-settings", "settingsTarget"), "system-settings")
+  assert.strictEqual(readWebsiteWord("SYSTEM_SETTINGS", "settingsTarget"), "systemSettings")
+
+  const raw = {
+    status: "Inactive",
+    available: true,
+    active: false,
+    hostsFilePath: null,
+    endsAt: null,
+    websites: [],
+    requestedWebsites: [],
+    blockedWebsites: [],
+    allowedWebsites: [],
+    matchMode: "Subdomain",
+    canUnblockEarly: true,
+    requiresElevation: true,
+    engine: "ContentBlocker",
+    platform: "iOS",
+    supportsElevationPrompt: true,
+    elevationPromptMethod: "SystemSettings",
+    permissionStatus: "Granted",
+    settingsTarget: "CONTENT_BLOCKER",
+    reason: "Granted by ContentBlocker settings",
+  }
+  assert.deepStrictEqual(readWebsiteReply(raw), {
+    ...raw,
+    status: "inactive",
+    matchMode: "subdomain",
+    engine: "content-blocker",
+    elevationPromptMethod: "system-settings",
+    permissionStatus: "granted",
+    settingsTarget: "contentBlocker",
+  })
+  assert.strictEqual(raw.status, "Inactive")
+  assert.strictEqual(raw.engine, "ContentBlocker")
+  const nullTarget = { ...raw, elevationPromptMethod: null, settingsTarget: null }
+  assert.deepStrictEqual(readWebsiteReply(nullTarget), { ...nullTarget, status: "inactive", matchMode: "subdomain", engine: "content-blocker", permissionStatus: "granted" })
+  assert.strictEqual(readWebsiteReply(null), null)
+  assert.strictEqual(readWebsiteReply("granted"), "granted")
+  const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"permissionStatus":"Granted"}') as Record<string, unknown>
+  const protoRead = readWebsiteReply(protoRaw) as Record<string, unknown>
+  assert.strictEqual(protoRead.permissionStatus, "granted")
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+
+  const port = {
+    getStatus: async () => raw,
+    startBlock: async (options: { websites?: string[]; durationMinutes?: number | null }) => ({
+      success: true,
+      endsAt: null,
+      request: { websites: options.websites ?? [], durationMinutes: options.durationMinutes ?? null },
+    }),
+    stopBlock: async () => ({ success: true, removed: true, status: { active: false, endsAt: null, websites: [], canUnblockEarly: true, requiresElevation: true } }),
+    checkPermissions: async () => ({ status: "Granted", canRequest: false, canOpenSettings: true, settingsTarget: "CONTENT_BLOCKER", engine: "VpnDns" }),
+    requestPermissions: async () => ({ status: "Granted", canRequest: false, canOpenSettings: true, settingsTarget: "CONTENT_BLOCKER", engine: "VpnDns" }),
+    openSettings: async () => ({ opened: true, target: "contentBlocker", actualTarget: "contentBlocker", reason: null }),
+  } as unknown as WebsiteBlockerPlugin
+
+  const status = try getStatus(port)
+  const applied = try applyWebsiteBlock({ domains: ["social.example"], durationMinutes: 5 }, port)
+  try Effect.try(() => {
+    assert.strictEqual(status.status, "inactive")
+    assert.strictEqual(status.engine, "content-blocker")
+    assert.strictEqual(status.matchMode, "subdomain")
+    assert.strictEqual(status.elevationPromptMethod, "system-settings")
+    assert.strictEqual(status.permissionStatus, "granted")
+    assert.strictEqual(status.settingsTarget, "contentBlocker")
+    assert.strictEqual(status.platform, "iOS")
+    assert.strictEqual(applied.success, true)
+  })
+
+  const deniedPort = {
+    ...port,
+    checkPermissions: async () => ({ status: "Denied", canRequest: false, canOpenSettings: true, settingsTarget: "CONTENT_BLOCKER", engine: "VpnDns" }),
+  } as unknown as WebsiteBlockerPlugin
+  const refused = applyWebsiteBlock({ domains: ["example.com"] }, deniedPort) catch (error) => error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+  })
+})
