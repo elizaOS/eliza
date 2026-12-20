@@ -21,8 +21,10 @@ it("blank-rendering text reads as unset", () => {
 
 it("log no blank-rendering embedding dimension", () => {
   assert.strictEqual(embeddingLogDimensionValue("1536"), "1536")
-  assert.strictEqual(embeddingLogDimensionValue("15\u200b36"), "1536")
+  assert.strictEqual(embeddingLogDimensionValue("15\u200b36"), undefined)
   assert.strictEqual(embeddingLogDimensionValue("\u200b"), undefined)
+  assert.strictEqual(embeddingLogDimensionValue("0"), undefined)
+  assert.strictEqual(embeddingLogDimensionValue("1536.5"), undefined)
   assert.strictEqual(embeddingLogDimensionId("1536"), "1536")
   assert.strictEqual(embeddingLogDimensionId("15\u200b36"), undefined)
 })
