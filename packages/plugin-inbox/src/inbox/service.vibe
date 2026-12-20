@@ -17,7 +17,7 @@ import { classifyMessages, type InboxTriageClassificationError } from "./triage-
 import type { InboundMessage, InboxTriageConfig, OwnerAction, TriageClassification, TriageEntry, TriageUrgency } from "./types.vibe"
 
 export function boundedExampleLimit(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 10 : value
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : 10
 }
 
 export interface TriageOptions {
