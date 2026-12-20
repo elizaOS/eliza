@@ -1,0 +1,101 @@
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/agent/deviceActions/operations.md, "Only a reversible local operation bound to the owner's current message may run without a review"
+//
+// One reader for the words a foreground review carries:
+// the review operation and result types, the exact
+// chosen-record operation and record kinds, the named
+// actions, the notes query kinds, the result basis, the
+// availability and reminder record status, and the
+// reminder repeat rule. Every one was decoded exactly as
+// written, so a review operation whose type was spelled
+// "NotesSearch", whose action was spelled "UPDATE", whose
+// query kind was spelled "Content", or a result whose
+// basis was spelled "owner_chosen" and whose status was
+// spelled "FREE" read as no foreground review operation
+// or as a result that does not bind, instead of the
+// review it named. Those words are now read once, here,
+// folded for case, camel-case humps, padding, separators
+// and invisible format characters before any decoding,
+// and only under the keys that carry them: record names,
+// titles, bodies, query text, time zones, identities and
+// capability names travelling in the same operation or
+// result stay byte-for-byte exact, and no other key is
+// touched. Only a spelling of a word the client already
+// knows reads as that word: an unknown word is returned
+// trimmed but otherwise exactly as written, so it still
+// fails its schema exactly as before, and no synonym is
+// widened in (a bare "search", "remove" or "available"
+// stays exactly as written, and a non-review operation
+// type such as "notes_record" is not in this table at
+// all). Capability names stay exact identifiers and are
+// never folded here, and the reminder presentation
+// identity, body and title are free text, so none of
+// them is rewritten either.
+
+const assistantWords: ReadonlyMap<string, string> = new Map([
+  ["calendar_availability", "calendar_availability"],
+  ["notes_search", "notes_search"],
+  ["notes_named", "notes_named"],
+  ["calendar_named", "calendar_named"],
+  ["reminder_named", "reminder_named"],
+  ["notes_update", "notes_update"],
+  ["notes_delete", "notes_delete"],
+  ["calendar_update", "calendar_update"],
+  ["calendar_delete", "calendar_delete"],
+  ["calendar_read_selected", "calendar_read_selected"],
+  ["reminder_update", "reminder_update"],
+  ["reminder_cancel", "reminder_cancel"],
+  ["update", "update"],
+  ["delete", "delete"],
+  ["read", "read"],
+  ["cancel", "cancel"],
+  ["content", "content"],
+  ["titles", "titles"],
+  ["no_match", "no-match"],
+  ["owner_chosen", "owner-chosen"],
+  ["content_match", "content-match"],
+  ["titles_reviewed", "titles-reviewed"],
+  ["free", "free"],
+  ["busy", "busy"],
+  ["scheduled", "scheduled"],
+  ["posted", "posted"],
+  ["completed", "completed"],
+  ["cancelled", "cancelled"],
+  ["permission_denied", "permission-denied"],
+  ["scheduling_failed", "scheduling-failed"],
+  ["pending", "pending"],
+  ["daily", "daily"],
+  ["weekdays", "weekdays"],
+  ["weekly", "weekly"],
+])
+
+const assistantWordKeys: ReadonlySet<string> = new Set([
+  "type", "kind", "action", "basis", "status", "rule",
+])
+
+export function readAssistantWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return assistantWords.get(folded) ?? trimmed
+}
+
+// The same operation or result with its word-bearing keys
+// read through readAssistantWord and every other value
+// left exactly as it arrived.
+export function readAssistantAnswerWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readAssistantAnswerWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const answer: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    answer[key] = assistantWordKeys.has(key) && typeof item === "string"
+      ? readAssistantWord(item)
+      : readAssistantAnswerWords(item)
+  }
+  return answer
+}
