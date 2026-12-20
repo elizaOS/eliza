@@ -10,7 +10,10 @@ import {
   mayExecuteSafariAction,
   type SafariActionKind,
 } from "../gen/nativeSafariExtension.effect.vibe"
+import { readSafariWord } from "./action-words.vibe"
 import type { SafariActionPayload, SafariExtensionPlugin, SafariExtensionStatus } from "./native-contract.vibe"
+
+export * from "./action-words.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -170,6 +173,7 @@ export effect function analyzeActiveSafariTab(question?: string, port: SafariExt
 }
 
 export effect function proposeManagedSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
+  const kind = readSafariWord(action.kind) as SafariActionPayload["kind"]
   const status = try readSafariStatus(port)
   const access = evaluateSafariDomainAccess(action.targetDomain, status)
   const reason = action.reason.trim()
@@ -202,7 +206,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
     targetDomain: access.domain,
     domainBlocked: access.blocked,
     domainAllowed: access.allowedMatch,
-    kind: specActionKinds[action.kind],
+    kind: specActionKinds[kind],
   }) catch effect () => {
     throw new SafariActionRefused({
       reason: `Safari action proposal refused for "${access.domain}".`,
@@ -211,6 +215,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
   }
   const queued = try nativeReply("ElizaSafariExtension", "enqueueAction", SafariEnqueueReplySchema, () => port.enqueueAction({
     ...action,
+    kind,
     id: actionId,
     targetDomain: access.domain,
     reason,
