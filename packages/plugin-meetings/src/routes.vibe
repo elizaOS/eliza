@@ -117,7 +117,7 @@ export function meetingsRoutes(target: MeetingsRouteTarget): LocalRoute[] {
         return { status: 201, body: { session: await sessionForViewer(service, input, session, audit) } }
       } catch (err) {
         if (err instanceof MeetingJoinError) {
-          return { status: JOIN_ERROR_STATUS[err.code], body: { error: err.message, code: err.code } }
+          return { status: Object.hasOwn(JOIN_ERROR_STATUS, err.code) ? JOIN_ERROR_STATUS[err.code] : 500, body: { error: err.message, code: err.code } }
         }
         throw err
       }
