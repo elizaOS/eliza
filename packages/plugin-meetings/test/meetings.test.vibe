@@ -706,6 +706,22 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
         try Effect.try(() => assert.ok(bounded.text.length <= 400))
         try Effect.try(() => assert.strictEqual(bounded.window.hasMore, true))
         try Effect.try(() => assert.ok(bounded.nextOffset !== null && bounded.nextOffset > 10))
+        const accented = formatBoundedTranscriptWindow(
+          [{ id: "seg-accent", speakerLabel: "Rene\u0301e", startMs: Number.NaN, endMs: 1000, text: "Cafe\u0301 planning", words: [] }],
+          { query: "CAF\u00c9" },
+        )
+        try Effect.try(() => {
+          assert.strictEqual(accented.matchedSegments, 1)
+          assert.ok(accented.text.startsWith("[00:00]"))
+        })
+        const bySpeaker = formatBoundedTranscriptWindow(
+          [{ id: "seg-accent", speakerLabel: "Rene\u0301e", startMs: Number.POSITIVE_INFINITY, endMs: 1000, text: "Planning", words: [] }],
+          { query: "ren\u00e9e" },
+        )
+        try Effect.try(() => {
+          assert.strictEqual(bySpeaker.matchedSegments, 1)
+          assert.ok(bySpeaker.text.startsWith("[00:00]"))
+        })
       }
       const cleanup = Effect.ignore(
         Effect.andThen(
