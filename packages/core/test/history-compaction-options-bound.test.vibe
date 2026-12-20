@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCompactionOption, compactHistory, DEFAULT_COMPACT_THRESHOLD_TOKENS, DEFAULT_KEEP_RECENT_TOKENS } from "../src/runtime/history-window.vibe"
+
+it("NaN compaction options fall back to the defaults instead of a NaN boundary", () => {
+  assert.strictEqual(boundedCompactionOption(Number.NaN, DEFAULT_COMPACT_THRESHOLD_TOKENS), DEFAULT_COMPACT_THRESHOLD_TOKENS)
+  assert.strictEqual(boundedCompactionOption(Number.POSITIVE_INFINITY, DEFAULT_KEEP_RECENT_TOKENS), DEFAULT_KEEP_RECENT_TOKENS)
+  assert.strictEqual(boundedCompactionOption(undefined, 0), 0)
+  assert.strictEqual(boundedCompactionOption(5, 0), 5)
+  const sources = Array.from({ length: 10 }, (_, index) => ({ id: String(index), fromUser: true, text: "x".repeat(4000) }))
+  const result = compactHistory(sources, { compactThresholdTokens: Number.NaN, keepRecentTokens: Number.NaN, previousBoundary: Number.NaN })
+  assert.strictEqual(Number.isFinite(result.boundary), true)
+})
