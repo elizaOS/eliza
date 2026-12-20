@@ -1,0 +1,63 @@
+// spec/os/android/camera.md, "Story: See the live view I opened"; spec/os/android/camera.md, "Only Android's explicit permission refusal counts as a denial"
+
+const cameraWords: ReadonlyMap<string, string> = new Map([
+  ["front", "front"],
+  ["back", "back"],
+  ["external", "external"],
+  ["auto", "auto"],
+  ["on", "on"],
+  ["off", "off"],
+  ["torch", "torch"],
+  ["continuous", "continuous"],
+  ["manual", "manual"],
+  ["daylight", "daylight"],
+  ["cloudy", "cloudy"],
+  ["tungsten", "tungsten"],
+  ["fluorescent", "fluorescent"],
+  ["granted", "granted"],
+  ["denied", "denied"],
+  ["prompt", "prompt"],
+  ["limited", "limited"],
+  ["saved", "saved"],
+  ["failed", "failed"],
+  ["unknown", "unknown"],
+  ["4:3", "4:3"],
+  ["16:9", "16:9"],
+  ["camera_permission_denied", "CAMERA_PERMISSION_DENIED"],
+  ["microphone_denied", "MICROPHONE_DENIED"],
+  ["preview_stopped", "PREVIEW_STOPPED"],
+  ["4_3", "4:3"],
+  ["16_9", "16:9"],
+])
+
+const cameraWordKeys: ReadonlySet<string> = new Set([
+  "direction", "flash", "focusMode", "exposureMode", "whiteBalance",
+  "camera", "microphone", "photos", "status", "supportedCaptureAspectRatios",
+])
+
+export function readCameraWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return cameraWords.get(folded) ?? trimmed
+}
+
+export function readCameraReplyWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readCameraReplyWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = cameraWordKeys.has(key) && typeof item === "string"
+      ? readCameraWord(item)
+      : cameraWordKeys.has(key) && Array.isArray(item)
+        ? item.map((entry) => typeof entry === "string" ? readCameraWord(entry) : readCameraReplyWords(entry))
+        : readCameraReplyWords(item)
+  }
+  return reply
+}
