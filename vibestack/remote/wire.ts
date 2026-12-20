@@ -221,6 +221,7 @@ const isPackRemote = (value: unknown): value is PackRemote =>
 
 function isRunRequest(run: unknown): run is RunRequest {
   return isRecord(run) && isName(run.repoKey) && isName(run.key) && isSha(run.state) && isSha(run.tree)
+    && (run.script === null || typeof run.script === "string") && (run.origin === null || typeof run.origin === "string")
     && (run.upstream === null || isSha(run.upstream)) && typeof run.home === "string"
     && typeof run.cwd === "string" && (run.cwd === "" || safePath(run.cwd))
     && Array.isArray(run.argv) && run.argv.length > 0 && run.argv.every((arg) => typeof arg === "string")
