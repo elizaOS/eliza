@@ -1,0 +1,47 @@
+// spec/slack/activity.md, "A new message raises a notice for a direct message, a mention or a reply in the owner's thread"
+import { assert, it } from "@effect/vitest"
+import { slackActivity } from "../src/user/activity.vibe"
+
+it.live("a thread reply whose owner-participation read is rate-limited is retried on the next poll instead of losing its notice (spec/slack/activity.md, \"A new message raises a notice for a direct message, a mention or a reply in the owner's thread\")", effect () => {
+  const ts = `${Math.floor(Date.now() / 1000) + 10}.000001`
+  const reply = { channel: "C1", ts, thread_ts: "1700000000.000000", user: "UBOB", text: "reply in your thread" }
+  let threadReads = 0
+  const notices: { title?: string }[] = []
+  const activity = slackActivity({
+    web: { api: "https://slack.com/api/", authorize: "https://slack.com/oauth/v2/authorize" },
+    every: "20 seconds",
+    accounts: {
+      get: () => Effect.succeed({ userId: "UOWNER" }),
+      muted: () => Effect.succeed(false),
+      eventsUrl: () => Effect.succeed(undefined),
+    } as never,
+    workspaces: {
+      recent: () => Effect.succeed([{ id: "C1" }]),
+      rawSince: () => Effect.succeed([reply]),
+      conversation: () => Effect.succeed({ id: "C1", kind: "channel", name: "general" }),
+      ownerInThread: () => {
+        threadReads += 1
+        return threadReads === 1
+          ? Effect.fail({ _tag: "SlackRefused", code: "ratelimited" })
+          : Effect.succeed(true)
+      },
+      noteActivity: () => Effect.succeed(undefined),
+      userName: () => Effect.succeed("Bob"),
+      info: () => Effect.succeed({ title: "general" }),
+      countSome: () => Effect.succeed(0),
+      lastRead: () => Effect.succeed("0"),
+      forget: () => Effect.succeed(undefined),
+    } as never,
+    notify: (input: { title?: string }) => { notices.push(input); return Effect.succeed(undefined) },
+    withdraw: () => Effect.succeed(undefined),
+    publish: () => Effect.succeed(undefined),
+  })
+  try activity.tick("T1")
+  const afterFirst = notices.length
+  try activity.tick("T1")
+  try Effect.try(() => {
+    assert.strictEqual(afterFirst, 0)
+    assert.strictEqual(notices.length, 1, JSON.stringify(notices))
+    assert.include(notices[0]?.title ?? "", "replied in a thread")
+  })
+})
