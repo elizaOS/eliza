@@ -706,7 +706,9 @@ export class Tokenizer {
   constructor(options: TokenizerOptions = {}) {
     const mergedOptions = { ...Tokenizer.DEFAULT_OPTIONS, ...options }
     this.stopWords = mergedOptions.stopWords
-    this.minLength = mergedOptions.minLength
+    this.minLength = typeof mergedOptions.minLength === "number" && Number.isFinite(mergedOptions.minLength)
+      ? mergedOptions.minLength
+      : Tokenizer.DEFAULT_OPTIONS.minLength
     this.stemming = mergedOptions.stemming
 
     this.stemmingRules = mergedOptions.stemmingRules.map((rule) => ({

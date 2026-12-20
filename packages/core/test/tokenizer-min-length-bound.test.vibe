@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { Tokenizer } from "../src/retrieval.vibe"
+
+it("a NaN tokenizer minimum length falls back to the default instead of dropping every word", () => {
+  assert.strictEqual(new Tokenizer({ minLength: Number.NaN }).minLength, 2)
+  assert.strictEqual(new Tokenizer({ minLength: Number.POSITIVE_INFINITY }).minLength, 2)
+  assert.strictEqual(new Tokenizer({ minLength: 3 }).minLength, 3)
+  assert.deepStrictEqual(new Tokenizer({ minLength: Number.NaN }).tokenize("hello world").tokens, ["hello", "world"])
+})
