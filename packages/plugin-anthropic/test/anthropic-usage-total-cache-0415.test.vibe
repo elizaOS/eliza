@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { normalizeAnthropicUsage } from "../src/events.vibe"
+
+it("anthropic usage never totals less than its parts or counts cache below zero", () => {
+  assert.deepStrictEqual(
+    normalizeAnthropicUsage({ input_tokens: 10, output_tokens: 7, totalTokens: 5, cache_read_input_tokens: -3, cache_creation_input_tokens: 4.9 }),
+    { promptTokens: 10, completionTokens: 7, totalTokens: 17, cacheCreationInputTokens: 4 },
+  )
+  assert.deepStrictEqual(
+    normalizeAnthropicUsage({ input_tokens: 10, output_tokens: 7, totalTokens: 20, cache_read_input_tokens: 3 }),
+    { promptTokens: 10, completionTokens: 7, totalTokens: 20, cacheReadInputTokens: 3 },
+  )
+})
