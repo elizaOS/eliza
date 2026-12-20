@@ -109,6 +109,11 @@ const Identity = Schema.Struct({ team_id: Schema.String, user_id: Schema.String,
 
 const refreshAhead = 60_000
 
+function grantLifetimeUsable(expiresIn: number | undefined, refresh: string | undefined): boolean {
+  if (refresh !== undefined && refresh.trim() === "") return false
+  return expiresIn === undefined || (Number.isFinite(expiresIn) && expiresIn > 0 && refresh !== undefined)
+}
+
 function accountOf(kept: typeof StoredAccount.Type): SlackAccount {
   return {
     accountId: kept.teamId, team: kept.team, teamId: kept.teamId, teamName: kept.teamName, userId: kept.userId, userName: kept.userName, credential: kept.credential,
@@ -213,7 +218,7 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
         throw failure
       }
       const rotation = Schema.decodeUnknownOption(Rotated)(answer)
-      if (rotation._tag === "None" || !isSlackUserToken(rotation.value.access_token)) {
+      if (rotation._tag === "None" || !isSlackUserToken(rotation.value.access_token) || !grantLifetimeUsable(rotation.value.expires_in, rotation.value.refresh_token)) {
         try ended(current, "invalid_refresh_token")
         throw new SlackTokenEnded({ code: "invalid_refresh_token" })
       }
@@ -276,6 +281,9 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
       fileReceipt("slack__accounts", exchange.tag, returned)
       const grant = Schema.decodeUnknownOption(Exchanged)(answer)
       if (grant._tag === "None") return try failed("SLACK_EXCHANGE_FAILED", "Slack's sign-in answer could not be read.")
+      if (!grantLifetimeUsable(grant.value.authed_user.expires_in, grant.value.authed_user.refresh_token)) {
+        return try failed("SLACK_EXCHANGE_FAILED", "Slack's sign-in answer could not be read.")
+      }
       const access = grant.value.authed_user.access_token ?? ""
       const kind: SlackTokenKind = isSlackUserToken(access) ? "SlackUserToken" : access.startsWith("xapp-") ? "SlackAppToken" : "SlackBotToken"
       const token = Redacted.make(access)
