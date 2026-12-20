@@ -18,8 +18,10 @@ describe("observeTalkTranscript zero-width transcript", () => {
     try scoped(effect {
       try observeTalkTranscript(() => session, (event) => { seen.push(event.transcript) }, port as never)
       handler?.({ transcript: "hel\u200blo", isFinal: true, source: "mic" } as never)
+      handler?.({ transcript: "mi\u200ckham", isFinal: true, source: "mic" } as never)
+      handler?.({ transcript: "\u200c\u200d", isFinal: true, source: "mic" } as never)
       handler?.({ transcript: "\u200b", isFinal: true, source: "mic" } as never)
     })
-    try Effect.try(() => assert.deepStrictEqual(seen, ["hello"]))
+    try Effect.try(() => assert.deepStrictEqual(seen, ["hello", "mi\u200ckham"]))
   })
 })

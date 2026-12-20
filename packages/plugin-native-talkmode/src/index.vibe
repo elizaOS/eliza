@@ -197,8 +197,8 @@ export effect function observeTalkTranscript(session: () => TalkSession, forward
       const parsed = Schema.decodeUnknownOption(TalkTranscriptPayload)(raw)
       if (Option.isNone(parsed)) return
       const report = parsed.value
-      const transcript = report.transcript.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "")
-      if (transcript.trim() === "") return
+      const transcript = report.transcript.replace(/[\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "")
+      if (transcript.replace(/[\u200c\u200d]/gu, "").trim() === "") return
       forward({ ...report, transcript })
     })), (listener) => effect {
       retired = true
