@@ -30,6 +30,7 @@ import {
   type DriveCommentWire, type DriveFileWire, type DrivePermissionWire, type DriveReplyWire, type DriveRevisionWire,
   type DriveSharedDriveWire, type DriveUserWire,
 } from "./wire.schema.vibe"
+import { readDriveWord, readDriveWords } from "./answer-words.vibe"
 
 export type DriveTransportMethod = "GET" | "POST" | "PATCH" | "DELETE"
 
@@ -62,7 +63,7 @@ const invalidResponse = (reason = "") =>
   new DriveProtocolFailed({ code: "invalid-response", status: 0, errorCode: "invalid_response", reason })
 
 effect function decoded<A, I>(schema: Schema.Codec<A, I>, value: unknown): A!DriveProtocolFailed {
-  return Schema.decodeUnknownEffect(schema)(value) catch effect () => { throw invalidResponse() }
+  return Schema.decodeUnknownEffect(schema)(readDriveWords(value)) catch effect () => { throw invalidResponse() }
 }
 
 effect function present(field: string, value: string): string!DriveValidationFailed {
@@ -361,13 +362,13 @@ function buildFilesQuery(filter: DriveListFilter, pageSize: number, pageToken: s
     ...scopeQuery(scope),
     pageSize: String(pageSize),
     pageToken,
-    orderBy: filter.orderBy,
-    corpora: filter.corpora,
+    orderBy: filter.orderBy === undefined ? undefined : readDriveWord(filter.orderBy),
+    corpora: filter.corpora === undefined ? undefined : readDriveWord(filter.corpora),
     driveId: filter.driveId,
     parentId,
     nameContains: filter.nameContains,
     fullTextContains: filter.fullTextContains,
-    mimeType: filter.mimeType,
+    mimeType: filter.mimeType === undefined ? undefined : readDriveWord(filter.mimeType),
     excludeFolders: excludeFolders === undefined ? undefined : String(excludeFolders),
     trashed: filter.trashed === undefined ? undefined : String(filter.trashed),
     starred: filter.starred === undefined ? undefined : String(filter.starred),
@@ -388,14 +389,16 @@ function driveAccountAndReadMethods(call: DriveCall) {
     scope?: DriveScopeContext,
   ): DriveExportPayload!DriveFailure {
     const id = try assertValidDriveId("fileId", fileId)
-    const target = try present("mimeType", mimeType)
-    if (options.sourceMimeType !== undefined && !isExportPairSupported(options.sourceMimeType, target)) {
-      throw new DriveValidationFailed({ field: "mimeType", detail: `Unsupported export MIME ${target} for ${options.sourceMimeType}` })
+    const askedTarget = try present("mimeType", mimeType)
+    const target = readDriveWord(askedTarget)
+    const source = options.sourceMimeType === undefined ? undefined : readDriveWord(options.sourceMimeType)
+    if (source !== undefined && !isExportPairSupported(source, target)) {
+      throw new DriveValidationFailed({ field: "mimeType", detail: `Unsupported export MIME ${target} for ${source}` })
     }
     const raw = try decoded(DriveExportPayloadWire, try call(`${driveBase}/files/${id}/export${query({
       ...scopeQuery(scope),
       mimeType: target,
-      sourceMimeType: options.sourceMimeType,
+      sourceMimeType: source,
     })}`, { method: "GET" }))
     return {
       fileId: raw.fileId,
@@ -509,7 +512,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
         method: "POST",
         body: {
           ...scopeBody(scope),
-          ...(options.mimeType === undefined ? {} : { mimeType: options.mimeType }),
+          ...(options.mimeType === undefined ? {} : { mimeType: readDriveWord(options.mimeType) }),
           ...(options.revisionId === undefined ? {} : { revisionId: options.revisionId }),
         },
       }))
@@ -528,7 +531,8 @@ function driveAccountAndReadMethods(call: DriveCall) {
       }
       if (!isDriveExportTooLarge(exported.failure)) throw exported.failure
       const id = try assertValidDriveId("fileId", fileId)
-      const target = try present("mimeType", mimeType)
+      const askedTarget = try present("mimeType", mimeType)
+      const target = readDriveWord(askedTarget)
       return try decoded(DriveDownloadPayloadWire, try call(`${driveBase}/files/${id}/download`, {
         method: "POST",
         body: { ...scopeBody(scope), mimeType: target },
@@ -551,7 +555,8 @@ function driveFileWriteMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DriveFile!DriveFailure {
       const name = try present("name", input.name)
-      const mimeType = try present("mimeType", input.mimeType)
+      const askedMimeType = try present("mimeType", input.mimeType)
+      const mimeType = readDriveWord(askedMimeType)
       for (const parent of input.parents ?? []) try assertValidDriveId("parentId", parent)
       if (input.shortcutDetails !== undefined) try assertValidDriveId("targetId", input.shortcutDetails.targetId)
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files`, {
@@ -602,7 +607,8 @@ function driveFileWriteMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DriveFile!DriveFailure {
       const name = try present("name", input.name)
-      const mimeType = try present("mimeType", input.mimeType)
+      const askedMimeType = try present("mimeType", input.mimeType)
+      const mimeType = readDriveWord(askedMimeType)
       if (chooseDriveUploadMode(input.byteLength) !== "multipart") {
         throw new DriveValidationFailed({ field: "byteLength", detail: "Multipart upload requires 1..5242880 bytes" })
       }
@@ -635,7 +641,8 @@ function driveFileWriteMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DriveResumableSession!DriveFailure {
       const name = try present("name", input.name)
-      const mimeType = try present("mimeType", input.mimeType)
+      const askedMimeType = try present("mimeType", input.mimeType)
+      const mimeType = readDriveWord(askedMimeType)
       if (chooseDriveUploadMode(input.totalBytes) === "refused") {
         throw new DriveValidationFailed({ field: "totalBytes", detail: "Upload size exceeds limit or is non-positive" })
       }
@@ -713,7 +720,8 @@ function driveFileWriteMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DriveFile!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
-      const mimeType = try present("mimeType", input.mimeType)
+      const askedMimeType = try present("mimeType", input.mimeType)
+      const mimeType = readDriveWord(askedMimeType)
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files/${id}/content`, {
         method: "PATCH",
         ...(input.expectedHeadRevisionId === undefined ? {} : { ifMatch: input.expectedHeadRevisionId }),
@@ -741,7 +749,7 @@ function driveFileWriteMethods(call: DriveCall) {
           ...scopeBody(scope),
           ...(options.name === undefined ? {} : { name: options.name }),
           ...(options.parents === undefined ? {} : { parents: options.parents }),
-          ...(options.mimeType === undefined ? {} : { mimeType: options.mimeType }),
+          ...(options.mimeType === undefined ? {} : { mimeType: readDriveWord(options.mimeType) }),
         },
       }))
       return fileOf(raw.file)
@@ -815,12 +823,13 @@ function driveCollabMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DrivePermission!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
-      if (!isPermissionTargetValid(input)) {
+      const asked = { ...input, type: readDriveWord(input.type) as DrivePermissionType, role: readDriveWord(input.role) as DrivePermissionRole }
+      if (!isPermissionTargetValid(asked)) {
         throw new DriveValidationFailed({ field: "permission", detail: "Permission target fields do not match permission type and role" })
       }
       const raw = try decoded(DrivePermissionEnvelopeWire, try call(`${driveBase}/files/${id}/permissions`, {
         method: "POST",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...scopeBody(scope), ...asked },
       }))
       return permissionOf(raw.permission)
     },
@@ -840,9 +849,10 @@ function driveCollabMethods(call: DriveCall) {
     ): DrivePermission!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const pid = try assertValidDriveId("permissionId", permissionId)
+      const asked = { ...input, role: readDriveWord(input.role) as DrivePermissionRole, ...(input.type === undefined ? {} : { type: readDriveWord(input.type) as DrivePermissionType }) }
       const raw = try decoded(DrivePermissionEnvelopeWire, try call(`${driveBase}/files/${id}/permissions/${pid}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...scopeBody(scope), ...asked },
       }))
       return permissionOf(raw.permission)
     },
@@ -889,7 +899,7 @@ function driveCollabMethods(call: DriveCall) {
       const pid = try assertValidDriveId("proposalId", proposalId)
       try decoded(DriveOkWire, try call(`${driveBase}/files/${id}/access-proposals/${pid}/resolve`, {
         method: "POST",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...scopeBody(scope), ...input, action: readDriveWord(input.action), ...(input.role === undefined ? {} : { role: readDriveWord(input.role) }) },
       }))
     },
 
@@ -926,7 +936,7 @@ function driveCollabMethods(call: DriveCall) {
           ...(input.anchor === undefined ? {} : { anchor: input.anchor }),
           ...(input.quotedFileContent === undefined ? {} : {
             quotedFileContent: {
-              mimeType: input.quotedFileContent.mimeType ?? "text/plain",
+              mimeType: input.quotedFileContent.mimeType === undefined ? "text/plain" : readDriveWord(input.quotedFileContent.mimeType),
               value: input.quotedFileContent.value,
             },
           }),
@@ -967,7 +977,7 @@ function driveCollabMethods(call: DriveCall) {
       const content = try present("content", input.content)
       const raw = try decoded(DriveReplyEnvelopeWire, try call(`${driveBase}/files/${id}/comments/${cid}/replies`, {
         method: "POST",
-        body: { ...scopeBody(scope), content, ...(input.action === undefined ? {} : { action: input.action }) },
+        body: { ...scopeBody(scope), content, ...(input.action === undefined ? {} : { action: readDriveWord(input.action) }) },
       }))
       return replyOf(raw.reply)
     },
@@ -1077,13 +1087,13 @@ function driveWorkspaceMethods(call: DriveCall) {
       const raw = try decoded(DriveSheetValuesGetWire, try call(`${driveBase}/sheets/${id}/values${query({
         ...scopeQuery(scope),
         range,
-        valueRenderOption: options.valueRenderOption,
-        majorDimension: options.majorDimension,
+        valueRenderOption: options.valueRenderOption === undefined ? undefined : readDriveWord(options.valueRenderOption),
+        majorDimension: options.majorDimension === undefined ? undefined : readDriveWord(options.majorDimension),
       })}`, { method: "GET" }))
       const first = raw.valueRanges?.[0]
       return {
         range: first?.range ?? raw.range ?? range,
-        majorDimension: first?.majorDimension ?? options.majorDimension ?? "ROWS",
+        majorDimension: first?.majorDimension ?? (options.majorDimension === undefined ? "ROWS" : readDriveWord(options.majorDimension) as "ROWS" | "COLUMNS"),
         values: first?.values ?? raw.values ?? [],
       }
     },
@@ -1108,8 +1118,8 @@ function driveWorkspaceMethods(call: DriveCall) {
           ...scopeBody(scope),
           range: input.range,
           values: input.values,
-          valueInputOption: input.valueInputOption ?? "USER_ENTERED",
-          ...(input.majorDimension === undefined ? {} : { majorDimension: input.majorDimension }),
+          valueInputOption: input.valueInputOption === undefined ? "USER_ENTERED" : readDriveWord(input.valueInputOption),
+          ...(input.majorDimension === undefined ? {} : { majorDimension: readDriveWord(input.majorDimension) }),
         },
       }))
       return {
@@ -1141,8 +1151,8 @@ function driveWorkspaceMethods(call: DriveCall) {
           ...scopeBody(scope),
           range: input.range,
           values: input.values,
-          valueInputOption: input.valueInputOption ?? "USER_ENTERED",
-          ...(input.insertDataOption === undefined ? {} : { insertDataOption: input.insertDataOption }),
+          valueInputOption: input.valueInputOption === undefined ? "USER_ENTERED" : readDriveWord(input.valueInputOption),
+          ...(input.insertDataOption === undefined ? {} : { insertDataOption: readDriveWord(input.insertDataOption) }),
         },
       }))
       return {
@@ -1196,7 +1206,7 @@ function driveWorkspaceMethods(call: DriveCall) {
       const pageId = try assertValidDriveId("pageObjectId", pageObjectId)
       return try decoded(DriveSlideThumbnailWire, try call(`${driveBase}/slides/${id}/pages/${pageId}/thumbnail${query({
         ...scopeQuery(scope),
-        size,
+        size: readDriveWord(size),
       })}`, { method: "GET" }))
     },
 
