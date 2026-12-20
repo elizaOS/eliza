@@ -1,0 +1,33 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, it } from "@effect/vitest"
+import { createMemoryHealthCache, runtimeHealthStore } from "../src/index.vibe"
+
+const ownerId = "owner-1"
+const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+const t1 = Date.UTC(2026, 2, 10, 1, 0, 0)
+const t2 = Date.UTC(2026, 2, 10, 2, 0, 0)
+
+it.effect('One unreadable stored health record does not hide the valid records stored beside it (spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range")', effect () => {
+  const cache = createMemoryHealthCache()
+  try tryPromise(() => cache.setCache(`health:observations:${ownerId}`, [
+    { subjectId: ownerId, sourceId: "watch", kind: "SleepInterval", span: { fromMs: t0, untilMs: t1 } },
+    { subjectId: ownerId, sourceId: "watch", kind: "SleepInterval" },
+    { subjectId: ownerId, sourceId: "phone", kind: "ActivityInterval", span: { fromMs: t1, untilMs: t2 } },
+  ]))
+  try tryPromise(() => cache.setCache(`health:screen-events:${ownerId}`, [
+    { subjectId: ownerId, sourceId: "phone", fromMs: t0, untilMs: t1, appId: "com.example.notes", foreground: true },
+    { subjectId: ownerId, sourceId: "phone", fromMs: "soon", untilMs: t1 },
+  ]))
+  const store = try runtimeHealthStore(cache)
+  const observations = try store.allObservations(ownerId)
+  const screenEvents = try store.screenEvents(ownerId)
+  const added = try store.addObservations(ownerId, [
+    { subjectId: ownerId, sourceId: "watch", kind: "SleepInterval", span: { fromMs: t2, untilMs: t2 + 3_600_000 } },
+  ])
+  try Effect.try(() => {
+    assert.deepStrictEqual(observations.map((item) => [item.kind, item.span.fromMs]), [["SleepInterval", t0], ["ActivityInterval", t1]])
+    assert.strictEqual(screenEvents.length, 1)
+    assert.strictEqual(screenEvents[0]?.appId, "com.example.notes")
+    assert.strictEqual(added, 1)
+  })
+})
