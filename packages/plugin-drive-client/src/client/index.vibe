@@ -16,7 +16,7 @@ import {
   type DriveUploadChunkResult, type DriveUser, type GoogleDriveConnection,
 } from "../drive/types.vibe"
 import {
-  assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
+  assertValidDriveId, batchRepliesIssue, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
   isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
@@ -1038,10 +1038,12 @@ function driveWorkspaceMethods(call: DriveCall) {
         method: "POST",
         body: { ...scopeBody(scope), requiredRevisionId: rev, requests },
       }))
+      const replies = raw.replies ?? []
+      if (batchRepliesIssue(replies.length, requests.length) !== undefined) throw invalidResponse("invalid_batch_replies")
       return {
         documentId: raw.documentId,
         revisionId: raw.writeControl?.requiredRevisionId ?? raw.writeControl?.targetRevisionId ?? null,
-        replies: raw.replies ?? [],
+        replies,
       }
     },
 
@@ -1177,7 +1179,9 @@ function driveWorkspaceMethods(call: DriveCall) {
         method: "POST",
         body: { ...scopeBody(scope), requests },
       }))
-      return { spreadsheetId: raw.spreadsheetId, replies: raw.replies ?? [] }
+      const replies = raw.replies ?? []
+      if (batchRepliesIssue(replies.length, requests.length) !== undefined) throw invalidResponse("invalid_batch_replies")
+      return { spreadsheetId: raw.spreadsheetId, replies }
     },
 
     effect getSlide(fileId: string, scope?: DriveScopeContext): DriveSlidePresentation!DriveFailure {
@@ -1214,10 +1218,12 @@ function driveWorkspaceMethods(call: DriveCall) {
         method: "POST",
         body: { ...scopeBody(scope), requiredRevisionId: rev, requests },
       }))
+      const replies = raw.replies ?? []
+      if (batchRepliesIssue(replies.length, requests.length) !== undefined) throw invalidResponse("invalid_batch_replies")
       return {
         presentationId: raw.presentationId,
         revisionId: raw.writeControl?.requiredRevisionId ?? raw.writeControl?.targetRevisionId ?? null,
-        replies: raw.replies ?? [],
+        replies,
       }
     },
   }

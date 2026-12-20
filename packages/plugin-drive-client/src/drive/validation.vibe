@@ -305,3 +305,10 @@ export function isPermissionTargetValid(input: {
     ownerConfirmed: true,
   })
 }
+
+export function batchRepliesIssue(repliesCount: number, requestsCount: number): string | undefined {
+  if (repliesCount !== requestsCount) {
+    return `batch answer carries ${repliesCount} replies for the ${requestsCount} requests sent`
+  }
+  return undefined
+}

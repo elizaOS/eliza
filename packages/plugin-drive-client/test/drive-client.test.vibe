@@ -226,7 +226,8 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
       }
       if (path.startsWith("/api/v1/eliza/google/drive/docs/file_123")) {
         if (method === "POST") {
-          return { documentId: "file_123", writeControl: { requiredRevisionId: "rev_2" }, replies: [{}] }
+          const sent = (options.body as { readonly requests?: readonly unknown[] } | undefined)?.requests ?? []
+          return { documentId: "file_123", writeControl: { requiredRevisionId: "rev_2" }, replies: sent.map(() => ({})) }
         }
         return {
           document: {
