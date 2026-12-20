@@ -1,0 +1,12 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"
+import { assert, it } from "@effect/vitest"
+import { formatDurationMs } from "../src/index.vibe"
+
+it("a health duration keeps the seconds past its last whole minute", () => {
+  assert.strictEqual(formatDurationMs(90_000), "1m 30s")
+  assert.strictEqual(formatDurationMs(3_661_000), "1h 1m 1s")
+  assert.strictEqual(formatDurationMs(3_600_000), "1h 0m")
+  assert.strictEqual(formatDurationMs(60_000), "1m")
+  assert.strictEqual(formatDurationMs(45_000), "45s")
+  assert.strictEqual(formatDurationMs(Number.NaN), "0s")
+})
