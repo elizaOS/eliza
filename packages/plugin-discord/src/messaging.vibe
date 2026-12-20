@@ -504,14 +504,26 @@ interface PendingChannelBucket {
 
 const MAX_RECENT_UNADDRESSED_BUFFER = 50
 
+export function boundedDebounceMs(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 3_000
+}
+
+export function boundedDebouncerMaxBatch(value: number | undefined): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? Math.min(value, 50) : 5
+}
+
+export function boundedBufferTtlMs(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 90_000
+}
+
 export function createChannelDebouncer(
   onFlush: DebouncerFlushCallback,
   options: ChannelDebouncerOptions = {},
 ): ChannelDebouncer {
-  const debounceMs = Math.max(0, options.debounceMs ?? 3_000)
-  const maxBatch = Math.max(1, Math.min(options.maxBatch ?? 5, 50))
+  const debounceMs = boundedDebounceMs(options.debounceMs)
+  const maxBatch = boundedDebouncerMaxBatch(options.maxBatch)
   const bufferUnaddressed = options.shouldRespondOnlyToMentions === true && options.coalesceEnabled !== true
-  const bufferTtlMs = Math.max(options.bufferTtlMs ?? 90_000, debounceMs)
+  const bufferTtlMs = Math.max(boundedBufferTtlMs(options.bufferTtlMs), debounceMs)
 
   const pending = new Map<string, PendingChannelBucket>()
   const recentUnaddressed = new Map<string, Array<{ readonly message: DiscordMessage; readonly at: number }>>()

@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { boundedBufferTtlMs, boundedDebounceMs, boundedDebouncerMaxBatch } from "../src/messaging.vibe"
+
+it("NaN debouncer options fall back to their defaults instead of stalling the batch", () => {
+  assert.strictEqual(boundedDebounceMs(Number.NaN), 3_000)
+  assert.strictEqual(boundedDebounceMs(Number.POSITIVE_INFINITY), 3_000)
+  assert.strictEqual(boundedDebounceMs(500), 500)
+  assert.strictEqual(boundedDebouncerMaxBatch(Number.NaN), 5)
+  assert.strictEqual(boundedDebouncerMaxBatch(500), 50)
+  assert.strictEqual(boundedDebouncerMaxBatch(10), 10)
+  assert.strictEqual(boundedBufferTtlMs(Number.NaN), 90_000)
+  assert.strictEqual(boundedBufferTtlMs(60_000), 60_000)
+})
