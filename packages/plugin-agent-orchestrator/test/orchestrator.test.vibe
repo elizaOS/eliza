@@ -1678,6 +1678,7 @@ it.effect('Backend routing, Pi credential isolation, multi-lane waves, real git 
     assert.strictEqual(stripAnsi(`${String.fromCharCode(27)}[32mgreen${String.fromCharCode(27)}[0m`), "green")
     assert.strictEqual(stripAnsi(`${String.fromCharCode(27)}[200~hello${String.fromCharCode(27)}[201~`), "hello")
     assert.strictEqual(stripAnsi(`${String.fromCharCode(27)}[3~delete`), "delete")
+    assert.strictEqual(stripAnsi(`${String.fromCharCode(27)}creset${String.fromCharCode(27)}7save${String.fromCharCode(27)}(Bplain${String.fromCharCode(27)}`), "resetsaveplain")
     assert.strictEqual(sanitizeCompletionRelay("[tool output: sh]raw[/tool output] Clean answer"), "Clean answer")
     assert.strictEqual(swarm.acpBindState.status, "bound")
   })
