@@ -22,6 +22,7 @@ export {
   executeManagedSafariAction,
   normalizeSafariDomain,
   proposeManagedSafariAction,
+  readSafariWord,
   readSafariStatus,
   receiveSafariActionEvent,
   resetManagedSafariSlot,
