@@ -438,6 +438,10 @@ export interface GuildManagementExecutionResult {
   readonly error?: string
 }
 
+export function boundedGuildBound(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
 export async function executeGuildManagement(
   backend: ManageableGuildBackend,
   input: GuildManagementExecutionInput,
@@ -541,7 +545,7 @@ export async function executeGuildManagement(
     }
     case "create_invite": {
       if (!input.channelId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "channelId is required.", error: "DISCORD_MISSING_CHANNEL_ID" }
-      const invite = await backend.createInvite(input.channelId, input.maxAgeSeconds ?? 86400, input.maxUses ?? 0, reason)
+      const invite = await backend.createInvite(input.channelId, boundedGuildBound(input.maxAgeSeconds, 86400), boundedGuildBound(input.maxUses, 0), reason)
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Created invite ${invite.url}.`, data: { ...invite } }
     }
     case "kick": {
@@ -561,7 +565,7 @@ export async function executeGuildManagement(
     }
     case "timeout": {
       if (!input.memberId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "memberId is required.", error: "DISCORD_MISSING_MEMBER_ID" }
-      const secs = Math.max(10, Math.min(input.durationSeconds ?? 300, 28 * 86400))
+      const secs = Math.max(10, Math.min(boundedGuildBound(input.durationSeconds, 300), 28 * 86400))
       await backend.timeoutMember(input.memberId, secs, reason)
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Timed out member ${input.memberId} for ${secs}s.` }
     }

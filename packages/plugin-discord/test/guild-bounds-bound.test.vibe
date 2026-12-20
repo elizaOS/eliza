@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedGuildBound } from "../src/guild-management.vibe"
+
+it("NaN guild bounds fall back to the defaults instead of reaching the backend as NaN", () => {
+  assert.strictEqual(boundedGuildBound(Number.NaN, 300), 300)
+  assert.strictEqual(boundedGuildBound(Number.NaN, 86400), 86400)
+  assert.strictEqual(boundedGuildBound(Number.POSITIVE_INFINITY, 0), 0)
+  assert.strictEqual(boundedGuildBound(undefined, 300), 300)
+  assert.strictEqual(boundedGuildBound(60, 300), 60)
+  assert.strictEqual(Math.max(10, Math.min(boundedGuildBound(Number.NaN, 300), 28 * 86400)), 300)
+})
