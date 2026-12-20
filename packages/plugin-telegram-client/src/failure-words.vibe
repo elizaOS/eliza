@@ -1,0 +1,44 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+//
+// One reader for the failure words the Telegram client
+// classifies by: the TELEGRAM_SIGNED_OUT / TELEGRAM_REFUSED
+// refusal codes the account service answers with, the
+// TelegramAccountUnreachable / TelegramAccountRefused /
+// TelegramAccountInvalid failure tags, and the delivered /
+// not-delivered / unknown change outcomes. Each site read those
+// words exactly as written, so a refusal whose code was spelled
+// "telegram-signed-out", "TelegramSignedOut" or
+// " TELEGRAM SIGNED OUT " reached the classifier under a name
+// it does not know and read as a plain unreachable account
+// instead of the revoked one it named, and the rows a revoked
+// account must clear stayed on screen. Those words are now read
+// once, here, folded for case, camel-case humps, padding and
+// separators before any comparison. Only a spelling of a word
+// the client already knows reads as that word: an unknown code
+// or outcome is returned trimmed but otherwise exactly as
+// written, no synonym is widened in, and the HTTP status and
+// message travelling with the words stay exact.
+
+const telegramFailureWords: ReadonlyMap<string, string> = new Map([
+  ["telegram_signed_out", "TELEGRAM_SIGNED_OUT"],
+  ["telegram_refused", "TELEGRAM_REFUSED"],
+  ["telegram_account_unreachable", "TelegramAccountUnreachable"],
+  ["telegram_account_refused", "TelegramAccountRefused"],
+  ["telegram_account_invalid", "TelegramAccountInvalid"],
+  ["delivered", "delivered"],
+  ["not_delivered", "not-delivered"],
+  ["unknown", "unknown"],
+])
+
+export function readTelegramFailureWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return telegramFailureWords.get(folded) ?? trimmed
+}
