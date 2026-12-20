@@ -93,10 +93,20 @@ export function settleAudioRetention(plan: RetainPlan, bytesInstalled: boolean, 
 }
 
 export function clipLongTranscript(transcript: string): string {
-  const cut = longTranscriptUnits(
+  let cut = longTranscriptUnits(
     transcript.length,
     transcript.length > 150_000 && transcript.charCodeAt(149_999) >= 0xd800 && transcript.charCodeAt(149_999) <= 0xdbff,
   )
+  while (cut > 0 && cut < transcript.length) {
+    const next = transcript.codePointAt(cut) ?? 0
+    const previousAt = cut >= 2 && transcript.charCodeAt(cut - 1) >= 0xdc00 && transcript.charCodeAt(cut - 1) <= 0xdfff
+      && transcript.charCodeAt(cut - 2) >= 0xd800 && transcript.charCodeAt(cut - 2) <= 0xdbff ? cut - 2 : cut - 1
+    const previous = transcript.codePointAt(previousAt) ?? 0
+    const joinsNext = /[\p{M}\u200d]/u.test(String.fromCodePoint(next)) || (next >= 0x1f3fb && next <= 0x1f3ff)
+    const flagPair = previous >= 0x1f1e6 && previous <= 0x1f1ff && next >= 0x1f1e6 && next <= 0x1f1ff
+    if (!joinsNext && previous !== 0x200d && !flagPair) break
+    cut = previousAt
+  }
   return transcript.slice(0, cut)
 }
 
