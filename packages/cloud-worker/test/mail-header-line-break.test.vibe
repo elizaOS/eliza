@@ -1,0 +1,29 @@
+// spec/cloud/identity/codeChallenges.md, "A challenge sends one code, only to an email address or to a phone in a country the deployment allows"
+import { assert, describe, it } from "@effect/vitest"
+import type { Refused } from "../src/http/refusal.vibe"
+import { deliverMail } from "../src/providers/mail.vibe"
+import { check, testCloud } from "./support/cloud.vibe"
+
+effect function refusalOf(sent: void!Refused) {
+  return sent catch (failure) => failure.refusal.code
+}
+
+describe("mail delivery headers", () => {
+  it.live("delivers no mail whose address or subject carries a line break", () => scoped(effect {
+    const cloud = try testCloud()
+    const brokenSubject = try refusalOf(cloud.inside(deliverMail({
+      to: "ada@example.com", subject: "Your code\r\nBcc: other@example.com", text: "Your code is 111222.",
+    })))
+    const brokenAddress = try refusalOf(cloud.inside(deliverMail({
+      to: "ada@example.com\nBcc: other@example.com", subject: "Your code", text: "Your code is 111222.",
+    })))
+    const blankAddress = try refusalOf(cloud.inside(deliverMail({
+      to: "  ", subject: "Your code", text: "Your code is 111222.",
+    })))
+    try cloud.inside(deliverMail({ to: "ada@example.com", subject: "Your code", text: "Your code is 111222." }))
+    try check(() => assert.deepStrictEqual(
+      [brokenSubject, brokenAddress, blankAddress],
+      ["InvalidRequest", "InvalidRequest", "InvalidRequest"],
+    ))
+  }))
+})
