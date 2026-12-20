@@ -556,6 +556,22 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
       detach()
     }
   })
+  it('reaps an exited session at the default ttl when the configured ttl cannot hold (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    for (const exitedSessionTtlMs of [Number.NaN, Number.POSITIVE_INFINITY, -5_000]) {
+      const clock = createFakeClock()
+      const fake = makeFakeSpawn()
+      const bridge = new PtyConsoleBridge()
+      const store = new PtySessionStore(bridge, fake.resolver, { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0, exitedSessionTtlMs }, clock.schedule)
+      const info = await store.start(makeSpec())
+      fake.ptys[0].emitExit(0)
+      clock.advance(0)
+      expect(store.has(info.sessionId)).toBe(true)
+      clock.advance(14_999)
+      expect(store.has(info.sessionId)).toBe(true)
+      clock.advance(1)
+      expect(store.has(info.sessionId)).toBe(false)
+    }
+  })
 })
 
 describe("PtyService idle-timeout configuration and routes", () => {
