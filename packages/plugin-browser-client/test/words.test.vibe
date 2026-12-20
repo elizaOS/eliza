@@ -1,6 +1,8 @@
 // spec/browser/control.md, "Story: Propose a Browser control in my own words"; spec/browser/control.md, "Story: Offer only the Browser controls my phone negotiated"; spec/browser/control.md, "A control is reviewed only on the unlocked phone, and closing a tab always waits for that review"
 import { assert, describe, it } from "@effect/vitest"
+import { isBrowserControl, isBrowserControlType, parseBrowserControl, parseBrowserNavigate } from "../src/contract.vibe"
 import {
+  BROWSER_CONTROL_TYPES,
   readBrowserControlType,
   readBrowserHistoryAction,
   readBrowserOperationType,
@@ -134,5 +136,58 @@ describe("One reader for Browser control, navigate and history words", () => {
     assert.strictEqual(withCanonicalBrowserWords(absent), absent)
     assert.strictEqual(withCanonicalBrowserWords("browser_tab_close"), "browser_tab_close")
     assert.strictEqual(withCanonicalBrowserWords(null), null)
+  })
+
+  it("guards claim only the exact canonical control type", () => {
+    // Invariant: the guard narrows to BrowserControlType, so it
+    // may only pass a value that already is that exact string --
+    // callers index CONTROLS[type] and compare operation.type
+    // exactly (e.g. the tab-close form/review branch).
+    for (const type of BROWSER_CONTROL_TYPES) {
+      assert.strictEqual(isBrowserControlType(type), true, type)
+      assert.strictEqual(isBrowserControl({ type }), true, type)
+    }
+    // Variant spellings read as the word they name, but the guard
+    // refuses them: they only enter through parse canonicalisation.
+    for (const value of [
+      "Browser_Tab_Close",
+      "browser-tab-close",
+      "browserTabClose",
+      " browser_tab_close ",
+      "\"browser_tab_close\"",
+      "BROWSER_FIND",
+      "browserHistory",
+    ]) {
+      assert.strictEqual(isBrowserControlType(value), false, value)
+      assert.strictEqual(isBrowserControl({ type: value, all: true }), false, value)
+    }
+    // Unknown, negated, navigate and non-string values are refused
+    // by the guard too (null included: it reads as null).
+    for (const value of ["close", "browser_navigate", "not-browser-tab-close", "constructor", "", " ", undefined, null, 3, {}]) {
+      assert.strictEqual(isBrowserControlType(value), false, String(value))
+    }
+    assert.strictEqual(isBrowserControl(null), false)
+    assert.strictEqual(isBrowserControl({ type: "close" }), false)
+    // The same variant spellings still parse, canonicalised first,
+    // so no accepted spelling changes.
+    assert.deepStrictEqual(parseBrowserControl({ type: "Browser_Tab_Close", all: true }), {
+      ok: true,
+      operation: { type: "browser_tab_close", all: true },
+    })
+    assert.deepStrictEqual(parseBrowserControl({ type: "browser-tab-close" }), {
+      ok: true,
+      operation: { type: "browser_tab_close" },
+    })
+    assert.deepStrictEqual(parseBrowserControl({ type: "browser-history", action: "Reload." }), {
+      ok: true,
+      operation: { type: "browser_history", action: "reload" },
+    })
+    assert.deepStrictEqual(parseBrowserNavigate({ type: "Browser_Navigate", url: "https://example.com/" }), {
+      ok: true,
+      operation: { type: "browser_navigate", url: "https://example.com/" },
+    })
+    // And a refused word is still refused by the parse.
+    assert.strictEqual(parseBrowserControl({ type: "close", all: true }).ok, false)
+    assert.strictEqual(parseBrowserControl({ type: "browser_navigate", url: "https://example.com/" }).ok, false)
   })
 })
