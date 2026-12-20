@@ -150,6 +150,17 @@ it.effect('Create, list, page history to the start, jump to a message and search
   })
 }, 180_000)
 
+it.effect('Search history by the unaccented spelling of a message (spec/agent/conversation/conversations.md, "A search page is a slice of the complete set of visible matches")', effect () => {
+  const agent = try startInProcess()
+  const opened = try open(agent, { title: "Plans" })
+  try seed(agent, opened.conversation.roomId, [{ text: "Meet at Café Réunion", at: 1_700_000_000_000 }])
+  const found = try search(agent, "q=cafe%20reunion")
+  try Effect.try(() => assert.deepStrictEqual(
+    { status: found.status, texts: found.hits.map(({ text }) => text) },
+    { status: 200, texts: ["Meet at Café Réunion"] },
+  ))
+}, 180_000)
+
 effect function seedMarked(agent: InProcess, roomId: UUID, rows: readonly { readonly text: string; readonly at: number; readonly agent: boolean; readonly failureKind?: string; readonly cloudCode?: string }[]) {
   const runtime = agent.agent.runtime
   return try host("seed marked messages", async () => {
