@@ -376,7 +376,14 @@ export class OrchestratorTaskService extends Service {
   notifyChange(taskId: string): void {
     for (const listener of [...this.changeListeners]) {
       try {
-        listener(taskId)
+        const result: unknown = listener(taskId)
+        if (
+          result !== null &&
+          (typeof result === "object" || typeof result === "function") &&
+          typeof (result as { readonly then?: unknown }).then === "function"
+        ) {
+          void Promise.resolve(result as PromiseLike<unknown>).catch(() => {})
+        }
       } catch {
         // A listener observes a change that already persisted; its failure
         // must not fail the mutator or starve the remaining listeners.

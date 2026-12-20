@@ -2181,3 +2181,21 @@ it.effect('A throwing task-change listener breaks neither the persisted change n
     assert.deepStrictEqual(seen, [taskId, taskId, taskId, taskId])
   })
 })
+
+it.effect('An async task-change listener that rejects is isolated like a synchronous throw (spec/agentOrchestrator/taskLifecycle.md, "Track an orchestrated coding task from creation through verified completion")', effect () => {
+  const tasks = new OrchestratorTaskService()
+  const seen: string[] = []
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+  process.on("unhandledRejection", onUnhandled)
+  tasks.subscribeTaskChanges(async () => { throw new Error("async listener boom") })
+  tasks.subscribeTaskChanges((id) => { seen.push(id) })
+  const created = tasks.createTask({ title: "Notify async listeners", goal: "Notify every task listener", acceptanceCriteria: ["listeners notified"] })
+  assert.ok(created)
+  try tryPromise(() => new Promise<void>((resolve) => { setTimeout(resolve, 25) }))
+  process.off("unhandledRejection", onUnhandled)
+  try Effect.try(() => {
+    assert.deepStrictEqual(seen, [created.task.id])
+    assert.deepStrictEqual(unhandled, [])
+  })
+})
