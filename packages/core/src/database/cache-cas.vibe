@@ -17,7 +17,7 @@ module jsonb {
       if (typeof item === "string") return string(item)
       if (typeof item === "boolean") return String(item)
       if (typeof item === "number" && Number.isFinite(item)) {
-        return JSON.stringify(item)
+        return Object.is(item, -0) ? "-0" : JSON.stringify(item)
       }
       if (typeof item !== "object") throw new Error("Expected JSON value")
       if (ancestors.has(item)) throw new Error("Cyclic cache value")
