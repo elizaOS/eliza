@@ -1,0 +1,23 @@
+import { assert, it } from "@effect/vitest"
+import { curateEmailCandidates } from "../src/index.vibe"
+
+const copy = (id: string, labels: string[]) => ({
+  id,
+  fromEmail: "deals@shop.test",
+  subject: "50% off",
+  snippet: "flash sale",
+  bodyText: "Shop now, unsubscribe",
+  labels,
+})
+
+it("lets a protected label on a duplicate copy block delete", () => {
+  for (const candidates of [
+    [copy("c1", ["SPAM"]), copy("c2", ["STARRED"])],
+    [copy("c2", ["STARRED"]), copy("c1", ["SPAM"])],
+  ]) {
+    const output = curateEmailCandidates({ candidates })
+    assert.strictEqual(output.decisions.length, 1)
+    assert.notStrictEqual(output.decisions[0]?.action, "delete")
+    assert.include(output.decisions[0]?.blockedActions ?? [], "delete")
+  }
+})
