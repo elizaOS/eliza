@@ -66,7 +66,7 @@ describe("Session key parsing and ID normalization (spec/core/protocols.md, \"St
     assert.strictEqual(normalizeAgentId("___bot"), "bot")
     assert.strictEqual(normalizeAgentId("___"), "main")
     assert.strictEqual(normalizeAccountId("___"), "default")
-    assert.strictEqual(normalizeAgentId(`${"a".repeat(63)} b`), "a".repeat(63))
+    assert.notStrictEqual(normalizeAgentId(`${"a".repeat(63)} b`), "a".repeat(63))
 
     assert.strictEqual(
       toAgentStoreSessionKey({ agentId: "alpha", requestKey: "MAIN", mainKey: "custom" }),

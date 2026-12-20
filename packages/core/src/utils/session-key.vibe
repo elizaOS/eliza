@@ -114,6 +114,15 @@ export function normalizeMainKey(value: string | undefined | null): string {
   return normalizeToken(value) || DEFAULT_MAIN_KEY
 }
 
+function hashIdSuffix(value: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0")
+}
+
 function normalizeIdToken(
   value: string | undefined | null,
   fallback: string,
@@ -122,18 +131,21 @@ function normalizeIdToken(
   if (!rawTrimmed) {
     return fallback
   }
-  const trimmed = rawTrimmed.length > 1024 ? rawTrimmed.slice(0, 1024) : rawTrimmed
-  if (VALID_ID_RE.test(trimmed)) {
-    return trimmed.toLowerCase()
+  if (VALID_ID_RE.test(rawTrimmed)) {
+    return rawTrimmed.toLowerCase()
   }
-  return (
-    trimmed
-      .toLowerCase()
-      .replace(INVALID_CHARS_RE, "-")
-      .replace(LEADING_INVALID_START_RE, "")
-      .slice(0, 64)
-      .replace(TRAILING_DASH_RE, "") || fallback
-  )
+  const slug = rawTrimmed
+    .toLowerCase()
+    .replace(INVALID_CHARS_RE, "-")
+    .replace(LEADING_INVALID_START_RE, "")
+    .replace(TRAILING_DASH_RE, "")
+  if (!slug) {
+    return fallback
+  }
+  if (slug.length <= 64) {
+    return slug
+  }
+  return `${slug.slice(0, 55).replace(TRAILING_DASH_RE, "")}-${hashIdSuffix(slug)}`
 }
 
 export function normalizeAgentId(value: string | undefined | null): string {
