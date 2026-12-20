@@ -1494,11 +1494,11 @@ module node {
           metadata: rel.metadata,
           createdAt: new Date(now).toISOString(),
         }
-        await client.query(
-          "INSERT INTO eliza_relationships (tenant_id, agent_id, id, source_entity_id, target_entity_id, created_at, data) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)",
+        const inserted = await client.query<{ id: UUID }>(
+          "INSERT INTO eliza_relationships (tenant_id, agent_id, id, source_entity_id, target_entity_id, created_at, data) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb) ON CONFLICT DO NOTHING RETURNING id",
           [this.actor.tenantId, this.actor.agentId, id, rel.sourceEntityId, rel.targetEntityId, now, JSON.stringify(stored)],
         )
-        ids.push(id)
+        if (inserted.rows[0]) ids.push(id)
       }
       return ids
     }

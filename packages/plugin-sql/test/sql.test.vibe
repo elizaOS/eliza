@@ -263,5 +263,11 @@ it.effect(`Keep one relationship per entity pair so restating an edge returns no
     assert.strictEqual(stored.length, 2)
     const [pair] = await adapter.getRelationshipsByPairs([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2 }])
     assert.strictEqual(pair?.id, first[0])
+    const raced = await Promise.all([
+      adapter.createRelationships([{ sourceEntityId: ENTITY_2, targetEntityId: AGENT_A, tags: ["knows"] }]),
+      adapter.createRelationships([{ sourceEntityId: ENTITY_2, targetEntityId: AGENT_A, tags: ["knows"] }]),
+    ])
+    assert.strictEqual(raced.flat().length, 1)
+    assert.strictEqual((await adapter.getRelationships({})).length, 3)
   }), orDie(tryPromise(() => adapter.close())))
 })
