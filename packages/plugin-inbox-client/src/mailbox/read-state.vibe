@@ -74,7 +74,7 @@ export effect function mailReadStateGuard(): MailReadStateGuard!! {
       if (decision === "ChangeSkipped") return { status: "skipped" } satisfies MailReadStateOutcome
       if (decision === "ChangeNeedsFreshList") return { status: "needs-fresh-list" } satisfies MailReadStateOutcome
       const capturedGeneration = try Ref.get(generation)
-      try step({ type: "beginChange", key, explicit })
+      if ((try step({ type: "beginChange", key, explicit })) === undefined) return { status: "busy" } satisfies MailReadStateOutcome
       const attempt = onInterrupt(setGmailReadState(client, grantId, input), () => settle(key, "ChangeFailed", capturedGeneration))
       const outcome: MailReadStateOutcome = Effect.map(attempt, (changed): MailReadStateOutcome =>
         changed === null ? { status: "unconfirmed" } : { status: "changed", ...changed }) catch (error) => ({ status: "failed", error })
