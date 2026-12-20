@@ -1,0 +1,31 @@
+// spec/agent/client/runtimeClient.md, "Story: Call the runtime for my current account"
+import { assert, it } from "@effect/vitest"
+import { createRuntimeJsonClient } from "../src/client/index.vibe"
+
+it.effect("Call the runtime for my current account: an HTTP base that is not an origin is refused, not trimmed to one", () => effect {
+  const durations = { startupTimeoutMs: 1000, pollMs: 10, requestTimeoutMs: 1000 }
+  const refused = ["https://runtime.example/api", "https://runtime.example/?session=1", "https://runtime.example/#status"].map((base) => {
+    try {
+      createRuntimeJsonClient({ ...durations, httpBase: new URL(base) })
+      return "accepted"
+    } catch (error) {
+      return error instanceof TypeError ? error.message : "other"
+    }
+  })
+  const accepted = ["https://runtime.example", "https://runtime.example/"].map((base) => {
+    try {
+      createRuntimeJsonClient({ ...durations, httpBase: new URL(base) })
+      return "accepted"
+    } catch {
+      return "refused"
+    }
+  })
+  try Effect.try(() => {
+    assert.deepStrictEqual(refused, [
+      "The runtime HTTP base must be an HTTP origin",
+      "The runtime HTTP base must be an HTTP origin",
+      "The runtime HTTP base must be an HTTP origin",
+    ])
+    assert.deepStrictEqual(accepted, ["accepted", "accepted"])
+  })
+})
