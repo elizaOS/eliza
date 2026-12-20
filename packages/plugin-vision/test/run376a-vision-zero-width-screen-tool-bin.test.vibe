@@ -6,16 +6,27 @@ describe("resolveCaptureCommand zero-width screen tool bin", () => {
     try Effect.try(() => {
       assert.strictEqual(
         resolveCaptureCommand("linux", "ScreenSource", "", "/tmp/a.png", {
-          linuxScreenTool: { bin: "/usr/bin/gr\u200bim\u2066\u2069\u206a\ufe0f", args: (file) => [file] },
+          linuxScreenTool: { bin: "/usr/bin/grim", args: (file) => [file] },
         }).bin,
         "/usr/bin/grim",
       )
       assert.strictEqual(
         resolveCaptureCommand("win32", "ScreenSource", "", "C:\\a.png", {
-          windowsScreenTool: { bin: "ff\u200bmpeg.exe", args: (file) => [file] },
+          windowsScreenTool: { bin: "ffmpeg.exe", args: (file) => [file] },
         }).bin,
         "ffmpeg.exe",
       )
+      for (const disguised of ["/usr/bin/gr\u200bim\u2066\u2069\u206a\ufe0f", "ff\u200bmpeg.exe"]) {
+        let refused = false
+        try {
+          resolveCaptureCommand("linux", "ScreenSource", "", "/tmp/a.png", {
+            linuxScreenTool: { bin: disguised, args: (file) => [file] },
+          })
+        } catch {
+          refused = true
+        }
+        assert.isTrue(refused)
+      }
       let threw = false
       try {
         resolveCaptureCommand("linux", "ScreenSource", "", "/tmp/a.png", {
