@@ -25,6 +25,7 @@ import {
 import { fileReceipt, type Proven } from "../gen/_machine.ts"
 import * as From from "./senders.auth.vibe"
 import type { SignalAccountClient, SignalAccountFailure } from "./client.vibe"
+import { readSignalFailureWord } from "./failure-words.vibe"
 import type { SignalChange, SignalChat, SignalDisappearingTimer, SignalFilter, SignalMessage } from "./wire.schema.vibe"
 
 export interface SignalChatListView {
@@ -50,11 +51,12 @@ const filterMap: Readonly<Record<Filter, SignalFilter>> = {
 }
 
 export function signalFailureOf(failure: SignalAccountFailure): Failure {
-  switch (failure._tag) {
-    case "SignalAccountUnreachable": return "Offline"
-    case "SignalAccountRefused": return failure.code === "SIGNAL_SIGNED_OUT" ? "Revoked" : "Unreachable"
-    case "SignalAccountInvalid": return "Unreachable"
+  const tag = readSignalFailureWord(failure._tag)
+  if (tag === "SignalAccountUnreachable") return "Offline"
+  if (tag === "SignalAccountRefused") {
+    return "code" in failure && readSignalFailureWord(failure.code) === "SIGNAL_SIGNED_OUT" ? "Revoked" : "Unreachable"
   }
+  return "Unreachable"
 }
 
 export effect function signalChatListScreen(client: SignalAccountClient, limit = 25): SignalChatListScreen!! {
@@ -111,9 +113,9 @@ export effect function signalChatListScreen(client: SignalAccountClient, limit =
       }
     }
     const answer: SignalChange = run() catch (failure) => failedChange(failure)
-    if (answer.outcome === "delivered") fileReceipt("signal__chats", eff.tag, moved)
-    const taken = machine.send({ type: "mutationAnswered", id: eff.id, chat: eff.chat, flag: eff.flag, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }, From.service) catch () => undefined
-    if (taken === undefined || answer.outcome !== "delivered") return
+    if (readSignalFailureWord(answer.outcome) === "delivered") fileReceipt("signal__chats", eff.tag, moved)
+    const taken = machine.send({ type: "mutationAnswered", id: eff.id, chat: eff.chat, flag: eff.flag, ok: readSignalFailureWord(answer.outcome) === "delivered", known: readSignalFailureWord(answer.outcome) !== "unknown" }, From.service) catch () => undefined
+    if (taken === undefined || readSignalFailureWord(answer.outcome) !== "delivered") return
     try Ref.update(rows, (shown) => {
       if (eff.kind === "DeleteRequest") return shown.filter((row) => row.chat !== eff.chat)
       return shown.map((row) => {
@@ -178,7 +180,9 @@ export interface SignalConversationScreen {
 type Changing = Exclude<ConversationEffect, { tag: "ReadMessages" } | { tag: "MarkRead" }>
 
 function failedChange(failure: SignalAccountFailure): SignalChange {
-  return failure._tag === "SignalAccountRefused" ? { outcome: "not-delivered", reason: failure.code } : { outcome: "unknown" }
+  return readSignalFailureWord(failure._tag) === "SignalAccountRefused" && "code" in failure
+    ? { outcome: "not-delivered", reason: readSignalFailureWord(failure.code) }
+    : { outcome: "unknown" }
 }
 
 function asTimer(seconds: number): SignalDisappearingTimer {
@@ -262,11 +266,11 @@ export effect function signalConversationScreen(client: SignalAccountClient): Si
           break
         default: {
           const answer = runChange(eff) catch (failure) => failedChange(failure)
-          if (answer.outcome === "delivered") fileReceipt("signal__conversation", eff.tag, moved)
-          const taken = machine.send({ type: "changeAnswered", id: eff.id, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }, From.service) catch () => undefined
+          if (readSignalFailureWord(answer.outcome) === "delivered") fileReceipt("signal__conversation", eff.tag, moved)
+          const taken = machine.send({ type: "changeAnswered", id: eff.id, ok: readSignalFailureWord(answer.outcome) === "delivered", known: readSignalFailureWord(answer.outcome) !== "unknown" }, From.service) catch () => undefined
           if (taken === undefined) break
           try Ref.set(told, answer)
-          if (answer.outcome === "delivered") {
+          if (readSignalFailureWord(answer.outcome) === "delivered") {
             if (answer.message !== undefined) {
               const msg = answer.message
               try Ref.update(rows, (shown) => eff.tag === "SendMessage" ? [msg, ...shown] : shown.map((row) => row.id === msg.id ? msg : row))
