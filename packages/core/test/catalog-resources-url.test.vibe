@@ -1,0 +1,40 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, describe, it } from "@effect/vitest"
+import { resourcesSchema } from "../src/catalog/schema.vibe"
+
+describe("catalog resource URLs", () => {
+  it("accepts http and https resource links", () => {
+    assert.strictEqual(
+      resourcesSchema.safeParse({
+        homepage: "https://example.com",
+        repository: "http://example.com/repo",
+        setupGuideUrl: "https://example.com/setup",
+      }).success,
+      true,
+    )
+  })
+
+  it("refuses non-web URL schemes in resource links", () => {
+    for (const url of [
+      "javascript:alert(1)",
+      "data:text/html,<script>alert(1)</script>",
+      "file:///etc/passwd",
+    ]) {
+      assert.strictEqual(
+        resourcesSchema.safeParse({ homepage: url }).success,
+        false,
+        url,
+      )
+      assert.strictEqual(
+        resourcesSchema.safeParse({ repository: url }).success,
+        false,
+        url,
+      )
+      assert.strictEqual(
+        resourcesSchema.safeParse({ setupGuideUrl: url }).success,
+        false,
+        url,
+      )
+    }
+  })
+})
