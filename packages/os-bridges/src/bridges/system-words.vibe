@@ -1,0 +1,133 @@
+// spec/os/android/system.md, "A Settings page opens its specific page first and a broader page only where one is listed"; spec/os/android/system.md, "A fact is reported only as Android answered it, and unknown is never off"; spec/os/android/system.md, "A volume, mute or brightness change reports only the value Android read back"
+
+const systemWords: ReadonlyMap<string, string> = new Map([
+  ["opened", "opened"],
+  ["standalone", "standalone"],
+  ["permission_missing", "permission-missing"],
+  ["unsupported", "unsupported"],
+  ["not_in_front", "not-in-front"],
+  ["unavailable", "unavailable"],
+  ["denied", "denied"],
+  ["failed", "failed"],
+  ["unknown", "unknown"],
+  ["accounts", "accounts"],
+  ["wifi", "wifi"],
+  ["wi_fi", "wifi"],
+  ["bluetooth", "bluetooth"],
+  ["mobile", "mobile"],
+  ["airplane", "airplane"],
+  ["location", "location"],
+  ["display", "display"],
+  ["sound", "sound"],
+  ["battery", "battery"],
+  ["about", "about"],
+  ["developer", "developer"],
+  ["notifications", "notifications"],
+  ["privacy", "privacy"],
+  ["default_apps", "default-apps"],
+  ["dnd", "dnd"],
+  ["music", "music"],
+  ["ring", "ring"],
+  ["alarm", "alarm"],
+  ["notification", "notification"],
+  ["system", "system"],
+  ["voice_call", "voiceCall"],
+  ["manual", "manual"],
+  ["automatic", "automatic"],
+  ["home", "home"],
+  ["dialer", "dialer"],
+  ["sms", "sms"],
+  ["assistant", "assistant"],
+  ["dial", "dial"],
+  ["set", "set"],
+  ["show", "show"],
+  ["dismiss", "dismiss"],
+  ["snooze", "snooze"],
+  ["not_configured", "not-configured"],
+  ["not_installed", "not-installed"],
+  ["untrusted", "untrusted"],
+  ["ready", "ready"],
+  ["work", "work"],
+  ["private", "private"],
+  ["clone", "clone"],
+  ["other", "other"],
+  ["all", "all"],
+  ["priority", "priority"],
+  ["alarms", "alarms"],
+  ["none", "none"],
+  ["uncaught", "uncaught"],
+  ["exit", "exit"],
+  ["renderer", "renderer"],
+  ["render", "render"],
+  ["startup", "startup"],
+  ["main", "main"],
+  ["background", "background"],
+  ["crash", "crash"],
+  ["native_crash", "native-crash"],
+  ["anr", "anr"],
+  ["low_memory", "low-memory"],
+  ["signaled", "signaled"],
+  ["initialization_failure", "initialization-failure"],
+  ["excessive_resource_usage", "excessive-resource-usage"],
+  ["dependency_died", "dependency-died"],
+  ["freezer", "freezer"],
+  ["exit_self", "exit-self"],
+  ["disabled", "disabled"],
+  ["no_launcher", "no-launcher"],
+  ["profile_locked", "profile-locked"],
+  ["profile_unavailable", "profile-unavailable"],
+  ["invalid", "invalid"],
+])
+
+const systemOutcomeWords: ReadonlyMap<string, string> = new Map([
+  ["opened", "OPENED"],
+  ["unsupported_browser", "UNSUPPORTED_BROWSER"],
+  ["unsupported_password_manager", "UNSUPPORTED_PASSWORD_MANAGER"],
+  ["unsupported_package", "UNSUPPORTED_PACKAGE"],
+  ["unavailable", "UNAVAILABLE"],
+])
+
+const systemWordKeys: ReadonlySet<string> = new Set([
+  "status", "page", "stream", "brightnessMode", "role", "action",
+  "browserDispatchStatus", "profile", "interruptionFilter",
+  "source", "kind", "reason", "thread",
+])
+
+function trimmedSystemWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedSystemWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readSystemWord(value: unknown): string {
+  const trimmed = trimmedSystemWord(value)
+  return systemWords.get(foldedSystemWord(trimmed)) ?? trimmed
+}
+
+export function readSystemOutcomeWord(value: unknown): string {
+  const trimmed = trimmedSystemWord(value)
+  return systemOutcomeWords.get(foldedSystemWord(trimmed)) ?? trimmed
+}
+
+export function readSystemReplyWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readSystemReplyWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = typeof item === "string" && key === "outcome"
+      ? readSystemOutcomeWord(item)
+      : typeof item === "string" && systemWordKeys.has(key)
+        ? readSystemWord(item)
+        : readSystemReplyWords(item)
+  }
+  return reply
+}
