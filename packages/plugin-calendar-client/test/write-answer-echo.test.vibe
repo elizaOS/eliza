@@ -54,4 +54,16 @@ it.effect(`Confirm a managed write only when its answer names the asked event an
 
   mode.write = answered({ event: card("e1", { startAt: "2026-11-23T19:00:00.000Z", endAt: "2026-11-23T19:30:00.000Z" }) })
   assert.equal(try map(Effect.flip(client.change(target, "e1", "\"1\"", fields, "agent")), unconfirmedCode), "CALENDAR_MANAGED_RESULT_INVALID")
+
+  const withAttendees: CalendarEventFields = { ...fields, attendees: ["ada@example.com", "Grace@Example.com"] }
+  const attendee = (email: string, patch: Record<string, unknown> = {}) => ({ email, displayName: null, responseStatus: "needsAction", self: false, organizer: false, optional: false, ...patch })
+  mode.write = answered({ event: card("made3", { attendees: [attendee("owner@example.com", { self: true, organizer: true }), attendee("ADA@example.com"), attendee("grace@example.com")] }) }, 201)
+  const invited = try client.create(target, withAttendees, null, "key-create-3", "agent")
+  assert.equal(invited.externalId, "made3")
+
+  mode.write = answered({ event: card("made4", { attendees: [attendee("ada@example.com")] }) }, 201)
+  assert.equal(try map(Effect.flip(client.create(target, withAttendees, null, "key-create-4", "agent")), unconfirmedCode), "CALENDAR_MANAGED_RESULT_INVALID")
+
+  mode.write = answered({ event: card("made5", { attendees: [attendee("ada@example.com"), attendee("mallory@example.com")] }) }, 201)
+  assert.equal(try map(Effect.flip(client.create(target, withAttendees, null, "key-create-5", "agent")), unconfirmedCode), "CALENDAR_MANAGED_RESULT_INVALID")
 })
