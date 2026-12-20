@@ -117,8 +117,8 @@ export function savedPlaceFiles(root: string, runtime: AgentRuntime): AgentSaved
     const file = savesFileOf(root, ownerEntityId)
     const current = try stored(file, false)
     if (current?.revision !== expectedRevision) return false
-    if (new TextEncoder().encode(text).byteLength > savesFileLimitBytes) throw storage("Saved-place storage is full for this owner. Saved places and their change history can use up to 256 KiB.")
     const next = JSON.stringify({ revision: (current?.revision ?? 0) + 1, text })
+    if (new TextEncoder().encode(next).byteLength > savesFileLimitBytes) throw storage("Saved-place storage is full for this owner. Saved places and their change history can use up to 256 KiB.")
     try mapError(tryPromise(() => replaceSavesFile(root, file, next)), () => storage("Saved places could not be written."))
     return true
   }
