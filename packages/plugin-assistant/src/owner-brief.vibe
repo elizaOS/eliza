@@ -29,7 +29,12 @@ export effect function ownerBrief(request: BriefRequest) {
   const source = try BriefSources
   const entries = try source.read(request)
   const included = new Set(eligibleBriefItems(entries.map((entry) => entry.item), request))
-  return entries.filter(({ item }) => included.has(item))
+  const seen = new Set<string>()
+  return entries.filter(({ item }) => {
+    if (!included.has(item) || seen.has(item.briefId)) return false
+    seen.add(item.briefId)
+    return true
+  })
 }
 
 const proposedRanks = Schema.decodeUnknownEffect(Schema.Array(Schema.NonEmptyString).check(Schema.isMaxLength(100)))
