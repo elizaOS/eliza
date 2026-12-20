@@ -925,9 +925,19 @@ export function slackWorkspaces(web: SlackWeb, accounts: SlackUserAccounts): Sla
       accountId,
     ),
     uploadFile: (accountId, channelId, input) => uploadWorkspaceFile(web, accounts, accountId, channelId, input),
-    findPosted: (accountId, channel, text, since, threadTs) => accounts.withToken(accountId, (account) => Effect.map(
-      readCall(account, threadTs === undefined ? "conversations.history" : "conversations.replies", { channel, ts: threadTs, oldest: slackTsOf(since), limit: pageSize }, MessagesPage),
-      (page) => page.messages.find((message) => message.user === account.userId && slackTsMicros(message.ts) >= since && [text.trim(), slackPlain(text)].includes(slackPlain(message.text ?? "")))?.ts)),
+    findPosted: effect (accountId, channel, text, since, threadTs) => {
+      return try accounts.withToken(accountId, effect (account) => {
+        let cursor: string | undefined
+        for (let index = 0; index < listPages; index++) {
+          const page = try readCall(account, threadTs === undefined ? "conversations.history" : "conversations.replies", { channel, ts: threadTs, oldest: slackTsOf(since), limit: pageSize, cursor }, MessagesPage)
+          const found = page.messages.find((message) => message.user === account.userId && slackTsMicros(message.ts) >= since && [text.trim(), slackPlain(text)].includes(slackPlain(message.text ?? "")))?.ts
+          if (found !== undefined) return found
+          cursor = page.response_metadata?.next_cursor ?? undefined
+          if (cursor === undefined || cursor === "") break
+        }
+        return undefined
+      })
+    },
     edit: (accountId, channel, ts, text) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, "chat.update", { channel, ts, text }, Done))),
     remove: (accountId, channel, ts) => Effect.asVoid(accounts.withToken(accountId, (account) => call(account, "chat.delete", { channel, ts }, Done))),
     react: effect (accountId, channel, ts, name, add) => {
