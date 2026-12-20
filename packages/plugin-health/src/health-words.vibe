@@ -1,0 +1,101 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use"
+
+const healthWords: ReadonlyMap<string, string> = new Map([
+  ["active", "active"],
+  ["active_use", "active_use"],
+  ["activeuse", "active_use"],
+  ["activity", "ActivityInterval"],
+  ["activity_interval", "ActivityInterval"],
+  ["activityinterval", "ActivityInterval"],
+  ["all", "all"],
+  ["apple_health", "apple_health"],
+  ["applehealth", "apple_health"],
+  ["asleep", "asleep"],
+  ["asleep_core", "asleepcore"],
+  ["asleep_deep", "asleepdeep"],
+  ["asleep_rem", "asleeprem"],
+  ["asleep_unspecified", "asleepunspecified"],
+  ["asleepcore", "asleepcore"],
+  ["asleepdeep", "asleepdeep"],
+  ["asleeprem", "asleeprem"],
+  ["asleepunspecified", "asleepunspecified"],
+  ["awake", "awake"],
+  ["background", "background"],
+  ["device_locked", "device_locked"],
+  ["devicelocked", "device_locked"],
+  ["display_off", "display_off"],
+  ["display_sleep", "display_sleep"],
+  ["displayoff", "display_off"],
+  ["displaysleep", "display_sleep"],
+  ["foreground", "foreground"],
+  ["foreground_use", "foreground_use"],
+  ["foregrounduse", "foreground_use"],
+  ["google_fit", "google_fit"],
+  ["googlefit", "google_fit"],
+  ["health_connect", "health_connect"],
+  ["healthconnect", "health_connect"],
+  ["hk_category_value_sleep_analysis_asleep", "hkcategoryvaluesleepanalysisasleep"],
+  ["hk_category_value_sleep_analysis_asleep_core", "hkcategoryvaluesleepanalysisasleepcore"],
+  ["hk_category_value_sleep_analysis_asleep_deep", "hkcategoryvaluesleepanalysisasleepdeep"],
+  ["hk_category_value_sleep_analysis_asleep_rem", "hkcategoryvaluesleepanalysisasleeprem"],
+  ["hk_category_value_sleep_analysis_asleep_unspecified", "hkcategoryvaluesleepanalysisasleepunspecified"],
+  ["hk_category_value_sleep_analysis_awake", "hkcategoryvaluesleepanalysisawake"],
+  ["hk_category_value_sleep_analysis_in_bed", "hkcategoryvaluesleepanalysisinbed"],
+  ["hkcategoryvaluesleepanalysisasleep", "hkcategoryvaluesleepanalysisasleep"],
+  ["hkcategoryvaluesleepanalysisasleepcore", "hkcategoryvaluesleepanalysisasleepcore"],
+  ["hkcategoryvaluesleepanalysisasleepdeep", "hkcategoryvaluesleepanalysisasleepdeep"],
+  ["hkcategoryvaluesleepanalysisasleeprem", "hkcategoryvaluesleepanalysisasleeprem"],
+  ["hkcategoryvaluesleepanalysisasleepunspecified", "hkcategoryvaluesleepanalysisasleepunspecified"],
+  ["hkcategoryvaluesleepanalysisawake", "hkcategoryvaluesleepanalysisawake"],
+  ["hkcategoryvaluesleepanalysisinbed", "hkcategoryvaluesleepanalysisinbed"],
+  ["idle", "idle"],
+  ["in_bed", "inbed"],
+  ["inactivity", "inactivity"],
+  ["inactivity_placeholder", "inactivity_placeholder"],
+  ["inactivityplaceholder", "inactivity_placeholder"],
+  ["inbed", "inbed"],
+  ["interactive", "interactive"],
+  ["keyguard", "keyguard"],
+  ["lock_screen", "lock_screen"],
+  ["locked", "locked"],
+  ["lockscreen", "lock_screen"],
+  ["passive", "passive"],
+  ["placeholder", "placeholder"],
+  ["raw", "raw"],
+  ["screen", "ScreenInterval"],
+  ["screen_blank", "screen_blank"],
+  ["screen_interval", "ScreenInterval"],
+  ["screen_off", "screen_off"],
+  ["screenblank", "screen_blank"],
+  ["screeninterval", "ScreenInterval"],
+  ["screenoff", "screen_off"],
+  ["screensaver", "screensaver"],
+  ["sleep", "SleepInterval"],
+  ["sleep_interval", "SleepInterval"],
+  ["sleepinterval", "SleepInterval"],
+  ["system_idle", "system_idle"],
+  ["systemidle", "system_idle"],
+  ["unconfirmed_use", "unconfirmed_use"],
+  ["unconfirmeduse", "unconfirmed_use"],
+])
+
+export function readHealthWord(value: string): string {
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return healthWords.get(folded) ?? trimmed
+}
+
+export function readHealthObservationWords(value: unknown): unknown {
+  if (!Array.isArray(value)) return value
+  return value.map((item) =>
+    typeof item === "object" && item !== null && !Array.isArray(item) && typeof (item as { kind?: unknown }).kind === "string"
+      ? { ...item, kind: readHealthWord((item as { kind: string }).kind) }
+      : item,
+  )
+}
