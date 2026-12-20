@@ -156,16 +156,32 @@ const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu
 
 const plain = (value: string) => fold(value).replace(/[.'’]/g, "")
 
+const matchesCityName = (entry: City, name: string): boolean =>
+  fold(entry.city) === name || plain(entry.city) === plain(name) || entry.aliases.some((alias) => fold(alias) === name)
+
+function qualifierMatches(entry: City, qualifier: string): boolean {
+  if (qualifier === "") return true
+  const zoneName = fold(entry.timeZone.replace(/[_/]+/gu, " "))
+  return qualifier === fold(entry.region) || qualifier === zoneName || fold(entry.city) === qualifier
+    || entry.aliases.some((alias) => fold(alias) === qualifier)
+}
+
 export function cityForZone(timeZone: string, city = ""): City | undefined {
   const name = fold(city)
-  return cities.find((entry) => entry.timeZone === timeZone && fold(entry.city) === name)
+  return cities.find((entry) => entry.timeZone === timeZone && matchesCityName(entry, name))
     ?? cities.find((entry) => entry.timeZone === timeZone)
-    ?? (name === "" ? undefined : cities.find((entry) => fold(entry.city) === name))
+    ?? (name === "" ? undefined : cities.find((entry) => matchesCityName(entry, name)))
 }
 
 export function findCity(query: string): City | undefined {
   const needle = fold(query)
   if (needle === "") return undefined
+  const comma = needle.indexOf(",")
+  if (comma > 0) {
+    const head = fold(needle.slice(0, comma))
+    const aliased = cities.find((entry) => entry.aliases.some((alias) => fold(alias) === head))
+    if (aliased !== undefined) return qualifierMatches(aliased, fold(needle.slice(comma + 1))) ? aliased : undefined
+  }
   const exact = cities.find((entry) => fold(entry.city) === needle || plain(entry.city) === plain(query) || entry.timeZone.toLowerCase() === needle || entry.aliases.some((alias) => fold(alias) === needle))
   if (exact !== undefined) return exact
   const named = cities.filter((entry) => {
@@ -176,10 +192,13 @@ export function findCity(query: string): City | undefined {
 }
 
 export function searchCities(query: string): readonly City[] {
-  const needle = fold(query)
-  if (needle === "") return cities
-  const plainNeedle = plain(query)
-  return cities.filter((entry) =>
-    fold(entry.city).includes(needle) || (plainNeedle !== "" && plain(entry.city).includes(plainNeedle)) || fold(entry.region).includes(needle)
-    || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.some((alias) => fold(alias) === needle))
+  const comma = query.indexOf(",")
+  const headQuery = comma >= 0 ? query.slice(0, comma) : query
+  const qualifier = comma >= 0 ? fold(query.slice(comma + 1)) : ""
+  const needle = fold(headQuery)
+  if (needle === "" && qualifier === "") return cities
+  const plainNeedle = plain(headQuery)
+  return cities.filter((entry) => qualifierMatches(entry, qualifier) && (needle === ""
+    || fold(entry.city).includes(needle) || (plainNeedle !== "" && plain(entry.city).includes(plainNeedle)) || fold(entry.region).includes(needle)
+    || entry.timeZone.toLowerCase().includes(needle) || entry.aliases.some((alias) => fold(alias) === needle)))
 }
