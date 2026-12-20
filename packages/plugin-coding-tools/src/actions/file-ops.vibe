@@ -311,6 +311,14 @@ interface SingleReadResult {
   readonly truncated: boolean
 }
 
+export function boundedFileReadOffset(value: number | undefined, total: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(value, total)) : 0
+}
+
+export function boundedFileReadLimit(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
 async function performSingleRead(params: {
   readonly runtime: IAgentRuntime
   readonly conversationId: string
@@ -385,7 +393,7 @@ async function performSingleRead(params: {
   const visible = maskFileSecrets(decoded.text)
   if (params.unit === "byte") {
     const rawBytes = visible === decoded.text ? decoded.raw : new TextEncoder().encode(visible)
-    const offset = Math.min(params.offset ?? 0, rawBytes.byteLength)
+    const offset = boundedFileReadOffset(params.offset, rawBytes.byteLength)
     const requestedLimit = params.limit !== undefined
       ? Math.max(1, Math.floor(params.limit))
       : Math.min(Math.max(1, rawBytes.byteLength - offset), DEFAULT_OUTPUT_MAX_BYTES)
@@ -428,8 +436,8 @@ async function performSingleRead(params: {
   }
 
   const total = lineCount(visible)
-  const offset = Math.min(params.offset ?? 0, total)
-  const requested = Math.min(params.limit ?? total, total - offset)
+  const offset = boundedFileReadOffset(params.offset, total)
+  const requested = Math.min(boundedFileReadLimit(params.limit, total), total - offset)
   let start = 0
   for (let line = 0; line < offset && line < total - 1; line++) start = visible.indexOf("\n", start) + 1
   let end = visible.length
@@ -445,7 +453,7 @@ async function performSingleRead(params: {
     }
   }
 
-  const bounded = truncateHead(selected, params.limit ?? DEFAULT_OUTPUT_MAX_LINES, DEFAULT_OUTPUT_MAX_BYTES)
+  const bounded = truncateHead(selected, boundedFileReadLimit(params.limit, DEFAULT_OUTPUT_MAX_LINES), DEFAULT_OUTPUT_MAX_BYTES)
   const shownLines = bounded.truncated ? bounded.shownLines : requested
   const firstLineBytes = bounded.truncated && shownLines === 1 ? utf8Length(selected.split("\n", 1)[0]) : 0
   const partialLine = bounded.truncated && bounded.shownLines === 1 && bounded.shownBytes < firstLineBytes
