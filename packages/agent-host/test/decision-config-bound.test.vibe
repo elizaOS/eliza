@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDecisionThreshold, boundedShortlistLimit } from "../src/conversation/decision-router.vibe"
+
+it("NaN decision-router config falls back to defaults instead of emptying the shortlist", () => {
+  assert.strictEqual(boundedShortlistLimit(Number.NaN) > 0, true)
+  assert.strictEqual(boundedShortlistLimit(Number.POSITIVE_INFINITY) > 0, true)
+  assert.strictEqual(boundedShortlistLimit(3), 3)
+  assert.strictEqual(boundedDecisionThreshold(Number.NaN, 0.5), 0.5)
+  assert.strictEqual(boundedDecisionThreshold(1.5, 0.5), 0.5)
+  assert.strictEqual(boundedDecisionThreshold(0.7, 0.5), 0.7)
+})
