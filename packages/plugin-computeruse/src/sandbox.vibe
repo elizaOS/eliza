@@ -53,7 +53,7 @@ export function sandboxOpToRpc(op: SandboxOp): GuestRpcRequest {
 }
 
 export function boundedGuestRpcPort(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 8765 : value
+  return value !== undefined && Number.isInteger(value) && value >= 1 && value <= 65535 ? value : 8765
 }
 
 export function resolveGuestRpcUrl(rawUrl?: string, defaultPort?: number): string {
