@@ -35,6 +35,72 @@ function normalizeFallback(fallback: number | undefined): number | undefined {
   return Number.isFinite(fallback) ? fallback : undefined
 }
 
+function positiveIntegerFallback(fallback: number | undefined): number | undefined {
+  return Number.isSafeInteger(fallback) && (fallback as number) > 0 ? fallback : undefined
+}
+
+function nonNegativeIntegerFallback(fallback: number | undefined): number | undefined {
+  return Number.isSafeInteger(fallback) && (fallback as number) >= 0 ? fallback : undefined
+}
+
+function positiveFloatFallback(
+  fallback: number | undefined,
+  floor: boolean | undefined,
+): number | undefined {
+  if (!Number.isFinite(fallback) || (fallback as number) <= 0) return undefined
+  const result = floor ? Math.floor(fallback as number) : fallback as number
+  return result > 0 ? result : undefined
+}
+
+function orderedBounds(
+  min: number | undefined,
+  max: number | undefined,
+): { lower: number; upper: number } {
+  let lower = typeof min === "number" && !Number.isNaN(min) ? min : -Infinity
+  let upper = typeof max === "number" && !Number.isNaN(max) ? max : Infinity
+  if (lower > upper) {
+    const swapped = lower
+    lower = upper
+    upper = swapped
+  }
+  return { lower, upper }
+}
+
+function clampToBounds(value: number, lower: number, upper: number): number {
+  return Math.max(lower, Math.min(upper, value))
+}
+
+function clampedFloatFallback(
+  fallback: number | undefined,
+  lower: number,
+  upper: number,
+): number | undefined {
+  const normalized = normalizeFallback(fallback)
+  return normalized === undefined ? undefined : clampToBounds(normalized, lower, upper)
+}
+
+function integerBounds(
+  min: number | undefined,
+  max: number | undefined,
+): { lower: number; upper: number } {
+  const { lower, upper } = orderedBounds(min, max)
+  return {
+    lower: Math.max(-Number.MAX_SAFE_INTEGER, Math.ceil(lower)),
+    upper: Math.min(Number.MAX_SAFE_INTEGER, Math.floor(upper)),
+  }
+}
+
+function clampedIntegerFallback(
+  fallback: number | undefined,
+  lower: number,
+  upper: number,
+): number | undefined {
+  if (lower > upper) return undefined
+  const normalized = normalizeFallback(fallback)
+  if (normalized === undefined) return undefined
+  return clampToBounds(Math.floor(clampToBounds(normalized, lower, upper)), lower, upper)
+}
+
 export function parsePositiveInteger(
   value: string | null | undefined,
   fallback: number,
@@ -48,16 +114,16 @@ export function parsePositiveInteger(
   fallback?: number,
 ): number | undefined {
   const raw = sanitizeNumericText(value)
-  if (!raw) return normalizeFallback(fallback)
+  if (!raw) return positiveIntegerFallback(fallback)
 
   if (!/^\d+$/.test(raw)) {
-    return normalizeFallback(fallback)
+    return positiveIntegerFallback(fallback)
   }
 
   const parsed = Number.parseInt(raw, 10)
   return Number.isSafeInteger(parsed) && parsed > 0
     ? parsed
-    : normalizeFallback(fallback)
+    : positiveIntegerFallback(fallback)
 }
 
 export function parseNonNegativeInteger(
@@ -73,12 +139,12 @@ export function parseNonNegativeInteger(
   fallback?: number,
 ): number | undefined {
   const raw = sanitizeNumericText(value)
-  if (!raw || !/^\d+$/.test(raw)) return normalizeFallback(fallback)
+  if (!raw || !/^\d+$/.test(raw)) return nonNegativeIntegerFallback(fallback)
 
   const parsed = Number(raw)
   return Number.isSafeInteger(parsed) && parsed >= 0
     ? parsed
-    : normalizeFallback(fallback)
+    : nonNegativeIntegerFallback(fallback)
 }
 
 export error InvalidIntegerBounds { message: string }
@@ -113,15 +179,15 @@ export function parsePositiveFloat(
   options?: ParsePositiveNumberOptions,
 ): number | undefined {
   const raw = sanitizeNumericText(value)
-  if (!raw) return normalizeFallback(options?.fallback)
+  if (!raw) return positiveFloatFallback(options?.fallback, options?.floor)
 
   const parsed = Number(raw)
   if (!Number.isFinite(parsed) || parsed <= 0) {
-    return normalizeFallback(options?.fallback)
+    return positiveFloatFallback(options?.fallback, options?.floor)
   }
 
   const result = options?.floor ? Math.floor(parsed) : parsed
-  return result > 0 ? result : normalizeFallback(options?.fallback)
+  return result > 0 ? result : positiveFloatFallback(options?.fallback, options?.floor)
 }
 
 export function parseClampedFloat(
@@ -136,15 +202,14 @@ export function parseClampedFloat(
   value: string | null | undefined,
   options: ParseClampedNumberOptions = {},
 ): number | undefined {
+  const { lower, upper } = orderedBounds(options.min, options.max)
   const raw = sanitizeNumericText(value)
-  if (!raw) return normalizeFallback(options.fallback)
+  if (!raw) return clampedFloatFallback(options.fallback, lower, upper)
 
   const parsed = Number(raw)
-  if (!Number.isFinite(parsed)) return normalizeFallback(options.fallback)
+  if (!Number.isFinite(parsed)) return clampedFloatFallback(options.fallback, lower, upper)
 
-  const min = options.min ?? -Infinity
-  const max = options.max ?? Infinity
-  return Math.max(min, Math.min(max, parsed))
+  return clampToBounds(parsed, lower, upper)
 }
 
 export function parseClampedInteger(
@@ -159,17 +224,18 @@ export function parseClampedInteger(
   value: string | null | undefined,
   options: ParseClampedIntegerOptions = {},
 ): number | undefined {
+  const { lower, upper } = integerBounds(options.min, options.max)
   const raw = sanitizeNumericText(value)
-  if (!raw) return normalizeFallback(options.fallback)
+  if (!raw) return clampedIntegerFallback(options.fallback, lower, upper)
 
   if (!/^[+-]?\d+$/.test(raw)) {
-    return normalizeFallback(options.fallback)
+    return clampedIntegerFallback(options.fallback, lower, upper)
   }
 
   const parsed = Number(raw)
-  if (!Number.isSafeInteger(parsed)) return normalizeFallback(options.fallback)
+  if (!Number.isSafeInteger(parsed) || lower > upper) {
+    return clampedIntegerFallback(options.fallback, lower, upper)
+  }
 
-  const min = options.min ?? -Infinity
-  const max = options.max ?? Infinity
-  return Math.max(min, Math.min(max, parsed))
+  return clampToBounds(parsed, lower, upper)
 }
