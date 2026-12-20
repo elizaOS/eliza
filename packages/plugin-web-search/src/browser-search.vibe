@@ -423,7 +423,10 @@ effect function searchAuthorizedBrowserOnMachine(
           { targetId, tabId, observedUrl: main.url },
         )
       }
-      if (pageFrames.every((frame) => frame.readyState === "complete")) break
+      if (
+        pageFrames.every((frame) => frame.readyState === "complete") ||
+        (main.readyState === "complete" && extractResultLinks(main).length > 0)
+      ) break
       if ((try Clock.currentTimeMillis) >= deadline) {
         throw makeUnavailable(
           "The browser search page did not finish loading. No fallback search was sent.",
