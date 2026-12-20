@@ -66,6 +66,13 @@ ext.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     // spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured"
     if (message.type === "get_active_tab_context") {
+      // Only an extension page (the popup) may ask for the active tab's snapshot.
+      // A content script's sender carries its own tab; answering it would hand the
+      // active tab's page text to a script running in some other tab.
+      if (sender.tab !== undefined) {
+        sendResponse({ ok: false, error: "This page is unavailable to Eliza." });
+        return;
+      }
       try {
         const [active] = await ext.tabs.query({ active: true, currentWindow: true });
         if (active?.id === undefined || !active.url) {
