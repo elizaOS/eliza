@@ -32,6 +32,7 @@ import {
   countTwitterWeightedLength,
   createCodeChallenge,
   createCodeVerifier,
+  extractAnswer,
   fetchMediaDataSafe,
   getEpochMs,
   handleXRoute,
@@ -368,6 +369,9 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(maxResultsFor(3, 10), 10)
               assert.strictEqual(maxResultsFor(3, 5), 5)
               assert.strictEqual(maxResultsFor(500, 10), 100)
+              assert.strictEqual(extractAnswer('note {draft} {"post":"hello world"}'), "hello world")
+              assert.strictEqual(extractAnswer('{"post":"hello world"}'), "hello world")
+              assert.strictEqual(extractAnswer("plain answer"), "plain answer")
             })
 
             tweetSeq = 0
