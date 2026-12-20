@@ -363,6 +363,10 @@ effect function retainStreamOutput(state: StreamState, bytes: number): void!Open
   state.outputBytesRemaining -= bytes
 }
 
+export function boundedOpenAiMaxTokens(value: number | null | undefined): number | undefined {
+  return value === undefined || value === null || Number.isNaN(value) ? undefined : value
+}
+
 export type OpenAiRunEvent =
   | {
     readonly type: "beginOpenAi"
@@ -535,7 +539,7 @@ effect function finalizeStreamState(args: {
     finishReason: state.reason,
     provider: target.provider,
     model: target.specEndpoint.modelId,
-    maxTokens: params.omitMaxTokens ? null : params.maxTokens,
+    maxTokens: params.omitMaxTokens ? null : boundedOpenAiMaxTokens(params.maxTokens) ?? null,
     usage: state.usage,
   })
   if (incomplete !== undefined) throw incomplete
@@ -838,11 +842,12 @@ effect function runEndpointWithRetries(args: {
     target.isOpenRouter ? requestedModel : target.specEndpoint.modelId,
     target.isOpenRouter,
   )
+  const boundedMaxTokens = boundedOpenAiMaxTokens(params.maxTokens)
   const effectiveMaxTokens = lease
-    ? (params.maxTokens !== undefined ? Math.min(params.maxTokens, lease.maxOutputTokens) : lease.maxOutputTokens)
+    ? (boundedMaxTokens !== undefined ? Math.min(boundedMaxTokens, lease.maxOutputTokens) : lease.maxOutputTokens)
     : params.omitMaxTokens
     ? undefined
-    : params.maxTokens
+    : boundedMaxTokens
 
   const payload: Record<string, unknown> = {
     model: target.specEndpoint.modelId,

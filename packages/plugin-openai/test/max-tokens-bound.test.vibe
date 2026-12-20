@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOpenAiMaxTokens } from "../src/text.vibe"
+
+it("a NaN maxTokens reads as unset instead of being sent as null", () => {
+  assert.strictEqual(boundedOpenAiMaxTokens(Number.NaN), undefined)
+  assert.strictEqual(boundedOpenAiMaxTokens(undefined), undefined)
+  assert.strictEqual(boundedOpenAiMaxTokens(null), undefined)
+  assert.strictEqual(boundedOpenAiMaxTokens(512), 512)
+})
