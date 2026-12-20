@@ -197,13 +197,17 @@ export function embeddingLogDimensionId(value: string | undefined): string | und
   return trimmed.replace(EMBEDDING_LOG_DIMENSION_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
 }
 
-// A logged dimension spelling is a parsed token, not visible text recorded
-// as given: blank-rendering characters name nothing wherever they sit, so
-// they are stripped throughout, while an all-blank spelling still reads as
-// unset and logs the default dimension.
+// The log reports the dimension the parser resolves, not a sanitized
+// spelling of the setting: only an exact positive decimal-integer spelling
+// (the form readPositiveIntegerSetting accepts) logs as given. Anything
+// else -- all-blank, blank-contaminated like "15<ZWSP>36", or otherwise
+// unparseable -- reads as unset here and logs the default dimension the
+// resolver falls back to, instead of a number it never resolved.
 export function embeddingLogDimensionValue(raw: string | undefined): string | undefined {
-  const cleaned = embeddingLogDimensionText(raw)
-  return cleaned === undefined ? undefined : cleaned.replace(EMBEDDING_LOG_DIMENSION_BLANK_RENDERING, "").trim()
+  const trimmed = raw?.trim()
+  if (trimmed === undefined || !DECIMAL_INTEGER_PATTERN.test(trimmed)) return undefined
+  const parsed = Number.parseInt(trimmed, 10)
+  return Number.isSafeInteger(parsed) && parsed > 0 ? trimmed : undefined
 }
 
 export function logResolvedConfig(runtime: IAgentRuntime): void {
