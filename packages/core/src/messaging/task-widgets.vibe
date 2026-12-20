@@ -91,7 +91,7 @@ export effect function validateTaskChoiceWidget(value: unknown): void!ElizaError
     || !/^[A-Za-z0-9_.:-]{1,64}$/.test(block.scope)
     || (block.allowCustom !== undefined && block.allowCustom !== false)
     || (block.prompt !== undefined
-      && (typeof block.prompt !== "string" || block.prompt.length > 1000))
+      && (typeof block.prompt !== "string" || !block.prompt.trim() || block.prompt.length > 1000))
     || !Array.isArray(block.options)
     || block.options.length < 1
     || block.options.length > 25
