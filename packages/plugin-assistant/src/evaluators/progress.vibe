@@ -15,8 +15,8 @@ export interface ProgressScope {
 }
 
 const progressKey = ({ agentId, roomId, entityId, evaluator, schemaVersion }: ProgressScope) =>
-  `evaluator-progress:${agentId}:${roomId}:${entityId}:${encodeURIComponent(evaluator)}:v${schemaVersion}`
-const outputKey = (scope: ProgressScope, binding: string) => `${progressKey(scope)}:output:${binding}`
+  `evaluator-progress:${encodeURIComponent(agentId)}:${encodeURIComponent(roomId)}:${encodeURIComponent(entityId)}:${encodeURIComponent(evaluator)}:v${schemaVersion}`
+const outputKey = (scope: ProgressScope, binding: string) => `${progressKey(scope)}:output:${encodeURIComponent(binding)}`
 
 export function sourceOf(message: Memory): SourceRevision {
   return { sourceId: message.id ?? "", revision: hashStableJson({ id: message.id, entityId: message.entityId, roomId: message.roomId, createdAt: message.createdAt, content: message.content }) }
