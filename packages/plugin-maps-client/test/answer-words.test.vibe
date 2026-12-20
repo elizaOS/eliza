@@ -1,0 +1,111 @@
+// spec/maps/navigation.md, "Story: Plan directions and keep me in control of guidance"; spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"; spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"
+import { assert, it } from "@effect/vitest"
+import { configuredProvider, isManeuver, readMapsWord, readMapsWords, recognizedMapsCards, route, serializeMapsCard } from "../src/index.vibe"
+
+it.effect("One reader for the words a Maps answer and request carry", effect () => {
+  for (const [written, word] of [
+    ["DRIVE", "drive"],
+    ["WALK", "walk"],
+    ["BICYCLE", "bicycle"],
+    ["TRANSIT", "transit"],
+    ["DEPART", "depart"],
+    ["CONTINUE", "continue"],
+    ["Slight Left", "slight-left"],
+    ["LEFT", "left"],
+    ["SHARP_LEFT", "sharp-left"],
+    ["SlightRight", "slight-right"],
+    ["RIGHT", "right"],
+    ["SHARP-RIGHT", "sharp-right"],
+    ["Keep Left", "keep-left"],
+    ["KEEP_RIGHT", "keep-right"],
+    ["U Turn", "u-turn"],
+    ["ROUNDABOUT", "roundabout"],
+    ["ARRIVE", "arrive"],
+    ["NONE", "none"],
+    ["APPROXIMATED", "approximated"],
+    ["LIVE", "live"],
+    ["SCHEDULED", "scheduled"],
+    ["CONFIGURED", "configured"],
+    ["PLACE", "place"],
+    ["PLACES", "places"],
+    ["ROUTE", "route"],
+    ["HANDOFF", "handoff"],
+    ["LOCATE", "locate"],
+    ["SHARE", "share"],
+    ["NAVIGATE", "navigate"],
+    ["PlaceNear", "place-near"],
+    ["ROUTE ORIGIN", "route-origin"],
+  ]) assert.strictEqual(readMapsWord(written), word)
+  for (const word of ["rainbow", "unconfigured", "unavailable", "permission-denied", "granted", "denied", "prompt", ""]) assert.strictEqual(readMapsWord(word), word)
+  for (const word of ["drive", "walk", "bicycle", "transit", "depart", "continue", "slight-left", "left", "sharp-left", "slight-right", "right", "sharp-right", "keep-left", "keep-right", "u-turn", "roundabout", "arrive", "none", "approximated", "live", "scheduled", "configured", "place", "places", "route", "handoff", "locate", "share", "navigate", "place-near", "route-origin"]) assert.strictEqual(readMapsWord(word), word)
+  assert.strictEqual(readMapsWord(undefined), "")
+  assert.strictEqual(readMapsWord(503), "")
+  assert.isTrue(isManeuver("Slight Left"))
+  assert.isTrue(isManeuver("U-TURN"))
+  assert.isFalse(isManeuver("rainbow"))
+  assert.deepStrictEqual(readMapsWords({
+    name: "DRIVE", query: "LEFT", prompt: "ROUTE", address: "PLACE", attribution: "LIVE", providerId: "WALK", id: "route_1",
+    config: { status: "Configured", capabilities: { modes: ["DRIVE", "Transit"], traffic: "LIVE", transit: "SCHEDULED" } },
+    card: { kind: "HANDOFF", handoffKind: "NAVIGATE", intent: "PlaceNear", travelMode: "BICYCLE" },
+    step: { instruction: "TURN LEFT", maneuver: "Sharp Right", transit: { line: "LEFT", vehicle: "BUS", headsign: "ARRIVE" } },
+  }), {
+    name: "DRIVE", query: "LEFT", prompt: "ROUTE", address: "PLACE", attribution: "LIVE", providerId: "WALK", id: "route_1",
+    config: { status: "configured", capabilities: { modes: ["drive", "transit"], traffic: "live", transit: "scheduled" } },
+    card: { kind: "handoff", handoffKind: "navigate", intent: "place-near", travelMode: "bicycle" },
+    step: { instruction: "TURN LEFT", maneuver: "sharp-right", transit: { line: "LEFT", vehicle: "BUS", headsign: "ARRIVE" } },
+  })
+
+  const planned = try route({
+    providerId: "provider_1", id: "route_1",
+    from: { latitude: 1, longitude: 2 }, to: { latitude: 3, longitude: 4 },
+    mode: "TRANSIT", geometry: [{ latitude: 1, longitude: 2 }, { latitude: 3, longitude: 4 }],
+    distanceMeters: 100, durationSeconds: 60,
+    steps: [
+      { instruction: "TURN LEFT", coordinate: { latitude: 1, longitude: 2 }, distanceMeters: 10, maneuver: "Slight Left" },
+      { instruction: "ARRIVE", coordinate: { latitude: 3, longitude: 4 }, distanceMeters: 0, maneuver: "ARRIVE",
+        transit: { line: "LEFT", vehicle: "BUS", departureStop: "DRIVE", arrivalStop: "WALK" } },
+    ],
+    attribution: "LIVE", fetchedAt: 1, traffic: "APPROXIMATED",
+  })
+  assert.strictEqual(planned.mode, "transit")
+  assert.strictEqual(planned.traffic, "approximated")
+  assert.strictEqual(planned.steps[0]?.maneuver, "slight-left")
+  assert.strictEqual(planned.steps[0]?.instruction, "TURN LEFT")
+  assert.strictEqual(planned.steps[1]?.transit?.line, "LEFT")
+  assert.strictEqual(planned.attribution, "LIVE")
+
+  const place = { name: "DRIVE", latitude: 1, longitude: 2, provider: "WALK", providerPlaceId: "place_1", categories: ["LEFT"] }
+  const recognized = recognizedMapsCards("[MAPSCARD]\n" + JSON.stringify({
+    kind: "ROUTE", origin: place, destination: place, travelMode: "BICYCLE",
+    distanceMeters: 100, durationSeconds: 60, warnings: ["LEFT"], attribution: "LIVE",
+  }) + "\n[/MAPSCARD]")
+  assert.strictEqual(recognized.length, 1)
+  assert.strictEqual(recognized[0]?.card.kind, "route")
+  assert.strictEqual(recognized[0]?.card.kind === "route" ? recognized[0].card.travelMode : "", "bicycle")
+  assert.strictEqual(recognized[0]?.card.kind === "route" ? recognized[0].card.origin.name : "", "DRIVE")
+  assert.strictEqual(recognized[0]?.card.kind === "route" ? recognized[0].card.warnings[0] : "", "LEFT")
+  const locate = recognizedMapsCards("[MAPSCARD]\n" + JSON.stringify({
+    kind: "LOCATE", intent: "Route Origin", prompt: "ROUTE", travelMode: "WALK",
+  }) + "\n[/MAPSCARD]")
+  assert.strictEqual(locate[0]?.card.kind === "locate" ? locate[0].card.intent : "", "route-origin")
+  assert.strictEqual(locate[0]?.card.kind === "locate" ? locate[0].card.prompt : "", "ROUTE")
+  const serialized = serializeMapsCard({
+    kind: "HANDOFF", handoffKind: "SHARE", place,
+    geoUri: "geo:1,2", appleMapsUri: "https://maps.apple.com/?q=DRIVE", webUri: "https://www.openstreetmap.org/?q=LEFT",
+  } as never)
+  assert.isTrue(serialized.includes('"kind":"handoff"'))
+  assert.isTrue(serialized.includes('"handoffKind":"share"'))
+  assert.isTrue(serialized.includes('"name":"DRIVE"'))
+
+  const provider = {
+    providerId: "provider_1", connectionId: "conn_1234567890abcdef",
+    search: effect () => [], detail: effect () => null,
+    route: effect () => planned, routes: effect () => [planned],
+  }
+  const admitted = try configuredProvider({
+    status: "Configured", providerId: "provider_1", connectionId: "conn_1234567890abcdef", revision: "rev_1",
+    capabilities: { map: true, search: true, placeDetails: true, modes: ["DRIVE"], traffic: "LIVE", transit: "SCHEDULED",
+      offline: { map: false, search: false, routing: false }, alternatives: false },
+  } as never, provider as never)
+  assert.strictEqual(admitted.providerId, "provider_1")
+})
