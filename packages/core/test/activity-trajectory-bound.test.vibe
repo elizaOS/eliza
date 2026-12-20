@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTrajectoryOption, trajectoryToPlaintext } from "../src/activity-plaintext.vibe"
+
+it("a NaN trajectory option reads as its default instead of an empty summary", () => {
+  assert.strictEqual(boundedTrajectoryOption(Number.NaN, 6), 6)
+  assert.strictEqual(boundedTrajectoryOption(undefined, 180), 180)
+  assert.strictEqual(boundedTrajectoryOption(2, 6), 2)
+  const input = { llmCalls: [{ callId: "c1" }, { callId: "c2" }] }
+  assert.strictEqual(
+    trajectoryToPlaintext(input, { maxItems: Number.NaN }),
+    trajectoryToPlaintext(input, {}),
+  )
+})
