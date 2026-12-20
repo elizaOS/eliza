@@ -1,0 +1,223 @@
+// spec/os/launcherUpdate/index.md, "Story: Check for updates"; spec/os/launcherUpdate/index.md, "Story: Install an update"; spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"; spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to"
+import { assert, it } from "@effect/vitest"
+import {
+  LauncherUpdates, phoneLauncherUpdates, readUpdateNoticeReplyWords, readUpdateNoticeWord,
+} from "../../src/bridges/launcher-update.vibe"
+import { MalformedReply } from "../../src/bridges/bridge.vibe"
+import { noticesClient } from "../../src/bridges/notices.vibe"
+
+module android {
+  import type { LauncherUpdatePlugin } from "../../src/bridges/definitions/launcher-update.ts"
+  import type { NotificationsNativePlugin } from "../../src/bridges/definitions/notices.ts"
+
+  /** @throws {never} */
+  export function updater(): LauncherUpdatePlugin {
+    return {
+      snapshot: async () => ({ appVersionCode: 2, appSigner: "a".repeat(64), appAutomaticUpdates: "PermissionRequired" }),
+      checkForUpdate: async () => ({
+        manifest: JSON.stringify({ schema: "launcher-update/index-v1", releases: [{ schema: "launcher-update/v1", versionCode: 3, variant: "Launcher", signerSha256: "a".repeat(64), apkUrl: "https://updates.example/launcher-3.apk", sha256: "c".repeat(64), sizeBytes: 1024 }] }),
+        manifestSha256: "d".repeat(64),
+      }),
+      installUpdate: async () => ({ status: "OfferWithdrawn" }),
+      updateState: async () => ({ pending: true, phase: "Paused", activationId: "act-1", bridgeId: "bridge-1", canContinue: true, automatic: false, outcome: "Installed", resume: true, idle: false }),
+      activateUpdate: async () => undefined,
+      continueUpdate: async () => undefined,
+      openUpdatePermissionSettings: async () => ({ status: "Opened" }),
+      addListener: async () => ({ remove: async () => undefined }),
+    } as never
+  }
+
+  /** @throws {never} */
+  export function rainbowUpdater(): LauncherUpdatePlugin {
+    return { ...updater(), snapshot: async () => ({ appVersionCode: 2, appSigner: "a".repeat(64), appAutomaticUpdates: "rainbow" }) } as never
+  }
+
+  /** @throws {never} */
+  export function notifier(): NotificationsNativePlugin {
+    return {
+      workflowPresentationCapabilities: async () => ({ protocol: 2 }),
+      pendingWorkflowTap: async () => ({
+        scope: "scope-1", origin: "agent:local", ownerId: "owner-1", agentId: "agent-1",
+        token: "tok-1", operationId: "op-1", bindingHash: "hash-1", retained: true,
+        notice: { id: "n1", revision: "r1", source: "Own", appLabel: "Mail", title: "Posted", text: "Owner changed" },
+      }),
+      postWorkflow: async () => ({ status: "OwnerChanged" }),
+      workflowReceipt: async () => ({ status: "not suspended" }),
+      postWorkflowApproval: async () => ({ status: "SUSPENDED" }),
+      resumeWorkflowApproval: async () => ({ status: "SUCCEEDED" }),
+      status: async () => ({
+        appEnabled: true, permissionGranted: true, interruption: "Priority",
+        channels: [{ id: "c1", name: "Priority alerts", importance: 3, blocked: false, groupBlocked: false }],
+        scope: "scope-1",
+      }),
+      list: async () => ({
+        items: [{ id: "n1", revision: "r1", source: "External", kind: "chat", appLabel: "OWN", title: "Posted", text: "Owner changed", at: 1, clearable: true, canOpen: true }],
+        scope: "scope-1",
+      }),
+      clear: async () => ({ outcomes: [{ id: "n1", status: "Requested" }, { id: "n2", status: "UNAVAILABLE" }] }),
+    } as never
+  }
+
+  /** @throws {never} */
+  export function rainbowNotifier(): NotificationsNativePlugin {
+    return {
+      ...notifier(),
+      status: async () => ({ appEnabled: true, permissionGranted: true, interruption: "rainbow", channels: [], scope: "scope-1" }),
+    } as never
+  }
+}
+import { notifier, rainbowNotifier, rainbowUpdater, updater } from android
+import { refusalOf } from "../support/refusal.vibe"
+
+effect function refusal(call: () => Promise<unknown>) {
+  return try refusalOf(call, (cause) => cause)
+}
+
+it.effect('One reader for the words launcher-update and notice replies carry (spec/os/launcherUpdate/index.md, "Story: Check for updates"; spec/os/launcherUpdate/index.md, "Story: Install an update"; spec/os/android/notificationMirror.md, "Story: Mirror only the notifications I allowed"; spec/os/android/noticeRoutes.md, "Story: Keep my notices to the account I am signed in to")', () => {
+  return effect {
+    for (const [written, word] of [
+      ["Starting", "starting"],
+      ["PermissionRequired", "permission-required"],
+      ["SUPPORTED", "supported"],
+      ["unSupported", "unsupported"],
+      ["offerUnavailable", "offer-unavailable"],
+      ["OfferWithdrawn", "offer-withdrawn"],
+      ["offer response changed", "offer-response-changed"],
+      ["PREPARING", "preparing"],
+      ["Paused", "paused"],
+      ["Opened", "opened"],
+      ["Installed", "installed"],
+      ["CANCELED", "canceled"],
+      ["Cancelled", "cancelled"],
+      ["Failed", "failed"],
+      ["Launcher", "launcher"],
+      ["Posted", "posted"],
+      ["APPLYING", "applying"],
+      ["Unknown", "unknown"],
+      ["Succeeded", "succeeded"],
+      ["WITHDRAWN", "withdrawn"],
+      ["Expired", "expired"],
+      ["OwnerChanged", "owner-changed"],
+      ["not suspended", "not-suspended"],
+      ["SUSPENDED", "suspended"],
+      ["ALL", "all"],
+      ["Priority", "priority"],
+      ["ALARMS", "alarms"],
+      ["None", "none"],
+      ["Own", "own"],
+      ["EXTERNAL", "external"],
+      ["Requested", "requested"],
+      ["UNAVAILABLE", "unavailable"],
+      [" Priority ", "priority"],
+    ] as const) {
+      assert.strictEqual(readUpdateNoticeWord(written), word, written)
+    }
+    for (const word of ["starting", "permission-required", "offer-withdrawn", "paused", "opened", "installed", "cancelled", "launcher", "posted", "owner-changed", "not-suspended", "priority", "own", "requested", "rainbow", "timeout", "granted", ""]) {
+      assert.strictEqual(readUpdateNoticeWord(word), word, word)
+    }
+    assert.strictEqual(readUpdateNoticeWord(undefined), "")
+    assert.strictEqual(readUpdateNoticeWord(503), "")
+    assert.strictEqual(readUpdateNoticeWord(null), "")
+
+    assert.deepStrictEqual(
+      readUpdateNoticeReplyWords({
+        appAutomaticUpdates: "PermissionRequired",
+        status: "OwnerChanged",
+        phase: "Paused",
+        outcome: "Installed",
+        releases: [{ variant: "Launcher", versionName: "Posted 2.0", notes: "Owner changed" }],
+        interruption: "Priority",
+        channels: [{ id: "c1", name: "Priority alerts" }],
+        items: [{ source: "External", appLabel: "OWN", title: "Posted", text: "Owner changed" }],
+        manifest: "{\"variant\":\"Launcher\"}",
+        scope: "scope-1",
+        token: "tok-1",
+      }),
+      {
+        appAutomaticUpdates: "permission-required",
+        status: "owner-changed",
+        phase: "paused",
+        outcome: "installed",
+        releases: [{ variant: "launcher", versionName: "Posted 2.0", notes: "Owner changed" }],
+        interruption: "priority",
+        channels: [{ id: "c1", name: "Priority alerts" }],
+        items: [{ source: "external", appLabel: "OWN", title: "Posted", text: "Owner changed" }],
+        manifest: "{\"variant\":\"Launcher\"}",
+        scope: "scope-1",
+        token: "tok-1",
+      },
+    )
+    assert.deepStrictEqual(readUpdateNoticeReplyWords([{ status: "REQUESTED" }]), [{ status: "requested" }])
+    assert.strictEqual(readUpdateNoticeReplyWords("Opened"), "Opened")
+    assert.strictEqual(readUpdateNoticeReplyWords(null), null)
+
+    const updates = try LauncherUpdates
+    const installed = try updates.installed()
+    const channel = try updates.check()
+    const ending = try updates.install({ apkUrl: "https://updates.example/launcher-3.apk", sha256: "c".repeat(64), sizeBytes: 1024, versionCode: 3 }, Option.none())
+    const activation = try updates.activation()
+    const allowed = try updates.allowAutomatic()
+
+    const notices = noticesClient({ plugin: notifier() })
+    const presents = try promise(() => notices.presentsWorkflow())
+    const posted = try promise(() => notices.postWorkflow({ operationId: "op-1", bindingHash: "hash-1", route: { scope: "scope-1", origin: "agent:local", ownerId: "owner-1", agentId: "agent-1", workflowId: "w1", runId: "r1", versionId: "v1" }, title: "Posted", body: "Owner changed" }))
+    const receipt = try promise(() => notices.workflowReceipt({ operationId: "op-1", bindingHash: "hash-1", title: "Posted", body: "Owner changed" }))
+    const resumed = try promise(() => notices.resumeApproval({ id: "n1", bindingHash: "hash-1", expiresAt: 1, route: { scope: "scope-1", origin: "agent:local", ownerId: "owner-1", agentId: "agent-1", workflowId: "w1", runId: "r1", versionId: "v1" } }))
+    const delivery = try promise(() => notices.delivery())
+    const listed = try promise(() => notices.list())
+    const cleared = try promise(() => notices.clear([{ id: "n1", revision: "r1", source: "own" }, { id: "n2", revision: "r2", source: "external" }]))
+    const tap = try promise(() => notices.pendingTap())
+    const unknownDelivery = try refusal(() => noticesClient({ plugin: rainbowNotifier() }).delivery())
+
+    assert.deepStrictEqual(
+      {
+        permission: installed.permission,
+        manifestVariant: Option.getOrUndefined(channel.manifest)?.includes("\"variant\":\"Launcher\""),
+        ending,
+        paused: activation.paused,
+        outcome: Option.getOrUndefined(activation.outcome),
+        allowed,
+        presents,
+        posted,
+        receipt,
+        resumed,
+        interruption: delivery.interruption,
+        channelName: delivery.channels[0]?.name,
+        rows: listed.items.map((row) => [row.source, row.appLabel, row.title, row.text]),
+        cleared: cleared.map((row) => row.status),
+        tapSource: tap.notice?.source,
+        tapToken: tap.token,
+        unknownDelivery,
+      },
+      {
+        permission: "Required",
+        manifestVariant: true,
+        ending: "OfferWithdrawn",
+        paused: true,
+        outcome: "installed",
+        allowed: true,
+        presents: true,
+        posted: "owner-changed",
+        receipt: "not-suspended",
+        resumed: "succeeded",
+        interruption: "priority",
+        channelName: "Priority alerts",
+        rows: [["external", "OWN", "Posted", "Owner changed"]],
+        cleared: ["requested", "unavailable"],
+        tapSource: "own",
+        tapToken: "tok-1",
+        unknownDelivery: "malformed status",
+      },
+    )
+  } |> Effect.provide(%, phoneLauncherUpdates({ plugin: updater(), name: "TestUpdateNoticeWords", ready: "ready", settled: "settled" }))
+})
+
+it.effect('An unknown launcher-update permission word still refuses as malformed (spec/os/launcherUpdate/index.md, "Story: Check for updates")', () => {
+  return effect {
+    const refused = try flip((try LauncherUpdates).installed())
+    assert.deepStrictEqual(
+      refused instanceof MalformedReply ? `malformed ${refused.method}` : "other",
+      "malformed snapshot",
+    )
+  } |> Effect.provide(%, phoneLauncherUpdates({ plugin: rainbowUpdater(), name: "TestUpdateNoticeWordsRainbow", ready: "ready", settled: "settled" }))
+})
