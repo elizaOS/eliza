@@ -3,6 +3,12 @@ import { formatError } from "./errors.vibe"
 import type { ActionResult, ProviderDataRecord } from "../types/components.vibe"
 
 export const ACTION_RESULT_OVERSIZE_WARNING_TOKENS = 10000
+
+export function boundedActionResultThreshold(thresholdTokens: number): number {
+  return typeof thresholdTokens === "number" && Number.isFinite(thresholdTokens)
+    ? thresholdTokens
+    : ACTION_RESULT_OVERSIZE_WARNING_TOKENS
+}
 const ACTION_RESULT_TOKEN_ESTIMATE_CHARS = 4
 
 const ACTION_RESULT_FULL_OUTPUT_REFERENCE_KEYS = new Set([
@@ -115,8 +121,9 @@ function formatCompleteActionResultText(
 
 export function collectActionResultSizeWarnings(
   result: ActionResult,
-  thresholdTokens = ACTION_RESULT_OVERSIZE_WARNING_TOKENS,
+  givenThresholdTokens = ACTION_RESULT_OVERSIZE_WARNING_TOKENS,
 ): ActionResultSizeWarning[] {
+  const thresholdTokens = boundedActionResultThreshold(givenThresholdTokens)
   const actionName = getActionResultActionName(result)
   const fields: Array<{ field: ActionResultTextField; text?: string }> = [
     { field: "text", text: result.text },
