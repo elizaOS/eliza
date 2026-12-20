@@ -1199,23 +1199,22 @@ module node {
         throw new ElizaError("Memory embedding dimension mismatch", { code: "SQL_EMBEDDING_DIMENSION" })
       }
       const client = this.requireOpen()
-      const res = await client.query<ScopedDataRow<Memory>>(
-        "SELECT tenant_id, agent_id, data FROM eliza_memories WHERE tenant_id = $1 AND agent_id = $2 AND id = $3",
-        [this.actor.tenantId, this.actor.agentId, update.id],
-      )
-      const existing = this.filterVisible(res.rows)[0]
-      if (
-        !existing
-        || existing.roomId !== update.expected.roomId
-        || existing.entityId !== update.expected.entityId
-        || existing.content.text !== update.expected.text
-      ) {
-        return false
-      }
-      const next: Memory = { ...existing, embedding: [...update.embedding] }
       const updated = await client.query<{ id: UUID }>(
-        "UPDATE eliza_memories SET embedding = $1::jsonb, data = $2::jsonb WHERE tenant_id = $3 AND agent_id = $4 AND id = $5 RETURNING id",
-        [JSON.stringify(update.embedding), JSON.stringify(next), this.actor.tenantId, this.actor.agentId, update.id],
+        `UPDATE eliza_memories
+         SET embedding = $1::jsonb, data = jsonb_set(data, '{embedding}', $1::jsonb)
+         WHERE tenant_id = $2 AND agent_id = $3 AND id = $4
+           AND data->>'roomId' = $5 AND data->>'entityId' = $6
+           AND data->'content'->>'text' = $7
+         RETURNING id`,
+        [
+          JSON.stringify(update.embedding),
+          this.actor.tenantId,
+          this.actor.agentId,
+          update.id,
+          update.expected.roomId,
+          update.expected.entityId,
+          update.expected.text,
+        ],
       )
       return updated.rows.length > 0
     }
