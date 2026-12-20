@@ -205,3 +205,50 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     wrongIdPush: "PushCanvasUi",
   })
 })
+
+it.effect('Draw batch refuses commands whose geometry cannot hold before asking the native bridge (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', effect () => {
+  const { port, calls } = createFakeCanvas(["fg"])
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+  const drawOptions = { layerId: "fg" }
+  const stroke = { color: "#000000", width: 1 }
+
+  const nanRect = drawCanvasLayer({
+    frame,
+    canvasId: "drawing",
+    layerId: "fg",
+    commands: [{ type: "rect", args: { rect: { x: 0, y: 0, width: Number.NaN, height: 10 }, drawOptions } }],
+  }, port) catch (error) => error instanceof CanvasLayerUnavailable ? "layer-refused" : "unexpected"
+  const negativeEllipse = drawCanvasLayer({
+    frame,
+    canvasId: "drawing",
+    layerId: "fg",
+    commands: [{ type: "ellipse", args: { center: { x: 5, y: 5 }, radiusX: -2, radiusY: 3, drawOptions } }],
+  }, port) catch (error) => error instanceof CanvasLayerUnavailable ? "layer-refused" : "unexpected"
+  const infiniteLine = drawCanvasLayer({
+    frame,
+    canvasId: "drawing",
+    layerId: "fg",
+    commands: [{ type: "line", args: { from: { x: 0, y: 0 }, to: { x: Number.POSITIVE_INFINITY, y: 1 }, stroke, drawOptions } }],
+  }, port) catch (error) => error instanceof CanvasLayerUnavailable ? "layer-refused" : "unexpected"
+  try drawCanvasLayer({
+    frame,
+    canvasId: "drawing",
+    layerId: "fg",
+    commands: [{ type: "rect", args: { rect: { x: 0, y: 0, width: 10, height: 10 }, drawOptions } }],
+  }, port)
+  const validRect = "drawn"
+
+  try equal({
+    nanRect,
+    negativeEllipse,
+    infiniteLine,
+    validRect,
+    drawBatchCalls: calls.filter((call) => call.startsWith("drawBatch")),
+  }, {
+    nanRect: "layer-refused",
+    negativeEllipse: "layer-refused",
+    infiniteLine: "layer-refused",
+    validRect: "drawn",
+    drawBatchCalls: ["drawBatch:drawing:1"],
+  })
+})
