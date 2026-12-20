@@ -157,7 +157,12 @@ export function mapsService(link: MapsCloudLink) {
       },
     }, Places, true)
     const places: Place[] = []
-    for (const item of answer.places) places.push(try mapError(place(item, answer.providerId), unusable))
+    for (const item of answer.places) {
+      const found = try mapError(place(item, answer.providerId), unusable)
+      // A place id names one place: a repeated id in one answer is the same place
+      // offered twice, and a later pick by id can only ever reach the first copy.
+      if (!places.some((kept) => kept.id === found.id)) places.push(found)
+    }
     return { providerId: answer.providerId, attribution: answer.attribution, places }
   }
 
@@ -179,7 +184,9 @@ export function mapsService(link: MapsCloudLink) {
     for (const item of answer.routes) {
       const checked = try mapError(route(item, answer.providerId), unusable)
       if (checked.mode !== mode) throw unusable()
-      planned.push(checked)
+      // A route id names one route: alternatives repeating an id offer the same
+      // route twice under one name, as the client Cloud provider already drops.
+      if (!planned.some((kept) => kept.id === checked.id)) planned.push(checked)
     }
     return { providerId: answer.providerId, attribution: answer.attribution, routes: planned }
   }
