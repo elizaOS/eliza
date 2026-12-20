@@ -333,6 +333,10 @@ type RawRecord = Readonly<Record<string, unknown>>
 
 const ANDROID_BUILD_TOOLS = "36.0.0"
 export const MAX_ANDROID_ARTIFACT_BYTES = 512 * 1024 * 1024
+
+export function boundedArtifactMaxBytes(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? MAX_ANDROID_ARTIFACT_BYTES : value
+}
 const MAX_ANDROID_ARCHIVE_ENTRIES = 100_000
 const MAX_ANDROID_EXTRACTED_ENTRY_BYTES = 256 * 1024 * 1024
 const MAX_ANDROID_EXTRACTED_TOTAL_BYTES = 512 * 1024 * 1024
@@ -575,7 +579,7 @@ export effect function resolveJavaHome(environment: Environment = processEnviron
 
 export effect function snapshotAndroidArtifact(artifact: string, options: { readonly maxArtifactBytes?: number } = {}) {
   const files = try FileSystem.FileSystem
-  const maxBytes = options.maxArtifactBytes ?? MAX_ANDROID_ARTIFACT_BYTES
+  const maxBytes = boundedArtifactMaxBytes(options.maxArtifactBytes)
   const unreadable = (cause: { readonly message: string }) => new ArtifactUnreadable({ artifact, message: `Could not snapshot Android artifact ${artifact}: ${cause.message}` })
   const before = try mapError(files.stat(artifact), unreadable)
   if (before.type !== "File") throw new ArtifactUnreadable({ artifact, message: `Could not snapshot Android artifact ${artifact}: it is not a regular file` })

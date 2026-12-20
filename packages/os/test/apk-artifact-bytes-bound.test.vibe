@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedArtifactMaxBytes } from "../src/image/apk.vibe"
+
+it("boundedArtifactMaxBytes reads a NaN audit cap as the default instead of an unbounded artifact snapshot", () => {
+  assert.strictEqual(boundedArtifactMaxBytes(Number.NaN), 512 * 1024 * 1024)
+  assert.strictEqual(boundedArtifactMaxBytes(undefined), 512 * 1024 * 1024)
+  assert.strictEqual(boundedArtifactMaxBytes(1024), 1024)
+})
