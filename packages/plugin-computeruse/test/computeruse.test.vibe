@@ -888,6 +888,21 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const routeDefs = routes.map(({ handler: _, ...route }) => route)
       const appStateAdmission = (target: string) => admitRoute(routeDefs, { method: "GET", target, body: undefined, streamed: false }).tag
       const sandboxPlatform = try promise(() => handleSandboxRoute({ method: "GET", pathname: "/api/sandbox/platform" }, null))
+      const sandboxLookalike = try promise(() => handleSandboxRoute({ method: "GET", pathname: "/api/sandboxevil" }, null))
+      const sandboxExecCalls: Array<{ readonly command: string; readonly timeoutMs?: number }> = []
+      const sandboxManager = {
+        getStatus: () => ({}),
+        getEventLog: () => [],
+        start: async () => {},
+        stop: async () => {},
+        recover: async () => {},
+        exec: async (command: string, _workdir?: string, timeoutMs?: number) => {
+          sandboxExecCalls.push({ command, timeoutMs })
+          return { ok: true }
+        },
+      }
+      const sandboxBlankExec = try promise(() => handleSandboxRoute({ method: "POST", pathname: "/api/sandbox/exec", body: { command: "   " } }, sandboxManager))
+      const sandboxNanTimeout = try promise(() => handleSandboxRoute({ method: "POST", pathname: "/api/sandbox/exec", body: { command: "id", timeoutMs: Number.NaN } }, sandboxManager))
       const fakeBackend = new QEMUBackend({
         transport: { send: async () => ({ ok: true }) },
       })
@@ -923,6 +938,10 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         )
         assert.strictEqual(sandboxPlatform.handled, true)
         assert.strictEqual(sandboxPlatform.status, 200)
+        assert.strictEqual(sandboxLookalike.handled, false)
+        assert.strictEqual(sandboxBlankExec.status, 400)
+        assert.strictEqual(sandboxNanTimeout.status, 200)
+        assert.deepStrictEqual(sandboxExecCalls, [{ command: "id", timeoutMs: undefined }])
         assert.strictEqual(rpcReq.method, "mouse_click")
         assert.strictEqual(computerCapabilitiesProvider.cacheStable, true)
         assert.strictEqual(computerStateProvider.cacheStable, false)
