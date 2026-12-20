@@ -1,0 +1,19 @@
+// spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
+
+const automationWords: ReadonlyMap<string, string> = new Map([
+  ["cron", "cron"],
+  ["once", "once"],
+  ["event", "event"],
+  ["manual", "manual"],
+  ["ownerlocal", "owner_local"],
+  ["scheduled", "Scheduled"],
+  ["fired", "Fired"],
+  ["acknowledged", "Acknowledged"],
+])
+
+export function readAutomationWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed.toLowerCase().replace(/[\s\-_./]+/gu, "")
+  return automationWords.get(folded) ?? trimmed
+}
