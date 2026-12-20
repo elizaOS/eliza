@@ -1,0 +1,10 @@
+// spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+import { assert, it } from "@effect/vitest"
+import { sanitizeDriveLabel } from "../src/agent/safety.vibe"
+
+it("a Drive label carries no control or bidi-override characters", () => {
+  assert.strictEqual(sanitizeDriveLabel("Report\u001b[31m final"), "Report [31m final")
+  assert.strictEqual(sanitizeDriveLabel("invoice\u202egnp.exe"), "invoice gnp.exe")
+  assert.strictEqual(sanitizeDriveLabel("a\u0000b\u200bc"), "a b c")
+  assert.strictEqual(sanitizeDriveLabel("Quarterly report.pdf"), "Quarterly report.pdf")
+})
