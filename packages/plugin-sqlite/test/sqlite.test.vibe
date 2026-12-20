@@ -164,3 +164,51 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+
+it.effect(`Message publication conflicts instead of dropping a segment whose id is already stored (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("publish-segment-conflict.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(effect {
+        try tryPromise(async () => {
+          const segmentId = "00000000-0000-0000-0000-000000000070" as UUID
+          const parentId = "00000000-0000-0000-0000-000000000071" as UUID
+          const base = { agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, createdAt: 100 }
+          await adapter.createMemories([{
+            tableName: "message_content_segments",
+            memory: { ...base, id: segmentId, content: { text: "stored segment" } },
+          }])
+          const conflicted = await adapter.publishMessageContentSegments({
+            mode: "create",
+            parent: { ...base, id: parentId, content: { text: "parent" } },
+            segments: [{ ...base, id: segmentId, content: { text: "replacement segment" } }],
+          })
+          assert.deepStrictEqual(conflicted, { status: "conflict" })
+          assert.deepStrictEqual(await adapter.getMemoriesByIds([parentId], "messages"), [])
+          const [storedSegment] = await adapter.getMemoriesByIds([segmentId], "message_content_segments")
+          assert.strictEqual(storedSegment?.content.text, "stored segment")
+
+          const selfNamed = await adapter.publishMessageContentSegments({
+            mode: "create",
+            parent: { ...base, id: parentId, content: { text: "parent" } },
+            segments: [{ ...base, id: parentId, content: { text: "segment" } }],
+          })
+          assert.deepStrictEqual(selfNamed, { status: "conflict" })
+          assert.deepStrictEqual(await adapter.getMemoriesByIds([parentId], "messages"), [])
+
+          const freshSegmentId = "00000000-0000-0000-0000-000000000072" as UUID
+          const created = await adapter.publishMessageContentSegments({
+            mode: "create",
+            parent: { ...base, id: parentId, content: { text: "parent" } },
+            segments: [{ ...base, id: freshSegmentId, content: { text: "fresh segment" } }],
+          })
+          assert.strictEqual(created.status, "created")
+          const [freshSegment] = await adapter.getMemoriesByIds([freshSegmentId], "message_content_segments")
+          assert.strictEqual(freshSegment?.content.text, "fresh segment")
+        })
+      }, orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
