@@ -92,19 +92,25 @@ module node {
 
   export function linkFetch(request: (call: LinkRequest) => Promise<LinkReply>): typeof globalThis.fetch {
     return async (input, init) => {
+      const sent = input instanceof Request ? input : undefined
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
-      const method = (init?.method ?? "GET").toUpperCase()
+      const method = (init?.method ?? sent?.method ?? "GET").toUpperCase()
       if (!methods.has(method)) return new Response(JSON.stringify({ error: "method" }), { status: 405 })
-      const headers = new Headers(init?.headers)
-      const body = typeof init?.body === "string" && init.body !== "" ? JSON.parse(init.body) as unknown : undefined
+      const headers = new Headers(sent?.headers)
+      new Headers(init?.headers).forEach((value, key) => headers.set(key, value))
+      const rawBody = init?.body ?? (sent === undefined || method === "GET" ? undefined : await sent.clone().text())
+      if (rawBody !== undefined && rawBody !== null && typeof rawBody !== "string") throw new TypeError("The workflow link fetch only carries a JSON text body")
+      const body = typeof rawBody === "string" && rawBody !== "" ? JSON.parse(rawBody) as unknown : undefined
+      const signal = init?.signal ?? sent?.signal
       const reply = await request({
         method: method as LinkRequest["method"], path: url.pathname + url.search, ...(body === undefined ? {} : { body }),
         ...(headers.get("idempotency-key") === null ? {} : { idempotencyKey: headers.get("idempotency-key") ?? "" }),
         ...(headers.get("if-match") === null ? {} : { ifMatch: headers.get("if-match") ?? "" }),
-        ...(init?.signal === undefined || init.signal === null ? {} : { signal: init.signal }),
+        ...(signal === undefined || signal === null ? {} : { signal }),
       })
       if (reply.kind === "changes-off") return new Response(JSON.stringify({ error: "changes-off" }), { status: 403, headers: { "content-type": "application/json" } })
-      return new Response(JSON.stringify(reply.body ?? null), { status: reply.status, headers: { "content-type": "application/json" } })
+      const bodiless = reply.status === 204 || reply.status === 205 || reply.status === 304
+      return new Response(bodiless ? null : JSON.stringify(reply.body ?? null), { status: reply.status, headers: { "content-type": "application/json" } })
     }
   }
 
