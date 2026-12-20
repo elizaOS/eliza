@@ -17,7 +17,7 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-function makeTelephonyStatus(options: { readonly ownsSmsRole?: boolean; readonly sendSms?: "granted" | "denied" } = {}): TelephonyStatus {
+function makeTelephonyStatus(options: { readonly ownsSmsRole?: boolean; readonly sendSms?: "granted" | "denied"; readonly mmsSend?: boolean } = {}): TelephonyStatus {
   const sendSms = options.sendSms ?? "granted"
   const ownsSmsRole = options.ownsSmsRole ?? true
   return {
@@ -32,7 +32,7 @@ function makeTelephonyStatus(options: { readonly ownsSmsRole?: boolean; readonly
       callLog: "granted",
     },
     sendMode: sendSms === "granted" ? "direct" : "handoff",
-    mmsSend: sendSms === "granted" && ownsSmsRole,
+    mmsSend: options.mmsSend ?? (sendSms === "granted" && ownsSmsRole),
     roles: {
       dialer: { available: true, held: false, eligible: true },
       sms: { available: true, held: ownsSmsRole, eligible: true },
@@ -218,21 +218,32 @@ it.effect('MMS without the SMS role and unconfirmed or ungranted sends are refus
   const unconfirmedSms = sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-3")!, confirmedExactContent: false }, noSmsRole.client) catch (error) =>
     error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
 
+  const noMmsCapability = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: true, mmsSend: false }) })
+  const mmsWithoutCapability = sendNativeMms({ review: mmsReview, operationId: operationIdOf("op-mms-3")!, confirmedExactContent: true }, noMmsCapability.client) catch (error) =>
+    error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+  const smsWithoutMmsCapability = try sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-5")!, confirmedExactContent: true }, noMmsCapability.client)
+
   const noGrant = createFakeMessagesBridge({ status: makeTelephonyStatus({ ownsSmsRole: true, sendSms: "denied" }) })
   const deniedSms = sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-4")!, confirmedExactContent: true }, noGrant.client) catch (error) =>
     error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
 
   try equal({
     mmsWithoutRole,
+    mmsWithoutCapability,
+    smsWithoutMmsCapability: smsWithoutMmsCapability.sendStatus,
     unconfirmedSms,
     deniedSms,
     noRoleCalls: noSmsRole.calls,
+    noMmsCapabilityCalls: noMmsCapability.calls,
     noGrantCalls: noGrant.calls,
   }, {
     mmsWithoutRole: "NativeMms",
+    mmsWithoutCapability: "NativeMms",
+    smsWithoutMmsCapability: "MessageSent",
     unconfirmedSms: "NativeSms",
     deniedSms: "NativeSms",
     noRoleCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
+    noMmsCapabilityCalls: { sendSms: 1, sendMms: 0, smsSendResult: 0 },
     noGrantCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
   })
 })
