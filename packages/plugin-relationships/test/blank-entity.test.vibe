@@ -22,6 +22,9 @@ it("blank-rendering text reads as unset", () => {
 it("add no graph entity under a blank-rendering space or id", () => {
   assert.strictEqual(graphEntityId("entity-1"), "entity-1")
   assert.strictEqual(graphEntityId("\u200b"), undefined)
-  assert.strictEqual(graphEntityId("entity\u200b-1"), undefined)
-  assert.strictEqual(graphEntityId("entity-1 \u0301"), undefined)
+  assert.strictEqual(graphEntityId("entity\u200b-1"), "entity\u200b-1")
+  assert.strictEqual(graphEntityId("entity-1 \u0301"), "entity-1 \u0301")
+  assert.strictEqual(graphEntityId(" entity-1 "), " entity-1 ")
+  assert.strictEqual(graphEntityId("entity\uE000-1"), "entity\uE000-1")
+  assert.strictEqual(graphEntityId("\u2800\u200b"), undefined)
 })
