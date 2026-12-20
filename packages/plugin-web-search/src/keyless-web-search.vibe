@@ -54,6 +54,11 @@ module node {
   const DEFAULT_FETCH_TIMEOUT_MS = 5_000
   const DEFAULT_RESPONSE_BYTES = 256 * 1024
   const MCP_REQUEST_ID = 1
+
+  export function boundedKeylessBound(value: number | undefined, fallback: number): number {
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback
+  }
+
   const DEFAULT_FETCH_OBJECTIVE =
     "Return each article's own title, original publication date and opening article header. Preserve conflicting dates. Do not substitute modified, retrieval or related-article dates."
 
@@ -328,8 +333,8 @@ module node {
     const transport = {
       fetchImpl:
         options.fetchImpl ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)),
-      timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-      maxResponseBytes: options.maxResponseBytes ?? DEFAULT_RESPONSE_BYTES,
+      timeoutMs: boundedKeylessBound(options.timeoutMs, DEFAULT_TIMEOUT_MS),
+      maxResponseBytes: boundedKeylessBound(options.maxResponseBytes, DEFAULT_RESPONSE_BYTES),
       signal: options.signal,
     }
     const text = await callMcp(
@@ -404,8 +409,8 @@ module node {
       },
       {
         fetchImpl: options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init)),
-        timeoutMs: options.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS,
-        maxResponseBytes: options.maxResponseBytes ?? DEFAULT_RESPONSE_BYTES,
+        timeoutMs: boundedKeylessBound(options.timeoutMs, DEFAULT_FETCH_TIMEOUT_MS),
+        maxResponseBytes: boundedKeylessBound(options.maxResponseBytes, DEFAULT_RESPONSE_BYTES),
         signal: options.signal,
       },
     )
@@ -414,6 +419,7 @@ module node {
 }
 
 import {
+  boundedKeylessBound,
   fetchKeylessWebTransport,
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
@@ -421,6 +427,7 @@ import {
 } from node
 
 export {
+  boundedKeylessBound,
   fetchKeylessWebTransport,
   isKeylessWebSearchUnavailableError,
   KeylessWebSearchUnavailableError,
