@@ -397,6 +397,12 @@ describe("Health connectors, interval summaries, and screen-time classification 
               sourceName: "iPhone",
             },
             {
+              type: "HKQuantityTypeIdentifierStepCount",
+              startDate: Date.now() + 7 * 86_400_000,
+              endDate: Date.now() + 7 * 86_400_000 + 3_600_000,
+              sourceName: "iPhone",
+            },
+            {
               type: "HKCategoryTypeIdentifierScreenUse",
               startDate: Date.UTC(2026, 2, 15, 10, 0, 0),
               endDate: Date.UTC(2026, 2, 15, 11, 0, 0),
