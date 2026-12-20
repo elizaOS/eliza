@@ -2,5 +2,6 @@
 export * from "./wire.schema.vibe"
 export * from "./requests.vibe"
 export * from "./client.vibe"
+export * from "./words.vibe"
 export * from "./machines.vibe"
 export * from "./context.vibe"

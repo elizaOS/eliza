@@ -2,12 +2,13 @@
 import { HttpClient, type HttpClientRequest } from "effect/http"
 import { decodeReminderItemAnswer, decodeReminderListAnswer, decodeRemindersRefusal, decodeRemindersSnapshot, readRemindersRequest, reminderWriteRequest, type ReminderWrite } from "./requests.vibe"
 import type { ReminderItem, ReminderList, RemindersSnapshot } from "./wire.schema.vibe"
+import { readReminderConflictCode, type ReminderConflictCode } from "./words.vibe"
 
 export error RemindersUnanswered { cause: unknown }
 
 export type ReminderRefusalReason = "stale" | "taskKept" | "taskNotMade" | "exists" | "invalid" | "missing" | "unavailable" | "refused"
 
-const conflicts: Readonly<Record<string, ReminderRefusalReason>> = {
+const conflicts: Readonly<Record<ReminderConflictCode, ReminderRefusalReason>> = {
   scheduled_task_kept: "taskKept", scheduled_task_not_made: "taskNotMade", reminder_id_exists: "exists", reminder_list_id_exists: "exists",
 }
 
@@ -17,7 +18,10 @@ export type ReminderWriteOutcome =
   | { readonly kind: "refused"; readonly reason: ReminderRefusalReason; readonly status: number; readonly error: string }
 
 export function refusalReason(status: number, error: string): ReminderRefusalReason {
-  if (status === 409) return conflicts[error] ?? "stale"
+  if (status === 409) {
+    const code = readReminderConflictCode(error)
+    return code === null ? "stale" : conflicts[code]
+  }
   if (status === 404) return "missing"
   if (status === 400) return "invalid"
   return status === 503 ? "unavailable" : "refused"

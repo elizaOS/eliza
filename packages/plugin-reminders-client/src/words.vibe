@@ -1,0 +1,66 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+//
+// One reader for the conflict codes a refused reminder write
+// names. The four 409 codes were matched exactly as keys of a
+// plain record in the refusal reader -- "scheduled_task_kept",
+// "scheduled_task_not_made", "reminder_id_exists" and
+// "reminder_list_id_exists" -- so a refusal naming
+// "Scheduled-Task-Kept" or "reminder id exists" fell through to
+// the generic "stale" reason, and a refusal naming an inherited
+// record key ("constructor", "toString", "__proto__") read back
+// the inherited value as if it were a reason. Those codes are
+// folded for case, camel-case humps, padding, separators,
+// trailing stops, quotes and fullwidth spellings before the
+// table lookup; invisible characters neither hide a code nor
+// invent one. Only a spelling of a code already named reads as
+// that code: no synonym or plural is widened in ("task_kept",
+// "reminder_exists" and "scheduled_tasks_kept" still name
+// nothing) and a negated or unknown code still names nothing,
+// so it still reads as "stale" exactly as before. Folding a
+// conflict code only ever names the refusal that already
+// stopped the write; it never admits, retries or repeats a
+// write, and the status numbers that gate the reader (409 for
+// conflicts, 404/400/503 for the other reasons) are untouched
+// and stay exact.
+
+export const REMINDER_CONFLICT_CODES = [
+  "scheduled_task_kept",
+  "scheduled_task_not_made",
+  "reminder_id_exists",
+  "reminder_list_id_exists",
+] as const
+
+export type ReminderConflictCode = (typeof REMINDER_CONFLICT_CODES)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldReminderWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+const conflictCodes: ReadonlyMap<string, ReminderConflictCode> = new Map(
+  REMINDER_CONFLICT_CODES.map((code) => [foldReminderWord(code), code] as const),
+)
+
+export function readReminderConflictCode(value: unknown): ReminderConflictCode | null {
+  return conflictCodes.get(foldReminderWord(value)) ?? null
+}
