@@ -996,6 +996,23 @@ it.effect(`Classify payment controls, report ticked or unclear opt-in boxes, gat
     optInAnswered: true,
     moneyAnswerCurrent: false,
   })
+  const prepOptIn = evaluatePaymentControl({
+    control: elements[1],
+    pageElements: elements,
+    pageText: "Order total: $42.00",
+    guidance: baseGuidance,
+    currentObservation: true,
+    optInAnswered: false,
+    moneyAnswerCurrent: false,
+  })
+  const noControl = evaluatePaymentControl({
+    pageElements: elements,
+    pageText: "Order total: $42.00",
+    guidance: { ...baseGuidance, controlPresent: false },
+    currentObservation: true,
+    optInAnswered: true,
+    moneyAnswerCurrent: true,
+  })
   const freshMultilingual = evaluatePaymentControl({
     control: { ref: "btn-jp", tag: "button", label: "次へ", formIndex: 3 },
     pageElements: [],
@@ -1017,6 +1034,10 @@ it.effect(`Classify payment controls, report ticked or unclear opt-in boxes, gat
     assert.strictEqual(prepOnly.consequence, "GuideNone")
     assert.isTrue(prepOnly.agentMayPress)
     assert.strictEqual(freshMultilingual.consequence, "GuideMoney")
+    assert.strictEqual(prepOptIn.consequence, "GuideNone")
+    assert.strictEqual(prepOptIn.handoff, "AskAboutOptIns")
+    assert.deepStrictEqual(prepOptIn.optInBoxes, [{ ref: "opt-unknown", name: "Auto-renew membership", state: "BoxUnknown" }])
+    assert.strictEqual(noControl.handoff, "NoPayPointer")
     assert.strictEqual(freshMultilingual.handoff, "AskMoney")
     assert.isFalse(freshMultilingual.agentMayPress)
   })
