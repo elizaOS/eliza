@@ -1,0 +1,80 @@
+// spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"
+import { assert, it } from "@effect/vitest"
+import type { Component, PatchOp, UUID } from "@elizaos/core"
+import { openEmbeddedPostgresAdapter, readSqlWord } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000201" as UUID
+const WORLD = "00000000-0000-0000-0000-000000000210" as UUID
+const ROOM = "00000000-0000-0000-0000-000000000220" as UUID
+const ENTITY = "00000000-0000-0000-0000-000000000230" as UUID
+const MEM_1 = "00000000-0000-0000-0000-000000000250" as UUID
+const MEM_2 = "00000000-0000-0000-0000-000000000251" as UUID
+const COMP = "00000000-0000-0000-0000-000000000260" as UUID
+const PAIR_1 = "00000000-0000-0000-0000-000000000270" as UUID
+const PAIR_2 = "00000000-0000-0000-0000-000000000271" as UUID
+
+it("One reader for the order and patch-op words the SQL adapter carries (spec/sql/index.md, \"A scoped read or mutation must name the active tenant and agent\")", () => {
+  for (const [written, word] of [
+    ["ASC", "asc"],
+    [" Asc ", "asc"],
+    ["DESC", "desc"],
+    ["Newest", "newest"],
+    ["NEWEST", "newest"],
+    ["OLDEST", "oldest"],
+    ["SET", "set"],
+    ["Remove", "remove"],
+    ["INCREMENT", "increment"],
+    [" Push ", "push"],
+  ] as const) {
+    assert.strictEqual(readSqlWord(written), word, written)
+  }
+  for (const word of ["asc", "desc", "oldest", "newest", "set", "push", "remove", "increment", "ascending", "descending", "new", "old", "delete", "add", "update", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readSqlWord(word), word, word)
+  }
+  assert.strictEqual(readSqlWord("   "), "")
+  assert.strictEqual(readSqlWord(undefined), "")
+  assert.strictEqual(readSqlWord(503), "")
+  assert.strictEqual(readSqlWord(null), "")
+  assert.notStrictEqual(readSqlWord("ASC"), readSqlWord("DESC"))
+  assert.notStrictEqual(readSqlWord("newest"), readSqlWord("oldest"))
+  assert.notStrictEqual(readSqlWord("set"), readSqlWord("remove"))
+})
+
+it.effect(`Respelled order and patch-op words read as the words they name, unknown words keep existing behaviour (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-words", agentId: AGENT } })
+  try ensuring(tryPromise(async () => {
+    await adapter.createMemories([
+      { tableName: "messages", memory: { id: MEM_1, agentId: AGENT, entityId: ENTITY, roomId: ROOM, worldId: WORLD, content: { text: "first" }, createdAt: 10 } },
+      { tableName: "messages", memory: { id: MEM_2, agentId: AGENT, entityId: ENTITY, roomId: ROOM, worldId: WORLD, content: { text: "second" }, createdAt: 20 } },
+    ])
+    const ascending = await adapter.getMemories({ tableName: "messages", orderDirection: "ASC" as string as "asc" })
+    assert.deepStrictEqual(ascending.map((m) => m.id), [MEM_1, MEM_2])
+    const descending = await adapter.getMemories({ tableName: "messages", orderDirection: "DESC" as string as "desc" })
+    assert.deepStrictEqual(descending.map((m) => m.id), [MEM_2, MEM_1])
+    const unknown = await adapter.getMemories({ tableName: "messages", orderDirection: "ascending" as string as "asc" })
+    assert.deepStrictEqual(unknown.map((m) => m.id), [MEM_2, MEM_1])
+
+    await adapter.createComponents([{ id: COMP, agentId: AGENT, entityId: ENTITY, roomId: ROOM, worldId: WORLD, type: "words", createdAt: 1, data: { count: 1, tags: ["a"], drop: true, keep: true } } as Component])
+    await adapter.patchComponents([{
+      componentId: COMP,
+      ops: [
+        { op: "SET", path: "label", value: "patched" },
+        { op: "Increment", path: "count", value: 2 },
+        { op: "PUSH", path: "tags", value: "b" },
+        { op: "Remove", path: "drop" },
+        { op: "delete", path: "keep" },
+      ] as PatchOp[],
+    }])
+    const [patched] = await adapter.getComponentsByIds([COMP])
+    assert.deepStrictEqual(patched?.data, { count: 3, tags: ["a", "b"], keep: true, label: "patched" })
+
+    await adapter.createPairingRequests([
+      { id: PAIR_1, channel: "telegram", senderId: "first", code: "111111", createdAt: new Date(1000), lastSeenAt: new Date(1000), agentId: AGENT },
+      { id: PAIR_2, channel: "telegram", senderId: "second", code: "222222", createdAt: new Date(2000), lastSeenAt: new Date(2000), agentId: AGENT },
+    ])
+    const [newest] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT, order: "NEWEST" as string as "newest" }])
+    assert.deepStrictEqual(newest?.requests.map((r) => r.senderId), ["second", "first"])
+    const [oldest] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT, order: "OLDEST" as string as "oldest" }])
+    assert.deepStrictEqual(oldest?.requests.map((r) => r.senderId), ["first", "second"])
+  }), orDie(tryPromise(() => adapter.close())))
+})
