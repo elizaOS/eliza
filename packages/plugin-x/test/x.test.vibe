@@ -1134,4 +1134,23 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+
+  it.live(
+    'Reads the oauth2 auth-mode spelling the identity provider advertises (spec/x/auth.md, "Story: Prevent OAuth2 refresh races and credential leaks across accounts")',
+    () =>
+      effect {
+        const { runtime } = makeRuntime({ TWITTER_AUTH_MODE: "oauth2" })
+        const fromSetting = try promise(() => resolveTwitterAccountConfig(runtime))
+        const { runtime: accountsRuntime } = makeRuntime({
+          TWITTER_ACCOUNTS: JSON.stringify([{ accountId: "acct-oauth2", authMethod: "oauth2" }]),
+        })
+        const fromAccounts = try promise(() =>
+          resolveTwitterAccountConfig(accountsRuntime, { accountId: "acct-oauth2" }),
+        )
+        try Effect.try(() => {
+          assert.strictEqual(fromSetting.TWITTER_AUTH_MODE, "oauth")
+          assert.strictEqual(fromAccounts.TWITTER_AUTH_MODE, "oauth")
+        })
+      },
+  )
 })
