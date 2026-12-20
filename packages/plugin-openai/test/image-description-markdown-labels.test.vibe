@@ -1,0 +1,18 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { parseImageDescriptionResponse } from "../src/media.vibe"
+
+it("An image description title and description are read past markdown label emphasis", () => {
+  assert.deepStrictEqual(
+    parseImageDescriptionResponse("**Title:** Sunset over the harbor\n**Description:** Boats moored at sunrise."),
+    { title: "Sunset over the harbor", description: "Boats moored at sunrise." },
+  )
+  assert.deepStrictEqual(
+    parseImageDescriptionResponse("# Title: **Sunset**\nDescription: Boats moored at sunrise."),
+    { title: "Sunset", description: "Boats moored at sunrise." },
+  )
+  assert.deepStrictEqual(
+    parseImageDescriptionResponse("A book with title: Dune on its cover."),
+    { title: "Image Analysis", description: "A book with title: Dune on its cover." },
+  )
+})
