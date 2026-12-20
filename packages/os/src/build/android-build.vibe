@@ -216,7 +216,7 @@ function optionProblems(options: BuildAndroid): string[] {
   check(safeRelative(options.project ?? "android") && safeRelative(options.output ?? "artifacts"), "The Android project and output are relative paths")
   const projectPath = options.project ?? "android"
   const outputPath = options.output ?? "artifacts"
-  check(!(outputPath === projectPath || projectPath.startsWith(`${outputPath}/`)), "The Android output does not contain the project it is built from")
+  check(typeof projectPath !== "string" || typeof outputPath !== "string" || !(outputPath === projectPath || projectPath.startsWith(`${outputPath}/`)), "The Android output does not contain the project it is built from")
   check(options.androidTestOutput === undefined || options.androidTestOutput === null || safeRelative(options.androidTestOutput, true), "The Android test output is a relative path")
   check((options.gradleArguments ?? []).every((argument) => argument === "--offline" || GRADLE_ARGUMENT.test(argument)), "Gradle arguments are -Pname=value or --offline")
   check(isCommand(options.verify), "The verify command is an argv")
