@@ -423,4 +423,50 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       })
     }),
   )
+
+  it.live('replays tool calls, forwards sampling fields, and refuses invalid sampling locally', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "eliza_secret_sampling_key",
+      ELIZAOS_CLOUD_SMALL_MODEL: "gpt-4.1-mini",
+      ELIZAOS_CLOUD_LARGE_MODEL: "gpt-4.1",
+    }), (server, runtime) => effect {
+      const replayed = try tryPromise(() => handleCloudTextLarge(runtime, {
+        messages: [
+          { role: "user", content: "weather?" },
+          { role: "assistant", content: "", toolCalls: [
+            { id: "call-1", name: "weather", arguments: { city: "Jakarta" } },
+            { id: "call-1", name: "weather", arguments: { city: "Duplicate" } },
+          ] },
+          { role: "tool", content: "sunny", toolCallId: "call-1" },
+        ],
+        seed: 7,
+        frequencyPenalty: 0.5,
+        presencePenalty: -0.25,
+        stopSequences: ["", "END", "END"],
+      }))
+      const segmented = try tryPromise(() => handleCloudTextSmall(runtime, {
+        promptSegments: [{ content: "segmented ", stable: true }, { content: "prompt", stable: false }],
+      }))
+      const bodiesBeforeRefusal = server.state.chatBodies.length
+      const refused = (tryPromise({
+        try: () => handleCloudTextSmall(runtime, { prompt: "hi", temperature: Number.NaN }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.isTrue(replayed.includes("sunny"))
+        assert.strictEqual(segmented, "[gpt-4.1-mini] segmented prompt")
+        assert.strictEqual(refused, "refused")
+        assert.strictEqual(server.state.chatBodies.length, bodiesBeforeRefusal)
+        const body = server.state.chatBodies.find((candidate) => candidate.includes('"tool_calls"')) ?? ""
+        assert.isTrue(body.includes('"tool_call_id":"call-1"'))
+        assert.isTrue(body.includes('"arguments":"{\\"city\\":\\"Jakarta\\"}"'))
+        assert.isFalse(body.includes("Duplicate"))
+        assert.isTrue(body.includes('"seed":7'))
+        assert.isTrue(body.includes('"frequency_penalty":0.5'))
+        assert.isTrue(body.includes('"presence_penalty":-0.25'))
+        assert.isTrue(body.includes('"stop":["END"]'))
+      })
+    }),
+  )
 })
