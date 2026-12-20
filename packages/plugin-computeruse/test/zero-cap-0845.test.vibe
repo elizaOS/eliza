@@ -1,0 +1,22 @@
+// spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"
+import { assert, it } from "@effect/vitest"
+import { serializeSceneForPrompt } from "../src/scene.vibe"
+
+it("honors a zero scene cap instead of sending every item", () => {
+  const serialized = serializeSceneForPrompt({
+    timestamp: 1,
+    displays: [],
+    focused_window: null,
+    apps: [{ name: "SecretApp", pid: 1, windows: [{ id: "w1", title: "SecretWindow", displayId: 0 }] }],
+    ocr: [{ id: "o1", text: "secret-ocr", bbox: [0, 0, 10, 10], conf: 0.9, displayId: 0 }],
+    ax: [{ id: "a1", role: "button", label: "secret-ax", bbox: [0, 0, 10, 10], actions: ["press"], displayId: 0 }],
+    vlm_scene: null,
+    vlm_elements: [],
+  }, { compact: true, maxOcrBoxes: 0, maxAxNodes: 0, maxApps: 0 })
+  assert.strictEqual(serialized.includes("SecretApp"), false)
+  assert.strictEqual(serialized.includes("secret-ocr"), false)
+  assert.strictEqual(serialized.includes("secret-ax"), false)
+  assert.strictEqual(serialized.includes('"ocrOmitted":1'), true)
+  assert.strictEqual(serialized.includes('"axOmitted":1'), true)
+  assert.strictEqual(serialized.includes('"appsOmitted":1'), true)
+})
