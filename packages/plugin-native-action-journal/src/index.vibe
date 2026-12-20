@@ -63,11 +63,24 @@ export effect function markJournalEntryApplying(attemptId: string, client?: Acti
     })
   }
   if (client !== undefined && next.tag === "Applying") {
-    try tryPromise(() => client.markApplying({
+    const stored = try tryPromise(() => client.markApplying({
       scope: next.reserved.ownerScope,
       proposalId: next.reserved.proposalId,
       attemptId: next.attemptId,
     }))
+    if (
+      stored.phase !== "applying" ||
+      stored.scope !== next.reserved.ownerScope ||
+      stored.proposalId !== next.reserved.proposalId ||
+      stored.operationId !== next.reserved.operationId ||
+      stored.operationHash !== next.reserved.operationHash ||
+      !("attemptId" in stored) ||
+      stored.attemptId !== next.attemptId
+    ) {
+      throw new ActionJournalRefused({
+        reason: `Durable journal entry for proposal "${next.reserved.proposalId}" in scope "${next.reserved.ownerScope}" does not hold attempt "${next.attemptId}".`,
+      })
+    }
   }
   return next
 }
@@ -84,13 +97,28 @@ export effect function finishJournalEntry(
     })
   }
   if (client !== undefined) {
-    try tryPromise(() => client.finish({
+    const stored = try tryPromise(() => client.finish({
       scope: receipt.reserved.ownerScope,
       proposalId: receipt.reserved.proposalId,
       status: terminalToBridgeStatus[receipt.terminal],
       summary: receipt.summaryDigest,
       ...(result === undefined ? {} : { result }),
     }))
+    if (
+      stored.phase !== "terminal" ||
+      stored.scope !== receipt.reserved.ownerScope ||
+      stored.proposalId !== receipt.reserved.proposalId ||
+      stored.operationId !== receipt.reserved.operationId ||
+      stored.operationHash !== receipt.reserved.operationHash ||
+      !("status" in stored) ||
+      stored.status !== terminalToBridgeStatus[receipt.terminal] ||
+      !("summary" in stored) ||
+      stored.summary !== receipt.summaryDigest
+    ) {
+      throw new ActionJournalRefused({
+        reason: `Durable journal entry for proposal "${receipt.reserved.proposalId}" in scope "${receipt.reserved.ownerScope}" does not hold this terminal receipt.`,
+      })
+    }
   }
   return next
 }
