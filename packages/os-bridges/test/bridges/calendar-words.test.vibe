@@ -1,0 +1,146 @@
+// spec/os/android/calendar.md, "Story: Read my calendar and open Android's editor"; spec/os/android/calendar.md, "Story: Change exactly the event I reviewed"; spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose"
+import { assert, it } from "@effect/vitest"
+import {
+  calendarClient,
+  readCalendarReplyWords,
+  readCalendarWord,
+} from "../../src/bridges/calendar.vibe"
+
+module android {
+  import type { AndroidCalendarPlugin } from "../../src/bridges/definitions/calendar.ts"
+
+  export const T0 = Date.UTC(2026, 10, 20, 9)
+
+  /** @throws {never} */
+  export function respelled(): AndroidCalendarPlugin {
+    return {
+      checkPermissions: async () => ({ calendar: "promptWithRationale" }) as never,
+      requestAccess: async () => ({ status: "GRANTED" }) as never,
+      list: async () => ({
+        status: "READY",
+        calendars: [{ id: "READY", name: "GRANTED", account: "prompt", writable: true, local: true }],
+        events: [{ id: "e1", calendarId: "7", title: "READY", body: "Saved", location: "External", begin: T0, end: T0 + 3600000, allDay: false, recurring: true, creationId: "COMMITTED" }],
+        truncated: false,
+      }) as never,
+      open: async () => ({ status: "OPENED" }) as never,
+      insertHandoff: async () => ({ status: "OPENED", alertsPrefilled: true }) as never,
+      inspect: async () => ({ status: "External" }) as never,
+      save: async () => ({ status: "SAVED", id: "e1", calendarId: "7" }) as never,
+      inspectDeletion: async () => ({ status: "READY", recurrence: "DATE LIST", writable: true, revision: "r1", sourceRevision: "s1", evidence: {} }) as never,
+      dispatchDeletion: async () => ({ status: "Committed", readback: {} }) as never,
+    }
+  }
+
+  /** @throws {never} */
+  export function exact(): AndroidCalendarPlugin {
+    return {
+      ...respelled(),
+      requestAccess: async () => ({ status: "granted" }),
+      list: async () => ({ status: "permission-required" }),
+      insertHandoff: async () => ({ status: "unavailable" }),
+    }
+  }
+
+  /** @throws {never} */
+  export function refusedWords(): AndroidCalendarPlugin {
+    return {
+      ...respelled(),
+      list: async () => ({ status: "PermissionRequired" }) as never,
+      insertHandoff: async () => ({ status: "Unavailable" }) as never,
+    }
+  }
+
+  /** @throws {never} */
+  export function unknown(): AndroidCalendarPlugin {
+    return { ...respelled(), list: async () => ({ status: "rainbow" }) as never }
+  }
+}
+import { T0, exact, refusedWords, respelled, unknown } from android
+
+effect function refused(call: () => Promise<unknown>) {
+  const { cause } = try flip(tryPromise(() => call()))
+  return cause !== undefined
+}
+
+it.live('One reader for the words a calendar bridge reply carries (spec/os/android/calendar.md, "Story: Read my calendar and open Android\'s editor"; spec/os/android/calendar.md, "Story: Change exactly the event I reviewed"; spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose")', () => effect {
+  for (const [written, word] of [
+    ["GRANTED", "granted"],
+    ["Denied", "denied"],
+    ["PROMPT", "prompt"],
+    ["promptWithRationale", "prompt-with-rationale"],
+    ["READY", "ready"],
+    ["PermissionRequired", "permission-required"],
+    ["OPENED", "opened"],
+    ["Unavailable", "unavailable"],
+    ["INVALID", "invalid"],
+    ["Unknown", "unknown"],
+    ["CONFLICT", "conflict"],
+    ["External", "external"],
+    ["SAVED", "saved"],
+    ["one_off", "one-off"],
+    ["Rule", "rule"],
+    ["DATE LIST", "date-list"],
+    ["Committed", "committed"],
+    [" Ready ", "ready"],
+  ] as const) {
+    assert.strictEqual(readCalendarWord(written), word, written)
+  }
+  for (const word of ["granted", "denied", "prompt", "prompt-with-rationale", "ready", "permission-required", "opened", "unavailable", "invalid", "unknown", "conflict", "external", "saved", "one-off", "rule", "date-list", "committed", "rainbow", "done", ""]) {
+    assert.strictEqual(readCalendarWord(word), word, word)
+  }
+  assert.strictEqual(readCalendarWord(undefined), "")
+  assert.strictEqual(readCalendarWord(503), "")
+  assert.strictEqual(readCalendarWord(null), "")
+
+  assert.deepStrictEqual(
+    readCalendarReplyWords({
+      status: "READY",
+      calendar: "promptWithRationale",
+      recurrence: "DATE LIST",
+      calendars: [{ id: "READY", name: "GRANTED", account: "prompt" }],
+      events: [{ title: "READY", body: "Saved", location: "External", creationId: "COMMITTED" }],
+      revision: "SAVED",
+    }),
+    {
+      status: "ready",
+      calendar: "prompt-with-rationale",
+      recurrence: "date-list",
+      calendars: [{ id: "READY", name: "GRANTED", account: "prompt" }],
+      events: [{ title: "READY", body: "Saved", location: "External", creationId: "COMMITTED" }],
+      revision: "SAVED",
+    },
+  )
+  assert.deepStrictEqual(readCalendarReplyWords([{ status: "PermissionRequired" }]), [{ status: "permission-required" }])
+  assert.strictEqual(readCalendarReplyWords("READY"), "READY")
+  assert.strictEqual(readCalendarReplyWords(null), null)
+
+  const calendar = calendarClient({ plugin: respelled() })
+  const access = try promise(() => calendar.requestAccess())
+  const listing = try promise(() => calendar.list({ begin: T0, end: T0 + 86400000 }))
+  const handoff = try promise(() => calendar.insertHandoff({ title: "Dentist", begin: T0, end: T0 + 3600000, allDay: false, alerts: [10] }))
+  const refusedListing = try promise(() => calendarClient({ plugin: refusedWords() }).list({ begin: T0, end: T0 + 86400000 }))
+  const refusedHandoff = try promise(() => calendarClient({ plugin: refusedWords() }).insertHandoff({ title: "Dentist", begin: T0, end: T0 + 3600000, allDay: false }))
+  const exactAccess = try promise(() => calendarClient({ plugin: exact() }).requestAccess())
+  const exactListing = try promise(() => calendarClient({ plugin: exact() }).list({ begin: T0, end: T0 + 86400000 }))
+  const exactHandoff = try promise(() => calendarClient({ plugin: exact() }).insertHandoff({ title: "Dentist", begin: T0, end: T0 + 3600000, allDay: false }))
+  const unknownListing = try refused(() => calendarClient({ plugin: unknown() }).list({ begin: T0, end: T0 + 86400000 }))
+  assert.deepStrictEqual(
+    { access, listing, handoff, refusedListing, refusedHandoff, exactAccess, exactListing, exactHandoff, unknownListing },
+    {
+      access: { status: "granted" },
+      listing: {
+        status: "ready",
+        calendars: [{ id: "READY", name: "GRANTED", account: "prompt", writable: true, local: true }],
+        events: [{ id: "e1", calendarId: "7", title: "READY", body: "Saved", location: "External", begin: T0, end: T0 + 3600000, allDay: false, recurring: true, creationId: "COMMITTED" }],
+        truncated: false,
+      },
+      handoff: { outcome: "Opened", reply: { status: "opened", alertsPrefilled: true } },
+      refusedListing: { status: "permission-required" },
+      refusedHandoff: { outcome: "Refused", reply: { status: "unavailable" } },
+      exactAccess: { status: "granted" },
+      exactListing: { status: "permission-required" },
+      exactHandoff: { outcome: "Refused", reply: { status: "unavailable" } },
+      unknownListing: true,
+    },
+  )
+})
