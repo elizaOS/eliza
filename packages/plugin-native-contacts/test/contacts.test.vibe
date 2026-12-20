@@ -6,6 +6,7 @@ import {
   createAddressBookClient,
   createNativeContact,
   readNativeContacts,
+  type AddressBookClient,
   type AddressBookNativePlugin,
   type AddressBookStatus,
   type ContactDraft,
@@ -126,5 +127,61 @@ it.effect('Read-only grants refuse contact creation and write-only or unavailabl
     readOnlyCalls: { list: 1, save: 0 },
     noGrantsCalls: { list: 0, save: 0 },
     unavailableCalls: { list: 0, save: 0 },
+  })
+})
+
+it.effect('Malformed address-book replies refuse browsing and report an unknown save instead of throwing or handing back an unusable page (spec/nativeContacts/index.md, "A contacts read needs a read grant and a write needs a write grant")', effect () => {
+  const calls = { list: 0, createContact: 0 }
+  const malformed = (status: unknown, page: unknown, saved: unknown): AddressBookClient => ({
+    status: async () => status,
+    list: async () => {
+      calls.list += 1
+      return page
+    },
+    createContact: async () => {
+      calls.createContact += 1
+      return saved
+    },
+  }) as unknown as AddressBookClient
+  const granted = { available: true, readable: true, writable: true }
+
+  const nullStatus = readNativeContacts(malformed(null, { contacts: [], next: null }, null), { query: "", limit: 10 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+  const stringAvailable = readNativeContacts(malformed({ available: "false", readable: true, writable: true }, { contacts: [], next: null }, null), { query: "", limit: 10 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+  const nullPage = readNativeContacts(malformed(granted, null, null), { query: "", limit: 10 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+  const objectContacts = readNativeContacts(malformed(granted, { contacts: {}, next: null }, null), { query: "", limit: 10 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+  const emptyCursor = readNativeContacts(malformed(granted, { contacts: [], next: "" }, null), { query: "", limit: 10 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+  const missingCursor = readNativeContacts(malformed(granted, { contacts: [] }, null), { query: "", limit: 10 }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+  const nullSave = try createNativeContact(malformed(granted, { contacts: [], next: null }, null), sampleDraft)
+  const unknownSave = try createNativeContact(malformed(granted, { contacts: [], next: null }, { status: "saved-ish" }), sampleDraft)
+  const unidentifiedSave = try createNativeContact(malformed(granted, { contacts: [], next: null }, { status: "saved", id: 202, version: VALID_VERSION }), sampleDraft)
+
+  try equal({
+    nullStatus,
+    stringAvailable,
+    nullPage,
+    objectContacts,
+    emptyCursor,
+    missingCursor,
+    nullSaveStatus: nullSave.status,
+    unknownSaveStatus: unknownSave.status,
+    unidentifiedSaveStatus: unidentifiedSave.status,
+    calls,
+  }, {
+    nullStatus: "unavailable",
+    stringAvailable: "unavailable",
+    nullPage: "unavailable",
+    objectContacts: "unavailable",
+    emptyCursor: "unavailable",
+    missingCursor: "unavailable",
+    nullSaveStatus: "unknown",
+    unknownSaveStatus: "unknown",
+    unidentifiedSaveStatus: "unknown",
+    calls: { list: 4, createContact: 3 },
   })
 })
