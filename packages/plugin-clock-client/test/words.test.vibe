@@ -6,9 +6,6 @@ import {
 } from "../src/index.vibe"
 
 it.effect('One reader for the words a clock intent carries (spec/clock/alarms.md, "Story: Manage my alarms")', () => effect {
-  // A known intent word reads however it is written: case,
-  // camel-case humps, padding and separators all fold to the
-  // one canonical spelling the client knows.
   for (const [written, word] of [
     ["CREATE", "create"],
     ["Update", "update"],
@@ -36,25 +33,23 @@ it.effect('One reader for the words a clock intent carries (spec/clock/alarms.md
   ] as const) {
     assert.strictEqual(readClockWord(written), word, written)
   }
-  // Exact canonical spellings, unknown words and non-words are
-  // read exactly as before: no synonym is widened in, and
-  // machine event types are not intent words at all.
   for (const word of ["create", "update", "toggle", "requestDelete", "snooze", "dismiss", "ackMissed", "undoDelete", "addTime", "start", "pause", "resume", "reset", "remove", "addCity", "removeCity", "moveCity", "delete", "cancel", "stop", "trigger", "finish", ""]) {
     assert.strictEqual(readClockWord(word), word, word)
   }
   assert.strictEqual(readClockWord(undefined), "")
   assert.strictEqual(readClockWord(503), "")
   assert.strictEqual(readClockWord(null), "")
+  assert.strictEqual(readClockWord(" delete "), " delete ")
+  assert.strictEqual(readClockWord("\uFF44elete"), "\uFF44elete")
+  const nested = { type: "CREATE", meta: { type: "SNOOZE" } }
+  assert.strictEqual(readClockIntentWords(nested).meta, nested.meta)
+  assert.strictEqual(readClockIntentWords(nested).meta.type, "SNOOZE")
 
-  // Only the type word is read: labels and sounds in the same
-  // intent stay exact.
   assert.deepStrictEqual(
     readClockIntentWords({ type: "CREATE", hour: 7, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "SNOOZE", sound: "Radar" }),
     { type: "create", hour: 7, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "SNOOZE", sound: "Radar" },
   )
 
-  // A respelled intent decodes through its wire schema exactly
-  // as its exact spelling does; an unknown type still fails.
   const at = { now: Date.UTC(2026, 11, 1, 6, 0), zone: "UTC" }
   const bodies: unknown[] = []
   const client = clockClient({
