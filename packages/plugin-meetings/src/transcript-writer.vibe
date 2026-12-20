@@ -169,6 +169,7 @@ export function formatBoundedTranscriptWindow(
   let chars = 0
   let includedCount = 0
   let truncatedByChars = false
+  let partialFirstSegment = false
   for (const seg of slice) {
     const speaker = seg.speakerLabel?.trim() || "Speaker"
     const line = `[${formatMs(seg.startMs)}] ${speaker}: ${seg.text}`
@@ -177,6 +178,7 @@ export function formatBoundedTranscriptWindow(
       if (lines.length === 0) {
         lines.push(line.slice(0, Math.max(1, window.maxChars)))
         includedCount += 1
+        partialFirstSegment = true
       }
       truncatedByChars = true
       break
@@ -185,8 +187,11 @@ export function formatBoundedTranscriptWindow(
     chars += extra
     includedCount += 1
   }
-  const endOffset = window.offset + includedCount
-  const hasMore = endOffset < filtered.length
+  // A first segment shown only in part is not consumed: the next window
+  // starts at the same offset so a larger character budget can return the
+  // whole segment instead of its remainder being skipped for good.
+  const endOffset = partialFirstSegment ? window.offset : window.offset + includedCount
+  const hasMore = partialFirstSegment || endOffset < filtered.length
   return {
     text: lines.join("\n"),
     window: {
