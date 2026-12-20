@@ -777,3 +777,30 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("A reminder written to a list that does not exist is refused instead of landing in another list (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\"; spec/reminders/editor.md, \"Due time and recurrence always require a due date, due minutes stay in range, list id is valid and subtasks stay bounded\")", () => effect {
+  const dir = scratch()
+  const scheduled = scheduler()
+  const phone = phoneOver(dir, scheduled.port)
+  const results = try tryPromise(async () => {
+    const made = await phone.call("POST", "/api/reminders/lists", { name: "Groceries" })
+    const groceries = made.body.list as { readonly id: string }
+    const stray = await phone.call("POST", "/api/reminders/items", { title: "Stray", listId: "list-gone" })
+    const kept = await phone.call("POST", "/api/reminders/items", { title: "Milk", listId: groceries.id })
+    const milk = itemOf(kept)
+    const strayMove = await phone.call("PATCH", `/api/reminders/items/${milk.id}`, { listId: "list-gone", expectedRevision: milk.revision })
+    const snapshot = bodySnapshot(await phone.call("GET", "/api/reminders"))
+    return {
+      stray: [stray.status, stray.body.error],
+      kept: [kept.status, milk.listId === groceries.id],
+      strayMove: [strayMove.status, strayMove.body.error],
+      items: snapshot.items.map((item) => [item.title, item.listId === groceries.id, item.revision]),
+    }
+  })
+  try Effect.try(() => assert.deepStrictEqual(results, {
+    stray: [400, "invalid_reminder_list"],
+    kept: [201, true],
+    strayMove: [400, "invalid_reminder_list"],
+    items: [["Milk", true, 1]],
+  }))
+})
