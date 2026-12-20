@@ -136,16 +136,16 @@ module node {
     maxBytes: number,
     signal: AbortSignal,
   ): Promise<Uint8Array | undefined> {
-    const canonicalFormat = readVideoWord(format) as MediaFormat
+    const readFormat = readVideoWord(format) as MediaFormat
     const directory = await mkdtemp(join(tmpdir(), "eliza-video-"))
     try {
       const source = join(directory, "source")
-      const output = join(directory, `converted.${canonicalFormat}`)
+      const output = join(directory, `converted.${readFormat}`)
       await writeFile(source, bytes)
-      const cap = canonicalFormat === "mp4" ? maxBytes : Math.min(maxBytes, convertedAudioMaxBytes)
-      const args = canonicalFormat === "wav"
+      const cap = readFormat === "mp4" ? maxBytes : Math.min(maxBytes, convertedAudioMaxBytes)
+      const args = readFormat === "wav"
         ? ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-fs", String(cap + 1), output]
-        : canonicalFormat === "mp4"
+        : readFormat === "mp4"
           ? ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-movflags", "+faststart", "-fs", String(cap + 1), output]
           : ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-fs", String(cap + 1), output]
       await run("ffmpeg", args, { maxBuffer: 1048576, signal, timeout: 120000 })
@@ -213,8 +213,8 @@ function manualCaptionTrack(language: string, offered: readonly { readonly url: 
 }
 
 export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCaption {
-  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => readVideoWord(language.trim().split(/[-_]/)[0]) === "en").map(([language, offered]) => manualCaptionTrack(language, offered)))
-  const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => readVideoWord(language.trim().split(/[-_]/)[0]) === "en")
+  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:-|$)/.test(language)).map(([language, offered]) => manualCaptionTrack(language, offered)))
+  const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => /^en(?:-|$)/.test(language))
   const automatic = [...automaticTracks.filter(([language]) => readVideoWord(language) === "en"), ...automaticTracks.filter(([language]) => readVideoWord(language) !== "en")]
     .map(([, offered]) => offered)
     .find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered) !== "") ?? []
@@ -264,14 +264,14 @@ export effect function probeVideo(source: string) {
 }
 
 effect function readRemoteVideo(source: string, kind: VideoInputKind) {
-  const canonicalKind = readVideoWord(kind) as VideoInputKind
+  const readKind = readVideoWord(kind) as VideoInputKind
   const url = approvedVideoSource(source)
   if (url === undefined) throw new VideoFailure({ reason: "A media source must be an HTTPS URL." })
   const bytes = try tryPromise({
-    try: (signal) => remoteMedia(url.href, requestedDownloadLimit(canonicalKind), signal),
-    catch: (cause) => new VideoFailure({ reason: "Video media could not be downloaded.", ...(canonicalKind === "VideoPage" ? {} : { cause }) }),
+    try: (signal) => remoteMedia(url.href, requestedDownloadLimit(readKind), signal),
+    catch: (cause) => new VideoFailure({ reason: "Video media could not be downloaded.", ...(readKind === "VideoPage" ? {} : { cause }) }),
   })
-  if (!mediaReadAllowed({ sourceRef: url.href, kind: canonicalKind, sourceAllowed: true }, bytes.byteLength)) throw new VideoFailure({ reason: "Video media exceeds its byte budget." })
+  if (!mediaReadAllowed({ sourceRef: url.href, kind: readKind, sourceAllowed: true }, bytes.byteLength)) throw new VideoFailure({ reason: "Video media exceeds its byte budget." })
   return bytes
 }
 
@@ -502,9 +502,9 @@ export class VideoService extends Service {
     produce: () => Uint8Array!unknown!never,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    const canonicalJob = readVideoWord(job) as VideoJob
-    const canonicalFormatName = readVideoWord(formatName)
-    const key = artifactCacheKey(sourceRef, canonicalJob, canonicalFormatName)
+    const readJob = readVideoWord(job) as VideoJob
+    const readFormatName = readVideoWord(formatName)
+    const key = artifactCacheKey(sourceRef, readJob, readFormatName)
     const inMemory = this.#committedBytes.get(key)
     if (inMemory !== undefined) return Uint8Array.from(inMemory)
 
@@ -514,8 +514,8 @@ export class VideoService extends Service {
       const existing = this.#sessions.get(key)
       if (existing === undefined) {
         const recovered = new VideoRunSession()
-        await recovered.begin({ sourceRef, job: canonicalJob, formatName: canonicalFormatName, sourceAllowed: true })
-        await recovered.publish({ sourceRef, job: canonicalJob, formatName: canonicalFormatName, artifactRef: key, verified: true })
+        await recovered.begin({ sourceRef, job: readJob, formatName: readFormatName, sourceAllowed: true })
+        await recovered.publish({ sourceRef, job: readJob, formatName: readFormatName, artifactRef: key, verified: true })
         this.#sessions.set(key, recovered)
       }
       this.#committedBytes.set(key, onDisk)
@@ -536,7 +536,7 @@ export class VideoService extends Service {
     const execution = session.runEffect(
       effect {
         const run = try Machine
-        try run.send({ type: "beginVideo", sourceRef, job: canonicalJob, formatName: canonicalFormatName, sourceAllowed: true })
+        try run.send({ type: "beginVideo", sourceRef, job: readJob, formatName: readFormatName, sourceAllowed: true })
         return try withVideoFailureCleanup(effect {
           const produced = try produce()
           if (produced.byteLength === 0) throw new VideoFailure({ reason: "Video artifact was empty." })
@@ -544,7 +544,7 @@ export class VideoService extends Service {
             try: () => writeAndPromoteArtifact(cacheDir, key, produced),
             catch: (cause) => new VideoFailure({ reason: "Video artifact could not be promoted to cache.", cause }),
           })
-          try run.send({ type: "publishVideo", sourceRef, job: canonicalJob, formatName: canonicalFormatName, artifactRef: key, verified: true })
+          try run.send({ type: "publishVideo", sourceRef, job: readJob, formatName: readFormatName, artifactRef: key, verified: true })
           return produced
         })
       },
@@ -610,18 +610,18 @@ export class VideoService extends Service {
       throw new VideoFailure({ reason: "A media source must be an HTTPS URL or local file path." })
     }
     const sourceRef = url !== undefined ? url.href : localPath!
-    const canonicalFormat = readVideoWord(format) as MediaFormat
+    const readFormat = readVideoWord(format) as MediaFormat
     const limit = requestedDownloadLimit(url !== undefined ? "DirectVideo" : "LocalVideo")
     return this.#runCachedBytes(
       sourceRef,
       "ConvertMedia",
-      canonicalFormat,
+      readFormat,
       () => effect {
         const rawBytes = url !== undefined
           ? try readRemoteVideo(url.href, "DirectVideo")
           : (try readLocalVideo(source, this.#allowedLocalRoot)).bytes
         const converted = try tryPromise({
-          try: (innerSignal) => convertMediaBytes(rawBytes, canonicalFormat, limit, innerSignal),
+          try: (innerSignal) => convertMediaBytes(rawBytes, readFormat, limit, innerSignal),
           catch: (cause) => new VideoFailure({ reason: "The media could not be converted.", cause }),
         })
         if (converted === undefined) throw new VideoFailure({ reason: "The converted media exceeds its byte budget." })

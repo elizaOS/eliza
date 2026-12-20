@@ -2,12 +2,18 @@
 import { assert, it } from "@effect/vitest"
 import { normalizeCaptionText, pinVideoCaption, readVideoWord } from "../src/index.vibe"
 
-it("One reader for the caption, format, stream, kind, job and header words video carries (spec/video/index.md, \"Manual English captions outrank automatic English captions and audio\")", () => {
+it("Exact caption, format, stream, kind, job and header words only; respellings pass through unknown (spec/video/index.md, \"Manual English captions outrank automatic English captions and audio\")", () => {
+  for (const word of ["srt", "vtt", "json3", "en", "https", "none", "wav", "mp3", "mp4", "ogg", "ExtractAudio", "JsonCaptions", "VideoPage", "DirectVideo", "LocalVideo", "SubtitleDownload", "ProcessingVideo", "BuildTranscript", "InspectMetadata", "DownloadOriginal", "ConvertMedia", "text", "json", "binary", "WEBVTT", "NOTE", "STYLE", "REGION"]) {
+    assert.strictEqual(readVideoWord(word), word, word)
+  }
+  // No producer emits these respellings, so none of them reads as the
+  // canonical word: each passes through unchanged and stays unknown.
   for (const [written, word] of [
     ["SRT", "srt"],
     ["Vtt", "vtt"],
     ["JSON3", "json3"],
     ["EN", "en"],
+    ["en_US", "en"],
     ["HTTPS", "https"],
     ["None", "none"],
     ["NONE", "none"],
@@ -16,6 +22,7 @@ it("One reader for the caption, format, stream, kind, job and header words video
     ["MP4", "mp4"],
     ["Ogg", "ogg"],
     ["extract-audio", "ExtractAudio"],
+    ["extract_audio", "ExtractAudio"],
     ["json_captions", "JsonCaptions"],
     ["video-page", "VideoPage"],
     ["directVideo", "DirectVideo"],
@@ -35,10 +42,13 @@ it("One reader for the caption, format, stream, kind, job and header words video
     ["region", "REGION"],
     [" srt ", "srt"],
     [" JsonCaptions ", "JsonCaptions"],
+    ["srt\u200b", "srt"],
+    ["\uff33\uff32\uff34", "srt"],
   ] as const) {
-    assert.strictEqual(readVideoWord(written), word, written)
+    assert.strictEqual(readVideoWord(written), written, written)
+    assert.notStrictEqual(readVideoWord(written), word, written)
   }
-  for (const word of ["srt", "vtt", "json3", "en", "https", "none", "wav", "mp4", "ExtractAudio", "JsonCaptions", "VideoPage", "text", "json", "WEBVTT", "NOTE", "english", "fr", "srv3", "http", "opus", "flac", "sideways", "__proto__", "constructor", ""]) {
+  for (const word of ["english", "fr", "srv3", "http", "opus", "flac", "sideways", "__proto__", "constructor", ""]) {
     assert.strictEqual(readVideoWord(word), word, word)
   }
   assert.strictEqual(readVideoWord(undefined), "")
@@ -48,14 +58,41 @@ it("One reader for the caption, format, stream, kind, job and header words video
   assert.notStrictEqual(readVideoWord("json"), readVideoWord("JsonCaptions"))
 
   const timedText = (language: string, ext: string) => ({ ext, url: `https://www.youtube.com/api/timedtext?lang=${language}&fmt=${ext}` })
-  const video = (subtitles: Record<string, readonly { ext: string; url: string }[]>, automatic: Record<string, readonly { ext: string; url: string }[]> = {}) => ({ id: "abc", title: "Respelled subs", subtitles, automatic_captions: automatic })
-  assert.deepStrictEqual(pinVideoCaption(video({ EN: [timedText("EN", "SRT")] })), { sourceUrl: timedText("EN", "SRT").url, formatKind: "Srt" })
-  assert.deepStrictEqual(pinVideoCaption(video({ en_US: [timedText("en_US", " VTT ")] })), { sourceUrl: timedText("en_US", " VTT ").url, formatKind: "WebVtt" })
-  assert.deepStrictEqual(pinVideoCaption(video({}, { EN: [timedText("EN", "JSON3")] })), { sourceUrl: timedText("EN", "JSON3").url, formatKind: "JsonCaptions" })
+  const video = (subtitles: Record<string, readonly { ext: string; url: string }[]>, automatic: Record<string, readonly { ext: string; url: string }[]> = {}) => ({ id: "abc", title: "Exact subs", subtitles, automatic_captions: automatic })
+  assert.deepStrictEqual(pinVideoCaption(video({ en: [timedText("en", "srt")] })), { sourceUrl: timedText("en", "srt").url, formatKind: "Srt" })
+  assert.deepStrictEqual(pinVideoCaption(video({ "en-US": [timedText("en-US", "vtt")] })), { sourceUrl: timedText("en-US", "vtt").url, formatKind: "WebVtt" })
+  assert.deepStrictEqual(pinVideoCaption(video({}, { en: [timedText("en", "json3")] })), { sourceUrl: timedText("en", "json3").url, formatKind: "JsonCaptions" })
+  // Respelled language or extension words grant no caption track.
+  assert.deepStrictEqual(pinVideoCaption(video({ EN: [timedText("EN", "srt")] })), { sourceUrl: "", formatKind: "ExtractAudio" })
+  assert.deepStrictEqual(pinVideoCaption(video({ en_US: [timedText("en_US", "vtt")] })), { sourceUrl: "", formatKind: "ExtractAudio" })
+  assert.deepStrictEqual(pinVideoCaption(video({ en: [timedText("en", "SRT")] })), { sourceUrl: "", formatKind: "ExtractAudio" })
+  assert.deepStrictEqual(pinVideoCaption(video({ "en-US": [timedText("en-US", " VTT ")] })), { sourceUrl: "", formatKind: "ExtractAudio" })
+  assert.deepStrictEqual(pinVideoCaption(video({}, { EN: [timedText("EN", "json3")] })), { sourceUrl: "", formatKind: "ExtractAudio" })
+  assert.deepStrictEqual(pinVideoCaption(video({}, { en: [timedText("en", "JSON3")] })), { sourceUrl: "", formatKind: "ExtractAudio" })
   assert.deepStrictEqual(pinVideoCaption(video({ fr: [timedText("fr", "srt")], english: [timedText("english", "srt")] })), { sourceUrl: "", formatKind: "ExtractAudio" })
   assert.deepStrictEqual(pinVideoCaption(video({ en: [timedText("en", "srv3")] })), { sourceUrl: "", formatKind: "ExtractAudio" })
 
-  const vtt = [
+  const exactVtt = [
+    "WEBVTT",
+    "Kind: captions",
+    "",
+    "NOTE generated by the extractor",
+    "do not read this",
+    "",
+    "STYLE",
+    "::cue { color: white }",
+    "",
+    "REGION",
+    "id:fred",
+    "",
+    "00:00:01.000 --> 00:00:03.000",
+    "Hello &amp; welcome",
+    "",
+  ].join("\n")
+  assert.strictEqual(normalizeCaptionText(exactVtt), "Hello & welcome")
+  // A respelled header or block word is not applied as WEBVTT/NOTE/STYLE, so
+  // its text stays visible instead of being stripped as a header/block.
+  const respelledVtt = [
     "webvtt",
     "Kind: captions",
     "",
@@ -69,6 +106,6 @@ it("One reader for the caption, format, stream, kind, job and header words video
     "Hello &amp; welcome",
     "",
   ].join("\n")
-  assert.strictEqual(normalizeCaptionText(vtt), "Hello & welcome")
+  assert.strictEqual(normalizeCaptionText(respelledVtt), "webvtt Kind: captions note generated by the extractor do not read this style ::cue { color: white } Hello & welcome")
   assert.strictEqual(normalizeCaptionText("1\n00:00:01,000 --> 00:00:03,000\nFirst line\n"), "First line")
 })
