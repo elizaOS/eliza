@@ -42,6 +42,11 @@ function readText(value: MaybeText): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined
 }
 
+function readMessageText(value: MaybeText): string {
+  if (value.tag !== "SomeText") return ""
+  return value.given.trim().length > 0 ? value.given : ""
+}
+
 function readInt(value: MaybeInt): number | undefined {
   return value.tag === "SomeInt" && Number.isFinite(value.given) ? Math.trunc(value.given) : undefined
 }
@@ -136,7 +141,7 @@ export const imessageAction: Action = defineAction(imessageActionBound, {
       const to = readText(input.to)
       const chatId = readText(input.chatId)
       const destination = chatId ? (chatId.startsWith("chat_id:") ? chatId : `chat_id:${chatId}`) : to
-      const text = readText(input.text) ?? ""
+      const text = readMessageText(input.text)
       const mediaUrl = readText(input.mediaUrl)
       const mediaUrls = readTexts(input.mediaUrls)
       if (!destination) return refused("send", "MISSING_TARGET", "Provide to or chatId.")
