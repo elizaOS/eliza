@@ -22,6 +22,9 @@ it("blank-rendering text reads as unset", () => {
 it("create no to-do under a blank-rendering key", () => {
   assert.strictEqual(todoCreateKeyId("key-1"), "key-1")
   assert.strictEqual(todoCreateKeyId("\u200b"), undefined)
-  assert.strictEqual(todoCreateKeyId("key\u200b-1"), undefined)
-  assert.strictEqual(todoCreateKeyId("key-1 \u0301"), undefined)
+  assert.strictEqual(todoCreateKeyId("key\u200b-1"), "key\u200b-1")
+  assert.strictEqual(todoCreateKeyId("key-1 \u0301"), "key-1 \u0301")
+  assert.strictEqual(todoCreateKeyId(" key-1 "), " key-1 ")
+  assert.strictEqual(todoCreateKeyId("key\uE000-1"), "key\uE000-1")
+  assert.strictEqual(todoCreateKeyId("\u2800\u200b"), undefined)
 })
