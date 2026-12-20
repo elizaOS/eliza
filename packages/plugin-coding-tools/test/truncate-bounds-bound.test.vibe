@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTruncateMaxBytes, boundedTruncateMaxLines, DEFAULT_OUTPUT_MAX_BYTES, DEFAULT_OUTPUT_MAX_LINES, truncateHead } from "../src/lib/format.vibe"
+
+it("NaN truncate bounds read as the defaults instead of unbounding the window", () => {
+  assert.strictEqual(boundedTruncateMaxLines(Number.NaN), DEFAULT_OUTPUT_MAX_LINES)
+  assert.strictEqual(boundedTruncateMaxLines(undefined), DEFAULT_OUTPUT_MAX_LINES)
+  assert.strictEqual(boundedTruncateMaxLines(10), 10)
+  assert.strictEqual(boundedTruncateMaxBytes(Number.NaN), DEFAULT_OUTPUT_MAX_BYTES)
+  assert.strictEqual(boundedTruncateMaxBytes(512), 512)
+  assert.strictEqual(truncateHead("hello", Number.NaN, Number.NaN).text, "hello")
+})

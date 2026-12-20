@@ -48,14 +48,22 @@ function sliceUtf8Tail(value: string, maxBytes: number): string {
   return new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(start))
 }
 
+export function boundedTruncateMaxLines(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? DEFAULT_OUTPUT_MAX_LINES : value
+}
+
+export function boundedTruncateMaxBytes(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? DEFAULT_OUTPUT_MAX_BYTES : value
+}
+
 function truncateWindow(
   input: string,
   direction: "head" | "tail",
   maxLines: number,
   maxBytes: number,
 ): TruncationResult {
-  const effectiveMaxLines = Math.min(Math.max(1, maxLines), HARD_OUTPUT_MAX_LINES)
-  const effectiveMaxBytes = Math.min(Math.max(64, maxBytes), HARD_OUTPUT_MAX_BYTES)
+  const effectiveMaxLines = Math.min(Math.max(1, boundedTruncateMaxLines(maxLines)), HARD_OUTPUT_MAX_LINES)
+  const effectiveMaxBytes = Math.min(Math.max(64, boundedTruncateMaxBytes(maxBytes)), HARD_OUTPUT_MAX_BYTES)
   const totalBytes = utf8ByteLength(input)
   const terminalNewline = direction === "tail" && input.endsWith("\n") ? 1 : 0
   const totalLines = lineCount(input, direction === "tail")
