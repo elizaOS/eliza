@@ -22,7 +22,7 @@ export const MAX_CLEF_SMALL_IMAGES = 4
 export const MAX_CLEF_SMALL_IMAGE_BYTES = 8 * 1024 * 1024
 
 const QUESTION_ID_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/
-const DATA_URL_PREFIX_PATTERN = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i
+const DATA_URL_PREFIX_PATTERN = /^data:([^;,]+)(?:;[^,]*)?;base64,/i
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
 const ALLOWED_MEDIA_TYPES: ReadonlySet<string> = new Set([
   "image/png",
@@ -235,7 +235,9 @@ export effect function encodeDecisionImages(
   let totalBytes = 0
   for (let idx = 0; idx < images.length; idx++) {
     const img = images[idx]!
-    if (!ALLOWED_MEDIA_TYPES.has(img.mediaType)) {
+    const baseMediaType = typeof img.mediaType === "string" ? (img.mediaType.trim().toLowerCase().split(";", 1)[0]?.trim() ?? "") : ""
+    const mediaType = baseMediaType === "image/jpg" ? "image/jpeg" : baseMediaType
+    if (!ALLOWED_MEDIA_TYPES.has(mediaType)) {
       throw new DecisionModelFailed({
         provider,
         stage: "validation",
@@ -268,7 +270,22 @@ export effect function encodeDecisionImages(
       base64 = Base64.encode(img.data)
       decodedBytes = img.data.byteLength
     } else if (typeof img.data === "string") {
-      const stripped = img.data.trim().replace(DATA_URL_PREFIX_PATTERN, "").replace(/\s+/g, "")
+      const trimmedData = img.data.trim()
+      const dataUrl = DATA_URL_PREFIX_PATTERN.exec(trimmedData)
+      if (dataUrl !== null) {
+        const declaredBase = (dataUrl[1] ?? "").trim().toLowerCase()
+        const declared = declaredBase === "image/jpg" ? "image/jpeg" : declaredBase
+        if (declared !== mediaType) {
+          throw new DecisionModelFailed({
+            provider,
+            stage: "validation",
+            status: 400,
+            detail: `Image at index ${idx} declares ${mediaType} but its data URL carries ${declared || "no media type"}.`,
+            retryable: false,
+          })
+        }
+      }
+      const stripped = (dataUrl === null ? trimmedData : trimmedData.slice(dataUrl[0].length)).replace(/\s+/g, "")
       if (stripped.length === 0 || stripped.length % 4 !== 0 || !BASE64_PATTERN.test(stripped)) {
         throw new DecisionModelFailed({
           provider,
@@ -300,7 +317,7 @@ export effect function encodeDecisionImages(
       })
     }
     encoded.push({
-      mediaType: img.mediaType,
+      mediaType: mediaType as DecisionImageMediaType,
       base64,
       decodedBytes,
       ...(img.refId !== undefined ? { refId: img.refId } : {}),
