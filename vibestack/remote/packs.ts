@@ -185,7 +185,7 @@ export function platformClass(node: string): string {
 }
 
 /** What names this box among the boxes of its machine: boat's id for the sandbox, else the host's name. */
-export const boxId = (): string => process.env.BOAT_ID || os.hostname();
+export const boxId = (): string => process.env.BOAT_ID?.trim() || os.hostname();
 
 /** The writer slot a box with this id publishes to. */
 export const slotOf = (id: string): number => createHash("sha256").update(id).digest().readUInt32BE(0) % SLOTS;
