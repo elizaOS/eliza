@@ -262,6 +262,52 @@ function hasBlockedFlagPrefix(
   return null
 }
 
+function containerEnvRejection(args: string[]): string | null {
+  for (let index = 0; index < args.length; index += 1) {
+    const trimmed = args[index].trim()
+    const normalizedLong = normalizeLongOption(trimmed)
+    if (normalizedLong === "--env-file") {
+      return `Flag "--env-file" is not allowed for container MCP servers`
+    }
+    let spec: string | undefined
+    let envFlag = false
+    if (normalizedLong === "--env") {
+      envFlag = true
+      const eqIndex = trimmed.indexOf("=")
+      if (eqIndex === -1) {
+        spec = args[index + 1]
+        index += 1
+      } else {
+        spec = trimmed.slice(eqIndex + 1)
+      }
+    } else {
+      const cluster = /^-([A-Za-z]+)(.*)$/.exec(trimmed)
+      const letters = cluster?.[1] ?? ""
+      const envAt = letters.indexOf("e")
+      if (cluster && envAt !== -1) {
+        envFlag = true
+        const attached = letters.slice(envAt + 1) + (cluster[2] ?? "")
+        if (attached) {
+          spec = attached
+        } else {
+          spec = args[index + 1]
+          index += 1
+        }
+      }
+    }
+    if (!envFlag) continue
+    if (spec === undefined || spec.trim() === "") {
+      return `Flag "--env" is not allowed for container MCP servers`
+    }
+    const eqIndex = spec.indexOf("=")
+    const name = (eqIndex === -1 ? spec : spec.slice(0, eqIndex)).trim()
+    const value = eqIndex === -1 ? "" : spec.slice(eqIndex + 1)
+    const rejection = rejectMcpEnvEntry(name, value)
+    if (rejection) return rejection
+  }
+  return null
+}
+
 function argValues(args: string[]): string[] {
   const values: string[] = []
   for (const arg of args) {
@@ -384,6 +430,10 @@ effect function validateMcpServerConfig(
         const blocked = hasBlockedFlag(args, BLOCKED_CONTAINER_FLAGS, "")
         if (blocked) {
           return `Flag "${blocked}" is not allowed for ${normalizedCommand} MCP servers`
+        }
+        const envRejection = containerEnvRejection(args)
+        if (envRejection) {
+          return envRejection
         }
       }
       if (normalizedCommand === "deno") {
