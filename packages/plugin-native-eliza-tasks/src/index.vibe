@@ -166,11 +166,16 @@ export effect function observeTaskWakes(
 ) {
   const scheduler = try Machine
   const remotePushEnabled = options?.remotePushEnabled === true
+  let retired = false
   const handle = try acquireRelease(
     tryPromise(() => port.addListener("wake", (raw) => {
+      if (retired) return
       const decoded = Schema.decodeUnknownOption(WakeEventSchema)(raw)
       if (Option.isNone(decoded)) return
       const wake = decoded.value
+      if (wake.identifier !== `ai.eliza.tasks.${wake.kind}`) return
+      if (!Number.isSafeInteger(wake.firedAtMs) || wake.firedAtMs < 0) return
+      if (!Number.isFinite(wake.deadlineSec) || wake.deadlineSec < 0) return
       const kind = wakeKinds[wake.kind]
       const updated = runSync(Effect.orElseSucceed(scheduler.send({
         type: "recordWake",
@@ -181,6 +186,7 @@ export effect function observeTaskWakes(
       if (updated !== undefined) onWake(wake, updated)
     })),
     (listener) => effect {
+      retired = true
       tryPromise(() => listener.remove()) catch () => undefined
     },
   )
