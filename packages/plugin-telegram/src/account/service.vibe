@@ -198,8 +198,14 @@ const phoneCodes: ReadonlySet<string> = new Set(["PHONE_NUMBER_INVALID", "PHONE_
 const wrongCodes: ReadonlySet<string> = new Set(["PHONE_CODE_INVALID", "PHONE_CODE_EMPTY"])
 const expiredCodes: ReadonlySet<string> = new Set(["PHONE_CODE_EXPIRED", "AUTH_RESTART", "AUTH_TOKEN_EXPIRED", "SEND_CODE_UNAVAILABLE"])
 
+export function boundedFloodWaitMs(seconds: number): number {
+  return typeof seconds === "number" && Number.isFinite(seconds)
+    ? Math.min(Math.max(1, seconds), 3600) * 1000
+    : 60_000
+}
+
 function sendFailure(failure: TelegramCallFailed): SendOutcome {
-  if (floodCodes.has(failure.code)) return { tag: "SendFailed", trouble: "FloodWait", wait: Math.max(1, failure.seconds) * 1000 }
+  if (floodCodes.has(failure.code)) return { tag: "SendFailed", trouble: "FloodWait", wait: boundedFloodWaitMs(failure.seconds) }
   if (phoneCodes.has(failure.code)) return { tag: "SendFailed", trouble: "InvalidPhone", wait: 0 }
   if (expiredCodes.has(failure.code)) return { tag: "SendFailed", trouble: "ExpiredCode", wait: 0 }
   return { tag: "SendFailed", trouble: "Unreachable", wait: 0 }
@@ -207,7 +213,7 @@ function sendFailure(failure: TelegramCallFailed): SendOutcome {
 
 function authFailure(failure: TelegramCallFailed): AuthOutcome {
   if (failure.code === "TELEGRAM_SESSION_NOT_STORED") return { tag: "AuthStoreFailed" }
-  if (floodCodes.has(failure.code)) return { tag: "AuthFailed", trouble: "FloodWait", wait: Math.max(1, failure.seconds) * 1000 }
+  if (floodCodes.has(failure.code)) return { tag: "AuthFailed", trouble: "FloodWait", wait: boundedFloodWaitMs(failure.seconds) }
   if (wrongCodes.has(failure.code)) return { tag: "AuthFailed", trouble: "WrongCode", wait: 0 }
   if (failure.code === "PASSWORD_HASH_INVALID") return { tag: "AuthFailed", trouble: "WrongPassword", wait: 0 }
   if (expiredCodes.has(failure.code)) return { tag: "AuthFailed", trouble: "ExpiredCode", wait: 0 }
@@ -756,7 +762,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
       switch (effect.tag) {
         case "SendPhoneCode": {
           const sent = call((api, signal) => api.sendCode(effect.phone, signal)) catch (failure) => ({ failed: failure })
-          const outcome: SendOutcome = "failed" in sent ? sendFailure(sent.failed) : { tag: "CodeDelivered", resendAfter: sent.resendAfterSeconds * 1000 }
+          const outcome: SendOutcome = "failed" in sent ? sendFailure(sent.failed) : { tag: "CodeDelivered", resendAfter: boundedFloodWaitMs(sent.resendAfterSeconds) }
           if (!("failed" in sent)) try Ref.set(lobby, { code: { delivery: sent.delivery, length: sent.length, phone: effect.phone } })
           account.send({ type: "codeSent", ticket: effect.ticket, sendOutcome: outcome, now: try Clock.currentTimeMillis }) catch () => undefined
           if ("failed" in sent) continue
@@ -764,7 +770,7 @@ export effect function openTelegramAccount(host: AccountHost): TelegramAccount!!
         }
         case "ResendPhoneCode": {
           const sent = call((api, signal) => api.resendCode(signal)) catch (failure) => ({ failed: failure })
-          const outcome: SendOutcome = "failed" in sent ? sendFailure(sent.failed) : { tag: "CodeDelivered", resendAfter: sent.resendAfterSeconds * 1000 }
+          const outcome: SendOutcome = "failed" in sent ? sendFailure(sent.failed) : { tag: "CodeDelivered", resendAfter: boundedFloodWaitMs(sent.resendAfterSeconds) }
           if (!("failed" in sent)) try Ref.update(lobby, (shown) => ({ code: { delivery: sent.delivery, length: sent.length, phone: shown.code?.phone ?? "" } }))
           account.send({ type: "codeSent", ticket: effect.ticket, sendOutcome: outcome, now: try Clock.currentTimeMillis }) catch () => undefined
           if ("failed" in sent) continue

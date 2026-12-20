@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedFloodWaitMs } from "../src/account/service.vibe"
+
+it("a non-finite flood wait falls back to a minute instead of locking sign-in forever", () => {
+  assert.strictEqual(boundedFloodWaitMs(Number.NaN), 60_000)
+  assert.strictEqual(boundedFloodWaitMs(Number.POSITIVE_INFINITY), 60_000)
+  assert.strictEqual(boundedFloodWaitMs(0), 1000)
+  assert.strictEqual(boundedFloodWaitMs(30), 30_000)
+  assert.strictEqual(boundedFloodWaitMs(7200), 3600_000)
+})
