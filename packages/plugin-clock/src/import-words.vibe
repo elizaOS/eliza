@@ -1,0 +1,22 @@
+// spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"
+
+const clockImportWords: ReadonlyMap<string, string> = new Map([
+  ["idle", "idle"],
+  ["ringing", "ringing"],
+  ["snoozed", "snoozed"],
+  ["ready", "ready"],
+  ["running", "running"],
+  ["paused", "paused"],
+  ["radar", "Radar"],
+  ["chime", "Chime"],
+  ["pulse", "Pulse"],
+  ["gentle", "Gentle"],
+  ["classic", "Classic"],
+])
+
+export function readClockImportWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed.toLowerCase().replace(/[\s\-_./]+/gu, "")
+  return clockImportWords.get(folded) ?? trimmed
+}
