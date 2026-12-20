@@ -212,7 +212,7 @@ function workspaceRoot(directory) {
  * authored Android directory as the output: generated build files sit beside
  * authored sources, and no unowned file is ever replaced.
  */
-export function appNameWritten(value: string): boolean {
+export function appNameWritten(value) {
   return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
 }
 
