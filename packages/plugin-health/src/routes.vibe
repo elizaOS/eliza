@@ -1,6 +1,7 @@
 // spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use"
 import { validHealthWindow, type HealthWindow, type ObservationKind } from "../gen/health.effect.vibe"
 import { HealthConnector, summarizeIntervals, type IntervalSummary, type RuntimeHealthStore } from "./connectors.vibe"
+import { readHealthWord } from "./health-words.vibe"
 import { screenBreakdown } from "./signals.vibe"
 import { localDayWindow } from "./timezone.vibe"
 
@@ -70,8 +71,10 @@ function windowFromQuery(query: ReadonlyMap<string, string>): HealthWindow | und
 }
 
 function parseKinds(raw: string | undefined): readonly ObservationKind[] | undefined {
-  if (raw === undefined || raw.trim() === "" || raw.trim().toLowerCase() === "all") return allKinds
-  const matched = Object.hasOwn(kindAliases, raw.trim()) ? kindAliases[raw.trim()] : undefined
+  if (raw === undefined || raw.trim() === "") return allKinds
+  const word = readHealthWord(raw)
+  if (word === "all") return allKinds
+  const matched = Object.hasOwn(kindAliases, word) ? kindAliases[word] : undefined
   return matched === undefined ? undefined : [matched]
 }
 
@@ -130,7 +133,10 @@ export function healthRoutes(resolveContext: () => Promise<HealthRouteContext | 
       path: "/api/health/ingest",
       maxBodyBytes: 262_144,
       handler: (input) => withReadyContext(async ({ ownerId, store }) => {
-        const decoded = decodeIngestBody(input.body)
+        const body = typeof input.body === "object" && input.body !== null && !Array.isArray(input.body) && typeof (input.body as { provider?: unknown }).provider === "string"
+          ? { ...input.body, provider: readHealthWord((input.body as { provider: string }).provider) }
+          : input.body
+        const decoded = decodeIngestBody(body)
         if (Option.isNone(decoded)) {
           return refused(400, "HEALTH_INGEST_INVALID", "Provide provider (apple_health, health_connect, google_fit, or raw) and payload.")
         }
