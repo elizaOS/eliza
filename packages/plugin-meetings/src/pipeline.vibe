@@ -218,18 +218,19 @@ export function isHallucination(text: string): boolean {
       return true
     }
   }
-  const words = trimmed.split(/\s+/)
+  const words = trimmed.split(/\s+/).map((word) => word.toLowerCase())
   if (words.length <= 1 && trimmed.length < 10) return true
   if (words.length >= 9) {
     for (let len = 3; len <= 6; len++) {
-      const phrase = words.slice(0, len).join(" ").toLowerCase()
-      let count = 0
-      for (let i = 0; i <= words.length - len; i += len) {
-        if (words.slice(i, i + len).join(" ").toLowerCase() === phrase) {
-          count += 1
+      for (let start = 0; start + len * 3 <= words.length; start++) {
+        const phrase = words.slice(start, start + len).join(" ")
+        if (
+          words.slice(start + len, start + len * 2).join(" ") === phrase &&
+          words.slice(start + len * 2, start + len * 3).join(" ") === phrase
+        ) {
+          return true
         }
       }
-      if (count >= 3) return true
     }
   }
   return false
