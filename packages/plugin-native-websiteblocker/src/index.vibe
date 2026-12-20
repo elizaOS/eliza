@@ -162,9 +162,18 @@ export effect function applyWebsiteBlock(options: { domains: readonly string[]; 
   if (!mayInstallWebsitePolicy(Engines[permission.engine], permission.status === "granted", domains.length, window, nowMs)) {
     throw new WebsiteBlockSelectionRefused()
   }
-  return try nativeReply("ElizaWebsiteBlocker", "startBlock", WebBlockResult, () => port.startBlock({
+  const result = try nativeReply("ElizaWebsiteBlocker", "startBlock", WebBlockResult, () => port.startBlock({
     websites: domains, durationMinutes: options.durationMinutes ?? null,
   }))
+  if (result.success) {
+    const echoed = [...new Set(result.request.websites.map(normalizeDomain))].filter((domain) => domain !== "")
+    const sameWebsites = echoed.length === domains.length && domains.every((domain) => echoed.includes(domain))
+    const sameDuration = result.request.durationMinutes === (options.durationMinutes ?? null)
+    const endsAt = result.endsAt === null ? undefined : Date.parse(result.endsAt)
+    const windowHolds = options.durationMinutes === undefined || (endsAt !== undefined && Number.isSafeInteger(endsAt) && endsAt > nowMs)
+    if (!sameWebsites || !sameDuration || !windowHolds) throw new WebsiteBlockSelectionRefused()
+  }
+  return result
 }
 
 export effect function stopBlock(port: WebsiteBlockerPlugin = WebsiteBlocker) {
