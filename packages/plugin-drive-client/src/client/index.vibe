@@ -1110,14 +1110,12 @@ function driveWorkspaceMethods(call: DriveCall) {
         valueInputOption: input.valueInputOption ?? "USER_ENTERED",
         ...(input.majorDimension === undefined ? {} : { majorDimension: input.majorDimension }),
       }
-      const payloadIssue = sheetWritePayloadIssue("values", payload)
+      const body = { ...scopeBody(scope), ...payload }
+      const payloadIssue = sheetWritePayloadIssue("values", body)
       if (payloadIssue !== undefined) throw payloadIssue
       const raw = try decoded(DriveSheetValuesUpdateWire, try call(`${driveBase}/sheets/${id}/values/update`, {
         method: "POST",
-        body: {
-          ...scopeBody(scope),
-          ...payload,
-        },
+        body,
       }))
       return {
         spreadsheetId: raw.spreadsheetId,
@@ -1148,14 +1146,12 @@ function driveWorkspaceMethods(call: DriveCall) {
         valueInputOption: input.valueInputOption ?? "USER_ENTERED",
         ...(input.insertDataOption === undefined ? {} : { insertDataOption: input.insertDataOption }),
       }
-      const payloadIssue = sheetWritePayloadIssue("values", payload)
+      const body = { ...scopeBody(scope), ...payload }
+      const payloadIssue = sheetWritePayloadIssue("values", body)
       if (payloadIssue !== undefined) throw payloadIssue
       const raw = try decoded(DriveSheetValuesAppendWire, try call(`${driveBase}/sheets/${id}/values/append`, {
         method: "POST",
-        body: {
-          ...scopeBody(scope),
-          ...payload,
-        },
+        body,
       }))
       return {
         spreadsheetId: raw.spreadsheetId,
