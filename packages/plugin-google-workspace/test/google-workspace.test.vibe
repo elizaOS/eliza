@@ -29,6 +29,8 @@ module node {
     revokedTokens: string[]
     seenAuthHeaders: string[]
     sentMessages: Array<{ readonly raw: string }>
+    createdDrafts: number
+    tokenScope: string
     createdEvents: Array<{ readonly summary: string }>
     uploadedFiles: string[]
   }
@@ -53,7 +55,14 @@ module node {
   /** @throws {never} */
   export async function startLoopbackGoogle(): Promise<LoopbackGoogleServer> {
     const state: LoopbackGoogleState = {
-      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdEvents: [], uploadedFiles: [],
+      tokenCounter: 0, revokedTokens: [], seenAuthHeaders: [], sentMessages: [], createdDrafts: 0, createdEvents: [], uploadedFiles: [],
+      tokenScope: [
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://www.googleapis.com/auth/calendar.events",
+        "https://www.googleapis.com/auth/drive.file",
+        "https://www.googleapis.com/auth/meetings.space.readonly",
+        "https://www.googleapis.com/auth/contacts.readonly",
+      ].join(" "),
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -72,13 +81,7 @@ module node {
             access_token: `ya29.access_${state.tokenCounter}`,
             refresh_token: grantType === "authorization_code" ? "1//refresh_token_1" : "1//refresh_token_2",
             expires_in: 3600,
-            scope: [
-              "https://www.googleapis.com/auth/gmail.modify",
-              "https://www.googleapis.com/auth/calendar.events",
-              "https://www.googleapis.com/auth/drive.file",
-              "https://www.googleapis.com/auth/meetings.space.readonly",
-              "https://www.googleapis.com/auth/contacts.readonly",
-            ].join(" "),
+            scope: state.tokenScope,
             token_type: "Bearer",
           })
           return
@@ -113,6 +116,7 @@ module node {
           return
         }
         if (req.method === "POST" && path === "/gmail/v1/users/me/drafts") {
+          state.createdDrafts += 1
           sendJson(res, 200, { id: "draft-301" })
           return
         }
@@ -356,6 +360,27 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badSpaceErr, "ChatDeliveryRefused")
         assert.strictEqual(okRes.status, 200)
         assert.strictEqual(badRes.status, 403)
+      })
+  }))
+it.live('lets a send-only Gmail principal send but refuses draft creation, re-deriving scopes on reconnect (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient")', () => withLoopbackWorkspace(({ server, runtime, svc }) => effect {
+      const first = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailWrite"] }))
+      const connected = try tryPromise(() => svc.completeConnect(OWNER_ID, "work", { state: first.state, code: "c1", redirectUri: "http://127.0.0.1/cb" }))
+      try Effect.try(() => assert.include(connected.scopes, "GmailWrite"))
+      server.state.tokenScope = "https://www.googleapis.com/auth/gmail.send"
+      const second = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailSend"] }))
+      const reconnected = try tryPromise(() => svc.completeConnect(OWNER_ID, "work", { state: second.state, code: "c2", redirectUri: "http://127.0.0.1/cb" }))
+      try Effect.try(() => assert.deepStrictEqual(reconnected.scopes, ["GmailSend"]))
+      const runAction = (parameters: Record<string, string | number | boolean>) => tryPromise(() =>
+        googleWorkspaceAction.handler(runtime, makeMessage(OWNER_ID, "workspace"), undefined, { parameters }),
+      )
+      const gmailSend = try runAction({ action: "gmail_send", accountId: "work", to: "ada@example.com", subject: "Hello", body: "Body", fromContact: false })
+      const gmailDraft = try runAction({ action: "gmail_draft", accountId: "work", to: "ada@example.com", subject: "Draft", body: "Draft body" })
+      try Effect.try(() => {
+        assert.isTrue(gmailSend?.success)
+        assert.strictEqual(server.state.sentMessages.length, 1)
+        assert.isFalse(gmailDraft?.success)
+        assert.include(gmailDraft?.text ?? "", "access was refused")
+        assert.strictEqual(server.state.createdDrafts, 0)
       })
   }))
   it.effect('records a send-only Gmail grant as GmailSend only, while compose/modify also record GmailWrite for draft creation (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes")', () => effect {
