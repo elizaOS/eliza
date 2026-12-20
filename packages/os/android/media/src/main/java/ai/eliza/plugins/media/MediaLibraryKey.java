@@ -1,5 +1,7 @@
 package ai.eliza.plugins.media;
 
+import java.util.Objects;
+
 /**
  * Volume-qualified identity of one permitted library row: {@code m:<volume>:<i|v>:<id>}. A
  * MediaStore row number alone is not a device-wide identity, and the aggregate {@code external} or
@@ -27,6 +29,18 @@ public final class MediaLibraryKey {
       throw new IllegalArgumentException("Invalid media identity");
     return new MediaLibraryKey(parts[1], Long.parseLong(parts[3]), parts[2].equals("v"));
   }
+  /** Two keys are the same identity when volume, kind and row id all agree. */
+  @Override
+  public boolean equals(Object other) {
+    return other instanceof MediaLibraryKey key
+        && id == key.id && video == key.video && volume.equals(key.volume);
+  }
+
+  @Override
+  public int hashCode() {
+    return Objects.hash(volume, id, video);
+  }
+
   @Override
   public String toString() {
     return "m:" + volume + ":" + (video ? "v" : "i") + ":" + id;
