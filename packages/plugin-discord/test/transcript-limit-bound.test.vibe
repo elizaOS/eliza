@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDiscordTranscriptLimit } from "../src/voice.vibe"
+
+it("a NaN transcript limit falls back to the default", () => {
+  assert.strictEqual(boundedDiscordTranscriptLimit(Number.NaN), 20)
+  assert.strictEqual(boundedDiscordTranscriptLimit(Number.POSITIVE_INFINITY), 20)
+  assert.strictEqual(boundedDiscordTranscriptLimit(0), 1)
+  assert.strictEqual(boundedDiscordTranscriptLimit(3), 3)
+})
