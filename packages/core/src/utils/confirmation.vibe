@@ -241,12 +241,15 @@ effect function requireConfirmation(
   try foreign(() => args.runtime.setCache(cacheKey, record))
   const callback = args.callback
   if (callback) {
-    try foreign(() =>
+    (try foreign(() =>
       callback({
         text: args.prompt,
         source: args.message.content.source,
       })
-    )
+    )) catch effect (error) => {
+      (try foreign(() => live ? args.runtime.setCache(cacheKey, live) : args.runtime.deleteCache(cacheKey))) catch () => undefined
+      throw error
+    }
   }
   return { status: "pending" }
 }
