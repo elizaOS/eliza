@@ -41,6 +41,7 @@ export service FilesVolume {
   open(path: string): number!VolumeRefused
 }
 
+const ROW_STATUSES: ReadonlySet<string> = new Set(["copied", "moved", "unchanged", "trashed", "restored", "changed", "missing", "invalid", "failed", "unknown"])
 const WRITTEN: Readonly<Partial<Record<RowStatus, WriteResult>>> = { copied: "WriteCopied", moved: "WriteMoved", trashed: "WriteMoved", restored: "WriteMoved" }
 const OPS: Readonly<Partial<Record<RowStatus, FilesOp>>> = { copied: "Copy", moved: "Move", trashed: "Trash", restored: "Move" }
 
@@ -49,6 +50,7 @@ export function settleRows(requested: readonly string[], rows: readonly { readon
     const row = rows?.find((candidate) => candidate.path === path)
     if (row === undefined) return { path, status: "unknown" }
     const status = row.status as RowStatus
+    if (!ROW_STATUSES.has(status)) return { path, status: "unknown" }
     const write = WRITTEN[status]
     const op = OPS[status]
     if (write === undefined || op === undefined) return { path, status }
