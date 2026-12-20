@@ -152,6 +152,16 @@ export effect function githubRequest(token: Redacted.Redacted<SecretGitHubToken>
   return response.json catch effect () => { throw new GitHubUnavailable({ stage: "response", status: response.status, providerReceipt: "" }) }
 }
 
+function exceedsGitHubTextLimits(op: GitHubMutation): boolean {
+  const characters = (value: string) => [...value].length
+  switch (op.tag) {
+    case "CreateIssue": return characters(op.title) > 256 || characters(op.body) > 65536
+    case "CommentIssue": return characters(op.body) > 65536
+    case "ReviewPr": return characters(op.reviewBody) > 65536
+    default: return false
+  }
+}
+
 function requestFor(proposal: GitHubRequest): { path: string; method: "POST" | "PATCH"; body: Record<string, unknown> } {
   const repo = `/repos/${proposal.repoOwner}/${proposal.repoName}`
   const op = proposal.mutation
@@ -250,6 +260,7 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   if (repo === undefined || message.id === undefined) return { outcome: failed("The GitHub operation needs an exact repository and a bound request.") }
   const requested: GitHubRequest = { requestId: message.id, accountId: account, credentialEpoch: previewEpoch, repoOwner: repo.owner, repoName: repo.name, mutation: op }
   if (!validGitHubRequest(requested)) return { outcome: failed("The GitHub operation is missing required fields.") }
+  if (exceedsGitHubTextLimits(op)) return { outcome: failed("GitHub limits an issue title to 256 characters and a body to 65536 characters.") }
   const credential = gitHubCredentialFingerprint(token)
   const signature = stableStringify({ account, credential, repo, op })
   const prompt = `${account} account · ${repo.owner}/${repo.name}\n${JSON.stringify(op)}\nReply yes to confirm or no to cancel.`
