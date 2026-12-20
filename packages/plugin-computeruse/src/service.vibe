@@ -1310,6 +1310,9 @@ export class ComputerUseService extends Service {
       const bounded = truncateOutputText(session?.output ?? "", { mode: "tail" })
       return { success: true, sessionId: session?.id, output: bounded.text, truncated: bounded.truncated, message: bounded.text }
     }
+    if (params.action !== "execute") {
+      return { success: false, error: `Unsupported terminal action: ${params.action}` }
+    }
     const command = params.command ?? params.text ?? ""
     const risk = checkDangerousCommand(command)
     if (risk.blocked) {
