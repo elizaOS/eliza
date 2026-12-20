@@ -57,7 +57,7 @@ export function describeTrajectory(snapshot: TrajectorySnapshot): TrajectoryInsp
     EvaluatePhase: [],
     UnknownPhase: [],
   }
-  for (const record of snapshot.records) groups[phaseOfRecord(record.kind)].push(record)
+  for (const record of snapshot.records) groups[phaseOfRecord(record.kind)].push(copyRecord(record))
   return {
     runId: snapshot.runId,
     status: showProgress(snapshot.progress, snapshot.active),
@@ -133,6 +133,33 @@ function normalizedLlmLabel(params: TrajectoryRuntimeLlmCallParams): string {
   return "response"
 }
 
+function copyRecord(record: TrajectoryRecord): TrajectoryRecord {
+  return { ...record, ...(record.details === undefined ? {} : { details: { ...record.details } }) }
+}
+
+function copyStep(step: TrajectoryStepRecord): TrajectoryStepRecord {
+  return {
+    ...step,
+    ...(step.llmCalls === undefined ? {} : { llmCalls: step.llmCalls.map((call) => ({ ...call })) }),
+    ...(step.providerAccesses === undefined ? {} : { providerAccesses: step.providerAccesses.map((access) => ({ ...access })) }),
+    ...(step.action === undefined ? {} : { action: { ...step.action, parameters: { ...step.action.parameters } } }),
+  }
+}
+
+function copyMetadata(metadata: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const finalMetrics = metadata.finalMetrics
+  return {
+    ...metadata,
+    ...(typeof finalMetrics === "object" && finalMetrics !== null && !Array.isArray(finalMetrics)
+      ? { finalMetrics: { ...(finalMetrics as Record<string, unknown>) } }
+      : {}),
+  }
+}
+
+function finiteCount(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0
+}
+
 interface MutableTrajectory {
   readonly trajectoryId: string
   readonly agentId: string
@@ -186,7 +213,7 @@ export class TrajectoryLoggerService extends Service {
     for (const id of [...this.activeMap.keys()]) {
       this.finishInternal(id, "terminated")
     }
-    if (this.runtime) runtimeLoggers.delete(this.runtime)
+    if (this.runtime && runtimeLoggers.get(this.runtime) === this) runtimeLoggers.delete(this.runtime)
     return Promise.resolve()
   }
 
@@ -462,15 +489,15 @@ export class TrajectoryLoggerService extends Service {
 
   getTrajectory(trajectoryId: string): CapturedTrajectory | undefined {
     const found = this.activeMap.get(trajectoryId) ?? this.completedList.findLast((item) => item.trajectoryId === trajectoryId)
-    return found ? { ...found, records: [...found.records], steps: [...found.steps], metadata: { ...found.metadata } } : undefined
+    return found ? { ...found, records: found.records.map(copyRecord), steps: found.steps.map(copyStep), metadata: copyMetadata(found.metadata) } : undefined
   }
 
   listTrajectories(): readonly CapturedTrajectory[] {
     return [...this.activeMap.values(), ...this.completedList].map((item) => ({
       ...item,
-      records: [...item.records],
-      steps: [...item.steps],
-      metadata: { ...item.metadata },
+      records: item.records.map(copyRecord),
+      steps: item.steps.map(copyStep),
+      metadata: copyMetadata(item.metadata),
     }))
   }
 
@@ -484,8 +511,8 @@ export class TrajectoryLoggerService extends Service {
         llmCallCount += step.llmCalls?.length ?? 0
         providerAccessCount += step.providerAccesses?.length ?? 0
         for (const call of step.llmCalls ?? []) {
-          totalPromptTokens += call.promptTokens ?? 0
-          totalCompletionTokens += call.completionTokens ?? 0
+          totalPromptTokens += finiteCount(call.promptTokens)
+          totalCompletionTokens += finiteCount(call.completionTokens)
         }
       }
       return {
@@ -495,7 +522,7 @@ export class TrajectoryLoggerService extends Service {
         status: item.status,
         startTime: item.startTime,
         endTime: item.endTime,
-        durationMs: item.endTime === null ? null : item.endTime - item.startTime,
+        durationMs: item.endTime === null ? null : Math.max(0, item.endTime - item.startTime),
         llmCallCount,
         providerAccessCount,
         totalPromptTokens,
@@ -517,7 +544,7 @@ export class TrajectoryLoggerService extends Service {
       status: item.status,
       startTime: item.startTime,
       endTime: item.endTime ?? undefined,
-      durationMs: item.endTime === null ? undefined : item.endTime - item.startTime,
+      durationMs: item.endTime === null ? undefined : Math.max(0, item.endTime - item.startTime),
       steps: [...item.steps],
       metadata: { ...item.metadata },
     }
