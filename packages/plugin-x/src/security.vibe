@@ -605,6 +605,10 @@ import {
 
 export { readResponseBytesBounded }
 
+export function boundedMediaFetchOption(value: number | undefined, fallback: number): number {
+  return value === undefined || Number.isNaN(value) ? fallback : value
+}
+
 export async function fetchMediaDataSafe(
   attachments: readonly { readonly url?: string; readonly contentType?: string; readonly title?: string }[],
   options: {
@@ -616,8 +620,8 @@ export async function fetchMediaDataSafe(
   } = {},
 ): Promise<MediaData[]> {
   const results: MediaData[] = []
-  const maxBytes = options.maxBytes ?? X_MEDIA_MAX_BYTES
-  const timeoutMs = options.timeoutMs ?? 15_000
+  const maxBytes = boundedMediaFetchOption(options.maxBytes, X_MEDIA_MAX_BYTES)
+  const timeoutMs = boundedMediaFetchOption(options.timeoutMs, 15_000)
   for (const attachment of attachments) {
     if (!attachment.url) continue
     const resolved = await resolvePinnedPublicXEndpoint(attachment.url, {

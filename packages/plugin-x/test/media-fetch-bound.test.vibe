@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMediaFetchOption } from "../src/security.vibe"
+
+it("boundedMediaFetchOption reads NaN media options as their defaults instead of an unbounded fetch that throws", () => {
+  assert.strictEqual(boundedMediaFetchOption(Number.NaN, 15 * 1024 * 1024), 15 * 1024 * 1024)
+  assert.strictEqual(boundedMediaFetchOption(Number.NaN, 15_000), 15_000)
+  assert.strictEqual(boundedMediaFetchOption(undefined, 15_000), 15_000)
+  assert.strictEqual(boundedMediaFetchOption(9, 15), 9)
+})
