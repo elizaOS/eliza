@@ -208,6 +208,26 @@ describe(`List pull requests and triage notifications under the selected account
       sent: ["https://api.github.com/notifications?per_page=50&page=1", "https://api.github.com/notifications?per_page=50&page=2"],
     }))
   })
+
+  it.effect(`Notification triage lists each notification once when a new arrival shifts it across pages (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => effect {
+    const notice = (id: number) => ({ id: String(id), reason: "mention", subject: { title: `Notice ${id}`, type: "Issue" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" })
+    const api = try Effect.try(() => githubApi({
+      "GET /notifications": (url: URL) => url.searchParams.get("page") === "2" ? [notice(50), notice(51)] : Array.from({ length: 50 }, (_, index) => notice(index + 1)),
+    }))
+    const runtime = try ownerRuntime()
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000028", "triage my notifications"), { parameters: { action: "notification_triage" } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({
+      success: result.success,
+      lines: result.text?.split("\n").length,
+      notice50Lines: result.text?.split("\n").filter(line => line === "- octo/projects: Notice 50 (mention)").length,
+      last: result.text?.split("\n").at(-1),
+    }, {
+      success: true,
+      lines: 51,
+      notice50Lines: 1,
+      last: "- octo/projects: Notice 51 (mention)",
+    }))
+  })
 })
 
 describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
