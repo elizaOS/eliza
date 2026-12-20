@@ -92,6 +92,13 @@ export function dueDateOf(params: Params, now: number, timeZone: string): string
     : monthFirst !== null ? { year: Number(monthFirst[3]), month: Number(monthFirst[1]), day: Number(monthFirst[2]) } : undefined
   if (written !== undefined && (written.month < 1 || written.month > 12 || written.day < 1 || written.day > daysInMonth(written.year, written.month))) return "invalid"
   if (written === undefined && !/\d{4}/.test(raw)) return "invalid"
+  const wall = written === undefined ? null
+    : /^(?:[+-]?\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{4})[T ](\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*(am|pm)?$/i.exec(raw)
+  if (written !== undefined && wall !== null) {
+    const hour = Number(wall[1])
+    if (hour > 23 || (wall[4] !== undefined && (hour < 1 || hour > 12)) || Number(wall[2]) > 59 || Number(wall[3] ?? 0) > 59) return "invalid"
+    return `${String(written.year).padStart(4, "0")}-${String(written.month).padStart(2, "0")}-${String(written.day).padStart(2, "0")}`
+  }
   const instant = Date.parse(raw)
   const dueDate = Number.isFinite(instant) ? civilDateIn(instant, timeZone) : undefined
   const civil = dueDate === undefined ? undefined : parseCivilDate(dueDate)
