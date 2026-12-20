@@ -412,6 +412,10 @@ export effect function writeWorkspaceIdentity(workdir: string, agentLabel: strin
   }) catch () => false
 }
 
+export function boundedCodingMemoryNoteLimit(value: number): number {
+  return Number.isFinite(value) ? Math.max(1, value) : 5
+}
+
 export interface CuratedCodingMemoryNote {
   readonly repoKey: string
   readonly lesson: string
@@ -439,7 +443,7 @@ export class CuratedCodingMemoryStore {
 
   retrieveRelevant(repoKey: string, limit = 5): readonly CuratedCodingMemoryNote[] {
     const key = repoKey.trim().toLowerCase()
-    return this.notes.filter((n) => n.repoKey === key).slice(-Math.max(1, limit))
+    return this.notes.filter((n) => n.repoKey === key).slice(-boundedCodingMemoryNoteLimit(limit))
   }
 }
 
