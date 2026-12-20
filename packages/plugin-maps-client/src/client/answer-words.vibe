@@ -1,0 +1,83 @@
+// spec/maps/navigation.md, "Story: Plan directions and keep me in control of guidance"; spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"; spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"
+const mapsWords: ReadonlyMap<string, string> = new Map([
+  ["drive", "drive"],
+  ["walk", "walk"],
+  ["bicycle", "bicycle"],
+  ["transit", "transit"],
+  ["depart", "depart"],
+  ["continue", "continue"],
+  ["slightleft", "slight-left"],
+  ["slight_left", "slight-left"],
+  ["left", "left"],
+  ["sharpleft", "sharp-left"],
+  ["sharp_left", "sharp-left"],
+  ["slight_right", "slight-right"],
+  ["slightright", "slight-right"],
+  ["right", "right"],
+  ["sharpright", "sharp-right"],
+  ["sharp_right", "sharp-right"],
+  ["keep_left", "keep-left"],
+  ["keepleft", "keep-left"],
+  ["keepright", "keep-right"],
+  ["keep_right", "keep-right"],
+  ["u_turn", "u-turn"],
+  ["uturn", "u-turn"],
+  ["roundabout", "roundabout"],
+  ["arrive", "arrive"],
+  ["none", "none"],
+  ["approximated", "approximated"],
+  ["live", "live"],
+  ["scheduled", "scheduled"],
+  ["configured", "configured"],
+  ["place", "place"],
+  ["places", "places"],
+  ["route", "route"],
+  ["handoff", "handoff"],
+  ["locate", "locate"],
+  ["share", "share"],
+  ["navigate", "navigate"],
+  ["placenear", "place-near"],
+  ["place_near", "place-near"],
+  ["routeorigin", "route-origin"],
+  ["route_origin", "route-origin"],
+])
+
+const mapsWordKeys: ReadonlySet<string> = new Set([
+  "mode",
+  "travelMode",
+  "modes",
+  "maneuver",
+  "traffic",
+  "transit",
+  "status",
+  "kind",
+  "handoffKind",
+  "intent",
+])
+
+export function readMapsWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return mapsWords.get(folded) ?? trimmed
+}
+
+export function readMapsWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readMapsWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const read: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    read[key] = mapsWordKeys.has(key) && typeof item === "string"
+      ? readMapsWord(item)
+      : mapsWordKeys.has(key) && Array.isArray(item)
+        ? item.map((entry) => typeof entry === "string" ? readMapsWord(entry) : readMapsWords(entry))
+        : readMapsWords(item)
+  }
+  return read
+}
