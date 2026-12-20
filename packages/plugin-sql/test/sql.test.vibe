@@ -40,6 +40,8 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
       { id: ENTITY_1, agentId: AGENT_A, names: ["Alice"] },
       { id: ENTITY_2, agentId: AGENT_A, names: ["Bob"] },
     ])
+    assert.deepStrictEqual((await adapter.getEntitiesByIds([ENTITY_2, ENTITY_1, ENTITY_2])).map((ent) => ent.id), [ENTITY_2, ENTITY_1, ENTITY_2])
+    assert.deepStrictEqual((await adapter.getRoomsByIds([ROOM_1, ROOM_1])).map((room) => room.id), [ROOM_1, ROOM_1])
     await adapter.createRoomParticipants([ENTITY_1, ENTITY_2], ROOM_1)
     assert.deepStrictEqual(await adapter.areRoomParticipants([{ roomId: ROOM_1, entityId: ENTITY_1 }]), [true])
 
