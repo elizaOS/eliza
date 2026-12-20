@@ -81,11 +81,16 @@ function formatActionCallExample(example: {
   return `User: ${example.user}\nAssistant:\n${JSON.stringify(assistantPayload, null, 2)}`
 }
 
+export function boundedExamplesBound(value: number): number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0
+}
+
 export function composeActionCallExamples(
   actionsData: Action[],
   maxExamples: number,
 ): string {
-  if (!actionsData.length || maxExamples <= 0) return ""
+  const boundedMax = boundedExamplesBound(maxExamples)
+  if (!actionsData.length || boundedMax <= 0) return ""
 
   const blocks: string[] = []
   const sorted = [...actionsData].sort((a, b) => a.name.localeCompare(b.name))
@@ -93,7 +98,7 @@ export function composeActionCallExamples(
   for (const action of sorted) {
     for (const ex of action.exampleCalls ?? []) {
       blocks.push(formatActionCallExample(ex))
-      if (blocks.length >= maxExamples) return blocks.join("\n\n")
+      if (blocks.length >= boundedMax) return blocks.join("\n\n")
     }
   }
 
