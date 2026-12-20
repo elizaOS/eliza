@@ -332,7 +332,12 @@ function workspaceQueryTarget(
     case "gmail": return { scope: "GmailRead", url: `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages`, parameters: { q: query.query } }
     case "calendar": return { scope: "CalendarRead", url: `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(query.calendarId)}/events`, parameters: query.updatedMin ? { updatedMin: query.updatedMin } : {} }
     case "drive": return { scope: "DriveRead", url: `${endpoints.driveBaseUrl}/drive/v3/files`, parameters: { q: query.query } }
-    case "meet": return { scope: "MeetRead", url: `${endpoints.meetBaseUrl}/v2/spaces/${encodeURIComponent(query.meetingCode)}`, parameters: {} }
+    case "meet": {
+      const named = query.meetingCode.trim()
+      return /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(named)
+        ? { scope: "MeetRead", url: `${endpoints.meetBaseUrl}/v2/spaces:lookup`, parameters: { meetingCode: named } }
+        : { scope: "MeetRead", url: `${endpoints.meetBaseUrl}/v2/spaces/${encodeURIComponent(named.replace(/^spaces\//, ""))}`, parameters: {} }
+    }
     case "contacts": return { scope: "ContactsRead", url: `${endpoints.peopleBaseUrl}/v1/people:searchContacts`, parameters: { query: query.query, readMask: "names,emailAddresses,phoneNumbers" } }
   }
 }
