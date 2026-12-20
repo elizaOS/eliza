@@ -60,10 +60,7 @@ export function todoCreateKeyText(value: string | undefined): string | undefined
 
 export function todoCreateKeyId(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (todoCreateKeyText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(TODO_CREATE_KEY_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+  return todoCreateKeyText(value) === undefined ? undefined : value
 }
 
 const decodeTodos = Schema.decodeUnknownOption(Schemas.Todos)
