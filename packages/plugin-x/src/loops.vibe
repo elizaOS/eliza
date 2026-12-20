@@ -122,8 +122,13 @@ export class XEngagementController extends KeyedMachineController<XEngagementSta
   }
 }
 
+// The fallback doubles as the cap: X_TWEET_MAX_LENGTH for maxLength, the
+// effective maxLength for firstChunkMaxLength. Finite values are truncated
+// and clamped into 1..fallback so an oversized or sub-1 bound cannot produce
+// an over-limit chunk or shred the thread; non-finite values take the fallback.
 export function boundedThreadBound(value: number | undefined, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback
+  return Math.max(1, Math.min(fallback, Math.trunc(value)))
 }
 
 export async function sendTextAsTweetThread(

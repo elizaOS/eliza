@@ -5,6 +5,18 @@ it("a NaN thread max length falls back to the tweet limit instead of shredding t
   assert.strictEqual(boundedThreadBound(Number.NaN, 280), 280)
   assert.strictEqual(boundedThreadBound(Number.POSITIVE_INFINITY, 280), 280)
   assert.strictEqual(boundedThreadBound(undefined, 280), 280)
-  assert.strictEqual(boundedThreadBound(0, 280), 280)
   assert.strictEqual(boundedThreadBound(140, 280), 140)
+})
+
+it("finite thread bounds are clamped to an integer in 1..the tweet limit", () => {
+  // An oversized finite bound must not produce a chunk over the X limit.
+  assert.strictEqual(boundedThreadBound(10000, 280), 280)
+  // A sub-1 fractional bound must not shred the thread per word.
+  assert.strictEqual(boundedThreadBound(0.5, 280), 1)
+  assert.strictEqual(boundedThreadBound(0, 280), 1)
+  assert.strictEqual(boundedThreadBound(-5, 280), 1)
+  assert.strictEqual(boundedThreadBound(140.9, 280), 140)
+  // firstChunkMaxLength clamps to the effective maxLength, not the tweet limit.
+  assert.strictEqual(boundedThreadBound(10000, 140), 140)
+  assert.strictEqual(boundedThreadBound(Number.NaN, 140), 140)
 })
