@@ -437,20 +437,35 @@ effect function openUpdates(host: AccountHost, call: Call, revoke: (credentialRe
     return try call((api) => api.listen((update) => { Queue.offerUnsafe(queue, update) }))
   }
 
+  effect function runSync(credentialRev: number): void!! {
+    let delayMs = 1_000
+    for (;;) {
+      if (!try current(credentialRev)) return
+      const queue = try Queue.sliding<AccountUpdate>(updatesHeld)
+      const attached = attach(queue) catch (failure) => ({ failed: failure })
+      if (isFailed(attached)) {
+        if (revokedCodes.has(attached.failed.code)) {
+          fork.detached revoke(credentialRev)
+          return
+        }
+        const waitMs = Math.max(delayMs, Math.min(60_000, attached.failed.seconds * 1_000))
+        delayMs = Math.min(60_000, delayMs * 2)
+        try sleep(Duration.millis(waitMs))
+        continue
+      }
+      if (!try current(credentialRev)) {
+        try sync(attached)
+        return
+      }
+      try ensuring(Stream.runForEach(Stream.fromQueue(queue), (update) => heard(update)), sync(attached))
+      return
+    }
+  }
+
   effect function startSync(credentialRev: number): void!! {
     if (!try current(credentialRev)) return
     try setSession(true)
-    const queue = try Queue.sliding<AccountUpdate>(updatesHeld)
-    const attached = attach(queue) catch (failure) => ({ failed: failure })
-    if (isFailed(attached)) {
-      if (revokedCodes.has(attached.failed.code)) try revoke(credentialRev)
-      return
-    }
-    if (!try current(credentialRev)) {
-      try sync(attached)
-      return
-    }
-    const fiber = fork.detached ensuring(Stream.runForEach(Stream.fromQueue(queue), (update) => heard(update)), sync(attached))
+    const fiber = fork.detached runSync(credentialRev)
     const previous = try Ref.getAndSet(loop, fiber)
     if (previous !== undefined) try Fiber.interrupt(previous)
   }

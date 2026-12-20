@@ -736,6 +736,26 @@ it.live(`Stopping a restored agent while its catch-up is still answering leaves 
   }), sync(() => forget(dir)))
 })
 
+it.live('A transient failure attaching the update loop is retried, so notices still arrive without a restart (spec/telegram/notices.md, "Story: Hear about new Telegram messages without noise")', () => effect {
+  const dir = scratch()
+  try ensuring(Effect.tryPromise(async () => {
+    const fake = fakeTelegram()
+    const agent = await startAgent(dir, fake)
+    try {
+      await run(agent.phone.sendPhone("+99966100001"))
+      fake.refuseNextState()
+      await run(agent.phone.verifyCode("11111"))
+      assert.strictEqual((await run(agent.phone.checkPassword("cloud-pass"))).auth.stage, "Authenticated")
+      fake.deliver("user:2001", "After the hiccup")
+      await runPromise(sleep("1500 millis"))
+      fake.deliver("user:2001", "Still listening")
+      await until(() => agent.posted.some((notice) => notice.body === "Still listening"))
+    } finally {
+      await agent.stop()
+    }
+  }), sync(() => forget(dir)))
+})
+
 it.live('The owner\'s self-chat is titled Saved Messages in chat lists, lookups, and search while outgoing messages keep the owner\'s display name (spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation")', () => effect {
   const dir = scratch()
   try ensuring(Effect.tryPromise(async () => {
