@@ -1,0 +1,61 @@
+// spec/workflow/hostedDigest.md, "Source freshness and newer results determine whether a retry offer is visible"
+//
+// One reader for the digest words the workflow client classifies
+// by: the morning/evening template, the native/google live
+// provider and the email/calendar/tasks/notes source kinds, the
+// current/expired/revoked source state (and the SourceRevoked /
+// SourceExpired freshness words it is derived from), the
+// missed/overlap/unavailable not-run statuses, the
+// cancelled/failed result statuses, and the
+// HOSTED_SOURCE_NOT_SAVED refusal code. Each site read those
+// words exactly as written, so a loop whose source state was
+// spelled "Revoked", a spec whose template was spelled
+// " Morning ", a live selection whose provider was spelled
+// "Native", or a result whose status was spelled "MISSED"
+// reached the classifier under a name it does not know: a
+// revoked source read as current, a valid preset refused, a
+// native source read as a Google one, and a missed occurrence
+// counted as one that ran. Those words are now read once, here,
+// folded for case, camel-case humps, padding and separators
+// before any comparison. Only a spelling of a word the client
+// already knows reads as that word: an unknown template,
+// provider, kind, state or status is returned trimmed but
+// otherwise exactly as written, no synonym is widened in, and
+// the approval words (pending/approved/denied) and the engine
+// "ready" word that gate consent and capabilities stay exact
+// and are not read here.
+
+const digestWords: ReadonlyMap<string, string> = new Map([
+  ["morning", "morning"],
+  ["evening", "evening"],
+  ["native", "native"],
+  ["google", "google"],
+  ["email", "email"],
+  ["calendar", "calendar"],
+  ["tasks", "tasks"],
+  ["notes", "notes"],
+  ["current", "current"],
+  ["expired", "expired"],
+  ["revoked", "revoked"],
+  ["missed", "missed"],
+  ["overlap", "overlap"],
+  ["unavailable", "unavailable"],
+  ["cancelled", "cancelled"],
+  ["failed", "failed"],
+  ["source_revoked", "SourceRevoked"],
+  ["source_expired", "SourceExpired"],
+  ["hosted_source_not_saved", "HOSTED_SOURCE_NOT_SAVED"],
+])
+
+export function readDigestWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return digestWords.get(folded) ?? trimmed
+}
