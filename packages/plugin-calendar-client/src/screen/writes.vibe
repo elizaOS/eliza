@@ -38,7 +38,8 @@ export function eventFormOf(row: ShownRow): EventForm {
 function providerTimes(form: EventForm): { readonly begin: number; readonly end: number; readonly timeZone: string } {
   const startDay = civilDay(form.begin)
   const exclusiveEndDay = form.end <= form.begin ? startDay + 1 : Math.max(startDay + 1, civilDay(Math.max(form.begin, form.end - 1)) + 1)
-  return form.allDay ? { begin: utcStart(startDay), end: utcStart(exclusiveEndDay), timeZone: "UTC" } : { begin: form.begin, end: form.end, timeZone: deviceTimeZone() }
+  const timedEnd = Number.isFinite(form.end) && form.end > form.begin ? form.end : form.begin + 3_600_000
+  return form.allDay ? { begin: utcStart(startDay), end: utcStart(exclusiveEndDay), timeZone: "UTC" } : { begin: form.begin, end: timedEnd, timeZone: deviceTimeZone() }
 }
 
 export function agentEventFields(form: EventForm): { readonly title: string; readonly description: string; readonly location: string; readonly startAt: string; readonly endAt: string; readonly isAllDay: boolean; readonly timeZone: string } {
