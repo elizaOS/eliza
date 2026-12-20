@@ -182,7 +182,7 @@ function numbered<F>(line: string, decode: (frame: Record<string, unknown>) => F
       if (isSeq(frame.n) && (frame.run === undefined || typeof frame.run === "string")) return frame.run === undefined ? { t: "ack", n: frame.n } : { t: "ack", n: frame.n, run: frame.run };
       throw new Error("bad ack");
     case "attached":
-      if (isName(frame.run) && isSeq(frame.startedAt) && isJobPhase(frame.phase) && typeof frame.trimmed === "boolean") {
+      if (isName(frame.run) && isSeq(frame.startedAt) && frame.startedAt >= 1 && isJobPhase(frame.phase) && typeof frame.trimmed === "boolean") {
         return { t: "attached", run: frame.run, startedAt: frame.startedAt, phase: frame.phase, trimmed: frame.trimmed };
       }
       throw new Error("bad attached");
