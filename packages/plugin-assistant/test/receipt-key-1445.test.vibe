@@ -1,0 +1,14 @@
+// spec/assistant/replies.md, "Story: Hear what this turn proves about my request"; spec/assistant/replies.md, "A claim that something was done needs a result that applied it to that record"
+import { assert, it } from "@effect/vitest"
+import { appliedReceipt } from "../src/replies.vibe"
+
+it.effect('Receipts for distinct idempotency keys have distinct identities (spec/assistant/replies.md, "A claim that something was done needs a result that applied it to that record")', effect () => {
+  const facts = { operation: "goal.rename", kind: "goal", id: "goal-1", at: 1_700_000_000_000 }
+  const first = appliedReceipt({ ...facts, key: "request-a" })
+  const second = appliedReceipt({ ...facts, key: "request-b" })
+  const replay = appliedReceipt({ ...facts, key: "request-a" })
+  try Effect.try(() => {
+    assert.notStrictEqual(first.receiptId, second.receiptId)
+    assert.strictEqual(first.receiptId, replay.receiptId)
+  })
+})
