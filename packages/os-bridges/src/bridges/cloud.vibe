@@ -2,6 +2,9 @@
 import { replyLimit } from "../../gen/os__signIn__cloudRequests.ts"
 import { type BridgeUnavailable, MalformedReply, NativeRejection, nativeCall, rejectionCode, settled } from "./bridge.vibe"
 import type { BodyGrantId, CloudClient, CloudFailure, CloudReply, CloudRequest, ElizaCloudPlugin, ExternalLinkOptions } from "./definitions/cloud.ts"
+import { readCloudWord } from "./cloud-words.vibe"
+
+export * from "./cloud-words.vibe"
 
 export type * from "./definitions/cloud.ts"
 
@@ -98,7 +101,7 @@ schema Opened { opened: true }
 function refused(method: string) {
   return (failure: BridgeUnavailable | NativeRejection): BridgeUnavailable | NativeRejection | CloudRefused => {
     if (!(failure instanceof NativeRejection)) return failure
-    const code = Schema.decodeUnknownOption(Failure)(rejectionCode(failure.cause))
+    const code = Schema.decodeUnknownOption(Failure)(readCloudWord(rejectionCode(failure.cause)))
     return Option.isSome(code) ? new CloudRefused({ method, failure: code.value }) : failure
   }
 }
