@@ -1,8 +1,16 @@
 import { assert, it } from "@effect/vitest"
-import { providerNameWritten } from "../src/services/public-inference-capacity.vibe"
+import { providerNameWritten, publicInferenceLimitsSchema } from "../src/services/public-inference-capacity.vibe"
 
 it("No inference provider name renders as nothing", () => {
   assert.isFalse(providerNameWritten("\u200b"))
   assert.isFalse(providerNameWritten("  "))
   assert.isTrue(providerNameWritten("openai"))
+  const limits = (providers: Record<string, number>, maximumPerCallMicros: Record<string, Record<string, number>> = {}) => ({
+    globalMicros: 1000, accountMicros: 1000, providers, maximumPerCallMicros,
+  })
+  const decode = Schema.decodeUnknownOption(publicInferenceLimitsSchema)
+  assert.isTrue(Option.isSome(decode(limits({ openai: 1000 }, { openai: { "chat/model": 1000 } }))))
+  assert.isTrue(Option.isNone(decode(limits({ "\u200b": 1000 }))))
+  assert.isTrue(Option.isNone(decode(limits({ openai: 1000 }, { "\ufeff": { "chat/model": 1000 } }))))
+  assert.isTrue(Option.isNone(decode(limits({ openai: 1000 }, { openai: { "\u200d": 1000 } }))))
 })
