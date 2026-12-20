@@ -16,7 +16,7 @@ import {
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?: boolean; cancelled?: boolean; cancelThrows?: boolean } = {}) {
+function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?: boolean; cancelled?: boolean; cancelThrows?: boolean; keepListenerAfterRemove?: boolean } = {}) {
   let listener: ((event: ElizaTasksWakeEvent) => void) | undefined
   let removed = 0
   let cancelCalls = 0
@@ -53,7 +53,7 @@ function makeFakeTasksPort(options: { scheduled?: boolean; processingScheduled?:
       return {
         remove: async () => {
           removed += 1
-          listener = undefined
+          if (options.keepListenerAfterRemove !== true) listener = undefined
         },
       }
     },
@@ -201,6 +201,72 @@ it.effect('A failed or refused platform cancellation keeps both wake slots pendi
       retriedCancelled: true,
       afterRetryRefresh: 0,
       afterRetryProcessing: 0,
+    })
+  }
+})
+
+it.effect('Wake listener ignores mismatched or malformed wakes and deliveries after unsubscribe (spec/nativeElizaTasks/index.md, "A platform wake consumes its slot and a remote push needs host opt-in")', effect () => {
+  const { port, emitWake, getRemoved } = makeFakeTasksPort({ keepListenerAfterRemove: true })
+  const observed: string[] = []
+
+  provide elizaTasksMachine() {
+    const { schedule } = try scheduleTaskWake({ earliestBeginSec: 1, alsoProcessing: true }, port)
+    const dueAt = schedule.refreshAt + 500
+
+    try Effect.scoped(effect {
+      try observeTaskWakes((wake) => {
+        observed.push(wake.kind)
+      }, { remotePushEnabled: true }, port)
+      emitWake({
+        kind: "refresh",
+        identifier: "ai.eliza.tasks.processing",
+        deadlineSec: 25,
+        firedAtMs: dueAt,
+        payload: {},
+      })
+      emitWake({
+        kind: "refresh",
+        identifier: "ai.eliza.tasks.refresh",
+        deadlineSec: 25,
+        firedAtMs: dueAt + 0.5,
+        payload: {},
+      })
+      emitWake({
+        kind: "refresh",
+        identifier: "ai.eliza.tasks.refresh",
+        deadlineSec: -1,
+        firedAtMs: dueAt,
+        payload: {},
+      })
+      emitWake({
+        kind: "refresh",
+        identifier: "ai.eliza.tasks.refresh",
+        deadlineSec: 25,
+        firedAtMs: dueAt,
+        payload: {},
+      })
+    })
+    emitWake({
+      kind: "processing",
+      identifier: "ai.eliza.tasks.processing",
+      deadlineSec: 120,
+      firedAtMs: dueAt + 1000,
+      payload: {},
+    })
+    const finalState = try currentTaskSchedule()
+
+    try equal({
+      observed,
+      removed: getRemoved(),
+      refreshAt: finalState.refreshAt,
+      processingPending: finalState.processingAt > 0,
+      lastFiredAt: finalState.lastFiredAt,
+    }, {
+      observed: ["refresh"],
+      removed: 1,
+      refreshAt: 0,
+      processingPending: true,
+      lastFiredAt: dueAt,
     })
   }
 })
