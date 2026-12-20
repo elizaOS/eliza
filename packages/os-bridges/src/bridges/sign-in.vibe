@@ -30,6 +30,9 @@ import {
   Status,
   signInCode,
 } from "./sign-in.schema.vibe"
+import { readSignInReplyWords } from "./sign-in-words.vibe"
+
+export * from "./sign-in-words.vibe"
 
 export type * from "./definitions/sign-in.ts"
 export { signInCode }
@@ -140,13 +143,13 @@ function serviceOf(environment: EnvironmentName, service: Wire<typeof Service>):
 function refused(method: string) {
   return <F>(failure: F): F | SignInRefused => {
     if (!(failure instanceof NativeRejection)) return failure
-    const rejected = Schema.decodeUnknownOption(Rejected)(failure.cause)
+    const rejected = Schema.decodeUnknownOption(Rejected)(readSignInReplyWords(failure.cause))
     return Option.isSome(rejected) ? new SignInRefused({ method, code: FAILURES[rejected.value.code] }) : failure
   }
 }
 
 effect function parsed<A, I>(method: string, shape: Schema.Codec<A, I>, raw: unknown) {
-  return try mapError(Schema.decodeUnknownEffect(shape)(raw), (refusal) => new MalformedReply({ plugin: PLUGIN, method, issue: refusal.message }))
+  return try mapError(Schema.decodeUnknownEffect(shape)(readSignInReplyWords(raw)), (refusal) => new MalformedReply({ plugin: PLUGIN, method, issue: refusal.message }))
 }
 
 effect function answer<A, I>(method: string, shape: Schema.Codec<A, I>, run: () => Promise<unknown>) {
