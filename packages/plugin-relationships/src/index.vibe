@@ -87,14 +87,14 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
   const seedEntities = start.entities
     .filter((entity) => graphSeedId(entity.space) === entity.space && graphSeedId(entity.entityId) === entity.entityId && graphSeedText(entity.entityName) !== undefined)
     .map((entity) => ({ ...entity, entityName: graphSeedText(entity.entityName) ?? entity.entityName }))
-  // Cross-row consistency: an edge or identity claim referencing an entity
-  // dropped above (or never seeded) would dangle, so it drops with it.
-  const seedEntityKeys = new Set(seedEntities.map((entity) => `${entity.space}\u0000${entity.entityId}`))
+  // Only blank-rendering rows drop: a visible edge or identity claim whose
+  // endpoint entity is absent from the seed entities is kept as given, since
+  // seed data may legitimately reference entities outside the seeded subset.
   let state: RelationshipGraph = {
     ...start,
     entities: seedEntities,
     edges: start.edges
-      .filter((edge) => graphSeedId(edge.edgeSpace) === edge.edgeSpace && graphSeedId(edge.fromId) === edge.fromId && graphSeedId(edge.toId) === edge.toId && graphSeedText(edge.relation) !== undefined && seedEntityKeys.has(`${edge.edgeSpace}\u0000${edge.fromId}`) && seedEntityKeys.has(`${edge.edgeSpace}\u0000${edge.toId}`))
+      .filter((edge) => graphSeedId(edge.edgeSpace) === edge.edgeSpace && graphSeedId(edge.fromId) === edge.fromId && graphSeedId(edge.toId) === edge.toId && graphSeedText(edge.relation) !== undefined)
       .map((edge) => ({ ...edge, relation: graphSeedText(edge.relation) ?? edge.relation })),
     identities: start.identities.filter(
       (claim) =>
@@ -102,7 +102,6 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
         graphSeedId(claim.entity) === claim.entity &&
         graphSeedId(claim.identitySource) === claim.identitySource &&
         graphSeedId(claim.identityValue) === claim.identityValue &&
-        seedEntityKeys.has(`${claim.tenant}\u0000${claim.entity}`),
     ),
   }
   return {
