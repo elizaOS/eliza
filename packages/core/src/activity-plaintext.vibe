@@ -860,8 +860,8 @@ export function trajectoryToPlaintext(
 ): string {
   if (!isRecord(input)) return "Trajectory unavailable"
 
-  const maxItems = options.maxItems ?? DEFAULT_TRAJECTORY_MAX_ITEMS
-  const maxFieldLength = options.maxFieldLength ?? DEFAULT_TRAJECTORY_FIELD_LENGTH
+  const maxItems = boundedPlaintextOption(options.maxItems, DEFAULT_TRAJECTORY_MAX_ITEMS)
+  const maxFieldLength = boundedPlaintextOption(options.maxFieldLength, DEFAULT_TRAJECTORY_FIELD_LENGTH)
   const trajectory = trajectoryRecordFromInput(input)
   const id = readString(trajectory.id)
     ?? readString(trajectory.trajectoryId)
