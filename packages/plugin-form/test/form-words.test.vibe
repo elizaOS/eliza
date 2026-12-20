@@ -1,0 +1,47 @@
+// spec/form/index.md, "Story: Complete a form across several turns"; spec/form/index.md, "Story: Guide a conversational form through agent actions, context, evaluation, and service"
+import { assert, it } from "@effect/vitest"
+import {
+  ANSWER_CONFIRMED_WORDS,
+  ANSWER_SUGGESTED_WORDS,
+  FORM_STASHED_WORDS,
+  FORM_SUBMITTED_WORDS,
+  FORM_UNSTARTED_WORDS,
+  FORM_WORKING_WORDS,
+  readFormWord,
+} from "../src/index.vibe"
+
+it("Exact form phase and answer certainty literals only, respellings read as unknown (spec/form/index.md, \"Story: Complete a form across several turns\")", () => {
+  const families = [
+    FORM_WORKING_WORDS,
+    FORM_STASHED_WORDS,
+    FORM_UNSTARTED_WORDS,
+    FORM_SUBMITTED_WORDS,
+    ANSWER_CONFIRMED_WORDS,
+    ANSWER_SUGGESTED_WORDS,
+  ]
+  for (const family of families) {
+    for (const word of family) assert.strictEqual(readFormWord(word, family), word, word)
+  }
+  for (const word of ["workingForm", "WORKINGFORM", " WorkingForm ", "Working", "StashedForm", "ConfirmedAnswer", "__proto__", "constructor"]) {
+    assert.isUndefined(readFormWord(word, FORM_WORKING_WORDS), word)
+  }
+  for (const word of ["stashedForm", "STASHEDFORM", "StashedForm ", "WorkingForm", "SubmittedForm", ""]) {
+    assert.isUndefined(readFormWord(word, FORM_STASHED_WORDS), word)
+  }
+  for (const word of ["unstartedForm", "UNSTARTEDFORM", " UnstartedForm", "WorkingForm", "unknown"]) {
+    assert.isUndefined(readFormWord(word, FORM_UNSTARTED_WORDS), word)
+  }
+  for (const word of ["submittedForm", "SUBMITTEDFORM", "SubmittedForm ", "WorkingForm", "StashedForm"]) {
+    assert.isUndefined(readFormWord(word, FORM_SUBMITTED_WORDS), word)
+  }
+  for (const word of ["confirmedAnswer", "CONFIRMEDANSWER", " ConfirmedAnswer ", "Confirmed", "SuggestedAnswer", "WorkingForm"]) {
+    assert.isUndefined(readFormWord(word, ANSWER_CONFIRMED_WORDS), word)
+  }
+  for (const word of ["suggestedAnswer", "SUGGESTEDANSWER", "SuggestedAnswer ", "Suggested", "ConfirmedAnswer"]) {
+    assert.isUndefined(readFormWord(word, ANSWER_SUGGESTED_WORDS), word)
+  }
+  assert.isUndefined(readFormWord(undefined, FORM_WORKING_WORDS))
+  assert.isUndefined(readFormWord(null, FORM_SUBMITTED_WORDS))
+  assert.isUndefined(readFormWord(1, ANSWER_CONFIRMED_WORDS))
+  assert.isUndefined(readFormWord(true, ANSWER_SUGGESTED_WORDS))
+})
