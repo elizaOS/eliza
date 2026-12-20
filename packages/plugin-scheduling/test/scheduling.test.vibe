@@ -171,3 +171,43 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
     assert.include(malformedErr.reason, "malformed")
   })
 })
+
+it.effect(`Keep registered ports as registered when callers mutate their objects afterwards (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
+  const service = new SchedulingService()
+  const gate = { id: "allow", evaluate: () => true }
+  const check = { id: "done-check", isCompleted: () => false }
+  const ladder = { id: "urgent", delaysMs: [1_000, 2_000], maxSteps: 2 }
+  const provider = { id: "morning", resolveAnchorTimeMs: () => 10_000 }
+  const retained = ["a"]
+  const policy = { id: "dedup", consolidate: () => retained }
+  const hookCalls: string[] = []
+  const hook = { id: "reminders", onTick: () => { hookCalls.push("original") } }
+
+  service.registerGate(gate)
+  service.registerCompletionCheck(check)
+  service.registerEscalationLadder(ladder)
+  service.registerAnchorProvider(provider)
+  service.registerConsolidationPolicy(policy)
+  service.registerTickHook(hook)
+
+  gate.evaluate = () => false
+  check.isCompleted = () => true
+  ladder.delaysMs[0] = 999_999
+  ladder.maxSteps = 0
+  provider.resolveAnchorTimeMs = () => 1
+  hook.onTick = () => { hookCalls.push("mutated") }
+
+  try tryPromise(async () => {
+    assert.isTrue(await service.evaluateGates("dossier", 15_000))
+    assert.isFalse(await service.isTaskAlreadyCompleted("dossier", 15_000))
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 0), 1_000)
+    assert.strictEqual(service.resolveEscalationDelayMs("urgent", 1), 2_000)
+    assert.strictEqual(await service.resolveAnchorTimeMs("morning", "dossier", 15_000), 10_000)
+    const consolidated = service.consolidateTaskIds("dedup", ["a", "a"])
+    ;(consolidated as string[]).push("caller-added")
+    assert.deepStrictEqual(retained, ["a"])
+    assert.deepStrictEqual(service.consolidateTaskIds("dedup", ["a", "a"]), ["a"])
+    await service.runTick(15_000)
+    assert.deepStrictEqual(hookCalls, ["original"])
+  })
+})
