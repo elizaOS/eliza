@@ -1,0 +1,42 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
+import { assert, describe, it } from "@effect/vitest"
+import type { AccessContext, MeetingSession, UUID } from "@elizaos/core"
+import { meetingsRoutes } from "../src/routes.vibe"
+import type { MeetingService } from "../src/service.vibe"
+import { makeRouteInput } from "./support/zoom-server.ts"
+
+const session = {
+  id: "00000000-0000-4000-8000-000000000010" as UUID,
+  platform: "zoom",
+  nativeMeetingId: "123",
+  meetingUrl: "https://zoom.us/j/123?pwd=SECRET123",
+  status: "active",
+  requestedAt: 1000,
+  participants: [],
+} as unknown as MeetingSession
+
+const service = {
+  listSessions: () => [session],
+  getSession: () => session,
+  getRuntime: () => ({ agentId: "00000000-0000-4000-8000-000000000001", getMemoryById: async () => null }),
+} as unknown as MeetingService
+
+const guestCtx = { requesterEntityId: "00000000-0000-4000-8000-000000000003", role: "GUEST", isOwner: false } as AccessContext
+
+describe("meetings route session responses", () => {
+  it("redacts the meeting passcode for a guest listing sessions", async () => {
+    const routes = meetingsRoutes(() => service)
+    const list = routes.find((r) => r.method === "GET" && r.path === "/api/meetings")!
+    const answer = await list.handler(makeRouteInput({ accessContext: guestCtx })) as { status: number; body: { sessions: MeetingSession[] } }
+    assert.strictEqual(answer.status, 200)
+    assert.strictEqual(answer.body.sessions[0]?.meetingUrl, "https://zoom.us/j/123?pwd=[redacted]")
+  })
+
+  it("redacts the meeting passcode for a guest reading one session", async () => {
+    const routes = meetingsRoutes(() => service)
+    const detail = routes.find((r) => r.method === "GET" && r.path === "/api/meetings/{id}")!
+    const answer = await detail.handler(makeRouteInput({ params: { id: session.id }, accessContext: guestCtx })) as { status: number; body: { session: MeetingSession } }
+    assert.strictEqual(answer.status, 200)
+    assert.strictEqual(answer.body.session.meetingUrl, "https://zoom.us/j/123?pwd=[redacted]")
+  })
+})
