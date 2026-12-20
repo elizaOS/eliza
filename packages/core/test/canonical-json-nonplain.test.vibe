@@ -1,0 +1,11 @@
+// spec/core/canonicalJson.md, "Story: Hash the same snapshot safely and deterministically"
+import { assert, it } from "@effect/vitest"
+import { AGENT_BACKUP_CANONICAL_JSON, canonicalJsonString } from "../src/canonical-json.vibe"
+
+it("Canonical JSON refuses a non-plain object instead of hashing it as an empty record (spec/core/canonicalJson.md, \"Story: Hash the same snapshot safely and deterministically\")", () => {
+  for (const value of [new Date(0), new Map([["a", 1]]), new Set([1]), /x/u, new Uint8Array([1, 2]), { at: new Date(0) }]) {
+    assert.throws(() => canonicalJsonString(value, AGENT_BACKUP_CANONICAL_JSON))
+  }
+  assert.strictEqual(canonicalJsonString({ b: 1, a: [true, null] }, AGENT_BACKUP_CANONICAL_JSON), "{\"a\":[true,null],\"b\":1}")
+  assert.strictEqual(canonicalJsonString(Object.assign(Object.create(null), { a: 1 }), AGENT_BACKUP_CANONICAL_JSON), "{\"a\":1}")
+})
