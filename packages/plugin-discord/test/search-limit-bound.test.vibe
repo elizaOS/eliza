@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDiscordSearchLimit } from "../src/commands.vibe"
+
+it("a NaN search limit falls back to the default", () => {
+  assert.strictEqual(boundedDiscordSearchLimit(Number.NaN), 5)
+  assert.strictEqual(boundedDiscordSearchLimit(Number.POSITIVE_INFINITY), 5)
+  assert.strictEqual(boundedDiscordSearchLimit(undefined), 5)
+  assert.strictEqual(boundedDiscordSearchLimit("10"), 5)
+  assert.strictEqual(boundedDiscordSearchLimit(99), 25)
+  assert.strictEqual(boundedDiscordSearchLimit(0), 1)
+})
