@@ -1,0 +1,52 @@
+// spec/os/android/wifi.md, "A scan offers one row per disclosed network name, the strongest usable one"; spec/os/android/wifi.md, "Only a report of the requested network itself confirms the join or a sign-in portal"
+
+const wifiWords: ReadonlyMap<string, string> = new Map([
+  ["open", "open"],
+  ["owe", "owe"],
+  ["wpa2", "wpa2"],
+  ["wpa3", "wpa3"],
+  ["eap", "eap"],
+  ["wep", "wep"],
+  ["granted", "granted"],
+  ["denied", "denied"],
+  ["prompt", "prompt"],
+  ["prompt_with_rationale", "prompt-with-rationale"],
+  ["connected", "connected"],
+  ["captive_portal", "captivePortal"],
+  ["declined", "declined"],
+  ["unverified", "unverified"],
+  ["not_connected", "notConnected"],
+  ["wrong_password", "wrongPassword"],
+  ["saved_network", "savedNetwork"],
+  ["wpa_2", "wpa2"],
+  ["wpa_3", "wpa3"],
+])
+
+const wifiWordKeys: ReadonlySet<string> = new Set([
+  "security", "location", "status",
+])
+
+export function readWifiWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return wifiWords.get(folded) ?? trimmed
+}
+
+export function readWifiReplyWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readWifiReplyWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = wifiWordKeys.has(key) && typeof item === "string"
+      ? readWifiWord(item)
+      : readWifiReplyWords(item)
+  }
+  return reply
+}
