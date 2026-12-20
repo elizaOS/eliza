@@ -18,7 +18,9 @@ import type {
   TalkModePlugin,
   TalkModeTranscriptEvent,
 } from "./native-contract.vibe"
+import { readTalkReply } from "./status-words.vibe"
 
+export * from "./status-words.vibe"
 export type * from "./native-contract.vibe"
 export { mayPublishTalkEvent, type TalkEvent, type TalkSession } from "../gen/nativeTalkmode.effect.vibe"
 
@@ -194,7 +196,7 @@ export effect function observeTalkTranscript(session: () => TalkSession, forward
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("transcript", (raw) => {
       if (retired || !mayPublishTalkEvent(session(), id, "TalkTranscript")) return
-      const parsed = Schema.decodeUnknownOption(TalkTranscriptPayload)(raw)
+      const parsed = Schema.decodeUnknownOption(TalkTranscriptPayload)(readTalkReply(raw))
       if (Option.isNone(parsed)) return
       const report = parsed.value
       if (report.transcript.trim() === "") return
@@ -235,7 +237,7 @@ export effect function observeTalkPlaybackFrames(session: () => TalkSession, for
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("playbackFrame", (raw) => {
       if (retired || !mayPublishTalkEvent(session(), id, "TalkPlaybackFrame")) return
-      const parsed = Schema.decodeUnknownOption(PlaybackFrame)(raw)
+      const parsed = Schema.decodeUnknownOption(PlaybackFrame)(readTalkReply(raw))
       if (Option.isNone(parsed)) return
       const frame = parsed.value
       if (frame.pcm16 === "" || frame.samples <= 0 || frame.sampleRate <= 0 ||
