@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTriageLimit } from "../src/inbox/repository.vibe"
+
+it("boundedTriageLimit reads a NaN limit as the fallback instead of an empty page", () => {
+  assert.strictEqual(boundedTriageLimit(Number.NaN, 50), 50)
+  assert.strictEqual(boundedTriageLimit(Number.NaN, undefined), undefined)
+  assert.strictEqual(boundedTriageLimit(undefined, 10), 10)
+  assert.strictEqual(boundedTriageLimit(3, 50), 3)
+})

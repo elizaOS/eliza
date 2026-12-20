@@ -19,6 +19,10 @@ export effect function triageQueueSession(): TriageQueueSession!! {
   }
 }
 
+export function boundedTriageLimit<F extends number | undefined>(value: number | undefined, fallback: F): number | F {
+  return value === undefined || Number.isNaN(value) ? fallback : value
+}
+
 const URGENCY_RANK: Readonly<Record<TriageUrgency, number>> = { high: 3, medium: 2, low: 1 }
 
 function sortEntries(entries: readonly TriageEntry[]): TriageEntry[] {
@@ -211,7 +215,8 @@ export class InboxRepository {
   private queryEntries(predicate: (entry: TriageEntry, nowIso: string) => boolean, limit?: number): TriageEntry[] {
     const nowIso = new Date().toISOString()
     const sorted = sortEntries([...this.store.entries.values()].filter((entry) => predicate(entry, nowIso)))
-    return limit !== undefined ? sorted.slice(0, limit) : sorted
+    const boundedLimit = boundedTriageLimit(limit, undefined)
+    return boundedLimit !== undefined ? sorted.slice(0, boundedLimit) : sorted
   }
 
   getUnresolved(opts?: { readonly limit?: number; readonly includeSnoozed?: boolean }): TriageEntry[] {
@@ -345,12 +350,12 @@ export class InboxRepository {
     const filtered = [...this.store.entries.values()].filter((entry) =>
       entry.classification !== "ignore" && entry.createdAt >= sinceIso,
     )
-    return sortEntries(filtered).slice(0, limit)
+    return sortEntries(filtered).slice(0, boundedTriageLimit(limit, 50))
   }
 
   getRecentAutoReplies(limit = 10): TriageEntry[] {
     const filtered = [...this.store.entries.values()].filter((entry) => entry.autoReplied)
-    return sortEntries(filtered).slice(0, limit)
+    return sortEntries(filtered).slice(0, boundedTriageLimit(limit, 10))
   }
 
   countAutoRepliesSince(sinceIso: string): number {
