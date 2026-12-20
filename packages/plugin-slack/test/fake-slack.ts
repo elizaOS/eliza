@@ -369,14 +369,21 @@ export async function startFakeSlack(searchPageLimit = 20): Promise<FakeSlack> {
           if (!member) return reply(response, { ok: false, error: "channel_not_found" });
           if (fields.oldest === neverRead) return reply(response, { ok: false, error: "invalid_ts_oldest" });
           const oldest = fields.oldest ?? "0";
-          const top = channel.messages.filter((message) => (message.thread_ts === undefined || message.thread_ts === message.ts) && compare(message.ts, oldest) > 0).sort((a, b) => compare(b.ts, a.ts));
           const size = Number(fields.limit ?? "100");
           await waitForReply(method, fields.channel);
-          return answer({ messages: top.slice(0, size), has_more: top.length > size });
+          const top = channel.messages.filter((message) => (message.thread_ts === undefined || message.thread_ts === message.ts) && compare(message.ts, oldest) > 0).sort((a, b) => compare(b.ts, a.ts));
+          const start = Number(fields.cursor ?? "0");
+          const shown = top.slice(start, start + size);
+          return answer({ messages: shown, has_more: start + size < top.length, response_metadata: { next_cursor: start + size < top.length ? String(start + size) : "" } });
         }
         case "conversations.replies": {
           if (!member) return reply(response, { ok: false, error: "channel_not_found" });
-          return answer({ messages: channel.messages.filter((message) => message.ts === fields.ts || message.thread_ts === fields.ts).sort((a, b) => compare(a.ts, b.ts)) });
+          const oldest = fields.oldest ?? "0";
+          const thread = channel.messages.filter((message) => (message.ts === fields.ts || message.thread_ts === fields.ts) && compare(message.ts, oldest) > 0).sort((a, b) => compare(a.ts, b.ts));
+          const size = Number(fields.limit ?? "100");
+          const start = Number(fields.cursor ?? "0");
+          const shown = thread.slice(start, start + size);
+          return answer({ messages: shown, has_more: start + size < thread.length, response_metadata: { next_cursor: start + size < thread.length ? String(start + size) : "" } });
         }
         case "conversations.mark": if (!member) return reply(response, { ok: false, error: "channel_not_found" }); channel.lastRead[user] = fields.ts ?? "0"; return answer({});
         case "conversations.open": {
