@@ -82,7 +82,7 @@ export effect function readHostedGoogleSource(google: ManagedGoogleReads, input:
   if (selection.kind === "email") {
     const page = try call(() => google.gmailSearch({ query: `in:inbox after:${Math.floor((at - span) / 1000)}`, maxResults: selection.maxItems }))
     if (page.messages.length > selection.maxItems) return try unavailable()
-    truncated = page.messages.length >= selection.maxItems || page.nextPageToken !== null
+    truncated = page.nextPageToken !== null
     for (const message of page.messages) {
       items.push({ id: try field(message.id, 256), subject: try field(message.subject, 256), snippet: try field(message.snippet, 512), receivedAt: try field(message.receivedAt, 64) })
     }
