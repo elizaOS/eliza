@@ -7,6 +7,7 @@ import {
   type ApprovedJoinResult,
   type ConnectivityResult,
   type WiFiCapabilities,
+  type WiFiClient,
   type WiFiPlugin,
 } from "../src/index.vibe"
 
@@ -125,5 +126,57 @@ it.effect(`A connectivity read for a different network, withheld SSID, or failed
     withheld: "WifiNotJoined",
     unvalidated: "WifiJoinUnverified",
     failedPanel: "WifiJoinUnverified",
+  })
+})
+
+it.effect('Malformed wifi replies never confirm a join and never throw the join away (spec/nativeWifi/index.md, "A confirmed join names the same network and Android\'s observed link")', effect () => {
+  const calls = { addNetworkWithApproval: 0, openInternetPanel: 0 }
+  const malformed = (capabilities: unknown, receipt: unknown, connectivity: unknown): WiFiClient => ({
+    getCapabilities: async () => capabilities,
+    openInternetPanel: async () => {
+      calls.openInternetPanel += 1
+      return "Opened"
+    },
+    addNetworkWithApproval: async () => {
+      calls.addNetworkWithApproval += 1
+      return receipt
+    },
+    getConnectivity: async () => connectivity,
+  }) as unknown as WiFiClient
+  const approved = { sdk: 34, approvedJoin: true, internetPanel: true }
+  const linked = { online: true, validated: true, captivePortal: false, ssid: "HomeWifi" }
+
+  const nullCapabilities = try joinNativeWifi({ ssid: "HomeWifi" }, malformed(null, { status: "connected" }, linked))
+  const stringApprovedJoin = try joinNativeWifi({ ssid: "HomeWifi" }, malformed({ sdk: 29, approvedJoin: "false", internetPanel: true }, { status: "connected" }, linked))
+  const nullReceipt = try joinNativeWifi({ ssid: "HomeWifi" }, malformed(approved, null, linked))
+  const unknownReceipt = try joinNativeWifi({ ssid: "HomeWifi" }, malformed(approved, { status: "joined-ish" }, linked))
+  const nullConnectivity = try joinNativeWifi({ ssid: "HomeWifi" }, malformed(approved, { status: "connected" }, null))
+  const stringPortal = try joinNativeWifi({ ssid: "HomeWifi" }, malformed(approved, { status: "connected" }, { ...linked, captivePortal: "false" }))
+  const numericSsid = try joinNativeWifi({ ssid: "HomeWifi" }, malformed(approved, { status: "connected" }, { ...linked, ssid: 42 }))
+
+  try equal({
+    nullCapabilitiesReport: nullCapabilities.report,
+    stringApprovedJoinReport: stringApprovedJoin.report,
+    stringApprovedJoinReceipt: stringApprovedJoin.receipt.status,
+    nullReceiptStatus: nullReceipt.receipt.status,
+    nullReceiptReport: nullReceipt.report,
+    unknownReceiptStatus: unknownReceipt.receipt.status,
+    unknownReceiptReport: unknownReceipt.report,
+    nullConnectivityReport: nullConnectivity.report,
+    stringPortalReport: stringPortal.report,
+    numericSsidReport: numericSsid.report,
+    calls,
+  }, {
+    nullCapabilitiesReport: "WifiJoined",
+    stringApprovedJoinReport: "WifiApprovalPending",
+    stringApprovedJoinReceipt: "savedNetwork",
+    nullReceiptStatus: "unverified",
+    nullReceiptReport: "WifiJoinUnverified",
+    unknownReceiptStatus: "unverified",
+    unknownReceiptReport: "WifiJoinUnverified",
+    nullConnectivityReport: "WifiJoinUnverified",
+    stringPortalReport: "WifiJoinUnverified",
+    numericSsidReport: "WifiJoinUnverified",
+    calls: { addNetworkWithApproval: 6, openInternetPanel: 1 },
   })
 })
