@@ -69,10 +69,11 @@ export function notificationSummaryRoutes(summaries: NotificationSummaryCoordina
           throw new EndpointRefused({ status: 400, code: "invalid_notification_summary_policy" })
         }
         const packages = parsed.value.optedOutPackages
-        if (packages !== undefined && packages.some((entry) => !isValidPackageName(entry.trim()))) {
+        const normalized = packages === undefined ? undefined : normalizedOptedOutPackages(packages)
+        if (normalized !== undefined && normalized.some((entry) => !isValidPackageName(entry))) {
           throw new EndpointRefused({ status: 400, code: "invalid_opted_out_package" })
         }
-        const updated = try refusing(summaries.updatePolicy(packages === undefined ? parsed.value : { ...parsed.value, optedOutPackages: normalizedOptedOutPackages(packages) }))
+        const updated = try refusing(summaries.updatePolicy(normalized === undefined ? parsed.value : { ...parsed.value, optedOutPackages: normalized }))
         return {
           done: updated.status,
           filed: try orDie(Effect.try(() => policyRoute.receipt("answered", updated.proof))),
