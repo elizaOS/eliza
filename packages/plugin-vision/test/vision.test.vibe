@@ -191,6 +191,40 @@ describe('Control visual sources and grounded screen reads (spec/vision/index.md
     }
   })
 
+  it('keeps OCR coordinates unscaled when the capture source size is not finite (spec/vision/index.md, "Returning a grounded screen description excludes unrequested images")', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: {
+        ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+        VISION_MODE: "screen",
+      },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    const protection = new ProtectionStub()
+    const originalGetService = runtime.getService.bind(runtime)
+    runtime.getService = (<T extends Service>(name: string): T | null =>
+      name === "screen-capture-protection" ? (protection as unknown as T) : originalGetService<T>(name)) as typeof runtime.getService
+    const service = await VisionService.start(runtime, {
+      screenAvailable: true,
+      captureProvider: async () => ({
+        dataUrl: SAMPLE_DATA_URL,
+        width: 2048,
+        height: 1152,
+        sourceWidth: Number.POSITIVE_INFINITY,
+        sourceHeight: Number.POSITIVE_INFINITY,
+        controlTable: SAMPLE_TSV,
+      }),
+    })
+    try {
+      const screenRead = await service.observe("ScreenSource", "ReadControls", false)
+      assert.deepStrictEqual(screenRead.elements, [{ left: 10, top: 20, width: 80, height: 16, text: "Submit" }, { left: 100, top: 20, width: 70, height: 16, text: "Order" }])
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('enforces visionDescriptionAllowed under critical memory pressure and concurrency limits (spec/vision/index.md, "Returning a grounded screen description excludes unrequested images")', async () => {
     let memoryCritical = true
     let modelAvailable = true
@@ -333,6 +367,8 @@ describe('Name and track an observed subject with current evidence (spec/vision/
 
     const winCamPrefixed = resolveCaptureCommand("win32", "CameraSource", "video=USB Cam", "C:\\tmp\\cap.png")
     assert.deepStrictEqual(winCamPrefixed, { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", "video=USB Cam", "-frames:v", "1", "C:\\tmp\\cap.png"] })
+    const winCamPrefixedCased = resolveCaptureCommand("win32", "CameraSource", "Video=USB Cam", "C:\\tmp\\cap.png")
+    assert.deepStrictEqual(winCamPrefixedCased, { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", "Video=USB Cam", "-frames:v", "1", "C:\\tmp\\cap.png"] })
 
     for (const source of ["ScreenSource", "CameraSource"] as const) {
       let thrown: unknown
