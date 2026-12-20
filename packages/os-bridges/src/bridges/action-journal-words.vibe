@@ -1,0 +1,55 @@
+// spec/os/android/deferredDeletion.md, "Story: Keep one winner between Undo and the provider"; spec/os/android/deferredDeletion.md, "An uncertain outcome is dismissed only by its owner and stays on record"
+
+const journalWords: ReadonlyMap<string, string> = new Map([
+  ["reserved", "reserved"],
+  ["applying", "applying"],
+  ["terminal", "terminal"],
+  ["succeeded", "succeeded"],
+  ["failed", "failed"],
+  ["unknown", "unknown"],
+  ["cancelled", "cancelled"],
+  ["acknowledged", "acknowledged"],
+  ["canceled", "cancelled"],
+])
+
+function trimmedJournalWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedJournalWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readJournalWord(value: unknown): string {
+  const trimmed = trimmedJournalWord(value)
+  const folded = foldedJournalWord(trimmed)
+  return journalWords.get(folded) ?? journalWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
+
+function readEntry(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const row: Record<string, unknown> = { ...value }
+  for (const field of ["phase", "status"]) {
+    if (typeof row[field] === "string") row[field] = readJournalWord(row[field])
+  }
+  return row
+}
+
+export function readJournalReplyWords(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = { ...value }
+  if ("entry" in reply) reply.entry = readEntry(reply.entry)
+  if (Array.isArray(reply.entries)) reply.entries = reply.entries.map((entry) => readEntry(entry))
+  return reply
+}
+
+export function readJournalAcknowledgedWords(value: unknown): unknown {
+  return readEntry(value)
+}
