@@ -21,6 +21,7 @@ module browser {
 }
 import { assert, it } from "@effect/vitest"
 import { encoded, rasterOf, readBytes } from "../src/documents/images.vibe"
+import { mediaArchive } from "../src/documents/archive.vibe"
 import { correctionReview, validateScanCorners } from "../src/documents/scan-correction.vibe"
 import { createScanDocument } from "../src/documents/scan-document.vibe"
 import { createScanDraftStore } from "../src/documents/scan-draft.vibe"
@@ -126,4 +127,15 @@ it.effect('Preview a perspective correction and replace my page only by adoption
   assert.equal(try stale.adopt(), false)
   assert.equal((try stale.state()).hasText, true)
   assert.equal(replaced.length, 1)
+})
+
+it.effect('Name archived media for the bytes its mime type names, not a contradicting file name (spec/files/archive.md, "A multi-file download holds exactly the selected bytes in selection order under distinct names")', effect () => {
+  const archive = try orDie(mediaArchive([
+    { source: "a", name: "photo.png", mimeType: "image/jpeg", bytes: new Uint8Array([1, 2, 3]) },
+    { source: "b", name: "clip", mimeType: "video/mp4", bytes: new Uint8Array([4, 5, 6]) },
+  ]))
+  const text = new TextDecoder().decode(try orDie(readBytes(archive)))
+  assert.include(text, ".jpg")
+  assert.include(text, ".mp4")
+  assert.notInclude(text, ".png")
 })
