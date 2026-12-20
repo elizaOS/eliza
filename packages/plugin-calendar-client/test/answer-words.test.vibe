@@ -1,0 +1,123 @@
+// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"
+import { assert, it } from "@effect/vitest"
+import { createCalendarApi, readCalendarWord, readCalendarWords } from "../src/index.vibe"
+
+it("One reader for the words a calendar answer and request carry", async () => {
+  for (const [written, word] of [
+    ["ELIZA", "eliza"],
+    ["GOOGLE", "google"],
+    ["MICROSOFT", "microsoft"],
+    ["Apple Calendar", "apple_calendar"],
+    ["ICS", "ics"],
+    ["DEVICE", "device"],
+    ["OWNER", "owner"],
+    ["AGENT", "agent"],
+    ["CACHE", "cache"],
+    ["SYNCED", "synced"],
+    ["COMPLETE", "complete"],
+    ["PARTIAL", "partial"],
+    ["FRESH", "fresh"],
+    ["ERROR", "error"],
+    ["WRITER", "writer"],
+    ["READER", "reader"],
+    ["CANCELLED", "cancelled"],
+    ["ACCEPTED", "accepted"],
+    ["TENTATIVE", "tentative"],
+    ["DECLINED", "declined"],
+    ["INSTANCE", "instance"],
+    ["THIS-AND-FOLLOWING", "this_and_following"],
+    ["SERIES", "series"],
+    ["OrganizerCancel", "organizer_cancel"],
+    ["DECLINE INVITATION", "decline_invitation"],
+    ["Remove-Private-Copy", "remove_private_copy"],
+    ["SCHEDULE EVENT", "schedule_event"],
+    ["ModifyEvent", "modify_event"],
+    ["CANCEL_EVENT", "cancel_event"],
+    ["Respond Invitation", "respond_invitation"],
+    ["NextEvent", "next_event"],
+  ]) assert.strictEqual(readCalendarWord(written), word)
+  for (const word of ["rainbow", "stale", "unavailable", "busy", "free", "permission-required", ""]) assert.strictEqual(readCalendarWord(word), word)
+  for (const word of ["eliza", "google", "microsoft", "apple_calendar", "ics", "device", "owner", "agent", "cache", "synced", "complete", "partial", "fresh", "error", "writer", "reader", "cancelled", "accepted", "tentative", "declined", "instance", "this_and_following", "series", "organizer_cancel", "decline_invitation", "remove_private_copy", "schedule_event", "modify_event", "cancel_event", "respond_invitation", "next_event"]) assert.strictEqual(readCalendarWord(word), word)
+  assert.strictEqual(readCalendarWord(undefined), "")
+  assert.strictEqual(readCalendarWord(503), "")
+  assert.deepStrictEqual(readCalendarWords({
+    title: "GOOGLE", summary: "OWNER", description: "CANCELLED", location: "SERIES",
+    feed: { source: "SYNCED", state: "PARTIAL" },
+    event: { provider: "Apple Calendar", side: "OWNER", status: "Cancelled", attendees: [{ email: "owner@example.com", responseStatus: "ACCEPTED" }] },
+    sourceHealth: { accessRole: "Writer", status: "FRESH" },
+    receipt: { operation: "SCHEDULE EVENT", source: { provider: "GOOGLE", side: "AGENT" } },
+    request: { recurrenceScope: "THIS-AND-FOLLOWING", cancellationMode: "OrganizerCancel", responseStatus: "TENTATIVE" },
+  }), {
+    title: "GOOGLE", summary: "OWNER", description: "CANCELLED", location: "SERIES",
+    feed: { source: "synced", state: "partial" },
+    event: { provider: "apple_calendar", side: "owner", status: "cancelled", attendees: [{ email: "owner@example.com", responseStatus: "accepted" }] },
+    sourceHealth: { accessRole: "writer", status: "fresh" },
+    receipt: { operation: "schedule_event", source: { provider: "google", side: "agent" } },
+    request: { recurrenceScope: "this_and_following", cancellationMode: "organizer_cancel", responseStatus: "tentative" },
+  })
+
+  const calls: Array<{ readonly path: string; readonly init?: RequestInit }> = []
+  const api = createCalendarApi(async (path, init) => {
+    calls.push({ path, ...(init === undefined ? {} : { init }) })
+    if (path.startsWith("/api/calendar/feed")) return {
+      calendarId: "cal_1", source: "SYNCED", state: "COMPLETE", timeMin: "2026-12-20T00:00:00Z", timeMax: "2026-12-21T00:00:00Z", syncedAt: null,
+      events: [{ id: "ev_1", provider: "GOOGLE", side: "OWNER", title: "CANCELLED", status: "Cancelled",
+        attendees: [{ email: "owner@example.com", responseStatus: "DECLINED" }] }],
+      sources: [{ key: { provider: "Apple Calendar", side: "AGENT" }, summary: "OWNER", accessRole: "Reader", status: "FRESH", syncedAt: null }],
+    }
+    if (path.startsWith("/api/calendar/calendars")) return { calendars: [{ provider: "MICROSOFT", side: "OWNER", summary: "GOOGLE", accessRole: "Writer" }] }
+    if (path.startsWith("/api/calendar/next-context")) return {
+      event: null, readScope: { selection: "NextEvent" }, calendarFeedState: "PARTIAL",
+      calendarSources: [{ accessRole: "Reader", status: "ERROR" }],
+    }
+    if (path.endsWith("/response")) return { confirmed: true }
+    return { event: { id: "ev_1", provider: "GOOGLE", side: "OWNER", title: "SERIES", status: "confirmed" },
+      receipt: { operation: "MODIFY EVENT", source: { provider: "GOOGLE", side: "OWNER" } } }
+  })
+
+  const feed = await api.getCalendarFeed({ side: "OWNER" as never })
+  assert.strictEqual(feed.source, "synced")
+  assert.strictEqual(feed.state, "complete")
+  assert.strictEqual(feed.events[0]?.provider, "google")
+  assert.strictEqual(feed.events[0]?.title, "CANCELLED")
+  assert.strictEqual(feed.events[0]?.status, "cancelled")
+  assert.strictEqual(feed.events[0]?.attendees[0]?.responseStatus, "declined")
+  assert.strictEqual(feed.sources[0]?.key.provider, "apple_calendar")
+  assert.strictEqual(feed.sources[0]?.accessRole, "reader")
+  assert.strictEqual(calls[0]?.path, "/api/calendar/feed?side=owner")
+
+  const calendars = await api.getCalendars({ side: "AGENT" as never })
+  assert.strictEqual(calendars.calendars[0]?.provider, "microsoft")
+  assert.strictEqual(calendars.calendars[0]?.summary, "GOOGLE")
+  assert.strictEqual(calls[1]?.path, "/api/calendar/calendars?side=agent")
+
+  const context = await api.getNextCalendarEventContext()
+  assert.strictEqual(context.readScope.selection, "next_event")
+  assert.strictEqual(context.calendarFeedState, "partial")
+  assert.strictEqual(context.calendarSources[0]?.status, "error")
+
+  const changed = await api.updateCalendarEvent("ev_1", {
+    title: "SERIES", recurrenceScope: "THIS-AND-FOLLOWING" as never,
+    expectedProviderVersion: "v1", idempotencyKey: "key_1",
+  })
+  assert.strictEqual("receipt" in changed ? changed.receipt.operation : "", "modify_event")
+  assert.deepStrictEqual(JSON.parse(String(calls[3]?.init?.body)), {
+    title: "SERIES", recurrenceScope: "this_and_following", expectedProviderVersion: "v1", idempotencyKey: "key_1",
+  })
+
+  await api.deleteCalendarEvent("ev_1", {
+    side: "OWNER" as never, recurrenceScope: "SERIES" as never, cancellationMode: "OrganizerCancel" as never,
+    expectedProviderVersion: "v1", idempotencyKey: "key_2",
+  })
+  assert.isTrue(calls[4]?.path.includes("side=owner"))
+  assert.isTrue(calls[4]?.path.includes("recurrenceScope=series"))
+  assert.isTrue(calls[4]?.path.includes("cancellationMode=organizer_cancel"))
+
+  await api.respondToCalendarEvent("ev_1", {
+    responseStatus: "ACCEPTED" as never, recurrenceScope: "INSTANCE" as never,
+    expectedProviderVersion: "v1", idempotencyKey: "key_3",
+  })
+  assert.deepStrictEqual(JSON.parse(String(calls[5]?.init?.body)), {
+    responseStatus: "accepted", recurrenceScope: "instance", expectedProviderVersion: "v1", idempotencyKey: "key_3",
+  })
+})
