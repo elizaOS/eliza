@@ -4,6 +4,7 @@ import { defineAction, defineProvider, resolveCanonicalOwnerId, type Action, typ
 import { clearFocusBlock, enableFocusBlock, focusStatusProvider, initial, type BlockKind, type FocusBlock } from "../gen/blocker.effect.vibe"
 import { clearFocus, createNativeFocusBackend, enableFocus, FocusBackend, reconcileFocus } from "./focus.vibe"
 import * as From from "./senders.auth.vibe"
+import { readBlockerWord } from "./blocker-words.vibe"
 
 export interface BlockerPluginOptions {
   readonly backend?: FocusBackend.Shape
@@ -31,21 +32,22 @@ function resolveOwnerId(runtime: IAgentRuntime, message: Memory): { readonly own
     return { error: "Only the owner can manage focus blocks." }
   }
   const resolved = canonical !== null && canonical !== "" ? canonical : caller
-  if (resolved === "" || resolved === "device" || resolved === "scheduler") {
+  const resolvedWord = readBlockerWord(resolved)
+  if (resolvedWord === "" || resolvedWord === "device" || resolvedWord === "scheduler") {
     return { error: "An owner identity is required to manage focus blocks." }
   }
   return { ownerId: resolved }
 }
 
 function describeBlock(label: string, block: FocusBlock): string {
-  if (block.phase === "Blocking") {
+  if (readBlockerWord(block.phase) === "Blocking") {
     return `- ${label}: active (${block.targets.join(", ")}, generation ${block.generation})`
   }
-  if (block.phase === "BlockFailed") {
+  if (readBlockerWord(block.phase) === "BlockFailed") {
     return `- ${label}: failed (${block.targets.join(", ")}, generation ${block.generation})`
   }
-  if (block.phase === "ApplyingBlock" || block.phase === "ClearingBlock") {
-    return `- ${label}: ${block.phase} (${block.targets.join(", ")}, generation ${block.generation})`
+  if (readBlockerWord(block.phase) === "ApplyingBlock" || readBlockerWord(block.phase) === "ClearingBlock") {
+    return `- ${label}: ${readBlockerWord(block.phase)} (${block.targets.join(", ")}, generation ${block.generation})`
   }
   return `- ${label}: idle`
 }
@@ -86,15 +88,15 @@ export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
               targets: input.targets,
               deadline,
             })
-            if (applied.phase !== "Blocking") {
+            if (readBlockerWord(applied.phase) !== "Blocking") {
               return refused("The device refused or could not apply the focus block.")
             }
             const receipt = try Effect.orDie(Effect.try({ try: () => enableFocusBlock.receipt("focus.enable", applied), catch: (error) => error }))
             return {
-              text: `Enabled ${applied.blockKind === "WebsiteBlock" ? "website" : "application"} focus block for ${applied.targets.join(", ")} (generation ${applied.generation}).`,
+              text: `Enabled ${readBlockerWord(applied.blockKind) === "WebsiteBlock" ? "website" : "application"} focus block for ${applied.targets.join(", ")} (generation ${applied.generation}).`,
               data: { block: applied },
               filed: [receipt] as const,
-              resourceId: `${applied.blockKind}:${applied.ownerId}:${applied.generation}`,
+              resourceId: `${readBlockerWord(applied.blockKind)}:${applied.ownerId}:${applied.generation}`,
             } satisfies Handled<FiledOn<typeof enableFocusBlock, "Enable">>
           }, env)) catch () => refused("Could not enable the focus block right now.")
         })
@@ -115,19 +117,19 @@ export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
         if ("error" in owner) return Promise.resolve(refused(owner.error))
         return runPromise(effect {
           return (Effect.provide(effect {
-            const requestedGeneration = input.generation.tag === "SomeInt"
+            const requestedGeneration = readBlockerWord(input.generation.tag) === "SomeInt"
               ? input.generation.given
               : (try reconcileFocus(owner.ownerId, input.blockKind)).generation
             const cleared = try clearFocus(From.owner(owner.ownerId), input.blockKind, requestedGeneration, false)
-            if (cleared.phase !== "BlockIdle") {
+            if (readBlockerWord(cleared.phase) !== "BlockIdle") {
               return refused("The device could not clear the active focus block.")
             }
             const receipt = try Effect.orDie(Effect.try({ try: () => clearFocusBlock.receipt("focus.clear", cleared), catch: (error) => error }))
             return {
-              text: `Cleared the ${input.blockKind === "WebsiteBlock" ? "website" : "application"} focus block.`,
+              text: `Cleared the ${readBlockerWord(input.blockKind) === "WebsiteBlock" ? "website" : "application"} focus block.`,
               data: { block: cleared },
               filed: [receipt] as const,
-              resourceId: `${input.blockKind}:${owner.ownerId}:${cleared.generation}`,
+              resourceId: `${readBlockerWord(input.blockKind)}:${owner.ownerId}:${cleared.generation}`,
             } satisfies Handled<FiledOn<typeof clearFocusBlock, "Clear">>
           }, env)) catch () => refused("No matching active focus block could be cleared.")
         })
