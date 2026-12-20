@@ -1,0 +1,10 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { resolveChannelName } from "../src/inbox/deep-links.vibe"
+
+it("names no channel by a blank room or sender name", () => {
+  assert.strictEqual(resolveChannelName("discord", "   ", "Ana"), "Ana (discord)")
+  assert.strictEqual(resolveChannelName("discord", "", "  "), "discord")
+  assert.strictEqual(resolveChannelName("discord", "  release-notes  ", "Ana"), "release-notes")
+  assert.strictEqual(resolveChannelName("discord", undefined, " Ana "), "Ana (discord)")
+})
