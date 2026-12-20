@@ -7,9 +7,9 @@ describe("parseTweetV2ToV1 zero-width poll label", () => {
       { id: "1", text: "ferry or bus?", author_id: "2", attachments: { poll_ids: ["poll-1"] } } as never,
       {
         users: [{ id: "2", username: "ada", name: "Ada Lovelace" }],
-        polls: [{ id: "poll-1", options: [{ position: 1, label: "Fer\u200bry\u2066\u2069\u206a\ufe0f", votes: 3 }, { position: 2, label: "Bus", votes: 1 }] }],
+        polls: [{ id: "poll-1", options: [{ position: 1, label: "Fer\u200bry\u2066\u2069\u206a\ufe0f", votes: 3 }, { position: 2, label: "\u2764\ufe0f Bus \U0001f468\u200d\U0001f4bb", votes: 1 }] }],
       } as never,
     )
-    try Effect.try(() => assert.deepStrictEqual(tweet.poll?.options.map((option) => option.label), ["Ferry", "Bus"]))
+    try Effect.try(() => assert.deepStrictEqual(tweet.poll?.options.map((option) => option.label), ["Ferry\ufe0f", "\u2764\ufe0f Bus \U0001f468\u200d\U0001f4bb"]))
   })
 })
