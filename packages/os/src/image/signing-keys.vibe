@@ -87,8 +87,10 @@ export effect function readSigningJson(file: string, maxBytes: number = 2 * 1024
 export effect function loadKeyManifest(file: string) {
   const document = try readSigningJson(file)
   const decoded = try decodeManifest(document.value)
-  if (!manifestAdmitted(decoded.schemaVersion, decoded.keys.map((key) => ({ name: key.name, kind: keyKind(key) })))) {
-    throw new SigningRefused({ reason: "The consumer key manifest is empty or contains a repeated name or unsupported key size" })
+  const digests = decoded.keys.flatMap((key) => key.certificateSha256 === undefined ? [] : [key.certificateSha256])
+  if (!manifestAdmitted(decoded.schemaVersion, decoded.keys.map((key) => ({ name: key.name, kind: keyKind(key) })))
+      || new Set(digests).size !== digests.length) {
+    throw new SigningRefused({ reason: "The consumer key manifest is empty or contains a repeated name, a repeated certificate, or an unsupported key size" })
   }
   return decoded
 }
