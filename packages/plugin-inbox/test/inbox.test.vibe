@@ -1299,6 +1299,19 @@ it.effect(`Curate emails deterministically with VIP protection and prompt-inject
   const ceoDecision = output.decisions.find((d) => d.candidateId === "c1")
   assert.equal(ceoDecision?.action, "review")
   assert.include(ceoDecision?.blockedActions ?? [], "delete")
+  const spelledOutput = curateEmailCandidates({
+    candidates: messages.map((m) => ({ id: m.id, from: m.senderName, fromEmail: m.senderEmail, subject: m.channelName, snippet: m.snippet, bodyText: m.text })),
+    identityContext: {
+      vipContacts: [{ id: "vip-1", name: "CEO", emails: ["CEO <ceo@company.com>"], vip: true }],
+      protectedSenders: [" Deals@Shop.Test "],
+    },
+  })
+  const spelledCeo = spelledOutput.decisions.find((d) => d.candidateId === "c1")
+  assert.equal(spelledCeo?.identity.kind, "vip")
+  assert.include(spelledCeo?.blockedActions ?? [], "delete")
+  const spelledDeals = spelledOutput.decisions.find((d) => d.candidateId === "c2")
+  assert.equal(spelledDeals?.identity.kind, "protected_sender")
+  assert.include(spelledDeals?.blockedActions ?? [], "delete")
   assert.isAbove(service.curate(messages).decisions.length, 0)
 })
 
