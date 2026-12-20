@@ -181,6 +181,12 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
     const metaRes = try cloud.call(`${driveBase}/files/doc_1`, { headers })
     const rangeRes = try cloud.call(`${driveBase}/files/bin_1/content`, { headers: { ...headers, range: "bytes=0-4" } })
     const rangeBody = rangeRes.body as { readonly partial: boolean; readonly dataBase64: string; readonly totalBytes: number }
+    drive.contentRangeOverride = "bytes 100-50/10"
+    const impossibleRangeRes = try cloud.call(`${driveBase}/files/bin_1/content`, { headers: { ...headers, range: "bytes=0-4" } })
+    drive.contentRangeOverride = undefined
+    drive.files.set("empty_1", { id: "empty_1", name: "Empty.txt", mimeType: "text/plain", headRevisionId: "erev_1", parents: ["root"], trashed: false, starred: false, size: "0" })
+    drive.blobs.set("empty_1", new Uint8Array(0))
+    const emptyRes = try cloud.call(`${driveBase}/files/empty_1/content`, { headers })
 
     drive.abuseFileId = "bin_1"
     const abuseBlocked = try cloud.call(`${driveBase}/files/bin_1/content`, { headers })
@@ -223,6 +229,14 @@ describe("Managed Google Drive (spec/cloud/services/google/drive.md)", () => {
       assert.strictEqual(rangeBody.partial, true)
       assert.strictEqual(fromBase64Text(rangeBody.dataBase64), "hello")
       assert.strictEqual(rangeBody.totalBytes, 11)
+      assert.deepStrictEqual(
+        (({ size, totalBytes, rangeStart, rangeEnd }) => [size, totalBytes, rangeStart, rangeEnd])(impossibleRangeRes.body as { readonly size: number; readonly totalBytes: number; readonly rangeStart: number; readonly rangeEnd: number }),
+        [5, 5, 0, 4],
+      )
+      assert.deepStrictEqual(
+        (({ size, totalBytes, rangeStart, rangeEnd }) => [size, totalBytes, rangeStart, rangeEnd])(emptyRes.body as { readonly size: number; readonly totalBytes: number; readonly rangeStart: number; readonly rangeEnd: number }),
+        [0, 0, 0, -1],
+      )
       assert.strictEqual(abuseBlocked.status, 403)
       assert.strictEqual((abuseBlocked.body as { readonly reason?: string }).reason, "abuse_confirmation_required")
       assert.strictEqual(abuseConfirmed.status, 200)
