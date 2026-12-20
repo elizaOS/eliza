@@ -1,0 +1,14 @@
+// spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"; spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
+
+export const MESSAGE_PERMISSION_GRANTED_WORDS = ["granted"] as const
+export const SMS_NOT_DISPATCHED_WORDS = ["cancelled", "denied"] as const
+export const SMS_PROVIDER_ACCEPTED_WORDS = ["submitted", "sent", "delivered"] as const
+export const MMS_APPLIED_WORDS = ["sent"] as const
+export const MMS_REJECTED_WORDS = ["failed", "denied", "cancelled"] as const
+export const MMS_PROVIDER_ACCEPTED_WORDS = ["submitted", "sent"] as const
+export const SEND_PART_APPLIED_WORDS = ["success"] as const
+export const SEND_PART_REJECTED_WORDS = ["failed"] as const
+
+export function readMessageWord(value: unknown, allowed: readonly string[]): string | undefined {
+  return typeof value === "string" && allowed.includes(value) ? value : undefined
+}
