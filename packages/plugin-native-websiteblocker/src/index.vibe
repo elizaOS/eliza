@@ -11,7 +11,9 @@ import {
   type WebsiteWindow,
 } from "../gen/nativeWebsiteblocker.effect.vibe"
 import type { WebsiteBlockerPlugin } from "./native-contract.vibe"
+import { readWebsiteReply, readWebsiteWord } from "./status-words.vibe"
 
+export * from "./status-words.vibe"
 export type * from "./native-contract.vibe"
 export {
   activeWebsiteWindow,
@@ -142,24 +144,24 @@ function websiteWindow(endsAt: string | null): WebsiteWindow {
 }
 
 export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
-  const status = try nativeReply("ElizaWebsiteBlocker", "getStatus", WebsiteStatusReply, () => port.getStatus())
+  const status = try nativeReply("ElizaWebsiteBlocker", "getStatus", WebsiteStatusReply, () => port.getStatus().then(readWebsiteReply))
   const nowMs = try Clock.currentTimeMillis
   const inForce = activeWebsiteWindow(websiteWindow(status.endsAt), nowMs)
   const active = status.active && inForce
-  const normalizedStatus = status.status === "active" && !active ? "inactive" : status.status
+  const normalizedStatus = readWebsiteWord(status.status, "status") === "active" && !active ? "inactive" : status.status
   return { ...status, active, status: normalizedStatus }
 }
 
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
   const domains = [...new Set(options.domains.map(normalizeDomain))].filter((domain) => domain !== "")
-  const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions())
+  const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions().then(readWebsiteReply))
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000
   if (options.durationMinutes !== undefined && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
     throw new WebsiteBlockSelectionRefused()
   }
   const window: WebsiteWindow = options.durationMinutes === undefined ? { tag: "WebsiteNoExpiry" } : { tag: "WebsiteExpiresAt", deadline: nowMs + delta }
-  if (!mayInstallWebsitePolicy(Engines[permission.engine], permission.status === "granted", domains.length, window, nowMs)) {
+  if (!mayInstallWebsitePolicy(Engines[permission.engine], readWebsiteWord(permission.status, "status") === "granted", domains.length, window, nowMs)) {
     throw new WebsiteBlockSelectionRefused()
   }
   return try nativeReply("ElizaWebsiteBlocker", "startBlock", WebBlockResult, () => port.startBlock({
@@ -179,7 +181,7 @@ export effect function blockWebsite(domain: string, port: WebsiteBlockerPlugin =
   const status = try getStatus(port)
   const nowMs = try Clock.currentTimeMillis
   const window = websiteWindow(status.endsAt)
-  const mode: WebsiteMode = status.matchMode === "subdomain" ? "IncludeSubdomains" : "ExactDomain"
+  const mode: WebsiteMode = readWebsiteWord(status.matchMode, "matchMode") === "subdomain" ? "IncludeSubdomains" : "ExactDomain"
   const allowed = status.allowedWebsites.some((rule) => matchesDomain(domain, rule, mode))
   let relationship: DomainRelation = "DomainUnrelated"
   for (const rule of status.blockedWebsites) {
