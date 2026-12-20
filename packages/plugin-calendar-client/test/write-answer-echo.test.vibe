@@ -1,0 +1,57 @@
+// spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars"
+import { assert, it } from "@effect/vitest"
+import type { CloudLinkReply, CloudLinkRequest } from "@elizaos/agent"
+import { cloudCalendar, type CalendarEventFields, type ManagedCalendarTarget } from "../src/index.vibe"
+
+const api = "/api/v1/eliza/google"
+const grant = "0f6c2a5e-8b1d-4c3a-9e7f-2a4b6c8d0e1f"
+const target: ManagedCalendarTarget = { grantId: grant, calendarId: "work", googleAccountId: "subject-1", recurrenceLines: true, privateCreate: true }
+const fields: CalendarEventFields = {
+  title: "Standup", description: "Daily", location: "Room 1",
+  startAt: "2026-11-23T17:00:00.000Z", endAt: "2026-11-23T17:30:00.000Z", isAllDay: false, timeZone: "UTC",
+}
+
+const answered = (body: unknown, status = 200): CloudLinkReply => ({ kind: "answered", status, body })
+const card = (externalId: string, patch: Record<string, unknown> = {}) => ({
+  externalId, calendarId: "work", title: fields.title, description: fields.description, location: fields.location, status: "confirmed",
+  startAt: fields.startAt, endAt: fields.endAt, isAllDay: false, timezone: "UTC",
+  htmlLink: null, conferenceLink: null, etag: "\"2\"", seriesId: null, organizer: null, attendees: [], metadata: {}, ...patch,
+})
+
+it.effect(`Confirm a managed write only when its answer names the asked event and change (spec/calendar/actions.md, "The managed Google calendar is read and changed as one of the active account's calendars")`, effect () => {
+  const mode: { write: CloudLinkReply } = { write: answered({ event: card("made1") }, 201) }
+  const link = {
+    request: (request: CloudLinkRequest) => runPromise(effect {
+      if (request.path === `${api}/accounts`) {
+        return answered([{ provider: "google", side: "owner", connected: true, connectionId: grant, grantedCapabilities: ["google.calendar.read"] }])
+      }
+      if (request.path.startsWith(`${api}/calendar/calendars?`)) {
+        return answered([{ calendarId: "work", accountId: "subject-1", accountEmail: "owner@example.com", label: "work", accessRole: "owner", read: true, write: true, recurrenceLines: true, privateCreate: true }])
+      }
+      return mode.write
+    }),
+  }
+  const client = cloudCalendar(link)
+  try client.sources()
+  const unconfirmedCode = (failure: { readonly _tag: string; readonly failure?: { readonly code: string } }) =>
+    failure._tag === "CalendarWriteUnconfirmed" ? failure.failure?.code : failure._tag
+
+  const created = try client.create(target, fields, null, "key-create", "agent")
+  assert.equal(created.externalId, "made1")
+
+  mode.write = answered({ event: card("made2", { title: "Other" }) }, 201)
+  assert.equal(try map(Effect.flip(client.create(target, fields, null, "key-create-2", "agent")), unconfirmedCode), "CALENDAR_MANAGED_RESULT_INVALID")
+
+  mode.write = answered({ event: card("e1", { startAt: "2026-11-23T09:00:00-08:00", endAt: "2026-11-23T09:30:00-08:00" }) })
+  const changed = try client.change(target, "e1", "\"1\"", fields, "agent")
+  assert.equal(changed.externalId, "e1")
+
+  mode.write = answered({ event: card("e9") })
+  assert.equal(try map(Effect.flip(client.change(target, "e1", "\"1\"", fields, "agent")), unconfirmedCode), "CALENDAR_MANAGED_RESULT_INVALID")
+
+  mode.write = answered({ event: card("e1", { title: "Stale title" }) })
+  assert.equal(try map(Effect.flip(client.change(target, "e1", "\"1\"", fields, "agent")), unconfirmedCode), "CALENDAR_MANAGED_RESULT_INVALID")
+
+  mode.write = answered({ event: card("e1", { startAt: "2026-11-23T19:00:00.000Z", endAt: "2026-11-23T19:30:00.000Z" }) })
+  assert.equal(try map(Effect.flip(client.change(target, "e1", "\"1\"", fields, "agent")), unconfirmedCode), "CALENDAR_MANAGED_RESULT_INVALID")
+})
