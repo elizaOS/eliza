@@ -92,19 +92,20 @@ export effect function receiveLocationWatchEvent(input: unknown) {
 }
 
 export effect function readCurrentDeviceLocation(client: LocationClient, options?: LocationOptions) {
-  const reading = try tryPromise(() => client.getCurrentPosition(options))
+  const maxAgeMs = options?.maxAge ?? 0
+  const requestOptions = options === undefined ? undefined : { ...options }
+  const reading = try tryPromise(() => client.getCurrentPosition(requestOptions))
   if (reading.kind !== "fix") return reading
   const permission = try tryPromise(() => client.checkPermissions())
   const grant = toSpecGrant(accessOf(permission))
   const nowMs = try Clock.currentTimeMillis
-  const maxAgeMs = options?.maxAge ?? 0
   const fix = toSpecFix(reading.coords, reading.source === "cached")
   if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
       !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
       !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) {
     throw new NativeLocationRejected()
   }
-  return { ...reading, precise: reading.precise && grant === "PreciseLocation" }
+  return { ...reading, coords: { ...reading.coords }, precise: reading.precise && grant === "PreciseLocation" }
 }
 
 export effect function watchDeviceLocation(
@@ -119,9 +120,10 @@ export effect function watchDeviceLocation(
   }
   const watch = try Machine
   const maxAgeMs = options?.maxAge ?? 0
+  const requestOptions = options === undefined ? undefined : { ...options }
   const started = try acquireRelease(
     effect {
-      const registered = try tryPromise(() => client.watchPosition(options))
+      const registered = try tryPromise(() => client.watchPosition(requestOptions))
       const state = registerLocationWatch(registered.watchId, grant) catch effect (error) => {
         tryPromise(() => client.clearWatch({ watchId: registered.watchId })) catch () => undefined
         throw error
@@ -143,7 +145,7 @@ export effect function watchDeviceLocation(
       if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
           !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
           !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) return
-      onFix(update, current)
+      onFix({ ...update, coords: { ...update.coords } }, current)
     }))),
     (handle) => effect {
       tryPromise(() => handle.remove()) catch () => undefined
