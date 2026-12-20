@@ -1,0 +1,21 @@
+import { assert, describe, it } from "@effect/vitest"
+import { htmlToReadableText, parseKeylessSearchResponse } from "../src/actions/web-ops.vibe"
+
+describe("coding tools web search response and page title", () => {
+  it.effect("reads a search response past its byte-order mark", effect () => {
+    const body = "\uFEFF" + JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "found it" }] } })
+    const parsed = parseKeylessSearchResponse(body, "application/json")
+    try Effect.try(() => assert.deepStrictEqual(parsed, { kind: "ok", text: "found it" }))
+  })
+
+  it.effect("ends a search stream at a padded done frame", effect () => {
+    const frame = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "found it" }] } })
+    const parsed = parseKeylessSearchResponse(`data: ${frame}\n\ndata: [DONE] \n\n`, "text/event-stream")
+    try Effect.try(() => assert.deepStrictEqual(parsed, { kind: "ok", text: "found it" }))
+  })
+
+  it.effect("titles readable text by the page title, not an svg label", effect () => {
+    const text = htmlToReadableText("<html><head><title>Real <b>Title</b></title></head><body><svg><title>Icon label</title></svg><p>Body text</p></body></html>")
+    try Effect.try(() => assert.strictEqual(text, "Real Title\n\nBody text"))
+  })
+})
