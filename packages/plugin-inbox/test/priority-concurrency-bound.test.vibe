@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPriorityConcurrency } from "../src/inbox/priority-scoring.vibe"
+
+it("boundedPriorityConcurrency reads a NaN concurrency as the default instead of NaN workers", () => {
+  assert.strictEqual(boundedPriorityConcurrency(Number.NaN), 4)
+  assert.strictEqual(boundedPriorityConcurrency(undefined), 4)
+  assert.strictEqual(boundedPriorityConcurrency(99), 8)
+  assert.strictEqual(boundedPriorityConcurrency(0), 1)
+})

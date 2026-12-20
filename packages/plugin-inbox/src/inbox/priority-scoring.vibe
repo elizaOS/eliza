@@ -29,7 +29,13 @@ export interface ScoreInboxMessagesOptions {
 }
 
 const BATCH_SIZE = 10
+
 const DEFAULT_CONCURRENCY = 4
+
+export function boundedPriorityConcurrency(value: number | undefined): number {
+  const requested = value === undefined || Number.isNaN(value) ? DEFAULT_CONCURRENCY : value
+  return Math.max(1, Math.min(8, Math.floor(requested)))
+}
 const CACHE_MAX_ENTRIES = 5_000
 const VALID_CATEGORIES = new Set<PriorityCategory>(["important", "planning", "casual"])
 
@@ -161,7 +167,7 @@ export effect function scoreInboxMessages(
   for (let i = 0; i < uncached.length; i += BATCH_SIZE) {
     batches.push(uncached.slice(i, i + BATCH_SIZE))
   }
-  const concurrency = Math.max(1, Math.min(8, Math.floor(opts.concurrency ?? DEFAULT_CONCURRENCY)))
+  const concurrency = boundedPriorityConcurrency(opts.concurrency)
   const scoredBatches = try Effect.forEach(batches, (batch) => scoreBatch(runtime, batch, modelId, opts), { concurrency })
   for (const map of scoredBatches) {
     for (const [id, score] of map) results.set(id, score)
