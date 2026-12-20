@@ -34,13 +34,19 @@ export function inboxAccessLabels(labels: readonly string[]): string[] {
   }))]
 }
 
+// Grants carrying a visible label, counted before deduplication: two grants
+// sharing one label are both labelled even though they list once.
+export function inboxAccessVisibleLabelCount(labels: readonly string[]): number {
+  return labels.filter((label) => inboxAccessText(label) !== undefined).length
+}
+
 // The multi-account guidance keys on the grant count, not on how many labels
 // render visibly: two grants whose labels are all blank still tell the owner
 // several accounts are connected and that account can pick one.
-export function inboxAccessAccountsNote(grantCount: number, accounts: readonly string[]): string | undefined {
+export function inboxAccessAccountsNote(grantCount: number, accounts: readonly string[], visibleLabelCount: number = accounts.length): string | undefined {
   if (grantCount <= 1) return undefined
-  if (accounts.length > 1) return `Connected Gmail accounts: ${accounts.join(", ")}. Pass account to read one mailbox, or omit it to read across all connected accounts.`
-  if (accounts.length === 1) return `${grantCount} Gmail accounts are connected; one is listed under a visible label: ${accounts[0]}. The other ${grantCount === 2 ? "grant is" : "grants are"} unlabelled. Pass account to read one mailbox, or omit it to read across all connected accounts.`
+  if (visibleLabelCount > 1) return `Connected Gmail accounts: ${accounts.join(", ")}. Pass account to read one mailbox, or omit it to read across all connected accounts.`
+  if (visibleLabelCount === 1) return `${grantCount} Gmail accounts are connected; one is listed under a visible label: ${accounts[0]}. The other ${grantCount === 2 ? "grant is" : "grants are"} unlabelled. Pass account to read one mailbox, or omit it to read across all connected accounts.`
   return `${grantCount} Gmail accounts are connected, but none is listed under a visible label. Pass account to read one mailbox, or omit it to read across all connected accounts.`
 }
 
@@ -57,8 +63,9 @@ export effect function inboxAccess(runtime: IAgentRuntime): ProviderResult!! {
   if (client === undefined) return { text: "Gmail is available only when this agent uses the cloud.", values: { gmailTier: "none" } }
   const access = observeReadableGrants(client) catch () => null
   if (access === null) return { text: "Gmail access could not be checked right now.", values: { gmailTier: "unknown" } }
-  const accounts = inboxAccessLabels(access.grants.map((grant) => grant.label))
-  const note = inboxAccessAccountsNote(access.grants.length, accounts)
+  const labels = access.grants.map((grant) => grant.label)
+  const accounts = inboxAccessLabels(labels)
+  const note = inboxAccessAccountsNote(access.grants.length, accounts, inboxAccessVisibleLabelCount(labels))
   if (note === undefined) {
     return {
       text: tierText[access.tier],
