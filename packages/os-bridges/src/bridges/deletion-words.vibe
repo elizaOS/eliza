@@ -1,0 +1,76 @@
+// spec/os/android/deletionWindow.md, "Story: Undo a reviewed deletion before it is sent"; spec/os/android/deferredDeletion.md, "Story: Keep one winner between Undo and the provider"; spec/os/android/deferredDeletion.md, "Undo a deleted message, conversation, voicemail or contact"
+
+const deletionWords: ReadonlyMap<string, string> = new Map([
+  ["calendar", "calendar"],
+  ["reminder", "reminder"],
+  ["message", "message"],
+  ["thread", "thread"],
+  ["voicemail", "voicemail"],
+  ["contact", "contact"],
+  ["queued", "queued"],
+  ["paused", "paused"],
+  ["dispatching", "dispatching"],
+  ["undone", "undone"],
+  ["deleted", "deleted"],
+  ["conflict", "conflict"],
+  ["unknown", "unknown"],
+  ["open", "open"],
+  ["expired", "expired"],
+  ["clock_changed", "clock-changed"],
+  ["owner_changed", "owner-changed"],
+  ["owner_unavailable", "owner-unavailable"],
+  ["permission_required", "permission-required"],
+  ["event", "event"],
+  ["stale", "stale"],
+  ["unavailable", "unavailable"],
+  ["not_staged", "not-staged"],
+])
+
+function trimmedDeletionWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedDeletionWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readDeletionWord(value: unknown): string {
+  const trimmed = trimmedDeletionWord(value)
+  return deletionWords.get(foldedDeletionWord(trimmed)) ?? trimmed
+}
+
+function readFields(value: unknown, fields: readonly string[]): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const row: Record<string, unknown> = { ...value }
+  for (const field of fields) {
+    if (typeof row[field] === "string") row[field] = readDeletionWord(row[field])
+  }
+  return row
+}
+
+function readRows(value: unknown, fields: readonly string[]): unknown {
+  return Array.isArray(value) ? value.map((row) => readFields(row, fields)) : value
+}
+
+export function readDeletionPendingWords(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = { ...value }
+  reply.pending = readRows(reply.pending, ["kind", "phase", "window", "blocked"])
+  reply.deletedNoteOrigins = readRows(reply.deletedNoteOrigins, ["kind"])
+  return reply
+}
+
+export function readDeletionReceiptWords(value: unknown): unknown {
+  return readFields(value, ["phase"])
+}
+
+export function readDeletionStagedWords(value: unknown): unknown {
+  return readFields(value, ["kind"])
+}
