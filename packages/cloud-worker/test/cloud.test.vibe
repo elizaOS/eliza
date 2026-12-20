@@ -2624,6 +2624,7 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
       return await pending
     })
     const together = try.all [coldTile("cold-1"), coldTile("cold-2"), coldTile("cold-3")]
+    const coldRows = try sql(cold, "SELECT status, count(*)::int AS n FROM maps_requests GROUP BY status ORDER BY status", [])
 
     try check(() => assert.deepStrictEqual(
       {
@@ -2640,7 +2641,7 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
         rollback: [rolledBack.status, callsAfterRollback - callsBeforeRollback, Number(holdsAfterRollback[0]?.n), retried.status, maps.count("geocode") - callsAfterRollback, Number(retriedUsage[0]?.n), Number(retriedUsage[0]?.charged)],
         usage: usage.map((row) => [row.operation, row.status, row.unkept, Number(row.quote), Number(row.charged), row.outcome]),
         off: [offCapabilities.status, offCapabilities.body, offGeocode.status, errorOf(offGeocode)],
-        cold: [abandoned, together.map((answer) => answer.status), coldMaps.count("createSession")]
+        cold: [abandoned, together.map((answer) => answer.status), coldMaps.count("createSession"), coldRows.map((row) => [row.status, Number(row.n)])]
       },
       {
         lost: [503, "provider_unavailable"],
@@ -2666,7 +2667,7 @@ describe("WP7 Maps (spec/cloud/services/maps.md)", () => {
           ["reverse", "answered", false, 37_000, 37_000, "known"]
         ],
         off: [200, { available: false }, 404, "capability_unavailable"],
-        cold: ["cancelled", [200, 200, 200], 1]
+        cold: ["cancelled", [200, 200, 200], 1, [["answered", 3], ["lost", 1]]]
       }
     ))
   }), 60_000)

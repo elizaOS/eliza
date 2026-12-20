@@ -297,15 +297,21 @@ effect function metered(context: RouteContext, entered: Entered, call: Call): Ti
   }
   const ticket = opened.ticket
   const dispatchedAt = try Clock.currentTimeMillis
-  const reply = try call.run
-  const now = try Clock.currentTimeMillis
-  const outcome = outcomeOf(reply)
-  const keep: KeptAnswer | undefined = !keepsAnswer(call.op, outcome) ? undefined
-    : reply.kind === "refused" ? { kind: "refused", code: reply.code }
-    : reply.kind === "answered" && reply.value.kind === "json" ? { kind: "answered", body: reply.value.body }
-    : undefined
-  try settleAndRecord(ticket.key, try chargeFor(call, reply, quote, ticket.key), statusOf(outcome), keep, now, !ticket.hold.sponsored)
-  return { answer: try answerOf(reply, now), phases: phasesOf(context, entered, dispatchedAt, now) }
+  const work = effect {
+    const reply = try call.run
+    const now = try Clock.currentTimeMillis
+    const outcome = outcomeOf(reply)
+    const keep: KeptAnswer | undefined = !keepsAnswer(call.op, outcome) ? undefined
+      : reply.kind === "refused" ? { kind: "refused", code: reply.code }
+      : reply.kind === "answered" && reply.value.kind === "json" ? { kind: "answered", body: reply.value.body }
+      : undefined
+    try settleAndRecord(ticket.key, try chargeFor(call, reply, quote, ticket.key), statusOf(outcome), keep, now, !ticket.hold.sponsored)
+    return { answer: try answerOf(reply, now), phases: phasesOf(context, entered, dispatchedAt, now) }
+  }
+  return try Effect.onInterrupt(work, () => Effect.ignore(effect {
+    const now = try Clock.currentTimeMillis
+    try settleAndRecord(ticket.key, { kind: "unknown" }, "lost", undefined, now, !ticket.hold.sponsored)
+  }))
 }
 
 effect function capabilities(context: RouteContext): HttpServerResponse.HttpServerResponse!Refused!(Store | Deployment) {
