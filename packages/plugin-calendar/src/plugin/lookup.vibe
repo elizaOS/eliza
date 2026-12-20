@@ -27,14 +27,32 @@ function fieldsOf(event: CalendarEvent): readonly string[] {
 }
 
 function askedWords(query: string, norm: (s: string) => string): readonly string[] {
-  const all = words(query, norm)
+  const all = [...new Set(words(query, norm))]
   const meaningful = all.filter((word) => !unasked.has(word))
   return meaningful.length > 0 ? meaningful : all
 }
 
+const wordChar = /[\p{L}\p{N}'’]/u
+
+function wholePhraseIn(field: string, whole: string, norm: (s: string) => string): boolean {
+  if (whole === "") return false
+  const text = norm(field)
+  if (denseScript.test(whole)) return text.includes(whole)
+  let at = text.indexOf(whole)
+  while (at !== -1) {
+    const before = at === 0 ? "" : [...text.slice(0, at)].at(-1) ?? ""
+    const rest = text.slice(at + whole.length)
+    const after = [...rest].at(0) ?? ""
+    const possessive = (rest.startsWith("'s") || rest.startsWith("’s")) && !wordChar.test([...rest.slice(2)].at(0) ?? "")
+    if (!wordChar.test(before) && (possessive || !wordChar.test(after))) return true
+    at = text.indexOf(whole, at + 1)
+  }
+  return false
+}
+
 function coverage(event: CalendarEvent, asked: readonly string[], whole: string, norm: (s: string) => string): { readonly found: number; readonly titleFound: number } {
   const every = Math.max(asked.length, 1)
-  const wholeIn = (field: string) => whole !== "" && norm(field).includes(whole)
+  const wholeIn = (field: string) => wholePhraseIn(field, whole, norm)
   if (wholeIn(event.title)) return { found: every, titleFound: every }
   const fields = fieldsOf(event)
   return {
