@@ -58,12 +58,14 @@ internal class DnsForwarder(
                         socket.soTimeout = 200
                         socket.connect(InetSocketAddress(server, 53))
                         socket.send(DatagramPacket(payload, payload.size))
-                        val packet = DatagramPacket(ByteArray(4_096), 4_096)
+                        val packet = DatagramPacket(ByteArray(65_535), 65_535)
                         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
                         while (!closed.get()) {
                             try {
                                 socket.receive(packet)
-                                return packet.data.copyOf(packet.length)
+                                val response = packet.data.copyOf(packet.length)
+                                if (isMatchingResponse(payload, response)) return response
+                                if (System.nanoTime() >= deadline) throw SocketTimeoutException()
                             } catch (error: SocketTimeoutException) {
                                 if (System.nanoTime() >= deadline) throw error
                             }
@@ -78,6 +80,12 @@ internal class DnsForwarder(
             }
         }
         return null
+    }
+
+    private fun isMatchingResponse(query: ByteArray, response: ByteArray): Boolean {
+        if (query.size < 12 || response.size < 12) return false
+        if (response[0] != query[0] || response[1] != query[1]) return false
+        return (response[2].toInt() and 0x80) != 0
     }
 
     override fun close() {
