@@ -1,0 +1,76 @@
+// spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking"
+
+const websiteWords: ReadonlyMap<string, string> = new Map([
+  ["active", "active"],
+  ["inactive", "inactive"],
+  ["unavailable", "unavailable"],
+  ["hosts_file", "hosts-file"],
+  ["hostsfile", "hosts-file"],
+  ["vpn_dns", "vpn-dns"],
+  ["vpndns", "vpn-dns"],
+  ["network_extension", "network-extension"],
+  ["networkextension", "network-extension"],
+  ["granted", "granted"],
+  ["denied", "denied"],
+  ["not_determined", "not-determined"],
+  ["notdetermined", "not-determined"],
+  ["not_applicable", "not-applicable"],
+  ["notapplicable", "not-applicable"],
+  ["exact", "exact"],
+  ["subdomain", "subdomain"],
+  ["osascript", "osascript"],
+  ["pkexec", "pkexec"],
+  ["powershell_runas", "powershell-runas"],
+  ["powershellrunas", "powershell-runas"],
+  ["vpn_consent", "vpn-consent"],
+  ["vpnconsent", "vpn-consent"],
+  ["vpn", "vpn"],
+  ["runtime", "runtime"],
+])
+
+function trimmedWebsiteWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedWebsiteWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readWebsiteWord(value: unknown, field?: string): string {
+  const trimmed = trimmedWebsiteWord(value)
+  const folded = foldedWebsiteWord(trimmed)
+  const squashed = folded.replace(/_/gu, "")
+  // "content-blocker" (engine) and "contentBlocker" (settings target), and
+  // "system-settings" (elevation method) and "systemSettings" (settings
+  // target), fold to the same key, so a respelling is read by its field and
+  // either exact spelling is kept exactly as written.
+  if (squashed === "contentblocker") {
+    if (trimmed === "content-blocker" || trimmed === "contentBlocker") return trimmed
+    return field === "settingsTarget" ? "contentBlocker" : "content-blocker"
+  }
+  if (squashed === "systemsettings") {
+    if (trimmed === "system-settings" || trimmed === "systemSettings") return trimmed
+    return field === "elevationPromptMethod" ? "system-settings" : "systemSettings"
+  }
+  return websiteWords.get(folded) ?? websiteWords.get(squashed) ?? trimmed
+}
+
+const websiteWordFields = ["status", "engine", "permissionStatus", "matchMode", "elevationPromptMethod", "settingsTarget"] as const
+
+export function readWebsiteReply(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = { ...(value as Record<string, unknown>) }
+  for (const field of websiteWordFields) {
+    if (typeof reply[field] === "string") {
+      Object.defineProperty(reply, field, { value: readWebsiteWord(reply[field], field), enumerable: true, writable: true, configurable: true })
+    }
+  }
+  return reply
+}
