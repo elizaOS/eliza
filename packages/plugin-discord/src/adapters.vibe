@@ -36,6 +36,7 @@ import {
   DISCORD_USER_ACCOUNT_SCRAPER_SERVICE_TYPE,
   isValidSnowflake,
   lookupRuntimeServices,
+  normalizeSnowflake,
   type DiscordHttpRoute,
   type DiscordRouteRequest,
   type DiscordRouteResponse,
@@ -313,12 +314,16 @@ export class DiscordLocalService extends Service {
   }
 
   async listChannels(guildId: string): Promise<Array<{ readonly id: string; readonly name: string; readonly type: string }>> {
-    if (!isValidSnowflake(guildId)) return []
-    return [...(this.channelsByGuild.get(guildId) ?? [])]
+    const normalized = normalizeSnowflake(guildId)
+    if (normalized === undefined) return []
+    return [...(this.channelsByGuild.get(normalized) ?? [])]
   }
 
   async subscribeChannelMessages(channelIds: readonly string[]): Promise<string[]> {
-    const valid = Array.from(new Set(channelIds.filter(isValidSnowflake)))
+    const valid = Array.from(new Set(channelIds.flatMap((id) => {
+      const normalized = normalizeSnowflake(id)
+      return normalized === undefined ? [] : [normalized]
+    })))
     this.subscribedChannels = valid
     return [...valid]
   }
@@ -404,8 +409,8 @@ export const discordDataRoutes: readonly DiscordHttpRoute[] = [
     sendJson(res, 200, { guilds: await local.listGuilds() })
   }),
   localRoute("GET", "/api/discord/channels", async (req, res, local) => {
-    const guildId = req.query?.guildId ?? ""
-    if (!isValidSnowflake(guildId)) {
+    const guildId = normalizeSnowflake(req.query?.guildId ?? "")
+    if (guildId === undefined) {
       sendJson(res, 400, { error: "guildId must be a valid Discord snowflake." })
       return
     }

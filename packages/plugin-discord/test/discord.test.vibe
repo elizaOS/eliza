@@ -1247,4 +1247,24 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
     })
   })
+  it.effect("Stores padded Discord snowflakes under their trimmed value (spec/discord/index.md, \"Story: Route Discord messages and commands through the account that received them\")", () => effect {
+    const tmp = try Effect.try(() => createTempPath("discord-padded-snowflake-"))
+    const registry = new DmChannelRegistry(`${tmp.dir}/dm.json`)
+    registry.record(" 123456789012345678 ", " 222222222222222222 ", 1000)
+    const local = new DiscordLocalService()
+    local.seedInventory(
+      [{ id: "111111111111111111", name: "Guild" }],
+      { "111111111111111111": [{ id: "333333333333333333", name: "general", type: "text" }] },
+    )
+    const channels = try promise(() => local.listChannels(" 111111111111111111 "))
+    const subscribed = try promise(() => local.subscribeChannelMessages([" 333333333333333333 ", "333333333333333333"]))
+    try Effect.try(() => {
+      assert.strictEqual(registry.get("123456789012345678")?.userId, "222222222222222222")
+      assert.strictEqual(registry.get(" 123456789012345678 ")?.channelId, "123456789012345678")
+      assert.deepStrictEqual(channels.map((channel) => channel.id), ["333333333333333333"])
+      assert.deepStrictEqual(subscribed, ["333333333333333333"])
+      tmp.cleanup()
+    })
+  })
+
 })
