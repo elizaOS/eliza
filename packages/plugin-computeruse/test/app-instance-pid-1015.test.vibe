@@ -1,0 +1,16 @@
+// spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"
+import { assert, it } from "@effect/vitest"
+import { joinAppsAndWindows } from "../src/scene.vibe"
+
+it("keeps windows from two instances of one app under their own pids", () => {
+  const apps = joinAppsAndWindows([], [
+    { id: "w1", title: "a.ts", app: "Editor", pid: 11 },
+    { id: "w2", title: "b.ts", app: "Editor", pid: 22 },
+    { id: "w3", title: "c.ts", app: "editor" },
+  ])
+  assert.strictEqual(apps.length, 2)
+  assert.strictEqual(apps[0]?.pid, 11)
+  assert.deepStrictEqual(apps[0]?.windows.map((w) => w.id), ["w1", "w3"])
+  assert.strictEqual(apps[1]?.pid, 22)
+  assert.deepStrictEqual(apps[1]?.windows.map((w) => w.id), ["w2"])
+})
