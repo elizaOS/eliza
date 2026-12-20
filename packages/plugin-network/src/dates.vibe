@@ -18,8 +18,12 @@ export function isoEpochDay(value: string | undefined): number {
   if (value === undefined || value === "") return absentDay
   const match = /^(\d{4}-\d{2}-\d{2})(?:T.*)?$/u.exec(value)
   if (match === null || typeof parseIsoInstant(`${match[1]}T00:00:00Z`) !== "object") return -2
-  const parsed = Date.parse(value)
-  return Number.isFinite(parsed) ? Math.floor(parsed / dayMs) : -2
+  if (!Number.isFinite(Date.parse(value))) return -2
+  const [year, month, day] = match[1].split("-").map(Number)
+  const stated = new Date(0)
+  stated.setUTCFullYear(year ?? 0, (month ?? 1) - 1, day ?? 1)
+  stated.setUTCHours(0, 0, 0, 0)
+  return Math.floor(stated.getTime() / dayMs)
 }
 
 function monthOf(named: string | undefined): NetworkDayMonth {
