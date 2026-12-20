@@ -1,0 +1,13 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import { indexEntries } from "../src/catalog/loader.vibe"
+
+const entry = (id: string, name: string) =>
+  ({ id, kind: "plugin", name, render: { group: "tools" } }) as never
+
+it("refuses to index two entries under one id instead of shadowing the first", () => {
+  assert.throws(() => indexEntries([entry("alpha", "Alpha"), entry("alpha", "Alpha Again")]))
+  const registry = indexEntries([entry("alpha", "Alpha"), entry("beta", "Beta")])
+  assert.strictEqual(registry.byId.size, 2)
+  assert.strictEqual(registry.all.length, 2)
+})
