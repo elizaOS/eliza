@@ -693,6 +693,29 @@ it.effect(`A failed Drive step after creation requires checking before retry (sp
   }
 })
 
+it.effect(`Drive doc creation and comment anchors keep the exact text given (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
+  const server = createFakeDriveServer()
+  const cloud = new FakeCloudLinkService(server.handler, true)
+  const runtime = try createDriveRuntime("drive-exact-text", cloud)
+  const message = ownerMessage("drive-exact-text")
+  const initialText = "  indented first line\n\n"
+  const created = try promise(() => approvedWrite(runtime, message, driveEditAction, {
+    action: "create_doc", title: "Exact", initialText,
+  }))
+  assert.isTrue(created?.success)
+  const insert = server.state.calls.find(call => call.path.includes("/docs/created_1/batch-update"))
+  assert.isDefined(insert)
+  assert.include(JSON.stringify(insert?.body), JSON.stringify(initialText))
+  const quotedText = " Ship Alpha "
+  const commented = try promise(() => approvedWrite(runtime, message, driveEditAction, {
+    action: "add_comment", fileId: "file_1", content: "Looks good", quotedText,
+  }))
+  assert.isTrue(commented?.success)
+  const comment = server.state.calls.find(call => call.method === "POST" && call.path.includes("/files/file_1/comments"))
+  assert.isDefined(comment)
+  assert.include(JSON.stringify(comment?.body), JSON.stringify(quotedText))
+})
+
 it.effect(`A lost first Drive reply can conceal a saved file or a sharing notification (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
   for (const scenario of ["lost", "malformed", "server", "share", "preflight", "denied", "limited"]) {
     const server = createFakeDriveServer()

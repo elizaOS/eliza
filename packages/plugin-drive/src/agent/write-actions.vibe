@@ -20,6 +20,7 @@ import {
 type DriveOutcome = Handled<readonly []> | Refused | Asked
 
 const givenText = (value: MaybeText): string | undefined => (value.tag === "SomeText" ? value.given.trim() || undefined : undefined)
+const givenExactText = (value: MaybeText): string | undefined => (value.tag === "SomeText" && value.given !== "" ? value.given : undefined)
 const givenTexts = (value: MaybeTexts): readonly string[] | undefined => (value.tag === "SomeTexts" ? value.given : undefined)
 const givenFlag = (value: MaybeFlag): boolean | undefined => (value.tag === "SomeFlag" ? value.given : undefined)
 
@@ -234,7 +235,7 @@ export const driveEditAction = defineAction(driveEdit, {
       const folderId = givenText(asked.folderId)
       if (folderId !== undefined && !isValidDriveId(folderId)) return invalidIdRefusal("folderId")
       if (asked.title.trim() === "") return { refused: "title must not be empty." }
-      const initialText = givenText(asked.initialText)
+      const initialText = givenExactText(asked.initialText)
       const gate = await gateDriveWrite(tools, "OpMake", asked, {
         operation: "create_doc", highRisk: false, targetLabel: asked.title.trim(), summary: `Create Google Doc "${sanitizeDriveLabel(asked.title)}"`,
         details: { title: asked.title, ...(folderId ? { folderId } : {}) },
@@ -357,7 +358,7 @@ export const driveEditAction = defineAction(driveEdit, {
     AddComment: async (asked, tools): Promise<DriveOutcome> => {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
       if (asked.content.trim() === "") return { refused: "Comment content must not be empty." }
-      const quoted = givenText(asked.quotedText)
+      const quoted = givenExactText(asked.quotedText)
       const gate = await gateDriveWrite(tools, "OpChange", asked, {
         operation: "add_comment", highRisk: false, fileId: asked.fileId, summary: `Add comment on file ${asked.fileId}`,
       }, asked.fileId)
