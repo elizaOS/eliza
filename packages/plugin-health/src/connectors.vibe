@@ -557,8 +557,26 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
     addScreenEvents: appendScreenEvents,
     ingest: (ownerId, provider, payload) => effect {
       const batch = try decodeHealthConnectorPayload(ownerId, provider, payload)
-      const ingestedObservations = try appendObservations(ownerId, batch.observations)
-      const ingestedScreenEvents = try appendScreenEvents(ownerId, batch.screenEvents)
+      const { ingestedObservations, ingestedScreenEvents } = try serialize(effect {
+        const existingObservations = ownerId === "" ? [] : try readObservations(ownerId)
+        const existingScreenEvents = ownerId === "" ? [] : try readScreenEvents(ownerId)
+        const mergedObservations = deduplicateObservations([...existingObservations, ...batch.observations])
+        const mergedScreenEvents = deduplicateScreenEvents([...existingScreenEvents, ...batch.screenEvents])
+        if (ownerId !== "" && batch.observations.length > 0) try writeObservations(ownerId, mergedObservations)
+        if (ownerId !== "" && batch.screenEvents.length > 0) {
+          const writeScreen = writeScreenEvents(ownerId, mergedScreenEvents) catch effect (failure) => {
+            if (batch.observations.length > 0) {
+              try writeObservations(ownerId, existingObservations) catch () => undefined
+            }
+            throw failure
+          }
+          try writeScreen
+        }
+        return {
+          ingestedObservations: ownerId === "" || batch.observations.length === 0 ? 0 : mergedObservations.length - existingObservations.length,
+          ingestedScreenEvents: ownerId === "" || batch.screenEvents.length === 0 ? 0 : mergedScreenEvents.length - existingScreenEvents.length,
+        }
+      })
       const byKind = {
         SleepInterval: batch.observations.filter((item) => item.kind === "SleepInterval").length,
         ScreenInterval: batch.observations.filter((item) => item.kind === "ScreenInterval").length,
