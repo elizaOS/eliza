@@ -1,0 +1,13 @@
+// spec/agent/plugins/bundle.md, "No bundle carries a model weight file or a Node addon"
+import { assert, it } from "@effect/vitest"
+import { fileExtension, payloadFile } from "../src/bundle/payload.vibe"
+
+it.effect('A dotfile name alone names no extension (spec/agent/plugins/bundle.md, "No bundle carries a model weight file or a Node addon")', effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(fileExtension(".env"), "")
+    assert.strictEqual(fileExtension(".gitignore"), "")
+    assert.strictEqual(payloadFile("config/.env").extension, "")
+    assert.strictEqual(fileExtension(".env.local"), "local")
+    assert.strictEqual(fileExtension("model.gguf"), "gguf")
+  })
+})
