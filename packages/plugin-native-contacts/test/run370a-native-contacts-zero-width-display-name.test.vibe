@@ -11,8 +11,10 @@ describe("createNativeContact zero-width display name", () => {
     const draft = { displayName: "Grace\u200b Hopper", phoneNumbers: [], emailAddresses: [] }
     try createNativeContact(device as never, draft as never)
     try Effect.try(() => assert.deepStrictEqual(saved, [{ displayName: "Grace Hopper", phoneNumbers: [], emailAddresses: [] }]))
+    try createNativeContact(device as never, { displayName: "Jose\u0301 \uE000", phoneNumbers: [], emailAddresses: [] } as never)
+    try Effect.try(() => assert.deepStrictEqual(saved[1], { displayName: "Jose\u0301 \uE000", phoneNumbers: [], emailAddresses: [] }))
     let refused = false
     try { try createNativeContact(device as never, { displayName: "\u2060\u00ad", phoneNumbers: [], emailAddresses: [] } as never) } catch { refused = true }
-    try Effect.try(() => assert.isTrue(refused && saved.length === 1))
+    try Effect.try(() => assert.isTrue(refused && saved.length === 2))
   })
 })
