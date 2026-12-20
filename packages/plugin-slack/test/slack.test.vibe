@@ -1651,6 +1651,45 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
     assert.deepStrictEqual(guard.getState().seenKeys, [])
   })
 
+  it('keeps replay guard state private from constructor, getState, and stepGuard callers (spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection")', () => {
+    const secret = "test-slack-signing-secret"
+    const body = JSON.stringify({ type: "event_callback", event_id: "EvCopy" })
+    const nowSec = 1_700_000_000
+    const tsHeader = String(nowSec - 10)
+    const validSig = computeSlackV0Signature(secret, tsHeader, body)
+    const start = { maxWindowSec: 300, maxSeen: 3, seenKeys: [] as string[], acceptedCount: 0, rejectedCount: 0 }
+    const guard = new SlackWebhookReplayGuard(start)
+    start.seenKeys.push("ev1")
+    start.maxWindowSec = 999_999
+
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: String(nowSec - 600), signatureHeader: computeSlackV0Signature(secret, String(nowSec - 600), body), eventId: "evStale", nowSec }, guard),
+      { verified: false, reason: "stale_timestamp", replayKey: "evStale" },
+    )
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId: "ev1", nowSec }, guard),
+      { verified: true, replayKey: "ev1" },
+    )
+
+    const handedOut = guard.getState()
+    ;(handedOut.seenKeys as string[]).push("ev2")
+    ;(handedOut as { maxWindowSec: number }).maxWindowSec = 999_999
+    assert.deepStrictEqual(guard.getState().seenKeys, ["ev1"])
+    assert.strictEqual(guard.getState().maxWindowSec, 300)
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId: "ev2", nowSec }, guard),
+      { verified: true, replayKey: "ev2" },
+    )
+
+    const stepped = guard.stepGuard({ type: "resetReplayGuard" })
+    ;(stepped.state.seenKeys as string[]).push("ev3")
+    assert.deepStrictEqual(guard.getState().seenKeys, [])
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId: "ev3", nowSec }, guard),
+      { verified: true, replayKey: "ev3" },
+    )
+  })
+
   it.effect('enforces the Slack file-host HTTPS allowlist and rejects HTML login pages, redirects, and oversized downloads (spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages")', effect () => {
     assert.deepStrictEqual(
       [
