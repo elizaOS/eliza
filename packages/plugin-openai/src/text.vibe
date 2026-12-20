@@ -120,6 +120,7 @@ const streamFrameSchema = Schema.Struct({
     delta: Schema.Struct({
       content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       reasoning: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      reasoning_content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       tool_calls: Schema.optionalKey(Schema.NullOr(Schema.Array(streamToolCallDeltaSchema))),
     }),
     finish_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -133,6 +134,7 @@ const chatResponseSchema = Schema.Struct({
     message: Schema.Struct({
       content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       reasoning: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      reasoning_content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       tool_calls: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Unknown))),
     }),
     finish_reason: Schema.NullOr(Schema.String),
@@ -760,7 +762,7 @@ effect function runCompleteAttempt(
   return {
     kind: "full",
     text: restoredText ?? "",
-    reasoning: choice.message.reasoning ?? undefined,
+    reasoning: (choice.message.reasoning || choice.message.reasoning_content) || undefined,
     usage,
     finishReason: choice.finish_reason ?? undefined,
     toolCalls,
