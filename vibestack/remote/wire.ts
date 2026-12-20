@@ -233,7 +233,7 @@ function toBox(frame: Record<string, unknown>): ToBox {
   if (frame.t === "pushed" && isSha(frame.state) && typeof frame.ref === "string" && /^refs\/vs\/[A-Za-z0-9._/-]+$/.test(frame.ref)) return { t: "pushed", state: frame.state, ref: frame.ref };
   if (frame.t === "stdin" && typeof frame.data === "string") return { t: "stdin", data: frame.data };
   if (frame.t === "stdin-end") return { t: "stdin-end" };
-  if (frame.t === "token" && (frame.token === null || typeof frame.token === "string")) return { t: "token", token: frame.token };
+  if (frame.t === "token" && (frame.token === null || (typeof frame.token === "string" && frame.token.trim() !== ""))) return { t: "token", token: frame.token };
   if (frame.t === "signal" && (frame.name === "SIGINT" || frame.name === "SIGTERM")) return { t: "signal", name: frame.name };
   if (frame.t === "detach") return { t: "detach" };
   if (frame.t === "bye") return { t: "bye" };
