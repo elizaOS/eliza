@@ -1,0 +1,88 @@
+// spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"
+import { assert, it } from "@effect/vitest"
+import {
+  DRIVE_SHEET_MAX_PAYLOAD_BYTES,
+  DRIVE_SHEET_MAX_RANGES,
+  managedDriveClient,
+  sheetRangesIssue,
+  sheetWritePayloadIssue,
+  type ManagedDriveTransport,
+} from "../src/index.vibe"
+
+const story = 'spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"'
+
+const ranges = (count: number) => Array.from({ length: count }, (_, i) => `Sheet1!A${i + 1}:B${i + 1}`)
+
+function valuesPayload(totalBytes: number) {
+  const base = { range: "Sheet1!A1:B2", values: [[""]], valueInputOption: "USER_ENTERED" }
+  const overhead = new TextEncoder().encode(JSON.stringify(base)).byteLength
+  return { range: "Sheet1!A1:B2", values: [["x".repeat(totalBytes - overhead)]], valueInputOption: "USER_ENTERED" as const }
+}
+
+it.effect(`Sheets range-count and write-payload gates follow the spec bounds (${story})`, effect () => {
+  assert.isUndefined(sheetRangesIssue(false, 0))
+  assert.isUndefined(sheetRangesIssue(false, DRIVE_SHEET_MAX_RANGES))
+  assert.isUndefined(sheetRangesIssue(true, 1))
+  assert.isDefined(sheetRangesIssue(false, DRIVE_SHEET_MAX_RANGES + 1))
+  assert.isDefined(sheetRangesIssue(true, 0))
+
+  assert.isUndefined(sheetWritePayloadIssue("values", valuesPayload(DRIVE_SHEET_MAX_PAYLOAD_BYTES)))
+  assert.isDefined(sheetWritePayloadIssue("values", valuesPayload(DRIVE_SHEET_MAX_PAYLOAD_BYTES + 1)))
+  // Payload size is UTF-8 bytes, not UTF-16 code units.
+  assert.isDefined(sheetWritePayloadIssue("values", { values: [["é".repeat(1_100_000)]] }))
+  assert.isUndefined(sheetWritePayloadIssue("values", { values: [["é".repeat(1_000_000)]] }))
+  const circular: { requests: unknown[] } = { requests: [] }
+  circular.requests.push(circular)
+  assert.isDefined(sheetWritePayloadIssue("requests", circular))
+})
+
+it.effect(`managedDriveClient refuses Sheets requests outside the spec range-count and payload bounds before transport (${story})`, effect () => {
+  const calls: Array<{ readonly method: string; readonly path: string }> = []
+  const transport: ManagedDriveTransport = {
+    effect request(path, options) {
+      calls.push({ method: options.method ?? "GET", path })
+      if (path.includes("/values/update")) {
+        return { spreadsheetId: "sheet_1", updatedRange: "Sheet1!A1:B2", updatedRows: 1, updatedColumns: 2, updatedCells: 2 }
+      }
+      if (path.includes("/values/append")) {
+        return { spreadsheetId: "sheet_1", tableRange: "Sheet1!A1:B2", updates: { spreadsheetId: "sheet_1", updatedRange: "Sheet1!A3:B3", updatedRows: 1, updatedColumns: 2, updatedCells: 2 } }
+      }
+      if (path.includes("/batch-update")) {
+        return { spreadsheetId: "sheet_1", replies: [{}] }
+      }
+      return {
+        spreadsheet: {
+          spreadsheetId: "sheet_1",
+          properties: { title: "Budget" },
+          sheets: [{ properties: { sheetId: 0, title: "Sheet1", index: 0, gridProperties: { rowCount: 100, columnCount: 10 } } }],
+        },
+      }
+    },
+  }
+  const client = managedDriveClient(transport)
+
+  const metadata = try client.getSheet("sheet_1")
+  assert.equal(metadata.spreadsheetId, "sheet_1")
+  const bounded = try client.getSheet("sheet_1", { ranges: ranges(DRIVE_SHEET_MAX_RANGES), includeGridData: true })
+  assert.equal(bounded.sheets.length, 1)
+
+  const callsBefore = calls.length
+  const tooMany = try Effect.flip(client.getSheet("sheet_1", { ranges: ranges(DRIVE_SHEET_MAX_RANGES + 1) }))
+  assert.equal(tooMany._tag, "DriveValidationFailed")
+  const gridWithoutRanges = try Effect.flip(client.getSheet("sheet_1", { includeGridData: true }))
+  assert.equal(gridWithoutRanges._tag, "DriveValidationFailed")
+  const oversizedUpdate = try Effect.flip(client.updateSheetValues("sheet_1", valuesPayload(DRIVE_SHEET_MAX_PAYLOAD_BYTES + 1)))
+  assert.equal(oversizedUpdate._tag, "DriveValidationFailed")
+  const oversizedAppend = try Effect.flip(client.appendSheetValues("sheet_1", valuesPayload(DRIVE_SHEET_MAX_PAYLOAD_BYTES + 1)))
+  assert.equal(oversizedAppend._tag, "DriveValidationFailed")
+  const oversizedBatch = try Effect.flip(client.batchUpdateSheet("sheet_1", [{ addSheet: { properties: { title: "x".repeat(DRIVE_SHEET_MAX_PAYLOAD_BYTES) } } }]))
+  assert.equal(oversizedBatch._tag, "DriveValidationFailed")
+  assert.equal(calls.length, callsBefore)
+
+  const updated = try client.updateSheetValues("sheet_1", { range: "Sheet1!A1:B2", values: [["Item", 1]] })
+  assert.equal(updated.updatedCells, 2)
+  const appended = try client.appendSheetValues("sheet_1", { range: "Sheet1!A1:B2", values: [["Phone", 799]] })
+  assert.equal(appended.updatedRange, "Sheet1!A3:B3")
+  const batched = try client.batchUpdateSheet("sheet_1", [{ addSheet: { properties: { title: "Summary" } } }])
+  assert.equal(batched.spreadsheetId, "sheet_1")
+})

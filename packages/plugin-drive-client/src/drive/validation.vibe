@@ -3,7 +3,7 @@ import {
   driveListAdmission, driveListPageValid, drivePageSizeDefault, drivePageSizeMax, drivePageTokenMaxUnits,
   exportMimeAllowed, externalImageLocationAllowed, multipartMaxBytes, permissionShapeValid, previewCapBytes,
   previewFits, rangeChunkMaxBytes, rangeValid, requiresVerifiedImage, resumableChunkMax, resumableChunkQuantum, resumableMaxBytes,
-  sheetPageMaxCols, sheetPageMaxRows, sheetPayloadMaxBytes, sheetReadAllowed, slideThumbTtlMs, uploadModeFor,
+  sheetPageMaxCols, sheetPageMaxRows, sheetPayloadMaxBytes, sheetRangesAllowed, sheetReadAllowed, sheetWritePayloadFits, slideThumbTtlMs, uploadModeFor,
   validDriveId, validResumableChunk, workspaceExportMaxBytes,
   type ExportMime, type PermissionRole, type PermissionType, type PreviewKind, type WorkspaceMime,
 } from "../../gen/cloud__services__google__drive.effect.vibe"
@@ -23,6 +23,8 @@ export const DRIVE_WORKSPACE_EXPORT_MAX_BYTES = workspaceExportMaxBytes
 export const DRIVE_SHEET_MAX_ROWS = sheetPageMaxRows
 export const DRIVE_SHEET_MAX_COLS = sheetPageMaxCols
 export const DRIVE_SHEET_MAX_PAYLOAD_BYTES = sheetPayloadMaxBytes
+// spec sheetRangeMaxCount; the admission gate below stays gen-driven through sheetRangesAllowed.
+export const DRIVE_SHEET_MAX_RANGES = 20
 export const DRIVE_SLIDE_THUMBNAIL_TTL_MS = slideThumbTtlMs
 export const DRIVE_AGENT_TEXT_MAX_BYTES = previewCapBytes("PreviewAgentText")
 
@@ -194,6 +196,29 @@ export function parseBoundedSheetRange(range: string): { readonly rows: number; 
   const rows = endRow - startRow + 1
   const cols = endCol - startCol + 1
   return sheetReadAllowed({ explicitRange: true, rows, cols, payloadBytes: 0 }) ? { rows, cols } : null
+}
+
+export function sheetRangesIssue(includeGridData: boolean, rangeCount: number): DriveValidationFailed | undefined {
+  if (sheetRangesAllowed(includeGridData, rangeCount)) return undefined
+  return new DriveValidationFailed({
+    field: "ranges",
+    detail: includeGridData && rangeCount === 0
+      ? "Grid data reads require at least one explicit A1 range"
+      : `A Sheets read may contain at most ${DRIVE_SHEET_MAX_RANGES} ranges`,
+  })
+}
+
+export function sheetWritePayloadIssue(field: string, payload: unknown): DriveValidationFailed | undefined {
+  let serialized: string | undefined
+  try {
+    serialized = JSON.stringify(payload)
+  } catch {
+    return new DriveValidationFailed({ field, detail: "Sheets write payload is not JSON-serializable" })
+  }
+  if (serialized === undefined || !sheetWritePayloadFits(new TextEncoder().encode(serialized).byteLength)) {
+    return new DriveValidationFailed({ field, detail: `Sheets write payload exceeds ${DRIVE_SHEET_MAX_PAYLOAD_BYTES} bytes` })
+  }
+  return undefined
 }
 
 const blockedImageHosts = new Set(["localhost", "metadata.google.internal", "metadata.goog", "169.254.169.254", "0.0.0.0"])

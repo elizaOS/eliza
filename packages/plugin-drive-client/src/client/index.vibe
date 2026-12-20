@@ -17,7 +17,7 @@ import {
 } from "../drive/types.vibe"
 import {
   assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
-  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
+  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, sheetRangesIssue, sheetWritePayloadIssue, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
   DriveAboutWire, DriveAccessProposalsListWire, DriveAccountsWire, DriveBinaryPayloadWire, DriveCommentEnvelopeWire,
@@ -1056,6 +1056,8 @@ function driveWorkspaceMethods(call: DriveCall) {
           throw new DriveValidationFailed({ field: "ranges", detail: `Range "${range}" exceeds 200x50 A1 bounds or is invalid` })
         }
       }
+      const rangesIssue = sheetRangesIssue(options.includeGridData === true, (options.ranges ?? []).length)
+      if (rangesIssue !== undefined) throw rangesIssue
       const params = new URLSearchParams()
       for (const [k, v] of Object.entries(scopeQuery(scope))) if (v !== undefined) params.set(k, v)
       for (const r of options.ranges ?? []) params.append("ranges", r)
@@ -1102,14 +1104,19 @@ function driveWorkspaceMethods(call: DriveCall) {
       if (parseBoundedSheetRange(input.range) === null) {
         throw new DriveValidationFailed({ field: "range", detail: `Range "${input.range}" exceeds 200x50 A1 bounds or is invalid` })
       }
+      const payload = {
+        range: input.range,
+        values: input.values,
+        valueInputOption: input.valueInputOption ?? "USER_ENTERED",
+        ...(input.majorDimension === undefined ? {} : { majorDimension: input.majorDimension }),
+      }
+      const payloadIssue = sheetWritePayloadIssue("values", payload)
+      if (payloadIssue !== undefined) throw payloadIssue
       const raw = try decoded(DriveSheetValuesUpdateWire, try call(`${driveBase}/sheets/${id}/values/update`, {
         method: "POST",
         body: {
           ...scopeBody(scope),
-          range: input.range,
-          values: input.values,
-          valueInputOption: input.valueInputOption ?? "USER_ENTERED",
-          ...(input.majorDimension === undefined ? {} : { majorDimension: input.majorDimension }),
+          ...payload,
         },
       }))
       return {
@@ -1135,14 +1142,19 @@ function driveWorkspaceMethods(call: DriveCall) {
       if (parseBoundedSheetRange(input.range) === null) {
         throw new DriveValidationFailed({ field: "range", detail: `Range "${input.range}" exceeds 200x50 A1 bounds or is invalid` })
       }
+      const payload = {
+        range: input.range,
+        values: input.values,
+        valueInputOption: input.valueInputOption ?? "USER_ENTERED",
+        ...(input.insertDataOption === undefined ? {} : { insertDataOption: input.insertDataOption }),
+      }
+      const payloadIssue = sheetWritePayloadIssue("values", payload)
+      if (payloadIssue !== undefined) throw payloadIssue
       const raw = try decoded(DriveSheetValuesAppendWire, try call(`${driveBase}/sheets/${id}/values/append`, {
         method: "POST",
         body: {
           ...scopeBody(scope),
-          range: input.range,
-          values: input.values,
-          valueInputOption: input.valueInputOption ?? "USER_ENTERED",
-          ...(input.insertDataOption === undefined ? {} : { insertDataOption: input.insertDataOption }),
+          ...payload,
         },
       }))
       return {
@@ -1173,6 +1185,8 @@ function driveWorkspaceMethods(call: DriveCall) {
     ): DriveSheetBatchUpdateResult!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       if (requests.length === 0) throw new DriveValidationFailed({ field: "requests", detail: "requests must not be empty" })
+      const payloadIssue = sheetWritePayloadIssue("requests", { requests })
+      if (payloadIssue !== undefined) throw payloadIssue
       const raw = try decoded(DriveSheetBatchUpdateWire, try call(`${driveBase}/sheets/${id}/batch-update`, {
         method: "POST",
         body: { ...scopeBody(scope), requests },
