@@ -2,6 +2,7 @@
 import { enabled, initial, machineOver, type Conversation, type Effect as ConversationEffect, type Event as ConversationEvent, type Moved } from "../gen/telegram__conversation.effect.vibe"
 import { fileReceipt, type Proven } from "../gen/_machine.ts"
 import type { TelegramAccountClient, TelegramAccountFailure } from "./client.vibe"
+import { readTelegramFailureWord } from "./failure-words.vibe"
 import type { Change, TelegramMessage } from "./wire.schema.vibe"
 
 export interface ConversationView {
@@ -19,11 +20,13 @@ export interface ConversationScreen {
 type Changing = Exclude<ConversationEffect, { tag: "ReadMessages" } | { tag: "MarkRead" }>
 
 function failedChange(failure: TelegramAccountFailure): Change {
-  return failure._tag === "TelegramAccountRefused" ? { outcome: "not-delivered", reason: failure.code } : { outcome: "unknown" }
+  return readTelegramFailureWord(failure._tag) === "TelegramAccountRefused" && "code" in failure
+    ? { outcome: "not-delivered", reason: readTelegramFailureWord(failure.code) }
+    : { outcome: "unknown" }
 }
 
 function shownAfter(rows: readonly TelegramMessage[], effect: Changing, change: Change): readonly TelegramMessage[] {
-  if (change.outcome !== "delivered") return rows
+  if (readTelegramFailureWord(change.outcome) !== "delivered") return rows
   const message = change.message
   switch (effect.tag) {
     case "SendMessage": return message === undefined ? rows : [message, ...rows]
@@ -74,8 +77,8 @@ export effect function conversationScreen(client: TelegramAccountClient): Conver
           break
         default: {
           const answer = change(effect) catch (failure) => failedChange(failure)
-          if (answer.outcome === "delivered") fileReceipt("telegram__conversation", effect.tag, moved)
-          const taken = machine.send({ type: "changeAnswered", id: effect.id, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }) catch () => undefined
+          if (readTelegramFailureWord(answer.outcome) === "delivered") fileReceipt("telegram__conversation", effect.tag, moved)
+          const taken = machine.send({ type: "changeAnswered", id: effect.id, ok: readTelegramFailureWord(answer.outcome) === "delivered", known: readTelegramFailureWord(answer.outcome) !== "unknown" }) catch () => undefined
           if (taken === undefined) break
           try Ref.set(told, answer)
           try Ref.update(rows, (shown) => shownAfter(shown, effect, answer))
