@@ -10,6 +10,7 @@ import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
+import { evmSigns } from "../src/evm.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
 import { startSolanaChain, type SolanaChain, type SolanaGateway, type TokenProgram } from "./support/solana-chain.ts"
 
@@ -1220,3 +1221,13 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
   }
 }, 60_000)
+
+it.effect('A local-chain RPC setting that is not a URL signs nothing instead of throwing (spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it")', () => effect {
+  try Effect.try(() => {
+    assert.isFalse(evmSigns("31337", "localhost:8545"))
+    assert.isFalse(evmSigns("1337", "not a url"))
+    assert.isFalse(evmSigns("31337", "http://example.com:8545"))
+    assert.isTrue(evmSigns("31337", "http://127.0.0.1:8545"))
+    assert.isTrue(evmSigns("1", "not a url"))
+  })
+})
