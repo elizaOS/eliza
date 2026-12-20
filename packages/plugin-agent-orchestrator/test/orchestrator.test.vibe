@@ -1300,6 +1300,7 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
   const cerebrasEval = try runFastCodeEval({ kind: "EvalDiffCheck", systemPrefix: "sys", userPayload: "diff", maxTokens: 32, runtime: cerebrasRuntime, env: {} })
   try tryPromise(() => cerebras.stop())
   const mem = new CuratedCodingMemoryStore()
+  for (let i = 0; i < 7; i++) mem.harvestVerifiedTask("elizaos/eliza", `task-limit-${i}`, `lesson ${i}`)
   const note = mem.harvestVerifiedTask("elizaos/eliza", "task-1", "Never leak sk-abcdefghijklmnopqrstuv in logs")
   try Effect.try(() => {
     assert.ok(mined.includes("data/apps/echo/index.html"))
@@ -1311,6 +1312,9 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
     assert.ok(criteria.length >= 3)
     assert.ok(!criteria.some((c) => c.toLowerCase().includes("unnamed file")))
     assert.strictEqual(malformed, undefined)
+    assert.strictEqual(mem.retrieveRelevant("elizaos/eliza", Number.NaN).length, 5)
+    assert.strictEqual(mem.retrieveRelevant("elizaos/eliza", Number.POSITIVE_INFINITY).length, 5)
+    assert.strictEqual(mem.retrieveRelevant("elizaos/eliza", 2.9).length, 2)
     assert.strictEqual(envelope?.status, "completed")
     assert.strictEqual(cerebrasRoute.lane, "LaneCerebrasFast")
     assert.strictEqual(archRoute.lane, "LaneTextLarge")
