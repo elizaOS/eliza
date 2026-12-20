@@ -16,6 +16,7 @@ import {
   signGoogleChatPayload,
   verifyGoogleChatWebhook,
   WorkspaceCredentials,
+  WorkspaceOAuthFailed,
   type GoogleApiEndpoints,
 } from "../src/index.vibe"
 import { googleChatServiceAccountKey, Schemas } from "../gen/googleWorkspace.effect.vibe"
@@ -357,4 +358,25 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badRes.status, 403)
       })
   }))
+
+  it.live('refuses to start OAuth when the client id or redirect URI is blank instead of returning an unusable authorize URL (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation")', () => withLoopbackWorkspace(({ runtime, svc }) => effect {
+      try Effect.try(() => runtime.setSetting("GOOGLE_CLIENT_ID", "", true))
+      const blankClient = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailRead"] }).then(
+        () => "started",
+        (error: unknown) => error instanceof WorkspaceOAuthFailed ? error.stage : "other",
+      ))
+      try Effect.try(() => {
+        assert.strictEqual(blankClient, "config")
+        assert.notStrictEqual(svc.currentConnection(OWNER_ID, "work").phase, "PendingOAuth")
+      }))
+      try Effect.try(() => runtime.setSetting("GOOGLE_CLIENT_ID", "google_test_client_id", true))
+      const blankRedirect = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "  ", scopes: ["GmailRead"] }).then(
+        () => "started",
+        (error: unknown) => error instanceof WorkspaceOAuthFailed ? error.stage : "other",
+      ))
+      try Effect.try(() => {
+        assert.strictEqual(blankRedirect, "config")
+        assert.notStrictEqual(svc.currentConnection(OWNER_ID, "work").phase, "PendingOAuth")
+      }))
+  })))
 })
