@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedProbeMaxBytes, boundedProbeTimeoutMs } from "../src/native.vibe"
+
+it("NaN probe bounds read as the defaults instead of aborting at once and reading without a cap", () => {
+  assert.strictEqual(boundedProbeTimeoutMs(Number.NaN), 15_000)
+  assert.strictEqual(boundedProbeTimeoutMs(undefined), 15_000)
+  assert.strictEqual(boundedProbeTimeoutMs(5_000), 5_000)
+  assert.strictEqual(boundedProbeMaxBytes(Number.NaN), 64 * 1024)
+  assert.strictEqual(boundedProbeMaxBytes(1_024), 1_024)
+})
