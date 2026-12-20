@@ -1,0 +1,13 @@
+// spec/files/library.md, "A batch of library changes commits every row or none"
+import { assert, it } from "@effect/vitest"
+import { subtreeOf, type LibraryRow } from "../src/storage/library.vibe"
+
+const row = (id: string, parentId: string): LibraryRow => ({
+  id, parentId, name: id, mimeType: "", directory: true, size: 0,
+  revision: "r", createdAt: 0, modifiedAt: 0,
+})
+
+it("a parent cycle in stored rows does not hang subtree collection (spec/files/library.md, \"A batch of library changes commits every row or none\")", () => {
+  assert.deepStrictEqual(subtreeOf([row("a", "b"), row("b", "a")], "a"), ["a", "b"])
+  assert.deepStrictEqual(subtreeOf([row("a", "root"), row("b", "a"), row("c", "b")], "a"), ["a", "b", "c"])
+})
