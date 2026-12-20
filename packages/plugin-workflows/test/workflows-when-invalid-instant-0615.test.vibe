@@ -1,0 +1,14 @@
+import { assert, it } from "@effect/vitest"
+import { askedDay, clockWords, dayWords, instantWords, nextOccurrence } from "../src/when.vibe"
+
+it("no day or time is named from an instant that cannot hold", () => {
+  assert.strictEqual(clockWords(Number.NaN, "UTC"), "unknown time")
+  assert.strictEqual(instantWords(Number.POSITIVE_INFINITY, "UTC"), "unknown time")
+  assert.strictEqual(dayWords("2026-02-30"), "2026-02-30")
+  assert.strictEqual(dayWords("2026-12-21").includes("Dec 21"), true)
+  assert.strictEqual(askedDay("2026-12-25", Number.NaN, "UTC"), "2026-12-25")
+  assert.strictEqual(askedDay(undefined, Number.NaN, "UTC"), "")
+  assert.strictEqual(askedDay("2026-02-30", Date.UTC(2026, 11, 21), "UTC"), "2026-12-21")
+  assert.strictEqual(nextOccurrence({ kind: "once", at: Number.POSITIVE_INFINITY }, 0, () => undefined), undefined)
+  assert.strictEqual(nextOccurrence({ kind: "once", at: 5000 }, 0, () => undefined), 5000)
+})
