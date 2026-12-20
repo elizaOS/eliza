@@ -1,0 +1,92 @@
+// spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold"; spec/agent/deviceActions/operations.md, "A receipt is admitted only when its evidence agrees with what it reports"; spec/agent/deviceActions/operations.md, "Only a reversible local operation bound to the owner's current message may run without a review"
+import { assert, it } from "@effect/vitest"
+import {
+  foregroundReviewOperationAvailable, isForegroundReviewOperation, isForegroundReviewType,
+  readAssistantAnswerWords, readAssistantWord, readForegroundReviewOperation,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words a foreground review carries (spec/agent/deviceActions/operations.md, "A proposal is valid only when its shape, its need and its binding all hold")', effect () => {
+  // A known review word reads however it is written: case,
+  // camel-case humps, padding and separators all fold to the
+  // one canonical spelling the client knows.
+  for (const [written, word] of [
+    ["CalendarAvailability", "calendar_availability"],
+    [" NOTES-SEARCH ", "notes_search"],
+    ["notesNamed", "notes_named"],
+    ["CALENDAR_NAMED", "calendar_named"],
+    ["Reminder Named", "reminder_named"],
+    ["NotesUpdate", "notes_update"],
+    ["NOTES_DELETE", "notes_delete"],
+    ["calendarUpdate", "calendar_update"],
+    ["Calendar-Delete", "calendar_delete"],
+    ["calendarReadSelected", "calendar_read_selected"],
+    ["REMINDER_UPDATE", "reminder_update"],
+    ["reminderCancel", "reminder_cancel"],
+    ["UPDATE", "update"],
+    ["Delete", "delete"],
+    ["READ", "read"],
+    ["Cancel", "cancel"],
+    ["Content", "content"],
+    ["TITLES", "titles"],
+    ["no_match", "no-match"],
+    ["ownerChosen", "owner-chosen"],
+    ["OWNER CHOSEN", "owner-chosen"],
+    ["contentMatch", "content-match"],
+    ["titles_reviewed", "titles-reviewed"],
+    ["FREE", "free"],
+    ["Busy", "busy"],
+    ["SCHEDULED", "scheduled"],
+    ["Posted", "posted"],
+    ["COMPLETED", "completed"],
+    ["Cancelled", "cancelled"],
+    ["permissionDenied", "permission-denied"],
+    ["scheduling_failed", "scheduling-failed"],
+    ["PENDING", "pending"],
+    ["Daily", "daily"],
+    ["WEEKDAYS", "weekdays"],
+    ["Weekly", "weekly"],
+  ] as const) {
+    assert.strictEqual(readAssistantWord(written), word, written)
+  }
+  // Exact canonical spellings, unknown words and non-words are
+  // read exactly as before: no synonym is widened in, and a
+  // non-review operation type is not in the table at all.
+  for (const word of ["calendar_availability", "notes_search", "notes_named", "calendar_named", "reminder_named", "notes_update", "notes_delete", "calendar_update", "calendar_delete", "calendar_read_selected", "reminder_update", "reminder_cancel", "update", "delete", "read", "cancel", "content", "titles", "no-match", "owner-chosen", "content-match", "titles-reviewed", "free", "busy", "scheduled", "posted", "completed", "cancelled", "permission-denied", "scheduling-failed", "pending", "daily", "weekdays", "weekly", "search", "remove", "available", "notes_record", "reminder_create", ""]) {
+    assert.strictEqual(readAssistantWord(word), word, word)
+  }
+  assert.strictEqual(readAssistantWord(undefined), "")
+  assert.strictEqual(readAssistantWord(503), "")
+  assert.strictEqual(readAssistantWord(null), "")
+
+  // Only the word-bearing keys are read: record names, titles,
+  // query text, time zones and identities in the same
+  // operation or result stay exact.
+  assert.deepStrictEqual(
+    readAssistantAnswerWords({
+      type: "NotesNamed", action: "UPDATE", name: "FREE",
+      fields: { title: "Daily", body: "owner-chosen", schedule: { recurrence: { rule: "WEEKLY", zone: "America/New_York" } } },
+      result: { kind: "REMINDER_NAMED", basis: "owner_chosen", record: { kind: "ReminderUpdate", status: "SCHEDULED" } },
+      query: { kind: "Content", text: "titles" },
+      timeZone: "America/New_York",
+    }),
+    {
+      type: "notes_named", action: "update", name: "FREE",
+      fields: { title: "Daily", body: "owner-chosen", schedule: { recurrence: { rule: "weekly", zone: "America/New_York" } } },
+      result: { kind: "reminder_named", basis: "owner-chosen", record: { kind: "reminder_update", status: "scheduled" } },
+      query: { kind: "content", text: "titles" },
+      timeZone: "America/New_York",
+    },
+  )
+
+  // A respelled review operation reads as the operation it
+  // names, exactly as its exact spelling does; a non-review
+  // operation stays unread however it is spelled.
+  const parsed = readForegroundReviewOperation({ type: "NotesSearch", query: { kind: "Content", text: "groceries" } })
+  const named = readForegroundReviewOperation({ type: " notes-named ", action: "DELETE", name: "Groceries" })
+  assert.deepStrictEqual(
+    [parsed, named, isForegroundReviewType(" Calendar_Availability "), isForegroundReviewOperation({ type: "REMINDER_NAMED", action: "Cancel", name: "Vitamins" }), readForegroundReviewOperation({ type: "NotesRecord", action: "start" }), isForegroundReviewType("notes_record")],
+    [{ type: "notes_search", query: { kind: "content", text: "groceries" } }, { type: "notes_named", action: "delete", name: "Groceries" }, true, true, undefined, false],
+  )
+  assert.isTrue(parsed !== undefined && foregroundReviewOperationAvailable(parsed, ["notes.local-record.v1", "notes.search.v1"]))
+  assert.isFalse(parsed !== undefined && foregroundReviewOperationAvailable(parsed, []))
+})
