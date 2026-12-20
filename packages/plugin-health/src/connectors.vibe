@@ -117,6 +117,7 @@ const HealthConnectSession = Schema.Struct({
   endTime: TimestampInput,
   sourceId: Schema.optionalKey(Schema.String),
   metadata: Schema.optionalKey(HealthConnectMetadata),
+  count: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])),
 })
 
 const HealthConnectScreenEvent = Schema.Struct({
@@ -338,11 +339,16 @@ export effect function decodeHealthConnectPayload(ownerId: string, payload: unkn
   const activityItems = [
     ...(decoded.value.exerciseSessions ?? []),
     ...(decoded.value.activeSessions ?? []),
-    ...(decoded.value.stepsRecords ?? []),
   ]
   for (const activity of activityItems) {
     const span = makeSpan(parseTimestampMs(activity.startTime), parseTimestampMs(activity.endTime))
     if (span !== undefined) observations.push({ subjectId, sourceId: healthConnectSourceId(activity), kind: "ActivityInterval", span })
+  }
+  for (const steps of decoded.value.stepsRecords ?? []) {
+    const rawCount = typeof steps.count === "string" && steps.count.trim() !== "" ? Number(steps.count.trim()) : steps.count
+    if (typeof rawCount === "number" && Number.isFinite(rawCount) && rawCount <= 0) continue
+    const span = makeSpan(parseTimestampMs(steps.startTime), parseTimestampMs(steps.endTime))
+    if (span !== undefined) observations.push({ subjectId, sourceId: healthConnectSourceId(steps), kind: "ActivityInterval", span })
   }
   for (const screen of decoded.value.screenEvents ?? []) {
     const span = makeSpan(parseTimestampMs(screen.startTime), parseTimestampMs(screen.endTime))
