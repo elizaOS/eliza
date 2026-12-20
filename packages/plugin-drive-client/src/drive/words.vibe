@@ -1,0 +1,58 @@
+// spec/drive/index.md, "Every managed Drive transport failure classifies into one actionable client failure kind"
+//
+// One reader for the failure words a managed Drive refusal
+// carries: the error code and reason extractCloudRefusalDetails
+// lifts out of a refusal body, the FAILED_PRECONDITION and
+// changes_off words the classifier in failures.vibe compares
+// exactly, and the invalid-page reasons client/index.vibe
+// raises. Each site read those words exactly as written, so a
+// refusal spelled "rate-limited", "RateLimited",
+// "provider rate limited", " changes-off " or
+// "failed-precondition" reached the classifier under a name it
+// does not know and classified as a plain rejection instead of
+// the rate limit, changes-off state or revision conflict it
+// named. Those words are now read once, here, folded for case,
+// camel-case humps, padding and separators before any
+// comparison. Only a spelling of a word the client already
+// knows reads as that word: an unknown code or reason is
+// returned trimmed but otherwise exactly as written, no synonym
+// is widened in, and the HTTP status that travels with the
+// words stays exact and untouched.
+
+const driveFailureWords: ReadonlyMap<string, string> = new Map([
+  ["failed_precondition", "FAILED_PRECONDITION"],
+  ["google_reauth_required", "google_reauth_required"],
+  ["access_denied", "access_denied"],
+  ["google_account_changed", "google_account_changed"],
+  ["capability_missing", "capability_missing"],
+  ["abuse_confirmation_required", "abuse_confirmation_required"],
+  ["precondition_failed", "precondition_failed"],
+  ["stale_revision", "stale_revision"],
+  ["content_too_large", "content_too_large"],
+  ["export_size_limit_exceeded", "export_size_limit_exceeded"],
+  ["rate_limited", "rate_limited"],
+  ["provider_rate_limited", "provider_rate_limited"],
+  ["provider_unavailable", "provider_unavailable"],
+  ["invalid_request", "invalid_request"],
+  ["invalid_response", "invalid_response"],
+  ["changes_off", "changes_off"],
+  ["invalid_drive_page", "invalid_drive_page"],
+  ["invalid_file_page", "invalid_file_page"],
+  ["invalid_permissions_page", "invalid_permissions_page"],
+  ["invalid_proposals_page", "invalid_proposals_page"],
+  ["invalid_comments_page", "invalid_comments_page"],
+  ["invalid_revisions_page", "invalid_revisions_page"],
+])
+
+export function readDriveFailureWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return driveFailureWords.get(folded) ?? trimmed
+}
