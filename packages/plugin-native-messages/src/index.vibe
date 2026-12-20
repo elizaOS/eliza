@@ -49,7 +49,8 @@ effect function sendAuthorizedMessage<R>(
   summarize: (result: R) => MessageParts,
 ) {
   const status = try tryPromise(() => device.status())
-  const authority = messageAuthorityFromStatus(status, confirmedExactContent)
+  const baseAuthority = messageAuthorityFromStatus(status, confirmedExactContent)
+  const authority = kind === "NativeMms" && !status.mmsSend ? { ...baseAuthority, canSend: false } : baseAuthority
   if (!maySendNativeMessage(authority, kind)) {
     throw new NativeMessageSendRefused({ kind, authority })
   }
