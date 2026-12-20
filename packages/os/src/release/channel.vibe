@@ -18,6 +18,14 @@ module node {
 
   const MAX_REDIRECTS = 5
 
+  export function boundedChannelTimeoutMs(value: number | undefined): number {
+    return value === undefined || !Number.isFinite(value) ? 15_000 : value
+  }
+
+  export function boundedChannelMaxBytes(value: number): number {
+    return Number.isFinite(value) ? value : 0
+  }
+
   export interface FetchResult {
     readonly status: number
     readonly finalUrl: string
@@ -60,7 +68,8 @@ module node {
       readonly timeoutMs?: number
     },
   ): Promise<FetchResult> {
-    const timeoutMs = options.timeoutMs ?? 15_000
+    const timeoutMs = boundedChannelTimeoutMs(options.timeoutMs)
+    const maxBytes = boundedChannelMaxBytes(options.maxBytes)
     let currentUrl = initialUrl
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
       const urlProblems = checkUrl(currentUrl)
@@ -78,9 +87,9 @@ module node {
       for await (const chunk of res.stream) {
         const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
         sizeBytes += buf.byteLength
-        if (sizeBytes > options.maxBytes) {
+        if (sizeBytes > maxBytes) {
           res.stream.destroy()
-          throw new Error(`Response exceeded max size of ${options.maxBytes} bytes`)
+          throw new Error(`Response exceeded max size of ${maxBytes} bytes`)
         }
         hash.update(buf)
         if (options.collectBody) chunks.push(buf)
@@ -98,7 +107,8 @@ module node {
     throw new Error("Redirect limit exceeded")
   }
 }
-import { fetchConstrained } from node
+import { boundedChannelMaxBytes, boundedChannelTimeoutMs, fetchConstrained } from node
+export { boundedChannelMaxBytes, boundedChannelTimeoutMs }
 
 export interface VerifyApkChannelOptions {
   readonly manifestUrl: string
