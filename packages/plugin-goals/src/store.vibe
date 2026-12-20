@@ -34,8 +34,8 @@ export interface GoalDirectorySeed {
   readonly checkins?: readonly GoalReviewEntry[]
 }
 
-const decodeRows = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalViewRow))
-const decodeEntries = Schema.decodeUnknownOption(Schema.Array(Schemas.GoalReviewEntry))
+const decodeRow = Schema.decodeUnknownOption(Schemas.GoalViewRow)
+const decodeEntry = Schema.decodeUnknownOption(Schemas.GoalReviewEntry)
 const rowsKey = (ownerId: string) => `goals:directory:${ownerId}:rows`
 const checkinsKey = (ownerId: string, goalId: string) => `goals:directory:${ownerId}:checkins:${goalId}`
 
@@ -62,9 +62,13 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       catch: (cause) => cacheFailure("read rows", cause),
     })
     if (raw === undefined) return []
-    const decoded = decodeRows(raw)
-    if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored goals for owner "${ownerId}" are not valid goal rows.` })
-    return [...decoded.value]
+    if (!Array.isArray(raw)) throw new GoalDirectoryFailed({ reason: `Stored goals for owner "${ownerId}" are not valid goal rows.` })
+    const rows: GoalViewRow[] = []
+    for (const item of raw) {
+      const decoded = decodeRow(item)
+      if (Option.isSome(decoded)) rows.push(decoded.value)
+    }
+    return rows
   }
 
   effect function writeRows(ownerId: string, rows: readonly GoalViewRow[]): void!GoalDirectoryFailed {
@@ -81,9 +85,13 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
       catch: (cause) => cacheFailure("read check-ins", cause),
     })
     if (raw === undefined) return []
-    const decoded = decodeEntries(raw)
-    if (Option.isNone(decoded)) throw new GoalDirectoryFailed({ reason: `Stored check-ins for goal "${goalId}" are not valid entries.` })
-    return [...decoded.value]
+    if (!Array.isArray(raw)) throw new GoalDirectoryFailed({ reason: `Stored check-ins for goal "${goalId}" are not valid entries.` })
+    const entries: GoalReviewEntry[] = []
+    for (const item of raw) {
+      const decoded = decodeEntry(item)
+      if (Option.isSome(decoded)) entries.push(decoded.value)
+    }
+    return entries
   }
 
   effect function writeEntries(ownerId: string, goalId: string, entries: readonly GoalReviewEntry[]): void!GoalDirectoryFailed {
@@ -106,7 +114,7 @@ export effect function runtimeGoalDirectory(cache: GoalCache): RuntimeGoalDirect
     insertMissing: (row) => serialize(effect {
       if (row.ownerId === "" || row.goalId === "") return false
       const existing = try readRows(row.ownerId)
-      const known = [...new Set(existing.map((goal) => goal.goalId))]
+      const known = [...new Set(existing.filter((goal) => goal.ownerId === row.ownerId).map((goal) => goal.goalId))]
       if (!mayImportGoal(row, row.ownerId, known)) return false
       try writeRows(row.ownerId, [...existing, row])
       return true
@@ -169,7 +177,7 @@ export effect function importGoal(ownerId: string, row: GoalViewRow) {
   if (ownerId === "") return false
   const directory = try GoalDirectory
   const existing = try directory.listForOwner(ownerId)
-  const known = [...new Set(existing.map((goal) => goal.goalId))]
+  const known = [...new Set(existing.filter((goal) => goal.ownerId === ownerId).map((goal) => goal.goalId))]
   if (!mayImportGoal(row, ownerId, known)) return false
   return try directory.insertMissing(row)
 }
