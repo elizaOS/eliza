@@ -79,6 +79,7 @@ export interface SensitiveRequestDispatchRegistry {
 
 export function createSensitiveRequestDispatchRegistry(): SensitiveRequestDispatchRegistry {
   const adapters = new Map<DeliveryTarget, SensitiveRequestDeliveryAdapter[]>()
+  let registrationOrder: SensitiveRequestDeliveryAdapter[] = []
   const emptyAdapters: readonly SensitiveRequestDeliveryAdapter[] = []
   const listFor = (
     target: DeliveryTarget,
@@ -92,10 +93,11 @@ export function createSensitiveRequestDispatchRegistry(): SensitiveRequestDispat
         adapters.set(adapter.target, arr)
       }
 
-      if (!arr.includes(adapter)) arr.push(adapter)
+      if (!arr.includes(adapter)) { arr.push(adapter); registrationOrder.push(adapter) }
     },
     unregister(target) {
       adapters.delete(target)
+      registrationOrder = registrationOrder.filter((adapter) => adapter.target !== target)
     },
     get(target) {
       const arr = listFor(target)
@@ -111,7 +113,7 @@ export function createSensitiveRequestDispatchRegistry(): SensitiveRequestDispat
       return arr[arr.length - 1]
     },
     list() {
-      return Array.from(adapters.values()).flat()
+      return [...registrationOrder]
     },
   }
 }
