@@ -1,0 +1,21 @@
+// spec/maps/savedPlaces.md, "A saved list is changed only when it reads back, and a change counts only once it is confirmed"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { savedPlaces } from "../src/client/saved-places.vibe"
+
+it.live('Saving the same provider place with padded identity replaces it once (spec/maps/savedPlaces.md, "A saved list is changed only when it reads back")', effect () => {
+  provide KeyValueStore.layerMemory {
+    const places = try savedPlaces("maps/saved-1515")
+    const coordinate = { latitude: 37.7749, longitude: -122.4194 }
+    const first = try places.save({ label: "Home", coordinate, providerId: " openstreetmap ", providerPlaceId: " node/1 " })
+    const second = try places.save({ label: "Home again", coordinate, providerId: "openstreetmap", providerPlaceId: "node/1" })
+    const items = try places.read()
+    try Effect.try(() => {
+      assert.strictEqual(first.providerId, "openstreetmap")
+      assert.strictEqual(first.providerPlaceId, "node/1")
+      assert.strictEqual(second.id, first.id)
+      assert.strictEqual(items.length, 1)
+      assert.strictEqual(items[0]?.label, "Home again")
+    })
+  }
+})
