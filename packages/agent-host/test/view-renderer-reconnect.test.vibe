@@ -1,0 +1,24 @@
+// spec/agent/views.md, "A request whose renderer left, whose delivery failed or whose wait ran out ends unknown and never changes again"
+import { assert, it } from "@effect/vitest"
+import { makeViewHost } from "../src/views/host.vibe"
+
+it.effect(`A renderer that reconnects is watched for its next close (spec/agent/views.md, "A request whose renderer left, whose delivery failed or whose wait ran out ends unknown and never changes again")`, effect () => {
+  const closed: Array<() => void> = []
+  const host = try makeViewHost({
+    publish: effect () => {},
+    receivers: () => 1,
+    onRendererClosed: (_clientId, callback) => { closed.push(callback) },
+  })
+  try host.boot([{ viewId: "notes", label: "Notes", path: "/notes", aliases: [], installationId: "install-1" }])
+  const first = try host.prepare("r1", "c1", "notes")
+  closed[0]?.()
+  const firstWait = first === undefined ? undefined : try first.wait
+  const second = try host.prepare("r2", "c1", "notes")
+  const registrations = closed.length
+  closed[1]?.()
+  const secondWait = second === undefined ? undefined : try second.wait
+  try Effect.try(() => assert.deepStrictEqual(
+    [firstWait, registrations, secondWait],
+    [{ kind: "Unknown" }, 2, { kind: "Unknown" }],
+  ))
+})
