@@ -1,0 +1,53 @@
+// spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+import { readTrajectoryStatusWord } from "../src/status-words.vibe"
+
+it.effect('One reader for the four final status words a trajectory ends with (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")', effect () => {
+  for (const [written, word] of [
+    ["COMPLETED", "completed"],
+    ["Completed", "completed"],
+    ["ERROR", "error"],
+    ["Error", "error"],
+    ["TIMEOUT", "timeout"],
+    ["Timeout", "timeout"],
+    ["time-out", "timeout"],
+    ["time out", "timeout"],
+    ["timeOut", "timeout"],
+    ["TERMINATED", "terminated"],
+    ["Terminated", "terminated"],
+  ] as const) assert.strictEqual(readTrajectoryStatusWord(written), word)
+  for (const word of ["completed", "error", "timeout", "terminated"])
+    assert.strictEqual(readTrajectoryStatusWord(word), word)
+  assert.strictEqual(readTrajectoryStatusWord("  Timeout  "), "timeout")
+  assert.strictEqual(readTrajectoryStatusWord("  sideways  "), "sideways")
+  assert.strictEqual(readTrajectoryStatusWord("active"), "active")
+  assert.strictEqual(readTrajectoryStatusWord("cancelled"), "cancelled")
+  assert.strictEqual(readTrajectoryStatusWord("__proto__"), "__proto__")
+  assert.strictEqual(readTrajectoryStatusWord("constructor"), "constructor")
+  assert.strictEqual(readTrajectoryStatusWord(""), "")
+  assert.strictEqual(readTrajectoryStatusWord(undefined), undefined)
+
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 8, maxCompleted: 8 })
+  const end = (id: string, status: string) => effect {
+    service.startTrajectory("agent-1", { trajectoryId: id })
+    try tryPromise(() => service.endTrajectory(id, status as never))
+  }
+  try end("done", "COMPLETED")
+  try end("failed", "Error")
+  try end("slow", "time-out")
+  try end("stopped", "TERMINATED")
+  try end("odd", "  sideways  ")
+  try Effect.try(() => {
+    assert.strictEqual(service.getTrajectory("done")?.status, "completed")
+    assert.strictEqual(service.getTrajectory("done")?.errored, false)
+    assert.strictEqual(service.getTrajectory("failed")?.status, "error")
+    assert.strictEqual(service.getTrajectory("failed")?.errored, true)
+    assert.strictEqual(service.getTrajectory("slow")?.status, "timeout")
+    assert.strictEqual(service.getTrajectory("slow")?.errored, true)
+    assert.strictEqual(service.getTrajectory("stopped")?.status, "terminated")
+    assert.strictEqual(service.getTrajectory("stopped")?.errored, false)
+    assert.strictEqual(service.getTrajectory("odd")?.status, "sideways")
+    assert.strictEqual(service.getTrajectory("odd")?.errored, false)
+  })
+})
