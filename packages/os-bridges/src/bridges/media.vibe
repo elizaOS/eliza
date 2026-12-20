@@ -46,6 +46,9 @@ import {
   VideoEditSession,
   Watching,
 } from "./media.schema.vibe"
+import { readMediaReplyWords } from "./media-words.vibe"
+
+export * from "./media-words.vibe"
 
 export type * from "./definitions/media.ts"
 
@@ -92,7 +95,7 @@ const REPLY: Readonly<Record<RowStatus, RowReply>> = {
 
 effect function reply<A, I>(plugin: string, method: string, shape: Schema.Codec<A, I>, call: () => Promise<unknown>) {
   const raw = try nativeCall(plugin, method, call)
-  return try mapError(Schema.decodeUnknownEffect(shape)(raw), (refusal) => new MalformedReply({ plugin, method, issue: refusal.message }))
+  return try mapError(Schema.decodeUnknownEffect(shape)(readMediaReplyWords(raw)), (refusal) => new MalformedReply({ plugin, method, issue: refusal.message }))
 }
 
 effect function done(plugin: string, method: string, call: () => Promise<unknown>) {
@@ -143,7 +146,7 @@ effect function deleted(plugin: string, call: () => Promise<unknown>) {
 
 function heard<A, I>(plugin: string, event: string, shape: Schema.Codec<A, I>, listener: (value: A) => void): (raw: unknown) => void {
   return (raw) =>
-    void runFork(matchEffect(Schema.decodeUnknownEffect(shape)(raw), {
+    void runFork(matchEffect(Schema.decodeUnknownEffect(shape)(readMediaReplyWords(raw)), {
       onSuccess: (parsed) => sync(() => listener(parsed)),
       onFailure: (refusal) => logError("A native media event did not match its shape", { plugin, event, issue: refusal.message }),
     }))
