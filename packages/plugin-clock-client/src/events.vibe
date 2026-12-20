@@ -4,13 +4,15 @@ import type { Event as TimerEvent } from "../gen/clock__timers.effect.vibe"
 import type { Event as WorldEvent } from "../gen/clock__world.effect.vibe"
 import { nextAlarmAt } from "./time.vibe"
 import type { AlarmIntent, TimerIntent, WorldIntent } from "./wire.vibe"
+import { readClockIntentWords } from "./words.vibe"
 
 export interface Moment {
   readonly now: number
   readonly zone: string
 }
 
-export function alarmEvent(intent: AlarmIntent, alarms: Alarms, at: Moment): AlarmEvent {
+export function alarmEvent(rawIntent: AlarmIntent, alarms: Alarms, at: Moment): AlarmEvent {
+  const intent = readClockIntentWords(rawIntent) as AlarmIntent
   const fireAt = (hour: number, minute: number, daysMask: number) => nextAlarmAt(hour, minute, daysMask, at.now, at.zone)
   switch (intent.type) {
     case "create": return { ...intent, fireAt: fireAt(intent.hour, intent.minute, intent.daysMask) }
@@ -30,7 +32,8 @@ export function alarmEvent(intent: AlarmIntent, alarms: Alarms, at: Moment): Ala
   }
 }
 
-export function timerEvent(intent: TimerIntent, at: Moment): TimerEvent {
+export function timerEvent(rawIntent: TimerIntent, at: Moment): TimerEvent {
+  const intent = readClockIntentWords(rawIntent) as TimerIntent
   switch (intent.type) {
     case "create": return { ...intent, at: at.now }
     case "addTime": return { ...intent, at: at.now }
@@ -44,5 +47,5 @@ export function timerEvent(intent: TimerIntent, at: Moment): TimerEvent {
 }
 
 export function worldEvent(intent: WorldIntent): WorldEvent {
-  return intent
+  return readClockIntentWords(intent) as WorldIntent
 }
