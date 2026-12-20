@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { boundedObservationMaxEntries, boundedObservationMaxImages } from "../src/scene.vibe"
+import { boundedFreshnessMs, boundedHammingThreshold, boundedObservationMaxEntries, boundedObservationMaxImages } from "../src/scene.vibe"
 
 it("NaN observation window bounds fall back to the defaults", () => {
   assert.strictEqual(boundedObservationMaxEntries(Number.NaN, 20), 20)
@@ -9,4 +9,16 @@ it("NaN observation window bounds fall back to the defaults", () => {
   assert.strictEqual(boundedObservationMaxImages(Number.NaN, 20, 5), 5)
   assert.strictEqual(boundedObservationMaxImages(99, 20, 5), 20)
   assert.strictEqual(boundedObservationMaxImages(-1, 20, 5), 0)
+  assert.strictEqual(boundedObservationMaxEntries(2.5, 20), 2)
+  assert.strictEqual(boundedObservationMaxImages(2.5, 20, 5), 2)
+  assert.strictEqual(boundedHammingThreshold(Number.NaN), 5)
+  assert.strictEqual(boundedHammingThreshold(Number.POSITIVE_INFINITY), 5)
+  assert.strictEqual(boundedHammingThreshold(undefined), 5)
+  assert.strictEqual(boundedHammingThreshold(0), 0)
+  assert.strictEqual(boundedHammingThreshold(99), 64)
+  assert.strictEqual(boundedFreshnessMs(Number.NaN), 1500)
+  assert.strictEqual(boundedFreshnessMs(Number.POSITIVE_INFINITY), 1500)
+  assert.strictEqual(boundedFreshnessMs(undefined), 1500)
+  assert.strictEqual(boundedFreshnessMs(0), 0)
+  assert.strictEqual(boundedFreshnessMs(-1), 1500)
 })
