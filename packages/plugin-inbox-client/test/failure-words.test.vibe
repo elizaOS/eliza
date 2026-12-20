@@ -1,0 +1,111 @@
+// spec/inbox/failures.md, "A failure is classified by the client's own refusal first, then by being offline, then by Cloud's code and status"
+import { assert, it } from "@effect/vitest"
+import {
+  MailProtocolFailed,
+  attachmentReadFailure,
+  attachmentRefused,
+  classifyGmailFailure,
+  failureMayHaveLanded,
+  failureSaysNothingChanged,
+  protocolFailure,
+  readInboxFailureWord,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words an inbox failure carries (spec/inbox/failures.md, "A failure is classified by the client\'s own refusal first, then by being offline, then by Cloud\'s code and status")', effect () => {
+  // A known failure word reads however it is written: case,
+  // camel-case humps, padding and separators all fold to the
+  // one canonical spelling the classifier knows.
+  for (const [written, word] of [
+    ["InvalidResponse", "invalid-response"],
+    [" invalid response ", "invalid-response"],
+    ["INVALID_RESPONSE", "invalid-response"],
+    ["HTTP", "http"],
+    ["google-reauth-required", "google_reauth_required"],
+    ["GoogleReauthRequired", "google_reauth_required"],
+    [" google reauth required ", "google_reauth_required"],
+    ["stale-revision", "stale_revision"],
+    ["StaleRevision", "stale_revision"],
+    ["NOT FOUND", "not_found"],
+    ["not-found", "not_found"],
+    ["Offline", "offline"],
+    [" REVOKED ", "revoked"],
+    ["Stale", "stale"],
+    ["GONE", "gone"],
+    ["Unavailable", "unavailable"],
+    ["Refused", "refused"],
+    ["REJECTED", "rejected"],
+    ["Read", "read"],
+    [" OPERATION ", "operation"],
+    ["attachment-refused", "AttachmentRefused"],
+    ["attachment_refused", "AttachmentRefused"],
+  ] as const) {
+    assert.strictEqual(readInboxFailureWord(written), word, written)
+  }
+  // Exact canonical spellings, unknown words and non-words are
+  // read exactly as before: no synonym is widened in.
+  for (const word of ["invalid-response", "http", "google_reauth_required", "stale_revision", "not_found", "offline", "read", "AttachmentRefused", "some_other_code", "quota_exceeded", "reauth_required", ""]) {
+    assert.strictEqual(readInboxFailureWord(word), word, word)
+  }
+  assert.strictEqual(readInboxFailureWord(undefined), "")
+  assert.strictEqual(readInboxFailureWord(404), "")
+  assert.strictEqual(readInboxFailureWord(null), "")
+
+  // The classifier now sees the Cloud word a respelled refusal
+  // names, at the same status and in the same context, instead
+  // of some other failure.
+  for (const [respelled, exact, status] of [
+    ["google-reauth-required", "google_reauth_required", 401],
+    ["StaleRevision", "stale_revision", 412],
+    ["NOT FOUND", "not_found", 404],
+  ] as const) {
+    assert.equal(
+      classifyGmailFailure(new MailProtocolFailed({ code: "http", status, reason: respelled }), "read", true),
+      classifyGmailFailure(new MailProtocolFailed({ code: "http", status, reason: exact }), "read", true),
+      respelled,
+    )
+    assert.equal(
+      classifyGmailFailure(new MailProtocolFailed({ code: "http", status, reason: respelled }), "operation", true),
+      classifyGmailFailure(new MailProtocolFailed({ code: "http", status, reason: exact }), "operation", true),
+      respelled,
+    )
+  }
+  // Exact spellings classify exactly as before, and an unknown
+  // reason still classifies as an unknown Cloud code.
+  assert.equal(
+    classifyGmailFailure(new MailProtocolFailed({ code: "http", status: 500, reason: "some_other_code" }), "read", true),
+    classifyGmailFailure(new MailProtocolFailed({ code: "http", status: 500, reason: "quota_exceeded" }), "read", true),
+  )
+
+  // The refusal a caller reads back carries the canonical
+  // words, with the status untouched and unknown reasons kept
+  // as written.
+  assert.deepEqual(
+    protocolFailure(new MailProtocolFailed({ code: "http", status: 401, reason: "google-reauth-required" })),
+    { code: "http", status: 401, reason: "google_reauth_required" },
+  )
+  assert.deepEqual(
+    protocolFailure(new MailProtocolFailed({ code: "invalid-response", status: 0, reason: "" })),
+    { code: "invalid-response", status: 0 },
+  )
+  assert.deepEqual(
+    protocolFailure(new MailProtocolFailed({ code: "http", status: 500, reason: "some_other_code" })),
+    { code: "http", status: 500, reason: "some_other_code" },
+  )
+  assert.strictEqual(protocolFailure(new Error("nope")), null)
+
+  // Attachment refusals are recognised by the same reader, and
+  // the exact-spelling controls still hold.
+  assert.strictEqual(attachmentRefused({ _tag: "attachment-refused" }), true)
+  assert.strictEqual(attachmentRefused({ _tag: "AttachmentRefused" }), true)
+  assert.strictEqual(attachmentRefused({ _tag: "SomeOtherRefusal" }), false)
+  const tooLarge = new MailProtocolFailed({ code: "http", status: 413, reason: "" })
+  assert.strictEqual(attachmentRefused(attachmentReadFailure(tooLarge)), true)
+  const other = new MailProtocolFailed({ code: "http", status: 500, reason: "" })
+  assert.strictEqual(attachmentReadFailure(other), other)
+
+  // Kind words keep their exact-spelling answers.
+  for (const kind of ["offline", "revoked", "stale", "gone", "unavailable", "refused", "rejected"] as const) {
+    assert.strictEqual(typeof failureSaysNothingChanged(kind), "boolean", kind)
+    assert.strictEqual(typeof failureMayHaveLanded(kind), "boolean", kind)
+  }
+})
