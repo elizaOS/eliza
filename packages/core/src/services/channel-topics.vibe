@@ -14,6 +14,10 @@ export const CHANNEL_TOPICS_METADATA_KEY = "currentTopics"
 
 export const CHANNEL_TOPICS_LRU_CAPACITY = 20
 
+export function boundedTopicSearchLimit(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : undefined
+}
+
 const LOG_PREFIX = "[ChannelTopicsService]"
 
 function coerceTopicList(value: unknown): string[] {
@@ -206,6 +210,7 @@ export function matchTopicRooms(
   scored.sort(
     (a, b) => b.score - a.score || compareMemoryIds(a.roomId, b.roomId),
   )
-  const selected = limit === undefined ? scored : scored.slice(0, Math.max(0, limit))
+  const bounded = boundedTopicSearchLimit(limit)
+  const selected = bounded === undefined ? scored : scored.slice(0, bounded)
   return selected.map(({ score, ...hit }) => hit)
 }
