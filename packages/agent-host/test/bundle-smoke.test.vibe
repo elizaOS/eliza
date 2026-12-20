@@ -14,9 +14,27 @@ const failingProductPlugin = {
 
 effect function smoked(listed: readonly AgentPlugin[], product: AgentPlugin) {
   const state = try scratch("smoke-state")
-  const bundled = try bundledPluginMap([...listed, product].map((plugin) => ({ packageName: plugin.name, plugin })))
-  return try smokeBoot({ bundled, plugins: listed.map(({ name }) => name), productPlugin: product.name, stateDirectory: state.path })
+  return try smokedIn(state.path, listed, product)
 }
+
+effect function smokedIn(stateDirectory: string, listed: readonly AgentPlugin[], product: AgentPlugin) {
+  const bundled = try bundledPluginMap([...listed, product].map((plugin) => ({ packageName: plugin.name, plugin })))
+  return try smokeBoot({ bundled, plugins: listed.map(({ name }) => name), productPlugin: product.name, stateDirectory })
+}
+
+const unreadableActionPlugin = {
+  name: "unreadable-action-fixture",
+  description: "A product plugin fixture that registers an action whose name cannot be read.",
+  init: (_config, runtime) => {
+    runtime.actions.push({
+      get name(): string { throw new Error("The action name cannot be read") },
+      description: "An action whose name cannot be read.",
+      validate: () => Promise.resolve(true),
+      handler: () => Promise.resolve({ success: true, text: "Unreadable." }),
+    })
+    return Promise.resolve()
+  },
+} satisfies AgentPlugin
 
 interface SmokeLine {
   readonly loaded: readonly string[]
@@ -73,6 +91,16 @@ it.effect('The load smoke loads the listed and product plugins and lists each ac
 it.effect('A product plugin that fails init fails the load smoke (spec/agent/plugins/bundle.md, "A bundle is built only when every listed plugin and the product plugin ship as packages and the load smoke loaded them")', effect () => {
   const failed = try Effect.flip(smoked([], failingProductPlugin))
   try Effect.try(() => assert.deepStrictEqual({ tag: failed._tag, phase: "phase" in failed ? failed.phase : undefined }, { tag: "AgentBootFailed", phase: "Agent" }))
+}, 120_000)
+
+it.effect('A smoke report that cannot be read still stops the agent it booted, so the same state can smoke again (spec/agent/plugins/bundle.md, "A bundle is built only when every listed plugin and the product plugin ship as packages and the load smoke loaded them")', effect () => {
+  const state = try scratch("smoke-unreadable")
+  const failed = try Effect.flip(smokedIn(state.path, [], unreadableActionPlugin))
+  const report = try smokedIn(state.path, [], productPlugin)
+  try Effect.try(() => assert.deepStrictEqual(
+    { failed: String(failed).includes("The action name cannot be read"), loaded: report.loaded.includes(productPlugin.name) },
+    { failed: true, loaded: true },
+  ))
 }, 120_000)
 
 it.effect('The bundle entry runs the smoke command over the plugin packages and prints one JSON line of the registry (spec/agent/plugins/bundle.md, "A bundle is built only when every listed plugin and the product plugin ship as packages and the load smoke loaded them")', effect () => {
