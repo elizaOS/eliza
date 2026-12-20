@@ -1,5 +1,6 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
 export * from "./wire.schema.vibe"
+export { readTelegramFailureWord } from "./failure-words.vibe"
 export {
   readAccountEvent, telegramAccountClient, telegramAccountEvent, telegramAccountFeed, telegramAccountRoot, telegramChatDeepLink, telegramProposalDeepLink,
   TelegramAccountInvalid, TelegramAccountRefused, TelegramAccountUnreachable,
