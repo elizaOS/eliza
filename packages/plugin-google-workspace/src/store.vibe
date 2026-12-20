@@ -241,13 +241,17 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
   ): Promise<BeginOAuthResult> {
+    const clientId = this.clientId()
+    if (clientId === "" || options.redirectUri.trim() === "") {
+      throw new WorkspaceOAuthFailed({ stage: "config", detail: "Missing GOOGLE_CLIENT_ID or OAuth redirect URI." })
+    }
     const entry = this.entryFor(ownerId, accountId)
     const state = options.state !== undefined && options.state.trim() !== "" ? options.state.trim() : generateOAuthStateToken()
     const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
     entry.sealedAccess = undefined
     entry.sealedRefresh = undefined
     const authorize = new URL(this.endpoints.oauthAuthorizeUrl)
-    authorize.searchParams.set("client_id", this.clientId())
+    authorize.searchParams.set("client_id", clientId)
     authorize.searchParams.set("redirect_uri", options.redirectUri)
     authorize.searchParams.set("response_type", "code")
     authorize.searchParams.set("access_type", "offline")
@@ -270,12 +274,16 @@ export class GoogleWorkspaceService extends Service {
     if (secret === undefined) {
       throw new WorkspaceOAuthFailed({ stage: "config", detail: "Missing GOOGLE_CLIENT_SECRET secret." })
     }
+    const clientId = this.clientId()
+    if (clientId === "") {
+      throw new WorkspaceOAuthFailed({ stage: "config", detail: "Missing GOOGLE_CLIENT_ID." })
+    }
     const request = googleOAuthExchangeRequest(
       this.endpoints.oauthTokenUrl,
       {
         grant_type: "authorization_code",
         code: options.code,
-        client_id: this.clientId(),
+        client_id: clientId,
         redirect_uri: options.redirectUri,
       },
       secret,
@@ -322,12 +330,16 @@ export class GoogleWorkspaceService extends Service {
     if (secret === undefined) {
       throw new WorkspaceOAuthFailed({ stage: "config", detail: "Missing GOOGLE_CLIENT_SECRET secret." })
     }
+    const clientId = this.clientId()
+    if (clientId === "") {
+      throw new WorkspaceOAuthFailed({ stage: "config", detail: "Missing GOOGLE_CLIENT_ID." })
+    }
     const key = this.sealKey()
     const refresh = unsealGoogleSecret(entry.sealedRefresh, key, parseToken)
     if (refresh === undefined) {
       throw new WorkspaceOAuthFailed({ stage: "unseal", detail: "Could not unseal stored refresh token." })
     }
-    const request = googleOAuthRefreshRequest(this.endpoints.oauthTokenUrl, this.clientId(), refresh, secret)
+    const request = googleOAuthRefreshRequest(this.endpoints.oauthTokenUrl, clientId, refresh, secret)
     const refreshed = await runPromise(Effect.provide(effect {
       const response = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => {
         throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "OAuth refresh request failed." })
