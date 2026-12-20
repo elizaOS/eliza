@@ -3,7 +3,7 @@ module pure {
   import { clockWords, meridiemOf, twelveHour } from "../../gen/localInference__screen.ts"
 
   const controlTags = ["APPROVAL", "PROPOSAL", "REVIEW", "DRAFT", "CALENDAR_APPROVAL", "EMAIL_DRAFT"] as const
-  const controlTagPattern = new RegExp(`\\[(${controlTags.join("|")})[^\\]]*\\]`, "gi")
+  const controlTagPattern = new RegExp(`\\[(${controlTags.join("|")})(?![A-Za-z])[^\\]]*\\]`, "gi")
 
   function holdControlTag(text: string): string {
     const open = text.lastIndexOf("[")
