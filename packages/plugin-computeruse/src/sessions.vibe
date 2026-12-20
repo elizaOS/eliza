@@ -15,6 +15,7 @@ import {
   type SessionStatus as SpecSessionStatus,
   type SessionTargetKind as SpecSessionTargetKind,
 } from "../gen/computerUse__sessions.effect.vibe"
+import { readComputerUseParameters, readComputerUseWord } from "./command-words.vibe"
 import { nextUniqueId, sha256Hex } from "./platform-native.vibe"
 
 export const COMPUTER_USE_INTERACTION_CONTRACT_VERSION = "2.0.0"
@@ -247,6 +248,7 @@ const FILE_READ_COMMANDS = new Set<string>([
 ])
 
 function commandToOperation(command: string): ComputerOperation {
+  command = readComputerUseWord(command)
   if (NON_CONSEQUENTIAL_COMMANDS.has(command)) return "ReadScreen"
   if (FILE_READ_COMMANDS.has(command)) return "FileRead"
   if (command.startsWith("file_")) return "FileWrite"
@@ -381,18 +383,23 @@ export class ComputerUseSessionManager {
     const nowMs = this.now()
     const ts = new Date(nowMs).toISOString()
     const clampedTtl = Math.max(5_000, Math.min(3_600_000, input.leaseTtlMs ?? this.defaultLeaseTtlMs))
+    const readKind = readComputerUseWord(input.target.kind)
+    const target: ComputerUseSessionTarget =
+      readKind === "host" || readKind === "browser" || readKind === "sandbox" || readKind === "remote_guest"
+        ? { ...input.target, kind: readKind }
+        : input.target
     const openedRes = Effect.runSync(
-      Effect.result(applySession(initialSessionMachine, { type: "openSession", target: toSpecTargetKind(input.target.kind) })),
+      Effect.result(applySession(initialSessionMachine, { type: "openSession", target: toSpecTargetKind(target.kind) })),
     )
     const opened = Result.isSuccess(openedRes) ? openedRes.success : initialSessionMachine
     const record: ManagedSessionRecord = {
       machine: opened,
-      operations: grantedOperations(input.target.kind === "host", targetBound),
+      operations: grantedOperations(target.kind === "host", targetBound),
       id,
       ownerId,
-      adapterId: `computeruse-${input.target.kind}`,
-      label: input.label?.trim() || `${input.target.kind} session`,
-      target: input.target,
+      adapterId: `computeruse-${target.kind}`,
+      label: input.label?.trim() || `${target.kind} session`,
+      target,
       createdAt: ts,
       updatedAt: ts,
       leaseExpiresAtMs: nowMs + clampedTtl,
@@ -522,6 +529,16 @@ export class ComputerUseSessionManager {
     executor: ComputerUseSessionExecutor,
     signal?: AbortSignal,
   ): Promise<{ readonly snapshot: ComputerUseSessionSnapshot; readonly result: ComputerUseSessionActionResult }> {
+    const readSurface = readComputerUseWord(action.surface)
+    action = {
+      ...action,
+      command: readComputerUseWord(action.command),
+      surface:
+        readSurface === "LocalDesktop" || readSurface === "BrowserSurface" || readSurface === "MobileDevice" || readSurface === "RemoteDesktop"
+          ? readSurface
+          : action.surface,
+      ...(action.parameters ? { parameters: readComputerUseParameters(action.parameters) } : {}),
+    }
     const rec = await this.requireSession(sessionId)
     if (!authorizeSessionAction(rec, action)) {
       throw new ComputerUseSessionError({ code: "unauthorized_command", message: `Command ${action.command} not authorized for session ${sessionId}` })
