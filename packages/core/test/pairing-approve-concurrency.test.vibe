@@ -9,7 +9,7 @@ const AGENT_ID = "00000000-0000-4000-8000-000000000701" as UUID
 const REQUEST_ID = "00000000-0000-4000-8000-000000000702" as UUID
 
 it.effect("Approves a pairing code only once when two approvals race (spec/core/pairing/admission.md, \"One read-check-write admission owns the captured row and exact payload\")", effect () => {
-  const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 10))
+  const delay = () => Effect.runPromise(Effect.sleep('10 millis'))
   const requests: PairingRequest[] = [{
     id: REQUEST_ID,
     channel: "telegram",
@@ -30,7 +30,8 @@ it.effect("Approves a pairing code only once when two approvals race (spec/core/
     },
     getPairingAllowlists: async () => [{ entries: [...entries] }],
     createPairingAllowlistEntry: async (entry: PairingAllowlistEntry) => {
-      entries.push(entry)
+      const exists = entries.some((existing) => existing.agentId === entry.agentId && existing.channel === entry.channel && existing.senderId === entry.senderId)
+      if (!exists) entries.push(entry)
     },
     deletePairingRequest: async (id: UUID) => {
       await delay()
