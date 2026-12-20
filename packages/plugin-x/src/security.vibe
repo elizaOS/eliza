@@ -606,7 +606,7 @@ import {
 export { readResponseBytesBounded }
 
 export function boundedMediaFetchOption(value: number | undefined, fallback: number): number {
-  return value === undefined || Number.isNaN(value) ? fallback : value
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : fallback
 }
 
 export async function fetchMediaDataSafe(

@@ -6,4 +6,8 @@ it("boundedMediaFetchOption reads NaN media options as their defaults instead of
   assert.strictEqual(boundedMediaFetchOption(Number.NaN, 15_000), 15_000)
   assert.strictEqual(boundedMediaFetchOption(undefined, 15_000), 15_000)
   assert.strictEqual(boundedMediaFetchOption(9, 15), 9)
+  assert.strictEqual(boundedMediaFetchOption(Number.POSITIVE_INFINITY, 15_000), 15_000)
+  assert.strictEqual(boundedMediaFetchOption(Number.NEGATIVE_INFINITY, 15_000), 15_000)
+  assert.strictEqual(boundedMediaFetchOption(-1, 15_000), 15_000)
+  assert.strictEqual(boundedMediaFetchOption(0, 15_000), 0)
 })
