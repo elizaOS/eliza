@@ -1,40 +1,17 @@
 // spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
 
-// One shared reader for the non-granting words a native swabble permission
-// reply carries: the microphone and speech-recognition refusal states. A
-// respelling of one ("DENIED", "not-supported", "notSupported") is read back
-// to the canonical literal before decoding, so a refusal is reported as a
-// refusal instead of failing the whole permission reply as a bridge error.
-// "granted" is deliberately absent from the table: it is the gate for wake
-// listening, so only the exact literal the shipped producer emits passes
-// through (trimmed-exact, like any unknown word) and a respelled "Granted"
-// still fails the schema exactly as before -- folding can never grant.
-const swabbleWords: ReadonlyMap<string, string> = new Map([
-  ["denied", "denied"],
-  ["prompt", "prompt"],
-  ["not_supported", "not_supported"],
-  ["notsupported", "not_supported"],
-])
-
-function trimmedSwabbleWord(value: unknown): string {
-  if (typeof value !== "string") return ""
-  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
-}
-
-function foldedSwabbleWord(trimmed: string): string {
-  return trimmed
-    .replace(/([a-z])([A-Z])/gu, "$1_$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
-    .toLowerCase()
-    .replace(/[\s\-./]+/gu, "_")
-    .replace(/_+/gu, "_")
-    .replace(/^_+|_+$/gu, "")
-}
-
+// One shared reader for the words a native swabble permission reply carries:
+// the microphone and speech-recognition permission states. The shipped Swift
+// producer emits the exact literals "granted" / "denied" / "prompt" /
+// "not_supported", and no shipped producer emits a respelling, so this reader
+// folds nothing: every permission word is exact-literal only. "granted" in
+// particular is never folded -- it is the gate for wake listening -- and the
+// refusal words are not folded either. A respelling ("Granted", "DENIED",
+// "not-supported", "notSupported", padded or otherwise respelled) is returned
+// byte-exact, so it still fails the PermissionPayload schema exactly as
+// before instead of being reclassified. Only the exact literals pass.
 export function readSwabbleWord(value: unknown): string {
-  const trimmed = trimmedSwabbleWord(value)
-  const folded = foldedSwabbleWord(trimmed)
-  return swabbleWords.get(folded) ?? swabbleWords.get(folded.replace(/_/gu, "")) ?? trimmed
+  return typeof value === "string" ? value : ""
 }
 
 const swabbleWordFields = ["microphone", "speechRecognition"] as const
