@@ -12,11 +12,11 @@ const targetKinds: Readonly<Record<ChatKind, MessageTargetKind>> = {
 }
 
 function bounded(limit: number | undefined): number {
-  return limit === undefined || !Number.isSafeInteger(limit) ? 20 : Math.min(maxReadLimit, Math.max(1, limit))
+  return limit === undefined || !Number.isFinite(limit) ? 20 : Math.min(maxReadLimit, Math.max(1, Math.floor(limit)))
 }
 
 export function signalAccountId(aci: string): string {
-  return `${aci}:signal`
+  return `${aci.trim()}:signal`
 }
 
 export function registerSignalAccountConnector(runtime: IAgentRuntime, account: SignalAccount, accountId: string): void {
@@ -61,14 +61,14 @@ export function registerSignalAccountConnector(runtime: IAgentRuntime, account: 
       return page.chats.map(targetOf)
     },
     fetchMessages: async (_context, params) => {
-      const chat = params.target.channelId
-      if (chat === undefined) return []
+      const chat = params.target.channelId?.trim()
+      if (chat === undefined || chat === "") return []
       const page = await runPromise(account.history(chat, params.cursor ?? "", bounded(params.limit)))
       return page.messages.map(memoryOf)
     },
     searchMessages: async (_context, params) => {
       if (params.query.trim() === "") return []
-      const page = await runPromise(account.search(params.query.trim(), params.target?.channelId ?? "", params.cursor ?? "", bounded(params.limit)))
+      const page = await runPromise(account.search(params.query.trim(), params.target?.channelId?.trim() ?? "", params.cursor ?? "", bounded(params.limit)))
       return page.messages.map(memoryOf)
     },
   })
