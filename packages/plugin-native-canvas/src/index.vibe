@@ -111,9 +111,15 @@ export effect function snapshotCanvas(input: { frame: CanvasFrame; canvasId: str
   return try nativeReply("ElizaCanvas", "snapshot", SnapshotReply, () => port.snapshot(options))
 }
 
+function hasCanvasUiContent(options: A2UIPushOptions): boolean {
+  return (options.messages?.some((message) => message.content.trim() !== "") ?? false) ||
+    (options.jsonl?.trim() ?? "") !== "" ||
+    (options.payload?.action.trim() ?? "") !== ""
+}
+
 export effect function pushCanvasUi(input: { frame: CanvasFrame; canvasId: string; options: A2UIPushOptions }, port: CanvasPlugin = Canvas) {
   const { frame, canvasId, options } = input
-  if (!hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "PushCanvasUi", true)) {
+  if (!hasValidFrameDimensions(frame) || !mayUseCanvas(frame, canvasId, "PushCanvasUi", true) || !hasCanvasUiContent(options)) {
     throw new CanvasOperationRefused({ canvasId, operation: "PushCanvasUi" })
   }
   try nativeCall("ElizaCanvas", "a2uiPush", () => port.a2uiPush(options))
