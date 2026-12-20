@@ -366,8 +366,8 @@ function recordingReference(note: StickyNote): { exactId: string | null | undefi
   const { audio, audioId, recordingId } = note.format.data
   const nested = typeof audio === "object" && audio !== null && !Array.isArray(audio) ? audio.audioId : undefined
   const candidates = [...new Set([audioId, nested, recordingId].filter((id): id is string => typeof id === "string" && recordingIdPattern.test(id)))]
-  if (audio === undefined && audioId === undefined) return { exactId: undefined, candidates }
-  const selected = audio === undefined ? audioId : nested
+  if (audio === undefined && audioId === undefined && recordingId === undefined) return { exactId: undefined, candidates }
+  const selected = audio === undefined ? audioId ?? recordingId : nested
   const exact = audio === undefined ? recordingId === undefined || recordingId === selected
     : recordingId === selected && (audioId === undefined || audioId === selected)
   return {
