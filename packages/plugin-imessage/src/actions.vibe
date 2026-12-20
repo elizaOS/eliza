@@ -135,7 +135,11 @@ export const imessageAction: Action = defineAction(imessageActionBound, {
       if (!service) return refused("send", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
       const to = readText(input.to)
       const chatId = readText(input.chatId)
-      const destination = chatId ? (chatId.startsWith("chat_id:") ? chatId : `chat_id:${chatId}`) : to
+      const chatDestination = chatId ? (chatId.startsWith("chat_id:") ? chatId : `chat_id:${chatId}`) : undefined
+      if (to && chatDestination && to !== chatDestination) {
+        return refused("send", "AMBIGUOUS_TARGET", "Provide either to or chatId, not two different destinations.")
+      }
+      const destination = chatDestination ?? to
       const text = readText(input.text) ?? ""
       const mediaUrl = readText(input.mediaUrl)
       const mediaUrls = readTexts(input.mediaUrls)
