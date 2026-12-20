@@ -3,8 +3,36 @@ export { wifiClient, wifiPlugin } from "@elizaos/os-bridges"
 export type { WiFiSecurity, JoinableWiFiSecurity, WiFiNetwork, ListNetworksOptions, ConnectOptions, WifiStateResult, ConnectedNetworkResult, ListNetworksResult, ConnectResult, ConnectivityResult, WiFiCapabilities, WiFiPermissionStatus, ApprovedJoinResult, WiFiPlugin, WiFiClient } from "@elizaos/os-bridges"
 export type { WifiJoinReport, WifiRead } from "../gen/nativeWifi.effect.vibe"
 
-import { wifiClient, type ApprovedJoinResult, type ConnectOptions, type WiFiClient } from "@elizaos/os-bridges"
+import { wifiClient, type ApprovedJoinResult, type ConnectOptions, type ConnectivityResult, type WiFiCapabilities, type WiFiClient } from "@elizaos/os-bridges"
 import { wifiJoinReport, type WifiRead } from "../gen/nativeWifi.effect.vibe"
+
+function usableCapabilities(capabilities: WiFiCapabilities | undefined): WiFiCapabilities | undefined {
+  if (typeof capabilities !== "object" || capabilities === null) return undefined
+  return {
+    sdk: capabilities.sdk,
+    approvedJoin: capabilities.approvedJoin === true,
+    internetPanel: capabilities.internetPanel === true,
+  }
+}
+
+function usableReceipt(receipt: ApprovedJoinResult): ApprovedJoinResult {
+  if (typeof receipt !== "object" || receipt === null) return { status: "unverified" }
+  const known = receipt.status === "connected" || receipt.status === "captivePortal" ||
+    receipt.status === "declined" || receipt.status === "unverified" ||
+    receipt.status === "notConnected" || receipt.status === "wrongPassword" ||
+    receipt.status === "savedNetwork"
+  return known ? receipt : { status: "unverified" }
+}
+
+function observedRead(read: ConnectivityResult | undefined): WifiRead {
+  if (typeof read !== "object" || read === null) return { tag: "WifiNoAnswer" }
+  if (typeof read.online !== "boolean" || typeof read.validated !== "boolean" || typeof read.captivePortal !== "boolean") {
+    return { tag: "WifiNoAnswer" }
+  }
+  if (read.ssid !== null && typeof read.ssid !== "string") return { tag: "WifiNoAnswer" }
+  if (read.ssid === null) return { tag: "WifiDisconnected" }
+  return { tag: "WifiLink", networkId: read.ssid, validated: read.validated, portal: read.captivePortal }
+}
 
 export effect function openNativeWifiPanel(requestedNetworkId: string, device: WiFiClient = wifiClient()) {
   const panel = try tryPromise(() => device.openInternetPanel())
@@ -13,13 +41,15 @@ export effect function openNativeWifiPanel(requestedNetworkId: string, device: W
 }
 
 export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
-  const capabilities = tryPromise(() => device.getCapabilities()) catch () => undefined
+  const reported = tryPromise(() => device.getCapabilities()) catch () => undefined
+  const capabilities = usableCapabilities(reported)
   if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
     const panel = try tryPromise(() => device.openInternetPanel())
     const receipt: ApprovedJoinResult = { status: "savedNetwork" }
     return { receipt, report: wifiJoinReport(network.ssid, panel === "Opened", { tag: "WifiNoAnswer" }) }
   }
-  const receipt = try tryPromise(() => device.addNetworkWithApproval(network))
+  const answered = try tryPromise(() => device.addNetworkWithApproval(network))
+  const receipt = usableReceipt(answered)
   if (receipt.status === "savedNetwork") {
     const panel = capabilities?.internetPanel === false
       ? ("Refused" as const)
@@ -31,8 +61,5 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
     return { receipt, report: wifiJoinReport(network.ssid, false, disconnected ? { tag: "WifiDisconnected" } : { tag: "WifiNoAnswer" }) }
   }
   const read = tryPromise(() => device.getConnectivity()) catch () => undefined
-  const observed: WifiRead = read === undefined ? { tag: "WifiNoAnswer" } :
-    read.ssid === null ? { tag: "WifiDisconnected" } :
-    { tag: "WifiLink", networkId: read.ssid, validated: read.validated, portal: read.captivePortal }
-  return { receipt, report: wifiJoinReport(network.ssid, false, observed) }
+  return { receipt, report: wifiJoinReport(network.ssid, false, observedRead(read)) }
 }
