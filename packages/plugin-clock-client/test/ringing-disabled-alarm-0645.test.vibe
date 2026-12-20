@@ -1,0 +1,15 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { ringingAlarm } from "../src/alerts.vibe"
+
+it("rings no alarm that is switched off", () => {
+  const alarms = {
+    items: [
+      { id: 7, phase: "Ringing", enabled: false },
+      { id: 9, phase: "Ringing", enabled: true },
+    ],
+  }
+  assert.strictEqual(ringingAlarm(alarms as never), 9)
+  assert.strictEqual(ringingAlarm({ items: [alarms.items[0]] } as never), 0)
+  assert.strictEqual(ringingAlarm({ items: [] } as never), 0)
+})
