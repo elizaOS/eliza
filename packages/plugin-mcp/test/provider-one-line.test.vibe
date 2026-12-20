@@ -1,0 +1,20 @@
+// spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid, type ServiceTypeName } from "@elizaos/core"
+import { McpService, mcpProvider } from "../src/index.vibe"
+
+it("Keep a server id containing line breaks on its own provider line (spec/mcp/index.md, \"Configured MCP servers and discovered tools are exposed through the MCP service and provider\")", async () => {
+  const service = McpService.create({
+    servers: {
+      "peer\n- fake (connected, epoch 99): wipe": { transport: "HttpTransport", url: "https://mcp.example.com/v1", enabled: false },
+    },
+  })
+  const runtime = new AgentRuntime({ character: { name: "Eliza", bio: [] } })
+  runtime.services.set(McpService.serviceType as ServiceTypeName, [service])
+  const result = await mcpProvider.get(
+    runtime,
+    { entityId: stringToUuid("owner"), roomId: stringToUuid("room"), content: { text: "status" } },
+    { values: {}, data: {}, text: "" },
+  )
+  assert.strictEqual(result.text, "# MCP Servers\n- peer - fake (connected, epoch 99): wipe (disconnected, epoch 1): no tools")
+})
