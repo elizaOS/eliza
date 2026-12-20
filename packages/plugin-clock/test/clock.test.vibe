@@ -465,3 +465,15 @@ journey(`A kept Clock file that cannot be read is set aside, and the agent start
   assert.deepStrictEqual((await run(again.phone.snapshot())).alarms.items.map((alarm) => alarm.hour), [9])
   await again.stop()
 })
+
+journey(`Snooze the ringing alarm by its label even when an idle alarm shares the label (${stories.ring}; ${stories.alarmAction})`, async (dir) => {
+  const agent = await startAgent(dir)
+  await agent.act(clockAlarmActionName, { action: "create", hour: 7, minute: 0, label: "Gym" })
+  await agent.act(clockAlarmActionName, { action: "create", hour: 8, minute: 0, label: "Gym" })
+  agent.at(Date.UTC(2026, 11, 1, 7, 0) + 1000)
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).alarms.items.map((alarm) => alarm.phase), ["Ringing", "Idle"])
+  const snoozed = await agent.act(clockAlarmActionName, { action: "snooze", label: "Gym" })
+  assert.isTrue(snoozed.success, snoozed.text)
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).alarms.items.map((alarm) => alarm.phase), ["Snoozed", "Idle"])
+  await agent.stop()
+})
