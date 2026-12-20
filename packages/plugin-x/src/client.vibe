@@ -274,6 +274,10 @@ export async function nextTimelinePageCursor(
   return next
 }
 
+export function boundedRequestQueueOption(value: number | undefined, fallback: number): number {
+  return value === undefined || Number.isNaN(value) ? fallback : value
+}
+
 export class RequestQueue {
   private readonly maxRetries: number
   private readonly baseBackoffMs: number
@@ -287,9 +291,9 @@ export class RequestQueue {
       readonly pacingDelayMs?: number
     } = {},
   ) {
-    this.maxRetries = Math.max(0, options.maxRetries ?? 3)
-    this.baseBackoffMs = Math.max(0, options.baseBackoffMs ?? 250)
-    this.pacingDelayMs = Math.max(0, options.pacingDelayMs ?? 0)
+    this.maxRetries = Math.max(0, boundedRequestQueueOption(options.maxRetries, 3))
+    this.baseBackoffMs = Math.max(0, boundedRequestQueueOption(options.baseBackoffMs, 250))
+    this.pacingDelayMs = Math.max(0, boundedRequestQueueOption(options.pacingDelayMs, 0))
   }
 
   async add<T>(
