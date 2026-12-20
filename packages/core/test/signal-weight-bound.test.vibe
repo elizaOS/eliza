@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSignalWeight } from "../src/runtime/active-prompt-traces.vibe"
+
+it("a NaN signal weight reads as the default instead of making the composite score NaN", () => {
+  assert.strictEqual(boundedSignalWeight(Number.NaN, 1.5), 1.5)
+  assert.strictEqual(boundedSignalWeight(undefined, 1.5), 1.5)
+  assert.strictEqual(boundedSignalWeight(3, 1.5), 3)
+  assert.strictEqual((2 * boundedSignalWeight(Number.NaN, 1.5)) / boundedSignalWeight(Number.NaN, 1.5), 2)
+})

@@ -25,6 +25,10 @@ const DEFAULT_SIGNAL_WEIGHTS: Record<string, number> = {
   "neuro:evaluator_agreement": 1.0,
 }
 
+export function boundedSignalWeight(value: number | undefined, fallback: number): number {
+  return value === undefined || Number.isNaN(value) ? fallback : value
+}
+
 function compositeScore(scoreCard: ScoreCardData): number {
   const scored: ScoreSignal[] = []
   if (scoreCard && Array.isArray(scoreCard.signals)) {
@@ -39,7 +43,7 @@ function compositeScore(scoreCard: ScoreCardData): number {
     if (typeof value !== "number" || Number.isNaN(value)) continue
     const key = `${signal.source}:${signal.kind}`
     const wildcardKey = `${signal.source}:*`
-    const weight = signal.weight ?? DEFAULT_SIGNAL_WEIGHTS[key] ?? DEFAULT_SIGNAL_WEIGHTS[wildcardKey] ?? 1.0
+    const weight = boundedSignalWeight(signal.weight, DEFAULT_SIGNAL_WEIGHTS[key] ?? DEFAULT_SIGNAL_WEIGHTS[wildcardKey] ?? 1.0)
     weightedSum += value * weight
     totalWeight += weight
   }
