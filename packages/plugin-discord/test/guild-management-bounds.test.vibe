@@ -1,0 +1,63 @@
+import { assert, it } from "@effect/vitest"
+import { executeGuildManagement, resolveGuildManagementGates, type ManageableGuildBackend } from "../src/guild-management.vibe"
+
+it.effect("guild management refuses names, topics and role colors outside Discord limits before calling the backend", () => effect {
+  let calls = 0
+  const backend: ManageableGuildBackend = {
+    id: "900000000000000001",
+    name: "Test Guild",
+    createCategory: async (name) => { calls += 1; return { id: "cat-1", name } },
+    createChannel: async (input) => { calls += 1; return { id: "ch-1", name: input.name } },
+    editChannel: async (id, patch) => { calls += 1; return { id, name: patch.name ?? "edited" } },
+    deleteChannel: async () => { calls += 1 },
+    createRole: async (input) => { calls += 1; return { id: "role-1", name: input.name } },
+    editRole: async (id, patch) => { calls += 1; return { id, name: patch.name ?? "edited" } },
+    deleteRole: async () => { calls += 1 },
+    editPermissions: async () => { calls += 1 },
+    assignRole: async () => { calls += 1 },
+    removeRole: async () => { calls += 1 },
+    createInvite: async () => { calls += 1; return { code: "abc", url: "https://discord.gg/abc" } },
+    kickMember: async () => { calls += 1 },
+    banMember: async () => { calls += 1 },
+    unbanMember: async () => { calls += 1 },
+    timeoutMember: async () => { calls += 1 },
+  }
+  const base = {
+    accountId: "default",
+    guildId: backend.id,
+    requesterId: "admin-1",
+    providerAllows: true,
+    auditReason: "setup",
+  }
+  const channelGrant = { forAccount: "default", forGuild: backend.id, requestedBy: "admin-1", operation: "DiscordManageChannels" as const }
+  const roleGrant = { ...channelGrant, operation: "DiscordManageRoles" as const }
+
+  const blankName = try promise(() => executeGuildManagement(backend, {
+    ...base, grant: channelGrant, gates: resolveGuildManagementGates({ channels: true }),
+    operation: "create_channel", name: "   ",
+  }))
+  assert.isFalse(blankName.ok)
+  assert.strictEqual(blankName.error, "DISCORD_INVALID_NAME")
+
+  const longTopic = try promise(() => executeGuildManagement(backend, {
+    ...base, grant: channelGrant, gates: resolveGuildManagementGates({ channels: true }),
+    operation: "create_channel", name: "ops", topic: "x".repeat(1025),
+  }))
+  assert.isFalse(longTopic.ok)
+  assert.strictEqual(longTopic.error, "DISCORD_INVALID_TOPIC")
+
+  const badColor = try promise(() => executeGuildManagement(backend, {
+    ...base, grant: roleGrant, gates: resolveGuildManagementGates({ roles: true }),
+    operation: "create_role", name: "Mod", color: 0x1000000,
+  }))
+  assert.isFalse(badColor.ok)
+  assert.strictEqual(badColor.error, "DISCORD_INVALID_COLOR")
+  assert.strictEqual(calls, 0)
+
+  const allowed = try promise(() => executeGuildManagement(backend, {
+    ...base, grant: channelGrant, gates: resolveGuildManagementGates({ channels: true }),
+    operation: "create_channel", name: "ops", topic: "x".repeat(1024),
+  }))
+  assert.isTrue(allowed.ok)
+  assert.strictEqual(calls, 1)
+})
