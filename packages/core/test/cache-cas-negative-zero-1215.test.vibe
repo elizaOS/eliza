@@ -1,0 +1,11 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import { encodeCacheCasValueOrThrow } from "../src/database/cache-cas.vibe"
+
+it("encodes -0 apart from 0 so a compare-and-set can tell them apart", () => {
+  assert.strictEqual(encodeCacheCasValueOrThrow(-0), "-0")
+  assert.strictEqual(encodeCacheCasValueOrThrow(0), "0")
+  assert.strictEqual(encodeCacheCasValueOrThrow({ value: -0 }), '{"value":-0}')
+  assert.strictEqual(encodeCacheCasValueOrThrow({ value: 0 }), '{"value":0}')
+  assert.strictEqual(encodeCacheCasValueOrThrow([1, -2.5]), "[1,-2.5]")
+})
