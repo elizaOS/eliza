@@ -681,7 +681,7 @@ export function activityEventToPlaintext(
   options: ActivityPlaintextOptions = {},
 ): ActivityPlaintextSummary | null {
   if (!isRecord(event)) return null
-  const maxLength = options.maxLength ?? DEFAULT_ACTIVITY_MAX_LENGTH
+  const maxLength = boundedPlaintextOption(options.maxLength, DEFAULT_ACTIVITY_MAX_LENGTH)
   if (event.type === "agent_event" || typeof event.stream === "string") {
     const agentSummary = summarizeAgentEvent(event, maxLength, options)
     if (agentSummary) return agentSummary
