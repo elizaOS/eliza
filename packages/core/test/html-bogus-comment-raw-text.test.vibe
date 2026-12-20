@@ -1,0 +1,29 @@
+import { assert, it } from "@effect/vitest"
+import { stripHtmlRawTextElements } from "../src/utils/html-raw-text.vibe"
+
+it("Text after a bogus comment reads as the page text it is", () => {
+  const readable = { readableText: true } as const
+  // "</ <script>" is a bogus comment ending at the first ">", so no script
+  // element ever opens and SECRET is visible page text.
+  assert.strictEqual(stripHtmlRawTextElements("</ <script>SECRET</script>visible", readable), " SECRET</script>visible")
+  assert.strictEqual(stripHtmlRawTextElements("</ <script>SECRET</script>visible"), "</ <script>SECRET</script>visible")
+  assert.strictEqual(stripHtmlRawTextElements("<?php echo 1; <script>SECRET</script>visible", readable), " SECRET</script>visible")
+  assert.strictEqual(stripHtmlRawTextElements("<!not-a-comment <script>SECRET</script>visible", readable), " SECRET</script>visible")
+  assert.strictEqual(stripHtmlRawTextElements("<![CDATA[<script>SECRET</script>]]>visible", readable), " SECRET</script>]]>visible")
+  assert.strictEqual(stripHtmlRawTextElements("</ x <style>SECRET</style>visible", readable), " SECRET</style>visible")
+  assert.strictEqual(stripHtmlRawTextElements("keep</ SECRET", readable), "keep ")
+})
+
+it("A dropped end tag and a quoted doctype keep their HTML meaning", () => {
+  assert.strictEqual(stripHtmlRawTextElements("a</>b"), "ab")
+  assert.strictEqual(
+    stripHtmlRawTextElements('<!DOCTYPE html "x<script>y">after<script>SECRET</script>end'),
+    '<!DOCTYPE html "x<script>y">after end',
+  )
+})
+
+it("Real raw-text elements still strip exactly as before", () => {
+  assert.strictEqual(stripHtmlRawTextElements("a<script>SECRET</script>b"), "a b")
+  assert.strictEqual(stripHtmlRawTextElements("a<!-- <script>SECRET</script> -->b"), "a<!-- <script>SECRET</script> -->b")
+  assert.strictEqual(stripHtmlRawTextElements("<p>kept</p>"), "<p>kept</p>")
+})
