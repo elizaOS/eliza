@@ -3,6 +3,7 @@ import {
   AccountEventWire, BotCallbackAnswerWire, BotCommandsWire, ChangeWire, ChatPageWire, ChatPhotoReplyWire, DecisionWire, ForwardResultWire, MeProfileWire, MessageMediaReplyWire, MessagePageWire, MuteWire, PeerProfileWire, PersonWire, PinResultWire, ProposalsWire, ReadWire, SearchPageWire, StatusWire, WebAppWire,
   type AccountEvent, type Change, type ChatFilter, type ChatPage, type Marked, type MessagePage, type Muted, type Person, type Proposals, type SearchPage, type Status, type TelegramBotCallbackAnswer, type TelegramBotCommands, type TelegramChatPhoto, type TelegramForwardResult, type TelegramMediaData, type TelegramMeProfile, type TelegramPeerProfile, type TelegramPinResult, type TelegramProfilePhotoUpload, type TelegramSendMediaKind, type TelegramSendMediaMime, type TelegramWebApp,
 } from "./wire.schema.vibe"
+import { readTelegramWord, readTelegramWords } from "./words.vibe"
 
 export const telegramAccountRoot = "/api/telegram/account"
 export const telegramAccountEvent = "telegram:account"
@@ -132,7 +133,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
       const refusal = decodeRefusal(reply.body)
       throw new TelegramAccountRefused({ status: reply.status, code: Option.isSome(refusal) ? refusal.value.error.code : "TELEGRAM_REFUSED", message: Option.isSome(refusal) ? refusal.value.error.message : "" })
     }
-    return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new TelegramAccountInvalid({ path }) })
+    return (Schema.decodeUnknownEffect(schema)(readTelegramWords(reply.body)) catch effect () => { throw new TelegramAccountInvalid({ path }) })
   }
   const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
   return {
@@ -144,13 +145,13 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     qr: () => status("/sign-in/qr"),
     backToPhone: () => status("/sign-in/back"),
     signOut: () => status("/sign-out"),
-    chats: (asked) => call(ChatPageWire, "GET", `/chats${query({ filter: asked.filter, folder: asked.folderId, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
+    chats: (asked) => call(ChatPageWire, "GET", `/chats${query({ filter: asked.filter === undefined ? undefined : readTelegramWord(asked.filter), folder: asked.folderId, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
     chatPhoto: (chat, revision) => Effect.map(call(ChatPhotoReplyWire, "GET", `/photo${query({ chat, revision })}`), (reply) => reply.photo),
     messageMedia: (chat, message, id) => Effect.map(call(MessageMediaReplyWire, "GET", `/media${query({ chat, message, id })}`), (reply) => reply.media),
     history: (chat, cursor, limit) => call(MessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
     search: (text, chat, cursor, limit) => call(SearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
     send: (chat, text, key, replyTo) => call(ChangeWire, "POST", "/send", { chat, text, key, ...(replyTo === undefined ? {} : { replyTo }) }),
-    sendMedia: (input) => call(ChangeWire, "POST", "/send-media", input),
+    sendMedia: (input) => call(ChangeWire, "POST", "/send-media", readTelegramWords(input)),
     edit: (chat, message, text) => call(ChangeWire, "POST", "/edit", { chat, message, text }),
     remove: (chat, messages) => call(ChangeWire, "POST", "/delete", { chat, messages }),
     react: (chat, message, emoji) => call(ChangeWire, "POST", "/react", { chat, message, emoji }),
@@ -162,7 +163,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo }),
     mute: (chat, muted) => call(MuteWire, "POST", "/mute", { chat, muted }),
     profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset, limit })}`),
-    updateMeProfile: (input) => call(MeProfileWire, "POST", "/me/profile", input),
+    updateMeProfile: (input) => call(MeProfileWire, "POST", "/me/profile", readTelegramWords(input)),
     resolve: (name) => call(PersonWire, "GET", `/resolve${query({ name })}`),
     contacts: () => call(Schema.Array(PersonWire), "GET", "/contacts"),
     effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
@@ -176,7 +177,7 @@ const ModuleFrame = Schema.Struct({ stream: Schema.Literal(telegramAccountEvent)
 
 export function readAccountEvent(frame: unknown): AccountEvent | undefined {
   const event = Schema.decodeUnknownOption(ModuleFrame)(frame)
-  return Option.isSome(event) ? Option.getOrUndefined(Schema.decodeUnknownOption(AccountEventWire)(event.value.payload)) : undefined
+  return Option.isSome(event) ? Option.getOrUndefined(Schema.decodeUnknownOption(AccountEventWire)(readTelegramWords(event.value.payload))) : undefined
 }
 
 export function telegramChatDeepLink(chat: string): string {
