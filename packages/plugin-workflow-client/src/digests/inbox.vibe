@@ -5,7 +5,7 @@ import {
   type DigestIndex, type DigestPageRow, type DigestStatus, type SavedDigestRow,
 } from "../../gen/workflow__hostedDigest.effect.vibe"
 import {
-  DIGEST_PAGE_LIMIT, DIGEST_RENEWAL_WINDOW_MS, DIGEST_RETAINED_RESULTS, digestSourceState, isDigestNotRunStatus, missedRunNowMutationId, validateDigestSpec,
+  DIGEST_PAGE_LIMIT, DIGEST_RENEWAL_WINDOW_MS, DIGEST_RETAINED_RESULTS, digestSourceState, isDigestNotRunStatus, missedRunNowMutationId, parseDigestTimestamp, validateDigestSpec,
   type DigestNotRunStatus, type DigestSourceState, type DigestSpec, type DigestTemplate, type HostedLiveSelection, type HostedNativeSelection,
 } from "../contract/digest.vibe"
 import { workflowUuid, zoneOffsetMinutes } from "../contract/phone.vibe"
@@ -61,7 +61,7 @@ effect function id(value: unknown): string!WorkflowResponseInvalid {
 }
 
 effect function date(value: unknown): string!WorkflowResponseInvalid {
-  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return try invalid("Invalid digest date")
+  if (typeof value !== "string" || !Number.isFinite(parseDigestTimestamp(value))) return try invalid("Invalid digest date")
   return value
 }
 
@@ -144,9 +144,9 @@ export function digestRenewals(sources: readonly DigestSource[], loops: readonly
     const bound = loops.filter((loop) => !loop.removed && loop.spec.enabled && loop.spec.sourceId === source.id)
     if (bound.length === 0) return []
     const reported = bound.find((loop) => loop.sourceState !== undefined && loop.sourceState !== "current")?.sourceState
-    const expiresAt = Date.parse(source.expiresAt)
+    const expiresAt = parseDigestTimestamp(source.expiresAt)
     const state: DigestRenewal["state"] = source.revoked || reported === "revoked" ? "revoked"
-      : expiresAt <= now || reported === "expired" ? "expired"
+      : !Number.isFinite(expiresAt) || expiresAt <= now || reported === "expired" ? "expired"
       : expiresAt - now <= DIGEST_RENEWAL_WINDOW_MS ? "expiring" : "current"
     return state === "current" ? [] : [{ source, state, loops: bound }]
   })
@@ -179,9 +179,9 @@ export function missedRunNowOffers(results: readonly DigestResult[], loops: read
     const mutationId = missedRunNowMutationId(result.runId)
     const superseding = (other: DigestResult) => other.workflowId === loop?.id || other.source.id === source?.id || !loops.some((candidate) => candidate.id === other.workflowId)
     const offered = loop !== undefined && loop.spec.template === "morning" && offersMissedRun({
-      scheduledAt: Date.parse(result.scheduledAt), digestExists: true, removed: loop.removed, active: loop.active, enabled: loop.spec.enabled,
+      scheduledAt: parseDigestTimestamp(result.scheduledAt), digestExists: true, removed: loop.removed, active: loop.active, enabled: loop.spec.enabled,
       deviceSource: source?.live?.provider === "native", revisionMatches: source?.revision === loop.spec.sourceRevision, sourcePresent: source !== undefined,
-      revoked: source?.revoked ?? false, expiresAt: source === undefined ? 0 : Date.parse(source.expiresAt),
+      revoked: source?.revoked ?? false, expiresAt: source === undefined ? 0 : parseDigestTimestamp(source.expiresAt),
       digestSourceCurrent: loop.sourceState === undefined || loop.sourceState === "current",
       newerResult: results.some((other) => other.cursor > result.cursor && superseding(other)), validMutation: mutationId !== undefined,
     }, now)
@@ -199,9 +199,9 @@ function clipText(text: string, maximum: number): string {
 export function latestRetainedBrief(results: readonly DigestResult[] | undefined, agent = "Your agent"): RetainedDigestSummary | undefined {
   const latest = (results ?? []).filter(digestRan).reduce<DigestResult | undefined>((best, row) => {
     if (best === undefined) return row
-    const a = Date.parse(row.completedAt)
-    const b = Date.parse(best.completedAt)
-    return a > b || (a === b && row.cursor > best.cursor) ? row : best
+    const a = parseDigestTimestamp(row.completedAt)
+    const b = parseDigestTimestamp(best.completedAt)
+    return (Number.isFinite(a) ? a : -Infinity) > (Number.isFinite(b) ? b : -Infinity) || (a === b && row.cursor > best.cursor) ? row : best
   }, undefined)
   return latest === undefined ? undefined : { summary: clipText(digestSummaryText(latest), 2000), ranAt: latest.completedAt, agent: clipText(agent, 200) || "Your agent", status: latest.status }
 }
@@ -224,7 +224,7 @@ export function hostedDigestProtocol(request: WorkflowRequest) {
       const kinds = a.kinds
       if (!Array.isArray(kinds) || kinds.length === 0 || kinds.length > 2 || new Set(kinds).size !== kinds.length || kinds.some((k) => k !== "email" && k !== "calendar")
         || typeof a.label !== "string" || a.label === "" || a.label.length > 200
-        || (a.expiresAt !== undefined && (typeof a.expiresAt !== "string" || !Number.isFinite(Date.parse(a.expiresAt))))) return try invalid("Invalid live account")
+        || (a.expiresAt !== undefined && (typeof a.expiresAt !== "string" || !Number.isFinite(parseDigestTimestamp(a.expiresAt))))) return try invalid("Invalid live account")
       accounts.push({
         accountId: try boundedIdentity(a.accountId), accountRevision: try revision(a.accountRevision), label: a.label, kinds: kinds as ("email" | "calendar")[],
         ...(typeof a.expiresAt === "string" ? { expiresAt: a.expiresAt } : {}),
