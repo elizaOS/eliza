@@ -1,7 +1,10 @@
 // spec/os/android/wifi.md, "A scan offers one row per disclosed network name, the strongest usable one"; spec/os/android/wifi.md, "Only a report of the requested network itself confirms the join or a sign-in portal"; spec/os/android/wifi.md, "Disconnect and the Internet panel report only that Android took the request"; spec/os/android/wifi.md, "A connectivity read reports Android's own flags for the active network, and an unanswered read is unknown"
 import type { HandoffOutcome, HostFacts, PluginPresence } from "../../gen/os__android__bridge.ts"
 import { connectivityReport, disconnectReply, internetPanel, offeredRows, type ScanRow, type WifiSecurity } from "../../gen/os__android__wifi.effect.vibe"
-import { nativeCall, nativeReply, rejectionCode, settled, type BridgeFailure } from "./bridge.vibe"
+import { decoded, nativeCall, rejectionCode, settled, type BridgeFailure } from "./bridge.vibe"
+import { readWifiReplyWords } from "./wifi-words.vibe"
+
+export * from "./wifi-words.vibe"
 import type { ConnectResult, ConnectivityResult, ListNetworksOptions, ListNetworksResult, WiFiNetwork, WiFiPlugin, WiFiSecurity } from "./definitions/wifi.ts"
 
 module capacitor {
@@ -82,18 +85,22 @@ effect function panelHandoff(plugin: string, open: () => Promise<void>) {
   return internetPanel(presence, { ...ANSWERED, featurePresent: code !== "UNSUPPORTED" }, Result.isSuccess(opened))
 }
 
+effect function wifiReply<A>(name: string, method: string, shape: Schema.ConstraintDecoder<A>, call: () => Promise<unknown>): A!BridgeFailure {
+  return try decoded(name, method, shape, readWifiReplyWords(try nativeCall(name, method, call)))
+}
+
 export function wifiClient(plugin: WiFiPlugin = wifiPlugin(), name = "ElizaWiFi"): WiFiClient {
   return {
-    checkPermissions: () => settled(nativeReply(name, "checkPermissions", Permission, () => plugin.checkPermissions())),
-    requestPermissions: (options) => settled(nativeReply(name, "requestPermissions", Permission, () => plugin.requestPermissions(options))),
-    getCapabilities: () => settled(nativeReply(name, "getCapabilities", Capabilities, () => plugin.getCapabilities())),
+    checkPermissions: () => settled(wifiReply(name, "checkPermissions", Permission, () => plugin.checkPermissions())),
+    requestPermissions: (options) => settled(wifiReply(name, "requestPermissions", Permission, () => plugin.requestPermissions(options))),
+    getCapabilities: () => settled(wifiReply(name, "getCapabilities", Capabilities, () => plugin.getCapabilities())),
     openInternetPanel: () => settled(panelHandoff(name, () => plugin.openInternetPanel())),
-    getWifiState: () => settled(nativeReply(name, "getWifiState", Radio, () => plugin.getWifiState())),
-    getConnectedNetwork: () => settled(nativeReply(name, "getConnectedNetwork", Connected, () => plugin.getConnectedNetwork())),
-    listAvailableNetworks: async (options) => offers((await settled(nativeReply(name, "listAvailableNetworks", Scan, () => plugin.listAvailableNetworks(options)))).networks, options),
-    connectToNetwork: (options) => settled(nativeReply(name, "connectToNetwork", Change, () => plugin.connectToNetwork(options))),
-    disconnectFromNetwork: async () => disconnected(await settled(nativeReply(name, "disconnectFromNetwork", Change, () => plugin.disconnectFromNetwork()))),
-    getConnectivity: async () => reported(await settled(nativeReply(name, "getConnectivity", Connectivity, () => plugin.getConnectivity()))),
-    addNetworkWithApproval: (options) => settled(nativeReply(name, "addNetworkWithApproval", Join, () => plugin.addNetworkWithApproval(options))),
+    getWifiState: () => settled(wifiReply(name, "getWifiState", Radio, () => plugin.getWifiState())),
+    getConnectedNetwork: () => settled(wifiReply(name, "getConnectedNetwork", Connected, () => plugin.getConnectedNetwork())),
+    listAvailableNetworks: async (options) => offers((await settled(wifiReply(name, "listAvailableNetworks", Scan, () => plugin.listAvailableNetworks(options)))).networks, options),
+    connectToNetwork: (options) => settled(wifiReply(name, "connectToNetwork", Change, () => plugin.connectToNetwork(options))),
+    disconnectFromNetwork: async () => disconnected(await settled(wifiReply(name, "disconnectFromNetwork", Change, () => plugin.disconnectFromNetwork()))),
+    getConnectivity: async () => reported(await settled(wifiReply(name, "getConnectivity", Connectivity, () => plugin.getConnectivity()))),
+    addNetworkWithApproval: (options) => settled(wifiReply(name, "addNetworkWithApproval", Join, () => plugin.addNetworkWithApproval(options))),
   }
 }
