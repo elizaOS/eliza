@@ -698,7 +698,7 @@ export class DiscordService extends Service {
 
   private readonly debouncers = new Map<string, ChannelDebouncer>()
   private readonly closeHooks = new Map<string, () => Promise<void>>()
-  private readonly dynamicAllowedChannels = new Set<string>()
+  private readonly dynamicAllowedChannels = new Map<string, Set<string>>()
   private cordoned = false
   private defaultAccountId = DEFAULT_ACCOUNT_ID
 
@@ -838,7 +838,7 @@ export class DiscordService extends Service {
   }
 
   isChannelAllowed(channelId: string, accountId?: string | null): boolean {
-    if (this.dynamicAllowedChannels.has(channelId)) return true
+    if (this.dynamicAllowedChannels.get(accountId ?? this.defaultAccountId)?.has(channelId)) return true
     const state = this.pool.get(accountId ?? this.defaultAccountId)
     if (!state?.allowedChannelIds || state.allowedChannelIds.length === 0) return true
     return state.allowedChannelIds.includes(channelId) || state.dynamicChannelIds.has(channelId)
@@ -846,15 +846,19 @@ export class DiscordService extends Service {
 
   addAllowedChannel(channelId: string, accountId?: string | null): boolean {
     if (!isValidSnowflake(channelId)) return false
-    this.dynamicAllowedChannels.add(channelId)
-    this.pool.get(accountId ?? this.defaultAccountId)?.dynamicChannelIds.add(channelId)
+    const id = accountId ?? this.defaultAccountId
+    const dynamic = this.dynamicAllowedChannels.get(id) ?? new Set<string>()
+    dynamic.add(channelId)
+    this.dynamicAllowedChannels.set(id, dynamic)
+    this.pool.get(id)?.dynamicChannelIds.add(channelId)
     return true
   }
 
   removeAllowedChannel(channelId: string, accountId?: string | null): boolean {
-    const removedGlobal = this.dynamicAllowedChannels.delete(channelId)
-    const removedAcc = this.pool.get(accountId ?? this.defaultAccountId)?.dynamicChannelIds.delete(channelId) ?? false
-    return removedGlobal || removedAcc
+    const id = accountId ?? this.defaultAccountId
+    const removedDynamic = this.dynamicAllowedChannels.get(id)?.delete(channelId) ?? false
+    const removedAcc = this.pool.get(id)?.dynamicChannelIds.delete(channelId) ?? false
+    return removedDynamic || removedAcc
   }
 
   getAllowedChannels(accountId?: string | null): string[] {
@@ -862,7 +866,7 @@ export class DiscordService extends Service {
     return Array.from(new Set([
       ...(state?.allowedChannelIds ?? []),
       ...(state?.dynamicChannelIds ?? []),
-      ...this.dynamicAllowedChannels,
+      ...(this.dynamicAllowedChannels.get(accountId ?? this.defaultAccountId) ?? []),
     ]))
   }
 
