@@ -420,6 +420,7 @@ function createFakeSafariPort(overrides: Partial<SafariExtensionStatus> = {}) {
         ? `Answer to "${options.question}": $95 cleaning fee + $48 service fee.`
         : "Watch-outs: Extra service/resort/cleaning fee language detected; Final sale / non-refundable policy detected",
       engine: "On-Device Deterministic Analyzer ($0)",
+      url: status.activeTabUrl,
     }),
   }
   return { port, status, queued }
@@ -678,9 +679,23 @@ it.effect('Analyzing the active Safari tab refuses a privacy-blocked tab and dis
   const switched = analyzeActiveSafariTab(undefined, switchingPort) catch (error) =>
     error instanceof SafariActionRefused ? error.domain : "unexpected"
 
-  try equal({ blocked, blockedAnalyzeCalls, switched }, {
+  const returningFake = createFakeSafariPort()
+  const returningPort: SafariExtensionPlugin = {
+    ...returningFake.port,
+    analyzeActiveTab: async () => ({
+      ok: true,
+      answer: "Blocked tab analysis",
+      engine: "On-Device Deterministic Analyzer ($0)",
+      url: "https://secure.chase.com/login",
+    }),
+  }
+  const returned = analyzeActiveSafariTab(undefined, returningPort) catch (error) =>
+    error instanceof SafariActionRefused ? error.domain : "unexpected"
+
+  try equal({ blocked, blockedAnalyzeCalls, switched, returned }, {
     blocked: "secure.chase.com",
     blockedAnalyzeCalls: 0,
     switched: "airbnb.com",
+    returned: "airbnb.com",
   })
 })

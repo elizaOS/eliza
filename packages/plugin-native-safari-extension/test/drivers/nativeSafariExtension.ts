@@ -55,7 +55,7 @@ function makeSlot(): SafariSlot {
       getCapturedPages: () => Promise.resolve({ pages: [] }),
       updatePolicy: () => Promise.resolve({ ok: true }),
       enqueueAction: (options) => Promise.resolve({ ok: true, id: options.id ?? "queued" }),
-      analyzeActiveTab: () => Promise.resolve({ ok: true, answer: "ok", engine: "test" }),
+      analyzeActiveTab: () => Promise.resolve({ ok: true, answer: "ok", engine: "test", url: null }),
     },
   }
   return slot

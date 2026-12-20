@@ -66,6 +66,7 @@ schema SafariAnalyzeReplySchema {
   readonly ok: boolean
   readonly answer: string
   readonly engine: string
+  readonly url: string | null
 }
 
 export interface SafariPolicyUpdate {
@@ -179,7 +180,13 @@ export effect function analyzeActiveSafariTab(question?: string, port: SafariExt
     trimmed !== undefined && trimmed !== "" ? { question: trimmed } : undefined,
   ))
   const after = try readSafariStatus(port)
-  if (!after.ok || after.activeTabUrl !== activeTabUrl || evaluateSafariDomainAccess(activeTabUrl, after).blocked) {
+  if (
+    !after.ok ||
+    after.activeTabUrl !== activeTabUrl ||
+    evaluateSafariDomainAccess(activeTabUrl, after).blocked ||
+    (analysis.ok &&
+      (analysis.url !== activeTabUrl || evaluateSafariDomainAccess(analysis.url, after).blocked))
+  ) {
     throw new SafariActionRefused({
       reason: "The active Safari tab changed or became privacy-blocked during analysis.",
       domain: access.domain,

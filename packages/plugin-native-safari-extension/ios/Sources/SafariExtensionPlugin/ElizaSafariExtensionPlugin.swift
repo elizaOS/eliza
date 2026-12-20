@@ -130,6 +130,7 @@ public class ElizaSafariExtensionPlugin: CAPPlugin, CAPBridgedPlugin {
                     "ok": false,
                     "answer": "No active Safari tab captured yet.",
                     "engine": OnDeviceIntelligence.activeEngineLabel,
+                    "url": NSNull(),
                 ])
                 return
             }
@@ -151,6 +152,7 @@ public class ElizaSafariExtensionPlugin: CAPPlugin, CAPBridgedPlugin {
                 "ok": true,
                 "answer": answer.answer,
                 "engine": answer.engineUsed,
+                "url": tab.url,
             ])
         }
     }
