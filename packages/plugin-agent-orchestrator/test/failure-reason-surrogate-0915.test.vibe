@@ -1,0 +1,9 @@
+// spec/agentOrchestrator/index.md, "The orchestrator's catalogs, live digests and the latest change set are offered in the coding contexts"
+import { assert, it } from "@effect/vitest"
+import { extractFailureReason } from "../src/providers.vibe"
+
+it("does not split a surrogate pair when clipping a failure reason", () => {
+  const reason = extractFailureReason(`${"a".repeat(136)}\u{1F600}${"b".repeat(20)}`)
+  assert.strictEqual(reason, `${"a".repeat(136)}...`)
+  assert.strictEqual(reason.isWellFormed(), true)
+})
