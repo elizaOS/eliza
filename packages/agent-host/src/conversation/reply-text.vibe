@@ -130,8 +130,9 @@ function afterSentence(before: string): boolean {
 }
 
 function afterCue(before: string, after: string): boolean {
-  const sentence = before.split(/\n|(?<=[.!?…])\s+/u).at(-1) ?? ""
-  return /[.!…]$/u.test(before) && cueShaped(withoutWrittenCalls(sentence)) && after.trim().length > 0
+  const lead = before.trimEnd()
+  const sentence = lead.split(/\n|(?<=[.!?…])\s+/u).at(-1) ?? ""
+  return /[.!…]$/u.test(lead) && cueShaped(withoutWrittenCalls(sentence)) && after.trim().length > 0
 }
 
 export function withoutOfferedCalls(said: string, offered: ReadonlySet<string>): string {
