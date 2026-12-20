@@ -112,7 +112,9 @@ import { extractErrorInfo, readResponseHeaders } from node
 import { requestEmbedding } from "./request.egress.vibe"
 
 function normalizeBaseUrl(baseUrl: string): string {
-  return baseUrl.replace(/\/+$/, "")
+  const hashIndex = baseUrl.indexOf("#")
+  const withoutFragment = hashIndex === -1 ? baseUrl : baseUrl.slice(0, hashIndex)
+  return withoutFragment.replace(/\/+$/, "")
 }
 
 function isConfidentialDenial(code: string | undefined): boolean {
