@@ -1,0 +1,71 @@
+// spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"
+import { assert, it } from "@effect/vitest"
+import {
+  executeGuildManagement,
+  resolveGuildManagementGates,
+  type ManageableGuildBackend,
+} from "../src/guild-management.vibe"
+
+it.effect("guild execution refuses unknown channel types, conflicting permission overwrites, and non-finite timeouts (spec/discord/guildManagement.md, \"Structural guild writes fail closed\")", () => effect {
+  const calls: string[] = []
+  const backend: ManageableGuildBackend = {
+    id: "900000000000000001",
+    name: "Test Guild",
+    createCategory: async (name) => ({ id: "cat-1", name }),
+    createChannel: async (input) => { calls.push(`createChannel:${input.type}`); return { id: "ch-1", name: input.name } },
+    editChannel: async (id, patch) => ({ id, name: patch.name ?? "edited" }),
+    deleteChannel: async () => undefined,
+    createRole: async (input) => ({ id: "role-1", name: input.name }),
+    editRole: async (id, patch) => ({ id, name: patch.name ?? "edited" }),
+    deleteRole: async () => undefined,
+    editPermissions: async () => { calls.push("editPermissions") },
+    assignRole: async () => undefined,
+    removeRole: async () => undefined,
+    createInvite: async () => ({ code: "abc", url: "https://discord.gg/abc" }),
+    kickMember: async () => undefined,
+    banMember: async () => undefined,
+    unbanMember: async () => undefined,
+    timeoutMember: async (_memberId, durationSeconds) => { calls.push(`timeout:${durationSeconds}`) },
+  }
+  const base = {
+    accountId: "default",
+    guildId: backend.id,
+    requesterId: "admin-1",
+    providerAllows: true,
+    auditReason: "setup",
+  }
+  const channelGrant = { forAccount: "default", forGuild: backend.id, requestedBy: "admin-1", operation: "DiscordManageChannels" as const }
+  const memberGrant = { ...channelGrant, operation: "DiscordManageMembers" as const }
+
+  const unknownType = try promise(() => executeGuildManagement(backend, {
+    ...base, grant: channelGrant, gates: resolveGuildManagementGates({ channels: true }),
+    operation: "create_channel", name: "lounge", channelType: "voice-channel",
+  }))
+  const voiceType = try promise(() => executeGuildManagement(backend, {
+    ...base, grant: channelGrant, gates: resolveGuildManagementGates({ channels: true }),
+    operation: "create_channel", name: "lounge", channelType: " Voice ",
+  }))
+  const conflicting = try promise(() => executeGuildManagement(backend, {
+    ...base, grant: channelGrant, gates: resolveGuildManagementGates({ permissions: true }),
+    operation: "edit_permissions", channelId: "111111111111111111", targetId: "222222222222222222",
+    allowPermissions: ["SendMessages"], denyPermissions: ["send messages"],
+  }))
+  const nanTimeout = try promise(() => executeGuildManagement(backend, {
+    ...base, grant: memberGrant, gates: resolveGuildManagementGates({ moderation: true }),
+    operation: "timeout", memberId: "333333333333333333", durationSeconds: Number.NaN,
+  }))
+  const fractionalTimeout = try promise(() => executeGuildManagement(backend, {
+    ...base, grant: memberGrant, gates: resolveGuildManagementGates({ moderation: true }),
+    operation: "timeout", memberId: "333333333333333333", durationSeconds: 90.2,
+  }))
+
+  assert.isFalse(unknownType.ok)
+  assert.strictEqual(unknownType.error, "DISCORD_UNKNOWN_CHANNEL_TYPE")
+  assert.isTrue(voiceType.ok)
+  assert.isFalse(conflicting.ok)
+  assert.strictEqual(conflicting.error, "DISCORD_CONFLICTING_PERMISSIONS")
+  assert.isFalse(nanTimeout.ok)
+  assert.strictEqual(nanTimeout.error, "DISCORD_INVALID_TIMEOUT")
+  assert.isTrue(fractionalTimeout.ok)
+  assert.deepStrictEqual(calls, ["createChannel:voice", "timeout:91"])
+})
