@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTrackerMaxEntries } from "../src/types.vibe"
+
+it("a NaN tracker entry cap reads as the default instead of growing without bound", () => {
+  assert.strictEqual(boundedTrackerMaxEntries(Number.NaN), 500)
+  assert.strictEqual(boundedTrackerMaxEntries(undefined), 500)
+  assert.strictEqual(boundedTrackerMaxEntries(10), 10)
+  assert.strictEqual(600 >= Math.max(1, boundedTrackerMaxEntries(Number.NaN)), true)
+})
