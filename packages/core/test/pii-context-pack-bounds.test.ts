@@ -21,6 +21,8 @@ const MEM_B = "00000000-0000-0000-0000-00000000010b" as UUID
 const MEM_C = "00000000-0000-0000-0000-00000000010c" as UUID
 const DOC_A = "00000000-0000-0000-0000-00000000020a" as UUID
 const DOC_B = "00000000-0000-0000-0000-00000000020b" as UUID
+const DOC_C = "00000000-0000-0000-0000-00000000020c" as UUID
+const DOC_D = "00000000-0000-0000-0000-00000000020d" as UUID
 
 function makeMemory(id: UUID, roomId: UUID, text: string): Memory {
   return {
@@ -45,11 +47,15 @@ describe('PII context pack room-scoping and input validation (spec/core/privacy.
             searchDocuments: async (msg: Memory) => {
               documentRoomIds.push(msg.roomId)
               if (msg.roomId === ROOM_A) {
-                return [{ id: DOC_A, content: { text: "Doc from room A mentioning Alice" }, similarity: 0.9 }]
+                return [
+                  { id: DOC_A, roomId: ROOM_A, content: { text: "Doc from room A mentioning Alice" }, similarity: 0.9 },
+                  { id: DOC_C, roomId: ROOM_C, content: { text: "SECRET doc from room C must never leak" }, similarity: 0.95 },
+                  { id: DOC_D, roomId: 123 as unknown as UUID, content: { text: "SECRET malformed roomId doc" }, similarity: 0.8 },
+                ]
               }
               if (msg.roomId === ROOM_B) {
                 return [
-                  { id: DOC_A, content: { text: "Doc from room A mentioning Alice" }, similarity: 0.9 },
+                  { id: DOC_A, roomId: ROOM_A, content: { text: "Doc from room A mentioning Alice" }, similarity: 0.9 },
                   { id: DOC_B, content: { text: "Doc from room B mentioning Alice" }, similarity: 0.8 },
                 ]
               }
@@ -112,6 +118,8 @@ describe('PII context pack room-scoping and input validation (spec/core/privacy.
     expect(pack.contextPack).toContain("Message in room A")
     expect(pack.contextPack).not.toContain("SECRET from room C")
     expect(pack.contextPack).not.toContain("SECRET message from room C")
+    expect(pack.contextPack).not.toContain("SECRET doc from room C")
+    expect(pack.contextPack).not.toContain("SECRET malformed roomId doc")
     // Deduplicated across rooms
     expect(pack.contextPack.split("Doc from room A mentioning Alice").length - 1).toBe(1)
     expect(pack.contextPack.split("Memory in room A about Alice").length - 1).toBe(1)
@@ -367,5 +375,77 @@ describe('PII context pack room-scoping and input validation (spec/core/privacy.
         rulesetVersion: "v1",
       }),
     ).rejects.toThrow(/unidentifiable row/i)
+  })
+
+  it("rejects non-finite or non-numeric fragment scores in assertFragment and strips non-finite scores from misbehaving runtime adapters", async () => {
+    for (const badScore of [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      "0.5" as unknown as number,
+    ]) {
+      await expect(
+        assembleContextPackPromise(
+          {
+            searchDocuments: async () => [
+              {
+                text: "Doc with invalid score",
+                origin: "document",
+                score: badScore,
+              },
+            ],
+          },
+          {
+            chunk: "Alice",
+            candidates: [{ surfaceForm: "Alice", kind: "person" }],
+            map: new CorpusPseudonymMap(),
+            rulesetVersion: "v1",
+          },
+        ),
+      ).rejects.toThrow(/documents\[0\]\.score/i)
+    }
+
+    const runtime = {
+      agentId: AGENT_ID,
+      getService: (name: string) =>
+        name === "documents"
+          ? {
+            searchDocuments: async () => [
+              { id: DOC_A, roomId: ROOM_A, content: { text: "Scoped doc with NaN score" }, similarity: Number.NaN },
+              { id: DOC_C, roomId: ROOM_C, content: { text: "Cross-room leaked doc" }, similarity: 0.9 },
+            ],
+          }
+          : null,
+      getModel: (type: string) => (type === ModelType.TEXT_EMBEDDING ? async () => [0.1] : undefined),
+      useModel: async () => [0.1],
+      searchMemories: async () => [
+        { ...makeMemory(MEM_A, ROOM_A, "Memory with Infinity score"), similarity: Number.POSITIVE_INFINITY },
+      ],
+      adapter: {
+        searchMessages: async (params: { offset: number }) =>
+          params.offset === 0
+            ? [{ memory: makeMemory(MEM_B, ROOM_A, "Message with -Infinity score"), trigramSimilarity: Number.NEGATIVE_INFINITY }]
+            : [],
+      },
+    } as unknown as IAgentRuntime
+
+    const sources = sourcesFromRuntime(runtime, { roomIds: [ROOM_A] })
+    const docFragments = await sources.searchDocuments!("Alice")
+    expect(docFragments).toEqual([{ text: "Scoped doc with NaN score", origin: "document", ref: DOC_A }])
+    const memFragments = await sources.searchMemories!("Alice")
+    expect(memFragments).toEqual([{ text: "Memory with Infinity score", origin: "memory", ref: MEM_A }])
+    const msgFragments = await sources.searchMessages!("Alice")
+    expect(msgFragments).toEqual([{ text: "Message with -Infinity score", origin: "message", ref: MEM_B }])
+
+    const pack = await assembleContextPackPromise(sources, {
+      chunk: "Alice",
+      candidates: [{ surfaceForm: "Alice", kind: "person" }],
+      map: new CorpusPseudonymMap(),
+      rulesetVersion: "v1",
+    })
+    expect(pack.contextPack).toContain("Scoped doc with NaN score")
+    expect(pack.contextPack).toContain("Memory with Infinity score")
+    expect(pack.contextPack).toContain("Message with -Infinity score")
+    expect(pack.contextPack).not.toContain("Cross-room leaked doc")
   })
 })

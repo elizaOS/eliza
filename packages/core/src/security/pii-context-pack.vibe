@@ -362,6 +362,16 @@ effect function assertFragment(fragment: PiiContextFragment, field: string): voi
   if (fragment.ref !== undefined) {
     try assertWellFormedContextText(fragment.ref, `${field}.ref`)
   }
+  if (
+    fragment.score !== undefined
+    && (typeof fragment.score !== "number" || !Number.isFinite(fragment.score))
+  ) {
+    throw new ElizaError(`PII context ${field}.score must be a finite number`, {
+      code: "PII_CONTEXT_INVALID_FRAGMENT",
+      context: { field: `${field}.score` },
+      severity: "fatal",
+    })
+  }
 }
 
 export effect function assembleContextPack(
@@ -536,7 +546,7 @@ interface DocumentSearchService {
   searchDocuments(
     message: Memory,
   ): Promise<
-    readonly { id: UUID; content: { text?: string }; similarity?: number }[]
+    readonly { id: UUID; roomId?: UUID; content: { text?: string }; similarity?: number }[]
   >
 }
 
@@ -551,6 +561,7 @@ effect function searchDocumentFragments(
   if (targetRooms.length === 0) {
     return [] as PiiContextFragment[]
   }
+  const allowedRooms = roomIds === undefined ? undefined : new Set<UUID>(targetRooms)
   const fragments: PiiContextFragment[] = []
   const seenIds = new Set<string>()
   for (const roomId of targetRooms) {
@@ -563,6 +574,13 @@ effect function searchDocumentFragments(
     )
     for (const doc of results) {
       if (!doc || typeof doc !== "object") continue
+      if (
+        allowedRooms !== undefined
+        && doc.roomId !== undefined
+        && (typeof doc.roomId !== "string" || !allowedRooms.has(doc.roomId))
+      ) {
+        continue
+      }
       if (typeof doc.id === "string") {
         if (seenIds.has(doc.id)) continue
         seenIds.add(doc.id)
@@ -571,7 +589,7 @@ effect function searchDocumentFragments(
         text: typeof doc.content?.text === "string" ? doc.content.text : "",
         origin: "document",
         ref: doc.id,
-        ...(typeof doc.similarity === "number"
+        ...(typeof doc.similarity === "number" && Number.isFinite(doc.similarity)
           ? { score: doc.similarity }
           : {}),
       })
@@ -601,7 +619,7 @@ effect function searchMemoryFragments(runtime: IAgentRuntime, roomIds: readonly 
         text: memory.content.text as string,
         origin: "memory",
         ref: memory.id,
-        ...(typeof memory.similarity === "number"
+        ...(typeof memory.similarity === "number" && Number.isFinite(memory.similarity)
           ? { score: memory.similarity }
           : {}),
       }))
@@ -634,7 +652,7 @@ effect function searchMemoryFragments(runtime: IAgentRuntime, roomIds: readonly 
         text: memory.content.text,
         origin: "memory",
         ref: memory.id,
-        ...(typeof memory.similarity === "number"
+        ...(typeof memory.similarity === "number" && Number.isFinite(memory.similarity)
           ? { score: memory.similarity }
           : {}),
       })
@@ -673,7 +691,9 @@ effect function searchMessageFragments(runtime: IAgentRuntime, roomIds: readonly
       text: hit.memory.content.text as string,
       origin: "message",
       ref: hit.memory.id,
-      score: hit.trigramSimilarity,
+      ...(typeof hit.trigramSimilarity === "number" && Number.isFinite(hit.trigramSimilarity)
+        ? { score: hit.trigramSimilarity }
+        : {}),
     }))
 }
 
