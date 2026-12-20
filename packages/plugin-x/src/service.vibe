@@ -126,6 +126,18 @@ function buildWritePolicy(runtime: IAgentRuntime, state?: TwitterClientState): X
   }
 }
 
+type XWriteKind = "XPublishPost" | "XReplyToPost" | "XQuotePost" | "XSendDm" | "XLikePost" | "XRepost"
+
+function xWritePreview(handle: XAccountHandle, writeKind: XWriteKind): boolean {
+  const decision = xWriteDecision(writeKind, handle.policy)
+  if (decision === "XRejectWrite") {
+    throw new ElizaError(`X write ${writeKind} is disabled by policy`, {
+      code: "X_WRITE_POLICY_DISABLED",
+    })
+  }
+  return decision === "XPreviewWrite"
+}
+
 function resolveMissingSettings(authMode: TwitterAuthMode, state: TwitterClientState, runtime: IAgentRuntime): string[] {
   const missing: string[] = []
   if (authMode === "env") {
@@ -305,6 +317,7 @@ export class TwitterPostService implements IPostService {
   }
 
   async deletePost(postId: string, _agentId: UUID): Promise<void> {
+    if (xWritePreview(this.handle, "XPublishPost")) return
     await this.handle.api.queue.add(() => this.handle.api.deleteTweet(postId), NO_REQUEST_RETRY)
   }
 
@@ -339,6 +352,7 @@ export class TwitterPostService implements IPostService {
   }
 
   async likePost(postId: string, _agentId: UUID): Promise<void> {
+    if (xWritePreview(this.handle, "XLikePost")) return
     const profile = await ensureHandleProfile(this.handle)
     await this.handle.api.queue.add(
       () => this.handle.api.likeTweet(profile.id, postId),
@@ -347,6 +361,7 @@ export class TwitterPostService implements IPostService {
   }
 
   async unlikePost(postId: string, _agentId: UUID): Promise<void> {
+    if (xWritePreview(this.handle, "XLikePost")) return
     const profile = await ensureHandleProfile(this.handle)
     await this.handle.api.queue.add(
       () => this.handle.api.unlikeTweet(profile.id, postId),
@@ -355,6 +370,7 @@ export class TwitterPostService implements IPostService {
   }
 
   async repost(postId: string, _agentId: UUID): Promise<void> {
+    if (xWritePreview(this.handle, "XRepost")) return
     const profile = await ensureHandleProfile(this.handle)
     await this.handle.api.queue.add(
       () => this.handle.api.retweet(profile.id, postId),
@@ -363,6 +379,7 @@ export class TwitterPostService implements IPostService {
   }
 
   async unrepost(postId: string, _agentId: UUID): Promise<void> {
+    if (xWritePreview(this.handle, "XRepost")) return
     const profile = await ensureHandleProfile(this.handle)
     await this.handle.api.queue.add(
       () => this.handle.api.unretweet(profile.id, postId),
@@ -502,6 +519,24 @@ export class TwitterMessageService implements IMessageService {
 
   async sendMessage(options: SendMessageOptions): Promise<Message> {
     const profile = await ensureHandleProfile(this.handle)
+    const writeKind = options.type === MessageType.DIRECT_MESSAGE
+      ? "XSendDm"
+      : options.replyToId
+        ? "XReplyToPost"
+        : "XPublishPost"
+    if (xWritePreview(this.handle, writeKind)) {
+      return {
+        id: `dry-run-${Date.now()}`,
+        agentId: options.agentId,
+        roomId: options.roomId,
+        userId: profile.id,
+        username: profile.username,
+        text: options.text,
+        type: options.type,
+        timestamp: Date.now(),
+        ...(options.replyToId ? { inReplyTo: options.replyToId } : {}),
+      }
+    }
     if (options.type === MessageType.DIRECT_MESSAGE) {
       const recipient =
         typeof options.metadata?.participantId === "string"
@@ -557,6 +592,7 @@ export class TwitterMessageService implements IMessageService {
   }
 
   async deleteMessage(messageId: string, _agentId: UUID): Promise<void> {
+    if (xWritePreview(this.handle, "XPublishPost")) return
     await this.handle.api.queue.add(() => this.handle.api.deleteTweet(messageId), NO_REQUEST_RETRY)
   }
 

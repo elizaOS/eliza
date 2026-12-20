@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import {
   AgentRuntime,
   ConnectorAccountManager,
+  MessageType,
   InMemoryConnectorAccountStorage,
   OWNER_EXCLUSIVE_DISCLOSURE_GATE,
   validateToolArgs,
@@ -914,6 +915,18 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const dryOutcome = try promise(() =>
               dryService.handleSendMessage({ source: "twitter", channelId: "700" }, { text: "preview only" }),
             )
+            const dryMessageService = try promise(() => dryService.getMessageService())
+            const dryMessage = try promise(() =>
+              dryMessageService.sendMessage({
+                agentId: AGENT_ID,
+                roomId: ROOM_ID,
+                text: "preview only",
+                type: MessageType.DIRECT_MESSAGE,
+                metadata: { participantId: "700" },
+              }),
+            )
+            const dryPostService = try promise(() => dryService.getPostService())
+            try promise(() => dryPostService.likePost("999", AGENT_ID))
 
             const overflowErr = try promise(() =>
               fetchMediaDataSafe([{ url: `${server.baseUrl}/oversized.png` }], {
@@ -1022,6 +1035,7 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(engageADup.alreadyEngaged, true)
               assert.strictEqual(likeCalls, 2)
               assert.strictEqual(dryOutcome.kind, "not_delivered")
+              assert.ok(dryMessage.id.startsWith("dry-run-"))
               if (dryOutcome.kind === "not_delivered") {
                 assert.strictEqual(dryOutcome.code, "X_DRY_RUN")
               }
