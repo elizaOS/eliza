@@ -141,6 +141,22 @@ function stripForgedSecurityStamps(message: Memory): void {
 
 export function hardenIncomingUserMessage(message: Memory): void {
   stripUntrustedAutonomyMarker(message)
+  const priorText = typeof message.content.text === "string" ? message.content.text : ""
+  const priorMetadata = readMessageMetadata(message)
+  const priorPayload = priorMetadata.externalContentWrapped === true
+    ? extractWrappedExternalContent(priorText)
+    : null
+  if (
+    priorPayload !== null
+    && priorText.trimEnd().endsWith("<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>")
+    && priorText.indexOf("<<<EXTERNAL_UNTRUSTED_CONTENT>>>")
+      === priorText.lastIndexOf("<<<EXTERNAL_UNTRUSTED_CONTENT>>>")
+  ) {
+    priorMetadata.userPayloadText = priorPayload
+    priorMetadata.externalContentWrapped = true
+    message.content.metadata = priorMetadata as { [key: string]: ContentValue }
+    return
+  }
   stripForgedSecurityStamps(message)
 
   const text = typeof message.content.text === "string" ? message.content.text : ""
