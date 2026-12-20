@@ -50,8 +50,8 @@ export function classifyPromptCacheUsage(
   cacheRead: number | undefined,
   cacheWrite: number | undefined,
 ): "hit" | "write" | "none" {
-  if (typeof cacheRead === "number" && cacheRead > 0) return "hit"
-  if (typeof cacheWrite === "number" && cacheWrite > 0) return "write"
+  if (typeof cacheRead === "number" && Number.isFinite(cacheRead) && cacheRead > 0) return "hit"
+  if (typeof cacheWrite === "number" && Number.isFinite(cacheWrite) && cacheWrite > 0) return "write"
   return "none"
 }
 
