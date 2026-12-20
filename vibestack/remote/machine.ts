@@ -275,7 +275,7 @@ export const REMOTE_OFF_PATH = "/vibestack-remote-off";
 export const remoteOff = (env: NodeJS.ProcessEnv = process.env): boolean =>
   Boolean(env.VIBESTACK_REMOTE_SIDE) || (env.VIBESTACK_REMOTE === undefined
     ? (env.PATH ?? "").split(path.delimiter).includes(REMOTE_OFF_PATH)
-    : /^(?:off|0|false|no)$/.test(env.VIBESTACK_REMOTE));
+    : /^(?:off|0|false|no)$/.test(env.VIBESTACK_REMOTE.trim().toLowerCase()));
 
 export function runLocal(argv: readonly string[], cwd: string): Promise<number> {
   const binary = realBinary(argv[0]!) ?? argv[0]!;
