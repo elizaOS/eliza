@@ -1,0 +1,158 @@
+// spec/os/android/contacts.md, "Story: Read my contacts only while I am looking at them"; spec/os/android/contacts.md, "Story: Change only the contact I reviewed"; spec/os/android/contacts.md, "Story: Name the numbers I am already looking at"
+import { assert, it } from "@effect/vitest"
+import {
+  MalformedContactReply,
+  parseAddressBookPage,
+  parseContactDetail,
+  parseContactNames,
+  parseContactRemove,
+  parseContactSave,
+  readContactReplyWords,
+  readContactWord,
+} from "../../src/bridges/contacts.vibe"
+import type { ContactId } from "../../src/bridges/definitions/contacts.ts"
+
+it.effect('One reader for the words contact replies carry (spec/os/android/contacts.md, "Story: Read my contacts only while I am looking at them"; spec/os/android/contacts.md, "Story: Change only the contact I reviewed"; spec/os/android/contacts.md, "Story: Name the numbers I am already looking at")', () => {
+  return effect {
+    for (const [written, word] of [
+      ["Home", "home"],
+      ["MOBILE", "mobile"],
+      ["Work", "work"],
+      ["faxWork", "fax_work"],
+      ["Fax-Home", "fax_home"],
+      ["PAGER", "pager"],
+      ["Other", "other"],
+      ["CallBack", "callback"],
+      ["CAR", "car"],
+      ["companyMain", "company_main"],
+      ["ISDN", "isdn"],
+      ["Main", "main"],
+      ["otherFax", "other_fax"],
+      ["RADIO", "radio"],
+      ["Telex", "telex"],
+      ["ttyTdd", "tty_tdd"],
+      ["work-mobile", "work_mobile"],
+      ["Work Pager", "work_pager"],
+      ["ASSISTANT", "assistant"],
+      ["MMS", "mms"],
+      ["Saved", "saved"],
+      ["STALE", "stale"],
+      ["notFound", "not-found"],
+      ["Failed", "failed"],
+      ["UNKNOWN", "unknown"],
+      ["Queued", "queued"],
+      ["Returned", "returned"],
+      ["fieldTooLong", "field-too-long"],
+      ["too many fields", "too-many-fields"],
+      [" Mobile ", "mobile"],
+      ["Custom:School Gate", "custom:School Gate"],
+    ] as const) {
+      assert.strictEqual(readContactWord(written), word, written)
+    }
+    for (const word of ["home", "fax_work", "tty_tdd", "mms", "saved", "not-found", "queued", "returned", "field-too-long", "custom:School Gate", "rainbow", "timeout", "granted", ""]) {
+      assert.strictEqual(readContactWord(word), word, word)
+    }
+    assert.strictEqual(readContactWord(undefined), "")
+    assert.strictEqual(readContactWord(503), "")
+    assert.strictEqual(readContactWord(null), "")
+
+    assert.deepStrictEqual(
+      readContactReplyWords({
+        status: "NotFound",
+        contacts: [{ id: "1", incomplete: true, reason: "FieldTooLong", name: "Mobile Home" }],
+        phoneNumbers: [{ number: "+15550101", type: "faxWork" }],
+        emailAddresses: [{ address: "ada@example.org", type: "HOME" }],
+        displayName: "Mobile Home",
+        notes: "Saved stale queued",
+        lookup: "lookup-1",
+      }),
+      {
+        status: "not-found",
+        contacts: [{ id: "1", incomplete: true, reason: "field-too-long", name: "Mobile Home" }],
+        phoneNumbers: [{ number: "+15550101", type: "fax_work" }],
+        emailAddresses: [{ address: "ada@example.org", type: "home" }],
+        displayName: "Mobile Home",
+        notes: "Saved stale queued",
+        lookup: "lookup-1",
+      },
+    )
+    assert.deepStrictEqual(readContactReplyWords([{ status: "QUEUED" }]), [{ status: "queued" }])
+    assert.strictEqual(readContactReplyWords("Saved"), "Saved")
+    assert.strictEqual(readContactReplyWords(null), null)
+
+    const detail = try parseContactDetail({
+      id: "7",
+      lookup: "lookup-7",
+      displayName: "Mobile Home",
+      givenName: "Mobile",
+      familyName: "Home",
+      notes: "Saved stale queued",
+      starred: true,
+      phoneNumbers: [
+        { number: "+15550107", type: "faxWork" },
+        { number: "+15550108", type: "WorkMobile" },
+        { number: "+15550109", type: "Custom:School Gate" },
+      ],
+      emailAddresses: [{ address: "ada@example.org", type: "HOME" }],
+      version: "a".repeat(64),
+    }, "7" as ContactId)
+    const page = try parseAddressBookPage({
+      contacts: [
+        { id: "1", incomplete: true, reason: "FieldTooLong" },
+        { id: "2", lookup: "lookup-2", name: "Mobile Home", starred: false, phones: ["+15550102"], emails: [] },
+      ],
+      more: false,
+    }, { query: "", limit: 50, start: { tag: "FromFirst" } })
+    const saved = try parseContactSave({ status: "SAVED", id: null, version: null })
+    const missing = try parseContactSave({ status: "NotFound" }, "7" as ContactId)
+    const removed = try parseContactRemove({ status: "Stale" })
+    const names = try parseContactNames(
+      { names: [{ number: "+15550107", name: "Mobile Home", photo: null }] },
+      ["+15550107"],
+    )
+    const unknownType = try flip(parseContactDetail({
+      id: "7",
+      lookup: "lookup-7",
+      displayName: "Ada",
+      givenName: "Ada",
+      familyName: "",
+      starred: false,
+      phoneNumbers: [{ number: "+15550107", type: "rainbow" }],
+      emailAddresses: [],
+      version: "a".repeat(64),
+    }, "7" as ContactId))
+    const unknownStatus = try flip(parseContactSave({ status: "rainbow" }))
+
+    assert.deepStrictEqual(
+      {
+        phoneTypes: detail.phoneNumbers.map((phone) => phone.type),
+        emailTypes: detail.emailAddresses.map((email) => email.type),
+        displayName: detail.displayName,
+        notes: detail.notes,
+        page: page.contacts,
+        saved,
+        missing,
+        removed,
+        named: names.get("+15550107")?.name,
+        unknownType: unknownType instanceof MalformedContactReply ? `malformed ${unknownType.method}` : "other",
+        unknownStatus: unknownStatus instanceof MalformedContactReply ? `malformed ${unknownStatus.method}` : "other",
+      },
+      {
+        phoneTypes: ["fax_work", "work_mobile", "custom:School Gate"],
+        emailTypes: ["home"],
+        displayName: "Mobile Home",
+        notes: "Saved stale queued",
+        page: [
+          { id: "1", incomplete: true, reason: "field-too-long" },
+          { id: "2", lookup: "lookup-2", name: "Mobile Home", starred: false, phones: ["+15550102"], emails: [], revision: null },
+        ],
+        saved: { status: "saved", id: null, version: null },
+        missing: { status: "not-found" },
+        removed: { status: "stale" },
+        named: "Mobile Home",
+        unknownType: "malformed get",
+        unknownStatus: "malformed save",
+      },
+    )
+  }
+})
