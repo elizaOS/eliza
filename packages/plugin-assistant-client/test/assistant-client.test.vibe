@@ -60,3 +60,21 @@ it.effect('Reminder presentation authority issues frozen identities and rejects 
     assert.instanceOf(mismatchPrefix, ReminderPresentationInvalid)
   })
 })
+
+it.effect('Reminder presentation treats canonically equivalent text as the same reminder (spec/assistant/reminderPresentation.md, "Story: Carry an exact saved reminder to its delivery")', () => effect {
+  const authority = try reminderPresentationAuthority()
+  const composed = "Caf\u00e9 reminder"
+  const decomposed = composed.normalize("NFD")
+  const issued = try authority.issue("rem-caf\u00e9".normalize("NFD"), decomposed, `${decomposed} at 9`, "Caf\u00e9".normalize("NFD"))
+  const trusted = try authority.isTrusted("rem-caf\u00e9")
+  const exactMatch = try authority.matches("rem-caf\u00e9", `${composed} at 9`)
+  const duplicate = try Effect.flip(authority.issue("rem-caf\u00e9", composed, composed, "Reminder"))
+  try Effect.try(() => {
+    assert.isTrue(reminderPresentationValid(composed, `${decomposed} at 9`, "Reminder"))
+    assert.isTrue(reminderPresentationValid(decomposed, `${composed} at 9`, "Reminder"))
+    assert.strictEqual(issued.body, composed)
+    assert.isTrue(trusted)
+    assert.isTrue(exactMatch)
+    assert.instanceOf(duplicate, ReminderPresentationInvalid)
+  })
+})
