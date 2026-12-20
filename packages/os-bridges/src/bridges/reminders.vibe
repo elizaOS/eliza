@@ -1,7 +1,10 @@
 // spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
 import type { StoredStatus } from "../../gen/os__android__reminderAlarms.ts"
 import { canChangeReminder, initial } from "../../gen/os__android__reminderAlarms.effect.vibe"
-import { nativeReply, settled } from "./bridge.vibe"
+import { decoded, nativeCall, settled, type BridgeFailure } from "./bridge.vibe"
+import { readReminderReplyWords } from "./reminders-words.vibe"
+
+export * from "./reminders-words.vibe"
 import type {
   AndroidReminderBoundOperation,
   AndroidReminderCancelInput,
@@ -156,7 +159,7 @@ function admitted(action: ReminderAction, standing: ReminderStanding): boolean {
 }
 
 effect function standingOf(plugin: AndroidRemindersPlugin, name: string, id: string) {
-  const listing = try nativeReply(name, "listReminders", Listing, () => plugin.listReminders())
+  const listing = try reminderReply(name, "listReminders", Listing, () => plugin.listReminders())
   return reminderStanding(listing.reminders.find((record) => record.id === id))
 }
 
@@ -166,24 +169,28 @@ effect function guarded<A, E>(plugin: AndroidRemindersPlugin, name: string, acti
   return try write
 }
 
+effect function reminderReply<A>(name: string, method: string, shape: Schema.ConstraintDecoder<A>, call: () => Promise<unknown>): A!BridgeFailure {
+  return try decoded(name, method, shape, readReminderReplyWords(try nativeCall(name, method, call)))
+}
+
 export function remindersClient(options: RemindersClientOptions = {}): RemindersClient {
   const { name = "ElizaReminders", plugin = remindersPlugin(name) } = options
   const bound = (method: "operateReminder" | "reminderOperationReceipt", operation: AndroidReminderBoundOperation) =>
-    settled(nativeReply(name, method, Receipt, () => plugin[method](operation)))
+    settled(reminderReply(name, method, Receipt, () => plugin[method](operation)))
   const tap = (method: "consumeReminderTap" | "releaseReminderQuestion" | "dismissReminderTap", token: string) =>
-    settled(nativeReply(name, method, Done, () => plugin[method]({ token })))
+    settled(reminderReply(name, method, Done, () => plugin[method]({ token })))
   return {
     schedule: (input: AndroidReminderScheduleInput) =>
-      settled(guarded(plugin, name, "schedule", input.id, nativeReply(name, "scheduleReminder", Scheduled, () => plugin.scheduleReminder(input)))),
-    list: () => settled(nativeReply(name, "listReminders", Listing, () => plugin.listReminders())),
-    selected: (id) => settled(nativeReply(name, "selectedReminder", Target, () => plugin.selectedReminder({ id }))),
+      settled(guarded(plugin, name, "schedule", input.id, reminderReply(name, "scheduleReminder", Scheduled, () => plugin.scheduleReminder(input)))),
+    list: () => settled(reminderReply(name, "listReminders", Listing, () => plugin.listReminders())),
+    selected: (id) => settled(reminderReply(name, "selectedReminder", Target, () => plugin.selectedReminder({ id }))),
     operate: (operation) => bound("operateReminder", operation),
     operationReceipt: (operation) => bound("reminderOperationReceipt", operation),
     cancel: (input: AndroidReminderCancelInput) =>
-      settled(guarded(plugin, name, "cancel", input.id, nativeReply(name, "cancelReminder", Cancelled, () => plugin.cancelReminder(input)))),
-    saveTodo: (input) => settled(nativeReply(name, "saveTodo", TodoSaved, () => plugin.saveTodo(input))),
-    todoDecision: (input) => settled(nativeReply(name, "todoDecision", TodoDecided, () => plugin.todoDecision(input))),
-    pendingTap: () => settled(nativeReply(name, "pendingReminderTap", PendingTap, () => plugin.pendingReminderTap())),
+      settled(guarded(plugin, name, "cancel", input.id, reminderReply(name, "cancelReminder", Cancelled, () => plugin.cancelReminder(input)))),
+    saveTodo: (input) => settled(reminderReply(name, "saveTodo", TodoSaved, () => plugin.saveTodo(input))),
+    todoDecision: (input) => settled(reminderReply(name, "todoDecision", TodoDecided, () => plugin.todoDecision(input))),
+    pendingTap: () => settled(reminderReply(name, "pendingReminderTap", PendingTap, () => plugin.pendingReminderTap())),
     consumeTap: (token) => tap("consumeReminderTap", token),
     releaseQuestion: (token) => tap("releaseReminderQuestion", token),
     dismissTap: (token) => tap("dismissReminderTap", token),
