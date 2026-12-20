@@ -70,6 +70,7 @@ export function getProvidedApiToken(
     const match = /^Bearer[ \t]+([^\r\n]+)$/i.exec(authHeader)
     const token = match?.[1]?.trim()
     if (token && isSafeTokenValue(token)) return token
+    if (/^Bearer(?:[ \t]|$)/i.test(authHeader)) return null
   }
   return (
     firstSafeTokenHeaderValue(req.headers["x-eliza-token"])
