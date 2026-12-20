@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { boundedGrepHeadLimit } from "../src/actions/file-ops.vibe"
+import { boundedGrepContext, boundedGrepHeadLimit } from "../src/actions/file-ops.vibe"
 
 it("a NaN grep head limit falls back to the default", () => {
   assert.strictEqual(boundedGrepHeadLimit(Number.NaN), 300)
@@ -8,4 +8,11 @@ it("a NaN grep head limit falls back to the default", () => {
   assert.strictEqual(boundedGrepHeadLimit(99999), 2000)
   assert.strictEqual(boundedGrepHeadLimit(0), 1)
   assert.strictEqual(boundedGrepHeadLimit(7), 7)
+  assert.strictEqual(boundedGrepContext(Number.NaN), undefined)
+  assert.strictEqual(boundedGrepContext(Number.POSITIVE_INFINITY), undefined)
+  assert.strictEqual(boundedGrepContext(undefined), undefined)
+  assert.strictEqual(boundedGrepContext(2.5), 2)
+  assert.strictEqual(boundedGrepContext(-1), 0)
+  assert.strictEqual(boundedGrepContext(3), 3)
+  assert.strictEqual(boundedGrepContext(99999), 2000)
 })

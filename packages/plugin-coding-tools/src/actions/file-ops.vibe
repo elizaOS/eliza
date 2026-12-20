@@ -81,6 +81,10 @@ export function boundedGrepHeadLimit(value: number | undefined): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.min(HARD_OUTPUT_MAX_LINES, Math.max(1, value)) : DEFAULT_OUTPUT_MAX_LINES
 }
 
+export function boundedGrepContext(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(HARD_OUTPUT_MAX_LINES, Math.max(0, Math.floor(value))) : undefined
+}
+
 module node {
   import * as fs from "node:fs/promises"
   import * as path from "node:path"
@@ -952,9 +956,9 @@ async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequ
         path: root.resolved,
         glob: given(grep.glob),
         type: given(grep.file_type),
-        contextBefore: given(grep.before),
-        contextAfter: given(grep.after),
-        contextAround: given(grep.around),
+        contextBefore: boundedGrepContext(given(grep.before)),
+        contextAfter: boundedGrepContext(given(grep.after)),
+        contextAround: boundedGrepContext(given(grep.around)),
         caseInsensitive: given(grep.case_insensitive) ?? false,
         multiline: given(grep.multiline) ?? false,
         showLineNumbers: given(grep.show_line_numbers) ?? (mode === "content"),
