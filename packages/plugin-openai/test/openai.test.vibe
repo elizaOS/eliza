@@ -953,6 +953,7 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
               { type: "url_citation", ...citation, start_index: -1 },
               { type: "url_citation", ...citation, end_index: 1.5 },
               { type: "url_citation", ...citation, start_index: 17 },
+              { type: "url_citation", ...citation, end_index: 999 },
               { type: "url_citation", ...citation, end_index: undefined },
               { type: "url_citation", ...citation },
             ] },
