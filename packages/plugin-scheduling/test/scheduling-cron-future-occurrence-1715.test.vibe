@@ -1,0 +1,23 @@
+// spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"
+import { assert, it } from "@effect/vitest"
+import { evaluateTrigger } from "../src/index.vibe"
+
+it.effect(`Report a cron trigger's future scheduled occurrence as its next fire (spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically")`, effect () => {
+  const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+  const scheduledAt = now + 3_600_000
+  const daily = evaluateTrigger({ kind: "cron", expression: "0 12 * * *", timeZone: "UTC", scheduledAt }, now)
+  const everyMinute = evaluateTrigger({ kind: "cron", expression: "* * * * *", timeZone: "UTC", scheduledAt }, now)
+  const unscheduled = evaluateTrigger({ kind: "cron", expression: "0 12 * * *", timeZone: "UTC" }, now - 3_600_000)
+  const reached = evaluateTrigger({ kind: "cron", expression: "0 12 * * *", timeZone: "UTC", scheduledAt }, scheduledAt)
+
+  try Effect.try(() => {
+    assert.isFalse(daily.due)
+    assert.strictEqual(daily.nextFireAtMs, scheduledAt)
+    assert.isFalse(everyMinute.due)
+    assert.strictEqual(everyMinute.nextFireAtMs, scheduledAt)
+    assert.isFalse(unscheduled.due)
+    assert.strictEqual(unscheduled.nextFireAtMs, now)
+    assert.isTrue(reached.due)
+    assert.isNotNull(reached.nextFireAtMs)
+  })
+})
