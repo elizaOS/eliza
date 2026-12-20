@@ -1,0 +1,163 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+import { assert, it } from "@effect/vitest"
+import {
+  DrivePermissionWire, managedDriveClient, readDriveWord, readDriveWords,
+  type DriveListFilter, type DrivePermissionRole, type DrivePermissionType, type ManagedDriveTransport,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words a Drive answer and request carry (spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts")', effect () => {
+  for (const [written, word] of [
+    ["USER", "user"],
+    ["GROUP", "group"],
+    ["DOMAIN", "domain"],
+    ["ANYONE", "anyone"],
+    ["OWNER", "owner"],
+    ["ORGANIZER", "organizer"],
+    ["FILE_ORGANIZER", "fileOrganizer"],
+    ["WRITER", "writer"],
+    ["COMMENTER", "commenter"],
+    ["READER", "reader"],
+    ["DRIVE", "drive"],
+    ["ALL_DRIVES", "allDrives"],
+    ["FOLDER NAME", "folder,name"],
+    ["FOLDER_NAME_DESC", "folder,name desc"],
+    ["FOLDER_MODIFIED_TIME_DESC", "folder,modifiedTime desc"],
+    ["MODIFIED_BY_ME_TIME_DESC", "modifiedByMeTime desc"],
+    ["VIEWED_BY_ME_TIME_DESC", "viewedByMeTime desc"],
+    ["QUOTA_BYTES_USED_DESC", "quotaBytesUsed desc"],
+    ["SHARED_WITH_ME_TIME_DESC", "sharedWithMeTime desc"],
+    ["RECENCY_DESC", "recency desc"],
+    ["APPLICATION/VND.GOOGLE-APPS.FOLDER", "application/vnd.google-apps.folder"],
+    ["APPLICATION/VND.GOOGLE-APPS.SHORTCUT", "application/vnd.google-apps.shortcut"],
+    ["APPLICATION/VND.GOOGLE-APPS.DOCUMENT", "application/vnd.google-apps.document"],
+    ["APPLICATION/VND.GOOGLE-APPS.SPREADSHEET", "application/vnd.google-apps.spreadsheet"],
+    ["APPLICATION/VND.GOOGLE-APPS.PRESENTATION", "application/vnd.google-apps.presentation"],
+    ["APPLICATION/VND.GOOGLE-APPS.DRAWING", "application/vnd.google-apps.drawing"],
+    ["APPLICATION/PDF", "application/pdf"],
+    ["APPLICATION/VND.OPENXMLFORMATS-OFFICEDOCUMENT.WORDPROCESSINGML.DOCUMENT", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+    ["APPLICATION/VND.OPENXMLFORMATS-OFFICEDOCUMENT.SPREADSHEETML.SHEET", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+    ["APPLICATION/VND.OPENXMLFORMATS-OFFICEDOCUMENT.PRESENTATIONML.PRESENTATION", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+    ["TEXT/PLAIN", "text/plain"],
+    ["TEXT/MARKDOWN", "text/markdown"],
+    ["TEXT/HTML", "text/html"],
+    ["APPLICATION/VND.OASIS.OPENDOCUMENT.TEXT", "application/vnd.oasis.opendocument.text"],
+    ["TEXT/CSV", "text/csv"],
+    ["TEXT/TAB-SEPARATED-VALUES", "text/tab-separated-values"],
+    ["IMAGE/PNG", "image/png"],
+    ["IMAGE/JPEG", "image/jpeg"],
+    ["IMAGE/SVG+XML", "image/svg+xml"],
+    ["rows", "ROWS"],
+    ["columns", "COLUMNS"],
+    ["formatted value", "FORMATTED_VALUE"],
+    ["unformatted-value", "UNFORMATTED_VALUE"],
+    ["formula", "FORMULA"],
+    ["user entered", "USER_ENTERED"],
+    ["raw", "RAW"],
+    ["overwrite", "OVERWRITE"],
+    ["insert rows", "INSERT_ROWS"],
+    ["accept", "ACCEPT"],
+    ["deny", "DENY"],
+    ["RESOLVE", "resolve"],
+    ["REOPEN", "reopen"],
+    ["small", "SMALL"],
+    ["medium", "MEDIUM"],
+    ["large", "LARGE"],
+  ]) assert.strictEqual(readDriveWord(written), word)
+  for (const word of ["rainbow", "editor", "viewer", "application/zip", "name desc", "offline", "rate-limited", "invalid-response", ""]) assert.strictEqual(readDriveWord(word), word)
+  for (const word of ["user", "group", "domain", "anyone", "owner", "organizer", "fileOrganizer", "writer", "commenter", "reader", "drive", "allDrives", "folder,name", "folder,name desc", "folder,modifiedTime desc", "modifiedByMeTime desc", "viewedByMeTime desc", "quotaBytesUsed desc", "sharedWithMeTime desc", "recency desc", "application/vnd.google-apps.folder", "application/vnd.google-apps.shortcut", "application/vnd.google-apps.document", "application/vnd.google-apps.spreadsheet", "application/vnd.google-apps.presentation", "application/vnd.google-apps.drawing", "application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "text/plain", "text/markdown", "text/html", "application/vnd.oasis.opendocument.text", "text/csv", "text/tab-separated-values", "image/png", "image/jpeg", "image/svg+xml", "ROWS", "COLUMNS", "FORMATTED_VALUE", "UNFORMATTED_VALUE", "FORMULA", "USER_ENTERED", "RAW", "OVERWRITE", "INSERT_ROWS", "ACCEPT", "DENY", "resolve", "reopen", "SMALL", "MEDIUM", "LARGE"]) assert.strictEqual(readDriveWord(word), word)
+  assert.strictEqual(readDriveWord(undefined), "")
+  assert.strictEqual(readDriveWord(503), "")
+  assert.deepStrictEqual(readDriveWords({
+    name: "ROWS", description: "ACCEPT", reason: "RATE_LIMITED", size: "large",
+    permission: { type: "USER", role: "WRITER", displayName: "READER", emailAddress: "owner@example.com" },
+    file: { mimeType: "TEXT/PLAIN", name: "IMAGE/PNG", shortcutDetails: { targetMimeType: "APPLICATION/PDF" } },
+    sheet: { majorDimension: "columns", valueRenderOption: "formatted value", values: [["ROWS", "ACCEPT"]] },
+    proposal: { action: "accept", role: "READER" },
+    list: { corpora: "ALL_DRIVES", orderBy: "FOLDER_MODIFIED_TIME_DESC" },
+  }), {
+    name: "ROWS", description: "ACCEPT", reason: "RATE_LIMITED", size: "large",
+    permission: { type: "user", role: "writer", displayName: "READER", emailAddress: "owner@example.com" },
+    file: { mimeType: "text/plain", name: "IMAGE/PNG", shortcutDetails: { targetMimeType: "application/pdf" } },
+    sheet: { majorDimension: "COLUMNS", valueRenderOption: "FORMATTED_VALUE", values: [["ROWS", "ACCEPT"]] },
+    proposal: { action: "ACCEPT", role: "reader" },
+    list: { corpora: "allDrives", orderBy: "folder,modifiedTime desc" },
+  })
+
+  const rawPermission = { id: "perm_1", type: "USER", role: "WRITER", emailAddress: "owner@example.com" }
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(DrivePermissionWire)(rawPermission)))
+  assert.isTrue(Option.isSome(Schema.decodeUnknownOption(DrivePermissionWire)(readDriveWords(rawPermission))))
+  assert.isTrue(Option.isNone(Schema.decodeUnknownOption(DrivePermissionWire)(readDriveWords({ ...rawPermission, role: "rainbow" }))))
+
+  const calls: Array<{ readonly method: string; readonly path: string; readonly body?: unknown }> = []
+  const transport: ManagedDriveTransport = {
+    effect request(path, options) {
+      const method = options.method ?? "GET"
+      calls.push({ method, path, ...(options.body === undefined ? {} : { body: options.body }) })
+      if (path.startsWith("/api/v1/eliza/google/drive/files?")) {
+        return { files: [{ id: "file_123", name: "ROWS", mimeType: "APPLICATION/VND.GOOGLE-APPS.DOCUMENT" }], nextPageToken: null, incompleteSearch: false }
+      }
+      if (path === "/api/v1/eliza/google/drive/files/file_123/permissions" && method === "POST") {
+        return { permission: rawPermission }
+      }
+      if (path.includes("/access-proposals/")) return { ok: true }
+      if (path.includes("/sheets/sheet_1/values/update")) return { spreadsheetId: "sheet_1", updatedRange: "Sheet1!A1", updatedRows: 1, updatedColumns: 1, updatedCells: 1 }
+      if (path.includes("/sheets/sheet_1/values/append")) return { spreadsheetId: "sheet_1", tableRange: "Sheet1!A1", updates: { spreadsheetId: "sheet_1", updatedRange: "Sheet1!A2", updatedRows: 1, updatedColumns: 1, updatedCells: 1 } }
+      if (path.includes("/sheets/sheet_1/values")) return { spreadsheetId: "sheet_1", valueRanges: [{ range: "Sheet1!A1:B2", majorDimension: "columns", values: [["Item", "Cost"]] }] }
+      if (path.includes("/thumbnail")) return { fileId: "deck_1", pageObjectId: "page_1", size: 123, mimeType: "IMAGE/PNG", width: 640, height: 360, dataBase64: "AAAA", sha256: "a".repeat(64), issuedAt: 1, expiresAt: 2 }
+      return { ok: true }
+    },
+  }
+  const client = managedDriveClient(transport)
+
+  const listed = try client.listFiles({ corpora: "ALL_DRIVES", orderBy: "FOLDER_MODIFIED_TIME_DESC", mimeType: "APPLICATION/PDF" } as unknown as DriveListFilter)
+  assert.strictEqual(listed.files[0]?.mimeType, "application/vnd.google-apps.document")
+  assert.strictEqual(listed.files[0]?.name, "ROWS")
+  assert.include(calls[0]?.path ?? "", "corpora=allDrives")
+  assert.include(calls[0]?.path ?? "", "orderBy=folder%2CmodifiedTime+desc")
+  assert.include(calls[0]?.path ?? "", "mimeType=application%2Fpdf")
+
+  const permission = try client.createPermission("file_123", {
+    type: "USER" as unknown as DrivePermissionType,
+    role: "WRITER" as unknown as DrivePermissionRole,
+    emailAddress: "owner@example.com",
+  })
+  assert.strictEqual(permission.type, "user")
+  assert.strictEqual(permission.role, "writer")
+  assert.deepStrictEqual(calls.find((c) => c.path.endsWith("/permissions"))?.body, {
+    side: "owner", type: "user", role: "writer", emailAddress: "owner@example.com",
+  })
+
+  try client.resolveAccessProposal("file_123", "proposal_1", {
+    action: "accept" as unknown as "ACCEPT",
+    role: "READER" as unknown as DrivePermissionRole,
+  })
+  assert.deepStrictEqual(calls.find((c) => c.path.includes("/access-proposals/"))?.body, {
+    side: "owner", action: "ACCEPT", role: "reader",
+  })
+
+  const sheet = try client.getSheetValues("sheet_1", "Sheet1!A1:B2", {
+    valueRenderOption: "formatted value", majorDimension: "columns",
+  } as unknown as { readonly valueRenderOption: "FORMATTED_VALUE"; readonly majorDimension: "COLUMNS" })
+  assert.strictEqual(sheet.majorDimension, "COLUMNS")
+  assert.include(calls.find((c) => c.path.includes("/sheets/sheet_1/values?"))?.path ?? "", "valueRenderOption=FORMATTED_VALUE")
+  assert.include(calls.find((c) => c.path.includes("/sheets/sheet_1/values?"))?.path ?? "", "majorDimension=COLUMNS")
+
+  try client.updateSheetValues("sheet_1", {
+    range: "Sheet1!A1", values: [["ROWS"]], valueInputOption: "user entered", majorDimension: "rows",
+  } as unknown as { readonly range: string; readonly values: readonly (readonly string[])[]; readonly valueInputOption: "USER_ENTERED"; readonly majorDimension: "ROWS" })
+  assert.deepStrictEqual(calls.find((c) => c.path.includes("/values/update"))?.body, {
+    side: "owner", range: "Sheet1!A1", values: [["ROWS"]], valueInputOption: "USER_ENTERED", majorDimension: "ROWS",
+  })
+
+  try client.appendSheetValues("sheet_1", {
+    range: "Sheet1!A1", values: [["ACCEPT"]], valueInputOption: "raw", insertDataOption: "insert rows",
+  } as unknown as { readonly range: string; readonly values: readonly (readonly string[])[]; readonly valueInputOption: "RAW"; readonly insertDataOption: "INSERT_ROWS" })
+  assert.deepStrictEqual(calls.find((c) => c.path.includes("/values/append"))?.body, {
+    side: "owner", range: "Sheet1!A1", values: [["ACCEPT"]], valueInputOption: "RAW", insertDataOption: "INSERT_ROWS",
+  })
+
+  const thumbnail = try client.getSlideThumbnail("deck_1", "page_1", "large" as unknown as "LARGE")
+  assert.strictEqual(thumbnail.mimeType, "image/png")
+  assert.strictEqual(thumbnail.size, 123)
+  assert.include(calls.find((c) => c.path.includes("/thumbnail"))?.path ?? "", "size=LARGE")
+})
