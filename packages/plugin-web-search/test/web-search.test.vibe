@@ -9,6 +9,7 @@ import {
   fetchKeylessWeb,
   fetchKeylessWebTransport,
   runWebSearchEdge,
+  runWebSearchWith,
   searchAuthorizedBrowser,
   searchBrowserFirstWeb,
   searchKeylessWeb,
@@ -154,6 +155,16 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     expect(webSearchEdgeAction.summarize?.(result, { query: "current public result" })).toBe(
       'WEB_SEARCH "current public result" (1 sources)',
     )
+  })
+
+  it('reports a provider-truncated reply as truncated in the prompt digest (spec/webSearch/edge.md, "prompt projections stay bounded")', async () => {
+    const result = await runWebSearchWith("q", async () => ({
+      provider: "parallel",
+      text: "hello https://example.com/a",
+      truncated: true,
+    }))
+    expect(result.data).toMatchObject({ truncated: true })
+    expect(result.promptData).toMatchObject({ truncated: true, count: 1 })
   })
 
   it('extracts structured and prose URLs, rejects credentials/private hosts, and bounds hostile JSON (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', () => {
