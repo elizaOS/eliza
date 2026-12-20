@@ -319,7 +319,7 @@ export function splitMessageForIMessage(
     : MAX_IMESSAGE_MESSAGE_LENGTH
   if (text.length <= limit) return [text]
   const chunks: string[] = []
-  let remaining = text
+  let remaining = text.trimStart()
   while (remaining.length > 0) {
     if (remaining.length <= limit) {
       chunks.push(remaining)
