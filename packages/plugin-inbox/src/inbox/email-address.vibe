@@ -56,9 +56,15 @@ function scanEmailToken(
     if (at < 0) return null
     let start = at
     while (start > 0 && isLocalChar(value[start - 1] ?? "")) start -= 1
-    if (value[start] === "'") start += 1
     let end = at + 1
     while (end < value.length && isDomainChar(value[end] ?? "")) end += 1
+    // A quote pair around the whole address ('bob@example.com') is quoting, not
+    // part of the local part, so strip every leading quote when a closing quote
+    // follows the domain. Without that closing quote the quotes are RFC 5322
+    // atext and stay ('bob'@example.com keeps its local part whole).
+    if (value[end] === "'") {
+      while (value[start] === "'") start += 1
+    }
     const local = value.slice(start, at)
     const domain = value.slice(at + 1, end)
     if (validate(local, domain)) return `${local}@${domain}`.toLowerCase()
