@@ -218,7 +218,8 @@ export function resolveIMessageGroupConfig(
   const wanted = groupId.trim()
   const findGroup = (groups: Record<string, IMessageGroupConfig> | undefined) => {
     if (groups === undefined) return undefined
-    const key = Object.keys(groups).find((candidate) => candidate.trim() === wanted)
+    if (wanted === "") return groups[groupId]
+    const key = Object.prototype.hasOwnProperty.call(groups, groupId) ? groupId : Object.keys(groups).find((candidate) => candidate.trim() === wanted)
     return key === undefined ? undefined : groups[key]
   }
   return findGroup(accountConfig?.groups) ?? findGroup(multiConfig.groups)
