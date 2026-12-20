@@ -1,0 +1,49 @@
+// spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
+
+// One shared reader for every word a native swabble permission reply carries:
+// the microphone and speech-recognition permission states. A respelling of
+// either ("Granted", "DENIED", "not-supported", "notSupported") names the
+// same word the schema accepts, so it is read back to the canonical literal
+// before decoding instead of failing the whole permission reply (and with it
+// the wake-listening start that asked).
+const swabbleWords: ReadonlyMap<string, string> = new Map([
+  ["granted", "granted"],
+  ["denied", "denied"],
+  ["prompt", "prompt"],
+  ["not_supported", "not_supported"],
+  ["notsupported", "not_supported"],
+])
+
+function trimmedSwabbleWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedSwabbleWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readSwabbleWord(value: unknown): string {
+  const trimmed = trimmedSwabbleWord(value)
+  const folded = foldedSwabbleWord(trimmed)
+  return swabbleWords.get(folded) ?? swabbleWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
+
+const swabbleWordFields = ["microphone", "speechRecognition"] as const
+
+export function readSwabbleReply(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = { ...(value as Record<string, unknown>) }
+  for (const field of swabbleWordFields) {
+    if (typeof reply[field] === "string") {
+      Object.defineProperty(reply, field, { value: readSwabbleWord(reply[field]), enumerable: true, writable: true, configurable: true })
+    }
+  }
+  return reply
+}
