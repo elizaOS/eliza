@@ -418,8 +418,9 @@ pure val upstreamValues = Set("", "qwen-3.8-27b", "another-model")
 
 The first authoritative check of an isolate runs the start checks of `serve` for a
 Postgres store without a seed: the profile, the database identity, loopback
-delivery, the secrets, configured mail and inference bindings and, with
-billing on, the payment catalog. Each named Workers AI inference binding
+delivery, the secrets and inference bindings of the enabled
+capabilities, configured mail and, with billing on, the payment catalog.
+Each Workers AI inference binding named by an enabled inference capability
 must provide a callable `run` method. Starting `serve` with a profile that
 requires such a binding in its selected environment fails the binding
 check. A cache-backed deployment can also use an unexpired decision made
