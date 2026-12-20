@@ -1,0 +1,36 @@
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"
+import { assert, it } from "@effect/vitest"
+import { SigningRefused, loadKeyManifest } from "../src/image/signing-keys.vibe"
+
+module node {
+  import { mkdtemp, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  /** @throws {unknown} */
+  export async function manifestFile(keys: ReadonlyArray<Record<string, unknown>>): Promise<string> {
+    const directory = await mkdtemp(join(tmpdir(), "eliza-signing-keys-"))
+    const file = join(directory, "keys.json")
+    await writeFile(file, JSON.stringify({ schemaVersion: 1, keys }))
+    return file
+  }
+}
+import { manifestFile } from node
+
+const digest = "a".repeat(64)
+const otherDigest = "b".repeat(64)
+const key = (name: string, certificateSha256: string) => ({
+  name, kind: "x509-pk8", bits: 4096, certificateSha256,
+})
+
+it.effect("enrolls no two signing keys under one certificate digest", effect () => {
+  const repeated = try promise(() => manifestFile([key("release_a", digest), key("release_b", digest)]))
+  const refused = loadKeyManifest(repeated) catch (error) =>
+    error instanceof SigningRefused ? "refused" : "unexpected"
+  const distinct = try promise(() => manifestFile([key("release_a", digest), key("release_b", otherDigest)]))
+  const admitted = try loadKeyManifest(distinct)
+  try Effect.try(() => {
+    assert.strictEqual(refused, "refused")
+    assert.deepStrictEqual(admitted.keys.map((entry) => entry.name), ["release_a", "release_b"])
+  })
+})
