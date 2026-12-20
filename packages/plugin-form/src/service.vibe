@@ -20,6 +20,12 @@ import {
   type FormDefinitionInput,
   type ResolvedFormDefinition,
 } from "./definition.vibe"
+import {
+  FORM_SUBMITTED_WORDS,
+  FORM_UNSTARTED_WORDS,
+  FORM_WORKING_WORDS,
+  readFormWord,
+} from "./form-words.vibe"
 
 export error MissingFormIdentity { field: "owner" | "session" }
 export error MismatchedFormOwner { sessionId: string }
@@ -310,7 +316,7 @@ export class FormService extends Service {
       const records: FormSessionRecord[] = []
       for (const entry of owned) {
         const session = this.readStoredSession(entry) catch () => undefined
-        if (session !== undefined && session.formPhase !== "UnstartedForm") {
+        if (session !== undefined && readFormWord(session.formPhase, FORM_UNSTARTED_WORDS) === undefined) {
           records.push({ sessionId: entry.sessionId, session })
         }
       }
@@ -324,7 +330,7 @@ export class FormService extends Service {
 
   effect getActiveSessionEffect(ownerId: string): (FormSessionRecord | undefined)!FormStorageUnavailable {
     const sessions = try this.listSessionsEffect(ownerId)
-    return sessions.find((record) => record.session.formPhase === "WorkingForm")
+    return sessions.find((record) => readFormWord(record.session.formPhase, FORM_WORKING_WORDS) !== undefined)
   }
 
   getActiveSession(ownerId: string): Promise<FormSessionRecord | undefined> {
@@ -528,7 +534,7 @@ export class FormService extends Service {
       const ref: FormReference = { ownerId, sessionId }
       const machine = try this.machineFor(ref)
       const accepted = try machine.send(event)
-      if (accepted.formPhase === "SubmittedForm") {
+      if (readFormWord(accepted.formPhase, FORM_SUBMITTED_WORDS) !== undefined) {
         try this.dispatchSubmissionCallbacks(sessionId, accepted)
       }
       return accepted
