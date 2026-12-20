@@ -118,7 +118,7 @@ function normalizeDomain(raw: string): string {
   const parsed = URL.parse(`https://${trimmed}`)
   if (parsed === null) return ""
   const domain = parsed.hostname.replace(/^\.+|\.+$/g, "")
-  return domain === "" || domain.includes("..") ? "" : domain
+  return domain === "" || domain.includes("..") || !domain.includes(".") ? "" : domain
 }
 
 export function classifyDomainRelation(candidateDomain: string, ruleDomain: string): DomainRelation {
@@ -152,12 +152,12 @@ export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
 
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
   const domains = [...new Set(options.domains.map(normalizeDomain))].filter((domain) => domain !== "")
-  const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions())
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000
-  if (options.durationMinutes !== undefined && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
+  if (domains.length === 0 || (options.durationMinutes !== undefined && (!Number.isSafeInteger(options.durationMinutes) || options.durationMinutes <= 0 || !Number.isSafeInteger(delta) || !Number.isSafeInteger(nowMs + delta)))) {
     throw new WebsiteBlockSelectionRefused()
   }
+  const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions())
   const window: WebsiteWindow = options.durationMinutes === undefined ? { tag: "WebsiteNoExpiry" } : { tag: "WebsiteExpiresAt", deadline: nowMs + delta }
   if (!mayInstallWebsitePolicy(Engines[permission.engine], permission.status === "granted", domains.length, window, nowMs)) {
     throw new WebsiteBlockSelectionRefused()
