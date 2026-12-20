@@ -1,0 +1,125 @@
+// spec/wallet/custody.md, "Story: Hold my own keys on my device"; spec/wallet/requests.md, "Story: Let the agent ask, and decide myself"; spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"
+import { assert, it } from "@effect/vitest"
+import { HttpClient, HttpClientResponse } from "effect/http"
+import {
+  WalletClientRefused, createWalletClient, readWalletAnswerWords, readWalletWord, walletPaths,
+} from "../src/index.vibe"
+
+module node {
+  /** @throws {never} */
+  export function jsonResponse(body: object, status: number): Response {
+    return Response.json(body, { status })
+  }
+}
+import { jsonResponse } from node
+
+it.effect('One reader for the words a wallet answer carries (spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it")', effect () => {
+  // A known answer word reads however it is written: case,
+  // camel-case humps, padding and separators all fold to the
+  // one canonical spelling the client knows.
+  for (const [written, word] of [
+    ["EVM", "evm"],
+    [" Solana ", "solana"],
+    ["READY", "ready"],
+    ["Unavailable", "unavailable"],
+    ["already_held", "alreadyHeld"],
+    ["ALREADY-HELD", "alreadyHeld"],
+    ["Owner", "owner"],
+    ["SUBMITTED", "submitted"],
+    ["not-sent", "notSent"],
+    ["NOT_SENT", "notSent"],
+    ["token-swap", "TokenSwap"],
+    ["TOKEN_SWAP", "TokenSwap"],
+    ["open-liquidity", "OpenLiquidity"],
+    ["raw wallet call", "RawWalletCall"],
+    ["local_signer", "LocalSigner"],
+    ["REMOTE-SIGNER", "RemoteSigner"],
+    ["wallet simulation", "WalletSimulation"],
+    ["Wallet_Quote", "WalletQuote"],
+    ["invalid-request", "invalid_request"],
+    [" Unreachable ", "unreachable"],
+  ] as const) {
+    assert.strictEqual(readWalletWord(written), word, written)
+  }
+  // Exact canonical spellings, unknown words and non-words are
+  // read exactly as before: no synonym is widened in, and the
+  // consent words are not in the table at all.
+  for (const word of ["evm", "solana", "none", "ready", "off", "unavailable", "added", "alreadyHeld", "cancelled", "owner", "agent", "declined", "submitted", "unresolved", "notSent", "pending", "confirmed", "failed", "TokenSwap", "LocalSigner", "WalletQuote", "refused", "unreachable", "invalid_request", "denied", "sent", "swap", "APPROVE", "Commit", ""]) {
+    assert.strictEqual(readWalletWord(word), word, word)
+  }
+  assert.strictEqual(readWalletWord(undefined), "")
+  assert.strictEqual(readWalletWord(503), "")
+  assert.strictEqual(readWalletWord(null), "")
+
+  // Only the word-bearing keys are read: addresses, amounts,
+  // commitments and messages in the same answer stay exact,
+  // and a decision key is never rewritten.
+  assert.deepStrictEqual(
+    readWalletAnswerWords({
+      custody: " READY ",
+      accounts: [{ family: "EVM", address: "0xA1", network: "Ethereum" }],
+      unread: ["SOLANA"],
+      decision: "APPROVE",
+      commitment: "commit-1",
+      atomicUnits: "1000",
+      error: "The wallet is off.",
+    }),
+    {
+      custody: "ready",
+      accounts: [{ family: "evm", address: "0xA1", network: "Ethereum" }],
+      unread: ["solana"],
+      decision: "APPROVE",
+      commitment: "commit-1",
+      atomicUnits: "1000",
+      error: "The wallet is off.",
+    },
+  )
+
+  // A respelled answer decodes as the answer it names, exactly
+  // as its exact spelling does; a respelled refusal code keeps
+  // its code instead of falling back to a plain refusal.
+  const fakeHttp = HttpClient.make((req) => effect {
+    if (req.url === `https://agent.local${walletPaths.wallet}`) {
+      return HttpClientResponse.fromWeb(req, jsonResponse({
+        custody: "READY",
+        canHold: true,
+        accounts: [{
+          family: "EVM", address: "0xA1", connected: true, chainId: "1",
+          network: "Ethereum", nativeSymbol: "ETH", nativeDecimals: 18, canSend: true,
+        }],
+      }, 200))
+    }
+    if (req.url === `https://agent.local${walletPaths.previewOperation}`) {
+      return HttpClientResponse.fromWeb(req, jsonResponse({
+        intentId: "intent-op-1", commitment: "commit-op-1", family: "Solana", chainId: "1",
+        backend: "local_signer", operation: "token-swap", intentMode: "wallet simulation",
+        account: "0xA1", recipient: "0xB2", asset: "native", atomicUnits: "1000",
+        venueId: "dex-sim", observedAt: 5000, quoteUntil: 65000, maximumFee: "21000",
+        simulationOk: true, requiresReview: false,
+      }, 200))
+    }
+    return HttpClientResponse.fromWeb(req, jsonResponse({ error: "Bad ask.", code: "invalid-request" }, 409))
+  })
+  provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
+    const client = createWalletClient({ baseUrl: "https://agent.local/" })
+    const current = try client.status()
+    const previewed = try client.previewOperation({
+      family: "solana", chainId: "1", backend: "LocalSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+      account: "0xA1", recipient: "0xB2", asset: "native", atomicUnits: "1000",
+    })
+    const refused = try Effect.flip(client.activity())
+    try Effect.try(() => assert.deepStrictEqual(
+      [
+        current.custody,
+        current.accounts[0]?.family,
+        current.accounts[0]?.address,
+        previewed.family,
+        previewed.backend,
+        previewed.operation,
+        previewed.intentMode,
+        refused instanceof WalletClientRefused ? [refused.status, refused.code, refused.reason] : refused._tag,
+      ],
+      ["ready", "evm", "0xA1", "solana", "LocalSigner", "TokenSwap", "WalletSimulation", [409, "invalid_request", "Bad ask."]],
+    ))
+  }
+})
