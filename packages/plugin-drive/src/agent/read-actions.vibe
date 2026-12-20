@@ -164,6 +164,11 @@ async function ensureOwnerReadAccess(
   return { ok: true, client, account: reviewed ?? requested }
 }
 
+export function boundedDriveReadMaxBytes(requested: number | undefined): number {
+  const wanted = requested === undefined || Number.isNaN(requested) ? DRIVE_MAX_TEXT_BYTES : requested
+  return Math.max(256, Math.min(DRIVE_MAX_TEXT_BYTES, wanted))
+}
+
 function parseCorpora(value: string | undefined): DriveListFilter["corpora"] {
   return value === "user" || value === "drive" || value === "allDrives" ? value : undefined
 }
@@ -183,7 +188,7 @@ async function handleReadFileBody(
   requestedMaxBytes: number | undefined,
   accountId: string | ReadableDriveAccount | undefined,
 ): Promise<DriveOutcome> {
-  const maxBytes = Math.max(256, Math.min(DRIVE_MAX_TEXT_BYTES, requestedMaxBytes ?? DRIVE_MAX_TEXT_BYTES))
+  const maxBytes = boundedDriveReadMaxBytes(requestedMaxBytes)
   const outcome = await runPromise(withVerifiedDriveGrant(client, accountId, false, effect (scope) => {
     const file = try client.getFile(fileId, scope)
     if (file.mimeType === DRIVE_MIME_TYPES.doc) {
