@@ -235,6 +235,16 @@ module node {
             argument = node.arguments[0]
             mode = "require"
           }
+          if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "resolve") {
+            if (commonJs && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === "require") {
+              argument = node.arguments[0]
+              mode = "require"
+            }
+            if (ts.isMetaProperty(node.expression.expression) && node.expression.expression.keywordToken === ts.SyntaxKind.ImportKeyword) {
+              argument = node.arguments[0]
+              mode = "import"
+            }
+          }
         }
         if (argument !== undefined && ts.isStringLiteralLike(argument)) {
           const key = `${mode}:${argument.text}`
