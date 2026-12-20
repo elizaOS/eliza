@@ -1,0 +1,84 @@
+// spec/embeddings/index.md, "Vectors cover every index exactly once and share one width"
+import { assert, describe, it } from "@effect/vitest"
+import { EventType, ModelType, type IAgentRuntime } from "@elizaos/core"
+import { emitModelUsageEvent } from "../src/events.vibe"
+
+async function flushMicrotasks(): Promise<void> {
+  for (let tick = 0; tick < 10; tick += 1) {
+    await Promise.resolve()
+  }
+}
+
+describe("embedding usage event reporting", () => {
+  it("keeps serving when the usage listener and the error reporter both fail", async () => {
+    let emitAttempts = 0
+    let reportAttempts = 0
+    const runtime = {
+      emitEvent: async () => {
+        emitAttempts += 1
+        throw new Error("telemetry sink down")
+      },
+      reportError: () => {
+        reportAttempts += 1
+        throw new Error("error reporter down")
+      },
+    } as unknown as IAgentRuntime
+
+    emitModelUsageEvent(runtime, ModelType.TEXT_EMBEDDING, "hello", {
+      promptTokens: 6,
+      completionTokens: 0,
+      totalTokens: 6,
+    })
+    await flushMicrotasks()
+
+    assert.strictEqual(emitAttempts, 1)
+    assert.strictEqual(reportAttempts, 1)
+  })
+
+  it("reports a throwing emitEvent accessor instead of throwing to the caller", async () => {
+    const reported: Array<{ readonly scope: string; readonly error: unknown }> = []
+    const runtime = {
+      get emitEvent(): never {
+        throw new Error("emitEvent accessor down")
+      },
+      reportError: (scope: string, error: unknown) => {
+        reported.push({ scope, error })
+      },
+    } as unknown as IAgentRuntime
+
+    emitModelUsageEvent(runtime, ModelType.TEXT_EMBEDDING, "hello", {
+      promptTokens: 6,
+      totalTokens: 6,
+    })
+    await flushMicrotasks()
+
+    assert.strictEqual(reported.length, 1)
+    assert.strictEqual(reported[0]!.scope, "EmbeddingsModelUsage.emitEvent")
+    assert.ok(reported[0]!.error instanceof Error)
+    assert.strictEqual((reported[0]!.error as Error).message, "emitEvent accessor down")
+  })
+
+  it("still emits the MODEL_USED payload for a healthy runtime", async () => {
+    const events: Array<{ readonly event: string; readonly payload: unknown }> = []
+    const runtime = {
+      emitEvent: async (event: string, payload: unknown) => {
+        events.push({ event, payload })
+      },
+    } as unknown as IAgentRuntime
+
+    emitModelUsageEvent(runtime, ModelType.TEXT_EMBEDDING, "hello", {
+      promptTokens: 6,
+      completionTokens: 0,
+      totalTokens: 6,
+    })
+    await flushMicrotasks()
+
+    assert.strictEqual(events.length, 1)
+    assert.strictEqual(events[0]!.event, EventType.MODEL_USED)
+    assert.deepStrictEqual((events[0]!.payload as { tokens: unknown }).tokens, {
+      prompt: 6,
+      completion: 0,
+      total: 6,
+    })
+  })
+})
