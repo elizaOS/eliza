@@ -354,7 +354,8 @@ module node {
       const bytes = await readGrepFile(filePath)
       if (bytes === undefined || bytes.includes(0)) return
       const text = bytes.toString("utf8")
-      const fileLines = text.split("\n")
+      const fileLines = text === "" ? [] : text.split("\n")
+      if (text.endsWith("\n")) fileLines.pop()
       const hitIndices: number[] = []
       for (let i = 0; i < fileLines.length && !stopped(); i += 1) {
         params.regex.lastIndex = 0
