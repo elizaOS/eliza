@@ -1,6 +1,7 @@
 // spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/lists.md, "The default list always exists and is never deleted, and deleting another list moves its reminders to the default list or deletes them with it"
 import { HttpClientRequest } from "effect/http"
 import { ReminderItemAnswer, ReminderListAnswer, RemindersRefusal, RemindersSnapshot, type ReminderItem, type ReminderList, type ReminderListRemoval } from "./wire.schema.vibe"
+import { readReminderWords } from "./words.vibe"
 
 export const remindersRoutePrefix = "/api/reminders"
 
@@ -31,7 +32,8 @@ function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?:
   return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: key })
 }
 
-export function reminderWriteRequest(write: ReminderWrite, key: string): HttpClientRequest.HttpClientRequest {
+export function reminderWriteRequest(rawWrite: ReminderWrite, key: string): HttpClientRequest.HttpClientRequest {
+  const write = readReminderWords(rawWrite) as ReminderWrite
   switch (write.kind) {
     case "createItem":
       return keyed(HttpClientRequest.post(`${remindersRoutePrefix}/items`), key, { ...write.item, ...(write.createOnly === true ? { createOnly: true } : {}) })
@@ -60,7 +62,7 @@ export function reminderWriteRequest(write: ReminderWrite, key: string): HttpCli
   }
 }
 
-export const decodeRemindersSnapshot = Schema.decodeUnknownEffect(RemindersSnapshot)
-export const decodeReminderItemAnswer = Schema.decodeUnknownEffect(ReminderItemAnswer)
-export const decodeReminderListAnswer = Schema.decodeUnknownEffect(ReminderListAnswer)
+export const decodeRemindersSnapshot = (body: unknown) => Schema.decodeUnknownEffect(RemindersSnapshot)(readReminderWords(body))
+export const decodeReminderItemAnswer = (body: unknown) => Schema.decodeUnknownEffect(ReminderItemAnswer)(readReminderWords(body))
+export const decodeReminderListAnswer = (body: unknown) => Schema.decodeUnknownEffect(ReminderListAnswer)(readReminderWords(body))
 export const decodeRemindersRefusal = Schema.decodeUnknownOption(RemindersRefusal)
