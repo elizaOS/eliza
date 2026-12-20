@@ -43,6 +43,7 @@ import {
   type TransferMethod,
   type Transport,
 } from "./wire.schema.vibe"
+import { readSignalFailureWord } from "./failure-words.vibe"
 
 export const signalAccountRoot = "/api/signal/account"
 export const signalAccountEvent = "signal:account"
@@ -229,7 +230,7 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
       const refusal = decodeRefusal(reply.body)
       throw new SignalAccountRefused({
         status: reply.status,
-        code: Option.isSome(refusal) ? refusal.value.error.code : "SIGNAL_REFUSED",
+        code: Option.isSome(refusal) ? readSignalFailureWord(refusal.value.error.code) : "SIGNAL_REFUSED",
         message: Option.isSome(refusal) ? refusal.value.error.message : "",
       })
     }
