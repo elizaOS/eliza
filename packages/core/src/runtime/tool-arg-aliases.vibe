@@ -62,9 +62,17 @@ function hasOwnerRole(
   if (!isArr.ok || !isArr.value) return false
   const roles = userRoles as readonly unknown[]
   const lenRes = safeSync(() => roles.length)
-  if (!lenRes.ok || typeof lenRes.value !== "number") return false
-  for (let i = 0; i < lenRes.value; i += 1) {
-    const item = safeSync(() => roles[i])
+  if (
+    !lenRes.ok
+    || typeof lenRes.value !== "number"
+    || !Number.isFinite(lenRes.value)
+    || lenRes.value <= 0
+  ) {
+    return false
+  }
+  const limit = Math.min(Math.floor(lenRes.value), MAX_ALIAS_SCAN_NODES)
+  for (let i = 0; i < limit; i += 1) {
+    const item = safeSync(() => (Object.hasOwn(roles, i) ? roles[i] : undefined))
     if (!item.ok) return false
     if (item.value === "OWNER") return true
   }

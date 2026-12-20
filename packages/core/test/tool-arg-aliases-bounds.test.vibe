@@ -220,4 +220,43 @@ describe("tool-arg-aliases fail-closed bounds", () => {
       expect(matchedEarlySet).toEqual({ ELIZA_ADMIN_ENTITY_ID: OWNER_UUID })
     }),
   )
+
+  it.effect("caps userRoles scanning on huge sparse arrays and fails closed beyond the scan budget", () =>
+    Effect.gen(function* () {
+      const runtime = makeRuntime()
+      const message = makeMessage()
+      const stateWithToken = { text: `target ${ALIAS_TOKEN}`, values: {}, data: {} } as unknown as State
+
+      const hugeEmptySparse: RoleGateRole[] = []
+      hugeEmptySparse.length = 100_000_000
+      const emptySparseResult = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        stateWithToken,
+        hugeEmptySparse,
+      )
+      expect(emptySparseResult).toEqual({})
+
+      const hugeSparseBeyondCap: RoleGateRole[] = []
+      hugeSparseBeyondCap[50_000] = "OWNER"
+      const beyondCapResult = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        stateWithToken,
+        hugeSparseBeyondCap,
+      )
+      expect(beyondCapResult).toEqual({})
+
+      const hugeSparseWithinCap: RoleGateRole[] = []
+      hugeSparseWithinCap.length = 100_000_000
+      hugeSparseWithinCap[5] = "OWNER"
+      const withinCapResult = yield* buildTurnEntityAliases(
+        runtime,
+        message,
+        stateWithToken,
+        hugeSparseWithinCap,
+      )
+      expect(withinCapResult).toEqual({ ELIZA_ADMIN_ENTITY_ID: OWNER_UUID })
+    }),
+  )
 })
