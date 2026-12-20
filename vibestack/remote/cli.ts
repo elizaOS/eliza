@@ -31,8 +31,15 @@ function probePnpmInLoginShell(): string {
 }
 
 const HERE = import.meta.dirname;
-const shareDir = () => path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share"), "vibestack", "remote");
-const binDir = () => process.env.VIBESTACK_BIN_DIR || path.join(os.homedir(), ".local", "bin");
+// A blank or relative env dir would resolve against whatever cwd the shim
+// happens to run in, scattering the install; only a trimmed absolute path
+// names a place, anything else falls back to the home default.
+const envDir = (value: string | undefined, fallback: string) => {
+  const trimmed = value?.trim();
+  return trimmed && path.isAbsolute(trimmed) ? trimmed : fallback;
+};
+export const shareDir = () => path.join(envDir(process.env.XDG_DATA_HOME, path.join(os.homedir(), ".local", "share")), "vibestack", "remote");
+export const binDir = () => envDir(process.env.VIBESTACK_BIN_DIR, path.join(os.homedir(), ".local", "bin"));
 
 export const USAGE = `usage: vibestack-remote <command>   (or: vibestack remote <command>)
 
