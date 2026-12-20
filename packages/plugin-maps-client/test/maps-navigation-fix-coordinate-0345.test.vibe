@@ -1,0 +1,20 @@
+// spec/maps/navigationService.md, "Location events require the live watch attempt and cleanup preserves failures"
+import { assert, it } from "@effect/vitest"
+import { navigationFix, usableNavigationFix } from "../src/client/navigation-fix.vibe"
+import type { Position } from "../src/client/location.vibe"
+
+const fixAt = (latitude: number, longitude: number): Position => ({
+  coordinate: { latitude, longitude },
+  accuracyMeters: 5,
+  timestamp: 1_000,
+  precision: "precise",
+})
+
+it("a navigation fix is present only for a coordinate on the earth", () => {
+  assert.strictEqual(navigationFix(fixAt(90, 180), 1_000).present, true)
+  assert.strictEqual(navigationFix(fixAt(-33.86, 151.21), 1_000).present, true)
+  for (const position of [fixAt(90.1, 0), fixAt(0, -180.1), fixAt(Number.NaN, 0), fixAt(0, Number.POSITIVE_INFINITY)]) {
+    assert.strictEqual(navigationFix(position, 1_000).present, false)
+    assert.strictEqual(usableNavigationFix(position, 1_000), false)
+  }
+})
