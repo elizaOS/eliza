@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedKeylessMaxResponseBytes, boundedKeylessTimeoutMs } from "../src/keyless-web-search.vibe"
+
+it("a NaN keyless search bound falls back instead of throwing or reading unbounded", () => {
+  assert.strictEqual(boundedKeylessTimeoutMs(Number.NaN), 1)
+  assert.strictEqual(boundedKeylessTimeoutMs(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedKeylessTimeoutMs(5_000), 5_000)
+  assert.strictEqual(Number.isSafeInteger(boundedKeylessMaxResponseBytes(Number.NaN)), true)
+  assert.strictEqual(boundedKeylessMaxResponseBytes(Number.POSITIVE_INFINITY) > 0, true)
+  assert.strictEqual(boundedKeylessMaxResponseBytes(65_536), 65_536)
+})
