@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedArtifactTtlMs } from "../src/lib/artifacts.vibe"
+
+it("a NaN artifact TTL falls back to the default", () => {
+  assert.strictEqual(boundedArtifactTtlMs(Number.NaN), 1800000)
+  assert.strictEqual(boundedArtifactTtlMs(Number.POSITIVE_INFINITY), 1800000)
+  assert.strictEqual(boundedArtifactTtlMs(undefined), 1800000)
+  assert.strictEqual(boundedArtifactTtlMs(1), 60000)
+  assert.strictEqual(boundedArtifactTtlMs(120_000), 120000)
+})
