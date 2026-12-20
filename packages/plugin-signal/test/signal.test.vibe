@@ -65,6 +65,29 @@ module nodeHelpers {
     return Buffer.from(b64, "base64").toString("utf8")
   }
 
+  function protoVarint(value: number): number[] {
+    const out: number[] = []
+    let remaining = value
+    while (remaining >= 0x80) {
+      out.push((remaining % 0x80) + 0x80)
+      remaining = Math.floor(remaining / 0x80)
+    }
+    out.push(remaining)
+    return out
+  }
+
+  export function protoVarintField(field: number, value: number): number[] {
+    return [...protoVarint(field * 8), ...protoVarint(value)]
+  }
+
+  export function protoBytesField(field: number, payload: readonly number[]): number[] {
+    return [...protoVarint(field * 8 + 2), ...protoVarint(payload.length), ...payload]
+  }
+
+  export function protoStringField(field: number, value: string): number[] {
+    return protoBytesField(field, [...Buffer.from(value, "utf8")])
+  }
+
   function makeWsFrame(payload: Buffer, opcode = 0x1): Buffer {
     const len = payload.length
     if (len < 126) return Buffer.concat([Buffer.from([0x80 | opcode, len]), payload])
@@ -232,7 +255,7 @@ module nodeHelpers {
     }
   }
 }
-import { fromBase64, readText, startMockSignalServer, tempDir, toBase64, writeText } from nodeHelpers
+import { fromBase64, protoBytesField, protoStringField, protoVarintField, readText, startMockSignalServer, tempDir, toBase64, writeText } from nodeHelpers
 
 function routeCaller(routes: ReturnType<typeof signalAccountRoutes>) {
   return async (
@@ -670,11 +693,21 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
   try account.createChat("aci:alice", "Alice")
   try sleep("100 millis")
 
-  try Effect.try(() => server.pushWsJson({ type: "message", sourceAci: "aci:alice", senderName: "Alice", body: "Live WS push", timestamp: Date.now() }))
+  const liveTs = Date.now()
+  const binTs = liveTs + 1000
+  try Effect.try(() => server.pushWsJson({ type: "message", sourceAci: "aci:alice", senderName: "Alice", body: "Live WS push", timestamp: liveTs }))
   try Effect.try(() => {
-    const binContent = encodeSignalTextContent("Binary protobuf push", Date.now())
-    const binEnv = encodeSignalEnvelope({ type: 1, sourceServiceId: "aci:alice", sourceDevice: 1, timestamp: Date.now(), content: binContent })
+    const binContent = encodeSignalTextContent("Binary protobuf push", binTs)
+    const binEnv = encodeSignalEnvelope({ type: 1, sourceServiceId: "aci:alice", sourceDevice: 1, timestamp: binTs, content: binContent })
     server.pushWsBinary(binEnv)
+    const reaction = protoBytesField(1, protoBytesField(16, [...protoStringField(1, "👍"), ...protoVarintField(4, binTs)]))
+    server.pushWsBinary(encodeSignalEnvelope({ type: 1, sourceServiceId: "aci:alice", sourceDevice: 1, timestamp: binTs + 1, content: Uint8Array.from(reaction) }))
+    const edit = protoBytesField(11, [...protoVarintField(1, binTs), ...protoBytesField(2, protoStringField(1, "Binary protobuf push (edited)"))])
+    server.pushWsBinary(encodeSignalEnvelope({ type: 1, sourceServiceId: "aci:alice", sourceDevice: 1, timestamp: binTs + 2, content: Uint8Array.from(edit) }))
+    const deletion = protoBytesField(1, protoBytesField(18, protoVarintField(1, liveTs)))
+    server.pushWsBinary(encodeSignalEnvelope({ type: 1, sourceServiceId: "aci:alice", sourceDevice: 1, timestamp: binTs + 3, content: Uint8Array.from(deletion) }))
+    const syncSent = protoBytesField(2, protoBytesField(1, [...protoVarintField(2, binTs + 2000), ...protoBytesField(3, protoStringField(1, "Sent from phone")), ...protoStringField(7, "aci:alice")]))
+    server.pushWsBinary(encodeSignalEnvelope({ type: 1, sourceServiceId: "aci:owner-http", sourceDevice: 2, timestamp: binTs + 2000, content: Uint8Array.from(syncSent) }))
   })
   try Effect.try(() => server.pushWsJson({ type: "typing", sourceAci: "aci:alice", action: "started" }))
   try sleep("100 millis")
@@ -710,7 +743,9 @@ it.live("HTTP backend wires live WS inbound -> SSE/notices, binary getAttachment
     assert.ok(notices.includes("aci:alice"))
     assert.ok(events.some((e) => e.kind === "messages" && e.chat === "aci:alice"))
     assert.ok(events.some((e) => e.kind === "typing" && e.chat === "aci:alice" && e.typing))
-    assert.ok(historyWithBin.messages.some((m) => m.text === "Binary protobuf push"))
+    assert.ok(historyWithBin.messages.some((m) => m.text === "Binary protobuf push (edited)" && m.reactions.some((r) => r.emoji === "👍" && r.count === 1 && !r.chosen)))
+    assert.ok(historyWithBin.messages.some((m) => m.timestamp === liveTs && m.text === "" && m.deletedForEveryone === true))
+    assert.ok(historyWithBin.messages.some((m) => m.text === "Sent from phone" && m.out))
     assert.deepStrictEqual({
       send: coldSafety._tag === "Failure" ? coldSafety.failure.code : "sent",
       safety: coldChat?.safetyState,
@@ -760,6 +795,8 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(decodedProv.aci, "aci:owner-1")
     assert.strictEqual(decodedEnv.publicKey.length, 2)
     assert.strictEqual(decodedContent.dataMessage?.body, "Encrypted hello")
+    const emptyGroupEdit = decodeSignalContent(Uint8Array.from(protoBytesField(11, [...protoVarintField(1, 123), ...protoBytesField(2, protoBytesField(15, protoBytesField(1, [1, 2, 3])))])))
+    assert.deepStrictEqual(emptyGroupEdit.editMessage, { targetSentTimestamp: 123, body: "", groupId: "group:AQID" })
     assert.strictEqual(decodedSigEnv.sourceServiceId, "aci:alice")
     assert.strictEqual(fp1, fp2)
     assert.strictEqual(s1.digits60, s2.digits60)

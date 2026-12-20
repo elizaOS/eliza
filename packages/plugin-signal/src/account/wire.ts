@@ -96,6 +96,7 @@ export interface DecodedSignalContent {
   readonly editMessage?: {
     readonly targetSentTimestamp: number
     readonly body: string
+    readonly groupId?: string
   }
 }
 
@@ -460,7 +461,7 @@ function decodeDataMessage(bytes: Uint8Array): DecodedSignalContent["dataMessage
       }
     }
   }
-  if (body === "" && attachments.length === 0 && reaction === undefined && deleteTargetTimestamp === undefined) return undefined
+  if (body === "" && attachments.length === 0 && reaction === undefined && deleteTargetTimestamp === undefined && groupId === undefined && quote === undefined) return undefined
   return {
     body,
     ...(attachments.length === 0 ? {} : { attachments }),
@@ -563,14 +564,19 @@ export function decodeSignalContent(paddedBytes: Uint8Array): DecodedSignalConte
       if (raw !== undefined) {
         let targetSentTimestamp = 0
         let body = ""
+        let groupId: string | undefined
         for (const ef of decodeFields(raw)) {
           if (ef.fieldNumber === 1) targetSentTimestamp = numberOf(ef) ?? 0
           else if (ef.fieldNumber === 2) {
             const inner = bytesOf(ef)
-            if (inner !== undefined) body = decodeDataMessage(inner)?.body ?? ""
+            if (inner !== undefined) {
+              const parsed = decodeDataMessage(inner)
+              body = parsed?.body ?? ""
+              groupId = parsed?.groupId
+            }
           }
         }
-        if (targetSentTimestamp > 0 && body !== "") editMessage = { targetSentTimestamp, body }
+        if (targetSentTimestamp > 0) editMessage = { targetSentTimestamp, body, ...(groupId === undefined ? {} : { groupId }) }
       }
     }
   }
