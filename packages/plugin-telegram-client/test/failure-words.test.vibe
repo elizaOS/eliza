@@ -27,6 +27,10 @@ it.effect('One reader for the words a Telegram failure carries (spec/telegram/ch
     ["NOT_DELIVERED", "not-delivered"],
     ["not delivered", "not-delivered"],
     [" Unknown ", "unknown"],
+    ["TelegramSIGNEDOUT", "TELEGRAM_SIGNED_OUT"],
+    ["TELEGRAMSIGNEDOUT", "TELEGRAM_SIGNED_OUT"],
+    ["TELEGRAMACCOUNTREFUSED", "TelegramAccountRefused"],
+    ["NOTDELIVERED", "not-delivered"],
   ] as const) {
     assert.strictEqual(readTelegramFailureWord(written), word, written)
   }
@@ -42,7 +46,7 @@ it.effect('One reader for the words a Telegram failure carries (spec/telegram/ch
   // A respelled signed-out refusal classifies as the revoked
   // account it names, exactly as its exact spelling does; the
   // other failure words keep their exact-spelling answers.
-  for (const code of ["TELEGRAM_SIGNED_OUT", "telegram-signed-out", "TelegramSignedOut", " TELEGRAM SIGNED OUT "]) {
+  for (const code of ["TELEGRAM_SIGNED_OUT", "telegram-signed-out", "TelegramSignedOut", " TELEGRAM SIGNED OUT ", "TelegramSIGNEDOUT", "TELEGRAMSIGNEDOUT"]) {
     assert.strictEqual(failureOf(new TelegramAccountRefused({ status: 401, code, message: "" })), "Revoked", code)
   }
   assert.strictEqual(failureOf(new TelegramAccountRefused({ status: 500, code: "TELEGRAM_REFUSED", message: "" })), "Unreachable")
