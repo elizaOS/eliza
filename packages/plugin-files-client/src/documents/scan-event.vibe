@@ -76,7 +76,7 @@ module edge {
     return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(text) ? text : undefined
   }
 
-  type TimeWindow = { time: string; minutes?: number; inferredStartMeridiem?: "AM" | "PM" }
+  type TimeWindow = { time: string; minutes?: number; inferredStartMeridiem?: "AM" | "PM"; overnight?: boolean }
 
   function timeWindow(text: string): TimeWindow | undefined {
     const single = clockTime(text)
@@ -94,10 +94,17 @@ module edge {
     if (first === undefined) return undefined
     const endMinute = minute(end)
     const start = sameHalf === undefined ? minute(first) : startWithTrailingMeridiem(minute(first), endMinute)
-    const minutes = endMinute - start
+    if (start < 0 || start >= 1440) return undefined
+    const overnight = endMinute < start
+    const minutes = overnight ? endMinute + 1440 - start : endMinute - start
     if (minutes < 15 || minutes > 1440) return undefined
     const time = `${pad(Math.floor(start / 60))}:${pad(start % 60)}`
-    return sameHalf === undefined ? { time, minutes } : { time, minutes, inferredStartMeridiem: start >= 720 ? "PM" : "AM" }
+    return {
+      time,
+      minutes,
+      ...(sameHalf === undefined ? {} : { inferredStartMeridiem: start >= 720 ? "PM" as const : "AM" as const }),
+      ...(overnight ? { overnight: true } : {}),
+    }
   }
 
   function validZone(zone: string): boolean {
@@ -300,6 +307,7 @@ module edge {
     if (timeSuggested(context !== undefined, zone, consistent, dateClear, instant !== undefined)) {
       const inferred = windows.find((window) => window?.inferredStartMeridiem !== undefined)?.inferredStartMeridiem
       if (inferred !== undefined) disclosures.push(`Start read as ${printed} by inferring ${inferred} for the printed range. Check the start on the photo.`)
+      if (windows.some((window) => window?.overnight === true)) disclosures.push(`End read as the next day, so the duration is ${durations[0]} minutes. Check the end on the photo.`)
       if (instant !== undefined && zoneOne !== undefined) {
         const local = wallIn(instant, target)
         sourceZone = zoneOne.label
