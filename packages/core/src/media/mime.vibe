@@ -31,17 +31,62 @@ const EXT_BY_MIME: ReadonlyMap<string, string> = new Map([
   ["text/csv", ".csv"],
   ["text/plain", ".txt"],
   ["text/markdown", ".md"],
+  ["image/svg+xml", ".svg"],
+  ["image/avif", ".avif"],
+  ["image/bmp", ".bmp"],
+  ["image/tiff", ".tiff"],
+  ["image/x-icon", ".ico"],
+  ["audio/wav", ".wav"],
+  ["audio/flac", ".flac"],
+  ["audio/aac", ".aac"],
+  ["audio/opus", ".opus"],
+  ["video/webm", ".webm"],
+  ["video/x-matroska", ".mkv"],
+  ["video/x-msvideo", ".avi"],
+  ["video/ogg", ".ogv"],
+  ["video/mpeg", ".mpeg"],
+  ["text/html", ".html"],
+  ["application/xml", ".xml"],
+  ["application/yaml", ".yaml"],
+  ["application/toml", ".toml"],
+  ["application/epub+zip", ".epub"],
+  ["application/wasm", ".wasm"],
+])
+
+const MIME_ALIASES: ReadonlyMap<string, string> = new Map([
+  ["image/jpg", "image/jpeg"],
+  ["image/pjpeg", "image/jpeg"],
+  ["image/x-png", "image/png"],
+  ["image/vnd.microsoft.icon", "image/x-icon"],
+  ["audio/mp3", "audio/mpeg"],
+  ["audio/x-mpeg", "audio/mpeg"],
+  ["audio/x-wav", "audio/wav"],
+  ["audio/wave", "audio/wav"],
+  ["audio/x-flac", "audio/flac"],
+  ["application/x-zip-compressed", "application/zip"],
+  ["application/x-gzip", "application/gzip"],
+  ["application/x-pdf", "application/pdf"],
+  ["text/x-markdown", "text/markdown"],
+  ["text/xml", "application/xml"],
+  ["text/yaml", "application/yaml"],
+  ["application/x-yaml", "application/yaml"],
 ])
 
 const MIME_BY_EXT: ReadonlyMap<string, string> = new Map([
   ...Array.from(EXT_BY_MIME.entries(), ([mime, ext]): [string, string] => [ext, mime]),
   [".jpeg", "image/jpeg"],
+  [".htm", "text/html"],
+  [".tif", "image/tiff"],
+  [".yml", "application/yaml"],
+  [".mpg", "video/mpeg"],
+  [".m4v", "video/mp4"],
+  [".oga", "audio/ogg"],
 ])
 
 function normalizeHeaderMime(mime?: string | null): string | undefined {
   if (!mime) return undefined
   const cleaned = mime.split(";")[0].trim().toLowerCase()
-  return cleaned || undefined
+  return cleaned ? MIME_ALIASES.get(cleaned) ?? cleaned : undefined
 }
 
 export function getFileExtension(filePath?: string | null): string | undefined {
@@ -54,6 +99,7 @@ export function getFileExtension(filePath?: string | null): string | undefined {
     candidate = filePath.split(/[?#]/, 1)[0] ?? ""
   }
 
+  candidate = candidate.trim().replace(/[\\/]+$/, "")
   let base = candidate.split(/[\\/]/).pop() ?? ""
   if (/[?#]/.test(base)) {
     const beforeSuffix = base.split(/[?#]/, 1)[0] ?? ""
@@ -62,6 +108,11 @@ export function getFileExtension(filePath?: string | null): string | undefined {
       base = beforeSuffix
     }
   }
+  try {
+    base = decodeURIComponent(base)
+  } catch {}
+  base = (base.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? "")
+    .replace(/[. \t]+$/, "")
   const dotIndex = base.lastIndexOf(".")
   if (dotIndex <= 0) return undefined
   const ext = (base.slice(dotIndex + 1).split(/[?#]/, 1)[0] ?? "").toLowerCase()
