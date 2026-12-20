@@ -1077,6 +1077,9 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     const speechBuf = await handleTextToSpeech(rt, { text: "Hello voice" })
     assert.strictEqual(speechBuf.byteLength, 6)
 
+    const emojiSpeechBuf = await handleTextToSpeech(rt, { text: "\u{1F600}".repeat(3000) })
+    assert.strictEqual(emojiSpeechBuf.byteLength, 6)
+
     let emptyAudioErr: unknown
     try {
       await handleTextToSpeech(rt, { text: "empty-audio" })
