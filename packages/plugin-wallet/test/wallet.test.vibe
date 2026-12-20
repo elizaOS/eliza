@@ -187,6 +187,7 @@ interface Answer<A> {
   readonly status: number
   readonly body: A
   readonly reason: string | undefined
+  readonly noStore: boolean
 }
 
 function hostOver(files: Scratch, chain: Chain, settings: Record<string, string> = {}, seals = true): WalletHost {
@@ -256,13 +257,17 @@ effect function called<A>(routes: readonly WalletRoute[], method: string, path: 
     const pattern = candidate.path.split("/")
     return candidate.method === method && pattern.length === segments.length && pattern.every((part, index) => part.startsWith("{") || part === segments[index])
   })
-  if (route === undefined) return { status: 404, body: {} as A, reason: undefined }
+  if (route === undefined) return { status: 404, body: {} as A, reason: undefined, noStore: false }
   route.path.split("/").forEach((part, index) => {
     if (part.startsWith("{")) parameters.set(part.slice(1, -1), segments[index] ?? "")
   })
   const answer = try promise(() => Promise.resolve(route.handler({ parameters, query, headers: new Map(), body, signal: new AbortController().signal })))
-  if ("headers" in answer) return { status: answer.status, body: {} as A, reason: undefined }
-  return { status: answer.status, body: answer.body as A, reason: "code" in answer.body && "error" in answer.body && typeof answer.body.error === "string" ? answer.body.error : undefined }
+  if ("headers" in answer) {
+    const bodyValue: unknown = try promise(() => answer.json())
+    const record = typeof bodyValue === "object" && bodyValue !== null ? bodyValue as Record<string, unknown> : {}
+    return { status: answer.status, body: bodyValue as A, reason: typeof record.error === "string" ? record.error : undefined, noStore: answer.headers.get("cache-control") === "no-store" }
+  }
+  return { status: answer.status, body: answer.body as A, reason: "code" in answer.body && "error" in answer.body && typeof answer.body.error === "string" ? answer.body.error : undefined, noStore: false }
 }
 
 effect function world(settings: Record<string, string> = {}, prepare?: (chain: Chain) => void) {
@@ -1192,7 +1197,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       firstDecided: firstDecided.body.status,
       remainingServiceDay: roomAfterFirst.remaining.serviceDay,
       remainingGlobalDay: roomAfterFirst.remaining.globalDay,
-      roomRoute: [roomRoute.status, roomRoute.body.remaining.serviceDay, badRoomRoute.status],
+      roomRoute: [roomRoute.status, roomRoute.body.remaining.serviceDay, badRoomRoute.status, roomRoute.noStore, badRoomRoute.noStore],
       secondOverDaily: secondOverDaily.status,
       auto: [freshAutoAllowed, staleAutoRefused],
       swapSim: [swapSim.run.phase, swapSim.requiresReview],
@@ -1208,7 +1213,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       firstDecided: "submitted",
       remainingServiceDay: "400000000000000",
       remainingGlobalDay: "1200000000000000",
-      roomRoute: [200, "400000000000000", 400],
+      roomRoute: [200, "400000000000000", 400, true, true],
       secondOverDaily: 409,
       auto: [true, false],
       swapSim: ["WalletPreview", false],
