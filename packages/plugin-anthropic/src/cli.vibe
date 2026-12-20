@@ -23,6 +23,9 @@ interface ClaudeCliModelUsage {
 }
 
 interface ClaudeCliJsonOutput {
+  readonly type?: string
+  readonly subtype?: string
+  readonly is_error?: boolean
   readonly result?: string
   readonly duration_ms?: number
   readonly duration_api_ms?: number
@@ -305,6 +308,41 @@ function parseCliUsage(
   }
 }
 
+export function parseCliWholeOutput(stdout: string): {
+  readonly text: string
+  readonly usage: TokenUsage | undefined
+  readonly stopReason: string | undefined
+} {
+  let raw: unknown
+  try {
+    raw = JSON.parse(stdout)
+  } catch (cause) {
+    throw new AnthropicFailed({
+      reason: `[Anthropic CLI] Failed to parse JSON. Raw: ${truncateWellFormed(toWellFormedUnicode(stdout), 500)}`,
+      cause,
+    })
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new AnthropicFailed({
+      reason: `[Anthropic CLI] Failed to parse JSON. Raw: ${truncateWellFormed(toWellFormedUnicode(stdout), 500)}`,
+    })
+  }
+  const parsed = raw as ClaudeCliJsonOutput
+  if (parsed.is_error === true || (parsed.subtype !== undefined && parsed.subtype !== "success")) {
+    const detail = typeof parsed.result === "string" && parsed.result.trim() !== ""
+      ? truncateWellFormed(toWellFormedUnicode(parsed.result), 500)
+      : "no result text"
+    throw new AnthropicFailed({
+      reason: `[Anthropic CLI] claude -p reported an error${parsed.subtype === undefined ? "" : ` (${parsed.subtype})`}: ${detail}`,
+    })
+  }
+  const text = typeof parsed.result === "string" ? parsed.result : ""
+  if (text === "") {
+    throw new AnthropicFailed({ reason: "The Anthropic CLI returned no output." })
+  }
+  return { text, usage: parseCliUsage(parsed.modelUsage), stopReason: parsed.stop_reason }
+}
+
 function buildCliEnv(maxTokens: number | undefined): Record<string, string | undefined> {
   const base = processEnv()
   return maxTokens === undefined
@@ -379,22 +417,14 @@ export effect function runCliWholeEffect(options: {
       reason: `[Anthropic CLI] claude -p failed (exit ${output.exitCode}): ${truncateWellFormed(toWellFormedUnicode(output.stderr), 500)}`,
     })
   }
-  const parsed = try Effect.try({
-    try: () => JSON.parse(output.stdout) as ClaudeCliJsonOutput,
-    catch: (cause) =>
-      new AnthropicFailed({
-        reason: `[Anthropic CLI] Failed to parse JSON. Raw: ${truncateWellFormed(toWellFormedUnicode(output.stdout), 500)}`,
-        cause,
-      }),
-  })
-  const usage = parseCliUsage(parsed.modelUsage)
+  const { text, usage, stopReason } = parseCliWholeOutput(output.stdout)
   if (usage) {
     emitModelUsageEvent(options.runtime, options.modelType, usage, options.modelName)
   }
   try Effect.try({
     try: () =>
       assertModelOutputComplete({
-        finishReason: parsed.stop_reason,
+        finishReason: stopReason,
         provider: "anthropic",
         model: options.modelName,
         maxTokens: options.maxTokens,
@@ -405,11 +435,7 @@ export effect function runCliWholeEffect(options: {
         ? cause
         : new AnthropicFailed({ reason: "Anthropic CLI output did not complete.", cause }),
   })
-  const text = typeof parsed.result === "string" ? parsed.result : ""
-  if (text === "") {
-    throw new AnthropicFailed({ reason: "The Anthropic CLI returned no output." })
-  }
-  return { text, usage, stopReason: parsed.stop_reason }
+  return { text, usage, stopReason }
 }
 
 export effect function openCliStreamEffect(options: {
