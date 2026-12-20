@@ -1,0 +1,103 @@
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+//
+// One reader for the words a Slack answer carries: the
+// sign-in availability word, the conversation kind, the
+// block, element and accessory types and button style in
+// a rich message, the send-outcome kind and draft phase,
+// the activity kind and notice, and the command-result
+// kind. Every answer was decoded exactly as written, so
+// an answer whose sign-in was spelled "AVAILABLE", whose
+// conversation kind was spelled "Direct", whose send
+// outcome was spelled "not-sent", whose draft phase was
+// spelled "POSTING" or whose block type was spelled
+// "Section" failed its schema and read as an unreadable
+// answer (SLACK_INVALID_ANSWER) instead of the answer it
+// named. Those words are now read once, here, folded for
+// case, camel-case humps, padding and separators before
+// any decoding, and only under the keys that carry them:
+// ids, names, message text, titles, urls, timestamps and
+// failure codes and messages travelling in the same
+// answer stay byte-for-byte exact, and no other key is
+// touched. Only a spelling of a word the client already
+// knows reads as that word: an unknown word is returned
+// trimmed but otherwise exactly as written, so it still
+// fails its schema exactly as before, and no synonym is
+// widened in (a bare "delivered", "public" or "dm" stays
+// exactly as written).
+//
+// Two word-shaped keys stay exact, deliberately: "name"
+// also carries conversation, user, reaction and file
+// names, which are free text, so the command-catalog
+// names under it are not rewritten here; and a failure
+// "code" is free text the client does not enumerate, so
+// it and its message are never rewritten either. The
+// section words ("all"/"unread"/"mentions"/"channels")
+// are request words, not answer words, and are not in
+// this table.
+
+const slackWords: ReadonlyMap<string, string> = new Map([
+  ["available", "available"],
+  ["unconfigured", "unconfigured"],
+  ["channel", "channel"],
+  ["private", "private"],
+  ["direct", "direct"],
+  ["group", "group"],
+  ["header", "header"],
+  ["section", "section"],
+  ["divider", "divider"],
+  ["context", "context"],
+  ["image", "image"],
+  ["actions", "actions"],
+  ["button", "button"],
+  ["text", "text"],
+  ["primary", "primary"],
+  ["danger", "danger"],
+  ["sent", "sent"],
+  ["not_sent", "not_sent"],
+  ["unconfirmed", "unconfirmed"],
+  ["open", "open"],
+  ["posting", "posting"],
+  ["declined", "declined"],
+  ["message", "message"],
+  ["accounts", "accounts"],
+  ["counts", "counts"],
+  ["draft", "draft"],
+  ["mention", "mention"],
+  ["thread", "thread"],
+  ["posted", "posted"],
+  ["updated", "updated"],
+  ["left", "left"],
+  ["muted", "muted"],
+])
+
+const slackWordKeys: ReadonlySet<string> = new Set([
+  "signIn", "kind", "phase", "notice", "type", "style",
+])
+
+export function readSlackWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return slackWords.get(folded) ?? trimmed
+}
+
+// The same answer with its word-bearing keys read through
+// readSlackWord and every other value left exactly as it
+// arrived.
+export function readSlackAnswerWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readSlackAnswerWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const answer: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    answer[key] = slackWordKeys.has(key) && typeof item === "string"
+      ? readSlackWord(item)
+      : readSlackAnswerWords(item)
+  }
+  return answer
+}
