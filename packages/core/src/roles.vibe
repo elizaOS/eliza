@@ -277,6 +277,10 @@ effect function getEntityMetadata(
   return asRecord(entity?.metadata)
 }
 
+function normalizeOwnerEntityId(entityId: string): string {
+  return validateUuid(entityId) ? entityId.toLowerCase() : entityId
+}
+
 effect function findWorldsForOwner(
   runtime: IAgentRuntime,
   entityId: string,
@@ -303,7 +307,8 @@ effect function findWorldsForOwner(
   for (const world of worlds) {
     const worldMetadata = world.metadata
     const worldMetadataOwnership = worldMetadata?.ownership
-    if (worldMetadataOwnership && worldMetadataOwnership.ownerId === entityId) {
+    if (worldMetadataOwnership && normalizeOwnerEntityId(worldMetadataOwnership.ownerId) ===
+        normalizeOwnerEntityId(entityId)) {
       ownerWorlds.push(world)
     }
   }
@@ -312,10 +317,6 @@ effect function findWorldsForOwner(
 }
 
 export const findWorldsForOwnerPromise = promised(findWorldsForOwner)
-
-function normalizeOwnerEntityId(entityId: string): string {
-  return validateUuid(entityId) ? entityId.toLowerCase() : entityId
-}
 
 effect function getConfiguredOwnerEntityIds(
   runtime: Pick<IAgentRuntime, "getSetting">,
@@ -531,7 +532,7 @@ effect function resolveOwnershipRole(
     : try getEntityMetadata(runtime, entityId)
 
   for (const ownerId of ownerIds) {
-    if (ownerId === entityId) {
+    if (ownerId === normalizeOwnerEntityId(entityId)) {
       return "OWNER"
     }
   }

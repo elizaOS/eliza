@@ -1,6 +1,7 @@
 // spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
 import { assert, it } from "@effect/vitest"
 import {
+  findWorldsForOwnerPromise,
   getConfiguredOwnerEntityIdsOrThrow,
   resolveCanonicalOwnerIdOrThrow,
   resolveEntityRole,
@@ -29,4 +30,31 @@ it.live("resolves the configured owner when the admin entity id is uppercase", (
   const guestRole = try resolveEntityRole(runtime, null, undefined, GUEST_ID)
   assert.strictEqual(ownerRole, "OWNER")
   assert.strictEqual(guestRole, "GUEST")
+})
+
+it.live("resolves the owner when the arriving entity id is uppercase", () => effect {
+  const runtime = runtimeWithUppercaseOwner()
+  const ownerRole = try resolveEntityRole(
+    runtime,
+    null,
+    undefined,
+    OWNER_ID.toUpperCase(),
+  )
+  assert.strictEqual(ownerRole, "OWNER")
+})
+
+it.live("finds the owner world when the recorded owner id is uppercase", () => effect {
+  const runtime = {
+    ...runtimeWithUppercaseOwner(),
+    getAllWorlds: async () => [
+      {
+        id: "dddddddd-4444-4444-8444-444444444444",
+        metadata: { ownership: { ownerId: OWNER_ID.toUpperCase() } },
+      },
+    ],
+  } as unknown as IAgentRuntime
+  const worlds = try Effect.tryPromise(() =>
+    findWorldsForOwnerPromise(runtime, OWNER_ID),
+  )
+  assert.strictEqual(worlds?.length, 1)
 })
