@@ -205,3 +205,32 @@ it.effect('Attached touch listener forwards only while attached and enabled, and
     wrongIdPush: "PushCanvasUi",
   })
 })
+
+it.effect('A2UI push refuses a payload with nothing to show before asking the native bridge (spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only")', effect () => {
+  const { port, calls } = createFakeCanvas(["fg"])
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: true, touchEnabled: true }
+
+  const emptyOptions = pushCanvasUi({ frame, canvasId: "drawing", options: {} }, port) catch (error) =>
+    error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const emptyMessages = pushCanvasUi({ frame, canvasId: "drawing", options: { messages: [] } }, port) catch (error) =>
+    error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const blankJsonl = pushCanvasUi({ frame, canvasId: "drawing", options: { jsonl: "  " } }, port) catch (error) =>
+    error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  const blankAction = pushCanvasUi({ frame, canvasId: "drawing", options: { payload: { action: " " } } }, port) catch (error) =>
+    error instanceof CanvasOperationRefused ? error.operation : "unexpected"
+  try pushCanvasUi({ frame, canvasId: "drawing", options: { payload: { action: "refresh" } } }, port)
+
+  try equal({
+    emptyOptions,
+    emptyMessages,
+    blankJsonl,
+    blankAction,
+    pushCalls: calls.filter((call) => call === "a2uiPush"),
+  }, {
+    emptyOptions: "PushCanvasUi",
+    emptyMessages: "PushCanvasUi",
+    blankJsonl: "PushCanvasUi",
+    blankAction: "PushCanvasUi",
+    pushCalls: ["a2uiPush"],
+  })
+})
