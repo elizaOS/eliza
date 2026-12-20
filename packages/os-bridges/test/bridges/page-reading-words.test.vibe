@@ -1,0 +1,44 @@
+// spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review"
+import { assert, it } from "@effect/vitest"
+import { ISOLATED_WORLD_UNAVAILABLE, pageQuestionReading, readReadingRefusalCode, READING_NOT_READY, READING_UNSUPPORTED, SENSITIVE_PAGE } from "../../src/bridges/page-reading.vibe"
+
+function refusal(code: unknown): Error {
+  return Object.assign(new Error("native refusal"), { code })
+}
+
+it.effect('One reader for the page-reading refusal codes (spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review")', () => effect {
+  for (const [written, code] of [
+    ["reading-unsupported", READING_UNSUPPORTED],
+    ["ReadingUnsupported", READING_UNSUPPORTED],
+    ["READING_UNSUPPORTED", READING_UNSUPPORTED],
+    ["reading unsupported", READING_UNSUPPORTED],
+    ["reading-not-ready", READING_NOT_READY],
+    ["readingNotReady", READING_NOT_READY],
+    ["READING.NOT.READY", READING_NOT_READY],
+    ["isolated-world-unavailable", ISOLATED_WORLD_UNAVAILABLE],
+    ["IsolatedWorldUnavailable", ISOLATED_WORLD_UNAVAILABLE],
+    ["ISOLATED_WORLD_UNAVAILABLE", ISOLATED_WORLD_UNAVAILABLE],
+    ["isolated world unavailable", ISOLATED_WORLD_UNAVAILABLE],
+    ["sensitive-page", SENSITIVE_PAGE],
+    ["SensitivePage", SENSITIVE_PAGE],
+    ["SENSITIVE_PAGE", SENSITIVE_PAGE],
+    [" sensitive page ", SENSITIVE_PAGE],
+  ] as const) assert.strictEqual(readReadingRefusalCode(written), code, written)
+  for (const unknown of ["unreadable-page", "bridge-closed", "sensitive", "page", "reading", "__proto__", "constructor", "", "   ", 503, null, undefined]) assert.strictEqual(readReadingRefusalCode(unknown), undefined, String(unknown))
+  // A respelled sensitive code still refuses Ask; a respelled isolated-world
+  // code still opens only the empty review; the other two producer codes and
+  // anything unrecognised pass through as the original failure.
+  const sensitive = refusal("SensitivePage")
+  const notReady = refusal("READING_NOT_READY")
+  const unsupported = refusal("readingUnsupported")
+  const unknown = refusal("__proto__")
+  const results = try promise(() => Promise.all([
+    pageQuestionReading(() => Promise.reject(sensitive)).then(() => "read", (failure: unknown) => failure),
+    pageQuestionReading(() => Promise.reject(refusal("ISOLATED_WORLD_UNAVAILABLE"))),
+    pageQuestionReading(() => Promise.reject(notReady)).then(() => "read", (failure: unknown) => failure),
+    pageQuestionReading(() => Promise.reject(unsupported)).then(() => "read", (failure: unknown) => failure),
+    pageQuestionReading(() => Promise.reject(unknown)).then(() => "read", (failure: unknown) => failure),
+    pageQuestionReading(async () => ({ text: "Garden journal", truncated: false })),
+  ]))
+  assert.deepStrictEqual(results, [sensitive, { text: "", truncated: false }, notReady, unsupported, unknown, { text: "Garden journal", truncated: false }])
+})
