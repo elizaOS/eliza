@@ -17,7 +17,8 @@ import {
 } from "../drive/types.vibe"
 import {
   assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
-  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
+  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, sheetWriteAnswerIssue,
+  sheetWriteAskedRectangle, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
   DriveAboutWire, DriveAccessProposalsListWire, DriveAccountsWire, DriveBinaryPayloadWire, DriveCommentEnvelopeWire,
@@ -1099,7 +1100,8 @@ function driveWorkspaceMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DriveSheetUpdateValuesResult!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
-      if (parseBoundedSheetRange(input.range) === null) {
+      const askedWindow = parseBoundedSheetRange(input.range)
+      if (askedWindow === null) {
         throw new DriveValidationFailed({ field: "range", detail: `Range "${input.range}" exceeds 200x50 A1 bounds or is invalid` })
       }
       const raw = try decoded(DriveSheetValuesUpdateWire, try call(`${driveBase}/sheets/${id}/values/update`, {
@@ -1112,6 +1114,8 @@ function driveWorkspaceMethods(call: DriveCall) {
           ...(input.majorDimension === undefined ? {} : { majorDimension: input.majorDimension }),
         },
       }))
+      const writeIssue = sheetWriteAnswerIssue(raw, sheetWriteAskedRectangle(input.values, input.majorDimension ?? "ROWS", askedWindow))
+      if (writeIssue !== undefined) throw invalidResponse("invalid_sheet_write_answer")
       return {
         spreadsheetId: raw.spreadsheetId,
         updatedRange: raw.updatedRange ?? null,
@@ -1145,6 +1149,8 @@ function driveWorkspaceMethods(call: DriveCall) {
           ...(input.insertDataOption === undefined ? {} : { insertDataOption: input.insertDataOption }),
         },
       }))
+      const writeIssue = sheetWriteAnswerIssue(raw.updates ?? {}, sheetWriteAskedRectangle(input.values, "ROWS"))
+      if (writeIssue !== undefined) throw invalidResponse("invalid_sheet_write_answer")
       return {
         spreadsheetId: raw.spreadsheetId,
         updatedRange: raw.updates?.updatedRange ?? raw.tableRange ?? null,

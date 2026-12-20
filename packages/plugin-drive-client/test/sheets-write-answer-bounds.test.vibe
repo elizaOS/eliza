@@ -1,0 +1,50 @@
+// spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"
+import { assert, it } from "@effect/vitest"
+import {
+  managedDriveClient,
+  sheetWriteAnswerIssue,
+  sheetWriteAskedRectangle,
+  type ManagedDriveTransport,
+} from "../src/index.vibe"
+
+const story = 'spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"'
+
+const asked = { rows: 2, cols: 2 }
+
+it.effect(`Sheets write answers stay inside the asked window (${story})`, effect () => {
+  assert.isUndefined(sheetWriteAnswerIssue({ updatedRows: 2, updatedColumns: 2, updatedCells: 4 }, asked))
+  assert.isUndefined(sheetWriteAnswerIssue({}, asked))
+  assert.isUndefined(sheetWriteAnswerIssue({ updatedRows: 2, updatedColumns: 3, updatedCells: 4 }, sheetWriteAskedRectangle([["a", "b", "c"], ["d"]], "ROWS", { rows: 2, cols: 3 })))
+  assert.isUndefined(sheetWriteAnswerIssue({ updatedRows: 2, updatedColumns: 2, updatedCells: 4 }, sheetWriteAskedRectangle([["a", "c"], ["b", "d"]], "COLUMNS", asked)))
+  assert.isDefined(sheetWriteAnswerIssue({ updatedRows: 5000, updatedColumns: 2, updatedCells: 4 }, asked))
+  assert.isDefined(sheetWriteAnswerIssue({ updatedRows: 2, updatedColumns: 51, updatedCells: 4 }, asked))
+  assert.isDefined(sheetWriteAnswerIssue({ updatedRows: 2, updatedColumns: 2, updatedCells: 5 }, asked))
+  assert.isDefined(sheetWriteAnswerIssue({ updatedRows: 2, updatedColumns: 2, updatedCells: 2.5 }, asked))
+  assert.isDefined(sheetWriteAnswerIssue({ updatedRows: -1, updatedColumns: 2, updatedCells: 4 }, asked))
+  assert.isDefined(sheetWriteAnswerIssue({ updatedRows: 4, updatedColumns: 2, updatedCells: 6 }, sheetWriteAskedRectangle([["x", "y"], ["z", "w"], ["p", "q"]], "ROWS")))
+})
+
+it.effect(`managedDriveClient refuses Sheets write answers outside the asked window (${story})`, effect () => {
+  let answer: unknown = { spreadsheetId: "sheet_1", updatedRange: "Sheet1!A1:B2", updatedRows: 2, updatedColumns: 2, updatedCells: 4 }
+  const transport: ManagedDriveTransport = {
+    effect request() {
+      return answer
+    },
+  }
+  const client = managedDriveClient(transport)
+
+  const bounded = try client.updateSheetValues("sheet_1", { range: "Sheet1!A1:B2", values: [["a", "b"], ["c", "d"]] })
+  assert.equal(bounded.updatedCells, 4)
+
+  answer = { spreadsheetId: "sheet_1", updatedRange: "Sheet1!A1:B2", updatedRows: 5000, updatedColumns: 2, updatedCells: 4 }
+  const tooManyRows = try Effect.flip(client.updateSheetValues("sheet_1", { range: "Sheet1!A1:B2", values: [["a", "b"], ["c", "d"]] }))
+  assert.equal(tooManyRows._tag, "DriveProtocolFailed")
+
+  answer = { spreadsheetId: "sheet_1", tableRange: "Sheet1!A1:B2", updates: { spreadsheetId: "sheet_1", updatedRows: 3, updatedColumns: 2, updatedCells: 6 } }
+  const appended = try client.appendSheetValues("sheet_1", { range: "Sheet1!A1:B2", values: [["x", "y"], ["z", "w"], ["p", "q"]] })
+  assert.equal(appended.updatedRows, 3)
+
+  answer = { spreadsheetId: "sheet_1", tableRange: "Sheet1!A1:B2", updates: { spreadsheetId: "sheet_1", updatedRows: 3, updatedColumns: 2, updatedCells: 7 } }
+  const tooManyCells = try Effect.flip(client.appendSheetValues("sheet_1", { range: "Sheet1!A1:B2", values: [["x", "y"], ["z", "w"], ["p", "q"]] }))
+  assert.equal(tooManyCells._tag, "DriveProtocolFailed")
+})
