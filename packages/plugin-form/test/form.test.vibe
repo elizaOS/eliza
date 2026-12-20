@@ -303,6 +303,33 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     try Effect.try(() => assert.strictEqual(Exit.isFailure(frozenEdit), true))
   })
 
+  it.effect("A padded form id starts the registered form and fires its submission callback (spec/form/index.md, \"External submission callbacks fire only for active registrations matching a submitted form\")", () => effect {
+    const { formService } = formRuntime(() => 1_000)
+    try formService.registerDefinitionEffect({
+      formId: " intake ",
+      ttlMs: 10_000,
+      controls: [{ name: "name", required: true }],
+    })
+    const fired: string[] = []
+    try formService.registerSubmissionCallbackEffect("cb-padded", " intake ", ({ answers }) => {
+      fired.push(answers.name ?? "")
+    })
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    const started = try formService.startSessionEffect({ ownerId, sessionId: "s-padded" }, { formId: " intake " })
+    try Effect.try(() => {
+      assert.strictEqual(started.session.formId, "intake")
+      assert.deepStrictEqual(started.session.visibleFields, ["name"])
+      assert.deepStrictEqual(started.session.requiredFields, ["name"])
+      assert.strictEqual(formService.getDefinition(" intake ")?.formId, "intake")
+    })
+    try formService.recordAnswerEffect({ ownerId, sessionId: "s-padded" }, { question: "name", answerText: "Ada", confirmed: true })
+    const submitted = try formService.submitSessionEffect({ ownerId, sessionId: "s-padded" })
+    try Effect.try(() => {
+      assert.deepStrictEqual(fired, ["Ada"])
+      assert.strictEqual(submitted.callbacks?.[0]?.ok, true)
+    })
+  })
+
   it.effect("Supports cancelling and expiring sessions as well as KeyValueStore session helpers (spec/form/index.md, \"The participant can shelve and resume an unexpired form, cancel it, or let it expire\")", () => effect {
     let clock = 500
     const { runtime, formService } = formRuntime(() => clock)
