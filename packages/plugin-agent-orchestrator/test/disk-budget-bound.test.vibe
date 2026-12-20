@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDiskBudgetOption, WorkspaceRegistry } from "../src/workspace.vibe"
+
+it("NaN disk budget options read as their defaults instead of a NaN budget", () => {
+  assert.strictEqual(boundedDiskBudgetOption(Number.NaN, 10), 10)
+  assert.strictEqual(boundedDiskBudgetOption(undefined, 10), 10)
+  assert.strictEqual(boundedDiskBudgetOption(7, 10), 7)
+  const registry = new WorkspaceRegistry({ capBytes: Number.NaN, minFreeBytes: Number.NaN })
+  assert.strictEqual(registry.config.capBytes, 10 * 1024 * 1024 * 1024)
+  assert.strictEqual(registry.config.minFreeBytes, 1 * 1024 * 1024 * 1024)
+})
