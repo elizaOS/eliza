@@ -68,6 +68,10 @@ import {
   type DmChannelRecord,
 } from "./access.vibe"
 import {
+  readDiscordAccountEntry,
+  writeDiscordAccountEntry,
+} from "./account-records.vibe"
+import {
   DEFAULT_ACCOUNT_ID,
   DISCORD_ACCOUNT_POLICY_CACHE_KEY,
   DiscordAccountClientPool,
@@ -636,6 +640,7 @@ export {
   resolveDiscordAllowListMatch,
   resolveDiscordChannelConfig,
   resolveDiscordCommandAuthorized,
+  readDiscordAccountEntry,
   resolveDiscordDmPolicy,
   resolveDiscordGroupPolicy,
   resolveDiscordGuildEntry,
@@ -663,6 +668,7 @@ export {
   transformCommandToDiscordApi,
   validateDiscordConfig,
   validateGuildTemplate,
+  writeDiscordAccountEntry,
   VoiceManager,
   type AllowListMatchSource,
   type ChannelDebouncer,
