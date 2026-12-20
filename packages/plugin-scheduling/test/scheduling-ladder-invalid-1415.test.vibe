@@ -1,0 +1,20 @@
+// spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
+import { assert, it } from "@effect/vitest"
+import { SchedulingService, type EscalationLadder } from "../src/index.vibe"
+
+it.effect('An escalation ladder whose step bound or delay cannot hold resolves no delay (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")', effect () => {
+  const resolve = (ladder: EscalationLadder, followups: number) => {
+    const service = new SchedulingService()
+    service.registerEscalationLadder(ladder)
+    return service.resolveEscalationDelayMs(ladder.id, followups)
+  }
+  try Effect.try(() => {
+    assert.strictEqual(resolve({ id: "ok", delaysMs: [60_000, 300_000], maxSteps: 2 }, 1), 300_000)
+    assert.strictEqual(resolve({ id: "neg", delaysMs: [-5_000], maxSteps: 2 }, 0), null)
+    assert.strictEqual(resolve({ id: "nan", delaysMs: [Number.NaN], maxSteps: 2 }, 0), null)
+    assert.strictEqual(resolve({ id: "inf", delaysMs: [Number.POSITIVE_INFINITY], maxSteps: 2 }, 0), null)
+    assert.strictEqual(resolve({ id: "nan-steps", delaysMs: [60_000], maxSteps: Number.NaN }, 99), null)
+    assert.strictEqual(resolve({ id: "frac-steps", delaysMs: [60_000], maxSteps: 1.5 }, 1), null)
+    assert.strictEqual(resolve({ id: "zero-steps", delaysMs: [60_000], maxSteps: 0 }, 0), null)
+  })
+})
