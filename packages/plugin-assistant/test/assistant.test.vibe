@@ -1690,6 +1690,53 @@ it.effect('Evaluators run in priority order, a failing processor leaves its peer
   }
 })
 
+it.effect('Same-named evaluators each apply their own merged section, an unserializable schema or local output fails only its lane, progress scopes split at colons stay apart, and an earlier page restores each identity once (spec/assistant/evaluatorRunner.md, "Story: Apply output in priority order under the original custody"; spec/assistant/evaluatorProgress.md, "Story: Resume validated output without redoing its inference"; spec/assistant/evaluatorEvidencePages.md, "Story: Request an earlier complete page without applying the current response")', effect () => {
+  const ran: string[] = []
+  const circularSchema: Record<string, unknown> = { type: "object" }
+  circularSchema.self = circularSchema
+  const circularOutput: Record<string, unknown> = {}
+  circularOutput.self = circularOutput
+  const evaluators: RegisteredEvaluator[] = [
+    {
+      name: "facts", description: "first", schema: { type: "object" }, shouldRun: async () => true, prompt: () => "First facts.",
+      processors: [{ name: "keep", process: async ({ output }) => { ran.push(`first:${JSON.stringify(output)}`); return { success: true } } }],
+    },
+    {
+      name: "facts", description: "second", schema: circularSchema, shouldRun: async () => true, prompt: () => "Second facts.",
+      processors: [{ name: "keep", process: async ({ output }) => { ran.push(`second:${JSON.stringify(output)}`); return { success: true } } }],
+    },
+    {
+      name: "local", description: "local", priority: 10, schema: { type: "object" }, shouldRun: async () => true, prompt: () => "",
+      resolveOutputWhen: () => true, resolveOutput: () => circularOutput,
+      processors: [{ name: "keep", process: async () => { ran.push("local:keep"); return { success: true } } }],
+    },
+  ]
+  const seen = ports()
+  provide portsLayer(seen) {
+    const answered = try runEvaluators({ runtime: evaluatorRuntime(async () => JSON.stringify({ "facts#1": { city: "Lisbon" }, "facts#2": { city: "Porto" } })), message: turn, state: { values: {}, data: {}, text: "" }, options: {}, evaluators, postTurn: false })
+    const scopeA = { agentId: "a:b", roomId: "c", entityId: "owner-1", evaluator: "facts", schemaVersion: 1 }
+    const scopeB = { agentId: "a", roomId: "b:c", entityId: "owner-1", evaluator: "facts", schemaVersion: 1 }
+    const observed = [sourceOf(turn)]
+    const evidence = evidenceOf("batch-1", turn, [turn], [], [])
+    try stageEvaluatorOutput(scopeA, observed, evidence, '{"city":"Lisbon"}', "binding-1")
+    const resumedA = try stagedOutput(scopeA)
+    const resumedB = try stagedOutput(scopeB)
+    const circularContent: Record<string, unknown> = { text: "loop" }
+    circularContent.self = circularContent
+    const pageMessages = [
+      { ...turn, id: "m-0" as UUID, content: { text: "first" }, createdAt: 0 },
+      { ...turn, id: "m-0" as UUID, content: { text: "second" }, createdAt: 1 },
+      { ...turn, id: "m-1" as UUID, content: circularContent as Memory["content"], createdAt: 2 },
+      { ...turn, id: "m-2" as UUID, content: { text: "cursor" }, createdAt: 3 },
+    ] satisfies Memory[]
+    const restored = restoreEarlier(pageMessages, "m-2", ["m-2"], [], 0, 10_000)
+    try equal(
+      { ran, processed: answered.processedEvaluators, errors: answered.errors.map((error) => error.evaluatorName), resumedA: resumedA?.output, resumedB: resumedB?.output, restored: restored.records.map((record) => record.id) },
+      { ran: ['first:{"city":"Lisbon"}', 'second:{"city":"Porto"}'], processed: ["facts", "facts"], errors: ["local"], resumedA: '{"city":"Lisbon"}', resumedB: undefined, restored: ["m-0", "m-1"] },
+    )
+  }
+})
+
 it.effect('A staged evaluator output is kept with its binding until every reducer succeeded, and a different output for the same batch is refused (spec/assistant/evaluatorProgress.md, "Story: Resume validated output without redoing its inference")', effect () => {
   const seen = ports()
   const scope = { agentId: "agent-1", roomId: "room-1", entityId: "owner-1", evaluator: "facts", schemaVersion: 1 }
