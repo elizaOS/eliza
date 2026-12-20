@@ -989,6 +989,36 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(anchored?.exited).toBe(true)
     expect(anchored?.matched).toBe(false)
 
+    const fourth = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty4 = fake.ptys[3]
+    pty4.onWrite = () => {
+      pty4.emitData("z".repeat(3_616) + "EARLY_TOKEN" + "z".repeat(16_373))
+      pty4.emitData("x".repeat(250_000))
+      pty4.emitExit(0)
+    }
+    const boundary = await store.sendAndWait(fourth.sessionId, "exit\r", routeOperator, {
+      pattern: "\\bEARLY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(boundary?.exited).toBe(true)
+    expect(boundary?.matched).toBe(false)
+
+    const fifth = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty5 = fake.ptys[4]
+    pty5.onWrite = () => {
+      pty5.emitData("A".repeat(20_000))
+      pty5.emitData("B" + "x".repeat(250_000))
+      pty5.emitExit(0)
+    }
+    const spanning = await store.sendAndWait(fifth.sessionId, "exit\r", routeOperator, {
+      pattern: "A{20000}B",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(spanning?.exited).toBe(true)
+    expect(spanning?.matched).toBe(true)
+
     await store.stopAll()
   })
 

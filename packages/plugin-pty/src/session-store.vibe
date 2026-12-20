@@ -578,15 +578,13 @@ module node {
       }
       const startCursor = session.totalOutputChars
       let patternSeen = false
-      let scanTail = ""
-      let scannedChars = 0
+      let scanDelta = ""
       const scanOutput = (evt: unknown) => {
         const payload = evt as SessionOutputEvent
         if (!matcher || patternSeen || payload.sessionId !== sessionId) return
-        const window = scannedChars === 0 ? payload.data : `\u0000${scanTail}${payload.data}`
-        patternSeen = matcher.test(window)
-        scannedChars += payload.data.length
-        scanTail = window.slice(-16_384)
+        scanDelta += payload.data
+        patternSeen = matcher.test(scanDelta)
+        if (patternSeen) scanDelta = ""
       }
       if (matcher) this.bridge.on("session_output", scanOutput)
       const stopScanning = () => {
@@ -609,8 +607,8 @@ module node {
       }
       const patternMatched = () => patternSeen || (matcher ? matcher.test(readDelta()) : false)
       if (session.info.exited) {
-        const current = this.readBoundedOutput(sessionId, { cursor: startCursor, maxChars: opts.maxChars, maxLines: opts.maxLines })
         stopScanning()
+        const current = this.readBoundedOutput(sessionId, { cursor: startCursor, maxChars: opts.maxChars, maxLines: opts.maxLines })
         if (!current) return undefined
         return { ...current, matched: matcher ? patternMatched() : true, timedOut: false, written }
       }
@@ -658,12 +656,12 @@ module node {
           resetIdle()
         }
       })
+      stopScanning()
       const snapshot = this.readBoundedOutput(sessionId, {
         cursor: startCursor,
         maxChars: opts.maxChars,
         maxLines: opts.maxLines,
       })
-      stopScanning()
       if (!snapshot) return undefined
       return { ...snapshot, ...outcome, written }
     }
