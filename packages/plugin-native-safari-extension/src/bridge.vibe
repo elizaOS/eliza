@@ -156,17 +156,30 @@ export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: Safa
 
 export effect function searchSafariMemory(query: string, limit = 30, port: SafariExtensionPlugin = SafariExtension) {
   const boundedLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 30
-  return try nativeReply("ElizaSafariExtension", "getCapturedPages", SafariPagesReplySchema, () => port.getCapturedPages({
+  const reply = try nativeReply("ElizaSafariExtension", "getCapturedPages", SafariPagesReplySchema, () => port.getCapturedPages({
     query: query.trim(),
     limit: boundedLimit,
   }))
+  const seen = new Set<string>()
+  const pages = reply.pages.filter((page) => {
+    const id = page.id.trim()
+    if (id === "" || seen.has(id)) return id === ""
+    seen.add(id)
+    return true
+  })
+  return { pages: pages.slice(0, boundedLimit) }
 }
 
 export effect function analyzeActiveSafariTab(question?: string, port: SafariExtensionPlugin = SafariExtension) {
   const trimmed = question?.trim()
-  return try nativeReply("ElizaSafariExtension", "analyzeActiveTab", SafariAnalyzeReplySchema, () => port.analyzeActiveTab(
+  const reply = try nativeReply("ElizaSafariExtension", "analyzeActiveTab", SafariAnalyzeReplySchema, () => port.analyzeActiveTab(
     trimmed !== undefined && trimmed !== "" ? { question: trimmed } : undefined,
   ))
+  const answer = reply.answer.trim()
+  if (reply.ok && answer === "") {
+    throw new SafariActionRefused({ reason: "The Safari extension returned no analysis.", domain: "" })
+  }
+  return { ok: reply.ok, answer, engine: reply.engine.trim() }
 }
 
 export effect function proposeManagedSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
