@@ -325,7 +325,7 @@ function isWholeNonNegative(value: number): boolean {
   return Number.isSafeInteger(value) && value >= 0
 }
 
-export function slideThumbnailAnswerIssue(answer: DriveSlideThumbnail, askedSize: DriveSlideThumbnailSize): string | undefined {
+export function slideThumbnailAnswerIssue(answer: DriveSlideThumbnail, askedSize: DriveSlideThumbnailSize, nowMs: number): string | undefined {
   const payloadBytes = thumbnailBase64ByteLength(answer.dataBase64)
   if (payloadBytes === null) return "slide thumbnail answer dataBase64 is not well-formed base64"
   if (!isWholeNonNegative(answer.size) || answer.size !== payloadBytes) {
@@ -343,12 +343,16 @@ export function slideThumbnailAnswerIssue(answer: DriveSlideThumbnail, askedSize
   if (answer.expiresAt - answer.issuedAt > DRIVE_SLIDE_THUMBNAIL_TTL_MS) {
     return `slide thumbnail answer expiry window of ${answer.expiresAt - answer.issuedAt} ms exceeds the ${DRIVE_SLIDE_THUMBNAIL_TTL_MS} ms thumbnail TTL`
   }
+  if (!isWholeNonNegative(nowMs)) return "slide thumbnail answer check time is not whole milliseconds"
+  if (answer.expiresAt <= nowMs) {
+    return `slide thumbnail answer expired at ${answer.expiresAt}, at or before the ${nowMs} check time`
+  }
   if (!isWholeNonNegative(answer.width) || !isWholeNonNegative(answer.height)) {
     return "slide thumbnail answer dimensions are not whole pixels"
   }
   const askedPx = slideThumbnailSizePx[askedSize]
-  if (answer.width > 0 && answer.height > 0 && Math.min(answer.width, answer.height) > askedPx) {
-    return `slide thumbnail answer dimensions ${answer.width}x${answer.height} exceed the ${askedPx}px ${askedSize} size asked for`
+  if (answer.width > askedPx) {
+    return `slide thumbnail answer width ${answer.width} exceeds the ${askedPx}px ${askedSize} size asked for`
   }
   return undefined
 }

@@ -1198,7 +1198,7 @@ function driveWorkspaceMethods(call: DriveCall) {
         ...scopeQuery(scope),
         size,
       })}`, { method: "GET" }))
-      if (slideThumbnailAnswerIssue(thumbnail, size) !== undefined) throw invalidResponse("invalid_slide_thumbnail")
+      if (slideThumbnailAnswerIssue(thumbnail, size, Date.now()) !== undefined) throw invalidResponse("invalid_slide_thumbnail")
       return thumbnail
     },
 
