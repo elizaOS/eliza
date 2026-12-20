@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedToolSearchMaxBytes, maxToolSearchRecordBytes } from "../src/conversation/tool-record.vibe"
+
+it("a NaN tool-search byte cap reads as the default instead of compacting fitting content", () => {
+  assert.strictEqual(boundedToolSearchMaxBytes(Number.NaN), maxToolSearchRecordBytes)
+  assert.strictEqual(boundedToolSearchMaxBytes(undefined), maxToolSearchRecordBytes)
+  assert.strictEqual(boundedToolSearchMaxBytes(512), 512)
+})

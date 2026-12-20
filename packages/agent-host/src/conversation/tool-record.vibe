@@ -204,8 +204,12 @@ function compactSearchEntries(results: readonly unknown[]): Record<string, unkno
   })
 }
 
+export function boundedToolSearchMaxBytes(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? maxToolSearchRecordBytes : value
+}
+
 export function compactToolSearchContent(content: string, maxBytes = maxToolSearchRecordBytes): string {
-  if (utf8ByteLength(content) <= maxBytes) return content
+  if (utf8ByteLength(content) <= boundedToolSearchMaxBytes(maxBytes)) return content
   const parsed = parseJsonSafe(content)
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return content
   const record = parsed as Record<string, unknown>
