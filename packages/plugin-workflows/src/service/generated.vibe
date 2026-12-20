@@ -90,7 +90,7 @@ export function generatedWorkflows(service: WorkflowService) {
       if (found === undefined) return undefined
       const prior = found.owner === owner && found.kind === "generated" ? found.data.receipt as Bag : undefined
       const editMatches = workflowId === undefined || (prior?.workflowId === workflowId && prior?.previousVersionId === p.expectedVersionId)
-      if (prior === undefined || prior.sourceDigest !== sourceDigest || found.data.specDigest !== specDigest || prior.operation !== (workflowId === undefined ? "create" : "edit") || !editMatches) {
+      if (prior === undefined || prior.sourceDigest !== sourceDigest || (found.data.specDigest !== undefined && found.data.specDigest !== specDigest) || prior.operation !== (workflowId === undefined ? "create" : "edit") || !editMatches) {
         throw new WorkflowRefused({ status: 409, message: "This save identity was used for another change", ...notApplied })
       }
       return { receipt: prior }
