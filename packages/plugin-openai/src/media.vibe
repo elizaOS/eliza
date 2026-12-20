@@ -215,9 +215,13 @@ export function handleImageGeneration(
     if (parsed.data.length === 0) {
       throw new OpenAiFailure({ reason: "OpenAI API returned no images.", retryable: false })
     }
-    const mimeType = `image/${parsed.output_format ?? "png"}`
+    const outputFormat = (parsed.output_format ?? "png").toLowerCase()
+    if (!["png", "jpeg", "webp", "gif"].includes(outputFormat)) {
+      throw new OpenAiFailure({ reason: "OpenAI image generation reply had an unsupported output format.", retryable: false })
+    }
+    const mimeType = `image/${outputFormat}`
     const results: ExtendedImageGenerationResult[] = []
-    for (const item of parsed.data) {
+    for (const item of parsed.data.slice(0, count)) {
       if (item.url !== undefined && item.url.length > 0) {
         results.push({
           url: item.url,
