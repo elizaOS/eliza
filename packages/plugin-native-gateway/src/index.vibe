@@ -149,8 +149,10 @@ export effect function observeGatewayEvents(
   port: GatewayPlugin = Gateway,
 ) {
   const gateway = try Machine
+  let retired = false
   return try acquireRelease(
     tryPromise(() => port.addListener("gatewayEvent", (raw) => {
+      if (retired) return
       const decoded = Schema.decodeUnknownOption(GatewayEventSchema)(raw)
       if (Option.isNone(decoded)) return
       const current = runSync(gateway.get())
@@ -159,6 +161,7 @@ export effect function observeGatewayEvents(
       }
     })),
     (listener) => effect {
+      retired = true
       tryPromise(() => listener.remove()) catch () => undefined
     },
   )
