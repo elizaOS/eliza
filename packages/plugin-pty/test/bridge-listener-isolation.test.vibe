@@ -1,0 +1,77 @@
+// spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
+import { expect, it } from "@effect/vitest"
+import {
+  PtyConsoleBridge,
+  PtySessionStore,
+  type PtySpawn,
+  type SessionExitEvent,
+  type SessionOutputEvent,
+} from "../src/index.vibe"
+
+module node {
+  export const cwd = (): string => process.cwd()
+}
+
+import { cwd } from node
+
+it('one throwing console listener neither starves the others nor strands an exited session (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+  let emitData: ((data: string) => void) | undefined
+  let emitExit: ((event: { exitCode: number }) => void) | undefined
+  const spawn: PtySpawn = () => ({
+    pid: 4242,
+    write: () => void 0,
+    resize: () => void 0,
+    kill: () => void 0,
+    onData: (listener) => {
+      emitData = listener
+      return { dispose: () => void 0 }
+    },
+    onExit: (listener) => {
+      emitExit = listener
+      return { dispose: () => void 0 }
+    },
+  })
+  const pending: Array<{ at: number; run: () => void; cancelled: boolean }> = []
+  let now = 0
+  const bridge = new PtyConsoleBridge()
+  const store = new PtySessionStore(
+    bridge,
+    () => Promise.resolve(spawn),
+    { allowedRoot: cwd(), idleTimeoutMs: 0, exitedSessionTtlMs: 1_000 },
+    (delayMs, run) => {
+      const entry = { at: now + delayMs, run, cancelled: false }
+      pending.push(entry)
+      return {
+        cancel: () => {
+          entry.cancelled = true
+        },
+      }
+    },
+  )
+  const outputs: SessionOutputEvent[] = []
+  const exits: SessionExitEvent[] = []
+  bridge.on("session_output", () => {
+    throw new Error("output listener boom")
+  })
+  bridge.on("session_output", (event) => outputs.push(event as SessionOutputEvent))
+  bridge.on("session_exit", () => {
+    throw new Error("exit listener boom")
+  })
+  bridge.on("session_exit", (event) => exits.push(event as SessionExitEvent))
+
+  const info = await store.start({ command: "sh", args: [], cwd: cwd(), kind: "test" })
+  emitData?.("hello")
+  expect(outputs).toEqual([{ sessionId: info.sessionId, data: "hello" }])
+  expect(store.getBufferedOutput(info.sessionId)?.output).toBe("hello")
+
+  emitExit?.({ exitCode: 3 })
+  expect(exits).toEqual([{ sessionId: info.sessionId, exitCode: 3 }])
+  expect(store.has(info.sessionId)).toBe(true)
+
+  now += 1_000
+  for (const entry of pending.filter((timer) => !timer.cancelled && timer.at <= now)) {
+    entry.cancelled = true
+    entry.run()
+  }
+  expect(store.has(info.sessionId)).toBe(false)
+})
