@@ -34,6 +34,10 @@ const contactWords: ReadonlyMap<string, string> = new Map([
 
 const contactWordKeys: ReadonlySet<string> = new Set(["type", "status", "reason"])
 
+const strippedContactWords: ReadonlyMap<string, string> = new Map(
+  [...contactWords].map(([folded, word]) => [folded.replace(/_/gu, ""), word]),
+)
+
 function trimmedContactWord(value: unknown): string {
   if (typeof value !== "string") return ""
   return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
@@ -50,9 +54,21 @@ function foldedContactWord(trimmed: string): string {
 }
 
 export function readContactWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const raw = value.trim()
+  const colon = raw.search(/[:\uFF1A]/u)
+  if (colon >= 0) {
+    const head = raw
+      .slice(0, colon)
+      .normalize("NFKC")
+      .replace(/\p{Cf}/gu, "")
+      .replace(/^\s+/u, "")
+      .toLowerCase()
+    if (head === "custom") return `custom:${raw.slice(colon + 1)}`
+  }
   const trimmed = trimmedContactWord(value)
-  if (/^custom:/iu.test(trimmed)) return `custom:${trimmed.slice("custom:".length)}`
-  return contactWords.get(foldedContactWord(trimmed)) ?? trimmed
+  const folded = foldedContactWord(trimmed)
+  return contactWords.get(folded) ?? strippedContactWords.get(folded.replace(/_/gu, "")) ?? trimmed
 }
 
 export function readContactReplyWords(value: unknown): unknown {
@@ -60,9 +76,14 @@ export function readContactReplyWords(value: unknown): unknown {
   if (typeof value !== "object" || value === null) return value
   const reply: Record<string, unknown> = {}
   for (const [key, item] of Object.entries(value)) {
-    reply[key] = typeof item === "string" && contactWordKeys.has(key)
-      ? readContactWord(item)
-      : readContactReplyWords(item)
+    Object.defineProperty(reply, key, {
+      value: typeof item === "string" && contactWordKeys.has(key)
+        ? readContactWord(item)
+        : readContactReplyWords(item),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
   }
   return reply
 }

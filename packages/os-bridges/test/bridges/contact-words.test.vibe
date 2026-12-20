@@ -77,6 +77,32 @@ it.effect('One reader for the words contact replies carry (spec/os/android/conta
       },
     )
     assert.deepStrictEqual(readContactReplyWords([{ status: "QUEUED" }]), [{ status: "queued" }])
+    for (const [written, word] of [
+      ["call-back", "callback"],
+      ["call back", "callback"],
+      ["call_back", "callback"],
+      ["CALL_BACK", "callback"],
+      ["faxwork", "fax_work"],
+      ["notfound", "not-found"],
+      ["fieldtoolong", "field-too-long"],
+      ["Custom:\uFF28ome", "custom:\uFF28ome"],
+      ["Custom:A\u200bB", "custom:A\u200bB"],
+      ["\uFF23ustom:\uFF28ome", "custom:\uFF28ome"],
+      ["Custom\uFF1A\uFF28ome", "custom:\uFF28ome"],
+    ] as const) {
+      assert.strictEqual(readContactWord(written), word, written)
+    }
+    const protoReply = readContactReplyWords(JSON.parse('{"status":"Saved","__proto__":{"polluted":true},"nested":{"__proto__":{"polluted":true},"type":"CallBack"}}')) as Record<string, unknown>
+    assert.strictEqual(protoReply.status, "saved")
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(protoReply, "__proto__"), true)
+    assert.strictEqual(Object.keys(protoReply).includes("__proto__"), true)
+    assert.strictEqual(Object.getPrototypeOf(protoReply), Object.prototype)
+    assert.deepStrictEqual(protoReply["__proto__"], { polluted: true })
+    const nestedProto = protoReply.nested as Record<string, unknown>
+    assert.strictEqual(nestedProto.type, "callback")
+    assert.strictEqual(Object.prototype.hasOwnProperty.call(nestedProto, "__proto__"), true)
+    assert.strictEqual(Object.getPrototypeOf(nestedProto), Object.prototype)
+    assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
     assert.strictEqual(readContactReplyWords("Saved"), "Saved")
     assert.strictEqual(readContactReplyWords(null), null)
 
@@ -121,6 +147,29 @@ it.effect('One reader for the words contact replies carry (spec/os/android/conta
       emailAddresses: [],
       version: "a".repeat(64),
     }, "7" as ContactId))
+    const callbackDetail = try parseContactDetail({
+      id: "7",
+      lookup: "lookup-7",
+      displayName: "Ada",
+      givenName: "Ada",
+      familyName: "",
+      starred: false,
+      phoneNumbers: [
+        { number: "+15550107", type: "CallBack" },
+        { number: "+15550108", type: "Custom:\uFF28ome" },
+        { number: "+15550109", type: "Custom:A\u200bB" },
+      ],
+      emailAddresses: [],
+      version: "a".repeat(64),
+    }, "7" as ContactId)
+    assert.deepStrictEqual(
+      callbackDetail.phoneNumbers.map((phone) => phone.type),
+      ["callback", "custom:\uFF28ome", "custom:A\u200bB"],
+    )
+    const protoStatus = try flip(parseContactSave(JSON.parse('{"status":"Saved","__proto__":{"polluted":true}}')))
+    assert.strictEqual(protoStatus instanceof MalformedContactReply ? `malformed ${protoStatus.method}` : "other", "malformed save")
+    const constructorStatus = try flip(parseContactSave(JSON.parse('{"status":"Saved","constructor":{"polluted":true}}')))
+    assert.strictEqual(constructorStatus instanceof MalformedContactReply ? `malformed ${constructorStatus.method}` : "other", "malformed save")
     const unknownStatus = try flip(parseContactSave({ status: "rainbow" }))
 
     assert.deepStrictEqual(
