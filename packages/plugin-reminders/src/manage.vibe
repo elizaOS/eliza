@@ -305,7 +305,7 @@ export effect function changeReminder<R>(book: Book, target: ReminderTarget, cha
         : done(`Completed "${item.title}" and scheduled next occurrence on ${next.dueDate}.`, next, { nextItem: next })
     }
     case "reopen": {
-      const reopened = try patchItem(book, item.id, { completed: false, completedAtMs: null })
+      const reopened = try patchItem(book, item.id, { completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null })
       const followed = try followTask(book, item, reopened)
       return followed.followed ? done(`Reopened "${item.title}".`, followed.item) : kept("kept its completed scheduled task, so it will not stay reopened.", followed)
     }
