@@ -43,6 +43,17 @@ export function registerSignalAccountConnector(runtime: IAgentRuntime, account: 
     }
   }
 
+  function targetsOf(chats: readonly SignalChat[]): MessageConnectorTarget[] {
+    const seen = new Set<string>()
+    const targets: MessageConnectorTarget[] = []
+    for (const chat of chats) {
+      if (chat.chat.trim() === "" || seen.has(chat.chat)) continue
+      seen.add(chat.chat)
+      targets.push(targetOf(chat))
+    }
+    return targets
+  }
+
   runtime.registerMessageConnector({
     source: "signal",
     accountId,
@@ -54,11 +65,11 @@ export function registerSignalAccountConnector(runtime: IAgentRuntime, account: 
     contexts: [signalContext.id],
     listRooms: async () => {
       const page = await runPromise(account.chats({ filter: "all", query: "", cursor: "", limit: maxReadLimit }))
-      return page.chats.map(targetOf)
+      return targetsOf(page.chats)
     },
     resolveTargets: async (query) => {
       const page = await runPromise(account.chats({ filter: "all", query: query.trim(), cursor: "", limit: 10 }))
-      return page.chats.map(targetOf)
+      return targetsOf(page.chats)
     },
     fetchMessages: async (_context, params) => {
       const chat = params.target.channelId
