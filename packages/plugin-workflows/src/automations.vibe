@@ -96,7 +96,7 @@ export effect function otherAutomations(runtime: IAgentRuntime, ownerZone: strin
 
 function withoutFiller(spoken: string): string {
   const bare = spoken.replace(/(?<![\p{L}\p{N}])(?:the|my|workflows?|automations?)(?![\p{L}\p{N}])/gu, " ").replace(/\s+/g, " ").trim()
-  return bare || spoken
+  return bare
 }
 
 export function namedAutomations(rows: readonly AutomationRow[], reference: string, whole = false): AutomationRow[] {
@@ -105,6 +105,7 @@ export function namedAutomations(rows: readonly AutomationRow[], reference: stri
   const exact = rows.filter((row) => spokenName(row.name) === given)
   if (exact.length > 0) return exact
   const bare = withoutFiller(given)
+  if (bare === "") return []
   const full = rows.filter((row) => withoutFiller(spokenName(row.name)) === bare)
   return full.length > 0 || whole ? full : rows.filter((row) => ` ${spokenName(row.name)} `.includes(` ${bare} `))
 }
