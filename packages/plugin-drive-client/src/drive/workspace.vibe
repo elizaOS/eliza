@@ -268,8 +268,12 @@ export function buildSlideReorder(slideObjectIds: readonly string[], insertionIn
   }
 }
 
-export function buildSlideInsertText(objectId: string, text: string, insertionIndex = 0): SlideBatchRequest {
-  return { insertText: { objectId, insertionIndex, text } }
+export function boundedSlideInsertionIndex(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 0 : value
+}
+
+export function buildSlideInsertText(objectId: string, text: string, insertionIndex?: number): SlideBatchRequest {
+  return { insertText: { objectId, insertionIndex: boundedSlideInsertionIndex(insertionIndex), text } }
 }
 
 export function buildSlideDeleteText(objectId: string, startIndex?: number, endIndex?: number): SlideBatchRequest {

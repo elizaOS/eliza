@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSlideInsertionIndex, buildSlideInsertText } from "../src/drive/workspace.vibe"
+
+it("a NaN slide insertion index reads as the default instead of a NaN request field", () => {
+  assert.strictEqual(boundedSlideInsertionIndex(Number.NaN), 0)
+  assert.strictEqual(boundedSlideInsertionIndex(undefined), 0)
+  assert.strictEqual(boundedSlideInsertionIndex(3), 3)
+  assert.deepStrictEqual(buildSlideInsertText("obj", "hi", Number.NaN), { insertText: { objectId: "obj", insertionIndex: 0, text: "hi" } })
+})
