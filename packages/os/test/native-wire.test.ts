@@ -4,6 +4,7 @@ import {
   BridgeError,
   encodeNativeMessage,
   NativeMessageAssembler,
+  NativeMessageSender,
   serializeCompleteMessage,
 } from "../browser/src/native-wire.mjs";
 
@@ -60,5 +61,24 @@ describe('native browser wire framing and chunk assembly (spec/os/browser/chromi
       result = assembler.accept(frame);
     }
     expect(result).toEqual(payload);
+  });
+
+  it("consumes a duplicate or late chunk acknowledgement instead of failing the transport", async () => {
+    const posted: { type?: string; id?: string; index?: number }[] = [];
+    const sender = new NativeMessageSender((frame) => {
+      const postedFrame = frame as { type?: string; id?: string; index?: number };
+      posted.push(postedFrame);
+      if (postedFrame.type === "chunk") {
+        queueMicrotask(() =>
+          sender.acceptAcknowledgement({ type: "chunk-ack", id: postedFrame.id, index: postedFrame.index }),
+        );
+      }
+    });
+    await sender.send({ type: "result", id: "req-ack", ok: true, data: "x".repeat(60_000) });
+    const first = posted.find((frame) => frame.type === "chunk");
+    expect(first).toBeDefined();
+    expect(sender.acceptAcknowledgement({ type: "chunk-ack", id: first?.id, index: first?.index })).toBe(true);
+    expect(sender.acceptAcknowledgement({ type: "chunk-ack", id: "never-sent", index: 0 })).toBe(true);
+    expectInvalidRequest(() => sender.acceptAcknowledgement({ type: "chunk-ack", id: 1, index: 0 }));
   });
 });
