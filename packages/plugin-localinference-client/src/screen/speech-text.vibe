@@ -49,8 +49,8 @@ module pure {
     String.raw`\b(?:(${weekdayNames})\.?,?[ \t]+)?(${monthNames})\.?[ \t]+(0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?(?![\p{L}\d/-]|[.:]\d)`,
     "gu",
   )
-  const clock = String.raw`(?:0?[1-9]|1[0-2])(?::[0-5]\d)?`
-  const bareClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d`
+  const clock = String.raw`(?:0?[1-9]|1[0-2])(?::[0-5]\d(?::[0-5]\d)?)?`
+  const bareClock = String.raw`(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?`
   const meridiem = String.raw`[ \t]*[aApP]\.?[ \t]*[mM](?:\.(?=[ \t]*[,;!?–—−-]|[ \t]+(?:\p{Ll}|[tT][oO][ \t])))?`
   const rangeSeparator = String.raw`(?:[ \t]*[-–—−][ \t]*|[ \t]+[tT][oO][ \t]+)`
   const clockEnd = String.raw`(?![\p{L}\d:/-]|\.\d)`
@@ -108,13 +108,17 @@ module pure {
   }
 
   function clockSaid(value: string): string {
-    const found = /^(\d{1,2})(?::(\d{2}))?[ \t]*([ap])?/i.exec(value)
+    const found = /^(\d{1,2})(?::(\d{2})(?::(\d{2}))?)?[ \t]*([ap])?/i.exec(value)
     if (found === null) return value
     const hour = Number(found[1])
     const minute = Number(found[2] ?? "0")
-    const written = found[3] === undefined ? "NoMeridiem" : found[3].toLowerCase() === "p" ? "Afternoon" : "Morning"
+    const second = found[3] === undefined ? undefined : Number(found[3])
+    const written = found[4] === undefined ? "NoMeridiem" : found[4].toLowerCase() === "p" ? "Afternoon" : "Morning"
     const period = meridiemOf(hour, written)
     const suffix = period === "Afternoon" ? " P M" : period === "Morning" ? " A M" : ""
+    if (second !== undefined) {
+      return `${numberWords(twelveHour(hour))} ${minute < 10 ? "oh " : ""}${numberWords(minute)} and ${numberWords(second)} seconds${suffix}`
+    }
     switch (clockWords(hour, minute, written, found[2] !== undefined)) {
       case "NoonWord": return "noon"
       case "MidnightWord": return "midnight"
