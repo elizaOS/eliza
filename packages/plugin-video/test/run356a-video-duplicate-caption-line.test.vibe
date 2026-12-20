@@ -11,5 +11,14 @@ describe("normalizeCaptionText duplicate consecutive line", () => {
       "00:00:04.000 --> 00:00:05.000", "Ferry at nine",
     ].join("\n")
     try Effect.try(() => assert.strictEqual(normalizeCaptionText(vtt), "Ferry at nine Bring tea Ferry at nine"))
+    const cue = (start: number, line: string) => `00:00:0${start}.000 --> 00:00:0${start + 1}.000\n${line}`
+    const track = (...lines: string[]) => ["WEBVTT", "", ...lines.flatMap((line, index) => [cue(index + 1, line), ""])].join("\n")
+    try Effect.try(() => {
+      assert.strictEqual(normalizeCaptionText(track("Ferry at nine", "ferry at nine")), "Ferry at nine ferry at nine")
+      assert.strictEqual(normalizeCaptionText(track("Ferry at nine", "Ferry at nine.")), "Ferry at nine Ferry at nine.")
+      assert.strictEqual(normalizeCaptionText(track("Ferry", "Ferry at nine")), "Ferry Ferry at nine")
+      assert.strictEqual(normalizeCaptionText(track("Sing it again", "Sing it again")), "Sing it again")
+      assert.strictEqual(normalizeCaptionText(track("Ferry at nine", " ", "Ferry at nine")), "Ferry at nine")
+    })
   })
 })
