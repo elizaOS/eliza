@@ -33,6 +33,7 @@ module node {
   import { promisify } from "node:util"
   import { fetchRemoteMedia } from "@elizaos/core-node"
   import type { MediaFormat } from "./index.vibe"
+  import { readVideoWord } from "./video-words.vibe"
 
   const run = promisify(execFile)
   const convertedAudioMaxBytes = 24 * 1024 * 1024
@@ -135,15 +136,16 @@ module node {
     maxBytes: number,
     signal: AbortSignal,
   ): Promise<Uint8Array | undefined> {
+    const canonicalFormat = readVideoWord(format) as MediaFormat
     const directory = await mkdtemp(join(tmpdir(), "eliza-video-"))
     try {
       const source = join(directory, "source")
-      const output = join(directory, `converted.${format}`)
+      const output = join(directory, `converted.${canonicalFormat}`)
       await writeFile(source, bytes)
-      const cap = format === "mp4" ? maxBytes : Math.min(maxBytes, convertedAudioMaxBytes)
-      const args = format === "wav"
+      const cap = canonicalFormat === "mp4" ? maxBytes : Math.min(maxBytes, convertedAudioMaxBytes)
+      const args = canonicalFormat === "wav"
         ? ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-fs", String(cap + 1), output]
-        : format === "mp4"
+        : canonicalFormat === "mp4"
           ? ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-movflags", "+faststart", "-fs", String(cap + 1), output]
           : ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-fs", String(cap + 1), output]
       await run("ffmpeg", args, { maxBuffer: 1048576, signal, timeout: 120000 })
@@ -174,6 +176,9 @@ import {
   removePath,
   writeAndPromoteArtifact,
 } from node
+import { readVideoWord } from "./video-words.vibe"
+
+export * from "./video-words.vibe"
 
 export error VideoFailure { reason: string; cause?: unknown }
 
@@ -200,17 +205,17 @@ schema AudioFormat { url: string; protocol: "https"; vcodec: "none"; acodec: str
 export type VideoInfo = typeof videoMetadata.Type & { readonly uploaded: string | undefined }
 
 function captionUrl(offered: readonly { readonly url: string; readonly ext?: string }[], type?: string): string {
-  return offered.find((entry) => entry.url !== "" && entry.ext === type)?.url ?? ""
+  return offered.find((entry) => entry.url !== "" && (type === undefined ? entry.ext === undefined : readVideoWord(entry.ext) === type))?.url ?? ""
 }
 
 function manualCaptionTrack(language: string, offered: readonly { readonly url: string; readonly ext?: string }[]): ManualCaptionTrack {
-  return { primaryEnglish: language === "en", srtUrl: captionUrl(offered, "srt"), vttUrl: captionUrl(offered, "vtt"), untypedUrl: captionUrl(offered) }
+  return { primaryEnglish: readVideoWord(language) === "en", srtUrl: captionUrl(offered, "srt"), vttUrl: captionUrl(offered, "vtt"), untypedUrl: captionUrl(offered) }
 }
 
 export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCaption {
-  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language)).map(([language, offered]) => manualCaptionTrack(language, offered)))
-  const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language))
-  const automatic = [...automaticTracks.filter(([language]) => language.toLowerCase() === "en"), ...automaticTracks.filter(([language]) => language.toLowerCase() !== "en")]
+  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => readVideoWord(language.trim().split(/[-_]/)[0]) === "en").map(([language, offered]) => manualCaptionTrack(language, offered)))
+  const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => readVideoWord(language.trim().split(/[-_]/)[0]) === "en")
+  const automatic = [...automaticTracks.filter(([language]) => readVideoWord(language) === "en"), ...automaticTracks.filter(([language]) => readVideoWord(language) !== "en")]
     .map(([, offered]) => offered)
     .find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered) !== "") ?? []
   return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
@@ -224,8 +229,18 @@ function directAudio(raw: unknown): URL | undefined {
   const offered = Schema.decodeUnknownOption(OfferedFormats)(raw)
   if (Option.isNone(offered)) return undefined
   for (const candidate of offered.value.formats.toReversed()) {
-    const format = Schema.decodeUnknownOption(AudioFormat)(candidate)
-    if (Option.isSome(format) && format.value.acodec !== "none" && format.value.acodec !== "") {
+    const written = typeof candidate === "object" && candidate !== null
+      ? {
+          ...candidate,
+          protocol: readVideoWord((candidate as { readonly protocol?: unknown }).protocol),
+          vcodec: readVideoWord((candidate as { readonly vcodec?: unknown }).vcodec),
+          acodec: typeof (candidate as { readonly acodec?: unknown }).acodec === "string"
+            ? readVideoWord((candidate as { readonly acodec?: unknown }).acodec)
+            : (candidate as { readonly acodec?: unknown }).acodec,
+        }
+      : candidate
+    const format = Schema.decodeUnknownOption(AudioFormat)(written)
+    if (Option.isSome(format) && readVideoWord(format.value.acodec) !== "none" && format.value.acodec !== "") {
       const url = approvedVideoSource(format.value.url)
       if (url !== undefined) return url
     }
@@ -249,13 +264,14 @@ export effect function probeVideo(source: string) {
 }
 
 effect function readRemoteVideo(source: string, kind: VideoInputKind) {
+  const canonicalKind = readVideoWord(kind) as VideoInputKind
   const url = approvedVideoSource(source)
   if (url === undefined) throw new VideoFailure({ reason: "A media source must be an HTTPS URL." })
   const bytes = try tryPromise({
-    try: (signal) => remoteMedia(url.href, requestedDownloadLimit(kind), signal),
-    catch: (cause) => new VideoFailure({ reason: "Video media could not be downloaded.", ...(kind === "VideoPage" ? {} : { cause }) }),
+    try: (signal) => remoteMedia(url.href, requestedDownloadLimit(canonicalKind), signal),
+    catch: (cause) => new VideoFailure({ reason: "Video media could not be downloaded.", ...(canonicalKind === "VideoPage" ? {} : { cause }) }),
   })
-  if (!mediaReadAllowed({ sourceRef: url.href, kind, sourceAllowed: true }, bytes.byteLength)) throw new VideoFailure({ reason: "Video media exceeds its byte budget." })
+  if (!mediaReadAllowed({ sourceRef: url.href, kind: canonicalKind, sourceAllowed: true }, bytes.byteLength)) throw new VideoFailure({ reason: "Video media exceeds its byte budget." })
   return bytes
 }
 
@@ -286,13 +302,13 @@ export function normalizeCaptionText(text: string): string {
   }
   if (block.length > 0) blocks.push(block)
   const spoken: string[] = []
-  const isWebVtt = blocks.length > 0 && /^WEBVTT(?:\s|$)/.test(blocks[0]![0]!.trim())
+  const isWebVtt = blocks.length > 0 && readVideoWord(blocks[0]![0]!.trim().split(/\s+/)[0]) === "WEBVTT"
   for (let index = 0; index < blocks.length; index += 1) {
     const entry = blocks[index]!
     const first = entry[0]!.trim()
-    if (isWebVtt && /^(?:NOTE|STYLE|REGION)(?:\s|$)/.test(first)) continue
+    if (isWebVtt && ["NOTE", "STYLE", "REGION"].includes(readVideoWord(first.split(/\s+/)[0]))) continue
     const timingAt = entry.findIndex((line) => /^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->/.test(line))
-    if (timingAt === -1 && index === 0 && /^WEBVTT(?:\s|$)/.test(first)) continue
+    if (timingAt === -1 && index === 0 && readVideoWord(first.split(/\s+/)[0]) === "WEBVTT") continue
     const payload = timingAt === -1 ? entry : entry.slice(timingAt + 1)
     for (const line of payload) {
       const clean = line
@@ -314,10 +330,10 @@ export function normalizeCaptionText(text: string): string {
 
 effect function extractCaption(metadata: typeof videoMetadata.Type) {
   const selected = pinVideoCaption(metadata)
-  if (selected.formatKind === "ExtractAudio") return ""
+  if (readVideoWord(selected.formatKind) === "ExtractAudio") return ""
   const bytes = try readRemoteVideo(selected.sourceUrl, "SubtitleDownload")
   const text = new TextDecoder().decode(bytes)
-  if (selected.formatKind === "JsonCaptions" || text.trimStart().startsWith("{")) {
+  if (readVideoWord(selected.formatKind) === "JsonCaptions" || text.trimStart().startsWith("{")) {
     const raw = try Effect.try((): unknown => JSON.parse(text))
     const reply = try Schema.decodeUnknownEffect(autoCaptions)(raw)
     return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\r\n?|\n/g, " ").trim()
@@ -366,7 +382,7 @@ effect function withVideoFailureCleanup<A, E>(work: A!E!Machine) {
   return try onExit(work, (outcome) => effect {
     if (Exit.isSuccess(outcome)) return
     const current = try run.get()
-    if (current.phase === "ProcessingVideo") {
+    if (readVideoWord(current.phase) === "ProcessingVideo") {
       (run.send({ type: "failVideo" })) catch () => undefined
     }
   })
@@ -405,14 +421,14 @@ export class VideoRunSession {
   begin(input: { readonly sourceRef: string; readonly job: VideoJob; readonly formatName: string; readonly sourceAllowed: boolean }): Promise<VideoRun> {
     return this.#runtime.runPromise(effect {
       const run = try Machine
-      return try run.send({ type: "beginVideo", ...input })
+      return try run.send({ type: "beginVideo", ...input, job: readVideoWord(input.job) as VideoJob, formatName: readVideoWord(input.formatName) })
     })
   }
 
   publish(input: { readonly sourceRef: string; readonly job: VideoJob; readonly formatName: string; readonly artifactRef: string; readonly verified: boolean }): Promise<VideoRun> {
     return this.#runtime.runPromise(effect {
       const run = try Machine
-      return try run.send({ type: "publishVideo", ...input })
+      return try run.send({ type: "publishVideo", ...input, job: readVideoWord(input.job) as VideoJob, formatName: readVideoWord(input.formatName) })
     })
   }
 
@@ -486,7 +502,9 @@ export class VideoService extends Service {
     produce: () => Uint8Array!unknown!never,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
-    const key = artifactCacheKey(sourceRef, job, formatName)
+    const canonicalJob = readVideoWord(job) as VideoJob
+    const canonicalFormatName = readVideoWord(formatName)
+    const key = artifactCacheKey(sourceRef, canonicalJob, canonicalFormatName)
     const inMemory = this.#committedBytes.get(key)
     if (inMemory !== undefined) return Uint8Array.from(inMemory)
 
@@ -496,8 +514,8 @@ export class VideoService extends Service {
       const existing = this.#sessions.get(key)
       if (existing === undefined) {
         const recovered = new VideoRunSession()
-        await recovered.begin({ sourceRef, job, formatName, sourceAllowed: true })
-        await recovered.publish({ sourceRef, job, formatName, artifactRef: key, verified: true })
+        await recovered.begin({ sourceRef, job: canonicalJob, formatName: canonicalFormatName, sourceAllowed: true })
+        await recovered.publish({ sourceRef, job: canonicalJob, formatName: canonicalFormatName, artifactRef: key, verified: true })
         this.#sessions.set(key, recovered)
       }
       this.#committedBytes.set(key, onDisk)
@@ -518,7 +536,7 @@ export class VideoService extends Service {
     const execution = session.runEffect(
       effect {
         const run = try Machine
-        try run.send({ type: "beginVideo", sourceRef, job, formatName, sourceAllowed: true })
+        try run.send({ type: "beginVideo", sourceRef, job: canonicalJob, formatName: canonicalFormatName, sourceAllowed: true })
         return try withVideoFailureCleanup(effect {
           const produced = try produce()
           if (produced.byteLength === 0) throw new VideoFailure({ reason: "Video artifact was empty." })
@@ -526,7 +544,7 @@ export class VideoService extends Service {
             try: () => writeAndPromoteArtifact(cacheDir, key, produced),
             catch: (cause) => new VideoFailure({ reason: "Video artifact could not be promoted to cache.", cause }),
           })
-          try run.send({ type: "publishVideo", sourceRef, job, formatName, artifactRef: key, verified: true })
+          try run.send({ type: "publishVideo", sourceRef, job: canonicalJob, formatName: canonicalFormatName, artifactRef: key, verified: true })
           return produced
         })
       },
@@ -592,17 +610,18 @@ export class VideoService extends Service {
       throw new VideoFailure({ reason: "A media source must be an HTTPS URL or local file path." })
     }
     const sourceRef = url !== undefined ? url.href : localPath!
+    const canonicalFormat = readVideoWord(format) as MediaFormat
     const limit = requestedDownloadLimit(url !== undefined ? "DirectVideo" : "LocalVideo")
     return this.#runCachedBytes(
       sourceRef,
       "ConvertMedia",
-      format,
+      canonicalFormat,
       () => effect {
         const rawBytes = url !== undefined
           ? try readRemoteVideo(url.href, "DirectVideo")
           : (try readLocalVideo(source, this.#allowedLocalRoot)).bytes
         const converted = try tryPromise({
-          try: (innerSignal) => convertMediaBytes(rawBytes, format, limit, innerSignal),
+          try: (innerSignal) => convertMediaBytes(rawBytes, canonicalFormat, limit, innerSignal),
           catch: (cause) => new VideoFailure({ reason: "The media could not be converted.", cause }),
         })
         if (converted === undefined) throw new VideoFailure({ reason: "The converted media exceeds its byte budget." })
@@ -633,7 +652,7 @@ export class VideoService extends Service {
   }
 
   async getRunState(source: string, job: VideoJob, formatName: string): Promise<VideoRun | undefined> {
-    const key = artifactCacheKey(canonicalSourceKey(source), job, formatName)
+    const key = artifactCacheKey(canonicalSourceKey(source), readVideoWord(job), readVideoWord(formatName))
     const session = this.#sessions.get(key)
     return session === undefined ? undefined : session.state()
   }
