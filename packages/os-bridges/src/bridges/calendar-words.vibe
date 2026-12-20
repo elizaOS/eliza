@@ -1,0 +1,54 @@
+// spec/os/android/calendar.md, "Story: Read my calendar and open Android's editor"; spec/os/android/calendar.md, "Story: Change exactly the event I reviewed"; spec/os/android/calendar.md, "Story: Delete the event, one occurrence or the whole series as I chose"
+
+const calendarWords: ReadonlyMap<string, string> = new Map([
+  ["granted", "granted"],
+  ["denied", "denied"],
+  ["prompt", "prompt"],
+  ["prompt_with_rationale", "prompt-with-rationale"],
+  ["promptwithrationale", "prompt-with-rationale"],
+  ["ready", "ready"],
+  ["permissionrequired", "permission-required"],
+  ["permission_required", "permission-required"],
+  ["opened", "opened"],
+  ["unavailable", "unavailable"],
+  ["invalid", "invalid"],
+  ["unknown", "unknown"],
+  ["conflict", "conflict"],
+  ["external", "external"],
+  ["saved", "saved"],
+  ["one_off", "one-off"],
+  ["oneoff", "one-off"],
+  ["rule", "rule"],
+  ["date_list", "date-list"],
+  ["datelist", "date-list"],
+  ["committed", "committed"],
+])
+
+const calendarWordKeys: ReadonlySet<string> = new Set([
+  "status", "calendar", "recurrence",
+])
+
+export function readCalendarWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return calendarWords.get(folded) ?? trimmed
+}
+
+export function readCalendarReplyWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readCalendarReplyWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = calendarWordKeys.has(key) && typeof item === "string"
+      ? readCalendarWord(item)
+      : readCalendarReplyWords(item)
+  }
+  return reply
+}
