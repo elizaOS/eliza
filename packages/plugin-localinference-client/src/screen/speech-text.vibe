@@ -137,8 +137,19 @@ module pure {
       .replace(bareClockTime, clockSaid)
       .replace(/(?<![\p{L}\d:./-])(\d{1,2})[ \t]*[-–][ \t]*(\d{1,2})(?![\p{L}\d:/-]|\.\d)/gu, "$1 to $2")
       .replace(/(?<=\d)[ \t]?%(?![\p{L}\d])/gu, " percent")
+      .replace(/§§/g, " sections ")
+      .replace(/§/g, " section ")
+      .replace(/¶/g, " paragraph ")
+      .replace(/©/g, " copyright ")
+      .replace(/®/g, " registered trademark ")
+      .replace(/™/g, " trademark ")
+      .replace(/†/g, " dagger ")
+      .replace(/‡/g, " double dagger ")
+      .replace(/∞/g, " infinity ")
       .replace(/(?<=\p{L}):(?=[ \t]+\S)/gu, ",")
       .replace(/\s+/g, " ")
+      .replace(/ ([.,;:!?])/g, "$1")
+      .trim()
   }
 }
 import { failureName, speakableText, spokenForm, takeCompleteSentences } from pure
