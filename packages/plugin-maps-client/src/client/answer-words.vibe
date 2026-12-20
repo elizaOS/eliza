@@ -29,6 +29,7 @@ const mapsWords: ReadonlyMap<string, string> = new Map([
   ["live", "live"],
   ["scheduled", "scheduled"],
   ["configured", "configured"],
+  ["unconfigured", "unconfigured"],
   ["place", "place"],
   ["places", "places"],
   ["route", "route"],

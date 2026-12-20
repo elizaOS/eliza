@@ -26,6 +26,8 @@ it.effect("One reader for the words a Maps answer and request carry", effect () 
     ["LIVE", "live"],
     ["SCHEDULED", "scheduled"],
     ["CONFIGURED", "configured"],
+    ["UNCONFIGURED", "unconfigured"],
+    ["Unconfigured", "unconfigured"],
     ["PLACE", "place"],
     ["PLACES", "places"],
     ["ROUTE", "route"],
@@ -36,8 +38,8 @@ it.effect("One reader for the words a Maps answer and request carry", effect () 
     ["PlaceNear", "place-near"],
     ["ROUTE ORIGIN", "route-origin"],
   ]) assert.strictEqual(readMapsWord(written), word)
-  for (const word of ["rainbow", "unconfigured", "unavailable", "permission-denied", "granted", "denied", "prompt", ""]) assert.strictEqual(readMapsWord(word), word)
-  for (const word of ["drive", "walk", "bicycle", "transit", "depart", "continue", "slight-left", "left", "sharp-left", "slight-right", "right", "sharp-right", "keep-left", "keep-right", "u-turn", "roundabout", "arrive", "none", "approximated", "live", "scheduled", "configured", "place", "places", "route", "handoff", "locate", "share", "navigate", "place-near", "route-origin"]) assert.strictEqual(readMapsWord(word), word)
+  for (const word of ["rainbow", "unavailable", "permission-denied", "granted", "denied", "prompt", ""]) assert.strictEqual(readMapsWord(word), word)
+  for (const word of ["drive", "walk", "bicycle", "transit", "depart", "continue", "slight-left", "left", "sharp-left", "slight-right", "right", "sharp-right", "keep-left", "keep-right", "u-turn", "roundabout", "arrive", "none", "approximated", "live", "scheduled", "configured", "unconfigured", "place", "places", "route", "handoff", "locate", "share", "navigate", "place-near", "route-origin"]) assert.strictEqual(readMapsWord(word), word)
   assert.strictEqual(readMapsWord(undefined), "")
   assert.strictEqual(readMapsWord(503), "")
   assert.isTrue(isManeuver("Slight Left"))
@@ -108,4 +110,8 @@ it.effect("One reader for the words a Maps answer and request carry", effect () 
       offline: { map: false, search: false, routing: false }, alternatives: false },
   } as never, provider as never)
   assert.strictEqual(admitted.providerId, "provider_1")
+  for (const status of ["UNCONFIGURED", "Unconfigured"]) {
+    const refused = configuredProvider({ status } as never, provider as never) catch (failure) => failure.code
+    assert.strictEqual(refused, "unconfigured")
+  }
 })
