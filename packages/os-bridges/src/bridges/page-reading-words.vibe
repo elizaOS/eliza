@@ -1,0 +1,38 @@
+// spec/os/browser/tabHost/reading.md, "A sensitive page refuses Ask and an unavailable isolated world opens an empty review"
+
+// One shared reader for the refusal codes a native page-reading reply
+// carries. The Android producer (BrowserPageReading) names four codes --
+// reading-unsupported, reading-not-ready, isolated-world-unavailable and
+// sensitive-page -- and the renderer reads them off the rejection to decide
+// whether Ask is refused, an empty review opens, or the failure passes
+// through. A respelling of one of those codes ("SensitivePage",
+// "ISOLATED_WORLD_UNAVAILABLE", "reading not ready") names the same code,
+// so it is read back to the canonical literal before that decision instead
+// of falling through to the generic unreadable phase. Anything else reads
+// as no code at all, so an unrecognised refusal still passes through
+// unchanged and no excerpt is ever released on a code this reader invents.
+const readingRefusalCodes: ReadonlyMap<string, string> = new Map([
+  ["reading_unsupported", "reading-unsupported"],
+  ["readingunsupported", "reading-unsupported"],
+  ["reading_not_ready", "reading-not-ready"],
+  ["readingnotready", "reading-not-ready"],
+  ["isolated_world_unavailable", "isolated-world-unavailable"],
+  ["isolatedworldunavailable", "isolated-world-unavailable"],
+  ["sensitive_page", "sensitive-page"],
+  ["sensitivepage", "sensitive-page"],
+])
+
+export function readReadingRefusalCode(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return readingRefusalCodes.get(folded)
+}
