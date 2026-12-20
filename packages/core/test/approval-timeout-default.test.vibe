@@ -40,3 +40,35 @@ it.effect("Times out onto the offered cancel option when the timeout default was
     assert.strictEqual(result.timedOut, true)
   })
 })
+
+it.effect("Times out onto the synthetic cancel when no cancel option was offered (spec/core/approvals.md, \"Claiming removes pending ownership before a callback starts\")", effect () => {
+  const task = { id: TASK_ID, name: "CONFIRM_DEPLOY", roomId: ROOM_ID, agentId: AGENT_ID } as Task
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: AGENT_ID,
+    registerTaskWorker: () => undefined,
+    createTask: async () => TASK_ID,
+    getTask: async () => task,
+    deleteTask: async () => undefined,
+    reportError: () => undefined,
+  }) as IAgentRuntime
+  const service = new ApprovalService(runtime)
+
+  const result = try tryPromise(() => service.requestApproval({
+    name: "CONFIRM_DEPLOY",
+    description: "Deploy the release?",
+    roomId: ROOM_ID,
+    options: [
+      { name: "approve", description: "Approve" },
+      { name: "deny", description: "Deny" },
+    ],
+    timeoutMs: 5,
+    timeoutDefault: "yes",
+  }))
+
+  try Effect.try(() => {
+    assert.strictEqual(result.selectedOption, "cancel")
+    assert.strictEqual(result.cancelled, true)
+    assert.strictEqual(result.success, false)
+    assert.strictEqual(result.timedOut, true)
+  })
+})
