@@ -5,4 +5,8 @@ it("boundedLocalChangeDelayMs reads a NaN delay as the default instead of a NaN 
   assert.strictEqual(boundedLocalChangeDelayMs(Number.NaN), 400)
   assert.strictEqual(boundedLocalChangeDelayMs(undefined), 400)
   assert.strictEqual(boundedLocalChangeDelayMs(50), 50)
+  assert.strictEqual(boundedLocalChangeDelayMs(Number.POSITIVE_INFINITY), 400)
+  assert.strictEqual(boundedLocalChangeDelayMs(Number.NEGATIVE_INFINITY), 400)
+  assert.strictEqual(boundedLocalChangeDelayMs(-50), 400)
+  assert.strictEqual(boundedLocalChangeDelayMs(0), 0)
 })

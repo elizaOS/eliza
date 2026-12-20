@@ -97,7 +97,7 @@ const decodeSettings = Schema.decodeUnknownEffect(SyncSettings, { onExcessProper
 const dispatchSettleMs = 300_000
 
 export function boundedLocalChangeDelayMs(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 400 : value
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : 400
 }
 const recoveredAs = { landed: "clean", not_landed: "dirty", unresolved: "quarantined" } as const satisfies Record<LinkedCalendarRecoveryOutcome, LinkedCalendarReconcileOutcome>
 const emptyReport = (): CalendarSyncReport => ({ clean: 0, pushed: 0, pulled: 0, conflicted: 0, quarantined: 0, paused: 0, dirty: 0 })
