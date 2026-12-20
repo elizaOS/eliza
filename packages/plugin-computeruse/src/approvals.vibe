@@ -8,6 +8,7 @@ import {
   type CommandRisk,
   type Event as ApprovalEvent, type ApprovalVerdict,
 } from "../gen/computerUse__approvals.effect.vibe"
+import { readComputerUseWord } from "./command-words.vibe"
 import { createDeferredPromise } from "./platform-native.vibe"
 import type { ApprovalMode, ApprovalResolution, ApprovalSnapshot, PendingApproval } from "./types.vibe"
 
@@ -60,6 +61,11 @@ export function isApprovalMode(value: unknown): value is ApprovalMode {
   return value === "full_control" || value === "smart_approve" || value === "approve_all" || value === "off"
 }
 
+export function readApprovalMode(value: unknown): ApprovalMode | undefined {
+  const word = readComputerUseWord(value)
+  return isApprovalMode(word) ? word : undefined
+}
+
 export function toSpecApprovalMode(mode: ApprovalMode): SpecApprovalMode {
   if (mode === "full_control") return "FullControl"
   if (mode === "approve_all") return "ApproveAll"
@@ -75,6 +81,7 @@ export function fromSpecApprovalMode(mode: SpecApprovalMode): ApprovalMode {
 }
 
 export function classifyCommandRisk(command: string): CommandRisk {
+  command = readComputerUseWord(command)
   if (READ_ONLY_COMMANDS.has(command)) return "ReadOnly"
   if (DESTRUCTIVE_COMMANDS.has(command)) return "Destructive"
   return "Mutating"
@@ -99,6 +106,7 @@ export class ComputerUseApprovalManager {
   private readonly listeners = new Set<ApprovalListener>()
 
   constructor(initialMode: ApprovalMode = "smart_approve") {
+    initialMode = readApprovalMode(initialMode) ?? initialMode
     this.queueState = initialApprovalQueue
     if (initialMode !== "smart_approve") {
       this.stepQueue({ type: "setMode", nextMode: toSpecApprovalMode(initialMode) })
@@ -144,6 +152,7 @@ export class ComputerUseApprovalManager {
   }
 
   setMode(mode: ApprovalMode): ApprovalSnapshot {
+    mode = readApprovalMode(mode) ?? mode
     const specMode = toSpecApprovalMode(mode)
     if (specMode === this.queueState.mode) {
       return this.getSnapshot()
@@ -167,6 +176,7 @@ export class ComputerUseApprovalManager {
     parameters: Record<string, unknown> = {},
     signal?: AbortSignal,
   ): Promise<ApprovalResolution> {
+    command = readComputerUseWord(command)
     const risk = classifyCommandRisk(command)
     const verdict = evaluateApprovalPolicy(this.queueState.mode, risk)
     const requestedAt = new Date().toISOString()
