@@ -1,0 +1,136 @@
+// spec/os/voice/cloudSpeech.md, "Story: Talk to the agent through the cloud speech relay"
+import { assert, it } from "@effect/vitest"
+import {
+  CloudSpeechUnavailable,
+  createCloudStreamingSpeech,
+  readVoiceEventWord,
+  readVoiceEventWords,
+} from "../../src/bridges/voice.vibe"
+import type { AssistantListenHandlers, CloudStreamEvent, CredentialId, ElizaCloudSpeechPlugin, EnvironmentName } from "../../src/bridges/definitions/voice.ts"
+
+module android {
+  export interface Phone {
+    utterances: string[]
+    sessionId: string | undefined
+    listener: ((event: CloudStreamEvent) => void) | undefined
+  }
+
+  /** @throws {never} */
+  export function device(): Phone {
+    return { utterances: [], sessionId: undefined, listener: undefined }
+  }
+
+  /** @throws {never} */
+  export function emit(phone: Phone, event: Record<string, unknown>): void {
+    phone.listener?.({ sessionId: phone.sessionId, ...event })
+  }
+
+  /** @throws {never} */
+  export function cloudSpeech(phone: Phone): ElizaCloudSpeechPlugin {
+    return {
+      startCloudSpeech: async (input) => {
+        phone.sessionId = input.sessionId
+        return { sessionId: input.sessionId, sampleRate: 16000, echoCancelled: true }
+      },
+      stopCloudSpeech: async () => {},
+      setCloudSpeechMuted: async () => {},
+      setCloudSpeechOutputMuted: async () => {},
+      speakCloudSpeech: async (input) => { phone.utterances.push(input.utteranceId) },
+      cancelCloudSpeech: async () => {},
+      addListener: async (_event, callback) => {
+        phone.listener = callback
+        return { remove: async () => { phone.listener = undefined } }
+      },
+    }
+  }
+
+  export interface Heard {
+    events: string[]
+    ends: unknown[]
+    handlers: AssistantListenHandlers
+  }
+
+  /** @throws {never} */
+  export function heard(signal: AbortSignal): Heard {
+    const events: string[] = []
+    const ends: unknown[] = []
+    return {
+      events,
+      ends,
+      handlers: {
+        signal,
+        onSpeechStart: () => { events.push("speech-start") },
+        onSpeechEnd: () => { events.push("speech-end") },
+        onSegment: (text) => { events.push(`segment ${text}`) },
+        onLevel: (peak) => { events.push(`level ${peak}`) },
+        onEnd: (error) => { ends.push(error) },
+      },
+    }
+  }
+}
+import { cloudSpeech, device, emit, heard } from android
+
+const KEY = { environment: "production" as EnvironmentName, credentialId: "key-1" as CredentialId }
+
+it.live('One reader for the words cloud speech stream events carry (spec/os/voice/cloudSpeech.md, "Story: Talk to the agent through the cloud speech relay"; spec/os/voice/cloudSpeech.md, "A reply settles once: completed when all its audio has played, or cancelled")', () => effect {
+  for (const [written, word] of [
+    ["ERROR", "error"],
+    ["audioStart", "audio-start"],
+    ["AUDIO_END", "audio-end"],
+    ["Speech Start", "speech-start"],
+    ["speechEnd", "speech-end"],
+    ["TRANSCRIPT", "transcript"],
+    [" Level ", "level"],
+    ["audio.start", "audio-start"],
+    ["speech/end", "speech-end"],
+  ] as const) {
+    assert.strictEqual(readVoiceEventWord(written), word, written)
+  }
+  for (const word of ["error", "audio-start", "audio-end", "speech-start", "speech-end", "transcript", "level", "focus-paused", "rainbow", ""]) {
+    assert.strictEqual(readVoiceEventWord(word), word, word)
+  }
+  assert.strictEqual(readVoiceEventWord(undefined), "")
+  assert.strictEqual(readVoiceEventWord(503), "")
+  assert.strictEqual(readVoiceEventWord(null), "")
+
+  assert.deepStrictEqual(
+    readVoiceEventWords({ sessionId: "s1", type: "SpeechEnd", text: "error level audio-start", data: { type: "ERROR" } }),
+    { sessionId: "s1", type: "speech-end", text: "error level audio-start", data: { type: "ERROR" } },
+  )
+  assert.strictEqual(readVoiceEventWords("error"), "error")
+  assert.strictEqual(readVoiceEventWords(null), null)
+  assert.deepStrictEqual(readVoiceEventWords([{ type: "ERROR" }]), [{ type: "ERROR" }])
+
+  const phone = device()
+  const interim: string[] = []
+  const speech = createCloudStreamingSpeech({ ...KEY, assertCurrent: () => {}, onInterim: (text) => { interim.push(text) } }, cloudSpeech(phone))
+  const person = heard(new AbortController().signal)
+  try promise(() => speech.listen(person.handlers))
+  emit(phone, { type: "focus-paused" })
+  emit(phone, { type: "Speech Start" })
+  emit(phone, { type: "LEVEL", peak: 0.5 })
+  emit(phone, { type: "TRANSCRIPT", text: "hel" })
+  emit(phone, { type: "speechEnd", text: " hello " })
+  assert.deepStrictEqual(person.events, ["speech-start", "level 0.5", "speech-end", "segment hello"])
+  assert.deepStrictEqual(interim, ["hel"])
+
+  let started = 0
+  const reply = speech.speak("Hi there", new AbortController().signal, () => { started += 1 })
+  try sleep("5 millis")
+  emit(phone, { type: "audioStart", utteranceId: phone.utterances[0] })
+  emit(phone, { type: "AUDIO_END", utteranceId: phone.utterances[0] })
+  try promise(() => reply)
+  assert.strictEqual(started, 1)
+  assert.deepStrictEqual(person.ends, [])
+  try promise(() => speech.stop())
+
+  const failing = device()
+  const failedSpeech = createCloudStreamingSpeech({ ...KEY, assertCurrent: () => {} }, cloudSpeech(failing))
+  const listener = heard(new AbortController().signal)
+  try promise(() => failedSpeech.listen(listener.handlers))
+  emit(failing, { type: "ERROR", code: "relay-gone" })
+  assert.strictEqual(listener.ends.length, 1)
+  assert.instanceOf(listener.ends[0], CloudSpeechUnavailable)
+  assert.strictEqual((listener.ends[0] as CloudSpeechUnavailable).code, "relay-gone")
+  try promise(() => failedSpeech.stop())
+})
