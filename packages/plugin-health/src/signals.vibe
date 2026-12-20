@@ -1,4 +1,5 @@
 // spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use"
+import { readHealthWord } from "./health-words.vibe"
 import {
   countsAsScreenUse,
   intervalCoverage,
@@ -107,7 +108,7 @@ function normalizedTokens(input: ScreenEventInput): readonly string[] {
 }
 
 function normalizedClassification(raw: string | undefined): string {
-  return typeof raw === "string" ? raw.trim().toLowerCase().replace(/[\s-]+/g, "_") : ""
+  return typeof raw === "string" ? readHealthWord(raw).toLowerCase().replace(/[\s-]+/g, "_") : ""
 }
 
 export function classifyScreenSignal(input: ScreenEventInput): ScreenSignal {
