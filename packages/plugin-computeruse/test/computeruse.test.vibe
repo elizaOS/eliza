@@ -699,6 +699,29 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(defaultCaptureReport.finished, true)
         assert.strictEqual(defaultVisionCalls, 1)
       })
+
+      let cacheTextCalls = 0
+      const cacheBrain = new Brain({
+        imagePolicy: "on-escalation",
+        invokeTextModel: async () => {
+          cacheTextCalls += 1
+          return JSON.stringify({
+            scene_summary: "Plan",
+            target_display_id: 0,
+            roi: [],
+            proposed_action: { kind: cacheTextCalls === 1 ? "type" : "finish", text: "hello", rationale: "Type hello" },
+          })
+        },
+      })
+      const cacheCapture = [{ displayId: 0, width: 1280, height: 720, scaleFactor: 1, pngBase64: pngA, capturedAt: Date.now() }]
+      try promise(() => cacheBrain.plan({ goal: "Type hello", scene, captures: cacheCapture }))
+      const typedScene = { ...scene, ax: scene.ax.map((node) => node.id === "a0-1" ? { ...node, label: "Save hello" } : node) }
+      const replanned = try promise(() => cacheBrain.plan({ goal: "Type hello", scene: typedScene, captures: cacheCapture }))
+      try Effect.try(() => {
+        assert.strictEqual(cacheTextCalls, 2)
+        assert.strictEqual(cacheBrain.getStats().cacheHits, 0)
+        assert.strictEqual(replanned.proposed_action.kind, "finish")
+      })
     },
   )
 

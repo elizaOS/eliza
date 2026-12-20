@@ -647,15 +647,13 @@ function serviceAsComputerInterface(service: ComputerUseService, signal?: AbortS
 
 async function defaultAgentCaptures(service: ComputerUseService): Promise<readonly DisplayCapture[]> {
   try {
-    const displays = service.getDisplays()
-    const primary = displays.find((display) => display.primary) ?? displays[0]
     const capture = await service.captureScreen()
     const dimensions = service.getScreenDimensions()
     return [{
-      displayId: primary?.id ?? 0,
+      displayId: 0,
       width: dimensions.width,
       height: dimensions.height,
-      scaleFactor: primary?.scaleFactor ?? 1,
+      scaleFactor: 1,
       pngBase64: capture.pngBase64,
       capturedAt: Date.now(),
     }]
@@ -673,7 +671,8 @@ export async function runComputerUseAgentLoop(
   const now = deps.now ?? (() => Date.now())
   const startedAt = now()
   const maxSteps = Math.max(1, Math.min(30, params.maxSteps ?? 10))
-  const brain = deps.brain ?? new Brain({ runtime, imagePolicy: params.imagePolicy ?? service.getConfig().brainImagePolicy })
+  const imagePolicy = params.imagePolicy ?? service.getConfig().brainImagePolicy
+  const brain = deps.brain ?? new Brain({ runtime, imagePolicy })
   const cascade = new Cascade({ brain, actor: getRegisteredActor(runtime) })
   const iface = deps.computerInterface ?? serviceAsComputerInterface(service, params.signal)
   const trajectorySink: Array<Record<string, unknown>> = []
@@ -720,7 +719,9 @@ export async function runComputerUseAgentLoop(
     const scene = observed.value
     let captures: readonly DisplayCapture[] = deps.captureAll
       ? await deps.captureAll()
-      : await defaultAgentCaptures(service)
+      : imagePolicy === "never"
+        ? []
+        : await defaultAgentCaptures(service)
     for (const mw of middlewares) {
       if (mw.onCaptures) captures = mw.onCaptures(captures, step)
     }
