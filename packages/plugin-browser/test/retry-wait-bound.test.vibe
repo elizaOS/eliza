@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRetryWaitMs } from "../src/inference.vibe"
+
+it("boundedRetryWaitMs reads a NaN retry wait cap as the default instead of refusing every quota wait", () => {
+  assert.strictEqual(boundedRetryWaitMs(Number.NaN), 5000)
+  assert.strictEqual(boundedRetryWaitMs(undefined), 5000)
+  assert.strictEqual(boundedRetryWaitMs(10), 10)
+})
