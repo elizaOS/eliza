@@ -1214,6 +1214,25 @@ it.effect(`Attendees hear of a change only when the owner asked and the calendar
   assert.deepStrictEqual([selected.success, selected.text], [true, "Deleted Sync."])
 })
 
+it.effect(`A guest removal that matches two guests removes neither (spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give")`, effect () => {
+  const rowsKey = "calendar:kv:calendar.resident.rows.agent.resident%3Aagent"
+  const planning = { id: "resident-planning", calendarId: "primary", title: "Sync", body: "", location: "", begin: Date.parse("2030-03-04T17:00:00Z"), end: Date.parse("2030-03-04T18:00:00Z"),
+    revision: "r1", who: ["sam@lee.example.com", "sam@park.example.com", "ana@example.com"] }
+  const rows = new Map<string, unknown>([[rowsKey, JSON.stringify({ revision: 1, rows: [planning], changedAt: {}, replays: {}, imported: null })]])
+  const host = try calendarHost({ cache: memoryCache(rows), agentId: "agent", approvals: () => undefined })
+  const ask = { by: "owner-entity", conversation: "room:owner", id: "message-1", text: "Remove Sam from Sync", ownerZone: "America/Los_Angeles" }
+  const emails = (result: { readonly data?: unknown }) => (at(result.data, "event", "attendees") as { readonly email: string | null }[] | undefined)?.map((attendee) => attendee.email)
+  const refused = try runCalendarAction(host, ask, { subaction: "update_event", eventId: planning.id, timeZone: "UTC", removeGuests: ["sam"] })
+  const renamed = try runCalendarAction(host, { ...ask, id: "message-2", text: "Rename Sync to Sync weekly" },
+    { subaction: "update_event", eventId: planning.id, title: "Sync weekly", timeZone: "UTC" })
+  assert.deepStrictEqual([refused.success, refused.text, emails(renamed)],
+    [false, "“sam” matches more than one guest of that event, so I won't guess which one to remove. Nothing was changed.",
+      ["sam@lee.example.com", "sam@park.example.com", "ana@example.com"]])
+  const dropped = try runCalendarAction(host, { ...ask, id: "message-3", text: "Remove sam@lee.example.com from Sync weekly" },
+    { subaction: "update_event", eventId: planning.id, timeZone: "UTC", removeGuests: ["sam@lee.example.com"] })
+  assert.deepStrictEqual(emails(dropped), ["ana@example.com", "sam@park.example.com"])
+})
+
 it.effect(`Import saved flat resident calendar events (spec/calendar/residentStore.md, "Story: Import saved flat resident calendar events"; spec/calendar/residentStore.md, "Saved flat events are imported once, exactly, and never over the series rows")`, effect () => {
   const flatKey = "calendar:kv:calendar.resident.agent.resident%3Aagent"
   const rowsKey = "calendar:kv:calendar.resident.rows.agent.resident%3Aagent"
