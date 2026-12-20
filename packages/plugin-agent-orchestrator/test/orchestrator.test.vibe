@@ -248,6 +248,7 @@ import {
   codingSessionChangesProvider,
   collectFsObservedFiles,
   compactContextWindow,
+  completionHasFailureMarkerWithoutPositiveEvidence,
   createAgentOrchestratorPlugin,
   createCredentialBridgeToken,
   createDeterministicLanePlan,
@@ -284,6 +285,7 @@ import {
   truncateHead,
   truncateTail,
   validateLaneDependencyGraph,
+  verifiedUrlsExcludingDead,
   verifyChildTask,
   verifySessionBridgeToken,
   type ChildSession,
@@ -2161,4 +2163,19 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok((sessionDetail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by sessionId shows the archived task goal")
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
+})
+
+it.effect('Completion evidence is read however the failure, the count, and the dead url are spelled (spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly")', effect () => {
+  for (const text of ["exit code: 1", "exit code=2", "exit-code 1", "exited with code 1", "exit status 1", "the build timed-out", "permission-denied writing file", "command-not-found: foo"]) {
+    assert.strictEqual(completionHasFailureMarkerWithoutPositiveEvidence(text), true, text)
+  }
+  for (const text of ["timeout after 30s; 12 tests passed", "timeout; all tests passed", "timeout; passed: 12", "timeout; 5 files created"]) {
+    assert.strictEqual(completionHasFailureMarkerWithoutPositiveEvidence(text), false, text)
+  }
+  assert.strictEqual(completionHasFailureMarkerWithoutPositiveEvidence("timeout; 0 tests passed"), true)
+  assert.strictEqual(completionHasFailureMarkerWithoutPositiveEvidence("exit code 0; done"), false)
+  assert.deepStrictEqual(verifiedUrlsExcludingDead("see https://example.com done", ["https://example.com/"]), [])
+  assert.deepStrictEqual(verifiedUrlsExcludingDead("see https://EXAMPLE.com/page done", ["https://example.com/page"]), [])
+  assert.deepStrictEqual(verifiedUrlsExcludingDead("see https://example.com:443/page done", ["https://example.com/page"]), [])
+  assert.deepStrictEqual(verifiedUrlsExcludingDead("https://EXAMPLE.com/page and https://example.com/page"), ["https://EXAMPLE.com/page"])
 })
