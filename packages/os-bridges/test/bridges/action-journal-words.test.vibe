@@ -1,0 +1,66 @@
+// spec/os/android/deferredDeletion.md, "Story: Keep one winner between Undo and the provider"; spec/os/android/deferredDeletion.md, "An uncertain outcome is dismissed only by its owner and stays on record"
+import { assert, it } from "@effect/vitest"
+import { createActionJournalClient, createDeferredDeletions, nextStep, readJournalReplyWords, readJournalWord } from "../../src/bridges/action-journal.vibe"
+
+const scope = "a".repeat(64)
+const hash = "b".repeat(64)
+const base = { scope, proposalId: "p-1", operationId: "op-1", operationHash: hash, record: { title: "Reserved succeeded" }, createdAt: 1 }
+
+it.live('One reader for the words action-journal replies carry (spec/os/android/deferredDeletion.md, "Story: Keep one winner between Undo and the provider")', () => effect {
+  for (const [written, word] of [
+    ["RESERVED", "reserved"],
+    ["Applying", "applying"],
+    [" Terminal ", "terminal"],
+    ["SUCCEEDED", "succeeded"],
+    ["Failed", "failed"],
+    ["UNKNOWN", "unknown"],
+    ["Cancelled", "cancelled"],
+    ["canceled", "cancelled"],
+    ["ACKNOWLEDGED", "acknowledged"],
+  ] as const) assert.strictEqual(readJournalWord(written), word, written)
+  for (const word of ["reserved", "applying", "terminal", "succeeded", "failed", "unknown", "cancelled", "acknowledged", "done", "pending", "rainbow", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readJournalWord(word), word, word)
+  }
+  assert.strictEqual(readJournalWord(undefined), "")
+  assert.strictEqual(readJournalWord(503), "")
+  assert.strictEqual(readJournalWord(null), "")
+
+  assert.deepStrictEqual(
+    readJournalReplyWords({ entry: { ...base, phase: "TERMINAL", status: "Succeeded", summary: "Failed reserved" }, entries: [{ ...base, phase: "Applying" }] }),
+    { entry: { ...base, phase: "terminal", status: "succeeded", summary: "Failed reserved" }, entries: [{ ...base, phase: "applying" }] },
+  )
+  assert.strictEqual(readJournalReplyWords("reserved"), "reserved")
+  assert.strictEqual(readJournalReplyWords(null), null)
+  assert.deepStrictEqual(readJournalReplyWords({ entry: null }), { entry: null })
+
+  assert.deepStrictEqual(nextStep({ ...base, phase: "reserved" }), { kind: "dispatch" })
+
+  const plugin = {
+    reserve: async () => ({ created: true, entry: { ...base, phase: "RESERVED" } }),
+    markApplying: async () => ({ entry: { ...base, phase: "Applying", attemptId: "a-1" } }),
+    finish: async () => ({ entry: { ...base, phase: "Terminal", status: "SUCCEEDED", summary: "done", attemptId: "a-1" } }),
+    get: async () => ({ entry: { ...base, phase: "TERMINAL", status: "canceled", summary: "stopped" } }),
+    list: async () => ({ entries: [{ ...base, phase: "Reserved" }, { ...base, phase: "terminal", status: "Unknown", summary: "?" }] }),
+    pending: async () => ({ pending: [] }),
+    undo: async () => ({ phase: "undone" }),
+    dismiss: async () => ({ status: "Acknowledged" }),
+  }
+  const client = createActionJournalClient(plugin)
+  const reserved = try promise(() => client.reserve({ scope, proposalId: "p-1", operationId: "op-1", operationHash: hash, record: {} }))
+  assert.strictEqual(reserved.entry.phase, "reserved")
+  assert.strictEqual((try promise(() => client.markApplying({ scope, proposalId: "p-1", attemptId: "a-1" }))).phase, "applying")
+  const finished = try promise(() => client.finish({ scope, proposalId: "p-1", status: "succeeded", summary: "done" }))
+  assert.deepStrictEqual([finished.phase, finished.status], ["terminal", "succeeded"])
+  const found = try promise(() => client.get({ scope, proposalId: "p-1" }))
+  assert.deepStrictEqual(found && [found.phase, found.status], ["terminal", "cancelled"])
+  const listed = try promise(() => client.list(scope))
+  assert.deepStrictEqual(listed.map((entry) => entry.phase), ["reserved", "terminal"])
+  const dismissed = try promise(() => createDeferredDeletions(plugin).dismiss({ kind: "message", id: "op-1" }))
+  assert.strictEqual(dismissed.kind, "Dismissed")
+
+  const unknownPlugin = { ...plugin, get: async () => ({ entry: { ...base, phase: "rainbow" } }) }
+  const unknown = try flip(promise(() => createActionJournalClient(unknownPlugin).get({ scope, proposalId: "p-1" })))
+  assert.strictEqual((unknown as { _tag?: string })._tag, "MalformedReply")
+  const notAcked = try promise(() => createDeferredDeletions({ ...plugin, dismiss: async () => ({ status: "rainbow" }) }).dismiss({ kind: "message", id: "op-1" }))
+  assert.strictEqual(notAcked.kind, "NotDismissed")
+})
