@@ -1,0 +1,101 @@
+// spec/network/index.md, "Availability uses the member's own evidence and calendar window"; spec/network/index.md, "Story: Set my availability using the dates in my own message"
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid } from "@elizaos/core"
+import { createNetworkEdgePlugin } from "../src/index.vibe"
+
+module node {
+  import { createServer as createHttpServer } from "node:http"
+
+  export interface LoopbackRequest {
+    readonly path: string
+    readonly state: string
+  }
+
+  export async function startLoopbackNetwork(_signal: AbortSignal): Promise<{ readonly baseUrl: string; readonly requests: LoopbackRequest[]; stop(): Promise<void> }> {
+    const requests: LoopbackRequest[] = []
+    const server = createHttpServer((req, res) => {
+      const parts: Buffer[] = []
+      req.on("data", (part: Buffer) => { parts.push(part) })
+      req.on("end", () => {
+        const body = JSON.parse(Buffer.concat(parts).toString("utf8") || "{}") as Record<string, unknown>
+        requests.push({ path: req.url ?? "", state: String(body.state ?? "") })
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({
+          eventId: `event-${requests.length}`,
+          previous: "open",
+          current: String(body.state ?? ""),
+          committedAt: "2026-01-01T00:00:00Z",
+          replayed: false,
+          unchanged: false,
+        }))
+      })
+    })
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", () => resolve()) })
+    const addr = server.address()
+    if (!addr || typeof addr === "string") throw new Error("Could not bind loopback network server")
+    return {
+      baseUrl: `http://127.0.0.1:${addr.port}`,
+      requests,
+      stop: () => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())),
+    }
+  }
+}
+import { startLoopbackNetwork } from node
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+describe(`Network availability cue (spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, () => {
+  it.live(`Paused and resuming wordings set the availability they state (spec/network/index.md, "Story: Set my availability using the dates in my own message"; spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, () => scoped(effect {
+    const server = try acquireRelease(
+      tryPromise(signal => startLoopbackNetwork(signal)),
+      started => promise(() => started.stop()),
+    )
+    const service = { baseUrl: server.baseUrl, secret: Redacted.make("network-local-paused-cue-secret-32-bytes") }
+    const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
+    const entityId = try Effect.try(() => stringToUuid("test-network-paused-cue-member"))
+    const roomId = try Effect.try(() => stringToUuid("test-network-paused-cue-room"))
+    const runSetState = (messageId: string, text: string, state: string, evidence: string) => effect {
+      const plugin = createNetworkEdgePlugin({ service, authority: {
+        turn: { memberId: "local-member", app: "NtwrkApp", routeGeneration: 1, messageId, activeItemIds: [], messageUnits: [] },
+        channel: "blooio", text, timeZone: "UTC", singlePlayer: false,
+      } })
+      const action = plugin.actions?.find(({ name }) => name === "SET_STATE")
+      if (action === undefined) return try Effect.die("The Network availability action is missing")
+      return try promise(() => action.handler(runtime, { entityId, roomId, content: { text } }, undefined, { state, evidence }))
+    }
+
+    const paused = try runSetState("cue-paused", "I'm paused until Friday", "paused", "I'm paused")
+    const pausing = try runSetState("cue-pausing", "I'm pausing matches", "paused", "I'm pausing")
+    const takingBreak = try runSetState("cue-taking-break", "I'm taking a break", "paused", "I'm taking a break")
+    const pause = try runSetState("cue-pause", "Please pause matching", "paused", "pause matching")
+    const resuming = try runSetState("cue-resuming", "I'm resuming matches", "open", "I'm resuming")
+    const resumed = try runSetState("cue-resumed", "I've resumed matching", "open", "I've resumed")
+    const resume = try runSetState("cue-resume", "Please resume matching", "open", "resume matching")
+
+    try equal(
+      {
+        results: [paused, pausing, takingBreak, pause, resuming, resumed, resume].map(({ success, text }) => ({ success, text })),
+        sent: server.requests.map(req => [req.path, req.state]),
+      },
+      {
+        results: [
+          { success: true, text: "Your availability is now paused." },
+          { success: true, text: "Your availability is now paused." },
+          { success: true, text: "Your availability is now paused." },
+          { success: true, text: "Your availability is now paused." },
+          { success: true, text: "Your availability is now open." },
+          { success: true, text: "Your availability is now open." },
+          { success: true, text: "Your availability is now open." },
+        ],
+        sent: [
+          ["/internal/set-state", "paused"],
+          ["/internal/set-state", "paused"],
+          ["/internal/set-state", "paused"],
+          ["/internal/set-state", "paused"],
+          ["/internal/set-state", "open"],
+          ["/internal/set-state", "open"],
+          ["/internal/set-state", "open"],
+        ],
+      },
+    )
+  }), 20_000)
+})
