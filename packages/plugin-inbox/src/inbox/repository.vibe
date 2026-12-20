@@ -20,7 +20,7 @@ export effect function triageQueueSession(): TriageQueueSession!! {
 }
 
 export function boundedTriageLimit<F extends number | undefined>(value: number | undefined, fallback: F): number | F {
-  return value === undefined || Number.isNaN(value) ? fallback : value
+  return value === undefined || Number.isNaN(value) ? fallback : Math.max(0, Math.floor(value))
 }
 
 const URGENCY_RANK: Readonly<Record<TriageUrgency, number>> = { high: 3, medium: 2, low: 1 }

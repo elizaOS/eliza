@@ -6,4 +6,7 @@ it("boundedTriageLimit reads a NaN limit as the fallback instead of an empty pag
   assert.strictEqual(boundedTriageLimit(Number.NaN, undefined), undefined)
   assert.strictEqual(boundedTriageLimit(undefined, 10), 10)
   assert.strictEqual(boundedTriageLimit(3, 50), 3)
+  assert.strictEqual(boundedTriageLimit(-1, 50), 0)
+  assert.strictEqual(boundedTriageLimit(-2, 10), 0)
+  assert.strictEqual(boundedTriageLimit(2.9, 50), 2)
 })
