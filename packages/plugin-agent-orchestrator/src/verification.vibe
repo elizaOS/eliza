@@ -268,7 +268,7 @@ export function reviewDiff(
   const findings: DiffGateFinding[] = []
   let secretCount = 0
   let criticalCount = 0
-  if (changeSet.changedFiles.some((file) => /(?:^|\/)(?:\.env(?:\.(?!example$)[^/]*)?|id_rsa|id_ed25519|[^/]+\.(?:p12|pfx|key))$/iu.test(file))) {
+  if (changeSet.changedFiles.some((file) => /(?:^|\/)(?:\.envrc|\.env(?:\.(?!example$)[^/]*)?|id_rsa|id_ed25519|id_ecdsa|id_dsa|[^/]+\.(?:p12|pfx|key|pem))$/iu.test(file))) {
     criticalCount += 1
     findings.push({ severity: "critical", check: "secret", message: "Sensitive file in change set." })
   }
