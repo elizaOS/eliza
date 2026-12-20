@@ -1,0 +1,32 @@
+// spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"
+import { assert, it } from "@effect/vitest"
+import { readClockImportWord } from "../src/index.vibe"
+
+it("One reader for the imported Clock phase, status and sound words (spec/clock/alarms.md, \"Story: Ring, snooze, dismiss, and recover alarms\")", () => {
+  for (const [written, word] of [
+    ["Ringing", "ringing"],
+    [" RINGING ", "ringing"],
+    ["Snoozed", "snoozed"],
+    ["Idle", "idle"],
+    ["Running", "running"],
+    ["PAUSED", "paused"],
+    [" Ready ", "ready"],
+    ["radar", "Radar"],
+    [" CHIME ", "Chime"],
+    ["pulse", "Pulse"],
+    ["GENTLE", "Gentle"],
+    ["classic", "Classic"],
+  ] as const) {
+    assert.strictEqual(readClockImportWord(written), word, written)
+  }
+  for (const word of ["idle", "ringing", "snoozed", "ready", "running", "paused", "Radar", "Chime", "Pulse", "Gentle", "Classic", "dismissed", "stopped", "snooze", "run", "pause", "bell", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readClockImportWord(word), word, word)
+  }
+  assert.strictEqual(readClockImportWord("   "), "")
+  assert.strictEqual(readClockImportWord(undefined), "")
+  assert.strictEqual(readClockImportWord(503), "")
+  assert.strictEqual(readClockImportWord(null), "")
+  assert.notStrictEqual(readClockImportWord("Ringing"), readClockImportWord("Snoozed"))
+  assert.notStrictEqual(readClockImportWord("Running"), readClockImportWord("Paused"))
+  assert.notStrictEqual(readClockImportWord("radar"), readClockImportWord("chime"))
+})
