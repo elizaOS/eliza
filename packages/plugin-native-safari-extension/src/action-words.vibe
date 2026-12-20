@@ -1,0 +1,36 @@
+// spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"
+
+// One shared reader for every action-kind word a Safari action proposal
+// carries. A respelling of a kind ("Click", "NAVIGATE", " scroll ") names
+// the same kind the contract accepts, so it is read back to the canonical
+// literal before the spec-kind lookup and the native enqueue instead of
+// missing the lookup and refusing the proposal as malformed.
+const safariWords: ReadonlyMap<string, string> = new Map([
+  ["navigate", "navigate"],
+  ["click", "click"],
+  ["type", "type"],
+  ["submit", "submit"],
+  ["scroll", "scroll"],
+  ["extract", "extract"],
+])
+
+function trimmedSafariWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedSafariWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readSafariWord(value: unknown): string {
+  const trimmed = trimmedSafariWord(value)
+  const folded = foldedSafariWord(trimmed)
+  return safariWords.get(folded) ?? safariWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
