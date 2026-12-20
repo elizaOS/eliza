@@ -186,7 +186,9 @@ export function matchTopicRooms(
   query: string,
   limit?: number,
 ): TopicSearchHit[] {
-  const tokens = query.toLowerCase().split(/[\s.,\/,;:|]+/).map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+#]+$/gu, "")).filter(Boolean)
+  const stripEdges = (token: string) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+#]+$/gu, "")
+  const lowered = query.toLowerCase()
+  const tokens = [...new Set([...lowered.split(/\s+/).map(stripEdges), ...lowered.split(/[\s.,\/,;:|]+/).map(stripEdges)].filter(Boolean))]
   if (tokens.length === 0) return []
   const scored: Array<TopicSearchHit & { score: number }> = []
   for (const [roomId, topics] of Object.entries(topicsByRoom)) {
