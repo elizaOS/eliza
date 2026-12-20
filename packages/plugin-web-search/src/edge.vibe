@@ -360,7 +360,7 @@ module node {
         query: digest.query,
         count: digest.count,
         totalUrls: digest.totalUrls,
-        truncated: digest.truncated,
+        truncated: digest.truncated || result.truncated,
         results: digest.results.map((entry) => ({
           url: entry.url,
           ...(entry.title ? { title: entry.title } : {}),
