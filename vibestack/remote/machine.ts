@@ -70,8 +70,10 @@ export const MARKER = "vibestack-remote.json";
 export const EXIT_UNAVAILABLE = 75;
 
 const home = () => os.homedir();
-export const configDir = () => path.join(process.env.XDG_CONFIG_HOME || path.join(home(), ".config"), "vibestack");
-export const cacheDir = () => path.join(process.env.XDG_CACHE_HOME || path.join(home(), ".cache"), "vibestack", "remote");
+// XDG base directories must be absolute; a blank or relative value is ignored, not resolved against the cwd.
+const xdgBase = (value: string | undefined, fallback: string) => (value && path.isAbsolute(value.trim()) ? value.trim() : fallback);
+export const configDir = () => path.join(xdgBase(process.env.XDG_CONFIG_HOME, path.join(home(), ".config")), "vibestack");
+export const cacheDir = () => path.join(xdgBase(process.env.XDG_CACHE_HOME, path.join(home(), ".cache")), "vibestack", "remote");
 /** Short on purpose: unix socket paths are limited to ~104 bytes. */
 export const controlDir = () => path.join(home(), ".cache", "vibestack", "cm");
 export const machineConfigFile = () => path.join(configDir(), "remote.json");
