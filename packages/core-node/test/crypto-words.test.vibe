@@ -1,26 +1,52 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"; spec/core/settingsKeys.md, "Recognized ciphertext fails explicitly when authentication or decryption fails"
 import { assert, it } from "@effect/vitest"
-import { CRYPTO_CIPHER_WORDS, CRYPTO_ENCODING_WORDS, CRYPTO_HASH_WORDS, createHash, readCryptoWord } from "../src/index.vibe"
+import { CRYPTO_CIPHER_WORDS, CRYPTO_ENCODING_WORDS, CRYPTO_HASH_WORDS, createHash, readCryptoWord, readCryptoWordIgnoringCase } from "../src/index.vibe"
 
-it("Exact crypto hash, encoding and cipher literals only, respellings read as unknown (spec/core/protocols.md, \\"Story: Share canonical values across hosts and plugins\\")", () => {
+it("Crypto hash and encoding words read case-insensitively as canonical, cipher exact, respellings unknown (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
   for (const word of CRYPTO_HASH_WORDS) assert.strictEqual(readCryptoWord(word, CRYPTO_HASH_WORDS), word, word)
   for (const word of CRYPTO_ENCODING_WORDS) assert.strictEqual(readCryptoWord(word, CRYPTO_ENCODING_WORDS), word, word)
   for (const word of CRYPTO_CIPHER_WORDS) assert.strictEqual(readCryptoWord(word, CRYPTO_CIPHER_WORDS), word, word)
-  for (const word of ["SHA256", " Sha256 ", "SHA-256", "MD5", "RIPEMD160", "sha-512", "utf8", "hex", "aes-256-cbc", "", "   ", "__proto__", "constructor"]) {
-    assert.isUndefined(readCryptoWord(word, CRYPTO_HASH_WORDS), word)
+  // Case variants the previous lower-casing hash/encoding readers accepted.
+  for (const [word, canonical] of [["SHA256", "sha256"], ["Sha512", "sha512"], ["MD5", "md5"], ["RIPEMD160", "ripemd160"], ["SHA1", "sha1"], ["Sha224", "sha224"], ["SHA384", "sha384"]] as const) {
+    assert.strictEqual(readCryptoWordIgnoringCase(word, CRYPTO_HASH_WORDS), canonical, word)
   }
-  for (const word of ["UTF8", " UTF-8 ", "Base64", "BASE64", "HEX", "utf_8", "base-64", "sha256", "aes-256-cbc"]) {
-    assert.isUndefined(readCryptoWord(word, CRYPTO_ENCODING_WORDS), word)
+  for (const [word, canonical] of [["UTF8", "utf8"], ["Utf8", "utf8"], ["UTF-8", "utf-8"], ["Base64", "base64"], ["BASE64", "base64"], ["HEX", "hex"], ["Hex", "hex"]] as const) {
+    assert.strictEqual(readCryptoWordIgnoringCase(word, CRYPTO_ENCODING_WORDS), canonical, word)
+  }
+  // The exact reader (cipher) still refuses case variants.
+  assert.isUndefined(readCryptoWord("SHA256", CRYPTO_HASH_WORDS))
+  assert.isUndefined(readCryptoWord("HEX", CRYPTO_ENCODING_WORDS))
+  assert.isUndefined(readCryptoWord("AES-256-CBC", CRYPTO_CIPHER_WORDS))
+  // Only case is folded: space, respellings, cross-family and unknown words stay unknown.
+  for (const word of [" SHA256 ", "sha256 ", "SHA-256", "sha-512", "sha_256", "utf8", "HEX", "aes-256-cbc", "", "   ", "__proto__", "constructor"]) {
+    assert.isUndefined(readCryptoWordIgnoringCase(word, CRYPTO_HASH_WORDS), word)
+  }
+  for (const word of [" UTF8 ", "UTF-8 ", "utf_8", "base-64", "base64url", "sha256", "SHA256", "aes-256-cbc"]) {
+    assert.isUndefined(readCryptoWordIgnoringCase(word, CRYPTO_ENCODING_WORDS), word)
   }
   for (const word of ["AES-256-CBC", " aes-256-cbc ", "aes256cbc", "aes-256-gcm", "sha256", "hex"]) {
     assert.isUndefined(readCryptoWord(word, CRYPTO_CIPHER_WORDS), word)
   }
-  assert.isUndefined(readCryptoWord(undefined, CRYPTO_HASH_WORDS))
-  assert.isUndefined(readCryptoWord(null, CRYPTO_ENCODING_WORDS))
-  assert.isUndefined(readCryptoWord(256, CRYPTO_CIPHER_WORDS))
-  assert.isUndefined(readCryptoWord(true, CRYPTO_HASH_WORDS))
-  assert.strictEqual(createHash("sha256").update("eliza").digest("hex").length, 64)
-  assert.throws(() => createHash("SHA256"))
+  assert.isUndefined(readCryptoWordIgnoringCase(undefined, CRYPTO_HASH_WORDS))
+  assert.isUndefined(readCryptoWordIgnoringCase(null, CRYPTO_ENCODING_WORDS))
+  assert.isUndefined(readCryptoWordIgnoringCase(256, CRYPTO_HASH_WORDS))
+  assert.isUndefined(readCryptoWordIgnoringCase(true, CRYPTO_ENCODING_WORDS))
+  assert.isUndefined(readCryptoWord(undefined, CRYPTO_CIPHER_WORDS))
+  // End to end: previously accepted spellings hash and digest as before.
+  const hexDigest = createHash("sha256").update("eliza").digest("hex")
+  assert.strictEqual(hexDigest.length, 64)
+  assert.strictEqual(createHash("SHA256").update("eliza").digest("HEX" as never), hexDigest)
+  assert.strictEqual(createHash("Sha256").update("eliza").digest("Hex" as never), hexDigest)
+  assert.strictEqual(createHash("MD5").update("eliza").digest("hex").length, 32)
+  assert.strictEqual(createHash("sha256").update("eliza").digest("Base64" as never).length, 44)
+  assert.strictEqual(createHash("sha256").update("eliza").digest("BASE64" as never), createHash("sha256").update("eliza").digest("base64"))
+  assert.strictEqual(typeof createHash("sha256").update("eliza").digest("UTF8" as never), "string")
+  assert.strictEqual(typeof createHash("sha256").update("eliza").digest("UTF-8" as never), "string")
+  // Respelled or unknown words still fail loudly.
   assert.throws(() => createHash(" sha256 "))
-  assert.throws(() => createHash("sha256").update("eliza").digest("HEX" as never))
+  assert.throws(() => createHash("SHA-256"))
+  assert.throws(() => createHash("sha512x"))
+  assert.throws(() => createHash("sha256").update("eliza").digest(" HEX " as never))
+  assert.throws(() => createHash("sha256").update("eliza").digest("base-64" as never))
+  assert.throws(() => createHash("sha256").update("eliza").digest("utf_8" as never))
 })

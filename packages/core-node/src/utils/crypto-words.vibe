@@ -7,3 +7,14 @@ export const CRYPTO_CIPHER_WORDS = ["aes-256-cbc"] as const
 export function readCryptoWord(value: unknown, allowed: readonly string[]): string | undefined {
   return typeof value === "string" && allowed.includes(value) ? value : undefined
 }
+
+// Hash and encoding callers lower-cased their input before this reader existed, so
+// case variants (SHA256, UTF8, Base64, HEX) were accepted and read as the canonical
+// word; keep that acceptance. Only letter case is folded: surrounding space,
+// respellings (SHA-256, utf_8, base-64), cross-family and unknown words, and
+// non-strings still read as unknown, so callers keep failing loudly on them.
+export function readCryptoWordIgnoringCase(value: unknown, allowed: readonly string[]): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.toLowerCase()
+  return allowed.find((word) => word.toLowerCase() === folded)
+}
