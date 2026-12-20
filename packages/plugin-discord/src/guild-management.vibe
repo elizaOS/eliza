@@ -571,16 +571,48 @@ export async function executeGuildManagement(
       const validation = validateGuildTemplate(tpl)
       if (!validation.valid) return { ok: false, operation: input.operation, guildId: input.guildId, summary: validation.errors.join(" "), error: "DISCORD_INVALID_TEMPLATE" }
       const catIds = new Map<string, string>()
-      for (const role of tpl.roles) {
-        const perms = normalizePermissionList(role.permissions).permissions
-        await backend.createRole({ name: role.name, permissions: perms, color: role.color, hoist: role.hoist, mentionable: role.mentionable, reason })
-      }
-      for (const cat of tpl.categories) {
-        const created = await backend.createCategory(cat, reason)
-        catIds.set(cat, created.id)
-      }
-      for (const ch of tpl.channels) {
-        await backend.createChannel({ name: ch.name, type: ch.type, parentId: ch.category ? catIds.get(ch.category) : undefined, topic: ch.topic, reason })
+      const createdRoles: string[] = []
+      const createdCategories: string[] = []
+      const createdChannels: string[] = []
+      try {
+        for (const role of tpl.roles) {
+          const perms = normalizePermissionList(role.permissions).permissions
+          const created = await backend.createRole({ name: role.name, permissions: perms, color: role.color, hoist: role.hoist, mentionable: role.mentionable, reason })
+          createdRoles.push(created.id)
+        }
+        for (const cat of tpl.categories) {
+          const created = await backend.createCategory(cat, reason)
+          catIds.set(cat, created.id)
+          createdCategories.push(created.id)
+        }
+        for (const ch of tpl.channels) {
+          const created = await backend.createChannel({ name: ch.name, type: ch.type, parentId: ch.category ? catIds.get(ch.category) : undefined, topic: ch.topic, reason })
+          createdChannels.push(created.id)
+        }
+      } catch (err) {
+        // A template is many creates with no transaction behind it. Undo
+        // what this attempt made, newest first, so a retry starts clean
+        // instead of duplicating every role/category/channel already made;
+        // anything that cannot be undone is named in the result.
+        const leftovers: string[] = []
+        for (const id of [...createdChannels].reverse()) {
+          await backend.deleteChannel(id, reason).catch(() => { leftovers.push(`channel ${id}`) })
+        }
+        for (const id of [...createdCategories].reverse()) {
+          await backend.deleteChannel(id, reason).catch(() => { leftovers.push(`category ${id}`) })
+        }
+        for (const id of [...createdRoles].reverse()) {
+          await backend.deleteRole(id, reason).catch(() => { leftovers.push(`role ${id}`) })
+        }
+        const made = createdRoles.length + createdCategories.length + createdChannels.length
+        return {
+          ok: false,
+          operation: input.operation,
+          guildId: input.guildId,
+          summary: `Applying guild template "${tpl.id}" failed partway (${err instanceof Error ? err.message : "backend error"}); rolled back ${made - leftovers.length} of ${made} created item(s)${leftovers.length === 0 ? "" : `, could not remove: ${leftovers.join(", ")}`}.`,
+          error: "DISCORD_TEMPLATE_APPLY_FAILED",
+          data: { templateId: tpl.id, created: made, leftovers },
+        }
       }
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Applied guild template "${tpl.id}" (${tpl.roles.length} roles, ${tpl.categories.length} categories, ${tpl.channels.length} channels).` }
     }
