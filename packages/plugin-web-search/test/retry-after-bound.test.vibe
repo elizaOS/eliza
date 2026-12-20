@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { parseRetryAfterMs } from "../src/keyless-web-search.vibe"
+
+it("an over-long Retry-After digit string does not yield an infinite wait", () => {
+  assert.strictEqual(parseRetryAfterMs("9".repeat(400)), undefined)
+  assert.strictEqual(parseRetryAfterMs("120"), 120_000)
+  assert.strictEqual(parseRetryAfterMs("99999"), 3_600_000)
+  assert.strictEqual(parseRetryAfterMs(null), undefined)
+})
