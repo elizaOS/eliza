@@ -803,7 +803,7 @@ export function trajectoryEventToPlaintext(
   event: TrajectoryPlaintextEvent,
   options: TrajectoryPlaintextOptions = {},
 ): string {
-  const maxFieldLength = options.maxFieldLength ?? DEFAULT_TRAJECTORY_FIELD_LENGTH
+  const maxFieldLength = boundedPlaintextOption(options.maxFieldLength, DEFAULT_TRAJECTORY_FIELD_LENGTH)
   const type = readString(event.type) ?? "event"
   const label = firstString(event, [
     "actionName",
