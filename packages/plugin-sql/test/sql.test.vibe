@@ -274,6 +274,16 @@ it.effect(`Message publication conflicts instead of dropping a segment whose id 
     assert.deepStrictEqual(selfNamed, { status: "conflict" })
     assert.deepStrictEqual(await adapter.getMemoriesByIds([parentId], "messages"), [])
 
+    const parentNamed = await adapter.publishMessageContentSegments({
+      mode: "create",
+      parent: { ...base, id: segmentId, content: { text: "parent" } },
+      segments: [{ ...base, id: "00000000-0000-0000-0000-000000000173" as UUID, content: { text: "fresh segment" } }],
+    })
+    assert.deepStrictEqual(parentNamed, { status: "conflict" })
+    const [stillStored] = await adapter.getMemoriesByIds([segmentId], "message_content_segments")
+    assert.strictEqual(stillStored?.content.text, "stored segment")
+    assert.deepStrictEqual(await adapter.getMemoriesByIds([segmentId], "messages"), [])
+
     const freshSegmentId = "00000000-0000-0000-0000-000000000172" as UUID
     const created = await adapter.publishMessageContentSegments({
       mode: "create",
