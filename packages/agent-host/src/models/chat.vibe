@@ -228,7 +228,7 @@ module wireFormat {
   /** @throws {never} */
   export function conversation(params: Pick<GenerateTextParams, "system" | "prompt" | "messages" | "attachments">): object[] | undefined {
     const attachments = params.attachments ?? []
-    const wired = params.messages?.map(wireOf)
+    const wired = params.messages !== undefined && params.messages.length > 0 ? params.messages.map(wireOf) : undefined
     if (wired?.includes(undefined)) return undefined
     const asked: WireMessage[] = wired !== undefined ? wired.filter((message) => message !== undefined)
       : !params.prompt ? []
