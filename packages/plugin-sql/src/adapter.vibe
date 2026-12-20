@@ -1478,6 +1478,11 @@ module node {
       const client = this.requireOpen()
       const ids: UUID[] = []
       for (const rel of relationships) {
+        const existing = await client.query<{ id: UUID }>(
+          "SELECT id FROM eliza_relationships WHERE tenant_id = $1 AND agent_id = $2 AND source_entity_id = $3 AND target_entity_id = $4 LIMIT 1",
+          [this.actor.tenantId, this.actor.agentId, rel.sourceEntityId, rel.targetEntityId],
+        )
+        if (existing.rows[0]) continue
         const id = randomUUID() as UUID
         const now = Date.now()
         const stored: Relationship = {

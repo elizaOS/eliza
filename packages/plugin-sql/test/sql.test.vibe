@@ -245,3 +245,23 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Keep one relationship per entity pair so restating an edge returns no new id (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-relationships", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    const first = await adapter.createRelationships([
+      { sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["knows"] },
+      { sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["knows"] },
+      { sourceEntityId: ENTITY_2, targetEntityId: ENTITY_1, tags: ["knows"] },
+    ])
+    assert.strictEqual(first.length, 2)
+    const restated = await adapter.createRelationships([
+      { sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2, tags: ["knows"] },
+    ])
+    assert.deepStrictEqual(restated, [])
+    const stored = await adapter.getRelationships({})
+    assert.strictEqual(stored.length, 2)
+    const [pair] = await adapter.getRelationshipsByPairs([{ sourceEntityId: ENTITY_1, targetEntityId: ENTITY_2 }])
+    assert.strictEqual(pair?.id, first[0])
+  }), orDie(tryPromise(() => adapter.close())))
+})
