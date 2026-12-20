@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedGuestRpcPort } from "../src/sandbox.vibe"
+
+it("a NaN guest RPC default port reads as the default instead of a NaN port in the URL", () => {
+  assert.strictEqual(boundedGuestRpcPort(Number.NaN), 8765)
+  assert.strictEqual(boundedGuestRpcPort(undefined), 8765)
+  assert.strictEqual(boundedGuestRpcPort(9000), 9000)
+})
