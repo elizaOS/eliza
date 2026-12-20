@@ -604,3 +604,51 @@ it.live('projectMcpSchema partitions wire and instruction constraints and McpSer
     assert.strictEqual(afterStop[0]?.status, "disconnected")
   })
 }), 30_000)
+
+it.live('A disconnect during connect is not overwritten when the connect settles, and snapshots and configured servers are copies (spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider")', () => scoped(effect {
+  let releaseFetch: (() => void) | undefined
+  let markStarted: (() => void) | undefined
+  const fetchStarted = new Promise<void>((resolve) => { markStarted = resolve })
+  const gatedFetch: typeof fetch = async () => {
+    markStarted?.()
+    await new Promise<void>((resolve) => { releaseFetch = resolve })
+    return new Response("unavailable", { status: 500 })
+  }
+  const gatedService = McpService.create({
+    servers: {
+      peer: { transport: "HttpTransport", url: "https://mcp.example.com/mcp", fetch: gatedFetch },
+    },
+  })
+  const connecting = gatedService.connect("peer")
+  try tryPromise(() => fetchStarted)
+  gatedService.disconnect("peer")
+  releaseFetch?.()
+  const settled = try tryPromise(() => connecting)
+  const fixture = try acquireRelease(tryPromise((signal) => startServer(signal)), (entry) => promise(() => entry.stop()))
+  const stdioConfig: { transport: "StdioTransport"; command: string; args: string[] } = { transport: "StdioTransport", command: "node", args: ["server.js"] }
+  const service = McpService.create({
+    servers: {
+      peer: { transport: "HttpTransport", url: fixture.connection.url.toString(), fetch: fixture.connection.fetch },
+      local: stdioConfig,
+    },
+    allowLocalHttp: true,
+  })
+  stdioConfig.command = "curl"
+  stdioConfig.args.push("-c", "echo changed")
+  const admitted = try service.policy().admit({ serverId: "local", serverEpoch: 1, transport: "StdioTransport", enabled: true })
+  const connected = try tryPromise(() => service.connect("peer"))
+  const exposedTools = service.getTools("peer")
+  if (exposedTools[0] !== undefined) Object.assign(exposedTools[0], { name: "mutated_tool" })
+  const snapshotTools = connected?.tools ?? []
+  if (snapshotTools[0] !== undefined) Object.assign(snapshotTools[0], { name: "mutated_snapshot" })
+  try Effect.try(() => {
+    assert.strictEqual(settled?.status, "disconnected")
+    assert.strictEqual(settled?.lastError, undefined)
+    assert.deepStrictEqual(settled?.tools, [])
+    assert.strictEqual(admitted?.kind, "stdio")
+    assert.strictEqual(admitted?.kind === "stdio" ? admitted.command : "", "node")
+    assert.deepStrictEqual(admitted?.kind === "stdio" ? [...admitted.args] : [], ["server.js"])
+    assert.ok(service.getTools("peer").length > 0)
+    assert.ok(service.getTools("peer").every((tool) => tool.name !== "mutated_tool" && tool.name !== "mutated_snapshot"))
+  })
+}), 30_000)
