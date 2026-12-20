@@ -20,6 +20,10 @@ export interface MapsCloudLink {
 export const agentCloudProvider = "eliza-cloud"
 
 const Text = (limit: number) => Schema.String.check(Schema.makeFilter((value: string) => boundedText(value, limit)))
+
+export function boundedMapsSearchLimit(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.min(20, Math.round(value))) : undefined
+}
 const Recipient = Schema.Struct({ role: Text(40), name: Text(200), operator: Text(200) })
 const Capabilities = Schema.Union([
   Schema.Struct({ available: Schema.Literal(false) }),
@@ -153,7 +157,7 @@ export function mapsService(link: MapsCloudLink) {
       method: "POST", path: "/api/v1/maps/places/search",
       body: {
         query: text, ...(near === undefined ? {} : { near }), ...(asksForClosest(aroundPoint, cloudRanks) ? { rank: "distance" } : {}),
-        ...(limit === undefined ? {} : { limit: Math.max(1, Math.min(20, Math.round(limit))) }),
+        ...(boundedMapsSearchLimit(limit) === undefined ? {} : { limit: boundedMapsSearchLimit(limit) }),
       },
     }, Places, true)
     const places: Place[] = []

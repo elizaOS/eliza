@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMapsSearchLimit } from "../src/service.vibe"
+
+it("a NaN maps search limit is omitted instead of serialising as null", () => {
+  assert.strictEqual(boundedMapsSearchLimit(Number.NaN), undefined)
+  assert.strictEqual(boundedMapsSearchLimit(Number.POSITIVE_INFINITY), undefined)
+  assert.strictEqual(boundedMapsSearchLimit(undefined), undefined)
+  assert.strictEqual(boundedMapsSearchLimit(7), 7)
+  assert.strictEqual(boundedMapsSearchLimit(99), 20)
+})
