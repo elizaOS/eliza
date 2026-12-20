@@ -38,7 +38,7 @@ const columns = "client_id, environment, display_name, android_package, cert_fin
 export function parseReturn(raw: string): ReturnUrl | undefined {
   if (raw.length > 1024 || raw.includes("*") || !URL.canParse(raw)) return undefined
   const url = new URL(raw)
-  const exact = url.protocol === "https:" && url.username === "" && url.password === "" && url.port === "" && url.origin + url.pathname === raw
+  const exact = url.protocol === "https:" && url.username === "" && url.password === "" && url.port === "" && !url.hostname.endsWith(".") && url.origin + url.pathname === raw
   return exact ? { origin: url.origin, path: url.pathname } : undefined
 }
 
