@@ -7,6 +7,10 @@ import {
 } from "@elizaos/cloud"
 import { osmAttribution, osmMapsProvider, routeId } from "./maps-osm.vibe"
 
+export function boundedGeocodeLimit(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 10 : value
+}
+
 export type MapsSettings = typeof MapsSettingsSchema.Type
 type GoogleSettings = Extract<MapsSettings, { readonly provider: "google" }>
 export type ProviderRefusal = "NoRoute" | "UnsupportedMode" | "UnsupportedRegion" | "ProviderInvalidResponse" | "ProviderUnavailable"
@@ -436,7 +440,7 @@ function googleMapsProvider(settings: GoogleSettings): MapsProvider {
       const point = request.near
       if (point !== undefined && !covered(point)) throw new Refused({ code: "UnsupportedRegion" })
       const bounds: Readonly<Record<string, string>> = point === undefined ? {} : { bounds: `${Math.max(-90, point.latitude - 0.25)},${Math.max(-180, point.longitude - 0.25)}|${Math.min(90, point.latitude + 0.25)},${Math.min(180, point.longitude + 0.25)}` }
-      return answer((try geocoding(meter, { address: request.query, ...bounds })).slice(0, request.limit ?? 10))
+      return answer((try geocoding(meter, { address: request.query, ...bounds })).slice(0, boundedGeocodeLimit(request.limit)))
     }),
     reverse: (request) => metered(effect (meter) => {
       const point = request.coordinate
