@@ -2,3 +2,4 @@
 export * from "./mailbox/index.vibe"
 export * from "./client/index.vibe"
 export * from "./screen/index.vibe"
+export { readInboxWord, readInboxWords } from "./client/answer-words.vibe"
