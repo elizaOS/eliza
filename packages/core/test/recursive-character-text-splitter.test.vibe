@@ -18,6 +18,15 @@ it.effect("RecursiveCharacterTextSplitter validates chunk bounds and does not sp
   assert.deepStrictEqual(withoutSpace, ["supercalifragilistic"])
   assert.deepStrictEqual(withLeadingSpace, ["a", "supercalifragilistic"])
 
+  const graphemeSettings = try splitterSettings({
+    chunkSize: 5,
+    chunkOverlap: 0,
+  })
+  const decomposed = try splitWithSettings(graphemeSettings, "e\u0301".repeat(10))
+  assert.deepStrictEqual(decomposed, Array(5).fill("e\u0301e\u0301"))
+  const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"
+  assert.deepStrictEqual(try splitWithSettings(graphemeSettings, family), [family])
+
   const invalidCases = [
     { chunkSize: 0, chunkOverlap: -1 },
     { chunkSize: -10, chunkOverlap: -20 },
