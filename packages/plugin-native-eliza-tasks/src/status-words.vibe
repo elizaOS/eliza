@@ -1,40 +1,29 @@
 // spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests"; spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots"; spec/nativeElizaTasks/index.md, "A platform wake consumes its slot and a remote push needs host opt-in"
 
+// Exact literals only. No shipped producer respells a platform or wake-kind
+// word (the native side emits the exact literals the schemas in index.vibe
+// accept), so there is no case/separator/camelCase folding here: "iOS" is
+// not "ios" and "RemotePush" / "remote_push" are not "remote-push". A
+// respelled or unknown word is returned byte-exact, so it still fails the
+// schema / drops the wake exactly as before this reader existed.
 const taskWords: ReadonlyMap<string, string> = new Map([
   ["ios", "ios"],
   ["android", "android"],
   ["web", "web"],
   ["refresh", "refresh"],
   ["processing", "processing"],
-  ["remote_push", "remote-push"],
-  ["remotepush", "remote-push"],
+  ["remote-push", "remote-push"],
 ])
 
-function trimmedTaskWord(value: unknown): string {
-  if (typeof value !== "string") return ""
-  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
-}
-
-function foldedTaskWord(trimmed: string): string {
-  return trimmed
-    .replace(/([a-z])([A-Z])/gu, "$1_$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
-    .toLowerCase()
-    .replace(/[\s\-./]+/gu, "_")
-    .replace(/_+/gu, "_")
-    .replace(/^_+|_+$/gu, "")
-}
-
 export function readTaskWord(value: unknown): string {
-  const trimmed = trimmedTaskWord(value)
-  const folded = foldedTaskWord(trimmed)
-  return taskWords.get(folded) ?? taskWords.get(folded.replace(/_/gu, "")) ?? trimmed
+  if (typeof value !== "string") return ""
+  return taskWords.get(value) ?? value
 }
 
-// Registered task identifiers (ai.eliza.tasks.*) are exact-match only: a
-// differently-cased or differently-separated string is a different
+// Registered task identifiers (ai.eliza.tasks.*) are likewise exact-match
+// only: a differently-cased or differently-separated string is a different
 // identifier, not a respelling of the registered one, so `identifier`
-// is deliberately not read through this folding reader.
+// is deliberately not read through this reader at all.
 const taskWordFields = ["platform", "lastWakeKind", "kind"] as const
 
 export function readTaskReply(value: unknown): unknown {
