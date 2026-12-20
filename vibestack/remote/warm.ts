@@ -140,7 +140,7 @@ function updateLedger(file: string, change: (ledger: Ledger) => Ledger): Promise
 /** The format of the newest of `names` in `dir` that is an entry at all: what the cache.ts serving that directory writes now. */
 function writtenFormat(dir: string, names: readonly string[]): EntryFormat | null {
   const newestFirst = names.map((name) => ({ name, at: statOf(path.join(dir, name))?.mtimeMs ?? 0 })).sort((a, b) => b.at - a.at);
-  for (const { name } of newestFirst.slice(0, 3)) {
+  for (const { name } of newestFirst) {
     try {
       const format = entryFormat(name, fs.readFileSync(path.join(dir, name)));
       if (format) return format;
