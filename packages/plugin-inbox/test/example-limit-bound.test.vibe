@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedExampleLimit } from "../src/inbox/service.vibe"
+
+it("boundedExampleLimit reads a NaN example limit as the default instead of an empty example set", () => {
+  assert.strictEqual(boundedExampleLimit(Number.NaN), 10)
+  assert.strictEqual(boundedExampleLimit(undefined), 10)
+  assert.strictEqual(boundedExampleLimit(3), 3)
+})
