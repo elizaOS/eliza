@@ -12,4 +12,14 @@ describe("joinNativeWifi quoted observed ssid", () => {
     const joined = try joinNativeWifi({ ssid: "HomeWifi" }, device as never)
     try Effect.try(() => assert.strictEqual(joined.report, "WifiJoined"))
   })
+  it.effect("does not confirm a join by an unquoted name padded with whitespace", effect () => {
+    const device = {
+      getCapabilities: async () => ({ sdk: 34, approvedJoin: true, internetPanel: true }),
+      addNetworkWithApproval: async () => ({ status: "connected" }),
+      getConnectivity: async () => ({ online: true, validated: true, captivePortal: false, ssid: " HomeWifi " }),
+      openInternetPanel: async () => "Opened",
+    }
+    const joined = try joinNativeWifi({ ssid: "HomeWifi" }, device as never)
+    try Effect.try(() => assert.notStrictEqual(joined.report, "WifiJoined"))
+  })
 })
