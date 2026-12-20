@@ -629,6 +629,7 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
   try TestClock.setTime(Date.parse("2026-11-20T12:00:00.000Z"))
   assert.deepEqual(try managedInboxRead(cloud.client, { limit: 5, missedOnly: true }), { kind: "refused", reason: "missed-only" })
   assert.deepEqual(cloud.state.paths, [])
+  cloud.state.pagesByGrant.set("grant-a", [{ ...card("m-personal", `${"a".repeat(249)}\u{1f600}tail`), receivedAt: "2026-11-20T10:00:00.000Z" }])
   const multiRecap = try managedInboxRead(cloud.client, { limit: 5, startAt: "2026-11-20T00:00:00.000Z", endAt: "2026-11-20T12:00:00.000Z" })
   assert.deepEqual(
     multiRecap.kind === "recap" && [multiRecap.complete, multiRecap.messages.map((message) => [message.id, message.account])],
