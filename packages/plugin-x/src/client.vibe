@@ -884,13 +884,14 @@ export class XApiClient {
   }
 
   async getAllRetweeters(tweetId: string, maxResults = 50): Promise<Retweeter[]> {
+    const clamped = maxResultsFor(maxResults, 1)
     if (this.apiBaseUrl) {
       const json = await this.httpCall(
         "GET",
-        `/2/tweets/${encodeURIComponent(tweetId)}/retweeted_by?max_results=${maxResultsFor(maxResults, 1)}&user.fields=id,name,username,description`,
+        `/2/tweets/${encodeURIComponent(tweetId)}/retweeted_by?max_results=${clamped}&user.fields=id,name,username,description`,
       )
       const list = Array.isArray(json.data) ? (json.data as Record<string, unknown>[]) : []
-      return list.map((u) => ({
+      return list.slice(0, clamped).map((u) => ({
         rest_id: String(u.id ?? ""),
         screen_name: String(u.username ?? ""),
         name: String(u.name ?? ""),
@@ -899,10 +900,11 @@ export class XApiClient {
     }
     const res = await this.runSdk((sdk) =>
       sdk.v2.tweetRetweetedBy(tweetId, {
+        max_results: clamped,
         "user.fields": ["id", "name", "username", "description"],
       }),
     )
-    return (res.data ?? []).map((u) => ({
+    return (res.data ?? []).slice(0, clamped).map((u) => ({
       rest_id: u.id,
       screen_name: u.username,
       name: u.name,
