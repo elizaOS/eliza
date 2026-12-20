@@ -44,6 +44,10 @@ import type {
   WindowActionParams,
 } from "./types.vibe"
 
+export function boundedComputerUseMaxSteps(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.min(30, value)) : 10
+}
+
 export const ACTION_PROGRESS_SOURCE = "action_progress"
 export const COMPUTER_USE_APPROVAL_SOURCE = "computeruse_approval"
 
@@ -653,7 +657,7 @@ export async function runComputerUseAgentLoop(
 ): Promise<ComputerUseAgentReport> {
   const now = deps.now ?? (() => Date.now())
   const startedAt = now()
-  const maxSteps = Math.max(1, Math.min(30, params.maxSteps ?? 10))
+  const maxSteps = boundedComputerUseMaxSteps(params.maxSteps)
   const brain = deps.brain ?? new Brain({ runtime, imagePolicy: params.imagePolicy ?? service.getConfig().brainImagePolicy })
   const cascade = new Cascade({ brain, actor: getRegisteredActor(runtime) })
   const iface = deps.computerInterface ?? serviceAsComputerInterface(service, params.signal)
