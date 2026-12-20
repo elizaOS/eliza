@@ -282,6 +282,10 @@ export effect function performSsrfGuardedUnsubscribe(args: {
   throw new UnsubscribeRefused({ status: 400, reason: "Unsubscribe exceeded maximum redirects." })
 }
 
+export function boundedUnsubscribeScanLimit(value: number): number {
+  return Number.isFinite(value) ? Math.max(1, Math.min(250, Math.floor(value))) : 100
+}
+
 export class InboxUnsubscribeService {
   private readonly records: EmailUnsubscribeRecord[] = []
   private readonly scannedSenders = new Map<string, EmailSubscriptionSender>()
@@ -293,7 +297,7 @@ export class InboxUnsubscribeService {
   ) {}
 
   effect scan(query = "unsubscribe", maxMessages = 100): EmailSubscriptionScanResult!UnsubscribeRefused {
-    const clamped = Math.max(1, Math.min(250, Math.floor(maxMessages)))
+    const clamped = boundedUnsubscribeScanLimit(maxMessages)
     const messages = try tryPromise({
       try: () => this.gateway.listPromotionalMessages(query, clamped),
       catch: () => new UnsubscribeRefused({ status: 502, reason: "Failed to scan promotional messages." }),
