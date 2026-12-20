@@ -531,6 +531,12 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
         Effect.flip(files.read("escape/secret.txt")),
         Effect.flip(files.write("escape/planted.txt", "x")),
         Effect.flip(files.write("", "x")),
+        Effect.flip(files.write("NUL", "x")),
+        Effect.flip(files.read("con.txt")),
+        Effect.flip(files.write("notes./planted.txt", "x")),
+        Effect.flip(files.read("notes/today.md ")),
+        Effect.flip(files.write("x".repeat(256), "x")),
+        Effect.flip(files.read("notes/a\u0001b.txt")),
       ]
       const read = try files.read("./notes//today.md")
       const binary = try files.read("notes/img.png", "base64")
@@ -538,7 +544,7 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
       try check(() => {
         assert.equal(read, "# Today")
         assert.equal(binary, "iVBORw0KGgoAAAANSUhEUg==")
-        assert.deepEqual(refusals.map((refusal) => refusal.reason), ["invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "outside_workspace", "outside_workspace", "invalid_path"])
+        assert.deepEqual(refusals.map((refusal) => refusal.reason), ["invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "outside_workspace", "outside_workspace", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path"])
         assert.deepEqual([...listed].sort((a, b) => a.name.localeCompare(b.name)), [{ name: "escape", type: "directory" }, { name: "notes", type: "directory" }])
       })
       assert.equal(try fs.exists(path.join(outside, "planted.txt")), false)
@@ -573,6 +579,29 @@ it.effect('Concurrent transfers of same-named files keep both copies (spec/os/an
           assert.deepEqual(rows.map((row) => row.to).sort(), ["Dest/lease (1).pdf", "Dest/lease.pdf"])
           assert.deepEqual([...bodies].sort(), ["from-A", "from-B"])
         })
+      }
+    })
+  }
+})
+
+it.effect('A linked Download folder is refused before anything is created through it, and a created or renamed entry names itself (spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty"; spec/os/android/files/storage.md, "A rename never replaces a different entry and reports the new path only when it happened")', effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const { root, fs, at } = try storage({ "Archive/lease.pdf": "lease" })
+      const path = try Path.Path
+      const outside = try fs.makeTempDirectoryScoped({ prefix: "files-outside-" })
+      try fs.symlink(outside, at("Download"))
+      provide localVolume(root) {
+        const volume = try FilesVolume
+        const linkedDownload = try Effect.flip(volume.createFolder("Download", "Trips"))
+        const reservedFolder = try Effect.flip(volume.createFolder("Archive", "NUL"))
+        const trailingRename = try Effect.flip(volume.rename("Archive/lease.pdf", "lease.pdf "))
+        const reservedRename = try Effect.flip(volume.rename("Archive/lease.pdf", "con.pdf"))
+        try check(() => {
+          assert.deepEqual([linkedDownload.status, reservedFolder.status, trailingRename.status, reservedRename.status], ["invalid", "invalid", "invalid", "invalid"])
+        })
+        assert.equal(try fs.exists(path.join(outside, "Trips")), false)
+        assert.equal(try fs.readFileString(at("Archive/lease.pdf")), "lease")
       }
     })
   }
