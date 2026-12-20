@@ -122,6 +122,10 @@ export class XEngagementController extends KeyedMachineController<XEngagementSta
   }
 }
 
+export function boundedThreadBound(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback
+}
+
 export async function sendTextAsTweetThread(
   text: string,
   sendChunk: (chunk: string, previousTweetId: string | undefined, index: number) => Promise<SentTweet>,
@@ -133,8 +137,8 @@ export async function sendTextAsTweetThread(
     readonly threadKey?: string
   } = {},
 ): Promise<TweetThreadReceipt[]> {
-  const maxLength = options.maxLength ?? X_TWEET_MAX_LENGTH
-  const firstChunkMaxLength = options.firstChunkMaxLength ?? maxLength
+  const maxLength = boundedThreadBound(options.maxLength, X_TWEET_MAX_LENGTH)
+  const firstChunkMaxLength = boundedThreadBound(options.firstChunkMaxLength, maxLength)
   const chunks = splitTweetContent(text, maxLength, firstChunkMaxLength)
   if (chunks.length === 0) return []
   const controller = options.controller ?? new XThreadController()

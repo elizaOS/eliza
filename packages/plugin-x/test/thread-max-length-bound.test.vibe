@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedThreadBound } from "../src/loops.vibe"
+
+it("a NaN thread max length falls back to the tweet limit instead of shredding the thread per word", () => {
+  assert.strictEqual(boundedThreadBound(Number.NaN, 280), 280)
+  assert.strictEqual(boundedThreadBound(Number.POSITIVE_INFINITY, 280), 280)
+  assert.strictEqual(boundedThreadBound(undefined, 280), 280)
+  assert.strictEqual(boundedThreadBound(0, 280), 280)
+  assert.strictEqual(boundedThreadBound(140, 280), 140)
+})
