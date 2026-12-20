@@ -329,7 +329,12 @@ function sanitizeForRecord(
     for (const [key, entry] of value.entries()) {
       const sanitized = sanitizeForRecord(entry, seen, depth + 1)
       if (sanitized !== undefined) {
-        output[String(key)] = sanitized
+        Object.defineProperty(output, String(key), {
+          value: sanitized,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
       }
     }
     seen.delete(value)
@@ -372,7 +377,12 @@ function sanitizeForRecord(
     for (const [key, entry] of entries) {
       const sanitized = sanitizeForRecord(entry, seen, depth + 1)
       if (sanitized !== undefined) {
-        output[key] = sanitized
+        Object.defineProperty(output, key, {
+          value: sanitized,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
       }
     }
     seen.delete(value)
