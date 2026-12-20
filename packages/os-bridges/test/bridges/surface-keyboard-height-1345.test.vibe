@@ -1,0 +1,25 @@
+// spec/os/browser/surface/lifecycle.md, "Each time the keyboard opens or closes it is reported once, with its height in host pixels"
+import { assert, it } from "@effect/vitest"
+import { onSurfaceNotice, type SurfaceNotice } from "../../src/bridges/surface.vibe"
+
+it.live("a keyboard height that is not a whole number of host pixels is not reported", () => effect {
+  const listeners = new Map<string, (raw: unknown) => void>()
+  const plugin = {
+    addListener: async (name: string, listener: (raw: unknown) => void) => {
+      listeners.set(name, listener)
+      return { remove: async () => { listeners.delete(name) } }
+    },
+  }
+  const heard: SurfaceNotice[] = []
+  const realm = { owner: "browser", session: "realm-1", epoch: 2 }
+  const listening = try tryPromise(() => onSurfaceNotice(realm, (notice) => heard.push(notice), plugin as never))
+  const emit = listeners.get("keyboardChanged")
+  emit?.({ visible: true, height: 812.5 })
+  emit?.({ visible: true, height: 812 })
+  emit?.({ visible: false, height: 812 })
+  try tryPromise(() => listening.remove())
+  assert.deepStrictEqual(heard, [
+    { kind: "keyboard-changed", event: { visible: true, height: 812 } },
+    { kind: "keyboard-changed", event: { visible: false, height: 0 } },
+  ])
+})
