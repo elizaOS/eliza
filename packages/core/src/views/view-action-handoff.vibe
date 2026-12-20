@@ -4,6 +4,7 @@ import { type Foreign, foreignSync, thrown } from "../edge.vibe"
 import { normalizeCompletedActionHandoffId } from "../events.vibe"
 import { parseViewInteractionClientId } from "./view-interact-protocol.vibe"
 import { asNonEmptyString } from "../utils/type-guards.vibe"
+import { toWellFormedUnicode } from "../utils/unicode.vibe"
 
 export interface ViewActionHandoff {
   viewId: string
@@ -20,6 +21,11 @@ export interface ViewActionHandoff {
     installationId: string
   }
 }
+function localViewPath(value: string | undefined): string | undefined {
+  if (!value || !value.startsWith("/") || value.startsWith("//")) return undefined
+  return /[\\\u0000-\u001f\u007f]/.test(value) ? undefined : value
+}
+
 function readOwnValue(value: unknown, key: string): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return undefined
@@ -38,7 +44,7 @@ effect function findViewActionHandoff(
     }
     const actionName = asNonEmptyString(
       readOwnValue(result, "actionName"),
-    )?.toUpperCase()
+    )?.toUpperCase().replace(/[\s-]+/g, "_")
     const values = readOwnValue(result, "values")
     const mode = asNonEmptyString(readOwnValue(values, "mode"))?.toLowerCase()
     const subaction = asNonEmptyString(
@@ -50,7 +56,7 @@ effect function findViewActionHandoff(
     const viewId = asNonEmptyString(readOwnValue(values, "viewId"))
     const isViewsHandoff = (actionName === "VIEWS" && (mode === "show" || mode === "open"))
       || (actionName === "VIEWS_SHOW" && mode === "show")
-    const isAppBrowserHandoff = actionName === "APP" && mode === "launch" && viewId === "browser"
+    const isAppBrowserHandoff = actionName === "APP" && mode === "launch" && viewId?.toLowerCase() === "browser"
     const isBrowserWorkspaceHandoff = (actionName === "BROWSER"
       || actionName === "BROWSER_OPEN"
       || actionName === "BROWSER_NAVIGATE"
@@ -59,16 +65,17 @@ effect function findViewActionHandoff(
       && (subaction === "open"
         || subaction === "navigate"
         || subaction === "show")
-      && viewId === "browser"
+      && viewId?.toLowerCase() === "browser"
     if (
       (isViewsHandoff || isAppBrowserHandoff || isBrowserWorkspaceHandoff)
       && viewId
     ) {
       const actionUrl = asNonEmptyString(readOwnValue(values, "url"))
-      const declaredViewPath = asNonEmptyString(readOwnValue(values, "viewPath"))
+      const declaredViewPath = localViewPath(asNonEmptyString(readOwnValue(values, "viewPath")))
+      const handoffViewId = isAppBrowserHandoff || isBrowserWorkspaceHandoff ? "browser" : viewId
 
       const viewPath = isBrowserWorkspaceHandoff && actionUrl
-        ? `/browser?browse=${try foreignSync(() => encodeURIComponent(actionUrl))}`
+        ? `/browser?browse=${try foreignSync(() => encodeURIComponent(toWellFormedUnicode(actionUrl)))}`
         : declaredViewPath
       const subview = asNonEmptyString(readOwnValue(values, "subview"))
       const completedActionHandoffId = normalizeCompletedActionHandoffId(
@@ -106,7 +113,7 @@ effect function findViewActionHandoff(
         }
       }
       return {
-        viewId,
+        viewId: handoffViewId,
         ...(viewPath ? { viewPath } : {}),
         ...(subview ? { subview } : {}),
         ...(readOwnValue(values, "completedActionDelivered") === true

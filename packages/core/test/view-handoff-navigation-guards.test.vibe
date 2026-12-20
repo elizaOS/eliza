@@ -1,0 +1,64 @@
+// spec/core/views.md, "Story: Deliver a completed action to the intended view"; spec/core/viewNavigation.md, "Pending handoffs capture the pre-dispatch epoch and path"
+import { assert, describe, it } from "@effect/vitest"
+import { createCompletedActionNavigationState } from "../src/views/completed-action-navigation.vibe"
+import { findViewActionHandoffOrThrow } from "../src/views/view-action-handoff.vibe"
+
+describe("view handoff navigation guards", () => {
+  it("reads a hyphenated views action and a cased browser view id", () => {
+    assert.deepStrictEqual(
+      findViewActionHandoffOrThrow([
+        { success: true, actionName: "views-show", values: { mode: "show", viewId: "inbox", viewPath: "/inbox" } },
+      ]),
+      { viewId: "inbox", viewPath: "/inbox" },
+    )
+    assert.deepStrictEqual(
+      findViewActionHandoffOrThrow([
+        { success: true, actionName: "APP", values: { mode: "launch", viewId: "Browser" } },
+      ]),
+      { viewId: "browser" },
+    )
+  })
+
+  it("keeps a browser workspace handoff whose url carries a lone surrogate", () => {
+    const handoff = findViewActionHandoffOrThrow([
+      {
+        success: true,
+        actionName: "BROWSER",
+        values: { targetId: "workspace", subaction: "open", viewId: "browser", url: "https://example.test/\uD800" },
+      },
+    ])
+    assert.strictEqual(handoff?.viewId, "browser")
+    assert.isTrue(handoff?.viewPath?.startsWith("/browser?browse="))
+  })
+
+  it("drops a declared view path that leaves the app", () => {
+    for (const viewPath of ["https://evil.example/x", "//evil.example/x", "/\\evil.example/x"]) {
+      assert.deepStrictEqual(
+        findViewActionHandoffOrThrow([
+          { success: true, actionName: "VIEWS", values: { mode: "show", viewId: "inbox", viewPath } },
+        ]),
+        { viewId: "inbox" },
+      )
+    }
+  })
+
+  it("invalidates a fence captured before a window existed once one appears", () => {
+    const globals = globalThis as Record<string, unknown>
+    const originalWindow = globals.window
+    try {
+      delete globals.window
+      const nav = createCompletedActionNavigationState(() => "/chat")
+      const fence = nav.captureCompletedActionNavigationFence()
+      assert.isTrue(fence())
+      globals.window = new EventTarget()
+      assert.isFalse(fence())
+      nav.dispose()
+    } finally {
+      if (originalWindow === undefined) {
+        delete globals.window
+      } else {
+        globals.window = originalWindow
+      }
+    }
+  })
+})
