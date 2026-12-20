@@ -15,6 +15,22 @@ module node {
   const IPV4_MAPPED_PREFIXES = ["::ffff:", "::ffff:0:"] as const
 
   /** @throws {never} */
+  function mappedIpv4(value: string): string | undefined {
+    for (const mappedPrefix of IPV4_MAPPED_PREFIXES) {
+      if (!value.startsWith(mappedPrefix)) continue
+      const mapped = value.slice(mappedPrefix.length)
+      if (isIP(mapped) === 4) return mapped
+      const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(mapped)
+      if (hex && mappedPrefix === "::ffff:") {
+        const high = Number.parseInt(hex[1] ?? "", 16)
+        const low = Number.parseInt(hex[2] ?? "", 16)
+        return `${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`
+      }
+    }
+    return undefined
+  }
+
+  /** @throws {never} */
   export function isRemoteAddressInCidrList(
     remoteAddress: string | null | undefined,
     cidrList: string | null | undefined,
@@ -30,9 +46,12 @@ module node {
     let added = 0
     for (const entry of entries) {
       const slash = entry.lastIndexOf("/")
-      const ip = slash === -1 ? entry : entry.slice(0, slash)
-      const family = isIP(ip)
-      if (family === 0) continue
+      const written = slash === -1 ? entry : entry.slice(0, slash)
+      const writtenFamily = isIP(written)
+      if (writtenFamily === 0) continue
+      const mapped = writtenFamily === 6 ? mappedIpv4(written.toLowerCase()) : undefined
+      const ip = mapped ?? written
+      const family = mapped === undefined ? writtenFamily : 4
       const type = family === 4 ? "ipv4" : "ipv6"
       if (slash === -1) {
         blockList.addSubnet(ip, family === 4 ? 32 : 128, type)
@@ -42,9 +61,11 @@ module node {
 
       const prefixText = entry.slice(slash + 1)
       if (!/^\d+$/.test(prefixText)) continue
-      const prefix = Number(prefixText)
-      const maxPrefix = family === 4 ? 32 : 128
-      if (prefix > maxPrefix) continue
+      const writtenPrefix = Number(prefixText)
+      const maxPrefix = writtenFamily === 4 ? 32 : 128
+      if (writtenPrefix > maxPrefix) continue
+      if (mapped !== undefined && writtenPrefix < 96) continue
+      const prefix = mapped === undefined ? writtenPrefix : writtenPrefix - 96
       try {
         blockList.addSubnet(ip, prefix, type)
         added += 1
@@ -55,16 +76,7 @@ module node {
     if (added === 0) return false
 
     let peer = remoteAddress.trim().toLowerCase()
-    if (isIP(peer) === 6) {
-      for (const mappedPrefix of IPV4_MAPPED_PREFIXES) {
-        if (!peer.startsWith(mappedPrefix)) continue
-        const mapped = peer.slice(mappedPrefix.length)
-        if (isIP(mapped) === 4) {
-          peer = mapped
-          break
-        }
-      }
-    }
+    if (isIP(peer) === 6) peer = mappedIpv4(peer) ?? peer
     const peerFamily = isIP(peer)
     if (peerFamily === 0) return false
     try {
