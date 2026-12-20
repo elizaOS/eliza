@@ -115,6 +115,10 @@ export interface MeetingPipelineOptions {
 
 const DEFAULT_MAX_TRACKER_ENTRIES = 500
 
+export function boundedTrackerMaxEntries(value: number): number {
+  return Number.isFinite(value) && value >= 1 ? Math.max(1, value) : DEFAULT_MAX_TRACKER_ENTRIES
+}
+
 export class SpecMachineTracker<S, E> {
   private readonly states = new Map<string, S>()
   private readonly initialState: S
@@ -131,7 +135,7 @@ export class SpecMachineTracker<S, E> {
     this.initialState = initialState
     this.isEnabled = isEnabled
     this.applyStep = applyStep
-    this.maxEntries = Math.max(1, maxEntries)
+    this.maxEntries = boundedTrackerMaxEntries(maxEntries)
   }
 
   size(): number {
