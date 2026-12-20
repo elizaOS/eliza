@@ -62,11 +62,54 @@ function isPngBytes(bytes: Uint8Array): boolean {
   return false
 }
 
+function gifSubBlocksEnd(bytes: Uint8Array, at: number): { end: number, sawData: boolean } | undefined {
+  let sawData = false
+  while (at < bytes.length) {
+    const size = bytes[at]
+    at += 1
+    if (size === 0) return { end: at, sawData }
+    if (at + size > bytes.length) return undefined
+    sawData = true
+    at += size
+  }
+  return undefined
+}
+
 function isGifBytes(bytes: Uint8Array): boolean {
-  return bytes.length >= 14
-    && bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38
-    && ((bytes[4] === 0x37 && bytes[5] === 0x61) || (bytes[4] === 0x39 && bytes[5] === 0x61))
-    && bytes[bytes.length - 1] === 0x3b
+  if (bytes.length < 14
+    || bytes[0] !== 0x47 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x38
+    || !((bytes[4] === 0x37 && bytes[5] === 0x61) || (bytes[4] === 0x39 && bytes[5] === 0x61))) return false
+  const width = bytes[6] + bytes[7] * 0x100
+  const height = bytes[8] + bytes[9] * 0x100
+  if (width === 0 || height === 0) return false
+  let at = 13
+  if ((bytes[10] & 0x80) !== 0) at += 3 * 2 ** ((bytes[10] & 0x07) + 1)
+  let sawImage = false
+  while (at < bytes.length) {
+    const introducer = bytes[at]
+    at += 1
+    if (introducer === 0x3b) return sawImage && at === bytes.length
+    if (introducer === 0x21) {
+      if (at >= bytes.length) return false
+      const blocks = gifSubBlocksEnd(bytes, at + 1)
+      if (!blocks) return false
+      at = blocks.end
+      continue
+    }
+    if (introducer !== 0x2c || at + 9 > bytes.length) return false
+    const imageWidth = bytes[at + 4] + bytes[at + 5] * 0x100
+    const imageHeight = bytes[at + 6] + bytes[at + 7] * 0x100
+    if (imageWidth === 0 || imageHeight === 0) return false
+    const packed = bytes[at + 8]
+    at += 9
+    if ((packed & 0x80) !== 0) at += 3 * 2 ** ((packed & 0x07) + 1)
+    if (at >= bytes.length || bytes[at] < 2 || bytes[at] > 8) return false
+    const blocks = gifSubBlocksEnd(bytes, at + 1)
+    if (!blocks || !blocks.sawData) return false
+    sawImage = true
+    at = blocks.end
+  }
+  return false
 }
 
 function isWebpBytes(bytes: Uint8Array): boolean {
@@ -96,21 +139,129 @@ function isTextBytes(bytes: Uint8Array): boolean {
   }
 }
 
+function isJsonBytes(bytes: Uint8Array): boolean {
+  if (bytes.includes(0)) return false
+  try {
+    JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))
+    return true
+  } catch {
+    return false
+  }
+}
+
+function buildOggCrcTable(): ReadonlyArray<number> {
+  const table: Array<number> = []
+  for (let index = 0; index < 256; index += 1) {
+    let value = index << 24
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = (value & 0x80000000) !== 0 ? (value << 1) ^ 0x04c11db7 : value << 1
+    }
+    table.push(value >>> 0)
+  }
+  return table
+}
+
+const oggCrcTable = buildOggCrcTable()
+
+function oggU32(bytes: Uint8Array, at: number): number {
+  return (bytes[at] + bytes[at + 1] * 0x100 + bytes[at + 2] * 0x10000 + bytes[at + 3] * 0x1000000) >>> 0
+}
+
+function parseOgg(bytes: Uint8Array): { packets: Array<Uint8Array>, packetCount: number } | undefined {
+  let at = 0
+  let pages = 0
+  let serial = 0
+  let expectedSequence = 0
+  let previousWasEos = true
+  let packetOpen = false
+  let packetCount = 0
+  const packets: Array<Uint8Array> = []
+  let chunks: Array<Uint8Array> = []
+  while (at < bytes.length) {
+    if (at + 27 > bytes.length || bytes[at] !== 0x4f || bytes[at + 1] !== 0x67 || bytes[at + 2] !== 0x67 || bytes[at + 3] !== 0x53 || bytes[at + 4] !== 0x00) return undefined
+    const flags = bytes[at + 5]
+    if ((flags & ~0x07) !== 0) return undefined
+    const continued = (flags & 0x01) !== 0
+    const isBos = (flags & 0x02) !== 0
+    const isEos = (flags & 0x04) !== 0
+    const pageSerial = oggU32(bytes, at + 14)
+    const sequence = oggU32(bytes, at + 18)
+    if (continued !== packetOpen) return undefined
+    if (previousWasEos) {
+      if (!isBos || sequence !== 0) return undefined
+      serial = pageSerial
+    } else if (isBos || pageSerial !== serial || sequence !== expectedSequence) return undefined
+    const segments = bytes[at + 26]
+    const dataAt = at + 27 + segments
+    if (dataAt > bytes.length) return undefined
+    let dataBytes = 0
+    for (let index = 0; index < segments; index += 1) dataBytes += bytes[at + 27 + index]
+    const pageEnd = dataAt + dataBytes
+    if (pageEnd > bytes.length) return undefined
+    let crc = 0
+    for (let index = at; index < pageEnd; index += 1) {
+      const byte = index - at >= 22 && index - at < 26 ? 0 : bytes[index]
+      crc = ((crc << 8) ^ oggCrcTable[((crc >>> 24) ^ byte) & 0xff]) >>> 0
+    }
+    if (crc !== oggU32(bytes, at + 22)) return undefined
+    let segmentAt = dataAt
+    for (let index = 0; index < segments; index += 1) {
+      const size = bytes[at + 27 + index]
+      if (packetCount < 3 && size > 0) chunks.push(bytes.slice(segmentAt, segmentAt + size))
+      segmentAt += size
+      if (size < 255) {
+        if (packetCount < 3) {
+          const packet = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0))
+          let offset = 0
+          for (const chunk of chunks) {
+            packet.set(chunk, offset)
+            offset += chunk.length
+          }
+          packets.push(packet)
+        }
+        chunks = []
+        packetCount += 1
+        packetOpen = false
+      } else {
+        packetOpen = true
+      }
+    }
+    if (isEos && packetOpen) return undefined
+    previousWasEos = isEos
+    expectedSequence = sequence + 1
+    pages += 1
+    at = pageEnd
+  }
+  if (pages === 0 || !previousWasEos || packetOpen || packetCount < 2) return undefined
+  return { packets, packetCount }
+}
+
 function isOggBytes(bytes: Uint8Array): boolean {
-  if (bytes.length < 27 || bytes[0] !== 0x4f || bytes[1] !== 0x67 || bytes[2] !== 0x67 || bytes[3] !== 0x53 || bytes[4] !== 0x00) return false
-  const segments = bytes[26]
-  if (segments === 0 || bytes.length < 27 + segments) return false
-  let dataBytes = 0
-  for (let at = 0; at < segments; at += 1) dataBytes += bytes[27 + at]
-  return dataBytes > 0 && bytes.length >= 27 + segments + dataBytes
+  return parseOgg(bytes) !== undefined
 }
 
 function isOpusBytes(bytes: Uint8Array): boolean {
-  if (!isOggBytes(bytes)) return false
-  const packetAt = 27 + bytes[26]
-  if (bytes.length < packetAt + 8) return false
-  const magic = [0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64]
-  return magic.every((byte, at) => bytes[packetAt + at] === byte)
+  const parsed = parseOgg(bytes)
+  if (!parsed || parsed.packetCount < 3) return false
+  const head = parsed.packets[0]
+  const tags = parsed.packets[1]
+  const audio = parsed.packets[2]
+  const headMagic = [0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64]
+  if (head.length !== 19 || head[8] !== 1 || head[9] === 0 || !headMagic.every((byte, at) => head[at] === byte)) return false
+  const tagsMagic = [0x4f, 0x70, 0x75, 0x73, 0x54, 0x61, 0x67, 0x73]
+  if (tags.length < 16 || !tagsMagic.every((byte, at) => tags[at] === byte)) return false
+  let at = 8
+  const vendorLength = oggU32(tags, at)
+  at += 4 + vendorLength
+  if (at + 4 > tags.length) return false
+  const commentCount = oggU32(tags, at)
+  at += 4
+  for (let index = 0; index < commentCount; index += 1) {
+    if (at + 4 > tags.length) return false
+    at += 4 + oggU32(tags, at)
+    if (at > tags.length) return false
+  }
+  return at === tags.length && audio.length > 0
 }
 
 const mp3BitratesKbps: Readonly<Record<string, ReadonlyArray<number>>> = {
@@ -163,16 +314,66 @@ function isMp3Bytes(bytes: Uint8Array): boolean {
   return frames > 0
 }
 
-function isMp4Bytes(bytes: Uint8Array): boolean {
-  if (bytes.length < 16 || bytes[4] !== 0x66 || bytes[5] !== 0x74 || bytes[6] !== 0x79 || bytes[7] !== 0x70) return false
-  const size = bytes[0] * 0x1000000 + bytes[1] * 0x10000 + bytes[2] * 0x100 + bytes[3]
-  if (size === 0) return (bytes.length - 16) % 4 === 0
+function mp4BoxAt(bytes: Uint8Array, at: number, limit: number): { type: string, valueAt: number, end: number } | undefined {
+  if (at + 8 > limit) return undefined
+  const size = bytes[at] * 0x1000000 + bytes[at + 1] * 0x10000 + bytes[at + 2] * 0x100 + bytes[at + 3]
+  let headerSize = 8
+  let boxSize = size
   if (size === 1) {
-    if (bytes.length < 24 || bytes[8] !== 0 || bytes[9] !== 0 || bytes[10] !== 0 || bytes[11] !== 0) return false
-    const largeSize = bytes[12] * 0x1000000 + bytes[13] * 0x10000 + bytes[14] * 0x100 + bytes[15]
-    return largeSize >= 24 && largeSize <= bytes.length && (largeSize - 24) % 4 === 0
+    if (at + 16 > limit || bytes[at + 8] !== 0 || bytes[at + 9] !== 0 || bytes[at + 10] !== 0 || bytes[at + 11] !== 0) return undefined
+    headerSize = 16
+    boxSize = bytes[at + 12] * 0x1000000 + bytes[at + 13] * 0x10000 + bytes[at + 14] * 0x100 + bytes[at + 15]
+  } else if (size === 0) {
+    boxSize = limit - at
   }
-  return size >= 16 && size <= bytes.length && (size - 16) % 4 === 0
+  if (boxSize < headerSize || at + boxSize > limit) return undefined
+  const type = String.fromCharCode(bytes[at + 4], bytes[at + 5], bytes[at + 6], bytes[at + 7])
+  return { type, valueAt: at + headerSize, end: at + boxSize }
+}
+
+function mp4MoovHasAudioTrack(bytes: Uint8Array, at: number, limit: number): boolean {
+  let childAt = at
+  let sawTrack = false
+  while (childAt < limit) {
+    const child = mp4BoxAt(bytes, childAt, limit)
+    if (!child) return false
+    if (child.type === "trak") {
+      let trackAt = child.valueAt
+      let sawMedia = false
+      while (trackAt < child.end) {
+        const trackChild = mp4BoxAt(bytes, trackAt, child.end)
+        if (!trackChild) return false
+        if (trackChild.type === "mdia" && trackChild.end > trackChild.valueAt) sawMedia = true
+        trackAt = trackChild.end
+      }
+      if (sawMedia) sawTrack = true
+    }
+    childAt = child.end
+  }
+  return sawTrack && childAt === limit
+}
+
+function isMp4Bytes(bytes: Uint8Array): boolean {
+  let at = 0
+  let first = true
+  let sawMoov = false
+  let sawMdat = false
+  while (at < bytes.length) {
+    const box = mp4BoxAt(bytes, at, bytes.length)
+    if (!box) return false
+    for (let index = 0; index < 4; index += 1) {
+      if (bytes[at + 4 + index] < 0x20 || bytes[at + 4 + index] > 0x7e) return false
+    }
+    if (first && (box.type !== "ftyp" || box.end - box.valueAt < 8 || (box.end - box.valueAt - 8) % 4 !== 0)) return false
+    if (box.type === "moov") {
+      if (!mp4MoovHasAudioTrack(bytes, box.valueAt, box.end)) return false
+      sawMoov = true
+    }
+    if (box.type === "mdat" && box.end > box.valueAt) sawMdat = true
+    first = false
+    at = box.end
+  }
+  return !first && sawMoov && sawMdat && at === bytes.length
 }
 
 function readEbmlVint(bytes: Uint8Array, at: number, limit: number): { length: number, value: number, unknown: boolean } | undefined {
@@ -195,6 +396,68 @@ function readEbmlElement(bytes: Uint8Array, at: number, limit: number): { id: nu
   return { id, size, valueAt: at + idVint.length + size.length }
 }
 
+function webmBlockIsComplete(bytes: Uint8Array, valueAt: number, size: number): boolean {
+  const track = readEbmlVint(bytes, valueAt, valueAt + size)
+  if (!track || track.unknown || track.value === 0) return false
+  const flagsAt = valueAt + track.length + 2
+  if (flagsAt >= valueAt + size) return false
+  const lacing = (bytes[flagsAt] >> 1) & 0x03
+  return size >= track.length + 4 + (lacing === 0 ? 0 : 1)
+}
+
+function webmTracksHaveAudio(bytes: Uint8Array, at: number, limit: number): boolean {
+  let sawAudio = false
+  while (at < limit) {
+    const entry = readEbmlElement(bytes, at, limit)
+    if (!entry || entry.size.unknown || entry.valueAt + entry.size.value > limit) return false
+    const entryEnd = entry.valueAt + entry.size.value
+    if (entry.id === 0xae) {
+      let childAt = entry.valueAt
+      while (childAt < entryEnd) {
+        const child = readEbmlElement(bytes, childAt, entryEnd)
+        if (!child || child.size.unknown || child.valueAt + child.size.value > entryEnd) return false
+        if (child.id === 0x86 && child.size.value >= 3 && bytes[child.valueAt] === 0x41 && bytes[child.valueAt + 1] === 0x5f) sawAudio = true
+        childAt = child.valueAt + child.size.value
+      }
+      if (childAt !== entryEnd) return false
+    }
+    at = entryEnd
+  }
+  return sawAudio && at === limit
+}
+
+function webmClusterEnd(bytes: Uint8Array, at: number, limit: number, unknownSize: boolean): { end: number, sawBlock: boolean } | undefined {
+  let sawBlock = false
+  while (at < limit) {
+    const child = readEbmlElement(bytes, at, limit)
+    if (!child) return undefined
+    const segmentLevel = [0x114d9b74, 0x1549a966, 0x1654ae6b, 0x1c53bb6b, 0x1941a469, 0x1043a770, 0x1254c367, 0x18538067, 0x1f43b675]
+    if (unknownSize && segmentLevel.includes(child.id)) return { end: at, sawBlock }
+    if (child.size.unknown || child.valueAt + child.size.value > limit) return undefined
+    const childEnd = child.valueAt + child.size.value
+    if (child.id === 0xa3) {
+      if (!webmBlockIsComplete(bytes, child.valueAt, child.size.value)) return undefined
+      sawBlock = true
+    } else if (child.id === 0xa0) {
+      let groupAt = child.valueAt
+      let sawGroupBlock = false
+      while (groupAt < childEnd) {
+        const groupChild = readEbmlElement(bytes, groupAt, childEnd)
+        if (!groupChild || groupChild.size.unknown || groupChild.valueAt + groupChild.size.value > childEnd) return undefined
+        if (groupChild.id === 0xa1) {
+          if (!webmBlockIsComplete(bytes, groupChild.valueAt, groupChild.size.value)) return undefined
+          sawGroupBlock = true
+        }
+        groupAt = groupChild.valueAt + groupChild.size.value
+      }
+      if (!sawGroupBlock || groupAt !== childEnd) return undefined
+      sawBlock = true
+    }
+    at = childEnd
+  }
+  return at === limit ? { end: at, sawBlock } : undefined
+}
+
 function isWebmBytes(bytes: Uint8Array): boolean {
   if (bytes.length < 4 || bytes[0] !== 0x1a || bytes[1] !== 0x45 || bytes[2] !== 0xdf || bytes[3] !== 0xa3) return false
   const headerSize = readEbmlVint(bytes, 4, bytes.length)
@@ -211,19 +474,43 @@ function isWebmBytes(bytes: Uint8Array): boolean {
     }
     at = child.valueAt + child.size.value
   }
-  if (!docTypeIsWebm) return false
+  if (!docTypeIsWebm || at !== headerEnd) return false
   at = headerEnd
   while (at < bytes.length) {
     const element = readEbmlElement(bytes, at, bytes.length)
     if (!element) return false
     if (element.id === 0xec || element.id === 0xbf) {
-      if (element.size.unknown) return false
+      if (element.size.unknown || element.valueAt + element.size.value > bytes.length) return false
       at = element.valueAt + element.size.value
-      if (at > bytes.length) return false
       continue
     }
     if (element.id !== 0x18538067) return false
-    return element.valueAt < bytes.length && (element.size.unknown || (element.size.value > 0 && element.valueAt + element.size.value <= bytes.length))
+    const segmentEnd = element.size.unknown ? bytes.length : element.valueAt + element.size.value
+    if (segmentEnd !== bytes.length || element.valueAt >= segmentEnd) return false
+    let sawAudioTrack = false
+    let sawClusterBlock = false
+    let childAt = element.valueAt
+    while (childAt < segmentEnd) {
+      const child = readEbmlElement(bytes, childAt, segmentEnd)
+      if (!child) return false
+      if (child.id === 0x1f43b675) {
+        const clusterLimit = child.size.unknown ? segmentEnd : child.valueAt + child.size.value
+        if (clusterLimit > segmentEnd || child.valueAt >= clusterLimit) return false
+        const cluster = webmClusterEnd(bytes, child.valueAt, clusterLimit, child.size.unknown)
+        if (!cluster || !cluster.sawBlock) return false
+        sawClusterBlock = true
+        childAt = cluster.end
+        continue
+      }
+      if (child.size.unknown || child.valueAt + child.size.value > segmentEnd) return false
+      const childEnd = child.valueAt + child.size.value
+      if (child.id === 0x1654ae6b) {
+        if (!webmTracksHaveAudio(bytes, child.valueAt, childEnd)) return false
+        sawAudioTrack = true
+      }
+      childAt = childEnd
+    }
+    return sawAudioTrack && sawClusterBlock && childAt === segmentEnd
   }
   return false
 }
@@ -246,8 +533,8 @@ export function validMediaPayloadBytes(mime: TelegramSendMediaMime, bytes: Uint8
     case "image/webp": return isWebpBytes(bytes)
     case "application/pdf": return isPdfBytes(bytes)
     case "text/plain":
-    case "text/csv":
-    case "application/json": return isTextBytes(bytes)
+    case "text/csv": return isTextBytes(bytes)
+    case "application/json": return isJsonBytes(bytes)
     case "audio/ogg": return isOggBytes(bytes)
     case "audio/opus": return isOpusBytes(bytes)
     case "audio/mpeg": return isMp3Bytes(bytes)
