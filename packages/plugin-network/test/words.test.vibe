@@ -1,0 +1,46 @@
+// spec/network/index.md, "A successful Network action requires its own matching receipt"; spec/network/index.md, "Only the authenticated turn may request a state write or relay"
+import { assert, describe, it } from "@effect/vitest"
+import { readNetworkRelayDecision } from "../src/words.vibe"
+
+describe("One reader for Network relay decision words", () => {
+  it("reads a withholding decision however it is written", () => {
+    for (const [value, expected] of [
+      ["hold", "hold"],
+      ["Hold", "hold"],
+      ["HOLD", "hold"],
+      [" hold ", "hold"],
+      ["\"hold\"", "hold"],
+      ["hold.", "hold"],
+      ["ｈｏｌｄ", "hold"],
+      ["block", "block"],
+      ["Block", "block"],
+      ["BLOCK", "block"],
+      [" block ", "block"],
+      ["'block'", "block"],
+      ["block.", "block"],
+      ["blo​ck", "block"],
+      ["none", "none"],
+      ["None", "none"],
+      ["NONE", "none"],
+      [" none ", "none"],
+      ["(none)", "none"],
+    ] as const) {
+      assert.strictEqual(readNetworkRelayDecision(value), expected, value)
+    }
+    // No synonym or plural is widened in and a negated or
+    // unknown decision still names nothing, so the receipt
+    // still fails exactly as before.
+    for (const value of ["held", "blocked", "blocks", "holds", "deny", "not-block", "no-block", "constructor", "", " ", undefined, null, 3]) {
+      assert.strictEqual(readNetworkRelayDecision(value), null, String(value))
+    }
+  })
+
+  it("reads the pass decision exact only", () => {
+    assert.strictEqual(readNetworkRelayDecision("pass"), "pass")
+    // The consent word is never folded: a mangled spelling
+    // still passes nothing, exactly as before.
+    for (const value of ["Pass", "PASS", " pass ", "passed", "pass.", "\"pass\"", "ｐａｓｓ", "not-pass", "", undefined, null]) {
+      assert.strictEqual(readNetworkRelayDecision(value), null, String(value))
+    }
+  })
+})

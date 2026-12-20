@@ -1,0 +1,70 @@
+// spec/network/index.md, "A successful Network action requires its own matching receipt"; spec/network/index.md, "Only the authenticated turn may request a state write or relay"
+//
+// One reader for the words a Network relay receipt decision names.
+// The receipt schema admitted only the exact literals "pass",
+// "hold", "block" and "none", and the relay then matched them
+// exactly -- so a service answer naming "Block" or " hold " failed
+// the whole receipt decode and read only as "could not confirm",
+// losing the sender notice and the held/blocked outcome the
+// service actually decided. The withholding words ("hold",
+// "block", "none") are folded for case, padding, separators,
+// trailing stops, quotes and fullwidth spellings before the table
+// lookup; invisible characters neither hide a word nor invent
+// one. Only a spelling of a word already named reads as that
+// word: no synonym or plural is widened in ("held", "blocked",
+// "blocks" still name nothing) and a negated or unknown word
+// still names nothing, so the receipt still fails exactly as
+// before. Folding a withholding word only ever holds, blocks or
+// reports no relay; it never delivers one.
+//
+// "pass" is the consent word -- the only decision that can file
+// a delivered receipt -- so it is read exact-only through the
+// same reader: a mangled spelling still passes nothing, exactly
+// as before.
+
+export const NETWORK_RELAY_DECISIONS = ["pass", "hold", "block", "none"] as const
+
+export type NetworkRelayDecision = (typeof NETWORK_RELAY_DECISIONS)[number]
+
+export const NETWORK_RELAY_WITHHOLDING_DECISIONS = ["hold", "block", "none"] as const
+
+export type NetworkRelayWithholdingDecision = (typeof NETWORK_RELAY_WITHHOLDING_DECISIONS)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldNetworkWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+function tableOf<T extends string>(words: readonly T[]): ReadonlyMap<string, T> {
+  return new Map(words.map((word) => [foldNetworkWord(word), word] as const))
+}
+
+const withholdingWords = tableOf(NETWORK_RELAY_WITHHOLDING_DECISIONS)
+
+// A relay decision however a withholding word is written; "pass"
+// exact only, and anything else names no decision, so the
+// receipt still fails exactly as before.
+export function readNetworkRelayDecision(value: unknown): NetworkRelayDecision | null {
+  if (value === "pass") return "pass"
+  return withholdingWords.get(foldNetworkWord(value)) ?? null
+}
