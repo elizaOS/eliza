@@ -1,0 +1,13 @@
+// spec/agent/plugins/profile.md, "CALCULATE works out one arithmetic expression for any member and changes nothing"
+import { assert, it } from "@effect/vitest"
+import { calculate } from "../src/plugins/basic-actions.vibe"
+
+it.effect(`CALCULATE reads a comma only as a thousands separator in groups of three (spec/agent/plugins/profile.md, "CALCULATE works out one arithmetic expression for any member and changes nothing")`, effect () => {
+  const grouped = try calculate("1,000,000 * 3")
+  const decimal = try Effect.flip(calculate("1,5"))
+  const ragged = try Effect.flip(calculate("12,34"))
+  try Effect.try(() => assert.deepStrictEqual(
+    [grouped.value, decimal.refusal, ragged.refusal],
+    ["3000000", { kind: "UnexpectedCharacter", position: 2, found: "," }, { kind: "UnexpectedCharacter", position: 3, found: "," }],
+  ))
+})
