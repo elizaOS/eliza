@@ -218,20 +218,53 @@ function elementSignature(element: AppElement): string {
   })
 }
 
+function signatureCounts(elements: readonly AppElement[]): Map<string, number> {
+  const counts = new Map<string, number>()
+  for (const el of elements) {
+    const signature = elementSignature(el)
+    counts.set(signature, (counts.get(signature) ?? 0) + 1)
+  }
+  return counts
+}
+
+function surplusIndexes(elements: readonly AppElement[], covered: Map<string, number>): number[] {
+  const remaining = new Map(covered)
+  const surplus: number[] = []
+  for (const el of elements) {
+    const signature = elementSignature(el)
+    const left = remaining.get(signature) ?? 0
+    if (left > 0) {
+      remaining.set(signature, left - 1)
+    } else {
+      surplus.push(el.element_index)
+    }
+  }
+  return surplus
+}
+
 function computeAppDiff(previous: AppState, nextElements: readonly AppElement[], nextAxText: string): AppStateDiff {
-  const prevSigs = new Set(previous.elements.map(elementSignature))
-  const nextSigs = new Set(nextElements.map(elementSignature))
   return {
-    added: nextElements.filter((el) => !prevSigs.has(elementSignature(el))).map((el) => el.element_index),
+    added: surplusIndexes(nextElements, signatureCounts(previous.elements)),
     changed: nextElements
       .filter((el, idx) => {
         const prior = previous.elements[idx]
         return prior !== undefined && elementSignature(prior) !== elementSignature(el)
       })
       .map((el) => el.element_index),
-    removed: previous.elements.filter((el) => !nextSigs.has(elementSignature(el))).map((el) => el.element_index),
+    removed: surplusIndexes(previous.elements, signatureCounts(nextElements)),
     axTextChanged: previous.axText !== nextAxText,
   }
+}
+
+function redactedAxText(axText: string, elements: readonly AppElement[]): string {
+  let redacted = axText
+  for (const el of elements) {
+    if (!el.secure) continue
+    for (const secret of [el.value, el.label]) {
+      if (secret !== undefined && secret !== "") redacted = redacted.replaceAll(secret, "[REDACTED_SECURE_FIELD]")
+    }
+  }
+  return redacted
 }
 
 export class AppControlCoordinator {
@@ -272,6 +305,7 @@ export class AppControlCoordinator {
   async resolveApp(query: string): Promise<AppDescriptor | undefined> {
     const apps = await this.listApps()
     const needle = query.trim().toLowerCase()
+    if (needle === "") return undefined
     return apps.find((a) =>
       a.appId.toLowerCase() === needle
       || a.name.toLowerCase() === needle
@@ -293,17 +327,19 @@ export class AppControlCoordinator {
       ...(el.secure ? { value: undefined } : {}),
     }))
     const stateId = nextUniqueId("appstate")
+    const axText = redactedAxText(captured.axText, captured.elements)
     const diff = !options.disableDiff && previous
-      ? computeAppDiff(previous, sanitizedElements, captured.axText)
+      ? computeAppDiff(previous, sanitizedElements, axText)
       : undefined
     const state: AppState = {
       stateId,
       app,
       capturedAt: new Date().toISOString(),
       elements: sanitizedElements,
-      axText: captured.axText,
+      axText,
       ...(diff ? { diff } : {}),
     }
+    if (previous !== undefined) this.statesById.delete(previous.stateId)
     this.statesByApp.set(app.appId, state)
     this.statesById.set(stateId, state)
     return state
