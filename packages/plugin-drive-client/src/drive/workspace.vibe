@@ -343,18 +343,33 @@ function extractDocBodyElements(elements: unknown, chunks: string[]): void {
         chunks.push(`${rowChunks.join("\t")}\n`)
       }
     }
+    const contents = asRecord(item.tableOfContents)
+    if (contents !== null) extractDocBodyElements(contents.content, chunks)
+  }
+}
+
+function collectDocTabs(tabs: readonly Readonly<Record<string, unknown>>[], seen: Set<object>, collected: Readonly<Record<string, unknown>>[]): void {
+  for (const tab of tabs) {
+    if (seen.has(tab)) continue
+    seen.add(tab)
+    collected.push(tab)
+    if (Array.isArray(tab.childTabs)) {
+      collectDocTabs(tab.childTabs.flatMap((child) => { const record = asRecord(child); return record === null ? [] : [record] }), seen, collected)
+    }
   }
 }
 
 export function extractDocPlainText(doc: DriveDocDocument): string {
   const chunks: string[] = []
-  if (doc.tabs.length > 0) {
-    for (const tab of doc.tabs) {
+  const tabs: Readonly<Record<string, unknown>>[] = []
+  collectDocTabs(doc.tabs, new Set<object>(), tabs)
+  if (tabs.length > 0) {
+    for (const tab of tabs) {
       const props = asRecord(tab.tabProperties)
       const title = typeof props?.title === "string" ? props.title : ""
       const docTab = asRecord(tab.documentTab)
       const body = asRecord(docTab?.body)
-      if (title !== "" && doc.tabs.length > 1) chunks.push(`# ${title}\n`)
+      if (title !== "" && tabs.length > 1) chunks.push(`# ${title}\n`)
       extractDocBodyElements(body?.content, chunks)
     }
   } else {
@@ -364,9 +379,10 @@ export function extractDocPlainText(doc: DriveDocDocument): string {
 }
 
 export function formatSheetValuesAsText(valueRange: DriveSheetValueRange): string {
-  const lines: string[] = [`Range: ${valueRange.range}`]
+  const escapeCell = (cell: string) => cell.replaceAll("\\", "\\\\").replaceAll("\t", "\\t").replaceAll("\r", "\\r").replaceAll("\n", "\\n")
+  const lines: string[] = [`Range: ${valueRange.range.replace(/[\r\n\t]+/g, " ")}`]
   for (const row of valueRange.values) {
-    lines.push(row.map((cell) => (cell === null ? "" : String(cell))).join("\t"))
+    lines.push(row.map((cell) => (cell === null ? "" : typeof cell === "string" ? escapeCell(cell) : String(cell))).join("\t"))
   }
   return lines.join("\n")
 }
@@ -384,6 +400,11 @@ function extractTextFromElements(elements: unknown): string {
         const run = asRecord(asRecord(rawTe)?.textRun)
         if (run !== null && typeof run.content === "string") parts.push(run.content)
       }
+    }
+    const group = asRecord(element.elementGroup)
+    if (group !== null && Array.isArray(group.children)) {
+      const grouped = extractTextFromElements(group.children)
+      if (grouped !== "") parts.push(grouped)
     }
     const table = asRecord(element.table)
     if (table !== null && Array.isArray(table.tableRows)) {
