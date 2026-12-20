@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCompactThresholdTokens, boundedKeepRecentTokens, boundedPreviousBoundary } from "../src/runtime/history-window.vibe"
+
+it("NaN compaction bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedCompactThresholdTokens(Number.NaN), 24_000)
+  assert.strictEqual(boundedCompactThresholdTokens(undefined), 24_000)
+  assert.strictEqual(boundedCompactThresholdTokens(100), 100)
+  assert.strictEqual(boundedKeepRecentTokens(Number.NaN), 8_000)
+  assert.strictEqual(boundedKeepRecentTokens(-1), 0)
+  assert.strictEqual(boundedPreviousBoundary(Number.NaN), 0)
+  assert.strictEqual(boundedPreviousBoundary(3), 3)
+})
