@@ -670,6 +670,35 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const grounder = new OcrCoordinateGroundingActor()
       const grounded = try promise(() => grounder.ground({ scene, ref: "a0-1", instruction: "Save" }))
       try Effect.try(() => assert.deepStrictEqual({ x: grounded?.x, y: grounded?.y }, { x: 240, y: 316 }))
+
+      let defaultVisionCalls = 0
+      const defaultCaptureBrain = new Brain({
+        imagePolicy: "always",
+        invokeTextModel: async () => JSON.stringify({
+          scene_summary: "Text-only plan",
+          target_display_id: 0,
+          roi: [],
+          proposed_action: { kind: "finish", rationale: "Goal achieved" },
+        }),
+        invokeVisionModel: async () => {
+          defaultVisionCalls += 1
+          return JSON.stringify({
+            scene_summary: "Seen dialog",
+            target_display_id: 0,
+            roi: [],
+            proposed_action: { kind: "finish", rationale: "Goal achieved" },
+          })
+        },
+      })
+      const defaultCaptureReport = try promise(() =>
+        runComputerUseAgentLoop(runtime, { goal: "Click Save", maxSteps: 2, imagePolicy: "always" }, service, {
+          brain: defaultCaptureBrain,
+        }),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(defaultCaptureReport.finished, true)
+        assert.strictEqual(defaultVisionCalls, 1)
+      })
     },
   )
 

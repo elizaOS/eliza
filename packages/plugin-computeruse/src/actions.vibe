@@ -645,6 +645,25 @@ function serviceAsComputerInterface(service: ComputerUseService, signal?: AbortS
   }
 }
 
+async function defaultAgentCaptures(service: ComputerUseService): Promise<readonly DisplayCapture[]> {
+  try {
+    const displays = service.getDisplays()
+    const primary = displays.find((display) => display.primary) ?? displays[0]
+    const capture = await service.captureScreen()
+    const dimensions = service.getScreenDimensions()
+    return [{
+      displayId: primary?.id ?? 0,
+      width: dimensions.width,
+      height: dimensions.height,
+      scaleFactor: primary?.scaleFactor ?? 1,
+      pngBase64: capture.pngBase64,
+      capturedAt: Date.now(),
+    }]
+  } catch {
+    return []
+  }
+}
+
 export async function runComputerUseAgentLoop(
   runtime: IAgentRuntime,
   params: ComputerUseAgentParams,
@@ -701,7 +720,7 @@ export async function runComputerUseAgentLoop(
     const scene = observed.value
     let captures: readonly DisplayCapture[] = deps.captureAll
       ? await deps.captureAll()
-      : []
+      : await defaultAgentCaptures(service)
     for (const mw of middlewares) {
       if (mw.onCaptures) captures = mw.onCaptures(captures, step)
     }
