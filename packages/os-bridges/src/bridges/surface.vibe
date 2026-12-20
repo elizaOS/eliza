@@ -1,6 +1,9 @@
 // spec/os/browser/surface/lifecycle.md, "A command applies only with the owner's current session and epoch, and reconciling an owner destroys every surface it does not list"; spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm"; spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"; spec/os/browser/surface/lifecycle.md, "Each time the keyboard opens or closes it is reported once, with its height in host pixels"; spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
 import { nativeReply, settled } from "./bridge.vibe"
 import type { BrowserDockState, ElizaSurfaceManagerPlugin, KeyboardChangedEvent, NavigationChangedEvent, SurfaceClosedEvent, SurfaceCrashedEvent, SurfaceOwnerOptions, SurfaceState, SurfaceStateList } from "./definitions/surface.ts"
+import { readSurfaceReply } from "./surface-words.vibe"
+
+export * from "./surface-words.vibe"
 
 export type * from "./definitions/surface.ts"
 
@@ -142,7 +145,7 @@ function sameRealm(realm: SurfaceOwnerOptions, event: SurfaceOwnerOptions): bool
 
 function heard<A>(shape: Schema.Codec<A>, deliver: (value: A) => void): (raw: unknown) => void {
   return (raw) => {
-    const decoded = Schema.decodeUnknownOption(shape)(raw)
+    const decoded = Schema.decodeUnknownOption(shape)(readSurfaceReply(raw))
     if (Option.isSome(decoded)) deliver(decoded.value)
   }
 }
@@ -153,11 +156,11 @@ async function listening(handles: Promise<SurfaceListeners>[]): Promise<SurfaceL
 }
 
 export function surfaceState(realm: SurfaceOwnerOptions, id: string, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceState> {
-  return settled(nativeReply(PLUGIN, "getSurfaceState", State, () => plugin.getSurfaceState({ ...realm, id })))
+  return settled(nativeReply(PLUGIN, "getSurfaceState", State, () => plugin.getSurfaceState({ ...realm, id }).then(readSurfaceReply)))
 }
 
 export function surfaceStates(realm: SurfaceOwnerOptions, plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<SurfaceStateList> {
-  return settled(nativeReply(PLUGIN, "listSurfaceStates", StateList, () => plugin.listSurfaceStates(realm)))
+  return settled(nativeReply(PLUGIN, "listSurfaceStates", StateList, () => plugin.listSurfaceStates(realm).then(readSurfaceReply)))
 }
 
 export function dockState(plugin: ElizaSurfaceManagerPlugin = surfacePlugin()): Promise<BrowserDockState> {
