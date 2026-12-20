@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPulseChunkSamples, boundedSpeakerVoteThreshold } from "../src/platforms.vibe"
+
+it("NaN chunk/vote bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedPulseChunkSamples(Number.NaN), 4096)
+  assert.strictEqual(boundedPulseChunkSamples(undefined), 4096)
+  assert.strictEqual(boundedPulseChunkSamples(0), 1)
+  assert.strictEqual(boundedSpeakerVoteThreshold(Number.NaN), 2)
+  assert.strictEqual(boundedSpeakerVoteThreshold(0), 1)
+  assert.strictEqual(boundedSpeakerVoteThreshold(3), 3)
+})

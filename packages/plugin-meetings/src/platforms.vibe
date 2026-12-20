@@ -1532,6 +1532,14 @@ export interface PulsePcmCaptureOptions {
 
 const MAX_PULSE_PENDING_BYTES = 2 * 1024 * 1024
 
+export function boundedPulseChunkSamples(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.floor(value)) : 4096
+}
+
+export function boundedSpeakerVoteThreshold(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, value) : 2
+}
+
 export class PulsePcmCapture {
   private readonly device: string
   private readonly chunkBytes: number
@@ -1544,7 +1552,7 @@ export class PulsePcmCapture {
 
   constructor(options: PulsePcmCaptureOptions) {
     this.device = options.device
-    const samples = Math.max(1, Math.floor(options.chunkSamples ?? 4096))
+    const samples = boundedPulseChunkSamples(options.chunkSamples)
     this.chunkBytes = samples * 2
     this.onChunk = options.onChunk
     this.spawnFn = options.spawn ?? ((command, args) => spawnNativeProcess(command, args))
@@ -1637,7 +1645,7 @@ export class ZoomSpeakerAttributor {
 
   constructor(options: ZoomSpeakerAttributorOptions) {
     this.sink = options.sink
-    this.voteThreshold = Math.max(1, options.voteThreshold ?? 2)
+    this.voteThreshold = boundedSpeakerVoteThreshold(options.voteThreshold)
   }
 
   get currentKey(): string {
