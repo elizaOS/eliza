@@ -1,0 +1,75 @@
+// spec/core/batchQueue.md, "Story: Dispose the queue and optionally flush urgent work"
+import { assert, it } from "@effect/vitest"
+import { BatchQueue } from "../src/utils/batch-queue.vibe"
+
+it("a second dispose joins the in-flight disposal instead of removing the task before the urgent flush finishes (spec/core/batchQueue.md, \"Story: Dispose the queue and optionally flush urgent work\")", async () => {
+  const processed: string[] = []
+  const observed: string[] = []
+  let releaseFirst: () => void = () => {}
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve
+  })
+  const queue = new BatchQueue<{ id: string; priority: "high" | "normal" }>({
+    name: "dispose-concurrent",
+    batchSize: 10,
+    drainIntervalMs: 1000,
+    getPriority: (item) => item.priority,
+    process: async (item) => {
+      if (item.id === "first") await firstGate
+      processed.push(item.id)
+    },
+    onDrainBatchOutcomes: (outcomes) => {
+      observed.push(outcomes.map((outcome) => outcome.item.id).join(","))
+    },
+  })
+  queue.enqueue({ id: "first", priority: "high" })
+  queue.enqueue({ id: "second", priority: "high" })
+  queue.enqueue({ id: "later", priority: "normal" })
+
+  const runtime = { reportError: () => {} } as never
+  let firstSettled = false
+  let secondSettled = false
+  const first = queue.dispose(runtime).then(() => {
+    firstSettled = true
+  })
+  const second = queue.dispose(runtime).then(() => {
+    secondSettled = true
+  })
+  await new Promise((resolve) => setTimeout(resolve, 25))
+
+  // Neither disposal may complete, and the queue must not be cleared,
+  // while the serial urgent flush is still running.
+  assert.strictEqual(firstSettled, false)
+  assert.strictEqual(secondSettled, false)
+  assert.deepStrictEqual(processed, [])
+  assert.strictEqual(queue.size, 1)
+
+  releaseFirst()
+  await Promise.all([first, second])
+
+  assert.deepStrictEqual(processed, ["first", "second"])
+  assert.deepStrictEqual(observed, ["first,second"])
+  assert.strictEqual(queue.size, 0)
+  assert.strictEqual(queue.enqueue({ id: "after", priority: "high" }), false)
+})
+
+it("disposing an already disposed batch queue is a no-op (spec/core/batchQueue.md, \"Story: Dispose the queue and optionally flush urgent work\")", async () => {
+  const processed: string[] = []
+  const queue = new BatchQueue<{ id: string; priority: "high" | "normal" }>({
+    name: "dispose-twice",
+    batchSize: 10,
+    drainIntervalMs: 1000,
+    getPriority: (item) => item.priority,
+    process: async (item) => {
+      processed.push(item.id)
+    },
+  })
+  queue.enqueue({ id: "urgent", priority: "high" })
+
+  const runtime = { reportError: () => {} } as never
+  await queue.dispose(runtime)
+  await queue.dispose(runtime)
+
+  assert.deepStrictEqual(processed, ["urgent"])
+  assert.strictEqual(queue.size, 0)
+})
