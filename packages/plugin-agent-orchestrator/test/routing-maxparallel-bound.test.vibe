@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLanePlanMaxParallel } from "../src/routing.vibe"
+
+it("a NaN lane-plan maxParallel falls back to the default", () => {
+  assert.strictEqual(boundedLanePlanMaxParallel(Number.NaN), 3)
+  assert.strictEqual(boundedLanePlanMaxParallel(Number.POSITIVE_INFINITY), 3)
+  assert.strictEqual(boundedLanePlanMaxParallel(undefined), 3)
+  assert.strictEqual(boundedLanePlanMaxParallel(99), 8)
+  assert.strictEqual(boundedLanePlanMaxParallel(0), 1)
+  assert.strictEqual(boundedLanePlanMaxParallel(2), 2)
+})
