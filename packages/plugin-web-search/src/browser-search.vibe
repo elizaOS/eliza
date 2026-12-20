@@ -423,7 +423,12 @@ effect function searchAuthorizedBrowserOnMachine(
           { targetId, tabId, observedUrl: main.url },
         )
       }
-      if (pageFrames.every((frame) => frame.readyState === "complete")) break
+      if (
+        pageFrames.every((frame) => frame.readyState === "complete") ||
+        (main.readyState === "complete" && extractResultLinks(main).length > 0)
+      ) {
+        break
+      }
       if ((try Clock.currentTimeMillis) >= deadline) {
         throw makeUnavailable(
           "The browser search page did not finish loading. No fallback search was sent.",
@@ -451,7 +456,10 @@ effect function searchAuthorizedBrowserOnMachine(
     }) catch effect () => {
       throw makeUnavailable("The browser search completion transition was refused.", { targetId, tabId })
     }
-    const text = pageFrames.map((frame) => frame.text).join("\n\n")
+    const text = pageFrames
+      .filter((frame) => frame.readyState === "complete")
+      .map((frame) => frame.text)
+      .join("\n\n")
     const selected = options?.limit === undefined ? links : links.slice(0, options.limit)
     return {
       query: normalizedQuery,
