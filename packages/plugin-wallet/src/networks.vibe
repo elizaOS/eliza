@@ -1,6 +1,7 @@
 // spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"; spec/wallet/index.md, "An approval and fresh quote belong to the same operation"; spec/wallet/index.md, "The payment must fit each budget before it spends"
 import type { WalletFamilyName } from "@elizaos/plugin-wallet-client"
 import { validAtomicAmount, type WalletFamily } from "../gen/wallet.effect.vibe"
+import { readNetworkWords, readWalletFamily, walletFamilyName } from "./network-words.vibe"
 
 export interface SpendCaps {
   readonly globalRequest: string
@@ -28,26 +29,10 @@ export interface NetworkPlan {
 
 export type Setting = (key: string) => string
 
-const evmLabels: Record<string, string> = { "1": "Ethereum", "11155111": "Sepolia", "1337": "Local chain", "31337": "Local chain" }
-const solanaLabels: Record<string, string> = {
-  "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d": "Solana",
-  "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG": "Solana Devnet",
-  "4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY": "Solana Testnet",
-}
-const listedTokens: Record<string, readonly string[]> = {
-  "1": [
-    "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-    "0xdAC17F958D2ee523a2206206994597C13D831ec7",
-    "0x6B175474E89094C44Da98b954EedeAC495271d0F",
-    "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
-    "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
-  ],
-}
-
 export const familyNames: Record<WalletFamily, WalletFamilyName> = { EvmWallet: "evm", SolanaWallet: "solana" }
 
 export function familyOf(name: string): WalletFamily | undefined {
-  return name === "evm" ? "EvmWallet" : name === "solana" ? "SolanaWallet" : undefined
+  return readWalletFamily(name)
 }
 
 function listed(text: string): string[] {
@@ -91,15 +76,16 @@ export function networkPlan(setting: Setting, family: WalletFamily): NetworkPlan
   const chainId = setting(`${prefix}_CHAIN_ID`)
   if (rpc === "" || chainId === "") return undefined
   const feeCap = setting(`${prefix}_MAX_FEE_ATOMIC`)
+  const words = readNetworkWords(family, chainId)
   return {
     family,
-    name: familyNames[family],
+    name: walletFamilyName(family),
     chainId,
     rpc,
-    label: (evm ? evmLabels[chainId] : solanaLabels[chainId]) ?? (evm ? `Chain ${chainId}` : "Solana cluster"),
+    label: words.label,
     nativeSymbol: evm ? "ETH" : "SOL",
     nativeDecimals: evm ? 18 : 9,
-    tokens: evm ? [...(listedTokens[chainId] ?? []), ...listed(setting("WALLET_EVM_TOKENS"))] : [],
+    tokens: evm ? [...words.listedTokens, ...listed(setting("WALLET_EVM_TOKENS"))] : [],
     feeCap: feeCap === "" ? (evm ? "20000000000000000" : "1000000") : feeCap,
   }
 }
