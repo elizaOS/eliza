@@ -1,0 +1,149 @@
+// spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay"; spec/nativeSettings/index.md, "A setting write is admitted by its current capability and valid level"
+import { assert, it } from "@effect/vitest"
+import type { SystemHostPlugin, SystemPlugin } from "@elizaos/os-bridges"
+import {
+  DeviceSettingRefused,
+  applyBrightness,
+  applyVolume,
+  openProtectedSettings,
+  readSettingsWord,
+  systemClient,
+  type ProtectedSettingsTarget,
+  type SystemVolumeStream,
+} from "../src/index.vibe"
+
+it.effect('One reader for the target, reading, outcome and stream words settings carry (spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay")', effect () => {
+  for (const [written, word] of [
+    ["Accounts", "accounts"],
+    ["WiFi", "wifi"],
+    ["BLUETOOTH", "bluetooth"],
+    ["Mobile", "mobile"],
+    ["AIRPLANE", "airplane"],
+    ["Location", "location"],
+    ["DISPLAY", "display"],
+    ["Sound", "sound"],
+    ["Battery", "battery"],
+    ["ABOUT", "about"],
+    ["Developer", "developer"],
+    ["NOTIFICATIONS", "notifications"],
+    ["Privacy", "privacy"],
+    ["DefaultApps", "default-apps"],
+    ["default_apps", "default-apps"],
+    ["DND", "dnd"],
+    ["WriteSettings", "write-settings"],
+    ["write settings", "write-settings"],
+    ["Home", "home"],
+    ["Reported", "reported"],
+    ["UNKNOWN", "unknown"],
+    ["Failed", "failed"],
+    ["NotAllowed", "not-allowed"],
+    ["not_allowed", "not-allowed"],
+    ["opened", "Opened"],
+    ["OPENED", "Opened"],
+    ["Music", "music"],
+    ["RING", "ring"],
+    ["Alarm", "alarm"],
+    ["Notification", "notification"],
+    ["System", "system"],
+    ["VoiceCall", "voiceCall"],
+    ["voice-call", "voiceCall"],
+    [" voiceCall ", "voiceCall"],
+  ] as const) {
+    assert.strictEqual(readSettingsWord(written), word, written)
+  }
+  for (const word of ["accounts", "wifi", "display", "sound", "default-apps", "write-settings", "home", "reported", "unknown", "failed", "not-allowed", "Opened", "music", "notification", "notifications", "voiceCall", "allowed", "open", "write", "settings", "sideways", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readSettingsWord(word), word, word)
+  }
+  assert.strictEqual(readSettingsWord(undefined), "")
+  assert.strictEqual(readSettingsWord(503), "")
+  assert.strictEqual(readSettingsWord(null), "")
+
+  const calls = { openSettings: 0, openWriteSettings: 0, openDisplaySettings: 0, openSoundSettings: 0, pages: [] as string[], streams: [] as string[] }
+  const noop = async () => undefined
+  const plugin: SystemPlugin & SystemHostPlugin = {
+    listLauncherApps: async () => ({ apps: [] }),
+    launchApp: noop,
+    addListener: async () => ({ remove: noop }),
+    resolveDefaultApp: async () => ({ role: "dial", available: false }),
+    openDefaultApp: noop,
+    getStatus: async () => ({ packageName: "ai.eliza.app", roles: [] }),
+    requestRole: async ({ role }) => ({ role, held: false, resultCode: 0 }),
+    openSettings: async () => { calls.openSettings += 1 },
+    openNetworkSettings: noop,
+    getDeviceSettings: async () => ({
+      brightness: 0.5,
+      brightnessMode: "manual",
+      canWriteSettings: true,
+      volumes: [
+        { stream: "music", current: 7, max: 15 },
+        { stream: "voiceCall", current: 3, max: 5 },
+      ],
+    }),
+    setScreenBrightness: async ({ brightness }) => ({
+      brightness,
+      brightnessMode: "manual",
+      canWriteSettings: true,
+      volumes: [],
+    }),
+    setVolume: async ({ stream, volume }) => {
+      calls.streams.push(stream)
+      return { stream, current: volume, max: stream === "music" ? 15 : 5 }
+    },
+    setFlashlight: async ({ enabled }) => ({ available: true, enabled }),
+    openWriteSettings: async () => { calls.openWriteSettings += 1 },
+    openDisplaySettings: async () => { calls.openDisplaySettings += 1 },
+    openSoundSettings: async () => { calls.openSoundSettings += 1 },
+    getSystemFacts: async () => ({}),
+    openSettingsPage: async ({ page }) => {
+      calls.pages.push(page)
+      return { status: "opened", page, specific: true }
+    },
+    openNotificationShade: async () => ({ status: "opened" }),
+    getBuildInfo: async () => ({ launcher: true, version: "4.0.0" }),
+    getLaunchInfo: async () => ({ assistant: false }),
+    getLocaleInfo: async () => ({ locale: "en-US", hour24: false }),
+    openAppInfo: noop,
+    openClock: async ({ action }) => ({ action, status: "opened", message: "Opened" }),
+    crashLog: async () => ({ entries: [], exitHistory: false }),
+    recordRendererFailure: noop,
+    clearCrashLog: noop,
+  }
+  const client = systemClient(plugin)
+  const target = (word: string) => word as unknown as ProtectedSettingsTarget
+  const stream = (word: string) => word as unknown as SystemVolumeStream
+
+  const writeHandoff = try openProtectedSettings(target("WriteSettings"), client)
+  const displayHandoff = try openProtectedSettings(target("DISPLAY"), client)
+  const soundHandoff = try openProtectedSettings(target("Sound"), client)
+  const homeHandoff = try openProtectedSettings(target("Home"), client)
+  const wifiHandoff = try openProtectedSettings(target("WiFi"), client)
+  const appsHandoff = try openProtectedSettings(target("DefaultApps"), client)
+  const unknownHandoff = try openProtectedSettings(target("sideways"), client)
+  const brightnessApplied = try applyBrightness(128, client)
+  const musicApplied = try applyVolume(stream("Music"), 10, client)
+  const voiceApplied = try applyVolume(stream("voice-call"), 4, client)
+  const unknownStream = applyVolume(stream("sideways"), 3, client) catch (error) =>
+    error instanceof DeviceSettingRefused ? error.requestedLevel : -999
+
+  try Effect.try(() => {
+    assert.strictEqual(writeHandoff.outcome, "SettingsOpened")
+    assert.strictEqual(displayHandoff.outcome, "SettingsOpened")
+    assert.strictEqual(soundHandoff.outcome, "SettingsOpened")
+    assert.strictEqual(homeHandoff.outcome, "SettingsOpened")
+    assert.strictEqual(wifiHandoff.outcome, "SettingsOpened")
+    assert.strictEqual(appsHandoff.outcome, "SettingsOpened")
+    assert.strictEqual(unknownHandoff.outcome, "SettingsOpened")
+    assert.strictEqual(brightnessApplied, "SettingApplied")
+    assert.strictEqual(musicApplied, "SettingApplied")
+    assert.strictEqual(voiceApplied, "SettingApplied")
+    assert.strictEqual(unknownStream, 3)
+    assert.deepStrictEqual(calls, {
+      openSettings: 1,
+      openWriteSettings: 1,
+      openDisplaySettings: 1,
+      openSoundSettings: 1,
+      pages: ["wifi", "default-apps", "sideways"],
+      streams: ["music", "voiceCall"],
+    })
+  })
+})
