@@ -4,6 +4,7 @@ import { AppBlocker, applyAppBlock, type AppBlockerPlugin } from "@elizaos/capac
 import { WebsiteBlocker, applyWebsiteBlock, type WebsiteBlockerPlugin } from "@elizaos/capacitor-websiteblocker"
 import type { Sender } from "../gen/_machine.ts"
 import * as From from "./senders.auth.vibe"
+import { readBlockerWord } from "./blocker-words.vibe"
 
 export error FocusBackendFailed { operation: "apply" | "read" | "clear"; reason: string }
 export error FocusIdentityMissing
@@ -22,7 +23,7 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
       if (remainingMs <= 0) return false
       const durationMinutes = Math.ceil(remainingMs / 60_000)
       const failure = () => new FocusBackendFailed({ operation: "apply", reason: "device refused focus selection" })
-      const result = block.blockKind === "ApplicationBlock"
+      const result = readBlockerWord(block.blockKind) === "ApplicationBlock"
         ? applyAppBlock({ packageNames: [...block.targets], durationMinutes }, app) catch effect () => { throw failure() }
         : applyWebsiteBlock({ domains: block.targets, durationMinutes }, website) catch effect () => { throw failure() }
       return result.success
@@ -36,7 +37,7 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
       if (!current.active) return true
       if (!matchesTargets(current.targets, block.targets)) return false
       const result = try tryPromise({
-        try: () => block.blockKind === "ApplicationBlock" ? app.unblockApps() : website.stopBlock(),
+        try: () => readBlockerWord(block.blockKind) === "ApplicationBlock" ? app.unblockApps() : website.stopBlock(),
         catch: () => new FocusBackendFailed({ operation: "clear", reason: "device refused to clear focus" }),
       })
       return result.success
@@ -61,7 +62,7 @@ function canonicalWebsiteDomain(target: string): string {
 }
 
 function requestedTargets(blockKind: BlockKind, targets: readonly string[]): readonly string[] {
-  return [...new Set(targets.map((target) => blockKind === "WebsiteBlock" ? canonicalWebsiteDomain(target) : target.trim()).filter((target) => target !== ""))]
+  return [...new Set(targets.map((target) => readBlockerWord(blockKind) === "WebsiteBlock" ? canonicalWebsiteDomain(target) : target.trim()).filter((target) => target !== ""))]
 }
 
 function asInstalled(requested: readonly string[], installedIds: readonly string[]): readonly string[] {
@@ -70,7 +71,7 @@ function asInstalled(requested: readonly string[], installedIds: readonly string
 }
 
 effect function installedTargets(backend: FocusBackend.Shape, blockKind: BlockKind, requested: readonly string[]) {
-  if (blockKind !== "ApplicationBlock" || requested.length === 0) return requested
+  if (readBlockerWord(blockKind) !== "ApplicationBlock" || requested.length === 0) return requested
   const installedIds: readonly string[] = backend.installedApps() catch () => []
   return asInstalled(requested, installedIds)
 }
@@ -83,7 +84,7 @@ function matchesTargets(seen: readonly string[], expected: readonly string[]): b
 effect function nativeFocusStatus(kind: BlockKind, app: AppBlockerPlugin, website: WebsiteBlockerPlugin) {
   return try tryPromise({
     try: async () => {
-      if (kind === "ApplicationBlock") {
+      if (readBlockerWord(kind) === "ApplicationBlock") {
         const status = await app.getStatus()
         return { active: status.active, targets: status.blockedPackageNames }
       }
@@ -103,17 +104,18 @@ export interface FocusRequest {
 }
 
 export effect function enableFocus(request: FocusRequest) {
-  const key = try blockKey(request.ownerId, request.blockKind)
+  const blockKind = readBlockerWord(request.blockKind) as BlockKind
+  const key = try blockKey(request.ownerId, blockKind)
   const now = try Clock.currentTimeMillis
   const backend = try FocusBackend
-  const requested = requestedTargets(request.blockKind, request.targets)
-  const targets = try installedTargets(backend, request.blockKind, requested)
+  const requested = requestedTargets(blockKind, request.targets)
+  const targets = try installedTargets(backend, blockKind, requested)
   provide stored(key) {
     const gate = try Machine
     const block = try gate.receive({
       type: "requestBlock",
       ownerId: request.ownerId,
-      blockKind: request.blockKind,
+      blockKind,
       targets: [...targets],
       now,
       deadline: request.deadline,
@@ -123,17 +125,18 @@ export effect function enableFocus(request: FocusRequest) {
   }
 }
 
-export effect function reconcileFocus(ownerId: string, blockKind: BlockKind) {
+export effect function reconcileFocus(ownerId: string, writtenKind: BlockKind) {
+  const blockKind = readBlockerWord(writtenKind) as BlockKind
   const key = try blockKey(ownerId, blockKind)
   const backend = try FocusBackend
   provide stored(key) {
     const gate = try Machine
     const block = try gate.get()
-    if (block.phase === "ApplyingBlock") {
+    if (readBlockerWord(block.phase) === "ApplyingBlock") {
       const applied = try backend.read(block)
       return try gate.send({ type: "observeApplied", generation: block.generation, applied }, From.device)
     }
-    if (block.phase === "ClearingBlock") {
+    if (readBlockerWord(block.phase) === "ClearingBlock") {
       const stillBlocked = try backend.read(block)
       return try gate.send({ type: "observeCleared", generation: block.generation, cleared: !stillBlocked }, From.device)
     }
@@ -141,7 +144,8 @@ export effect function reconcileFocus(ownerId: string, blockKind: BlockKind) {
   }
 }
 
-export effect function clearFocus(ownerId: Sender<string>, blockKind: BlockKind, generation: number, expired: boolean) {
+export effect function clearFocus(ownerId: Sender<string>, writtenKind: BlockKind, generation: number, expired: boolean) {
+  const blockKind = readBlockerWord(writtenKind) as BlockKind
   const key = try blockKey(ownerId, blockKind)
   const now = try Clock.currentTimeMillis
   const backend = try FocusBackend
@@ -154,6 +158,7 @@ export effect function clearFocus(ownerId: Sender<string>, blockKind: BlockKind,
 }
 
 effect function blockKey(ownerId: string, blockKind: BlockKind) {
-  if (ownerId === "" || ownerId === "device" || ownerId === "scheduler") throw new FocusIdentityMissing()
-  return "focus:" + blockKind + ":" + ownerId
+  const ownerWord = readBlockerWord(ownerId)
+  if (ownerWord === "" || ownerWord === "device" || ownerWord === "scheduler") throw new FocusIdentityMissing()
+  return "focus:" + readBlockerWord(blockKind) + ":" + ownerId
 }
