@@ -1,17 +1,19 @@
 // spec/core/settingsKeys.md, "Recognized ciphertext fails explicitly when authentication or decryption fails"; spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { failingAs, Foreign, thrown } from "@elizaos/core"
+import { CRYPTO_CIPHER_WORDS, CRYPTO_HASH_WORDS, readCryptoWord } from "./crypto-words.vibe"
 
 module node {
   import { Buffer } from "node:buffer"
   import { createCipheriv, createDecipheriv, createHash } from "node:crypto"
+  import { CRYPTO_ENCODING_WORDS, readCryptoWord } from "./crypto-words.vibe"
 
-  type Encoding = "utf8" | "utf-8" | "base64" | "hex"
+  type Encoding = (typeof CRYPTO_ENCODING_WORDS)[number]
 
   /** @throws {Error} */
   function normalizeEncoding(value: string): Encoding {
-    const encoding = value.toLowerCase()
-    if (encoding === "utf8" || encoding === "utf-8" || encoding === "base64" || encoding === "hex") return encoding
-    throw new Error(`Unsupported encoding: ${value}. Supported: utf8, utf-8, base64, hex.`)
+    const encoding = readCryptoWord(value, CRYPTO_ENCODING_WORDS) as Encoding | undefined
+    if (encoding !== undefined) return encoding
+    throw new Error(`Unsupported encoding: ${value}. Supported: ${CRYPTO_ENCODING_WORDS.join(", ")}.`)
   }
 
   /** @throws {never} */
@@ -71,11 +73,9 @@ export error UnsupportedAlgorithm { message: string }
 /** @public */
 export error InvalidKeyMaterial { message: string }
 
-const HASH_ALGORITHMS = new Set(["md5", "ripemd160", "sha1", "sha224", "sha256", "sha384", "sha512"])
-
 effect function createHash(algorithm: string) {
-  if (!HASH_ALGORITHMS.has(algorithm.toLowerCase())) {
-    throw new UnsupportedAlgorithm({ message: `Unsupported algorithm: ${algorithm}. Supported: ${[...HASH_ALGORITHMS].join(", ")}` })
+  if (readCryptoWord(algorithm, CRYPTO_HASH_WORDS) === undefined) {
+    throw new UnsupportedAlgorithm({ message: `Unsupported algorithm: ${algorithm}. Supported: ${CRYPTO_HASH_WORDS.join(", ")}` })
   }
   return hashBuilder(algorithm)
 }
@@ -103,7 +103,7 @@ effect function validateKeyAndGcmIv(key: Uint8Array, iv: Uint8Array) {
 }
 
 export effect function createDecipheriv(algorithm: string, key: Uint8Array, iv: Uint8Array) {
-  if (algorithm !== "aes-256-cbc") {
+  if (readCryptoWord(algorithm, CRYPTO_CIPHER_WORDS) === undefined) {
     throw new UnsupportedAlgorithm({ message: `Unsupported algorithm: ${algorithm}. Only 'aes-256-cbc' is supported.` })
   }
   try validateKeyAndIv(key, iv)
