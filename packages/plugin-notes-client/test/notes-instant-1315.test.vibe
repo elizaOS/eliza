@@ -1,0 +1,22 @@
+// spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"
+import { assert, it } from "@effect/vitest"
+import { Instant } from "../src/records.schema.vibe"
+
+const decodeInstant = Schema.decodeUnknownEffect(Instant)
+
+it.effect('a note instant must be a real calendar instant, not only instant-shaped (spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note")', () => effect {
+  const leapDay = try decodeInstant("2024-02-29T23:59:59.000Z")
+  const plain = try decodeInstant("2026-12-01T00:00:00Z")
+  const february30 = try Effect.exit(decodeInstant("2026-02-30T00:00:00.000Z"))
+  const february29 = try Effect.exit(decodeInstant("2026-02-29T00:00:00.000Z"))
+  const month13 = try Effect.exit(decodeInstant("2026-13-01T00:00:00.000Z"))
+  const hour24 = try Effect.exit(decodeInstant("2026-12-01T24:00:00.000Z"))
+  try Effect.try(() => {
+    assert.strictEqual(leapDay, "2024-02-29T23:59:59.000Z")
+    assert.strictEqual(plain, "2026-12-01T00:00:00Z")
+    assert.strictEqual(february30._tag, "Failure")
+    assert.strictEqual(february29._tag, "Failure")
+    assert.strictEqual(month13._tag, "Failure")
+    assert.strictEqual(hour24._tag, "Failure")
+  })
+})
