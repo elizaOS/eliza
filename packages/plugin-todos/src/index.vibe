@@ -545,10 +545,11 @@ export const todosAction = defineAction(todoActionInstance, {
         }
         const affirmed = (input.confirmed.tag === "SomeFlag" && input.confirmed.given) || isAffirmativeConfirmationReply(tools.message)
         const after = await service.confirmClear(ownerId, key, affirmed)
+        const clearedCounts = todoClearClearedCounts(before.todos, after.todos)
         return {
           filed: [] as const,
-          text: affirmed ? `Cleared ${before.todos.filter((t) => todoClearCountText(t.content) !== undefined).length - after.todos.filter((t) => todoClearCountText(t.content) !== undefined).length} to-dos${todoClearBlankSuffix(before.todos.filter((t) => todoClearCountText(t.content) === undefined).length - after.todos.filter((t) => todoClearCountText(t.content) === undefined).length)}.` : "Kept your to-do list as it was.",
-          data: { outcome: affirmed ? "cleared" : "cancelled", remaining: after.todos.filter((t) => todoClearCountText(t.content) !== undefined).length, blankRemaining: after.todos.filter((t) => todoClearCountText(t.content) === undefined).length },
+          text: affirmed ? `Cleared ${clearedCounts.cleared} to-dos${todoClearBlankSuffix(clearedCounts.blankCleared)}.` : "Kept your to-do list as it was.",
+          data: { outcome: affirmed ? "cleared" : "cancelled", remaining: clearedCounts.remaining, blankRemaining: clearedCounts.blankRemaining },
         }
       }),
   },
