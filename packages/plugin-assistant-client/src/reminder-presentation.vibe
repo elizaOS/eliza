@@ -23,7 +23,8 @@ export interface ReminderPresentationAuthority {
 }
 
 export function reminderPresentationValid(body: string, chatText: string, title: string): boolean {
-  return body.trim() !== "" && title.trim() !== "" && chatText.startsWith(body)
+  const normalizedBody = body.normalize("NFC")
+  return normalizedBody.trim() !== "" && title.normalize("NFC").trim() !== "" && chatText.normalize("NFC").startsWith(normalizedBody)
 }
 
 export effect function reminderPresentationAuthority(): ReminderPresentationAuthority!! {
@@ -39,19 +40,23 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
     state: () => machine.get(),
     step,
     issue: (identity, body, chatText, title) => effect {
-      const bodyPresent = body.trim() !== ""
-      const titlePresent = title.trim() !== ""
-      const startsWithBody = chatText.startsWith(body)
+      const normalizedIdentity = identity.normalize("NFC")
+      const normalizedBody = body.normalize("NFC")
+      const normalizedChatText = chatText.normalize("NFC")
+      const normalizedTitle = title.normalize("NFC")
+      const bodyPresent = normalizedBody.trim() !== ""
+      const titlePresent = normalizedTitle.trim() !== ""
+      const startsWithBody = normalizedChatText.startsWith(normalizedBody)
       const current = try machine.get()
-      if (!canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
+      if (!canIssue(current, normalizedIdentity, bodyPresent, titlePresent, startsWithBody)) {
         throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
       }
-      const next = try step({ type: "issue", identity, body, chatText, title, bodyPresent, titlePresent, startsWithBody })
+      const next = try step({ type: "issue", identity: normalizedIdentity, body: normalizedBody, chatText: normalizedChatText, title: normalizedTitle, bodyPresent, titlePresent, startsWithBody })
       if (next === undefined) throw new ReminderPresentationInvalid({ reason: "REMINDER_PRESENTATION_INVALID" })
-      return Object.freeze({ identity, body, chatText, title })
+      return Object.freeze({ identity: normalizedIdentity, body: normalizedBody, chatText: normalizedChatText, title: normalizedTitle })
     },
-    isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity)),
-    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity, chatText)),
+    isTrusted: (identity) => map(machine.get(), (state) => presentationTrusted(state, identity.normalize("NFC"))),
+    matches: (identity, chatText) => map(machine.get(), (state) => presentationMatches(state, identity.normalize("NFC"), chatText.normalize("NFC"))),
   }
 }
 
