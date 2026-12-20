@@ -252,6 +252,7 @@ function parseReaction(row: {
   let targetGuid = row.associated_message_guid ?? ""
   const slashIdx = targetGuid.lastIndexOf("/")
   if (slashIdx !== -1) targetGuid = targetGuid.slice(slashIdx + 1)
+  if (targetGuid.startsWith("bp:")) targetGuid = targetGuid.slice(3)
   return {
     kind,
     add: !isRemove,
