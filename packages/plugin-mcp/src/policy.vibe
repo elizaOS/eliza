@@ -87,7 +87,7 @@ export function isAllowedStdioCommand(command: string, allowedCommands: readonly
 const CLUSTERED_INLINE_COMMAND: Readonly<Record<string, RegExp>> = {
   python: /^-[bBdEiIOPqRstSuvx]*c/,
   python3: /^-[bBdEiIOPqRstSuvx]*c/,
-  npx: /^-y*c/,
+  npx: /^-[yq]*c/,
 }
 
 // Options whose value is the next argument, so that value is not mistaken
