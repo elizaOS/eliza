@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedWorkflowListLimit } from "../src/service/workflows.vibe"
+
+it("a NaN workflow list limit falls back instead of emptying revisions and evaluations", () => {
+  assert.strictEqual(boundedWorkflowListLimit(Number.NaN, 50, 50), 50)
+  assert.strictEqual(boundedWorkflowListLimit(Number.NaN, 100, 20), 20)
+  assert.strictEqual(boundedWorkflowListLimit(Number.POSITIVE_INFINITY, 50, 50), 50)
+  assert.strictEqual(boundedWorkflowListLimit(7, 50, 50), 7)
+  assert.strictEqual(boundedWorkflowListLimit(999, 100, 20), 100)
+  assert.strictEqual(boundedWorkflowListLimit(0, 50, 50), 1)
+})
