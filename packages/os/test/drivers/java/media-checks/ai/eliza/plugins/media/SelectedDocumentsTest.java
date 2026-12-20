@@ -126,6 +126,9 @@ public final class SelectedDocumentsTest {
     DocumentBytes.validate(
         "image.webp", "image/webp", "RIFF\0\0\0\0WEBPVP8 ".getBytes(StandardCharsets.US_ASCII));
     DocumentBytes.validate("notes.txt", "text/plain", "Grüße\n".getBytes(StandardCharsets.UTF_8));
+    DocumentBytes.validate("notes.txt", "Text/Plain; charset=utf-8",
+        "Grüße\n".getBytes(StandardCharsets.UTF_8));
+    DocumentBytes.validate("report.pdf", "APPLICATION/PDF", pdf);
     rejects(()
                 -> DocumentBytes.validate("wrong.pdf", "application/pdf", "not PDF".getBytes()),
         "wrong signature");
