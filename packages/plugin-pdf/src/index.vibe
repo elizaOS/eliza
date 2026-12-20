@@ -299,7 +299,8 @@ export class PdfReadSession {
   }
 
   extract(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode): Promise<PdfDocumentExtraction> {
-    return this.#runtime.runPromise(extractPdfOnMachine(runtime, bytes, { ...options }, mode), { signal: options.signal })
+    const snapshot = Uint8Array.from(bytes)
+    return this.#runtime.runPromise(extractPdfOnMachine(runtime, snapshot, { ...options }, mode), { signal: options.signal })
   }
 
   dispose(): Promise<void> {
