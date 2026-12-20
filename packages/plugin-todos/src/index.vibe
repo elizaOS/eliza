@@ -407,6 +407,38 @@ export function todoClearBlankSuffix(blankCount: number): string {
   return blankCount > 0 ? ` plus ${blankCount} blank-rendering item${blankCount === 1 ? "" : "s"}` : ""
 }
 
+// Preview counts classify only rows actually found: an id missing from the
+// current list is neither a visible nor a blank-rendering to-do.
+export function todoClearPreviewCounts(
+  previewIds: readonly string[],
+  todos: readonly { readonly todoId: string; readonly content: string }[],
+): { readonly count: number; readonly blankCount: number } {
+  let count = 0
+  let blankCount = 0
+  for (const id of previewIds) {
+    const todo = todos.find((t) => t.todoId === id)
+    if (todo === undefined) continue
+    if (todoClearCountText(todo.content) === undefined) blankCount += 1
+    else count += 1
+  }
+  return { count, blankCount }
+}
+
+// Cleared counts never go negative when a row appears during confirmation.
+export function todoClearClearedCounts(
+  before: readonly { readonly content: string }[],
+  after: readonly { readonly content: string }[],
+): { readonly cleared: number; readonly blankCleared: number; readonly remaining: number; readonly blankRemaining: number } {
+  const visible = (todos: readonly { readonly content: string }[]) => todos.filter((t) => todoClearCountText(t.content) !== undefined).length
+  const blank = (todos: readonly { readonly content: string }[]) => todos.filter((t) => todoClearCountText(t.content) === undefined).length
+  return {
+    cleared: Math.max(0, visible(before) - visible(after)),
+    blankCleared: Math.max(0, blank(before) - blank(after)),
+    remaining: visible(after),
+    blankRemaining: blank(after),
+  }
+}
+
 export const todosAction = defineAction(todoActionInstance, {
   description: "Owner's persistent to-do list. Supports create, start, complete, cancel, reopen, rename, delete, list_todos, and two-step clear.",
   similes: ["TODOS", "CREATE_TODO", "COMPLETE_TODO", "CANCEL_TODO", "RENAME_TODO", "DELETE_TODO", "LIST_TODOS", "CLEAR_TODOS"],
@@ -505,14 +537,10 @@ export const todosAction = defineAction(todoActionInstance, {
         const key = `${tools.message.id ?? "msg"}:clear:${before.clearPreviewed ? "confirm" : "preview"}`
         if (!before.clearPreviewed) {
           const previewed = await service.previewClear(ownerId, key)
-          const previewCount = previewed.previewIds.filter((id) => {
-            const todo = before.todos.find((t) => t.todoId === id)
-            return todo !== undefined && todoClearCountText(todo.content) !== undefined
-          }).length
-          const blankPreviewCount = previewed.previewIds.length - previewCount
+          const preview = todoClearPreviewCounts(previewed.previewIds, before.todos)
           return {
-            asked: `This clears ${previewCount} to-dos${todoClearBlankSuffix(blankPreviewCount)}. Reply yes to confirm.`,
-            data: { outcome: "preview", count: previewCount, blankCount: blankPreviewCount },
+            asked: `This clears ${preview.count} to-dos${todoClearBlankSuffix(preview.blankCount)}. Reply yes to confirm.`,
+            data: { outcome: "preview", count: preview.count, blankCount: preview.blankCount },
           }
         }
         const affirmed = (input.confirmed.tag === "SomeFlag" && input.confirmed.given) || isAffirmativeConfirmationReply(tools.message)
