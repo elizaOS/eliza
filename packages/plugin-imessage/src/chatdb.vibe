@@ -445,7 +445,7 @@ function materializeChatDbMessages(
       handle: row.handle ?? "",
       chatId: row.chat_identifier ?? "",
       chatType: row.chat_style === 43 ? "group" : "direct",
-      displayName: row.display_name,
+      displayName: chatDisplayName(row.display_name) ?? null,
       timestamp: appleDateToJsMs(row.apple_date ?? 0),
       isFromMe: row.is_from_me === 1,
       service: row.message_service ?? row.handle_service ?? null,
@@ -612,7 +612,7 @@ export async function openChatDb(
         return rows.map((row) => ({
           chatId: row.chat_identifier ?? `chat-${row.row_id}`,
           chatType: row.chat_style === 43 ? "group" : "direct",
-          displayName: row.display_name,
+          displayName: chatDisplayName(row.display_name) ?? null,
           serviceName: row.service_name,
           participants: row.participant_handles
             ? Array.from(new Set(row.participant_handles.split(",").filter(Boolean)))
@@ -695,6 +695,11 @@ export function parseMessagesFromAppleScript(result: string): IMessageMessage[] 
   return messages
 }
 
+export function chatDisplayName(value: string | null | undefined): string | undefined {
+  const trimmed = value?.trim()
+  return trimmed === undefined || trimmed === "" ? undefined : trimmed
+}
+
 export function parseChatsFromAppleScript(result: string): IMessageChat[] {
   const chats: IMessageChat[] = []
   if (!result.trim()) return chats
@@ -707,7 +712,7 @@ export function parseChatsFromAppleScript(result: string): IMessageChat[] {
       chats.push({
         chatId: chatIdentifier,
         chatType: chatIdentifier.includes(";+;") ? "group" : "direct",
-        displayName: displayName || undefined,
+        displayName: chatDisplayName(displayName),
         participants: [],
       })
     }
@@ -724,7 +729,7 @@ export function parseChatsFromAppleScript(result: string): IMessageChat[] {
     chats.push({
       chatId: chatIdentifier || "",
       chatType,
-      displayName: displayName || undefined,
+      displayName: chatDisplayName(displayName),
       participants: [],
     })
   }
