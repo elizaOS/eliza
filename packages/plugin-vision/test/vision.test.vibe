@@ -345,6 +345,59 @@ describe('Name and track an observed subject with current evidence (spec/vision/
     }
   })
 
+  it('serves the configured owner when ELIZA_ADMIN_ENTITY_ID is uppercase (spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: {
+        ELIZA_ADMIN_ENTITY_ID: "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA",
+        VISION_MODE: "both",
+        VISION_CAMERA_INPUT: "0",
+      },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => ({ title: "Desk", description: "A tidy workbench with a monitor." }),
+      "vision-test",
+    )
+    const protection = new ProtectionStub()
+    const service = await VisionService.start(runtime, {
+      screenAvailable: true,
+      captureProvider: async () => ({
+        dataUrl: SAMPLE_DATA_URL,
+        width: 1280,
+        height: 720,
+        controlTable: SAMPLE_TSV,
+      }),
+    })
+    const originalGetService = runtime.getService.bind(runtime)
+    const testServices = new Map<string, Service>([
+      ["screen-capture-protection", protection],
+      ["vision", service],
+    ])
+    runtime.getService = (<T extends Service>(name: string): T | null => {
+      const found = testServices.get(name)
+      return found ? (found as T) : originalGetService<T>(name)
+    }) as typeof runtime.getService
+    try {
+      const ownerResult = await visionAction.handler(
+        runtime,
+        makeMessage("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" as UUID),
+        undefined,
+        { parameters: { action: "describe", source: "camera", prompt: "What is on the desk?" } },
+      )
+      assert.strictEqual(ownerResult.success, true)
+      const guestResult = await visionAction.handler(runtime, makeMessage(GUEST_ID), undefined, {
+        parameters: { action: "capture" },
+      })
+      assert.strictEqual(guestResult.success, false)
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('skips a directory named like a capture tool when searching PATH (spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', async () => {
     await withGrimShadowedByDirectory(async (expectedBin) => {
       const linuxScreen = resolveCaptureCommand("linux", "ScreenSource", "/dev/video0", "/tmp/a.png")
