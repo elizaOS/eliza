@@ -295,6 +295,39 @@ describe("Cloudflare Workers AI Clef adapter", () => {
     assert.isTrue(calls[1]!.url.endsWith("/@cf/cloudflare/clef-omni"))
   })
 
+  it.live("falls back to clef-2 for an empty or blank configured or requested model", () => effect {
+    const { calls, fetchFn } = captureFetch((req) =>
+      makeJsonResponse({
+        model: String(req.bodyJson.model),
+        answers: { q1: { type: "noul", noul: 0.5 } },
+      }),
+    )
+    const blankConfigured = createCloudflareClefAdapter({
+      accountId: "acct_123",
+      apiToken: "cf-tok",
+      model: "  ",
+      fetchFn,
+    })
+    assert.strictEqual(blankConfigured.model, "@cf/cloudflare/clef-2")
+    const params: DecisionParams = {
+      state: { msg: "ok" },
+      questions: { q1: { type: "noul", instructions: "Ok?" } },
+    }
+    const configuredRes = try runAsync(() => blankConfigured.decide(params))
+    assert.strictEqual(configuredRes.model, "clef-2")
+    const flash = createCloudflareClefAdapter({
+      accountId: "acct_123",
+      apiToken: "cf-tok",
+      model: "clef-flash",
+      fetchFn,
+    })
+    const blankRequestedRes = try runAsync(() => flash.decide({ ...params, model: " " }))
+    assert.strictEqual(blankRequestedRes.model, "clef-flash")
+    assert.strictEqual(calls.length, 2)
+    assert.isTrue(calls[0]!.url.endsWith("/@cf/cloudflare/clef-2"))
+    assert.isTrue(calls[1]!.url.endsWith("/@cf/cloudflare/clef-flash"))
+  })
+
   it.live("fails cleanly on Cloudflare success:false envelopes, HTTP errors, and malformed JSON", () => effect {
     const cfErrAdapter = createCloudflareClefAdapter({
       accountId: "acct_123",
