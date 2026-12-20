@@ -1303,6 +1303,9 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
     const refused = refusedAgent
     try promise(async () => {
       try {
+        for (let index = 0; index < 51; index++) {
+          slack.addUser({ id: `UPRIYA${index}`, name: `priya.partial.${index}`, real_name: `Priya Partial ${index}` })
+        }
         slack.addUser({
           id: "UPRO",
           name: "priya",
@@ -1339,7 +1342,8 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         await run(agent.finishSignIn(slack.consent(challenge, "app.example://slack/oauth/callback"), started.state))
 
         const people = await run(agent.users("T1", "Priya"))
-        assert.deepEqual(people, [{
+        assert.equal(people.length, 50)
+        assert.deepEqual(people[0], {
           id: "UPRO",
           name: "Priya",
           realName: "Priya Dev",
@@ -1347,7 +1351,7 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
           title: "Staff Engineer",
           statusText: "Shipping Slack updates",
           statusEmoji: ":rocket:",
-        }])
+        })
         const bots = await run(agent.users("T1", "Deploy Bot"))
         assert.deepEqual(bots, [{ id: "UBOT1", name: "Deploy Bot", realName: "Deploy Bot", isBot: true }])
         assert.deepEqual(await run(agent.users("T1", "deploybot")), bots)
