@@ -21,6 +21,14 @@ import type {
   WindowInfo,
 } from "./types.vibe"
 
+export function boundedObservationMaxEntries(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, value) : fallback
+}
+
+export function boundedObservationMaxImages(value: number | undefined, maxEntries: number, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.min(maxEntries, value)) : Math.min(maxEntries, fallback)
+}
+
 export const MAX_DECODE_PNG_PIXELS = 16_777_216
 export const SCREEN_STATE_HAMMING_THRESHOLD = 5
 export const SCREEN_STATE_DEFAULT_FRESHNESS_MS = 1500
@@ -289,8 +297,8 @@ export class ScreenStateStore {
   constructor(options: ScreenStateStoreOptions = {}) {
     this.threshold = options.hammingThreshold ?? SCREEN_STATE_HAMMING_THRESHOLD
     this.freshnessMs = options.freshnessMs ?? SCREEN_STATE_DEFAULT_FRESHNESS_MS
-    const maxEntries = Math.max(1, options.maxEntries ?? initialObservationWindow.maxEntries)
-    const maxImages = Math.max(0, Math.min(maxEntries, options.maxImages ?? initialObservationWindow.maxImages))
+    const maxEntries = boundedObservationMaxEntries(options.maxEntries, initialObservationWindow.maxEntries)
+    const maxImages = boundedObservationMaxImages(options.maxImages, maxEntries, initialObservationWindow.maxImages)
     this.windowState = { ...initialObservationWindow, maxEntries, maxImages }
   }
 
