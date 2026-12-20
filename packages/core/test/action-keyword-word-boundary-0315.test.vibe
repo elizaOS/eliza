@@ -1,0 +1,20 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import { validateActionKeywords } from "../src/actions/validation.vibe"
+
+it("an action keyword matches the word it names, not a longer word holding it", () => {
+  const heard = (text: string) => ({ content: { text } }) as never
+  assert.deepStrictEqual({
+    word: validateActionKeywords(heard("starting the art show"), [], ["art"]),
+    inside: validateActionKeywords(heard("concatenate the files"), [], ["cat"]),
+    prefix: validateActionKeywords(heard("artwork for sale"), [], ["art"]),
+    phrase: validateActionKeywords(heard("the art show opens"), [], ["art show"]),
+    tagged: validateActionKeywords(heard("#art show"), [], ["#art"]),
+  }, {
+    word: true,
+    inside: false,
+    prefix: false,
+    phrase: true,
+    tagged: true,
+  })
+})
