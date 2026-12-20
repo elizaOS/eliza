@@ -6,13 +6,35 @@ export type { MessageAuthority, MessageKind as NativeMessageKind, MessageParts, 
 import { messagesClient } from "@elizaos/os-bridges"
 import type { DirectSmsReview, MessagesClient, MmsReview, MmsSendResult, OperationId, SmsSendResult, TelephonyStatus } from "@elizaos/os-bridges"
 import { maySendNativeMessage, nativeSendStatus, type MessageAuthority, type MessageKind as NativeMessageKind, type MessageParts, type NativeSendStatus } from "../gen/nativeMessages.effect.vibe"
+import {
+  MESSAGE_PERMISSION_GRANTED_WORDS,
+  MMS_APPLIED_WORDS,
+  MMS_PROVIDER_ACCEPTED_WORDS,
+  MMS_REJECTED_WORDS,
+  SEND_PART_APPLIED_WORDS,
+  SEND_PART_REJECTED_WORDS,
+  SMS_NOT_DISPATCHED_WORDS,
+  SMS_PROVIDER_ACCEPTED_WORDS,
+  readMessageWord,
+} from "./send-words.vibe"
+export {
+  MESSAGE_PERMISSION_GRANTED_WORDS,
+  MMS_APPLIED_WORDS,
+  MMS_PROVIDER_ACCEPTED_WORDS,
+  MMS_REJECTED_WORDS,
+  SEND_PART_APPLIED_WORDS,
+  SEND_PART_REJECTED_WORDS,
+  SMS_NOT_DISPATCHED_WORDS,
+  SMS_PROVIDER_ACCEPTED_WORDS,
+  readMessageWord,
+} from "./send-words.vibe"
 
 export error NativeMessageSendRefused { kind: NativeMessageKind; authority: MessageAuthority }
 
 export function messageAuthorityFromStatus(status: TelephonyStatus, confirmedExactContent: boolean): MessageAuthority {
   return {
-    canRead: status.permissions.sms === "granted",
-    canSend: status.smsCapable && status.permissions.sendSms === "granted" && status.permissions.phoneState === "granted",
+    canRead: readMessageWord(status.permissions.sms, MESSAGE_PERMISSION_GRANTED_WORDS) !== undefined,
+    canSend: status.smsCapable && readMessageWord(status.permissions.sendSms, MESSAGE_PERMISSION_GRANTED_WORDS) !== undefined && readMessageWord(status.permissions.phoneState, MESSAGE_PERMISSION_GRANTED_WORDS) !== undefined,
     ownsSmsRole: status.roles.sms.held,
     confirmedExactContent,
   }
@@ -26,18 +48,18 @@ export function classifyNativeSendParts(parts: MessageParts): NativeSendStatus {
 }
 
 function smsPartsSummary(result: SmsSendResult): MessageParts {
-  const notDispatched = result.status === "cancelled" || result.status === "denied"
+  const notDispatched = readMessageWord(result.status, SMS_NOT_DISPATCHED_WORDS) !== undefined
   const expectedParts = notDispatched ? Math.max(1, result.parts.length) : result.parts.length
-  const appliedParts = result.parts.filter((part) => part.sent === "success").length
-  const rejectedParts = notDispatched ? expectedParts : result.parts.filter((part) => part.sent === "failed").length
-  const providerAccepted = result.status === "submitted" || result.status === "sent" || result.status === "delivered"
+  const appliedParts = result.parts.filter((part) => readMessageWord(part.sent, SEND_PART_APPLIED_WORDS) !== undefined).length
+  const rejectedParts = notDispatched ? expectedParts : result.parts.filter((part) => readMessageWord(part.sent, SEND_PART_REJECTED_WORDS) !== undefined).length
+  const providerAccepted = readMessageWord(result.status, SMS_PROVIDER_ACCEPTED_WORDS) !== undefined
   return { expectedParts, appliedParts, rejectedParts, providerAccepted }
 }
 
 function mmsPartsSummary(result: MmsSendResult): MessageParts {
-  const appliedParts = result.status === "sent" ? 1 : 0
-  const rejectedParts = result.status === "failed" || result.status === "denied" || result.status === "cancelled" ? 1 : 0
-  const providerAccepted = result.status === "submitted" || result.status === "sent"
+  const appliedParts = readMessageWord(result.status, MMS_APPLIED_WORDS) !== undefined ? 1 : 0
+  const rejectedParts = readMessageWord(result.status, MMS_REJECTED_WORDS) !== undefined ? 1 : 0
+  const providerAccepted = readMessageWord(result.status, MMS_PROVIDER_ACCEPTED_WORDS) !== undefined
   return { expectedParts: 1, appliedParts, rejectedParts, providerAccepted }
 }
 
