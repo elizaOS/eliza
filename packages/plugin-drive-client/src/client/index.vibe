@@ -3,6 +3,7 @@ import {
   DriveProtocolFailed, DriveValidationFailed, isDriveExportTooLarge,
   type DriveFailure,
 } from "../drive/failures.vibe"
+import { readDriveFailureWord } from "../drive/words.vibe"
 import {
   DRIVE_MIME_TYPES,
   type DriveAbout, type DriveAccessProposal, type DriveAccessProposalsPage, type DriveAccount, type DriveBinaryPayload,
@@ -59,7 +60,7 @@ const googleBase = "/api/v1/eliza/google"
 const driveBase = `${googleBase}/drive`
 
 const invalidResponse = (reason = "") =>
-  new DriveProtocolFailed({ code: "invalid-response", status: 0, errorCode: "invalid_response", reason })
+  new DriveProtocolFailed({ code: "invalid-response", status: 0, errorCode: "invalid_response", reason: readDriveFailureWord(reason) })
 
 effect function decoded<A, I>(schema: Schema.Codec<A, I>, value: unknown): A!DriveProtocolFailed {
   return Schema.decodeUnknownEffect(schema)(value) catch effect () => { throw invalidResponse() }
