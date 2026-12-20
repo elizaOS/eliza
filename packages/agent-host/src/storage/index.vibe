@@ -52,6 +52,18 @@ module node {
     }
   }
 
+  export function boundedStorageOffset(value: number | undefined): number {
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0
+  }
+
+  export function boundedStorageLimit(value: number | undefined): number | undefined {
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : undefined
+  }
+
+  export function boundedStorageMatchFloor(value: number | undefined): number {
+    return typeof value === "number" && Number.isFinite(value) ? value : Number.NEGATIVE_INFINITY
+  }
+
   function unsupported(operation: string) {
     return (..._args: unknown[]): Promise<never> => Promise.reject(new UnsupportedStorageOperation(operation))
   }
@@ -427,8 +439,8 @@ module node {
         selected, input.accessContext, this.agentId,
         input.tableName === "messages" && input.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
       ) : selected
-      const offset = input.offset ?? 0
-      const limit = input.limit ?? input.count
+      const offset = boundedStorageOffset(input.offset)
+      const limit = boundedStorageLimit(input.limit ?? input.count)
       return readable.slice(offset, limit === undefined ? undefined : offset + limit)
         .map((memory) => input.includeEmbedding === false ? { ...memory, embedding: undefined } : memory)
     }
@@ -439,8 +451,9 @@ module node {
         includeEmbedding: input.includeEmbedding, accessContext: input.accessContext,
       })
       const rooms = new Set(input.roomIds)
-      const offset = input.offset ?? 0
-      return all.filter((row) => rooms.has(row.roomId)).slice(offset, input.limit === undefined ? undefined : offset + input.limit)
+      const offset = boundedStorageOffset(input.offset)
+      const limit = boundedStorageLimit(input.limit)
+      return all.filter((row) => rooms.has(row.roomId)).slice(offset, limit === undefined ? undefined : offset + limit)
     }
 
     async countMemories(params: Parameters<IDatabaseAdapter["countMemories"]>[0]): Promise<number> {
@@ -494,9 +507,9 @@ module node {
         memories, input.accessContext, this.agentId,
         input.tableName === "messages" && input.accessContext.authorizedRoomIds !== undefined ? "room" : "private",
       ) : memories
-      const floor = input.match_threshold ?? Number.NEGATIVE_INFINITY
-      const offset = input.offset ?? 0
-      const limit = input.count ?? input.limit
+      const floor = boundedStorageMatchFloor(input.match_threshold)
+      const offset = boundedStorageOffset(input.offset)
+      const limit = boundedStorageLimit(input.count ?? input.limit)
       return rerankMemories(input.query, readable.filter((memory) => memory.similarity >= floor)
         .slice(offset, limit === undefined ? undefined : offset + limit))
         .map((memory) => input.includeEmbedding === false ? { ...memory, embedding: undefined } : memory)
@@ -525,10 +538,11 @@ module node {
       const rows = await this.values<Omit<Log, "createdAt"> & { createdAt: string }>("logs", {
         rooms: input.roomId === undefined ? undefined : [input.roomId],
       })
-      const offset = input.offset ?? 0
+      const offset = boundedStorageOffset(input.offset)
+      const limit = boundedStorageLimit(input.limit)
       return rows.filter((row) => (input.entityId === undefined || row.entityId === input.entityId)
         && (input.type === undefined || row.type === input.type)).reverse()
-        .slice(offset, input.limit === undefined ? undefined : offset + input.limit)
+        .slice(offset, limit === undefined ? undefined : offset + limit)
         .map((row) => ({ ...row, createdAt: new Date(row.createdAt) }))
     }
 
@@ -658,10 +672,11 @@ module node {
         rooms: input.roomId === undefined ? undefined : [input.roomId],
         worlds: input.worldId === undefined ? undefined : [input.worldId],
       })
-      const offset = input.offset ?? 0
+      const offset = boundedStorageOffset(input.offset)
+      const limit = boundedStorageLimit(input.limit)
       return rows.filter((task) => (input.entityId === undefined || task.entityId === input.entityId)
         && (input.tags ?? []).every((tag) => task.tags?.includes(tag)))
-        .slice(offset, input.limit === undefined ? undefined : offset + input.limit)
+        .slice(offset, limit === undefined ? undefined : offset + limit)
     }
 
     async updateTasks(updates: Parameters<IDatabaseAdapter["updateTasks"]>[0]): Promise<void> {
@@ -682,8 +697,9 @@ module node {
       const matching = rows.filter((row) => row.agentId === this.agentId
         && (entities.size === 0 || entities.has(row.sourceEntityId) || entities.has(row.targetEntityId))
         && (input.tags?.every((tag) => row.tags.includes(tag)) ?? true))
-      const offset = input.offset ?? 0
-      return matching.slice(offset, input.limit === undefined ? undefined : offset + input.limit)
+      const offset = boundedStorageOffset(input.offset)
+      const limit = boundedStorageLimit(input.limit)
+      return matching.slice(offset, limit === undefined ? undefined : offset + limit)
     }
 
     readonly readMessageContentRange = unsupported("readMessageContentRange")
@@ -772,5 +788,5 @@ module node {
     }
   }
 }
-export { createDeviceStorageSnapshot, openDeviceStorage, type DeviceStorageOptions } from node
+export { boundedStorageLimit, boundedStorageMatchFloor, boundedStorageOffset, createDeviceStorageSnapshot, openDeviceStorage, type DeviceStorageOptions } from node
 export type { DeviceStorageSnapshot } from "./schema.vibe"
