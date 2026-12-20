@@ -5,5 +5,7 @@ it("a NaN transcript snapshot limit reads as the default instead of returning ev
   assert.strictEqual(boundedTranscriptSnapshotLimit(Number.NaN), 20)
   assert.strictEqual(boundedTranscriptSnapshotLimit(undefined), 20)
   assert.strictEqual(boundedTranscriptSnapshotLimit(5), 5)
+  assert.strictEqual(boundedTranscriptSnapshotLimit(Number.POSITIVE_INFINITY), 20)
+  assert.strictEqual(boundedTranscriptSnapshotLimit(Number.NEGATIVE_INFINITY), 20)
   assert.strictEqual(Array.from({ length: 30 }).slice(-Math.max(1, boundedTranscriptSnapshotLimit(Number.NaN))).length, 20)
 })

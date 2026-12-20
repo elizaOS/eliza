@@ -20,7 +20,7 @@ import {
 import { parseBoolSetting } from "./types.vibe"
 
 export function boundedTranscriptSnapshotLimit(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 20 : value
+  return value === undefined || !Number.isFinite(value) ? 20 : value
 }
 
 export const DISCORD_AUDIO_LANE_TTS = "tts" as const
