@@ -1,0 +1,69 @@
+// spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"; spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
+import { assert, it } from "@effect/vitest"
+import {
+  MESSAGE_PERMISSION_GRANTED_WORDS,
+  MMS_APPLIED_WORDS,
+  MMS_PROVIDER_ACCEPTED_WORDS,
+  MMS_REJECTED_WORDS,
+  SEND_PART_APPLIED_WORDS,
+  SEND_PART_REJECTED_WORDS,
+  SMS_NOT_DISPATCHED_WORDS,
+  SMS_PROVIDER_ACCEPTED_WORDS,
+  messageAuthorityFromStatus,
+  readMessageWord,
+} from "../src/index.vibe"
+
+it("Exact send, part and permission literals only, respellings read as unknown (spec/nativeMessages/index.md, \\"Sending requires a current review and its provider-specific authority\\")", () => {
+  const families = [
+    MESSAGE_PERMISSION_GRANTED_WORDS,
+    SMS_NOT_DISPATCHED_WORDS,
+    SMS_PROVIDER_ACCEPTED_WORDS,
+    MMS_APPLIED_WORDS,
+    MMS_REJECTED_WORDS,
+    MMS_PROVIDER_ACCEPTED_WORDS,
+    SEND_PART_APPLIED_WORDS,
+    SEND_PART_REJECTED_WORDS,
+  ]
+  for (const family of families) {
+    for (const word of family) assert.strictEqual(readMessageWord(word, family), word, word)
+  }
+  for (const word of ["GRANTED", " granted ", "granted ", "allow", "denied", "success", "sent"]) {
+    assert.isUndefined(readMessageWord(word, MESSAGE_PERMISSION_GRANTED_WORDS), word)
+  }
+  for (const word of ["CANCELLED", " cancelled ", "canceled", "DENIED", "failed", "unknown", "submitted", "__proto__", "constructor"]) {
+    assert.isUndefined(readMessageWord(word, SMS_NOT_DISPATCHED_WORDS), word)
+  }
+  for (const word of ["SUBMITTED", " sent ", "DELIVERED", "success", "failed", "unknown", "cancelled", ""]) {
+    assert.isUndefined(readMessageWord(word, SMS_PROVIDER_ACCEPTED_WORDS), word)
+  }
+  for (const word of ["SENT", " sent ", "submitted", "delivered", "success"]) {
+    assert.isUndefined(readMessageWord(word, MMS_APPLIED_WORDS), word)
+  }
+  for (const word of ["FAILED", " denied ", "CANCELLED", "unknown", "submitted", "sent"]) {
+    assert.isUndefined(readMessageWord(word, MMS_REJECTED_WORDS), word)
+  }
+  for (const word of ["SUBMITTED", " sent", "delivered", "success", "failed"]) {
+    assert.isUndefined(readMessageWord(word, MMS_PROVIDER_ACCEPTED_WORDS), word)
+  }
+  for (const word of ["SUCCESS", " success ", "sent", "delivered", "unknown"]) {
+    assert.isUndefined(readMessageWord(word, SEND_PART_APPLIED_WORDS), word)
+  }
+  for (const word of ["FAILED", " failed ", "denied", "cancelled", "unknown"]) {
+    assert.isUndefined(readMessageWord(word, SEND_PART_REJECTED_WORDS), word)
+  }
+  assert.isUndefined(readMessageWord(undefined, SMS_PROVIDER_ACCEPTED_WORDS))
+  assert.isUndefined(readMessageWord(null, SEND_PART_APPLIED_WORDS))
+  assert.isUndefined(readMessageWord(1, MESSAGE_PERMISSION_GRANTED_WORDS))
+  assert.isUndefined(readMessageWord(true, MMS_REJECTED_WORDS))
+  const status = (sms: string, sendSms: string, phoneState: string) => ({
+    smsCapable: true,
+    permissions: { sms, sendSms, phoneState },
+    roles: { sms: { held: true } },
+  }) as never
+  assert.deepStrictEqual(messageAuthorityFromStatus(status("granted", "granted", "granted"), true), {
+    canRead: true, canSend: true, ownsSmsRole: true, confirmedExactContent: true,
+  })
+  assert.deepStrictEqual(messageAuthorityFromStatus(status("GRANTED", " granted ", "denied"), true), {
+    canRead: false, canSend: false, ownsSmsRole: true, confirmedExactContent: true,
+  })
+})
