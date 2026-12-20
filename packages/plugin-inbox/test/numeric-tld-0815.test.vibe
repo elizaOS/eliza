@@ -1,0 +1,10 @@
+// spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
+import { assert, it } from "@effect/vitest"
+import { extractAsciiEmailAddress, isSafeHeaderEmailAddress } from "../src/inbox/email-address.vibe"
+
+it("refuses an email domain whose top-level label is all numeric", () => {
+  assert.strictEqual(extractAsciiEmailAddress("ana@example.123"), null)
+  assert.strictEqual(isSafeHeaderEmailAddress("ana@example.123"), false)
+  assert.strictEqual(extractAsciiEmailAddress("ana@mail.example.co.uk"), "ana@mail.example.co.uk")
+  assert.strictEqual(extractAsciiEmailAddress("ana@example.xn--p1ai"), "ana@example.xn--p1ai")
+})
