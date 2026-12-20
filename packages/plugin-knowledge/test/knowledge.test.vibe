@@ -61,6 +61,12 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
       assert.deepStrictEqual(tokenizeText("Cafe\u0301 re\u0301sume\u0301"), ["caf\u00e9", "r\u00e9sum\u00e9"])
       assert.strictEqual(chunkText("doc-russian", "Распределённый консенсус координирует состояние.").length, 1)
       assert.strictEqual(chunkText("doc-chinese", "分布式共识协议协调状态转换。").length, 1)
+      const nonFiniteBounds = chunkText("doc-nonfinite-bounds", "alpha ".repeat(400), { maxChars: Number.NaN, overlapChars: Number.NaN })
+      assert.strictEqual(nonFiniteBounds.length >= 2, true)
+      assert.strictEqual(nonFiniteBounds.every((chunk) => chunk.text.length <= 600), true)
+      const nonFiniteOverlap = chunkText("doc-nonfinite-overlap", "beta ".repeat(400), { maxChars: 240, overlapChars: Number.NaN })
+      assert.strictEqual(nonFiniteOverlap.length >= 2, true)
+      assert.strictEqual(nonFiniteOverlap.at(-1)?.text.includes("beta"), true)
       const loneSurrogate = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/
       const astral = [
         chunkText("doc-astral-end", `${"a".repeat(599)}\u{1f600}${"b".repeat(200)}`),
