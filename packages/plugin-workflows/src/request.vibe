@@ -16,12 +16,12 @@ function foldLatinMarks(value: string): string {
 
 function withoutFiller(value: string): string {
   const bare = value.replace(/(?<![\p{L}\p{N}])(?:the|my|workflows?|automations?)(?![\p{L}\p{N}])/gu, " ").replace(/\s+/g, " ").trim()
-  return bare || value
+  return bare
 }
 
 export function namedInWords(name: string, words: string): boolean {
   const said = new Set(spokenName(words).split(" "))
-  const named = withoutFiller(spokenName(name)).split(" ").filter((word) => word !== "")
+  const named = (withoutFiller(spokenName(name)) || spokenName(name)).split(" ").filter((word) => word !== "")
   return named.length > 0 && named.every((word) => said.has(word))
 }
 
@@ -48,6 +48,7 @@ export function nameMatchTier(stored: string, reference: string, folded = false)
   if (!name || !given) return undefined
   if (name === given) return "exact"
   const query = withoutFiller(given)
+  if (query === "") return undefined
   if (withoutFiller(name) === query) return "bare"
   const plural = /\p{L}{4,}$/u.test(query) ? "(?:e?s)?" : ""
   const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
