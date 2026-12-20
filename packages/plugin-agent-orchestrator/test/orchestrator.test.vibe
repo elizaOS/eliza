@@ -1280,6 +1280,7 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
   const started = Date.now() - 2_000
   writeTempFile(dir, "index.html", "<h1>ok</h1>")
   const mined = mineCandidatePaths("Wrote data/apps/echo/index.html. Also checked (src/app.ts).")
+  const minedList = mineCandidatePaths("Changed src/a.ts, src/b.ts and src/c.ts. Files: [src/d.ts, src/e.ts]")
   const fsObserved = try collectFsObservedFiles(dir, ["Created ./index.html!"], started)
   const fsLongerNotMatched = try collectFsObservedFiles(dir, ["Created ./index.htmlbak"], started)
   removeTempDir(dir)
@@ -1304,6 +1305,7 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
   try Effect.try(() => {
     assert.ok(mined.includes("data/apps/echo/index.html"))
     assert.ok(mined.includes("src/app.ts"))
+    assert.deepStrictEqual(minedList, ["src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts"])
     assert.deepStrictEqual(fsObserved, ["./index.html"])
     assert.deepStrictEqual(fsLongerNotMatched, [])
     assert.strictEqual(diffSecretBlocked.passed, false)
