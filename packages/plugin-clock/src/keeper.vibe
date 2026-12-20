@@ -132,6 +132,7 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
   const opened = try moment()
   const touched = try Ref.make(false)
   const { alarms, timers, world, notified } = try machinesAt(options.directory, options.importSnapshot, touched, opened)
+  const closed = try Ref.make(false)
   const turn = (try Semaphore.make(1)).withPermits(1)
   const poke = try Queue.unbounded<void>()
   const shown = try Ref.make(notified)
@@ -189,7 +190,8 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
     }, followNotices()))
   }
 
-  effect function changing<E>(change: (at: Moment) => ClockSnapshot!E) {
+  effect function changing<E>(kind: "alarm" | "timer" | "world", event: string, change: (at: Moment) => ClockSnapshot!E) {
+    if (try Ref.get(closed)) throw new ClockChangeRefused({ kind, event })
     const result = try settled(change)
     try Queue.offer(poke, undefined)
     return result
@@ -197,23 +199,29 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
 
   const keeper: ClockKeeper = {
     moment,
-    snapshot: () => settled(snapshotAt),
-    alarm: (intent) => changing(effect (at) => {
+    snapshot: () => effect {
+      if (try Ref.get(closed)) return try snapshotAt(try moment())
+      return try settled(snapshotAt)
+    },
+    alarm: (intent) => changing("alarm", intent.type, effect (at) => {
       const event = alarmEvent(intent, try alarms.get(), at)
       alarms.send(event) catch effect () => { throw new ClockChangeRefused({ kind: "alarm", event: event.type }) }
       return try snapshotAt(at)
     }),
-    timer: (intent) => changing(effect (at) => {
+    timer: (intent) => changing("timer", intent.type, effect (at) => {
       const event = timerEvent(intent, at)
       timers.send(event) catch effect () => { throw new ClockChangeRefused({ kind: "timer", event: event.type }) }
       return try snapshotAt(at)
     }),
-    world: (intent) => changing(effect (at) => {
+    world: (intent) => changing("world", intent.type, effect (at) => {
       const event: WorldEvent = worldEvent(intent)
       world.send(event) catch effect () => { throw new ClockChangeRefused({ kind: "world", event: event.type }) }
       return try snapshotAt(at)
     }),
-    wake: () => settled(effect () => undefined),
+    wake: () => effect {
+      if (try Ref.get(closed)) return undefined
+      return try settled(effect () => undefined)
+    },
     close: () => Effect.void,
   }
 
@@ -238,5 +246,8 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
     }
   }
   const waker = fork.detached waking()
-  return { ...keeper, close: () => Fiber.interrupt(waker) } satisfies ClockKeeper
+  return { ...keeper, close: () => effect {
+    try Ref.set(closed, true)
+    return try Fiber.interrupt(waker)
+  } } satisfies ClockKeeper
 }
