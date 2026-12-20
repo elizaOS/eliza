@@ -1,0 +1,68 @@
+// spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"
+import { assert, it } from "@effect/vitest"
+import { evaluateTrigger, type ScheduleTriggerSpec } from "../src/index.vibe"
+import { readScheduleTriggerWord } from "../src/trigger-words.vibe"
+
+it.effect('One reader for the seven trigger kind words evaluateTrigger carries (spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically")', effect () => {
+  for (const [written, word] of [
+    ["CRON", "cron"],
+    ["Cron", "cron"],
+    ["INTERVAL", "interval"],
+    ["Interval", "interval"],
+    ["ONCE", "once"],
+    ["Once", "once"],
+    ["EVENT", "event"],
+    ["Event", "event"],
+    ["AFTER_TASK", "after_task"],
+    ["afterTask", "after_task"],
+    ["after-task", "after_task"],
+    ["after task", "after_task"],
+    ["aftertask", "after_task"],
+    ["RELATIVE_TO_ANCHOR", "relative_to_anchor"],
+    ["relativeToAnchor", "relative_to_anchor"],
+    ["relative-to-anchor", "relative_to_anchor"],
+    ["relative to anchor", "relative_to_anchor"],
+    ["relativetoanchor", "relative_to_anchor"],
+    ["DURING_WINDOW", "during_window"],
+    ["duringWindow", "during_window"],
+    ["during-window", "during_window"],
+    ["during window", "during_window"],
+    ["duringwindow", "during_window"],
+  ] as const) assert.strictEqual(readScheduleTriggerWord(written), word)
+  for (const word of ["cron", "interval", "once", "event", "after_task", "relative_to_anchor", "during_window"])
+    assert.strictEqual(readScheduleTriggerWord(word), word)
+  assert.strictEqual(readScheduleTriggerWord("  Cron  "), "cron")
+  assert.strictEqual(readScheduleTriggerWord("  sideways  "), "sideways")
+  assert.strictEqual(readScheduleTriggerWord("daily"), "daily")
+  assert.strictEqual(readScheduleTriggerWord("__proto__"), "__proto__")
+  assert.strictEqual(readScheduleTriggerWord("constructor"), "constructor")
+  assert.strictEqual(readScheduleTriggerWord(""), "")
+  assert.strictEqual(readScheduleTriggerWord(undefined), undefined)
+
+  const spec = (value: unknown): ScheduleTriggerSpec => value as ScheduleTriggerSpec
+  const now = Date.UTC(2026, 5, 1, 12, 0, 0)
+  const cron = evaluateTrigger(spec({ kind: "CRON", expression: "0 12 * * *", timeZone: "UTC", scheduledAt: now }), now)
+  const interval = evaluateTrigger(spec({ kind: "Interval", intervalMs: 60_000, lastFiredAt: now - 60_000 }), now)
+  const once = evaluateTrigger(spec({ kind: "ONCE", atMs: now - 1, lastFiredAt: 0 }), now)
+  const event = evaluateTrigger(spec({ kind: "Event", eventName: "sync", matched: true }), now)
+  const afterTask = evaluateTrigger(spec({ kind: "afterTask", dependsOnTaskId: "t1", dependencyCompleted: true }), now)
+  const relative = evaluateTrigger(spec({ kind: "relative-to-anchor", anchorName: "wake", anchorTimeMs: now - 1000, offsetMs: 500 }), now)
+  const window = evaluateTrigger(spec({ kind: "during window", windowStartMs: now - 1000, windowEndMs: now + 1000 }), now)
+  let unknownThrew = false
+  try {
+    evaluateTrigger(spec({ kind: "sideways", eventName: "sync", matched: true }), now)
+  } catch {
+    unknownThrew = true
+  }
+  try Effect.try(() => {
+    assert.isTrue(cron.due)
+    assert.isNotNull(cron.nextFireAtMs)
+    assert.isTrue(interval.due)
+    assert.isTrue(once.due)
+    assert.isTrue(event.due)
+    assert.isTrue(afterTask.due)
+    assert.isTrue(relative.due)
+    assert.isTrue(window.due)
+    assert.isTrue(unknownThrew)
+  })
+})
