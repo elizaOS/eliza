@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMapsLimit, boundedMapsRadiusMeters } from "../src/providers/maps.vibe"
+
+it("NaN maps bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedMapsLimit(Number.NaN), 10)
+  assert.strictEqual(boundedMapsLimit(undefined), 10)
+  assert.strictEqual(boundedMapsLimit(3), 3)
+  assert.strictEqual(boundedMapsRadiusMeters(Number.NaN), 60)
+  assert.strictEqual(boundedMapsRadiusMeters(Number.POSITIVE_INFINITY), 60)
+  assert.strictEqual(boundedMapsRadiusMeters(500), 500)
+})
