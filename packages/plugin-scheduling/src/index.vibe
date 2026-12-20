@@ -232,6 +232,8 @@ export interface TickSummary {
   readonly hooksExecuted: number
 }
 
+const runtimeServices = new WeakMap<IAgentRuntime, SchedulingService>()
+
 export class SchedulingService extends Service {
   static override serviceType = "scheduling"
   capabilityDescription = "Storage-agnostic scheduling spine with trigger evaluation, CAS anchors, registries, and exclusive tick-hook runner"
@@ -249,13 +251,17 @@ export class SchedulingService extends Service {
     super(runtime)
     const adapter = runtime?.adapter
     this.anchors = anchors ?? (adapter ? makeDatabaseScheduleAnchors(adapter) : makeMemoryScheduleAnchors({ dossier: initial.anchor }))
+    if (runtime) runtimeServices.set(runtime, this)
   }
 
   static override start(runtime: IAgentRuntime): Promise<SchedulingService> {
+    const existing = runtimeServices.get(runtime)
+    if (existing) return Promise.resolve(existing)
     return Promise.resolve(new SchedulingService(runtime))
   }
 
   override stop(): Promise<void> {
+    if (this.runtime && runtimeServices.get(this.runtime) === this) runtimeServices.delete(this.runtime)
     return Promise.resolve()
   }
 
