@@ -223,7 +223,25 @@ export function normalizeGeneratedGmailReplyDraftBody(value: string): string | n
   while (cursor < value.length) {
     const opener = lower.indexOf("<think>", cursor)
     if (opener < 0) break
-    const closer = lower.indexOf("</think>", opener + 7)
+    let depth = 1
+    let scan = opener + 7
+    let closer = -1
+    while (scan < value.length) {
+      const nextOpen = lower.indexOf("<think>", scan)
+      const nextClose = lower.indexOf("</think>", scan)
+      if (nextClose < 0) break
+      if (nextOpen >= 0 && nextOpen < nextClose) {
+        depth += 1
+        scan = nextOpen + 7
+        continue
+      }
+      depth -= 1
+      if (depth === 0) {
+        closer = nextClose
+        break
+      }
+      scan = nextClose + 8
+    }
     if (closer < 0) break
     fragments.push(value.slice(cursor, opener), " ")
     cursor = closer + 8
