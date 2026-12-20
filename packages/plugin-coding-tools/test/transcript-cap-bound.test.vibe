@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTranscriptCap, capTranscriptForChat } from "../src/lib/format.vibe"
+
+it("a NaN transcript cap reads as the default instead of dropping the transcript", () => {
+  assert.strictEqual(boundedTranscriptCap(Number.NaN), 1500)
+  assert.strictEqual(boundedTranscriptCap(undefined), 1500)
+  assert.strictEqual(boundedTranscriptCap(10), 10)
+  assert.strictEqual(capTranscriptForChat("hello", Number.NaN), "hello")
+})
