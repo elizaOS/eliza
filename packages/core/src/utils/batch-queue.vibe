@@ -6,6 +6,10 @@ import { type BackoffPolicy, computeBackoff, type RetryConfig, resolveRetryConfi
 import { acquirePermit, disposeTaskDrain, Semaphore, startTaskDrain, TaskDrain, updateTaskDrainInterval } from "./task-scheduling.vibe"
 import { asError } from "./errors.vibe"
 
+export function boundedBatchQueueMaxParallel(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 10 : value
+}
+
 export interface DrainStats {
   batchSize: number
   remaining: number
@@ -216,7 +220,7 @@ export class BatchQueue<T> {
         onOverflowWarning: options.onOverflowWarning,
       }),
       batchProcessor: new BatchProcessor<T>({
-        maxParallel: options.maxParallel ?? 10,
+        maxParallel: boundedBatchQueueMaxParallel(options.maxParallel),
         maxRetriesAfterFailure: options.maxRetriesAfterFailure,
         retryPolicy: options.retryPolicy,
         process: options.process,
