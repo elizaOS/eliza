@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { troubleOf } from "../src/account/api.vibe"
+
+it("a padded flood-wait error still names its wait", () => {
+  assert.deepStrictEqual(troubleOf({ text: " FLOOD_WAIT_42 " }), { code: "FLOOD_WAIT", seconds: 42 })
+  assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_%d", seconds: Number.NaN }), { code: "FLOOD_WAIT", seconds: 0 })
+  assert.deepStrictEqual(troubleOf({ text: "FLOOD_WAIT_%d", seconds: -5 }), { code: "FLOOD_WAIT", seconds: 0 })
+  assert.deepStrictEqual(troubleOf({ text: "   " }), { code: "UNREACHABLE", seconds: 0 })
+  assert.deepStrictEqual(troubleOf({ code: " AUTH_KEY_INVALID " }), { code: "AUTH_KEY_INVALID", seconds: 0 })
+})
