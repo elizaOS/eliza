@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedWorkflowLimit } from "../src/service/workflows.vibe"
+
+it("a NaN workflow limit reads as the default instead of emptying the page", () => {
+  assert.strictEqual(boundedWorkflowLimit(Number.NaN, 20), 20)
+  assert.strictEqual(boundedWorkflowLimit(undefined, 20), 20)
+  assert.strictEqual(boundedWorkflowLimit(5, 20), 5)
+})
