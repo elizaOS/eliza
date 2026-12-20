@@ -1061,7 +1061,15 @@ function classifyGit(args: readonly string[]): string | undefined {
     }
   }
   if (sub === "branch" && (hasShortFlag("D") || (hasLongFlag("--delete") && hasLongFlag("--force")))) return "git branch -D deletes an unmerged branch"
-  if (sub === "checkout" && (hasShortFlag("f") || hasLongFlag("--force") || rest.includes("--") || rest.includes("."))) return "git checkout discards working tree changes"
+  if (sub === "checkout") {
+    const positional: string[] = []
+    for (let i = 0; i < rest.length; i += 1) {
+      const arg = rest[i]
+      if (arg === "-b" || arg === "-B" || arg === "--orphan" || arg === "--conflict" || arg === "--pathspec-from-file") i += 1
+      else if (!arg.startsWith("-") || arg === "-") positional.push(arg)
+    }
+    if (hasShortFlag("f") || hasLongFlag("--force") || rest.includes("--") || rest.includes(".") || positional.length >= 2) return "git checkout discards working tree changes"
+  }
   if (sub === "restore") {
     const separator = rest.indexOf("--")
     const options = separator === -1 ? rest : rest.slice(0, separator)
