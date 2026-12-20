@@ -1,0 +1,199 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
+import { assert, it } from "@effect/vitest"
+import {
+  readReminderReplyWords, readReminderWord, remindersClient,
+} from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderTarget } from "../../src/bridges/definitions/reminders.ts"
+
+module android {
+  import type { AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+  const TARGET = { sourceId: "SCHEDULED", sourceRevision: "r1", reminderId: "todo", occurrenceId: "todo-1", revision: "v1" }
+
+  /** @throws {never} */
+  export function respelled(): AndroidRemindersPlugin {
+    return {
+      scheduleReminder: async () => ({ id: "fresh", status: "Pending", at: 1800003600000, mode: "INEXACT", message: "SCHEDULED" }),
+      listReminders: async () => ({
+        reminders: [
+          {
+            id: "dated", title: "SCHEDULED", body: "WEEKLY", occurrenceId: "dated-1", target: TARGET,
+            createdAt: 1800000000000, at: 1800003600000, dueAt: 1800003600000,
+            status: "SCHEDULED", mode: "Inexact", history: [],
+            recurrence: { rule: "WEEKDAYS", zone: "SCHEDULED", date: "2026-12-21", time: "09:00", leadMinutes: 5 },
+          },
+          {
+            id: "todo", title: "TODO", body: "", occurrenceId: "todo-1", target: TARGET,
+            createdAt: 1800000000000, undated: true, status: "TODO", mode: "NONE", history: [],
+          },
+        ],
+        notificationsEnabled: true,
+      }),
+      selectedReminder: async () => TARGET,
+      operateReminder: async () => ({
+        status: "SUCCEEDED",
+        result: {
+          version: 1, sourceId: "SCHEDULED", reminderId: "fresh", occurrenceId: "fresh-1", revision: "v2",
+          status: "SCHEDULING_FAILED", at: 1800003600000, kind: "reminder-create",
+          fields: {
+            title: "SUCCEEDED", body: "DAILY",
+            schedule: {
+              at: 1800003600000, dueAt: 1800003600000, alertMinutes: null,
+              recurrence: { rule: "Daily", zone: "UTC", date: "2026-12-21", time: "09:00", leadMinutes: 0 },
+            },
+          },
+        },
+      }),
+      reminderOperationReceipt: async () => ({
+        status: "Unknown",
+        result: {
+          version: 1, sourceId: "src", reminderId: "dated", occurrenceId: "dated-1", revision: "v3",
+          status: "POSTED", at: 1800003600000, kind: "ReminderReadSelected",
+          fields: { title: "POSTED", body: "", schedule: { at: 1800003600000, recurrence: null } },
+        },
+      }),
+      reminderDecision: async () => ({ id: "dated", status: "FAILED", mode: "inexact", message: "FAILED" }),
+      cancelReminder: async () => ({ id: "todo", status: "CANCELLED", mode: "Inexact", message: "CANCELLED" }),
+      saveTodo: async () => ({ id: "todo", status: "Saved", mode: "NONE", target: TARGET, message: "SAVED" }),
+      todoDecision: async () => ({ id: "todo", status: "COMPLETED", target: TARGET }),
+      pendingReminderTap: async () => ({ token: "SCHEDULED", target: TARGET, retained: true }),
+      consumeReminderTap: async () => undefined,
+      releaseReminderQuestion: async () => undefined,
+      dismissReminderTap: async () => undefined,
+      addListener: async () => ({ remove: async () => undefined }),
+      removeAllListeners: async () => undefined,
+    }
+  }
+}
+import { respelled } from android
+
+it.live('One reader for the words a reminders bridge reply carries (spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot")', () => effect {
+  for (const [written, word] of [
+    ["TODO", "todo"],
+    ["Completed", "completed"],
+    ["CANCELLED", "cancelled"],
+    ["SCHEDULED", "scheduled"],
+    ["Pending", "pending"],
+    ["POSTED", "posted"],
+    ["permissionDenied", "permission-denied"],
+    ["PERMISSION_DENIED", "permission-denied"],
+    ["schedulingFailed", "scheduling-failed"],
+    ["SCHEDULING_FAILED", "scheduling-failed"],
+    ["SUCCEEDED", "succeeded"],
+    ["Unknown", "unknown"],
+    ["Saved", "saved"],
+    ["FAILED", "failed"],
+    ["Past", "past"],
+    ["storageFull", "storage-full"],
+    ["STORAGE_FULL", "storage-full"],
+    ["NONE", "none"],
+    ["Inexact", "inexact"],
+    ["reminder-create", "reminder_create"],
+    ["reminderCreate", "reminder_create"],
+    ["ReminderReadSelected", "reminder_read_selected"],
+    ["reminder-update", "reminder_update"],
+    ["reminderComplete", "reminder_complete"],
+    ["REMINDER_SNOOZE", "reminder_snooze"],
+    ["reminder cancel", "reminder_cancel"],
+    ["Daily", "daily"],
+    ["WEEKDAYS", "weekdays"],
+    [" Weekly ", "weekly"],
+  ] as const) {
+    assert.strictEqual(readReminderWord(written), word, written)
+  }
+  for (const word of ["todo", "completed", "cancelled", "scheduled", "pending", "posted", "permission-denied", "scheduling-failed", "succeeded", "unknown", "saved", "failed", "past", "storage-full", "none", "inexact", "reminder_create", "reminder_read_selected", "reminder_update", "reminder_complete", "reminder_snooze", "reminder_cancel", "daily", "weekdays", "weekly", "granted", "done", "exact", "monthly", ""]) {
+    assert.strictEqual(readReminderWord(word), word, word)
+  }
+  assert.strictEqual(readReminderWord(undefined), "")
+  assert.strictEqual(readReminderWord(503), "")
+  assert.strictEqual(readReminderWord(null), "")
+
+  assert.deepStrictEqual(
+    readReminderReplyWords({
+      status: "SUCCEEDED",
+      reminders: [{ status: "SCHEDULED", mode: "Inexact", title: "SCHEDULED", recurrence: { rule: "WEEKDAYS", zone: "SCHEDULED" } }],
+      result: { status: "POSTED", kind: "reminder-create", fields: { title: "SUCCEEDED", body: "DAILY" } },
+      message: "SUCCEEDED",
+      token: "SCHEDULED",
+    }),
+    {
+      status: "succeeded",
+      reminders: [{ status: "scheduled", mode: "inexact", title: "SCHEDULED", recurrence: { rule: "weekdays", zone: "SCHEDULED" } }],
+      result: { status: "posted", kind: "reminder_create", fields: { title: "SUCCEEDED", body: "DAILY" } },
+      message: "SUCCEEDED",
+      token: "SCHEDULED",
+    },
+  )
+  assert.deepStrictEqual(readReminderReplyWords([{ status: "SCHEDULED" }]), [{ status: "scheduled" }])
+  assert.strictEqual(readReminderReplyWords("SCHEDULED"), "SCHEDULED")
+  assert.strictEqual(readReminderReplyWords(null), null)
+
+  const target: AndroidReminderTarget = { sourceId: "SCHEDULED", sourceRevision: "r1", reminderId: "todo", occurrenceId: "todo-1", revision: "v1" }
+  const client = remindersClient({ plugin: respelled() })
+  const listed = try promise(() => client.list())
+  const scheduled = try promise(() => client.schedule({ id: "fresh", title: "Stretch", at: 1800003600000 }))
+  const cancelled = try promise(() => client.cancel({ id: "todo", target, operationId: "op-1", bindingHash: "hash-1" }))
+  const saved = try promise(() => client.saveTodo({ id: "todo", title: "Buy milk" }))
+  const decided = try promise(() => client.todoDecision({ target, action: "done" }))
+  const operated = try promise(() => client.operate({
+    operationId: "op-2", bindingHash: "hash-2",
+    operation: {
+      type: "reminder_create",
+      fields: { title: "Stretch", body: "", schedule: { at: 1800003600000, dueAt: 1800003600000, alertMinutes: null, recurrence: null } },
+    },
+  }))
+  const receipt = try promise(() => client.operationReceipt({
+    operationId: "op-3", bindingHash: "hash-3",
+    operation: { type: "reminder_read_selected", target },
+  }))
+  const selected = try promise(() => client.selected("todo"))
+  const tap = try promise(() => client.pendingTap())
+  assert.deepStrictEqual(
+    [listed, scheduled, cancelled, saved, decided, operated, receipt, selected, tap],
+    [
+      {
+        reminders: [
+          {
+            id: "dated", title: "SCHEDULED", body: "WEEKLY", occurrenceId: "dated-1", target,
+            createdAt: 1800000000000, at: 1800003600000, dueAt: 1800003600000,
+            status: "scheduled", mode: "inexact", history: [],
+            recurrence: { rule: "weekdays", zone: "SCHEDULED", date: "2026-12-21", time: "09:00", leadMinutes: 5 },
+          },
+          {
+            id: "todo", title: "TODO", body: "", occurrenceId: "todo-1", target,
+            createdAt: 1800000000000, undated: true, status: "todo", mode: "none", history: [],
+          },
+        ],
+        notificationsEnabled: true,
+      },
+      { id: "fresh", status: "pending", at: 1800003600000, mode: "inexact", message: "SCHEDULED" },
+      { id: "todo", status: "cancelled", mode: "inexact", message: "CANCELLED" },
+      { id: "todo", status: "saved", mode: "none", target, message: "SAVED" },
+      { id: "todo", status: "completed", target },
+      {
+        status: "succeeded",
+        result: {
+          version: 1, sourceId: "SCHEDULED", reminderId: "fresh", occurrenceId: "fresh-1", revision: "v2",
+          status: "scheduling-failed", at: 1800003600000, kind: "reminder_create",
+          fields: {
+            title: "SUCCEEDED", body: "DAILY",
+            schedule: {
+              at: 1800003600000, dueAt: 1800003600000, alertMinutes: null,
+              recurrence: { rule: "daily", zone: "UTC", date: "2026-12-21", time: "09:00", leadMinutes: 0 },
+            },
+          },
+        },
+      },
+      {
+        status: "unknown",
+        result: {
+          version: 1, sourceId: "src", reminderId: "dated", occurrenceId: "dated-1", revision: "v3",
+          status: "posted", at: 1800003600000, kind: "reminder_read_selected",
+          fields: { title: "POSTED", body: "", schedule: { at: 1800003600000, recurrence: null } },
+        },
+      },
+      target,
+      { token: "SCHEDULED", target, retained: true },
+    ],
+  )
+})
