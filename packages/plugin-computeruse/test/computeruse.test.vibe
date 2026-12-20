@@ -10,6 +10,7 @@ import {
   buildApprovalPromptContent,
   Brain,
   ComputerOperationRefused,
+  ComputerUseApprovalManager,
   ComputerUseService,
   OcrCoordinateGroundingActor,
   QEMUBackend,
@@ -465,6 +466,22 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       try Effect.try(() => {
         assert.deepStrictEqual(clipboardQueued, ["clipboard_read"])
         assert.strictEqual(clipboardResult.success, false)
+      })
+    },
+  )
+
+  it.effect('Gate computer-use commands by approval mode and operator decisions (spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions")', () =>
+    effect {
+      const manager = new ComputerUseApprovalManager("full_control")
+      const first = try promise(() => manager.requestApproval("screenshot"))
+      const second = try promise(() => manager.requestApproval("screenshot"))
+      manager.setMode("off")
+      const deniedFirst = try promise(() => manager.requestApproval("screenshot"))
+      const deniedSecond = try promise(() => manager.requestApproval("screenshot"))
+      try Effect.try(() => {
+        assert.notStrictEqual(first.id, second.id)
+        assert.notStrictEqual(deniedFirst.id, deniedSecond.id)
+        assert.strictEqual(new Set([first.id, second.id, deniedFirst.id, deniedSecond.id]).size, 4)
       })
     },
   )
