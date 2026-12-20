@@ -1,0 +1,15 @@
+// spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state"
+import { assert, describe, it } from "@effect/vitest"
+import { classifyTwitterError, extractProviderStatusChain, TwitterErrorType } from "../src/index.vibe"
+
+describe("X provider status extraction", () => {
+  it("skips non-status fields instead of letting them mask the HTTP status", () => {
+    assert.strictEqual(extractProviderStatusChain({ status: 429, data: { status: "error" } }), 429)
+    assert.strictEqual(extractProviderStatusChain({ status: 404, response: { status: 0 } }), 404)
+    assert.strictEqual(
+      extractProviderStatusChain(Object.assign(new Error("wrapped"), { status: 0, cause: { status: 503 } })),
+      503,
+    )
+    assert.strictEqual(classifyTwitterError({ status: 429, data: { status: "error" } }).type, TwitterErrorType.RATE_LIMIT)
+  })
+})
