@@ -162,13 +162,19 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
       const answer = try ports.accounts.withToken(accountId, (account) => Effect.map(slackJson(ports.web, url, cursor === undefined ? {} : { cursor }, account.token), (body) => ({ body, owner: account.userId })))
       const mailbox = Schema.decodeUnknownOption(Mailbox)(answer.body)
       if (mailbox._tag === "None") return
-      cursors.set(accountId, mailbox.value.cursor)
-      if (mailbox.value.events.length === 0) return
-      for (const item of mailbox.value.events) {
-        arrived(accountId, answer.owner, item.event) catch effect (failure) => {
-          try logWarning("Slack could not process a mailbox event, skipping it", failure._tag)
-        }
+      if (mailbox.value.events.length === 0) {
+        cursors.set(accountId, mailbox.value.cursor)
+        return
       }
+      for (const item of mailbox.value.events) {
+        let blocked = false
+        arrived(accountId, answer.owner, item.event) catch effect (failure) => {
+          blocked = failure._tag === "SlackLost" || (failure._tag === "SlackRefused" && failure.code === "ratelimited")
+          try logWarning(blocked ? "Slack could not process a mailbox event, retrying it next tick" : "Slack could not process a mailbox event, skipping it", failure._tag)
+        }
+        if (blocked) return
+      }
+      cursors.set(accountId, mailbox.value.cursor)
     }
   }
 
