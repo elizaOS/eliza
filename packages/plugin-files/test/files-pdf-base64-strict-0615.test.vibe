@@ -1,0 +1,34 @@
+import { assert, it } from "@effect/vitest"
+import { interpretPdf, PdfInterpretationFailed, type PdfPorts } from "../src/documents/pdf-interpretation.vibe"
+
+const held = { ownerCurrent: true, notAborted: true, outboundAllowed: true, exactAuthority: true, ambientAttribution: false }
+const pdfBytes = new TextEncoder().encode("%PDF-1.7\n")
+
+it.effect("no rendered PDF page is decoded from base64 that cannot hold", effect () => {
+  let ocrCalls = 0
+  let describeCalls = 0
+  const portsFor = (url: string): PdfPorts => ({
+    open: effect () => ({
+      pageCount: 1,
+      page: effect () => ({
+        width: 612, height: 792, nativeText: "Lease", nativePositionedText: [], operatorCount: 1, hasVisualContent: false,
+        render: effect () => url,
+      }),
+    }),
+    describe: effect () => { describeCalls += 1; return "Lease terms" },
+    ocr: effect () => { ocrCalls += 1; return "Lease" },
+    scope: () => held,
+    lifecycle: effect () => {},
+  })
+  for (const url of ["data:image/png;base64,ABCDE", "data:image/png;base64,====", "data:image/;base64,iVBORw0KGgo=", "data:image/png;base64,AB=="]) {
+    const refused = interpretPdf("application/pdf", pdfBytes, portsFor(url), 1, effect () => "mapped") catch (error) =>
+      error instanceof PdfInterpretationFailed ? error.reason : "unexpected"
+    assert.strictEqual(try refused, "page-failed")
+  }
+  assert.strictEqual(ocrCalls, 0)
+  assert.strictEqual(describeCalls, 0)
+  const mapped = try interpretPdf("application/pdf", pdfBytes, portsFor("data:image/png;base64,iVBORw0KGgo="), 1, effect () => "mapped")
+  assert.strictEqual(mapped, "mapped")
+  assert.strictEqual(ocrCalls, 1)
+  assert.strictEqual(describeCalls, 1)
+})
