@@ -135,6 +135,30 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new TelegramAccountInvalid({ path }) })
   }
   const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
+  effect function wholeTarget(path: string, value: number | undefined, allowZero = false): void!TelegramAccountFailure {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < (allowZero ? 0 : 1))) throw new TelegramAccountInvalid({ path })
+  }
+  effect function chatsPage(asked: ChatQuery): ChatPage!TelegramAccountFailure {
+    try wholeTarget("/chats", asked.folderId)
+    return try call(ChatPageWire, "GET", `/chats${query({ filter: asked.filter, folder: asked.folderId, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`)
+  }
+  effect function sendMessage(chat: string, text: string, key: string, replyTo?: number): Change!TelegramAccountFailure {
+    try wholeTarget("/send", replyTo)
+    return try call(ChangeWire, "POST", "/send", { chat, text, key, ...(replyTo === undefined ? {} : { replyTo }) })
+  }
+  effect function sendMediaMessage(input: SendMediaInput): Change!TelegramAccountFailure {
+    try wholeTarget("/send-media", input.replyTo)
+    try wholeTarget("/send-media", input.duration, true)
+    return try call(ChangeWire, "POST", "/send-media", input)
+  }
+  effect function removeMessages(chat: string, messages: readonly number[]): Change!TelegramAccountFailure {
+    if (messages.length === 0) throw new TelegramAccountInvalid({ path: "/delete" })
+    return try call(ChangeWire, "POST", "/delete", { chat, messages })
+  }
+  effect function forwardMessages(input: ForwardMessagesInput): TelegramForwardResult!TelegramAccountFailure {
+    if (input.messages.length === 0) throw new TelegramAccountInvalid({ path: "/forward" })
+    return try call(ForwardResultWire, "POST", "/forward", input)
+  }
   return {
     status: () => call(StatusWire, "GET", "/status"),
     sendPhone: (phone) => status("/sign-in/phone", { phone }),
@@ -144,17 +168,17 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     qr: () => status("/sign-in/qr"),
     backToPhone: () => status("/sign-in/back"),
     signOut: () => status("/sign-out"),
-    chats: (asked) => call(ChatPageWire, "GET", `/chats${query({ filter: asked.filter, folder: asked.folderId, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
+    chats: chatsPage,
     chatPhoto: (chat, revision) => Effect.map(call(ChatPhotoReplyWire, "GET", `/photo${query({ chat, revision })}`), (reply) => reply.photo),
     messageMedia: (chat, message, id) => Effect.map(call(MessageMediaReplyWire, "GET", `/media${query({ chat, message, id })}`), (reply) => reply.media),
     history: (chat, cursor, limit) => call(MessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
     search: (text, chat, cursor, limit) => call(SearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
-    send: (chat, text, key, replyTo) => call(ChangeWire, "POST", "/send", { chat, text, key, ...(replyTo === undefined ? {} : { replyTo }) }),
-    sendMedia: (input) => call(ChangeWire, "POST", "/send-media", input),
+    send: sendMessage,
+    sendMedia: sendMediaMessage,
     edit: (chat, message, text) => call(ChangeWire, "POST", "/edit", { chat, message, text }),
-    remove: (chat, messages) => call(ChangeWire, "POST", "/delete", { chat, messages }),
+    remove: removeMessages,
     react: (chat, message, emoji) => call(ChangeWire, "POST", "/react", { chat, message, emoji }),
-    forward: (input) => call(ForwardResultWire, "POST", "/forward", input),
+    forward: forwardMessages,
     pin: (input) => call(PinResultWire, "POST", "/pin", input),
     botCallback: (input) => call(BotCallbackAnswerWire, "POST", "/bot-callback", input),
     botCommands: (chat) => call(BotCommandsWire, "GET", `/bot-commands${query({ chat })}`),
