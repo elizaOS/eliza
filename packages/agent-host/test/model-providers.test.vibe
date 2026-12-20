@@ -671,3 +671,19 @@ it.effect(`A rate limit holds a cloud account for the provider's whole retry tim
   try host("own key qwen off cerebras", () => ownKey.runtime.useModel(ModelType.TEXT_SMALL, { prompt: "Plan.", providerOptions: planner }))
   assert.deepStrictEqual(cloud.calls.slice(-2).map((call) => [(call.body as Record<string, unknown>).reasoning_effort, (call.body as Record<string, unknown>).prompt_cache_key]), [[undefined, undefined], [undefined, undefined]])
 })
+
+it.effect('An empty messages list does not swallow the prompt and its attachments (spec/agent/models/binding.md, "No text handler is ever served by a model on the device")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const { runtime } = try cloudAgent(cloud)
+  try Effect.sync(() => cloud.script(text("Seen.")))
+  const said = try host("prompt with empty messages", () => runtime.useModel(ModelType.TEXT_SMALL, {
+    messages: [],
+    prompt: "What is this?",
+    attachments: [{ mediaType: "image/png", data: "https://example.test/cat.png" }],
+  }))
+  assert.strictEqual(said, "Seen.")
+  const sent = cloud.calls.at(-1)?.body as { messages: Array<Record<string, unknown>> }
+  assert.deepStrictEqual(sent.messages.filter((message) => message.role !== "system"), [
+    { role: "user", content: [{ type: "text", text: "What is this?" }, { type: "image_url", image_url: { url: "https://example.test/cat.png" } }] },
+  ])
+})
