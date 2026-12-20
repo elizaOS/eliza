@@ -57,6 +57,10 @@ export function signalFailureOf(failure: SignalAccountFailure): Failure {
   }
 }
 
+export function boundedSignalChatListLimit(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 25 : value
+}
+
 export effect function signalChatListScreen(client: SignalAccountClient, limit = 25): SignalChatListScreen!! {
   const kept = try Ref.make(initialChatList)
   const machine = try chatListOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
@@ -65,7 +69,7 @@ export effect function signalChatListScreen(client: SignalAccountClient, limit =
   type Listed = Proven<ListMoved, "signal__chats", ListEvent>
 
   effect function read(moved: Listed, eff: Extract<ListEffect, { tag: "ReadChats" }>): void!! {
-    const page = client.chats({ filter: filterMap[eff.tab], query: eff.query, cursor: eff.cursor, limit }) catch (failure) => ({ failed: signalFailureOf(failure) })
+    const page = client.chats({ filter: filterMap[eff.tab], query: eff.query, cursor: eff.cursor, limit: boundedSignalChatListLimit(limit) }) catch (failure) => ({ failed: signalFailureOf(failure) })
     const answer: ListAnswer = "failed" in page
       ? { tag: "ListErr", failure: page.failed }
       : {
