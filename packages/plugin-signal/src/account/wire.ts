@@ -340,7 +340,7 @@ export function unpadSignalPlaintext(padded: Uint8Array): Uint8Array {
 export function encodeSignalTextContent(body: string, timestamp: number, options?: { readonly expireTimer?: number; readonly quote?: DecodedSignalQuote }): Uint8Array {
   const quoteBytes = options?.quote === undefined ? [] : encodeBytesField(8, Uint8Array.from([
     ...encodeVarintField(1, options.quote.id),
-    ...(options.quote.author === undefined ? [] : encodeStringField(2, options.quote.author)),
+    ...(options.quote.author === undefined ? [] : encodeStringField(5, options.quote.author)),
     ...(options.quote.text === undefined ? [] : encodeStringField(3, options.quote.text)),
   ]))
   const dataMessage = Uint8Array.from([
@@ -364,8 +364,7 @@ function decodeAttachmentPointer(bytes: Uint8Array): DecodedSignalAttachment | u
   let caption: string | undefined
   for (const field of decodeFields(bytes)) {
     if (field.fieldNumber === 1) {
-      const num = numberOf(field)
-      if (num !== undefined && id === undefined) id = String(num)
+      if (typeof field.value === "bigint" && id === undefined) id = field.value.toString()
     } else if (field.fieldNumber === 2) contentType = stringOf(field)
     else if (field.fieldNumber === 4) size = numberOf(field)
     else if (field.fieldNumber === 7) fileName = stringOf(field)
@@ -421,7 +420,8 @@ function decodeDataMessage(bytes: Uint8Array): DecodedSignalContent["dataMessage
         let text: string | undefined
         for (const qf of decodeFields(qRaw)) {
           if (qf.fieldNumber === 1) id = numberOf(qf) ?? 0
-          else if (qf.fieldNumber === 2) author = stringOf(qf)
+          else if (qf.fieldNumber === 5) author = stringOf(qf)
+          else if (qf.fieldNumber === 2 && author === undefined) author = stringOf(qf)
           else if (qf.fieldNumber === 3) text = stringOf(qf)
         }
         if (id > 0) quote = { id, ...(author === undefined ? {} : { author }), ...(text === undefined ? {} : { text }) }
@@ -446,8 +446,8 @@ function decodeDataMessage(bytes: Uint8Array): DecodedSignalContent["dataMessage
         for (const rf of decodeFields(rRaw)) {
           if (rf.fieldNumber === 1) emoji = stringOf(rf) ?? ""
           else if (rf.fieldNumber === 2) remove = (numberOf(rf) ?? 0) !== 0
-          else if (rf.fieldNumber === 3) targetAuthorAci = stringOf(rf)
-          else if (rf.fieldNumber === 4) targetSentTimestamp = numberOf(rf) ?? 0
+          else if (rf.fieldNumber === 4) targetAuthorAci = stringOf(rf)
+          else if (rf.fieldNumber === 5) targetSentTimestamp = numberOf(rf) ?? 0
         }
         if (targetSentTimestamp > 0) reaction = { emoji, remove, ...(targetAuthorAci === undefined ? {} : { targetAuthorAci }), targetSentTimestamp }
       }

@@ -760,6 +760,18 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(decodedProv.aci, "aci:owner-1")
     assert.strictEqual(decodedEnv.publicKey.length, 2)
     assert.strictEqual(decodedContent.dataMessage?.body, "Encrypted hello")
+    // SignalService.proto field numbers: Reaction targetAuthorAci=4, targetTimestamp=5;
+    // Quote authorAci=5; AttachmentPointer cdnId is fixed64 field 1.
+    const reactionContent = decodeSignalContent(new Uint8Array([10, 35, 130, 1, 32, 10, 4, 240, 159, 145, 141, 16, 0, 34, 15, 97, 99, 105, 45, 97, 117, 116, 104, 111, 114, 45, 117, 117, 105, 100, 40, 251, 208, 149, 255, 188, 49]))
+    assert.strictEqual(reactionContent.dataMessage?.reaction?.emoji, "👍")
+    assert.strictEqual(reactionContent.dataMessage?.reaction?.targetAuthorAci, "aci-author-uuid")
+    assert.strictEqual(reactionContent.dataMessage?.reaction?.targetSentTimestamp, 1700000000123)
+    const quoteContent = decodeSignalContent(new Uint8Array([10, 46, 10, 5, 114, 101, 112, 108, 121, 66, 37, 8, 251, 208, 149, 255, 188, 49, 42, 15, 97, 99, 105, 45, 97, 117, 116, 104, 111, 114, 45, 117, 117, 105, 100, 26, 11, 113, 117, 111, 116, 101, 100, 32, 116, 101, 120, 116]))
+    assert.strictEqual(quoteContent.dataMessage?.quote?.author, "aci-author-uuid")
+    const quotedReply = decodeSignalContent(encodeSignalTextContent("reply", 1700000000124, { quote: { id: 1700000000123, author: "aci-author-uuid", text: "quoted text" } }))
+    assert.strictEqual(quotedReply.dataMessage?.quote?.author, "aci-author-uuid")
+    const attachmentContent = decodeSignalContent(new Uint8Array([10, 22, 18, 20, 9, 1, 0, 0, 0, 0, 0, 32, 0, 18, 9, 105, 109, 97, 103, 101, 47, 112, 110, 103]))
+    assert.strictEqual(attachmentContent.dataMessage?.attachments?.[0]?.id, "9007199254740993")
     assert.strictEqual(decodedSigEnv.sourceServiceId, "aci:alice")
     assert.strictEqual(fp1, fp2)
     assert.strictEqual(s1.digits60, s2.digits60)
