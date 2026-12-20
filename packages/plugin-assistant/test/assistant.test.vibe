@@ -1941,3 +1941,16 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
 })
+
+it.effect('A live goal check-in whose scheduled task is gone is recreated on the next goal change (spec/assistant/goals.md, "A goal\'s check-ins are reconciled with its status and cadence on every change")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    try changeGoal({ op: "create", title: "Run a 10k", cadence: "daily" }, "lost-task-1")
+    const morning = rowsOf(seen, goalCheckinKind).find((row) => row.metadata.slot === 1)
+    if (morning !== undefined) seen.tasks.delete(morning.taskId)
+    try changeGoal({ op: "dismiss_checkin", target: "Run a 10k", slot: "evening" }, "lost-task-2")
+    const live = rowsOf(seen, goalCheckinKind).filter((row) => row.status === "Scheduled")
+    try equal(live.map((row) => row.metadata.slot), [1])
+    try equal(live[0]?.taskId === morning?.taskId, false)
+  }
+})
