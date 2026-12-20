@@ -1,0 +1,12 @@
+// spec/anthropic/index.md, "Completion follows the provider terminal reason"
+import { assert, it } from "@effect/vitest"
+import { classifyPromptCacheUsage } from "../src/events.vibe"
+
+it("reads only a finite token count as a cache hit or write", () => {
+  assert.strictEqual(classifyPromptCacheUsage(Number.POSITIVE_INFINITY, undefined), "none")
+  assert.strictEqual(classifyPromptCacheUsage(undefined, Number.POSITIVE_INFINITY), "none")
+  assert.strictEqual(classifyPromptCacheUsage(Number.NaN, Number.NaN), "none")
+  assert.strictEqual(classifyPromptCacheUsage(12, 0), "hit")
+  assert.strictEqual(classifyPromptCacheUsage(0, 12), "write")
+  assert.strictEqual(classifyPromptCacheUsage(0, 0), "none")
+})
