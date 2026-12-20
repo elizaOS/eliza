@@ -3,7 +3,6 @@ import { assert, describe, it } from "@effect/vitest"
 import {
   AgentRuntime,
   ConnectorAccountManager,
-  MessageType,
   InMemoryConnectorAccountStorage,
   OWNER_EXCLUSIVE_DISCLOSURE_GATE,
   validateToolArgs,
@@ -39,6 +38,7 @@ import {
   isDuplicateTweetText,
   isEndpointOwnedByCloudBase,
   maxResultsFor,
+  MessageType,
   measureXActionSchemaOptimization,
   parseTweetPayload,
   quoteThreadFirstChunkMaxLength,
