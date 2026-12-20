@@ -207,13 +207,27 @@ function manualCaptionTrack(language: string, offered: readonly { readonly url: 
   return { primaryEnglish: language === "en", srtUrl: captionUrl(offered, "srt"), vttUrl: captionUrl(offered, "vtt"), untypedUrl: captionUrl(offered) }
 }
 
-export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCaption {
-  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language)).map(([language, offered]) => manualCaptionTrack(language, offered)))
+function automaticCaptionUrls(metadata: typeof videoMetadata.Type): { json3Url: string; untypedUrl: string } {
   const automaticTracks = Object.entries(metadata.automatic_captions ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language))
   const automatic = [...automaticTracks.filter(([language]) => language.toLowerCase() === "en"), ...automaticTracks.filter(([language]) => language.toLowerCase() !== "en")]
     .map(([, offered]) => offered)
     .find((offered) => captionUrl(offered, "json3") !== "" || captionUrl(offered) !== "") ?? []
-  return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, captionUrl(automatic, "json3"), captionUrl(automatic))
+  return { json3Url: captionUrl(automatic, "json3"), untypedUrl: captionUrl(automatic) }
+}
+
+export function pinVideoCaption(metadata: typeof videoMetadata.Type): PinnedCaption {
+  const manual = selectManualCaptionTrack(Object.entries(metadata.subtitles ?? {}).filter(([language]) => /^en(?:-|$)/i.test(language)).map(([language, offered]) => manualCaptionTrack(language, offered)))
+  const automatic = automaticCaptionUrls(metadata)
+  return selectVideoCaption(manual.srtUrl, manual.vttUrl, manual.untypedUrl, automatic.json3Url, automatic.untypedUrl)
+}
+
+export function videoCaptionCandidates(metadata: typeof videoMetadata.Type): PinnedCaption[] {
+  const pinned = pinVideoCaption(metadata)
+  if (pinned.formatKind === "ExtractAudio") return []
+  const automatic = automaticCaptionUrls(metadata)
+  const automaticOnly = selectVideoCaption("", "", "", automatic.json3Url, automatic.untypedUrl)
+  if (automaticOnly.formatKind === "ExtractAudio" || automaticOnly.sourceUrl === pinned.sourceUrl) return [pinned]
+  return [pinned, automaticOnly]
 }
 
 function supportedVideoPage(url: URL): boolean {
@@ -312,9 +326,7 @@ export function normalizeCaptionText(text: string): string {
   return spoken.join(" ")
 }
 
-effect function extractCaption(metadata: typeof videoMetadata.Type) {
-  const selected = pinVideoCaption(metadata)
-  if (selected.formatKind === "ExtractAudio") return ""
+effect function extractCaptionCandidate(selected: PinnedCaption) {
   const bytes = try readRemoteVideo(selected.sourceUrl, "SubtitleDownload")
   const text = new TextDecoder().decode(bytes)
   if (selected.formatKind === "JsonCaptions" || text.trimStart().startsWith("{")) {
@@ -323,6 +335,14 @@ effect function extractCaption(metadata: typeof videoMetadata.Type) {
     return reply.events.flatMap((entry) => entry.segs?.map((segment) => segment.utf8 ?? "") ?? []).join("").replace(/\r\n?|\n/g, " ").trim()
   }
   return normalizeCaptionText(text)
+}
+
+effect function extractCaption(metadata: typeof videoMetadata.Type) {
+  for (const selected of videoCaptionCandidates(metadata)) {
+    const text = (extractCaptionCandidate(selected)) catch () => ""
+    if (text.trim() !== "") return text
+  }
+  return ""
 }
 
 effect function transcribeMedia(runtime: IAgentRuntime, bytes: Uint8Array) {

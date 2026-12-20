@@ -1,7 +1,7 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { assert, describe, it } from "@effect/vitest"
 import { AgentRuntime, ModelType } from "@elizaos/core"
-import { normalizeCaptionText, pinVideoCaption, VideoFailure, VideoService } from "../src/index.vibe"
+import { normalizeCaptionText, pinVideoCaption, videoCaptionCandidates, VideoFailure, VideoService } from "../src/index.vibe"
 
 module node {
   import dns from "node:dns"
@@ -154,6 +154,20 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       { sourceUrl: timedText("en", "json3").url, formatKind: "JsonCaptions" },
       { sourceUrl: "", formatKind: "ExtractAudio" },
     ])
+  })
+
+  it("A manual caption that cannot be read falls back to the automatic caption before audio (spec/video/index.md, \"Manual English captions outrank automatic English captions and audio\")", () => {
+    assert.deepStrictEqual(videoCaptionCandidates(video({ en: [timedText("en", "srt")] }, englishAsr)), [
+      { sourceUrl: timedText("en", "srt").url, formatKind: "Srt" },
+      { sourceUrl: asrUrl, formatKind: "JsonCaptions" },
+    ])
+    assert.deepStrictEqual(videoCaptionCandidates(video({ en: [timedText("en", "srt")] })), [
+      { sourceUrl: timedText("en", "srt").url, formatKind: "Srt" },
+    ])
+    assert.deepStrictEqual(videoCaptionCandidates(video({}, englishAsr)), [
+      { sourceUrl: asrUrl, formatKind: "JsonCaptions" },
+    ])
+    assert.deepStrictEqual(videoCaptionCandidates(video({ fr: [timedText("fr", "srt")] })), [])
   })
 
   it("Caption text keeps only spoken lines, dropping the WebVTT header, note blocks, cue identifiers and markup while keeping numeric or arrow dialogue (spec/video/index.md, \"Manual English captions outrank automatic English captions and audio\")", () => {
