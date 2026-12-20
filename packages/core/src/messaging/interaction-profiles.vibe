@@ -453,7 +453,7 @@ export interface InteractionNegotiationContext {
 const OPAQUE_CALLBACK_WIRE_BYTES = 36
 
 export function boundedCallbackBytes(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? OPAQUE_CALLBACK_WIRE_BYTES : value
+  return value === undefined || !Number.isFinite(value) || value < 0 ? OPAQUE_CALLBACK_WIRE_BYTES : value
 }
 
 function utf8Bytes(value: string | undefined): number {

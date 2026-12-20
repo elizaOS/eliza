@@ -5,5 +5,8 @@ it("a NaN callback byte count reads as the default instead of hiding the limitat
   assert.strictEqual(boundedCallbackBytes(Number.NaN), 36)
   assert.strictEqual(boundedCallbackBytes(undefined), 36)
   assert.strictEqual(boundedCallbackBytes(10), 10)
+  assert.strictEqual(boundedCallbackBytes(Number.POSITIVE_INFINITY), 36)
+  assert.strictEqual(boundedCallbackBytes(Number.NEGATIVE_INFINITY), 36)
+  assert.strictEqual(boundedCallbackBytes(-5), 36)
   assert.strictEqual(20 < boundedCallbackBytes(Number.NaN), true)
 })
