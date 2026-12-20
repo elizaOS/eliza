@@ -489,7 +489,10 @@ export async function handleIMessageRoute(
       helpers.error(res, "limit must be a positive integer", 400)
       return true
     }
-    const messages = await service.getRecentMessages(limit)
+    const chatId = url.searchParams.get("chatId")?.trim() || undefined
+    const messages = typeof service.getMessages === "function"
+      ? await service.getMessages({ chatId, limit })
+      : await service.getRecentMessages(limit)
     helpers.json(res, { messages, count: messages.length })
     return true
   }
