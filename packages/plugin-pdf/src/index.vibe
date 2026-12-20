@@ -65,11 +65,15 @@ export interface PdfDocumentExtraction {
 function readInfoText(info: Record<string, unknown>, key: string): string | undefined {
   const value = info[key]
   if (typeof value !== "string") return undefined
-  const trimmed = value.trim()
-  return trimmed === "" ? undefined : trimmed
+  const cleaned = value
+    .replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, "")
+    .replace(/\p{Cc}/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim()
+  return cleaned === "" ? undefined : cleaned
 }
 
-function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
+export function normalizeMetadata(raw: unknown): PdfDocumentMetadata {
   if (typeof raw !== "object" || raw === null || !("info" in raw)) return {}
   const infoValue = (raw as { readonly info?: unknown }).info
   if (typeof infoValue !== "object" || infoValue === null) return {}
