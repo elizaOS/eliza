@@ -127,9 +127,18 @@ export effect function startWakeListening(lease: WakeLease, options: SwabbleStar
   if (permissions.microphone !== "granted") {
     throw new SwabbleLeaseRefused()
   }
-  return try callSwabble("start", StartResultPayload, () => port.start({
-    config: { ...options.config, triggers },
-  }))
+  const locale = options.config.locale?.trim()
+  const config = { ...options.config, triggers }
+  if (locale === undefined || locale === "") {
+    delete config.locale
+  } else {
+    config.locale = locale
+  }
+  const started = try callSwabble("start", StartResultPayload, () => port.start({ config }))
+  if (!started.started || (started.error !== undefined && started.error.trim() !== "")) {
+    throw new SwabbleBridgeError({ method: "start", cause: started.error ?? "wake listening did not start" })
+  }
+  return started
 }
 
 export effect function stopWakeListening(lease: WakeLease, port: SwabblePlugin = Swabble): WakeLease!SwabbleBridgeError {
