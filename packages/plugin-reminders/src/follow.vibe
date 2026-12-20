@@ -118,10 +118,15 @@ export effect function detachCompletedTask(book: Book, before: ReminderItem): Fo
 export effect function snoozeFollowing(book: Book, item: ReminderItem, untilMs: number): Followed!RemindersUnavailable {
   const tasks = book.tasks()
   if (tasks === undefined || item.completed || item.dueDate === null) return { item, followed: false }
-  if (item.agentTaskId !== null && (try answered(tasks, item.agentTaskId, { kind: "verb", verb: { tag: "SnoozeUntil", until: untilMs } }, "Scheduled")) !== "applied") {
-    return { item, followed: false }
+  let taskGone = false
+  if (item.agentTaskId !== null) {
+    const answer = try answered(tasks, item.agentTaskId, { kind: "verb", verb: { tag: "SnoozeUntil", until: untilMs } }, "Scheduled")
+    if (answer === "refused") return { item, followed: false }
+    taskGone = answer === "gone"
   }
-  const snoozed = (try patchItem(book, item.id, { snoozedUntilMs: untilMs, notifiedAtMs: null })) ?? item
+  const snoozed = (try patchItem(book, item.id, {
+    snoozedUntilMs: untilMs, notifiedAtMs: null, ...(taskGone ? { agentTaskId: null } : {}),
+  })) ?? item
   if (snoozed.agentTaskId !== null) return { item: snoozed, followed: true }
   return try makeTask(book, tasks, snoozed, untilMs)
 }
