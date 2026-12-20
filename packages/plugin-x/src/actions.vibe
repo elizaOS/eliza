@@ -23,21 +23,14 @@ import {
 } from "../gen/x__engagement.effect.vibe"
 import { xServiceKey } from "./service.vibe"
 import { SearchMode } from "./types.vibe"
+import { readXWord, X_ENGAGE_VERB_WORDS, X_OP_WORDS, X_READ_KIND_WORDS } from "./x-words.vibe"
 
-export const X_SUPPORTED_OPS = [
-  "post",
-  "reply",
-  "quote",
-  "dm",
-  "engage",
-  "read",
-  "status",
-] as const
+export const X_SUPPORTED_OPS = X_OP_WORDS
 
 export type XOp = (typeof X_SUPPORTED_OPS)[number]
 
-type XEngageVerb = "like" | "unlike" | "repost" | "unrepost" | "delete" | "follow"
-type XReadKind = "timeline" | "mentions" | "search" | "post" | "profile" | "dms"
+type XEngageVerb = (typeof X_ENGAGE_VERB_WORDS)[number]
+type XReadKind = (typeof X_READ_KIND_WORDS)[number]
 
 const ENGAGE_VERB_WIRE: Readonly<Record<SpecXEngageVerb, XEngageVerb>> = {
   Like: "like",
@@ -82,9 +75,7 @@ export function modelClassForXOp(op: XOp): ActionModelClass {
 
 function normalizeXOp(params: Record<string, unknown>): XOp {
   const candidate = typeof params.action === "string" ? params.action : params.op
-  const raw = typeof candidate === "string" ? candidate.trim().toLowerCase() : ""
-  const found = X_SUPPORTED_OPS.find((item) => item === raw)
-  return found ?? "status"
+  return (readXWord(candidate, X_OP_WORDS) as XOp | undefined) ?? "status"
 }
 
 function maybeText(value: MaybeText): string | undefined {
