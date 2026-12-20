@@ -1,0 +1,140 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/account.md, "Story: Sign in to my Telegram user account"
+import { assert, it } from "@effect/vitest"
+import {
+  MessagePageWire, readAccountEvent, readTelegramWord, readTelegramWords, telegramAccountClient, telegramAccountEvent,
+  type ChatFilter, type SendMediaInput, type TelegramAccountReply,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words a Telegram answer and request carry (spec/telegram/chats.md, "Story: Browse and search my Telegram chats")', () => effect {
+  for (const [written, word] of [
+    ["ALL", "all"],
+    ["Unread", "unread"],
+    [" PERSONAL ", "personal"],
+    ["Groups", "groups"],
+    ["CHANNELS", "channels"],
+    ["Archived", "archived"],
+    ["FOLDER", "folder"],
+    ["BOLD", "bold"],
+    ["Italic", "italic"],
+    ["UNDERLINE", "underline"],
+    ["Strike", "strike"],
+    ["CODE", "code"],
+    ["Pre", "pre"],
+    ["SPOILER", "spoiler"],
+    ["TEXT_URL", "textUrl"],
+    ["Url", "url"],
+    ["EMAIL", "email"],
+    ["Phone", "phone"],
+    ["MENTION", "mention"],
+    ["mention-name", "mentionName"],
+    ["HASHTAG", "hashtag"],
+    ["Cashtag", "cashtag"],
+    ["bot-command", "botCommand"],
+    ["BLOCKQUOTE", "blockquote"],
+    ["custom_emoji", "customEmoji"],
+    ["PHOTO", "photo"],
+    ["Document", "document"],
+    ["FILE", "file"],
+    ["Voice", "voice"],
+    ["CALLBACK", "callback"],
+    ["web-app", "webApp"],
+    ["SWITCH_INLINE", "switchInline"],
+    ["Inline", "inline"],
+    ["KEYBOARD", "keyboard"],
+    ["Hide", "hide"],
+    ["force-reply", "forceReply"],
+    ["STATUS", "status"],
+    ["Messages", "messages"],
+    ["CHATS", "chats"],
+    ["Proposal", "proposal"],
+    ["IMAGE/JPEG", "image/jpeg"],
+    ["Image Png", "image/png"],
+    ["image-webp", "image/webp"],
+    ["IMAGE_GIF", "image/gif"],
+    ["Application/PDF", "application/pdf"],
+    ["text-plain", "text/plain"],
+    ["TEXT/CSV", "text/csv"],
+    ["application json", "application/json"],
+    ["AUDIO/OGG", "audio/ogg"],
+    ["Audio/Opus", "audio/opus"],
+    ["audio-mpeg", "audio/mpeg"],
+    ["AUDIO/MP4", "audio/mp4"],
+    ["Audio/Webm", "audio/webm"],
+    ["CREATOR", "creator"],
+    ["Admin", "admin"],
+    ["MEMBER", "member"],
+    ["Restricted", "restricted"],
+    ["BANNED", "banned"],
+    ["Left", "left"],
+  ] as const) {
+    assert.strictEqual(readTelegramWord(written), word, written)
+  }
+  for (const word of ["all", "unread", "personal", "groups", "channels", "archived", "folder", "bold", "italic", "underline", "strike", "code", "pre", "spoiler", "textUrl", "url", "email", "phone", "mention", "mentionName", "hashtag", "cashtag", "botCommand", "blockquote", "customEmoji", "photo", "document", "file", "voice", "callback", "webApp", "switchInline", "inline", "keyboard", "hide", "forceReply", "status", "messages", "chats", "proposal", "image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf", "text/plain", "text/csv", "application/json", "audio/ogg", "audio/opus", "audio/mpeg", "audio/mp4", "audio/webm", "creator", "admin", "member", "restricted", "banned", "left", "rainbow", "dm", "delivered", "not-delivered", "unknown", "DirectMessage", "GroupChat", ""]) {
+    assert.strictEqual(readTelegramWord(word), word, word)
+  }
+  assert.strictEqual(readTelegramWord(undefined), "")
+  assert.strictEqual(readTelegramWord(503), "")
+  assert.strictEqual(readTelegramWord(null), "")
+
+  assert.deepStrictEqual(
+    readTelegramWords({
+      filter: "UNREAD",
+      title: "BOLD",
+      text: "PHOTO",
+      name: "Admin",
+      chat: { kind: "DirectMessage", title: "CHANNELS" },
+      media: { kind: "PHOTO", mime: "IMAGE/JPEG", name: "FILE" },
+      entities: [{ type: "TEXT_URL", url: "https://example.test/BOLD" }],
+      member: { role: "ADMIN", name: "CREATOR" },
+    }),
+    {
+      filter: "unread",
+      title: "BOLD",
+      text: "PHOTO",
+      name: "Admin",
+      chat: { kind: "DirectMessage", title: "CHANNELS" },
+      media: { kind: "photo", mime: "image/jpeg", name: "FILE" },
+      entities: [{ type: "textUrl", url: "https://example.test/BOLD" }],
+      member: { role: "admin", name: "CREATOR" },
+    },
+  )
+
+  const page = {
+    messages: [{
+      id: 102, chat: "user:2001", from: "user:2001", fromName: "Bo Chen", date: 1730001060,
+      text: "See you at noon", out: false, mentioned: false, reactions: [],
+      media: { kind: "PHOTO", id: "123", mime: "IMAGE/JPEG" },
+      entities: [{ type: "TEXT_URL", offset: 0, length: 3, url: "https://example.test" }],
+      replyMarkup: { kind: "INLINE", rows: [[{ kind: "WEB_APP", text: "Open", url: "https://example.test" }]] },
+    }],
+    cursor: "h1", unread: 1, readUpTo: 10,
+  }
+  const calls: Array<{ readonly method: "GET" | "POST"; readonly path: string; readonly body?: unknown }> = []
+  const client = telegramAccountClient({
+    effect request(method, path, body) {
+      calls.push({ method, path, ...(body === undefined ? {} : { body }) })
+      if (path.includes("/history")) return { status: 200, body: page } as TelegramAccountReply
+      if (path.includes("/chats")) return { status: 200, body: { chats: [], folders: [], cursor: "c1", found: 0, unread: 0, mentions: 0, now: 100 } } as TelegramAccountReply
+      return { status: 200, body: { outcome: "delivered" } } as TelegramAccountReply
+    },
+  })
+  const history = try client.history("user:2001", "h0", 20)
+  try client.chats({ filter: "UNREAD" as unknown as ChatFilter })
+  try client.sendMedia({ chat: "user:2001", kind: "VOICE", mime: "AUDIO/OGG", base64: "AAAA" } as unknown as SendMediaInput)
+  const event = readAccountEvent({ stream: telegramAccountEvent, payload: { kind: "MESSAGES", chat: "user:2001" } })
+
+  try Effect.try(() => {
+    assert.strictEqual(history.messages[0]?.media?.kind, "photo")
+    assert.strictEqual(history.messages[0]?.entities?.[0]?.type, "textUrl")
+    assert.strictEqual(history.messages[0]?.replyMarkup?.kind, "inline")
+    assert.isTrue(Option.isSome(Schema.decodeUnknownOption(MessagePageWire)(readTelegramWords(page))))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(MessagePageWire)(page)))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(MessagePageWire)(readTelegramWords({
+      ...page,
+      messages: [{ ...page.messages[0], entities: [{ type: "rainbow", offset: 0, length: 3 }] }],
+    }))))
+    assert.include(calls.map((c) => `${c.method} ${c.path}`), "GET /api/telegram/account/chats?filter=unread")
+    assert.deepStrictEqual(calls.find((c) => c.path.includes("/send-media"))?.body, { chat: "user:2001", kind: "voice", mime: "audio/ogg", base64: "AAAA" })
+    assert.strictEqual(event?.kind, "messages")
+  })
+})
