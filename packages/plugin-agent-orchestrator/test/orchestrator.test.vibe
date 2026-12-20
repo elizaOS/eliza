@@ -1,7 +1,7 @@
 // spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/sessionAdmission.md, "Story: Admit coding agent sessions within concurrency and disk limits"; spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"; spec/agentOrchestrator/lanesAndRouting.md, "Story: Route coding tasks to authorized adapters, coordinate parallel lanes safely, and compact context within budget"
 module node {
   import { execFileSync } from "node:child_process"
-  import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+  import { chmodSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
   import { createServer } from "node:http"
   import * as os from "node:os"
   import * as path from "node:path"
@@ -69,6 +69,11 @@ module node {
     const target = path.join(dir, rel)
     writeFileSync(target, content, "utf8")
     return target
+  }
+
+  /** @throws {never} */
+  export function makeExecutable(file: string): void {
+    chmodSync(file, 0o755)
   }
 
   /** @throws {never} */
@@ -205,7 +210,7 @@ module node {
     }
   }
 }
-import { createDeferredPrompt, initTempGitRepo, joinPath, makeBaseRuntime, makeJudgeBaseRuntime, makeTempDir, realPath, removeTempDir, replaceDirectoryWithLink, startFakeCerebras, workspaceGit, writeFakeAcpAgent, writeTempFile } from node
+import { createDeferredPrompt, initTempGitRepo, joinPath, makeBaseRuntime, makeExecutable, makeJudgeBaseRuntime, makeTempDir, realPath, removeTempDir, replaceDirectoryWithLink, startFakeCerebras, workspaceGit, writeFakeAcpAgent, writeTempFile } from node
 import { assert, it } from "@effect/vitest"
 import { vi } from "vitest"
 import { MESSAGE_SOURCE_SUB_AGENT, readSecretSetting, withActionGatePolicy, type IAgentRuntime, type Memory, type SecretSettingInput, type Service, type SettingInstance, type State, type UUID } from "@elizaos/core"
@@ -267,6 +272,7 @@ import {
   orderAdmissionQueue,
   parseCompletionEnvelope,
   preparePiProviderRoute,
+  probeAvailableAdapters,
   readOutputArtifactSlice,
   registerBuiltApp,
   resolveCodingBackend,
@@ -2161,4 +2167,16 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok((sessionDetail.text ?? "").includes("goal: Migrate auth service and pass unit tests"), "detail lookup by sessionId shows the archived task goal")
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
+})
+
+it.effect('An adapter command configured as a relative path is reported installed when that file is executable (spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists")', effect () => {
+  const dir = makeTempDir("orch-relative-adapter-", ".")
+  try {
+    const bin = writeTempFile(dir, "claude-acp.exe", "#!/bin/sh\n")
+    makeExecutable(bin)
+    const claude = probeAvailableAdapters({ PATH: "", ELIZA_CLAUDE_ACP_COMMAND: `./${dir}/claude-acp.exe`, ANTHROPIC_API_KEY: "test-key" }).find((adapter) => adapter.type === "claude")
+    assert.strictEqual(claude?.installed, true)
+  } finally {
+    removeTempDir(dir)
+  }
 })
