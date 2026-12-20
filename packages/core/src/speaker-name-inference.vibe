@@ -170,13 +170,13 @@ export function speakerNameWritten(value: string): boolean {
 
 function normalizeName(name: string): string {
   return trimEndCharacters(
-    name.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().replace(/\s+/g, " "),
+    name.replace(/[\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().replace(/\s+/g, " "),
     ".,;:!?",
   ).toLocaleLowerCase()
 }
 
 function displayName(name: string): string {
-  return trimEndCharacters(name.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().replace(/\s+/g, " "), ".,;:!?")
+  return trimEndCharacters(name.replace(/[\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, "").trim().replace(/\s+/g, " "), ".,;:!?")
 }
 
 function firstName(name: string): string {
