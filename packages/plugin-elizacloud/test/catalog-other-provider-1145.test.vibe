@@ -1,0 +1,11 @@
+// spec/elizaCloud/index.md, "Only a loaded nonempty catalog establishes a missing model"
+import { assert, it } from "@effect/vitest"
+import { expandCatalogAliases } from "../src/catalog.vibe"
+
+it("aliases only the qualified provider prefixes, not any provider", () => {
+  assert.deepStrictEqual(
+    expandCatalogAliases(["acme/gpt-4.1", "openai/gpt-4.1-mini"]),
+    ["acme/gpt-4.1", "openai/gpt-4.1-mini", "gpt-4.1-mini"],
+  )
+  assert.deepStrictEqual(expandCatalogAliases(["gpt-4.1"]), ["gpt-4.1"])
+})
