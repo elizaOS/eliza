@@ -41,6 +41,7 @@ import {
   RATE_LIMIT_MAX_HOLD_MS,
   registerMediaModels,
   repairToolMessagePairing,
+  resolveFallbackModelName,
   resolveOpenAIBaseURL,
   resolveTokenizerEncodingName,
   resolveWireProviderExtraFields,
@@ -179,6 +180,35 @@ it('Return the OpenAI token report from one workflow request and preserve an exp
   } finally {
     await server.stop()
   }
+})
+
+it('Resolve the fallback model for the provider that will serve it (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability")', () => {
+  const both = {
+    OPENAI_FALLBACK_MODEL: "gpt-fallback",
+    CEREBRAS_FALLBACK_MODEL: "qwen-fallback",
+  }
+  assert.strictEqual(
+    resolveFallbackModelName(makeRuntime({ ELIZA_PROVIDER: "cerebras", ...both }), "qwen-primary"),
+    "qwen-fallback",
+  )
+  assert.strictEqual(
+    resolveFallbackModelName(makeRuntime({ ELIZA_PROVIDER: "openai", ...both }), "gpt-primary"),
+    "gpt-fallback",
+  )
+  assert.strictEqual(
+    resolveFallbackModelName(
+      makeRuntime({ ELIZA_PROVIDER: "openai", OPENAI_FALLBACK_MODEL: "", CEREBRAS_FALLBACK_MODEL: "qwen-fallback" }),
+      "gpt-primary",
+    ),
+    undefined,
+  )
+  assert.strictEqual(
+    resolveFallbackModelName(
+      makeRuntime({ ELIZA_PROVIDER: "cerebras", OPENAI_FALLBACK_MODEL: "gpt-fallback", CEREBRAS_FALLBACK_MODEL: "" }),
+      "qwen-primary",
+    ),
+    "gpt-fallback",
+  )
 })
 
 function endSseWithUsage(
