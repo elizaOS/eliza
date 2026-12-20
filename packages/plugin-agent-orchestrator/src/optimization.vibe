@@ -30,6 +30,25 @@ export interface StoredOutputArtifact {
 
 const artifactStore = new Map<string, StoredOutputArtifact>()
 
+function finiteOr(value: number, fallback: number): number {
+  return Number.isNaN(value) ? fallback : value
+}
+
+function wellFormedSlice(text: string, maxChars: number): string {
+  const sliced = text.slice(0, Math.max(0, Math.floor(maxChars)))
+  const last = sliced.charCodeAt(sliced.length - 1)
+  return last >= 0xd800 && last <= 0xdbff ? sliced.slice(0, -1) : sliced
+}
+
+function clipWithEllipsis(text: string, maxChars: number): string {
+  if (Number.isNaN(maxChars)) return ""
+  const cap = Math.floor(maxChars)
+  if (cap <= 0) return ""
+  if (text.length <= cap) return text
+  if (cap <= 3) return wellFormedSlice(text, cap)
+  return `${wellFormedSlice(text, cap - 3).trimEnd()}...`
+}
+
 export function storeOutputArtifact(content: string): StoredOutputArtifact {
   const ref = `orch-art-${randomHex(16)}`
   const lines = content.length === 0 ? 0 : content.split("\n").length
@@ -46,7 +65,7 @@ export function storeOutputArtifact(content: string): StoredOutputArtifact {
     const oldest = artifactStore.keys().next().value
     if (oldest !== undefined) artifactStore.delete(oldest)
   }
-  return record
+  return { ...record }
 }
 
 export function readOutputArtifactSlice(
@@ -57,8 +76,8 @@ export function readOutputArtifactSlice(
   const artifact = artifactStore.get(ref)
   if (!artifact) return { found: false, text: "", totalLines: 0, nextOffset: 0 }
   const lines = artifact.totalLines === 0 ? [] : artifact.content.split("\n")
-  const start = Math.max(0, Math.min(offsetLine, lines.length))
-  const end = Math.min(lines.length, start + Math.max(1, limitLines))
+  const start = Math.max(0, Math.min(Math.floor(finiteOr(offsetLine, 0)), lines.length))
+  const end = Math.min(lines.length, start + Math.max(1, Math.floor(finiteOr(limitLines, DEFAULT_MAX_OUTPUT_LINES))))
   return {
     found: true,
     text: lines.slice(start, end).join("\n"),
@@ -68,7 +87,7 @@ export function readOutputArtifactSlice(
 }
 
 export function estimateTokensFromChars(chars: number): number {
-  if (chars <= 0) return 0
+  if (!Number.isFinite(chars) || chars <= 0) return 0
   return Math.ceil(chars / 3.5)
 }
 
@@ -82,8 +101,8 @@ export function truncateBounded(
   maxLines = DEFAULT_MAX_OUTPUT_LINES,
   maxBytes = DEFAULT_MAX_OUTPUT_BYTES,
 ): TruncatedOutput {
-  const clampedLines = Math.max(1, Math.min(maxLines, PI_HARD_MAX_LINES))
-  const clampedBytes = Math.max(0, Math.min(Math.trunc(maxBytes), PI_HARD_MAX_BYTES))
+  const clampedLines = Math.max(1, Math.min(Math.floor(finiteOr(maxLines, DEFAULT_MAX_OUTPUT_LINES)), PI_HARD_MAX_LINES))
+  const clampedBytes = Math.max(0, Math.min(Math.trunc(finiteOr(maxBytes, DEFAULT_MAX_OUTPUT_BYTES)), PI_HARD_MAX_BYTES))
   const encoder = new TextEncoder()
   const totalBytes = encoder.encode(raw).byteLength
   const allLines = raw.length === 0 ? [] : raw.split("\n")
@@ -101,17 +120,19 @@ export function truncateBounded(
     }
   }
   const artifact = storeOutputArtifact(raw)
+  const noticeReserve = `[Showing lines ${totalLines}-${totalLines} of ${totalLines} (${totalBytes} B). Ref: ${artifact.ref} offset=${totalLines}]`.length + 1
+  const bodyBudget = Math.max(0, clampedBytes - noticeReserve)
   const slice = mode === "head" ? allLines.slice(0, clampedLines) : allLines.slice(Math.max(0, totalLines - clampedLines))
   let body = slice.join("\n")
   let shownBytes = encoder.encode(body).byteLength
-  if (shownBytes > clampedBytes) {
+  if (shownBytes > bodyBudget) {
     const bytes = encoder.encode(body)
     if (mode === "head") {
-      let end = clampedBytes
+      let end = bodyBudget
       while (end > 0 && (bytes[end]! & 0xc0) === 0x80) end -= 1
       body = new TextDecoder().decode(bytes.subarray(0, end))
     } else {
-      let start = bytes.length - clampedBytes
+      let start = bytes.length - bodyBudget
       while (start < bytes.length && (bytes[start]! & 0xc0) === 0x80) start += 1
       body = new TextDecoder().decode(bytes.subarray(start))
     }
@@ -182,11 +203,11 @@ export function compactContextWindow(args: {
     return { compacted: false, text: args.turns.join(separator), estimatedTokens: currentTokens, droppedTurns: 0 }
   }
   const budgetTokens = usableTokenBudget(args.windowTokens)
-  const keepCount = Math.max(1, Math.min(args.retainTailTurns ?? 3, args.turns.length))
-  const dropped = args.turns.length - keepCount
+  const keepCount = Math.max(1, Math.min(Math.floor(finiteOr(args.retainTailTurns ?? 3, 3)), args.turns.length))
+  const dropped = Math.max(0, args.turns.length - keepCount)
   const retained = args.turns.slice(args.turns.length - keepCount)
   const olderSummary = dropped > 0
-    ? `[Compacted ${dropped} prior turns for goal: ${args.taskGoal.slice(0, 160)}]`
+    ? `[Compacted ${dropped} prior turns for goal: ${wellFormedSlice(args.taskGoal, 160)}]`
     : ""
   const capacity = Math.max(0, Math.floor(budgetTokens * 3.5))
   const prefix = olderSummary && olderSummary.length + 1 < capacity ? `${olderSummary}\n` : ""
@@ -282,15 +303,14 @@ export function sanitizeCompletionRelay(text: string): string {
 
 export function cleanForChat(text: string, maxChars = 4_000): string {
   const cleaned = sanitizeCompletionRelay(text).replace(/\n{3,}/gu, "\n\n")
-  if (cleaned.length <= maxChars) return cleaned
-  return `${cleaned.slice(0, maxChars - 3).trimEnd()}...`
+  return clipWithEllipsis(cleaned, maxChars)
 }
 
 export function extractCompletionSummary(text: string, maxChars = 400): string {
   const cleaned = sanitizeCompletionRelay(text)
   if (!cleaned) return ""
   const firstParagraph = cleaned.split(/\n\s*\n/u)[0] ?? cleaned
-  return firstParagraph.length <= maxChars ? firstParagraph : `${firstParagraph.slice(0, maxChars - 3).trimEnd()}...`
+  return clipWithEllipsis(firstParagraph, maxChars)
 }
 
 export function sanitizePlannerText(text: string): string {
@@ -302,8 +322,7 @@ export function sanitizePlannerText(text: string): string {
 
 export function compactProgressText(text: string, maxChars = 160): string {
   const single = stripAnsi(text).replace(/\s+/gu, " ").trim()
-  if (single.length <= maxChars) return single
-  return `${single.slice(0, maxChars - 3).trimEnd()}...`
+  return clipWithEllipsis(single, maxChars)
 }
 
 export function stripProgressLabelPrefix(text: string, label: string): string {
@@ -316,7 +335,7 @@ export effect function dispatchParallelBatch<I, O, E>(
   concurrency: number,
   worker: (item: I, index: number) => O!E,
 ): O[]!E {
-  const limit = Math.max(1, Math.trunc(concurrency))
+  const limit = Math.max(1, Math.trunc(finiteOr(concurrency, 1)))
   return try Effect.forEach(items, (item, index) => worker(item, index), { concurrency: limit })
 }
 
