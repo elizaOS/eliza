@@ -226,7 +226,7 @@ function echoAt(text: string, notes: readonly string[], from: number): number {
 }
 
 export function boundedShownCount(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 0 : value
+  return value === undefined || !Number.isFinite(value) ? 0 : Math.max(0, Math.trunc(value))
 }
 
 export function shownUpTo(text: string, notes: readonly string[], shown = 0): number {
