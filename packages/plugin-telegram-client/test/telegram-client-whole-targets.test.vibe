@@ -1,0 +1,44 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, describe, it } from "@effect/vitest"
+import { telegramAccountClient, TelegramAccountInvalid } from "../src/index.vibe"
+
+describe("telegramAccountClient whole targets", () => {
+  it.effect("refuses a folder, reply target or media duration that names no whole target, and forwards or deletes no empty message list", effect () => {
+    const calls: Array<{ readonly method: string; readonly path: string; readonly body?: unknown }> = []
+    const client = telegramAccountClient({
+      effect request(method, path, body) {
+        calls.push({ method, path, ...(body === undefined ? {} : { body }) })
+        if (path.includes("/chats")) return { status: 200, body: { chats: [], folders: [], cursor: "", found: 0, unread: 0, mentions: 0, now: 100 } }
+        if (path.includes("/forward")) return { status: 200, body: { outcome: "delivered", messages: [] } }
+        return { status: 200, body: { outcome: "delivered" } }
+      },
+    })
+    const refused = [
+      try Effect.flip(client.chats({ filter: "folder", folderId: 1.5 })),
+      try Effect.flip(client.chats({ filter: "folder", folderId: Number.NaN })),
+      try Effect.flip(client.send("user:2001", "hi", "k1", 0)),
+      try Effect.flip(client.send("user:2001", "hi", "k2", -3)),
+      try Effect.flip(client.sendMedia({ chat: "user:2001", kind: "voice", mime: "audio/ogg", base64: "AAAA", replyTo: 2.5 })),
+      try Effect.flip(client.sendMedia({ chat: "user:2001", kind: "voice", mime: "audio/ogg", base64: "AAAA", duration: -1 })),
+      try Effect.flip(client.sendMedia({ chat: "user:2001", kind: "voice", mime: "audio/ogg", base64: "AAAA", duration: Number.POSITIVE_INFINITY })),
+      try Effect.flip(client.remove("user:2001", [])),
+      try Effect.flip(client.forward({ fromChat: "user:2001", toChat: "chat:3001", messages: [] })),
+    ]
+    try client.chats({ filter: "folder", folderId: 2 })
+    try client.send("user:2001", "hi", "k3", 41)
+    try client.sendMedia({ chat: "user:2001", kind: "voice", mime: "audio/ogg", base64: "AAAA", replyTo: 41, duration: 0 })
+    try client.remove("user:2001", [41])
+    try client.forward({ fromChat: "user:2001", toChat: "chat:3001", messages: [41] })
+    try Effect.try(() => {
+      assert.isTrue(refused.every((failure) => failure instanceof TelegramAccountInvalid))
+      assert.deepStrictEqual(calls.map((call) => `${call.method} ${call.path}`), [
+        "GET /api/telegram/account/chats?filter=folder&folder=2",
+        "POST /api/telegram/account/send",
+        "POST /api/telegram/account/send-media",
+        "POST /api/telegram/account/delete",
+        "POST /api/telegram/account/forward",
+      ])
+      assert.deepStrictEqual(calls[1]?.body, { chat: "user:2001", text: "hi", key: "k3", replyTo: 41 })
+    })
+  })
+})
