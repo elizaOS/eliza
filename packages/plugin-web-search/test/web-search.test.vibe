@@ -417,6 +417,7 @@ describe("Authorized browser-first web search", () => {
     const executed: unknown[] = []
     let resolvedTargets = 0
     let profileNow = "owner-profile"
+    let stuckSubframe = false
     let snapshotLinks: Array<{ href: string; heading: string }> = [
       { href: "https://www.google.com/url?q=https%3A%2F%2Frail.example%2Fschedules", heading: "Rail Schedules" },
       { href: "https://google.com/url?url=https%3A%2F%2Frail.example%2Ffares", heading: "Rail Fares" },
@@ -462,6 +463,19 @@ describe("Authorized browser-first web search", () => {
                   readyState: "complete",
                   elements: snapshotLinks,
                 },
+                ...(stuckSubframe
+                  ? [
+                      {
+                        complete: true,
+                        frameId: 1,
+                        url: "https://ads.example/frame",
+                        title: "ad",
+                        text: "unfinished ad frame",
+                        readyState: "interactive",
+                        elements: [],
+                      },
+                    ]
+                  : []),
               ],
             },
           },
@@ -486,6 +500,13 @@ describe("Authorized browser-first web search", () => {
     expect(parsed.results[0]).toMatchObject({ url: "https://rail.example/schedules", title: "Rail Schedules" })
     expect(parsed.results[1]).toMatchObject({ url: "https://rail.example/fares", title: "Rail Fares" })
     expect(keylessMock).not.toHaveBeenCalled()
+
+    stuckSubframe = true
+    const stuckFrameResult = await searchAuthorizedBrowser(runtime, "train schedules")
+    expect(stuckFrameResult?.results).toHaveLength(2)
+    expect(stuckFrameResult?.results[0]?.url).toBe("https://rail.example/schedules")
+    expect(stuckFrameResult?.answer).not.toContain("unfinished ad frame")
+    stuckSubframe = false
 
     const browserActionResult = await webSearchAction.handler(runtime, {} as Memory, undefined, {
       parameters: { query: "train schedules" },
