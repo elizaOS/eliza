@@ -1,0 +1,56 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
+
+const videoWords: ReadonlyMap<string, string> = new Map([
+  ["srt", "srt"],
+  ["vtt", "vtt"],
+  ["json3", "json3"],
+  ["en", "en"],
+  ["https", "https"],
+  ["none", "none"],
+  ["wav", "wav"],
+  ["mp3", "mp3"],
+  ["mp4", "mp4"],
+  ["ogg", "ogg"],
+  ["extract_audio", "ExtractAudio"],
+  ["extractaudio", "ExtractAudio"],
+  ["json_captions", "JsonCaptions"],
+  ["jsoncaptions", "JsonCaptions"],
+  ["video_page", "VideoPage"],
+  ["videopage", "VideoPage"],
+  ["direct_video", "DirectVideo"],
+  ["directvideo", "DirectVideo"],
+  ["local_video", "LocalVideo"],
+  ["localvideo", "LocalVideo"],
+  ["subtitle_download", "SubtitleDownload"],
+  ["subtitledownload", "SubtitleDownload"],
+  ["processing_video", "ProcessingVideo"],
+  ["processingvideo", "ProcessingVideo"],
+  ["build_transcript", "BuildTranscript"],
+  ["buildtranscript", "BuildTranscript"],
+  ["inspect_metadata", "InspectMetadata"],
+  ["inspectmetadata", "InspectMetadata"],
+  ["download_original", "DownloadOriginal"],
+  ["downloadoriginal", "DownloadOriginal"],
+  ["convert_media", "ConvertMedia"],
+  ["convertmedia", "ConvertMedia"],
+  ["text", "text"],
+  ["json", "json"],
+  ["binary", "binary"],
+  ["webvtt", "WEBVTT"],
+  ["note", "NOTE"],
+  ["style", "STYLE"],
+  ["region", "REGION"],
+])
+
+export function readVideoWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return videoWords.get(folded) ?? videoWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
