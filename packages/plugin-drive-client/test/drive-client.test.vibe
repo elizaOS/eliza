@@ -312,6 +312,17 @@ it.effect(`managedDriveClient calls aligned /api/v1/eliza/google/drive/* routes,
   const shortcut = try client.createShortcut({ name: "Shortcut", targetId: "file_123" }, { grantId: "conn-1" })
   assert.equal(shortcut.mimeType, DRIVE_MIME_TYPES.shortcut)
 
+  const callsBeforeUploads = calls.length
+  const mismatchedUpload = try Effect.flip(client.uploadMultipart({
+    name: "hello.txt", mimeType: "text/plain", dataBase64: "aGVsbG8=", byteLength: 1,
+  }))
+  assert.equal(mismatchedUpload._tag, "DriveValidationFailed")
+  const mismatchedChunk = try Effect.flip(client.uploadResumableChunk({
+    sessionToken: "session_1", offset: 0, totalBytes: 5, chunkBytes: 5, dataBase64: "aA==",
+  }))
+  assert.equal(mismatchedChunk._tag, "DriveValidationFailed")
+  assert.equal(calls.length, callsBeforeUploads)
+
   const badId = Effect.flip(client.getFile("../evil")) catch () => null
   assert.equal(badId?._tag, "DriveValidationFailed")
   const badPage = Effect.flip(client.listFiles({ pageSize: 51 })) catch () => null

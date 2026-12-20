@@ -98,6 +98,14 @@ function scopeBody(scope?: DriveScopeContext): Readonly<Record<string, unknown>>
   }
 }
 
+function base64DecodedByteLength(value: string): number | null {
+  const cleaned = value.replace(/\s+/g, "")
+  if (cleaned === "" || cleaned.length % 4 === 1 || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(cleaned)) return null
+  const padding = cleaned.endsWith("==") ? 2 : cleaned.endsWith("=") ? 1 : 0
+  if (padding > 0 && cleaned.length % 4 !== 0) return null
+  return Math.floor((cleaned.length * 3) / 4) - padding
+}
+
 function parseOptionalNumber(value: number | string | null | undefined): number | null {
   if (value === null || value === undefined) return null
   const num = typeof value === "number" ? value : Number(value)
@@ -606,6 +614,9 @@ function driveFileWriteMethods(call: DriveCall) {
       if (chooseDriveUploadMode(input.byteLength) !== "multipart") {
         throw new DriveValidationFailed({ field: "byteLength", detail: "Multipart upload requires 1..5242880 bytes" })
       }
+      if (base64DecodedByteLength(input.dataBase64) !== input.byteLength) {
+        throw new DriveValidationFailed({ field: "dataBase64", detail: "Multipart upload dataBase64 must decode to byteLength bytes" })
+      }
       for (const parent of input.parents ?? []) try assertValidDriveId("parentId", parent)
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files/upload`, {
         method: "POST",
@@ -670,6 +681,9 @@ function driveFileWriteMethods(call: DriveCall) {
       const token = try present("sessionToken", input.sessionToken)
       if (input.probe !== true && !isResumableChunkValid(input.offset, input.chunkBytes, input.totalBytes)) {
         throw new DriveValidationFailed({ field: "chunkBytes", detail: "Non-final resumable chunks must be positive multiples of 256 KiB" })
+      }
+      if (input.dataBase64 !== undefined && base64DecodedByteLength(input.dataBase64) !== input.chunkBytes) {
+        throw new DriveValidationFailed({ field: "dataBase64", detail: "Resumable chunk dataBase64 must decode to chunkBytes bytes" })
       }
       const raw = try decoded(DriveUploadChunkWire, try call(`${driveBase}/uploads/chunks`, {
         method: "POST",
