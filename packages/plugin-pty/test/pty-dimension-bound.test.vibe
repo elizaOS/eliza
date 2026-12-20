@@ -5,4 +5,8 @@ it("boundedPtyDimension reads a NaN terminal size as the default instead of a Na
   assert.strictEqual(boundedPtyDimension(Number.NaN, 120), 120)
   assert.strictEqual(boundedPtyDimension(undefined, 30), 30)
   assert.strictEqual(boundedPtyDimension(80, 120), 80)
+  assert.strictEqual(boundedPtyDimension(Number.POSITIVE_INFINITY, 120), 120)
+  assert.strictEqual(boundedPtyDimension(0, 30), 30)
+  assert.strictEqual(boundedPtyDimension(-5, 120), 120)
+  assert.strictEqual(boundedPtyDimension(80.5, 120), 120)
 })

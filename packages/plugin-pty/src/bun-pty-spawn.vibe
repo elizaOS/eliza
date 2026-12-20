@@ -30,7 +30,7 @@ module node {
   }
 
   export function boundedPtyDimension(value: number | undefined, fallback: number): number {
-    return value === undefined || Number.isNaN(value) ? fallback : value
+    return Number.isInteger(value) && value > 0 ? value : fallback
   }
 
   /** @throws {never} */
