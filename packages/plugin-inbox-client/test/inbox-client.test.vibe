@@ -13,6 +13,7 @@ import {
   InboxShelf,
   InboxSuggestion,
   acceptable,
+  attachmentNameSafe,
   accountGrantOf,
   addressCounts,
   blankLedger,
@@ -152,6 +153,17 @@ it.effect(`Enforce combined outgoing and forwarded attachment bounds and opaque 
   const opaque = try reviewOpaqueAttachment({ name: "doc.pdf", mimeType: "application/pdf", dataBase64: "QUJD" })
   assert.equal(opaque.size, 3)
   assert.equal(opaque.opaque, true)
+  assert.isTrue(attachmentNameSafe("report.pdf"))
+  assert.isFalse(attachmentNameSafe("invoice\u202Efdp.exe"))
+  assert.isFalse(attachmentNameSafe("report\u200B.pdf"))
+  assert.isFalse(attachmentNameSafe("NUL.pdf"))
+  assert.isFalse(attachmentNameSafe("report.pdf "))
+  assert.isFalse(attachmentNameSafe("report."))
+  assert.isFalse(canPreviewAttachment({ partId: "p1", name: "note.txt", mimeType: "text/plain", size: 0.5, supported: true }))
+  assert.isFalse(canSaveAttachment({ partId: "p2", name: "archive.zip", mimeType: "application/zip", size: 1.5, supported: false }))
+  assert.equal(mibOf(Number.NaN), 1)
+  assert.equal(mibOf(Number.POSITIVE_INFINITY), 1)
+  assert.equal(mibOf(-5), 1)
 })
 
 it.effect(`Bind mail handoff to exact revision and fit suggestions whole into draft targets (${story.handoffOne}; ${story.handoffDraft})`, effect () => {
