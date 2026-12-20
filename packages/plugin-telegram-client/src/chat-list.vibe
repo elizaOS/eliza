@@ -2,6 +2,7 @@
 import { attention, enabled, initial, machineOver, type Attention, type ChatList, type Effect as ListEffect, type Event as ListEvent, type Failure, type Filter, type ListAnswer, type Moved } from "../gen/telegram__chats.effect.vibe"
 import { fileReceipt, type Proven } from "../gen/_machine.ts"
 import type { TelegramAccountClient, TelegramAccountFailure } from "./client.vibe"
+import { readTelegramFailureWord } from "./failure-words.vibe"
 import type { ChatFilter, Folder, TelegramChat } from "./wire.schema.vibe"
 
 export interface ChatListView {
@@ -22,11 +23,12 @@ const filters: Readonly<Record<Filter, ChatFilter>> = {
 }
 
 export function failureOf(failure: TelegramAccountFailure): Failure {
-  switch (failure._tag) {
-    case "TelegramAccountUnreachable": return "Offline"
-    case "TelegramAccountRefused": return failure.code === "TELEGRAM_SIGNED_OUT" ? "Revoked" : "Unreachable"
-    case "TelegramAccountInvalid": return "Unreachable"
+  const tag = readTelegramFailureWord(failure._tag)
+  if (tag === "TelegramAccountUnreachable") return "Offline"
+  if (tag === "TelegramAccountRefused") {
+    return "code" in failure && readTelegramFailureWord(failure.code) === "TELEGRAM_SIGNED_OUT" ? "Revoked" : "Unreachable"
   }
+  return "Unreachable"
 }
 
 export effect function chatListScreen(client: TelegramAccountClient, limit = 25): ChatListScreen!! {
@@ -58,10 +60,10 @@ export effect function chatListScreen(client: TelegramAccountClient, limit = 25)
 
   effect function mute(moved: Listed, effect: Extract<ListEffect, { tag: "SetMute" }>): void!! {
     const answer = client.mute(effect.chat, effect.muted) catch () => ({ outcome: "unknown" as const, chat: effect.chat, muteUntil: 0 })
-    if (answer.outcome === "delivered") fileReceipt("telegram__chats", effect.tag, moved)
-    const taken = machine.send({ type: "muteAnswered", id: effect.id, chat: effect.chat, muted: effect.muted, ok: answer.outcome === "delivered", known: answer.outcome !== "unknown" }) catch () => undefined
+    if (readTelegramFailureWord(answer.outcome) === "delivered") fileReceipt("telegram__chats", effect.tag, moved)
+    const taken = machine.send({ type: "muteAnswered", id: effect.id, chat: effect.chat, muted: effect.muted, ok: readTelegramFailureWord(answer.outcome) === "delivered", known: readTelegramFailureWord(answer.outcome) !== "unknown" }) catch () => undefined
     if (taken === undefined) return
-    if (answer.outcome === "delivered") try Ref.update(rows, (shown) => shown.map((row) => row.chat === effect.chat ? { ...row, muteUntil: answer.muteUntil } : row))
+    if (readTelegramFailureWord(answer.outcome) === "delivered") try Ref.update(rows, (shown) => shown.map((row) => row.chat === effect.chat ? { ...row, muteUntil: answer.muteUntil } : row))
   }
 
   return {
