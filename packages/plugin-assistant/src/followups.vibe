@@ -58,7 +58,7 @@ export effect function followupTick() {
   let nextId = index.nextId
   const records: FollowupRecord[] = [...index.followups]
   for (const view of queue ?? []) {
-    if (view.state !== "pending" || records.some((record) => record.approvalId === view.id)) continue
+    if ((view.state !== "pending" && view.state !== "retryable") || records.some((record) => record.approvalId === view.id)) continue
     records.push({ followupId: nextId, approvalId: view.id, title: view.reason.trim() || view.action, seenResolved: false, completed: false, prompt: true, sent: false, nextAt: now + firstAfter })
     nextId += 1
   }
