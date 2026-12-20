@@ -577,7 +577,28 @@ module node {
         }
       }
       const startCursor = session.totalOutputChars
-      const written = this.write(sessionId, input, by)
+      let patternSeen = false
+      let scanTail = ""
+      let scannedChars = 0
+      const scanOutput = (evt: unknown) => {
+        const payload = evt as SessionOutputEvent
+        if (!matcher || patternSeen || payload.sessionId !== sessionId) return
+        const window = scannedChars === 0 ? payload.data : `\u0000${scanTail}${payload.data}`
+        patternSeen = matcher.test(window)
+        scannedChars += payload.data.length
+        scanTail = window.slice(-16_384)
+      }
+      if (matcher) this.bridge.on("session_output", scanOutput)
+      const stopScanning = () => {
+        if (matcher) this.bridge.off("session_output", scanOutput)
+      }
+      let written: PoolProof<"writePoolSession">
+      try {
+        written = this.write(sessionId, input, by)
+      } catch (cause) {
+        stopScanning()
+        throw cause
+      }
       const waitMs = clampWaitMs(Math.floor(opts.waitMs ?? 1_500))
       const idleMs = Math.max(10, Math.min(waitMs, opts.idleMs ?? 200))
       const readDelta = () => {
@@ -586,12 +607,14 @@ module node {
         const sliceIndex = Math.max(0, startCursor - live.bufferStartOffset)
         return live.outputBuffer.slice(sliceIndex)
       }
+      const patternMatched = () => patternSeen || (matcher ? matcher.test(readDelta()) : false)
       if (session.info.exited) {
         const current = this.readBoundedOutput(sessionId, { cursor: startCursor, maxChars: opts.maxChars, maxLines: opts.maxLines })
+        stopScanning()
         if (!current) return undefined
-        return { ...current, matched: matcher ? matcher.test(readDelta()) : true, timedOut: false, written }
+        return { ...current, matched: matcher ? patternMatched() : true, timedOut: false, written }
       }
-      const outcome = matcher && matcher.test(readDelta())
+      const outcome = matcher && patternMatched()
         ? { matched: true, timedOut: false }
         : await new Promise<{ matched: boolean; timedOut: boolean }>((resolve) => {
         let settled = false
@@ -609,13 +632,13 @@ module node {
         const resetIdle = () => {
           idleTimer?.cancel()
           idleTimer = this.scheduleTimer(idleMs, () => {
-            finish(matcher ? matcher.test(readDelta()) : true, false)
+            finish(matcher ? patternMatched() : true, false)
           })
         }
         const onOutput = (evt: unknown) => {
           const payload = evt as SessionOutputEvent
           if (payload.sessionId !== sessionId) return
-          if (matcher && matcher.test(readDelta())) {
+          if (matcher && patternMatched()) {
             finish(true, false)
             return
           }
@@ -624,12 +647,12 @@ module node {
         const onExit = (evt: unknown) => {
           const payload = evt as SessionExitEvent
           if (payload.sessionId !== sessionId) return
-          finish(matcher ? matcher.test(readDelta()) : true, false)
+          finish(matcher ? patternMatched() : true, false)
         }
         this.bridge.on("session_output", onOutput)
         this.bridge.on("session_exit", onExit)
         deadlineTimer = this.scheduleTimer(waitMs, () => {
-          finish(matcher ? matcher.test(readDelta()) : false, true)
+          finish(matcher ? patternMatched() : false, true)
         })
         if (!matcher && session.totalOutputChars > startCursor) {
           resetIdle()
@@ -640,6 +663,7 @@ module node {
         maxChars: opts.maxChars,
         maxLines: opts.maxLines,
       })
+      stopScanning()
       if (!snapshot) return undefined
       return { ...snapshot, ...outcome, written }
     }
