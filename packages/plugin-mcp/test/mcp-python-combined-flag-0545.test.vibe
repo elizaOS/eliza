@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { validateStdioArgs } from "../src/policy.vibe"
+
+it("a bundled Python short flag carrying c runs no inline code", () => {
+  assert.strictEqual(validateStdioArgs("python3", ["-c", "print(1)"]) !== undefined, true)
+  assert.strictEqual(validateStdioArgs("python3", ["-Ic", "print(1)"]) !== undefined, true)
+  assert.strictEqual(validateStdioArgs("python", ["-ic", "print(1)"]) !== undefined, true)
+  assert.strictEqual(validateStdioArgs("python3", ["-Bc", "print(1)"]) !== undefined, true)
+  assert.strictEqual(validateStdioArgs("python3", ["-I", "server.py"]), undefined)
+  assert.strictEqual(validateStdioArgs("python3", ["-u", "server.py"]), undefined)
+  assert.strictEqual(validateStdioArgs("node", ["server.js"]), undefined)
+})
