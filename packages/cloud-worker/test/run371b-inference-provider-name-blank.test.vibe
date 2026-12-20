@@ -13,4 +13,7 @@ it("No inference provider name renders as nothing", () => {
   assert.isTrue(Option.isNone(decode(limits({ "\u200b": 1000 }))))
   assert.isTrue(Option.isNone(decode(limits({ openai: 1000 }, { "\ufeff": { "chat/model": 1000 } }))))
   assert.isTrue(Option.isNone(decode(limits({ openai: 1000 }, { openai: { "\u200d": 1000 } }))))
+  assert.isTrue(Option.isNone(decode(limits({ "\u2066": 1000 }))))
+  assert.isTrue(Option.isNone(decode(limits({ "\ufe0f": 1000 }))))
+  assert.isTrue(Option.isNone(decode(limits({ "\u2800": 1000 }))))
 })
