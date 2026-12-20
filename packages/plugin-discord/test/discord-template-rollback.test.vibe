@@ -40,9 +40,6 @@ it.effect("rolls back a guild template that fails partway so a retry does not du
   try Effect.try(() => {
     assert.strictEqual(result.ok, false)
     assert.strictEqual(result.error, "DISCORD_TEMPLATE_APPLY_FAILED")
-    // Community template: 2 roles, 3 categories, then announcements and
-    // rules are created before "general" fails. Everything made is removed
-    // newest-first, so applying the template again cannot duplicate it.
     assert.deepStrictEqual(deleted, [
       "ch-rules", "ch-announcements",
       "cat-Voice", "cat-Community", "cat-Info",
