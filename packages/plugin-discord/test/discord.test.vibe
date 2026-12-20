@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { actionToTool, AgentRuntime, ServiceType, setConnectorAdminWhitelist, stringToUuid, type Memory, type State } from "@elizaos/core"
 import { Schemas } from "../gen/discord.effect.vibe"
 import * as From from "../src/senders.auth.vibe"
+import { normalizeSnowflake, parseIntSetting, parseStringListSetting } from "../src/types.vibe"
 import {
   addCommand,
   applyDiscordStalenessGuard,
@@ -1246,5 +1247,17 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(asciiSummary?.length, 160)
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
     })
+  })
+})
+
+it.effect('Normalizes only snowflakes and integer settings it can read exactly (spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn")', () => effect {
+  try Effect.try(() => {
+    assert.strictEqual(normalizeSnowflake(1234567890123456789), undefined)
+    assert.strictEqual(normalizeSnowflake("1234567890123456789"), "1234567890123456789")
+    assert.strictEqual(parseIntSetting("0x10", 5, 1, 100), 5)
+    assert.strictEqual(parseIntSetting("1e3", 5, 1, 2000), 5)
+    assert.strictEqual(parseIntSetting(" 42 ", 5, 1, 100), 42)
+    assert.strictEqual(parseIntSetting("nope", 999, 1, 10), 10)
+    assert.deepStrictEqual(parseStringListSetting("a, a, b"), ["a", "b"])
   })
 })
