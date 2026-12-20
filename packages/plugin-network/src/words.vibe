@@ -13,9 +13,13 @@
 // one. Only a spelling of a word already named reads as that
 // word: no synonym or plural is widened in ("held", "blocked",
 // "blocks" still name nothing) and a negated or unknown word
-// still names nothing, so the receipt still fails exactly as
-// before. Folding a withholding word only ever holds, blocks or
-// reports no relay; it never delivers one.
+// still names nothing: the relay then throws
+// NetworkUnavailable({ stage: "response", status: 0 }) before
+// observing any outcome, so the caller sees only "could not
+// confirm" and no receipt is filed -- the same caller-visible
+// refusal as the old decode failure, though it is no longer a
+// schema decode error. Folding a withholding word only ever
+// holds, blocks or reports no relay; it never delivers one.
 //
 // "pass" is the consent word -- the only decision that can file
 // a delivered receipt -- so it is read exact-only through the
@@ -62,8 +66,10 @@ function tableOf<T extends string>(words: readonly T[]): ReadonlyMap<string, T> 
 const withholdingWords = tableOf(NETWORK_RELAY_WITHHOLDING_DECISIONS)
 
 // A relay decision however a withholding word is written; "pass"
-// exact only, and anything else names no decision, so the
-// receipt still fails exactly as before.
+// exact only. Anything else names no decision, and the relay
+// refuses it as NetworkUnavailable({ stage: "response",
+// status: 0 }) before observing an outcome (pinned through the
+// receipt path in test/network.test.vibe).
 export function readNetworkRelayDecision(value: unknown): NetworkRelayDecision | null {
   if (value === "pass") return "pass"
   return withholdingWords.get(foldNetworkWord(value)) ?? null

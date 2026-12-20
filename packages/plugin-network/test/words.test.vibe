@@ -28,8 +28,9 @@ describe("One reader for Network relay decision words", () => {
       assert.strictEqual(readNetworkRelayDecision(value), expected, value)
     }
     // No synonym or plural is widened in and a negated or
-    // unknown decision still names nothing, so the receipt
-    // still fails exactly as before.
+    // unknown decision still names nothing; the relay refuses
+    // it as unconfirmed with nothing filed (pinned through the
+    // receipt path in network.test.vibe).
     for (const value of ["held", "blocked", "blocks", "holds", "deny", "not-block", "no-block", "constructor", "", " ", undefined, null, 3]) {
       assert.strictEqual(readNetworkRelayDecision(value), null, String(value))
     }

@@ -298,6 +298,72 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
     )
   }), 20_000)
 
+  it.live(`RELAY reads a folded withholding decision through the receipt decode and refuses an unknown decision as unconfirmed (spec/network/index.md, "A successful Network action requires its own matching receipt")`, () => scoped(effect {
+    const secretText = "network-local-folded-secret-32-bytes"
+    const replies: Record<string, { readonly decision: string; readonly senderNotice: string; readonly delivered: boolean; readonly replayed: boolean }> = {
+      "relay-folded-block": { decision: "Block", senderNotice: "Blocked by safety.", delivered: true, replayed: false },
+      "relay-folded-hold": { decision: " hold ", senderNotice: "Held for review.", delivered: true, replayed: false },
+      "relay-unknown-decision": { decision: "deferred", senderNotice: "Deferred by the service.", delivered: false, replayed: false },
+      "relay-mangled-pass": { decision: "Pass", senderNotice: "Sent to Sam.", delivered: true, replayed: false },
+    }
+    const { server, service, runtime, entityId, roomId } = try openLoopbackHarness(
+      secretText,
+      "test-network-folded-relay",
+      (_path, body) => ({ body: replies[String(body.messageId)] ?? { decision: "none", senderNotice: "No relay requested.", delivered: false, replayed: false } }),
+    )
+    const runRelay = (args: { readonly messageId: string; readonly text: string; readonly itemId?: string }) => effect {
+      const plugin = createNetworkEdgePlugin({ service, authority: {
+        turn: { memberId: "local-member", app: "NtwrkApp", routeGeneration: 1, messageId: args.messageId, activeItemIds: ["match-1"], messageUnits: [] },
+        channel: "blooio", text: args.text, timeZone: "UTC", singlePlayer: false,
+      } })
+      const action = plugin.actions?.find(({ name }) => name === "RELAY")
+      if (action === undefined) return try Effect.die("The Network relay action is missing")
+      return try promise(() => action.handler(runtime, { entityId, roomId, content: { text: args.text } }, undefined, args.itemId === undefined ? {} : { itemId: args.itemId }))
+    }
+
+    const blocked = try runRelay({ messageId: "relay-folded-block", text: "Blocked text.", itemId: "match-1" })
+    const held = try runRelay({ messageId: "relay-folded-hold", text: "Tell Sam something sensitive.", itemId: "match-1" })
+    const unknownDecision = try runRelay({ messageId: "relay-unknown-decision", text: "Tell Sam hello.", itemId: "match-1" })
+    const mangledPass = try runRelay({ messageId: "relay-mangled-pass", text: "Tell Sam I am on my way.", itemId: "match-1" })
+
+    const summary = (result: typeof blocked) => ({
+      success: result.success,
+      text: result.text,
+      filed: result.effectReceipts?.map(({ operation, resource }) => [operation, resource.id]),
+    })
+    try equal(
+      {
+        blocked: summary(blocked),
+        held: summary(held),
+        unknownDecision: summary(unknownDecision),
+        mangledPass: summary(mangledPass),
+        sentIds: server.requests.map(req => [req.path, req.requestId, req.signed]),
+      },
+      {
+        // A folded withholding word survives the receipt decode, so
+        // the blocked/held outcome keeps its sender notice instead
+        // of reading as "could not confirm"; delivered: true on a
+        // withholding receipt still files nothing.
+        blocked: { success: false, text: "Blocked by safety.", filed: undefined },
+        held: { success: false, text: "Held for review.", filed: undefined },
+        // An unknown decision names nothing: the relay throws
+        // NetworkUnavailable({ stage: "response", status: 0 })
+        // before observing an outcome, so the caller sees only the
+        // generic unconfirmed refusal -- the sender notice is not
+        // surfaced and nothing is filed, even though the request
+        // was sent. A mangled "pass" is refused the same way.
+        unknownDecision: { success: false, text: "The Network service could not confirm this request.", filed: undefined },
+        mangledPass: { success: false, text: "The Network service could not confirm this request.", filed: undefined },
+        sentIds: [
+          ["/internal/relay", "relay-folded-block", true],
+          ["/internal/relay", "relay-folded-hold", true],
+          ["/internal/relay", "relay-unknown-decision", true],
+          ["/internal/relay", "relay-mangled-pass", true],
+        ],
+      },
+    )
+  }), 20_000)
+
   it.live(`GET_UPDATES returns only unseen updates for the bound member with non-empty identifiers (spec/network/index.md, "Story: See my new Network updates"; spec/network/index.md, "Only unseen updates for the bound member appear in the read acknowledgement"; spec/network/index.md, "SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone")`, () => scoped(effect {
     const secretText = "network-local-updates-secret-32-bytes"
     const batches: Record<string, readonly { readonly updateId: string; readonly forMember: string; readonly summary: string; readonly seen: boolean }[]> = {
