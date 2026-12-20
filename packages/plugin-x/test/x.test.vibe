@@ -731,6 +731,8 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
         let coldRefreshCalls = 0
         let codeExchangeCalls = 0
         let likeCalls = 0
+        let deleteCalls = 0
+        let repostCalls = 0
         let feedAttempt = 0
         let uploadedBase64 = ""
         const server = try promise(() =>
@@ -779,6 +781,14 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
                   data: [{ id: "801", text: "after backoff", created_at: "2026-01-04T00:00:00Z", author_id: "600" }],
                 },
               }
+            }
+            if (req.path.startsWith("/2/tweets/") && req.method === "DELETE") {
+              deleteCalls += 1
+              return { body: { data: { deleted: true } } }
+            }
+            if (req.path === "/2/users/600/retweets" && req.method === "POST") {
+              repostCalls += 1
+              return { body: { data: { retweeted: true } } }
             }
             if (req.path === "/2/users/600/likes" && req.method === "POST") {
               likeCalls += 1
@@ -908,6 +918,8 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               TWITTER_ACCESS_TOKEN: "t",
               TWITTER_ACCESS_TOKEN_SECRET: "ts",
               TWITTER_DRY_RUN: "true",
+              TWITTER_ENABLE_POST: "true",
+              TWITTER_ENABLE_ACTIONS: "true",
               TWITTER_ENABLE_DMS: "true",
               TWITTER_API_BASE_URL: server.baseUrl,
             })
@@ -927,6 +939,66 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             )
             const dryPostService = try promise(() => dryService.getPostService())
             try promise(() => dryPostService.likePost("999", AGENT_ID))
+            try promise(() => dryPostService.deletePost("999", AGENT_ID))
+            try promise(() => dryPostService.repost("999", AGENT_ID))
+            try promise(() => dryMessageService.deleteMessage("999", AGENT_ID))
+
+            const { runtime: rejectRuntime } = makeRuntime({
+              TWITTER_AUTH_MODE: "env",
+              TWITTER_API_KEY: "k",
+              TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t",
+              TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_DRY_RUN: "true",
+              TWITTER_ENABLE_POST: "false",
+              TWITTER_ENABLE_ACTIONS: "true",
+              TWITTER_ENABLE_DMS: "false",
+              TWITTER_API_BASE_URL: server.baseUrl,
+            })
+            const rejectService = new XService(rejectRuntime, { allowLoopback: true })
+            const rejectPostService = try promise(() => rejectService.getPostService())
+            const rejectMessageService = try promise(() => rejectService.getMessageService())
+            const deleteRejectErr = try promise(() =>
+              rejectPostService.deletePost("999", AGENT_ID).catch((e: unknown) => e),
+            )
+            const deleteMessageRejectErr = try promise(() =>
+              rejectMessageService.deleteMessage("999", AGENT_ID).catch((e: unknown) => e),
+            )
+            try promise(() => rejectPostService.repost("999", AGENT_ID))
+            const dmRejectErr = try promise(() =>
+              rejectMessageService.sendMessage({
+                agentId: AGENT_ID,
+                roomId: ROOM_ID,
+                text: "must not send",
+                type: MessageType.DIRECT_MESSAGE,
+                metadata: { participantId: "700" },
+              }).catch((e: unknown) => e),
+            )
+
+            const { runtime: quoteRuntime } = makeRuntime({
+              TWITTER_AUTH_MODE: "env",
+              TWITTER_API_KEY: "k",
+              TWITTER_API_SECRET_KEY: "s",
+              TWITTER_ACCESS_TOKEN: "t",
+              TWITTER_ACCESS_TOKEN_SECRET: "ts",
+              TWITTER_DRY_RUN: "true",
+              TWITTER_ENABLE_POST: "true",
+              TWITTER_ENABLE_ACTIONS: "false",
+              TWITTER_API_BASE_URL: server.baseUrl,
+            })
+            const quoteService = new XService(quoteRuntime, { allowLoopback: true })
+            const quotePostService = try promise(() => quoteService.getPostService())
+            const quoteRejectErr = try promise(() =>
+              quotePostService.createPost({
+                agentId: AGENT_ID,
+                roomId: ROOM_ID,
+                text: "must not quote",
+                quotedPostId: "999",
+              }).catch((e: unknown) => e),
+            )
+            const plainPreviewPost = try promise(() =>
+              quotePostService.createPost({ agentId: AGENT_ID, roomId: ROOM_ID, text: "preview only" }),
+            )
 
             const overflowErr = try promise(() =>
               fetchMediaDataSafe([{ url: `${server.baseUrl}/oversized.png` }], {
@@ -1036,6 +1108,21 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(likeCalls, 2)
               assert.strictEqual(dryOutcome.kind, "not_delivered")
               assert.ok(dryMessage.id.startsWith("dry-run-"))
+              assert.strictEqual(deleteCalls, 0)
+              assert.strictEqual(repostCalls, 0)
+              assert.ok(deleteRejectErr instanceof Error)
+              assert.strictEqual((deleteRejectErr as { code?: string }).code, "X_WRITE_POLICY_DISABLED")
+              assert.ok(deleteRejectErr.message.includes("XPublishPost"))
+              assert.ok(deleteMessageRejectErr instanceof Error)
+              assert.strictEqual((deleteMessageRejectErr as { code?: string }).code, "X_WRITE_POLICY_DISABLED")
+              assert.ok(deleteMessageRejectErr.message.includes("XPublishPost"))
+              assert.ok(dmRejectErr instanceof Error)
+              assert.strictEqual((dmRejectErr as { code?: string }).code, "X_WRITE_POLICY_DISABLED")
+              assert.ok(dmRejectErr.message.includes("XSendDm"))
+              assert.ok(quoteRejectErr instanceof Error)
+              assert.strictEqual((quoteRejectErr as { code?: string }).code, "X_WRITE_POLICY_DISABLED")
+              assert.ok(quoteRejectErr.message.includes("XQuotePost"))
+              assert.ok(plainPreviewPost.id.startsWith("dry-run-"))
               if (dryOutcome.kind === "not_delivered") {
                 assert.strictEqual(dryOutcome.code, "X_DRY_RUN")
               }

@@ -128,6 +128,10 @@ function buildWritePolicy(runtime: IAgentRuntime, state?: TwitterClientState): X
 
 type XWriteKind = "XPublishPost" | "XReplyToPost" | "XQuotePost" | "XSendDm" | "XLikePost" | "XRepost"
 
+// The spec's write kinds have no delete/unlike/unrepost variants, so those
+// writes reuse the kind of the write they undo (delete -> XPublishPost,
+// unlike -> XLikePost, unrepost -> XRepost) and share its policy toggle.
+
 function xWritePreview(handle: XAccountHandle, writeKind: XWriteKind): boolean {
   const decision = xWriteDecision(writeKind, handle.policy)
   if (decision === "XRejectWrite") {
@@ -519,6 +523,10 @@ export class TwitterMessageService implements IMessageService {
 
   async sendMessage(options: SendMessageOptions): Promise<Message> {
     const profile = await ensureHandleProfile(this.handle)
+    // SendMessageOptions carries no quotedPostId and the non-DM path below
+    // only sends a plain/reply tweet, so there is no quote write to govern
+    // here: quotes go through TwitterPostService.createPost, which selects
+    // XQuotePost from options.quotedPostId.
     const writeKind = options.type === MessageType.DIRECT_MESSAGE
       ? "XSendDm"
       : options.replyToId
