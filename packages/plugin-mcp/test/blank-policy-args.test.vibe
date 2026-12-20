@@ -22,7 +22,11 @@ it("blank-rendering text reads as unset", () => {
 it("refuse a blank-rendering stdio argument or environment key", () => {
   assert.strictEqual(validateStdioArgs("node", ["server.js"]), undefined)
   assert.notStrictEqual(validateStdioArgs("node", ["\u200b"]), undefined)
-  assert.notStrictEqual(validateStdioArgs("node", ["server\u200b.js"]), undefined)
+  assert.strictEqual(validateStdioArgs("node", ["server\u200b.js"]), undefined)
+  assert.strictEqual(validateStdioArgs("node", ["--label=a\tb"]), undefined)
+  assert.strictEqual(validateStdioArgs("node", ["--label=line1\nline2"]), undefined)
+  assert.strictEqual(validateStdioArgs("node", ["\u{1F468}\u200D\u{1F469}\u200D\u{1F467}"]), undefined)
+  assert.strictEqual(validateStdioArgs("node", ["icon\uE000"]), undefined)
   assert.notStrictEqual(validateStdioArgs("node", ["\u0301"]), undefined)
   assert.notStrictEqual(validateStdioArgs("node", [" \u0301"]), undefined)
   assert.strictEqual(validateStdioArgs("node", ["e\u0301"]), undefined)
