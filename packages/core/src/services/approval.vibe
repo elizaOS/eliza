@@ -353,7 +353,10 @@ effect function handleTimeout(approvals: Approvals, taskId: UUID) {
     })
   }
   if (request.onTimeout) try foreign(() => request.onTimeout!(task, approvals.runtime))
-  const defaultOption = request.timeoutDefault ?? "cancel"
+  const requestedDefault = request.timeoutDefault ?? "cancel"
+  const defaultOption = request.options.some((option) => option.name === requestedDefault)
+    ? requestedDefault
+    : request.options.find((option) => option.isCancel)?.name ?? "cancel"
   const isCancel = isCancelApprovalOption(request.options, defaultOption)
   try Deferred.succeed(pending.decision, {
     selectedOption: defaultOption,
