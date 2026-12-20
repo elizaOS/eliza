@@ -42,7 +42,10 @@ const skeleton = (value) =>
     .normalize("NFKD")
     .toLowerCase()
     .replace(/\p{Mark}/gu, "")
-    .replace(/[\s\S]/gu, (c) => confusables[c] ?? c);
+    .replace(/[\s\S]/gu, (c) => confusables[c] ?? c)
+    // Letter pairs that read as one letter at address-bar size: rn as m, vv as w.
+    .replace(/rn/g, "m")
+    .replace(/vv/g, "w");
 function oneEdit(a, b) {
   if (a === b) return false;
   if (a.length === b.length) {
@@ -93,7 +96,7 @@ export function detectDomainLookalike(address, knownSites) {
     brand = skeleton(parsed.domainWithoutSuffix ?? "");
   const match = sites.find((site) => {
     const official = parse(site, options),
-      label = official.domainWithoutSuffix ?? "";
+      label = skeleton(official.domainWithoutSuffix ?? "");
     return (
       `.${host}.`.includes(`.${site}.`) ||
       `.${normalizedHost}.`.includes(`.${site}.`) ||
