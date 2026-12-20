@@ -282,37 +282,37 @@ export class SchedulingService extends Service {
 
   registerGate(gate: ScheduleGate): boolean {
     if (!this.stepSync({ type: "registerPort", registry: "GateRegistry" })) return false
-    this.gates.set(gate.id, gate)
+    this.gates.set(gate.id, { id: gate.id, evaluate: gate.evaluate.bind(gate) })
     return true
   }
 
   registerCompletionCheck(check: CompletionCheck): boolean {
     if (!this.stepSync({ type: "registerPort", registry: "CompletionCheckRegistry" })) return false
-    this.completionChecks.set(check.id, check)
+    this.completionChecks.set(check.id, { id: check.id, isCompleted: check.isCompleted.bind(check) })
     return true
   }
 
   registerEscalationLadder(ladder: EscalationLadder): boolean {
     if (!this.stepSync({ type: "registerPort", registry: "EscalationLadderRegistry" })) return false
-    this.escalationLadders.set(ladder.id, ladder)
+    this.escalationLadders.set(ladder.id, { id: ladder.id, delaysMs: [...ladder.delaysMs], maxSteps: ladder.maxSteps })
     return true
   }
 
   registerAnchorProvider(provider: AnchorProvider): boolean {
     if (!this.stepSync({ type: "registerPort", registry: "AnchorRegistry" })) return false
-    this.anchorProviders.set(provider.id, provider)
+    this.anchorProviders.set(provider.id, { id: provider.id, resolveAnchorTimeMs: provider.resolveAnchorTimeMs.bind(provider) })
     return true
   }
 
   registerConsolidationPolicy(policy: ConsolidationPolicy): boolean {
     if (!this.stepSync({ type: "registerPort", registry: "ConsolidationRegistry" })) return false
-    this.consolidationPolicies.set(policy.id, policy)
+    this.consolidationPolicies.set(policy.id, { id: policy.id, consolidate: policy.consolidate.bind(policy) })
     return true
   }
 
   registerTickHook(hook: TickHook): boolean {
     if (!this.stepSync({ type: "registerTickHook" })) return false
-    this.tickHooks.set(hook.id, hook)
+    this.tickHooks.set(hook.id, { id: hook.id, onTick: hook.onTick.bind(hook) })
     return true
   }
 
@@ -345,7 +345,7 @@ export class SchedulingService extends Service {
 
   consolidateTaskIds(policyId: string, taskIds: readonly string[]): readonly string[] {
     const policy = this.consolidationPolicies.get(policyId)
-    return policy ? policy.consolidate(taskIds) : [...taskIds]
+    return policy ? [...policy.consolidate(taskIds)] : [...taskIds]
   }
 
   async claim(request: AnchorClaim): Promise<ClaimDecision> {
