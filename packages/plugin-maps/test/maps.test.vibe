@@ -784,6 +784,7 @@ function linkFake(offered: unknown = offer) {
           if (query === "Starbucks") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("market", "Starbucks", ferry, "1 Market St, San Francisco, CA, USA"), place("powell", "Starbucks", here, "201 Powell St, San Francisco, CA, USA")] } }
           if (query === "pharmacy") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("far", "Far Pharmacy", tower), place("near", "Near Pharmacy", ferry)] } }
           if (query === "Ferry Building") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("ferry", "Ferry Building", ferry)] } }
+          if (query === "Cafe (Downtown) West") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("cafe", "Cafe (Downtown) West", ferry)] } }
           if (query === "Union Station, Washington, DC") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [chicagoUnion, washingtonUnion] } }
           if (query === "Union Square") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("union-nyc", "Union Square", { latitude: 40.7359, longitude: -73.9911 }, "New York, NY 10003, USA"), place("union-sf", "Union Square", { latitude: 37.788, longitude: -122.4075 }, "San Francisco, CA 94108, USA")] } }
           if (query === "Union Station in Washington") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [chicagoUnion] } }
@@ -1394,6 +1395,9 @@ it.live(`Share a place only once I agree, and hear where Maps works: the asking 
   const again = try act("MAPS_SHARE", "share the Ferry Building", "00000000-0000-4000-8000-0000000000a3", ferryBuilding)
   const no = try act("MAPS_SHARE", "no", "00000000-0000-4000-8000-0000000000a4", ferryBuilding)
   const coverage = try act("MAPS_COVERAGE", "where does Maps work?", "00000000-0000-4000-8000-0000000000a5", {})
+  const cafeAsked = try act("MAPS_SHARE", "share Cafe (Downtown) West", "00000000-0000-4000-8000-0000000000a6", { query: "Cafe (Downtown) West" })
+  const cafeYes = try act("MAPS_SHARE", "yes", "00000000-0000-4000-8000-0000000000a7", { query: "Cafe (Downtown) West" })
+  const cafeShared = recognizedMapsCards(cafeYes.text ?? "")[0]?.card
   const shared = recognizedMapsCards(yes.text ?? "")[0]?.card
   try Effect.try(() => assert.deepStrictEqual({
     asked: [asked.success, asked.text, (asked.data as { readonly state?: string }).state],
@@ -1405,11 +1409,13 @@ it.live(`Share a place only once I agree, and hear where Maps works: the asking 
       [no.verifiedUserFacing, no.userFacingText],
     ],
     coverage: [coverage.success, coverage.text],
+    cafe: [cafeAsked.success, cafeYes.success, cafeShared?.kind === "handoff" ? cafeShared.geoUri : cafeShared?.kind],
   }, {
     asked: [true, "Share the location of Ferry Building?", "confirmation-required"],
     yes: [true, ["share", "geo:37.7955,-122.3937?q=37.7955,-122.3937(Ferry%20Building)", "https://www.openstreetmap.org/?mlat=37.7955&mlon=-122.3937#map=17/37.7955/-122.3937"]],
     again: [true, "confirmation-required"], no: [false, "The owner declined, so the location of Ferry Building was not shared."],
     shown: [[true, true, true], [true, 1, ""], [undefined, undefined]],
+    cafe: [true, true, "geo:37.7955,-122.3937?q=37.7955,-122.3937(Cafe%20%28Downtown%29%20West)"],
     coverage: [true, "Maps covers World (dataset 2026-11). Routes: driving and walking, with alternatives. No transit schedules or offline use. Searches, search areas and route points are sent to Eliza Cloud and Google Maps Platform for search, operated by Google. Data: Google Maps Platform via Eliza Cloud"],
   }))
 })
