@@ -1063,12 +1063,21 @@ function classifyGit(args: readonly string[]): string | undefined {
   if (sub === "branch" && (hasShortFlag("D") || (hasLongFlag("--delete") && hasLongFlag("--force")))) return "git branch -D deletes an unmerged branch"
   if (sub === "checkout") {
     const positional: string[] = []
+    let pathspecFromFile = false
+    let forced = false
     for (let i = 0; i < rest.length; i += 1) {
       const arg = rest[i]
-      if (arg === "-b" || arg === "-B" || arg === "--orphan" || arg === "--conflict" || arg === "--pathspec-from-file") i += 1
+      if (longFlagMatches(arg.split("=")[0], "--pathspec-from-file")) {
+        pathspecFromFile = true
+        if (!arg.includes("=")) i += 1
+      } else if (arg === "--orphan" || arg === "--conflict" || /^-[A-Za-z]*[bB]$/.test(arg)) i += 1
       else if (!arg.startsWith("-") || arg === "-") positional.push(arg)
+      if (/^-[A-Za-z]+$/.test(arg) && arg.slice(1).split(/[bB]/)[0].includes("f")) forced = true
     }
-    if (hasShortFlag("f") || hasLongFlag("--force") || rest.includes("--") || rest.includes(".") || positional.length >= 2) return "git checkout discards working tree changes"
+    const tracking = rest.some((a) => /^-[A-Za-z]*t[A-Za-z]*$/.test(a) || longFlagMatches(a.split("=")[0], "--track") || longFlagMatches(a.split("=")[0], "--detach"))
+    const only = positional.length === 1 ? positional[0] : undefined
+    const singlePathspec = only !== undefined && only !== "-" && !tracking && (only.includes("/") || only.includes(".") || only.includes("\\") || only.startsWith(":"))
+    if (forced || hasLongFlag("--force") || pathspecFromFile || singlePathspec || rest.includes("--") || rest.includes(".") || positional.length >= 2) return "git checkout discards working tree changes"
   }
   if (sub === "restore") {
     const separator = rest.indexOf("--")
