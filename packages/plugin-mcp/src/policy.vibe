@@ -113,6 +113,16 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
     const matched = findBlockedFlag(args, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
+  if (normalized === "python" || normalized === "python3") {
+    // Python bundles short options, so -Ic / -ic / -Bc run inline code
+    // exactly like the blocked -c even though c is not the first letter.
+    for (const arg of args) {
+      const trimmed = arg.trim()
+      if (/^-[A-Za-z]+$/u.test(trimmed) && trimmed.slice(1).includes("c")) {
+        return `stdio argument flag "-c" is blocked for "${normalized}"`
+      }
+    }
+  }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
   if (blockedPositional !== undefined) {
     const first = firstPositionalArg(args)
