@@ -5,7 +5,7 @@ import {
   type PhoneDeviceTarget, type PhoneStep, type PhoneWorkflowCatalog, type PhoneWorkflowSaveExpectation, type PhoneWorkflowSaveReceipt, type PhoneWorkflowSpec,
 } from "../contract/phone.vibe"
 import { parseWorkflowPhoneReview, type WorkflowDeviceScopeError, type WorkflowPhoneReview } from "../contract/device.vibe"
-import { HOSTED_DIGEST_METADATA_KEY } from "../contract/digest.vibe"
+import { HOSTED_DIGEST_METADATA_KEY, readDigestWord } from "../contract/digest.vibe"
 
 export const WORKFLOW_ENGINE = "eliza-typed"
 export const WORKFLOW_PHONE_SPEC_METADATA_KEY = "elizaPhoneWorkflowSpec"
@@ -152,11 +152,11 @@ export effect function workflowSpecDigest(spec: unknown): string!! {
 export function workflowOccurrenceNotRun(value: unknown, hostedDigest = false): WorkflowOccurrenceNotRun | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
   const p = value as Bag
-  const status = p.status
+  const status = readDigestWord(p.status)
   if (!(status === "missed" || status === "overlap" || (hostedDigest && status === "unavailable")) || typeof p.text !== "string"
     || typeof p.scheduledAt !== "string" || !Number.isFinite(Date.parse(p.scheduledAt))) return undefined
   const skipped = status === "missed" && typeof p.skippedLocalTime === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(p.skippedLocalTime) ? { skippedLocalTime: p.skippedLocalTime } : {}
-  return { status, scheduledAt: p.scheduledAt, text: p.text.slice(0, 1000), ...skipped }
+  return { status: status as WorkflowOccurrenceNotRun["status"], scheduledAt: p.scheduledAt, text: p.text.slice(0, 1000), ...skipped }
 }
 
 export function isRecordedMissedExecution(value: unknown): boolean {
