@@ -168,6 +168,13 @@ function requestFor(proposal: GitHubRequest): { path: string; method: "POST" | "
 
 const failed = (text: string): Refused => ({ refused: text })
 
+function overGitHubLimit(op: GitHubMutation): boolean {
+  if (op.tag === "CommentIssue" && [...op.body].length > 65_536) return true
+  if (op.tag === "ReviewPr" && [...op.reviewBody].length > 65_536) return true
+  if ((op.tag === "CreateIssue" || op.tag === "LabelIssue") && op.labels.some((label) => [...label].length > 50)) return true
+  return false
+}
+
 type Omissions = { readonly labels: readonly string[]; readonly assignees: readonly string[] }
 
 function omissions(missing: Omissions) {
@@ -250,6 +257,7 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   if (repo === undefined || message.id === undefined) return { outcome: failed("The GitHub operation needs an exact repository and a bound request.") }
   const requested: GitHubRequest = { requestId: message.id, accountId: account, credentialEpoch: previewEpoch, repoOwner: repo.owner, repoName: repo.name, mutation: op }
   if (!validGitHubRequest(requested)) return { outcome: failed("The GitHub operation is missing required fields.") }
+  if (overGitHubLimit(op)) return { outcome: failed("The GitHub operation exceeds a GitHub character limit.") }
   const credential = gitHubCredentialFingerprint(token)
   const signature = stableStringify({ account, credential, repo, op })
   const prompt = `${account} account · ${repo.owner}/${repo.name}\n${JSON.stringify(op)}\nReply yes to confirm or no to cancel.`
