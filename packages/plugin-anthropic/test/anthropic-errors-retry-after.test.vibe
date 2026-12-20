@@ -1,6 +1,6 @@
 // spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
 import { assert, it } from "@effect/vitest"
-import { parseAnthropicHttpError } from "../src/errors.vibe"
+import { parseAnthropicHttpError, toAnthropicStreamError } from "../src/errors.vibe"
 import { rateLimitedResponse } from node
 
 module node {
