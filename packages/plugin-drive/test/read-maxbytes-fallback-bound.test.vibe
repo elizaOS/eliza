@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDriveMaxBytes } from "../src/agent/read-actions.vibe"
+
+it("a NaN read size falls back to the cap", () => {
+  assert.strictEqual(boundedDriveMaxBytes(Number.NaN), boundedDriveMaxBytes(undefined))
+  assert.strictEqual(boundedDriveMaxBytes(Number.POSITIVE_INFINITY), boundedDriveMaxBytes(undefined))
+  assert.strictEqual(boundedDriveMaxBytes(999999999), boundedDriveMaxBytes(undefined))
+  assert.strictEqual(boundedDriveMaxBytes(0), 256)
+  assert.strictEqual(boundedDriveMaxBytes(1000), 1000)
+})
