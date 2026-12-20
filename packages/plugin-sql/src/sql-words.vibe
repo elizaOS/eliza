@@ -1,19 +1,5 @@
 // spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"
 
-const sqlWords: ReadonlyMap<string, string> = new Map([
-  ["asc", "asc"],
-  ["desc", "desc"],
-  ["oldest", "oldest"],
-  ["newest", "newest"],
-  ["set", "set"],
-  ["push", "push"],
-  ["remove", "remove"],
-  ["increment", "increment"],
-])
-
-export function readSqlWord(value: unknown): string {
-  if (typeof value !== "string") return ""
-  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
-  const folded = trimmed.toLowerCase().replace(/[\s\-_./]+/gu, "")
-  return sqlWords.get(folded) ?? trimmed
+export function readSqlWord(value: unknown, allowed: readonly string[]): string | undefined {
+  return typeof value === "string" && allowed.includes(value) ? value : undefined
 }

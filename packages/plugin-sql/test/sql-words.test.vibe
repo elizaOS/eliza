@@ -13,68 +13,100 @@ const COMP = "00000000-0000-0000-0000-000000000260" as UUID
 const PAIR_1 = "00000000-0000-0000-0000-000000000270" as UUID
 const PAIR_2 = "00000000-0000-0000-0000-000000000271" as UUID
 
-it("One reader for the order and patch-op words the SQL adapter carries (spec/sql/index.md, \"A scoped read or mutation must name the active tenant and agent\")", () => {
-  for (const [written, word] of [
-    ["ASC", "asc"],
-    [" Asc ", "asc"],
-    ["DESC", "desc"],
-    ["Newest", "newest"],
-    ["NEWEST", "newest"],
-    ["OLDEST", "oldest"],
-    ["SET", "set"],
-    ["Remove", "remove"],
-    ["INCREMENT", "increment"],
-    [" Push ", "push"],
-  ] as const) {
-    assert.strictEqual(readSqlWord(written), word, written)
+it("Exact order and patch-op literals only, respellings read as unknown (spec/sql/index.md, \"A scoped read or mutation must name the active tenant and agent\")", () => {
+  for (const word of ["asc", "desc"]) {
+    assert.strictEqual(readSqlWord(word, ["asc", "desc"]), word, word)
   }
-  for (const word of ["asc", "desc", "oldest", "newest", "set", "push", "remove", "increment", "ascending", "descending", "new", "old", "delete", "add", "update", "__proto__", "constructor", ""]) {
-    assert.strictEqual(readSqlWord(word), word, word)
+  for (const word of ["oldest", "newest"]) {
+    assert.strictEqual(readSqlWord(word, ["oldest", "newest"]), word, word)
   }
-  assert.strictEqual(readSqlWord("   "), "")
-  assert.strictEqual(readSqlWord(undefined), "")
-  assert.strictEqual(readSqlWord(503), "")
-  assert.strictEqual(readSqlWord(null), "")
-  assert.notStrictEqual(readSqlWord("ASC"), readSqlWord("DESC"))
-  assert.notStrictEqual(readSqlWord("newest"), readSqlWord("oldest"))
-  assert.notStrictEqual(readSqlWord("set"), readSqlWord("remove"))
+  for (const word of ["set", "push", "remove", "increment"]) {
+    assert.strictEqual(readSqlWord(word, ["set", "push", "remove", "increment"]), word, word)
+  }
+  for (const word of ["ASC", " Asc ", "DESC", "ascending", "descending", "set", "newest", "", "   ", "__proto__", "constructor"]) {
+    assert.isUndefined(readSqlWord(word, ["asc", "desc"]), word)
+  }
+  for (const word of ["Newest", "NEWEST", "OLDEST", " oldest", "new", "old", "asc"]) {
+    assert.isUndefined(readSqlWord(word, ["oldest", "newest"]), word)
+  }
+  for (const word of ["SET", "Remove", "INCREMENT", " Push ", "delete", "add", "update", "asc"]) {
+    assert.isUndefined(readSqlWord(word, ["set", "push", "remove", "increment"]), word)
+  }
+  assert.isUndefined(readSqlWord(undefined, ["asc", "desc"]))
+  assert.isUndefined(readSqlWord(null, ["asc", "desc"]))
+  assert.isUndefined(readSqlWord(503, ["set", "push", "remove", "increment"]))
 })
 
-it.effect(`Respelled order and patch-op words read as the words they name, unknown words keep existing behaviour (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
+it.effect(`Exact order and patch-op literals apply, unknown words fail loudly (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
   const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-words", agentId: AGENT } })
   try ensuring(tryPromise(async () => {
     await adapter.createMemories([
       { tableName: "messages", memory: { id: MEM_1, agentId: AGENT, entityId: ENTITY, roomId: ROOM, worldId: WORLD, content: { text: "first" }, createdAt: 10 } },
       { tableName: "messages", memory: { id: MEM_2, agentId: AGENT, entityId: ENTITY, roomId: ROOM, worldId: WORLD, content: { text: "second" }, createdAt: 20 } },
     ])
-    const ascending = await adapter.getMemories({ tableName: "messages", orderDirection: "ASC" as string as "asc" })
+    const ascending = await adapter.getMemories({ tableName: "messages", orderDirection: "asc" })
     assert.deepStrictEqual(ascending.map((m) => m.id), [MEM_1, MEM_2])
-    const descending = await adapter.getMemories({ tableName: "messages", orderDirection: "DESC" as string as "desc" })
+    const descending = await adapter.getMemories({ tableName: "messages", orderDirection: "desc" })
     assert.deepStrictEqual(descending.map((m) => m.id), [MEM_2, MEM_1])
-    const unknown = await adapter.getMemories({ tableName: "messages", orderDirection: "ascending" as string as "asc" })
-    assert.deepStrictEqual(unknown.map((m) => m.id), [MEM_2, MEM_1])
+    const defaulted = await adapter.getMemories({ tableName: "messages" })
+    assert.deepStrictEqual(defaulted.map((m) => m.id), [MEM_2, MEM_1])
+    for (const written of ["ASC", "ascending"]) {
+      let orderErr: unknown
+      try {
+        await adapter.getMemories({ tableName: "messages", orderDirection: written as string as "asc" })
+      } catch (err) {
+        orderErr = err
+      }
+      assert.strictEqual((orderErr as { readonly code?: string } | undefined)?.code, "SQL_INVALID_ORDER", written)
+    }
 
     await adapter.createComponents([{ id: COMP, agentId: AGENT, entityId: ENTITY, roomId: ROOM, worldId: WORLD, type: "words", createdAt: 1, data: { count: 1, tags: ["a"], drop: true, keep: true } } as Component])
     await adapter.patchComponents([{
       componentId: COMP,
       ops: [
-        { op: "SET", path: "label", value: "patched" },
-        { op: "Increment", path: "count", value: 2 },
-        { op: "PUSH", path: "tags", value: "b" },
-        { op: "Remove", path: "drop" },
-        { op: "delete", path: "keep" },
+        { op: "set", path: "label", value: "patched" },
+        { op: "increment", path: "count", value: 2 },
+        { op: "push", path: "tags", value: "b" },
+        { op: "remove", path: "drop" },
       ] as PatchOp[],
     }])
     const [patched] = await adapter.getComponentsByIds([COMP])
     assert.deepStrictEqual(patched?.data, { count: 3, tags: ["a", "b"], keep: true, label: "patched" })
+    for (const written of ["SET", "delete"]) {
+      let patchErr: unknown
+      try {
+        await adapter.patchComponents([{ componentId: COMP, ops: [{ op: written, path: "keep", value: false }] as PatchOp[] }])
+      } catch (err) {
+        patchErr = err
+      }
+      assert.strictEqual((patchErr as { readonly code?: string } | undefined)?.code, "SQL_INVALID_PATCH_OP", written)
+    }
+    const [unchanged] = await adapter.getComponentsByIds([COMP])
+    assert.deepStrictEqual(unchanged?.data, { count: 3, tags: ["a", "b"], keep: true, label: "patched" })
 
     await adapter.createPairingRequests([
       { id: PAIR_1, channel: "telegram", senderId: "first", code: "111111", createdAt: new Date(1000), lastSeenAt: new Date(1000), agentId: AGENT },
       { id: PAIR_2, channel: "telegram", senderId: "second", code: "222222", createdAt: new Date(2000), lastSeenAt: new Date(2000), agentId: AGENT },
     ])
-    const [newest] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT, order: "NEWEST" as string as "newest" }])
+    const [newest] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT, order: "newest" }])
     assert.deepStrictEqual(newest?.requests.map((r) => r.senderId), ["second", "first"])
-    const [oldest] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT, order: "OLDEST" as string as "oldest" }])
+    const [oldest] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT, order: "oldest" }])
     assert.deepStrictEqual(oldest?.requests.map((r) => r.senderId), ["first", "second"])
+    const [pairingDefault] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT }])
+    assert.deepStrictEqual(pairingDefault?.requests.map((r) => r.senderId), ["first", "second"])
+    let pairingErr: unknown
+    try {
+      await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT, order: "NEWEST" as string as "newest" }])
+    } catch (err) {
+      pairingErr = err
+    }
+    assert.strictEqual((pairingErr as { readonly code?: string } | undefined)?.code, "SQL_INVALID_ORDER")
+    let allowlistErr: unknown
+    try {
+      await adapter.getPairingAllowlists([{ channel: "telegram", agentId: AGENT, order: "NEWEST" as string as "newest" }])
+    } catch (err) {
+      allowlistErr = err
+    }
+    assert.strictEqual((allowlistErr as { readonly code?: string } | undefined)?.code, "SQL_INVALID_ORDER")
   }), orDie(tryPromise(() => adapter.close())))
 })

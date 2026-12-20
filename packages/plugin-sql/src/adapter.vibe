@@ -375,6 +375,10 @@ module node {
   function applyPatchOps(base: Record<string, unknown>, ops: readonly PatchOp[]): Record<string, unknown> {
     const next: Record<string, unknown> = structuredClone(base)
     for (const op of ops) {
+      const opWord = readSqlWord(op.op, ["set", "push", "remove", "increment"])
+      if (opWord === undefined) {
+        throw new ElizaError(`Unknown patch op: ${String(op.op)}`, { code: "SQL_INVALID_PATCH_OP" })
+      }
       const segments = op.path.split(".").filter((s) => s.length > 0)
       if (segments.length === 0) continue
       let target = next
@@ -385,7 +389,6 @@ module node {
         target = target[key] as Record<string, unknown>
       }
       const leaf = segments[segments.length - 1]
-      const opWord = readSqlWord(op.op)
       if (opWord === "set") target[leaf] = op.value
       else if (opWord === "remove") delete target[leaf]
       else if (opWord === "increment") {
@@ -1247,7 +1250,11 @@ module node {
       if (params.cursor && params.offset !== undefined) {
         throw new ElizaError("Choose cursor or offset, not both", { code: "SQL_INVALID_PAGINATION" })
       }
-      const dir = readSqlWord(params.orderDirection) === "asc" ? "ASC" : "DESC"
+      const orderDirection = params.orderDirection === undefined ? "desc" : readSqlWord(params.orderDirection, ["asc", "desc"])
+      if (orderDirection === undefined) {
+        throw new ElizaError(`Unknown order direction: ${String(params.orderDirection)}`, { code: "SQL_INVALID_ORDER" })
+      }
+      const dir = orderDirection === "asc" ? "ASC" : "DESC"
       const res = await this.requireOpen().query<ScopedDataRow<Memory>>(
         `SELECT tenant_id, agent_id, data FROM eliza_memories
          WHERE tenant_id = $1 AND agent_id = $2 AND table_name = $3
@@ -1270,7 +1277,7 @@ module node {
       )
       const memberRooms = params.entityId === undefined ? undefined : new Set(await this.getRoomsForParticipants([params.entityId]))
       const text = params.textContains?.trim().toLowerCase()
-      const ascending = readSqlWord(params.orderDirection) === "asc"
+      const ascending = orderDirection === "asc"
       let memories = this.filterVisible(res.rows).filter((memory) => {
         const recorded = memory.createdAt ?? 0
         const tie = (memory.id ?? "").localeCompare(params.cursor?.id ?? "")
@@ -1758,6 +1765,10 @@ module node {
       const results: PairingRequestsResult = []
       for (const query of queries) {
         this.own(query.agentId)
+        const order = query.order === undefined ? "oldest" : readSqlWord(query.order, ["oldest", "newest"])
+        if (order === undefined) {
+          throw new ElizaError(`Unknown pairing order: ${String(query.order)}`, { code: "SQL_INVALID_ORDER" })
+        }
         const res = await client.query<ScopedDataRow<Omit<PairingRequest, "createdAt" | "lastSeenAt"> & { createdAt: string; lastSeenAt: string }>>(
           "SELECT tenant_id, agent_id, data FROM eliza_pairing_requests WHERE tenant_id = $1 AND agent_id = $2 AND channel = $3 ORDER BY created_at ASC",
           [this.actor.tenantId, query.agentId, query.channel],
@@ -1767,7 +1778,7 @@ module node {
           const cutoff = query.createdAfter.getTime()
           items = items.filter((r) => r.createdAt.getTime() > cutoff)
         }
-        if (readSqlWord(query.order) === "newest") items.reverse()
+        if (order === "newest") items.reverse()
         const offset = query.offset ?? 0
         results.push({
           channel: query.channel,
@@ -1783,12 +1794,16 @@ module node {
       const results: PairingAllowlistsResult = []
       for (const query of queries) {
         this.own(query.agentId)
+        const order = query.order === undefined ? "oldest" : readSqlWord(query.order, ["oldest", "newest"])
+        if (order === undefined) {
+          throw new ElizaError(`Unknown pairing order: ${String(query.order)}`, { code: "SQL_INVALID_ORDER" })
+        }
         const res = await client.query<ScopedDataRow<Omit<PairingAllowlistEntry, "createdAt"> & { createdAt: string }>>(
           "SELECT tenant_id, agent_id, data FROM eliza_pairing_allowlist WHERE tenant_id = $1 AND agent_id = $2 AND channel = $3 ORDER BY created_at ASC",
           [this.actor.tenantId, query.agentId, query.channel],
         )
         const items = this.filterVisible(res.rows).map((r) => ({ ...r, createdAt: new Date(r.createdAt) }))
-        if (readSqlWord(query.order) === "newest") items.reverse()
+        if (order === "newest") items.reverse()
         const offset = query.offset ?? 0
         results.push({
           channel: query.channel,
