@@ -1,0 +1,31 @@
+// spec/calendar/managedFeed.md, "A cache write for another identity leaves the stored copy unchanged"
+import { assert, it } from "@effect/vitest"
+import { writeFeedCache, type CalendarEvent, type ManagedCacheStore } from "../src/index.vibe"
+
+const base: CalendarEvent = {
+  id: "event-1", externalId: "external-1", agentId: "agent", provider: "google", side: "owner", calendarId: "work",
+  title: "Standup", description: "", location: "", status: "confirmed",
+  startAt: "2026-11-23T17:00:00.000Z", endAt: "2026-11-23T17:30:00.000Z", isAllDay: false, timezone: "UTC",
+  htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: {},
+  syncedAt: "2026-11-23T16:00:00.000Z", updatedAt: "2026-11-23T16:00:00.000Z",
+  grantId: "grant-1", connectorAccountId: "account-1",
+}
+
+it.effect('A cache write for another identity leaves the stored copy unchanged (spec/calendar/managedFeed.md, "A cache write for another identity leaves the stored copy unchanged")', () => effect {
+  const saved: CalendarEvent[] = []
+  const store: ManagedCacheStore = {
+    find: () => sync(() => undefined),
+    save: (events) => sync(() => { saved.push(...events) }),
+    eventsFor: () => sync(() => []),
+    removeReminderPlans: () => sync(() => undefined),
+    removeProjection: () => sync(() => 0),
+  }
+  const foreign: CalendarEvent = { ...base, calendarId: "personal", externalId: "external-2", grantId: "grant-2" }
+  const refreshed: CalendarEvent = { ...base, title: "Standup moved" }
+  const result = try writeFeedCache(store, [base, foreign, refreshed])
+  try Effect.try(() => {
+    assert.deepStrictEqual(result.conflicts, ["event-1"])
+    assert.deepStrictEqual(result.written.map((event) => event.title), ["Standup moved"])
+    assert.deepStrictEqual(saved.map((event) => event.calendarId), ["work"])
+  })
+})
