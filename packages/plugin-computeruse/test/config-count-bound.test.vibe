@@ -1,10 +1,41 @@
 import { assert, it } from "@effect/vitest"
-import { boundedComputerUseCount } from "../src/service.vibe"
+import { boundedComputerUseCount, ComputerUseService } from "../src/service.vibe"
 
 it("NaN computer-use config counts fall back to their defaults", () => {
   assert.strictEqual(boundedComputerUseCount(Number.NaN, 24), 24)
   assert.strictEqual(boundedComputerUseCount(Number.POSITIVE_INFINITY, 24), 24)
-  assert.strictEqual(boundedComputerUseCount(0, 2), 2)
   assert.strictEqual(boundedComputerUseCount(undefined, 10_000), 10_000)
   assert.strictEqual(boundedComputerUseCount(12, 24), 12)
+  // Fractional counts are not usable step/timeout values and take the fallback.
+  assert.strictEqual(boundedComputerUseCount(2.5, 10), 10)
+})
+
+it("zero retention counts are kept while zero timeout/batch counts fall back", () => {
+  assert.strictEqual(boundedComputerUseCount(0, 24, true), 0)
+  assert.strictEqual(boundedComputerUseCount(0, 2, true), 0)
+  assert.strictEqual(boundedComputerUseCount(0, 10_000), 10_000)
+  assert.strictEqual(boundedComputerUseCount(0, 10), 10)
+})
+
+it("the service wires each config count to its own fallback and zero rule", () => {
+  const zeroed = new ComputerUseService(undefined, {
+    config: { maxHistoryEntries: 0, maxRetainedImages: 0, actionTimeoutMs: 0, maxBatchSteps: 0 },
+  }).getConfig()
+  assert.strictEqual(zeroed.maxHistoryEntries, 0)
+  assert.strictEqual(zeroed.maxRetainedImages, 0)
+  assert.strictEqual(zeroed.actionTimeoutMs, 10_000)
+  assert.strictEqual(zeroed.maxBatchSteps, new ComputerUseService().getConfig().maxBatchSteps)
+
+  const nan = new ComputerUseService(undefined, {
+    config: {
+      maxHistoryEntries: Number.NaN,
+      maxRetainedImages: Number.NaN,
+      actionTimeoutMs: Number.NaN,
+      maxBatchSteps: Number.NaN,
+    },
+  }).getConfig()
+  assert.strictEqual(nan.maxHistoryEntries, 24)
+  assert.strictEqual(nan.maxRetainedImages, 2)
+  assert.strictEqual(nan.actionTimeoutMs, 10_000)
+  assert.strictEqual(nan.maxBatchSteps, zeroed.maxBatchSteps)
 })
