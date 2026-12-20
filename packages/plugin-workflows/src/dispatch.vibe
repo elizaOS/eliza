@@ -68,7 +68,12 @@ function serviceRegistry(runtime: IAgentRuntime): RuntimeServiceRegistry | undef
 
 function dispatchSubmissionId(idempotencyKey: string): string {
   const plain = `dispatch:${idempotencyKey}`
-  return plain.length <= 128 ? plain : `dispatch:sha256:${dispatchDigest(idempotencyKey)}`
+  // A literal `sha256:<digest>` key would otherwise alias the hashed form of
+  // a long key, so route only that form through the hash as well. Every other
+  // short key keeps its existing plain id, preserving dedup against
+  // submissions already stored under it.
+  const aliasesHashedForm = /^sha256:[0-9a-f]{64}$/.test(idempotencyKey)
+  return plain.length <= 128 && !aliasesHashedForm ? plain : `dispatch:sha256:${dispatchDigest(idempotencyKey)}`
 }
 
 function generatedSubmissionId(workflowId: string, nowMs: number, uuid: string): string {
