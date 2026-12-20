@@ -101,7 +101,7 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
         graphSeedId(claim.tenant) === claim.tenant &&
         graphSeedId(claim.entity) === claim.entity &&
         graphSeedId(claim.identitySource) === claim.identitySource &&
-        graphSeedId(claim.identityValue) === claim.identityValue &&
+        graphSeedId(claim.identityValue) === claim.identityValue,
     ),
   }
   return {
