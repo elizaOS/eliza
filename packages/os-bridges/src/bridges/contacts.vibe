@@ -18,7 +18,10 @@ import {
 import { noRow, startOf, type CursorRefusal, type PageCursor, type PageStart } from "../../gen/os__android__paging.effect.vibe"
 import { actionJournalPlugin, queuedDeletions } from "./action-journal.vibe"
 import type { BridgeFailure } from "./bridge.vibe"
+import { readContactReplyWords } from "./contact-words.vibe"
 import { hiddenRecords, parseStagedDeletion } from "./deletion-window.vibe"
+
+export * from "./contact-words.vibe"
 import type { ActionJournalPlugin } from "./definitions/action-journal.ts"
 import type {
   AddressBookClient,
@@ -248,7 +251,7 @@ const Named = Schema.Struct({
 })
 schema Returned { status: "returned" }
 effect function decoded<A>(method: ContactsMethod, shape: Schema.Decoder<A>, raw: unknown): A!MalformedContactReply {
-  return try mapError(Schema.decodeUnknownEffect(shape, strict)(raw), (refusal) => new MalformedContactReply({ method, issue: refusal.message }))
+  return try mapError(Schema.decodeUnknownEffect(shape, strict)(readContactReplyWords(raw)), (refusal) => new MalformedContactReply({ method, issue: refusal.message }))
 }
 
 effect function called(method: ContactsMethod, call: () => Promise<unknown>): unknown!ContactCallRejected {
