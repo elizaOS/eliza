@@ -184,7 +184,7 @@ effect function patchRoute(book: Book, id: string, body: Params): Answer!Reminde
 effect function reopenRoute(book: Book, id: string, body: Params): Answer!RemindersUnavailable {
   const before = try itemNamed(book, id)
   if (body.expectedRevision === undefined) {
-    const reopened = try patchItem(book, id, { completed: false, completedAtMs: null })
+    const reopened = try patchItem(book, id, { completed: false, completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null })
     return reopened === undefined ? missing("reminder_not_found") : try taskAnswer(book, try followTask(book, before, reopened))
   }
   const expected = revisionOf(body)
