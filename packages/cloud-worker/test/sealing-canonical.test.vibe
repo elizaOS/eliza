@@ -1,0 +1,22 @@
+// spec/cloud/shared/types.md, "Story: Keep secrets out of every answer"
+import { assert, it } from "@effect/vitest"
+import { sealWith, unsealWith } from "../src/shared/sealing.vibe"
+
+const key = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+function refused(run: () => string): boolean {
+  try {
+    run()
+    return false
+  } catch {
+    return true
+  }
+}
+
+it("unseals only the canonical parts sealWith writes", () => {
+  const sealed = sealWith(key, "totp-secret", "hello")
+  assert.strictEqual(unsealWith(key, "totp-secret", sealed.iv, sealed.tag, sealed.data), "hello")
+  assert.strictEqual(refused(() => unsealWith(key, "totp-secret", sealed.iv, sealed.tag.slice(0, 6), sealed.data)), true)
+  assert.strictEqual(refused(() => unsealWith(key, "totp-secret", `${sealed.iv}=`, sealed.tag, sealed.data)), true)
+  assert.strictEqual(refused(() => unsealWith(key, "totp-secret", sealed.iv, sealed.tag, `${sealed.data.slice(0, 2)}!${sealed.data.slice(2)}`)), true)
+})
