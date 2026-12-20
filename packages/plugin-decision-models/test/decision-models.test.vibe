@@ -772,3 +772,56 @@ describe("AgentRuntime ModelType.DECISION end-to-end SecretSwap and PII boundary
     assert.strictEqual(TYPESAFE_DECISION_PROVIDER, "typesafe-ai")
   })
 })
+
+describe("Decision image wire fidelity and provider envelopes", () => {
+  it.live("normalizes image media types, refuses data URL type mismatches, and keeps caller image refs", () => effect {
+    const { calls, fetchFn } = captureFetch(() => makeJsonResponse({ answers: SAMPLE_ANSWERS, usage: SAMPLE_USAGE }))
+    const cloudflare = createCloudflareClefAdapter({ accountId: "acct", apiToken: "token", model: " @CF/Cloudflare/CLEF-2 ", fetchFn })
+    try runAsync(() => cloudflare.decide({
+      state: { note: "imgur is not a reference" },
+      questions: SAMPLE_QUESTIONS,
+      model: "",
+      images: [{ mediaType: "IMAGE/PNG; charset=binary" as never, data: `data:image/png;charset=utf-8;base64,${PNG_BYTES_BASE64}` }],
+    }))
+    const mismatch = try runAsync(() => expectRejects(() => cloudflare.decide({
+      state: {},
+      questions: SAMPLE_QUESTIONS,
+      images: [{ mediaType: "image/png", data: `data:image/jpeg;base64,${PNG_BYTES_BASE64}` }],
+    })))
+    const jev = createTypeSafeJevAdapter({ apiKey: "ts-key", allowBetaImages: true, fetchFn })
+    try runAsync(() => jev.decide({
+      state: { note: "imgur is not a reference", _decision_images: ["caller-ref"] },
+      questions: SAMPLE_QUESTIONS,
+      images: [{ mediaType: "image/jpg" as never, data: PNG_BYTES, refId: "img" }],
+    }))
+    try Effect.try(() => {
+      assert.isTrue(calls[0]?.url.endsWith("/ai/run/@cf/cloudflare/clef-2"))
+      const images = calls[0]?.bodyJson.images as Array<Record<string, unknown>>
+      assert.strictEqual(images[0]?.content_type, "image/png")
+      assert.isTrue(mismatch.includes("declares image/png"))
+      const jevState = calls[1]?.bodyJson.state as Record<string, unknown>
+      assert.deepStrictEqual(jevState._decision_images, ["caller-ref", "img"])
+      const assets = calls[1]?.bodyJson.assets as Record<string, Record<string, unknown>>
+      assert.strictEqual(assets.img?.format, "jpg")
+    })
+  })
+
+  it.live("surfaces Cloudflare envelope errors instead of a generic parse failure", () => effect {
+    const failing = createCloudflareClefAdapter({
+      accountId: "acct",
+      apiToken: "token",
+      fetchFn: captureFetch(() => makeJsonResponse({ success: false, errors: [{ message: "model overloaded" }] })).fetchFn,
+    })
+    const detail = try runAsync(() => expectRejects(() => failing.decide({ state: {}, questions: SAMPLE_QUESTIONS })))
+    const emptyResult = createCloudflareClefAdapter({
+      accountId: "acct",
+      apiToken: "token",
+      fetchFn: captureFetch(() => makeJsonResponse({ success: true, result: [] })).fetchFn,
+    })
+    const emptyDetail = try runAsync(() => expectRejects(() => emptyResult.decide({ state: {}, questions: SAMPLE_QUESTIONS })))
+    try Effect.try(() => {
+      assert.isTrue(detail.includes("model overloaded"))
+      assert.isTrue(emptyDetail.includes("without an object result"))
+    })
+  })
+})
