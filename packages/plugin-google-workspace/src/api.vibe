@@ -98,6 +98,22 @@ function buildRfc2822Raw(to: string, subject: string, body: string): string {
   return encodeBase64Url(`To: ${cleanTo}\r\nSubject: ${cleanSubject}\r\nContent-Type: text/plain; charset="UTF-8"\r\n\r\n${body}`)
 }
 
+function requireResourceId(source: string, value: string): string {
+  const trimmed = value.trim()
+  if (trimmed === "") {
+    throw new GoogleWorkspaceFailure({ source, status: 400 })
+  }
+  return trimmed
+}
+
+function requireCalendarInstant(source: string, value: string): number {
+  const parsed = Date.parse(value)
+  if (!Number.isFinite(parsed)) {
+    throw new GoogleWorkspaceFailure({ source, status: 400 })
+  }
+  return parsed
+}
+
 export function confirmedMailRecipient(
   claim: MailboxClaim,
   contactAddress: string,
@@ -111,6 +127,8 @@ export effect function queryWorkspace(
   query: WorkspaceQuery,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
+  if (query.kind === "calendar") requireResourceId("calendar", query.calendarId)
+  if (query.kind === "meet") requireResourceId("meet", query.meetingCode)
   const target = workspaceQueryTarget(query, endpoints)
   return try authorizedWorkspaceRequest(principal, [target.scope], query.kind, (token) =>
     googleAuthorized(HttpClientRequest.get(target.url, { urlParams: target.parameters }), token).pipe(HttpClientRequest.acceptJson),
@@ -122,7 +140,7 @@ export effect function gmailReadMessage(
   messageId: string,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages/${encodeURIComponent(messageId)}`
+  const url = `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages/${encodeURIComponent(requireResourceId("gmail", messageId))}`
   return try authorizedWorkspaceRequest(principal, ["GmailRead"], "gmail", (token) =>
     googleAuthorized(HttpClientRequest.get(url), token).pipe(HttpClientRequest.acceptJson),
   )
@@ -186,7 +204,10 @@ export effect function calendarCreateEvent(
   event: CalendarEventCreateInput,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`
+  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(requireResourceId("calendar", calendarId))}/events`
+  if (requireCalendarInstant("calendar", event.endIso) <= requireCalendarInstant("calendar", event.startIso)) {
+    throw new GoogleWorkspaceFailure({ source: "calendar", status: 400 })
+  }
   const payload = {
     summary: event.summary,
     ...(event.description === undefined ? {} : { description: event.description }),
@@ -208,7 +229,12 @@ export effect function calendarUpdateEvent(
   patch: { readonly summary?: string; readonly description?: string; readonly startIso?: string; readonly endIso?: string },
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`
+  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(requireResourceId("calendar", calendarId))}/events/${encodeURIComponent(requireResourceId("calendar", eventId))}`
+  const patchStart = patch.startIso === undefined ? undefined : requireCalendarInstant("calendar", patch.startIso)
+  const patchEnd = patch.endIso === undefined ? undefined : requireCalendarInstant("calendar", patch.endIso)
+  if (patchStart !== undefined && patchEnd !== undefined && patchEnd <= patchStart) {
+    throw new GoogleWorkspaceFailure({ source: "calendar", status: 400 })
+  }
   const payload = {
     ...(patch.summary === undefined ? {} : { summary: patch.summary }),
     ...(patch.description === undefined ? {} : { description: patch.description }),
@@ -229,7 +255,7 @@ export effect function calendarDeleteEvent(
   eventId: string,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`
+  const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(requireResourceId("calendar", calendarId))}/events/${encodeURIComponent(requireResourceId("calendar", eventId))}`
   return try authorizedWorkspaceRequest(principal, ["CalendarWrite"], "calendar", (token) =>
     googleAuthorized(HttpClientRequest.delete(url), token),
   )
@@ -240,7 +266,7 @@ export effect function driveReadFile(
   fileId: string,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const url = `${endpoints.driveBaseUrl}/drive/v3/files/${encodeURIComponent(fileId)}`
+  const url = `${endpoints.driveBaseUrl}/drive/v3/files/${encodeURIComponent(requireResourceId("drive", fileId))}`
   return try authorizedWorkspaceRequest(principal, ["DriveRead"], "drive", (token) =>
     googleAuthorized(HttpClientRequest.get(url, { urlParams: { alt: "media" } }), token),
     true,
@@ -330,9 +356,9 @@ function workspaceQueryTarget(
 ): { readonly scope: GoogleScope; readonly url: string; readonly parameters: Record<string, string> } {
   switch (query.kind) {
     case "gmail": return { scope: "GmailRead", url: `${endpoints.gmailBaseUrl}/gmail/v1/users/me/messages`, parameters: { q: query.query } }
-    case "calendar": return { scope: "CalendarRead", url: `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(query.calendarId)}/events`, parameters: query.updatedMin ? { updatedMin: query.updatedMin } : {} }
+    case "calendar": return { scope: "CalendarRead", url: `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(query.calendarId.trim())}/events`, parameters: query.updatedMin ? { updatedMin: query.updatedMin } : {} }
     case "drive": return { scope: "DriveRead", url: `${endpoints.driveBaseUrl}/drive/v3/files`, parameters: { q: query.query } }
-    case "meet": return { scope: "MeetRead", url: `${endpoints.meetBaseUrl}/v2/spaces/${encodeURIComponent(query.meetingCode)}`, parameters: {} }
+    case "meet": return { scope: "MeetRead", url: `${endpoints.meetBaseUrl}/v2/spaces/${encodeURIComponent(query.meetingCode.trim())}`, parameters: {} }
     case "contacts": return { scope: "ContactsRead", url: `${endpoints.peopleBaseUrl}/v1/people:searchContacts`, parameters: { query: query.query, readMask: "names,emailAddresses,phoneNumbers" } }
   }
 }
