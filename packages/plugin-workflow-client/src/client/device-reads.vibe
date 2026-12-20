@@ -72,7 +72,7 @@ const validInstant = (value: number | null): value is number =>
 function reviewedReminders(items: readonly WorkflowReminderSource[], start: number, end: number, maximum: number): readonly Omit<WorkflowReminderRow, "revision">[] | undefined {
   const rows = new Map<string, Omit<WorkflowReminderRow, "revision">>()
   const add = (row: Omit<WorkflowReminderRow, "revision">): boolean => {
-    rows.set(JSON.stringify([row.id, row.dueAt, row.status]), row)
+    rows.set(JSON.stringify([row.id, row.dueAt, row.status, row.completedAt ?? null]), row)
     return rows.size <= maximum
   }
   for (const { id, title, dueAt, completed, completedAt, history } of items) {
