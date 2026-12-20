@@ -195,7 +195,9 @@ describe(`List pull requests and triage notifications under the selected account
       ELIZA_ADMIN_ENTITY_ID: "00000000-0000-4000-8000-0000000000AA",
       GITHUB_USER_PAT: "github-local-personal-token",
     } })
-    const owner = turn("00000000-0000-4000-8000-000000000028", "triage my notifications")
+    // turn()'s first argument is the message id; the sender is OWNER_ID
+    // (...0000aa, lowercase), the same UUID as the uppercase setting above.
+    const owner = { ...turn("00000000-0000-4000-8000-000000000028", "triage my notifications"), entityId: OWNER_ID }
     const member = { ...owner, entityId: MEMBER_ID }
     const action = githubActionOver(api.layer)
     const offered = try promise(() => Promise.all([action.validate(runtime, owner), action.validate(runtime, member)]))
