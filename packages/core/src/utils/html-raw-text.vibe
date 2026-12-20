@@ -117,6 +117,31 @@ function findCommentEnd(value: string, index: number): number {
   return match === null ? value.length : match.index + match[0].length
 }
 
+function isAsciiAlpha(character: string | undefined): boolean {
+  if (character === undefined) return false
+  const code = character.charCodeAt(0) | 32
+  return code >= 97 && code <= 122
+}
+
+function findBogusCommentEnd(value: string, index: number): number {
+  const end = value.indexOf(">", index)
+  return end === -1 ? value.length : end + 1
+}
+
+function findDoctypeEnd(value: string, index: number): number {
+  let quote: string | null = null
+  for (let cursor = index; cursor < value.length; cursor += 1) {
+    const character = value[cursor]
+    if (quote !== null) {
+      if (character === quote) quote = null
+      continue
+    }
+    if (character === '"' || character === "'") quote = character
+    else if (character === ">") return cursor + 1
+  }
+  return value.length
+}
+
 type ScriptTextState = "data" | "escaped" | "double-escaped"
 
 function findScriptClosingEnd(value: string, index: number): number | null {
@@ -188,6 +213,24 @@ export function stripHtmlRawTextElements(value: string, options: { readonly read
     if (value.startsWith("<!--", start)) {
       cursor = findCommentEnd(value, start + 4)
       if (options.readableText) replace(start, cursor, " ")
+      continue
+    }
+    if (value.startsWith("</>", start)) {
+      cursor = start + 3
+      replace(start, cursor, "")
+      continue
+    }
+    const afterLessThan = value[start + 1]
+    const bogusComment = afterLessThan === "?"
+      || (afterLessThan === "!" && !matchesAsciiCaseInsensitive(value, start + 2, "doctype"))
+      || (afterLessThan === "/" && start + 2 < value.length && !isAsciiAlpha(value[start + 2]) && value[start + 2] !== ">")
+    if (bogusComment) {
+      cursor = findBogusCommentEnd(value, start + 2)
+      if (options.readableText) replace(start, cursor, " ")
+      continue
+    }
+    if (afterLessThan === "!") {
+      cursor = findDoctypeEnd(value, start + 2)
       continue
     }
     const tag = readTagHead(value, start)
