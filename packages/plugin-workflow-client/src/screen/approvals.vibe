@@ -39,10 +39,18 @@ export interface WorkflowDeviceOffer {
   readonly target: PhoneDeviceTarget
 }
 
+function canonicalOfferValue(value: unknown): string {
+  if (typeof value === "number" && !Number.isFinite(value)) return `number:${String(value)}`
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "undefined"
+  if (Array.isArray(value)) return `[${value.map(canonicalOfferValue).join(",")}]`
+  const entries = Object.entries(value).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+  return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalOfferValue(entry)}`).join(",")}}`
+}
+
 export function sameWorkflowOffer(shown: WorkflowDeviceOffer, next: WorkflowDeviceOffer): boolean {
   return shown.id === next.id && shown.digest === next.digest && shown.expiresAt === next.expiresAt &&
     shown.target.installationId === next.target.installationId && shown.target.enrollmentId === next.target.enrollmentId &&
-    JSON.stringify(shown.binding) === JSON.stringify(next.binding) && JSON.stringify(shown.operation) === JSON.stringify(next.operation)
+    canonicalOfferValue(shown.binding) === canonicalOfferValue(next.binding) && canonicalOfferValue(shown.operation) === canonicalOfferValue(next.operation)
 }
 
 export interface WorkflowDeviceReview {
