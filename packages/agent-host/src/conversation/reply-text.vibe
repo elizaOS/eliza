@@ -225,9 +225,14 @@ function echoAt(text: string, notes: readonly string[], from: number): number {
   return text.length
 }
 
+export function boundedShownCount(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 0 : value
+}
+
 export function shownUpTo(text: string, notes: readonly string[], shown = 0): number {
-  const from = Math.max(0, shown - hostLookBack)
-  return Math.min(from + hostTextAt(text.slice(from), notes), echoAt(text, notes, shown))
+  const shownCount = boundedShownCount(shown)
+  const from = Math.max(0, shownCount - hostLookBack)
+  return Math.min(from + hostTextAt(text.slice(from), notes), echoAt(text, notes, shownCount))
 }
 
 const hostLookBack = 256
