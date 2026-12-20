@@ -223,7 +223,7 @@ function isRunRequest(run: unknown): run is RunRequest {
   return isRecord(run) && isName(run.repoKey) && isName(run.key) && isSha(run.state) && isSha(run.tree)
     && (run.upstream === null || isSha(run.upstream)) && typeof run.home === "string"
     && typeof run.cwd === "string" && (run.cwd === "" || safePath(run.cwd))
-    && Array.isArray(run.argv) && run.argv.length > 0 && run.argv.every((arg) => typeof arg === "string")
+    && Array.isArray(run.argv) && run.argv.length > 0 && typeof run.argv[0] === "string" && run.argv[0].trim() !== "" && run.argv.every((arg) => typeof arg === "string")
     && isJobKey(run.job) && (run.stayOn === null || isStayOn(run.stayOn)) && (run.packs === null || isPackRemote(run.packs))
     && isRecord(run.needs) && isLifetime(run.needs.lifetime);
 }
