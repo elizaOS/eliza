@@ -2,8 +2,12 @@
 import { askReviewFor, canAskSupport, enabled, excerptLimit, initial, step, type Event, type ReadingLease, type ReadingPhase, type SupportAnswer, type SupportProbe } from "../../gen/os__browser__tabHost__reading.effect.vibe"
 import { isWebAddress } from "../browser/address.ts"
 import { rejectionCode } from "./bridge.vibe"
+import { readReadingRefusalCode } from "./page-reading-words.vibe"
+
+export { readReadingRefusalCode } from "./page-reading-words.vibe"
 
 export const READING_UNSUPPORTED = "reading-unsupported"
+export const READING_NOT_READY = "reading-not-ready"
 export const ISOLATED_WORLD_UNAVAILABLE = "isolated-world-unavailable"
 export const SENSITIVE_PAGE = "sensitive-page"
 export const MAX_READING_EXCERPT = excerptLimit
@@ -216,7 +220,7 @@ function released(reply: unknown): NativeAsk {
 }
 
 function refusedPhase(failure: unknown): ReadingPhase {
-  const code = rejectionCode(failure)
+  const code = readReadingRefusalCode(rejectionCode(failure))
   return code === SENSITIVE_PAGE
     ? { tag: "ReadingRefused", reason: "SensitivePage" }
     : code === ISOLATED_WORLD_UNAVAILABLE
