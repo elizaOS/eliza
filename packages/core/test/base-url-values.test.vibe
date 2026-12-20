@@ -23,9 +23,9 @@ describe('Shared base-URL reader (spec/core/protocols.md, "Story: Share canonica
   it("reads past characters that render as nothing and fullwidth spellings", () => {
     for (const base of [
       "https://api.exam\u200bple.com/v1",
-      "https://api.example.com/v1\u200b",
       "\ufeffhttps://api.example.com/v1",
-      "ｈｔｔｐｓ：／／ａｐｉ．ｅｘａｍｐｌｅ．ｃｏｍ／ｖ１",
+      "\u200bhttps://api.example.com/v1",
+      "ｈｔｔｐｓ：／／ａｐｉ．ｅｘａｍｐｌｅ．ｃｏｍ/v1",
       "https://api.exam\tple.com/v1",
     ]) {
       assert.strictEqual(
@@ -117,9 +117,79 @@ describe('Shared base-URL reader (spec/core/protocols.md, "Story: Share canonica
       "HTTPS://API.ANTHROPIC.COM/v1",
       "https://api.anthropic.com./v1",
       "https://api.anthropic.com:443/v1",
-      "https://api.anthropic.com/v1\u200b",
     ]) {
       assert.strictEqual(normalizeBaseUrlValue(base), "https://api.anthropic.com/v1", JSON.stringify(base))
     }
+  })
+
+  it("cleans scheme and authority only, preserving userinfo exactly", () => {
+    assert.strictEqual(
+      joinBaseUrlPath(
+        "https://ｕｓｅｒ：ｐａｓｓ\u200b\ue000@ＡＰＩ．ＥＸＡＭＰＬＥ．ＣＯＭ：８４４３/v1",
+        "/chat/completions",
+      ),
+      "https://ｕｓｅｒ：ｐａｓｓ\u200b\ue000@api.example.com:8443/v1/chat/completions",
+    )
+    assert.strictEqual(
+      normalizeBaseUrlValue("https://user：pass＠API.EXAMPLE.COM/v1"),
+      "https://user：pass＠api.example.com/v1",
+    )
+    assert.strictEqual(
+      normalizeBaseUrlValue("https://user:pa\tss\u0378@api.example.com/v1"),
+      "https://user:pa\tss\u0378@api.example.com/v1",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("http://［：：１］：８０８０/v1", "/chat/completions"),
+      "http://[::1]:8080/v1/chat/completions",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("https://api.example.com：４４３/v1", "/chat/completions"),
+      "https://api.example.com/v1/chat/completions",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("／／ＡＰＩ．ＥＸＡＭＰＬＥ．ＣＯＭ/v1", "/chat/completions"),
+      "//api.example.com/v1/chat/completions",
+    )
+  })
+
+  it("preserves the path exactly instead of folding or stripping it", () => {
+    assert.strictEqual(
+      joinBaseUrlPath("ｈｔｔｐｓ：／／ａｐｉ．ｅｘａｍｐｌｅ．ｃｏｍ／ｖ１", "/chat/completions"),
+      "https://api.example.com/ｖ１/chat/completions",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath(
+        "https://API.EXAMPLE.COM/v1\u200b\ue000\u0378/ｂｅｔａ\\segment／tail",
+        "/chat/completions",
+      ),
+      "https://api.example.com/v1\u200b\ue000\u0378/ｂｅｔａ\\segment／tail/chat/completions",
+    )
+    assert.strictEqual(
+      normalizeBaseUrlValue("https://api.anthropic.com/v1\u200b"),
+      "https://api.anthropic.com/v1\u200b",
+    )
+    assert.strictEqual(joinBaseUrlPath("/ｖ１\u200b", "/chat/completions"), "/ｖ１\u200b/chat/completions")
+    assert.strictEqual(joinBaseUrlPath("\ue000/api", "/chat/completions"), "\ue000/api/chat/completions")
+  })
+
+  it("preserves query, fragment and joined suffix exactly", () => {
+    assert.strictEqual(
+      joinBaseUrlPath(
+        "https://api.example.com/v1?token=ｔｏｋ\u200b\ue000\u0378\tend#frag\u200b\ue000",
+        "/chat/completions",
+      ),
+      "https://api.example.com/v1/chat/completions?token=ｔｏｋ\u200b\ue000\u0378\tend#frag\u200b\ue000",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath(
+        "https://api.example.com/v1",
+        "/models/ｍｏｄｅｌ\u200b\ue000?token=ｔｏｋ\u0378#frag\u200b",
+      ),
+      "https://api.example.com/v1/models/ｍｏｄｅｌ\u200b\ue000?token=ｔｏｋ\u0378#frag\u200b",
+    )
+    assert.strictEqual(
+      joinBaseUrlPath("https://api.example.com/v1?api-version=１", "/chat/completions?stream=ｔｒｕｅ"),
+      "https://api.example.com/v1/chat/completions?api-version=１&stream=ｔｒｕｅ",
+    )
   })
 })
