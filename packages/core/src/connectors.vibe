@@ -119,7 +119,7 @@ export function registerConnectorSourceMetadata(
   const mergedAliases = new Set([
     key,
     ...(existing?.aliases ?? []),
-    ...(metadata.aliases ?? []).map((alias) => alias.trim().toLowerCase()),
+    ...(metadata.aliases ?? []).map((alias) => alias.trim().toLowerCase()).filter((alias) => alias !== ""),
   ])
   ownerMetadata.set(key, {
     ...existing,
