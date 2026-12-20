@@ -181,7 +181,7 @@ export const admit = (name: string, bytes: Uint8Array, format: EntryFormat): boo
 export function platformClass(node: string): string {
   const release = ["/etc/os-release", "/usr/lib/os-release"].map((file) => { try { return fs.readFileSync(file, "utf8"); } catch { return null; } }).find((text) => text !== null) ?? "";
   const field = (key: string) => release.match(new RegExp(`^${key}=["']?([^"'\\n]*)`, "m"))?.[1] ?? "";
-  return sha256(["vs-platform-v1", field("ID"), field("VERSION_ID"), process.arch, node.replace(/^v/, "")].join("\0")).slice(0, 16);
+  return sha256(["vs-platform-v1", field("ID"), field("VERSION_ID"), process.arch, node.trim().replace(/^[vV]/, "").trim()].join("\0")).slice(0, 16);
 }
 
 /** What names this box among the boxes of its machine: boat's id for the sandbox, else the host's name. */
