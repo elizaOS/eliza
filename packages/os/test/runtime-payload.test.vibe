@@ -280,6 +280,7 @@ it.effect("Ship the agent with a pinned Node runtime and only the files my build
     assert.strictEqual(try refusal({ ...base, extraAssets: [{ dir: sounds, name: "sounds", files: [{ path: "chime.ogg", sha256: sha256("chime") }] }], output: out("unlisted") }), "InventoryInexact assets/sounds/extra.ogg")
     const withSounds = try stageRuntimePayload({ ...base, extraAssets: [{ dir: sounds, name: "sounds", files: [{ path: "chime.ogg", sha256: sha256("chime") }, { path: "extra.ogg", sha256: sha256("unlisted") }] }], output: out("sounds") })
     assert.deepStrictEqual(withSounds.inventory.filter((row) => row.path.startsWith("assets/sounds/")).map((row) => row.path), ["assets/sounds/chime.ogg", "assets/sounds/extra.ogg"])
+    assert.strictEqual(try refusal({ ...base, extraAssets: [{ dir: sounds, name: "sounds", files: [{ path: "chime.ogg", sha256: sha256("chime") }, { path: "extra.ogg", sha256: sha256("unlisted") }, { path: "chime.ogg", sha256: "0".repeat(64) }] }], output: out("duplicate-pin") }), "PayloadInputInvalid")
 
     const worker = path.join(root, "worker")
     try writeTree(worker, { "worker.mjs": "export const worker = 1\n", "lib/helper.mjs": "export {}\n" })
