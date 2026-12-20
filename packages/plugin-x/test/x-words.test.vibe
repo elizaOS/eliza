@@ -1,0 +1,23 @@
+// spec/x/engagement.md, "Fast read/engage/status subactions route to TEXT_SMALL while generation writes route to TEXT_LARGE"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"
+import { assert, it } from "@effect/vitest"
+import { readXWord, X_ENGAGE_VERB_WORDS, X_OP_WORDS, X_READ_KIND_WORDS, X_SUPPORTED_OPS } from "../src/index.vibe"
+
+it("Exact X operation, engage-verb and read-kind literals only, respellings read as unknown (spec/x/engagement.md, \"Fast read/engage/status subactions route to TEXT_SMALL while generation writes route to TEXT_LARGE\")", () => {
+  assert.deepStrictEqual([...X_SUPPORTED_OPS], [...X_OP_WORDS])
+  for (const word of X_OP_WORDS) assert.strictEqual(readXWord(word, X_OP_WORDS), word, word)
+  for (const word of X_ENGAGE_VERB_WORDS) assert.strictEqual(readXWord(word, X_ENGAGE_VERB_WORDS), word, word)
+  for (const word of X_READ_KIND_WORDS) assert.strictEqual(readXWord(word, X_READ_KIND_WORDS), word, word)
+  for (const word of ["POST", " Post ", "REPLY", "DM", "Engage", "READ", " status", "tweet", "send", "like", "timeline", "", "   ", "__proto__", "constructor"]) {
+    assert.isUndefined(readXWord(word, X_OP_WORDS), word)
+  }
+  for (const word of ["LIKE", " Like ", "Unrepost", "DELETE", "Follow", "un-like", "retweet", "post", "dms"]) {
+    assert.isUndefined(readXWord(word, X_ENGAGE_VERB_WORDS), word)
+  }
+  for (const word of ["Timeline", "MENTIONS", " search", "PROFILE", "DMs", "dm", "feed", "like"]) {
+    assert.isUndefined(readXWord(word, X_READ_KIND_WORDS), word)
+  }
+  assert.isUndefined(readXWord(undefined, X_OP_WORDS))
+  assert.isUndefined(readXWord(null, X_ENGAGE_VERB_WORDS))
+  assert.isUndefined(readXWord(503, X_READ_KIND_WORDS))
+  assert.isUndefined(readXWord(true, X_OP_WORDS))
+})
