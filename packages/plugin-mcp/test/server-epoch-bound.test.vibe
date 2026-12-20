@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMcpServerEpoch } from "../src/service.vibe"
+
+it("a NaN MCP server epoch reads as the default instead of staying NaN forever", () => {
+  assert.strictEqual(boundedMcpServerEpoch(Number.NaN), 1)
+  assert.strictEqual(boundedMcpServerEpoch(undefined), 1)
+  assert.strictEqual(boundedMcpServerEpoch(4), 4)
+  assert.strictEqual(boundedMcpServerEpoch(Number.NaN) + 1, 2)
+})

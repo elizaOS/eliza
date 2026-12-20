@@ -37,6 +37,10 @@ interface ManagedServerEntry {
   lastError?: string
 }
 
+export function boundedMcpServerEpoch(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 1 : value
+}
+
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
   if (!isSchemaNode(raw)) return undefined
   const enabled = typeof raw.enabled === "boolean" ? raw.enabled : true
@@ -120,7 +124,7 @@ export class McpService extends Service {
     }
     for (const [serverId, config] of Object.entries(this.serversConfig)) {
       const prior = this.entries.get(serverId)
-      const nextEpoch = prior === undefined ? (config.serverEpoch ?? 1) : prior.server.serverEpoch + 1
+      const nextEpoch = prior === undefined ? boundedMcpServerEpoch(config.serverEpoch) : prior.server.serverEpoch + 1
       this.entries.set(serverId, {
         server: { serverId, serverEpoch: nextEpoch, transport: config.transport, enabled: config.enabled !== false },
         status: "disconnected",
