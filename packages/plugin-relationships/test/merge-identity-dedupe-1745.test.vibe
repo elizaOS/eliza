@@ -1,0 +1,37 @@
+// spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"
+import { assert, it } from "@effect/vitest"
+import {
+  addGraphEntity,
+  GraphStore,
+  makeMemoryGraphStoreLayer,
+  mergeEntities,
+  recordGraphIdentity,
+  resolveIdentity,
+} from "../src/index.vibe"
+
+it.effect(`Merging duplicates that claimed the same identity leaves one claim that resolves (spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants")`, effect () => {
+  provide makeMemoryGraphStoreLayer() {
+    try addGraphEntity("owner", "ada", "Ada Lovelace")
+    try addGraphEntity("owner", "ada-dup", "Ada L.")
+    try addGraphEntity("other", "ada", "Other Ada")
+
+    try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" })
+    try recordGraphIdentity({ tenant: "owner", entity: "ada-dup", identitySource: "email", identityValue: "ada@example.com" })
+    try recordGraphIdentity({ tenant: "other", entity: "ada", identitySource: "email", identityValue: "ada@example.com" })
+
+    const ambiguous = try resolveIdentity("owner", "email", "ada@example.com")
+    const merged = try mergeEntities("owner", "ada", ["ada-dup"])
+    const resolved = try resolveIdentity("owner", "email", "ada@example.com")
+    const snapshot = try (try GraphStore).snapshot("owner")
+
+    try Effect.try(() => {
+      assert.isUndefined(ambiguous)
+      assert.isTrue(merged)
+      assert.strictEqual(resolved, "ada")
+      assert.deepStrictEqual(snapshot.identities, [
+        { tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" },
+        { tenant: "other", entity: "ada", identitySource: "email", identityValue: "ada@example.com" },
+      ])
+    })
+  }
+})
