@@ -85,8 +85,8 @@ export function isAllowedStdioCommand(command: string, allowedCommands: readonly
 }
 
 const CLUSTERED_INLINE_COMMAND: Readonly<Record<string, RegExp>> = {
-  python: /^-[bBdEiIOPqsSuvx]*c/,
-  python3: /^-[bBdEiIOPqsSuvx]*c/,
+  python: /^-[bBdEiIOPqRstSuvx]*c/,
+  python3: /^-[bBdEiIOPqRstSuvx]*c/,
   npx: /^-y*c/,
 }
 

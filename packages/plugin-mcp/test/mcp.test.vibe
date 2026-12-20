@@ -416,6 +416,8 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
       pythonInline: { transport: "StdioTransport", command: "python3", args: ["-c", "print(1)"] },
       pythonClusteredInline: { transport: "StdioTransport", command: "python3", args: ["-Ic", "print(1)"] },
       pythonAttachedInline: { transport: "StdioTransport", command: "python3", args: ["-Icprint(1)"] },
+      pythonHashSeedInline: { transport: "StdioTransport", command: "python3", args: ["-Rc", "print(1)"] },
+      pythonTabInline: { transport: "StdioTransport", command: "python3", args: ["-tc", "print(1)"] },
       npxClusteredCall: { transport: "StdioTransport", command: "npx", args: ["-yc", "echo hi"] },
       pythonModule: { transport: "StdioTransport", command: "python3", args: ["-Im", "my_server"] },
       pythonWarningValue: { transport: "StdioTransport", command: "python3", args: ["-Wignore", "server.py"] },
@@ -443,6 +445,8 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
   const pythonResult = try attempt("pythonInline", "StdioTransport")
   const pythonClusteredResult = try attempt("pythonClusteredInline", "StdioTransport")
   const pythonAttachedResult = try attempt("pythonAttachedInline", "StdioTransport")
+  const pythonHashSeedResult = try attempt("pythonHashSeedInline", "StdioTransport")
+  const pythonTabResult = try attempt("pythonTabInline", "StdioTransport")
   const npxClusteredResult = try attempt("npxClusteredCall", "StdioTransport")
   const pythonModuleResult = try attempt("pythonModule", "StdioTransport")
   const pythonWarningResult = try attempt("pythonWarningValue", "StdioTransport")
@@ -465,6 +469,8 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(pythonResult.admitted, false)
     assert.strictEqual(pythonClusteredResult.admitted, false)
     assert.strictEqual(pythonAttachedResult.admitted, false)
+    assert.strictEqual(pythonHashSeedResult.admitted, false)
+    assert.strictEqual(pythonTabResult.admitted, false)
     assert.strictEqual(npxClusteredResult.admitted, false)
     assert.strictEqual(pythonModuleResult.admitted, true)
     assert.strictEqual(pythonWarningResult.admitted, true)
