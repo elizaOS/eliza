@@ -100,6 +100,30 @@ function imageUrlOf(part: { readonly type: string }): string | undefined {
   return undefined
 }
 
+interface CloudToolCall {
+  readonly id: string
+  readonly type: "function"
+  readonly function: { readonly name: string; readonly arguments: string }
+}
+
+function cloudToolCalls(toolCalls: readonly { readonly id: string; readonly name: string; readonly arguments: unknown }[] | undefined): CloudToolCall[] {
+  const seen = new Set<string>()
+  const out: CloudToolCall[] = []
+  for (const call of toolCalls ?? []) {
+    if (typeof call.id !== "string" || call.id.trim() === "" || typeof call.name !== "string" || call.name.trim() === "" || seen.has(call.id)) continue
+    seen.add(call.id)
+    out.push({
+      id: call.id,
+      type: "function",
+      function: {
+        name: call.name,
+        arguments: typeof call.arguments === "string" ? call.arguments : JSON.stringify(call.arguments ?? {}),
+      },
+    })
+  }
+  return out
+}
+
 function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   const messages: CloudChatMessage[] = []
   if (params.system !== undefined && params.system.trim() !== "") {
@@ -107,9 +131,18 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   }
   if (params.messages !== undefined && params.messages.length > 0) {
     for (const msg of params.messages) {
-      const role = msg.role === "developer" ? "system" : msg.role === "tool" ? "user" : msg.role
-      if (typeof msg.content === "string") {
-        if (msg.content !== "") messages.push({ role, content: msg.content })
+      const toolCalls = msg.role === "assistant" ? cloudToolCalls(msg.toolCalls) : []
+      const toolCallId = msg.role === "tool" && typeof msg.toolCallId === "string" && msg.toolCallId.trim() !== "" ? msg.toolCallId : undefined
+      const role = msg.role === "developer" ? "system" : msg.role === "tool" && toolCallId === undefined ? "user" : msg.role
+      if (typeof msg.content === "string" || msg.content === null || msg.content === undefined) {
+        const content = typeof msg.content === "string" ? msg.content : ""
+        if (toolCallId !== undefined) {
+          messages.push({ role: "tool", tool_call_id: toolCallId, content })
+        } else if (role === "assistant" && toolCalls.length > 0) {
+          messages.push(content === "" ? { role, tool_calls: toolCalls } : { role, content, tool_calls: toolCalls })
+        } else if (content !== "") {
+          messages.push({ role, content })
+        }
         continue
       }
       if (!Array.isArray(msg.content)) continue
@@ -123,18 +156,28 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
         }
       }
       const [firstPart, ...restParts] = parts
-      if (firstPart === undefined) continue
+      if (firstPart === undefined) {
+        if (role === "assistant" && toolCalls.length > 0) messages.push({ role, tool_calls: toolCalls })
+        continue
+      }
       const textOnly = parts.every((part) => part.type === "text")
-      messages.push({
-        role,
-        content: textOnly
-          ? parts.map((part) => part.type === "text" ? part.text : "").join("\n")
-          : [firstPart, ...restParts],
-      })
+      const content = textOnly
+        ? parts.map((part) => part.type === "text" ? part.text : "").join("\n")
+        : [firstPart, ...restParts]
+      if (toolCallId !== undefined) {
+        messages.push({ role: "tool", tool_call_id: toolCallId, content: typeof content === "string" ? content : content.map((part) => part.type === "text" ? part.text : "").filter((text) => text !== "").join("\n") })
+      } else if (role === "assistant" && toolCalls.length > 0) {
+        messages.push({ role, content, tool_calls: toolCalls })
+      } else {
+        messages.push({ role, content })
+      }
     }
   }
   if (params.prompt !== undefined && params.prompt.trim() !== "") {
     messages.push({ role: "user", content: params.prompt })
+  } else if ((params.messages === undefined || params.messages.length === 0) && params.promptSegments !== undefined) {
+    const segmented = params.promptSegments.map((segment) => segment.content).join("")
+    if (segmented.trim() !== "") messages.push({ role: "user", content: segmented })
   }
   return messages
 }
@@ -145,8 +188,30 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
   if (firstMessage === undefined) {
     throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat request requires a prompt or messages." })
   }
+  if (params.maxTokens !== undefined && (!Number.isSafeInteger(params.maxTokens) || params.maxTokens < 1)) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat maxTokens must be a positive integer." })
+  }
+  if (params.temperature !== undefined && (!Number.isFinite(params.temperature) || params.temperature < 0 || params.temperature > 2)) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat temperature must be a finite number in [0, 2]." })
+  }
+  if (params.topP !== undefined && (!Number.isFinite(params.topP) || params.topP < 0 || params.topP > 1)) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat topP must be a finite number in [0, 1]." })
+  }
+  if (params.seed !== undefined && !Number.isSafeInteger(params.seed)) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat seed must be an integer." })
+  }
+  if (params.frequencyPenalty !== undefined && (!Number.isFinite(params.frequencyPenalty) || params.frequencyPenalty < -2 || params.frequencyPenalty > 2)) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat frequencyPenalty must be a finite number in [-2, 2]." })
+  }
+  if (params.presencePenalty !== undefined && (!Number.isFinite(params.presencePenalty) || params.presencePenalty < -2 || params.presencePenalty > 2)) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat presencePenalty must be a finite number in [-2, 2]." })
+  }
+  const stopSequences = [...new Set((params.stopSequences ?? []).filter((stop) => stop !== ""))]
+  if (stopSequences.length > 4) {
+    throw new CloudModelFailed({ stage: "request", status: 400, detail: "Chat stopSequences must contain at most 4 distinct non-empty sequences." })
+  }
   const client = createElizaCloudClient(access.origin, access.key, access.fetchFn)
-  const [firstStop, ...restStop] = params.stopSequences ?? []
+  const [firstStop, ...restStop] = stopSequences
   const format = typeof params.responseFormat === "string" ? params.responseFormat : params.responseFormat?.type
   const request: ChatRequest = {
     model: params.model !== undefined && params.model.trim() !== "" ? params.model.trim() : modelId,
@@ -154,6 +219,9 @@ effect function runChatCompletion(runtime: IAgentRuntime, modelId: string, param
     ...(params.maxTokens === undefined ? {} : { max_tokens: params.maxTokens }),
     ...(params.temperature === undefined ? {} : { temperature: params.temperature }),
     ...(params.topP === undefined ? {} : { top_p: params.topP }),
+    ...(params.seed === undefined ? {} : { seed: params.seed }),
+    ...(params.frequencyPenalty === undefined ? {} : { frequency_penalty: params.frequencyPenalty }),
+    ...(params.presencePenalty === undefined ? {} : { presence_penalty: params.presencePenalty }),
     ...(firstStop === undefined ? {} : { stop: [firstStop, ...restStop] }),
     ...(format === "json_object" || format === "text" ? { response_format: { type: format } } : {}),
   }
