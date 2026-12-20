@@ -1,0 +1,79 @@
+// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime, UUID } from "@elizaos/core"
+import { KnowledgeService } from "../src/index.vibe"
+
+function knowledgeRuntime() {
+  const cache = new Map<string, unknown>()
+  const services = new Map<string, unknown>()
+  const runtimeStub = {
+    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+    getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => {
+      cache.set(key, value)
+      return true
+    },
+    getService: (type: string) => services.get(type) ?? null,
+    getServiceLoadPromise: async (type: string) => services.get(type) ?? null,
+  }
+  const runtime: IAgentRuntime = runtimeStub as IAgentRuntime
+  return { knowledgeService: new KnowledgeService(runtime) }
+}
+
+describe("Chunk tokens name the words the chunk holds (spec/knowledge/index.md, \"Story: Find and manage the documents I am allowed to use\")", () => {
+  it.effect("Derives chunk tokens from chunk text at completion and search (spec/knowledge/index.md, \"Story: Find and manage the documents I am allowed to use\")", effect () => {
+    const { knowledgeService } = knowledgeRuntime()
+    try knowledgeService.ingestDocumentEffect({
+      docId: "doc-garden",
+      ownerId: "owner-1",
+      title: "Garden",
+      content: "Gardening soil and tomato beds.",
+      scope: "OwnerDocument",
+      autoIndex: false,
+    })
+    const completed = try knowledgeService.completeDocumentIndexEffect("doc-garden", [
+      {
+        chunkId: "doc-garden#0",
+        docId: "doc-garden",
+        index: 0,
+        text: "Gardening soil and tomato beds.",
+        tokens: ["consensus"],
+        embedding: [Number.POSITIVE_INFINITY, 0],
+      },
+    ])
+    const falseHits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    const trueHits = try knowledgeService.searchDocumentsEffect("owner-1", "gardening")
+    const detail = try knowledgeService.readDocumentEffect("owner-1", "doc-garden")
+    try Effect.try(() => {
+      assert.strictEqual(completed.doc.documentState, "ReadyDocument")
+      assert.strictEqual(falseHits.length, 0)
+      assert.strictEqual(trueHits.length, 1)
+      assert.deepStrictEqual(detail?.chunks[0]?.tokens, ["gardening", "soil", "and", "tomato", "beds"])
+      assert.strictEqual(detail?.chunks[0]?.embedding, undefined)
+    })
+
+    try knowledgeService.ingestDocumentEffect({
+      docId: "doc-punctuation",
+      ownerId: "owner-1",
+      title: "Punctuation",
+      content: "!!! ???",
+      scope: "OwnerDocument",
+      autoIndex: false,
+    })
+    const refused = try exit(knowledgeService.completeDocumentIndexEffect("doc-punctuation", [
+      { chunkId: "doc-punctuation#0", docId: "doc-punctuation", index: 0, text: "!!! ???", tokens: ["consensus"] },
+    ]))
+    const stillIndexing = try knowledgeService.getLifecycleEffect("doc-punctuation")
+    const recovered = try knowledgeService.completeDocumentIndexEffect("doc-punctuation", [
+      { chunkId: "doc-punctuation#0", docId: "doc-punctuation", index: 0, text: "Distributed consensus notes.", tokens: [] },
+    ])
+    const recoveredHits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(refused), true)
+      assert.strictEqual(stillIndexing.doc.documentState, "IndexingDocument")
+      assert.strictEqual(recovered.doc.documentState, "ReadyDocument")
+      assert.strictEqual(recoveredHits.length, 1)
+      assert.strictEqual(recoveredHits[0]?.doc.docId, "doc-punctuation")
+    })
+  })
+})

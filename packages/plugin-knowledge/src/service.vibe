@@ -19,6 +19,7 @@ import {
 import {
   chunkText,
   scoreChunksBm25AndCosine,
+  tokenizeText,
   type ChunkingOptions,
   type KnowledgeChunk,
 } from "./retrieval.vibe"
@@ -333,8 +334,21 @@ export class KnowledgeService extends Service {
       const payload = try this.readPayload(docId)
       const machine = try this.machineFor(docId)
       const current = try machine.get()
+      const normalized = chunks.map((chunk) => {
+        const tokens = tokenizeText(chunk.text)
+        const embedding = chunk.embedding !== undefined && chunk.embedding.length > 0 && chunk.embedding.every(Number.isFinite)
+          ? [...chunk.embedding]
+          : undefined
+        const base = { chunkId: chunk.chunkId, docId: chunk.docId, index: chunk.index, text: chunk.text, tokens }
+        return embedding === undefined ? base : { ...base, embedding }
+      })
       if (current.doc.documentState === "IndexingDocument") {
-        try this.writePayload(docId, payload.content, chunks)
+        if (!normalized.some((chunk) => chunk.tokens.length > 0)) {
+          throw new DocumentStoreUnavailable({
+            reason: `Completion for ${docId} holds no chunk with indexable words.`,
+          })
+        }
+        try this.writePayload(docId, payload.content, normalized)
       }
       const accepted = try machine.send({ type: "completeIndex", chunkCount: chunks.length })
       return { docId, doc: accepted.doc, lifecycle: accepted, accepted } satisfies KnowledgeStepResult<Extract<Event, { readonly type: "completeIndex" }>>
@@ -462,7 +476,7 @@ export class KnowledgeService extends Service {
       const candidateChunks: KnowledgeChunk[] = []
       for (const doc of readyDocs) {
         const payload = try this.readPayload(doc.docId)
-        for (const chunk of payload.chunks) candidateChunks.push(chunk)
+        for (const chunk of payload.chunks) candidateChunks.push({ ...chunk, tokens: tokenizeText(chunk.text) })
       }
       if (candidateChunks.length === 0) return []
       let queryEmbedding = options?.queryEmbedding
