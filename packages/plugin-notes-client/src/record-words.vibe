@@ -1,0 +1,113 @@
+// spec/notes/read.md, "Story: Search private notes and share only what I select"; spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"; spec/notes/client.md, "Story: Read and save a note under the current connection"
+const notesWords: ReadonlyMap<string, string> = new Map([
+  ["notesquery", "notes_query"],
+  ["notes_query", "notes_query"],
+  ["notesreadselected", "notes_read_selected"],
+  ["notes_read_selected", "notes_read_selected"],
+  ["title", "title"],
+  ["latest", "latest"],
+  ["created", "created"],
+  ["updated", "updated"],
+  ["text", "text"],
+  ["list", "list"],
+  ["voice", "voice"],
+  ["link", "link"],
+  ["yellow", "yellow"],
+  ["green", "green"],
+  ["rose", "rose"],
+  ["slate", "slate"],
+  ["replace", "replace"],
+  ["append", "append"],
+  ["body", "body"],
+  ["item", "item"],
+  ["checklist", "checklist"],
+  ["voiceline", "voice-line"],
+  ["voice_line", "voice-line"],
+  ["voicesummary", "voice-summary"],
+  ["voice_summary", "voice-summary"],
+  ["voice_action", "voice-action"],
+  ["voiceaction", "voice-action"],
+  ["linkclip", "link-clip"],
+  ["link_clip", "link-clip"],
+  ["notes_state", "notes-state"],
+  ["notesstate", "notes-state"],
+  ["event", "event"],
+  ["reminder", "reminder"],
+])
+
+export function readNotesWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return notesWords.get(folded) ?? trimmed
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+function readKeys(value: unknown, keys: readonly string[]): unknown {
+  const held = record(value)
+  if (held === undefined) return value
+  const read: Record<string, unknown> = { ...held }
+  for (const key of keys) if (typeof held[key] === "string") read[key] = readNotesWord(held[key])
+  return read
+}
+
+function readFormat(value: unknown): unknown {
+  const held = record(value)
+  return held === undefined ? value : { ...held, kind: typeof held.kind === "string" ? readNotesWord(held.kind) : held.kind }
+}
+
+export function readNotesOperationWords(value: unknown): unknown {
+  const held = record(value)
+  if (held === undefined) return value
+  return { ...readKeys(held, ["type"]) as Record<string, unknown>, ...("query" in held ? { query: readKeys(held.query, ["kind", "by"]) } : {}) }
+}
+
+export function readNotesRowWords(value: unknown): unknown {
+  const held = record(value)
+  if (held === undefined) return value
+  return { ...readKeys(held, ["color"]) as Record<string, unknown>, ...("format" in held ? { format: readFormat(held.format) } : {}) }
+}
+
+export function readNotesSnapshotWords(value: unknown): unknown {
+  const held = record(value)
+  if (held === undefined) return value
+  return {
+    ...held,
+    ...(Array.isArray(held.notes) ? { notes: held.notes.map((note) => readNotesRowWords(note)) } : {}),
+    ...(Array.isArray(held.trash) ? { trash: held.trash.map((entry) => {
+      const row = record(entry)
+      return row === undefined ? entry : { ...row, note: readNotesRowWords(row.note) }
+    }) } : {}),
+  }
+}
+
+export function readNotesDocumentWords(value: unknown): unknown {
+  const held = record(value)
+  if (held === undefined) return value
+  const read = readNotesSnapshotWords(held) as Record<string, unknown>
+  return {
+    ...read,
+    ...(Array.isArray(held.records) ? { records: held.records.map((entry) => readKeys(entry, ["kind"])) } : {}),
+    ...("imported" in held ? { imported: readKeys(held.imported, ["source"]) } : {}),
+  }
+}
+
+export function readNotesRequestWords(value: unknown): unknown {
+  const held = record(value)
+  if (held === undefined) return value
+  return {
+    ...readKeys(held, ["color"]) as Record<string, unknown>,
+    ...("format" in held ? { format: readFormat(held.format) } : {}),
+    ...("textEdit" in held ? { textEdit: readKeys(held.textEdit, ["action", "field"]) } : {}),
+    ...("authoredEdit" in held ? { authoredEdit: readKeys(held.authoredEdit, ["action", "field"]) } : {}),
+  }
+}
