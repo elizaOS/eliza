@@ -19,6 +19,7 @@ import {
   type SettingInstance,
 } from "@elizaos/core"
 import { assert, describe, it } from "@effect/vitest"
+import { runCliWholeEffect } from "../src/cli.vibe"
 import {
   getAnthropicModelOutputLimit,
   isTemperatureLockedModel,
@@ -408,6 +409,18 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       const usage = await stream.usage
       assert.isTrue(text === ("X" + " ".repeat(128) + "\n").repeat(256 * 96))
       assert.deepStrictEqual([await stream.finishReason, usage?.promptTokens, usage?.completionTokens], ["end_turn", 12, 84_000])
+      const preAborted = new AbortController()
+      preAborted.abort()
+      const abortedReply = await runPromise(runCliWholeEffect({
+        runtime,
+        prompt: "whole completion",
+        modelName: "claude-sonnet-4.6",
+        modelType: ModelType.TEXT_SMALL,
+        maxTokens: 128_000,
+        systemPrompt: undefined,
+        signal: preAborted.signal,
+      })).then(() => undefined, (error: unknown) => error)
+      assert.instanceOf(abortedReply, Error)
       const oversized = handleTextSmall(runtime, { prompt: "oversized event", stream: true, maxTokens: 90_000 })
         .then((reply) => (reply as TextStreamResult).text)
       const refusal = await oversized.then(() => undefined, (error: unknown) => error)
