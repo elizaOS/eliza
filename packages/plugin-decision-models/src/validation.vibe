@@ -16,6 +16,14 @@ export const MAX_CHOICE_OPTIONS = 255
 export const MIN_SCORE_LEVELS = 2
 export const MAX_SCORE_LEVELS = 10
 export const DEFAULT_DECISION_TIMEOUT_MS = 2_000
+export const MAX_DECISION_TIMEOUT_MS = 2_147_483_647
+
+export function resolveDecisionTimeoutMs(value: number | undefined): number {
+  return value !== undefined && Number.isSafeInteger(value) && value > 0 && value <= MAX_DECISION_TIMEOUT_MS
+    ? value
+    : DEFAULT_DECISION_TIMEOUT_MS
+}
+
 export const MAX_CLEF2_IMAGES = 32
 export const MAX_CLEF2_IMAGE_BYTES = 16 * 1024 * 1024
 export const MAX_CLEF_SMALL_IMAGES = 4
@@ -204,12 +212,13 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
       })
     }
   }
-  if (params.timeoutMs !== undefined && (!Number.isFinite(params.timeoutMs) || params.timeoutMs <= 0)) {
+  if (params.timeoutMs !== undefined &&
+      (!Number.isSafeInteger(params.timeoutMs) || params.timeoutMs <= 0 || params.timeoutMs > MAX_DECISION_TIMEOUT_MS)) {
     throw new DecisionModelFailed({
       provider,
       stage: "validation",
       status: 400,
-      detail: "Decision timeoutMs must be a positive finite number.",
+      detail: "Decision timeoutMs must be a positive whole number of milliseconds a timer can hold.",
       retryable: false,
     })
   }
