@@ -2305,3 +2305,14 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     unfiltered: [true, ["Taco Night Prep"]],
   }))
 })
+
+it.live('A reference of filler words alone names no automation or workflow (spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")', effect () => {
+  const row = (name: string): AutomationRow => ({ kind: "prompt", label: "scheduled prompt", id: name, name, on: true, schedule: { kind: "manual" }, timeZone: "UTC", revision: 1, lastRan: "unknown" })
+  const rows = [row("The Morning Report"), row("My Workflow Backup"), row("The")]
+  assert.deepStrictEqual(namedAutomations(rows, "the").map(({ name }) => name), ["The"])
+  assert.deepStrictEqual(namedAutomations(rows, "my workflow"), [])
+  assert.deepStrictEqual(namedAutomations(rows, "the morning report").map(({ name }) => name), ["The Morning Report"])
+  assert.strictEqual(nameMatchTier("The Morning Report", "the"), undefined)
+  assert.strictEqual(nameMatchTier("The", "the"), "exact")
+  assert.strictEqual(nameMatchTier("Morning Report", "the morning report"), "bare")
+})
