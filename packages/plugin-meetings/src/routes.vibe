@@ -201,11 +201,13 @@ export function meetingsRouteExactId(value: unknown): string | undefined {
 export function meetingsRouteCreate(body: unknown): boolean {
   if (typeof body !== "object" || body === null || Array.isArray(body)) return false
   const row = body as Record<string, unknown>
+  const visible = (value: unknown) => typeof value === "string"
+    && value.trim() !== "" && meetingsRouteId(value.trim()) === value.trim()
   const optionalVisible = (value: unknown) => value === undefined
-    || (typeof value === "string" && (value === "" || meetingsRouteText(value) !== undefined))
+    || (typeof value === "string" && (value === "" || visible(value)))
   const optionalExact = (value: unknown) => value === undefined || value === ""
     || (meetingsRouteExactId(value) !== undefined && meetingsRouteExactId(value) === value)
-  return typeof row.meetingUrl === "string" && meetingsRouteText(row.meetingUrl) !== undefined
+  return visible(row.meetingUrl)
     && (row.platform === undefined || row.platform === null || row.platform === "" || optionalExact(row.platform))
     && optionalVisible(row.botName) && optionalExact(row.language) && optionalExact(row.calendarEventId)
     && (row.retainAudio === undefined || typeof row.retainAudio === "boolean")
