@@ -61,7 +61,7 @@ export function readTaskWord(value: unknown): string {
     .replace(/[\s\-./,+]+/gu, "_")
     .replace(/_+/gu, "_")
     .replace(/^_+|_+$/gu, "")
-  return taskWords.get(folded) ?? trimmed
+  return taskWords.get(folded) ?? taskWords.get(folded.replace(/_/gu, "")) ?? trimmed
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -77,6 +77,13 @@ it.effect('One reader for the words a stored orchestrator task document carries 
     ["UNKNOWN", "unknown"],
     [" Waiting On User ", "waiting_on_user"],
     ["pi_agent", "pi-agent"],
+    ["StdOut", "stdout"],
+    ["StdIn", "stdin"],
+    ["Eliza OS", "elizaos"],
+    ["eliza-os", "elizaos"],
+    ["std err", "stderr"],
+    ["std-out", "stdout"],
+    ["Std In", "stdin"],
   ] as const) {
     assert.strictEqual(readTaskWord(written), word, written)
   }
@@ -94,12 +101,12 @@ it.effect('One reader for the words a stored orchestrator task document carries 
         title: "ACTIVE",
         status: "WaitingOnUser",
         priority: "URGENT",
-        providerPolicy: { framework: "PiAgent", allowBackends: ["CLAUDE", "Codex", "custom-backend"] },
+        providerPolicy: { framework: "PiAgent", allowBackends: ["ElizaOS", "CLAUDE", "Codex", "custom-backend"] },
         metadata: { status: "ACTIVE", priority: "URGENT" },
       },
       sessions: [{ sessionId: "s1", agentType: "CLAUDE", label: "Ready", status: "ToolRunning", role: "Coordinator" }],
       events: [{ id: "e1", type: "task_created", data: { priority: "URGENT" } }],
-      messages: [{ id: "m1", senderKind: "SubAgent", direction: "STDOUT", content: "DONE" }],
+      messages: [{ id: "m1", senderKind: "SubAgent", direction: "StdErr", content: "DONE" }],
       usage: [{ id: "u1", state: "Measured" }],
       artifacts: [{ id: "a1", verificationStatus: "Passed", label: "Pending" }],
     }),
@@ -109,12 +116,12 @@ it.effect('One reader for the words a stored orchestrator task document carries 
         title: "ACTIVE",
         status: "waiting_on_user",
         priority: "urgent",
-        providerPolicy: { framework: "pi-agent", allowBackends: ["claude", "codex", "custom-backend"] },
+        providerPolicy: { framework: "pi-agent", allowBackends: ["elizaos", "claude", "codex", "custom-backend"] },
         metadata: { status: "ACTIVE", priority: "URGENT" },
       },
       sessions: [{ sessionId: "s1", agentType: "CLAUDE", label: "Ready", status: "tool_running", role: "coordinator" }],
       events: [{ id: "e1", type: "task_created", data: { priority: "URGENT" } }],
-      messages: [{ id: "m1", senderKind: "sub_agent", direction: "stdout", content: "DONE" }],
+      messages: [{ id: "m1", senderKind: "sub_agent", direction: "stderr", content: "DONE" }],
       usage: [{ id: "u1", state: "measured" }],
       artifacts: [{ id: "a1", verificationStatus: "passed", label: "Pending" }],
     },
@@ -148,12 +155,12 @@ it.effect('One reader for the words a stored orchestrator task document carries 
   doc.task.status = "ACTIVE"
   doc.task.priority = "URGENT"
   doc.task.providerPolicy.framework = "PiAgent"
-  doc.task.providerPolicy.allowBackends = ["CLAUDE", "Codex"]
+  doc.task.providerPolicy.allowBackends = ["ElizaOS", "Codex"]
   const session = doc.sessions[0]
   assert.ok(session)
   session.status = "READY"
   session.role = "Coordinator"
-  doc.messages = [{ id: "m1", taskId, senderKind: "SubAgent", direction: "STDOUT", sessionId: "coord-1", content: "DONE", createdAt: doc.task.createdAt }]
+  doc.messages = [{ id: "m1", taskId, senderKind: "SubAgent", direction: "StdErr", sessionId: "coord-1", content: "DONE", createdAt: doc.task.createdAt }]
   doc.usage = [{ id: "u1", taskId, sessionId: "coord-1", model: "m", inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, state: "Measured", createdAt: doc.task.createdAt }]
   doc.artifacts = [{ id: "a1", taskId, kind: "report", label: "Pending", verificationStatus: "Passed", createdAt: doc.task.createdAt }]
   writeStore(filePath, JSON.stringify(stored))
@@ -181,12 +188,12 @@ it.effect('One reader for the words a stored orchestrator task document carries 
       status: "active",
       priority: "urgent",
       framework: "pi-agent",
-      allowBackends: ["claude", "codex"],
+      allowBackends: ["elizaos", "codex"],
       metadataStatus: "ACTIVE",
       sessionStatus: "ready",
       sessionRole: "coordinator",
       senderKind: "sub_agent",
-      direction: "stdout",
+      direction: "stderr",
       content: "DONE",
       usageState: "measured",
       verificationStatus: "passed",
