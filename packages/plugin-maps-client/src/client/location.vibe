@@ -64,6 +64,7 @@ export interface LocationPlatform {
 
 interface WatchSession {
   aborted: boolean
+  terminating: boolean
   readonly removals: Array<void!LocationBridgeFailed>
   watchId?: string
   requestId?: string
@@ -76,7 +77,8 @@ export effect function nativeMapsLocation(bridge: LocationBridge, platform: Loca
   let prompting = false
   let generation = 0
 
-  effect function stop(): void!MapsFailure {
+  effect function stopSession(expected?: WatchSession): void!MapsFailure {
+    if (expected !== undefined && session !== expected) return
     generation++
     const current = session
     session = undefined
@@ -92,6 +94,10 @@ export effect function nativeMapsLocation(bridge: LocationBridge, platform: Loca
     if (settled.some((ended) => ended._tag === "Failure")) throw new MapsFailure({ code: "unavailable", message: "Location cleanup could not be confirmed." })
   }
 
+  effect function stop(): void!MapsFailure {
+    return try stopSession()
+  }
+
   effect function start(oneShot: boolean, onFix: (position: Position) => void, onError: (error: MapsFailure) => void): void!MapsFailure {
     if (admitting) throw new MapsFailure({ code: "unavailable", message: "A location permission or start request is still settling." })
     if (!platform.available()) throw new MapsFailure({ code: "unavailable", message: "Native location is unavailable in this build." })
@@ -100,13 +106,17 @@ export effect function nativeMapsLocation(bridge: LocationBridge, platform: Loca
       const ticket = generation + 1
       try stop()
       if (generation !== ticket) return
-      const current: WatchSession = { aborted: false, removals: [] }
+      const current: WatchSession = { aborted: false, terminating: false, removals: [] }
       session = current
-      const active = () => session === current && !current.aborted
+      const active = () => session === current && !current.aborted && !current.terminating
       const report = (error: MapsFailure) => {
         if (!active()) return
-        onError(error)
-        runFork(Effect.catch(stop(), (failure) => sync(() => onError(failure))))
+        current.terminating = true
+        try {
+          onError(error)
+        } finally {
+          runFork(Effect.catch(stopSession(current), (failure) => sync(() => onError(failure))))
+        }
       }
       effect {
         let permission = try bridge.checkPermissions()
@@ -139,8 +149,12 @@ export effect function nativeMapsLocation(bridge: LocationBridge, platform: Loca
           }
           const now = Date.now()
           if (reportableWatchFix(position, true, now)) {
-            onFix(position)
-            if (oneShot) runFork(Effect.catch(stop(), (failure) => sync(() => onError(failure))))
+            if (oneShot) current.terminating = true
+            try {
+              onFix(position)
+            } finally {
+              if (oneShot) runFork(Effect.catch(stopSession(current), (failure) => sync(() => onError(failure))))
+            }
           } else if (!reportableWatchFix({ ...position, timestamp: now }, true, now)) {
             report(new MapsFailure({ code: "invalid-response", message: "The location fix is invalid." }))
           }
