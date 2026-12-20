@@ -123,12 +123,6 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
     const fromOwner = message.user === owner
     const ownerInThread = threadReply && !fromOwner && message.thread_ts !== undefined
       ? ports.workspaces.ownerInThread(accountId, message.channel, message.thread_ts) catch effect (failure) => {
-          // A rate-limited or lost thread read says nothing about whether
-          // the owner is in the thread. Treating it as "not in thread"
-          // advances the seen mark below, so the reply is never read again
-          // and its notice is lost for good; let the caller retry instead.
-          // A refused read (thread gone, no access) will not heal, so it
-          // still reads as not-in-thread.
           if (failure._tag === "SlackLost" || (failure._tag === "SlackRefused" && failure.code === "ratelimited")) throw failure
           return false
         }
@@ -199,9 +193,6 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
       for (const message of [...messages].reverse()) {
         let blocked = false
         arrived(accountId, owner, { ...message, channel: conversation.id }) catch effect (failure) => {
-          // The seen mark did not advance past this message, so the next
-          // poll reads it again; stop this conversation here to keep its
-          // messages in order, but keep polling the others.
           try logWarning("Slack could not process a new message, retrying it next poll", failure._tag)
           blocked = true
         }
