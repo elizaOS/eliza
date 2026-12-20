@@ -1,0 +1,81 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import {
+  AlarmIntent, AlarmsMachine, TimerIntent, TimersMachine, WorldIntent, WorldMachine, alarmEvent, clockClient,
+  readClockIntentWords, readClockWord, timerEvent, worldEvent,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words a clock intent carries (spec/clock/alarms.md, "Story: Manage my alarms")', () => effect {
+  // A known intent word reads however it is written: case,
+  // camel-case humps, padding and separators all fold to the
+  // one canonical spelling the client knows.
+  for (const [written, word] of [
+    ["CREATE", "create"],
+    ["Update", "update"],
+    [" TOGGLE ", "toggle"],
+    ["request_delete", "requestDelete"],
+    ["Request Delete", "requestDelete"],
+    ["SNOOZE", "snooze"],
+    ["Dismiss", "dismiss"],
+    ["ack_missed", "ackMissed"],
+    ["Ack Missed", "ackMissed"],
+    ["UNDO_DELETE", "undoDelete"],
+    ["undo-delete", "undoDelete"],
+    ["add_time", "addTime"],
+    ["Add Time", "addTime"],
+    ["START", "start"],
+    ["Pause", "pause"],
+    ["RESUME", "resume"],
+    ["Reset", "reset"],
+    ["REMOVE", "remove"],
+    ["add_city", "addCity"],
+    ["Remove City", "removeCity"],
+    ["MOVE_CITY", "moveCity"],
+    ["REQUESTDELETE", "requestDelete"],
+    ["ADDCITY", "addCity"],
+  ] as const) {
+    assert.strictEqual(readClockWord(written), word, written)
+  }
+  // Exact canonical spellings, unknown words and non-words are
+  // read exactly as before: no synonym is widened in, and
+  // machine event types are not intent words at all.
+  for (const word of ["create", "update", "toggle", "requestDelete", "snooze", "dismiss", "ackMissed", "undoDelete", "addTime", "start", "pause", "resume", "reset", "remove", "addCity", "removeCity", "moveCity", "delete", "cancel", "stop", "trigger", "finish", ""]) {
+    assert.strictEqual(readClockWord(word), word, word)
+  }
+  assert.strictEqual(readClockWord(undefined), "")
+  assert.strictEqual(readClockWord(503), "")
+  assert.strictEqual(readClockWord(null), "")
+
+  // Only the type word is read: labels and sounds in the same
+  // intent stay exact.
+  assert.deepStrictEqual(
+    readClockIntentWords({ type: "CREATE", hour: 7, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "SNOOZE", sound: "Radar" }),
+    { type: "create", hour: 7, minute: 30, daysMask: 0, snoozeMinutes: 10, vibrate: true, label: "SNOOZE", sound: "Radar" },
+  )
+
+  // A respelled intent decodes through its wire schema exactly
+  // as its exact spelling does; an unknown type still fails.
+  const at = { now: Date.UTC(2026, 11, 1, 6, 0), zone: "UTC" }
+  const bodies: unknown[] = []
+  const client = clockClient({
+    request: (method, path, body) => effect {
+      bodies.push(body)
+      return { status: 200, body: { now: at.now, zone: "UTC", alarms: AlarmsMachine.initial, timers: TimersMachine.initial, world: WorldMachine.initial } }
+    },
+  })
+  try Effect.try(() => {
+    assert.isTrue(Option.isSome(Schema.decodeUnknownOption(AlarmIntent)(readClockIntentWords({ type: "UNDO_DELETE" }))))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(AlarmIntent)({ type: "UNDO_DELETE" })))
+    assert.isTrue(Option.isSome(Schema.decodeUnknownOption(TimerIntent)(readClockIntentWords({ type: "Add Time", id: 1, deltaMs: 60_000 }))))
+    assert.isTrue(Option.isSome(Schema.decodeUnknownOption(WorldIntent)(readClockIntentWords({ type: "add_city", cityId: 1 }))))
+    assert.isTrue(Option.isNone(Schema.decodeUnknownOption(AlarmIntent)(readClockIntentWords({ type: "DELETE", id: 1 }))))
+    assert.deepStrictEqual(alarmEvent({ type: "snooze", id: 1 }, AlarmsMachine.initial, at), { type: "snooze", id: 1, now: at.now })
+    assert.deepStrictEqual(timerEvent({ type: "pause", id: 1 }, at), { type: "pause", id: 1, now: at.now })
+    assert.deepStrictEqual(worldEvent({ type: "addCity", cityId: 1 }), { type: "addCity", cityId: 1 })
+  })
+  const sent = try client.alarm({ type: "undoDelete" })
+  try Effect.try(() => {
+    assert.strictEqual(sent.zone, "UTC")
+    assert.deepStrictEqual(bodies, [{ type: "undoDelete" }])
+  })
+})
