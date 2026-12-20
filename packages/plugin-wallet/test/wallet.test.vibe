@@ -10,6 +10,7 @@ import type { ModuleContext } from "@elizaos/agent-host"
 import { openWallet, walletModule, walletPlugin, type RemoteSignerBackend, type Wallet, type WalletHost, type WalletRoute } from "../src/index.vibe"
 import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
 import { openSolanaAccount, openSolanaSigner, solanaAccountOf } from "../src/solana.vibe"
+import { networkPlan } from "../src/networks.vibe"
 import { scratch, signedHash, startChain, storageKey, type Chain, type Gateway, type Scratch } from "./support/evm-chain.ts"
 import { startSolanaChain, type SolanaChain, type SolanaGateway, type TokenProgram } from "./support/solana-chain.ts"
 
