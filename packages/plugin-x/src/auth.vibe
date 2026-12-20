@@ -72,7 +72,7 @@ module node {
   }
 
   function boundedAuthByteLength(value: number | undefined, fallback: number): number {
-    return value === undefined || Number.isNaN(value) ? fallback : value
+    return value !== undefined && Number.isInteger(value) && value >= 0 ? value : fallback
   }
 
   export function createCodeVerifier(byteLength?: number): string {
