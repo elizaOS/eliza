@@ -56,8 +56,13 @@ function walkStructured(value: unknown, context: RedactionContext, seen: Set<obj
   if (Array.isArray(value)) {
     seen.add(value)
     const items: unknown[] = []
-    for (const item of value) {
-      const next = walkStructured(item, context, seen, depth + 1, maxDepth)
+    for (let index = 0; index < value.length; index += 1) {
+      const desc = Object.getOwnPropertyDescriptor(value, String(index))
+      if (desc === undefined || desc.get !== undefined || desc.set !== undefined) {
+        seen.delete(value)
+        return { ok: false, reason: `Accessor property ${index} cannot be walked for redaction` }
+      }
+      const next = walkStructured(desc.value, context, seen, depth + 1, maxDepth)
       if (!next.ok) {
         seen.delete(value)
         return next
@@ -100,7 +105,9 @@ export function prepareInferenceContent(role: "system" | "user" | "assistant" | 
     return { ok: true, contentKind: "PlainText", redaction: classifyContentRedaction("PlainText"), value: redactTextValue(value, context) }
   }
   if (typeof value === "object") {
-    const walked = walkStructured(value, context, new Set(), 0, context.maxDepth ?? MAX_WALK_DEPTH)
+    const requestedDepth = context.maxDepth
+    const maxDepth = requestedDepth !== undefined && Number.isFinite(requestedDepth) ? Math.max(0, Math.floor(requestedDepth)) : MAX_WALK_DEPTH
+    const walked = walkStructured(value, context, new Set(), 0, maxDepth)
     if (!walked.ok) return { ok: false, contentKind: "UnwalkableStructure", redaction: "StructureRefused", reason: walked.reason }
     return { ok: true, contentKind: "StructuredText", redaction: classifyContentRedaction("StructuredText"), value: walked.value }
   }
@@ -119,7 +126,7 @@ export function classifyInferenceReply(reply: RawInferenceReply): { readonly rep
   if (reply.kind === "incomplete") return { replyKind: "ReplyIncomplete" }
   if (typeof reply.message === "string") {
     try {
-      const parsed: unknown = JSON.parse(reply.message)
+      const parsed: unknown = JSON.parse(reply.message.trimStart().replace(/^\uFEFF/, ""))
       if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
         return { replyKind: "ReplyObject", object: parsed as Readonly<Record<string, unknown>> }
       }
