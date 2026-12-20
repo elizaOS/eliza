@@ -141,6 +141,10 @@ function isPrivateOrMetadataHost(host: string): boolean {
   return BLOCKED_METADATA_HOSTS.has(host) || isPrivateIpAddress(host)
 }
 
+function noRedirectFetch(fetchImpl: typeof fetch): typeof fetch {
+  return (input, init) => fetchImpl(input, { ...init, redirect: "error" })
+}
+
 export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { readonly url: URL } | { readonly reason: string } {
   let parsed: URL
   try {
@@ -194,7 +198,7 @@ export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): 
       if ("reason" in checked) {
         throw new McpRefused({ serverId: server.serverId, reason: checked.reason })
       }
-      return { kind: "http", url: checked.url, fetch: config.fetch ?? approvedFetch }
+      return { kind: "http", url: checked.url, fetch: noRedirectFetch(config.fetch ?? approvedFetch) }
     },
   }
 }
