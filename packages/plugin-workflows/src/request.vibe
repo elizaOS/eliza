@@ -117,10 +117,18 @@ export function searchWorkflows<View extends WorkflowView>(workflows: readonly V
     .split(/\s+/)
     .map((term) => term.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""))
     .filter((term) => term !== "")
+  const patterns = terms.map((term) => {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    try {
+      return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u")
+    } catch {
+      return undefined
+    }
+  })
   return workflows
     .map((workflow) => {
       const haystack = normalizeWorkflowName(foldLatinMarks(`${workflow.name} ${workflow.description}`))
-      return { workflow, score: searchScore(terms.map((term) => haystack.includes(term))) }
+      return { workflow, score: searchScore(patterns.map((pattern) => pattern?.test(haystack) ?? false)) }
     })
     .filter(({ score }) => searchKeeps(score))
     .sort((a, b) => b.score - a.score || a.workflow.id.localeCompare(b.workflow.id))
