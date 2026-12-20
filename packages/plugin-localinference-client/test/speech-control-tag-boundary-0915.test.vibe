@@ -1,0 +1,9 @@
+// spec/localInference/screen/index.md, "Story: Hold a spoken conversation"
+import { assert, it } from "@effect/vitest"
+import { speakableText } from "../src/screen/speech-text.vibe"
+
+it("keeps bracketed words that only start with a control tag name", () => {
+  assert.strictEqual(speakableText("[REVIEWING the draft] stays. [REVIEW id=1] goes."), "[REVIEWING the draft] stays. goes.")
+  assert.strictEqual(speakableText("[Drafting notes", true), "[Drafting notes")
+  assert.strictEqual(speakableText("[DRAFT]gone [APPROVALS] stay."), "gone [APPROVALS] stay.")
+})
