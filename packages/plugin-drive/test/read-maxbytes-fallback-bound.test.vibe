@@ -7,4 +7,6 @@ it("a NaN read size falls back to the cap", () => {
   assert.strictEqual(boundedDriveMaxBytes(999999999), boundedDriveMaxBytes(undefined))
   assert.strictEqual(boundedDriveMaxBytes(0), 256)
   assert.strictEqual(boundedDriveMaxBytes(1000), 1000)
+  assert.strictEqual(boundedDriveMaxBytes(1000.5), 1000)
+  assert.strictEqual(boundedDriveMaxBytes(256.9), 256)
 })

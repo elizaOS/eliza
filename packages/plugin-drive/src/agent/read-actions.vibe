@@ -100,7 +100,7 @@ effect function readSheetValues(
 }
 
 export function boundedDriveMaxBytes(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? Math.max(256, Math.min(DRIVE_MAX_TEXT_BYTES, value)) : DRIVE_MAX_TEXT_BYTES
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(256, Math.min(DRIVE_MAX_TEXT_BYTES, Math.floor(value))) : DRIVE_MAX_TEXT_BYTES
 }
 
 function clampLimit(requested: number | undefined, fallback = 25): number {
