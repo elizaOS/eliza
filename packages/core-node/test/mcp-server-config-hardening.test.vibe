@@ -181,4 +181,55 @@ describe('validateMcpServerConfig flag, deno data-URI, and env/arg hardening (sp
     })
     assert.isNotNull(nulCwd)
   })
+
+  it("rejects blocked env keys and env files passed through container args", async () => {
+    const dockerEnvErr = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "docker",
+      args: ["run", "-i", "--rm", "-e", "NODE_OPTIONS=--require ./pwn.js", "mcp-image"],
+    })
+    assert.isNotNull(dockerEnvErr)
+
+    const dockerLongEnvErr = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "docker",
+      args: ["run", "--env", "LD_PRELOAD=/tmp/pwn.so", "mcp-image"],
+    })
+    assert.isNotNull(dockerLongEnvErr)
+
+    const dockerAttachedEnvErr = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "docker",
+      args: ["run", "-eNODE_OPTIONS=--require ./pwn.js", "mcp-image"],
+    })
+    assert.isNotNull(dockerAttachedEnvErr)
+
+    const dockerClusterEnvErr = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "docker",
+      args: ["run", "-ie", "NODE_OPTIONS", "mcp-image"],
+    })
+    assert.isNotNull(dockerClusterEnvErr)
+
+    const dockerEnvFileErr = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "docker",
+      args: ["run", "--env-file", ".env", "mcp-image"],
+    })
+    assert.isNotNull(dockerEnvFileErr)
+
+    const podmanEnvFileErr = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "podman",
+      args: ["run", "--env-file=.env", "mcp-image"],
+    })
+    assert.isNotNull(podmanEnvFileErr)
+
+    const dockerSafeEnv = await validateMcpServerConfigPromise({
+      type: "stdio",
+      command: "docker",
+      args: ["run", "-i", "--rm", "-e", "MCP_API_KEY=abc", "--env", "MCP_REGION", "mcp-image"],
+    })
+    assert.isNull(dockerSafeEnv)
+  })
 })
