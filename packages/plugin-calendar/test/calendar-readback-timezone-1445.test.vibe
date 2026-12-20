@@ -1,0 +1,23 @@
+// spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "A create is reported only after it reads back from the same calendar"
+import { assert, it } from "@effect/vitest"
+import { holdsFields, type CalendarEvent } from "../src/index.vibe"
+
+it.effect('Calendar read-back holds only when the reviewed time zone is present (spec/calendar/actions.md, "A create is reported only after it reads back from the same calendar")', effect () => {
+  const fields = {
+    title: "Dentist", description: "", location: "Main St",
+    startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z",
+    isAllDay: false, timeZone: "America/Los_Angeles",
+  }
+  const event: CalendarEvent = {
+    id: "evt-1", externalId: "evt-1", agentId: "agent", provider: "google", side: "owner", calendarId: "primary",
+    title: fields.title, description: fields.description, location: fields.location, status: "confirmed",
+    startAt: fields.startAt, endAt: fields.endAt, isAllDay: false, timezone: fields.timeZone,
+    htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: {},
+    syncedAt: "2030-01-01T00:00:00.000Z", updatedAt: "2030-01-01T00:00:00.000Z",
+  }
+  try Effect.try(() => {
+    assert.strictEqual(holdsFields(event, fields), true)
+    assert.strictEqual(holdsFields({ ...event, timezone: "UTC" }, fields), false)
+    assert.strictEqual(holdsFields({ ...event, timezone: null }, { ...fields, timeZone: "UTC" }), true)
+  })
+})
