@@ -42,6 +42,17 @@ describe("screen event screensaver executable (spec/health/index.md, \"An inacti
     assert.strictEqual(classifyScreenSignal({ bundleId: "com.example.scr", foreground: true }), "ForegroundUse")
     assert.strictEqual(classifyScreenSignal({ processName: "scr" }), "UnconfirmedUse")
     assert.strictEqual(classifyScreenSignal({ processName: "scrnsave.scr", foreground: true }), "ScreenBlank")
+    // Dotted stems are still screensaver files; only bare reverse-DNS
+    // names read as bundle ids.
+    assert.strictEqual(classifyScreenSignal({ processName: "my saver.v2.scr", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ processName: "C:\\screens\\my.saver.scr", foreground: true }), "ScreenBlank")
+    // A trailing separator names a directory, not a running executable.
+    assert.strictEqual(classifyScreenSignal({ processName: "C:\\Mystify.scr\\", foreground: true }), "ForegroundUse")
+    // .scr is a Windows executable form: on an explicitly non-Windows
+    // platform a notes.scr app stays active use.
+    assert.strictEqual(classifyScreenSignal({ platform: "windows", processName: "notes.scr", foreground: true }), "ScreenBlank")
+    assert.strictEqual(classifyScreenSignal({ platform: "macos", processName: "notes.scr", foreground: true }), "ForegroundUse")
+    assert.strictEqual(classifyScreenSignal({ platform: "linux", appId: "notes.scr", foreground: true }), "ForegroundUse")
     assert.strictEqual(classifyScreenSignal({ processName: "LockApp.exe", foreground: true }), "DeviceLocked")
     assert.strictEqual(classifyScreenSignal({ processName: "Mystify.scr", deviceLocked: true }), "DeviceLocked")
     assert.strictEqual(batch.observations.length, 3)
