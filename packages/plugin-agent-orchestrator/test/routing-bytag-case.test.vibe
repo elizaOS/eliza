@@ -1,0 +1,12 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists"
+import { assert, it } from "@effect/vitest"
+import { resolveCodingBackend } from "../src/adapters.vibe"
+
+it.effect('A byTag routing key written with capital letters routes the task tag it names (spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists")', effect () => {
+  const routed = resolveCodingBackend({
+    tag: "high",
+    plannerGuess: "elizaos",
+    env: { ELIZA_BACKEND_ROUTING: JSON.stringify({ byTag: { High: "claude" }, default: "pi-agent" }) },
+  })
+  assert.deepStrictEqual(routed, { agentType: "claude", source: "env:byTag" })
+})
