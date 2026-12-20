@@ -735,6 +735,7 @@ export function createDraftStreamController(opts: {
   let messageId: string | undefined
   let lastEditAt = 0
   let latestText = ""
+  let sentText = ""
   let closed = false
 
   return {
@@ -746,11 +747,13 @@ export function createDraftStreamController(opts: {
       const now = Date.now()
       if (!messageId) {
         messageId = await opts.sendInitial(clipped)
+        sentText = clipped
         lastEditAt = now
         return
       }
       if (now - lastEditAt >= minIntervalMs) {
         await opts.editMessage(messageId, clipped)
+        sentText = clipped
         lastEditAt = now
       }
     },
@@ -761,8 +764,10 @@ export function createDraftStreamController(opts: {
       if (!text) return messageId
       if (!messageId) {
         messageId = await opts.sendInitial(text)
-      } else if (text !== latestText) {
+        sentText = text
+      } else if (text !== sentText) {
         await opts.editMessage(messageId, text)
+        sentText = text
       }
       return messageId
     },
