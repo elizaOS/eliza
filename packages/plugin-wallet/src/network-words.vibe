@@ -1,0 +1,47 @@
+// spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope"
+import type { WalletFamilyName } from "@elizaos/plugin-wallet-client"
+import type { WalletFamily } from "../gen/wallet.effect.vibe"
+
+const evmLabels: ReadonlyMap<string, string> = new Map([
+  ["1", "Ethereum"],
+  ["11155111", "Sepolia"],
+  ["1337", "Local chain"],
+  ["31337", "Local chain"],
+])
+const solanaLabels: ReadonlyMap<string, string> = new Map([
+  ["5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d", "Solana"],
+  ["EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG", "Solana Devnet"],
+  ["4uhcVJyU9pJkvQyS88uRDiswHXSCkY3zQawwpjk2NsNY", "Solana Testnet"],
+])
+const listedTokens: ReadonlyMap<string, readonly string[]> = new Map([
+  ["1", [
+    "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+    "0xdAC17F958D2ee523a2206206994597C13D831ec7",
+    "0x6B175474E89094C44Da98b954EedeAC495271d0F",
+    "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+    "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599",
+  ]],
+])
+
+export function readWalletFamily(name: unknown): WalletFamily | undefined {
+  return name === "evm" ? "EvmWallet" : name === "solana" ? "SolanaWallet" : undefined
+}
+
+export function walletFamilyName(family: WalletFamily): WalletFamilyName {
+  return family === "EvmWallet" ? "evm" : "solana"
+}
+
+export interface NetworkWords {
+  readonly label: string
+  readonly listedTokens: readonly string[]
+}
+
+export function readNetworkWords(family: WalletFamily, chainId: unknown): NetworkWords {
+  const evm = family === "EvmWallet"
+  const exact = typeof chainId === "string" ? chainId : undefined
+  const label = exact === undefined ? undefined : (evm ? evmLabels : solanaLabels).get(exact)
+  return {
+    label: label ?? (evm ? `Chain ${String(chainId)}` : "Solana cluster"),
+    listedTokens: evm && exact !== undefined ? listedTokens.get(exact) ?? [] : [],
+  }
+}
