@@ -45,7 +45,7 @@ export function hasImage(body: ChatRequest): boolean {
 
 const schemaMaps = ["properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"]
 const schemaLists = ["anyOf", "oneOf", "allOf", "prefixItems"]
-const schemaValues = ["additionalItems", "additionalProperties", "contains", "then", "else", "unevaluatedItems", "unevaluatedProperties"]
+const schemaValues = ["additionalItems", "additionalProperties", "contains", "then", "else", "unevaluatedItems", "unevaluatedProperties", "not", "if", "propertyNames", "contentSchema"]
 
 function closedSchema(schema: unknown): boolean {
   const pending = [schema]
@@ -84,8 +84,10 @@ function formatServable(format: ResponseFormat | undefined): boolean {
 function textChars(message: ChatMessage): number {
   const calls = message.role === "assistant" ? message.tool_calls ?? [] : []
   const said = typeof message.content === "string" ? message.content.length
-    : partsOf(message).reduce((sum, part) => sum + (part.type === "text" ? part.text.length : 0), 0)
-  return calls.reduce((sum, call) => sum + call.function.name.length + call.function.arguments.length, said)
+    : partsOf(message).reduce((sum, part) => sum + (part.type === "text" ? part.text.length : part.image_url.detail === "low" ? 340 : 3060), 0)
+  const named = (message.role === "tool" ? message.tool_call_id.length : (message.name ?? "").length)
+    + (message.role === "assistant" ? (message.reasoning ?? "").length : 0)
+  return calls.reduce((sum, call) => sum + call.id.length + call.function.name.length + call.function.arguments.length, said + named)
 }
 
 function asked(tokens: number | undefined): TokenAsk {
@@ -99,6 +101,9 @@ export effect function quote(body: ChatRequest, model: Model, workersAi: boolean
     throw refused("ModelUnavailable")
   }
   const chars = body.messages.reduce((sum, message) => sum + textChars(message), 0)
+    + (body.tools === undefined ? 0 : JSON.stringify(body.tools).length)
+    + (body.tool_choice === undefined ? 0 : JSON.stringify(body.tool_choice).length)
+    + (body.response_format === undefined ? 0 : JSON.stringify(body.response_format).length)
   const capped = body.max_completion_tokens !== undefined || body.max_tokens !== undefined
   const counts = quoteCounts(chars, heldOutput(capped, limit))
   const wireLimit = wireOutputCap(capped, workersAi, limit)
