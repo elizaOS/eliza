@@ -1,0 +1,31 @@
+// spec/discord/guildManagement.md, "Owner pairing is rate limited and fails closed without a backend verifier"
+import { assert, it } from "@effect/vitest"
+import { addCommand, handleSlashCommand, removeCommand } from "../src/commands.vibe"
+
+it("keeps setup and pairing replies ephemeral when registered with capitals", async () => {
+  const replies: Array<{ readonly text: string; readonly ephemeral: boolean | undefined }> = []
+  const ctx = {
+    runtime: {} as never,
+    accountId: "default",
+    userId: "123456789012345678",
+    username: "alice",
+    channelId: "222222222222222222",
+    guildId: "900000000000000001",
+    role: "GUEST" as const,
+    options: {},
+    reply: async (text: string, ephemeral?: boolean) => { replies.push({ text, ephemeral }) },
+  }
+  addCommand({ name: "Setup", description: "Setup", minRole: "GUEST", execute: async () => "setup output" })
+  addCommand({ name: "ELIZA-PAIR", description: "Pair", minRole: "GUEST", execute: async () => "pair output" })
+  try {
+    await handleSlashCommand("setup", ctx)
+    await handleSlashCommand("eliza-pair", ctx)
+  } finally {
+    removeCommand("setup")
+    removeCommand("eliza-pair")
+  }
+  assert.deepStrictEqual(replies, [
+    { text: "setup output", ephemeral: true },
+    { text: "pair output", ephemeral: true },
+  ])
+})
