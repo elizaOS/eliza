@@ -1,0 +1,83 @@
+// spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests"; spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots"; spec/nativeElizaTasks/index.md, "A platform wake consumes its slot and a remote push needs host opt-in"
+import { assert, it } from "@effect/vitest"
+import {
+  elizaTasksMachine,
+  observeTaskWakes,
+  readTaskReply,
+  readTaskStatus,
+  readTaskWord,
+  scheduleTaskWake,
+  type ElizaTasksPlugin,
+  type ElizaTasksWakeEvent,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words background-task replies and wake events carry (spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests")', effect () => {
+  for (const [written, word] of [
+    ["iOS", "ios"],
+    ["IOS", "ios"],
+    ["Android", "android"],
+    ["WEB", "web"],
+    ["Refresh", "refresh"],
+    ["PROCESSING", "processing"],
+    ["RemotePush", "remote-push"],
+    ["remote_push", "remote-push"],
+    ["remote push", "remote-push"],
+    ["AI.Eliza.Tasks.Refresh", "ai.eliza.tasks.refresh"],
+    ["ai-eliza-tasks-processing", "ai.eliza.tasks.processing"],
+    ["ai_eliza_tasks_remote_push", "ai.eliza.tasks.remote-push"],
+    [" ai.eliza.tasks.remote-push ", "ai.eliza.tasks.remote-push"],
+  ] as const) {
+    assert.strictEqual(readTaskWord(written), word, written)
+  }
+  for (const word of ["ios", "android", "web", "refresh", "processing", "remote-push", "ai.eliza.tasks.refresh", "ai.eliza.tasks.processing", "ai.eliza.tasks.remote-push", "remote", "push", "task", "tasks", "eliza", "ai.eliza.tasks", "ai.eliza.tasks.wake", "wake", "background", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readTaskWord(word), word, word)
+  }
+  assert.strictEqual(readTaskWord(undefined), "")
+  assert.strictEqual(readTaskWord(503), "")
+  assert.strictEqual(readTaskWord(null), "")
+
+  const status = { supported: true, platform: "iOS", refreshScheduled: true, processingScheduled: false, lastWakeFiredAtMs: null, lastWakeKind: "RemotePush", reason: "RemotePush pending" }
+  assert.deepStrictEqual(readTaskReply(status), { ...status, platform: "ios", lastWakeKind: "remote-push" })
+  assert.strictEqual(status.platform, "iOS")
+  const wake = { kind: "Refresh", identifier: "AI.Eliza.Tasks.Refresh", deadlineSec: 25, firedAtMs: 2000, payload: { kind: "Refresh" } }
+  assert.deepStrictEqual(readTaskReply(wake), { ...wake, kind: "refresh", identifier: "ai.eliza.tasks.refresh" })
+  assert.strictEqual(readTaskReply(null), null)
+  assert.strictEqual(readTaskReply("refresh"), "refresh")
+  const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"kind":"RemotePush"}') as Record<string, unknown>
+  const protoRead = readTaskReply(protoRaw) as Record<string, unknown>
+  assert.strictEqual(protoRead.kind, "remote-push")
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+
+  let listener: ((event: unknown) => void) | undefined
+  const port = {
+    scheduleNext: async () => ({ scheduled: true, identifier: "AI.Eliza.Tasks.Refresh", earliestBeginAtMs: 2000, reason: null }),
+    getStatus: async () => ({ supported: true, platform: "iOS", refreshScheduled: true, processingScheduled: false, lastWakeFiredAtMs: null, lastWakeKind: "RemotePush", reason: null }),
+    cancelAll: async () => ({ cancelled: true }),
+    addListener: async (_name: string, fn: (event: unknown) => void) => {
+      listener = fn
+      return { remove: async () => { listener = undefined } }
+    },
+    removeAllListeners: async () => { listener = undefined },
+  } as unknown as ElizaTasksPlugin
+  const observed: ElizaTasksWakeEvent[] = []
+
+  provide elizaTasksMachine() {
+    const scheduled = try scheduleTaskWake({ earliestBeginSec: 15 }, port)
+    const readStatus = try readTaskStatus(port)
+    try Effect.scoped(effect {
+      try observeTaskWakes((event) => { observed.push(event) }, {}, port)
+      listener?.({ kind: "Refresh", identifier: "AI.Eliza.Tasks.Refresh", deadlineSec: 25, firedAtMs: scheduled.schedule.refreshAt + 500, payload: {} })
+      listener?.({ kind: "wake", identifier: "ai.eliza.tasks.refresh", deadlineSec: 25, firedAtMs: scheduled.schedule.refreshAt + 600, payload: {} })
+    })
+
+    try Effect.try(() => {
+      assert.strictEqual(scheduled.reply.identifier, "ai.eliza.tasks.refresh")
+      assert.strictEqual(readStatus.platform, "ios")
+      assert.strictEqual(readStatus.lastWakeKind, "remote-push")
+      assert.strictEqual(observed.length, 1)
+      assert.strictEqual(observed[0]?.kind, "refresh")
+      assert.strictEqual(observed[0]?.identifier, "ai.eliza.tasks.refresh")
+    })
+  }
+})
