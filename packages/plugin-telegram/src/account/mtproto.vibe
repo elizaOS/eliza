@@ -417,7 +417,11 @@ module mtproto {
 
   const dialogCursorOf = (item: Dialog) => cursorOf(item.raw.peer, item.raw.topMessage, item.lastMessage?.raw.date ?? 0)
 
-  const pageSize = (limit: number) => Math.min(100, Math.max(1, limit))
+  export function boundedTelegramPageSize(limit: number): number {
+    return Number.isFinite(limit) ? Math.min(100, Math.max(1, limit)) : 20
+  }
+
+  const pageSize = boundedTelegramPageSize
 
   interface KnownMedia {
     readonly id: string
@@ -1285,4 +1289,4 @@ module mtproto {
   }
 }
 
-export { mtcuteTelegram, type TelegramApp } from mtproto
+export { boundedTelegramPageSize, mtcuteTelegram, type TelegramApp } from mtproto
