@@ -210,14 +210,13 @@ function globFragmentToRegExp(pattern: string, depth = 0): string {
   while (i < pattern.length) {
     const ch = pattern[i]
     if (ch === "*") {
-      if (pattern[i + 1] === "*") {
-        if (pattern[i + 2] === "/") {
-          regex += "(?:.*/)?"
-          i += 3
-        } else {
-          regex += ".*"
-          i += 2
-        }
+      const segmentStart = i === 0 || pattern[i - 1] === "/"
+      if (pattern[i + 1] === "*" && segmentStart && pattern[i + 2] === "/") {
+        regex += "(?:.*/)?"
+        i += 3
+      } else if (pattern[i + 1] === "*" && segmentStart && i + 2 === pattern.length) {
+        regex += ".*"
+        i += 2
       } else {
         regex += "[^/]*"
         i += 1
