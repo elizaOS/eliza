@@ -56,6 +56,27 @@ export function verifyBlooioSignature(
   return verifyBlooioBody(secret, signatureHeader, rawBody, nowSeconds)
 }
 
+const BLOOIO_LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["127.0.0.1", "localhost", "[::1]", "::1"])
+
+export function parseBlooioApiBaseUrl(raw: string | undefined): string | undefined {
+  if (raw === undefined) return BLOOIO_API_DEFAULT_BASE
+  const trimmed = raw.trim()
+  if (trimmed === "") return undefined
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return undefined
+  }
+  if (parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "" || parsed.hostname === "") {
+    return undefined
+  }
+  const isHttps = parsed.protocol === "https:"
+  const isLoopbackHttp = parsed.protocol === "http:" && BLOOIO_LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase())
+  if (!isHttps && !isLoopbackHttp) return undefined
+  return parsed.toString().replace(/\/+$/, "")
+}
+
 export function isAllowedBlooioMediaUrl(value: string): boolean {
   try {
     const url = new URL(value)
@@ -263,7 +284,12 @@ effect function executeBlooioHttp(request: HttpClientRequest.HttpClientRequest) 
 export effect function verifyBlooioChannelEffect(
   input: VerifyBlooioChannelInput,
 ): void!ElizaError {
-  const baseUrl = (input.apiBaseUrl ?? BLOOIO_API_DEFAULT_BASE).replace(/\/+$/, "")
+  const baseUrl = parseBlooioApiBaseUrl(input.apiBaseUrl)
+  if (baseUrl === undefined) {
+    throw new ElizaError("Blooio API base URL must use https:// or a loopback http:// host, without credentials, query, or fragment", {
+      code: "BLOOIO_API_BASE_URL_INVALID",
+    })
+  }
   const url = `${baseUrl}/v4/channels/${encodeURIComponent(input.fromNumber)}/settings`
   const request = blooioAuthorized(HttpClientRequest.get(url), input.apiKey)
   const response = executeBlooioHttp(request) catch effect (cause) => {
@@ -308,7 +334,14 @@ export interface SendBlooioMessageInput {
 export effect function sendBlooioMessageEffect(
   input: SendBlooioMessageInput,
 ): IMessageSendResult!IMessageUnavailable {
-  const baseUrl = (input.apiBaseUrl ?? BLOOIO_API_DEFAULT_BASE).replace(/\/+$/, "")
+  const baseUrl = parseBlooioApiBaseUrl(input.apiBaseUrl)
+  if (baseUrl === undefined) {
+    return {
+      success: false,
+      chatId: input.to,
+      error: "Blooio API base URL must use https:// or a loopback http:// host, without credentials, query, or fragment",
+    }
+  }
   const chat = input.to.startsWith("chat_id:") ? input.to.slice("chat_id:".length) : ""
   const url = chat === ""
     ? `${baseUrl}/v4/messages`

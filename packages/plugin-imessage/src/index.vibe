@@ -60,6 +60,7 @@ export {
   classifyBlooioDispatchReceipt,
   isAllowedBlooioMediaUrl,
   newIMessageEffectId,
+  parseBlooioApiBaseUrl,
   parseBlooioInbound,
   parseBlooioInboundEffect,
   sendBlooioMessage,

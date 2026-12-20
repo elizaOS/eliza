@@ -49,6 +49,7 @@ import {
   MAX_MESSAGE_PREVIEW_CHARS,
   normalizeContactHandle,
   openChatDb,
+  parseBlooioApiBaseUrl,
   parseChatsFromAppleScript,
   parseContactsOutput,
   parseIMessageContactId,
@@ -521,6 +522,18 @@ async function runBlooioLoopbackJourney(): Promise<void> {
   const token = "blooio_live_token"
   const secretCredential = Redacted.make(Schema.decodeUnknownSync(Schemas.SecretBlooioCredential)(secret))
   const tokenCredential = Redacted.make(Schema.decodeUnknownSync(Schemas.SecretBlooioCredential)(token))
+  assert.strictEqual(parseBlooioApiBaseUrl(undefined), "https://api.blooio.com")
+  assert.strictEqual(parseBlooioApiBaseUrl("https://api.blooio.com/"), "https://api.blooio.com")
+  assert.strictEqual(parseBlooioApiBaseUrl("http://127.0.0.1:8080"), "http://127.0.0.1:8080")
+  assert.strictEqual(parseBlooioApiBaseUrl("http://localhost:8080"), "http://localhost:8080")
+  assert.strictEqual(parseBlooioApiBaseUrl("http://api.blooio.com"), undefined)
+  assert.strictEqual(parseBlooioApiBaseUrl("http://evil.example"), undefined)
+  assert.strictEqual(parseBlooioApiBaseUrl("https://user:pass@api.blooio.com"), undefined)
+  assert.strictEqual(parseBlooioApiBaseUrl("https://api.blooio.com/?next=/evil"), undefined)
+  assert.strictEqual(parseBlooioApiBaseUrl("https://api.blooio.com/#frag"), undefined)
+  assert.strictEqual(parseBlooioApiBaseUrl("ftp://api.blooio.com"), undefined)
+  assert.strictEqual(parseBlooioApiBaseUrl("not a url"), undefined)
+  assert.strictEqual(parseBlooioApiBaseUrl(""), undefined)
   const server = await startLoopbackBlooio({ channelId, expectedToken: token })
   try {
     await verifyBlooioChannel({
