@@ -80,6 +80,12 @@ it.effect('One reader for the words launcher-update and notice replies carry (sp
       ["PermissionRequired", "permission-required"],
       ["SUPPORTED", "supported"],
       ["unSupported", "unsupported"],
+      ["un-supported", "unsupported"],
+      ["unAvailable", "unavailable"],
+      ["offerUnAvailable", "offer-unavailable"],
+      ["offerWithDrawn", "offer-withdrawn"],
+      ["unKnown", "unknown"],
+      ["withDrawn", "withdrawn"],
       ["offerUnavailable", "offer-unavailable"],
       ["OfferWithdrawn", "offer-withdrawn"],
       ["offer response changed", "offer-response-changed"],
@@ -112,7 +118,7 @@ it.effect('One reader for the words launcher-update and notice replies carry (sp
     ] as const) {
       assert.strictEqual(readUpdateNoticeWord(written), word, written)
     }
-    for (const word of ["starting", "permission-required", "offer-withdrawn", "paused", "opened", "installed", "cancelled", "launcher", "posted", "owner-changed", "not-suspended", "priority", "own", "requested", "rainbow", "timeout", "granted", ""]) {
+    for (const word of ["starting", "permission-required", "offer-withdrawn", "paused", "opened", "installed", "cancelled", "launcher", "posted", "owner-changed", "not-suspended", "priority", "own", "requested", "rainbow", "timeout", "granted", "un-rainbow", ""]) {
       assert.strictEqual(readUpdateNoticeWord(word), word, word)
     }
     assert.strictEqual(readUpdateNoticeWord(undefined), "")

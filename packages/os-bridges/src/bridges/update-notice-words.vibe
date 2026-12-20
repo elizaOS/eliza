@@ -5,8 +5,11 @@ const updateNoticeWords: ReadonlyMap<string, string> = new Map([
   ["permission_required", "permission-required"],
   ["supported", "supported"],
   ["unsupported", "unsupported"],
+  ["un_supported", "unsupported"],
   ["offer_unavailable", "offer-unavailable"],
+  ["offer_un_available", "offer-unavailable"],
   ["offer_withdrawn", "offer-withdrawn"],
+  ["offer_with_drawn", "offer-withdrawn"],
   ["offer_response_changed", "offer-response-changed"],
   ["preparing", "preparing"],
   ["paused", "paused"],
@@ -19,8 +22,10 @@ const updateNoticeWords: ReadonlyMap<string, string> = new Map([
   ["posted", "posted"],
   ["applying", "applying"],
   ["unknown", "unknown"],
+  ["un_known", "unknown"],
   ["succeeded", "succeeded"],
   ["withdrawn", "withdrawn"],
+  ["with_drawn", "withdrawn"],
   ["expired", "expired"],
   ["owner_changed", "owner-changed"],
   ["not_suspended", "not-suspended"],
@@ -33,6 +38,7 @@ const updateNoticeWords: ReadonlyMap<string, string> = new Map([
   ["external", "external"],
   ["requested", "requested"],
   ["unavailable", "unavailable"],
+  ["un_available", "unavailable"],
 ])
 
 const updateNoticeWordKeys: ReadonlySet<string> = new Set([
