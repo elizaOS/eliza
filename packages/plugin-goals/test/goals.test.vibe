@@ -265,4 +265,22 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(overview.data?.total, 0)
     })
   })
+
+  it.effect("Accepts the owner when the configured owner UUID is uppercase (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\")", () => effect {
+    const upperOwnerId = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA" as UUID
+    const lowerOwnerId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" as UUID
+    const runtime = try Effect.try(() => makeRuntime(upperOwnerId))
+    const ownerMsg = messageFrom(lowerOwnerId, "list my goals")
+    const guestMsg = messageFrom(otherId, "list owner goals")
+    const listed = try tryPromise(() => goalViewsAction.handler(runtime, ownerMsg, undefined, {
+      parameters: { action: "list_goals", filter: "all_goals" },
+    }))
+    const refusedGuest = try tryPromise(() => goalViewsAction.handler(runtime, guestMsg, undefined, {
+      parameters: { action: "list_goals", filter: "all_goals" },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(listed.success, true)
+      assert.strictEqual(refusedGuest.success, false)
+    })
+  })
 })
