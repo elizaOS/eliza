@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPiiThreshold } from "../src/pii.vibe"
+
+it("a NaN PII threshold falls back to the default instead of reaching the engine", () => {
+  assert.strictEqual(boundedPiiThreshold(Number.NaN, 0.35), 0.35)
+  assert.strictEqual(boundedPiiThreshold(Number.POSITIVE_INFINITY, 0.35), 0.35)
+  assert.strictEqual(boundedPiiThreshold(-0.1, 0.35), 0.35)
+  assert.strictEqual(boundedPiiThreshold(1.5, 0.35), 0.35)
+  assert.strictEqual(boundedPiiThreshold(undefined, undefined), undefined)
+  assert.strictEqual(boundedPiiThreshold(0.5, 0.35), 0.5)
+  assert.strictEqual(boundedPiiThreshold(0, 0.35), 0)
+  assert.strictEqual(boundedPiiThreshold(1, 0.35), 1)
+})
