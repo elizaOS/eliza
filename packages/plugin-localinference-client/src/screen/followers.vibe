@@ -19,10 +19,16 @@ import { keyNumber, written } from pure
 export { keyNumber }
 
 export function accountEvent(voice: Voice.Voice, account: CloudSignIn): Voice.Event | undefined {
-  if (account.kind === "unknown") return undefined
+  if (typeof account !== "object" || account === null || account.kind === "unknown") return undefined
   if (voice.route.account !== "SignedOut" && voice.route.account !== "CloudAccount") return undefined
+  let credential = ""
+  if (account.kind === "signedIn") {
+    if (typeof account.credential !== "string") return undefined
+    credential = account.credential.replace(/[\u200B-\u200D\uFEFF]/g, "").trim()
+    if (credential === "") return undefined
+  } else if (account.kind !== "signedOut") return undefined
   const told: Voice.Event = account.kind === "signedIn"
-    ? { type: "accountChanged", account: "CloudAccount", key: keyNumber(account.credential) }
+    ? { type: "accountChanged", account: "CloudAccount", key: keyNumber(credential) }
     : { type: "accountChanged", account: "SignedOut", key: 0 }
   return told.account === voice.route.account && told.key === voice.route.key ? undefined : told
 }
