@@ -828,7 +828,31 @@ it.effect(`Redact non-system inference text, retry only current quota refusals w
     { send: () => Effect.succeed({ kind: "ok", message: "{}" }) },
   )
 
+  const waitSession = try makeInferenceSession()
+  const waitStarted = try Deferred.make<void>()
+  let waitSends = 0
+  const waitRunning = try Effect.forkChild(waitSession.execute(
+    5,
+    () => Effect.succeed({ routeId: 1, endpoint: "https://api.example/v1", credential: "acct-token-1" }),
+    [{ role: "user", content: "Check page" }],
+    { isCancelled: () => Effect.succeed(false), isCurrent: () => Effect.succeed(true) },
+    {
+      send: () => Effect.map(Deferred.succeed(waitStarted, undefined), () => {
+        waitSends += 1
+        return waitSends < 2 ? { kind: "quota", retryAfterMs: 40 } : { kind: "ok", message: "{}" }
+      }),
+    },
+    { maxRetryWaitMs: 1000 },
+  ))
+  try Deferred.await(waitStarted)
+  try TestClock.adjust("39 millis")
+  try Effect.try(() => assert.strictEqual(waitSends, 1))
+  try TestClock.adjust("41 millis")
+  const waitOutcome = try Fiber.join(waitRunning)
+
   try Effect.try(() => {
+    assert.strictEqual(waitSends, 2)
+    assert.strictEqual(waitOutcome.result, "AcceptedObject")
     assert.strictEqual(accountReads, 1)
     assert.strictEqual(outcome.result, "AcceptedObject")
     assert.deepStrictEqual(outcome.advice, { action: "click", ref: "b1" })

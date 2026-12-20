@@ -132,6 +132,7 @@ export effect function makeInferenceSession(start: InferenceState = Inf.initial)
       const after = reported ?? (try machine.get())
       if (after.phase === "WaitingQuota") {
         if (options.waitForQuota !== undefined) try options.waitForQuota(retryAfter)
+        else if (retryAfter > 0) try sleep(`${retryAfter} millis`)
         if (try look.isCancelled()) return (try cancelledOutcome(payload))!
         try step({ type: "finishQuotaWait" })
         continue
