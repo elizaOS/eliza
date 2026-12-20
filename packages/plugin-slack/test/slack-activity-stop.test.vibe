@@ -1,0 +1,38 @@
+// spec/slack/activity.md, "A conversation keeps one notice, which its next notice replaces and reading it, opening it or signing out withdraws"
+import { assert, describe, it } from "@effect/vitest"
+import type { NotificationInput } from "@elizaos/core"
+import { slackActivity, type SlackActivityPorts } from "../src/user/activity.vibe"
+
+describe("Slack activity stop", () => {
+  it.effect("withdraws the account's conversation notices when it stops", effect () => {
+    const notices: NotificationInput[] = []
+    const withdrawn: string[] = []
+    const ports = {
+      web: {},
+      accounts: {
+        eventsUrl: () => Effect.succeed(undefined),
+        get: () => Effect.succeed({ userId: "UOWNER" }),
+        muted: () => Effect.succeed(false),
+      },
+      workspaces: {
+        recent: () => Effect.succeed([{ id: "DBOB", kind: "direct", name: "Bob", activity: 0 }]),
+        rawSince: () => Effect.succeed([{ ts: "1700000000.000000", user: "UBOB", text: "lunch?" }]),
+        conversation: () => Effect.succeed({ id: "DBOB", kind: "direct", name: "Bob", activity: 0 }),
+        userName: () => Effect.succeed("Bob Stone"),
+        noteActivity: () => Effect.void,
+        countSome: () => Effect.succeed(0),
+        lastRead: () => Effect.succeed("0"),
+        forget: () => Effect.void,
+      },
+      every: "1 hour",
+      notify: (notice: NotificationInput) => { notices.push(notice); return Effect.void },
+      withdraw: (groupKey: string) => { withdrawn.push(groupKey); return Effect.void },
+      publish: () => Effect.void,
+    } as unknown as SlackActivityPorts
+    const activity = slackActivity(ports)
+    try activity.tick("T1")
+    assert.deepEqual(notices.map((notice) => notice.groupKey), ["slack:T1:DBOB"])
+    try activity.stop("T1")
+    assert.deepEqual(withdrawn, ["slack:T1:DBOB"])
+  })
+})
