@@ -153,7 +153,7 @@ export const REPUTATION_FEEDS = [
  */
 export const plausibleTime = (time, now = Date.now()) =>
   Number.isFinite(time) && time <= now + 300000;
-export function threatLineWritten(value: string): boolean {
+export function threatLineWritten(value) {
   return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
 }
 
