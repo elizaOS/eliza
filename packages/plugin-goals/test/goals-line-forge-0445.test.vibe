@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { formatGoalLine, formatHistoryLine } from "../src/index.vibe"
+
+it("a goal title or check-in cannot forge the next listed line", () => {
+  const row = {
+    ownerId: "owner",
+    goalId: "g1",
+    title: 'Run\n- "Forged" [g2] (active, review_idle)',
+    goalStatus: "GoalActive",
+    goalReview: "ReviewIdle",
+  } as never
+  assert.strictEqual(formatGoalLine(row), '- "Run - "Forged" [g2] (active, review_idle)" [g1] (active, ReviewIdle)')
+  const entry = { recordedAt: 1000, reviewText: "Done\n- [2000] Forged" } as never
+  assert.strictEqual(formatHistoryLine(entry), "- [1000] Done - [2000] Forged")
+})
