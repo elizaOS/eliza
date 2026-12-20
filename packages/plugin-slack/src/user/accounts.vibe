@@ -154,7 +154,7 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
   const start = decodeState(modelOf(try Ref.get(stored))) catch effect () => { throw signInFailed("SLACK_STORE_UNREADABLE", "The Slack accounts disagree with their rules.") }
   const model = try accountsModel(start)
   const pending = new Map<string, { readonly nonce: number; readonly verifier: string; readonly clientId: string; readonly expiresAt: number }>()
-  const registration = try Ref.make<typeof Registration.Type | undefined>(undefined)
+  const registration = try Ref.make<{ readonly url: string; readonly value: typeof Registration.Type } | undefined>(undefined)
   const refreshing = Semaphore.makeUnsafe(1)
   let nonces = 0
 
@@ -168,11 +168,16 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
   effect function registered() {
     const known = try Ref.get(registration)
     const url = ports.settings().registrationUrl
-    if (known !== undefined || url === undefined) return known
+    if (url === undefined) return undefined
+    // Settings are read fresh on every call, so the cached registration is
+    // only valid for the URL it was fetched from. Returning it for a
+    // changed registration URL would sign in with the old app's client id
+    // (and derive the events URL from its notifications flag) until restart.
+    if (known?.url === url) return known.value
     const fetched = slackGetJson(ports.web, url) catch () => undefined
     const decoded = fetched === undefined ? undefined : Schema.decodeUnknownOption(Registration)(fetched)
     if (decoded?._tag !== "Some") return undefined
-    try Ref.set(registration, decoded.value)
+    try Ref.set(registration, { url, value: decoded.value })
     return decoded.value
   }
 
