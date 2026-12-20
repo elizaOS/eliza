@@ -650,3 +650,37 @@ it.effect('Managed Safari action machine enforces propose, approve, execute, dis
     })
   }
 })
+
+it.effect('Analyzing the active Safari tab refuses a privacy-blocked tab and discards an answer when the tab becomes blocked (spec/nativeSafariExtension/index.md, "Blocked domains are never permitted or captured")', effect () => {
+  const blockedFake = createFakeSafariPort({ activeTabUrl: "https://secure.chase.com/login" })
+  let blockedAnalyzeCalls = 0
+  const blockedPort: SafariExtensionPlugin = {
+    ...blockedFake.port,
+    analyzeActiveTab: async (options) => {
+      blockedAnalyzeCalls += 1
+      return blockedFake.port.analyzeActiveTab(options)
+    },
+  }
+  const blocked = analyzeActiveSafariTab("What is on this page?", blockedPort) catch (error) =>
+    error instanceof SafariActionRefused ? error.domain : "unexpected"
+
+  const switchingFake = createFakeSafariPort()
+  let statusReads = 0
+  const switchingPort: SafariExtensionPlugin = {
+    ...switchingFake.port,
+    getStatus: async () => {
+      statusReads += 1
+      return statusReads === 1
+        ? switchingFake.status
+        : { ...switchingFake.status, activeTabUrl: "https://secure.chase.com/login" }
+    },
+  }
+  const switched = analyzeActiveSafariTab(undefined, switchingPort) catch (error) =>
+    error instanceof SafariActionRefused ? error.domain : "unexpected"
+
+  try equal({ blocked, blockedAnalyzeCalls, switched }, {
+    blocked: "secure.chase.com",
+    blockedAnalyzeCalls: 0,
+    switched: "airbnb.com",
+  })
+})

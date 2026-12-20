@@ -164,9 +164,28 @@ export effect function searchSafariMemory(query: string, limit = 30, port: Safar
 
 export effect function analyzeActiveSafariTab(question?: string, port: SafariExtensionPlugin = SafariExtension) {
   const trimmed = question?.trim()
-  return try nativeReply("ElizaSafariExtension", "analyzeActiveTab", SafariAnalyzeReplySchema, () => port.analyzeActiveTab(
+  const before = try readSafariStatus(port)
+  const activeTabUrl = before.activeTabUrl
+  const access = activeTabUrl === null ? undefined : evaluateSafariDomainAccess(activeTabUrl, before)
+  if (!before.ok || activeTabUrl === null || access === undefined || access.blocked) {
+    throw new SafariActionRefused({
+      reason: access?.blocked
+        ? `Domain "${access.domain}" is on the Safari privacy blocklist and cannot be analyzed.`
+        : "The active Safari tab cannot be verified for analysis.",
+      domain: access?.domain ?? "",
+    })
+  }
+  const analysis = try nativeReply("ElizaSafariExtension", "analyzeActiveTab", SafariAnalyzeReplySchema, () => port.analyzeActiveTab(
     trimmed !== undefined && trimmed !== "" ? { question: trimmed } : undefined,
   ))
+  const after = try readSafariStatus(port)
+  if (!after.ok || after.activeTabUrl !== activeTabUrl || evaluateSafariDomainAccess(activeTabUrl, after).blocked) {
+    throw new SafariActionRefused({
+      reason: "The active Safari tab changed or became privacy-blocked during analysis.",
+      domain: access.domain,
+    })
+  }
+  return analysis
 }
 
 export effect function proposeManagedSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
