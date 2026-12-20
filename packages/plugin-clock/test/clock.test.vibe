@@ -235,6 +235,27 @@ journey(`Run timers side by side, pause and resume one, hear it finish, add a mi
   await agent.stop()
 })
 
+journey(`Cancel a timer that was never started, or was reset to ready, by its label (${stories.timers}; ${stories.timerAction})`, async (dir) => {
+  const agent = await startAgent(dir)
+  const tea = await run(agent.phone.timer({ type: "create", durationMs: 5 * minute, autoStart: false, label: "Tea" }))
+  assert.deepInclude(tea.timers.items[0], { id: 1, status: "Ready", label: "Tea" })
+  const eggs = await agent.act(clockTimerActionName, { action: "start", durationSeconds: 600, label: "Eggs" })
+  assert.isTrue(eggs.success, eggs.text)
+
+  const cancelled = await agent.act(clockTimerActionName, { action: "cancel", label: "Tea" })
+  assert.isTrue(cancelled.success, cancelled.text)
+  assert.deepStrictEqual(filed(cancelled), [["timer.cancel", "clock.timer", "1"]])
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).timers.items.map((timer) => [timer.label, timer.status]), [["Eggs", "Running"]])
+
+  const reset = await agent.act(clockTimerActionName, { action: "reset", label: "Eggs" })
+  assert.isTrue(reset.success, reset.text)
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).timers.items.map((timer) => timer.status), ["Ready"])
+  const cancelledReady = await agent.act(clockTimerActionName, { action: "cancel" })
+  assert.isTrue(cancelledReady.success, cancelledReady.text)
+  assert.deepStrictEqual((await run(agent.phone.snapshot())).timers.items, [])
+  await agent.stop()
+})
+
 journey(`A running timer rings at its end with nobody reading Clock, and its notice goes once it is dismissed (${stories.timers})`, async (dir) => {
   const agent = await startAgent(dir, undefined, "live")
   const started = await run(agent.phone.timer({ type: "create", durationMs: 1000, autoStart: true, label: "" }))
