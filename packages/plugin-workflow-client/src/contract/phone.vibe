@@ -156,7 +156,8 @@ export effect function validatePhoneCalendarRange(value: unknown): (PhoneCalenda
   const end = relative ? "" : try canonicalUtc(r.end)
   const timeZone = try text(r.timeZone, 100)
   const span = Date.parse(end) - Date.parse(start)
-  if (new Set(calendarIds).size !== calendarIds.length || (relative ? !relativeDays(r.days) : span <= 0 || span > 7 * 86_400_000)) {
+  const civilSpan = relative ? span : span + (zoneOffsetMinutes(Date.parse(end), timeZone) - zoneOffsetMinutes(Date.parse(start), timeZone)) * 60_000
+  if (new Set(calendarIds).size !== calendarIds.length || (relative ? !relativeDays(r.days) : span <= 0 || span > 8 * 86_400_000 || civilSpan > 7 * 86_400_000)) {
     return try fail("Choose distinct calendars and a range of at most 7 days")
   }
   if (!isPhoneWorkflowTimeZone(timeZone)) return try fail("Choose a valid calendar time zone")
