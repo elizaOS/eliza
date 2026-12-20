@@ -99,6 +99,12 @@ effect function readSheetValues(
   return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "" }
 }
 
+export function boundedDriveReadMaxBytes(requested: number | undefined): number {
+  return typeof requested === "number" && Number.isFinite(requested)
+    ? Math.max(256, Math.min(DRIVE_MAX_TEXT_BYTES, Math.trunc(requested)))
+    : DRIVE_MAX_TEXT_BYTES
+}
+
 function clampLimit(requested: number | undefined, fallback = 25): number {
   if (requested === undefined || !Number.isSafeInteger(requested)) return fallback
   return Math.max(1, Math.min(DRIVE_MAX_LIST_ITEMS, requested))
@@ -183,7 +189,7 @@ async function handleReadFileBody(
   requestedMaxBytes: number | undefined,
   accountId: string | ReadableDriveAccount | undefined,
 ): Promise<DriveOutcome> {
-  const maxBytes = Math.max(256, Math.min(DRIVE_MAX_TEXT_BYTES, requestedMaxBytes ?? DRIVE_MAX_TEXT_BYTES))
+  const maxBytes = boundedDriveReadMaxBytes(requestedMaxBytes)
   const outcome = await runPromise(withVerifiedDriveGrant(client, accountId, false, effect (scope) => {
     const file = try client.getFile(fileId, scope)
     if (file.mimeType === DRIVE_MIME_TYPES.doc) {

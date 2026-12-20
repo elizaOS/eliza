@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDriveReadMaxBytes } from "../src/agent/read-actions.vibe"
+import { DRIVE_MAX_TEXT_BYTES } from "../src/agent/safety.vibe"
+
+it("a NaN drive read byte cap falls back to the default cap", () => {
+  assert.strictEqual(boundedDriveReadMaxBytes(Number.NaN), DRIVE_MAX_TEXT_BYTES)
+  assert.strictEqual(boundedDriveReadMaxBytes(Number.POSITIVE_INFINITY), DRIVE_MAX_TEXT_BYTES)
+  assert.strictEqual(boundedDriveReadMaxBytes(undefined), DRIVE_MAX_TEXT_BYTES)
+  assert.strictEqual(boundedDriveReadMaxBytes(1_000), 1_000)
+  assert.strictEqual(boundedDriveReadMaxBytes(10), 256)
+})
