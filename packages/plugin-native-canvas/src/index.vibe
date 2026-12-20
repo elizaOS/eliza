@@ -69,6 +69,40 @@ function targetsLayer(command: CanvasDrawBatchCommand, layerId: string): boolean
   return command.type === "clear" ? command.args.layerId === layerId : command.args.drawOptions?.layerId === layerId
 }
 
+function finitePoint(point: { readonly x: number; readonly y: number }): boolean {
+  return Number.isFinite(point.x) && Number.isFinite(point.y)
+}
+
+function validDrawRect(rect: CanvasRect): boolean {
+  return finitePoint(rect) && Number.isFinite(rect.width) && Number.isFinite(rect.height) && rect.width > 0 && rect.height > 0
+}
+
+function validDrawCommand(command: CanvasDrawBatchCommand): boolean {
+  if (command.type === "rect") {
+    return validDrawRect(command.args.rect) &&
+      (command.args.cornerRadius === undefined || (Number.isFinite(command.args.cornerRadius) && command.args.cornerRadius >= 0))
+  }
+  if (command.type === "ellipse") {
+    return finitePoint(command.args.center) &&
+      Number.isFinite(command.args.radiusX) && command.args.radiusX > 0 &&
+      Number.isFinite(command.args.radiusY) && command.args.radiusY > 0
+  }
+  if (command.type === "line") return finitePoint(command.args.from) && finitePoint(command.args.to)
+  if (command.type === "path") {
+    return command.args.path.commands.length > 0 &&
+      command.args.path.commands.every((step) => step.args.every((value) => Number.isFinite(value)))
+  }
+  if (command.type === "text") {
+    return finitePoint(command.args.position) && Number.isFinite(command.args.style.size) && command.args.style.size > 0
+  }
+  if (command.type === "image") {
+    return validDrawRect(command.args.destRect) &&
+      (command.args.srcRect === undefined || validDrawRect(command.args.srcRect))
+  }
+  if (command.type === "clear") return command.args.rect === undefined || validDrawRect(command.args.rect)
+  return false
+}
+
 export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: string; layerId: string; commands: readonly CanvasDrawBatchCommand[] }, port: CanvasPlugin = Canvas) {
   const { canvasId, layerId, commands } = input
   if (!hasValidFrameDimensions(input.frame)) {
@@ -76,7 +110,7 @@ export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: st
   }
   const layers = try nativeReply("ElizaCanvas", "getLayers", Layers, () => port.getLayers({ canvasId }))
   const layerExists = layerId !== "" && layers.layers.some((layer) => layer.id === layerId)
-  if (!mayUseCanvas(input.frame, canvasId, "DrawCanvas", layerExists) || !commands.every((command) => targetsLayer(command, layerId))) {
+  if (!mayUseCanvas(input.frame, canvasId, "DrawCanvas", layerExists) || !commands.every((command) => targetsLayer(command, layerId) && validDrawCommand(command))) {
     throw new CanvasLayerUnavailable({ canvasId, layerId })
   }
   try nativeCall("ElizaCanvas", "drawBatch", () => port.drawBatch({ canvasId, commands: [...commands] }))
