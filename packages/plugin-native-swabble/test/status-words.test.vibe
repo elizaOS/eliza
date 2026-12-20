@@ -1,0 +1,63 @@
+// spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
+import { assert, it } from "@effect/vitest"
+import {
+  SwabbleLeaseRefused,
+  readSwabbleReply,
+  readSwabbleWord,
+  startWakeListening,
+  type SwabblePlugin,
+  type WakeLease,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words swabble permission replies carry (spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session")', effect () => {
+  for (const [written, word] of [
+    ["Granted", "granted"],
+    ["GRANTED", "granted"],
+    ["Denied", "denied"],
+    ["DENIED", "denied"],
+    ["Prompt", "prompt"],
+    [" PROMPT ", "prompt"],
+    ["not-supported", "not_supported"],
+    ["notSupported", "not_supported"],
+    ["not supported", "not_supported"],
+    ["NOT_SUPPORTED", "not_supported"],
+    ["NotSupported", "not_supported"],
+  ] as const) {
+    assert.strictEqual(readSwabbleWord(written), word, written)
+  }
+  for (const word of ["granted", "denied", "prompt", "not_supported", "unsupported", "allow", "blocked", "ask", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readSwabbleWord(word), word, word)
+  }
+  assert.strictEqual(readSwabbleWord(undefined), "")
+  assert.strictEqual(readSwabbleWord(503), "")
+  assert.strictEqual(readSwabbleWord(null), "")
+
+  const reply = { microphone: "Granted", speechRecognition: "not-supported", note: "Granted" }
+  assert.deepStrictEqual(readSwabbleReply(reply), { microphone: "granted", speechRecognition: "not_supported", note: "Granted" })
+  assert.strictEqual(reply.microphone, "Granted")
+  assert.strictEqual(readSwabbleReply(null), null)
+  assert.strictEqual(readSwabbleReply("granted"), "granted")
+  const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"microphone":"GRANTED"}') as Record<string, unknown>
+  const protoRead = readSwabbleReply(protoRaw) as Record<string, unknown>
+  assert.strictEqual(protoRead.microphone, "granted")
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  const calls: string[] = []
+  const portWith = (permissions: unknown) => ({
+    start: async () => { calls.push("start"); return { started: true } },
+    checkPermissions: async () => permissions,
+  }) as unknown as SwabblePlugin
+
+  const started = try startWakeListening(lease, { config: { triggers: ["eliza"] } }, portWith({ microphone: "Granted", speechRecognition: "not-supported" }))
+  const denied = startWakeListening(lease, { config: { triggers: ["eliza"] } }, portWith({ microphone: "DENIED", speechRecognition: "granted" })) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
+  const unknown = startWakeListening(lease, { config: { triggers: ["eliza"] } }, portWith({ microphone: "allow", speechRecognition: "granted" })) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "bridge-error"
+
+  try Effect.try(() => {
+    assert.strictEqual(started.started, true)
+    assert.strictEqual(denied, "refused")
+    assert.strictEqual(unknown, "bridge-error")
+    assert.deepStrictEqual(calls, ["start"])
+  })
+})
