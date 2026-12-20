@@ -1,9 +1,11 @@
 // spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"; spec/drive/index.md, "DRIVE_READ, DRIVE_EDIT, DRIVE_ORGANIZE, DRIVE_SHARE and the Drive providers are offered to the owner alone in general and drive contexts"
 import { showsApp, type AgentPlugin } from "@elizaos/agent-host"
 import type { IAgentRuntime } from "@elizaos/core"
-import { agentDriveClient, cloudLinkOf, cloudLinkTransport, driveChangesAdmitted, matchDriveAccount, observeDriveGrants, withVerifiedDriveGrant, type DriveGrantObservation, type ReadableDriveAccount, type VerifiedDriveOutcome } from "./agent/cloud.vibe"
+import { instances as driveSettings } from "../gen/drive.effect.vibe"
+import { driveBrokerTransport } from "./agent/broker.vibe"
+import { agentDriveClient, cloudLinkOf, cloudLinkTransport, driveChangesAdmitted, driveTransportOf, matchDriveAccount, observeDriveGrants, withVerifiedDriveGrant, type DriveGrantObservation, type ReadableDriveAccount, type VerifiedDriveOutcome } from "./agent/cloud.vibe"
 import { driveAccessProvider, driveRecentContextProvider, readDriveAccessContext, readDriveRecentContext } from "./agent/providers.vibe"
-import { buildPromotedDriveReadActions, driveContext, driveReadAction } from "./agent/read-actions.vibe"
+import { buildPromotedDriveReadActions, driveContext, driveReadAction, runReviewedDriveRead } from "./agent/read-actions.vibe"
 import {
   DRIVE_MAX_LIST_ITEMS, DRIVE_MAX_TEXT_BYTES, DRIVE_RECENT_MAX_ITEMS,
   evaluateDrivePolicy, formatStorageBytes, isOwnerAloneTurn, refusedFromFailure, refusedFromGrantReason,
@@ -22,6 +24,7 @@ export {
   cloudLinkOf,
   cloudLinkTransport,
   driveAccessProvider,
+  driveBrokerTransport,
   driveChangesAdmitted,
   driveContext,
   driveEditAction,
@@ -29,6 +32,7 @@ export {
   driveReadAction,
   driveRecentContextProvider,
   driveShareAction,
+  driveTransportOf,
   evaluateDrivePolicy,
   formatStorageBytes,
   isOwnerAloneTurn,
@@ -37,6 +41,7 @@ export {
   readDriveAccessContext,
   readDriveRecentContext,
   runApprovedDriveAction,
+  runReviewedDriveRead,
   refusedFromFailure,
   refusedFromGrantReason,
   sanitizeDriveLabel,
@@ -66,6 +71,7 @@ for (const action of allDriveActions) showsApp(action, driveContext.id)
 export const drivePlugin: AgentPlugin = {
   name: drivePluginName,
   description: "Owner-gated Google Drive, Docs, Sheets, and Slides assistant actions and providers over Eliza Cloud with untrusted-data framing and explicit owner approval.",
+  settings: driveSettings.Setting,
   actions: allDriveActions,
   providers: [driveAccessProvider, driveRecentContextProvider],
   init: async (_config, runtime: IAgentRuntime) => {

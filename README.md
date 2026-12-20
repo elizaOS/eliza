@@ -8,12 +8,6 @@ contracts for the VibeLang and Effect implementation.
 
 Start with [the package specifications](spec/index.md),
 [the agent procedure](AGENTS.md) and [the spec reference](SPEC.md).
-The source baseline is Eliza commit
-`72fed7e4069ecd35d61d886ab6eec5c02c137517`. This line starts from root commit
-`721686ceb43ba15c13a6d99069812ab9100df008`, seeded from commit
-`71d7b30f404b91d7ec48741ac288d6c8d911f3e2` of the private elizaOS/eliza-vibestack
-repository; its toolchain is merged from lalalune/vibestack commit
-`45cc5c35d58b8dc18b0a57b116fde2386eef5528`.
 
 The vendored Vibestack toolchain incorporates upstream changes through [VibeStack 0.4.6](https://github.com/SlopDotCash/vibestack/releases/tag/v0.4.6). Eliza retains its [repository lint and verification policies](CONTRIBUTING.md).
 
@@ -32,6 +26,23 @@ pnpm verify
 proves safety obligations, runs available journeys, and lists changes for
 review. `pnpm accept` records the user's review. Each package's shell is
 implemented from its accepted specification.
+
+### Browser walkthroughs against shared website twins
+
+Use a trusted checkout of [vibestack-emulators](https://github.com/SlopDotCash/vibestack-emulators). Run `pnpm install --frozen-lockfile` and `pnpm start` there first. In the Eliza checkout, on the same machine as the server, run
+
+```sh
+export VIBESTACK_EMULATORS_DIR=/absolute/path/to/vibestack-emulators
+pnpm -s --filter @elizaos/os qa:twins gmail gcal --run eliza-demo --json
+pnpm --filter @elizaos/os qa:twins --browse
+pnpm --filter @elizaos/os test test/walkthrough-engine.test.ts -t 'shared website twins'
+```
+
+Pass a returned `sites[].url` and the corresponding `tasks[].prompt` to a browser agent. Omit the site IDs to list the whole catalog. The command imports the QA driver from the trusted checkout. Use `--url` or `VIBESTACK_TWINS_URL` to select another loopback origin. The default is `http://127.0.0.1:4319`.
+
+With `--browse`, the driver prepares a separate synthetic session per site. Eliza's Chromium page reader, planner interface and walkthrough engine handle the search using a deterministic planner. The QA host approves only the exact local search form and checks the visible quote against the isolated API state before resetting the session. The requested run is left untouched. No external account or model key is needed.
+
+To try the same websites in a browser agent, open `http://127.0.0.1:4319/?run=eliza-demo` in a local test browser and choose a site. Use the on-page demo sign-in and second factor. Leave approvals and private-entry prompts with the person. Choose distinct run names for concurrent sessions.
 
 ### Android password recovery fixture
 

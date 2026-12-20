@@ -189,7 +189,7 @@ async function observeState(key: string): Promise<ObservedDesk> {
   const deskFile = join(entity.dir, "wallet", "state", "requests");
   const raw = await readFile(deskFile, "utf8").catch(() => undefined);
   if (raw === undefined) return { issued: 0, waiting: [] };
-  const body = raw.startsWith("wallet-requests-v3\n") ? raw.slice("wallet-requests-v3\n".length) : raw;
+  const body = raw.startsWith("wallet-requests-chains\n") ? raw.slice("wallet-requests-chains\n".length) : raw;
   const parsed = JSON.parse(body) as Desk;
   return {
     issued: parsed.issued,

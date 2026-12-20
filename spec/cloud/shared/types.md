@@ -1,9 +1,7 @@
 # Shared cloud vocabulary
 
 The words every cloud spec uses: units, keys, secrets, sign-in methods and the
-one refusal language. Sources are develop `packages/cloud/shared/src/lib/api/`
-(`cloud-worker-errors.ts`, `mobile-client.ts`) and the refusal tables of the
-old `spec/cloud/nativeClients.md` and `spec/auth/index.md`. Downstream readers
+one refusal language. Downstream readers
 of the refusal body are the products' cloud gateways and voice clients.
 
 This library has no state. String formats (such as the client idempotency

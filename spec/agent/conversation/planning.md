@@ -502,7 +502,7 @@ compaction so the prompt prefix stays cached across turns. The transcript
 is kept only if the entire JSON array fits in 16,384 UTF-8 bytes, including
 arguments. Tool results substitute the tool's prompt data when it requests
 replacement, keep verification evidence and mark shortened JSON results
-as truncated. For large exchanges and legacy records
+as truncated. For large exchanges and uncompacted records
 without a verbatim transcript, it replays one assistant message calling each
 recorded step's tool with its arguments, under ids that are the reply's own
 (`history_<reply id>_<index>`), then one tool message for each call that says
@@ -1363,8 +1363,7 @@ the admitted action using its configured intent, a registered app label,
 tool discovery or work in general. A refused sibling’s words
 never describe the admitted call. An unavailable tool returns its lookup failure
 to the planner without showing or narrating a step. The model tags its cue `[promise]`. The tag
-is the model's own word that the text only promises what it will do and claims no effect, as the v119
-build's `pending` effect status did for its acknowledgment: the tag is taken
+is the model's own word that the text only promises what it will do and claims no effect: the tag is taken
 off as anywhere else, and a cue with no tag (`Sent.`) or tagged `[answer]`
 (`[answer] Opening that page.`) is never spoken, so a claim written in the
 field without the tag is never heard before the work runs. The shell keeps

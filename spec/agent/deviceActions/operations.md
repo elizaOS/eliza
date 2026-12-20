@@ -128,7 +128,7 @@ pure def lawOneWireTypeIsOneOperation(a: OperationType, b: OperationType): bool 
 
 ### Each operation has one capability need, which a clock-only device meets only for the Clock handoff
 
-`versionTwo` marks a reminder read or edit whose target or timing is
+`extendedForm` marks a reminder read or edit whose target or timing is
 version two, a named reminder edit that sets alert minutes, a Clock
 handoff that carries its own repeat days, a latest-sender read that asks
 for the sender's whole address, a Messages text that names a target (a
@@ -180,66 +180,66 @@ that advertised only the Clock handoff never receives them.
 ```quint
 pure def needAll(a: Capability, b: Capability): Need = { required: Set(a).union(Set(b)), oneOf: Set() }
 pure val anyButClock: Need = { required: Set(), oneOf: allCapabilities.exclude(Set(ClockHandoffV1, ClockHandoffV2)) }
-pure def operationNeed(t: OperationType, versionTwo: bool): Need = familyNeed(family(t), t, versionTwo)
+pure def operationNeed(t: OperationType, extendedForm: bool): Need = familyNeed(family(t), t, extendedForm)
 pure def calendarFamilyNeed(t: OperationType): Need =
   if (t == CalendarCreateLocal) needOne(CalendarDraftV1) else if (t == CalendarEditLocal) needOne(CalendarEditDraftV1)
   else if (t == CalendarReadDay) needOne(CalendarDayReadV1) else if (t == CalendarReadNext) needOne(CalendarNextReadV1)
   else needOne(CalendarLocalEventV1)
-pure def reviewFamilyNeed(t: OperationType, versionTwo: bool): Need =
+pure def reviewFamilyNeed(t: OperationType, extendedForm: bool): Need =
   if (t == CalendarAvailability) needOne(CalendarAvailabilityReadV1)
   else if (t == NotesSearch) needAll(NotesSearchV1, NotesLocalRecordV1)
   else if (t == NotesNamed) needAll(NamedTargetV1, NotesLocalRecordV1)
   else if (t == CalendarNamedRead) needAll(CalendarNamedReadV1, CalendarLocalEventV1)
   else if (t == CalendarNamedEdit) needAll(NamedTargetV1, CalendarLocalEventV1)
-  else if (versionTwo) needAll(NamedTargetV1, RemindersLocalRecordV2)
+  else if (extendedForm) needAll(NamedTargetV1, RemindersLocalRecordV2)
   else { required: Set(NamedTargetV1), oneOf: Set(RemindersLocalRecordV1, RemindersLocalRecordV2) }
-pure def telephonyCallOrSmsNeed(t: OperationType, versionTwo: bool): Need =
-  if (t == SmsSend) needOne(SmsSendV1) else if (t == MmsSend) needOne(MmsSendV1) else if (t == PhoneDial) phoneDialNeed(versionTwo)
-  else if (t == PhoneCall) needOne(PhoneCallV1) else if (t == SmsCompose) smsComposeNeed(versionTwo, false)
-  else if (t == SmsDraft) smsComposeNeed(true, versionTwo) else if (t == SmsReplySelected) needOne(SmsComposeV1)
+pure def telephonyCallOrSmsNeed(t: OperationType, extendedForm: bool): Need =
+  if (t == SmsSend) needOne(SmsSendV1) else if (t == MmsSend) needOne(MmsSendV1) else if (t == PhoneDial) phoneDialNeed(extendedForm)
+  else if (t == PhoneCall) needOne(PhoneCallV1) else if (t == SmsCompose) smsComposeNeed(extendedForm, false)
+  else if (t == SmsDraft) smsComposeNeed(true, extendedForm) else if (t == SmsReplySelected) needOne(SmsComposeV1)
   else if (t == MessagesReadSelected) needOne(MessagesReadV1) else needOne(MessagesRecentReadV1)
-pure def telephonyContactOrVoicemailNeed(t: OperationType, versionTwo: bool): Need =
+pure def telephonyContactOrVoicemailNeed(t: OperationType, extendedForm: bool): Need =
   if (t == CallsReadRecent) needOne(CallsRecentReadV1)
   else if (t == VoicemailReadSelected) needOne(VoicemailReadV1)
-  else if (t == VoicemailDeleteSelected) needOne(VoicemailDeleteV1) else if (t == SmsLatestSender) smsLatestSenderNeed(versionTwo)
+  else if (t == VoicemailDeleteSelected) needOne(VoicemailDeleteV1) else if (t == SmsLatestSender) smsLatestSenderNeed(extendedForm)
   else if (t == PhoneKeypad) needOne(PhoneKeypadV1) else if (t == ContactShow) needOne(ContactsShowV1)
-  else if (t == ContactReadSelected) needOne(ContactsReadV1) else if (t == ContactUpdate) contactUpdateNeed(versionTwo)
+  else if (t == ContactReadSelected) needOne(ContactsReadV1) else if (t == ContactUpdate) contactUpdateNeed(extendedForm)
   else if (t == ContactCreate) needOne(ContactsDraftV1) else needOne(ContactsWriteV1)
-pure def telephonyFamilyNeed(t: OperationType, versionTwo: bool): Need =
+pure def telephonyFamilyNeed(t: OperationType, extendedForm: bool): Need =
   if (t == SmsSend or t == MmsSend or t == PhoneDial or t == PhoneCall or t == SmsCompose or t == SmsDraft or t == SmsReplySelected or t == MessagesReadSelected or t == MessagesReadRecent)
-    telephonyCallOrSmsNeed(t, versionTwo)
-  else telephonyContactOrVoicemailNeed(t, versionTwo)
-pure def browserFamilyNeed(t: OperationType, versionTwo: bool): Need =
+    telephonyCallOrSmsNeed(t, extendedForm)
+  else telephonyContactOrVoicemailNeed(t, extendedForm)
+pure def browserFamilyNeed(t: OperationType, extendedForm: bool): Need =
   if (t == BrowserSearch) needOne(BrowserSearchV1) else if (t == BrowserFind) needOne(BrowserFindV1)
-  else if (t == BrowserHistory) needOne(BrowserHistoryV1) else if (t == BrowserTabClose and versionTwo) needAll(BrowserTabsV1, BrowserTabsCloseAllV1)
+  else if (t == BrowserHistory) needOne(BrowserHistoryV1) else if (t == BrowserTabClose and extendedForm) needAll(BrowserTabsV1, BrowserTabsCloseAllV1)
   else if (t == BrowserTabsShow) needOne(BrowserTabsShowV1)
   else needOne(BrowserTabsV1)
-pure def familyNeed(f: Family, t: OperationType, versionTwo: bool): Need = match f {
+pure def familyNeed(f: Family, t: OperationType, extendedForm: bool): Need = match f {
   | CalendarFamily => calendarFamilyNeed(t)
-  | ReminderFamily => reminderRecordNeed(versionTwo)
+  | ReminderFamily => reminderRecordNeed(extendedForm)
   | ReminderCreateFamily => needOne(RemindersCreateV1)
   | CameraFamily => needOne(CameraCapturePhotoV1)
-  | FilesFamily => if (versionTwo) needAll(FilesBrowserV1, FilesShownTargetV1) else needOne(FilesBrowserV1)
-  | ReviewFamily => reviewFamilyNeed(t, versionTwo)
+  | FilesFamily => if (extendedForm) needAll(FilesBrowserV1, FilesShownTargetV1) else needOne(FilesBrowserV1)
+  | ReviewFamily => reviewFamilyNeed(t, extendedForm)
   | MapsFamily => needOne(MapsSelectedReadV1)
   | NotesFamily => needOne(NotesLocalRecordV1)
   | NotesOrganizeFamily =>
-      if (t == NotesListFilter) needOne(NotesListFilterV1) else if (t == NotesRecord and versionTwo) needOne(NotesRecordV1)
+      if (t == NotesListFilter) needOne(NotesListFilterV1) else if (t == NotesRecord and extendedForm) needOne(NotesRecordV1)
       else if (t == NotesFolderCreate) needOne(NotesOrganizeV1)
       else needAll(NotesOrganizeV1, NotesLocalRecordV1)
   | NotesQueryFamily => needAll(NotesQueryV1, NotesLocalRecordV1)
   | PhotoLibraryFamily => needOne(PhotosLibraryV1)
   | PhotosViewFamily =>
-      if (versionTwo and (t == PhotosAlbumCreate or t == PhotosShare)) { required: Set(PhotosLibraryV1).union(Set(PhotosViewV1)).union(Set(PhotosViewSelectedV1)), oneOf: Set() }
-      else if (versionTwo and t == PhotosOpen) { required: Set(PhotosLibraryV1).union(Set(PhotosViewV1)).union(Set(PhotosViewNewestV1)), oneOf: Set() }
+      if (extendedForm and (t == PhotosAlbumCreate or t == PhotosShare)) { required: Set(PhotosLibraryV1).union(Set(PhotosViewV1)).union(Set(PhotosViewSelectedV1)), oneOf: Set() }
+      else if (extendedForm and t == PhotosOpen) { required: Set(PhotosLibraryV1).union(Set(PhotosViewV1)).union(Set(PhotosViewNewestV1)), oneOf: Set() }
       else needAll(PhotosLibraryV1, PhotosViewV1)
-  | TelephonyFamily => telephonyFamilyNeed(t, versionTwo)
-  | ClockFamily => clockHandoffNeed(versionTwo)
+  | TelephonyFamily => telephonyFamilyNeed(t, extendedForm)
+  | ClockFamily => clockHandoffNeed(extendedForm)
   | WorkflowFamily => anyButClock
   | BaseFamily =>
-      if (t == BrowserNavigate and versionTwo) needOne(BrowserOpenNewTabV1)
-      else if (t == OpenView and versionTwo) needOne(TelephonyViewsV1) else anyButClock
-  | BrowserFamily => browserFamilyNeed(t, versionTwo)
+      if (t == BrowserNavigate and extendedForm) needOne(BrowserOpenNewTabV1)
+      else if (t == OpenView and extendedForm) needOne(TelephonyViewsV1) else anyButClock
+  | BrowserFamily => browserFamilyNeed(t, extendedForm)
   | ScreenFamily => needOne(ScreenControlV1)
   | SystemFamily => needOne(SystemControlsV1)
 }
@@ -254,7 +254,7 @@ pure def clockOnly(neg: Negotiation): bool = allCapabilities.forall(c => negotia
 pure def recordingAlone(neg: Negotiation): bool = negotiatedHas(neg, NotesRecordV1)
 pure def lawRecordingRunsUnderItsOwnCapabilityAlone(t: OperationType): bool =
   t == NotesRecord implies meets(Negotiated({ capabilities: Set(NotesRecordV1) }), operationNeed(t, true))
-pure def lawTheLegacyPairStillRecords(neg: Negotiation): bool =
+pure def lawOrganizeAndLocalRecordStillRecords(neg: Negotiation): bool =
   (negotiatedHas(neg, NotesOrganizeV1) and negotiatedHas(neg, NotesLocalRecordV1)) implies meets(neg, operationNeed(NotesRecord, recordingAlone(neg)))
 pure def lawTheOpenPhotoFormNeedsItsCapability(t: OperationType, neg: Negotiation): bool =
   ((t == PhotosAlbumCreate or t == PhotosShare) and meets(neg, operationNeed(t, true))) implies
@@ -264,14 +264,14 @@ pure def lawTheNewestPhotoFormNeedsItsCapability(neg: Negotiation): bool =
     (negotiatedHas(neg, PhotosViewNewestV1) and negotiatedHas(neg, PhotosLibraryV1) and negotiatedHas(neg, PhotosViewV1))
 pure def lawATelephonyViewOpensOnlyUnderItsCapability(neg: Negotiation): bool =
   meets(neg, operationNeed(OpenView, true)) implies negotiatedHas(neg, TelephonyViewsV1)
-pure def lawEveryOperationNamesANeed(t: OperationType, versionTwo: bool): bool =
-  namesSome(operationNeed(t, versionTwo).required) or namesSome(operationNeed(t, versionTwo).oneOf)
-pure def lawAClockOnlyDeviceReceivesOnlyClockHandoffs(t: OperationType, versionTwo: bool, neg: Negotiation): bool =
-  (clockOnly(neg) and meets(neg, operationNeed(t, versionTwo))) implies t == ClockHandoff
+pure def lawEveryOperationNamesANeed(t: OperationType, extendedForm: bool): bool =
+  namesSome(operationNeed(t, extendedForm).required) or namesSome(operationNeed(t, extendedForm).oneOf)
+pure def lawAClockOnlyDeviceReceivesOnlyClockHandoffs(t: OperationType, extendedForm: bool, neg: Negotiation): bool =
+  (clockOnly(neg) and meets(neg, operationNeed(t, extendedForm))) implies t == ClockHandoff
 pure def lawANewTabNavigationNeedsItsCapability(neg: Negotiation): bool =
   meets(neg, operationNeed(BrowserNavigate, true)) implies negotiatedHas(neg, BrowserOpenNewTabV1)
-pure def lawANamedEditNeedsTheNamedTarget(t: OperationType, versionTwo: bool, neg: Negotiation): bool =
-  ((t == NotesNamed or t == CalendarNamedEdit or t == ReminderNamed) and meets(neg, operationNeed(t, versionTwo))) implies negotiatedHas(neg, NamedTargetV1)
+pure def lawANamedEditNeedsTheNamedTarget(t: OperationType, extendedForm: bool, neg: Negotiation): bool =
+  ((t == NotesNamed or t == CalendarNamedEdit or t == ReminderNamed) and meets(neg, operationNeed(t, extendedForm))) implies negotiatedHas(neg, NamedTargetV1)
 pure def lawNewerReminderTimingIsNeverDowngraded(t: OperationType, neg: Negotiation): bool =
   ((family(t) == ReminderFamily or t == ReminderNamed) and meets(neg, operationNeed(t, true))) implies negotiatedHas(neg, RemindersLocalRecordV2)
 pure def lawAShownFilesChangeNeedsTheShownTarget(t: OperationType, neg: Negotiation): bool =
@@ -280,8 +280,8 @@ pure def lawClosingEveryTabNeedsItsOwnCapability(neg: Negotiation): bool =
   meets(neg, operationNeed(BrowserTabClose, true)) implies (negotiatedHas(neg, BrowserTabsCloseAllV1) and negotiatedHas(neg, BrowserTabsV1))
 pure def lawANewTabNeedsItsCapability(neg: Negotiation): bool =
   meets(neg, operationNeed(BrowserNavigate, true)) implies negotiatedHas(neg, BrowserOpenNewTabV1)
-pure def lawTheTabListNeedsOnlyItsCapability(versionTwo: bool, neg: Negotiation): bool =
-  meets(neg, operationNeed(BrowserTabsShow, versionTwo)) iff negotiatedHas(neg, BrowserTabsShowV1)
+pure def lawTheTabListNeedsOnlyItsCapability(extendedForm: bool, neg: Negotiation): bool =
+  meets(neg, operationNeed(BrowserTabsShow, extendedForm)) iff negotiatedHas(neg, BrowserTabsShowV1)
 ```
 
 ### A turn targets the photo open on the owner's screen only from the Photos view, never on a sensitive screen, and names its library ID only under the library capability
@@ -328,32 +328,32 @@ negotiation.
 
 ```quint
 type ReadBinding = NoBinding | WorkflowBinding | AgendaBinding
-type Proposal = { opType: OperationType, versionTwo: bool, binding: ReadBinding, shapeValid: bool }
+type Proposal = { opType: OperationType, extendedForm: bool, binding: ReadBinding, shapeValid: bool }
 pure def bindingAdmitted(prop: Proposal, neg: Negotiation): bool =
   if (prop.binding == AgendaBinding) prop.opType == ReadCalendarRange and negotiatedHas(neg, CalendarAgendaReadV1)
   else family(prop.opType) != WorkflowFamily or prop.binding == WorkflowBinding
 pure def proposalVersion(prop: Proposal, neg: Negotiation): bool =
   if (prop.opType == NotesRecord) recordingAlone(neg)
   else if (prop.opType == CameraCapturePhoto) negotiatedHas(neg, CameraLibraryIdV1)
-  else prop.versionTwo
+  else prop.extendedForm
 pure def lawARecordingIsValidUnderEitherForm(prop: Proposal, neg: Negotiation): bool =
   (prop.opType == NotesRecord and prop.shapeValid and prop.binding == NoBinding and
     (negotiatedHas(neg, NotesRecordV1) or (negotiatedHas(neg, NotesOrganizeV1) and negotiatedHas(neg, NotesLocalRecordV1)))) implies validate(prop, neg)
 pure def validate(prop: Proposal, neg: Negotiation): bool = prop.shapeValid and meets(neg, operationNeed(prop.opType, proposalVersion(prop, neg))) and bindingAdmitted(prop, neg) and lensAdmitted(prop, neg)
 pure val propValues: Set[Proposal] = Set(
-  { opType: ReadCalendarRange, versionTwo: false, binding: AgendaBinding, shapeValid: true },
-  { opType: ReadSelectedNotes, versionTwo: false, binding: NoBinding, shapeValid: true },
-  { opType: ReadSelectedNotes, versionTwo: false, binding: WorkflowBinding, shapeValid: true },
-  { opType: NotesQuery, versionTwo: false, binding: AgendaBinding, shapeValid: true },
-  { opType: NotesQuery, versionTwo: false, binding: NoBinding, shapeValid: true },
-  { opType: NotesQuery, versionTwo: false, binding: NoBinding, shapeValid: false },
-  { opType: ClockHandoff, versionTwo: true, binding: NoBinding, shapeValid: true },
-  { opType: FilesOpen, versionTwo: false, binding: NoBinding, shapeValid: true },
-  { opType: SmsReplySelected, versionTwo: false, binding: WorkflowBinding, shapeValid: true },
-  { opType: SmsSend, versionTwo: false, binding: NoBinding, shapeValid: true },
-  { opType: NotesRecord, versionTwo: false, binding: NoBinding, shapeValid: true },
-  { opType: CameraCapturePhoto, versionTwo: true, binding: NoBinding, shapeValid: true },
-  { opType: BrowserNavigate, versionTwo: true, binding: NoBinding, shapeValid: true })
+  { opType: ReadCalendarRange, extendedForm: false, binding: AgendaBinding, shapeValid: true },
+  { opType: ReadSelectedNotes, extendedForm: false, binding: NoBinding, shapeValid: true },
+  { opType: ReadSelectedNotes, extendedForm: false, binding: WorkflowBinding, shapeValid: true },
+  { opType: NotesQuery, extendedForm: false, binding: AgendaBinding, shapeValid: true },
+  { opType: NotesQuery, extendedForm: false, binding: NoBinding, shapeValid: true },
+  { opType: NotesQuery, extendedForm: false, binding: NoBinding, shapeValid: false },
+  { opType: ClockHandoff, extendedForm: true, binding: NoBinding, shapeValid: true },
+  { opType: FilesOpen, extendedForm: false, binding: NoBinding, shapeValid: true },
+  { opType: SmsReplySelected, extendedForm: false, binding: WorkflowBinding, shapeValid: true },
+  { opType: SmsSend, extendedForm: false, binding: NoBinding, shapeValid: true },
+  { opType: NotesRecord, extendedForm: false, binding: NoBinding, shapeValid: true },
+  { opType: CameraCapturePhoto, extendedForm: true, binding: NoBinding, shapeValid: true },
+  { opType: BrowserNavigate, extendedForm: true, binding: NoBinding, shapeValid: true })
 pure def lawAWorkflowOperationIsBound(prop: Proposal, neg: Negotiation): bool =
   (validate(prop, neg) and family(prop.opType) == WorkflowFamily) implies (prop.binding == WorkflowBinding or (prop.opType == ReadCalendarRange and prop.binding == AgendaBinding))
 pure def lawAStandaloneAgendaReadNegotiatedTheAgenda(prop: Proposal, neg: Negotiation): bool =
@@ -365,17 +365,17 @@ pure def lawAStandaloneAgendaReadNegotiatedTheAgenda(prop: Proposal, neg: Negoti
 A capture may name the front or back lens; without one the phone uses the
 camera that is showing. A capture that names a lens is valid only when the
 request negotiated `camera.capture-lens.v1`, so a phone that cannot switch
-lenses is never sent one. Its proposal marks the lens as `versionTwo`; the
+lenses is never sent one. Its proposal marks the lens as `extendedForm`; the
 validated version, which its receipt follows, still comes from the
 negotiation (previous rule).
 
 ```quint
 pure def lensAdmitted(prop: Proposal, neg: Negotiation): bool =
-  prop.opType != CameraCapturePhoto or not(prop.versionTwo) or negotiatedHas(neg, CameraCaptureLensV1)
+  prop.opType != CameraCapturePhoto or not(prop.extendedForm) or negotiatedHas(neg, CameraCaptureLensV1)
 pure def lawALensNeedsItsCapability(prop: Proposal, neg: Negotiation): bool =
-  (validate(prop, neg) and prop.opType == CameraCapturePhoto and prop.versionTwo) implies negotiatedHas(neg, CameraCaptureLensV1)
+  (validate(prop, neg) and prop.opType == CameraCapturePhoto and prop.extendedForm) implies negotiatedHas(neg, CameraCaptureLensV1)
 pure def lawACaptureWithoutALensNeedsNoLens(neg: Negotiation): bool =
-  negotiatedHas(neg, CameraCapturePhotoV1) implies validate({ opType: CameraCapturePhoto, versionTwo: false, binding: NoBinding, shapeValid: true }, neg)
+  negotiatedHas(neg, CameraCapturePhotoV1) implies validate({ opType: CameraCapturePhoto, extendedForm: false, binding: NoBinding, shapeValid: true }, neg)
 ```
 
 ### A calendar event has a nonblank title, bounded text, a known zone and a span of at most 370 days
@@ -773,9 +773,8 @@ distinguish the installed build and previous offer from an instruction
 to check again. For an Alpha check, an up-to-date question or an
 installation request, ask VIEWS to
 show that view only if the renderer can show it. The view opens the
-app update check and leaves installation to the person. The native
-phone places Download & install in Settings → System updates. The classic
-launcher places Install update in Settings → General. Android system
+app update check and leaves installation to the person. The phone places Download & install in Settings → System updates, or
+Install update in Settings → General. Android system
 updates use Android Settings. Installation help and release information
 require an answer without navigation or a press. Report changes only if
 shown. The installed version and last check establish neither when nor
@@ -811,8 +810,8 @@ pure def lawASystemControlNamesAStepOrALevelNeverBoth(percent: int): bool =
 pure def lawASystemLevelIsWithinItsRange(percent: int): bool =
   (systemVolumeAsk(false, true, percent) implies systemVolumeReadback(percent))
   and (systemTextSizeAsk(false, true, percent) implies (percent >= systemTextPercentLeast and percent <= systemTextPercentMost))
-pure def lawASystemControlNeedsItsCapability(t: OperationType, versionTwo: bool, neg: Negotiation): bool =
-  (family(t) == SystemFamily and meets(neg, operationNeed(t, versionTwo))) implies negotiatedHas(neg, SystemControlsV1)
+pure def lawASystemControlNeedsItsCapability(t: OperationType, extendedForm: bool, neg: Negotiation): bool =
+  (family(t) == SystemFamily and meets(neg, operationNeed(t, extendedForm))) implies negotiatedHas(neg, SystemControlsV1)
 pure def lawASystemControlReportsItsReadback(t: OperationType): bool = family(t) == SystemFamily implies evidenceOf(t) == ResultWhenApplied
 type PhoneBatteryReport = { charging: AndroidFacts::SwitchFact, plugged: AndroidFacts::SwitchFact }
 pure def phoneBatteryReport(chargingKnown: bool, charging: bool, pluggedKnown: bool, plugged: bool): PhoneBatteryReport =
@@ -1021,12 +1020,12 @@ still saved. A selected-item album or share result counts exactly one
 target.
 
 ```quint
-pure def libraryIdAdmitted(versionTwo: bool, namesLibraryId: bool): bool = not(namesLibraryId) or versionTwo
+pure def libraryIdAdmitted(extendedForm: bool, namesLibraryId: bool): bool = not(namesLibraryId) or extendedForm
 pure def photoTargets(selected: bool, ids: int): int = if (selected) 1 else ids
 pure def lawALibraryIdNeedsTheNegotiatedCapture(neg: Negotiation): bool =
-  libraryIdAdmitted(proposalVersion({ opType: CameraCapturePhoto, versionTwo: false, binding: NoBinding, shapeValid: true }, neg), true)
+  libraryIdAdmitted(proposalVersion({ opType: CameraCapturePhoto, extendedForm: false, binding: NoBinding, shapeValid: true }, neg), true)
     implies negotiatedHas(neg, CameraLibraryIdV1)
-pure def lawACaptureWithoutTheIdIsAlwaysAdmitted(versionTwo: bool): bool = libraryIdAdmitted(versionTwo, false)
+pure def lawACaptureWithoutTheIdIsAlwaysAdmitted(extendedForm: bool): bool = libraryIdAdmitted(extendedForm, false)
 pure def lawTheOpenPhotoIsOneTarget(ids: int): bool = photoTargets(true, ids) == 1
 ```
 

@@ -252,7 +252,7 @@ public final class InferenceHostTest {
           new JSONObject()
               .put("op", "scanPiiBatch")
               .put("file", detector.getAbsolutePath())
-              .put("sha256", detectorSha)
+              .put("sha256", digest)
               .put("texts", new org.json.JSONArray().put("Alice").put("Bob")),
           null));
       assertTrue(batchReply.getBoolean("ok"));

@@ -9,11 +9,10 @@ along it). The map's [credits and camera](./credits.md) follow the
 connection's surface. What the phone must do outside, the screen asks for as an
 effect; the answer comes back as an event naming its ticket. The
 device's shell decides when Maps is on screen, and the agent brings it
-forward only as admission allows. It is the successor of the earlier
+forward only as admission allows. It composes the
 device pieces of [Maps](../index.md) (the device navigation session,
 screen-off guidance, guidance speech and recovery, the Cloud connection,
-request pause, attribution and saved places), whose saved list it adopts
-once. The agent's Maps requests reach the phone
+request pause, attribution and saved places). The agent's Maps requests reach the phone
 through delivery, and its replies carry cards into the conversation.
 
 ## Story: Move between the screen's modes
@@ -52,7 +51,7 @@ type Mode = Browse | Search | Place | Directions | Navigating
 type Sheet = Peek | Half | Full
 type Question = NoQuestion | ReadPlace | StartTrip
 type HandOff = SharePlace | EmailPlace | CopyLink | EtaShare | Website | MapsApp | Call | CopyNumber
-type Change = Added | Renamed | Removed | Adopted
+type Change = Added | Renamed | Removed | Imported
 type SavedNotice = NoNotice | PlaceSaved | PlaceRenamed | PlaceRemoved | NotKept | PinNamed
 type GuideNotice = Quiet | StoppedFromNotification | PausedAway | AccountChanged | RerouteKept
 type CopyNotice = Uncopied | NumberCopied | CopyFailed
@@ -672,8 +671,8 @@ pure def stepASavedPlaceOpensOnlyWhenSaved(before: Maps, via: str, after: Maps):
 
 Each change is written to the phone at once. After a restart the shell
 gives back what it kept, before anything is saved; nothing else of the
-screen is restored. A phone that kept the list under the earlier Maps
-client's name has it read from there. A provider's place is kept under the
+screen is restored. An empty saved list imports stored places from the
+import key when present. A provider's place is kept under the
 provider's id, and is used only with the open-data provider that served
 it.
 
@@ -690,23 +689,23 @@ pure def stepSavedPlacesAreKeptOnThePhone(before: Maps, via: str, after: Maps, o
   after.saved != before.saved implies (via == "restoreSaved" or kept(out, after.saved))
 ```
 
-### A list this version never wrote takes the earlier Maps client's places once, and keeps them
+### An empty saved list imports stored places once, and keeps them
 
-When the shell finds no list of this version's own, it gives back the
-earlier Maps client's places as [saved places](./places.md) adopt them, and
-the list they make is written at once, so the previous list is never taken
-again. A previous list that cannot be read gives back nothing.
+When the shell finds no saved list of its own, it imports stored places
+as [saved places](./places.md) normalize them, and the list they make is
+written at once, so the stored list is never imported again. An
+unreadable stored list gives back nothing.
 
 ```quint
-pure def canAdoptPrevious(m: Maps, saved: List[S::Saved]): bool =
-  m.saved == List() and m.keepable and S::adopted(saved).length() > 0
+pure def canImportSavedPlaces(m: Maps, saved: List[S::Saved]): bool =
+  m.saved == List() and m.keepable and S::imported(saved).length() > 0
 
-pure def adoptPrevious(m: Maps, saved: List[S::Saved]): Stepped =
-  val taken = S::adopted(saved)
-  { state: { ...m, saved: taken, notice: NoNotice }, out: List(KeepSaved({ saved: taken, change: Adopted })) }
+pure def importSavedPlaces(m: Maps, saved: List[S::Saved]): Stepped =
+  val taken = S::imported(saved)
+  { state: { ...m, saved: taken, notice: NoNotice }, out: List(KeepSaved({ saved: taken, change: Imported })) }
 
-pure def stepThePreviousListIsTakenOnlyByAnUnusedList(before: Maps, via: str, after: Maps): bool =
-  via == "adoptPrevious" implies (before.saved == List() and before.keepable and S::distinctAndNamed(after.saved))
+pure def stepImportedPlacesFillOnlyAnUnusedList(before: Maps, via: str, after: Maps): bool =
+  via == "importSavedPlaces" implies (before.saved == List() and before.keepable and S::distinctAndNamed(after.saved))
 ```
 
 ### A saved list that cannot be read is never written over, and a change is told only once it reads back
@@ -725,7 +724,7 @@ pure def savedUnreadable(m: Maps): Maps = { ...m, keepable: false }
 
 pure def noticeOf(change: Change, ok: bool): SavedNotice =
   if (not(ok)) NotKept
-  else match change { | Added => PlaceSaved | Renamed => PlaceRenamed | Removed => PlaceRemoved | Adopted => NoNotice }
+  else match change { | Added => PlaceSaved | Renamed => PlaceRenamed | Removed => PlaceRemoved | Imported => NoNotice }
 
 pure def canSavedKept(m: Maps, change: Change, ok: bool): bool = m.keepable
 

@@ -42,7 +42,7 @@ effect function chatCloud(additionalOffers = false, planIncludesUsage = false) {
       ...staging.inference,
       models: [...staging.inference.models,
         { id: "wide-chat", provider: "llm", upstreamModel: secondUpstream, vision: true, defaultMaxTokens: 8192 },
-        { id: "legacy-chat", provider: "llm", upstreamModel: upstreamModel, vision: true }],
+        { id: "direct-chat", provider: "llm", upstreamModel: upstreamModel, vision: true }],
     }
     return { ...profile, environments: { ...profile.environments, staging: { ...staging, inference } } }
   }
@@ -311,7 +311,7 @@ describe("WP5 Inference: chat completions", () => {
     if (cache === undefined) return try Effect.die("the cache endpoint was refused")
     const pending: Array<void!{ readonly _tag: string }!Store> = []
     const requestKey = (id: string): HoldKey => ({ service: "MeteredInference", requestId: id, caller: caller.organizationId, part: { tag: "WholeRequest" } })
-    const retired = try cloud.inside(reserve(caller, requestKey("legacy"), 1))
+    const retired = try cloud.inside(reserve(caller, requestKey("direct"), 1))
     try cloud.inside(markDispatched(retired.key))
     try cloud.inside(settle(retired.key, { kind: "known", actual: 0 }))
     try cloud.inside(primeInferenceReplay(cache, caller.organizationId))
@@ -325,7 +325,7 @@ describe("WP5 Inference: chat completions", () => {
     const staleAccess = { ...otherAccess, grant: { ...otherAccess.grant, checkedAt: now - 60_000 } }
     const stale = cachedDispatch(staleAccess, requestKey("one"), quote, now) catch (failure) => failure.refusal.code
     const expired = cachedDispatch(otherAccess, requestKey("one"), quote, otherAccess.grant.expiresAt) catch (failure) => failure.refusal.reason
-    const legacy = try cachedDispatch(access, requestKey("legacy"), 1, now)
+    const direct = try cachedDispatch(access, requestKey("direct"), 1, now)
     const stillCurrent = { ...access, grant: { ...access.grant, checkedAt: now - 59_999 } }
     const first = try cachedDispatch(stillCurrent, requestKey("one"), quote, now)
     const duplicate = try cachedDispatch(otherAccess, requestKey("one"), quote, now)
@@ -334,7 +334,7 @@ describe("WP5 Inference: chat completions", () => {
     const second = try cachedDispatch(otherAccess, requestKey("two"), remaining, now)
     try finishInference(otherAccess, second.key, { kind: "unknown" })
     const before = try usageRows(cloud, caller.organizationId)
-    try check(() => assert.deepStrictEqual([otherLeaseId, stale, expired, legacy.replay, first.replay, duplicate.replay, overspend, second.replay, before],
+    try check(() => assert.deepStrictEqual([otherLeaseId, stale, expired, direct.replay, first.replay, duplicate.replay, overspend, second.replay, before],
       [fundingLeaseId, "ServiceUnavailable", "CredentialExpired", "free", "fresh", "chargeable", "InsufficientCredits", "fresh", [["known", 1, 0]]]))
     for (const delivery of pending.slice(0, 1)) try cloud.inside(delivery)
     try cloud.inside(flushInferenceUsage(cache))
@@ -374,7 +374,7 @@ describe("WP5 Inference: chat completions", () => {
       tool_choice: { type: "function", function: { name: "SEARCH" } },
       top_p: 0.5, stop: "END", seed: 3, frequency_penalty: 0.2, presence_penalty: 0.3, prompt_cache_key: "agent-1"
     }
-    const legacy = try chat({ ...request, ...planning, model: "legacy-chat", max_completion_tokens: 64 })
+    const direct = try chat({ ...request, ...planning, model: "direct-chat", max_completion_tokens: 64 })
     const wide = try chat({ ...unbounded, model: "wide-chat", stream: true })
     const answer = whole.body as { readonly model: string; readonly choices: ReadonlyArray<{ readonly message: { readonly content: string } }> }
     const usage = try settledCount(cloud, "org-owner", 11)
@@ -385,7 +385,7 @@ describe("WP5 Inference: chat completions", () => {
       {
         holdsBeforeAdmission: holdsBeforeAdmission.length,
         unknownModel: status(unknownModel),
-        legacy: legacy.status,
+        direct: direct.status,
         wide: [wide.status, frames(String(wide.body)).at(-1)],
         unfunded: status(unfunded),
         callsBeforeAdmission,
@@ -410,7 +410,7 @@ describe("WP5 Inference: chat completions", () => {
       {
         holdsBeforeAdmission: 0,
         unknownModel: [400, "model_unavailable", undefined],
-        legacy: 200,
+        direct: 200,
         wide: [200, "[DONE]"],
         unfunded: [402, "insufficient_credits", undefined],
         callsBeforeAdmission: 0,

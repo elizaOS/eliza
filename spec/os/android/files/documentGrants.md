@@ -7,9 +7,7 @@ and records the exact persisted grants it took so that it can give each back
 when nothing needs it any more. A saved item's source link also keeps a
 grant alive: the host reports it through its `referenced` callback, here the
 `noteKeeps` set. PDF rendering, text reads, share and open are separate
-effects that call `resolves` first. Source:
-`plugins/plugin-native-media/android/.../SelectedDocuments.java` and
-`SelectedDocumentCalls.java`.
+effects that call `resolves` first.
 
 The shell serializes every event under the registry lock, saves the
 registry (retained selections and taken grants) before it performs any

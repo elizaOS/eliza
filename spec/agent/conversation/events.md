@@ -228,8 +228,7 @@ announced as `system-notice` on the conversation stream. Its text is core
 cause is `capability-disabled`;
 otherwise `runtime-error`. A diagnostic-only report and a quiet code
 (core's internal, self-healing codes) are folded by the shell into `quiet`
-and count nothing. Develop's threshold and window settings are dropped
-(plan D22 keeps this one rule).
+and count nothing.
 
 ```quint
 pure val escalationThreshold = 3

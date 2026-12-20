@@ -93,7 +93,7 @@ export interface TrackedSubject {
 module node {
   import { execFile } from "node:child_process"
   import { randomUUID } from "node:crypto"
-  import { accessSync, constants, existsSync } from "node:fs"
+  import { accessSync, constants, existsSync, statSync } from "node:fs"
   import { mkdtemp, readFile, rm } from "node:fs/promises"
   import { tmpdir } from "node:os"
   import { delimiter, join } from "node:path"
@@ -111,6 +111,7 @@ module node {
       if (dir === "") continue
       const candidate = join(dir, name)
       try {
+        if (!statSync(candidate).isFile()) continue
         accessSync(candidate, constants.X_OK)
         return candidate
       } catch {

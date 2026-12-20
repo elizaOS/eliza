@@ -10,7 +10,9 @@ This specification defines the durable 9-status task state machine, coordinator 
 
 Tasks begin in `TaskOpen` with zero retries and zero verification attempts. Reopening clears the prior coordinator. The first worker to occupy that role in the new generation can submit the corrected work for verification. Only the elected coordinator session may submit a task into `TaskValidating`; contributor receipts never advance the task into validation. Terminal states (`TaskDone`, `TaskFailed`, `TaskArchived`) never resume work directly without an explicit reopen or restart transition.
 
-If the elected coordinator stopped, was cancelled or exited with an error, asking for another worker cannot replace it. The owner inspects the interrupted work, archives the task and reopens it to elect a new coordinator. A completed coordinator can still supply its saved report when a queued wave finishes.
+A new contributor needs the same live coordinator when requested and when a queued request starts. An original contributor can resume a paused wave using its completed coordinator’s saved report in the same generation. If a replacement coordinator is needed, the owner reviews interrupted edits and commits any to keep before asking a new worker to edit those files. [Verification](./verification.md) excludes files already dirty at the new baseline. The owner archives and reopens the task to elect a new coordinator.
+
+Resuming a task paused before election returns it to `TaskOpen` in the same generation. A queue ticket alone cannot elect a coordinator. Resuming an already open task without a coordinator is refused. An archive acknowledged during setup survives even when no worker started.
 
 A task bound to a project keeps that directory across retries and reopening. The shell checks the directory before attaching or dispatching a worker and before taking its coordinator’s evidence. An owner working in a different project starts a separate task. For a native multi-lane change, the coordinator submits the combined work only after all planned lanes finish their turns. Queued workers keep their lane assignments and the original comparison baseline. Cancelling a lane cannot certify the remaining subset.
 
@@ -46,7 +48,7 @@ pure def isTerminalTaskStatus(st: TaskStatus): bool =
 pure def isInFlightTaskStatus(st: TaskStatus): bool =
   st == TaskOpen or st == TaskActive or st == TaskWaitingOnUser or st == TaskBlocked or st == TaskValidating or st == TaskInterrupted
 pure def canActivateTask(t: TaskLifecycle): bool =
-  (t.status == TaskOpen or t.status == TaskWaitingOnUser or t.status == TaskBlocked or t.status == TaskInterrupted) and not(t.archived)
+  (t.status == TaskOpen or t.status == TaskWaitingOnUser or t.status == TaskBlocked or (t.status == TaskInterrupted and t.hasCoordinator)) and not(t.archived)
 pure def activateTask(t: TaskLifecycle): TaskLifecycle =
   { ...t, status: TaskActive, paused: false, hasCoordinator: true }
 pure def canBlockTask(t: TaskLifecycle): bool =
@@ -61,6 +63,12 @@ pure def canPauseTask(t: TaskLifecycle): bool =
   (t.status == TaskOpen or t.status == TaskActive or t.status == TaskWaitingOnUser or t.status == TaskBlocked) and not(t.archived)
 pure def pauseTask(t: TaskLifecycle): TaskLifecycle =
   { ...t, status: TaskInterrupted, paused: true }
+pure def canResumeUnassignedTask(t: TaskLifecycle): bool =
+  t.status == TaskInterrupted and t.paused and not(t.hasCoordinator) and not(t.archived)
+pure def resumeUnassignedTask(t: TaskLifecycle): TaskLifecycle =
+  { ...t, status: TaskOpen, paused: false }
+pure def stepResumeBeforeElectionPreservesAssignment(before: TaskLifecycle, via: str, after: TaskLifecycle): bool =
+  via == "resumeUnassignedTask" implies (after.status == TaskOpen and not(after.paused) and not(after.hasCoordinator) and after.generation == before.generation)
 pure def canReportCompletion(t: TaskLifecycle, role: TaskRole): bool =
   (t.status == TaskActive or t.status == TaskWaitingOnUser or t.status == TaskBlocked) and t.hasCoordinator and role == CoordinatorRole
 pure def reportCompletion(t: TaskLifecycle, role: TaskRole): TaskLifecycle =

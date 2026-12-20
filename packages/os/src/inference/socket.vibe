@@ -22,11 +22,17 @@ module node {
     return op !== "synthesize" && op !== "transcribe"
   }
 
-  function takeIdleConnection(key: string): Socket | undefined {
+  function detachIdleConnection(key: string): Socket | undefined {
     const existing = idleConnections.get(key)
     if (existing === undefined) return undefined
     idleConnections.delete(key)
     existing.removeAllListeners()
+    return existing
+  }
+
+  function takeIdleConnection(key: string): Socket | undefined {
+    const existing = detachIdleConnection(key)
+    if (existing === undefined) return undefined
     if (existing.destroyed || !existing.readable || !existing.writable) {
       existing.destroy()
       return undefined
@@ -40,11 +46,8 @@ module node {
       connection.destroy()
       return
     }
-    const previous = idleConnections.get(key)
-    if (previous !== undefined && previous !== connection) {
-      previous.removeAllListeners()
-      previous.destroy()
-    }
+    const previous = detachIdleConnection(key)
+    if (previous !== connection) previous?.destroy()
     connection.removeAllListeners()
     const evict = () => {
       if (idleConnections.get(key) === connection) idleConnections.delete(key)
@@ -179,15 +182,6 @@ module node {
   }
 
   /** @throws {never} */
-  export function closePooledConnection(socket: string): void {
-    const existing = idleConnections.get(socket)
-    if (existing === undefined) return
-    idleConnections.delete(socket)
-    existing.removeAllListeners()
-    existing.destroy()
-  }
-
-  /** @throws {never} */
   export function floatsToBase64(samples: Float32Array): string {
     const bytes = Buffer.alloc(samples.length * 4)
     samples.forEach((sample, index) => bytes.writeFloatLE(sample, index * 4))
@@ -205,4 +199,4 @@ module node {
   }
 }
 
-export { closePooledConnection, exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from node
+export { exchange, floatsFromBase64, floatsToBase64, HostUnreachable } from node

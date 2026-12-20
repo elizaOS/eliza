@@ -29,6 +29,7 @@ import org.robolectric.annotation.Config;
 public final class StorageCatalogCountTest {
   private static final List<Object> SIZES = new ArrayList<>();
   private static final List<String> SELECTIONS = new ArrayList<>();
+  private static boolean unavailable;
   private static int queryRows;
 
   public static final class Media extends ContentProvider {
@@ -36,6 +37,7 @@ public final class StorageCatalogCountTest {
     @Override public String getType(Uri uri) { return null; }
     @Override public Cursor query(Uri uri, String[] projection, String selection, String[] arguments, String order) {
       SELECTIONS.add(selection);
+      if (unavailable) return null;
       MatrixCursor cursor = new MatrixCursor(projection);
       if (projection.length > 1) {
         for (int i = 0; i < queryRows; i++) cursor.addRow(new Object[] {"Download/", "file" + i + ".txt", "text/plain", 1L, (long) i});
@@ -54,6 +56,7 @@ public final class StorageCatalogCountTest {
   @Before public void provider() {
     SIZES.clear();
     SELECTIONS.clear();
+    unavailable = false;
     queryRows = 0;
     Robolectric.setupContentProvider(Media.class, MediaStore.AUTHORITY);
   }
@@ -73,6 +76,15 @@ public final class StorageCatalogCountTest {
       assertEquals(category, 150L, counted.getLong("bytes"));
     }
     for (String selection : SELECTIONS) assertEquals(true, selection.endsWith(StorageCatalog.VISIBLE));
+  }
+
+  @Test public void anUnavailableMediaProviderIsAnIoFailureNotANameClash() throws Exception {
+    unavailable = true;
+    try {
+      StorageCatalog.count(RuntimeEnvironment.getApplication().getContentResolver(), browser(), "images");
+      org.junit.Assert.fail("count");
+    } catch (java.io.IOException expected) {
+    }
   }
 
   @Test public void anEmptyCategoryCountsNothing() throws Exception {

@@ -1,24 +1,23 @@
-# Npm replacement contract
+# Npm release contract
 
-The target is the existing `@elizaos/core` npm package. The baseline records
-public declarations, data assets and observed consumer imports.
-[Package exports](./packageExports.md) describes the current export map, and
-[consumer contracts](./consumerContracts.md) records retired imports.
+The target is the `@elizaos/core` npm package.
+[Package exports](./packageExports.md) describes the export map, and
+[consumer contracts](./consumerContracts.md) states how consumer imports trace
+to owning rules.
 Release evidence belongs to one immutable candidate containing both
 specification and implementation inputs. The Core root exports `privacyPlugin`
 and its `PrivacyMode` type for the agent launch. The packed consumer check
-imports both alongside the retained public surface.
+imports both alongside the public surface.
 
-## Story: Install the replacement through existing npm entry points
+## Story: Install the package through its declared npm entry points
 
 > As a package consumer, I want to install a packed ESM package whose
 > declarations, exports and runtime behavior satisfy the recorded
-> compatibility contract, so that my retained imports still work and I know
-> which imports to change or remove when I upgrade.
+> contract, so that my imports work reliably from npm.
 
-The public facade adapts Effect to the established Promise interfaces.
-The `@elizaos/core` root is the only code entry and retains the browser-safe
-surface. Core JSON assets retain their declared entries. Node hosts import
+The public facade adapts Effect to Promise interfaces.
+The `@elizaos/core` root is the only code entry and serves the browser-safe
+surface. Core JSON assets keep their declared entries. Node hosts import
 host-only adapters from `@elizaos/core-node`.
 
 ### Every release check names the candidate it actually examined

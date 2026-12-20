@@ -137,7 +137,7 @@ const expectedScratch = {
   ],
   interruptions: [scratchFailure("write", undefined, "Downloading", 0), scratchFailure("fsync", undefined, "Verified", 1)],
   crashes: [crashedScratch, crashedScratch],
-  legacyPartials: 2,
+  untrackedPartials: 2,
   publish: { said: "published", slot: ["owner"], bytes: 65536 },
   refusals: [
     { said: "refused", entries: { "payload.partial": SCRATCH_KEPT } },

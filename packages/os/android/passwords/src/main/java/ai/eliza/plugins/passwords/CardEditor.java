@@ -1,6 +1,5 @@
 package ai.eliza.plugins.passwords;
 
-import ai.eliza.plugins.securestore.nativeonly.NativeDeadlineTimer;
 import ai.eliza.plugins.securestore.nativeonly.PaymentCardVaultStore;
 import ai.eliza.plugins.securestore.nativeonly.PasswordVaultStore;
 import android.app.Activity;
@@ -18,6 +17,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.appcompat.widget.AppCompatEditText;
 import java.io.IOException;
+import java.util.function.BooleanSupplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -36,30 +36,35 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
   private final AlertDialog dialog;
   private final EditText label, cardNumber, cardholderName, expiryMonth, expiryYear, cvv, billingZip, billingAddress;
   private final TextView keepHint, error;
-  private final NativeDeadlineTimer deadline = new NativeDeadlineTimer();
+  private final Object ownerMonitor;
+  private final BooleanSupplier stillCurrent;
+  private PasswordVaultAccess.LockSubscription lockWatch;
   private final Result result;
   private final String entryId;
   private final PasswordSurfaces.Hold surface;
   private long revision;
   private boolean finished, stale;
 
-  static void open(Activity activity, PasswordVaultAccess access, long ticket, PasswordEditorPolicy.Request request, Result result) throws Exception {
+  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
+  static void open(Activity activity, PasswordVaultAccess access, long ticket, PasswordEditorPolicy.Request request,
+      Object ownerMonitor, BooleanSupplier stillCurrent, Result result) throws Exception {
     if (current != null) throw new Busy();
-    if (activity.isFinishing() || activity.isDestroyed() || !access.unlocked(ticket)) throw new PasswordVaultAccess.Locked();
-    JSONObject entry = null;
+    if (activity.isFinishing() || activity.isDestroyed()) throw new PasswordVaultAccess.Locked();
+    JSONObject entry = access.useEditorCards(ticket, ownerMonitor, stillCurrent,
+      store -> request.editing() ? find(store, request.entryId) : null);
     if (request.editing()) {
-      entry = access.useCards(ticket, store -> find(store, request.entryId));
       if (entry == null) throw new IOException("Card no longer exists");
       if (entry.optLong("revision", 0) != request.expectedRevision) throw new PasswordVaultStore.RevisionConflict();
     }
-    CardEditor editor = new CardEditor(activity, access, ticket, request.entryId, result);
+    CardEditor editor = new CardEditor(activity, access, ticket, request.entryId, ownerMonitor, stillCurrent, result);
     SecretSurfaces.dismiss();
     current = editor;
     activity.registerActivityLifecycleCallbacks(editor);
     try {
+      editor.lockWatch = access.onLocked(ticket, editor::cancel);
+      if (editor.finished) return;
       if (entry != null) editor.show(entry);
       editor.dialog.show();
-      if (!access.deviceUnlockedCustody()) editor.deadline.watch(() -> access.unlocked(ticket) ? access.remainingMillis() : 0, editor::cancel);
     } catch (Exception failure) { editor.clear(); throw failure; }
   }
 
@@ -69,10 +74,13 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
     return null;
   }
 
-  private CardEditor(Activity activity, PasswordVaultAccess access, long ticket, String entryId, Result result) {
+  private CardEditor(Activity activity, PasswordVaultAccess access, long ticket, String entryId,
+      Object ownerMonitor, BooleanSupplier stillCurrent, Result result) {
     this.owner = activity;
     this.access = access;
     this.ticket = ticket;
+    this.ownerMonitor = ownerMonitor;
+    this.stillCurrent = stillCurrent;
     this.entryId = entryId;
     this.result = result;
     LinearLayout fields = new LinearLayout(activity) {
@@ -139,44 +147,46 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
     if (finished) return;
     if (stale) { reload(); return; }
     try {
-      String numberDraft = cardNumber.getText().toString().trim();
-      if (entryId == null && numberDraft.isEmpty()) { error.setText(R.string.eliza_passwords_card_editor_invalid); return; }
-      int month = Integer.parseInt(expiryMonth.getText().toString().trim());
-      int year = Integer.parseInt(expiryYear.getText().toString().trim());
-      String cvvDraft = cvv.getText().toString().trim();
-      String addressDraft = billingAddress.getText().toString().trim();
-      PaymentCardVaultStore.CardInput input = new PaymentCardVaultStore.CardInput(
-        label.getText().toString(),
-        numberDraft.isEmpty() ? null : numberDraft,
-        cardholderName.getText().toString(),
-        month,
-        year,
-        billingZip.getText().toString(),
-        cvvDraft.isEmpty() ? null : cvvDraft,
-        null,
-        addressDraft.isEmpty() ? null : addressDraft,
-        null, null, null, null, null, null, null);
-      JSONObject saved = access.useCards(ticket, store -> store.commitCard(entryId, revision, input));
+      JSONObject saved = access.useEditorCards(ticket, ownerMonitor, stillCurrent, store -> {
+        String numberDraft = cardNumber.getText().toString().trim();
+        if (entryId == null && numberDraft.isEmpty()) throw new IllegalArgumentException();
+        int month = Integer.parseInt(expiryMonth.getText().toString().trim());
+        int year = Integer.parseInt(expiryYear.getText().toString().trim());
+        String cvvDraft = cvv.getText().toString().trim();
+        String addressDraft = billingAddress.getText().toString().trim();
+        PaymentCardVaultStore.CardInput input = new PaymentCardVaultStore.CardInput(
+          label.getText().toString(),
+          numberDraft.isEmpty() ? null : numberDraft,
+          cardholderName.getText().toString(),
+          month,
+          year,
+          billingZip.getText().toString(),
+          cvvDraft.isEmpty() ? null : cvvDraft,
+          null,
+          addressDraft.isEmpty() ? null : addressDraft,
+          null, null, null, null, null, null, null);
+        return store.commitCard(entryId, revision, input);
+      });
       finish(saved.getString("id"), saved.getLong("revision"));
     } catch (PasswordVaultStore.RevisionConflict conflict) {
       if (entryId == null) { error.setText(R.string.eliza_passwords_editor_changed_retry); return; }
       stale = true;
       error.setText(R.string.eliza_passwords_card_editor_changed);
       dialog.getButton(AlertDialog.BUTTON_POSITIVE).setText(R.string.eliza_passwords_editor_reload);
-    } catch (PasswordVaultAccess.Locked locked) { cancel(); }
+    } catch (PasswordVaultAccess.Locked | PasswordVaultAccess.NotAdmitted | PasswordVaultAccess.KeyInvalidated locked) { cancel(); }
     catch (Exception failure) { error.setText(R.string.eliza_passwords_card_editor_invalid); }
   }
 
   private void reload() {
     Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
     try {
-      JSONObject entry = access.useCards(ticket, store -> find(store, entryId));
+      JSONObject entry = access.useEditorCards(ticket, ownerMonitor, stillCurrent, store -> find(store, entryId));
       if (entry == null) { error.setText(R.string.eliza_passwords_card_editor_gone); save.setVisibility(View.GONE); return; }
       show(entry);
       stale = false;
       error.setText("");
       save.setText(R.string.eliza_passwords_save);
-    } catch (PasswordVaultAccess.Locked locked) { cancel(); }
+    } catch (PasswordVaultAccess.Locked | PasswordVaultAccess.NotAdmitted | PasswordVaultAccess.KeyInvalidated locked) { cancel(); }
     catch (Exception failure) { error.setText(R.string.eliza_passwords_card_editor_invalid); }
   }
 
@@ -221,7 +231,7 @@ final class CardEditor implements Application.ActivityLifecycleCallbacks {
   private boolean clear() {
     if (finished) return false;
     finished = true;
-    deadline.cancel();
+    if (lockWatch != null) lockWatch.close();
     owner.unregisterActivityLifecycleCallbacks(this);
     if (current == this) current = null;
     label.setText(""); cardNumber.setText(""); cardholderName.setText("");

@@ -13,7 +13,7 @@ import { s256 } from "../shared/credential-crypto.vibe"
 import { newId, sameText, seal, secretText, tokenDigest, unseal } from "../shared/sealing.vibe"
 import { Store, toInt, toText, type Row, type Tx } from "../store/connection.vibe"
 import { type Columns } from "../store/rows.vibe"
-import { cancelLegacySuccessor, currentGrant, decodeGrant, endKey, fileCarried, inspectKey, isFlatGrant, keyExpiresAt, phaseColumn, stepGrant, supersedeGrant } from "./grants.vibe"
+import { cancelUnleasedSuccessor, currentGrant, decodeGrant, endKey, fileCarried, inspectKey, isDirectTokenGrant, keyExpiresAt, phaseColumn, stepGrant, supersedeGrant } from "./grants.vibe"
 import { activateLease, admitLeaseRefresh, bearerToken, endLease, endLeasesOf, leaseRefreshExpiresIn, leaseRefreshPattern, leaseRefusedOr, moveLease, offerLease, type LeaseRefresh } from "../identity/sessions.vibe"
 import { admitClient, parseReturn, readRegistry, servedEnvironment } from "./registry.vibe"
 
@@ -187,7 +187,7 @@ effect function grantBy(tx: Tx, column: "code_digest" | "credential_id" | "key",
 }
 
 effect function current(row: Row, now: number) {
-  if (isFlatGrant(row.state)) throw refused("CredentialProofInvalid")
+  if (isDirectTokenGrant(row.state)) throw refused("CredentialProofInvalid")
   const grant = decodeGrant(row.state) catch effect () => { throw refused("ServiceUnavailable", "NoReason", now + 5000) }
   if (row.status !== "active") throw refused("AuthenticationRequired", "CredentialRevoked")
   return try currentGrant(grant, now)
@@ -357,7 +357,7 @@ effect function ack(context: RouteContext) {
   return json(acknowledged.answer)
 }
 
-effect function endLegacyRenewals(tx: Tx, root: Row, named: string, now: number) {
+effect function endUnleasedRenewals(tx: Tx, root: Row, named: string, now: number) {
   const chain = try tx.query(`
     WITH RECURSIVE descendants(key) AS (
       SELECT key FROM device_grants WHERE renewed_from = $1 AND sign_in_at IS NOT NULL
@@ -379,7 +379,7 @@ effect function endLegacyRenewals(tx: Tx, root: Row, named: string, now: number)
     const pending = successor.phase === "code_issued" || successor.phase === "exchanged"
     if (keepChain && (!pending || successor.renewed_from !== root.key)) continue
     if (pending) {
-      fileCarried((try cancelLegacySuccessor(tx, toText(successor.key) ?? "")).out, ["EraseSealedCopy"])
+      fileCarried((try cancelUnleasedSuccessor(tx, toText(successor.key) ?? "")).out, ["EraseSealedCopy"])
     } else {
       const revoked = try endKey(tx, successor, now)
       if (revoked.ended !== undefined) {
@@ -405,7 +405,7 @@ effect function selfRevoke(context: RouteContext) {
     if (revoked.reason !== "NoReason") throw refused("AuthenticationRequired", revoked.reason)
     try endLease(tx, caller.grantKey, now)
     if (revoked.ended !== undefined) fileCarried(revoked.ended, ["EndLease"])
-    try endLegacyRenewals(tx, row, named ?? "", now)
+    try endUnleasedRenewals(tx, row, named ?? "", now)
   })
   return HttpServerResponse.empty({ status: 204, headers: { "cache-control": "no-store" } })
 }

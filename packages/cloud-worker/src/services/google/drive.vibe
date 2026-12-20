@@ -1,5 +1,8 @@
 // spec/cloud/services/google/drive.md, "Story: Authorize Drive access through the owner's Google connection"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"; spec/cloud/services/google/drive.md, "Story: Upload files reliably via multipart or 256 KiB-aligned resumable chunks"; spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection"; spec/cloud/services/google/drive.md, "Story: Manage Trash, Sharing and Rate Limits without accidental loss or abuse"
 import {
+  Schemas,
+  knownDriveLink,
+  matchesDriveLink,
   mebibyte,
   rangeChunkMaxBytes,
   resumableChunkMax,
@@ -83,6 +86,7 @@ const revisionFields = "id,mimeType,modifiedTime,keepForever,published,size,orig
 const grantBodyFields = {
   grantId: Schema.optionalKey(Schema.String),
   expectedAccountId: Schema.optionalKey(Schema.String),
+  expectedLinkedAt: Schema.optionalKey(Schema.String),
   side: Schema.optionalKey(Schema.Literal("owner"))
 }
 
@@ -242,7 +246,7 @@ const sheetBatchUpdateBody = Schema.Struct({
 const sealedSessionSchema = Schema.fromJsonString(Schema.Struct({
   sessionUri: Schema.String,
   totalBytes: Schema.Int,
-  grantId: Schema.String,
+  link: Schemas.DriveLink,
   userId: Schema.String,
   organizationId: Schema.String,
   mimeType: Schema.String,
@@ -295,7 +299,7 @@ function parseContentRangeTotal(contentRange: string | undefined, fallback: numb
 effect function resolveGrant(
   context: RouteContext,
   capability: "google.drive.read" | "google.drive.write",
-  source?: { readonly grantId?: string; readonly expectedAccountId?: string; readonly side?: string | null }
+  source?: { readonly grantId?: string; readonly expectedAccountId?: string; readonly expectedLinkedAt?: string; readonly side?: string | null }
 ) {
   const caller = ownerOf(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired", "CredentialUnknown")
@@ -303,8 +307,16 @@ effect function resolveGrant(
   try checkSide(side)
   const grantId = source !== undefined ? source.grantId?.trim() || undefined : queryString(context.query, "grantId")
   const expectedAccountId = source !== undefined ? source.expectedAccountId?.trim() || undefined : queryString(context.query, "expectedAccountId")
+  if (context.query.has("expectedLinkedAt") && (source !== undefined ||
+    ["grantId", "expectedAccountId", "expectedLinkedAt"].some((key) => context.query.getAll(key).length > 1))) throw refused("InvalidRequest")
+  const expectedLinkedAt = source !== undefined ? source.expectedLinkedAt : context.query.get("expectedLinkedAt") ?? undefined
   const grant = try useGrant(caller, grantId, capability, expectedAccountId)
-  return { caller, grant }
+  const date = new Date(grant.linkedAt ?? Number.NaN)
+  const link = { grantId: grant.connectionId, subject: grant.subject, linkedAt: Number.isFinite(date.getTime()) ? date.toISOString() : "" }
+  if (expectedLinkedAt !== undefined && !matchesDriveLink({
+    grantId: grantId ?? "", subject: expectedAccountId ?? "", linkedAt: expectedLinkedAt
+  }, link)) throw refused("AccessDenied", "GoogleAccountChanged")
+  return { caller, grant, link }
 }
 
 effect function aboutRoute(context: RouteContext) {
@@ -539,7 +551,8 @@ effect function startUploadSessionRoute(context: RouteContext) {
   try assertResumableUploadSize(body.totalBytes)
   const targetFileId = body.fileId === undefined ? undefined : try assertDriveId(body.fileId)
   const parents = body.parents === undefined ? undefined : try Effect.forEach(body.parents, (id) => assertParentId(id))
-  const { caller, grant } = try resolveGrant(context, "google.drive.write", body)
+  const { caller, grant, link } = try resolveGrant(context, "google.drive.write", body)
+  if (!knownDriveLink(link)) throw refused("GoogleReauthRequired")
   const metadata = targetFileId !== undefined
     ? { name: body.name, mimeType, ...(body.description === undefined ? {} : { description: body.description }) }
     : { name: body.name, mimeType, ...(parents === undefined ? {} : { parents }), ...(body.description === undefined ? {} : { description: body.description }) }
@@ -551,7 +564,7 @@ effect function startUploadSessionRoute(context: RouteContext) {
   const sessionToken = seal("provider-secret", JSON.stringify({
     sessionUri,
     totalBytes: body.totalBytes,
-    grantId: grant.connectionId,
+    link,
     userId: caller.userId,
     organizationId: caller.organizationId,
     mimeType,
@@ -567,10 +580,10 @@ effect function startUploadSessionRoute(context: RouteContext) {
 
 effect function uploadChunkRoute(context: RouteContext) {
   const body = try jsonBody(context, uploadChunkBody)
-  const { caller, grant } = try resolveGrant(context, "google.drive.write", body)
+  const { caller, grant, link } = try resolveGrant(context, "google.drive.write", body)
   const opened = unseal("provider-secret", body.sessionToken) catch effect () => { throw refused("InvalidRequest") }
   const session = Option.getOrUndefined(Schema.decodeUnknownOption(sealedSessionSchema)(opened))
-  if (session === undefined || session.userId !== caller.userId || session.organizationId !== caller.organizationId || session.grantId !== grant.connectionId) {
+  if (session === undefined || session.userId !== caller.userId || session.organizationId !== caller.organizationId || !matchesDriveLink(session.link, link)) {
     throw refused("AccessDenied")
   }
   if (session.expiresAt <= context.now) throw refused("SessionClosed")

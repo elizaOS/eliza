@@ -2,7 +2,7 @@
 import { cpSync, existsSync, readdirSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Duration, Effect } from "effect";
 import { chromium, type Page } from "playwright";
@@ -45,7 +45,7 @@ function verdictOf(data: unknown) {
 function scratchConsole(): string {
   mkdirSync(join(consoleRoot, ".cache"), { recursive: true });
   const scratch = mkdtempSync(join(consoleRoot, ".cache", "console-"));
-  for (const entry of ["index.html", "vite.config.ts", "src", "gen"]) cpSync(join(consoleRoot, entry), join(scratch, entry), { recursive: true });
+  for (const entry of ["package.json", "index.html", "vite.config.ts", "src", "gen"]) cpSync(join(consoleRoot, entry), join(scratch, entry), { recursive: true });
   const tsconfig = JSON.parse(readFileSync(join(consoleRoot, "tsconfig.json"), "utf8")) as Record<string, unknown>;
   writeFileSync(join(scratch, "tsconfig.json"), JSON.stringify({ ...tsconfig, extends: join(consoleRoot, "../../tsconfig.base.json") }));
   for (const entry of ["package.json", "tokens.json", "generated"]) cpSync(join(consoleRoot, "../../packages/design-system", entry), join(scratch, "packages/design-system", entry), { recursive: true });
@@ -159,6 +159,10 @@ it("A saved plugin swaps inside the running agent, keeping its conversations, an
       call(port, `/@fs${join(directory, "state", readdirSync(join(directory, "state"), { recursive: true, withFileTypes: true }).find((entry) => entry.isFile())?.name ?? "")}`, session),
     ]);
 
+    expect(resolve(server.config.cacheDir)).toBe(join(scratch, "node_modules", ".vite"));
+    const other = join(scratch, ".cache", "console-peer");
+    mkdirSync(other, { recursive: true });
+    for (const entry of ["index.html", "tsconfig.json"]) cpSync(join(scratch, entry), join(other, entry));
     writeFileSync(join(scratch, "src/Console.tsx"), readFileSync(join(scratch, "src/Console.tsx"), "utf8").replace("`Epoch ${link.epoch}`", "`Agent epoch ${link.epoch}`"));
     await page.getByRole("heading", { level: 1, name: "Agent epoch 1" }).waitFor();
     const afterComponent = await kept();
@@ -283,22 +287,31 @@ it(`Fresh and returning console tabs show all five failed boots and the stopped 
   }
 }, 180_000);
 
-it("Closing the console still removes the agent directory when its agent ignores SIGTERM (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/console/index.md, \"Restarting leads to Serving or Down\")", async () => {
+it("Closing the console and restarting an agent stop replies even if it ignores SIGTERM (spec/console/index.md, \"Story: See each saved change reach my running agent\"; spec/console/index.md, \"Restarting leads to Serving or Down\")", async () => {
   const scratch = scratchConsole();
+  const restarting = join(scratch, "restarting");
   const ready = join(scratch, "runner-ready");
   const marker = join(scratch, "marker.txt");
+  const lateReply = join(scratch, "late-reply");
   writeFileSync(join(scratch, "src/dev/runner.vibe"), 'import "./shutdown-fixture.ts"\n');
-  writeFileSync(join(scratch, "src/dev/shutdown-fixture.ts"), `import { writeFileSync } from "node:fs"
+  writeFileSync(join(scratch, "src/dev/shutdown-fixture.ts"), `import { existsSync, writeFileSync } from "node:fs"
 import { Duration, Effect } from "effect"
 process.on("SIGTERM", () => {
+  process.send?.({ kind: "invoke", id: "closing", payload: { type: "custom", event: "vite:invoke", data: { name: "getBuiltins", data: [] } } })
   void Effect.runPromise(Effect.sleep(Duration.seconds(15))).then(() => {
     writeFileSync(${JSON.stringify(marker)}, "")
     process.exit(0)
   })
 })
-process.on("message", () => {})
+process.on("message", (message: { kind: string }) => {
+  if (message.kind === "invoked") writeFileSync(${JSON.stringify(lateReply)}, "")
+})
 process.stdin.resume()
-writeFileSync(${JSON.stringify(ready)}, "")
+if (existsSync(${JSON.stringify(restarting)})) writeFileSync(${JSON.stringify(ready)}, "")
+else {
+  writeFileSync(${JSON.stringify(restarting)}, "")
+  process.send?.({ kind: "restart", cause: "AdapterChanged" })
+}
 `);
   const port = await freePort();
   const { server, directory } = await serveConsole({ root: pathToFileURL(`${scratch}/`), launch: pathToFileURL(join(scratch, "launch.json")), port });
@@ -310,6 +323,7 @@ writeFileSync(${JSON.stringify(ready)}, "")
     await Effect.runPromise(Effect.timeout(Effect.promise(() => closing), Duration.seconds(60)));
     expect(existsSync(directory)).toBe(false);
     expect(existsSync(marker)).toBe(false);
+    expect(existsSync(lateReply)).toBe(false);
   } finally {
     const closing = shutdown ?? server.close();
     await Effect.runPromise(Effect.timeoutOption(Effect.promise(() => closing.catch(() => undefined)), Duration.seconds(65)));

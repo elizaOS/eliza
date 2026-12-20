@@ -48,11 +48,11 @@ final class ReminderStore {
  static final class StorageFull extends IllegalArgumentException { StorageFull() { super("Reminder storage is full. Complete or cancel an existing reminder before adding another."); } }
  void channel(Context context) {
   NotificationManager manager = context.getSystemService(NotificationManager.class);
-  NotificationChannel legacy = new NotificationChannel(CHANNEL, configuration.channelName, NotificationManager.IMPORTANCE_DEFAULT);
-  legacy.setDescription(configuration.channelDescription);
-  legacy.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+  NotificationChannel base = new NotificationChannel(CHANNEL, configuration.channelName, NotificationManager.IMPORTANCE_DEFAULT);
+  base.setDescription(configuration.channelDescription);
+  base.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
   NotificationChannel existing = manager.getNotificationChannel(CHANNEL);
-  manager.createNotificationChannel(legacy);
+  manager.createNotificationChannel(base);
   if (manager.getNotificationChannel(DUE_CHANNEL) != null) return;
   // Channel importance is fixed at creation, so due reminders move to a separate
   // high-importance channel. Keep explicit importance choices and private previews.
@@ -78,7 +78,7 @@ final class ReminderStore {
   return PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
  }
  static boolean noAlert(JSONObject record){return record!=null&&record.has("alertMinutes")&&record.isNull("alertMinutes");}
- /** Explicit timing is opt-in; legacy calls/receipts retain their original shape. */
+ /** Explicit timing is opt-in; calls without it keep the simple shape. */
  static JSONObject explicitTiming(JSONObject input,long at,JSONObject recurrence)throws JSONException {
   boolean due=input.has("dueAt"),alert=input.has("alertMinutes");
   if(!due&&!alert)return null;
@@ -170,12 +170,12 @@ final class ReminderStore {
  synchronized JSONObject read(Context context, String id) throws JSONException {
   String value = prefs(context).getString(id, null); if(value==null)return null;
   JSONObject row=new JSONObject(value);
-  // Old one-off records had no revision. Derive a stable identity without changing
-  // their ID or deadline; a genuine old alarm is still accepted until mutation.
+  // One-off records without a revision derive a stable identity without changing
+  // their ID or deadline; an untagged alarm is accepted until mutation.
   if(!row.has("occurrenceId")&&!row.has("recurrence")){
    String seed=id+":"+row.optLong("createdAt")+":"+row.getLong("at");
-   row.put("occurrenceId","legacy_"+UUID.nameUUIDFromBytes(seed.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
-    .put("dueAt",row.getLong("at")).put("legacyAlarm",true);
+   row.put("occurrenceId","derived_"+UUID.nameUUIDFromBytes(seed.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+    .put("dueAt",row.getLong("at")).put("untaggedAlarm",true);
    if(!row.has("history"))row.put("history",new JSONArray());
   }
   return row;
@@ -316,7 +316,7 @@ final class ReminderStore {
    JSONObject value = read(context, id);
    if (value == null || deletionSuspended(value) || noAlert(value) || (!"scheduled".equals(value.optString("status")) && !"scheduling-failed".equals(value.optString("status")))) return;
    if(value.has("occurrenceId")&&!value.getString("occurrenceId").equals(occurrence)){
-    if(occurrence!=null||!value.optBoolean("legacyAlarm"))return;
+    if(occurrence!=null||!value.optBoolean("untaggedAlarm"))return;
    }
    occurrence=value.optString("occurrenceId",null);
    long at = value.getLong("at");
@@ -401,7 +401,7 @@ final class ReminderStore {
    JSONArray previous=value.optJSONArray("history"),history=new JSONArray();
    if(previous!=null)for(int i=Math.max(0,previous.length()-31);i<previous.length();i++)history.put(previous.get(i));
    history.put(new JSONObject().put("occurrenceId",occurrence).put("dueAt",value.getLong("dueAt")).put("completedAt",now).put("skippedDates",0));
-   value.put("history",history).put("status","completed").put("completedAt",now);value.remove("legacyAlarm");
+   value.put("history",history).put("status","completed").put("completedAt",now);value.remove("untaggedAlarm");
    if(!prefs(context).edit().putString(id,value.toString()).commit())throw new IllegalStateException("Reminder action could not be saved");
    cancelAlarm(context,id,occurrence);
    cancelAlarm(context,id,null);
@@ -426,7 +426,7 @@ final class ReminderStore {
    rule.put("date",day.toString());value.put("history",history).put("occurrenceId",value.getString("revision")+"_"+day).put("dueAt",at+rule.getInt("leadMinutes")*60000L).put("at",at);
    value.remove("snoozedAt");value.remove("postedAt");
   }else value.put("at",now+600000L).put("snoozedAt",now);
-  value.remove("legacyAlarm");
+  value.remove("untaggedAlarm");
   value.put("status",noAlert(value)?"pending":allowed(context)?"scheduled":"permission-denied");
   if(!prefs(context).edit().putString(id,value.toString()).commit())throw new IllegalStateException("Reminder action could not be saved");
   cancelAlarm(context,id,occurrence);cancelAlarm(context,id,null);cancelNotification(context,id);
@@ -510,7 +510,7 @@ final class ReminderStore {
  /**
   * The oldest terminal receipts to retire so one more fits under {@link #MAX_OPERATIONS}.
   * Effects-pending and effects-uncertain receipts, and receipts bound to a deletion row (retired
-  * with that row), are never retired. Receipts order by {@code seq}; legacy ones without it are
+  * with that row), are never retired. Receipts order by {@code seq}; ones without it are
   * oldest, in stored order. Throws {@link OperationsFull} when too few can be retired.
   */
  private static ArrayList<String> retiringReceipts(JSONObject receipts,JSONObject deletions)throws JSONException{

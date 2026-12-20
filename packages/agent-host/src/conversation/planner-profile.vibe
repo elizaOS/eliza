@@ -7,7 +7,7 @@ import {
 import { withoutCodingTokens } from "../models/chat.vibe"
 import { admitsLiveScope } from "../../gen/agent__conversation__planning.ts"
 import { readTurnContext, type TurnContext } from "@elizaos/agent"
-import { availableNow, negotiatedPart, offeredForms, registeredFamilies } from "../device-actions/proposal/registry.vibe"
+import { availableNow, negotiatedPart, offeredForms, registeredFamilies, type DeviceProposalFamily, type DeviceTurn, type ProposalForm } from "../device-actions/proposal/registry.vibe"
 import { deviceTurnFor } from "../device-actions/proposal/turn.vibe"
 
 export const TOOL_SEARCH_NAME = "tool_search"
@@ -48,6 +48,8 @@ export interface PlannerProfile {
   readonly appGuideSections?: readonly AppGuideSection[]
   readonly liveContextScopes?: readonly LiveContextScope[]
   readonly decisionRouting?: DecisionRoutingConfig
+  readonly useHostCues?: boolean
+  readonly streamCleanRepliesImmediately?: boolean
 }
 
 interface MutableProfile {
@@ -56,6 +58,8 @@ interface MutableProfile {
   appGuideSections: AppGuideSection[]
   liveContextScopes: Map<string, LiveContextScope>
   decisionRouting?: DecisionRoutingConfig
+  useHostCues?: boolean
+  streamCleanRepliesImmediately?: boolean
 }
 
 const profiles = new WeakMap<IAgentRuntime, MutableProfile>()
@@ -90,6 +94,12 @@ export function configurePlannerProfile(runtime: IAgentRuntime, profile: Planner
   if (profile.decisionRouting !== undefined) {
     current.decisionRouting = { ...current.decisionRouting, ...profile.decisionRouting }
   }
+  if (profile.useHostCues !== undefined) {
+    current.useHostCues = profile.useHostCues
+  }
+  if (profile.streamCleanRepliesImmediately !== undefined) {
+    current.streamCleanRepliesImmediately = profile.streamCleanRepliesImmediately
+  }
 }
 
 export function registerAppGuideSections(runtime: IAgentRuntime, sections: readonly AppGuideSection[]): void {
@@ -113,6 +123,8 @@ export function plannerProfileOf(runtime: IAgentRuntime): PlannerProfile {
     ...(stored === undefined || stored.appGuideSections.length === 0 ? {} : { appGuideSections: stored.appGuideSections }),
     ...(stored === undefined || stored.liveContextScopes.size === 0 ? {} : { liveContextScopes: [...stored.liveContextScopes.values()] }),
     ...(stored?.decisionRouting === undefined ? {} : { decisionRouting: stored.decisionRouting }),
+    ...(stored?.useHostCues === undefined ? {} : { useHostCues: stored.useHostCues }),
+    ...(stored?.streamCleanRepliesImmediately === undefined ? {} : { streamCleanRepliesImmediately: stored.streamCleanRepliesImmediately }),
   }
 }
 
@@ -140,13 +152,13 @@ const toolSearchTool: ToolDefinition = {
 
 export const runActionTool: ToolDefinition = {
   name: RUN_ACTION_NAME,
-  description: "Execute a deferred registered action or rare device operation discovered via tool_search. Enforces strict JSON-Schema validation, caller RBAC, and audience safety checks.",
+  description: "Execute a deferred registered action or rare device operation discovered via [retrieved_tools] or tool_search. Enforces strict JSON-Schema validation, caller RBAC, and audience safety checks.",
   parameters: {
     type: "object",
     additionalProperties: false,
     properties: {
       action: { type: "string", minLength: 1, description: "Exact registered action name or registered device operation type." },
-      args: { type: "object", description: "Arguments matching the action's or device operation's schema returned by tool_search." },
+      args: { type: "object", description: "Arguments matching the action's or device operation's schema. Pass every inner parameter (including nested action or op fields) inside args." },
     },
     required: ["action", "args"],
   },
@@ -345,24 +357,6 @@ function scoreTermList(
   return score
 }
 
-function scoreText(
-  terms: { readonly primary: readonly string[]; readonly expanded: readonly string[] },
-  title: string,
-  body: string,
-  keywords: readonly string[] = [],
-): number {
-  if (terms.primary.length === 0) return 0
-  const titleTokens = new Set(tokenize(title))
-  const keywordTokens = new Set(keywords.flatMap(tokenize).filter((token) => !SEARCH_STOPWORDS.has(token)))
-  const bodyTokens = tokenize(body).filter((token) => !SEARCH_STOPWORDS.has(token))
-  const bodyCounts = new Map<string, number>()
-  for (const token of bodyTokens) bodyCounts.set(token, (bodyCounts.get(token) ?? 0) + 1)
-  const bodyUnique = [...bodyCounts.keys()]
-  const dl = Math.max(bodyTokens.length, 1)
-  return scoreTermList(terms.primary, 1, titleTokens, keywordTokens, bodyCounts, bodyUnique, dl)
-    + scoreTermList(terms.expanded, 0.75, titleTokens, keywordTokens, bodyCounts, bodyUnique, dl)
-}
-
 function opTypeOfSchema(schema: { readonly properties?: Record<string, unknown> }): string | undefined {
   const properties = schema.properties as Record<string, { const?: unknown; enum?: readonly unknown[] }> | undefined
   const typeField = properties?.type
@@ -458,6 +452,186 @@ export interface ToolSearchCandidate {
   readonly entry: Record<string, unknown>
 }
 
+interface IndexedSearchDocument {
+  readonly titleTokens: ReadonlySet<string>
+  readonly keywordTokens: ReadonlySet<string>
+  readonly bodyCounts: ReadonlyMap<string, number>
+  readonly bodyUnique: readonly string[]
+  readonly dl: number
+}
+
+function indexSearchDocument(title: string, body: string, keywords: readonly string[] = []): IndexedSearchDocument {
+  const titleTokens = new Set(tokenize(title))
+  const keywordTokens = new Set(keywords.flatMap(tokenize).filter((token) => !SEARCH_STOPWORDS.has(token)))
+  const bodyTokens = tokenize(body).filter((token) => !SEARCH_STOPWORDS.has(token))
+  const bodyCounts = new Map<string, number>()
+  for (const token of bodyTokens) bodyCounts.set(token, (bodyCounts.get(token) ?? 0) + 1)
+  return {
+    titleTokens,
+    keywordTokens,
+    bodyCounts,
+    bodyUnique: [...bodyCounts.keys()],
+    dl: Math.max(bodyTokens.length, 1),
+  }
+}
+
+function scoreIndexed(
+  terms: { readonly primary: readonly string[]; readonly expanded: readonly string[] },
+  doc: IndexedSearchDocument,
+): number {
+  if (terms.primary.length === 0) return 0
+  return scoreTermList(terms.primary, 1, doc.titleTokens, doc.keywordTokens, doc.bodyCounts, doc.bodyUnique, doc.dl)
+    + scoreTermList(terms.expanded, 0.75, doc.titleTokens, doc.keywordTokens, doc.bodyCounts, doc.bodyUnique, doc.dl)
+}
+
+interface IndexedActionEntry {
+  readonly action: Action
+  readonly description: string
+  readonly parameters: NonNullable<ToolDefinition["parameters"]>
+  readonly summary: string
+  readonly nameTokens: ReadonlySet<string>
+  readonly doc: IndexedSearchDocument
+}
+
+interface IndexedDeviceOpEntry {
+  readonly form: ProposalForm
+  readonly opType: string
+  readonly familyName: string
+  readonly guideText: string
+  readonly summary: string
+  readonly opAndFamilyTokens: ReadonlySet<string>
+  readonly doc: IndexedSearchDocument
+}
+
+interface IndexedGuideEntry {
+  readonly section: AppGuideSection
+  readonly summary: string
+  readonly doc: IndexedSearchDocument
+}
+
+interface CachedSearchIndex {
+  actionRefs?: readonly Action[]
+  actionEntries?: readonly IndexedActionEntry[]
+  familyRefs?: readonly DeviceProposalFamily[]
+  formRefs?: readonly ProposalForm[]
+  deviceOpEntries?: readonly IndexedDeviceOpEntry[]
+  guideRef?: readonly AppGuideSection[]
+  guideEntries?: readonly IndexedGuideEntry[]
+}
+
+const searchIndexes = new WeakMap<IAgentRuntime, CachedSearchIndex>()
+
+function searchIndexOf(runtime: IAgentRuntime): CachedSearchIndex {
+  let cached = searchIndexes.get(runtime)
+  if (cached === undefined) {
+    cached = {}
+    searchIndexes.set(runtime, cached)
+  }
+  return cached
+}
+
+function sameRefList<T>(previous: readonly T[] | undefined, current: readonly T[]): boolean {
+  if (previous === undefined || previous.length !== current.length) return false
+  for (let i = 0; i < current.length; i += 1) {
+    if (previous[i] !== current[i]) return false
+  }
+  return true
+}
+
+function indexedActionsFor(runtime: IAgentRuntime, allActions: readonly Action[]): readonly IndexedActionEntry[] {
+  const cache = searchIndexOf(runtime)
+  if (cache.actionEntries !== undefined && sameRefList(cache.actionRefs, allActions)) return cache.actionEntries
+  const definitions = buildPlannerToolsFromActions([...allActions])
+  const defByName = new Map(definitions.map((def) => [def.name, def]))
+  const entries: IndexedActionEntry[] = allActions.map((action) => {
+    const def = defByName.get(action.name)
+    const keywords = [...(action.similes ?? []), ...(action.tags ?? [])]
+    const schemaText = extractSchemaSearchText(def?.parameters)
+    const description = def?.description ?? action.description ?? ""
+    return {
+      action,
+      description,
+      parameters: def?.parameters ?? { type: "object", properties: {} },
+      summary: withoutCodingTokens(description).slice(0, 220),
+      nameTokens: new Set(tokenize(action.name)),
+      doc: indexSearchDocument(action.name, `${action.description ?? ""} ${schemaText}`, keywords),
+    }
+  })
+  cache.actionRefs = [...allActions]
+  cache.actionEntries = entries
+  return entries
+}
+
+function indexedDeviceOpsFor(runtime: IAgentRuntime): readonly IndexedDeviceOpEntry[] {
+  const families = registeredFamilies(runtime)
+  const forms = families.flatMap((family) => family.forms)
+  const cache = searchIndexOf(runtime)
+  if (cache.deviceOpEntries !== undefined && sameRefList(cache.familyRefs, families) && sameRefList(cache.formRefs, forms)) {
+    return cache.deviceOpEntries
+  }
+  const entries: IndexedDeviceOpEntry[] = []
+  for (const family of families) {
+    for (const form of family.forms) {
+      const opType = opTypeOfSchema(form.schema) ?? family.types[0] ?? family.name
+      const guideText = [...(form.guidance ?? [])].join(" ")
+      const schemaText = extractSchemaSearchText(form.schema)
+      entries.push({
+        form,
+        opType,
+        familyName: family.name,
+        guideText,
+        summary: withoutCodingTokens(`${family.name}: ${guideText}`).slice(0, 220),
+        opAndFamilyTokens: new Set([...tokenize(opType), ...tokenize(family.name)]),
+        doc: indexSearchDocument(opType, `${family.name} ${guideText} ${schemaText}`, family.types),
+      })
+    }
+  }
+  cache.familyRefs = families
+  cache.formRefs = forms
+  cache.deviceOpEntries = entries
+  return entries
+}
+
+function indexedGuidesFor(runtime: IAgentRuntime, sections: readonly AppGuideSection[]): readonly IndexedGuideEntry[] {
+  const cache = searchIndexOf(runtime)
+  if (cache.guideEntries !== undefined && cache.guideRef === sections) return cache.guideEntries
+  const entries: IndexedGuideEntry[] = sections.map((section) => ({
+    section,
+    summary: withoutCodingTokens(section.content).slice(0, 220),
+    doc: indexSearchDocument(`${section.title} ${section.heading ?? ""}`, section.content, section.keywords ?? []),
+  }))
+  cache.guideRef = sections
+  cache.guideEntries = entries
+  return entries
+}
+
+export interface RegisteredDeviceOpSchema {
+  readonly type: string
+  readonly family: string
+  readonly guidance: string
+  readonly schema: JsonSchema
+}
+
+export function offeredDeviceOpTypes(runtime: IAgentRuntime, turn: DeviceTurn): readonly string[] {
+  const types = new Set<string>()
+  for (const form of offeredForms(runtime, negotiatedPart(turn))) {
+    if (!availableNow(form, turn)) continue
+    const opType = opTypeOfSchema(form.schema)
+    if (opType !== undefined) types.add(opType)
+    else for (const type of form.types) types.add(type)
+  }
+  return [...types].sort()
+}
+
+export function registeredDeviceOpSchemas(runtime: IAgentRuntime): readonly RegisteredDeviceOpSchema[] {
+  return indexedDeviceOpsFor(runtime).map((entry) => ({
+    type: entry.opType,
+    family: entry.familyName,
+    guidance: entry.guideText,
+    schema: entry.form.schema as JsonSchema,
+  }))
+}
+
 export function collectToolSearchCandidates(
   runtime: AgentRuntime,
   message: Memory,
@@ -474,41 +648,33 @@ export function collectToolSearchCandidates(
   const activeView = !group && callerRoles.includes("OWNER") && isUnattestedLocalTurn(message) && turnContext.observation?.sensitive === false
     ? turnContext.observation?.view?.trim().toLowerCase()
     : undefined
+  const hasViewBonus = activeView !== undefined && activeView !== "" && activeView !== "home"
   const candidates: ToolSearchCandidate[] = []
 
   if (kind === "all" || kind === "actions") {
-    const visibleActions = allActions.filter((action) => {
-      if (action.disclosureGate?.require === "owner_exclusive" && (group || !callerRoles.includes("OWNER"))) return false
+    for (const entry of indexedActionsFor(runtime, allActions)) {
+      const { action } = entry
+      if (action.disclosureGate?.require === "owner_exclusive" && (group || !callerRoles.includes("OWNER"))) continue
       const gate = action.contextGate?.roleGate
-      if (gate !== undefined && !satisfiesRoleGate(callerRoles, gate)) return false
-      if (action.roleGate !== undefined && !satisfiesRoleGate(callerRoles, action.roleGate)) return false
-      return true
-    })
-    const definitions = buildPlannerToolsFromActions([...visibleActions])
-    const defByName = new Map(definitions.map((def) => [def.name, def]))
-    for (const action of visibleActions) {
-      const def = defByName.get(action.name)
-      const keywords = [...(action.similes ?? []), ...(action.tags ?? [])]
-      const schemaText = extractSchemaSearchText(def?.parameters)
-      const rawScore = scoreText(queryTerms, action.name, `${action.description ?? ""} ${schemaText}`, keywords)
-      const viewBonus = activeView !== undefined && activeView !== "" && activeView !== "home"
-        && tokenize(action.name).includes(activeView) ? 0.5 : 0
+      if (gate !== undefined && !satisfiesRoleGate(callerRoles, gate)) continue
+      if (action.roleGate !== undefined && !satisfiesRoleGate(callerRoles, action.roleGate)) continue
+      const rawScore = scoreIndexed(queryTerms, entry.doc)
+      const viewBonus = hasViewBonus && entry.nameTokens.has(activeView) ? 0.5 : 0
       const baseScore = rawScore > 0 ? rawScore + viewBonus : 0
       const score = coreSet.has(action.name) ? baseScore * 0.9 : baseScore
-      const description = def?.description ?? action.description ?? ""
       candidates.push({
         id: `action:${action.name}`,
         kind: "action",
         label: action.name,
-        summary: withoutCodingTokens(description).slice(0, 220),
+        summary: entry.summary,
         lexicalScore: score,
         deferred: coreSet.size > 0 && !coreSet.has(action.name),
         entry: {
           kind: "action",
           name: action.name,
           deferred: coreSet.size > 0 && !coreSet.has(action.name),
-          description,
-          parameters: def?.parameters ?? { type: "object", properties: {} },
+          description: entry.description,
+          parameters: entry.parameters,
         },
       })
     }
@@ -516,47 +682,41 @@ export function collectToolSearchCandidates(
 
   if ((kind === "all" || kind === "device_ops") && !group && callerRoles.includes("OWNER")) {
     const turn = deviceTurnFor(runtime, message)
-    const families = registeredFamilies(runtime)
     const available = turn === undefined ? undefined : new Set(offeredForms(runtime, negotiatedPart(turn)))
-    for (const family of families) {
-      for (const form of family.forms) {
-        if (available !== undefined && !available.has(form)) continue
-        if (turn !== undefined && !availableNow(form, turn)) continue
-        const opType = opTypeOfSchema(form.schema) ?? family.types[0] ?? family.name
-        const guideText = [...(form.guidance ?? [])].join(" ")
-        const schemaText = extractSchemaSearchText(form.schema)
-        const rawScore = scoreText(queryTerms, opType, `${family.name} ${guideText} ${schemaText}`, family.types)
-        const viewBonus = activeView !== undefined && activeView !== "" && activeView !== "home"
-          && (tokenize(opType).includes(activeView) || tokenize(family.name).includes(activeView)) ? 0.5 : 0
-        const score = rawScore > 0 ? rawScore + viewBonus : 0
-        candidates.push({
-          id: `device_op:${opType}`,
+    for (const entry of indexedDeviceOpsFor(runtime)) {
+      if (available !== undefined && !available.has(entry.form)) continue
+      if (turn !== undefined && !availableNow(entry.form, turn)) continue
+      const rawScore = scoreIndexed(queryTerms, entry.doc)
+      const viewBonus = hasViewBonus && entry.opAndFamilyTokens.has(activeView) ? 0.5 : 0
+      const score = rawScore > 0 ? rawScore + viewBonus : 0
+      candidates.push({
+        id: `device_op:${entry.opType}`,
+        kind: "device_op",
+        label: entry.opType,
+        summary: entry.summary,
+        lexicalScore: score,
+        deferred: true,
+        entry: {
           kind: "device_op",
-          label: opType,
-          summary: withoutCodingTokens(`${family.name}: ${guideText}`).slice(0, 220),
-          lexicalScore: score,
-          deferred: true,
-          entry: {
-            kind: "device_op",
-            action: "PROPOSE_DEVICE_ACTION",
-            type: opType,
-            family: family.name,
-            guidance: guideText,
-            schema: form.schema,
-          },
-        })
-      }
+          action: "PROPOSE_DEVICE_ACTION",
+          type: entry.opType,
+          family: entry.familyName,
+          guidance: entry.guideText,
+          schema: entry.form.schema,
+        },
+      })
     }
   }
 
   if (kind === "all" || kind === "app_guide") {
-    for (const section of profile.appGuideSections ?? []) {
-      const score = scoreText(queryTerms, `${section.title} ${section.heading ?? ""}`, section.content, section.keywords ?? [])
+    for (const entry of indexedGuidesFor(runtime, profile.appGuideSections ?? [])) {
+      const { section } = entry
+      const score = scoreIndexed(queryTerms, entry.doc)
       candidates.push({
         id: `app_guide:${section.id}`,
         kind: "app_guide",
         label: section.title,
-        summary: withoutCodingTokens(section.content).slice(0, 220),
+        summary: entry.summary,
         lexicalScore: score,
         deferred: true,
         entry: {

@@ -2,7 +2,7 @@
   "name": "@elizaos/plugin-native-filesystem",
   "version": "3.0.0",
   "type": "module",
-  "description": "Mobile-safe filesystem bridge for canonical FILE target=device operations on iOS/Android and desktop/AOSP.",
+  "description": "Mobile-safe filesystem bridge for FILE target=device operations on iOS/Android and desktop/AOSP.",
   "license": "MIT",
   "scripts": {
     "build": "vibelang -p tsconfig.build.json",

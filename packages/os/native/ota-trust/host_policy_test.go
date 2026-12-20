@@ -34,14 +34,14 @@ func TestHostPolicyFailsClosed(t *testing.T) {
 		}
 	}
 }
-func TestIndependentHostCannotAdmitLegacyProduct(t *testing.T) {
+func TestIndependentHostCannotAdmitOtherProduct(t *testing.T) {
 	saved := compiledHostPolicyBase64
 	defer func() { compiledHostPolicyBase64 = saved }()
 	policy, err := requiredHostPolicy()
 	if err != nil {
 		t.Fatal(err)
 	}
-	legacy := admissionVectors(t)[0]
+	other := admissionVectors(t)[0]
 	product, _ := json.Marshal(policy.Product)
 	pkg, _ := json.Marshal(policy.Package)
 	policy.Product = "independent-host"
@@ -50,12 +50,12 @@ func TestIndependentHostCannotAdmitLegacyProduct(t *testing.T) {
 	policy.RuntimeInventoryHeader = "independent-runtime-v1"
 	data, _ := json.Marshal(policy)
 	compiledHostPolicyBase64 = base64.RawURLEncoding.EncodeToString(data)
-	if _, err := EvaluateReleaseInterval(legacy.Release, legacy.Device, legacy.Policy); err == nil {
+	if _, err := EvaluateReleaseInterval(other.Release, other.Device, other.Policy); err == nil {
 		t.Fatal("another product admitted")
 	}
-	release := bytes.ReplaceAll(legacy.Release, product, []byte(`"independent-host"`))
+	release := bytes.ReplaceAll(other.Release, product, []byte(`"independent-host"`))
 	release = bytes.ReplaceAll(release, pkg, []byte(`"org.example.independent"`))
-	result, err := EvaluateReleaseInterval(release, legacy.Device, legacy.Policy)
+	result, err := EvaluateReleaseInterval(release, other.Device, other.Policy)
 	if err != nil || result.Decision != "eligible" {
 		t.Fatalf("independent policy rejected: %+v %v", result, err)
 	}
@@ -71,5 +71,5 @@ func TestVectorsBindToCompiledHost(t *testing.T) {
 	if !bytes.Contains(vectors[0].Release, []byte(`"independent-host"`)) || bytes.Contains(vectors[0].Release, []byte(`"`+vectorProduct+`"`)) {
 		t.Fatal("vectors not bound to the compiled host")
 	}
-	TestNativeAdmissionReferenceParity(t)
+	TestNativeAdmissionReferenceVectors(t)
 }

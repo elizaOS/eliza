@@ -1,12 +1,15 @@
-// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"; spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action"; spec/drive/index.md, "The agent reads managed Drive through the device's broker when the host names one, and otherwise through its cloud link"; spec/drive/index.md, "The drive broker's bearer leaves only to its shape check and the authorization header of a broker read"
 import { cloudServiceType, type CloudLinkService } from "@elizaos/agent-host"
 import { serviceContractKey, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import {
   DriveChangesDisabled, DriveProtocolFailed, DriveUnreachable, driveAccountGrantTier, driveAccountIsReadable,
   driveAccountIsWritable, extractCloudRefusalDetails, managedDriveClient,
-  type DriveAccount, type DriveAccountTier, type DriveFailure, type DriveScopeContext, type ManagedDriveClient,
+  driveGrantScope, hasDriveLink, sameDriveLink, type LinkedDriveAccount, type DriveAccount, type DriveAccountTier, type DriveFailure, type DriveScopeContext, type ManagedDriveClient,
   type ManagedDriveTransport,
 } from "@elizaos/plugin-drive-client"
+import { FetchHttpClient, type HttpClient } from "effect/http"
+import { driveReaderOf, managedDriveReadBrokerToken, Schemas, type SecretDriveBrokerBearer } from "../../gen/drive.effect.vibe"
+import { driveBrokerPrivate, driveBrokerTransport } from "./broker.vibe"
 
 const cloudLinkKey = serviceContractKey<typeof cloudServiceType, CloudLinkService>(
   cloudServiceType,
@@ -60,15 +63,37 @@ export function cloudLinkTransport(link: CloudLinkService): ManagedDriveTranspor
   }
 }
 
-export function agentDriveClient(runtime: IAgentRuntime): ManagedDriveClient | undefined {
-  const link = cloudLinkOf(runtime)
-  return link === undefined ? undefined : managedDriveClient(cloudLinkTransport(link))
+export function driveTransportOf(
+  endpoint: string,
+  bearer: Redacted.Redacted<SecretDriveBrokerBearer> | undefined,
+  http: Layer.Layer<HttpClient.HttpClient>,
+  link: CloudLinkService | undefined,
+): ManagedDriveTransport | undefined {
+  switch (driveReaderOf(endpoint !== "", driveBrokerPrivate(endpoint, bearer), link !== undefined)) {
+    case "DeviceDriveBroker": return bearer === undefined ? undefined : driveBrokerTransport(endpoint, bearer, http, link === undefined ? undefined : cloudLinkTransport(link))
+    case "CloudDriveLinkMode": return link === undefined ? undefined : cloudLinkTransport(link)
+    case "DriveNotOffered": return undefined
+  }
 }
 
-export type ReadableDriveAccount = DriveAccount & { readonly connectionId: string }
+export function agentDriveClient(runtime: IAgentRuntime): ManagedDriveClient | undefined {
+  const endpoint = runSync(
+    Effect.provide(
+      orDie(Config.withDefault(Config.String("ELIZA_MANAGED_DRIVE_READ_BROKER"), "")),
+      ConfigProvider.layer(ConfigProvider.fromEnv()),
+    ),
+  )
+  const bearer = typeof runtime.getSecret === "function"
+    ? runtime.getSecret(managedDriveReadBrokerToken.instance, Schemas.SecretDriveBrokerBearer)
+    : undefined
+  const transport = driveTransportOf(endpoint, bearer, FetchHttpClient.layer, cloudLinkOf(runtime))
+  return transport === undefined ? undefined : managedDriveClient(transport)
+}
+
+export type ReadableDriveAccount = LinkedDriveAccount
 
 function isReadableAccount(account: DriveAccount): account is ReadableDriveAccount {
-  return driveAccountIsReadable(account)
+  return driveAccountIsReadable(account) && hasDriveLink(account)
 }
 
 function highestGrantTier(grants: readonly ReadableDriveAccount[]): DriveAccountTier {
@@ -116,21 +141,21 @@ export effect function withVerifiedDriveGrant<A>(
   const { grants } = before.success
   if (grants.length === 0) return { kind: "refused", reason: "not-connected" }
   const target = typeof requestedAccount === "object"
-    ? grants.find(grant => grant.connectionId === requestedAccount.connectionId)
+    ? grants.find(grant => sameDriveLink(requestedAccount, grant))
     : matchDriveAccount(grants, requestedAccount)
   if (target === undefined) {
+    if (typeof requestedAccount === "object") return { kind: "refused", reason: "grant-revoked" }
     return { kind: "refused", reason: "account-not-found", accounts: grants.map((g) => g.label).filter((l) => l !== "") }
   }
   if (requireWrite && !driveAccountIsWritable(target)) {
     return { kind: "refused", reason: "write-not-granted" }
   }
-  const scope: DriveScopeContext = { grantId: target.connectionId, side: "owner" }
-  const answer = try Effect.result(run(scope, target))
+  const answer = try Effect.result(run(driveGrantScope(target), target))
   if (Result.isFailure(answer)) return { kind: "failed", error: answer.failure }
 
   const after = try Effect.result(observeDriveGrants(client))
   if (Result.isFailure(after)) return { kind: "failed", error: after.failure }
-  const stillHeld = after.success.grants.find((g) => g.connectionId === target.connectionId)
+  const stillHeld = after.success.grants.find((g) => sameDriveLink(target, g))
   if (stillHeld === undefined || (requireWrite && !driveAccountIsWritable(stillHeld))) {
     return { kind: "refused", reason: "grant-revoked" }
   }

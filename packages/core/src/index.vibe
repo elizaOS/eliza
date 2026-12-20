@@ -1,4 +1,4 @@
-// spec/core/release.md, "Story: Install the replacement through existing npm entry points"
+// spec/core/release.md, "Story: Install the package through its declared npm entry points"
 export * from "./protocol.vibe"
 export {
   actionToToolOrThrow as actionToTool,
@@ -344,24 +344,24 @@ export {
   unregisterTaskSchedulerRuntime,
 } from "./services/task-scheduler.vibe"
 export {
-  createSharedTodoCutoverSnapshotPromise as createSharedTodoCutoverSnapshot,
-  MAX_SHARED_TODO_CUTOVER_BYTES,
-  MAX_SHARED_TODO_CUTOVER_COUNT,
-  MAX_SHARED_TODO_CUTOVER_MUTATION_COUNT,
-  parseSharedTodoCutoverSnapshotPromise as parseSharedTodoCutoverSnapshot,
-  SHARED_TODO_CUTOVER_VERSION,
+  createSharedTodoSnapshotPromise as createSharedTodoSnapshot,
+  MAX_SHARED_TODO_SNAPSHOT_BYTES,
+  MAX_SHARED_TODO_SNAPSHOT_COUNT,
+  MAX_SHARED_TODO_SNAPSHOT_MUTATION_COUNT,
+  parseSharedTodoSnapshotPromise as parseSharedTodoSnapshot,
+  SHARED_TODO_SNAPSHOT_VERSION,
   SHARED_TODO_MUTATION_OPERATIONS,
   SHARED_TODO_MUTATION_WIRE_VERSION,
   SHARED_TODO_STATUSES,
-  type SharedTodoCutoverRecord,
-  type SharedTodoCutoverSnapshot,
-  type SharedTodoMutationCutoverRecord,
+  type SharedTodoSnapshotRecord,
+  type SharedTodoSnapshot,
+  type SharedTodoMutationSnapshotRecord,
   type SharedTodoMutationOperation,
   type SharedTodoStatus,
-  TODO_CUTOVER_PROVENANCE_KEY,
-  TodoCutoverContractError,
-  type TodoCutoverJsonValue,
-} from "./todo-cutover.vibe"
+  TODO_SNAPSHOT_PROVENANCE_KEY,
+  TodoSnapshotContractError,
+  type TodoSnapshotJsonValue,
+} from "./todo-snapshot.vibe"
 export {
   BatchProcessor,
   BatchQueue,
@@ -1227,7 +1227,7 @@ export {
   UnresolvedHostname,
 } from "./network/ssrf.vibe"
 export {
-  asLegacy,
+  toError,
   failingAs,
   Foreign,
   foreign,

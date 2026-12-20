@@ -95,7 +95,7 @@ func hostVectorData(t *testing.T) []byte {
 	}
 	return data
 }
-func TestNativeAdmissionReferenceParity(t *testing.T) {
+func TestNativeAdmissionReferenceVectors(t *testing.T) {
 	for _, v := range admissionVectors(t) {
 		t.Run(v.Name, func(t *testing.T) {
 			result, err := EvaluateReleaseInterval(v.Release, v.Device, v.Policy)

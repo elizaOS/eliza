@@ -110,8 +110,7 @@ public struct LocalParsedCompletion: Codable, Sendable, Equatable {
     }
 }
 
-/// Pure-Swift prompt formatter and structured tool-call parser for Gemma 4 and Qwen 3.5 local GGUF models,
-/// maintaining exact parity with AOSP `AlphaLocalChatTemplate` and `alpha/apps/agent/src/plugins/local-llm.ts`.
+/// Pure-Swift prompt formatter and structured tool-call parser for Gemma 4 and Qwen 3.5 local GGUF models.
 public enum LocalChatTemplate {
     private static let gemmaThoughtRegex = try! NSRegularExpression(
         pattern: #"<\|thought\|?>[\s\S]*?<\|?thought\|?>"#,

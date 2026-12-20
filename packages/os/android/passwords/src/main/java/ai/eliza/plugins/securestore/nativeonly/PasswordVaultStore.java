@@ -15,13 +15,13 @@ import org.json.*;
 /** Native-only password custody. No methods on this class are exposed through Capacitor. */
 public class PasswordVaultStore {
   /**
-   * Keystore user-authentication policy for the vault key. {@link #LEGACY} is the policy of the
-   * original boolean constructor (device credential, 120 seconds) and must be kept for deployed
-   * aliases. New hosts choose a shorter window and may also accept strong biometrics. Changing the
-   * policy of an existing alias is refused rather than silently weakening or re-keying it.
+   * Keystore user-authentication policy for the vault key. {@link #STORED} is the policy of the
+   * boolean constructor (device credential, 120 seconds). Callers may also choose a shorter window
+   * and accept strong biometrics. Changing the policy of an existing alias is refused rather than
+   * silently weakening or re-keying it.
    */
   public static final class KeyPolicy {
-    public static final KeyPolicy LEGACY = new KeyPolicy(120, false);
+    public static final KeyPolicy STORED = new KeyPolicy(120, false);
     public final int validitySeconds;
     public final boolean biometric;
     private final android.content.Context deviceContext;
@@ -58,7 +58,7 @@ public class PasswordVaultStore {
   private final AtomicLong version = new AtomicLong(0);
   public long mutationVersion() { return version.get(); }
   public PasswordVaultStore(File directory, String alias, byte[] aad, boolean authenticationRequired) throws IOException {
-    this(directory, alias, aad, authenticationRequired ? KeyPolicy.LEGACY : null);
+    this(directory, alias, aad, authenticationRequired ? KeyPolicy.STORED : null);
   }
   /** A null policy creates an unauthenticated key: only for host-restricted synthetic tests. */
   public PasswordVaultStore(File directory, String alias, byte[] aad, KeyPolicy policy) throws IOException {
@@ -138,8 +138,7 @@ public class PasswordVaultStore {
   }
 
   /**
-   * Stored records exist but their key is gone (for example, deleted with the screen lock). The
-   * message is the historical one, so existing callers that match it keep working.
+   * Stored records exist but their key is gone (for example, deleted with the screen lock).
    */
   public static final class KeyLost extends IOException { KeyLost() { super("Password encryption key unavailable"); } }
 
@@ -210,7 +209,7 @@ public class PasswordVaultStore {
     checkDevice();
     if (!exists()) return new JSONArray();
     File base=file.getBaseFile(), backup=new File(base.getPath()+".bak");
-    // AtomicFile must recover a committed legacy backup before a missing base
+    // AtomicFile must recover a committed backup before a missing base
     // can be treated as an empty vault. Never overwrite recoverable records.
     for (File candidate : new File[]{base,backup}) {
       if (java.nio.file.Files.isSymbolicLink(candidate.toPath()) || (candidate.exists() && (!candidate.isFile() || candidate.length()>4*1024*1024))) throw new IOException("Invalid password storage");
@@ -244,7 +243,7 @@ public class PasswordVaultStore {
     if (!authenticationRequired || target == null || target.policy == null || !target.policy.requiresDeviceUnlockOnly()
         || alias.equals(target.alias) || file.getBaseFile().getCanonicalFile().equals(target.file.getBaseFile().getCanonicalFile()))
       throw new IOException("Use a separate device-unlocked password vault");
-    JSONArray snapshot = load(); // The old Keystore key still enforces its original authentication.
+    JSONArray snapshot = load(); // The source Keystore key enforces its authentication policy.
     synchronized (target) {
       target.checkDevice();
       if (target.exists()) {
@@ -303,7 +302,7 @@ public class PasswordVaultStore {
     for (int i = 0; i < records.length(); i++) { JSONObject item = records.getJSONObject(i); summaries.put(new JSONObject().put("id",item.getString("id")).put("origin",item.optString("origin","")).put("username",item.getString("username"))); }
     checkDevice(); return summaries;
   }
-  /** Facets of a record; legacy records are bound to their single web origin. */
+  /** Facets of a record; single-origin records are bound to their web origin. */
   public static List<String> bindings(JSONObject item) throws Exception {
     List<String> facets = new ArrayList<>();
     JSONArray stored = item.optJSONArray("bindings");
@@ -348,8 +347,8 @@ public class PasswordVaultStore {
   }
   /**
    * Creates (null id) or updates an entry with one or more normalized bindings. A null password
-   * keeps the stored one on update and is refused on create. The legacy {@code origin} field
-   * holds the first web binding so existing readers keep working.
+   * keeps the stored one on update and is refused on create. The {@code origin} field holds the
+   * first web binding.
    */
   public synchronized String saveEntry(String id, String label, String username, List<String> facets, String password) throws Exception {
     JSONArray records = load();
@@ -363,8 +362,8 @@ public class PasswordVaultStore {
 
   /**
    * {@link #saveEntry} with compare-and-swap: a non-null id commits only while the record is still
-   * at {@code expectedRevision}, in the same locked read and write. Records written before
-   * revisions existed are at revision 0. Returns only {@code {id, revision}}.
+   * at {@code expectedRevision}, in the same locked read and write. Records without a stored
+   * revision start at revision 0. Returns only {@code {id, revision}}.
    */
   public synchronized JSONObject commitEntry(String id, long expectedRevision, String label, String username, List<String> facets, String password) throws Exception {
     JSONArray records = load();

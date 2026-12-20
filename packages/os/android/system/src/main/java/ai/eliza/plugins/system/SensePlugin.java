@@ -8,7 +8,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
-/** Common image-listener bridge; a product may retain a legacy plugin-name alias. */
+/** Common image-listener bridge; a product may register a custom plugin-name alias. */
 @CapacitorPlugin(name="ElizaSense")
 public class SensePlugin extends Plugin {
     private final long bridgeGeneration = SenseListenerClient.nextInvocationBridge();

@@ -25,7 +25,7 @@ public class ReminderQuestionTest {
   public String read(String key){return slots.get(key);}
   public void write(String key,String value){if(fail)throw new IllegalStateException("storage unavailable");slots.put(key,value);}
  }
- static ReminderConfiguration configuration(String name,boolean ask){return new ReminderConfiguration(name,name+"-legacy",name+"-taps",name+"-channel","Reminder","Due reminder","Private reminder",name+".REMIND",name+".DECIDE",name+".OPEN",name+"-alarm:",name+"-decision:",name+"-tap:","id","occurrence","decision",name+":",Receiver.class,Activity.class,ask?"Ask assistant":null);}
+ static ReminderConfiguration configuration(String name,boolean ask){return new ReminderConfiguration(name,name+"-fallback",name+"-taps",name+"-channel","Reminder","Due reminder","Private reminder",name+".REMIND",name+".DECIDE",name+".OPEN",name+"-alarm:",name+"-decision:",name+"-tap:","id","occurrence","decision",name+":",Receiver.class,Activity.class,ask?"Ask assistant":null);}
  @Test public void questionCancelRetainsNoticeAndExactTokenWhileNormalTapIsUnchanged()throws Exception{
   Context context=RuntimeEnvironment.getApplication();String name="question"+UUID.randomUUID().toString().replace("-","");Memory memory=new Memory(name);ReminderConfiguration config=configuration(name,true);ReminderEngine engine=ReminderEngine.get(context,config,c->memory);
   engine.schedule("reminder","Synthetic reminder","Owned fixture",System.currentTimeMillis()+100,null,null);String occurrence=engine.read("reminder").getString("occurrenceId");
@@ -104,7 +104,7 @@ public class ReminderQuestionTest {
   assertEquals(open,engine.pendingTap().getString("token"));
  }
  @Test public void absentQuestionConfigurationPreservesTwoActions()throws Exception{
-  Context context=RuntimeEnvironment.getApplication();String name="legacy"+UUID.randomUUID().toString().replace("-","");Memory memory=new Memory(name);ReminderConfiguration config=configuration(name,false);ReminderEngine engine=ReminderEngine.get(context,config,c->memory);
+  Context context=RuntimeEnvironment.getApplication();String name="plain"+UUID.randomUUID().toString().replace("-","");Memory memory=new Memory(name);ReminderConfiguration config=configuration(name,false);ReminderEngine engine=ReminderEngine.get(context,config,c->memory);
   engine.schedule("plain","Synthetic reminder","Owned fixture",System.currentTimeMillis()+100,null,null);String occurrence=engine.read("plain").getString("occurrenceId");while(System.currentTimeMillis()<engine.read("plain").getLong("at"))Thread.sleep(1);engine.dispatch(new Intent(config.remindAction).putExtra(config.idExtra,"plain").putExtra(config.occurrenceExtra,occurrence));
   for(android.service.notification.StatusBarNotification notice:context.getSystemService(NotificationManager.class).getActiveNotifications())if(config.notificationTag("plain").equals(notice.getTag())){assertEquals(2,notice.getNotification().actions.length);context.getSystemService(NotificationManager.class).cancel(notice.getTag(),0);return;}fail("Reminder missing");
  }
@@ -127,7 +127,7 @@ public class ReminderQuestionTest {
   Context context=RuntimeEnvironment.getApplication();
   for(int icon:new int[]{0,android.R.drawable.ic_dialog_info}){
    String name="icon"+UUID.randomUUID().toString().replace("-","");ReminderConfiguration plain=configuration(name,false);
-   ReminderConfiguration config=new ReminderConfiguration(plain.envelopeName,plain.legacyName,plain.tapSlot,plain.channelId,plain.channelName,plain.channelDescription,plain.publicTitle,plain.remindAction,plain.decisionAction,plain.openAction,plain.alarmUriPrefix,plain.decisionUriPrefix,plain.tapUriPrefix,plain.idExtra,plain.occurrenceExtra,plain.decisionExtra,plain.notificationTagPrefix,plain.receiverClass,plain.activityClass,null,icon);
+   ReminderConfiguration config=new ReminderConfiguration(plain.envelopeName,plain.fallbackName,plain.tapSlot,plain.channelId,plain.channelName,plain.channelDescription,plain.publicTitle,plain.remindAction,plain.decisionAction,plain.openAction,plain.alarmUriPrefix,plain.decisionUriPrefix,plain.tapUriPrefix,plain.idExtra,plain.occurrenceExtra,plain.decisionExtra,plain.notificationTagPrefix,plain.receiverClass,plain.activityClass,null,icon);
    assertEquals("The icon is presentation, not installed identity",plain.fingerprint(),config.fingerprint());
    ReminderEngine engine=ReminderEngine.get(context,config,c->new Memory(name));
    engine.schedule("reminder","Synthetic reminder","Owned fixture",System.currentTimeMillis()+3_600_000,null,null);deliver(context,engine,config,"reminder");
@@ -167,7 +167,7 @@ public class ReminderQuestionTest {
 
  @Test public void relabelingConfigurationKeepsTheSameEngine()throws Exception{
   Context context=RuntimeEnvironment.getApplication();String name="labels"+UUID.randomUUID().toString().replace("-","");ReminderConfiguration plain=configuration(name,true);
-  ReminderConfiguration relabeled=new ReminderConfiguration(plain.envelopeName,plain.legacyName,plain.tapSlot,plain.channelId,"Pengingat","Pengingat jatuh tempo","Pengingat pribadi",plain.remindAction,plain.decisionAction,plain.openAction,plain.alarmUriPrefix,plain.decisionUriPrefix,plain.tapUriPrefix,plain.idExtra,plain.occurrenceExtra,plain.decisionExtra,plain.notificationTagPrefix,plain.receiverClass,plain.activityClass,"Tanya asisten");
+  ReminderConfiguration relabeled=new ReminderConfiguration(plain.envelopeName,plain.fallbackName,plain.tapSlot,plain.channelId,"Pengingat","Pengingat jatuh tempo","Pengingat pribadi",plain.remindAction,plain.decisionAction,plain.openAction,plain.alarmUriPrefix,plain.decisionUriPrefix,plain.tapUriPrefix,plain.idExtra,plain.occurrenceExtra,plain.decisionExtra,plain.notificationTagPrefix,plain.receiverClass,plain.activityClass,"Tanya asisten");
   assertEquals("Labels are presentation, not installed identity",plain.fingerprint(),relabeled.fingerprint());
   ReminderEngine engine=ReminderEngine.get(context,plain,c->new Memory(name));
   assertSame(engine,ReminderEngine.get(context,relabeled,c->new Memory(name)));

@@ -40,11 +40,11 @@ public final class CalendarReadWindowTest {
  static JSONObject read(Provider provider)throws Exception{return new CalendarReadAccess(provider).window(provider.base,provider.base+90L*86400000L,2000);}
  public static void main(String[] arguments)throws Exception{
   long base=1790000000000L;
-  CalendarConfiguration legacy=new CalendarConfiguration("Host","local","Calendar","journal","host://creation/",0);
+  CalendarConfiguration unbounded=new CalendarConfiguration("Host","local","Calendar","journal","host://creation/",0);
   CalendarConfiguration configured=new CalendarConfiguration("Host","local","Calendar","journal","host://creation/",0,2000);
-  same(0,legacy.maximumReadEvents,"The legacy configuration retains complete reads");same(2000,configured.maximumReadEvents,"The host selects its explicit bound");same(legacy.journalName,configured.journalName,"Read policy does not alter installed journal identity");
+  same(0,unbounded.maximumReadEvents,"The unbounded configuration retains complete reads");same(2000,configured.maximumReadEvents,"The host selects its explicit bound");same(unbounded.journalName,configured.journalName,"Read policy does not alter installed journal identity");
   try{new CalendarConfiguration("Host","local","Calendar","journal","host://creation/",0,-1);throw new AssertionError("Negative bound accepted");}catch(IllegalArgumentException expected){}
-  Provider complete=new Provider(2101,base);same(2101,new CalendarReadAccess(complete).events(base,base+90L*86400000L).length(),"Legacy reads remain complete above the host bound");
+  Provider complete=new Provider(2101,base);same(2101,new CalendarReadAccess(complete).events(base,base+90L*86400000L).length(),"Unbounded reads remain complete above the host bound");
 
   Provider empty=new Provider(0,base);JSONObject none=read(empty);
   same(0,none.getJSONArray("events").length(),"No instances");require(!none.getBoolean("truncated"),"An empty range is complete");require(empty.closed,"The cursor is closed");

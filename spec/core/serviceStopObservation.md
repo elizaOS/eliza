@@ -1,6 +1,6 @@
 # Service stop boundary observations
 
-[RuntimeServiceLifecycle._stopServiceInstance](https://github.com/elizaOS/eliza/blob/72fed7e4069ecd35d61d886ab6eec5c02c137517/packages/core/src/runtime/service-lifecycle.ts)
+`RuntimeServiceLifecycle._stopServiceInstance` (`packages/core/src/runtime/service-lifecycle.vibe`)
 wraps a runtime shutdown or late-start stop attempt. [Service instance
 ownership](./serviceInstances.md) supplies the shared object stop operation.
 The [retirement tracker](./retirementTracker.md) owns retained failures.

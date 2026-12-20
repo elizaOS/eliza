@@ -54,7 +54,7 @@ const Base = {
   completedAt: Schema.optionalKey(Instant),
   cancelledAt: Schema.optionalKey(Instant),
   snoozedAt: Schema.optionalKey(Instant),
-  legacyAlarm: Schema.optionalKey(Schema.Boolean),
+  untaggedAlarm: Schema.optionalKey(Schema.Boolean),
   pendingDeletion: Schema.optionalKey(Schema.String),
 }
 const Row = Schema.Union([

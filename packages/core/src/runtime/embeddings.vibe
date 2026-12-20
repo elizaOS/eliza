@@ -1,6 +1,6 @@
 // spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"; spec/core/embeddingSpace.md, "A probe prepares dimensions and representation before pinning"; spec/core/embeddingSpace.md, "The vector write rechecks captured representation after every await"; spec/core/embeddingSpace.md, "Failed initialization fences generation until a confirmed recovery"
 import { formatError } from "../utils/errors.vibe"
-import { asLegacy, foreign, foreignSync, Foreign, runDetached, thrownValue } from "../edge.vibe"
+import { toError, foreign, foreignSync, Foreign, runDetached, thrownValue } from "../edge.vibe"
 import { loadService, serviceContractKey } from "../kinds/service.vibe"
 import {
   copyEmbeddingVectorSpace,
@@ -696,8 +696,8 @@ effect function queueEmbeddingGeneration(
   try forkDetach(reportGenerationRequestFailure(state, request, memory, priority), { startImmediately: true })
 }
 
-function legacy<A, E extends Error>(run: A!E): A!Error {
-  return asLegacy(Error, run, ElizaError, EmbeddingDimensionProbeError)
+function toPublicError<A, E extends Error>(run: A!E): A!Error {
+  return toError(Error, run, ElizaError, EmbeddingDimensionProbeError)
 }
 
 export class RuntimeEmbeddings {
@@ -729,7 +729,7 @@ export class RuntimeEmbeddings {
     signal?: AbortSignal,
   ): Promise<void> {
     return runDetached(
-      legacy(validateProviderOutput(this.#state, modelType, params, embeddingProviderOutput, result, provider, signal)),
+      toPublicError(validateProviderOutput(this.#state, modelType, params, embeddingProviderOutput, result, provider, signal)),
     )
   }
 
@@ -754,11 +754,11 @@ export class RuntimeEmbeddings {
   }
 
   ensureEmbeddingDimension(): Promise<void> {
-    return runDetached(legacy(ensureEmbeddingDimension(this.#state)))
+    return runDetached(toPublicError(ensureEmbeddingDimension(this.#state)))
   }
 
   addEmbeddingToMemory(memory: Memory): Promise<Memory> {
-    return runDetached(legacy(addEmbeddingToMemory(this.#state, memory)))
+    return runDetached(toPublicError(addEmbeddingToMemory(this.#state, memory)))
   }
 
   reembedMemoriesByIds(memoryIds: UUID[]): Promise<void> {

@@ -76,6 +76,19 @@ from an Active grant's Google subject, the cloud refuses with
 `403 access_denied` reason `google_account_changed` before checking the
 requested capability. A grant that is not Active gets its own connection
 refusal instead.
+
+An owner can reconnect the same Google account under the same connection
+ID while a reviewed request is waiting on the phone. When the caller
+supplies `expectedLinkedAt`, the connection ID (`grantId`), Google subject
+(`expectedAccountId`) and exact UTC link time returned by the accounts
+route must all match the selected grant. Supply the three together in
+the route's query or JSON body. Duplicate query bindings and a link time
+in the query of a body route are invalid. For a usable grant, a missing
+or different part of that binding refuses the operation with
+`403 access_denied` and `google_account_changed` before any Drive request.
+Callers omitting the link time keep the existing selection and subject
+checks. The worker never forwards this binding to Google.
+
 Outbound Google API calls reach only the deployment's
 allowlisted Google origins (`www.googleapis.com`, `docs.googleapis.com`,
 `sheets.googleapis.com`, `slides.googleapis.com`, or the configured loopback
@@ -104,11 +117,24 @@ type DriveSurface =
   | SurfEditDoc | SurfEditSheet | SurfEditSlide
 type DriveAuthCaller = CallerSession | CallerDeviceLease | CallerDeviceKey
 type DriveAccountMatch = MatchAnyAccount | MatchSameAccount | MatchOtherAccount
+type DriveLink = { grantId: str, subject: str, linkedAt: str }
+pure val noDriveLink: DriveLink = { grantId: "", subject: "", linkedAt: "" }
+pure val firstDriveLink: DriveLink = { grantId: "g1", subject: "owner", linkedAt: "2026-01-01T00:00:00.000Z" }
+pure val selectedValues = Set(noDriveLink, firstDriveLink, { ...firstDriveLink, linkedAt: "2026-01-01T00:00:00.001Z" },
+  { ...firstDriveLink, subject: "other" }, { ...firstDriveLink, grantId: "g2" })
+pure val expectedValues = selectedValues
+pure def knownDriveLink(link: DriveLink): bool =
+  link.grantId != "" and link.subject != "" and link.linkedAt != ""
+pure def matchesDriveLink(expected: DriveLink, selected: DriveLink): bool =
+  knownDriveLink(expected) and expected == selected
+pure def lawAReconnectedDriveNeedsANewBinding(expected: DriveLink, selected: DriveLink): bool =
+  expected.linkedAt != selected.linkedAt implies not(matchesDriveLink(expected, selected))
 type DriveAuthority = {
   status: G::ConnectionStatus,
   access: G::AccessState,
   scopes: List[DriveScope],
   accountMatch: DriveAccountMatch,
+  linkMatches: bool,
   caller: DriveAuthCaller,
   grantStillValidAfterFetch: bool
 }
@@ -125,6 +151,7 @@ pure def driveRouteAllowed(surface: DriveSurface, auth: DriveAuthority): bool =
   callerAdmittedForSurface(surface, auth.caller)
   and G::useAllowed(auth.status, auth.access, driveGrantsCapability(auth.scopes, surfaceCapability(surface)))
   and auth.accountMatch != MatchOtherAccount
+  and auth.linkMatches
   and auth.grantStillValidAfterFetch
 pure def driveRouteRefusal(surface: DriveSurface, auth: DriveAuthority): Refusal =
   if (not(callerAdmittedForSurface(surface, auth.caller))) {
@@ -135,6 +162,7 @@ pure def driveRouteRefusal(surface: DriveSurface, auth: DriveAuthority): Refusal
   else if (auth.status == G::Active and auth.accountMatch == MatchOtherAccount) refuseFor(AccessDenied, GoogleAccountChanged)
   else if (not(G::useAllowed(auth.status, auth.access, driveGrantsCapability(auth.scopes, surfaceCapability(surface)))))
     G::useRefusal(auth.status, auth.access, driveGrantsCapability(auth.scopes, surfaceCapability(surface)))
+  else if (not(auth.linkMatches)) refuseFor(AccessDenied, GoogleAccountChanged)
   else refuse(GoogleReauthRequired)
 type OutboundOrigin = GoogleDriveOrigin | GoogleDocsOrigin | GoogleSheetsOrigin | GoogleSlidesOrigin | LoopbackEmulatorOrigin | GoogleMediaOrigin | UntrustedOrigin
 pure def outboundGoogleAllowed(origin: OutboundOrigin, redirectError: bool, tokenInUrl: bool, noStoreHeader: bool): bool =
@@ -163,11 +191,11 @@ pure def lawOnlyTheInitialDownloadCanFollowALocation(transfer: DriveTransfer, re
 pure def lawOnlyUploadProgressAcceptsARedirectWithoutLocation(transfer: DriveTransfer, redirectStatus: int): bool =
   transferRedirectAllowed(transfer, redirectStatus, false) implies (transfer == UploadSession and redirectStatus == 308)
 pure val authValues: Set[DriveAuthority] = {
-  val okRead: DriveAuthority = { status: G::Active, access: G::AccessLive, scopes: List(ScopeDriveReadonly), accountMatch: MatchSameAccount, caller: CallerDeviceLease, grantStillValidAfterFetch: true }
+  val okRead: DriveAuthority = { status: G::Active, access: G::AccessLive, scopes: List(ScopeDriveReadonly), accountMatch: MatchSameAccount, linkMatches: true, caller: CallerDeviceLease, grantStillValidAfterFetch: true }
   val okWrite: DriveAuthority = { ...okRead, scopes: List(ScopeDrive), caller: CallerSession }
   Set(okRead, okWrite, { ...okRead, caller: CallerDeviceKey }, { ...okWrite, caller: CallerDeviceLease },
     { ...okRead, accountMatch: MatchOtherAccount }, { ...okRead, accountMatch: MatchOtherAccount, caller: CallerSession },
-    { ...okRead, grantStillValidAfterFetch: false },
+    { ...okRead, grantStillValidAfterFetch: false }, { ...okWrite, linkMatches: false },
     { ...okRead, status: G::Expired }, { ...okWrite, scopes: List(ScopeDriveReadonly) })
 }
 pure def lawDeviceKeyNeverCallsDrive(surface: DriveSurface, auth: DriveAuthority): bool =
@@ -186,6 +214,8 @@ pure def lawActiveAccountMismatchPrecedesScopeCheck(surface: DriveSurface, auth:
     implies driveRouteRefusal(surface, auth) == refuseFor(AccessDenied, GoogleAccountChanged)
 pure def lawRevokedDuringFetchWithholdsAnswer(surface: DriveSurface, auth: DriveAuthority): bool =
   not(auth.grantStillValidAfterFetch) implies not(driveRouteAllowed(surface, auth))
+pure def lawDriveNeverDispatchesOnAReplacedLink(surface: DriveSurface, auth: DriveAuthority): bool =
+  not(auth.linkMatches) implies not(driveRouteAllowed(surface, auth))
 pure def lawOutboundGoogleNeverRedirectsOrLeaksToken(origin: OutboundOrigin, redirectError: bool, tokenInUrl: bool, noStoreHeader: bool): bool =
   outboundGoogleAllowed(origin, redirectError, tokenInUrl, noStoreHeader) implies
     (origin != UntrustedOrigin and redirectError and not(tokenInUrl) and noStoreHeader)
@@ -389,10 +419,15 @@ and only without a `Location` header. The worker never follows a redirect on
 a `PUT`. The session never overruns `totalBytes` and completes only after
 Google acknowledges all bytes with a returned `fileId`.
 
+The sealed session binds the owner and organization to the exact Drive
+link that opened it. Each chunk and progress probe must match that link
+even if the caller omits the link time. A token without a complete binding
+cannot resume an upload. The owner starts a new session after a reconnect.
+
 ```quint
 type UploadMode = ModeMultipart | ModeResumable | ModeUploadRefused
 type UploadPhase = UploadIdle | UploadOpen | UploadDone | UploadAborted
-type ResumableUpload = { phase: UploadPhase, totalBytes: int, uploadedBytes: int, chunksSent: int, grantId: str, resultFileId: str }
+type ResumableUpload = { phase: UploadPhase, totalBytes: int, uploadedBytes: int, chunksSent: int, link: DriveLink, resultFileId: str }
 pure val multipartMaxBytes: int = 5 * mebibyte
 pure val resumableMaxBytes: int = 512 * mebibyte
 pure val resumableChunkQuantum: int = 256 * kibibyte
@@ -407,24 +442,25 @@ pure def validResumableChunk(uploadedBytes: int, chunkBytes: int, totalBytes: in
   and (uploadedBytes + chunkBytes == totalBytes or chunkBytes % resumableChunkQuantum == 0)
 pure val totalBytesValues = Set(0, 1024, 600000, 5242880, 5242881, 6000000, 536870912, 536870913)
 pure val chunkBytesValues = Set(0, 1024, 75712, 100000, 262144, 524288, 8388609)
-pure val grantIdValues = Set("", "g1")
 pure val resultFileIdValues = Set("", "file_1")
 pure def lawMultipartNeverExceedsFiveMib(totalBytes: int): bool =
   uploadModeFor(totalBytes) == ModeMultipart implies (totalBytes > 0 and totalBytes <= multipartMaxBytes)
 pure def lawNonFinalResumableChunkIsMultipleOf256Kib(totalBytes: int, chunkBytes: int): bool =
   (validResumableChunk(0, chunkBytes, totalBytes) and chunkBytes < totalBytes) implies (chunkBytes % resumableChunkQuantum == 0)
-pure val initial: ResumableUpload = { phase: UploadIdle, totalBytes: 0, uploadedBytes: 0, chunksSent: 0, grantId: "", resultFileId: "" }
-pure def canBeginUpload(u: ResumableUpload, grantId: str, totalBytes: int): bool =
-  u.phase == UploadIdle and grantId != "" and totalBytes > 0 and totalBytes <= resumableMaxBytes
-pure def beginUpload(u: ResumableUpload, grantId: str, totalBytes: int): ResumableUpload =
-  { phase: UploadOpen, totalBytes: totalBytes, uploadedBytes: 0, chunksSent: 0, grantId: grantId, resultFileId: "" }
-pure def canAppendChunk(u: ResumableUpload, chunkBytes: int): bool =
-  u.phase == UploadOpen and validResumableChunk(u.uploadedBytes, chunkBytes, u.totalBytes) and u.uploadedBytes + chunkBytes < u.totalBytes
-pure def appendChunk(u: ResumableUpload, chunkBytes: int): ResumableUpload =
+pure val initial: ResumableUpload = { phase: UploadIdle, totalBytes: 0, uploadedBytes: 0, chunksSent: 0, link: noDriveLink, resultFileId: "" }
+pure def canBeginUpload(u: ResumableUpload, selected: DriveLink, totalBytes: int): bool =
+  u.phase == UploadIdle and knownDriveLink(selected) and totalBytes > 0 and totalBytes <= resumableMaxBytes
+pure def beginUpload(u: ResumableUpload, selected: DriveLink, totalBytes: int): ResumableUpload =
+  { phase: UploadOpen, totalBytes: totalBytes, uploadedBytes: 0, chunksSent: 0, link: selected, resultFileId: "" }
+pure def canAppendChunk(u: ResumableUpload, selected: DriveLink, chunkBytes: int): bool =
+  u.phase == UploadOpen and matchesDriveLink(u.link, selected)
+  and validResumableChunk(u.uploadedBytes, chunkBytes, u.totalBytes) and u.uploadedBytes + chunkBytes < u.totalBytes
+pure def appendChunk(u: ResumableUpload, selected: DriveLink, chunkBytes: int): ResumableUpload =
   { ...u, uploadedBytes: u.uploadedBytes + chunkBytes, chunksSent: u.chunksSent + 1 }
-pure def canFinishUpload(u: ResumableUpload, chunkBytes: int, resultFileId: str): bool =
-  u.phase == UploadOpen and resultFileId != "" and validResumableChunk(u.uploadedBytes, chunkBytes, u.totalBytes) and u.uploadedBytes + chunkBytes == u.totalBytes
-pure def finishUpload(u: ResumableUpload, chunkBytes: int, resultFileId: str): ResumableUpload =
+pure def canFinishUpload(u: ResumableUpload, selected: DriveLink, chunkBytes: int, resultFileId: str): bool =
+  u.phase == UploadOpen and matchesDriveLink(u.link, selected)
+  and resultFileId != "" and validResumableChunk(u.uploadedBytes, chunkBytes, u.totalBytes) and u.uploadedBytes + chunkBytes == u.totalBytes
+pure def finishUpload(u: ResumableUpload, selected: DriveLink, chunkBytes: int, resultFileId: str): ResumableUpload =
   { ...u, phase: UploadDone, uploadedBytes: u.totalBytes, chunksSent: u.chunksSent + 1, resultFileId: resultFileId }
 pure def canAbortUpload(u: ResumableUpload): bool = u.phase == UploadOpen
 pure def abortUpload(u: ResumableUpload): ResumableUpload = { ...u, phase: UploadAborted }
@@ -435,19 +471,19 @@ pure def alwaysUploadWithinBounds(u: ResumableUpload): bool =
   u.totalBytes >= 0 and u.totalBytes <= resumableMaxBytes
   and u.uploadedBytes >= 0 and u.uploadedBytes <= u.totalBytes
   and u.chunksSent >= 0
-  and (u.phase == UploadIdle implies (u.totalBytes == 0 and u.uploadedBytes == 0 and u.chunksSent == 0 and u.grantId == "" and u.resultFileId == ""))
-  and (u.phase != UploadIdle implies (u.grantId != "" and u.totalBytes > 0))
+  and (u.phase == UploadIdle implies (u.totalBytes == 0 and u.uploadedBytes == 0 and u.chunksSent == 0 and u.link == noDriveLink and u.resultFileId == ""))
+  and (u.phase != UploadIdle implies (knownDriveLink(u.link) and u.totalBytes > 0))
   and ((u.phase == UploadDone) iff (u.resultFileId != ""))
   and (u.phase == UploadDone implies (u.uploadedBytes == u.totalBytes and u.chunksSent >= 1))
 pure def alwaysOpenUploadProgressIsQuantumAligned(u: ResumableUpload): bool =
   u.phase == UploadOpen implies (u.uploadedBytes % resumableChunkQuantum == 0)
 pure def stepUploadProgressNeverRewinds(before: ResumableUpload, after: ResumableUpload): bool =
-  before.phase != UploadIdle implies (after.totalBytes == before.totalBytes and after.grantId == before.grantId and after.uploadedBytes >= before.uploadedBytes and after.chunksSent >= before.chunksSent)
+  before.phase != UploadIdle implies (after.totalBytes == before.totalBytes and after.link == before.link and after.uploadedBytes >= before.uploadedBytes and after.chunksSent >= before.chunksSent)
 pure def stepTerminalUploadIsFinal(before: ResumableUpload, after: ResumableUpload): bool =
   (before.phase == UploadDone or before.phase == UploadAborted) implies after == before
 pure def sometimesMultiChunkUploadDone(u: ResumableUpload): bool = u.phase == UploadDone and u.chunksSent >= 2
 pure def sometimesUploadAborted(u: ResumableUpload): bool = u.phase == UploadAborted
-pure val eval_witness_sometimesMultiChunkUploadDone = (("beginUpload", "g1", 600000), ("appendChunk", 262144), ("appendChunk", 262144), ("finishUpload", 75712, "file_1"))
+pure val eval_witness_sometimesMultiChunkUploadDone = (("beginUpload", firstDriveLink, 600000), ("appendChunk", firstDriveLink, 262144), ("appendChunk", firstDriveLink, 262144), ("finishUpload", firstDriveLink, 75712, "file_1"))
 ```
 
 ## Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection

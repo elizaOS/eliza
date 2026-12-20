@@ -42,7 +42,7 @@ export type PasswordAutofillSelection =
 
 export interface PasswordsStatus {
   available: boolean;
-  reason?: "no-screen-lock" | "unsupported" | "not-admitted" | "device-locked" | "legacy-authorization-required" | "legacy-key-unavailable";
+  reason?: "no-screen-lock" | "unsupported" | "not-admitted" | "device-locked" | "key-authorization-required" | "stored-key-unavailable";
   custody?: "device-unlocked";
   locked: boolean;
   unlockRemainingMs: number | null;
@@ -93,8 +93,8 @@ export type PasswordsErrorCode =
   | "busy"
   | "conflict"
   | "not-admitted"
-  | "legacy-authorization-required"
-  | "legacy-key-unavailable"
+  | "key-authorization-required"
+  | "stored-key-unavailable"
   | "unavailable";
 
 export interface ElizaPasswordsPlugin {

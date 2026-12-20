@@ -252,6 +252,7 @@ import {
   ChildSessionFailure,
   type KnownAdapterId,
   type OrchestratorTaskPriority,
+  type OrchestratorTaskRecord,
   type PromptResult,
   type SendOptions,
   type SessionEventCallback,
@@ -396,11 +397,12 @@ export function isSessionTerminal(status: SessionStatus): boolean {
 }
 
 export interface SpawnContext {
+  readonly expectedCoordinator?: string | null
   readonly lane?: NativeWaveLane
   readonly signal?: AbortSignal
 }
 
-export interface AdmissionQueueEntry {
+export interface AdmissionQueueEntry extends Pick<SpawnContext, "lane" | "expectedCoordinator"> {
   readonly id: string
   readonly agentType: KnownAdapterId
   readonly taskId?: string
@@ -408,7 +410,6 @@ export interface AdmissionQueueEntry {
   readonly enqueuedAtMs: number
   readonly spawnOptions: SpawnOptions
   readonly workspaceIdentity?: string
-  readonly lane?: NativeWaveLane
 }
 
 export function orderAdmissionQueue(
@@ -534,11 +535,33 @@ function patches(changes: WorkspaceChangeSet): Map<string, string> {
   return byHeader
 }
 
+function retiredReportFailure(baseline: GitBaselineSnapshot, members: readonly (SessionInfo | undefined)[]) {
+  const unavailable = new Set([...baseline.dirtyFiles, ...baseline.untrackedFiles])
+  for (const retired of members) {
+    if (retired?.status !== "completed") continue
+    const report = completedReport(retired)
+    const original = report && readChangeSet(retired)
+    const evidence = original && patches(original)
+    let reason = report ? undefined : "without a passing completion report"
+    for (const file of report?.changedFiles ?? []) {
+      if (unavailable.has(file) || !evidence?.has(patchHeader(file))) {
+        reason = "without a unique saved patch for each reported file"
+        break
+      }
+      unavailable.add(file)
+    }
+    if (!reason) continue
+    const summary = `Session ${retired.id} closed ${reason}. Inspect the changes, archive and reopen the task, then start a new coordinator.`
+    return { sessionId: retired.id, summary }
+  }
+  return undefined
+}
+
 interface NativeAcpSession {
   readonly client: AcpStdioClient
   readonly ready: Promise<string>
   releaseUnattachedWorker?: () => void
-  taskReview?: NativeTaskReview
+  taskReview?: NativeWaveLane | NativeTaskReview
   sessionId?: string
   chunks: string[]
 }
@@ -760,15 +783,47 @@ export class AcpService extends Service {
     return this.getAvailableAgents()
   }
 
-  private taskTarget(opts: Pick<SpawnOptions, "taskId" | "metadata" | "workdir">) {
+  hasLiveCoordinator(id: string): boolean {
+    const session = this.getSession(id)
+    return !!session && !isSessionTerminal(session.status)
+  }
+
+  canResumeWave(task: OrchestratorTaskRecord, target?: string): boolean {
+    const coordinatorId = task.completionCoordinatorSessionId
+    if (!coordinatorId) return task.paused && !target
+    const coordinator = this.getSession(coordinatorId)
+    const belongs = (session: SessionInfo) => session.taskId === task.id && session.workdir === task.boundWorkdir
+      && session.metadata.taskGeneration === task.lifecycle.generation
+    if (!coordinator || !belongs(coordinator)) return false
+    if (!isSessionTerminal(coordinator.status)) return true
+    if (coordinator.status !== "completed" || !(this.transport instanceof NativeStdioAcpTransport)) return false
+    for (const [id, member] of this.transport.sessions) {
+      const review = member.taskReview
+      if (!review || (target && target !== id)) continue
+      const session = this.getSession(id)
+      if (!session || isSessionTerminal(session.status) || !belongs(session)) continue
+      const evidence = "wave" in review ? review.wave : review
+      const ids = "completed" in evidence ? [...evidence.completed.values()].filter((value) => value !== undefined) : evidence.sessionIds
+      if (!ids.includes(coordinatorId)) continue
+      const members = ids.map((sessionId) => this.getSession(sessionId))
+      if (members.some((member) => !member || !belongs(member)
+        || (isSessionTerminal(member.status) && member.status !== "completed"))) return false
+      return !retiredReportFailure(evidence.baseline, members)
+    }
+    return false
+  }
+
+  private taskTarget(opts: Pick<SpawnOptions, "taskId" | "metadata" | "workdir">, expectedCoordinator?: string | null) {
     const tasks = taskServiceForRuntime(this.runtime)
     const task = opts.taskId ? tasks?.getTask(opts.taskId)?.task : undefined
     if (this.runtime && opts.metadata?.managedTask === true && (!task || task.lifecycle.generation !== opts.metadata.taskGeneration)) return undefined
     if (task && !taskAcceptsTurn(task, opts.workdir)) return undefined
+    if (expectedCoordinator !== undefined && ((task?.completionCoordinatorSessionId ?? null) !== expectedCoordinator
+      || (expectedCoordinator !== null && !this.hasLiveCoordinator(expectedCoordinator)))) return undefined
     return { tasks, task }
   }
 
-  private materializeSession(opts: SpawnOptions, agentType: KnownAdapterId, attach?: OrchestratorTaskService): SessionInfo | "closing" | undefined {
+  private materializeSession(opts: SpawnOptions, agentType: KnownAdapterId, attach?: OrchestratorTaskService, lane?: NativeWaveLane): SessionInfo | "closing" | undefined {
     const sessionId = makeId("sess")
     const bridge = createCredentialBridgeToken()
     let env = forwardableSubAgentEnv(undefined, {
@@ -820,9 +875,10 @@ export class AcpService extends Service {
       this.runtime?.reportError("AcpService.spawn", cause, { sessionId })
       return undefined
     }
+    const worker = session.slotClass === "worker" && this.transport instanceof NativeStdioAcpTransport
+      ? this.transport.sessions.get(sessionId) : undefined
+    if (worker && lane) worker.taskReview = lane
     if (opts.taskId && attach && !attach.attachSession(opts.taskId, session)) {
-      const worker = session.slotClass === "worker" && this.transport instanceof NativeStdioAcpTransport
-        ? this.transport.sessions.get(sessionId) : undefined
       if (worker) worker.releaseUnattachedWorker = () => this.releaseWorkerAndPromote()
       void this.transport.close(session).catch((cause) => this.runtime?.reportError("AcpService.attachment", cause, { sessionId }))
       return worker ? "closing" : undefined
@@ -833,9 +889,9 @@ export class AcpService extends Service {
     return session
   }
 
-  effect spawnSessionEffect(opts: SpawnOptions, { signal, lane }: SpawnContext = {}): SpawnResult!(SessionCapError | AdmissionQueueFullError | SubscriptionCodingAdapterError | Error) {
+  effect spawnSessionEffect(opts: SpawnOptions, { signal, lane, expectedCoordinator }: SpawnContext = {}): SpawnResult!(SessionCapError | AdmissionQueueFullError | SubscriptionCodingAdapterError | Error) {
     if (this.closing) throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Coding service is stopping." })
-    const target = this.taskTarget(opts)
+    const target = this.taskTarget(opts, expectedCoordinator)
     if (!target) throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Task is no longer accepting work." })
     const agentType = try this.admitAgentType(opts)
     if (signal?.aborted) return try Effect.interrupt
@@ -854,6 +910,7 @@ export class AcpService extends Service {
           enqueuedAtMs: Date.now(),
           spawnOptions: opts,
           workspaceIdentity: identity,
+          expectedCoordinator,
           lane,
         }
         this.admissionQueue.push(entry)
@@ -868,7 +925,7 @@ export class AcpService extends Service {
       }
       try this.admissionStep({ type: "spawnWorker" })
     }
-    const session = this.materializeSession(opts, agentType, opts.metadata?.managedTask === true ? target.tasks : undefined)
+    const session = this.materializeSession(opts, agentType, opts.metadata?.managedTask === true ? target.tasks : undefined, lane)
     if (!session || session === "closing") {
       if (!session && slotClass === "worker") this.releaseWorkerAndPromote()
       throw new SessionCapError({ activeWorkers: this.poolState.activeWorkers, maxWorkers: this.poolState.maxWorkers, reason: "Coding transport could not start a session." })
@@ -877,7 +934,7 @@ export class AcpService extends Service {
       try Effect.ignore(tryPromise(() => this.cancelSession(session.id)))
       return try Effect.interrupt
     }
-    const turn = opts.task ? try this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs, signal }, lane) : undefined
+    const turn = opts.task ? try this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs, signal }) : undefined
     const latest = this.store.get(session.id) ?? session
     return {
       sessionId: latest.id,
@@ -902,7 +959,7 @@ export class AcpService extends Service {
     return runPromise(this.spawnSessionEffect(opts))
   }
 
-  effect sendPromptEffect(sessionId: string, input: string, opts?: SendOptions, lane?: NativeWaveLane): PromptResult!SessionCapError {
+  effect sendPromptEffect(sessionId: string, input: string, opts?: SendOptions): PromptResult!SessionCapError {
     const signal = opts?.signal
     if (signal?.aborted) return try Effect.interrupt
     const existing = this.store.get(sessionId)
@@ -935,7 +992,8 @@ export class AcpService extends Service {
     })
     const session = task ? native?.sessions.get(sessionId) : undefined
     const rawPrompt = effect {
-      const baseline = native ? session?.taskReview?.baseline ?? (try captureGitBaseline(existing.workdir)) : undefined
+      const saved = session?.taskReview
+      const baseline = saved && "baseline" in saved ? saved.baseline : native ? try captureGitBaseline(existing.workdir) : undefined
       if (session && baseline && existing.metadata.singleLane === true) session.taskReview = { baseline, sessionIds: [sessionId] }
       const reply = try request
       const changes = baseline?.sha && reply.stopReason === "end_turn"
@@ -988,9 +1046,9 @@ export class AcpService extends Service {
     if (completed && task && tasks && task.lifecycle.generation === existing.metadata.taskGeneration && tasks.getLifecycleState(task.id)?.generation === task.lifecycle.generation) {
       tasks.addMessage(task.id, { sessionId, senderKind: "sub_agent", direction: "stdout", content: cleanForChat(output) })
       const review = session?.taskReview
-      if (lane) {
-        const { wave } = lane
-        wave.completed.set(lane.id, sessionId)
+      if (review && "wave" in review) {
+        const { wave } = review
+        wave.completed.set(review.id, sessionId)
         const sessionIds = [...wave.completed.values()].filter((id) => id !== undefined)
         if (sessionIds.length === wave.completed.size) {
           wave.note = try this.verifyWave({ baseline: wave.baseline, sessionIds })
@@ -1028,36 +1086,28 @@ export class AcpService extends Service {
     const first = members[0]
     const tasks = taskServiceForRuntime(this.runtime)
     const task = first?.taskId ? tasks?.getTask(first.taskId)?.task : undefined
-    if (!first || !tasks || !task || task.status !== "active" || task.paused) return
+    if (!first || !tasks || !task || (task.status !== "active" && !task.paused)
+      || task.boundWorkdir !== first.workdir || !task.completionCoordinatorSessionId
+      || !review.sessionIds.includes(task.completionCoordinatorSessionId)) return
+    const ready: NativeAcpSession[] = []
     for (const member of members) {
       if (!member || member.taskId !== task.id || member.metadata.taskGeneration !== task.lifecycle.generation
         || member.workdir !== first.workdir || (member.status !== "completed" && member.status !== "ready")) return
       const live = this.transport.sessions.get(member.id)
-      if (live && member.status === "ready") live.taskReview = review
+      if (live && member.status === "ready") ready.push(live)
     }
+    for (const live of ready) live.taskReview = review
+    if (task.status !== "active" || task.paused) return
     const changes = captureWorkspaceChangeSet(first.workdir, review.baseline) catch () => undefined
     if (tasks.getLifecycleState(task.id) !== task.lifecycle
       || members.some((member, index) => this.store.get(review.sessionIds[index]) !== member)) return
     if (this.store.list().some((session) => session.taskId === task.id && session.metadata.taskGeneration === task.lifecycle.generation
       && !isSessionTerminal(session.status) && !review.sessionIds.includes(session.id))) return
-    const unavailable = new Set([...review.baseline.dirtyFiles, ...review.baseline.untrackedFiles])
-    for (const retired of members) {
-      if (retired?.status !== "completed") continue
-      const report = completedReport(retired)
-      const original = report && readChangeSet(retired)
-      const evidence = original && patches(original)
-      let reason = report ? undefined : "without a passing completion report"
-      for (const file of report?.changedFiles ?? []) {
-        if (unavailable.has(file) || !evidence?.has(patchHeader(file))) {
-          reason = "without a unique saved patch for each reported file"
-          break
-        }
-        unavailable.add(file)
-      }
-      if (!reason) continue
-      const summary = `Session ${retired.id} closed ${reason}. Inspect the changes, archive and reopen the task, then start a new coordinator.`
+    const invalid = retiredReportFailure(review.baseline, members)
+    if (invalid) {
+      const { sessionId, summary } = invalid
       const saved = tasks.transitionTask(task.id, { type: "blockTask" }, summary) catch (failure) => {
-        this.runtime?.reportError("AcpService.verify", failure, { sessionId: retired.id, taskId: task.id })
+        this.runtime?.reportError("AcpService.verify", failure, { sessionId, taskId: task.id })
         return undefined
       }
       if (!saved) return
@@ -1161,7 +1211,7 @@ export class AcpService extends Service {
     const entry = orderAdmissionQueue(this.admissionQueue, Date.now())[0]
     if (!entry) return false
     this.admissionQueue.splice(this.admissionQueue.indexOf(entry), 1)
-    const target = this.taskTarget(entry.spawnOptions)
+    const target = this.taskTarget(entry.spawnOptions, entry.expectedCoordinator)
     if (this.closing || !target) {
       this.emitSessionEvent(entry.id, "stopped", { reason: "Task is no longer accepting work." })
       return false
@@ -1177,13 +1227,13 @@ export class AcpService extends Service {
       this.emitSessionEvent(entry.id, "error", { code: "WORKSPACE_CHANGED", reason: "The queued workspace was removed or replaced. Request a new session." })
       return false
     }
-    const session = this.materializeSession(opts, admitted, target.task ? target.tasks : undefined)
+    const session = this.materializeSession(opts, admitted, target.task ? target.tasks : undefined, entry.lane)
     if (!session || session === "closing") {
       this.emitSessionEvent(entry.id, "error", { reason: "Coding transport could not start a session." })
       return session === "closing"
     }
     this.emitSessionEvent(entry.id, "promoted", { sessionId: session.id, taskId: entry.taskId })
-    if (opts.task) void runPromise(Effect.ignore(this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs }, entry.lane)))
+    if (opts.task) void runPromise(Effect.ignore(this.sendPromptEffect(session.id, opts.task, { timeoutMs: opts.timeoutMs })))
     return true
   }
 

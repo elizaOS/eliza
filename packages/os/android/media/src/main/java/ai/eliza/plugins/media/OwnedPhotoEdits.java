@@ -709,7 +709,7 @@ public final class OwnedPhotoEdits {
   /**
    * Recognizes complete versions, recorded damage, or a prefix of the durable encoded edit.
    * An original prefix is recoverable only after a durable restore-start record. Unrelated bytes,
-   * unreadable items and legacy interruptions without proof leave all backups kept.
+   * unreadable items and interruptions without proof leave all backups kept.
    */
   private String settleReplace(String token, JSONObject record) throws Exception {
     String name = record.optString("backup", "");

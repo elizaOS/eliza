@@ -2,6 +2,7 @@ package ai.eliza.plugins.passwords;
 
 import ai.eliza.plugins.securestore.nativeonly.CredentialAccessSession;
 import ai.eliza.plugins.securestore.nativeonly.KnownSecretRedactor;
+import ai.eliza.plugins.securestore.nativeonly.NativeDeadlineTimer;
 import ai.eliza.plugins.securestore.nativeonly.PasswordVaultStore;
 import ai.eliza.plugins.securestore.nativeonly.PaymentCardVaultStore;
 import android.app.Activity;
@@ -20,7 +21,10 @@ import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.security.keystore.UserNotAuthenticatedException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 /**
  * Process-wide native vault custody selected by the trusted Android host.
@@ -31,6 +35,7 @@ public final class PasswordVaultAccess {
   public static final class KeyInvalidated extends Exception { KeyInvalidated() { super("Saved passwords can no longer be decrypted on this device", null, false, false); } }
   public interface Operation<T> { T run(PasswordVaultStore store) throws Exception; }
   public interface CardOperation<T> { T run(PaymentCardVaultStore store) throws Exception; }
+  public interface LockSubscription extends AutoCloseable { @Override void close(); }
   /** The host's own rule for whether the vault may be reached now, for example its account owner. */
   public interface Admission { boolean admit(Context context); }
 
@@ -90,11 +95,13 @@ public final class PasswordVaultAccess {
   private final PasswordVaultStore store;
   private final PaymentCardVaultStore cardStore;
   private final CredentialAccessSession grant;
-  private final PasswordVaultStore legacyStore;
-  private final PaymentCardVaultStore legacyCardStore;
+  private final PasswordVaultStore storedVault;
+  private final PaymentCardVaultStore storedCardVault;
   private final SharedPreferences custody;
   private final Context context;
   private final KnownSecretRedactor.Cache redactorCache = new KnownSecretRedactor.Cache();
+  private final ArrayList<LockWatch> watches = new ArrayList<>();
+  private final Handler main = new Handler(Looper.getMainLooper());
 
   private PasswordVaultAccess(Context context, PasswordsConfig config) throws Exception {
     this.context = context.getApplicationContext();
@@ -105,15 +112,15 @@ public final class PasswordVaultAccess {
     if (deviceCustodyInstalled) {
       File deviceDir = new File(config.directory, DEVICE_CUSTODY);
       PasswordVaultStore.KeyPolicy devicePolicy = PasswordVaultStore.KeyPolicy.deviceUnlocked(this.context);
-      legacyStore = original;
-      legacyCardStore = originalCards;
+      storedVault = original;
+      storedCardVault = originalCards;
       store = new PasswordVaultStore(deviceDir, config.alias + "." + DEVICE_CUSTODY, config.aad, devicePolicy);
       cardStore = new PaymentCardVaultStore(deviceDir, config.alias + "." + DEVICE_CUSTODY, config.aad, devicePolicy);
       custody = this.context.getSharedPreferences("eliza.passwords.custody", Context.MODE_PRIVATE);
       grant = CredentialAccessSession.foregroundWindow();
     } else {
-      legacyStore = null;
-      legacyCardStore = null;
+      storedVault = null;
+      storedCardVault = null;
       store = original;
       cardStore = originalCards;
       custody = null;
@@ -122,8 +129,8 @@ public final class PasswordVaultAccess {
   }
 
   public boolean deviceUnlockedCustody() { return custody != null; }
-  public boolean needsLegacyAuthorization() {
-    return deviceUnlockedCustody() && (legacyStore.exists() || legacyCardStore.exists()) && !custody.getBoolean(config.alias, false);
+  public boolean needsKeyAuthorization() {
+    return deviceUnlockedCustody() && (storedVault.exists() || storedCardVault.exists()) && !custody.getBoolean(config.alias, false);
   }
   boolean activityCurrent(Activity activity) { return activity != null && foreground == activity && !activity.isFinishing() && !activity.isDestroyed(); }
   boolean ownerForeground() {
@@ -133,38 +140,47 @@ public final class PasswordVaultAccess {
   String blockedDeviceReason() {
     if (!admitted(context)) return "not-admitted";
     if (!ownerForeground()) return "device-locked";
-    return needsLegacyAuthorization() ? legacyReason() : null;
+    return needsKeyAuthorization() ? keyReason() : null;
   }
-  String legacyReason() {
+  String keyReason() {
     try {
-      return (legacyStore.unrecoverable() || (legacyCardStore != null && legacyCardStore.unrecoverable()))
-        ? "legacy-key-unavailable" : "legacy-authorization-required";
-    } catch (Exception unavailable) { return "legacy-authorization-required"; }
+      return (storedVault.unrecoverable() || (storedCardVault != null && storedCardVault.unrecoverable()))
+        ? "stored-key-unavailable" : "key-authorization-required";
+    } catch (Exception unavailable) { return "key-authorization-required"; }
   }
-  public boolean deviceWindowOpen() { return ownerForeground() && !needsLegacyAuthorization(); }
+  public boolean deviceWindowOpen() { return ownerForeground() && !needsKeyAuthorization(); }
 
   synchronized long openForeground(Activity activity) {
     if (!activityCurrent(activity) || !deviceWindowOpen()) return 0;
-    long ticket = grant.begin();
+    long ticket = begin();
     return grant.complete(ticket, true) ? ticket : 0;
   }
-  synchronized boolean finishLegacyAuthorization(Activity activity, long ticket) throws Exception {
-    if (!activityCurrent(activity) || !ownerForeground() || !grant.pending(ticket) || !needsLegacyAuthorization()) return false;
-    if (legacyStore.exists()) legacyStore.migrateToDeviceUnlocked(store);
-    if (legacyCardStore != null && legacyCardStore.exists()) legacyCardStore.migrateToDeviceUnlocked(cardStore);
+  synchronized boolean finishKeyAuthorization(Activity activity, long ticket) throws Exception {
+    if (!activityCurrent(activity) || !ownerForeground() || !grant.pending(ticket) || !needsKeyAuthorization()) return false;
+    if (storedVault.exists()) storedVault.migrateToDeviceUnlocked(store);
+    if (storedCardVault != null && storedCardVault.exists()) storedCardVault.migrateToDeviceUnlocked(cardStore);
     if (!activityCurrent(activity) || !ownerForeground()) return false;
     if (!custody.edit().putBoolean(config.alias, true).commit()) throw new java.io.IOException("Password custody could not be selected");
     invalidateRedactor();
     return grant.complete(ticket, true);
   }
   private void closeForeground() {
-    synchronized (this) { grant.stop(); invalidateRedactor(); }
-    PasswordEditor.dismiss();
-    CardEditor.dismiss();
-    SecretSurfaces.dismiss();
+    Runnable dismiss;
+    synchronized (this) {
+      dismiss = SecretSurfaces.currentDismissal();
+      grant.stop();
+      invalidateRedactor();
+    }
+    closeSurfaces(dismiss);
+    notifyLocked();
   }
 
-  public synchronized long begin() { return grant.begin(); }
+  public long begin() {
+    long ticket;
+    synchronized (this) { ticket = grant.begin(); }
+    notifyLocked();
+    return ticket;
+  }
   public synchronized boolean complete(long ticket, boolean accepted) { return grant.complete(ticket, accepted); }
   public synchronized boolean unlocked() { return deviceUnlockedCustody() ? deviceWindowOpen() : grant.authenticated(); }
   public synchronized long ticket() {
@@ -178,35 +194,116 @@ public final class PasswordVaultAccess {
   public synchronized boolean unlocked(long ticket) { return unlocked() && grant.authenticated(ticket); }
   public synchronized long remainingMillis() { return grant.remainingMillis(); }
   public synchronized boolean pending() { return grant.pending(); }
-  public synchronized void lock() { grant.lock(); invalidateRedactor(); }
-  public synchronized void lock(long ticket) { grant.lock(ticket); invalidateRedactor(); }
+  public void lock() {
+    synchronized (this) { grant.lock(); invalidateRedactor(); }
+    notifyLocked();
+  }
+  public void lock(long ticket) {
+    synchronized (this) { grant.lock(ticket); invalidateRedactor(); }
+    notifyLocked();
+  }
   void invalidateRedactor() { redactorCache.invalidate(); }
+
+  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
+  public LockSubscription onLocked(long ticket, Runnable listener) {
+    LockWatch watch = new LockWatch(ticket, Objects.requireNonNull(listener));
+    boolean live;
+    synchronized (this) {
+      live = unlocked(ticket);
+      if (live) watches.add(watch);
+    }
+    if (!live) dispatch(watch::retire);
+    else if (!deviceUnlockedCustody()) dispatch(watch::arm);
+    return watch;
+  }
+
+  private void dispatch(Runnable action) {
+    if (Looper.myLooper() == Looper.getMainLooper() && !Thread.holdsLock(this)) action.run();
+    else main.post(action);
+  }
+
+  private void notifyLocked() {
+    ArrayList<LockWatch> retired;
+    synchronized (this) {
+      if (watches.isEmpty()) return;
+      retired = new ArrayList<>();
+      for (var iterator = watches.iterator(); iterator.hasNext();) {
+        LockWatch watch = iterator.next();
+        if (grant.authenticated(watch.ticket)) continue;
+        iterator.remove();
+        retired.add(watch);
+      }
+    }
+    for (LockWatch watch : retired) dispatch(watch::retire);
+  }
+
+  private final class LockWatch implements LockSubscription {
+    private final long ticket;
+    private final NativeDeadlineTimer deadline = new NativeDeadlineTimer();
+    private Runnable listener;
+
+    LockWatch(long ticket, Runnable listener) { this.ticket = ticket; this.listener = listener; }
+
+    void arm() {
+      synchronized (PasswordVaultAccess.this) { if (listener == null) return; }
+      deadline.watch(() -> unlocked(ticket) ? remainingMillis() : 0, this::retire);
+    }
+
+    private Runnable detach() {
+      synchronized (PasswordVaultAccess.this) {
+        Runnable old = listener;
+        listener = null;
+        watches.remove(this);
+        return old;
+      }
+    }
+
+    void retire() {
+      Runnable old = detach();
+      if (old == null) return;
+      deadline.close();
+      try { old.run(); }
+      catch (RuntimeException unavailable) { android.util.Log.w("PasswordVault", "Lock listener unavailable"); }
+    }
+
+    @Override public void close() {
+      if (detach() != null) dispatch(deadline::close);
+    }
+  }
 
   /**
    * For the host's native lifecycle (for example a sign-out): locks, drops pending fill and save
    * requests, closes the editor and a revealed password, and expires the retiring owner's clipboard
    * lease. Open fill and save screens and a pending unlock fail on their next step.
    */
-  public void lockAndClose() {
+  public void lockAndClose() { lockAndDismiss(true); }
+
+  void lockAndDismiss(boolean retireOwner) {
+    Runnable dismiss;
     synchronized (this) {
+      dismiss = SecretSurfaces.currentDismissal();
       grant.lock();
       invalidateRedactor();
-      requests.clear();
-      SecretSurfaces.retireClipboard();
+      if (retireOwner) {
+        requests.clear();
+        SecretSurfaces.retireClipboard();
+      }
     }
-    closeSurfaces();
+    closeSurfaces(dismiss);
+    notifyLocked();
   }
 
   /** Whether records are stored. Needs no grant and shows no prompt. */
-  public boolean exists() { return store.exists() || cardStore.exists() || needsLegacyAuthorization(); }
+  public boolean exists() { return store.exists() || cardStore.exists() || needsKeyAuthorization(); }
   /** Whether stored records can never be decrypted again (see {@link #resetUnrecoverable}). Needs no grant. */
-  public boolean unrecoverable() throws Exception { return !needsLegacyAuthorization() && (store.unrecoverable() || cardStore.unrecoverable()); }
+  public boolean unrecoverable() throws Exception { return !needsKeyAuthorization() && (store.unrecoverable() || cardStore.unrecoverable()); }
 
-  static void closeSurfaces() {
-    Runnable dismissReveal = SecretSurfaces.currentDismissal();
-    Runnable close = () -> { PasswordEditor.dismissLocked(); CardEditor.dismissLocked(); dismissReveal.run(); };
-    if (Looper.myLooper() == Looper.getMainLooper()) close.run();
-    else new Handler(Looper.getMainLooper()).post(close);
+  private void closeSurfaces(Runnable dismiss) {
+    dispatch(() -> {
+      PasswordEditor.dismissLocked();
+      CardEditor.dismissLocked();
+      dismiss.run();
+    });
   }
 
   synchronized <T> T useForOwner(Context context, long ticket, Operation<T> delivery) throws Exception {
@@ -243,6 +340,20 @@ public final class PasswordVaultAccess {
     if (!unlocked(ticket)) throw new Locked();
     if (!admitted(context)) throw new NotAdmitted();
     return useCards(ticket, delivery);
+  }
+
+  // spec/os/android/passwords/vault.md, "A native card editor saves only for its original unlock and owner"
+  synchronized <T> T useEditorCards(long ticket, Object ownerMonitor, BooleanSupplier stillCurrent,
+      CardOperation<T> operation) throws Exception {
+    synchronized (ownerMonitor) {
+      return useCards(ticket, store -> {
+        boolean current;
+        try { current = stillCurrent.getAsBoolean(); }
+        catch (RuntimeException unavailable) { current = false; }
+        if (!current || !unlocked(ticket)) throw new Locked();
+        return operation.run(store);
+      });
+    }
   }
 
   public synchronized <T> T useCards(CardOperation<T> operation) throws Exception {
@@ -329,7 +440,7 @@ public final class PasswordVaultAccess {
    * the user may delete it and start over; a readable vault is never deleted here.
    */
   public synchronized void resetUnrecoverable() throws Exception {
-    if (!unlocked() || needsLegacyAuthorization()) throw new Locked();
+    if (!unlocked() || needsKeyAuthorization()) throw new Locked();
     boolean resetAny = false;
     if (store.unrecoverable()) { store.resetUnrecoverable(); resetAny = true; }
     if (cardStore.unrecoverable()) { cardStore.resetUnrecoverable(); resetAny = true; }
@@ -346,18 +457,23 @@ public final class PasswordVaultAccess {
    * this vault expires immediately. Throws if deletion failed; call it again to finish.
    */
   public void destroyVault() throws Exception {
+    Runnable dismiss = null;
     try {
       synchronized (this) {
+        dismiss = SecretSurfaces.currentDismissal();
         grant.lock();
         invalidateRedactor();
         requests.clear();
         SecretSurfaces.retireClipboard();
         store.destroy();
         cardStore.destroy();
-        if (legacyStore != null) legacyStore.destroy();
-        if (legacyCardStore != null) legacyCardStore.destroy();
+        if (storedVault != null) storedVault.destroy();
+        if (storedCardVault != null) storedCardVault.destroy();
       }
-    } finally { closeSurfaces(); }
+    } finally {
+      if (dismiss != null) closeSurfaces(dismiss);
+      notifyLocked();
+    }
   }
 
   /** Current signer digest for a newly captured app binding; null when ambiguous or unavailable. */

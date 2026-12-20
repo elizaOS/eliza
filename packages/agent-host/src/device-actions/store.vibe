@@ -180,7 +180,7 @@ module node {
       if (!row?.incarnation || row.revision !== read.revision || row.incarnation !== read.incarnation ||
           !enrollmentKeyMatches(row.state, by, keyHash) || row.state.phase.tag !== "Unoffered") return "stale"
       const pending = await lockedUnsettled(sql, "")
-      if (pending.some(({ state }) => !canExpire(state))) return "busy"
+      if (pending.some(({ state }) => enrollmentKeyMatches(state, by, keyHash) && !canExpire(state))) return "busy"
       if (signal.aborted) return "stale"
       const next = ownerControls([...row.ownerControls, ...added])
       const result = await sql.query(
