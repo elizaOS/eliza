@@ -1,0 +1,145 @@
+// spec/os/android/wifi.md, "A scan offers one row per disclosed network name, the strongest usable one"; spec/os/android/wifi.md, "Only a report of the requested network itself confirms the join or a sign-in portal"
+import { assert, it } from "@effect/vitest"
+import {
+  readWifiReplyWords, readWifiWord, wifiClient,
+} from "../src/bridges/wifi.vibe"
+
+module android {
+  import type { WiFiPlugin } from "../src/bridges/definitions/wifi.ts"
+
+  /** @throws {never} */
+  export function respelled(): WiFiPlugin {
+    const joins = ["Captive_Portal", "wrong password", "SAVED_NETWORK", "not-connected", "Declined", "UNVERIFIED", "connected", "rainbow"]
+    return {
+      checkPermissions: async () => ({ location: "PROMPT_WITH_RATIONALE" }) as never,
+      requestPermissions: async () => ({ location: "Granted" }) as never,
+      getCapabilities: async () => ({ sdk: 34, approvedJoin: true, internetPanel: true }),
+      openInternetPanel: async () => undefined,
+      getWifiState: async () => ({ enabled: true, connected: true, rssi: -41 }),
+      getConnectedNetwork: async () => ({ network: { ssid: "CONNECTED", bssid: "02:00:00:00:00:01", rssi: -41, frequency: 5180, capabilities: "[WPA2][ESS]", secured: true, security: "wpa-2" } }) as never,
+      listAvailableNetworks: async () => ({
+        networks: [
+          { ssid: "WPA3", bssid: "02:00:00:00:00:01", rssi: -41, frequency: 5180, capabilities: "[WPA3][ESS]", secured: true, security: "WPA3" },
+          { ssid: "cafe", bssid: "02:00:00:00:00:02", rssi: -60, frequency: 2412, capabilities: "[OPEN][ESS]", secured: false, security: "Open" },
+          { ssid: "lab", bssid: "02:00:00:00:00:03", rssi: -35, frequency: 5180, capabilities: "[OWE][ESS]", secured: false, security: "OWE" },
+          { ssid: "corp", bssid: "02:00:00:00:00:04", rssi: -20, frequency: 5180, capabilities: "[EAP][ESS]", secured: true, security: "EAP" },
+          { ssid: "old", bssid: "02:00:00:00:00:05", rssi: -70, frequency: 2412, capabilities: "[WEP][ESS]", secured: true, security: "Wep" },
+          { ssid: "denied", bssid: "02:00:00:00:00:06", rssi: -50, frequency: 5180, capabilities: "[WPA2][ESS]", secured: true, security: "wpa2" },
+        ],
+      }) as never,
+      connectToNetwork: async () => ({ success: false, message: "CONNECTED" }),
+      disconnectFromNetwork: async () => ({ success: true, message: "GRANTED" }),
+      getConnectivity: async () => ({ online: true, validated: true, captivePortal: false, ssid: "CONNECTED" }),
+      addNetworkWithApproval: async () => ({ status: joins.shift() }) as never,
+    }
+  }
+}
+import { respelled } from android
+import { refusalOf } from "./support/refusal.vibe"
+
+effect function refusal(call: () => Promise<unknown>) {
+  return try refusalOf(call, (cause) => cause)
+}
+
+it.live('One reader for the words a Wi-Fi bridge reply carries (spec/os/android/wifi.md, "A scan offers one row per disclosed network name, the strongest usable one"; spec/os/android/wifi.md, "Only a report of the requested network itself confirms the join or a sign-in portal")', () => effect {
+  for (const [written, word] of [
+    ["OPEN", "open"],
+    ["Owe", "owe"],
+    ["WPA2", "wpa2"],
+    ["wpa-2", "wpa2"],
+    ["WPA_3", "wpa3"],
+    ["wpa 3", "wpa3"],
+    ["EAP", "eap"],
+    ["Wep", "wep"],
+    ["Granted", "granted"],
+    ["DENIED", "denied"],
+    ["Prompt", "prompt"],
+    ["promptWithRationale", "prompt-with-rationale"],
+    ["PROMPT_WITH_RATIONALE", "prompt-with-rationale"],
+    ["prompt with rationale", "prompt-with-rationale"],
+    ["CONNECTED", "connected"],
+    ["Captive_Portal", "captivePortal"],
+    ["captive portal", "captivePortal"],
+    ["Declined", "declined"],
+    ["UNVERIFIED", "unverified"],
+    ["not-connected", "notConnected"],
+    ["NOT_CONNECTED", "notConnected"],
+    ["wrong password", "wrongPassword"],
+    ["WRONG_PASSWORD", "wrongPassword"],
+    ["SAVED_NETWORK", "savedNetwork"],
+    ["saved network", "savedNetwork"],
+    [" Connected ", "connected"],
+  ] as const) {
+    assert.strictEqual(readWifiWord(written), word, written)
+  }
+  for (const word of ["open", "owe", "wpa2", "wpa3", "eap", "wep", "granted", "denied", "prompt", "prompt-with-rationale", "connected", "captivePortal", "declined", "unverified", "notConnected", "wrongPassword", "savedNetwork", "rainbow", "unavailable", "timeout", ""]) {
+    assert.strictEqual(readWifiWord(word), word, word)
+  }
+  assert.strictEqual(readWifiWord(undefined), "")
+  assert.strictEqual(readWifiWord(503), "")
+  assert.strictEqual(readWifiWord(null), "")
+
+  assert.deepStrictEqual(
+    readWifiReplyWords({
+      location: "PROMPT_WITH_RATIONALE",
+      networks: [{ ssid: "WPA3", security: "WPA3", capabilities: "[WPA3][ESS]" }],
+      status: "Captive_Portal",
+      message: "CONNECTED",
+    }),
+    {
+      location: "prompt-with-rationale",
+      networks: [{ ssid: "WPA3", security: "wpa3", capabilities: "[WPA3][ESS]" }],
+      status: "captivePortal",
+      message: "CONNECTED",
+    },
+  )
+  assert.deepStrictEqual(readWifiReplyWords([{ status: "CONNECTED" }]), [{ status: "connected" }])
+  assert.strictEqual(readWifiReplyWords("CONNECTED"), "CONNECTED")
+  assert.strictEqual(readWifiReplyWords(null), null)
+
+  const wifi = wifiClient(respelled())
+  const asked = try promise(() => wifi.checkPermissions())
+  const granted = try promise(() => wifi.requestPermissions({ permissions: ["location"] }))
+  const offers = try promise(() => wifi.listAvailableNetworks({ joinable: true, maxAge: 0 }))
+  const connected = try promise(() => wifi.getConnectedNetwork())
+  const joined = [
+    try promise(() => wifi.addNetworkWithApproval({ ssid: "cafe", security: "open" })),
+    try promise(() => wifi.addNetworkWithApproval({ ssid: "home", security: "wpa2", password: "wrong horse" })),
+    try promise(() => wifi.addNetworkWithApproval({ ssid: "cafe", security: "open" })),
+    try promise(() => wifi.addNetworkWithApproval({ ssid: "nowhere" })),
+    try promise(() => wifi.addNetworkWithApproval({ ssid: "home", security: "wpa2" })),
+    try promise(() => wifi.addNetworkWithApproval({ ssid: "home", security: "wpa2" })),
+    try promise(() => wifi.addNetworkWithApproval({ ssid: "home", security: "wpa2" })),
+  ]
+  const unknown = try refusal(() => wifi.addNetworkWithApproval({ ssid: "home", security: "wpa2" }))
+  const online = try promise(() => wifi.getConnectivity())
+  const suggested = try promise(() => wifi.connectToNetwork({ ssid: "nowhere" }))
+  assert.deepStrictEqual(
+    { asked, granted, offers, connected, joined, unknown, online, suggested },
+    {
+      asked: { location: "prompt-with-rationale" },
+      granted: { location: "granted" },
+      offers: {
+        networks: [
+          { ssid: "lab", bssid: "02:00:00:00:00:03", rssi: -35, frequency: 5180, capabilities: "[OWE][ESS]", secured: false, security: "owe" },
+          { ssid: "WPA3", bssid: "02:00:00:00:00:01", rssi: -41, frequency: 5180, capabilities: "[WPA3][ESS]", secured: true, security: "wpa3" },
+          { ssid: "denied", bssid: "02:00:00:00:00:06", rssi: -50, frequency: 5180, capabilities: "[WPA2][ESS]", secured: true, security: "wpa2" },
+          { ssid: "cafe", bssid: "02:00:00:00:00:02", rssi: -60, frequency: 2412, capabilities: "[OPEN][ESS]", secured: false, security: "open" },
+        ],
+      },
+      connected: { network: { ssid: "CONNECTED", bssid: "02:00:00:00:00:01", rssi: -41, frequency: 5180, capabilities: "[WPA2][ESS]", secured: true, security: "wpa2" } },
+      joined: [
+        { status: "captivePortal" },
+        { status: "wrongPassword" },
+        { status: "savedNetwork" },
+        { status: "notConnected" },
+        { status: "declined" },
+        { status: "unverified" },
+        { status: "connected" },
+      ],
+      unknown: "malformed addNetworkWithApproval",
+      online: { online: true, validated: true, captivePortal: false, ssid: "CONNECTED" },
+      suggested: { success: false, message: "CONNECTED" },
+    },
+  )
+})
