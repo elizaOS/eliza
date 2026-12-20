@@ -5,5 +5,7 @@ it("a NaN diff size limit reads as the default instead of never flagging an over
   assert.strictEqual(boundedReviewDiffMaxBytes(Number.NaN), 200_000)
   assert.strictEqual(boundedReviewDiffMaxBytes(undefined), 200_000)
   assert.strictEqual(boundedReviewDiffMaxBytes(1_000), 1_000)
+  assert.strictEqual(boundedReviewDiffMaxBytes(Number.POSITIVE_INFINITY), 200_000)
+  assert.strictEqual(boundedReviewDiffMaxBytes(Number.NEGATIVE_INFINITY), 200_000)
   assert.strictEqual(300_000 > boundedReviewDiffMaxBytes(Number.NaN), true)
 })

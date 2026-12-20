@@ -262,7 +262,7 @@ const DIFF_SECRET_PATTERNS: readonly RegExp[] = [
 ]
 
 export function boundedReviewDiffMaxBytes(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 200_000 : value
+  return value === undefined || !Number.isFinite(value) ? 200_000 : value
 }
 
 export function reviewDiff(
