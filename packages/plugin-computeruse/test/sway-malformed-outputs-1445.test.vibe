@@ -1,0 +1,19 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/observation.md, "Change detection, image attachment policy, pixel budgets, and coordinate bounds obey pure safety laws"
+import { assert, it } from "@effect/vitest"
+import { parseSwayOutputs } from "../src/platform.vibe"
+
+it.effect('Sway output parsing skips malformed entries and keeps valid displays (spec/computerUse/index.md, "Story: Control an authorized computer session")', effect () => {
+  const displays = parseSwayOutputs(JSON.stringify([
+    null,
+    "not-an-output",
+    { name: "DP-1", active: true, rect: null, scale: 2 },
+    { name: "HDMI-A-1", active: false, rect: { x: 1920, y: 0, width: 1920, height: 1080 } },
+    { name: "eDP-1", active: true, rect: { x: 0, y: 0, width: 2560, height: 1440 }, primary: true },
+  ]))
+  try Effect.try(() => {
+    assert.deepStrictEqual(displays, [
+      { id: 0, name: "DP-1", bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scaleFactor: 2, primary: true },
+      { id: 1, name: "eDP-1", bounds: { x: 0, y: 0, width: 2560, height: 1440 }, scaleFactor: 1, primary: true },
+    ])
+  })
+})
