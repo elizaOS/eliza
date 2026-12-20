@@ -1,0 +1,24 @@
+// spec/slack/activity.md, "A new message raises a notice for a direct message, a mention or a reply in the owner's thread"
+import { assert, it } from "@effect/vitest"
+import { slackMessageMentions, type SlackMessageRecord } from "../src/user/workspace.vibe"
+
+function message(partial: Partial<SlackMessageRecord>): SlackMessageRecord {
+  return { ts: "1700000000.000100", user: "UBOB", text: "Deploy finished", ...partial }
+}
+
+it.effect('A mention carried only by a block or an attachment still counts as mentioning the owner (spec/slack/activity.md, "A new message raises a notice for a direct message, a mention or a reply in the owner's thread")', effect () => {
+  assert.equal(slackMessageMentions(message({
+    blocks: [{ type: "section", text: { type: "mrkdwn", text: "<@UOWNER> please approve" } }],
+  }), "UOWNER"), true)
+  assert.equal(slackMessageMentions(message({
+    blocks: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "user", user_id: "UOWNER" }] }] }],
+  }), "UOWNER"), true)
+  assert.equal(slackMessageMentions(message({
+    attachments: [{ text: "<@UOWNER|ana> the build needs a look" }],
+  }), "UOWNER"), true)
+  assert.equal(slackMessageMentions(message({
+    attachments: [{ fields: [{ title: "Reviewer", value: "<@UOWNER>" }] }],
+  }), "UOWNER"), true)
+  assert.equal(slackMessageMentions(message({ text: "<@UBOB> please approve" }), "UOWNER"), false)
+  assert.equal(slackMessageMentions(message({}), "UOWNER"), false)
+})
