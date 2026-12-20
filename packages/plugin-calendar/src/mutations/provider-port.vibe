@@ -57,6 +57,7 @@ function sourceOf(payload: CalendarMutationPayload): CalendarSourceKey {
 function fromSource(event: CalendarEvent, source: CalendarSourceKey): boolean {
   return event.provider === source.provider && event.side === source.side && event.calendarId === source.calendarId
     && (event.connectorAccountId ?? source.connectorAccountId) === source.connectorAccountId
+    && (event.grantId ?? source.grantId) === source.grantId
 }
 
 export function providerMutationPort(providers: CalendarProviders): CalendarMutationPort {

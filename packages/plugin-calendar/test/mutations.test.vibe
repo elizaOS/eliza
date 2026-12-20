@@ -2,8 +2,9 @@
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
-  calendarMutationLedger, CalendarWriteNotAccepted, CalendarWriteUnconfirmed, reviewDigest,
-  type CalendarEvent, type CalendarMutationPort, type CalendarMutationReceipt, type CalendarMutationRequest, type CalendarSourceKey,
+  calendarMutationLedger, CalendarWriteNotAccepted, CalendarWriteUnconfirmed, providerMutationPort, reviewDigest,
+  type CalendarAccount, type CalendarEvent, type CalendarMutationPort, type CalendarMutationReceipt, type CalendarMutationRequest,
+  type CalendarProviderPort, type CalendarSourceKey,
 } from "../src/index.vibe"
 
 const source: CalendarSourceKey = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: "owner@example.com", calendarId: "primary" }
@@ -88,4 +89,27 @@ it.effect('A restart quarantines an executing claim instead of retrying it (spec
     const confirmed = try after.inspect(request.id)
     assert.deepStrictEqual([confirmed.state.attempt, confirmed.state.approval, confirmed.state.ownerConfirmed, try working.calls], ["Ambiguous", "Done", true, 0])
   }
+})
+
+it.effect(`Report a create only after it reads back from the same grant (spec/calendar/actions.md, "A create is reported only after it reads back from the same calendar")`, effect () => {
+  const account: CalendarAccount = { agentId: "agent", ownerId: "owner", accountId: "owner@example.com" }
+  let readGrant = "other-grant"
+  const fake: CalendarProviderPort = {
+    provider: "google",
+    recurrenceLines: false,
+    notifies: false,
+    effect sources() {
+      return [{ ...source, accountEmail: account.accountId, summary: "Primary", description: null, primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true }]
+    },
+    effect read() { return { events: [], complete: true } },
+    effect get() { return { ...event, grantId: readGrant } },
+    effect create() { return event },
+    effect update() { return event },
+  }
+  const mutation = providerMutationPort({ active: () => Effect.succeed(account), port: () => Effect.succeed(fake) })
+  const failure = try Effect.flip(mutation.execute(request, { target: null }))
+  assert.strictEqual(failure.failure.code, "CALENDAR_CREATE_UNCONFIRMED")
+  readGrant = "grant"
+  const made = try mutation.execute(request, { target: null })
+  assert.strictEqual(made.eventId, "evt-1")
 })
