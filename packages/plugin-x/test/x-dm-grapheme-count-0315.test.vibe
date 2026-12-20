@@ -1,0 +1,22 @@
+// spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection"
+import { assert, it } from "@effect/vitest"
+import { splitXDirectMessageContent } from "../src/limits-and-text.vibe"
+
+it("a direct message is split by grapheme, not by code point", () => {
+  const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}"
+  const atLimit = family.repeat(10_000)
+  const overLimit = family.repeat(10_001)
+  assert.deepStrictEqual({
+    atLimitChunks: splitXDirectMessageContent(atLimit).length,
+    atLimitWhole: splitXDirectMessageContent(atLimit)[0] === atLimit,
+    overLimitChunks: splitXDirectMessageContent(overLimit).length,
+    overLimitTail: splitXDirectMessageContent(overLimit)[1],
+    plain: splitXDirectMessageContent("hello"),
+  }, {
+    atLimitChunks: 1,
+    atLimitWhole: true,
+    overLimitChunks: 2,
+    overLimitTail: family,
+    plain: ["hello"],
+  })
+})
