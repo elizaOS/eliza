@@ -184,6 +184,10 @@ function entryOf(row: typeof WireEntry.Type): DeferredDeletionEntry {
 
 export effect function parseDeletionsPending(raw: unknown): DeferredDeletionsPending!MalformedReply {
   const read = try decoded("ElizaActionJournal", "pending", WirePending, raw)
+  const keys = read.pending.map((row) => `${row.kind}:${row.id}`)
+  if (new Set(keys).size !== keys.length) {
+    throw new MalformedReply({ plugin: "ElizaActionJournal", method: "pending", issue: "A pending deletion is listed twice" })
+  }
   return { deletions: read.pending.map(entryOf), deletedOrigins: read.deletedNoteOrigins ?? [] }
 }
 
