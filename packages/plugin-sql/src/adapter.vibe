@@ -1878,6 +1878,15 @@ module node {
           if (!existing) return { status: "not_found" }
           if (JSON.stringify(existing.content) !== JSON.stringify(input.expectedContent)) return { status: "conflict" }
         }
+        const segmentIds = input.segments.flatMap((memory) => (memory.id ? [memory.id] : []))
+        const removedIds = new Set<UUID>(removed)
+        if (segmentIds.includes(parentId) || new Set(segmentIds).size !== segmentIds.length) {
+          return { status: "conflict" }
+        }
+        const freshSegmentIds = segmentIds.filter((segmentId) => !removedIds.has(segmentId))
+        if (freshSegmentIds.length > 0 && (await tx.getMemoriesByIds(freshSegmentIds)).length > 0) {
+          return { status: "conflict" }
+        }
         await tx.deleteMemories(removed)
         await tx.createMemories(input.segments.map((memory) => ({ memory, tableName: "message_content_segments" })))
         const parent: Memory = input.mode === "create"

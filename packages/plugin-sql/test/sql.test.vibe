@@ -245,3 +245,43 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Message publication conflicts instead of dropping a segment whose id is already stored (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    const segmentId = "00000000-0000-0000-0000-000000000170" as UUID
+    const parentId = "00000000-0000-0000-0000-000000000171" as UUID
+    const base = { agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, createdAt: 100 }
+    await adapter.createMemories([{
+      tableName: "message_content_segments",
+      memory: { ...base, id: segmentId, content: { text: "stored segment" } },
+    }])
+    const conflicted = await adapter.publishMessageContentSegments({
+      mode: "create",
+      parent: { ...base, id: parentId, content: { text: "parent" } },
+      segments: [{ ...base, id: segmentId, content: { text: "replacement segment" } }],
+    })
+    assert.deepStrictEqual(conflicted, { status: "conflict" })
+    assert.deepStrictEqual(await adapter.getMemoriesByIds([parentId], "messages"), [])
+    const [storedSegment] = await adapter.getMemoriesByIds([segmentId], "message_content_segments")
+    assert.strictEqual(storedSegment?.content.text, "stored segment")
+
+    const selfNamed = await adapter.publishMessageContentSegments({
+      mode: "create",
+      parent: { ...base, id: parentId, content: { text: "parent" } },
+      segments: [{ ...base, id: parentId, content: { text: "segment" } }],
+    })
+    assert.deepStrictEqual(selfNamed, { status: "conflict" })
+    assert.deepStrictEqual(await adapter.getMemoriesByIds([parentId], "messages"), [])
+
+    const freshSegmentId = "00000000-0000-0000-0000-000000000172" as UUID
+    const created = await adapter.publishMessageContentSegments({
+      mode: "create",
+      parent: { ...base, id: parentId, content: { text: "parent" } },
+      segments: [{ ...base, id: freshSegmentId, content: { text: "fresh segment" } }],
+    })
+    assert.strictEqual(created.status, "created")
+    const [freshSegment] = await adapter.getMemoriesByIds([freshSegmentId], "message_content_segments")
+    assert.strictEqual(freshSegment?.content.text, "fresh segment")
+  }), orDie(tryPromise(() => adapter.close())))
+})
