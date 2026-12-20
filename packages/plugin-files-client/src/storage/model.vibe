@@ -118,8 +118,8 @@ export function validName(value: unknown): string | undefined {
 }
 
 export function validPath(value: unknown, allowRoot = false): string | undefined {
-  if (typeof value !== "string" || value.length > 1024) return undefined
-  const path = value.replace(/^\/+|\/+$/g, "")
+  if (typeof value !== "string" || value.length > 1024 || value.startsWith("/")) return undefined
+  const path = value.replace(/\/+$/g, "")
   if (path === "") return allowRoot ? "" : undefined
   return path.split("/").every((part) => validName(part) === part) ? path : undefined
 }
