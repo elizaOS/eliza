@@ -264,6 +264,7 @@ export function isExternalImageUrlSafe(rawUrl: string): boolean {
   const parsed = URL.parse(trimmed)
   if (parsed === null) return false
   const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "")
+  if (parsed.port !== "" && parsed.port !== "443") return false
   return externalImageLocationAllowed({
     isHttps: parsed.protocol === "https:",
     hasHost: hostname !== "",
