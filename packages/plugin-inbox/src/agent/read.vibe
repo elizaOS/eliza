@@ -137,8 +137,8 @@ function recapAnswer(pages: readonly { readonly account: string; readonly page: 
         continue
       }
       if (!inRecapWindow(at, window.first, window.until)) continue
-      const subject = message.subject.slice(0, recapSubjectLimit)
-      const snippet = message.snippet.slice(0, recapSnippetLimit)
+      const subject = truncateWellFormed(message.subject, recapSubjectLimit)
+      const snippet = truncateWellFormed(message.snippet, recapSnippetLimit)
       omitted ||= subject.length !== message.subject.length || snippet.length !== message.snippet.length
       const outgoing = sent.has(message.id)
       candidates.push({
