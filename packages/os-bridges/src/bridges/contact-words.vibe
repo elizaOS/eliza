@@ -1,0 +1,68 @@
+// spec/os/android/contacts.md, "Story: Read my contacts only while I am looking at them"; spec/os/android/contacts.md, "Story: Change only the contact I reviewed"; spec/os/android/contacts.md, "Story: Name the numbers I am already looking at"
+
+const contactWords: ReadonlyMap<string, string> = new Map([
+  ["home", "home"],
+  ["mobile", "mobile"],
+  ["work", "work"],
+  ["fax_work", "fax_work"],
+  ["fax_home", "fax_home"],
+  ["pager", "pager"],
+  ["other", "other"],
+  ["callback", "callback"],
+  ["car", "car"],
+  ["company_main", "company_main"],
+  ["isdn", "isdn"],
+  ["main", "main"],
+  ["other_fax", "other_fax"],
+  ["radio", "radio"],
+  ["telex", "telex"],
+  ["tty_tdd", "tty_tdd"],
+  ["work_mobile", "work_mobile"],
+  ["work_pager", "work_pager"],
+  ["assistant", "assistant"],
+  ["mms", "mms"],
+  ["saved", "saved"],
+  ["stale", "stale"],
+  ["not_found", "not-found"],
+  ["failed", "failed"],
+  ["unknown", "unknown"],
+  ["queued", "queued"],
+  ["returned", "returned"],
+  ["field_too_long", "field-too-long"],
+  ["too_many_fields", "too-many-fields"],
+])
+
+const contactWordKeys: ReadonlySet<string> = new Set(["type", "status", "reason"])
+
+function trimmedContactWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedContactWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readContactWord(value: unknown): string {
+  const trimmed = trimmedContactWord(value)
+  if (/^custom:/iu.test(trimmed)) return `custom:${trimmed.slice("custom:".length)}`
+  return contactWords.get(foldedContactWord(trimmed)) ?? trimmed
+}
+
+export function readContactReplyWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readContactReplyWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const reply: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    reply[key] = typeof item === "string" && contactWordKeys.has(key)
+      ? readContactWord(item)
+      : readContactReplyWords(item)
+  }
+  return reply
+}
