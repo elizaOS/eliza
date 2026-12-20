@@ -101,6 +101,21 @@ export function parseGoogleScopes(scopeText: string): GoogleScope[] {
   return [...result]
 }
 
+// Connections recorded before GmailSend existed stored every send-capable
+// grant (gmail.send, gmail.compose, gmail.modify, full mail) as GmailWrite
+// alone. Expanding a stored GmailWrite to also carry GmailSend keeps those
+// accounts able to send until they reconnect and re-derive exact scopes;
+// a fresh send-only grant records GmailSend without GmailWrite, so draft
+// creation stays refused for it.
+export function expandLegacyGoogleScopes(scopes: readonly GoogleScope[]): GoogleScope[] {
+  if (!scopes.includes("GmailWrite") || scopes.includes("GmailSend")) return [...scopes]
+  return [...scopes, "GmailSend"]
+}
+
+function withLegacyGmailSend(account: WorkspaceAccount): WorkspaceAccount {
+  return { ...account, scopes: expandLegacyGoogleScopes(account.scopes) }
+}
+
 const TokenExchangeResponse = Schema.Struct({
   access_token: Schemas.SecretGoogleToken,
   refresh_token: Schema.optionalKey(Schemas.SecretGoogleToken),
@@ -223,7 +238,7 @@ export class GoogleWorkspaceService extends Service {
   currentAccount(ownerId: string, accountId: string): WorkspaceAccount | undefined {
     const entry = this.entries.get(accountKey(ownerId, accountId))
     if (entry === undefined || entry.connection.accountOwner === "") return undefined
-    return connectionAccount(entry.connection)
+    return withLegacyGmailSend(connectionAccount(entry.connection))
   }
 
   listConnectedAccounts(ownerId: string): WorkspaceAccount[] {
@@ -231,7 +246,7 @@ export class GoogleWorkspaceService extends Service {
     for (const entry of this.entries.values()) {
       const acct = connectionAccount(entry.connection)
       if (acct.accountOwner === ownerId && acct.connected) {
-        accounts.push(acct)
+        accounts.push(withLegacyGmailSend(acct))
       }
     }
     return accounts
@@ -381,7 +396,7 @@ export class GoogleWorkspaceService extends Service {
   ): { readonly account: WorkspaceAccount; readonly token: Redacted.Redacted<SecretGoogleToken> } | undefined {
     const entry = this.entries.get(accountKey(ownerId, accountId))
     if (entry === undefined || entry.sealedAccess === undefined) return undefined
-    const account = connectionAccount(entry.connection)
+    const account = withLegacyGmailSend(connectionAccount(entry.connection))
     if (!workspaceAllowed(account, {
       callerId: ownerId,
       requestedAccount: accountId,

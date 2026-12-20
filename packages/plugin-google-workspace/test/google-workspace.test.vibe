@@ -11,6 +11,7 @@ import {
   googleWorkspacePlugin,
   googleWorkspaceProvider,
   googleWorkspaceRoutes,
+  expandLegacyGoogleScopes,
   parseGoogleScopes,
   GoogleWorkspaceService,
   googleWorkspaceServiceKey,
@@ -81,7 +82,7 @@ module node {
             access_token: `ya29.access_${state.tokenCounter}`,
             refresh_token: grantType === "authorization_code" ? "1//refresh_token_1" : "1//refresh_token_2",
             expires_in: 3600,
-            scope: state.tokenScope,
+            scope: state.tokenScope === "" ? undefined : state.tokenScope,
             token_type: "Bearer",
           })
           return
@@ -389,6 +390,22 @@ it.live('lets a send-only Gmail principal send but refuses draft creation, re-de
         assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/gmail.compose"), ["GmailSend", "GmailWrite"])
         assert.deepStrictEqual(parseGoogleScopes("https://www.googleapis.com/auth/gmail.modify"), ["GmailRead", "GmailSend", "GmailWrite"])
         assert.deepStrictEqual(parseGoogleScopes("https://mail.google.com/"), ["GmailRead", "GmailSend", "GmailWrite"])
+      })
+  }))
+  it.live('keeps a legacy GmailWrite-only account able to send without reconnecting (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes"; spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient")', () => withLoopbackWorkspace(({ server, runtime, svc }) => effect {
+      server.state.tokenScope = ""
+      const first = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailWrite"] }))
+      const connected = try tryPromise(() => svc.completeConnect(OWNER_ID, "work", { state: first.state, code: "c1", redirectUri: "http://127.0.0.1/cb", fallbackScopes: ["GmailWrite"] }))
+      try Effect.try(() => {
+        assert.deepStrictEqual(connected.scopes, ["GmailWrite"])
+        assert.deepStrictEqual(expandLegacyGoogleScopes(["GmailWrite"]), ["GmailWrite", "GmailSend"])
+        assert.deepStrictEqual(expandLegacyGoogleScopes(["GmailSend"]), ["GmailSend"])
+        assert.include(svc.currentAccount(OWNER_ID, "work")?.scopes ?? [], "GmailSend")
+      })
+      const gmailSend = try tryPromise(() => googleWorkspaceAction.handler(runtime, makeMessage(OWNER_ID, "workspace"), undefined, { parameters: { action: "gmail_send", accountId: "work", to: "ada@example.com", subject: "Hello", body: "Body", fromContact: false } }))
+      try Effect.try(() => {
+        assert.isTrue(gmailSend?.success)
+        assert.strictEqual(server.state.sentMessages.length, 1)
       })
   }))
 })
