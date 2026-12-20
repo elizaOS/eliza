@@ -30,10 +30,11 @@ import {
 import { Schemas as SignalSchemas } from "../gen/signal.effect.vibe"
 import { Schemas as AccountSchemas } from "../gen/signal__account.effect.vibe"
 import { createSignalFake } from "./signal-fake.vibe"
+import { wipePersistedState } from "../src/account/backend-shared.ts"
 
 module nodeHelpers {
   import { createHash } from "node:crypto"
-  import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+  import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
   import http from "node:http"
   import { tmpdir } from "node:os"
   import { join } from "node:path"
@@ -53,6 +54,11 @@ module nodeHelpers {
   /** @throws {never} */
   export function writeText(file: string, content: string): void {
     writeFileSync(file, content, "utf8")
+  }
+
+  /** @throws {never} */
+  export function fileExists(file: string): boolean {
+    return existsSync(file)
   }
 
   /** @throws {never} */
@@ -232,7 +238,7 @@ module nodeHelpers {
     }
   }
 }
-import { fromBase64, readText, startMockSignalServer, tempDir, toBase64, writeText } from nodeHelpers
+import { fileExists, fromBase64, readText, startMockSignalServer, tempDir, toBase64, writeText } from nodeHelpers
 
 function routeCaller(routes: ReturnType<typeof signalAccountRoutes>) {
   return async (
@@ -771,4 +777,20 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(signalBridgeAdmits(false, true), false)
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
   })
+})
+
+it.live("Wiping persisted Signal state also removes the random-suffix temp files a crashed save leaves behind", effect () => {
+  const { dir, file, cleanup } = tempDir()
+  const leftover = `${file}.a1b2c3d4e5f6.tmp`
+  const unrelated = `${dir}/keep.txt`
+  writeText(file, "sealed-state")
+  writeText(leftover, "sealed-state-copy")
+  writeText(unrelated, "keep")
+  try promise(() => wipePersistedState({ stateFile: file }))
+  try Effect.try(() => {
+    assert.strictEqual(fileExists(file), false)
+    assert.strictEqual(fileExists(leftover), false)
+    assert.strictEqual(fileExists(unrelated), true)
+  })
+  cleanup()
 })
