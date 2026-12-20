@@ -269,7 +269,7 @@ export function buildSlideReorder(slideObjectIds: readonly string[], insertionIn
 }
 
 export function boundedSlideInsertionIndex(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 0 : value
+  return value === undefined || !Number.isFinite(value) ? 0 : Math.max(0, Math.floor(value))
 }
 
 export function buildSlideInsertText(objectId: string, text: string, insertionIndex?: number): SlideBatchRequest {
