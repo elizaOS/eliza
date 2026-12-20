@@ -261,6 +261,21 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
     }))
   })
 
+  it.effect(`An assignment receipt naming a different issue confirms nothing (spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "POST /repos/octo/projects/issues/42/assignees": { id: 9004, number: 43, assignees: [{ login: "alice" }] },
+    }, 201))
+    const runtime = try ownerRuntime()
+    const assignment = { parameters: { action: "issue_assign", repo: "octo/projects", number: 42, assignees: ["alice"] } }
+    try run(runtime, turn("00000000-0000-4000-8000-000000000034", "assign alice to issue 42"), assignment, api.layer)
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000035", "yes"), assignment, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({ result: outcome(result), filed: filedOf(result), sent: api.sent.length }, {
+      result: { success: false, text: "GitHub returned a receipt for a different issue." },
+      filed: [],
+      sent: 1,
+    }))
+  })
+
   it.effect(`Labeling and issue creation report only labels and assignees omitted from GitHub's case-normalized receipt (spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt")`, () => effect {
     const requestedLabels = ["BUG", "security"]
     const api = try Effect.try(() => githubApi({
