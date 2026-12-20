@@ -1,7 +1,7 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner"
 import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { clearFocus, enableFocus, FocusBackend, readBlockerWord } from "../src/index.vibe"
+import { clearFocus, enableFocus, FocusBackend, readBlockerWord, reconcileFocus } from "../src/index.vibe"
 import { owner } from "../src/senders.auth.vibe"
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
@@ -60,6 +60,48 @@ it.effect('An exact block kind enables and clears the same block, and a respelle
     try equal(
       { blocked: [blocked.phase, blocked.blockKind, blocked.targets], cleared: cleared.phase, lookalike: lookalike.phase, reserved, scheduler, blank },
       { blocked: ["Blocking", "WebsiteBlock", ["social.example"]], cleared: "BlockIdle", lookalike: "Blocking", reserved: "refused", scheduler: "refused", blank: "refused" },
+    )
+  }
+})
+
+it.effect('A respelled block kind is refused before the gate or backend in enable, reconcile and clear, while exact kinds still enable and clear (spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner")', effect () => {
+  const calls: string[] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) {
+      calls.push("apply:" + block.blockKind)
+      return true
+    },
+    effect read(block) {
+      calls.push("read:" + block.blockKind)
+      return true
+    },
+    effect clear(block) {
+      calls.push("clear:" + block.blockKind)
+      return true
+    },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const blocked = try enableFocus({ ownerId: owner("owner-kind"), blockKind: "WebsiteBlock", targets: ["social.example"], deadline: 30 * 60_000 })
+    const respelledEnable = (effect {
+      try enableFocus({ ownerId: owner("owner-kind"), blockKind: "website_block" as unknown as "WebsiteBlock", targets: ["news.example"], deadline: 30 * 60_000 })
+      return "accepted"
+    }) catch () => "refused"
+    const respelledClear = (effect {
+      try clearFocus(owner("owner-kind"), "WEBSITE-BLOCK" as unknown as "WebsiteBlock", blocked.generation, false)
+      return "accepted"
+    }) catch () => "refused"
+    const respelledReconcile = (effect {
+      try reconcileFocus("owner-kind", "\uFF37ebsiteBlock" as unknown as "WebsiteBlock")
+      return "accepted"
+    }) catch () => "refused"
+    const stillBlocking = try reconcileFocus("owner-kind", "WebsiteBlock")
+    const cleared = try clearFocus(owner("owner-kind"), "WebsiteBlock", blocked.generation, false)
+    const appBlocked = try enableFocus({ ownerId: owner("owner-kind"), blockKind: "ApplicationBlock", targets: ["com.example"], deadline: 30 * 60_000 })
+    const appCleared = try clearFocus(owner("owner-kind"), "ApplicationBlock", appBlocked.generation, false)
+    try equal(
+      { blocked: [blocked.phase, blocked.blockKind], respelledEnable, respelledClear, respelledReconcile, stillBlocking: stillBlocking.phase, cleared: cleared.phase, appBlocked: [appBlocked.phase, appBlocked.blockKind], appCleared: appCleared.phase, calls },
+      { blocked: ["Blocking", "WebsiteBlock"], respelledEnable: "refused", respelledClear: "refused", respelledReconcile: "refused", stillBlocking: "Blocking", cleared: "BlockIdle", appBlocked: ["Blocking", "ApplicationBlock"], appCleared: "BlockIdle", calls: ["apply:WebsiteBlock", "clear:WebsiteBlock", "apply:ApplicationBlock", "clear:ApplicationBlock"] },
     )
   }
 })

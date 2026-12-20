@@ -1,11 +1,5 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner"
 
-// Only the reserved sender words are folded, so a respelled or blank owner
-// identity is refused fail-closed. The block kind, phase and generation tag
-// are typed values produced as exact literals (ApplicationBlock/WebsiteBlock,
-// Blocking/BlockIdle, SomeInt), so they are deliberately not in this table:
-// an exact literal passes through trimmed and matches, while a respelled
-// kind, phase or tag passes through unknown and never reads as the literal.
 const reservedSenderWords: ReadonlyMap<string, string> = new Map([
   ["device", "device"],
   ["scheduler", "scheduler"],

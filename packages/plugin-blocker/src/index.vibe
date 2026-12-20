@@ -5,6 +5,7 @@ export {
   enableFocus,
   FocusBackend,
   FocusBackendFailed,
+  FocusBlockKindUnknown,
   FocusIdentityMissing,
   reconcileFocus,
   type FocusRequest,
