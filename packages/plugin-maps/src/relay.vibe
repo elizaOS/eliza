@@ -265,8 +265,14 @@ export effect function mapsNavigationRelay(limits: RelayLimits = defaultLimits) 
     handle,
     state: effect (key: string) => try (try scopeOf(key)).machine.get(),
     scopeFor: (conversationId: string): string | undefined => {
-      for (const [key, scope] of scopes) if (scope.offer?.conversationId === conversationId) return key
-      return undefined
+      let latest: { readonly key: string; readonly seenAt: number } | undefined
+      for (const [key, scope] of scopes) {
+        const offer = scope.offer
+        if (offer !== undefined && offer.conversationId === conversationId && (latest === undefined || offer.seenAt > latest.seenAt)) {
+          latest = { key, seenAt: offer.seenAt }
+        }
+      }
+      return latest?.key
     },
     navigation: (key: string, conversationId: string, turnActive: () => boolean): MapsDeviceNavigation => ({
       available: () => serialize(effect {
