@@ -184,7 +184,7 @@ export async function handleSandboxRoute(
   req: SandboxRouteRequest,
   manager: SandboxRouteManager | null,
 ): Promise<SandboxRouteResponse> {
-  if (!req.pathname.startsWith("/api/sandbox")) {
+  if (req.pathname !== "/api/sandbox" && !req.pathname.startsWith("/api/sandbox/")) {
     return { handled: false, status: 404 }
   }
   const method = req.method.toUpperCase()
@@ -213,13 +213,13 @@ export async function handleSandboxRoute(
     return { handled: true, status: 200, body: manager.getStatus() }
   }
   if (method === "POST" && req.pathname === "/api/sandbox/exec") {
-    const command = typeof req.body?.command === "string" ? req.body.command : ""
+    const command = typeof req.body?.command === "string" ? req.body.command.trim() : ""
     if (!command) return { handled: true, status: 400, body: { error: "command is required" } }
     if (!manager.exec) return { handled: true, status: 501, body: { error: "exec unsupported on this sandbox" } }
     const res = await manager.exec(
       command,
       typeof req.body?.workdir === "string" ? req.body.workdir : undefined,
-      typeof req.body?.timeoutMs === "number" ? req.body.timeoutMs : undefined,
+      typeof req.body?.timeoutMs === "number" && Number.isFinite(req.body.timeoutMs) && req.body.timeoutMs > 0 ? req.body.timeoutMs : undefined,
     )
     return { handled: true, status: 200, body: res }
   }
