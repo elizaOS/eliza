@@ -18,57 +18,6 @@ function parseJson5(source: string) {
   return Effect.try({ try: (): unknown => parseJson5WithRepairs(source.trim()), catch: unparsable })
 }
 
-
-// Models sometimes drop the colon after an object key,
-// delimit strings with guillemets, and stop mid-payload in
-// the same output, emitting {a \u00abx\u00bb, b \u00aby\u00bb
-// with no colon after either key, French-style quotation
-// marks around both values, and no closing brace, while
-// the comma between the entries is present. JSON5 rejects
-// that source, and so does each narrower repair on its
-// own: converting only the guillemets still leaves the
-// keys without colons and the containers unclosed,
-// inserting only the colons still leaves delimiters JSON5
-// rejects, and closing only the containers still leaves
-// both other defects, so parseJSONObjectFromText returned
-// null for payloads whose only defects are missing colons
-// together with guillemet-delimited strings in a truncated
-// payload. The repair inserts a colon where a value token
-// directly follows an object key, at any nesting depth,
-// converts each guillemet string (\u00ab...\u00bb or
-// \u00bb...\u00ab, in key or value position) to a
-// double-quoted string preserving its cooked value under
-// JSON5 string escape rules, and appends the truncation
-// salvage (a closing quote for a cut value string, a
-// comment terminator, or the closing brackets) only when
-// the innermost open frame sits between complete entries,
-// right after a value or right after a comma, so every
-// token and therefore every cooked value is preserved. A
-// cut key, a key or colon awaiting its value, and a fresh
-// container have no faithful completion and refuse. The
-// repair fires only when at least one colon insertion, at
-// least one guillemet conversion, and a truncation salvage
-// were all needed, so a complete payload stays with the
-// missing-colons/guillemet pair repair and a source
-// missing any one defect stays with the narrower sibling
-// repairs. A next-entry token directly after a complete
-// value means a comma is missing, which is a different
-// defect owned by the missing-comma chain repairs, so
-// this repair refuses rather than inserting a comma. An
-// alternate separator (= or ;), a numeric key, a
-// non-JSON5 number (a leading zero, a 0b/0o radix, a
-// separator underscore, a glued identifier character, an
-// exponent or hex prefix cut off by end of input), a
-// Python literal (True, None), a bare identifier value, a
-// nested guillemet opener, a raw line terminator, a C0
-// control or an invalid escape inside a string, a
-// zero-width character, or a backtick, curly quote or
-// single-guillemet delimiter outside strings and comments
-// all refuse, keeping this firing partition disjoint from
-// the sibling JSON5 repairs. Guillemets inside normal
-// strings and comments are content, not delimiters. The
-// repair runs only after the raw parse fails, so any
-// source JSON5 already accepts keeps its exact value.
 function parseJson5WithRepairs(source: string): unknown {
   try {
     return JSON5.parse(source)
@@ -77,7 +26,6 @@ function parseJson5WithRepairs(source: string): unknown {
       try {
         return JSON5.parse(candidate)
       } catch {
-        // fall through to the next repair candidate
       }
     }
     throw error
@@ -127,10 +75,6 @@ function repairJson5TruncationWithMissingColonsAndGuillemetStrings(raw: string):
   const closers = (): string =>
     stack.slice().reverse().map((frame) => (frame.object ? "}" : "]")).join("")
 
-  // A truncation salvage is only sound when the innermost open frame
-  // sits between complete entries: right after a value, or right
-  // after a comma. Anything else (a key awaiting its value, a colon
-  // awaiting its value, a fresh container) has no faithful completion.
   const salvageable = (): boolean => {
     const frame = stack[stack.length - 1]
     return Boolean(frame) && (frame.state === "afterValue" || frame.afterComma)
@@ -140,16 +84,6 @@ function repairJson5TruncationWithMissingColonsAndGuillemetStrings(raw: string):
       ? `${output}${prefix}${closers()}`
       : raw
 
-  // End index (inclusive) of the string starting at `start`, or -1
-  // when it is unterminated, holds a raw line terminator, or holds
-  // an escape JSON5 rejects (\x without two hex digits, \u without
-  // four, \0 followed by a digit, \1-\9).
-  // Scan the string starting at `start`. Returns { end } with the
-  // inclusive end index when closed, { cut: true } when input ends
-  // mid-string with every escape so far valid, or null when the
-  // string holds a raw line terminator or an escape JSON5 rejects
-  // (\x without two hex digits, \u without four, \0 followed by a
-  // digit, \1-\9, a trailing backslash).
   const scanString = (start: number): { end: number; cut: boolean } | null => {
     const quote = raw[start]
     let index = start + 1
@@ -186,11 +120,6 @@ function repairJson5TruncationWithMissingColonsAndGuillemetStrings(raw: string):
   const isTerminator = (char: string): boolean =>
     char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029"
 
-  // Convert the guillemet string starting at `start` to a
-  // double-quoted string. Returns { converted, end } with `end` the
-  // index of the closing guillemet, or null when the string is
-  // unterminated, nests its opener, holds a raw line terminator or
-  // C0 control, or carries an invalid escape.
   const convertGuillemetString = (start: number): { converted: string; end: number; cutConverted: string | null } | null => {
     const opener = raw[start]
     const closer = opener === "\u00ab" ? "\u00bb" : "\u00ab"
@@ -252,22 +181,15 @@ function repairJson5TruncationWithMissingColonsAndGuillemetStrings(raw: string):
         continue
       }
       if (isTerminator(escaped)) {
-        // Line continuation: cooks to nothing.
         index += escaped === "\r" && raw[index + 2] === "\n" ? 2 : 1
         continue
       }
       converted += escaped
       index++
     }
-    // Input ended mid-string with every escape so far valid:
-    // a cut value string closes with the converted quote.
     return { converted: "", end: -1, cutConverted: converted }
   }
 
-  // End index (exclusive) of the strict JSON5 number starting at
-  // `start`, or -1 when the token is not a JSON5 number (a leading
-  // zero, a separator underscore, a 0b/0o radix, a glued identifier
-  // character, a bare sign or dot, an empty exponent).
   const scanNumberEnd = (start: number): number => {
     let index = start
     if (raw[index] === "+" || raw[index] === "-") index++
@@ -331,13 +253,6 @@ function repairJson5TruncationWithMissingColonsAndGuillemetStrings(raw: string):
     return null
   }
 
-  // A next-entry token arriving while a frame is in
-  // "afterValue" (handled at each token site below) means a
-  // comma is missing. That is a different defect, owned by
-  // the missing-comma chain repairs, so this repair refuses
-  // rather than inserting a comma, keeping the firing
-  // partitions disjoint.
-
   const completeValue = (): boolean => {
     const parent = stack[stack.length - 1]
     if (!parent) {
@@ -394,10 +309,6 @@ function repairJson5TruncationWithMissingColonsAndGuillemetStrings(raw: string):
         output += char
         continue
       }
-      // A value token directly after the key: the colon is missing.
-      // Anything else (a comma, a closing brace, an alternate
-      // separator, a bare identifier) is a different defect or
-      // shorthand, and refuses.
       const startsValue = char === "\"" || char === "'"
         || char === "\u00ab" || char === "\u00bb"
         || char === "{" || char === "["
@@ -407,7 +318,6 @@ function repairJson5TruncationWithMissingColonsAndGuillemetStrings(raw: string):
       output += ":"
       colonInsertions++
       top.state = "value"
-      // fall through: consume the value token below
     }
     if (char === "\"" || char === "'") {
       if (top.state === "afterValue") return raw
@@ -416,8 +326,6 @@ function repairJson5TruncationWithMissingColonsAndGuillemetStrings(raw: string):
       const scanned = scanString(index)
       if (scanned === null) return raw
       if (scanned.cut) {
-        // A cut key has no faithful completion; a cut value string
-        // closes with its own quote.
         if (asKey) return raw
         output += raw.slice(index)
         top.state = "afterValue"
@@ -437,8 +345,6 @@ function repairJson5TruncationWithMissingColonsAndGuillemetStrings(raw: string):
       const converted = convertGuillemetString(index)
       if (converted === null) return raw
       if (converted.cutConverted !== null) {
-        // A cut guillemet key has no faithful completion; a cut
-        // guillemet value closes with the converted quote.
         if (asKey) return raw
         output += converted.cutConverted
         guillemetConversions++
