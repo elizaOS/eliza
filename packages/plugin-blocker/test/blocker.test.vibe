@@ -305,3 +305,17 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
   })
 })
+
+it.effect('A website block canonicalizes wildcard, IDNA-dot, and non-numeric-port spellings to the bare host (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  const asked: string[] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) { asked.push(`apply:${block.targets.join(",")}`); return true },
+    effect read() { return true },
+    effect clear() { return true },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const block = try enableFocus({ ownerId: owner("owner-spelling"), blockKind: "WebsiteBlock", targets: ["*.Social.Example", "social.example", "https://*.Video.Example/watch", "news.example:abc", "sports.example:8080:9090", "example。com", "example.com", "example．org"], deadline: 30 * 60_000 })
+    try equal({ phase: block.phase, targets: block.targets, asked }, { phase: "Blocking", targets: ["social.example", "video.example", "news.example", "sports.example", "example.com", "example.org"], asked: ["apply:social.example,video.example,news.example,sports.example,example.com,example.org"] })
+  }
+})
