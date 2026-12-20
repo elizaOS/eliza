@@ -6,4 +6,7 @@ it("boundedOutboundOption reads NaN attachment options as their defaults instead
   assert.strictEqual(boundedOutboundOption(Number.NaN, 30_000), 30_000)
   assert.strictEqual(boundedOutboundOption(undefined, 30_000), 30_000)
   assert.strictEqual(boundedOutboundOption(123, 30_000), 123)
+  assert.strictEqual(boundedOutboundOption(Number.POSITIVE_INFINITY, 30_000), 30_000)
+  assert.strictEqual(boundedOutboundOption(-1, 30_000), 30_000)
+  assert.strictEqual(boundedOutboundOption(0, 30_000), 0)
 })
