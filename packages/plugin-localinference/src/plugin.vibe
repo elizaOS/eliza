@@ -59,13 +59,16 @@ function registerHandlers(runtime: IAgentRuntime, launch: LaunchDocument, models
     hostedConnected: launch.model.backend === "cloud",
     hostedChosen: settingOn(runtime, "ELIZAOS_CLOUD_USE_EMBEDDINGS"),
   })
-  const embedder: InstalledModel | undefined = launch.embeddings === "local" && owner === "LocalEmbeddings" ? Effect.runSync(models.embeddingModel()) : undefined
-  if (embedder !== undefined) {
+  const localEmbeddings = launch.embeddings === "local" && owner === "LocalEmbeddings"
+  const embedder: InstalledModel | undefined = localEmbeddings ? Effect.runSync(models.embeddingModel()) : undefined
+  if (localEmbeddings) {
     runtime.registerModel(ModelType.TEXT_EMBEDDING, (_agent, params: unknown) => {
       const text = textOf(params)
       return text === undefined ? Promise.reject(new EmbeddingRefused({ reason: "malformed-input" })) : serve(embedText(models, text), params)
-    }, localInferenceProvider, localPriority, { local: true, displayModel: embedder.model.name })
-    Effect.runFork(Effect.catch(engine.warmEmbedding(embedder), (failure) => logWarning("The local embedding model could not be warmed", { model: embedder.model.name, reason: failure.reason })))
+    }, localInferenceProvider, localPriority, { local: true, ...(embedder === undefined ? {} : { displayModel: embedder.model.name }) })
+    if (embedder !== undefined) {
+      Effect.runFork(Effect.catch(engine.warmEmbedding(embedder), (failure) => logWarning("The local embedding model could not be warmed", { model: embedder.model.name, reason: failure.reason })))
+    }
   }
   pii.bindRuntime(runtime)
   const refreshPii = () => {
