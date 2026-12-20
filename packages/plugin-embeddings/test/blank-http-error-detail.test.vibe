@@ -1,6 +1,6 @@
 // spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import { assert, it } from "@effect/vitest"
-import { embeddingHttpErrorId, embeddingHttpErrorText } from "../src/embedding.vibe"
+import { embeddingHttpErrorReason, embeddingHttpErrorText } from "../src/embedding.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(embeddingHttpErrorText("\u200b"), undefined)
@@ -28,7 +28,17 @@ it("report no blank-rendering HTTP error detail for an embedding request", () =>
   assert.strictEqual(embeddingHttpErrorText("rate limited"), "rate limited")
   assert.strictEqual(embeddingHttpErrorText("\u200brate limited"), "rate limited")
   assert.strictEqual(embeddingHttpErrorText("\u200b"), undefined)
-  assert.strictEqual(embeddingHttpErrorId("Too Many Requests"), "Too Many Requests")
+  // Interior blank-rendering characters in a visible detail are preserved;
+  // only blank edges are stripped and blank-only detail reads as unset.
+  assert.strictEqual(embeddingHttpErrorText("rate\u200blimited"), "rate\u200blimited")
+  assert.strictEqual(
+    embeddingHttpErrorReason("primary", 429, "\u200b", "\u200b"),
+    "primary embedding API HTTP 429 - Unknown error",
+  )
+  assert.strictEqual(
+    embeddingHttpErrorReason("primary", 429, "Too Many Requests", "rate limited"),
+    "primary embedding API HTTP 429 Too Many Requests - rate limited",
+  )
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
