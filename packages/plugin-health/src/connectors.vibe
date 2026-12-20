@@ -9,6 +9,7 @@ import {
   type HealthWindow,
   type ObservationKind,
 } from "../gen/health.effect.vibe"
+import { readHealthObservationWords, readHealthWord } from "./health-words.vibe"
 import {
   RecordedScreenEvent,
   screenEventToObservation,
@@ -288,7 +289,7 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
     const sourceId = appleSourceId(sample)
     const lowerType = sample.type.toLowerCase()
     if (lowerType.includes("sleep")) {
-      const valueText = sample.value === undefined ? "asleep" : String(sample.value).trim().toLowerCase()
+      const valueText = sample.value === undefined ? "asleep" : readHealthWord(String(sample.value))
       if (appleExcludedSleepValues.has(valueText) && !appleSleepValues.has(valueText)) continue
       observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
     } else if (lowerType.includes("screen")) {
@@ -433,7 +434,7 @@ export effect function decodeHealthConnectorPayload(
   provider: HealthProviderKind,
   payload: unknown,
 ): DecodedHealthBatch!HealthPayloadInvalid {
-  switch (provider) {
+  switch (readHealthWord(provider)) {
     case "apple_health":
       return try decodeAppleHealthPayload(ownerId, payload)
     case "health_connect":
@@ -442,7 +443,10 @@ export effect function decodeHealthConnectorPayload(
       return try decodeGoogleFitPayload(ownerId, payload)
     case "raw": {
       if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "raw", reason: "Owner identifier is required." })
-      const decoded = decodeRawPayload(payload)
+      const rawPayload = typeof payload === "object" && payload !== null && !Array.isArray(payload) && Array.isArray((payload as { observations?: unknown }).observations)
+        ? { ...payload, observations: readHealthObservationWords((payload as { observations?: unknown }).observations) }
+        : payload
+      const decoded = decodeRawPayload(rawPayload)
       if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "raw", reason: "Raw health payload must contain observations and/or screenEvents." })
       const subjectId = ownerId.trim()
       const screenEvents = deduplicateScreenEvents((decoded.value.screenEvents ?? []).filter((event) => event.subjectId === subjectId))
@@ -456,6 +460,8 @@ export effect function decodeHealthConnectorPayload(
       ])
       return { provider: "raw", observations, screenEvents }
     }
+    default:
+      throw new HealthPayloadInvalid({ provider, reason: "Provider must be apple_health, health_connect, google_fit, or raw." })
   }
 }
 
@@ -488,7 +494,7 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
       catch: (cause) => storeFailure("read observations", cause),
     })
     if (raw === undefined) return []
-    const decoded = decodeStoredObservations(raw)
+    const decoded = decodeStoredObservations(readHealthObservationWords(raw))
     if (Option.isNone(decoded)) throw new HealthReadFailed({ reason: `Stored health observations for "${ownerId}" are invalid.` })
     return [...decoded.value]
   }
@@ -565,7 +571,7 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
         ActivityInterval: batch.observations.filter((item) => item.kind === "ActivityInterval").length,
       }
       const sources = [...new Set([...batch.observations.map((item) => item.sourceId), ...batch.screenEvents.map((event) => event.sourceId)])].sort()
-      return { provider, ingestedObservations, ingestedScreenEvents, sources, byKind }
+      return { provider: batch.provider, ingestedObservations, ingestedScreenEvents, sources, byKind }
     },
   }
 }
