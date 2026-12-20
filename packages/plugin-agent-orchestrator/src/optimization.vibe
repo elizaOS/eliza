@@ -18,6 +18,10 @@ const DEFAULT_MAX_OUTPUT_BYTES = 16_384
 const PI_HARD_MAX_LINES = 2_000
 const PI_HARD_MAX_BYTES = 51_200
 export const TOOL_OUTPUT_END_MARKER = "[/tool output]"
+
+export function boundedOrchestratorOutputBound(value: number, fallback: number, min: number, max: number): number {
+  return Number.isFinite(value) ? Math.max(min, Math.min(Math.trunc(value), max)) : fallback
+}
 export const SPAWN_ACK_FALLBACK = "On it."
 
 export interface StoredOutputArtifact {
@@ -57,8 +61,8 @@ export function readOutputArtifactSlice(
   const artifact = artifactStore.get(ref)
   if (!artifact) return { found: false, text: "", totalLines: 0, nextOffset: 0 }
   const lines = artifact.totalLines === 0 ? [] : artifact.content.split("\n")
-  const start = Math.max(0, Math.min(offsetLine, lines.length))
-  const end = Math.min(lines.length, start + Math.max(1, limitLines))
+  const start = boundedOrchestratorOutputBound(offsetLine, 0, 0, lines.length)
+  const end = Math.min(lines.length, start + boundedOrchestratorOutputBound(limitLines, DEFAULT_MAX_OUTPUT_LINES, 1, Number.MAX_SAFE_INTEGER))
   return {
     found: true,
     text: lines.slice(start, end).join("\n"),
@@ -82,8 +86,8 @@ export function truncateBounded(
   maxLines = DEFAULT_MAX_OUTPUT_LINES,
   maxBytes = DEFAULT_MAX_OUTPUT_BYTES,
 ): TruncatedOutput {
-  const clampedLines = Math.max(1, Math.min(maxLines, PI_HARD_MAX_LINES))
-  const clampedBytes = Math.max(0, Math.min(Math.trunc(maxBytes), PI_HARD_MAX_BYTES))
+  const clampedLines = boundedOrchestratorOutputBound(maxLines, DEFAULT_MAX_OUTPUT_LINES, 1, PI_HARD_MAX_LINES)
+  const clampedBytes = boundedOrchestratorOutputBound(maxBytes, DEFAULT_MAX_OUTPUT_BYTES, 0, PI_HARD_MAX_BYTES)
   const encoder = new TextEncoder()
   const totalBytes = encoder.encode(raw).byteLength
   const allLines = raw.length === 0 ? [] : raw.split("\n")
@@ -316,7 +320,7 @@ export effect function dispatchParallelBatch<I, O, E>(
   concurrency: number,
   worker: (item: I, index: number) => O!E,
 ): O[]!E {
-  const limit = Math.max(1, Math.trunc(concurrency))
+  const limit = boundedOrchestratorOutputBound(concurrency, 1, 1, Number.MAX_SAFE_INTEGER)
   return try Effect.forEach(items, (item, index) => worker(item, index), { concurrency: limit })
 }
 

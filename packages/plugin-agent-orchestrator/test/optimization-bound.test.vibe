@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOrchestratorOutputBound } from "../src/optimization.vibe"
+
+it("NaN output bounds fall back to defaults", () => {
+  assert.strictEqual(boundedOrchestratorOutputBound(Number.NaN, 200, 1, 2000), 200)
+  assert.strictEqual(boundedOrchestratorOutputBound(Number.NaN, 16384, 0, 51200), 16384)
+  assert.strictEqual(boundedOrchestratorOutputBound(Number.POSITIVE_INFINITY, 0, 0, 3), 0)
+  assert.strictEqual(boundedOrchestratorOutputBound(99999, 200, 1, 2000), 2000)
+  assert.strictEqual(boundedOrchestratorOutputBound(-5, 16384, 0, 51200), 0)
+  assert.strictEqual(boundedOrchestratorOutputBound(7.9, 200, 1, 2000), 7)
+})
