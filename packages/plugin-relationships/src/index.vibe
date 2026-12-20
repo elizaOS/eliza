@@ -62,10 +62,7 @@ export function graphEntityText(value: string | undefined): string | undefined {
 
 export function graphEntityId(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (graphEntityText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(GRAPH_ENTITY_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+  return graphEntityText(value) === undefined ? undefined : value
 }
 
 const GRAPH_CACHE_KEY = "eliza:relationships:graph"
