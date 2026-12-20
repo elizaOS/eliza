@@ -1502,7 +1502,12 @@ export function shellVerificationReceipt(args: ShellReport): ShellVerificationRe
   }
 }
 
-export function extractCompactFailureDiagnostics(output: string, maxLines = 12): string[] {
+export function boundedDiagnosticsLineCap(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 12 : value
+}
+
+export function extractCompactFailureDiagnostics(output: string, maxLines?: number): string[] {
+  const cap = boundedDiagnosticsLineCap(maxLines)
   const picked: string[] = []
   const errorLine = /(?:error\s+TS\d+|EK\d+|FAIL\s+|AssertionError|Error:|TypeError:|SyntaxError:|ReferenceError:|✕|✗)/i
   for (const [line] of output.matchAll(/[^\n]+/g)) {
@@ -1510,7 +1515,7 @@ export function extractCompactFailureDiagnostics(output: string, maxLines = 12):
     if (!trimmed) continue
     if (errorLine.test(trimmed)) {
       picked.push(trimmed.length > 180 ? `${trimmed.slice(0, 177)}...` : trimmed)
-      if (picked.length >= maxLines) break
+      if (picked.length >= cap) break
     }
   }
   return picked
