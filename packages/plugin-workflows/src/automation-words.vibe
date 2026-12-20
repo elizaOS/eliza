@@ -1,19 +1,26 @@
 // spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds"
 
-const automationWords: ReadonlyMap<string, string> = new Map([
-  ["cron", "cron"],
-  ["once", "once"],
-  ["event", "event"],
-  ["manual", "manual"],
-  ["ownerlocal", "owner_local"],
-  ["scheduled", "Scheduled"],
-  ["fired", "Fired"],
-  ["acknowledged", "Acknowledged"],
+// The exact typed literals this plugin's own writers emit: schedule kinds,
+// the owner_local timezone sentinel, and waiting task statuses. There is no
+// producer of respelled forms, so nothing here folds case, spacing, or
+// separator spelling into a canonical word.
+const exactAutomationWords: ReadonlySet<string> = new Set([
+  "cron",
+  "once",
+  "event",
+  "manual",
+  "owner_local",
+  "Scheduled",
+  "Fired",
+  "Acknowledged",
 ])
 
 export function readAutomationWord(value: unknown): string {
   if (typeof value !== "string") return ""
-  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
-  const folded = trimmed.toLowerCase().replace(/[\s\-_./]+/gu, "")
-  return automationWords.get(folded) ?? trimmed
+  // Both branches return the input unchanged, deliberately: an exact literal
+  // matches the callers' comparisons as written, while a respelled or unknown
+  // value stays unknown and falls through to the existing unknown handling
+  // (event/manual branch, not-waiting status, literal timezone) instead of
+  // being silently reinterpreted as a word the writer never emitted.
+  return exactAutomationWords.has(value) ? value : value
 }

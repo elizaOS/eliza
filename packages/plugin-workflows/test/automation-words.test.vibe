@@ -3,7 +3,14 @@ import { assert, it } from "@effect/vitest"
 import { readAutomationWord } from "../src/index.vibe"
 
 it("One reader for the automation schedule and status words (spec/workflow/lifecycle.md, \"Story: Hear, run and schedule from chat everything my Workflows list holds\")", () => {
-  for (const [written, word] of [
+  // Exact typed literals pass through as themselves.
+  for (const word of ["cron", "once", "event", "manual", "owner_local", "Scheduled", "Fired", "Acknowledged"]) {
+    assert.strictEqual(readAutomationWord(word), word, word)
+  }
+  // Respellings are refused as canonical words: they come back unchanged, so
+  // they stay unknown to the callers' exact comparisons and fall through to
+  // the existing unknown handling instead of being reinterpreted.
+  for (const [written, canonical] of [
     ["CRON", "cron"],
     [" Cron ", "cron"],
     ["ONCE", "once"],
@@ -15,12 +22,14 @@ it("One reader for the automation schedule and status words (spec/workflow/lifec
     ["FIRED", "Fired"],
     [" acknowledged ", "Acknowledged"],
   ] as const) {
-    assert.strictEqual(readAutomationWord(written), word, written)
+    assert.strictEqual(readAutomationWord(written), written, written)
+    assert.notStrictEqual(readAutomationWord(written), canonical, written)
   }
-  for (const word of ["cron", "once", "event", "manual", "owner_local", "Scheduled", "Fired", "Acknowledged", "crontab", "one-time", "automatic", "owner", "local", "pending", "completed", "__proto__", "constructor", ""]) {
+  // Unknown words and synonyms likewise pass through unchanged, never
+  // canonicalised, and prototype keys stay inert.
+  for (const word of ["crontab", "one-time", "automatic", "owner", "local", "pending", "completed", "__proto__", "constructor", "", "   "]) {
     assert.strictEqual(readAutomationWord(word), word, word)
   }
-  assert.strictEqual(readAutomationWord("   "), "")
   assert.strictEqual(readAutomationWord(undefined), "")
   assert.strictEqual(readAutomationWord(503), "")
   assert.strictEqual(readAutomationWord(null), "")
