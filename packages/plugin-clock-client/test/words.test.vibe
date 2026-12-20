@@ -1,0 +1,55 @@
+// spec/clock/world.md, "Story: Track times around the world"
+import { assert, it } from "@effect/vitest"
+import { cityById, cityForZone, findCity, foldClockWord, searchCities } from "../src/index.vibe"
+
+it.effect('One reader for the words that name a catalog city (spec/clock/world.md, "Story: Track times around the world")', () => effect {
+  try Effect.try(() => {
+    // A city, alias or time zone reads however it is written.
+    for (const [query, city] of [
+      ["New York", "New York"],
+      ["new-york", "New York"],
+      ["new_york", "New York"],
+      ["NewYork", "New York"],
+      ["nyc", "New York"],
+      ["America/New York", "New York"],
+      ["\"London\"", "London"],
+      ["ｌｏｎｄｏｎ", "London"],
+      ["europe-london", "London"],
+      ["hong-kong", "Hong Kong"],
+      ["kuala_lumpur", "Kuala Lumpur"],
+      ["Ho-Chi-Minh-City", "Ho Chi Minh City"],
+      ["st-johns", "St. John's"],
+      ["são-paulo", "Sao Paulo"],
+      ["cape-town", "Cape Town"],
+      ["new-y", "New York"],
+    ] as const) {
+      assert.strictEqual(findCity(query)?.city, city, query)
+    }
+    // No synonym or plural is widened in, an ambiguous prefix
+    // still names nothing, and an unknown word still names
+    // nothing, exactly as before.
+    for (const query of ["londons", "not london", "san", "unknownville", "", " ", "."]) {
+      assert.isUndefined(findCity(query), query)
+    }
+    assert.strictEqual(foldClockWord("America/New_York"), "americanewyork")
+    assert.strictEqual(foldClockWord(undefined), "")
+    assert.strictEqual(foldClockWord(3), "")
+    // Search keeps its substring reading and gains the folded
+    // exact word, so a respelled name is found by search too.
+    assert.isTrue(searchCities("new-york").some((entry) => entry.city === "New York"))
+    assert.isTrue(searchCities("hong-kong").some((entry) => entry.city === "Hong Kong"))
+    assert.isTrue(searchCities("japan").some((entry) => entry.city === "Tokyo"))
+    assert.isTrue(searchCities("").length > 100)
+    // A respelled zone, or a respelled city inside a shared
+    // zone, reads as the city it names instead of the zone's
+    // first city; an unknown zone still names nothing.
+    assert.strictEqual(cityForZone("Europe-London")?.city, "London")
+    assert.strictEqual(cityForZone("America/New York")?.city, "New York")
+    assert.strictEqual(cityForZone("America/Los_Angeles", "san-francisco")?.city, "San Francisco")
+    assert.strictEqual(cityForZone("Europe/London", "London")?.city, "London")
+    assert.isUndefined(cityForZone("Nowhere/Zone"))
+    // The numeric ids world intents carry stay exact.
+    assert.strictEqual(cityById(118)?.city, "Tokyo")
+    assert.isUndefined(cityById(999_999))
+  })
+})
