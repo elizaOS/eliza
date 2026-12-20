@@ -1,0 +1,50 @@
+// spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation"
+
+// One shared reader for every event word a collector line carries. A
+// respelling of an event ("Activate", "HID_IDLE", " hid-idle ") names the
+// same event the schema accepts, so it is read back to the canonical
+// literal before the collector-event decode instead of failing the decode
+// and dropping the line as malformed.
+const activityWords: ReadonlyMap<string, string> = new Map([
+  ["activate", "activate"],
+  ["deactivate", "deactivate"],
+  ["hid_idle", "hid_idle"],
+  ["hididle", "hid_idle"],
+])
+
+function trimmedActivityWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedActivityWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readActivityWord(value: unknown): string {
+  const trimmed = trimmedActivityWord(value)
+  const folded = foldedActivityWord(trimmed)
+  return activityWords.get(folded) ?? activityWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
+
+// Rewrite only the event word of a collector line, and only when the line
+// names that field exactly once with a plain string value that respells a
+// known event. Every other line is returned untouched, so malformed,
+// duplicated-field and unknown-event lines decode exactly as before.
+export function readCollectorLine(line: string): string {
+  const matches = [...line.matchAll(/"event"\s*:\s*"([^"\\]*)"/gu)]
+  if (matches.length !== 1) return line
+  const match = matches[0]
+  const written = match?.[1]
+  if (match === undefined || written === undefined) return line
+  const word = readActivityWord(written)
+  if (word === written || !activityWords.has(foldedActivityWord(word))) return line
+  const valueStart = match.index + match[0].length - written.length - 1
+  return line.slice(0, valueStart) + word + line.slice(valueStart + written.length)
+}
