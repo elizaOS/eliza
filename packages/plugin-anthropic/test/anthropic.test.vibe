@@ -309,6 +309,30 @@ describe('Anthropic prompt-cache breakpoints and telemetry (spec/anthropic/index
     }
   })
 
+  it('spends at most one breakpoint on the tools catalog even when every tool asks for one (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', async () => {
+    const server = await startAnthropicServer((_captured, _req, res) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" }))
+    })
+    try {
+      const explicit = { providerOptions: { anthropic: { cacheControl: { type: "ephemeral" } } } }
+      await handleTextLarge(makeRuntime(server.baseUrl), {
+        system: "Stable prefix.",
+        prompt: "Hi",
+        tools: ["A", "B", "C", "D", "E"].map((name) => ({
+          name, description: name + ".", parameters: { type: "object" }, ...explicit,
+        })),
+      })
+      const sentTools = (server.requests[0]?.json?.tools ?? []) as Array<{ name: string; cache_control?: unknown }>
+      assert.deepStrictEqual(
+        sentTools.filter((tool) => tool.cache_control !== undefined).map((tool) => tool.name),
+        ["E"],
+      )
+    } finally {
+      await server.close()
+    }
+  })
+
   it('omits empty system and tools while caching streamed system prompts, respects 1h TTL, segment budget cap, and trajectory tail breakpoint (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', async () => {
     const server = await startAnthropicServer((captured, _req, res) => {
       if (captured.json?.stream === true) {
