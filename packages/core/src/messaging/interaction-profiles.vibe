@@ -452,6 +452,10 @@ export interface InteractionNegotiationContext {
 
 const OPAQUE_CALLBACK_WIRE_BYTES = 36
 
+export function boundedCallbackBytes(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? OPAQUE_CALLBACK_WIRE_BYTES : value
+}
+
 function utf8Bytes(value: string | undefined): number {
   return value ? utf8ByteLength(value) : 0
 }
@@ -475,7 +479,7 @@ function nativeBlockLimitations(
         }
         if (
           limits.buttons.maxCallbackBytes
-          < (context.callbackBytes ?? OPAQUE_CALLBACK_WIRE_BYTES)
+          < boundedCallbackBytes(context.callbackBytes)
         ) {
           buttonIssues.push("opaque callback bytes")
         }
@@ -527,7 +531,7 @@ function nativeBlockLimitations(
       }
       if (
         limits.buttons.maxCallbackBytes
-        < (context.callbackBytes ?? OPAQUE_CALLBACK_WIRE_BYTES)
+        < boundedCallbackBytes(context.callbackBytes)
       ) {
         issues.push("opaque callback bytes")
       }
