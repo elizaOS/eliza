@@ -76,6 +76,16 @@ export {
   type VisibilitySnapshot,
 }
 
+export {
+  ANSWER_CONFIRMED_WORDS,
+  ANSWER_SUGGESTED_WORDS,
+  FORM_STASHED_WORDS,
+  FORM_SUBMITTED_WORDS,
+  FORM_UNSTARTED_WORDS,
+  FORM_WORKING_WORDS,
+  readFormWord,
+} from "./form-words.vibe"
+
 export const formPlugin: Plugin = {
   name: "@elizaos/plugin-form",
   description: "Structured conversational forms — FormService, form context provider, form evaluator, and submit/stash/restore/cancel actions.",
