@@ -1,0 +1,113 @@
+// spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"; spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source"
+import { assert, it } from "@effect/vitest"
+import {
+  classifyMobileSignal,
+  mobileSignalsMachine,
+  readMobileSignalReply,
+  readMobileSignalSnapshot,
+  readMobileSignalWord,
+  startMobileMonitor,
+  type MobileSignalsPlugin,
+  type MobileSignalsSignal,
+  type SignalGrants,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words mobile signal replies carry (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source")', effect () => {
+  for (const [written, word] of [
+    ["MobileDevice", "mobile_device"],
+    ["mobile-device", "mobile_device"],
+    ["MOBILE_DEVICE", "mobile_device"],
+    ["MobileHealth", "mobile_health"],
+    ["mobile-health", "mobile_health"],
+    ["mobile health", "mobile_health"],
+    ["Android", "android"],
+    ["iOS", "ios"],
+    ["IOS", "ios"],
+    ["Web", "web"],
+    ["Active", "active"],
+    ["IDLE", "idle"],
+    ["BackGround", "background"],
+    ["Locked", "locked"],
+    ["LOCKED", "locked"],
+    ["Sleeping", "sleeping"],
+    ["Unknown", "unknown"],
+    ["HealthKit", "healthkit"],
+    ["health-kit", "healthkit"],
+    ["HealthConnect", "health_connect"],
+    ["health-connect", "health_connect"],
+    [" HEALTH_CONNECT ", "health_connect"],
+  ] as const) {
+    assert.strictEqual(readMobileSignalWord(written), word, written)
+  }
+  for (const word of ["mobile_device", "mobile_health", "android", "ios", "web", "active", "idle", "background", "locked", "sleeping", "unknown", "healthkit", "health_connect", "mobile", "health", "device", "lock", "awake", "granted", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readMobileSignalWord(word), word, word)
+  }
+  assert.strictEqual(readMobileSignalWord(undefined), "")
+  assert.strictEqual(readMobileSignalWord(503), "")
+  assert.strictEqual(readMobileSignalWord(null), "")
+
+  const raw = {
+    supported: true,
+    snapshot: { source: "MobileDevice", platform: "iOS", state: "Locked", idleState: "LOCKED", observedAt: 1000 },
+    healthSnapshot: { source: "mobile-health", platform: "Android", state: "Sleeping", idleState: "Idle", healthSource: "HealthKit", observedAt: 2000 },
+  }
+  assert.deepStrictEqual(readMobileSignalReply(raw), {
+    supported: true,
+    snapshot: { source: "mobile_device", platform: "ios", state: "locked", idleState: "locked", observedAt: 1000 },
+    healthSnapshot: { source: "mobile_health", platform: "android", state: "sleeping", idleState: "idle", healthSource: "healthkit", observedAt: 2000 },
+  })
+  assert.strictEqual(raw.snapshot.source, "MobileDevice")
+  assert.strictEqual(raw.healthSnapshot.healthSource, "HealthKit")
+  assert.strictEqual(readMobileSignalReply(null), null)
+  assert.strictEqual(readMobileSignalReply("mobile_health"), "mobile_health")
+  const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"source":"MobileHealth"}') as Record<string, unknown>
+  const protoRead = readMobileSignalReply(protoRaw) as Record<string, unknown>
+  assert.strictEqual(protoRead.source, "mobile_health")
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
+  assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
+
+  const health = {
+    source: "MobileHealth",
+    platform: "iOS",
+    state: "Sleeping",
+    observedAt: 4000,
+    idleState: "Idle",
+    idleTimeSeconds: 120,
+    onBattery: true,
+    healthSource: "HealthKit",
+    screenTime: { reportAvailable: false, coarseSummaryAvailable: false },
+    permissions: { sleep: true, biometrics: true },
+    sleep: { available: true, isSleeping: true, asleepAt: 3500, awakeAt: null, durationMinutes: 60, stage: "deep" },
+    biometrics: { sampleAt: 3900, heartRateBpm: 58, restingHeartRateBpm: 54, heartRateVariabilityMs: 62, respiratoryRate: 14, bloodOxygenPercent: 98 },
+    warnings: [],
+    metadata: {},
+  }
+  const screenTime = { ...health, screenTime: { reportAvailable: true, coarseSummaryAvailable: false }, permissions: { sleep: false, biometrics: false } }
+  const locked = { source: "MobileDevice", platform: "iOS", state: "Locked", observedAt: 2000, idleState: "Locked", idleTimeSeconds: 0, onBattery: true, metadata: {} }
+  const idleLocked = { ...locked, state: "Active", idleState: "LOCKED" }
+  const wake = { ...locked, state: "Active", idleState: "Active", onBattery: null }
+  const strange = { ...wake, source: "mobile" }
+  assert.strictEqual(classifyMobileSignal(health as unknown as MobileSignalsSignal), "HealthSignal")
+  assert.strictEqual(classifyMobileSignal(screenTime as unknown as MobileSignalsSignal), "ScreenTimeSignal")
+  assert.strictEqual(classifyMobileSignal(locked as unknown as MobileSignalsSignal), "DeviceLock")
+  assert.strictEqual(classifyMobileSignal(idleLocked as unknown as MobileSignalsSignal), "DeviceLock")
+  assert.strictEqual(classifyMobileSignal(wake as unknown as MobileSignalsSignal), "DeviceWake")
+  assert.strictEqual(classifyMobileSignal(strange as unknown as MobileSignalsSignal), "DeviceWake")
+
+  const port = {
+    startMonitoring: async () => ({ enabled: true, supported: true, platform: "iOS", snapshot: locked, healthSnapshot: health }),
+    getSnapshot: async () => ({ supported: true, snapshot: locked, healthSnapshot: health }),
+  } as unknown as MobileSignalsPlugin
+  const grants: SignalGrants = { deviceAllowed: true, screenTimeAllowed: true, healthAllowed: true, protectedDataAvailable: true }
+
+  provide mobileSignalsMachine() {
+    const started = try startMobileMonitor(port)
+    const healthSnap = try readMobileSignalSnapshot(() => grants, "HealthSignal", port)
+    const deviceSnap = try readMobileSignalSnapshot(() => grants, "DeviceLock", port)
+    try Effect.try(() => {
+      assert.strictEqual(started.started.platform, "ios")
+      assert.strictEqual(healthSnap.source, "mobile_health")
+      assert.strictEqual(deviceSnap.source, "mobile_device")
+    })
+  }
+})
