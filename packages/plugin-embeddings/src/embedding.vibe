@@ -193,12 +193,10 @@ export function embeddingHttpErrorText(value: string | undefined): string | unde
   return cleaned.replace(EMBEDDING_HTTP_ERROR_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
-export function embeddingHttpErrorId(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (embeddingHttpErrorText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(EMBEDDING_HTTP_ERROR_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+export function embeddingHttpErrorReason(role: string, status: number, statusText: string, body: string): string {
+  const errorText = embeddingHttpErrorText(body) ?? "Unknown error"
+  const cleanStatusText = embeddingHttpErrorText(statusText) ?? ""
+  return `${role} embedding API HTTP ${status}${cleanStatusText === "" ? "" : ` ${cleanStatusText}`} - ${errorText}`
 }
 
 function abortFailure(callerSignal: AbortSignal | undefined): EmbeddingProviderFailed {
@@ -249,10 +247,8 @@ effect function requestEndpoint(
   })
   if (!response.ok) {
     const rawErrorText = tryPromise(() => response.text()) catch () => "Unknown error"
-    const errorText = embeddingHttpErrorText(rawErrorText) ?? "Unknown error"
-    const statusText = embeddingHttpErrorText(response.statusText) ?? ""
     throw providerFailure({
-      reason: `${endpoint.role} embedding API HTTP ${response.status}${statusText === "" ? "" : ` ${statusText}`} - ${errorText}`,
+      reason: embeddingHttpErrorReason(endpoint.role, response.status, response.statusText, rawErrorText),
       status: response.status,
       statusCode: response.status,
       responseHeaders: readResponseHeaders(response),
