@@ -267,4 +267,35 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
       await runtime.stop()
     }
   })
+
+  it('delivers no page when authority expires while the page is being read (spec/pdf/index.md, "Publication needs every page and current authority")', async () => {
+    const pdf = buildMinimalPdf({ pages: [["First"], ["Second"]] })
+    const runtime = new AgentRuntime({ enableAutonomy: false })
+    const service = await PdfService.start(runtime)
+    const session = new PdfReadSession()
+    const delivered: PdfReadPage[] = []
+    let checks = 0
+    try {
+      const expired = await service
+        .extractText(pdf, {
+          session,
+          assertActive: async () => {
+            checks += 1
+            if (checks > 2) throw new Error("revoked")
+          },
+          onPageComplete: (page) => {
+            delivered.push(page)
+          },
+        })
+        .catch((err: unknown) => err)
+      assert.ok(expired instanceof PdfExtractionFailed)
+      assert.strictEqual(delivered.length, 0)
+      assert.strictEqual((await session.state()).phase, "PdfRefused")
+    } finally {
+      await session.dispose()
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
 })
