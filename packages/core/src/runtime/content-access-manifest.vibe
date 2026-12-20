@@ -71,7 +71,7 @@ effect function snapshotPlainRecord(
 ): ({ record: Record<string, unknown>; values: unknown[]; complete: boolean } | undefined)!! {
   const keysResult = try readSafely(() => Object.keys(value))
   if (!keysResult.ok) return undefined
-  const record: Record<string, unknown> = {}
+  const record = Object.create(null) as Record<string, unknown>
   const values: unknown[] = []
   let complete = true
   for (const key of keysResult.value) {
@@ -80,7 +80,12 @@ effect function snapshotPlainRecord(
       complete = false
       continue
     }
-    record[key] = propResult.value
+    Object.defineProperty(record, key, {
+      value: propResult.value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
     values.push(propResult.value)
   }
   return { record, values, complete }
@@ -219,11 +224,18 @@ effect function collectRestartSafeContentEntries(
           ) {
             const rangeSnap = try snapshotPlainRecord(sliceSnap.record.range as object)
             if (rangeSnap?.complete) {
-              const viewCandidate = {
-                ...candidate,
-                reference: refSnap.record,
-                slice: { ...sliceSnap.record, range: rangeSnap.record },
-              }
+              const viewCandidate = Object.assign(
+                Object.create(null) as Record<string, unknown>,
+                candidate,
+                {
+                  reference: refSnap.record,
+                  slice: Object.assign(
+                    Object.create(null) as Record<string, unknown>,
+                    sliceSnap.record,
+                    { range: rangeSnap.record },
+                  ),
+                },
+              )
               if (isReadView(viewCandidate)) {
                 const effectiveReference =
                   viewCandidate.reference.revision === undefined

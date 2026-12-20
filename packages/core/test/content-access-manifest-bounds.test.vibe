@@ -200,3 +200,65 @@ it(`deriveCompactionContentManifests tolerates nullish trajectory lists, blank t
     /ISO-8601 UTC timestamp/,
   )
 })
+
+it(`deriveCompactionContentManifests keeps __proto__ as an own property during snapshotting so prototype injection cannot spoof references or ReadViews (${SPEC})`, () => {
+  const withOwnProto = (
+    base: Record<string, unknown>,
+    protoPayload: Record<string, unknown>,
+  ): Record<string, unknown> => {
+    const obj: Record<string, unknown> = { ...base }
+    Object.defineProperty(obj, "__proto__", {
+      value: protoPayload,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+    return obj
+  }
+
+  const protoInjectedRef = withOwnProto(
+    { kind: "file", ref: "proto-injected-ref", resumability: "restart-safe" },
+    { revision: "rev-evil" },
+  )
+  const protoSplitRef = withOwnProto(
+    { kind: "file" },
+    { ref: "proto-split-ref", resumability: "restart-safe", revision: "rev-1" },
+  )
+  const protoInjectedView: Record<string, unknown> = {
+    reference: withOwnProto(
+      { kind: "file", ref: "proto-injected-view", resumability: "restart-safe" },
+      { revision: "rev-evil" },
+    ),
+    slice: {
+      range: { unit: "line", start: 0, end: 5 },
+      hasPrevious: false,
+      hasMore: false,
+      completeness: "complete",
+      sliceSha256: SHA_A,
+    },
+  }
+  const validRef: ContentReference = {
+    kind: "file",
+    ref: "valid-sibling-ref",
+    resumability: "restart-safe",
+    revision: "rev-ok",
+  }
+
+  const manifests = deriveCompactionContentManifestsOrThrow(
+    {
+      archivedSteps: [],
+      steps: [stepWith(1, { protoInjectedRef, protoSplitRef, protoInjectedView, validRef })],
+    },
+    { lastUsedAt: LAST_USED_AT },
+  )
+
+  assert.strictEqual(manifests.length, 1)
+  assert.deepStrictEqual(
+    manifests[0].contentRefs.map((entry) => ({
+      ref: entry.reference.ref,
+      revision: entry.revision,
+      ranges: entry.rangesUsed.length,
+    })),
+    [{ ref: "valid-sibling-ref", revision: "rev-ok", ranges: 0 }],
+  )
+})
