@@ -1,0 +1,15 @@
+// spec/core/preparedRequests.md, "Rejection authority uses explicit limits and reservation uses the original output argument"
+import { assert, it } from "@effect/vitest"
+import { createPreparedModelRequestGuardOrThrow } from "../src/runtime/prepared-model-request.vibe"
+
+it("keeps fractional positive prepared-request bounds at least one token (spec/core/preparedRequests.md, \"Rejection authority uses explicit limits and reservation uses the original output argument\")", () => {
+  const guard = createPreparedModelRequestGuardOrThrow({
+    provider: "p",
+    model: "m",
+    serializeRequest: () => "{}",
+    contextWindowTokens: 0.5,
+    outputReserveTokens: 0.5,
+  })
+  assert.strictEqual(guard.budget.contextWindowTokens, 1)
+  assert.strictEqual(guard.budget.outputReserveTokens, 1)
+})
