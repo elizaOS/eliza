@@ -219,7 +219,7 @@ function buildSegmentCacheControls(
 
   const stableIndices: number[] = []
   segments.forEach((segment, index) => {
-    if (segment.stable) stableIndices.push(index)
+    if (segment.stable && segment.content.trim() !== "") stableIndices.push(index)
   })
   for (const index of stableIndices.slice(-budget)) {
     const seg = segments[index]
