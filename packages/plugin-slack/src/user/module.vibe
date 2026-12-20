@@ -146,6 +146,7 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       }.pipe(Effect.orElseSucceed(() => []))),
       resolveTargets: (query) => runPromise(effect {
         const wanted = query.trim().replace(/^[#@]/, "").toLowerCase()
+        if (wanted === "") return []
         const all = try workspaces.allConversations(account.accountId)
         const rooms = all.filter((conversation) => conversation.name.toLowerCase().includes(wanted)).slice(0, 10)
         const people = try workspaces.users(account.accountId, wanted)
