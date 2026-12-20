@@ -217,7 +217,8 @@ const isStayOn = (value: unknown): value is StayOn => isRecord(value) && Array.i
   value.argv.every((arg) => typeof arg === "string") && isMs(value.everyMs) && isMs(value.idleMs);
 
 const isPackRemote = (value: unknown): value is PackRemote =>
-  isRecord(value) && typeof value.apiUrl === "string" && typeof value.token === "string" && (value.mode === "rw" || value.mode === "r");
+  isRecord(value) && typeof value.apiUrl === "string" && value.apiUrl !== "" && typeof value.token === "string" && value.token !== "" &&
+  (value.slug === undefined || (typeof value.slug === "string" && value.slug !== "")) && (value.mode === "rw" || value.mode === "r");
 
 function isRunRequest(run: unknown): run is RunRequest {
   return isRecord(run) && isName(run.repoKey) && isName(run.key) && isSha(run.state) && isSha(run.tree)
