@@ -1,0 +1,82 @@
+// spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval"
+import { assert, it } from "@effect/vitest"
+import {
+  SafariActionRefused,
+  proposeManagedSafariAction,
+  readSafariWord,
+  safariExtensionMachine,
+  type SafariActionPayload,
+  type SafariExtensionPlugin,
+} from "../src/index.vibe"
+
+it.effect('One reader for the action-kind words Safari proposals carry (spec/nativeSafariExtension/index.md, "Story: Propose Safari actions that execute only after owner approval")', effect () => {
+  for (const [written, word] of [
+    ["Navigate", "navigate"],
+    ["NAVIGATE", "navigate"],
+    ["Click", "click"],
+    ["CLICK", "click"],
+    ["Type", "type"],
+    ["SUBMIT", "submit"],
+    [" scroll ", "scroll"],
+    ["Extract", "extract"],
+    ["EXTRACT", "extract"],
+  ] as const) {
+    assert.strictEqual(readSafariWord(written), word, written)
+  }
+  for (const word of ["navigate", "click", "type", "submit", "scroll", "extract", "tap", "open", "press", "goto", "__proto__", "constructor", ""]) {
+    assert.strictEqual(readSafariWord(word), word, word)
+  }
+  assert.strictEqual(readSafariWord(undefined), "")
+  assert.strictEqual(readSafariWord(503), "")
+  assert.strictEqual(readSafariWord(null), "")
+
+  const queued: SafariActionPayload[] = []
+  const port = {
+    getStatus: async () => ({
+      ok: true,
+      engine: "test",
+      passiveCaptureEnabled: true,
+      overlayPillEnabled: true,
+      allowedDomains: ["amazon.com"],
+      blockedDomains: ["chase.com"],
+      activeTabUrl: null,
+      activeTabTitle: null,
+      capturedCount: 0,
+    }),
+    enqueueAction: async (payload: SafariActionPayload) => {
+      queued.push(payload)
+      return { ok: true, id: payload.id ?? "queued-1" }
+    },
+  } as unknown as SafariExtensionPlugin
+
+  provide safariExtensionMachine() {
+    const blocked = proposeManagedSafariAction({
+      kind: "CLICK" as SafariActionPayload["kind"],
+      targetDomain: "chase.com",
+      reason: "Blocked domain test",
+      approvedByOwner: true,
+    }, port) catch (error) => error instanceof SafariActionRefused ? error.domain : "unexpected"
+    const unknown = proposeManagedSafariAction({
+      kind: "tap" as SafariActionPayload["kind"],
+      targetDomain: "amazon.com",
+      reason: "Unknown kind test",
+    }, port) catch (error) => error instanceof SafariActionRefused ? "refused" : "unexpected"
+    const allowed = try proposeManagedSafariAction({
+      id: "act-words-1",
+      kind: " Click " as SafariActionPayload["kind"],
+      targetDomain: "amazon.com",
+      selector: "#compare",
+      reason: "Open price history comparison panel",
+      approvedByOwner: true,
+    }, port)
+
+    try Effect.try(() => {
+      assert.strictEqual(blocked, "chase.com")
+      assert.strictEqual(unknown, "refused")
+      assert.deepStrictEqual(allowed, { ok: true, id: "act-words-1", targetDomain: "amazon.com", approvedByOwner: false })
+      assert.strictEqual(queued.length, 1)
+      assert.strictEqual(queued[0]?.kind, "click")
+      assert.strictEqual(queued[0]?.approvedByOwner, false)
+    })
+  }
+})
