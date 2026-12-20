@@ -644,7 +644,8 @@ export function getRegisteredCommands(): ReadonlyMap<string, SlashCommand> {
 }
 
 export function addCommand(command: SlashCommand): void {
-  commandRegistry.set(command.name.toLowerCase(), command)
+  const name = command.name.trim().toLowerCase()
+  commandRegistry.set(name, { ...command, name })
 }
 
 export function removeCommand(name: string): boolean {
