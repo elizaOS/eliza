@@ -423,6 +423,10 @@ export function redactCodingMemoryText(text: string): string {
   return text.replace(/(?:(?:csk-|sk-|ghp_|github_pat_)[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._-]{16,})/gu, "[REDACTED]")
 }
 
+export function boundedRelevantNoteLimit(value: number): number {
+  return Number.isFinite(value) ? Math.max(1, value) : 5
+}
+
 export class CuratedCodingMemoryStore {
   readonly notes: CuratedCodingMemoryNote[] = []
 
@@ -439,7 +443,7 @@ export class CuratedCodingMemoryStore {
 
   retrieveRelevant(repoKey: string, limit = 5): readonly CuratedCodingMemoryNote[] {
     const key = repoKey.trim().toLowerCase()
-    return this.notes.filter((n) => n.repoKey === key).slice(-Math.max(1, limit))
+    return this.notes.filter((n) => n.repoKey === key).slice(-boundedRelevantNoteLimit(limit))
   }
 }
 
