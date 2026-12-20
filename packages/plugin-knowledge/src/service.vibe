@@ -466,11 +466,11 @@ export class KnowledgeService extends Service {
       }
       if (candidateChunks.length === 0) return []
       let queryEmbedding = options?.queryEmbedding
-      if (queryEmbedding === undefined && options?.embed !== undefined) {
+      if ((queryEmbedding === undefined || queryEmbedding.length === 0) && options?.embed !== undefined) {
         queryEmbedding = tryPromise(() => options.embed!(query)) catch () => undefined
       }
       const scored = scoreChunksBm25AndCosine(query, candidateChunks, {
-        ...(queryEmbedding === undefined ? {} : { queryEmbedding }),
+        ...(queryEmbedding === undefined || queryEmbedding.length === 0 ? {} : { queryEmbedding }),
       })
       const limit = Math.max(1, Math.min(options?.limit ?? 10, 50))
       const hits: KnowledgeSearchHit[] = []
