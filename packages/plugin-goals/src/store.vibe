@@ -60,10 +60,7 @@ export function goalListOwnerText(value: string | undefined): string | undefined
 
 export function goalListOwnerId(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (goalListOwnerText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(GOAL_LIST_OWNER_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+  return goalListOwnerText(value) === undefined ? undefined : value
 }
 
 function cacheFailure(operation: string, cause: unknown): GoalDirectoryFailed {
