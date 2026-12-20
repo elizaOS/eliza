@@ -34,9 +34,14 @@ export function normalizeAnthropicUsage(usage: AnthropicRawUsage | undefined): T
   if (!usage) return undefined
   const promptTokens = firstFiniteNumber(usage.promptTokens, usage.inputTokens, usage.input_tokens) ?? 0
   const completionTokens = firstFiniteNumber(usage.completionTokens, usage.outputTokens, usage.output_tokens) ?? 0
-  const totalTokens = firstFiniteNumber(usage.totalTokens) ?? promptTokens + completionTokens
-  const cacheRead = firstFiniteNumber(usage.cacheReadInputTokens, usage.cache_read_input_tokens)
-  const cacheCreation = firstFiniteNumber(usage.cacheCreationInputTokens, usage.cache_creation_input_tokens)
+  const reportedTotal = firstFiniteNumber(usage.totalTokens)
+  const totalTokens = reportedTotal === undefined
+    ? promptTokens + completionTokens
+    : Math.max(reportedTotal, promptTokens + completionTokens)
+  const cacheCount = (value: number | undefined) =>
+    value === undefined || value < 0 ? undefined : Math.trunc(value)
+  const cacheRead = cacheCount(firstFiniteNumber(usage.cacheReadInputTokens, usage.cache_read_input_tokens))
+  const cacheCreation = cacheCount(firstFiniteNumber(usage.cacheCreationInputTokens, usage.cache_creation_input_tokens))
   return {
     promptTokens,
     completionTokens,
