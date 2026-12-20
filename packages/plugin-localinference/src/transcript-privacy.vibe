@@ -60,9 +60,31 @@ const personalDetailPatterns = [
   /\b\d{3}-\d{2}-\d{4}\b/g,
 ]
 
+const ibanPattern = /\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b/g
+const internationalPhonePattern = /(?:\+|00)\d{1,3}(?:[-.\s]\(?\d{1,4}\)?){2,5}\b|(?:\+|00)\d{7,15}\b/g
+
+function ibanValid(candidate: string): boolean {
+  const compact = candidate.replace(/\s+/g, "")
+  if (compact.length < 15 || compact.length > 34) return false
+  const rearranged = compact.slice(4) + compact.slice(0, 4)
+  let remainder = 0
+  for (const character of rearranged) {
+    remainder = character >= "0" && character <= "9"
+      ? (remainder * 10 + Number(character)) % 97
+      : (remainder * 100 + (character.charCodeAt(0) - 55)) % 97
+  }
+  return remainder === 1
+}
+
 export function defaultTranscriptRedactor(text: string): TextRedaction {
   let redacted = text
   for (const pattern of personalDetailPatterns) redacted = redacted.replace(pattern, "[REDACTED]")
+  redacted = redacted.replace(ibanPattern, (match) => ibanValid(match) ? "[REDACTED]" : match)
+  redacted = redacted.replace(internationalPhonePattern, (match) => {
+    const digits = match.replace(/\D/g, "").length
+    const admitted = match.startsWith("+") ? digits >= 7 && digits <= 15 : digits >= 9 && digits <= 17
+    return admitted ? "[REDACTED]" : match
+  })
   return { text: redacted, detailsFound: redacted !== text }
 }
 
