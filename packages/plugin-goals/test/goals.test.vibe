@@ -270,6 +270,9 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     const upperOwnerId = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA" as UUID
     const lowerOwnerId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" as UUID
     const runtime = try Effect.try(() => makeRuntime(upperOwnerId))
+    try tryPromise(() => runtime.setCache("goals:directory:" + lowerOwnerId + ":rows", [
+      { ownerId: lowerOwnerId, goalId: "goal-seeded", title: "Seeded lowercase goal", goalStatus: "GoalActive", goalReview: "OnTrack" },
+    ]))
     const ownerMsg = messageFrom(lowerOwnerId, "list my goals")
     const guestMsg = messageFrom(otherId, "list owner goals")
     const listed = try tryPromise(() => goalViewsAction.handler(runtime, ownerMsg, undefined, {
@@ -280,6 +283,7 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     }))
     try Effect.try(() => {
       assert.strictEqual(listed.success, true)
+      assert.ok(listed.text?.includes("Seeded lowercase goal"))
       assert.strictEqual(refusedGuest.success, false)
     })
   })
