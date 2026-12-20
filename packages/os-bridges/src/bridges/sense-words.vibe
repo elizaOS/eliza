@@ -1,0 +1,61 @@
+// spec/os/voice/listener.md, "A stop is confirmed only by a timely OFF reply with the microphone closed"; spec/os/voice/listener.md, "The status chip and host can pause listening, and the host can turn it off, but neither can start it"
+
+const senseWords: ReadonlyMap<string, string> = new Map([
+  ["off", "OFF"],
+  ["permission_required", "PERMISSION_REQUIRED"],
+  ["permissionrequired", "PERMISSION_REQUIRED"],
+  ["notifications_required", "NOTIFICATIONS_REQUIRED"],
+  ["notificationsrequired", "NOTIFICATIONS_REQUIRED"],
+  ["stopped_after_errors", "STOPPED_AFTER_ERRORS"],
+  ["stoppedaftererrors", "STOPPED_AFTER_ERRORS"],
+  ["stopped_indicator_lost", "STOPPED_INDICATOR_LOST"],
+  ["stoppedindicatorlost", "STOPPED_INDICATOR_LOST"],
+  ["paused_other_user", "PAUSED_OTHER_USER"],
+  ["pausedotheruser", "PAUSED_OTHER_USER"],
+  ["waiting_for_unlock", "WAITING_FOR_UNLOCK"],
+  ["waitingforunlock", "WAITING_FOR_UNLOCK"],
+  ["speech_unavailable", "SPEECH_UNAVAILABLE"],
+  ["speechunavailable", "SPEECH_UNAVAILABLE"],
+  ["indicator_unavailable", "INDICATOR_UNAVAILABLE"],
+  ["indicatorunavailable", "INDICATOR_UNAVAILABLE"],
+  ["paused_user", "PAUSED_USER"],
+  ["pauseduser", "PAUSED_USER"],
+  ["paused_call", "PAUSED_CALL"],
+  ["pausedcall", "PAUSED_CALL"],
+  ["paused_mic_in_use", "PAUSED_MIC_IN_USE"],
+  ["pausedmicinuse", "PAUSED_MIC_IN_USE"],
+  ["paused_mic_unavailable", "PAUSED_MIC_UNAVAILABLE"],
+  ["pausedmicunavailable", "PAUSED_MIC_UNAVAILABLE"],
+  ["paused_display_off", "PAUSED_DISPLAY_OFF"],
+  ["pauseddisplayoff", "PAUSED_DISPLAY_OFF"],
+  ["paused_fullscreen", "PAUSED_FULLSCREEN"],
+  ["pausedfullscreen", "PAUSED_FULLSCREEN"],
+  ["paused_shade", "PAUSED_SHADE"],
+  ["pausedshade", "PAUSED_SHADE"],
+  ["paused_transition", "PAUSED_TRANSITION"],
+  ["pausedtransition", "PAUSED_TRANSITION"],
+  ["listening", "LISTENING"],
+  ["not_installed", "not-installed"],
+  ["notinstalled", "not-installed"],
+])
+
+function trimmedSenseWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedSenseWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readSenseWord(value: unknown): string {
+  const trimmed = trimmedSenseWord(value)
+  const folded = foldedSenseWord(trimmed)
+  return senseWords.get(folded) ?? senseWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
