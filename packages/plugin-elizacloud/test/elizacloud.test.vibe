@@ -406,6 +406,27 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
     }),
   )
 
+  it.live('preserves developer role and message names in Cloud chat requests (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () =>
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "cloud-test-key",
+    }), (server, runtime) => effect {
+      const text = try tryPromise(() => handleCloudTextSmall(runtime, {
+        messages: [
+          { role: "developer", name: "policy", content: "be strict" },
+          { role: "user", name: "alice", content: "hello" },
+        ],
+      }))
+      try Effect.try(() => {
+        assert.strictEqual(text, "[gpt-4.1-mini] be strict | hello")
+        assert.isTrue(server.state.chatBodies.some((body) =>
+          body.includes('"role":"developer"') &&
+          body.includes('"name":"policy"') &&
+          body.includes('"name":"alice"')))
+      })
+    }),
+  )
+
   it.live('refuses a malformed ELIZAOS_CLOUD_EMBEDDING_DIMENSIONS instead of reinterpreting it (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () =>
     withLoopbackCloud((origin) => ({
       ELIZAOS_CLOUD_BASE_URL: origin,
