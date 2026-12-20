@@ -99,6 +99,10 @@ function settingsString(runtime: IAgentRuntime, name: string): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null
 }
 
+export function boundedBrowserSearchLimit(value: number | undefined): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
 export function canSearchInBrowser(options?: SearchOptions): boolean {
   if (!options) return true
   return Object.entries(options).every(
@@ -452,7 +456,8 @@ effect function searchAuthorizedBrowserOnMachine(
       throw makeUnavailable("The browser search completion transition was refused.", { targetId, tabId })
     }
     const text = pageFrames.map((frame) => frame.text).join("\n\n")
-    const selected = options?.limit === undefined ? links : links.slice(0, options.limit)
+    const browserLimit = boundedBrowserSearchLimit(options?.limit)
+    const selected = browserLimit === undefined ? links : links.slice(0, browserLimit)
     return {
       query: normalizedQuery,
       answer: options?.includeAnswer === false ? undefined : text,
