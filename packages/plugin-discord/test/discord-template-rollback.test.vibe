@@ -1,0 +1,53 @@
+// spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"
+import { assert, it } from "@effect/vitest"
+import { executeGuildManagement, resolveGuildManagementGates, type ManageableGuildBackend } from "../src/guild-management.vibe"
+
+it.effect("rolls back a guild template that fails partway so a retry does not duplicate it (spec/discord/guildManagement.md, \"Story: Enforce fail-closed guild management gates and rate-limited owner pairing\")", () => effect {
+  const deleted: string[] = []
+  const backend: ManageableGuildBackend = {
+    id: "900000000000000001",
+    name: "Test Guild",
+    createCategory: async (name) => ({ id: `cat-${name}`, name }),
+    createChannel: async (input) => {
+      if (input.name === "general") throw new Error("Missing Permissions")
+      return { id: `ch-${input.name}`, name: input.name }
+    },
+    editChannel: async (id, patch) => ({ id, name: patch.name ?? "edited" }),
+    deleteChannel: async (id) => { deleted.push(id) },
+    createRole: async (input) => ({ id: `role-${input.name}`, name: input.name }),
+    editRole: async (id, patch) => ({ id, name: patch.name ?? "edited" }),
+    deleteRole: async (id) => { deleted.push(id) },
+    editPermissions: async () => undefined,
+    assignRole: async () => undefined,
+    removeRole: async () => undefined,
+    createInvite: async () => ({ code: "abc", url: "https://discord.gg/abc" }),
+    kickMember: async () => undefined,
+    banMember: async () => undefined,
+    unbanMember: async () => undefined,
+    timeoutMember: async () => undefined,
+  }
+  const result = try promise(() => executeGuildManagement(backend, {
+    accountId: "default",
+    guildId: backend.id,
+    requesterId: "admin-1",
+    grant: { forAccount: "default", forGuild: backend.id, requestedBy: "admin-1", operation: "DiscordApplyTemplate" },
+    providerAllows: true,
+    gates: resolveGuildManagementGates({ templates: true }),
+    operation: "apply_template",
+    templateId: "community",
+    auditReason: "setup",
+  }))
+  try Effect.try(() => {
+    assert.strictEqual(result.ok, false)
+    assert.strictEqual(result.error, "DISCORD_TEMPLATE_APPLY_FAILED")
+    // Community template: 2 roles, 3 categories, then announcements and
+    // rules are created before "general" fails. Everything made is removed
+    // newest-first, so applying the template again cannot duplicate it.
+    assert.deepStrictEqual(deleted, [
+      "ch-rules", "ch-announcements",
+      "cat-Voice", "cat-Community", "cat-Info",
+      "role-Member", "role-Moderator",
+    ])
+    assert.include(result.summary, "rolled back 7 of 7")
+  })
+})
