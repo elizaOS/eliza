@@ -478,12 +478,16 @@ export effect function stringifyData(value: unknown): string!ComputerUsePlainDat
   return try renderPlainData(value)
 }
 
+export function boundedTruncateOption(value: number | undefined, fallback: number): number {
+  return value === undefined || Number.isNaN(value) ? fallback : value
+}
+
 export function truncateOutputText(
   text: string,
   options: { readonly maxChars?: number; readonly maxLines?: number; readonly mode?: "head" | "tail"; readonly refId?: string } = {},
 ): { readonly text: string; readonly truncated: boolean; readonly totalChars: number; readonly totalLines: number } {
-  const maxChars = options.maxChars ?? 12_000
-  const maxLines = options.maxLines ?? 240
+  const maxChars = boundedTruncateOption(options.maxChars, 12_000)
+  const maxLines = boundedTruncateOption(options.maxLines, 240)
   const mode = options.mode ?? "head"
   const lines = text.split("\n")
   const totalLines = lines.length
