@@ -2,7 +2,7 @@
 import { HttpClient, HttpClientRequest } from "effect/http"
 import {
   WalletActivity, WalletDecided, WalletHoldings, WalletNativeExported, WalletNativeImportFinished,
-  WalletNativeImportPreviewed, WalletOperationPreviewResponse, WalletRefusal, WalletRequestRow, WalletRequests, WalletReview, WalletSpendRoom, WalletStatus, walletPaths,
+  WalletNativeImportPreviewed, WalletOperationPreviewResponse, WalletRequestRow, WalletRequests, WalletReview, WalletSpendRoom, WalletStatus, walletPaths,
   type WalletAsk, type WalletDecision, type WalletFamilyName, type WalletKeyAddress, type WalletNativeExport,
   type WalletNativeImportFinish, type WalletNativeImportPreview, type WalletOperationPreviewRequest,
 } from "./wire.schema.vibe"
@@ -41,7 +41,24 @@ export interface WalletClient {
   nativeImportFinish(claim: WalletNativeImportFinish): WalletNativeImportFinished!WalletClientError!HttpClient.HttpClient
 }
 
-const decodeRefusal = Schema.decodeUnknownOption(WalletRefusal)
+const LooseRefusal = Schema.Struct({
+  error: Schema.optionalKey(Schema.String),
+  code: Schema.optionalKey(Schema.String),
+})
+const decodeRefusal = Schema.decodeUnknownOption(LooseRefusal)
+const refusalCodes = ["refused", "unreachable", "invalid_request"] as const
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1)
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true
+      index += 1
+    } else if (code >= 0xdc00 && code <= 0xdfff) return true
+  }
+  return false
+}
 
 function endpointUrl(baseUrl: string, path: string): string {
   const trimmed = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl
@@ -69,37 +86,63 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     const raw = (response.json catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) })
     if (response.status < 200 || response.status >= 300) {
       const refusal = Option.getOrUndefined(decodeRefusal(raw))
-      throw new WalletClientRefused({
-        status: response.status,
-        code: refusal?.code ?? "refused",
-        reason: refusal?.error ?? `HTTP ${response.status}`,
-      })
+      const code = refusalCodes.find((known) => known === refusal?.code) ?? "refused"
+      const reason = refusal?.error !== undefined && refusal.error.trim() !== "" ? refusal.error : `HTTP ${response.status}`
+      throw new WalletClientRefused({ status: response.status, code, reason })
     }
     return Schema.decodeUnknownEffect(schema)(raw) catch effect (cause) => { throw new WalletClientMalformed({ path, cause }) }
+  }
+
+  const invalidRequest = (reason: string) => new WalletClientRefused({ status: 400, code: "invalid_request", reason })
+
+  effect function encoded(value: string): string!WalletClientError {
+    if (hasLoneSurrogate(value)) throw invalidRequest("A wallet query value cannot be encoded.")
+    return encodeURIComponent(value)
+  }
+
+  effect function holdingsFor(selected?: WalletKeyAddress): WalletHoldings!WalletClientError!HttpClient.HttpClient {
+    if (selected === undefined) return try request("GET", walletPaths.holdings, WalletHoldings)
+    if (selected.address.trim() === "") throw invalidRequest("The selected wallet account address is blank.")
+    const family = try encoded(selected.family)
+    const account = try encoded(selected.address)
+    return try request("GET", `${walletPaths.holdings}?family=${family}&account=${account}`, WalletHoldings)
+  }
+
+  effect function reviewRequest(id: number): WalletReview!WalletClientError!HttpClient.HttpClient {
+    if (!Number.isSafeInteger(id) || id < 1) throw invalidRequest("The wallet request id is not a positive whole number.")
+    return try request("POST", walletPaths.review(id), WalletReview, {})
+  }
+
+  effect function decideRequest(id: number, decision: WalletDecision): WalletDecided!WalletClientError!HttpClient.HttpClient {
+    if (!Number.isSafeInteger(id) || id < 1) throw invalidRequest("The wallet request id is not a positive whole number.")
+    return try request("POST", walletPaths.decide(id), WalletDecided, decision)
+  }
+
+  effect function spendRoomFor(query: WalletSpendRoomQuery): WalletSpendRoom!WalletClientError!HttpClient.HttpClient {
+    const family = try encoded(query.family)
+    const params = [`family=${family}`]
+    if (query.asset !== undefined) {
+      const asset = try encoded(query.asset)
+      params.push(`asset=${asset}`)
+    }
+    if (query.service !== undefined) {
+      const service = try encoded(query.service)
+      params.push(`service=${service}`)
+    }
+    return try request("GET", `${walletPaths.spendRoom}?${params.join("&")}`, WalletSpendRoom)
   }
 
   return {
     status: () => request("GET", walletPaths.wallet, WalletStatus),
     create: () => request("POST", walletPaths.wallet, WalletStatus, {}),
     switchTo: (on) => request("POST", walletPaths.switch, WalletStatus, { on }),
-    holdings: (selected) => request(
-      "GET",
-      selected === undefined
-        ? walletPaths.holdings
-        : `${walletPaths.holdings}?family=${encodeURIComponent(selected.family)}&account=${encodeURIComponent(selected.address)}`,
-      WalletHoldings,
-    ),
+    holdings: holdingsFor,
     activity: () => request("GET", walletPaths.activity, WalletActivity),
     requests: () => request("GET", walletPaths.requests, WalletRequests),
     ask: (input) => request("POST", walletPaths.requests, WalletRequestRow, input),
-    review: (id) => request("POST", walletPaths.review(id), WalletReview, {}),
-    decide: (id, decision) => request("POST", walletPaths.decide(id), WalletDecided, decision),
-    spendRoom: (query) => {
-      const params = [`family=${encodeURIComponent(query.family)}`]
-      if (query.asset !== undefined) params.push(`asset=${encodeURIComponent(query.asset)}`)
-      if (query.service !== undefined) params.push(`service=${encodeURIComponent(query.service)}`)
-      return request("GET", `${walletPaths.spendRoom}?${params.join("&")}`, WalletSpendRoom)
-    },
+    review: reviewRequest,
+    decide: decideRequest,
+    spendRoom: spendRoomFor,
     previewOperation: (input) => request("POST", walletPaths.previewOperation, WalletOperationPreviewResponse, input),
     nativeExport: (claim) => request("POST", walletPaths.nativeExport, WalletNativeExported, claim),
     nativeImportPreview: (claim) => request("POST", walletPaths.nativeImportPreview, WalletNativeImportPreviewed, {
