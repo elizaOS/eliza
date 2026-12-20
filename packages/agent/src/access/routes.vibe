@@ -8,9 +8,9 @@ const placeholder = /^\{[a-z][A-Za-z]*\}$/
 const unsafe = /[\u0000-\u0020\u007f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/
 const isLiteral = (text: string) => literal.test(text) && !dots.test(text)
 const Path = Schema.String.check(Schema.makeFilter((path) =>
-  path.startsWith("/") && path.slice(1).split("/").every((piece) => isLiteral(piece) || placeholder.test(piece))))
+  path === "/" || (path.startsWith("/") && path.slice(1).split("/").every((piece) => isLiteral(piece) || placeholder.test(piece)))))
 const Prefix = Schema.String.check(Schema.makeFilter((path) =>
-  path === "" || (path.startsWith("/") && path.slice(1).split("/").every(isLiteral))))
+  path === "" || path === "/" || (path.startsWith("/") && path.slice(1).split("/").every(isLiteral))))
 const Pattern = Schema.String.check(Schema.makeFilter((pattern) => {
   if (pattern === "") return false
   try { new RegExp(`^(?:${pattern})$`, "u"); return true }
@@ -92,6 +92,7 @@ function modelAccept(accepts: typeof Query.Type["accepts"]): Accept {
 }
 
 function pieces(path: string): Piece[] {
+  if (path === "/") return []
   return path.slice(1).split("/").map((text) => placeholder.test(text)
     ? { tag: "Param" }
     : { tag: "Literal", text })
@@ -111,7 +112,7 @@ export function modelRoute(route: Route): Group["routes"][number] {
 
 function modelGroup(group: RouteGroup): Group {
   return {
-    prefixes: group.prefixes.map((prefix) => prefix === "" ? [] : prefix.slice(1).split("/")),
+    prefixes: group.prefixes.map((prefix) => prefix === "" || prefix === "/" ? [] : prefix.slice(1).split("/")),
     id: group.id ?? "",
     routes: group.routes.map(modelRoute),
   }
@@ -167,7 +168,7 @@ function wireRequest(request: RouteRequest, method: ModelMethod, ids: ReturnType
   return {
     method,
     delivery: request.streamed ? "Streamed" : "Buffered",
-    segments: flaws.length === 0 && path.startsWith("/") ? path.slice(1).split("/").map((text) =>
+    segments: flaws.length === 0 && path === "/" ? [] : flaws.length === 0 && path.startsWith("/") ? path.slice(1).split("/").map((text) =>
       ({ text, fits: ids(text) })) : [{ text: "", fits: [] }],
     query: queryPairs,
     flaws,
