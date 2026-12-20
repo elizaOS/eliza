@@ -1,0 +1,32 @@
+// spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
+import { assert, it } from "@effect/vitest"
+import {
+  getConfiguredOwnerEntityIdsOrThrow,
+  resolveCanonicalOwnerIdOrThrow,
+  resolveEntityRole,
+} from "../src/roles.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const OWNER_ID = "aaaaaaaa-1111-4111-8111-111111111111"
+const GUEST_ID = "bbbbbbbb-2222-4222-8222-222222222222"
+
+function runtimeWithUppercaseOwner(): IAgentRuntime {
+  return {
+    agentId: "cccccccc-3333-4333-8333-333333333333",
+    getSetting: (key: string) =>
+      key === "ELIZA_ADMIN_ENTITY_ID" ? OWNER_ID.toUpperCase() : undefined,
+    getEntityById: async () => null,
+    getRelationships: async () => [],
+    reportError: () => undefined,
+  } as unknown as IAgentRuntime
+}
+
+it.live("resolves the configured owner when the admin entity id is uppercase", () => effect {
+  const runtime = runtimeWithUppercaseOwner()
+  assert.deepStrictEqual(getConfiguredOwnerEntityIdsOrThrow(runtime), [OWNER_ID])
+  assert.strictEqual(resolveCanonicalOwnerIdOrThrow(runtime), OWNER_ID)
+  const ownerRole = try resolveEntityRole(runtime, null, undefined, OWNER_ID)
+  const guestRole = try resolveEntityRole(runtime, null, undefined, GUEST_ID)
+  assert.strictEqual(ownerRole, "OWNER")
+  assert.strictEqual(guestRole, "GUEST")
+})

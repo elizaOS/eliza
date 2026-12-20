@@ -313,6 +313,10 @@ effect function findWorldsForOwner(
 
 export const findWorldsForOwnerPromise = promised(findWorldsForOwner)
 
+function normalizeOwnerEntityId(entityId: string): string {
+  return validateUuid(entityId) ? entityId.toLowerCase() : entityId
+}
+
 effect function getConfiguredOwnerEntityIds(
   runtime: Pick<IAgentRuntime, "getSetting">,
 ) {
@@ -328,11 +332,11 @@ effect function getConfiguredOwnerEntityIds(
   const deduped = new Set<string>()
 
   if (configuredAdminEntityId) {
-    deduped.add(configuredAdminEntityId)
+    deduped.add(normalizeOwnerEntityId(configuredAdminEntityId))
   }
 
   for (const entityId of ownerContactEntityIds) {
-    deduped.add(entityId)
+    deduped.add(normalizeOwnerEntityId(entityId))
   }
 
   return [...deduped]
@@ -354,7 +358,8 @@ effect function resolveCanonicalOwnerId(
   if (configuredOwnerIds.length > 0) {
     return configuredOwnerIds[0] ?? null
   }
-  return validateUuid(metadata?.ownership?.ownerId)
+  const recordedOwnerId = validateUuid(metadata?.ownership?.ownerId)
+  return recordedOwnerId ? recordedOwnerId.toLowerCase() : null
 }
 
 export const resolveCanonicalOwnerIdOrThrow = thrown(resolveCanonicalOwnerId)
