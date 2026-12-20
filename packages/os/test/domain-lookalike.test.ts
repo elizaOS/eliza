@@ -21,6 +21,21 @@ describe('domain-lookalike detection (spec/os/browser/protection.md, "Story: Blo
     });
   });
 
+  it("flags letter pairs that read as one letter, rn for m and vv for w", () => {
+    expect(detectDomainLookalike("https://rnicrosoft.com/login", ["microsoft.com"])).toEqual({
+      status: "lookalike",
+      suggested: "https://microsoft.com/",
+      reason: "similar-domain",
+    });
+    expect(detectDomainLookalike("https://vvellsfargo.com/login", ["wellsfargo.com"])).toEqual({
+      status: "lookalike",
+      suggested: "https://wellsfargo.com/",
+      reason: "similar-domain",
+    });
+    expect(detectDomainLookalike("https://microsoft.com/login", ["microsoft.com"])).toBeNull();
+    expect(detectDomainLookalike("https://learn.example/login", ["microsoft.com"])).toBeNull();
+  });
+
   it("returns null instead of throwing TypeError for malformed or empty addresses", () => {
     expect(detectDomainLookalike("not-a-valid-url", ["paypal.com"])).toBeNull();
     expect(detectDomainLookalike("", ["paypal.com"])).toBeNull();
