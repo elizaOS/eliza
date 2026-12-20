@@ -111,6 +111,7 @@ export effect function getStatus(port: AppBlockerPlugin = AppBlocker) {
   const raw = try nativeReply("ElizaAppBlocker", "getStatus", BlockStatus, () => port.getStatus())
   const nowMs = try Clock.currentTimeMillis
   if (raw.active && appBlockInForce(deadlineInterval(raw.endsAt), nowMs)) return raw
+  if (raw.active) return { ...raw, active: false, status: "inactive", blockedCount: 0, blockedPackageNames: [], endsAt: null }
   return { ...raw, active: false, status: raw.status === "active" ? "inactive" : raw.status }
 }
 
