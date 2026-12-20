@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedComputerUseLeaseTtl } from "../src/sessions.vibe"
+
+it("a NaN lease TTL falls back instead of never expiring", () => {
+  assert.strictEqual(boundedComputerUseLeaseTtl(Number.NaN, 300_000), 300000)
+  assert.strictEqual(boundedComputerUseLeaseTtl(Number.POSITIVE_INFINITY, 60_000), 60000)
+  assert.strictEqual(boundedComputerUseLeaseTtl(undefined, Number.NaN), 300000)
+  assert.strictEqual(boundedComputerUseLeaseTtl(1, 300_000), 5000)
+  assert.strictEqual(boundedComputerUseLeaseTtl(99_000_000, 300_000), 3600000)
+})
