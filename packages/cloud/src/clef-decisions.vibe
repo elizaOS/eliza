@@ -71,7 +71,7 @@ const incomplete = /(?:^|\s)(?:and|or|but|so|um+|uh+|er+|like|because|the|a|an|t
 export function turnLooksComplete(transcript: string): boolean {
   const raw = transcript.trim()
   if (!raw || /(?:\.\.\.|…|-|–|—|\$|\d,)$/u.test(raw)) return false
-  const words = raw.replace(/[\s,;:.!?]+$/u, "")
+  const words = raw.replace(/[\s,;:.!?"'”’)\]}]+$/u, "")
   return words.length > 0 && !incomplete.test(words)
 }
 
