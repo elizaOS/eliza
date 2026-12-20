@@ -809,7 +809,8 @@ function linkFake(offered: unknown = offer) {
         }
         case "/api/v1/maps/routes": {
           const mode = (request.body as { readonly mode?: string }).mode ?? "walk"
-          const planned = (id: string, minutes: number) => ({ providerId: "google", id, from: ferry, to: tower, mode, geometry: [ferry, tower], distanceMeters: minutes * 80, durationSeconds: minutes * 60, steps: [], attribution: "Google", fetchedAt: at, traffic: "none" })
+          const asked = request.body as { readonly from: { readonly latitude: number; readonly longitude: number }; readonly to: { readonly latitude: number; readonly longitude: number } }
+          const planned = (id: string, minutes: number) => ({ providerId: "google", id, from: asked.from, to: asked.to, mode, geometry: [asked.from, asked.to], distanceMeters: minutes * 80, durationSeconds: minutes * 60, steps: [], attribution: "Google", fetchedAt: at, traffic: "none" })
           return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google Maps Platform via Eliza Cloud", routes: [planned("best", 20), planned("other", 24)] } }
         }
         default: return { kind: "refused", status: 404, body: { error: "not_found" } }

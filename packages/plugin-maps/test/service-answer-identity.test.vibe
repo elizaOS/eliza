@@ -1,0 +1,61 @@
+// spec/maps/routing.md, "An answer Maps cannot use is said in the owner's words, naming the place a start could not look up"; spec/cloud/services/maps.md, "A route whose endpoints coincide is a zero-length route, never a malformed answer"
+import { assert, describe, it } from "@effect/vitest"
+import { mapsService, type MapsCloudLink } from "../src/service.vibe"
+
+const ferry = { latitude: 37.7955, longitude: -122.3937 }
+const tower = { latitude: 37.8024, longitude: -122.4058 }
+const newYork = { latitude: 40.7128, longitude: -74.006 }
+const losAngeles = { latitude: 34.0522, longitude: -118.2437 }
+
+const placeOf = (id: string) => ({
+  providerId: "google", id, name: "Ferry Building", coordinate: ferry, attribution: "Google", fetchedAt: Date.now(),
+})
+
+const routeOf = (id: string, from = ferry, to = tower) => ({
+  providerId: "google", id, from, to, mode: "walk" as const, geometry: [from, to],
+  distanceMeters: 1400, durationSeconds: 600, attribution: "Google", fetchedAt: Date.now(), traffic: "none" as const,
+  steps: [{ instruction: "Head north", coordinate: from, distanceMeters: 1400, maneuver: "depart" as const }],
+})
+
+describe("maps service answer identity", () => {
+  it.effect("uses a Cloud answer only for the place and trip that were asked for", effect () => {
+    let detailPlace: unknown = placeOf("ferry")
+    let routeAnswer: unknown[] = [routeOf("route-1")]
+    const link: MapsCloudLink = {
+      async request(request) {
+        const body = request.path.endsWith("/places/details")
+          ? { providerId: "google", attribution: "Google", place: detailPlace }
+          : { providerId: "google", attribution: "Google", routes: routeAnswer }
+        return { kind: "answered", status: 200, body }
+      },
+    }
+    const service = mapsService(link)
+
+    const detailed = (try service.detail("ferry"))?.id
+    const planned = (try service.routes(ferry, tower, "walk", false)).routes.map((item) => item.id)
+
+    detailPlace = placeOf("tower")
+    const wrongPlace = (try Effect.flip(service.detail("ferry"))).code
+    detailPlace = null
+    const unknownPlace = try service.detail("ferry")
+
+    routeAnswer = [routeOf("route-nyc-la", newYork, losAngeles)]
+    const foreignTrip = (try Effect.flip(service.routes(ferry, tower, "walk", false))).code
+    routeAnswer = [routeOf("route-swapped", tower, ferry)]
+    const swappedTrip = (try Effect.flip(service.routes(ferry, tower, "walk", false))).code
+    routeAnswer = [routeOf("route-snapped", { latitude: ferry.latitude + 0.00045, longitude: ferry.longitude }, { latitude: tower.latitude - 0.00045, longitude: tower.longitude })]
+    const snappedTrip = (try service.routes(ferry, tower, "walk", false)).routes.map((item) => item.id)
+    routeAnswer = [routeOf("route-zero", ferry, ferry)]
+    const zeroTrip = (try service.routes(ferry, ferry, "walk", false)).routes.map((item) => item.id)
+
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        { detailed, planned, wrongPlace, unknownPlace, foreignTrip, swappedTrip, snappedTrip, zeroTrip },
+        {
+          detailed: "ferry", planned: ["route-1"], wrongPlace: "invalid-response", unknownPlace: null,
+          foreignTrip: "invalid-response", swappedTrip: "invalid-response", snappedTrip: ["route-snapped"], zeroTrip: ["route-zero"],
+        },
+      )
+    })
+  })
+})
