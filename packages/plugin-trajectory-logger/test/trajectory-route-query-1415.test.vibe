@@ -1,0 +1,20 @@
+// spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn"
+import { assert, it } from "@effect/vitest"
+import { handleTrajectoryInspectorRequest, TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect('Inspector routes answer when the request path carries a query string (spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn")', effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+  const listed = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories?limit=10" })
+  const current = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/current?verbose=1" })
+  const detail = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/turn-1?format=json" })
+  const unknown = handleTrajectoryInspectorRequest(service, { method: "GET", path: "/api/trajectories/turn-1/extra?format=json" })
+  const cleared = handleTrajectoryInspectorRequest(service, { method: "DELETE", path: "/api/trajectories?confirm=1" })
+  try Effect.try(() => {
+    assert.strictEqual(listed.status, 200)
+    assert.strictEqual(current.status, 200)
+    assert.strictEqual(detail.status, 200)
+    assert.strictEqual(unknown.status, 404)
+    assert.strictEqual(cleared.status, 200)
+  })
+})
