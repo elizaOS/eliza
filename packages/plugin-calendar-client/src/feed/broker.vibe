@@ -97,13 +97,20 @@ export function writeAnswerEchoes(event: ManagedGoogleEvent, fields: CalendarEve
   if (event.isAllDay !== fields.isAllDay) return false
   if (event.title !== fields.title || event.description !== fields.description || event.location !== fields.location) return false
   // eventBody sends attendees when asked, so a confirmed write must name
-  // them back: every asked email (case-insensitively, as mailboxes are)
-  // must appear among the answered attendees. Extra answered entries (the
-  // organizer/self rows Google adds) do not break the echo; a dropped or
-  // replaced invitee does.
+  // them back as a set (case-insensitively, as mailboxes are): every asked
+  // email must appear among the answered attendees, and no answered invitee
+  // may be one that was not asked. The organizer/self rows Google adds are
+  // not invitees the write asked for, so they neither satisfy nor break the
+  // set; a dropped, replaced or added invitee does.
   if (fields.attendees !== undefined) {
+    const askedEmails = new Set(fields.attendees.map((email) => email.toLowerCase()))
     const answeredEmails = new Set<string>()
-    for (const attendee of event.attendees) if (attendee.email !== null) answeredEmails.add(attendee.email.toLowerCase())
+    for (const attendee of event.attendees) {
+      if (attendee.email === null) continue
+      const email = attendee.email.toLowerCase()
+      answeredEmails.add(email)
+      if (!askedEmails.has(email) && !attendee.organizer && !attendee.self) return false
+    }
     if (!fields.attendees.every((email) => answeredEmails.has(email.toLowerCase()))) return false
   }
   if (fields.isAllDay) {

@@ -66,4 +66,7 @@ it.effect(`Confirm a managed write only when its answer names the asked event an
 
   mode.write = answered({ event: card("made5", { attendees: [attendee("ada@example.com"), attendee("mallory@example.com")] }) }, 201)
   assert.equal(try map(Effect.flip(client.create(target, withAttendees, null, "key-create-5", "agent")), unconfirmedCode), "CALENDAR_MANAGED_RESULT_INVALID")
+
+  mode.write = answered({ event: card("made6", { attendees: [attendee("ada@example.com"), attendee("grace@example.com"), attendee("mallory@example.com")] }) }, 201)
+  assert.equal(try map(Effect.flip(client.create(target, withAttendees, null, "key-create-6", "agent")), unconfirmedCode), "CALENDAR_MANAGED_RESULT_INVALID")
 })
