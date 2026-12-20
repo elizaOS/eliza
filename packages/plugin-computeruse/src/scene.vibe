@@ -418,18 +418,23 @@ export function resolveAccessibilityProvider(scope?: object): AccessibilityProvi
 export function parseHyprlandClients(jsonText: string): SceneAxNode[] {
   const parsed = parseJsonSafe(jsonText)
   if (!Array.isArray(parsed)) return []
-  return parsed.map((raw, idx) => {
+  const coord = (value: unknown): number => {
+    const parsedCoord = Number(value)
+    return Number.isFinite(parsedCoord) ? parsedCoord : 0
+  }
+  return parsed.flatMap((raw, idx) => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return []
     const item = raw as Record<string, unknown>
     const at = Array.isArray(item.at) ? item.at : [0, 0]
     const size = Array.isArray(item.size) ? item.size : [0, 0]
-    return {
+    return [{
       id: `a0-${idx}`,
       role: "window",
       label: String(item.title ?? item.class ?? ""),
-      bbox: [Number(at[0] ?? 0), Number(at[1] ?? 0), Number(size[0] ?? 0), Number(size[1] ?? 0)],
+      bbox: [coord(at[0]), coord(at[1]), coord(size[0]), coord(size[1])] as [number, number, number, number],
       actions: ["focus"],
       displayId: 0,
-    }
+    }]
   })
 }
 
