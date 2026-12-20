@@ -124,7 +124,8 @@ export effect function scaledImage(image: Blob, bound: number = maxLongSide, min
 
 export effect function encoded(raster: Raster, type: string, quality?: number): Blob!ImageRefused {
   const blob = try tryPromise({ try: () => raster.encode(type, quality), catch: () => imageRefused("conversion-failed") })
-  if (blob === null) throw imageRefused("conversion-failed")
+  const requested = type.split(";")[0]?.trim().toLowerCase() ?? ""
+  if (blob === null || (requested !== "" && blob.type.toLowerCase() !== requested)) throw imageRefused("conversion-failed")
   return blob
 }
 
