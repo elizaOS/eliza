@@ -116,6 +116,10 @@ export const MAX_FILE_OP_BYTES = 10 * 1024 * 1024
 
 const COMPUTER_USE_ACTION_TIMEOUT_MS = 10_000
 
+export function boundedComputerUseCount(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
 export function parseSandboxRpcPort(raw?: string): number {
   const candidate = raw ?? getEnvValue("COMPUTERUSE_SANDBOX_RPC_PORT")
   const parsed = candidate ? Number(candidate) : 8765
@@ -343,10 +347,10 @@ export class ComputerUseService extends Service {
       actionTimeoutMs: options.config?.actionTimeoutMs ?? COMPUTER_USE_ACTION_TIMEOUT_MS,
       approvalMode,
       browserHeadless: options.config?.browserHeadless ?? false,
-      maxHistoryEntries: options.config?.maxHistoryEntries ?? 24,
-      maxRetainedImages: options.config?.maxRetainedImages ?? 2,
+      maxHistoryEntries: boundedComputerUseCount(options.config?.maxHistoryEntries, 24),
+      maxRetainedImages: boundedComputerUseCount(options.config?.maxRetainedImages, 2),
       brainImagePolicy: options.config?.brainImagePolicy ?? "on-escalation",
-      maxBatchSteps: options.config?.maxBatchSteps ?? initialBatchMachine.maxSteps,
+      maxBatchSteps: boundedComputerUseCount(options.config?.maxBatchSteps, initialBatchMachine.maxSteps),
     }
     this.approvals = new ComputerUseApprovalManager(this.computerConfig.approvalMode)
     this.sessionManager = new ComputerUseSessionManager({ now: options.now })
