@@ -1629,6 +1629,26 @@ export default async function (ctx: WorkflowContext) {
   ))
 })
 
+it.live('Fail a generated run whose signal name the host could never deliver instead of parking it forever (spec/workflow/generated.md, "A wait parks the run until its own approval, signal or timer resolves it")', effect () => {
+  const rig = try harness()
+  const source = `import type { WorkflowContext } from "eliza-workflow"
+export default async function (ctx: WorkflowContext) {
+  return await ctx.signal("ready", "go now")
+}
+`
+  const created = try rig.request("/api/workflow/workflows", { name: "Undeliverable signal", source, mutationId: "66666666-6666-4666-8666-666666666661" })
+  const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  try rig.request(`/api/workflow/workflows/${receipt.workflowId}/review`, { expectedVersionId: receipt.versionId, sourceDigest: receipt.sourceDigest })
+  const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
+  const run = try rig.client.run(receipt.workflowId, on.versionId, () => succeed(undefined))
+  const done = try settled(rig.client, run)
+  try check(() => assert.deepStrictEqual(
+    [done.status, (done.error ?? "").includes("signal name")],
+    ["failed", true],
+    done.error,
+  ))
+})
+
 it.live('Concurrent generated workflow saves with the same mutationId replay one receipt or return 409 on conflict (spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes")', effect () => {
   const rig = try harness()
   const request = (path: string, body: object) => promise(() => call(rig.routes, path, body))
