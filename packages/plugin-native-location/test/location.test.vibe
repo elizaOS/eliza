@@ -19,6 +19,7 @@ function makeFakeLocationClient(config: {
   permission: LocationPermissionStatus
   reading: LocationReading
   watchId?: string
+  onGetCurrent?: () => void
 }) {
   let listener: ((location: LocationResult) => void) | undefined
   let clearedIds: string[] = []
@@ -31,6 +32,7 @@ function makeFakeLocationClient(config: {
       return config.permission
     },
     async getCurrentPosition() {
+      config.onGetCurrent?.()
       return config.reading
     },
     async watchPosition() {
@@ -181,4 +183,56 @@ it.effect('A watch the machine refuses is cleared natively instead of leaking (s
       })
     })
   }
+})
+
+it.effect('A location read keeps the cache age it was asked with, however the options are edited while the device answers (spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const options = { maxAge: 0 }
+  const coords = { latitude: 37.7749, longitude: -122.4194, accuracy: 8, timestamp: nowMs - 60_000 }
+  const stale = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "fix", source: "cached", coords, precise: true },
+    onGetCurrent: () => {
+      options.maxAge = 3_600_000
+    },
+  })
+  const staleResult = readCurrentDeviceLocation(stale.client, options) catch (error) => error instanceof NativeLocationRejected ? "rejected-stale" : "other"
+
+  const freshCoords = { latitude: 37.7749, longitude: -122.4194, accuracy: 8, timestamp: nowMs }
+  const fresh = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "fix", source: "fresh", coords: freshCoords, precise: true },
+  })
+  const fix = try readCurrentDeviceLocation(fresh.client)
+  freshCoords.latitude = 0
+
+  const watched = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "unavailable" },
+    watchId: "watch-copy",
+  })
+  const published: LocationResult[] = []
+  const emitted: LocationResult = {
+    coords: { latitude: 37.77, longitude: -122.41, accuracy: 5, timestamp: nowMs },
+    cached: false,
+  }
+  provide locationWatchMachine() {
+    try Effect.scoped(effect {
+      try watchDeviceLocation(watched.client, (res) => {
+        published.push(res)
+      }, { maxAge: 1000 })
+      watched.emitFix(emitted)
+      Object.assign(emitted.coords, { latitude: 0 })
+    })
+  }
+
+  try equal({
+    staleResult,
+    fixLatitude: fix.kind === "fix" ? fix.coords.latitude : null,
+    publishedLatitude: published[0]?.coords.latitude,
+  }, {
+    staleResult: "rejected-stale",
+    fixLatitude: 37.7749,
+    publishedLatitude: 37.77,
+  })
 })
