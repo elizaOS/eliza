@@ -78,7 +78,7 @@ function importTimer(row: ImportedTimer, id: number, at: Moment): Timer {
   switch (row.status) {
     case "running": return endAt > startedAt && remainingMs > 0 ? { ...ready, remainingMs, status: "Running", startedAt, endAt } : remainingMs > 0 ? paused : ready
     case "paused": return remainingMs > 0 ? paused : ready
-    case "ringing": return { ...ready, remainingMs: 0, status: "Ringing", ringStartedAt: whole(row.ringStartedAtMs, 0, Number.MAX_SAFE_INTEGER, 0) || endAt || at.now }
+    case "ringing": return { ...ready, remainingMs: 0, status: "Ringing", ringStartedAt: Math.min(whole(row.ringStartedAtMs, 0, Number.MAX_SAFE_INTEGER, 0) || endAt || at.now, at.now) }
     default: return ready
   }
 }
