@@ -158,7 +158,7 @@ function isSlackUploadHost(hostname: string): boolean {
 export function isAllowedSlackUploadUrl(api: string, candidate: string): boolean {
   const parsed = URL.parse(candidate)
   if (parsed === null || parsed.username !== "" || parsed.password !== "") return false
-  if (parsed.protocol === "https:" && isSlackUploadHost(parsed.hostname)) return true
+  if (parsed.protocol === "https:" && parsed.port === "" && isSlackUploadHost(parsed.hostname)) return true
   const apiUrl = URL.parse(api)
   return apiUrl !== null && (parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.origin === apiUrl.origin
 }
