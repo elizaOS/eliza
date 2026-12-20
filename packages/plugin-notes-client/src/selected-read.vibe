@@ -1,6 +1,7 @@
 // spec/notes/read.md, "Story: Search private notes and share only what I select"; spec/notes/read.md, "A query receipt carries the original query, an allowed basis and a record only on a match"; spec/notes/read.md, "Wire and authored content have different boundaries"
 import { canRetireQuery, initial, machineOver, notesBasis, transferFieldsAdmitted, type Event, type NoteRead } from "../gen/notes__read.effect.vibe"
 import { decodeDocument, digest, type Note } from "./document.vibe"
+import { readNotesOperationWords } from "./record-words.vibe"
 
 const Id = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/))
 const Revision = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))
@@ -180,7 +181,7 @@ export effect function selectedNotes(ports: NotesReadPorts) {
   }
 
   effect function prepare(input: NotesReadOperation, proposal: NotesProposal): PreparedNotesRead!NotesReadRefused {
-    const op = try mapError(decodeOperation(input), () => new NotesReadRefused({ code: "invalid_request" }))
+    const op = try mapError(decodeOperation(readNotesOperationWords(input)), () => new NotesReadRefused({ code: "invalid_request" }))
     const authority = ports.current()
     if (authority === undefined || !Number.isSafeInteger(authority.viewRevision) || authority.viewRevision < 1 || !sameProposal(authority, proposal)) throw new NotesReadRefused({ code: "not_current" })
     const held = structuredClone(authority)
