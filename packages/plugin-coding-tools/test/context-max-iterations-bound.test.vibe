@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCodingMaxIterations, createCodingAgentContext } from "../src/types.vibe"
+
+it("a NaN coding context iteration cap reads as the default instead of failing schema validation", () => {
+  assert.strictEqual(boundedCodingMaxIterations(Number.NaN), 10)
+  assert.strictEqual(boundedCodingMaxIterations(undefined), 10)
+  assert.strictEqual(boundedCodingMaxIterations(4), 4)
+  const context = createCodingAgentContext({ sessionId: "s1", taskDescription: "task", workingDirectory: "/tmp", maxIterations: Number.NaN })
+  assert.strictEqual(context.maxIterations, 10)
+  assert.strictEqual(context.active, true)
+})
