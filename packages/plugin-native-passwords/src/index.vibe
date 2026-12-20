@@ -58,13 +58,14 @@ export effect function listVaultMetadata(
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "ListVaultMetadata")
   const listed = try tryPromise(() => device.list())
-  const seen = new Set<string>()
-  const entries = listed.filter((entry) => {
-    const id = entry.id.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "")
-    if (seen.has(id)) return false
-    seen.add(id)
-    return true
-  })
+  const plainId = (id: string) => id.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "")
+  const byPlainId = new Map<string, (typeof listed)[number]>()
+  for (const entry of listed) {
+    const id = plainId(entry.id)
+    const kept = byPlainId.get(id)
+    if (kept === undefined || (kept.id !== id && entry.id === id)) byPlainId.set(id, entry)
+  }
+  const entries = [...byPlainId.values()]
   return try guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", entries)
 }
 
