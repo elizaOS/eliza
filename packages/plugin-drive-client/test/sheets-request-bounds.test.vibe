@@ -77,6 +77,10 @@ it.effect(`managedDriveClient refuses Sheets requests outside the spec range-cou
   assert.equal(oversizedAppend._tag, "DriveValidationFailed")
   const oversizedBatch = try Effect.flip(client.batchUpdateSheet("sheet_1", [{ addSheet: { properties: { title: "x".repeat(DRIVE_SHEET_MAX_PAYLOAD_BYTES) } } }]))
   assert.equal(oversizedBatch._tag, "DriveValidationFailed")
+  // The bound covers the whole request body: a payload exactly at the
+  // limit still carries the scope fields on the wire, so it is refused.
+  const atLimitUpdate = try Effect.flip(client.updateSheetValues("sheet_1", valuesPayload(DRIVE_SHEET_MAX_PAYLOAD_BYTES)))
+  assert.equal(atLimitUpdate._tag, "DriveValidationFailed")
   assert.equal(calls.length, callsBefore)
 
   const updated = try client.updateSheetValues("sheet_1", { range: "Sheet1!A1:B2", values: [["Item", 1]] })
