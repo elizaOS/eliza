@@ -146,7 +146,16 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
     }
     const payload = data
     data = undefined
-    if (payload !== undefined && refused === undefined) try sync(() => deliver(payload.join("\n")))
+    if (payload !== undefined && refused === undefined) {
+      const text = payload.join("\n")
+      // A stream that drops mid-frame leaves an undecodable payload at EOF: that is a drop
+      // (resend under the same clientMessageId), not a protocol failure. Only flush a
+      // payload that decodes as a valid frame (or an unknown future type deliver() ignores);
+      // after a terminal frame, deliver() still reports the after-end refusal.
+      const typed = typeOf(text)
+      const ignorable = typed._tag === "Some" && !knownTypes.has(typed.value.type)
+      if (ending !== undefined || ignorable || decodeFrame(text)._tag === "Some") try sync(() => deliver(text))
+    }
   }
   const broken = consume catch (error) => error.cause
   if (ending === undefined && refused === undefined && isRefusal(broken)) return { kind: "Refused", refusal: broken }

@@ -19,3 +19,11 @@ it('readReplyStream delivers a terminal frame that ends at EOF without a trailin
   const withBlankLine = await readReplyStream(bytesOf(`data: ${doneFrame}\n\n`))
   assert.strictEqual(withBlankLine.kind, "Done")
 })
+
+it('readReplyStream treats a truncated frame at EOF as Dropped, not Failed, so the turn can be resent', async () => {
+  const truncated = await readReplyStream(bytesOf(`data: ${doneFrame.slice(0, 40)}`))
+  assert.strictEqual(truncated.kind, "Dropped")
+
+  const tokenThenTruncated = await readReplyStream(bytesOf(`data: {"type":"token","text":"hi"}\n\ndata: ${doneFrame.slice(0, 40)}`))
+  assert.strictEqual(tokenThenTruncated.kind, "Dropped")
+})
