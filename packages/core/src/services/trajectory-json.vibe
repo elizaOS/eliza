@@ -57,10 +57,22 @@ function sanitizeTrajectoryJsonValueInternal(
     if (state.seen.has(value)) return "[Circular]"
     state.seen.add(value)
     const output: Record<string, JsonValue> = {}
+    const usedKeys = new Set<string>()
     for (const [keyValue, entry] of value.entries()) {
-      const key = String(keyValue)
       const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
-      if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
+      if (sanitized === undefined) continue
+      let key = String(keyValue)
+      if (usedKeys.has(key)) {
+        const named = `${typeof keyValue}:${key}`
+        key = named
+        let suffix = 2
+        while (usedKeys.has(key)) {
+          key = `${named}~${suffix}`
+          suffix += 1
+        }
+      }
+      usedKeys.add(key)
+      defineOwnValue(output, key, sanitized)
     }
     state.seen.delete(value)
     return output
