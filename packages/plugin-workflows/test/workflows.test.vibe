@@ -1250,6 +1250,11 @@ it.live(`Decide one reviewed approval once and run its device step only as revie
   const notify = (try rig.client.approvals(second))?.approvals.find((approval) => approval.nodeId === "tell")
   if (notify === undefined) return try die(new Error(second.error ?? "No notification approval was requested"))
   try check(() => assert.include(notify.summary, "Ship it"))
+  try promise(() => plant(rig.host.sql, [
+    `UPDATE workflow_runs SET data = jsonb_set(data, '{approvals,1,expiresAt}', '0') WHERE id = '${second.id}'`,
+  ]))
+  const expired = try Effect.flip(rig.client.decideApproval(second, notify, true))
+  try check(() => assert.equal(expired._tag === "WorkflowHttpError" ? expired.code : undefined, "WORKFLOW_APPROVAL_NOT_APPLIED"))
   try rig.client.decideApproval(second, notify, false)
   const done = try settled(rig.client, second)
   try check(() => assert.deepStrictEqual([done.status, phone.performed.map((step) => step.type)], ["failed", ["read_selected_notes"]]))

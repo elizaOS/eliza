@@ -1128,6 +1128,9 @@ function workflowContinuations(
       const index = row.approvals.findIndex((approval) => approval.nodeId === nodeId && approval.iteration === iteration)
       if (index < 0) return try refuse(404, "Approval not found")
       const approval = row.approvals[index]
+      if (p.approved && approval.machine.canonical === "PendingApproval" && (try now) >= approval.expiresAt) {
+        return try refuse(409, "This approval expired before it was decided; run the workflow again to review a fresh request", { code: "WORKFLOW_APPROVAL_NOT_APPLIED" })
+      }
       const step = (machine: P.ApprovalRun, change: P.Event) => mapError(P.apply(machine, change), () => new WorkflowRefused({ status: 409, message: "The approval is out of step" }))
       const requested = try step(approval.machine, {
         type: "requestDecision", caller, decision: wants, ownerOk: row.owner === owner, versionOk: p.expectedVersionId === versionId(row.version), digestOk: p.requestDigest === approval.requestDigest,
