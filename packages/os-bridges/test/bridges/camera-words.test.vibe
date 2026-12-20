@@ -1,0 +1,165 @@
+// spec/os/android/camera.md, "Story: See the live view I opened"; spec/os/android/camera.md, "Only Android's explicit permission refusal counts as a denial"
+import { assert, it } from "@effect/vitest"
+import {
+  cameraAccessDenied, cameraClient, keepCapture, readCameraReplyWords, readCameraWord,
+} from "../../src/bridges/camera.vibe"
+
+module android {
+  import type { CameraPlugin } from "../../src/bridges/definitions/camera.ts"
+
+  /** @throws {never} */
+  export function respelled(): CameraPlugin {
+    return {
+      checkCameraPermission: async () => ({ camera: "PROMPT" }) as never,
+      requestCameraPermission: async () => ({ camera: "Granted" }) as never,
+      getDevices: async () => ({
+        devices: [
+          { deviceId: "BACK", label: "FRONT", direction: "Back", hasFlash: true, hasZoom: true, maxZoom: 8, supportedResolutions: [{ width: 1920, height: 1080 }], supportedFrameRates: [30], supportedCaptureAspectRatios: ["4-3", "16_9"] },
+          { deviceId: "front-1", label: "selfie", direction: "FRONT", hasFlash: false, hasZoom: false, maxZoom: 1, supportedResolutions: [{ width: 1280, height: 720 }], supportedFrameRates: [30], supportedCaptureAspectRatios: ["4:3"] },
+          { deviceId: "usb-1", label: "dock", direction: "External", hasFlash: false, hasZoom: true, maxZoom: 4, supportedResolutions: [{ width: 640, height: 480 }], supportedFrameRates: [15] },
+        ],
+      }) as never,
+      startPreview: async () => ({ width: 1280, height: 720, deviceId: "BACK", minZoom: 1, maxZoom: 8, zoom: 1, hasFlash: true, flash: "ON" }) as never,
+      stopPreview: async () => undefined,
+      setCaptureMode: async () => undefined,
+      switchCamera: async () => ({ width: 1280, height: 720, deviceId: "front-1", minZoom: 1, maxZoom: 1, zoom: 1, hasFlash: false, flash: "off" }) as never,
+      capturePhoto: async () => ({ format: "JPEG", width: 1920, height: 1080, path: "/data/GRANTED.jpg", exif: { Make: "GRANTED", Model: "BACK" } }) as never,
+      startRecording: async () => undefined,
+      stopRecording: async () => ({ path: "/data/clip.mp4", duration: 3.2, width: 1920, height: 1080, fileSize: 524288, mimeType: "video/mp4" }),
+      getRecordingState: async () => ({ isRecording: false, duration: 0, fileSize: 0 }),
+      getSettings: async () => ({ settings: { flash: "TORCH", zoom: 2, focusMode: "Continuous", exposureMode: "MANUAL", exposureCompensation: 0, whiteBalance: "Daylight" } }) as never,
+      setSettings: async () => undefined,
+      setZoom: async () => undefined,
+      setFocusPoint: async () => undefined,
+      setExposurePoint: async () => undefined,
+      checkPermissions: async () => ({ camera: "DENIED", microphone: "Prompt", photos: "LIMITED" }) as never,
+      requestPermissions: async () => ({ camera: "granted", microphone: "denied", photos: "prompt" }) as never,
+      addListener: async () => ({ remove: async () => undefined }) as never,
+      removeAllListeners: async () => undefined,
+    }
+  }
+
+  /** @throws {never} */
+  export function rainbow(): CameraPlugin {
+    return { ...respelled(), checkPermissions: async () => ({ camera: "granted", microphone: "granted", photos: "rainbow" }) as never }
+  }
+}
+import { rainbow, respelled } from android
+import { refusalOf } from "../support/refusal.vibe"
+
+effect function refusal(call: () => Promise<unknown>) {
+  return try refusalOf(call, (cause) => cause)
+}
+
+it.live('One reader for the words a camera bridge reply carries (spec/os/android/camera.md, "Story: See the live view I opened"; spec/os/android/camera.md, "Only Android\'s explicit permission refusal counts as a denial")', () => effect {
+  for (const [written, word] of [
+    ["FRONT", "front"],
+    ["Back", "back"],
+    ["External", "external"],
+    ["AUTO", "auto"],
+    ["On", "on"],
+    ["OFF", "off"],
+    ["Torch", "torch"],
+    ["CONTINUOUS", "continuous"],
+    ["Manual", "manual"],
+    ["Daylight", "daylight"],
+    ["CLOUDY", "cloudy"],
+    ["Tungsten", "tungsten"],
+    ["FLUORESCENT", "fluorescent"],
+    ["Granted", "granted"],
+    ["DENIED", "denied"],
+    ["Prompt", "prompt"],
+    ["LIMITED", "limited"],
+    ["SAVED", "saved"],
+    ["Failed", "failed"],
+    ["UNKNOWN", "unknown"],
+    ["4-3", "4:3"],
+    ["16_9", "16:9"],
+    ["16 9", "16:9"],
+    ["camera_permission_denied", "CAMERA_PERMISSION_DENIED"],
+    ["CameraPermissionDenied", "CAMERA_PERMISSION_DENIED"],
+    ["microphone-denied", "MICROPHONE_DENIED"],
+    ["preview stopped", "PREVIEW_STOPPED"],
+    [" Granted ", "granted"],
+  ] as const) {
+    assert.strictEqual(readCameraWord(written), word, written)
+  }
+  for (const word of ["front", "back", "external", "auto", "on", "off", "torch", "continuous", "manual", "daylight", "cloudy", "tungsten", "fluorescent", "granted", "denied", "prompt", "limited", "saved", "failed", "unknown", "4:3", "16:9", "CAMERA_PERMISSION_DENIED", "MICROPHONE_DENIED", "PREVIEW_STOPPED", "rainbow", "unavailable", "timeout", ""]) {
+    assert.strictEqual(readCameraWord(word), word, word)
+  }
+  assert.strictEqual(readCameraWord(undefined), "")
+  assert.strictEqual(readCameraWord(503), "")
+  assert.strictEqual(readCameraWord(null), "")
+
+  assert.deepStrictEqual(
+    readCameraReplyWords({
+      devices: [{ deviceId: "BACK", label: "FRONT", direction: "Back", supportedCaptureAspectRatios: ["4-3", "16:9"] }],
+      flash: "ON",
+      status: "SAVED",
+      message: "GRANTED",
+      format: "JPEG",
+    }),
+    {
+      devices: [{ deviceId: "BACK", label: "FRONT", direction: "back", supportedCaptureAspectRatios: ["4:3", "16:9"] }],
+      flash: "on",
+      status: "saved",
+      message: "GRANTED",
+      format: "JPEG",
+    },
+  )
+  assert.deepStrictEqual(readCameraReplyWords([{ camera: "DENIED" }]), [{ camera: "denied" }])
+  assert.strictEqual(readCameraReplyWords("GRANTED"), "GRANTED")
+  assert.strictEqual(readCameraReplyWords(null), null)
+
+  const camera = cameraClient(respelled())
+  const asked = try promise(() => camera.checkCameraPermission())
+  const granted = try promise(() => camera.requestCameraPermission())
+  const devices = try promise(() => camera.getDevices())
+  const preview = try promise(() => camera.startPreview({}))
+  const switched = try promise(() => camera.switchCamera({ direction: "front" }))
+  const photo = try promise(() => camera.capturePhoto())
+  const settings = try promise(() => camera.getSettings())
+  const checked = try promise(() => camera.checkPermissions())
+  const requested = try promise(() => camera.requestPermissions())
+  const unknown = try refusal(() => cameraClient(rainbow()).checkPermissions())
+  const keptSaved = try promise(() => keepCapture({ label: "Keep", run: async () => ({ status: "SAVED", id: "lib-1" }) as never }, { format: "jpeg", width: 1, height: 1 }, "op-1"))
+  const keptFailed = try promise(() => keepCapture({ label: "Keep", run: async () => ({ status: "Failed", message: "" }) as never }, { format: "jpeg", width: 1, height: 1 }, "op-2"))
+  const keptUnknown = try promise(() => keepCapture({ label: "Keep", run: async () => ({ status: "UNKNOWN" }) as never }, { format: "jpeg", width: 1, height: 1 }, "op-3", "video"))
+  const keptMalformed = try promise(() => keepCapture({ label: "Keep", run: async () => ({ status: "done" }) as never }, { format: "jpeg", width: 1, height: 1 }, "op-4"))
+  assert.deepStrictEqual(
+    {
+      asked, granted, devices, preview, switched, photo, settings, checked, requested, unknown,
+      keptSaved, keptFailed, keptUnknown, keptMalformed,
+      denials: [
+        cameraAccessDenied({ code: "camera_permission_denied" }),
+        cameraAccessDenied({ code: "MicrophoneDenied" }),
+        cameraAccessDenied({ code: "CAMERA_PERMISSION_DENIED" }),
+        cameraAccessDenied({ code: "PERMISSION_DENIED" }),
+        cameraAccessDenied(new Error("camera permission denied")),
+      ],
+    },
+    {
+      asked: { camera: "prompt" },
+      granted: { camera: "granted" },
+      devices: {
+        devices: [
+          { deviceId: "BACK", label: "FRONT", direction: "back", hasFlash: true, hasZoom: true, maxZoom: 8, supportedResolutions: [{ width: 1920, height: 1080 }], supportedFrameRates: [30], supportedCaptureAspectRatios: ["4:3", "16:9"] },
+          { deviceId: "front-1", label: "selfie", direction: "front", hasFlash: false, hasZoom: false, maxZoom: 1, supportedResolutions: [{ width: 1280, height: 720 }], supportedFrameRates: [30], supportedCaptureAspectRatios: ["4:3"] },
+          { deviceId: "usb-1", label: "dock", direction: "external", hasFlash: false, hasZoom: true, maxZoom: 4, supportedResolutions: [{ width: 640, height: 480 }], supportedFrameRates: [15] },
+        ],
+      },
+      preview: { width: 1280, height: 720, deviceId: "BACK", minZoom: 1, maxZoom: 8, zoom: 1, hasFlash: true, flash: "on" },
+      switched: { width: 1280, height: 720, deviceId: "front-1", minZoom: 1, maxZoom: 1, zoom: 1, hasFlash: false, flash: "off" },
+      photo: { format: "JPEG", width: 1920, height: 1080, path: "/data/GRANTED.jpg", exif: { Make: "GRANTED", Model: "BACK" } },
+      settings: { settings: { flash: "torch", zoom: 2, focusMode: "continuous", exposureMode: "manual", exposureCompensation: 0, whiteBalance: "daylight" } },
+      checked: { camera: "denied", microphone: "prompt", photos: "limited" },
+      requested: { camera: "granted", microphone: "denied", photos: "prompt" },
+      unknown: "malformed checkPermissions",
+      keptSaved: { status: "saved", id: "lib-1" },
+      keptFailed: { status: "failed", message: "The photo was not kept." },
+      keptUnknown: { status: "unknown", message: "The video was not kept." },
+      keptMalformed: { status: "unknown", message: "Keeping this photo could not be confirmed. Check the library before trying again." },
+      denials: ["camera", "microphone", "camera", undefined, undefined],
+    },
+  )
+})
