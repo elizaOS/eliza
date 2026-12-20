@@ -41,7 +41,11 @@ public final class DocumentBytes {
       throw new IllegalArgumentException("Invalid name or file exceeds 5 MiB");
     boolean ok = false;
     String lower = name.toLowerCase(Locale.ROOT);
-    switch (mime == null ? "" : mime) {
+    // A declared type is read by its essence: case and parameters such as a
+    // charset do not change which type was declared, and the bytes and the
+    // name's extension still have to agree with it below.
+    String essence = mime == null ? "" : mime.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
+    switch (essence) {
       case "application/pdf":
         ok = lower.endsWith(".pdf") && data.length >= 5
             && new String(data, 0, 5, StandardCharsets.US_ASCII).equals("%PDF-");
