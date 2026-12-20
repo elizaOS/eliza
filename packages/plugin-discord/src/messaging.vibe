@@ -504,16 +504,23 @@ interface PendingChannelBucket {
 
 const MAX_RECENT_UNADDRESSED_BUFFER = 50
 
+// Finite values keep the clamps the debouncer always applied (negative ms
+// flush/expire immediately, maxBatch truncates into 1..50); only non-finite
+// or missing values, which used to propagate NaN into the timers, take the
+// defaults. bufferTtlMs is additionally raised to at least debounceMs at the
+// call site, as before.
 export function boundedDebounceMs(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 3_000
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 3_000
 }
 
 export function boundedDebouncerMaxBatch(value: number | undefined): number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? Math.min(value, 50) : 5
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(1, Math.min(Math.trunc(value), 50))
+    : 5
 }
 
 export function boundedBufferTtlMs(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 90_000
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 90_000
 }
 
 export function createChannelDebouncer(

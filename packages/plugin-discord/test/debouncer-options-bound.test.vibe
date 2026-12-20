@@ -11,3 +11,16 @@ it("NaN debouncer options fall back to their defaults instead of stalling the ba
   assert.strictEqual(boundedBufferTtlMs(Number.NaN), 90_000)
   assert.strictEqual(boundedBufferTtlMs(60_000), 60_000)
 })
+
+it("finite debouncer options keep their previous clamps", () => {
+  // debounceMs: -5 flushed immediately (Math.max(0, -5)), it is not the default.
+  assert.strictEqual(boundedDebounceMs(-5), 0)
+  assert.strictEqual(boundedDebounceMs(0), 0)
+  // bufferTtlMs: -1 was clamped up to debounceMs at the call site.
+  assert.strictEqual(Math.max(boundedBufferTtlMs(-1), boundedDebounceMs(500)), 500)
+  assert.strictEqual(boundedBufferTtlMs(0), 0)
+  // maxBatch: 0 clamped to 1 and 2.5 sliced 2, neither is the default 5.
+  assert.strictEqual(boundedDebouncerMaxBatch(0), 1)
+  assert.strictEqual(boundedDebouncerMaxBatch(2.5), 2)
+  assert.strictEqual(boundedDebouncerMaxBatch(-3), 1)
+})
