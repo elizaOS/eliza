@@ -1,0 +1,60 @@
+// spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { FocusBackend, FocusBackendFailed, reconcileFocus } from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+it.effect('reconcileFocus keeps a pending block visible when the device status read fails, then resolves it once the device answers again (spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation")', effect () => {
+  let readable = false
+  let deviceActive = true
+  const backend: FocusBackend.Shape = {
+    effect apply() { return true },
+    effect read() {
+      if (!readable) throw new FocusBackendFailed({ operation: "read", reason: "device focus status is unavailable" })
+      return deviceActive
+    },
+    effect clear() { return true },
+    effect installedApps() { return [] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const store = try KeyValueStore.KeyValueStore
+    const seed = (phase: string) => store.set("focus:WebsiteBlock:owner-rec-read", JSON.stringify({
+      phase,
+      ownerId: "owner-rec-read",
+      blockKind: "WebsiteBlock",
+      targets: ["social.example"],
+      generation: 1,
+      expiry: 60_000,
+    }))
+
+    try seed("ApplyingBlock")
+    const applyingUnread = try reconcileFocus("owner-rec-read", "WebsiteBlock")
+
+    readable = true
+    const applied = try reconcileFocus("owner-rec-read", "WebsiteBlock")
+
+    readable = false
+    try seed("ClearingBlock")
+    const clearingUnread = try reconcileFocus("owner-rec-read", "WebsiteBlock")
+
+    readable = true
+    deviceActive = false
+    const cleared = try reconcileFocus("owner-rec-read", "WebsiteBlock")
+
+    try equal(
+      {
+        applyingUnread: [applyingUnread.phase, applyingUnread.generation, applyingUnread.targets],
+        applied: [applied.phase, applied.generation],
+        clearingUnread: [clearingUnread.phase, clearingUnread.generation, clearingUnread.targets],
+        cleared: [cleared.phase, cleared.generation],
+      },
+      {
+        applyingUnread: ["ApplyingBlock", 1, ["social.example"]],
+        applied: ["Blocking", 1],
+        clearingUnread: ["ClearingBlock", 1, ["social.example"]],
+        cleared: ["BlockIdle", 1],
+      },
+    )
+  }
+})
