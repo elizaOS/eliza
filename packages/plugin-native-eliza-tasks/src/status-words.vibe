@@ -1,0 +1,51 @@
+// spec/nativeElizaTasks/index.md, "Story: Schedule a background wake without stacking duplicate requests"; spec/nativeElizaTasks/index.md, "Refresh and processing have separate pending slots"; spec/nativeElizaTasks/index.md, "A platform wake consumes its slot and a remote push needs host opt-in"
+
+const taskWords: ReadonlyMap<string, string> = new Map([
+  ["ios", "ios"],
+  ["android", "android"],
+  ["web", "web"],
+  ["refresh", "refresh"],
+  ["processing", "processing"],
+  ["remote_push", "remote-push"],
+  ["remotepush", "remote-push"],
+  ["ai_eliza_tasks_refresh", "ai.eliza.tasks.refresh"],
+  ["aielizatasksrefresh", "ai.eliza.tasks.refresh"],
+  ["ai_eliza_tasks_processing", "ai.eliza.tasks.processing"],
+  ["aielizatasksprocessing", "ai.eliza.tasks.processing"],
+  ["ai_eliza_tasks_remote_push", "ai.eliza.tasks.remote-push"],
+  ["aielizatasksremotepush", "ai.eliza.tasks.remote-push"],
+])
+
+function trimmedTaskWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedTaskWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readTaskWord(value: unknown): string {
+  const trimmed = trimmedTaskWord(value)
+  const folded = foldedTaskWord(trimmed)
+  return taskWords.get(folded) ?? taskWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
+
+const taskWordFields = ["platform", "lastWakeKind", "kind", "identifier"] as const
+
+export function readTaskReply(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = { ...(value as Record<string, unknown>) }
+  for (const field of taskWordFields) {
+    if (typeof reply[field] === "string") {
+      Object.defineProperty(reply, field, { value: readTaskWord(reply[field]), enumerable: true, writable: true, configurable: true })
+    }
+  }
+  return reply
+}
