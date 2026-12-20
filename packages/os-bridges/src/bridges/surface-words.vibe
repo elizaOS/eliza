@@ -1,0 +1,47 @@
+// spec/os/browser/surface/lifecycle.md, "A surface that crashed or lost its profile is closed before it is reported, once, to its owner's live realm"; spec/os/browser/surface/dock.md, "Each helper event fires once for the change it reports"
+
+const surfaceWords: ReadonlyMap<string, string> = new Map([
+  ["isolated", "isolated"],
+  ["shared", "shared"],
+  ["profile_purged", "profile-purged"],
+  ["profilepurged", "profile-purged"],
+  ["full_screen", "full-screen"],
+  ["fullscreen", "full-screen"],
+  ["website_opened", "website-opened"],
+  ["websiteopened", "website-opened"],
+  ["permission_revoked", "permission-revoked"],
+  ["permissionrevoked", "permission-revoked"],
+])
+
+function trimmedSurfaceWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+}
+
+function foldedSurfaceWord(trimmed: string): string {
+  return trimmed
+    .replace(/([a-z])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+}
+
+export function readSurfaceWord(value: unknown): string {
+  const trimmed = trimmedSurfaceWord(value)
+  const folded = foldedSurfaceWord(trimmed)
+  return surfaceWords.get(folded) ?? surfaceWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
+
+const surfaceWordFields = ["process", "storage", "reason", "presentation"] as const
+
+export function readSurfaceReply(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return value
+  const reply: Record<string, unknown> = { ...(value as Record<string, unknown>) }
+  for (const field of surfaceWordFields) {
+    if (typeof reply[field] === "string") reply[field] = readSurfaceWord(reply[field])
+  }
+  if (Array.isArray(reply.surfaces)) reply.surfaces = reply.surfaces.map((surface) => readSurfaceReply(surface))
+  return reply
+}
