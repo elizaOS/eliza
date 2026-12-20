@@ -1,0 +1,9 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"; spec/core/settingsKeys.md, "Recognized ciphertext fails explicitly when authentication or decryption fails"
+
+export const CRYPTO_HASH_WORDS = ["md5", "ripemd160", "sha1", "sha224", "sha256", "sha384", "sha512"] as const
+export const CRYPTO_ENCODING_WORDS = ["utf8", "utf-8", "base64", "hex"] as const
+export const CRYPTO_CIPHER_WORDS = ["aes-256-cbc"] as const
+
+export function readCryptoWord(value: unknown, allowed: readonly string[]): string | undefined {
+  return typeof value === "string" && allowed.includes(value) ? value : undefined
+}
