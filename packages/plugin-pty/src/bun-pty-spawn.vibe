@@ -49,7 +49,7 @@ module node {
     const emitData = (text: string) => {
       if (text.length === 0) return
       if (dataListeners.size === 0) {
-        earlyBuffer += text
+        earlyBuffer = (earlyBuffer + text).slice(-262_144)
         return
       }
       for (const listener of dataListeners) listener(text)
@@ -58,6 +58,7 @@ module node {
     const fireExit = (code: number) => {
       if (exitFired) return
       exitFired = true
+      emitData(decoder.decode())
       for (const listener of exitListeners) listener({ exitCode: code })
     }
     const proc = Bun.spawn([file, ...args], {
@@ -75,8 +76,24 @@ module node {
     const terminal = proc.terminal
     return {
       pid: proc.pid,
-      write: (data: string) => terminal?.write(data),
-      resize: (cols: number, rows: number) => terminal?.resize(cols, rows),
+      write: (data: string) => {
+        if (!terminal) {
+          throw new ElizaError(`Bun PTY process ${proc.pid} has no terminal to write to.`, {
+            code: "PTY_TERMINAL_UNAVAILABLE",
+            context: { pid: proc.pid },
+          })
+        }
+        terminal.write(data)
+      },
+      resize: (cols: number, rows: number) => {
+        if (!terminal) {
+          throw new ElizaError(`Bun PTY process ${proc.pid} has no terminal to resize.`, {
+            code: "PTY_TERMINAL_UNAVAILABLE",
+            context: { pid: proc.pid, cols, rows },
+          })
+        }
+        terminal.resize(cols, rows)
+      },
       kill: (signal?: string) => {
         try {
           proc.kill(signal)
