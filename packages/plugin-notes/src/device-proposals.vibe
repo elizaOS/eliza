@@ -413,6 +413,7 @@ effect function readEdit(runtime: IAgentRuntime, request: string, fields: Fields
   const replaced = changes.flatMap((change: unknown) => typeof change === "object" && change !== null && "field" in change && "value" in change
     && (change.field === "title" || change.field === "body") && typeof change.value === "string" ? [[change.field, change.value] as const] : [])
   if (replaced.length !== changes.length) throw unread("The edit named a field it cannot change")
+  if (new Set(replaced.map(([field]) => field)).size !== replaced.length) throw unread("The edit named a field twice")
   const patch = Option.getOrUndefined(readPatch(extracted.textEdit === null ? Object.fromEntries(replaced) : { textEdit: extracted.textEdit }))
   if (patch === undefined) throw unread("The edit was not a valid Notes patch")
   const carrier: StickyNote = { id: "device-note", title: fields.title, body: fields.body === "" ? "" : `\n${fields.body}`, color: "yellow", createdAt: epoch, updatedAt: epoch }
