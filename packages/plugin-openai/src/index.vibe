@@ -298,6 +298,9 @@ function invokeTranscription(
     ...(typeof params.prompt === "string" ? { prompt: params.prompt } : {}),
     ...(typeof params.temperature === "number" ? { temperature: params.temperature } : {}),
     ...(typeof params.mimeType === "string" ? { mimeType: params.mimeType } : {}),
+    ...(Array.isArray(params.timestampGranularities)
+      ? { timestampGranularities: params.timestampGranularities.filter((g): g is "word" | "segment" => g === "word" || g === "segment") }
+      : {}),
     ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
   }
   const audio = params.audio
@@ -305,10 +308,9 @@ function invokeTranscription(
     const localParams: LocalTranscriptionParams = { audio, ...common }
     return handleTranscription(runtime, localParams)
   }
-  const urlParams: TranscriptionParams = {
+  const urlParams: LocalTranscriptionParams = {
     audioUrl: typeof params.audioUrl === "string" ? params.audioUrl : "",
-    ...(typeof params.prompt === "string" ? { prompt: params.prompt } : {}),
-    ...(params.signal instanceof AbortSignal ? { signal: params.signal } : {}),
+    ...common,
   }
   return handleTranscription(runtime, urlParams)
 }

@@ -1065,6 +1065,26 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     assert.strictEqual(jsonTx, "json transcript")
     const textTx = await handleTranscription(rt, { audio: wavBytes, responseFormat: "text" })
     assert.strictEqual(textTx, "plain transcript")
+    const mediaHandlers = new Map<string, (runtime: IAgentRuntime, params: unknown) => Promise<unknown>>()
+    rt.registerModel = ((modelType: string, handler: unknown) => {
+      mediaHandlers.set(modelType, handler as (runtime: IAgentRuntime, params: unknown) => Promise<unknown>)
+    }) as typeof rt.registerModel
+    registerMediaModels(rt)
+    const transcribe = mediaHandlers.get(ModelType.TRANSCRIPTION)
+    assert.ok(transcribe)
+    const verboseTx = await transcribe(rt, {
+      audio: wavBytes,
+      language: "id",
+      responseFormat: "verbose_json",
+      temperature: 0,
+      timestampGranularities: ["word"],
+    })
+    assert.strictEqual(verboseTx, "json transcript")
+    const verboseBody = srv.requests.at(-1)?.rawBody ?? ""
+    assert.ok(verboseBody.includes('name="language"\r\n\r\nid'))
+    assert.ok(verboseBody.includes('name="response_format"\r\n\r\nverbose_json'))
+    assert.ok(verboseBody.includes('name="timestamp_granularities[]"\r\n\r\nword'))
+
 
     let emptyUrlErr: unknown
     try {

@@ -17,7 +17,8 @@ export type AudioMimeType =
 export type TTSOutputFormat = "mp3" | "opus" | "aac" | "flac" | "wav" | "pcm"
 
 export interface LocalTranscriptionParams {
-  audio: Blob | File | Uint8Array | ArrayBuffer
+  audio?: Blob | File | Uint8Array | ArrayBuffer
+  audioUrl?: string
   model?: string
   language?: string
   responseFormat?: "json" | "text" | "srt" | "verbose_json" | "vtt"
