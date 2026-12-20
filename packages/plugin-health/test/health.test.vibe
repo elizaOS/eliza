@@ -351,11 +351,23 @@ describe("Health connectors, interval summaries, and screen-time classification 
 
   it.effect("Serves the configured owner when the admin entity id is uppercase (spec/health/index.md, \"HEALTH_SUMMARY reads sleep, screen, and activity intervals for the owner\")", () => effect {
     const runtime = try Effect.try(() => makeRuntime(ownerId.toUpperCase() as UUID))
+    const dayStart = Date.UTC(2026, 2, 15, 0, 0, 0)
+    try tryPromise(() => runtime.setCache("health:observations:" + ownerId, [{
+      subjectId: ownerId,
+      sourceId: "apple-health:watch",
+      kind: "SleepInterval",
+      span: { fromMs: dayStart + 3_600_000, untilMs: dayStart + 3 * 3_600_000 },
+    }]))
     const ownerAllowed = try tryPromise(() => healthSummaryAction.validate(runtime, messageFrom(ownerId, "health")))
     const guestAllowed = try tryPromise(() => healthSummaryAction.validate(runtime, messageFrom(otherId, "health")))
+    const summary = try tryPromise(() => healthSummaryAction.handler(runtime, messageFrom(ownerId, "health"), undefined, {
+      parameters: { action: "summarize_range", fromMs: dayStart, untilMs: dayStart + 86_400_000, kind: "sleep_interval" },
+    }))
     try Effect.try(() => {
       assert.strictEqual(ownerAllowed, true)
       assert.strictEqual(guestAllowed, false)
+      assert.strictEqual(summary.success, true)
+      assert.ok(summary.text?.includes("Sleep: 2h 0m across 1 interval (apple-health:watch)"))
     })
   })
 
