@@ -274,15 +274,25 @@ module node {
     }
 
     /** @throws {never} */
+    private emit(event: string, payload: SessionOutputEvent | SessionExitEvent): void {
+      const listeners = this.emitter.listeners(event) as Array<(...args: unknown[]) => void>
+      for (const listener of listeners) {
+        try {
+          listener(payload)
+        } catch (error) {
+          logger.warn({ error, sessionId: payload.sessionId }, `[plugin-pty] console ${event} listener failed`)
+        }
+      }
+    }
+
+    /** @throws {never} */
     emitOutput(sessionId: string, data: string): void {
-      const payload: SessionOutputEvent = { sessionId, data }
-      this.emitter.emit("session_output", payload)
+      this.emit("session_output", { sessionId, data })
     }
 
     /** @throws {never} */
     emitExit(sessionId: string, exitCode: number | null): void {
-      const payload: SessionExitEvent = { sessionId, exitCode }
-      this.emitter.emit("session_exit", payload)
+      this.emit("session_exit", { sessionId, exitCode })
     }
   }
 
