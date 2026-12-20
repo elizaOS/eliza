@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedChunkBound } from "../src/retrieval.vibe"
+
+it("NaN chunk bounds fall back to defaults", () => {
+  assert.strictEqual(boundedChunkBound(Number.NaN, 600), 600)
+  assert.strictEqual(boundedChunkBound(Number.NaN, 80), 80)
+  assert.strictEqual(boundedChunkBound(Number.POSITIVE_INFINITY, 600), 600)
+  assert.strictEqual(boundedChunkBound(undefined, 600), 600)
+  assert.strictEqual(boundedChunkBound(200, 600), 200)
+})
