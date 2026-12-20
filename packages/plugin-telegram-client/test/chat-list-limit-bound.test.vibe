@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTelegramChatListLimit } from "../src/chat-list.vibe"
+
+it("boundedTelegramChatListLimit reads a NaN limit as the default instead of asking for NaN chats", () => {
+  assert.strictEqual(boundedTelegramChatListLimit(Number.NaN), 25)
+  assert.strictEqual(boundedTelegramChatListLimit(undefined), 25)
+  assert.strictEqual(boundedTelegramChatListLimit(10), 10)
+})
