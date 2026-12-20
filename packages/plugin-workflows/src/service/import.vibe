@@ -219,11 +219,17 @@ export function workflowsImportSource(source: unknown, rowId: unknown): boolean 
   const row = source as Record<string, unknown>
   const exact = (value: unknown) => workflowsImportExactId(value) !== undefined && workflowsImportExactId(value) === value
   const instant = (value: unknown) => exact(value) && typeof value === "string" && !/\s/u.test(value)
+  const visible = (value: unknown, whitespace = false) => {
+    if (typeof value !== "string") return false
+    const trimmed = value.trim()
+    const checked = whitespace ? trimmed.replace(/[\t\n\r]/g, " ") : trimmed
+    return checked !== "" && workflowsImportId(checked) === checked
+  }
   return exact(rowId) && row.id === rowId
     && (row.kind === "tasks" || row.kind === "calendar" || row.kind === "email" || row.kind === "notes")
     && typeof row.revision === "string" && /^[a-f0-9]{64}$/u.test(row.revision)
-    && typeof row.label === "string" && workflowsImportText(row.label) !== undefined
-    && typeof row.text === "string" && workflowsImportText(row.text) !== undefined
+    && visible(row.label)
+    && visible(row.text, true)
     && instant(row.observedAt) && instant(row.expiresAt)
     && (row.live === undefined || workflowsImportLive(row.live))
 }
