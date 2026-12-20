@@ -100,11 +100,20 @@ export function defaultPrivacySettings(): SignalPrivacySettings {
   }
 }
 
+const ATTACHMENT_MIME_ALIASES: ReadonlyMap<string, SignalAttachmentMime> = new Map([
+  ["image/jpg", "image/jpeg"],
+  ["image/pjpeg", "image/jpeg"],
+  ["image/x-png", "image/png"],
+  ["audio/x-aac", "audio/aac"],
+  ["application/x-pdf", "application/pdf"],
+])
+
 export function normalizeAttachmentMime(raw: string | undefined): SignalAttachmentMime {
   if (raw === undefined) return "application/octet-stream"
   const base = raw.split(";")[0]?.trim().toLowerCase() ?? ""
-  return ALLOWED_ATTACHMENT_MIMES.has(base as SignalAttachmentMime)
-    ? (base as SignalAttachmentMime)
+  const canonical = ATTACHMENT_MIME_ALIASES.get(base) ?? base
+  return ALLOWED_ATTACHMENT_MIMES.has(canonical as SignalAttachmentMime)
+    ? (canonical as SignalAttachmentMime)
     : "application/octet-stream"
 }
 

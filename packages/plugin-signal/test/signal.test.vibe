@@ -30,6 +30,7 @@ import {
 import { Schemas as SignalSchemas } from "../gen/signal.effect.vibe"
 import { Schemas as AccountSchemas } from "../gen/signal__account.effect.vibe"
 import { createSignalFake } from "./signal-fake.vibe"
+import { normalizeAttachmentMime } from "../src/account/backend-shared.ts"
 
 module nodeHelpers {
   import { createHash } from "node:crypto"
@@ -765,6 +766,14 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(s1.digits60, s2.digits60)
     assert.ok(/^\d{5}( \d{5}){11}$/.test(s1.digits60))
     assert.strictEqual(decodeValidatedBase64(toBase64("ok"), 1024).length, 2)
+    assert.strictEqual(normalizeAttachmentMime("image/jpg"), "image/jpeg")
+    assert.strictEqual(normalizeAttachmentMime("image/pjpeg"), "image/jpeg")
+    assert.strictEqual(normalizeAttachmentMime("image/x-png"), "image/png")
+    assert.strictEqual(normalizeAttachmentMime("audio/x-aac"), "audio/aac")
+    assert.strictEqual(normalizeAttachmentMime("application/x-pdf"), "application/pdf")
+    assert.strictEqual(normalizeAttachmentMime("IMAGE/JPG; charset=binary"), "image/jpeg")
+    assert.strictEqual(normalizeAttachmentMime("image/heic"), "application/octet-stream")
+    assert.strictEqual(normalizeAttachmentMime(undefined), "application/octet-stream")
     assert.ok(parseSignalLinkUri("sgnl://linkdevice?uuid=abc&pub_key=xyz") !== undefined)
     assert.strictEqual(parseSignalLinkUri("https://evil.example/linkdevice?uuid=a&pub_key=b"), undefined)
     assert.strictEqual(signalBridgeAdmits(true, verifyBearerConstantTime("Bearer secret-token-123456", "secret-token-123456")), true)
