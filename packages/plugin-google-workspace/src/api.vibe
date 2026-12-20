@@ -215,6 +215,9 @@ export effect function calendarUpdateEvent(
     ...(patch.startIso === undefined ? {} : { start: { dateTime: patch.startIso } }),
     ...(patch.endIso === undefined ? {} : { end: { dateTime: patch.endIso } }),
   }
+  if (Object.keys(payload).length === 0) {
+    throw new GoogleWorkspaceFailure({ source: "calendar", status: 400 })
+  }
   return try authorizedWorkspaceRequest(principal, ["CalendarWrite"], "calendar", (token) =>
     googleAuthorized(HttpClientRequest.patch(url), token).pipe(
       HttpClientRequest.acceptJson,
