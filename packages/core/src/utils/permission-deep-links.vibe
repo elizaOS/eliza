@@ -51,7 +51,7 @@ module node {
     }
     const ua = userAgent ?? (typeof navigator !== "undefined" && typeof navigator.userAgent === "string" ? navigator.userAgent : undefined)
     if (ua !== undefined) {
-      if (/iPhone|iPad|iPod|Android/.test(ua)) return "unknown"
+      if (/iPhone|iPad|iPod|Android|Windows Phone|Mobile|Tizen|webOS/.test(ua)) return "unknown"
       if (/Mac/.test(ua)) return "darwin"
       if (/Win/.test(ua)) return "win32"
       if (/Linux/.test(ua)) return "linux"
