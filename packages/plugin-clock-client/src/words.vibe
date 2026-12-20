@@ -1,0 +1,83 @@
+// spec/clock/alarms.md, "Story: Manage my alarms"; spec/clock/timers.md, "Story: Run multiple countdown timers"; spec/clock/world.md, "Story: Track times around the world"
+//
+// One reader for the words a clock intent carries: the
+// alarm intent types, the timer intent types and the
+// world intent types. Every one was decoded exactly as
+// written, so an alarm intent whose type was spelled
+// "SNOOZE", "request_delete" or "Ack Missed", a timer
+// intent spelled "AddTime" or "PAUSE", or a world intent
+// spelled "add_city" fell through the event switch and
+// failed its wire schema instead of naming the intent it
+// carried. Those words are now read once, here, folded
+// for case, camel-case humps, padding, separators and
+// invisible format characters before any decoding, and
+// only under the key that carries them: labels, sounds
+// and every other value travelling in the same intent
+// stay byte-for-byte exact, and no other key is touched.
+// Only a spelling of a word the client already knows
+// reads as that word: an unknown word is returned
+// trimmed but otherwise exactly as written, so it still
+// fails its schema exactly as before, and no synonym is
+// widened in (a bare "delete", "cancel" or "stop" stays
+// exactly as written, and machine event types such as
+// "trigger" and "finish" are not intent words, so they
+// are not in this table at all).
+
+const clockWords: ReadonlyMap<string, string> = new Map([
+  ["create", "create"],
+  ["update", "update"],
+  ["toggle", "toggle"],
+  ["request_delete", "requestDelete"],
+  ["snooze", "snooze"],
+  ["dismiss", "dismiss"],
+  ["ack_missed", "ackMissed"],
+  ["undo_delete", "undoDelete"],
+  ["add_time", "addTime"],
+  ["start", "start"],
+  ["pause", "pause"],
+  ["resume", "resume"],
+  ["reset", "reset"],
+  ["remove", "remove"],
+  ["add_city", "addCity"],
+  ["remove_city", "removeCity"],
+  ["move_city", "moveCity"],
+  ["requestdelete", "requestDelete"],
+  ["ackmissed", "ackMissed"],
+  ["undodelete", "undoDelete"],
+  ["addtime", "addTime"],
+  ["addcity", "addCity"],
+  ["removecity", "removeCity"],
+  ["movecity", "moveCity"],
+])
+
+const clockWordKeys: ReadonlySet<string> = new Set([
+  "type",
+])
+
+export function readClockWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return clockWords.get(folded) ?? trimmed
+}
+
+// The same intent with its type word read through
+// readClockWord and every other value left exactly as
+// it arrived.
+export function readClockIntentWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readClockIntentWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const intent: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    intent[key] = clockWordKeys.has(key) && typeof item === "string"
+      ? readClockWord(item)
+      : readClockIntentWords(item)
+  }
+  return intent
+}
