@@ -89,7 +89,10 @@ function ownerIdOf(runtime: IAgentRuntime): string | undefined {
 
 function isOwner(runtime: IAgentRuntime, message: Memory): boolean {
   const owner = ownerIdOf(runtime)
-  return owner !== undefined && owner.toLowerCase() === message.entityId.toLowerCase()
+  // Case-fold only UUID spellings: ownerIdOf already validates the configured
+  // id, and a non-UUID entity id is never folded into the owner.
+  const entity = validateUuid(message.entityId)
+  return owner !== undefined && entity !== null && owner.toLowerCase() === entity.toLowerCase()
 }
 
 function credentialsLayerFor(
