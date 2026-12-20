@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { createCodeVerifier, createOAuthState } from "../src/auth.vibe"
+
+it("a NaN auth byte length reads as the default instead of throwing", () => {
+  assert.strictEqual(createCodeVerifier(Number.NaN).length, 43)
+  assert.strictEqual(createOAuthState(Number.NaN).length, 22)
+  assert.strictEqual(createCodeVerifier(32).length, 43)
+})
