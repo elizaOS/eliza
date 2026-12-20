@@ -301,19 +301,28 @@ function readParameterWords(value: Record<string, unknown>): Record<string, unkn
   return record
 }
 
+function readNestedParameterWords(
+  value: Record<string, unknown>,
+  ancestors: Map<Record<string, unknown>, Record<string, unknown>>,
+): Record<string, unknown> {
+  const seen = ancestors.get(value)
+  if (seen) return seen
+  let record = readParameterWords(value)
+  if (Array.isArray(record.steps) && record === value) record = { ...record }
+  ancestors.set(value, record)
+  if (Array.isArray(record.steps)) {
+    record.steps = record.steps.map((step) =>
+      typeof step === "object" && step !== null && !Array.isArray(step)
+        ? readNestedParameterWords(step as Record<string, unknown>, ancestors)
+        : step,
+    )
+  }
+  ancestors.delete(value)
+  return record
+}
+
 export function readComputerUseParameters(
   value: Record<string, unknown>,
 ): Record<string, unknown> {
-  let record = readParameterWords(value)
-  if (Array.isArray(record.steps)) {
-    record = {
-      ...record,
-      steps: record.steps.map((step) =>
-        typeof step === "object" && step !== null && !Array.isArray(step)
-          ? readParameterWords(step as Record<string, unknown>)
-          : step,
-      ),
-    }
-  }
-  return record
+  return readNestedParameterWords(value, new Map())
 }

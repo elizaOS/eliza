@@ -211,6 +211,62 @@ it.effect('One reader for the command and mode words computer-use is driven by (
     },
   )
 
+  assert.deepStrictEqual(
+    readComputerUseParameters({
+      action: "BATCH",
+      steps: [
+        {
+          action: "Batch",
+          steps: [
+            {
+              action: "MouseMove",
+              button: "Right",
+              scrollDirection: "Up",
+              direction: "DOWN",
+              coordSource: "Backing",
+              text: "MouseMove Right",
+              steps: [{ action: "kill-app", text: "kill-app" }, { action: "rainbow" }, "MouseMove", null],
+            },
+          ],
+        },
+        { action: "SCREENSHOT" },
+      ],
+    }),
+    {
+      action: "batch",
+      steps: [
+        {
+          action: "batch",
+          steps: [
+            {
+              action: "mouse_move",
+              button: "right",
+              scrollDirection: "up",
+              direction: "down",
+              coordSource: "backing",
+              text: "MouseMove Right",
+              steps: [{ action: "kill_app", text: "kill-app" }, { action: "rainbow" }, "MouseMove", null],
+            },
+          ],
+        },
+        { action: "screenshot" },
+      ],
+    },
+  )
+  const sharedStep: Record<string, unknown> = { action: "DoubleClick", button: "LEFT" }
+  assert.deepStrictEqual(readComputerUseParameters({ action: "batch", steps: [sharedStep, { action: "batch", steps: [sharedStep] }] }), {
+    action: "batch",
+    steps: [
+      { action: "double_click", button: "left" },
+      { action: "batch", steps: [{ action: "double_click", button: "left" }] },
+    ],
+  })
+  const cyclicStep: Record<string, unknown> = { action: "BATCH" }
+  cyclicStep.steps = [cyclicStep]
+  const cyclic = readComputerUseParameters(cyclicStep)
+  assert.strictEqual(cyclic.action, "batch")
+  assert.strictEqual((cyclic.steps as unknown[])[0], cyclic)
+
   assert.strictEqual(classifyCommandRisk("KILL_APP"), "Destructive")
   assert.strictEqual(classifyCommandRisk("file-delete"), "Destructive")
   assert.strictEqual(classifyCommandRisk("Screenshot"), "ReadOnly")
