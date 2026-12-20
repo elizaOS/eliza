@@ -299,9 +299,10 @@ function spreadsheetOf(raw: Readonly<Record<string, unknown>>, fallbackId: strin
     const rec = asRecord(item)
     const sp = asRecord(rec?.properties)
     if (sp === null) return []
+    if (typeof sp.sheetId !== "number" || !Number.isSafeInteger(sp.sheetId) || sp.sheetId < 0) return []
     const gp = asRecord(sp.gridProperties)
     return [{
-      sheetId: typeof sp.sheetId === "number" ? sp.sheetId : index,
+      sheetId: sp.sheetId,
       title: typeof sp.title === "string" ? sp.title : `Sheet${index + 1}`,
       index: typeof sp.index === "number" ? sp.index : index,
       rowCount: typeof gp?.rowCount === "number" ? gp.rowCount : null,

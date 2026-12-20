@@ -1,0 +1,27 @@
+// spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection"
+import { assert, it } from "@effect/vitest"
+import { managedDriveClient, type ManagedDriveTransport } from "../src/index.vibe"
+
+it.effect('A sheet is named only by the sheetId the answer carries (spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection")', effect () => {
+  const transport: ManagedDriveTransport = {
+    effect request(path) {
+      assert.include(path, "/sheets/book_1")
+      return {
+        spreadsheet: {
+          spreadsheetId: "book_1",
+          properties: { title: "Book" },
+          sheets: [
+            { properties: { title: "NoId", index: 0 } },
+            { properties: { sheetId: 0, title: "First", index: 1 } },
+            { properties: { sheetId: 123456, title: "Data", index: 2 } },
+            { properties: { sheetId: 1.5, title: "Fraction", index: 3 } },
+            { properties: { sheetId: -2, title: "Negative", index: 4 } },
+            { properties: { sheetId: "7", title: "Text", index: 5 } },
+          ],
+        },
+      }
+    },
+  }
+  const book = try managedDriveClient(transport).getSheet("book_1")
+  assert.deepEqual(book.sheets.map((sheet) => [sheet.sheetId, sheet.title]), [[0, "First"], [123456, "Data"]])
+})
