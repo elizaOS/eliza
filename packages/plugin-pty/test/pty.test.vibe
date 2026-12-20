@@ -4,6 +4,7 @@ import { readSecretSetting, type ElizaError, type IAgentRuntime, type Memory, ty
 import {
   ELIZA_CLOUD_SMART_MODEL,
   buildElizaCodeCerebrasSpec,
+  bunTruePtySpawn,
   PtyConsoleBridge,
   PtyService,
   PtySessionStore,
@@ -934,6 +935,37 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(exitedHeader?.matched).toBe(false)
 
     await store.stopAll()
+  })
+
+  it('replays a Bun PTY exit to a late onExit subscriber and flushes the decoder (spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics")', async () => {
+    const host = globalThis as { Bun?: unknown }
+    const previousBun = host.Bun
+    let terminalData: ((terminal: unknown, bytes: Uint8Array) => void) | undefined
+    host.Bun = {
+      spawn: (_cmd: string[], opts: { terminal: { data: (terminal: unknown, bytes: Uint8Array) => void } }) => {
+        terminalData = opts.terminal.data
+        return {
+          pid: 4243,
+          terminal: { write: () => undefined, resize: () => undefined },
+          exited: Promise.resolve(7),
+          kill: () => undefined,
+        }
+      },
+    }
+    try {
+      const handle = bunTruePtySpawn("probe", [], {})
+      const chunks: string[] = []
+      handle.onData((chunk) => chunks.push(chunk))
+      terminalData?.(undefined, new Uint8Array([0xe2, 0x82]))
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      const exits: number[] = []
+      handle.onExit((event) => exits.push(event.exitCode))
+      expect(exits).toEqual([7])
+      expect(chunks.join("")).toContain("\uFFFD")
+    } finally {
+      if (previousBun === undefined) delete host.Bun
+      else host.Bun = previousBun
+    }
   })
 
   it.live('runs a real OS PTY end-to-end through the session store (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', effect () => {
