@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedAtomicJsonOption } from "../src/utils/atomic-json.vibe"
+
+it("NaN atomic JSON options read as their defaults instead of compact output and an invalid mode", () => {
+  assert.strictEqual(boundedAtomicJsonOption(Number.NaN, 2), 2)
+  assert.strictEqual(boundedAtomicJsonOption(Number.NaN, 0o600), 0o600)
+  assert.strictEqual(boundedAtomicJsonOption(undefined, 0o700), 0o700)
+  assert.strictEqual(boundedAtomicJsonOption(4, 2), 4)
+})
