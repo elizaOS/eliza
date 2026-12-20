@@ -21,6 +21,9 @@ it("One reader for the words a calendar answer and request carry", async () => {
     ["WRITER", "writer"],
     ["READER", "reader"],
     ["CANCELLED", "cancelled"],
+    ["CANCELED", "cancelled"],
+    ["CONFIRMED", "confirmed"],
+    ["Confirmed", "confirmed"],
     ["ACCEPTED", "accepted"],
     ["TENTATIVE", "tentative"],
     ["DECLINED", "declined"],
@@ -37,7 +40,7 @@ it("One reader for the words a calendar answer and request carry", async () => {
     ["NextEvent", "next_event"],
   ]) assert.strictEqual(readCalendarWord(written), word)
   for (const word of ["rainbow", "stale", "unavailable", "busy", "free", "permission-required", ""]) assert.strictEqual(readCalendarWord(word), word)
-  for (const word of ["eliza", "google", "microsoft", "apple_calendar", "ics", "device", "owner", "agent", "cache", "synced", "complete", "partial", "fresh", "error", "writer", "reader", "cancelled", "accepted", "tentative", "declined", "instance", "this_and_following", "series", "organizer_cancel", "decline_invitation", "remove_private_copy", "schedule_event", "modify_event", "cancel_event", "respond_invitation", "next_event"]) assert.strictEqual(readCalendarWord(word), word)
+  for (const word of ["eliza", "google", "microsoft", "apple_calendar", "ics", "device", "owner", "agent", "cache", "synced", "complete", "partial", "fresh", "error", "writer", "reader", "cancelled", "confirmed", "accepted", "tentative", "declined", "instance", "this_and_following", "series", "organizer_cancel", "decline_invitation", "remove_private_copy", "schedule_event", "modify_event", "cancel_event", "respond_invitation", "next_event"]) assert.strictEqual(readCalendarWord(word), word)
   assert.strictEqual(readCalendarWord(undefined), "")
   assert.strictEqual(readCalendarWord(503), "")
   assert.deepStrictEqual(readCalendarWords({

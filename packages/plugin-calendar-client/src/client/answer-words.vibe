@@ -18,6 +18,8 @@ const calendarWords: ReadonlyMap<string, string> = new Map([
   ["writer", "writer"],
   ["reader", "reader"],
   ["cancelled", "cancelled"],
+  ["canceled", "cancelled"],
+  ["confirmed", "confirmed"],
   ["accepted", "accepted"],
   ["tentative", "tentative"],
   ["declined", "declined"],
