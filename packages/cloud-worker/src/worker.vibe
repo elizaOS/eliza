@@ -13,7 +13,10 @@ export type { DeploymentExtension }
 
 export type WorkerExecution = WorkerLifetime
 
-export function ackBearerToken(authorization: string | null | undefined): string | undefined {
+const value = authorization ?? ""
+  const exact = /^Bearer (\S+)$/u.exec(value)?.[1]
+  if (exact !== undefined) return exact
+  return /^\S+$/u.test(value) && value !== "Bearer" ? value : undefined
   return /^Bearer +(\S+)$/i.exec(authorization ?? "")?.[1]
 }
 
