@@ -135,17 +135,22 @@ function isObjectRecord(value: unknown): value is Readonly<Record<string, unknow
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+export const MAX_TELEGRAM_RETRY_AFTER_SECONDS = 86_400
+
 export function extractTelegramRetryAfterSeconds(error: unknown): number | undefined {
   if (!isObjectRecord(error)) return undefined
   const response = isObjectRecord(error.response) ? error.response : undefined
+  if (typeof response?.error_code === "number" && response.error_code !== 429) return undefined
   const parameters = response !== undefined && isObjectRecord(response.parameters) ? response.parameters : undefined
   const retryAfter = parameters?.retry_after
   if (response?.error_code === 429 && typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter >= 0) {
-    return Math.ceil(retryAfter)
+    return Math.min(MAX_TELEGRAM_RETRY_AFTER_SECONDS, Math.ceil(retryAfter))
   }
   const message = error instanceof Error ? error.message : typeof response?.description === "string" ? response.description : ""
   const found = /retry after\s+(\d+)/i.exec(message)
-  return found === null ? undefined : Number.parseInt(found[1], 10)
+  if (found === null) return undefined
+  const parsed = Number.parseInt(found[1], 10)
+  return Number.isFinite(parsed) ? Math.min(MAX_TELEGRAM_RETRY_AFTER_SECONDS, parsed) : MAX_TELEGRAM_RETRY_AFTER_SECONDS
 }
 
 export type OutboundAcquireResult = "acquired" | "rate_limited" | "draining"
@@ -170,7 +175,7 @@ export effect function createTelegramDeliveryGate(): TelegramDeliveryGate!! {
 
   return {
     effect tryAcquire(nowMs) {
-      const now = nowMs ?? (try Clock.currentTimeMillis)
+      const now = nowMs !== undefined && Number.isFinite(nowMs) ? nowMs : try Clock.currentTimeMillis
       return try Ref.modify(kept, (current): readonly [OutboundAcquireResult, TelegramDeliveryState] => {
         if (current.phase !== "DeliveryActive") return ["draining", current]
         if (!telegramOutboundAllowed(current, now)) return ["rate_limited", current]
@@ -182,8 +187,8 @@ export effect function createTelegramDeliveryGate(): TelegramDeliveryGate!! {
       try notifyIfSettled(next)
     },
     effect recordRateLimit(retryAfterSec, nowMs) {
-      const now = nowMs ?? (try Clock.currentTimeMillis)
-      const safeRetry = Number.isFinite(retryAfterSec) ? Math.max(0, Math.ceil(retryAfterSec)) : 0
+      const now = nowMs !== undefined && Number.isFinite(nowMs) ? nowMs : try Clock.currentTimeMillis
+      const safeRetry = retryAfterSec === Number.POSITIVE_INFINITY ? MAX_TELEGRAM_RETRY_AFTER_SECONDS : Number.isFinite(retryAfterSec) ? Math.min(MAX_TELEGRAM_RETRY_AFTER_SECONDS, Math.max(0, Math.ceil(retryAfterSec))) : 0
       const delayMs = computeTelegramRetryDelayMs(safeRetry)
       const next = try Ref.updateAndGet(kept, (current) => recordTelegramRateLimit(current, now, safeRetry))
       try notifyIfSettled(next)
