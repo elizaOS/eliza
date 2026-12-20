@@ -72,7 +72,8 @@ export async function dispatchComputerUseMcpTool(
     return { success: false, error: `Unknown MCP tool: ${toolName}`, errorCode: "unknown_tool" }
   }
   for (const reqField of tool.required ?? []) {
-    if (args[reqField] === undefined) {
+    const given = args[reqField]
+    if (given === undefined || given === null || (typeof given === "string" && given.trim() === "")) {
       return { success: false, error: `Missing required parameter "${reqField}" for ${toolName}`, errorCode: "missing_param" }
     }
   }
