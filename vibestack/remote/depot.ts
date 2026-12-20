@@ -164,7 +164,13 @@ export function turboCache(worktree: string, home = HOME): BoxCache | null {
  */
 export function linkTurboCache(worktree: string, target: string): boolean {
   const link = path.join(worktree, ".turbo", "cache");
-  try { if (fs.readlinkSync(link) === target) return true; } catch { /* not a link yet */ }
+  try {
+    if (fs.readlinkSync(link) === target) {
+      // The depot may have been wiped since the link was made: a dangling
+      // link is not a linked cache, so remake its target (or say so).
+      try { fs.mkdirSync(target, { recursive: true }); return true; } catch { return false; }
+    }
+  } catch { /* not a link yet */ }
   const ignored = spawnSync("git", ["-C", worktree, "check-ignore", "-q", ".turbo/cache"]).status === 0;
   if (!ignored) return false;
   fs.mkdirSync(target, { recursive: true });
