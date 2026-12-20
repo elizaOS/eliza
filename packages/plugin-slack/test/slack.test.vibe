@@ -783,6 +783,9 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       slack.postRaw("CGENERAL", { ts: "1700000360.000000", user: "UBOB", text: "counts Slack should never send", reply_count: -2, reactions: [{ name: "eyes", users: ["UBOB"], count: 1.5 }] })
       const counted = (await run(agent.history("T1", "CGENERAL"))).messages.find((message) => message.ts === "1700000360.000000")
       assert.deepEqual([counted?.replyCount, counted?.reactions], [0, [{ name: "eyes", count: 1, mine: false }]])
+      slack.postRaw("CGENERAL", { ts: "1700000361.000000", user: "UBOB", text: "counts past the safe integers", reply_count: 9007199254740992, reactions: [{ name: "eyes", users: ["UBOB"], count: 1e21 }] })
+      const overRange = (await run(agent.history("T1", "CGENERAL"))).messages.find((message) => message.ts === "1700000361.000000")
+      assert.deepEqual([overRange?.replyCount, overRange?.reactions], [0, [{ name: "eyes", count: 0, mine: false }]])
 
       const searchCallsBefore = slack.calls.filter((method) => method === "search.messages").length
       assert.deepEqual(await run(agent.search("T1", "   ")), { matches: [], total: 0 })
