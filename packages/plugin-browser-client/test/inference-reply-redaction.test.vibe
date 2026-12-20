@@ -1,0 +1,32 @@
+import { assert, describe, it } from "@effect/vitest"
+import { classifyInferenceReply, prepareInferenceContent } from "../src/inference.vibe"
+
+describe("browser inference reply and redaction bounds", () => {
+  it.effect("reads an inference reply object past its byte-order mark", effect () => {
+    const reply = classifyInferenceReply({ kind: "ok", message: "\uFEFF{\"answer\":1}" })
+    try Effect.try(() => assert.deepStrictEqual(reply, { replyKind: "ReplyObject", object: { answer: 1 } }))
+  })
+
+  it.effect("refuses a deep structure under a non-finite depth bound instead of recursing without one", effect () => {
+    let deep: unknown = "leaf"
+    for (let depth = 0; depth < 40; depth += 1) deep = { next: deep }
+    const prepared = prepareInferenceContent("user", deep, { maxDepth: Number.NaN })
+    try Effect.try(() => assert.strictEqual(prepared.ok, false))
+  })
+
+  it.effect("refuses an array accessor without invoking it", effect () => {
+    let invoked = false
+    const items: unknown[] = []
+    Object.defineProperty(items, "0", {
+      get() {
+        invoked = true
+        return "secret"
+      },
+    })
+    const prepared = prepareInferenceContent("user", items)
+    try Effect.try(() => {
+      assert.strictEqual(prepared.ok, false)
+      assert.strictEqual(invoked, false)
+    })
+  })
+})
