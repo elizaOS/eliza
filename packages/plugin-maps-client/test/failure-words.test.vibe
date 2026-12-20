@@ -1,0 +1,64 @@
+// spec/maps/cloudConnection.md, "Maps requests and tiles retain the captured account through completion"; spec/maps/navigation.md, "Story: Plan directions and keep me in control of guidance"
+import { assert, it } from "@effect/vitest"
+import {
+  cloudMapsFailure,
+  deviceNavigationFailure,
+  MapsFailure,
+  readMapsFailureWord,
+} from "../src/index.vibe"
+
+type CloudFailureInput = Parameters<typeof cloudMapsFailure>[0]
+const cloudFailure = (failure: object): CloudFailureInput => failure as unknown as CloudFailureInput
+
+it.effect('One reader for the words a Maps failure carries (spec/maps/cloudConnection.md, "Maps requests and tiles retain the captured account through completion")', effect () => {
+  // A known failure word reads however it is written: case,
+  // camel-case humps, padding and separators all fold to the
+  // one canonical spelling the client knows.
+  for (const [written, word] of [
+    ["cloud-network", "CloudNetwork"],
+    ["CLOUD_NETWORK", "CloudNetwork"],
+    [" CloudNetwork ", "CloudNetwork"],
+    ["cloud_credential_invalid", "CloudCredentialInvalid"],
+    ["CloudRefused", "CloudRefused"],
+    ["no-route", "NoRoute"],
+    ["UNSUPPORTED_REGION", "UnsupportedRegion"],
+    [" provider invalid response ", "ProviderInvalidResponse"],
+    ["RateLimited", "rate-limited"],
+    ["RATE_LIMITED", "rate-limited"],
+    ["PERMISSION_DENIED", "permission-denied"],
+    ["PermissionDenied", "permission-denied"],
+    ["INVALID_RESPONSE", "invalid-response"],
+    [" Unavailable ", "unavailable"],
+    ["TIMEOUT", "timeout"],
+  ] as const) {
+    assert.strictEqual(readMapsFailureWord(written), word, written)
+  }
+  // Exact canonical spellings, unknown words and non-words are
+  // read exactly as before: no synonym is widened in.
+  for (const word of ["CloudNetwork", "CloudRefused", "NoRoute", "unconfigured", "unavailable", "permission-denied", "timeout", "cancelled", "offline", "rate-limited", "unauthorized", "invalid-response", "unsupported", "storage", "denied", "network", "refused", ""]) {
+    assert.strictEqual(readMapsFailureWord(word), word, word)
+  }
+  assert.strictEqual(readMapsFailureWord(undefined), "")
+  assert.strictEqual(readMapsFailureWord(503), "")
+  assert.strictEqual(readMapsFailureWord(null), "")
+
+  // A respelled Cloud failure classifies as the failure it
+  // names, exactly as its exact spelling does; unknown tags
+  // and codes keep the default answer.
+  const now = 1_800_000_000_000
+  for (const tag of ["CloudNetwork", "cloud-network", "CLOUD_NETWORK", " CloudNetwork "]) {
+    assert.strictEqual(cloudMapsFailure(cloudFailure({ tag }), now).code, "offline", tag)
+  }
+  assert.strictEqual(cloudMapsFailure(cloudFailure({ tag: "cloud-refused", code: "no-route" }), now).code, "unsupported")
+  assert.strictEqual(cloudMapsFailure(cloudFailure({ tag: "CloudRefused", code: "RateLimited" }), now).code, "rate-limited")
+  assert.strictEqual(cloudMapsFailure(cloudFailure({ tag: "CloudRefused", code: "some_other_code" }), now).code, "unavailable")
+  assert.strictEqual(cloudMapsFailure(cloudFailure({ tag: "SomethingElse" }), now).code, "unavailable")
+
+  // A respelled Maps code maps to the same device code as
+  // its exact spelling; the other codes keep their answers.
+  for (const code of ["timeout", "TIMEOUT", " Timeout "]) {
+    assert.strictEqual(deviceNavigationFailure(new MapsFailure({ code: code as never, message: "slow" })).code, "MAPS_PROVIDER_TIMEOUT", code)
+  }
+  assert.strictEqual(deviceNavigationFailure(new MapsFailure({ code: "offline", message: "down" })).code, "MAPS_PROVIDER_NETWORK")
+  assert.strictEqual(deviceNavigationFailure(new MapsFailure({ code: "storage", message: "full" })).code, "MAPS_DEVICE_UNAVAILABLE")
+})
