@@ -490,18 +490,21 @@ export function parseLinuxAtspiPayload(jsonText: string): SceneAxNode[] {
 }
 
 export function joinAppsAndWindows(processes: readonly ProcessInfo[], windows: readonly WindowInfo[]): SceneApp[] {
-  const byApp = new Map<string, { readonly name: string; readonly pid: number; readonly windows: WindowInfo[] }>()
+  const entries: Array<{ readonly key: string; readonly name: string; pid: number; readonly windows: WindowInfo[] }> = []
   for (const win of windows) {
     const key = win.app.toLowerCase()
-    const existing = byApp.get(key)
+    const existing = entries.find(
+      (entry) => entry.key === key && (entry.pid === 0 || win.pid === undefined || entry.pid === win.pid),
+    )
     if (existing) {
+      if (existing.pid === 0 && win.pid !== undefined) existing.pid = win.pid
       existing.windows.push(win)
     } else {
       const proc = processes.find((p) => p.pid === win.pid || p.name.toLowerCase() === key)
-      byApp.set(key, { name: win.app, pid: win.pid ?? proc?.pid ?? 0, windows: [win] })
+      entries.push({ key, name: win.app, pid: win.pid ?? proc?.pid ?? 0, windows: [win] })
     }
   }
-  return [...byApp.values()]
+  return entries
     .sort((a, b) => b.windows.length - a.windows.length || a.name.localeCompare(b.name))
     .map((entry) => ({
       name: entry.name,
