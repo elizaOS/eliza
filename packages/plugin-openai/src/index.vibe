@@ -7,7 +7,6 @@ import {
   type IAgentRuntime,
   type ImageDescriptionParams,
   type Plugin,
-  type TranscriptionParams,
 } from "@elizaos/core"
 import { openAiSupportsCapability, type OpenAiOperation } from "../gen/openai.effect.vibe"
 import {
