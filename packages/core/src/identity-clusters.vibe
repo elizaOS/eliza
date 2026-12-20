@@ -66,13 +66,14 @@ effect function verifiedClusterIds(runtime: IAgentRuntime, entityId: UUID) {
       new Set([
         entityId,
         cluster.canonicalPrincipalId,
-        ...cluster.principalIds,
+        ...(Array.isArray(cluster.principalIds) ? cluster.principalIds : []),
       ]),
     )
     if (
       cluster.agentId !== runtime.agentId
       || !Number.isSafeInteger(cluster.generation)
       || cluster.generation < 0
+      || !Array.isArray(cluster.principalIds)
       || !cluster.principalIds.includes(entityId)
       || !cluster.principalIds.includes(cluster.canonicalPrincipalId)
       || principalIds.some(
