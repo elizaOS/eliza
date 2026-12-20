@@ -36,6 +36,9 @@ export effect function readPositiveIntegerSetting(
   const value = getSetting(runtime, key)
   const trimmed = value?.trim()
   if (trimmed === undefined || trimmed === "") {
+    if (!Number.isSafeInteger(defaultValue) || defaultValue <= 0) {
+      throw providerFailure({ reason: `Setting '${key}' must be a valid integer, got default: ${defaultValue}` })
+    }
     return defaultValue
   }
   if (!DECIMAL_INTEGER_PATTERN.test(trimmed)) {
