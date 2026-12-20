@@ -830,7 +830,7 @@ module node {
         const sim = scoreVector(params.embedding, decodeJson<number[]>(row.embedding))
         if (sim >= minSim) ranked.push({ ...mem, similarity: sim })
       }
-      ranked.sort((left, right) => ((right.similarity ?? -1) - (left.similarity ?? -1)) || ((right.createdAt ?? 0) - (left.createdAt ?? 0)))
+      ranked.sort((left, right) => ((right.similarity ?? -1) - (left.similarity ?? -1)) || ((right.createdAt ?? 0) - (left.createdAt ?? 0)) || (right.id ?? "").localeCompare(left.id ?? ""))
       const visible = this.applyReadAccess(ranked, params.tableName, params.accessContext)
       const paged = slicePage(visible, params.offset, params.count ?? params.limit)
       return this.stripEmbeddings(Core.rerankMemories(params.query, paged), params.includeEmbedding)

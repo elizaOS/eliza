@@ -1348,7 +1348,7 @@ module node {
         .filter((row) => sqlScopeAllows(this.actor, { rowTenant: row.tenant_id, rowAgent: row.agent_id }))
         .map((row) => ({ ...row.data, similarity: cosineSimilarity(params.embedding, row.embedding) }))
         .filter((m) => !excluded.has(m.roomId) && m.similarity >= threshold)
-        .sort((a, b) => (b.similarity - a.similarity) || ((b.createdAt ?? 0) - (a.createdAt ?? 0)))
+        .sort((a, b) => (b.similarity - a.similarity) || ((b.createdAt ?? 0) - (a.createdAt ?? 0)) || (b.id ?? "").localeCompare(a.id ?? ""))
       const readable = params.accessContext
         ? filterMemoryReadByAccessContext(
             scored,

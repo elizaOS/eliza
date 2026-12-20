@@ -245,3 +245,18 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`searchMemories breaks similarity and createdAt ties by id at page boundaries (spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    await adapter.ensureEmbeddingDimension(3)
+    await adapter.createMemories([
+      { tableName: "messages", memory: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "tied vector one" }, embedding: [1, 0, 0], createdAt: 10 } },
+      { tableName: "messages", memory: { id: MEM_2, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "tied vector two" }, embedding: [1, 0, 0], createdAt: 10 } },
+    ])
+    const firstPage = await adapter.searchMemories({ tableName: "messages", embedding: [1, 0, 0], match_threshold: 0.5, count: 1 })
+    assert.deepStrictEqual(firstPage.map((memory) => memory.id), [MEM_2])
+    const secondPage = await adapter.searchMemories({ tableName: "messages", embedding: [1, 0, 0], match_threshold: 0.5, count: 1, offset: 1 })
+    assert.deepStrictEqual(secondPage.map((memory) => memory.id), [MEM_1])
+  }), orDie(tryPromise(() => adapter.close())))
+})
