@@ -1,0 +1,268 @@
+// spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"
+import { assert, it } from "@effect/vitest"
+import { classifyCommandRisk, readApprovalMode } from "../src/approvals.vibe"
+import { readComputerUseParameters, readComputerUseWord } from "../src/command-words.vibe"
+import { ComputerUseService } from "../src/service.vibe"
+import { ComputerUseSessionManager, LOCAL_HOST_PRINCIPAL } from "../src/sessions.vibe"
+
+it.effect('One reader for the command and mode words computer-use is driven by (spec/computerUse/index.md, "Story: Control an authorized computer session"; spec/computerUse/approvals.md, "Story: Gate computer-use commands by approval mode and operator decisions"; spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations")', effect () => {
+  for (const [written, word] of [
+    ["Screenshot", "screenshot"],
+    ["CLICK", "click"],
+    ["click-with-modifiers", "click_with_modifiers"],
+    ["double click", "double_click"],
+    ["rightClick", "right_click"],
+    ["MOUSE_MOVE", "mouse_move"],
+    ["MiddleClick", "middle_click"],
+    ["MOUSE_DOWN", "mouse_down"],
+    ["mouse-up", "mouse_up"],
+    ["TYPE", "type"],
+    ["KEY", "key"],
+    ["KEY_COMBO", "key_combo"],
+    ["KeyDown", "key_down"],
+    ["KEY_UP", "key_up"],
+    ["SCROLL", "scroll"],
+    ["DRAG", "drag"],
+    ["getCursorPosition", "get_cursor_position"],
+    ["DETECT_ELEMENTS", "detect_elements"],
+    ["Ocr", "ocr"],
+    ["OPEN", "open"],
+    ["LAUNCH", "launch"],
+    ["kill app", "kill_app"],
+    ["setValue", "set_value"],
+    ["BATCH", "batch"],
+    ["Connect", "connect"],
+    ["CLOSE", "close"],
+    ["NAVIGATE", "navigate"],
+    ["DOM", "dom"],
+    ["getDom", "get_dom"],
+    ["CLICKABLES", "clickables"],
+    ["GetClickables", "get_clickables"],
+    ["EXECUTE", "execute"],
+    ["STATE", "state"],
+    ["INFO", "info"],
+    ["CONTEXT", "context"],
+    ["GET_CONTEXT", "get_context"],
+    ["Wait", "wait"],
+    ["LIST_TABS", "list_tabs"],
+    ["open-tab", "open_tab"],
+    ["close tab", "close_tab"],
+    ["switchTab", "switch_tab"],
+    ["LIST", "list"],
+    ["Focus", "focus"],
+    ["SWITCH", "switch"],
+    ["ARRANGE", "arrange"],
+    ["MOVE", "move"],
+    ["MINIMIZE", "minimize"],
+    ["MAXIMIZE", "maximize"],
+    ["Restore", "restore"],
+    ["GET_CURRENT_WINDOW_ID", "get_current_window_id"],
+    ["get-application-windows", "get_application_windows"],
+    ["set bounds", "set_bounds"],
+    ["getWindowSize", "get_window_size"],
+    ["GET_WINDOW_POSITION", "get_window_position"],
+    ["Read", "read"],
+    ["WRITE", "write"],
+    ["EDIT", "edit"],
+    ["APPEND", "append"],
+    ["DELETE", "delete"],
+    ["EXISTS", "exists"],
+    ["ListDirectory", "list_directory"],
+    ["CREATE_DIR", "create_dir"],
+    ["delete-directory", "delete_directory"],
+    ["directory exists", "directory_exists"],
+    ["getFileSize", "get_file_size"],
+    ["READ_BYTES", "read_bytes"],
+    ["WriteBytes", "write_bytes"],
+    ["UPLOAD", "upload"],
+    ["DOWNLOAD", "download"],
+    ["list downloads", "list_downloads"],
+    ["CLEAR", "clear"],
+    ["BROWSER_OPEN", "browser_open"],
+    ["BrowserConnect", "browser_connect"],
+    ["BROWSER_CLOSE", "browser_close"],
+    ["browser-navigate", "browser_navigate"],
+    ["browser click", "browser_click"],
+    ["browserType", "browser_type"],
+    ["BROWSER_SCROLL", "browser_scroll"],
+    ["BrowserScreenshot", "browser_screenshot"],
+    ["BROWSER_DOM", "browser_dom"],
+    ["browser-get-dom", "browser_get_dom"],
+    ["browser clickables", "browser_clickables"],
+    ["browserGetClickables", "browser_get_clickables"],
+    ["BROWSER_EXECUTE", "browser_execute"],
+    ["BrowserState", "browser_state"],
+    ["BROWSER_INFO", "browser_info"],
+    ["browser-context", "browser_context"],
+    ["browser get context", "browser_get_context"],
+    ["browserWait", "browser_wait"],
+    ["BROWSER_LIST_TABS", "browser_list_tabs"],
+    ["BrowserOpenTab", "browser_open_tab"],
+    ["BROWSER_CLOSE_TAB", "browser_close_tab"],
+    ["browser-switch-tab", "browser_switch_tab"],
+    ["file read", "file_read"],
+    ["fileWrite", "file_write"],
+    ["FILE_EDIT", "file_edit"],
+    ["FileAppend", "file_append"],
+    ["FILE_DELETE", "file_delete"],
+    ["file-exists", "file_exists"],
+    ["file list directory", "file_list_directory"],
+    ["fileCreateDir", "file_create_dir"],
+    ["FILE_DELETE_DIRECTORY", "file_delete_directory"],
+    ["FileDirectoryExists", "file_directory_exists"],
+    ["FILE_GET_FILE_SIZE", "file_get_file_size"],
+    ["file-read-bytes", "file_read_bytes"],
+    ["file write bytes", "file_write_bytes"],
+    ["fileUpload", "file_upload"],
+    ["FILE_DOWNLOAD", "file_download"],
+    ["FileListDownloads", "file_list_downloads"],
+    ["TERMINAL_CONNECT", "terminal_connect"],
+    ["terminal-execute", "terminal_execute"],
+    ["terminal read", "terminal_read"],
+    ["terminalType", "terminal_type"],
+    ["TERMINAL_CLEAR", "terminal_clear"],
+    ["TerminalClose", "terminal_close"],
+    ["LIST_WINDOWS", "list_windows"],
+    ["switch-to-window", "switch_to_window"],
+    ["arrange windows", "arrange_windows"],
+    ["moveWindow", "move_window"],
+    ["MINIMIZE_WINDOW", "minimize_window"],
+    ["MaximizeWindow", "maximize_window"],
+    ["RESTORE_WINDOW", "restore_window"],
+    ["close-window", "close_window"],
+    ["list apps", "list_apps"],
+    ["appListApps", "app_list_apps"],
+    ["GET_APP_STATE", "get_app_state"],
+    ["AppGetState", "app_get_state"],
+    ["APP_CLICK", "app_click"],
+    ["app-key", "app_key"],
+    ["app type", "app_type"],
+    ["appSetValue", "app_set_value"],
+    ["APP_SELECT_TEXT", "app_select_text"],
+    ["AppPaste", "app_paste"],
+    ["APP_SCROLL", "app_scroll"],
+    ["app-hover-target", "app_hover_target"],
+    ["app secondary action", "app_secondary_action"],
+    ["clipboardRead", "clipboard_read"],
+    ["CLIPBOARD_WRITE", "clipboard_write"],
+    ["KeyPress", "key_press"],
+    ["FULL_CONTROL", "full_control"],
+    ["smart-approve", "smart_approve"],
+    ["approve all", "approve_all"],
+    ["OFF", "off"],
+    ["LOCAL_DESKTOP", "LocalDesktop"],
+    ["BROWSERSURFACE", "BrowserSurface"],
+    ["MOBILEDEVICE", "MobileDevice"],
+    ["remote-desktop", "RemoteDesktop"],
+    ["HOST", "host"],
+    ["BROWSER", "browser"],
+    ["SANDBOX", "sandbox"],
+    ["RemoteGuest", "remote_guest"],
+    ["LEFT", "left"],
+    ["MIDDLE", "middle"],
+    ["RIGHT", "right"],
+    ["UP", "up"],
+    ["DOWN", "down"],
+    ["Logical", "logical"],
+    ["BACKING", "backing"],
+    ["ALWAYS", "always"],
+    ["on escalation", "on-escalation"],
+    ["NEVER", "never"],
+    [" Get Cursor Position ", "get_cursor_position"],
+    ["browser-list-tabs", "browser_list_tabs"],
+    ["local_desktop", "LocalDesktop"],
+    ["onEscalation", "on-escalation"],
+  ] as const) {
+    assert.strictEqual(readComputerUseWord(written), word, written)
+  }
+  for (const word of ["screenshot", "click", "click_with_modifiers", "double_click", "right_click", "mouse_move", "middle_click", "mouse_down", "mouse_up", "type", "key", "key_combo", "key_down", "key_up", "scroll", "drag", "get_cursor_position", "detect_elements", "ocr", "open", "launch", "kill_app", "set_value", "batch", "connect", "close", "navigate", "dom", "get_dom", "clickables", "get_clickables", "execute", "state", "info", "context", "get_context", "wait", "list_tabs", "open_tab", "close_tab", "switch_tab", "list", "focus", "switch", "arrange", "move", "minimize", "maximize", "restore", "get_current_window_id", "get_application_windows", "set_bounds", "get_window_size", "get_window_position", "read", "write", "edit", "append", "delete", "exists", "list_directory", "create_dir", "delete_directory", "directory_exists", "get_file_size", "read_bytes", "write_bytes", "upload", "download", "list_downloads", "clear", "browser_open", "browser_connect", "browser_close", "browser_navigate", "browser_click", "browser_type", "browser_scroll", "browser_screenshot", "browser_dom", "browser_get_dom", "browser_clickables", "browser_get_clickables", "browser_execute", "browser_state", "browser_info", "browser_context", "browser_get_context", "browser_wait", "browser_list_tabs", "browser_open_tab", "browser_close_tab", "browser_switch_tab", "file_read", "file_write", "file_edit", "file_append", "file_delete", "file_exists", "file_list_directory", "file_create_dir", "file_delete_directory", "file_directory_exists", "file_get_file_size", "file_read_bytes", "file_write_bytes", "file_upload", "file_download", "file_list_downloads", "terminal_connect", "terminal_execute", "terminal_read", "terminal_type", "terminal_clear", "terminal_close", "list_windows", "switch_to_window", "arrange_windows", "move_window", "minimize_window", "maximize_window", "restore_window", "close_window", "list_apps", "app_list_apps", "get_app_state", "app_get_state", "app_click", "app_key", "app_type", "app_set_value", "app_select_text", "app_paste", "app_scroll", "app_hover_target", "app_secondary_action", "clipboard_read", "clipboard_write", "key_press", "full_control", "smart_approve", "approve_all", "off", "LocalDesktop", "BrowserSurface", "MobileDevice", "RemoteDesktop", "host", "browser", "sandbox", "remote_guest", "left", "middle", "right", "up", "down", "logical", "backing", "always", "on-escalation", "never", "rainbow", "screenshot2", ""]) {
+    assert.strictEqual(readComputerUseWord(word), word, word)
+  }
+  assert.strictEqual(readComputerUseWord(undefined), "")
+  assert.strictEqual(readComputerUseWord(503), "")
+  assert.strictEqual(readComputerUseWord(null), "")
+
+  assert.deepStrictEqual(
+    readComputerUseParameters({
+      action: "DoubleClick",
+      button: "LEFT",
+      scrollDirection: "Up",
+      direction: "DOWN",
+      coordSource: "Backing",
+      text: "DoubleClick LEFT",
+      key: "LEFT",
+      command: "echo LEFT",
+      path: "/tmp/LEFT",
+      app: "Left",
+      steps: [{ action: "MouseMove", button: "Right", text: "MouseMove" }],
+    }),
+    {
+      action: "double_click",
+      button: "left",
+      scrollDirection: "up",
+      direction: "down",
+      coordSource: "backing",
+      text: "DoubleClick LEFT",
+      key: "LEFT",
+      command: "echo LEFT",
+      path: "/tmp/LEFT",
+      app: "Left",
+      steps: [{ action: "mouse_move", button: "right", text: "MouseMove" }],
+    },
+  )
+
+  assert.strictEqual(classifyCommandRisk("KILL_APP"), "Destructive")
+  assert.strictEqual(classifyCommandRisk("file-delete"), "Destructive")
+  assert.strictEqual(classifyCommandRisk("Screenshot"), "ReadOnly")
+  assert.strictEqual(classifyCommandRisk("browser_list_tabs"), "ReadOnly")
+  assert.strictEqual(classifyCommandRisk("rainbow"), "Mutating")
+  assert.strictEqual(readApprovalMode("SmartApprove"), "smart_approve")
+  assert.strictEqual(readApprovalMode("FULL_CONTROL"), "full_control")
+  assert.strictEqual(readApprovalMode("ApproveAll"), "approve_all")
+  assert.strictEqual(readApprovalMode("OFF"), "off")
+  assert.strictEqual(readApprovalMode("rainbow"), undefined)
+  assert.strictEqual(readApprovalMode(undefined), undefined)
+
+  const service = new ComputerUseService(undefined, {
+    config: { approvalMode: "SmartApprove" as unknown as "smart_approve", brainImagePolicy: "onEscalation" as unknown as "on-escalation" },
+  })
+  assert.strictEqual(service.getApprovalMode(), "smart_approve")
+  assert.strictEqual(service.getConfig().brainImagePolicy, "on-escalation")
+  const cursor = try promise(() => service.executeCommand("GetCursorPosition"))
+  assert.strictEqual(cursor.success, true)
+  const desktop = try promise(() => service.executeDesktopAction({ action: "GET_CURSOR_POSITION" as unknown as "get_cursor_position" }))
+  assert.strictEqual(desktop.success, true)
+  service.setApprovalMode("OFF" as unknown as "off")
+  assert.strictEqual(service.getApprovalMode(), "off")
+  const denied = try promise(() => service.executeCommand("get_cursor_position"))
+  assert.strictEqual(denied.success, false)
+  assert.strictEqual(denied.errorCode, "approval_denied")
+
+  const sessions = new ComputerUseSessionManager()
+  const remote = sessions.create({ target: { kind: "RemoteGuest" as unknown as "remote_guest" } })
+  assert.strictEqual(remote.target.kind, "remote_guest")
+  const host = sessions.create({ target: { kind: "host" } })
+  let seenCommand = ""
+  let seenSurface = ""
+  const outcome = try promise(() =>
+    sessions.execute(
+      host.id,
+      {
+        actionId: "act-words",
+        expectedSequence: host.sequence,
+        command: "SCREENSHOT",
+        callerId: LOCAL_HOST_PRINCIPAL,
+        expectedEpoch: host.generation,
+        surface: "local_desktop" as unknown as "LocalDesktop",
+      },
+      async (_target, action) => {
+        seenCommand = action.command
+        seenSurface = action.surface
+        return { success: true, outcomeStatus: "completed" as const }
+      },
+    ),
+  )
+  assert.strictEqual(outcome.result.success, true)
+  assert.strictEqual(seenCommand, "screenshot")
+  assert.strictEqual(seenSurface, "LocalDesktop")
+})
