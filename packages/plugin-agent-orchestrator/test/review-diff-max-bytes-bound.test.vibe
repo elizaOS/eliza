@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedReviewDiffMaxBytes } from "../src/verification.vibe"
+
+it("a NaN diff size limit reads as the default instead of never flagging an oversize diff", () => {
+  assert.strictEqual(boundedReviewDiffMaxBytes(Number.NaN), 200_000)
+  assert.strictEqual(boundedReviewDiffMaxBytes(undefined), 200_000)
+  assert.strictEqual(boundedReviewDiffMaxBytes(1_000), 1_000)
+  assert.strictEqual(300_000 > boundedReviewDiffMaxBytes(Number.NaN), true)
+})

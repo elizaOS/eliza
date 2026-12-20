@@ -261,6 +261,10 @@ const DIFF_SECRET_PATTERNS: readonly RegExp[] = [
   /(?:(?:csk-|sk-|ghp_|github_pat_)[A-Za-z0-9_-]{24,}|AKIA[0-9A-Z]{16}|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)/u,
 ]
 
+export function boundedReviewDiffMaxBytes(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 200_000 : value
+}
+
 export function reviewDiff(
   changeSet: Pick<WorkspaceChangeSet, "changedFiles" | "diff">,
   maxDiffBytes = 200_000,
@@ -280,9 +284,9 @@ export function reviewDiff(
     }
   }
   const diffBytes = new TextEncoder().encode(changeSet.diff).byteLength
-  const overSize = diffBytes > maxDiffBytes
+  const overSize = diffBytes > boundedReviewDiffMaxBytes(maxDiffBytes)
   if (overSize) {
-    findings.push({ severity: "warning", check: "size", message: `Diff size ${diffBytes} B exceeds limit ${maxDiffBytes} B.` })
+    findings.push({ severity: "warning", check: "size", message: `Diff size ${diffBytes} B exceeds limit ${boundedReviewDiffMaxBytes(maxDiffBytes)} B.` })
   }
   const outcome = evaluateDiffReviewGate(secretCount, criticalCount, overSize)
   const passed = outcome === "GatePass"
