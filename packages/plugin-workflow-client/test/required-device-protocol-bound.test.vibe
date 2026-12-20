@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRequiredDeviceProtocol } from "../src/screen/builder.vibe"
+
+it("a NaN required device protocol reads as the default instead of hiding the operation", () => {
+  assert.strictEqual(boundedRequiredDeviceProtocol(Number.NaN), 1)
+  assert.strictEqual(boundedRequiredDeviceProtocol(undefined), 1)
+  assert.strictEqual(boundedRequiredDeviceProtocol(3), 3)
+  assert.strictEqual(2 >= Math.max(1, boundedRequiredDeviceProtocol(Number.NaN)), true)
+})
