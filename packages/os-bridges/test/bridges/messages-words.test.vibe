@@ -24,54 +24,106 @@ function fakeMessages(reply: Record<string, unknown>) {
 }
 
 it.effect('One reader for the words messages replies carry (spec/os/android/messages.md, "Story: Send only what I reviewed, once")', () => effect {
-  for (const [written, word] of [
-    ["SMS-SEND", "sms-send"],
-    ["sms_send", "sms-send"],
-    ["SmsSend", "sms-send"],
-    ["MMS SEND", "mms-send"],
-    ["smsSendNotAttempted", "sms-send-not-attempted"],
-    ["SMS", "sms"],
-    [" Mms ", "mms"],
-    ["Cancelled", "cancelled"],
-    ["DENIED", "denied"],
-    ["Failed", "failed"],
-    ["UNKNOWN", "unknown"],
-    ["Submitted", "submitted"],
-    ["SENT", "sent"],
-    ["Delivered", "delivered"],
-    ["Received", "received"],
-    ["READ", "read"],
-    ["Pending", "pending"],
-    ["None", "none"],
-    ["COMPLETE", "complete"],
-    ["Success", "success"],
-    ["Incoming", "incoming"],
-    ["OUTGOING", "outgoing"],
-    ["body_too_long", "body-too-long"],
-    ["AddressTooLong", "address-too-long"],
-    ["too many addresses", "too-many-addresses"],
-    ["ADDRESS-UNAVAILABLE", "address-unavailable"],
-    ["text_as_attachment", "text-as-attachment"],
-    ["TooManyParts", "too-many-parts"],
-    ["Queued", "queued"],
-    ["not_found", "not-found"],
-    ["NotFound", "not-found"],
-    ["STALE", "stale"],
-    ["not settled", "not-settled"],
-    ["Found", "found"],
-    ["EMPTY", "empty"],
-    ["sender_unavailable", "sender-unavailable"],
-    ["SenderUnavailable", "sender-unavailable"],
-    ["handed_off", "handed-off"],
-    ["HandedOff", "handed-off"],
-    ["Unavailable", "unavailable"],
-    ["BUSY", "busy"],
-    ["Closed", "closed"],
-  ] as const) {
-    assert.strictEqual(readMessagesWord(written), word, written)
-  }
-  for (const word of ["sms-send", "mms-send", "cancelled", "submitted", "not-found", "sender-unavailable", "handed-off", "done", "error", "inbox", "outbox", "opened", "missing", "message", "thread", "__proto__", "constructor", ""]) {
+  for (const word of [
+    "sms-send",
+    "mms-send",
+    "sms-send-not-attempted",
+    "sms",
+    "mms",
+    "cancelled",
+    "denied",
+    "failed",
+    "unknown",
+    "submitted",
+    "sent",
+    "delivered",
+    "received",
+    "read",
+    "pending",
+    "none",
+    "complete",
+    "success",
+    "incoming",
+    "outgoing",
+    "body-too-long",
+    "address-too-long",
+    "too-many-addresses",
+    "address-unavailable",
+    "text-as-attachment",
+    "too-many-parts",
+    "queued",
+    "not-found",
+    "stale",
+    "not-settled",
+    "found",
+    "empty",
+    "sender-unavailable",
+    "handed-off",
+    "unavailable",
+    "busy",
+    "closed",
+  ]) {
     assert.strictEqual(readMessagesWord(word), word, word)
+  }
+  for (const written of [
+    "SMS-SEND",
+    "sms_send",
+    "SmsSend",
+    "MMS SEND",
+    "smsSendNotAttempted",
+    "SMS",
+    " Mms ",
+    "Cancelled",
+    "DENIED",
+    "Failed",
+    "UNKNOWN",
+    "Submitted",
+    "SENT",
+    "Delivered",
+    "Received",
+    "READ",
+    "Pending",
+    "None",
+    "COMPLETE",
+    "Success",
+    "Incoming",
+    "OUTGOING",
+    "body_too_long",
+    "AddressTooLong",
+    "too many addresses",
+    "ADDRESS-UNAVAILABLE",
+    "text_as_attachment",
+    "TooManyParts",
+    "Queued",
+    "not_found",
+    "NOT_FOUND",
+    "NotFound",
+    "STALE",
+    "not settled",
+    "Found",
+    "EMPTY",
+    "sender_unavailable",
+    "sender unavailable",
+    "SenderUnavailable",
+    "handed_off",
+    "HandedOff",
+    "Unavailable",
+    "BUSY",
+    "Closed",
+    " submitted ",
+    "done",
+    "error",
+    "inbox",
+    "outbox",
+    "opened",
+    "missing",
+    "message",
+    "thread",
+    "__proto__",
+    "constructor",
+    "",
+  ]) {
+    assert.strictEqual(readMessagesWord(written), written, written)
   }
   assert.strictEqual(readMessagesWord(undefined), "")
   assert.strictEqual(readMessagesWord(503), "")
@@ -79,33 +131,54 @@ it.effect('One reader for the words messages replies carry (spec/os/android/mess
 
   const raw = {
     messages: [
-      { id: "sms:11", kind: "SMS", direction: "Incoming", status: "Received", deliveryReport: null, body: "Submitted", snippet: "Queued" },
+      { id: "sms:11", kind: "sms", direction: "incoming", status: "received", deliveryReport: null, body: "Submitted", snippet: "Queued" },
       { id: "mms:12", kind: "MMS", incomplete: true, reason: "too_many_parts" },
     ],
-    receipts: [{ kind: "SmsSend", status: "Submitted", parts: [{ sent: "Unknown", delivery: "UNKNOWN" }] }],
+    receipts: [{ kind: "sms-send", status: "Submitted", parts: [{ sent: "unknown", delivery: "UNKNOWN" }] }],
     next: "2000:sms:11",
   }
   assert.deepStrictEqual(readMessagesReply(raw), {
     messages: [
       { id: "sms:11", kind: "sms", direction: "incoming", status: "received", deliveryReport: null, body: "Submitted", snippet: "Queued" },
-      { id: "mms:12", kind: "mms", incomplete: true, reason: "too-many-parts" },
+      { id: "mms:12", kind: "MMS", incomplete: true, reason: "too_many_parts" },
     ],
-    receipts: [{ kind: "sms-send", status: "submitted", parts: [{ sent: "unknown", delivery: "unknown" }] }],
+    receipts: [{ kind: "sms-send", status: "Submitted", parts: [{ sent: "unknown", delivery: "UNKNOWN" }] }],
     next: "2000:sms:11",
   })
-  assert.strictEqual(raw.messages[0]?.kind, "SMS")
+  assert.strictEqual(raw.messages[0]?.kind, "sms")
   assert.deepStrictEqual(readMessagesReply({ status: "missing", body: "Found" }), { status: "missing", body: "Found" })
   assert.strictEqual(readMessagesReply(null), null)
   assert.strictEqual(readMessagesReply("submitted"), "submitted")
   const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"status":"Submitted"}') as Record<string, unknown>
   const protoRead = readMessagesReply(protoRaw) as Record<string, unknown>
-  assert.strictEqual(protoRead.status, "submitted")
+  assert.strictEqual(protoRead.status, "Submitted")
   assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
   assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
 
   const review = { recipients: ["+15550100101"], body: "hello", subscriptionId: 1 } as unknown as DirectSmsReview
   const bindingHash = try promise(() => smsBindingHash(review))
   const client = fakeMessages({
+    latest: { status: "sender-unavailable" },
+    compose: { status: "handed-off", target: "sms", handler: null, message: "Opened" },
+    send: {
+      kind: "sms-send",
+      operationId: "op-1",
+      subscriptionId: 1,
+      bindingHash,
+      status: "submitted",
+      parts: [{ index: 0, recipientIndex: 0, partIndex: 0, sent: "unknown", delivery: "unknown" }],
+      createdAt: 1700000000000,
+    },
+    deleteThread: { status: "not-found", thread: { threadId: "thread:1", through: 1000 } },
+  })
+  const sender = try promise(() => client.latestIncomingSender())
+  const handoff = try promise(() => client.composeSms({ recipients: ["+15550100101"], body: "hello", subscriptionId: null } as unknown as SmsReview))
+  const sent = try promise(() => client.smsSendResult(review, "op-1" as OperationId))
+  const deleted = try promise(() => client.deleteThread({ threadId: "thread:1" as ThreadId, through: 1000 }))
+
+  const exact = fakeMessages({ latest: { status: "empty" } })
+  const exactSender = try promise(() => exact.latestIncomingSender())
+  const respelled = fakeMessages({
     latest: { status: "Sender_Unavailable" },
     compose: { status: "HandedOff", target: "SMS", handler: null, message: "Opened" },
     send: {
@@ -119,13 +192,10 @@ it.effect('One reader for the words messages replies carry (spec/os/android/mess
     },
     deleteThread: { status: "NotFound", thread: { threadId: "thread:1", through: 1000 } },
   })
-  const sender = try promise(() => client.latestIncomingSender())
-  const handoff = try promise(() => client.composeSms({ recipients: ["+15550100101"], body: "hello", subscriptionId: null } as unknown as SmsReview))
-  const sent = try promise(() => client.smsSendResult(review, "op-1" as OperationId))
-  const deleted = try promise(() => client.deleteThread({ threadId: "thread:1" as ThreadId, through: 1000 }))
-
-  const exact = fakeMessages({ latest: { status: "empty" } })
-  const exactSender = try promise(() => exact.latestIncomingSender())
+  const respelledSender = try promise(() => respelled.latestIncomingSender().then(() => "read", () => "refused"))
+  const respelledHandoff = try promise(() => respelled.composeSms({ recipients: ["+15550100101"], body: "hello", subscriptionId: null } as unknown as SmsReview).then(() => "read", () => "refused"))
+  const respelledSent = try promise(() => respelled.smsSendResult(review, "op-1" as OperationId).then(() => "read", () => "refused"))
+  const respelledDeleted = try promise(() => respelled.deleteThread({ threadId: "thread:1" as ThreadId, through: 1000 }).then(() => "read", () => "refused"))
   const unknown = fakeMessages({ latest: { status: "missing" }, compose: { status: "opened", target: "sms", handler: null, message: "Opened" } })
   const unknownSender = try promise(() => unknown.latestIncomingSender().then(() => "read", () => "refused"))
   const unknownHandoff = try promise(() => unknown.composeSms({ recipients: ["+15550100101"], body: "hello", subscriptionId: null } as unknown as SmsReview).then(() => "read", () => "refused"))
@@ -138,6 +208,10 @@ it.effect('One reader for the words messages replies carry (spec/os/android/mess
     assert.strictEqual(sent.parts[0]?.sent, "unknown")
     assert.strictEqual(deleted.status, "not-found")
     assert.deepStrictEqual(exactSender, { status: "empty" })
+    assert.strictEqual(respelledSender, "refused")
+    assert.strictEqual(respelledHandoff, "refused")
+    assert.strictEqual(respelledSent, "refused")
+    assert.strictEqual(respelledDeleted, "refused")
     assert.strictEqual(unknownSender, "refused")
     assert.strictEqual(unknownHandoff, "refused")
   })

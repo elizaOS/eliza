@@ -1,20 +1,9 @@
 // spec/os/android/messages.md, "Story: Send only what I reviewed, once"; spec/os/android/messages.md, "A message's status is supported by the evidence of every part, and an interrupted send reads unknown"
 
-// One shared reader for every word a messages reply carries: the send and
-// message statuses, part states, directions, delivery reports, incomplete
-// and not-attempted reasons, delete and sender-lookup statuses, handoff
-// status and target, and the reply kinds. A respelling of one of those
-// words ("Submitted", "NOT_FOUND", "sender unavailable", "HandedOff") names
-// the same word the reply parsers accept, so it is read back to the
-// canonical literal before parsing instead of failing the exact match and
-// dropping the whole reply as malformed.
 const messagesWords: ReadonlyMap<string, string> = new Map([
-  ["sms_send", "sms-send"],
-  ["smssend", "sms-send"],
-  ["mms_send", "mms-send"],
-  ["mmssend", "mms-send"],
-  ["sms_send_not_attempted", "sms-send-not-attempted"],
-  ["smssendnotattempted", "sms-send-not-attempted"],
+  ["sms-send", "sms-send"],
+  ["mms-send", "mms-send"],
+  ["sms-send-not-attempted", "sms-send-not-attempted"],
   ["sms", "sms"],
   ["mms", "mms"],
   ["cancelled", "cancelled"],
@@ -32,60 +21,30 @@ const messagesWords: ReadonlyMap<string, string> = new Map([
   ["success", "success"],
   ["incoming", "incoming"],
   ["outgoing", "outgoing"],
-  ["body_too_long", "body-too-long"],
-  ["bodytoolong", "body-too-long"],
-  ["address_too_long", "address-too-long"],
-  ["addresstoolong", "address-too-long"],
-  ["too_many_addresses", "too-many-addresses"],
-  ["toomanyaddresses", "too-many-addresses"],
-  ["address_unavailable", "address-unavailable"],
-  ["addressunavailable", "address-unavailable"],
-  ["text_as_attachment", "text-as-attachment"],
-  ["textasattachment", "text-as-attachment"],
-  ["too_many_parts", "too-many-parts"],
-  ["toomanyparts", "too-many-parts"],
+  ["body-too-long", "body-too-long"],
+  ["address-too-long", "address-too-long"],
+  ["too-many-addresses", "too-many-addresses"],
+  ["address-unavailable", "address-unavailable"],
+  ["text-as-attachment", "text-as-attachment"],
+  ["too-many-parts", "too-many-parts"],
   ["queued", "queued"],
-  ["not_found", "not-found"],
-  ["notfound", "not-found"],
+  ["not-found", "not-found"],
   ["stale", "stale"],
-  ["not_settled", "not-settled"],
-  ["notsettled", "not-settled"],
+  ["not-settled", "not-settled"],
   ["found", "found"],
   ["empty", "empty"],
-  ["sender_unavailable", "sender-unavailable"],
-  ["senderunavailable", "sender-unavailable"],
-  ["handed_off", "handed-off"],
-  ["handedoff", "handed-off"],
+  ["sender-unavailable", "sender-unavailable"],
+  ["handed-off", "handed-off"],
   ["unavailable", "unavailable"],
   ["busy", "busy"],
   ["closed", "closed"],
 ])
 
-function trimmedMessagesWord(value: unknown): string {
-  if (typeof value !== "string") return ""
-  return value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
-}
-
-function foldedMessagesWord(trimmed: string): string {
-  return trimmed
-    .replace(/([a-z])([A-Z])/gu, "$1_$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
-    .toLowerCase()
-    .replace(/[\s\-./]+/gu, "_")
-    .replace(/_+/gu, "_")
-    .replace(/^_+|_+$/gu, "")
-}
-
 export function readMessagesWord(value: unknown): string {
-  const trimmed = trimmedMessagesWord(value)
-  const folded = foldedMessagesWord(trimmed)
-  return messagesWords.get(folded) ?? messagesWords.get(folded.replace(/_/gu, "")) ?? trimmed
+  if (typeof value !== "string") return ""
+  return messagesWords.get(value) ?? value
 }
 
-// Only the fields that carry one of those words are read; message bodies,
-// snippets, addresses, identifiers and cursors are never rewritten, and an
-// unknown word is returned trimmed-exact so it still fails parsing exactly
-// as before. No synonyms: "done", "error", "inbox" and "outbox" stay unknown.
 const messagesWordFields: ReadonlySet<string> = new Set([
   "kind",
   "status",
