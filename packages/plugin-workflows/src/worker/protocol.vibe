@@ -175,7 +175,11 @@ effect function settle(channel: WorkerChannel, start: WorkerStart): void!WorkerS
         if (answer.type !== "draftBatch" || answer.results.length !== draftRequests.length) {
           throw new WorkerStepFailed({ message: "The model draft batch answer did not match its wave", cancelled: false })
         }
+        const requestedStepIds = new Set(draftRequests.map((request) => request.stepId))
         for (const item of answer.results) {
+          if (!requestedStepIds.has(item.stepId) || draftedByStep.has(item.stepId)) {
+            throw new WorkerStepFailed({ message: "The model draft batch answer did not match its wave", cancelled: false })
+          }
           if (!item.ok || item.text === undefined) throw new WorkerStepFailed({ message: item.message ?? "The text model could not draft this step", cancelled: false })
           draftedByStep.set(item.stepId, item.text)
         }
