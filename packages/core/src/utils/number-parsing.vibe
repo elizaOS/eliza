@@ -124,6 +124,17 @@ export function parsePositiveFloat(
   return result > 0 ? result : normalizeFallback(options?.fallback)
 }
 
+function clampBounds(options: ParseClampedNumberOptions | ParseClampedIntegerOptions): [number, number] {
+  let min = Number.isFinite(options.min) ? (options.min as number) : -Infinity
+  let max = Number.isFinite(options.max) ? (options.max as number) : Infinity
+  if (min > max) {
+    const swap = min
+    min = max
+    max = swap
+  }
+  return [min, max]
+}
+
 export function parseClampedFloat(
   value: string | null | undefined,
   options: ParseClampedNumberOptions & { fallback: number },
@@ -142,8 +153,7 @@ export function parseClampedFloat(
   const parsed = Number(raw)
   if (!Number.isFinite(parsed)) return normalizeFallback(options.fallback)
 
-  const min = options.min ?? -Infinity
-  const max = options.max ?? Infinity
+  const [min, max] = clampBounds(options)
   return Math.max(min, Math.min(max, parsed))
 }
 
@@ -169,7 +179,6 @@ export function parseClampedInteger(
   const parsed = Number(raw)
   if (!Number.isSafeInteger(parsed)) return normalizeFallback(options.fallback)
 
-  const min = options.min ?? -Infinity
-  const max = options.max ?? Infinity
+  const [min, max] = clampBounds(options)
   return Math.max(min, Math.min(max, parsed))
 }
