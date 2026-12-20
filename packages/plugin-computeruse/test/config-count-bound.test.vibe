@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedComputerUseCount } from "../src/service.vibe"
+
+it("NaN computer-use config counts fall back to their defaults", () => {
+  assert.strictEqual(boundedComputerUseCount(Number.NaN, 24), 24)
+  assert.strictEqual(boundedComputerUseCount(Number.POSITIVE_INFINITY, 24), 24)
+  assert.strictEqual(boundedComputerUseCount(0, 2), 2)
+  assert.strictEqual(boundedComputerUseCount(undefined, 10_000), 10_000)
+  assert.strictEqual(boundedComputerUseCount(12, 24), 12)
+})
