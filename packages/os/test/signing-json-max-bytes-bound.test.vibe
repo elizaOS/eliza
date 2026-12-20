@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSigningJsonMaxBytes } from "../src/image/signing-keys.vibe"
+
+it("a NaN signing JSON byte cap reads as the default instead of throwing in the artifact bound", () => {
+  assert.strictEqual(boundedSigningJsonMaxBytes(Number.NaN), 2 * 1024 * 1024)
+  assert.strictEqual(boundedSigningJsonMaxBytes(undefined), 2 * 1024 * 1024)
+  assert.strictEqual(boundedSigningJsonMaxBytes(1024), 1024)
+})
