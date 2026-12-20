@@ -12,6 +12,8 @@ describe("readStoryMarkup directory spelling", () => {
     const markup = readStoryMarkup(root, ["src"]);
     expect(markup.bindings.map((binding) => binding.file)).toEqual(["src/index.html"]);
     expect(readStoryMarkup(root, ["src", "src/"]).bindings).toHaveLength(1);
+    expect(readStoryMarkup(root, ["src/", "src//"]).bindings).toHaveLength(1);
+    expect(readStoryMarkup(root, ["src//"]).bindings.map((binding) => binding.file)).toEqual(["src/index.html"]);
     expect(readStoryMarkup(root, ["src\\"]).bindings.map((binding) => binding.file)).toEqual(["src/index.html"]);
   });
 });
