@@ -28,11 +28,30 @@ export const DEFAULT_INBOX_TRIAGE_CONFIG: InboxTriageConfig = {
   retentionDays: 30,
 }
 
+function cloneConfig(config: InboxTriageConfig): InboxTriageConfig {
+  return {
+    ...config,
+    channels: [...config.channels],
+    prioritySenders: [...config.prioritySenders],
+    priorityChannels: [...config.priorityChannels],
+    autoReply: {
+      ...config.autoReply,
+      senderWhitelist: [...config.autoReply.senderWhitelist],
+      channelWhitelist: [...config.autoReply.channelWhitelist],
+    },
+    triageRules: {
+      alwaysUrgent: [...config.triageRules.alwaysUrgent],
+      alwaysIgnore: [...config.triageRules.alwaysIgnore],
+      alwaysNotify: [...config.triageRules.alwaysNotify],
+    },
+  }
+}
+
 function deepMergeConfig(
   defaults: InboxTriageConfig,
   overrides: Partial<InboxTriageConfig>,
 ): InboxTriageConfig {
-  return {
+  return cloneConfig({
     ...defaults,
     ...overrides,
     autoReply: {
@@ -43,7 +62,7 @@ function deepMergeConfig(
       ...defaults.triageRules,
       ...(overrides.triageRules ?? {}),
     },
-  }
+  })
 }
 
 export function loadInboxTriageConfig(
@@ -59,8 +78,8 @@ export function loadInboxTriageConfig(
         return deepMergeConfig(DEFAULT_INBOX_TRIAGE_CONFIG, parsed)
       }
     } catch {
-      return { ...DEFAULT_INBOX_TRIAGE_CONFIG }
+      return cloneConfig(DEFAULT_INBOX_TRIAGE_CONFIG)
     }
   }
-  return { ...DEFAULT_INBOX_TRIAGE_CONFIG }
+  return cloneConfig(DEFAULT_INBOX_TRIAGE_CONFIG)
 }
