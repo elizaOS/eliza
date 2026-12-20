@@ -73,7 +73,8 @@ effect function resolveDeviceFence(
   writable: boolean,
 ): DeviceRootFence!! {
   const state = tryPromise(() => device.storageState()) catch () => undefined
-  const openedRoot = state !== undefined && readFilesWord(state.status) === "ready" && readFilesWord(state.access) === "granted"
+  // Access decision: exact literals only. A respelled state/access word must not open the device-root fence.
+  const openedRoot = state !== undefined && state.status === "ready" && state.access === "granted"
   return {
     openedRoot,
     withinRoot,

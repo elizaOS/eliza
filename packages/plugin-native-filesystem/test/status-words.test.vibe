@@ -9,7 +9,7 @@ import {
   type ElizaFilesPlugin,
 } from "../src/index.vibe"
 
-it.effect('One reader for the status and access words device-file replies carry (spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted")', effect () => {
+it.effect('One reader for the status words device-file replies carry (spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted")', effect () => {
   for (const [written, word] of [
     ["Ready", "ready"],
     ["READY", "ready"],
@@ -27,12 +27,10 @@ it.effect('One reader for the status and access words device-file replies carry 
     ["Superseded", "superseded"],
     ["UNCHANGED", "unchanged"],
     ["Selected", "selected"],
-    ["Granted", "granted"],
-    [" granted ", "granted"],
   ] as const) {
     assert.strictEqual(readFilesWord(written), word, written)
   }
-  for (const word of ["ready", "missing", "denied", "invalid", "unavailable", "unsupported", "failed", "changed", "exists", "confirmation-required", "superseded", "unchanged", "selected", "granted", "confirmation", "required", "grant", "select", "sideways", "__proto__", "constructor", ""]) {
+  for (const word of ["ready", "missing", "denied", "invalid", "unavailable", "unsupported", "failed", "changed", "exists", "confirmation-required", "superseded", "unchanged", "selected", "granted", "Granted", "GRANTED", "confirmation", "required", "grant", "select", "sideways", "__proto__", "constructor", ""]) {
     assert.strictEqual(readFilesWord(word), word, word)
   }
   assert.strictEqual(readFilesWord(undefined), "")
@@ -41,7 +39,7 @@ it.effect('One reader for the status and access words device-file replies carry 
 
   const entry = { path: "/Documents/notes.txt", name: "notes.txt", directory: false, mimeType: "text/plain", size: 42, modified: 1700000000000 }
   const device = (overrides: Record<string, unknown>) => ({
-    storageState: async () => ({ status: "Ready", access: "Granted", volumes: [] }),
+    storageState: async () => ({ status: "ready", access: "granted", volumes: [] }),
     storageList: async () => ({ status: "READY", entries: [entry], truncated: false }),
     storageSelect: async () => ({ status: "Selected", action: "files", selectionId: "sel-1", name: "notes.txt", mimeType: "text/plain", canRename: true }),
     storageCreateFolder: async () => ({ status: "ConfirmationRequired" }),
@@ -60,7 +58,13 @@ it.effect('One reader for the status and access words device-file replies carry 
     storageList: async () => ({ status: "DENIED" }),
   }))
   const unknownAccess = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device({
-    storageState: async () => ({ status: "Ready", access: "sideways", volumes: [] }),
+    storageState: async () => ({ status: "ready", access: "sideways", volumes: [] }),
+  }))
+  const respelledAccess = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device({
+    storageState: async () => ({ status: "ready", access: "Granted", volumes: [] }),
+  }))
+  const respelledState = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents" }, device({
+    storageState: async () => ({ status: "Ready", access: "granted", volumes: [] }),
   }))
 
   try Effect.try(() => {
@@ -75,5 +79,9 @@ it.effect('One reader for the status and access words device-file replies carry 
     assert.strictEqual(deniedList.entries.length, 0)
     assert.strictEqual(unknownAccess.outcome, "FileDenied")
     assert.strictEqual(unknownAccess.entries.length, 0)
+    assert.strictEqual(respelledAccess.outcome, "FileDenied")
+    assert.strictEqual(respelledAccess.entries.length, 0)
+    assert.strictEqual(respelledState.outcome, "FileDenied")
+    assert.strictEqual(respelledState.entries.length, 0)
   })
 })

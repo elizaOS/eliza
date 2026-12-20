@@ -15,7 +15,6 @@ const filesWords: ReadonlyMap<string, string> = new Map([
   ["superseded", "superseded"],
   ["unchanged", "unchanged"],
   ["selected", "selected"],
-  ["granted", "granted"],
 ])
 
 export function readFilesWord(value: unknown): string {
