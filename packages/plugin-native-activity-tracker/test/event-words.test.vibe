@@ -4,69 +4,56 @@ import { test } from "vitest"
 import {
   activityCollectorMachine,
   parseCollectorLine,
-  readActivityWord,
-  readCollectorLine,
   startActivityCollector,
   stopActivityCollector,
 } from "../src/index.vibe"
 
 const it = makeMethods(test)
 
-it.effect('One reader for the event words collector lines carry (spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation")', effect () => {
-  for (const [written, word] of [
-    ["Activate", "activate"],
-    ["ACTIVATE", "activate"],
-    ["Deactivate", "deactivate"],
-    ["DEACTIVATE", "deactivate"],
-    ["HID_IDLE", "hid_idle"],
-    ["HidIdle", "hid_idle"],
-    ["hid-idle", "hid_idle"],
-    [" hid idle ", "hid_idle"],
-    ["hididle", "hid_idle"],
-  ] as const) {
-    assert.strictEqual(readActivityWord(written), word, written)
-  }
-  for (const word of ["activate", "deactivate", "hid_idle", "focus", "blur", "idle", "sleep", "__proto__", "constructor", ""]) {
-    assert.strictEqual(readActivityWord(word), word, word)
-  }
-  assert.strictEqual(readActivityWord(undefined), "")
-  assert.strictEqual(readActivityWord(503), "")
-  assert.strictEqual(readActivityWord(null), "")
-
-  // Only a single plain event field naming a known event is rewritten;
-  // unknown, duplicated-field and non-JSON lines pass through untouched.
-  assert.strictEqual(
-    readCollectorLine('{"ts":1,"event":"Activate","bundleId":"a","appName":"A"}'),
-    '{"ts":1,"event":"activate","bundleId":"a","appName":"A"}',
-  )
-  for (const line of [
-    '{"ts":1,"event":"focus","bundleId":"a","appName":"A"}',
-    '{"ts":1,"event":"Activate","event":"activate","bundleId":"a","appName":"A"}',
-    "not-json-at-all",
-  ]) {
-    assert.strictEqual(readCollectorLine(line), line, line)
-  }
-
+it.effect('Collector lines carry exact event literals only (spec/nativeActivityTracker/index.md, "Only a valid line from the current collector is an observation")', effect () => {
   provide activityCollectorMachine() {
     const gen = try startActivityCollector("MacCollector", true)
-    const respelledFocus = try parseCollectorLine('{"ts":1714000000000,"event":"Activate","bundleId":"com.apple.Safari","appName":"Safari"}', gen.generation)
-    const respelledIdle = try parseCollectorLine('{"ts":1714000020000,"event":"HID-IDLE","idleSeconds":2}', gen.generation)
-    const unknown = try parseCollectorLine('{"ts":1714000000000,"event":"focus","bundleId":"a","appName":"A"}', gen.generation)
-    const staleGen = try parseCollectorLine('{"ts":1714000000000,"event":"Activate","bundleId":"a","appName":"A"}', gen.generation + 1)
+    const activate = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', gen.generation)
+    const deactivate = try parseCollectorLine('{"ts":1714000010000,"event":"deactivate","bundleId":"","appName":""}', gen.generation)
+    const idle = try parseCollectorLine('{"ts":1714000020000,"event":"hid_idle","idleSeconds":2}', gen.generation)
+    // The native collector emits the exact literals above; no producer
+    // respells them, so respellings are malformed lines, not observations.
+    const respelled = []
+    for (const line of [
+      '{"ts":1714000000000,"event":"Activate","bundleId":"a","appName":"A"}',
+      '{"ts":1714000000000,"event":"DEACTIVATE","bundleId":"a","appName":"A"}',
+      '{"ts":1714000020000,"event":"HID_IDLE","idleSeconds":2}',
+      '{"ts":1714000020000,"event":"HidIdle","idleSeconds":2}',
+      '{"ts":1714000020000,"event":"hid-idle","idleSeconds":2}',
+      '{"ts":1714000020000,"event":" hid idle ","idleSeconds":2}',
+      '{"ts":1714000020000,"event":"hididle","idleSeconds":2}',
+      '{"ts":1714000000000,"event":"focus","bundleId":"a","appName":"A"}',
+    ]) {
+      respelled.push(try parseCollectorLine(line, gen.generation))
+    }
+    const staleGen = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"a","appName":"A"}', gen.generation + 1)
     try stopActivityCollector()
     try Effect.try(() => {
-      assert.deepStrictEqual(Option.getOrUndefined(respelledFocus), {
+      assert.deepStrictEqual(Option.getOrUndefined(activate), {
         ts: 1714000000000,
         event: "activate",
         bundleId: "com.apple.Safari",
         appName: "Safari",
       })
-      assert.deepStrictEqual(Option.getOrUndefined(respelledIdle), {
+      assert.deepStrictEqual(Option.getOrUndefined(deactivate), {
+        ts: 1714000010000,
+        event: "deactivate",
+        bundleId: "",
+        appName: "",
+      })
+      assert.deepStrictEqual(Option.getOrUndefined(idle), {
         ts: 1714000020000,
         event: "hid_idle",
         idleSeconds: 2,
       })
-      assert.strictEqual(Option.isNone(unknown), true)
+      for (const line of respelled) {
+        assert.strictEqual(Option.isNone(line), true)
+      }
       assert.strictEqual(Option.isNone(staleGen), true)
     })
   }
