@@ -22,7 +22,7 @@ export function boundedComputerUseDefaultLeaseTtlMs(value: number | undefined): 
 }
 
 export function boundedComputerUseMaxEvents(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 200
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 200
 }
 
 export function boundedComputerUseLeaseTtlMs(value: number | undefined, fallback: number): number {

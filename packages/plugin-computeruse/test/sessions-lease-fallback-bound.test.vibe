@@ -6,6 +6,8 @@ it("NaN session lease bounds fall back to the defaults", () => {
   assert.strictEqual(boundedComputerUseDefaultLeaseTtlMs(60_000), 60_000)
   assert.strictEqual(boundedComputerUseMaxEvents(Number.NaN), 200)
   assert.strictEqual(boundedComputerUseMaxEvents(50), 50)
+  assert.strictEqual(boundedComputerUseMaxEvents(-5), 0)
+  assert.strictEqual(boundedComputerUseMaxEvents(2.5), 2)
   assert.strictEqual(boundedComputerUseLeaseTtlMs(Number.NaN, 300_000), 300_000)
   assert.strictEqual(boundedComputerUseLeaseTtlMs(0, 300_000), 5_000)
   assert.strictEqual(boundedComputerUseLeaseTtlMs(99_999_999, 300_000), 3_600_000)
