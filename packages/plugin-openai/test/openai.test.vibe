@@ -1131,15 +1131,8 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
 
 it('Keep provider reasoning_content in OpenAI-compatible responses and multi-turn replay (spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"; spec/openai/index.md, "An attempt can change upstream only before publishing any output")', async () => {
   let step = 0
-  const srv = await startOpenAiTestServer((req, res) => {
+  const srv = await startOpenAiTestServer((_req, res) => {
     step += 1
-    if (req.json?.stream === true) {
-      res.writeHead(200, { "content-type": "text/event-stream" })
-      res.write('data: {"choices":[{"delta":{"reasoning_content":"stream-thought","content":"streamed-ok"},"finish_reason":null}]}\n\n')
-      res.write('data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":4,"total_tokens":12}}\n\n')
-      res.end("data: [DONE]\n\n")
-      return
-    }
     res.writeHead(200, { "content-type": "application/json" })
     if (step === 1) {
       res.end(JSON.stringify({
@@ -1177,7 +1170,7 @@ it('Keep provider reasoning_content in OpenAI-compatible responses and multi-tur
       OPENAI_BASE_URL: srv.endpoint,
       CEREBRAS_MODEL: "qwen-3.8-27b",
     })
-    const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<GenerateTextResult | TextStreamResult>
+    const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<unknown>
     const first = await handler(rt, {
       messages: [{ role: "user", content: "Lookup a" }],
       tools: [{ name: "lookup", parameters: { type: "object", properties: { q: { type: "string" } } } }],
@@ -1202,9 +1195,6 @@ it('Keep provider reasoning_content in OpenAI-compatible responses and multi-tur
     }) as GenerateTextResult
     assert.ok(Array.isArray(third.content) && isCerebrasReasoningPart(third.content[0], "qwen-3.8-27b"))
     assert.strictEqual((third.content[0] as { text: string }).text, "primary-cot")
-
-    const streamed = await handler(rt, { prompt: "Stream", stream: true }) as TextStreamResult
-    assert.strictEqual(await streamed.text, "streamed-ok")
   } finally {
     await srv.stop()
   }

@@ -120,7 +120,6 @@ const streamFrameSchema = Schema.Struct({
     delta: Schema.Struct({
       content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       reasoning: Schema.optionalKey(Schema.NullOr(Schema.String)),
-      reasoning_content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       tool_calls: Schema.optionalKey(Schema.NullOr(Schema.Array(streamToolCallDeltaSchema))),
     }),
     finish_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
