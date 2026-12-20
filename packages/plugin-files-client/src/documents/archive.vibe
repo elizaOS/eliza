@@ -69,9 +69,19 @@ export interface SelectedMedia {
   readonly bytes: Uint8Array<ArrayBuffer>
 }
 
+const mimeExtensions: Readonly<Record<string, readonly string[]>> = {
+  "image/jpeg": [".jpg", ".jpeg"], "image/png": [".png"], "image/webp": [".webp"], "image/gif": [".gif"],
+  "image/avif": [".avif"], "image/heic": [".heic"], "image/heif": [".heif"], "image/svg+xml": [".svg"],
+  "image/tiff": [".tif", ".tiff"], "image/bmp": [".bmp"], "image/x-icon": [".ico"],
+  "video/mp4": [".mp4"], "video/quicktime": [".mov"], "video/webm": [".webm"], "video/x-m4v": [".m4v"],
+  "video/x-matroska": [".mkv"], "video/mpeg": [".mpg", ".mpeg"], "video/3gpp": [".3gp"],
+}
+
 const extension = (media: SelectedMedia) => {
   const dot = media.name.lastIndexOf(".")
-  return dot > 0 && /^\.[A-Za-z0-9]{1,8}$/.test(media.name.slice(dot)) ? media.name.slice(dot).toLowerCase() : ""
+  const named = dot > 0 && /^\.[A-Za-z0-9]{1,8}$/.test(media.name.slice(dot)) ? media.name.slice(dot).toLowerCase() : ""
+  const known = mimeExtensions[media.mimeType.split(";")[0]?.trim().toLowerCase() ?? ""]
+  return known === undefined || known.includes(named) ? named : known[0] ?? named
 }
 
 export effect function mediaArchive(selection: readonly SelectedMedia[]): Blob!ArchiveRefused {
