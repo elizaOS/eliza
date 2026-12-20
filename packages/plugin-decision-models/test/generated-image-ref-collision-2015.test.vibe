@@ -1,0 +1,51 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "@elizaos/core"
+import { createTypeSafeJevAdapter } from "../src/index.vibe"
+import { makeCapture } from node
+
+module node {
+  export function makeCapture(): {
+    readonly bodies: Record<string, unknown>[]
+    readonly fetchFn: typeof fetch
+  } {
+    const bodies: Record<string, unknown>[] = []
+    const fetchFn: typeof fetch = async (_input, init) => {
+      bodies.push(JSON.parse(typeof init?.body === "string" ? init.body : "{}") as Record<string, unknown>)
+      return new Response(
+        JSON.stringify({ model: "jev-2", answers: { q1: { type: "noul", noul: 0.9 } } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    }
+    return { bodies, fetchFn }
+  }
+}
+
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+
+it.live("generates no Jev image reference a caller already named", () => effect {
+  const { bodies, fetchFn } = makeCapture()
+  const adapter = createTypeSafeJevAdapter({ apiKey: "ts-key", allowBetaImages: true, fetchFn })
+
+  // The caller's only explicit ref is the name the adapter would generate
+  // for the unreferenced first image; that is not a duplicate.
+  try Effect.tryPromise({
+    try: () =>
+      adapter.decide({
+        state: { note: "Compare both shots." },
+        questions: { q1: { type: "noul", instructions: "Are both shots clear?" } },
+        images: [
+          { mediaType: "image/png", data: PNG_BYTES },
+          { mediaType: "image/png", data: PNG_BYTES, refId: "eliza-decision-img-0" },
+        ],
+      }),
+    catch: (cause) => new Foreign({ cause }),
+  })
+
+  assert.strictEqual(bodies.length, 1)
+  const assets = bodies[0]!.assets as Record<string, { format: string }>
+  assert.strictEqual(assets["eliza-decision-img-0"]?.format, "png")
+  assert.strictEqual(assets["eliza-decision-img-0-2"]?.format, "png")
+  const sentState = bodies[0]!.state as Record<string, unknown>
+  assert.deepStrictEqual(sentState._decision_images, ["eliza-decision-img-0-2", "eliza-decision-img-0"])
+})
