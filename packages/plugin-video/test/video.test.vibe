@@ -253,6 +253,12 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
         const cachedConvert = await service.convertMedia(env.localClip, "wav")
         assert.deepStrictEqual(cachedConvert, convertedA)
         assert.strictEqual(await env.ffmpegCalls(), callsAfterSingleFlight)
+
+        const aborted = new AbortController()
+        aborted.abort()
+        const abortedConvert = await service.convertMedia(env.localClip, "wav", aborted.signal).catch((err: unknown) => err)
+        assert.ok(abortedConvert instanceof Error)
+        assert.strictEqual(await env.ffmpegCalls(), callsAfterSingleFlight)
         const convertState = await service.getRunState(env.localClip, "ConvertMedia", "wav")
         assert.strictEqual(convertState?.phase, "VideoArtifactReady")
         assert.ok((convertState?.artifactRef ?? "") !== "")

@@ -486,12 +486,14 @@ export class VideoService extends Service {
     produce: () => Uint8Array!unknown!never,
     signal?: AbortSignal,
   ): Promise<Uint8Array> {
+    signal?.throwIfAborted()
     const key = artifactCacheKey(sourceRef, job, formatName)
     const inMemory = this.#committedBytes.get(key)
     if (inMemory !== undefined) return Uint8Array.from(inMemory)
 
     const cacheDir = await this.#resolveCacheDir()
     const onDisk = await readCachedBytes(cacheDir, key)
+    signal?.throwIfAborted()
     if (onDisk !== undefined && onDisk.byteLength > 0) {
       const existing = this.#sessions.get(key)
       if (existing === undefined) {
@@ -505,7 +507,18 @@ export class VideoService extends Service {
     }
 
     const pending = this.#inFlight.get(key)
-    if (pending !== undefined) return Uint8Array.from(await pending)
+    if (pending !== undefined) {
+      if (signal === undefined) return Uint8Array.from(await pending)
+      signal.throwIfAborted()
+      return Uint8Array.from(await new Promise<Uint8Array>((resolvePromise, rejectPromise) => {
+        const onAbort = () => rejectPromise(signal.reason)
+        signal.addEventListener("abort", onAbort, { once: true })
+        pending.then(
+          (bytes) => { signal.removeEventListener("abort", onAbort); resolvePromise(bytes) },
+          (error: unknown) => { signal.removeEventListener("abort", onAbort); rejectPromise(error) },
+        )
+      }))
+    }
 
     const previous = this.#sessions.get(key)
     if (previous !== undefined) {
