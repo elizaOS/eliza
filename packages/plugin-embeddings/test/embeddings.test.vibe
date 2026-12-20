@@ -753,3 +753,33 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
     }
   })
 })
+
+describe('Endpoint URL construction (spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count")', () => {
+  it('posts to the embeddings path a fragment-bearing base URL names, for primary and fallback (spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count")', async () => {
+    const server = await startEmbeddingServer((captured, _req, res) => {
+      if (captured.path.startsWith("/v1/")) {
+        res.statusCode = 500
+        res.end(JSON.stringify({ error: { message: "primary overloaded" } }))
+        return
+      }
+      res.setHeader("content-type", "application/json")
+      res.end(JSON.stringify({
+        data: [{ index: 0, embedding: vectorOf(384, 9) }],
+        usage: { prompt_tokens: 2, total_tokens: 2 },
+      }))
+    })
+    try {
+      const { runtime } = makeRuntime({
+        EMBEDDING_BASE_URL: `${server.baseUrl}/v1#section`,
+        EMBEDDING_DIMENSIONS: "384",
+        EMBEDDING_FALLBACK_BASE_URL: `${server.baseUrl}/fallback#section`,
+      })
+      const vector = await handleTextEmbedding(runtime, "hello")
+      assert.strictEqual(vector.length, 384)
+      assert.strictEqual(vector[0], 9)
+      assert.deepStrictEqual(server.requests.map((r) => r.path), ["/v1/embeddings", "/fallback/embeddings"])
+    } finally {
+      await server.close()
+    }
+  })
+})
