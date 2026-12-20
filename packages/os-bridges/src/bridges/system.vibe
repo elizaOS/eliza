@@ -430,6 +430,9 @@ function clockAsk(request: ClockRequest): ClockAsk {
 effect function clock(plugin: string, system: SystemHostPlugin, request: ClockRequest) {
   if (!clockRequestAdmitted(clockAsk(request))) return { outcome: "Refused" as HandoffOutcome, status: "failed" as ClockStatus, message: "This Clock request is not one Android can review." }
   const reply = try nativeReply(plugin, "openClock", ClockAnswerReply, () => system.openClock(request))
+  if (reply.action !== request.action) {
+    return { outcome: "Refused" as HandoffOutcome, status: "unknown" as ClockStatus, message: "Android answered a different Clock request." }
+  }
   return { outcome: clockHandoff(CLOCK[reply.status]), status: reply.status, message: reply.message }
 }
 
