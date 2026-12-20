@@ -1,0 +1,72 @@
+// spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"
+import { assert, it } from "@effect/vitest"
+import type { UUID } from "@elizaos/core"
+import { openEmbeddedPostgresAdapter } from "../src/index.vibe"
+
+const AGENT_A = "00000000-0000-0000-0000-000000000201" as UUID
+const ENTITY_1 = "00000000-0000-0000-0000-000000000230" as UUID
+const ROOM_1 = "00000000-0000-0000-0000-000000000220" as UUID
+const MEM_HUGE = "00000000-0000-0000-0000-000000000250" as UUID
+const MEM_TINY = "00000000-0000-0000-0000-000000000251" as UUID
+
+it.effect(`Rank finite embeddings at any scale and bound cached-embedding lookup (spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-scale", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    await adapter.ensureEmbeddingDimension(2)
+    await adapter.createMemories([
+      {
+        tableName: "messages",
+        memory: { id: MEM_HUGE, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "huge scale memory" }, embedding: [1e308, 1e308], createdAt: 10 },
+      },
+      {
+        tableName: "messages",
+        memory: { id: MEM_TINY, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "tiny scale memory" }, embedding: [1e-200, 0], createdAt: 20 },
+      },
+    ])
+    const hugeHits = await adapter.searchMemories({ tableName: "messages", embedding: [1e308, 1e308], match_threshold: 0.99, count: 10 })
+    assert.deepStrictEqual(hugeHits.map((hit) => hit.id), [MEM_HUGE])
+    const tinyHits = await adapter.searchMemories({ tableName: "messages", embedding: [1e-200, 0], match_threshold: 0.99, count: 10 })
+    assert.deepStrictEqual(tinyHits.map((hit) => hit.id), [MEM_TINY])
+
+    const cached = await adapter.getCachedEmbeddings({
+      query_table_name: "messages",
+      query_field_name: "content",
+      query_field_sub_name: "text",
+      query_input: "huge scale memory",
+      query_threshold: 0,
+      query_match_count: 1,
+    })
+    assert.strictEqual(cached.length, 1)
+    assert.strictEqual(cached[0]?.levenshtein_score, 0)
+
+    let countErr: unknown
+    try {
+      await adapter.getCachedEmbeddings({
+        query_table_name: "messages",
+        query_field_name: "content",
+        query_field_sub_name: "text",
+        query_input: "huge scale memory",
+        query_threshold: 0,
+        query_match_count: -1,
+      })
+    } catch (err) {
+      countErr = err
+    }
+    assert.strictEqual((countErr as { readonly code?: string } | undefined)?.code, "SQL_INVALID_MATCH_COUNT")
+
+    let thresholdErr: unknown
+    try {
+      await adapter.getCachedEmbeddings({
+        query_table_name: "messages",
+        query_field_name: "content",
+        query_field_sub_name: "text",
+        query_input: "huge scale memory",
+        query_threshold: Number.NaN,
+        query_match_count: 1,
+      })
+    } catch (err) {
+      thresholdErr = err
+    }
+    assert.strictEqual((thresholdErr as { readonly code?: string } | undefined)?.code, "SQL_INVALID_THRESHOLD")
+  }), orDie(tryPromise(() => adapter.close())))
+})
