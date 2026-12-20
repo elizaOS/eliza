@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSceneWindowBound } from "../src/scene.vibe"
+
+it("boundedSceneWindowBound reads a NaN window bound as the default instead of a NaN window", () => {
+  assert.strictEqual(boundedSceneWindowBound(Number.NaN, 12, 1), 12)
+  assert.strictEqual(boundedSceneWindowBound(undefined, 4, 0, 12), 4)
+  assert.strictEqual(boundedSceneWindowBound(99, 4, 0, 12), 12)
+  assert.strictEqual(boundedSceneWindowBound(0, 12, 1), 1)
+})
