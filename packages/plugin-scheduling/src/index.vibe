@@ -23,6 +23,7 @@ import {
   type TriggerInput,
 } from "../gen/scheduling.effect.vibe"
 import type { ScheduledTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
+import { readScheduleTriggerWord } from "./trigger-words.vibe"
 
 export error AnchorStoreUnavailable { reason: string }
 export error SchedulerSpineRefused { reason: string }
@@ -173,6 +174,7 @@ function toTriggerInput(spec: ScheduleTriggerSpec, nowMs: number): TriggerInput 
 }
 
 export function evaluateTrigger(spec: ScheduleTriggerSpec, nowMs: number): TriggerEvaluation {
+  spec = { ...spec, kind: readScheduleTriggerWord(spec.kind) as ScheduleTriggerSpec["kind"] }
   const input = toTriggerInput(spec, nowMs)
   const due = triggerDue(input)
   if (spec.kind === "cron") {
