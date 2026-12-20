@@ -156,11 +156,21 @@ const fold = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu
 
 const plain = (value: string) => fold(value).replace(/[.'’]/g, "")
 
+function canonicalZone(timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions().timeZone
+  } catch {
+    return timeZone
+  }
+}
+
 export function cityForZone(timeZone: string, city = ""): City | undefined {
   const name = fold(city)
-  return cities.find((entry) => entry.timeZone === timeZone && fold(entry.city) === name)
-    ?? cities.find((entry) => entry.timeZone === timeZone)
-    ?? (name === "" ? undefined : cities.find((entry) => fold(entry.city) === name))
+  const zone = canonicalZone(timeZone)
+  const inZone = (entry: City) => canonicalZone(entry.timeZone) === zone
+  return cities.find((entry) => inZone(entry) && (fold(entry.city) === name || plain(entry.city) === plain(city)))
+    ?? cities.find(inZone)
+    ?? (name === "" ? undefined : cities.find((entry) => fold(entry.city) === name || plain(entry.city) === plain(city)))
 }
 
 export function findCity(query: string): City | undefined {
