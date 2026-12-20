@@ -1,0 +1,17 @@
+// spec/assistant/todos.md, "A change by text applies only when exactly one item matches"
+import { assert, it } from "@effect/vitest"
+import { nearMissTodos } from "../src/index.vibe"
+
+it("offers no closed to-do as the near miss of a missed change", () => {
+  const list = {
+    todos: [
+      { todoId: 1, content: "buy oat milk today", todoStatus: "TodoCompleted" },
+      { todoId: 2, content: "buy oat milk today", todoStatus: "TodoCancelled" },
+      { todoId: 3, content: "buy oat milk today", todoStatus: "TodoPending" },
+    ],
+  }
+  assert.deepStrictEqual(
+    nearMissTodos(list as never, "buy oat milk").map((todo) => todo.todoId),
+    [3],
+  )
+})
