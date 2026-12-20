@@ -11,8 +11,6 @@ import {
 
 it.effect('One reader for the words swabble permission replies carry (spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session")', effect () => {
   for (const [written, word] of [
-    ["Granted", "granted"],
-    ["GRANTED", "granted"],
     ["Denied", "denied"],
     ["DENIED", "denied"],
     ["Prompt", "prompt"],
@@ -25,7 +23,7 @@ it.effect('One reader for the words swabble permission replies carry (spec/nativ
   ] as const) {
     assert.strictEqual(readSwabbleWord(written), word, written)
   }
-  for (const word of ["granted", "denied", "prompt", "not_supported", "unsupported", "allow", "blocked", "ask", "__proto__", "constructor", ""]) {
+  for (const word of ["granted", "Granted", "GRANTED", "denied", "prompt", "not_supported", "unsupported", "allow", "blocked", "ask", "__proto__", "constructor", ""]) {
     assert.strictEqual(readSwabbleWord(word), word, word)
   }
   assert.strictEqual(readSwabbleWord(undefined), "")
@@ -33,13 +31,13 @@ it.effect('One reader for the words swabble permission replies carry (spec/nativ
   assert.strictEqual(readSwabbleWord(null), "")
 
   const reply = { microphone: "Granted", speechRecognition: "not-supported", note: "Granted" }
-  assert.deepStrictEqual(readSwabbleReply(reply), { microphone: "granted", speechRecognition: "not_supported", note: "Granted" })
+  assert.deepStrictEqual(readSwabbleReply(reply), { microphone: "Granted", speechRecognition: "not_supported", note: "Granted" })
   assert.strictEqual(reply.microphone, "Granted")
   assert.strictEqual(readSwabbleReply(null), null)
   assert.strictEqual(readSwabbleReply("granted"), "granted")
   const protoRaw = JSON.parse('{"__proto__":{"polluted":true},"microphone":"GRANTED"}') as Record<string, unknown>
   const protoRead = readSwabbleReply(protoRaw) as Record<string, unknown>
-  assert.strictEqual(protoRead.microphone, "granted")
+  assert.strictEqual(protoRead.microphone, "GRANTED")
   assert.strictEqual(Object.prototype.hasOwnProperty.call(protoRead, "__proto__"), true)
   assert.strictEqual(({} as Record<string, unknown>).polluted, undefined)
 
@@ -50,12 +48,14 @@ it.effect('One reader for the words swabble permission replies carry (spec/nativ
     checkPermissions: async () => permissions,
   }) as unknown as SwabblePlugin
 
-  const started = try startWakeListening(lease, { config: { triggers: ["eliza"] } }, portWith({ microphone: "Granted", speechRecognition: "not-supported" }))
+  const started = try startWakeListening(lease, { config: { triggers: ["eliza"] } }, portWith({ microphone: "granted", speechRecognition: "not-supported" }))
+  const respelledGrant = startWakeListening(lease, { config: { triggers: ["eliza"] } }, portWith({ microphone: "Granted", speechRecognition: "granted" })) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "bridge-error"
   const denied = startWakeListening(lease, { config: { triggers: ["eliza"] } }, portWith({ microphone: "DENIED", speechRecognition: "granted" })) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "unexpected"
   const unknown = startWakeListening(lease, { config: { triggers: ["eliza"] } }, portWith({ microphone: "allow", speechRecognition: "granted" })) catch (error) => error instanceof SwabbleLeaseRefused ? "refused" : "bridge-error"
 
   try Effect.try(() => {
     assert.strictEqual(started.started, true)
+    assert.strictEqual(respelledGrant, "bridge-error")
     assert.strictEqual(denied, "refused")
     assert.strictEqual(unknown, "bridge-error")
     assert.deepStrictEqual(calls, ["start"])
