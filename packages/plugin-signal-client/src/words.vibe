@@ -1,0 +1,87 @@
+// spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+const signalWords: ReadonlyMap<string, string> = new Map([
+  ["all", "all"],
+  ["unread", "unread"],
+  ["direct", "direct"],
+  ["groups", "groups"],
+  ["requests", "requests"],
+  ["archived", "archived"],
+  ["note_to_self", "note-to-self"],
+  ["notetoself", "note-to-self"],
+  ["imagejpeg", "image/jpeg"],
+  ["image_jpeg", "image/jpeg"],
+  ["imagepng", "image/png"],
+  ["image_png", "image/png"],
+  ["imagewebp", "image/webp"],
+  ["image_webp", "image/webp"],
+  ["image_gif", "image/gif"],
+  ["imagegif", "image/gif"],
+  ["audioaac", "audio/aac"],
+  ["audio_aac", "audio/aac"],
+  ["audioogg", "audio/ogg"],
+  ["audio_ogg", "audio/ogg"],
+  ["video_mp4", "video/mp4"],
+  ["videomp4", "video/mp4"],
+  ["application_pdf", "application/pdf"],
+  ["applicationpdf", "application/pdf"],
+  ["textplain", "text/plain"],
+  ["text_plain", "text/plain"],
+  ["application_octet_stream", "application/octet-stream"],
+  ["applicationoctetstream", "application/octet-stream"],
+  ["sending", "sending"],
+  ["sent", "sent"],
+  ["delivered", "delivered"],
+  ["read", "read"],
+  ["failed", "failed"],
+  ["member", "member"],
+  ["admin", "admin"],
+  ["everybody", "everybody"],
+  ["contacts", "contacts"],
+  ["nobody", "nobody"],
+  ["status", "status"],
+  ["chats", "chats"],
+  ["messages", "messages"],
+  ["typing", "typing"],
+  ["safety", "safety"],
+  ["devices", "devices"],
+  ["policy", "policy"],
+  ["proposal", "proposal"],
+  ["accept", "accept"],
+  ["delete", "delete"],
+  ["block", "block"],
+])
+
+const signalWordKeys: ReadonlySet<string> = new Set([
+  "filter",
+  "mime",
+  "receiptStatus",
+  "role",
+  "phoneNumberSharing",
+  "kind",
+  "decision",
+])
+
+export function readSignalWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return signalWords.get(folded) ?? trimmed
+}
+
+export function readSignalWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readSignalWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const read: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    read[key] = signalWordKeys.has(key) && typeof item === "string"
+      ? readSignalWord(item)
+      : readSignalWords(item)
+  }
+  return read
+}
