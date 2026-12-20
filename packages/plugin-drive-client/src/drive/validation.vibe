@@ -8,7 +8,7 @@ import {
   type ExportMime, type PermissionRole, type PermissionType, type PreviewKind, type WorkspaceMime,
 } from "../../gen/cloud__services__google__drive.effect.vibe"
 import { DriveValidationFailed } from "./failures.vibe"
-import { DRIVE_MIME_TYPES, type DriveListFilter, type DrivePermissionRole, type DrivePermissionType } from "./types.vibe"
+import { DRIVE_MIME_TYPES, type DriveListFilter, type DrivePermissionRole, type DrivePermissionType, type DriveSlideThumbnail, type DriveSlideThumbnailSize } from "./types.vibe"
 
 export const DRIVE_ID_PATTERN = /^[A-Za-z0-9_-]{1,256}$/
 export const DRIVE_PAGE_SIZE_DEFAULT = drivePageSizeDefault
@@ -24,6 +24,7 @@ export const DRIVE_SHEET_MAX_ROWS = sheetPageMaxRows
 export const DRIVE_SHEET_MAX_COLS = sheetPageMaxCols
 export const DRIVE_SHEET_MAX_PAYLOAD_BYTES = sheetPayloadMaxBytes
 export const DRIVE_SLIDE_THUMBNAIL_TTL_MS = slideThumbTtlMs
+export const DRIVE_SLIDE_THUMBNAIL_MAX_BYTES = 10 * 1024 * 1024
 export const DRIVE_AGENT_TEXT_MAX_BYTES = previewCapBytes("PreviewAgentText")
 
 export function isValidDriveId(value: string): boolean {
@@ -304,4 +305,50 @@ export function isPermissionTargetValid(input: {
     externalRecipient: false,
     ownerConfirmed: true,
   })
+}
+
+const slideThumbnailSizePx: Readonly<Record<DriveSlideThumbnailSize, number>> = {
+  SMALL: 200,
+  MEDIUM: 800,
+  LARGE: 1600,
+}
+
+function thumbnailBase64ByteLength(data: string): number | null {
+  if (data.length % 4 !== 0) return null
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return null
+  if (data.length === 0) return 0
+  const padding = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0
+  return (data.length / 4) * 3 - padding
+}
+
+function isWholeNonNegative(value: number): boolean {
+  return Number.isSafeInteger(value) && value >= 0
+}
+
+export function slideThumbnailAnswerIssue(answer: DriveSlideThumbnail, askedSize: DriveSlideThumbnailSize): string | undefined {
+  const payloadBytes = thumbnailBase64ByteLength(answer.dataBase64)
+  if (payloadBytes === null) return "slide thumbnail answer dataBase64 is not well-formed base64"
+  if (!isWholeNonNegative(answer.size) || answer.size !== payloadBytes) {
+    return `slide thumbnail answer size ${answer.size} does not match the ${payloadBytes} bytes its dataBase64 holds`
+  }
+  if (answer.size > DRIVE_SLIDE_THUMBNAIL_MAX_BYTES) {
+    return `slide thumbnail answer of ${answer.size} bytes exceeds the ${DRIVE_SLIDE_THUMBNAIL_MAX_BYTES}-byte thumbnail bound`
+  }
+  if (!/^[0-9a-f]{64}$/.test(answer.sha256)) return "slide thumbnail answer sha256 is not a hex digest"
+  if (!answer.mimeType.trim().toLowerCase().startsWith("image/")) return "slide thumbnail answer mimeType is not an image type"
+  if (!isWholeNonNegative(answer.issuedAt) || !isWholeNonNegative(answer.expiresAt)) {
+    return "slide thumbnail answer timestamps are not whole milliseconds"
+  }
+  if (answer.expiresAt <= answer.issuedAt) return "slide thumbnail answer expiresAt does not follow issuedAt"
+  if (answer.expiresAt - answer.issuedAt > DRIVE_SLIDE_THUMBNAIL_TTL_MS) {
+    return `slide thumbnail answer expiry window of ${answer.expiresAt - answer.issuedAt} ms exceeds the ${DRIVE_SLIDE_THUMBNAIL_TTL_MS} ms thumbnail TTL`
+  }
+  if (!isWholeNonNegative(answer.width) || !isWholeNonNegative(answer.height)) {
+    return "slide thumbnail answer dimensions are not whole pixels"
+  }
+  const askedPx = slideThumbnailSizePx[askedSize]
+  if (answer.width > 0 && answer.height > 0 && Math.min(answer.width, answer.height) > askedPx) {
+    return `slide thumbnail answer dimensions ${answer.width}x${answer.height} exceed the ${askedPx}px ${askedSize} size asked for`
+  }
+  return undefined
 }

@@ -1,0 +1,68 @@
+// spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"
+import { assert, it } from "@effect/vitest"
+import {
+  DRIVE_SLIDE_THUMBNAIL_MAX_BYTES,
+  DRIVE_SLIDE_THUMBNAIL_TTL_MS,
+  managedDriveClient,
+  slideThumbnailAnswerIssue,
+  type DriveSlideThumbnail,
+  type ManagedDriveTransport,
+} from "../src/index.vibe"
+
+const story = 'spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"'
+
+const issuedAt = 1_700_000_000_000
+const bounded: DriveSlideThumbnail = {
+  fileId: "deck_1",
+  pageObjectId: "page_1",
+  size: 4,
+  mimeType: "image/png",
+  width: 800,
+  height: 450,
+  dataBase64: "BwcHBw==",
+  sha256: "a".repeat(64),
+  issuedAt,
+  expiresAt: issuedAt + DRIVE_SLIDE_THUMBNAIL_TTL_MS,
+}
+
+it.effect(`Slides thumbnail answers stay inside the asked size, byte cap, and thirty-minute TTL (${story})`, effect () => {
+  assert.isUndefined(slideThumbnailAnswerIssue(bounded, "MEDIUM"))
+  assert.isUndefined(slideThumbnailAnswerIssue({ ...bounded, width: 800, height: 1422 }, "MEDIUM"))
+  assert.isUndefined(slideThumbnailAnswerIssue({ ...bounded, width: 0, height: 0 }, "MEDIUM"))
+  assert.isUndefined(slideThumbnailAnswerIssue({ ...bounded, width: 200, height: 113 }, "SMALL"))
+  assert.isDefined(slideThumbnailAnswerIssue({ ...bounded, size: 999 }, "MEDIUM"))
+  assert.isDefined(slideThumbnailAnswerIssue({ ...bounded, size: 4.5 }, "MEDIUM"))
+  assert.isDefined(slideThumbnailAnswerIssue({ ...bounded, dataBase64: "!!!" }, "MEDIUM"))
+  assert.isDefined(slideThumbnailAnswerIssue({ ...bounded, size: DRIVE_SLIDE_THUMBNAIL_MAX_BYTES + 1, dataBase64: "Bw==".repeat(4) }, "MEDIUM"))
+  assert.isDefined(slideThumbnailAnswerIssue({ ...bounded, expiresAt: issuedAt + 2 * 60 * 60 * 1000 }, "MEDIUM"))
+  assert.isDefined(slideThumbnailAnswerIssue({ ...bounded, expiresAt: issuedAt }, "MEDIUM"))
+  assert.isDefined(slideThumbnailAnswerIssue({ ...bounded, mimeType: "text/html" }, "MEDIUM"))
+  assert.isDefined(slideThumbnailAnswerIssue({ ...bounded, sha256: "xyz" }, "MEDIUM"))
+  assert.isDefined(slideThumbnailAnswerIssue(bounded, "SMALL"))
+})
+
+it.effect(`managedDriveClient refuses Slides thumbnail answers outside the asked bounds (${story})`, effect () => {
+  let answer: unknown = { ...bounded }
+  const transport: ManagedDriveTransport = {
+    effect request() {
+      return answer
+    },
+  }
+  const client = managedDriveClient(transport)
+
+  const accepted = try client.getSlideThumbnail("deck_1", "page_1", "MEDIUM")
+  assert.equal(accepted.size, 4)
+  assert.equal(accepted.expiresAt, issuedAt + DRIVE_SLIDE_THUMBNAIL_TTL_MS)
+
+  answer = { ...bounded, size: 999 }
+  const mismatched = try Effect.flip(client.getSlideThumbnail("deck_1", "page_1", "MEDIUM"))
+  assert.equal(mismatched._tag, "DriveProtocolFailed")
+
+  answer = { ...bounded, expiresAt: issuedAt + 2 * 60 * 60 * 1000 }
+  const stale = try Effect.flip(client.getSlideThumbnail("deck_1", "page_1", "MEDIUM"))
+  assert.equal(stale._tag, "DriveProtocolFailed")
+
+  answer = { ...bounded, width: 200, height: 113 }
+  const small = try client.getSlideThumbnail("deck_1", "page_1", "SMALL")
+  assert.equal(small.width, 200)
+})

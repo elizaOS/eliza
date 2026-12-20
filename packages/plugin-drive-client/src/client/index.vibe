@@ -17,7 +17,7 @@ import {
 } from "../drive/types.vibe"
 import {
   assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
-  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
+  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, slideThumbnailAnswerIssue, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
   DriveAboutWire, DriveAccessProposalsListWire, DriveAccountsWire, DriveBinaryPayloadWire, DriveCommentEnvelopeWire,
@@ -1194,10 +1194,12 @@ function driveWorkspaceMethods(call: DriveCall) {
     ): DriveSlideThumbnail!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const pageId = try assertValidDriveId("pageObjectId", pageObjectId)
-      return try decoded(DriveSlideThumbnailWire, try call(`${driveBase}/slides/${id}/pages/${pageId}/thumbnail${query({
+      const thumbnail = try decoded(DriveSlideThumbnailWire, try call(`${driveBase}/slides/${id}/pages/${pageId}/thumbnail${query({
         ...scopeQuery(scope),
         size,
       })}`, { method: "GET" }))
+      if (slideThumbnailAnswerIssue(thumbnail, size) !== undefined) throw invalidResponse("invalid_slide_thumbnail")
+      return thumbnail
     },
 
     effect batchUpdateSlide(
