@@ -21,8 +21,12 @@ export const agentCloudProvider = "eliza-cloud"
 
 const Text = (limit: number) => Schema.String.check(Schema.makeFilter((value: string) => boundedText(value, limit)))
 
+// Only NaN (which serialised as "limit": null) and a missing limit are
+// omitted; infinities keep the previous clamp to the 1..20 bounds.
 export function boundedMapsSearchLimit(value: number | undefined): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.min(20, Math.round(value))) : undefined
+  return typeof value === "number" && !Number.isNaN(value)
+    ? Math.max(1, Math.min(20, Math.round(value)))
+    : undefined
 }
 const Recipient = Schema.Struct({ role: Text(40), name: Text(200), operator: Text(200) })
 const Capabilities = Schema.Union([

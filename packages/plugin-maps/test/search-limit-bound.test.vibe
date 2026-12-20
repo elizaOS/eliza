@@ -3,8 +3,13 @@ import { boundedMapsSearchLimit } from "../src/service.vibe"
 
 it("a NaN maps search limit is omitted instead of serialising as null", () => {
   assert.strictEqual(boundedMapsSearchLimit(Number.NaN), undefined)
-  assert.strictEqual(boundedMapsSearchLimit(Number.POSITIVE_INFINITY), undefined)
   assert.strictEqual(boundedMapsSearchLimit(undefined), undefined)
   assert.strictEqual(boundedMapsSearchLimit(7), 7)
   assert.strictEqual(boundedMapsSearchLimit(99), 20)
+})
+
+it("infinite maps search limits keep the previous 1..20 clamp", () => {
+  assert.strictEqual(boundedMapsSearchLimit(Number.POSITIVE_INFINITY), 20)
+  assert.strictEqual(boundedMapsSearchLimit(Number.NEGATIVE_INFINITY), 1)
+  assert.strictEqual(boundedMapsSearchLimit(0), 1)
 })
