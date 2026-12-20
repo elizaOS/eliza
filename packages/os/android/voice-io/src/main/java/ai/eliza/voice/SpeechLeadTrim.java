@@ -10,7 +10,8 @@ public final class SpeechLeadTrim {
   private boolean open;
 
   public SpeechLeadTrim(float level, int preRollSamples) {
-    if (level < 0 || preRollSamples < 0) throw new IllegalArgumentException("Invalid lead trim");
+    if (!Float.isFinite(level) || level < 0 || preRollSamples < 0)
+      throw new IllegalArgumentException("Invalid lead trim");
     this.level = level;
     this.preRoll = preRollSamples;
   }
