@@ -1,0 +1,59 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import { assert, describe, it } from "@effect/vitest"
+import { parseDiscordOwnerUserIds } from "../src/access.vibe"
+import { parseStringListSetting } from "../src/types.vibe"
+
+// Allowlist parsers keep their original comma/JSON semantics exactly. The
+// shared list reader (parseListSettingValue) must not be adopted here: its
+// extra separators, NFKC folding, quote stripping, invisible-character
+// stripping and dedupe would silently add, remove or rewrite entries on
+// owner, channel, guild, DM-allow and trust-roster lists.
+describe("Discord allowlist list parsing keeps original semantics", () => {
+  it("owner ids: spellings the shared reader would add stay unlisted", () => {
+    const a = "123456789012345678"
+    const b = "234567890123456789"
+    // Plain comma and JSON-array forms are the original accepted spellings.
+    assert.deepStrictEqual(parseDiscordOwnerUserIds(`${a},${b}`), [a, b])
+    assert.deepStrictEqual(parseDiscordOwnerUserIds(`["${a}","${b}"]`), [a, b])
+    assert.deepStrictEqual(parseDiscordOwnerUserIds([a, b]), [a, b])
+    // Semicolon, newline and tab are not separators: one non-snowflake entry.
+    assert.deepStrictEqual(parseDiscordOwnerUserIds(`${a};${b}`), [])
+    assert.deepStrictEqual(parseDiscordOwnerUserIds(`${a}\n${b}`), [])
+    assert.deepStrictEqual(parseDiscordOwnerUserIds(`${a}\t${b}`), [])
+    // Quotes, brackets and a JSON trailing comma add nobody.
+    assert.deepStrictEqual(parseDiscordOwnerUserIds(`"${a}","${b}"`), [])
+    assert.deepStrictEqual(parseDiscordOwnerUserIds(`["${a}",]`), [])
+    // Fullwidth digits are not folded into a snowflake, and an embedded
+    // zero-width character is not stripped into one either.
+    assert.deepStrictEqual(parseDiscordOwnerUserIds("１２３４５６７８９０１２３４５６７８"), [])
+    assert.deepStrictEqual(parseDiscordOwnerUserIds("12345678901234567\u200b8"), [])
+    // An array entry containing a comma is one entry, never split in two.
+    assert.deepStrictEqual(parseDiscordOwnerUserIds([`${a},${b}`]), [])
+    assert.deepStrictEqual(parseDiscordOwnerUserIds([`${a};${b}`]), [])
+  })
+
+  it("string lists: entries are neither added, removed nor rewritten", () => {
+    assert.deepStrictEqual(parseStringListSetting("alpha,beta"), ["alpha", "beta"])
+    // Extra separators stay inside the single entry they arrived in.
+    assert.deepStrictEqual(parseStringListSetting("alpha;beta"), ["alpha;beta"])
+    assert.deepStrictEqual(parseStringListSetting("alpha\nbeta"), ["alpha\nbeta"])
+    assert.deepStrictEqual(parseStringListSetting("alpha\tbeta"), ["alpha\tbeta"])
+    // Quotes and brackets are kept, JSON is not unwrapped.
+    assert.deepStrictEqual(parseStringListSetting("'alpha','beta'"), ["'alpha'", "'beta'"])
+    assert.deepStrictEqual(parseStringListSetting('["alpha","beta"]'), ['["alpha"', '"beta"]'])
+    // No compatibility folding and no invisible-character stripping.
+    assert.deepStrictEqual(parseStringListSetting("ａｌｐｈａ"), ["ａｌｐｈａ"])
+    assert.deepStrictEqual(parseStringListSetting("al\u200bpha"), ["al\u200bpha"])
+    // A private-use-only entry survives; the shared reader would drop it.
+    assert.deepStrictEqual(parseStringListSetting("\ue000,alpha"), ["\ue000", "alpha"])
+    // Duplicates are kept; the shared reader would dedupe them away.
+    assert.deepStrictEqual(parseStringListSetting("alpha,alpha"), ["alpha", "alpha"])
+    // Array entries are never split on commas or other separators.
+    assert.deepStrictEqual(parseStringListSetting(["alpha,beta"]), ["alpha,beta"])
+    assert.deepStrictEqual(parseStringListSetting(["alpha;beta", 123, null, " beta "]), [
+      "alpha;beta",
+      "123",
+      "beta",
+    ])
+  })
+})

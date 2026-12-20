@@ -1,5 +1,5 @@
 // spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
-import { parseListSettingValue, type IAgentRuntime, type Memory, type Service } from "@elizaos/core"
+import type { IAgentRuntime, Memory, Service } from "@elizaos/core"
 import type { SecretDiscordToken } from "../gen/discord.effect.vibe"
 
 export type DiscordJsonValue =
@@ -334,7 +334,18 @@ export function parseIntSetting(value: unknown, fallback: number, min: number, m
 }
 
 export function parseStringListSetting(value: unknown): string[] {
-  return parseListSettingValue(value)
+  if (Array.isArray(value)) {
+    return value
+      .map((entry) => (typeof entry === "string" || typeof entry === "number" ? String(entry).trim() : ""))
+      .filter((entry) => entry.length > 0)
+  }
+  if (typeof value === "string") {
+    return value
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter((entry) => entry.length > 0)
+  }
+  return []
 }
 
 export function lookupRuntimeServices(runtime: IAgentRuntime, name: string): readonly Service[] {

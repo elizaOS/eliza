@@ -1,0 +1,35 @@
+// spec/wallet/index.md, "The payment must fit each budget before it spends"
+import { assert, describe, it } from "@effect/vitest"
+import { allowedRecipients } from "../src/networks.vibe"
+
+// The recipient allowlist keeps its original comma semantics exactly. The
+// shared list reader (parseListSettingValue) must not be adopted here: its
+// extra separators, NFKC folding, quote stripping, invisible-character
+// stripping and dedupe would silently add, remove or rewrite recipients.
+describe("Wallet recipient allowlist keeps original semantics", () => {
+  const recipients = (value: string) =>
+    allowedRecipients((key) => (key === "WALLET_TRANSFER_RECIPIENTS" ? value : ""))
+
+  it("spellings the shared reader would add stay unlisted", () => {
+    const a = "0x1111111111111111111111111111111111111111"
+    const b = "0x2222222222222222222222222222222222222222"
+    assert.deepStrictEqual(recipients(`${a},${b}`), [a, b])
+    // Semicolon, newline and tab are not separators: one entry, as written.
+    assert.deepStrictEqual(recipients(`${a};${b}`), [`${a};${b}`])
+    assert.deepStrictEqual(recipients(`${a}\n${b}`), [`${a}\n${b}`])
+    assert.deepStrictEqual(recipients(`${a}\t${b}`), [`${a}\t${b}`])
+    // Quotes and brackets are kept, JSON is not unwrapped.
+    assert.deepStrictEqual(recipients(`"${a}","${b}"`), [`"${a}"`, `"${b}"`])
+    assert.deepStrictEqual(recipients(`["${a}","${b}"]`), [`["${a}"`, `"${b}"]`])
+  })
+
+  it("entries are neither removed nor rewritten", () => {
+    // No compatibility folding and no invisible-character stripping.
+    assert.deepStrictEqual(recipients("ａｌｐｈａ"), ["ａｌｐｈａ"])
+    assert.deepStrictEqual(recipients("al\u200bpha"), ["al\u200bpha"])
+    // A private-use-only entry survives; the shared reader would drop it.
+    assert.deepStrictEqual(recipients("\ue000,alpha"), ["\ue000", "alpha"])
+    // Duplicates are kept; the shared reader would dedupe them away.
+    assert.deepStrictEqual(recipients("alpha,alpha"), ["alpha", "alpha"])
+  })
+})
