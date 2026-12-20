@@ -1,0 +1,129 @@
+// spec/slack/screen.md, "Story: Browse my Slack workspaces from the device"; spec/slack/accounts.md, "Story: Connect my Slack account in each of my workspaces"; spec/slack/reviewedSend.md, "Story: Send what I approved to Slack, once, and tell me what happened"; spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import {
+  readSlackAnswerWords, readSlackWord, slackAgent,
+} from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  /** @throws {never} */
+  export function mockLayer(handler: (path: string) => { readonly status: number; readonly body: object }) {
+    const client = HttpClient.make((request, url) => {
+      const answer = handler(`${url.pathname}${url.search}`)
+      return Effect.succeed(HttpClientResponse.fromWeb(
+        request,
+        new Response(JSON.stringify(answer.body), {
+          status: answer.status,
+          headers: { "content-type": "application/json" },
+        }),
+      ))
+    })
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
+}
+import { mockLayer } from node
+
+it.effect('One reader for the words a Slack answer carries (spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands")', effect () => {
+  // A known answer word reads however it is written: case,
+  // camel-case humps, padding and separators all fold to the
+  // one canonical spelling the client knows.
+  for (const [written, word] of [
+    ["AVAILABLE", "available"],
+    [" Unconfigured ", "unconfigured"],
+    ["Channel", "channel"],
+    ["PRIVATE", "private"],
+    ["Direct", "direct"],
+    ["GROUP", "group"],
+    ["Header", "header"],
+    ["SECTION", "section"],
+    ["Divider", "divider"],
+    ["CONTEXT", "context"],
+    ["Image", "image"],
+    ["ACTIONS", "actions"],
+    ["Button", "button"],
+    ["TEXT", "text"],
+    ["Primary", "primary"],
+    ["DANGER", "danger"],
+    ["SENT", "sent"],
+    ["not-sent", "not_sent"],
+    ["notSent", "not_sent"],
+    ["NOT SENT", "not_sent"],
+    ["Unconfirmed", "unconfirmed"],
+    ["OPEN", "open"],
+    ["Posting", "posting"],
+    ["DECLINED", "declined"],
+    ["Message", "message"],
+    ["ACCOUNTS", "accounts"],
+    ["Counts", "counts"],
+    ["DRAFT", "draft"],
+    ["Mention", "mention"],
+    ["THREAD", "thread"],
+    ["Posted", "posted"],
+    ["UPDATED", "updated"],
+    ["Left", "left"],
+    ["MUTED", "muted"],
+  ] as const) {
+    assert.strictEqual(readSlackWord(written), word, written)
+  }
+  // Exact canonical spellings, unknown words and non-words are
+  // read exactly as before: no synonym is widened in, the
+  // request-only section words and the command-catalog names
+  // are not in the table at all.
+  for (const word of ["available", "unconfigured", "channel", "private", "direct", "group", "header", "section", "divider", "context", "image", "actions", "button", "text", "primary", "danger", "sent", "not_sent", "unconfirmed", "open", "posting", "declined", "message", "accounts", "counts", "draft", "mention", "thread", "posted", "updated", "left", "muted", "delivered", "public", "dm", "all", "unread", "mentions", "channels", "SHRUG", "ME", ""]) {
+    assert.strictEqual(readSlackWord(word), word, word)
+  }
+  assert.strictEqual(readSlackWord(undefined), "")
+  assert.strictEqual(readSlackWord(503), "")
+  assert.strictEqual(readSlackWord(null), "")
+
+  // Only the word-bearing keys are read: names, message text,
+  // ids and failure codes in the same answer stay exact.
+  assert.deepStrictEqual(
+    readSlackAnswerWords({
+      signIn: " AVAILABLE ",
+      conversations: [{ id: "C1", kind: "Direct", name: "ME", title: "SENT" }],
+      blocks: [{ type: "Section", text: "POSTING", accessory: { type: "BUTTON", style: "Danger", text: "Left" } }],
+      draft: { phase: "not-sent", text: "ship it" },
+      events: [{ kind: "MESSAGE", notice: "Mention", channel: "C1" }],
+      error: { code: "SlackNoAccount", message: "No account." },
+    }),
+    {
+      signIn: "available",
+      conversations: [{ id: "C1", kind: "direct", name: "ME", title: "SENT" }],
+      blocks: [{ type: "section", text: "POSTING", accessory: { type: "button", style: "danger", text: "Left" } }],
+      draft: { phase: "not_sent", text: "ship it" },
+      events: [{ kind: "message", notice: "mention", channel: "C1" }],
+      error: { code: "SlackNoAccount", message: "No account." },
+    },
+  )
+
+  // A respelled answer decodes as the answer it names, exactly
+  // as its exact spelling does; a failure code stays exact.
+  const layer = mockLayer((path) => {
+    if (path === "/api/slack/accounts") {
+      return { status: 200, body: { accounts: [{ accountId: "T1", teamId: "T1", teamName: "Acme", userId: "U1", userName: "ana" }], signIn: "AVAILABLE" } }
+    }
+    if (path === "/api/slack/accounts/T1/messages") {
+      return { status: 200, body: { kind: "not-sent", reason: "channel archived" } }
+    }
+    if (path === "/api/slack/drafts") {
+      return { status: 200, body: { drafts: [{ id: "d-1", accountId: "T1", teamName: "Acme", channel: "C1", destination: "#general", text: "ship it", revision: 1, phase: "POSTING" }] } }
+    }
+    if (path.startsWith("/api/slack/activity")) {
+      return { status: 200, body: { events: [{ sequence: 1, kind: "Message", accountId: "T1", channel: "C1", ts: "1700.1", notice: "MENTION" }], sequence: 1 } }
+    }
+    return { status: 404, body: { error: { code: "SlackNoAccount", message: "No account." } } }
+  })
+  const client = slackAgent({ base: "http://agent.local" }, layer)
+  const accounts = try client.accounts()
+  const outcome = try client.send("T1", { channel: "C1", text: "hi" })
+  const drafts = try client.drafts()
+  const activity = try client.activity(0)
+  const failed = try Effect.flip(client.signOut("T_MISSING"))
+  assert.deepStrictEqual(
+    [accounts.signIn, outcome, drafts[0]?.phase, activity.events[0]?.kind, activity.events[0]?.notice, failed.status, failed.code, failed.message],
+    ["available", { kind: "not_sent", reason: "channel archived" }, "posting", "message", "mention", 404, "SlackNoAccount", "No account."],
+  )
+})
