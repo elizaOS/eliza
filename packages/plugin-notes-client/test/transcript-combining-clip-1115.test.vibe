@@ -1,0 +1,12 @@
+// spec/notes/audioCustody.md, "Story: Transcribe only a bounded window of the recording I selected"
+import { assert, it } from "@effect/vitest"
+import { clipLongTranscript } from "../src/audio-custody.vibe"
+
+it("clipping a long transcript keeps the character at the cut whole", () => {
+  const combining = `${"a".repeat(149_999)}e\u0301${"b".repeat(10)}`
+  const joined = `${"a".repeat(149_998)}\u{1f468}\u200d\u{1f469}${"b".repeat(10)}`
+  assert.deepStrictEqual(
+    [clipLongTranscript(combining).length, clipLongTranscript(joined).length, clipLongTranscript("a".repeat(150_010)).length, clipLongTranscript("short")],
+    [149_999, 149_998, 150_000, "short"],
+  )
+})
