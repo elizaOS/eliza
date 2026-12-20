@@ -95,7 +95,8 @@ module node {
       if (((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined)
         || ts.isImportEqualsDeclaration(node)
         || (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword
-          || (ts.isIdentifier(node.expression) && node.expression.text === "require")))) loadsModule = true
+          || ((ts.isIdentifier(node.expression) || ts.isPropertyAccessExpression(node.expression))
+            && ["require", "eval", "Function"].includes(ts.isIdentifier(node.expression) ? node.expression.text : node.expression.name.text))))) loadsModule = true
       ts.forEachChild(node, scanCompiled)
     }
     scanCompiled(compiled)
