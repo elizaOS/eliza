@@ -1,0 +1,110 @@
+// spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { PdfService } from "../src/index.vibe"
+
+module node {
+  interface PdfFixtureSpec {
+    readonly pages: readonly (readonly string[])[]
+    readonly metadata?: {
+      readonly title?: string
+      readonly author?: string
+      readonly subject?: string
+      readonly keywords?: string
+      readonly creator?: string
+      readonly producer?: string
+    }
+  }
+
+  function escapePdfString(value: string): string {
+    return value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)")
+  }
+
+  /** @throws {never} */
+  export function buildMinimalPdf(spec: PdfFixtureSpec): Uint8Array {
+    const objects: string[] = []
+    const pageCount = spec.pages.length
+    const firstPageObj = 5
+    const pageIds: string[] = []
+    for (let i = 0; i < pageCount; i++) {
+      pageIds.push(`${firstPageObj + i * 2} 0 R`)
+    }
+    objects.push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+    objects.push(`2 0 obj\n<< /Type /Pages /Kids [${pageIds.join(" ")}] /Count ${pageCount} >>\nendobj\n`)
+    objects.push("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+    const metaEntries: string[] = []
+    if (spec.metadata?.title) metaEntries.push(`/Title (${escapePdfString(spec.metadata.title)})`)
+    if (spec.metadata?.author) metaEntries.push(`/Author (${escapePdfString(spec.metadata.author)})`)
+    if (spec.metadata?.subject) metaEntries.push(`/Subject (${escapePdfString(spec.metadata.subject)})`)
+    if (spec.metadata?.keywords) metaEntries.push(`/Keywords (${escapePdfString(spec.metadata.keywords)})`)
+    if (spec.metadata?.creator) metaEntries.push(`/Creator (${escapePdfString(spec.metadata.creator)})`)
+    if (spec.metadata?.producer) metaEntries.push(`/Producer (${escapePdfString(spec.metadata.producer)})`)
+    objects.push(`4 0 obj\n<< ${metaEntries.join(" ")} >>\nendobj\n`)
+
+    for (let i = 0; i < pageCount; i++) {
+      const pageObjNum = firstPageObj + i * 2
+      const contentObjNum = pageObjNum + 1
+      const lines = spec.pages[i] ?? []
+      const commands = lines.length === 0
+        ? ""
+        : [
+            "BT",
+            "/F1 12 Tf",
+            "72 720 Td",
+            ...lines.flatMap((line, index) => (index === 0 ? [`(${escapePdfString(line)}) Tj`] : ["0 -16 Td", `(${escapePdfString(line)}) Tj`])),
+            "ET",
+          ].join("\n")
+      const streamLength = Buffer.byteLength(commands, "utf8")
+      objects.push(
+        `${pageObjNum} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentObjNum} 0 R >>\nendobj\n`,
+      )
+      objects.push(
+        `${contentObjNum} 0 obj\n<< /Length ${streamLength} >>\nstream\n${commands}\nendstream\nendobj\n`,
+      )
+    }
+
+    const header = "%PDF-1.4\n"
+    let offset = Buffer.byteLength(header, "utf8")
+    const offsets: number[] = [0]
+    for (const obj of objects) {
+      offsets.push(offset)
+      offset += Buffer.byteLength(obj, "utf8")
+    }
+    const xrefOffset = offset
+    const xrefLines = [`xref\n0 ${offsets.length}\n`, "0000000000 65535 f \n"]
+    for (let i = 1; i < offsets.length; i++) {
+      xrefLines.push(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`)
+    }
+    const trailer = `trailer\n<< /Size ${offsets.length} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`
+    return Uint8Array.from(Buffer.from(header + objects.join("") + xrefLines.join("") + trailer, "utf8"))
+  }
+}
+
+import { buildMinimalPdf } from node
+
+describe('Read text and metadata from a PDF (spec/pdf/index.md, "Story: Read text and metadata from a PDF")', () => {
+  it('extracts the bytes the request started with when the caller rewrites its buffer during the authority check (spec/pdf/index.md, "Story: Extract a complete document while my request is active")', async () => {
+    const bytes = buildMinimalPdf({ pages: [["Alpha Page"]] })
+    const replacement = buildMinimalPdf({ pages: [["Bravo Page"]] })
+    assert.strictEqual(replacement.byteLength, bytes.byteLength)
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const service = await PdfService.start(runtime)
+    let swapped = false
+    try {
+      const extracted = await service.extractText(bytes, {
+        assertActive: async () => {
+          if (!swapped) {
+            swapped = true
+            bytes.set(replacement)
+          }
+        },
+      })
+      assert.ok(swapped)
+      assert.ok(extracted.text.includes("Alpha Page"))
+      assert.ok(!extracted.text.includes("Bravo Page"))
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})
