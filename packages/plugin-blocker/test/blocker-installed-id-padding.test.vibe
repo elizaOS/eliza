@@ -1,0 +1,24 @@
+// spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { enableFocus, FocusBackend } from "../src/index.vibe"
+import { owner } from "../src/senders.auth.vibe"
+
+it.effect('A requested app is named by the installed id even when the device list pads or repeats it (spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case")', effect () => {
+  let installed: readonly string[] = [" com.Slack "]
+  const backend: FocusBackend.Shape = {
+    effect apply() { return true },
+    effect read() { return true },
+    effect clear() { return true },
+    effect installedApps() { return installed },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const padded = try enableFocus({ ownerId: owner("owner-pad"), blockKind: "ApplicationBlock", targets: ["com.slack"], deadline: 30 * 60_000 })
+    installed = ["com.WhatsApp", " com.WhatsApp ", ""]
+    const repeated = try enableFocus({ ownerId: owner("owner-repeat"), blockKind: "ApplicationBlock", targets: ["com.whatsapp"], deadline: 30 * 60_000 })
+    assert.deepStrictEqual(
+      { padded: [padded.phase, padded.targets], repeated: [repeated.phase, repeated.targets] },
+      { padded: ["Blocking", ["com.Slack"]], repeated: ["Blocking", ["com.WhatsApp"]] },
+    )
+  }
+})
