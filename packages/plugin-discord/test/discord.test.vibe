@@ -60,6 +60,7 @@ import {
   normalizeDiscordAllowList,
   normalizeDiscordMessageText,
   normalizePermissionList,
+  normalizeSnowflake,
   operationToManagementKind,
   persistDiscordAccountDisabled,
   postDiscordPart,
@@ -1263,6 +1264,9 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(registry.get(" 123456789012345678 ")?.channelId, "123456789012345678")
       assert.deepStrictEqual(channels.map((channel) => channel.id), ["333333333333333333"])
       assert.deepStrictEqual(subscribed, ["333333333333333333"])
+      assert.strictEqual(normalizeSnowflake(123456789012345678), undefined)
+      registry.record(123456789012345678 as unknown as string, "222222222222222222", 2000)
+      assert.strictEqual(registry.get("123456789012345680"), undefined)
       tmp.cleanup()
     })
   })
