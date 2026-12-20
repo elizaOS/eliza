@@ -43,10 +43,13 @@ export function validateActionKeywords(
     message,
     recentMessages,
   )?.toLowerCase()
-  return (
-    combinedText !== undefined
-    && normalizedKeywords.some((keyword) => combinedText.includes(keyword))
-  )
+  if (combinedText === undefined) return false
+  return normalizedKeywords.some((keyword) => {
+    const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\$&")
+    const before = /^[\p{L}\p{N}_]/u.test(keyword) ? "(?<![\p{L}\p{N}_])" : ""
+    const after = /[\p{L}\p{N}_]$/u.test(keyword) ? "(?![\p{L}\p{N}_])" : ""
+    return new RegExp(`${before}${escaped}${after}`, "u").test(combinedText)
+  })
 }
 
 export function validateActionRegex(
