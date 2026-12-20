@@ -27,7 +27,8 @@ it("blank-rendering text reads as unset", () => {
 it("parse no MCP server argument with blank-rendering text", () => {
   assert.strictEqual(mcpParseArgsText("--port"), "--port")
   assert.strictEqual(mcpParseArgsText("\u200b"), undefined)
-  assert.strictEqual(mcpParseArgsText("\u200b--port"), undefined)
+  assert.strictEqual(mcpParseArgsText("\u200b--port"), "--port")
+  assert.strictEqual(mcpParseArgsValue("\u200b--port"), false)
   assert.strictEqual(mcpParseArgsId("server-1"), "server-1")
   assert.strictEqual(mcpParseArgsId("server\u200b-1"), undefined)
 })
@@ -51,9 +52,16 @@ it("interior blank-rendering args do not parse", () => {
   assert.strictEqual(mcpParseArgsValue("1\uFE0F\u20E3"), true)
 })
 
-it("a blank-rendering argument refuses the whole argument list", () => {
-  const parsed = parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", args: ["--port", "8080\u200b", "--host", "x"] } })
-  assert.deepStrictEqual((parsed.srv as { args: string[] }).args, [])
+it("a blank-rendering argument refuses the whole server config", () => {
+  const parsed = parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", args: ["--port", "8080", "\u200b"] } })
+  assert.deepStrictEqual(parsed, {})
   const clean = parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", args: ["--port", "8080"] } })
   assert.deepStrictEqual((clean.srv as { args: string[] }).args, ["--port", "8080"])
+})
+
+it("exact visible arguments with whitespace or private-use characters parse unchanged", () => {
+  const args = ["--label", "a\tb", "line1\nline2", "\uE000icon", " padded ", "--port", "8080"]
+  const parsed = parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", args } })
+  assert.deepStrictEqual((parsed.srv as { args: string[] }).args, args)
+  assert.strictEqual(mcpParseArgsValue("\u200b"), false)
 })
