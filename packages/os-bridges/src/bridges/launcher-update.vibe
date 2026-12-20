@@ -4,8 +4,11 @@ import * as LauncherUpdate from "../../gen/os__launcherUpdate.effect.vibe"
 import * as LauncherUpdatePage from "../../gen/os__launcherUpdate__page.effect.vibe"
 import type { Activity, Ending, Event, Feed, Permission, Release, Updates } from "../../gen/os__launcherUpdate.ts"
 import type { Engaged, Event as PageEvent, Page, Settlement } from "../../gen/os__launcherUpdate__page.ts"
-import { BridgeUnavailable, nativeReply, type BridgeFailure } from "./bridge.vibe"
+import { BridgeUnavailable, decoded, nativeCall, type BridgeFailure } from "./bridge.vibe"
 import type { LauncherUpdatePlugin } from "./definitions/launcher-update.ts"
+import { readUpdateNoticeReplyWords, readUpdateNoticeWord } from "./update-notice-words.vibe"
+
+export * from "./update-notice-words.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -197,7 +200,7 @@ const isPlainName = (text: string) => ![...text].some((character) => {
 })
 
 function rowsOf(format: ManifestFormat, text: string): Option.Option<{ readonly index: boolean; readonly rows: ReadonlyArray<Row> }> {
-  const value = parsed(text)
+  const value = readUpdateNoticeReplyWords(parsed(text))
   const index = Option.filter(Schema.decodeUnknownOption(Index)(value), (found) => found.schema === format.index && found.releases.every((row) => row.schema === format.release))
   if (Option.isSome(index)) return Option.some({ index: true, rows: index.value.releases })
   const row = Option.filter(Schema.decodeUnknownOption(Row)(value), (found) => found.schema === format.release)
@@ -229,27 +232,31 @@ function activationOf(state: UpdateState): LauncherActivation {
   }
 }
 
+effect function updateReply<A>(plugin: string, method: string, shape: Schema.ConstraintDecoder<A>, call: () => Promise<unknown>): A!BridgeFailure {
+  return try decoded(plugin, method, shape, readUpdateNoticeReplyWords(try nativeCall(plugin, method, call)))
+}
+
 export function phoneLauncherUpdates(port: LauncherUpdatePort) {
   const { plugin, name } = port
   return Layer.succeed(LauncherUpdates, {
     installed: () => effect {
-      const snapshot = try nativeReply(name, "snapshot", Snapshot, () => plugin.snapshot())
+      const snapshot = try updateReply(name, "snapshot", Snapshot, () => plugin.snapshot())
       if (snapshot.appVersionCode === undefined) throw new BridgeUnavailable({ plugin: name, method: "snapshot" })
       return { version: snapshot.appVersionCode, signer: snapshot.appSigner ?? "", permission: snapshot.appAutomaticUpdates === undefined ? "Unsupported" : permissions[snapshot.appAutomaticUpdates] }
     },
-    check: () => Effect.map(nativeReply(name, "checkForUpdate", Channel, () => plugin.checkForUpdate()),
+    check: () => Effect.map(updateReply(name, "checkForUpdate", Channel, () => plugin.checkForUpdate()),
       (reply) => ({ manifest: Option.fromNullishOr(reply.manifest), digest: Option.fromNullishOr(reply.manifestSha256) })),
     install: (release: LauncherRelease, manifest: Option.Option<string>) => effect {
       const options = Option.isSome(manifest) ? { ...release, automatic: true, manifestSha256: manifest.value } : release
-      const reply = nativeReply(name, "installUpdate", Installing, () => plugin.installUpdate(options)) catch () => undefined
+      const reply = updateReply(name, "installUpdate", Installing, () => plugin.installUpdate(options)) catch () => undefined
       if (reply === undefined) return "Deferred"
       return reply.status === undefined ? "Finished" : endings[reply.status]
     },
-    activation: () => Effect.catchTag(Effect.map(nativeReply(name, "updateState", UpdateState, () => plugin.updateState()), activationOf), "BridgeUnavailable", () => succeed(nothingPending)),
+    activation: () => Effect.catchTag(Effect.map(updateReply(name, "updateState", UpdateState, () => plugin.updateState()), activationOf), "BridgeUnavailable", () => succeed(nothingPending)),
     answer: (ids: LauncherActivationIds, ready: boolean) =>
-      Effect.asVoid(nativeReply(name, "activateUpdate", Schema.Unknown, () => plugin.activateUpdate({ ...ids, ready, ...(ready ? { resumeEligible: true } : {}) }))),
-    continueInstall: (ids: LauncherActivationIds) => Effect.asVoid(nativeReply(name, "continueUpdate", Schema.Unknown, () => plugin.continueUpdate(ids))),
-    allowAutomatic: () => Effect.map(Effect.option(nativeReply(name, "openUpdatePermissionSettings", Opened, () => plugin.openUpdatePermissionSettings())),
+      Effect.asVoid(updateReply(name, "activateUpdate", Schema.Unknown, () => plugin.activateUpdate({ ...ids, ready, ...(ready ? { resumeEligible: true } : {}) }))),
+    continueInstall: (ids: LauncherActivationIds) => Effect.asVoid(updateReply(name, "continueUpdate", Schema.Unknown, () => plugin.continueUpdate(ids))),
+    allowAutomatic: () => Effect.map(Effect.option(updateReply(name, "openUpdatePermissionSettings", Opened, () => plugin.openUpdatePermissionSettings())),
       (opened) => Option.isSome(opened) && opened.value.status === "opened"),
     told: Stream.callback<void, BridgeUnavailable>((queue) => Effect.asVoid(Effect.forEach([port.ready, port.settled], (event) => Effect.acquireRelease(
       Effect.mapError(tryPromise(() => plugin.addListener(event, () => Queue.offerUnsafe(queue, undefined))), () => new BridgeUnavailable({ plugin: name, method: `addListener(${event})` })),
@@ -449,7 +456,7 @@ export effect function readActivation(): void!!(LauncherUpdates | LauncherActiva
     try Effect.ignore(page.send({ type: "read", activation, bridge, stage: read.paused ? "Paused" : "Preparing", canContinue: read.canContinue, automatic: read.automatic }))
     return
   }
-  const ending: Settlement = Option.isSome(read.outcome) ? settlements[read.outcome.value] ?? "Unknown" : "Gone"
+  const ending: Settlement = Option.isSome(read.outcome) ? settlements[readUpdateNoticeWord(read.outcome.value)] ?? "Unknown" : "Gone"
   try Effect.ignore(page.send({ type: "endUpdate", activation, bridge, ending, resume: read.resume, idle: read.idle }))
 }
 
