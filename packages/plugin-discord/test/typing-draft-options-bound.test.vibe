@@ -1,9 +1,39 @@
 import { assert, it } from "@effect/vitest"
-import { boundedControllerMs } from "../src/messaging.vibe"
+import { boundedControllerMs, createDraftStreamController, createTypingController } from "../src/messaging.vibe"
 
 it("NaN typing/draft controller options fall back to their defaults", () => {
   assert.strictEqual(boundedControllerMs(Number.NaN, 8_000), 8_000)
   assert.strictEqual(boundedControllerMs(Number.POSITIVE_INFINITY, 60_000), 60_000)
+  assert.strictEqual(boundedControllerMs(Number.NEGATIVE_INFINITY, 1_000), 1_000)
   assert.strictEqual(boundedControllerMs(undefined, 1_000), 1_000)
   assert.strictEqual(boundedControllerMs(5_000, 8_000), 5_000)
+})
+
+it("finite zero/negative options keep the pre-existing floors, not the defaults", () => {
+  // draft minIntervalMs: 0 -> existing Math.max(250, ...) floor, not 1_000
+  assert.strictEqual(Math.max(250, boundedControllerMs(0, 1_000)), 250)
+  // typing intervalMs: negative -> existing Math.max(1000, ...) floor, not 8_000
+  assert.strictEqual(Math.max(1000, boundedControllerMs(-5, 8_000)), 1000)
+  // maxDurationMs: 0 -> a single tick, not 60s of typing
+  assert.strictEqual(Math.max(1, Math.ceil(boundedControllerMs(0, 60_000) / 1000)), 1)
+})
+
+it("controllers construct and run with finite zero/negative options", async () => {
+  let typingSends = 0
+  const typing = createTypingController(async () => { typingSends += 1 }, -5, 0)
+  typing.start()
+  assert.isTrue(typing.isActive())
+  typing.stop()
+  assert.isFalse(typing.isActive())
+
+  const edits: string[] = []
+  const draft = createDraftStreamController({
+    sendInitial: async (text) => { edits.push(`init:${text}`); return "draft-1" },
+    editMessage: async (id, text) => { edits.push(`edit:${id}:${text}`) },
+    minIntervalMs: 0,
+  })
+  await draft.update("drafting")
+  assert.strictEqual(await draft.finalize("final answer"), "draft-1")
+  assert.deepStrictEqual(edits, ["init:drafting", "edit:draft-1:final answer"])
+  assert.isAtMost(typingSends, 1)
 })

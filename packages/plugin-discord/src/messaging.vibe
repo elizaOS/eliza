@@ -683,7 +683,7 @@ export function createStatusReactionController(hooks: {
 }
 
 export function boundedControllerMs(value: number | undefined, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
 }
 
 export interface TypingController {
