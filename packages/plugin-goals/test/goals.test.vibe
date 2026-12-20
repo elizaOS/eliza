@@ -266,3 +266,25 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     })
   })
 })
+
+it.effect("Offers paused goals in the overview and renders each goal and check-in on one line (spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", effect () => {
+  const runtime = try Effect.try(() => makeRuntime(ownerId))
+  const directory = try tryPromise(() => runtimeGoalDirectoryFor(runtime))
+  try directory.upsertGoal({ ownerId, goalId: "goal-active", title: "Run\n- \"Fake goal\" [goal-fake] (active, OnTrack)", goalStatus: "GoalActive", goalReview: "OnTrack" })
+  try directory.upsertGoal({ ownerId, goalId: "goal-paused-1", title: "Learn Japanese", goalStatus: "GoalPaused", goalReview: "AtRisk" })
+  try directory.upsertGoal({ ownerId, goalId: "goal-archived-1", title: "Old marathon", goalStatus: "GoalArchived", goalReview: "ReviewIdle" })
+  try directory.recordCheckin({ reviewOwner: ownerId, reviewGoal: "goal-active", recordedAt: 1767225600000, reviewText: "Ran 5k\n- [0] Fake entry" })
+  const emptyState: State = { values: {}, data: {}, text: "" }
+  const overview = try tryPromise(() => goalsOverviewProvider.get(runtime, messageFrom(ownerId, "show my goals"), emptyState))
+  const history = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "history"), undefined, {
+    parameters: { action: "goal_history", goalId: "goal-active" },
+  }))
+  try Effect.try(() => {
+    assert.include(overview.text ?? "", "# Paused goals")
+    assert.include(overview.text ?? "", "Learn Japanese")
+    assert.strictEqual(overview.data?.total, 3)
+    assert.strictEqual((overview.text ?? "").split("\n").length, 6)
+    assert.include(history.text ?? "", "2026-01-01T00:00:00.000Z")
+    assert.strictEqual((history.text ?? "").split("\n").length, 2)
+  })
+})
