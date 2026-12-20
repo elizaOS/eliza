@@ -1,0 +1,34 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner"
+
+const blockerWords: ReadonlyMap<string, string> = new Map([
+  ["application_block", "ApplicationBlock"],
+  ["applicationblock", "ApplicationBlock"],
+  ["website_block", "WebsiteBlock"],
+  ["websiteblock", "WebsiteBlock"],
+  ["blocking", "Blocking"],
+  ["block_failed", "BlockFailed"],
+  ["blockfailed", "BlockFailed"],
+  ["applying_block", "ApplyingBlock"],
+  ["applyingblock", "ApplyingBlock"],
+  ["clearing_block", "ClearingBlock"],
+  ["clearingblock", "ClearingBlock"],
+  ["block_idle", "BlockIdle"],
+  ["blockidle", "BlockIdle"],
+  ["device", "device"],
+  ["scheduler", "scheduler"],
+  ["some_int", "SomeInt"],
+  ["someint", "SomeInt"],
+])
+
+export function readBlockerWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return blockerWords.get(folded) ?? blockerWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
