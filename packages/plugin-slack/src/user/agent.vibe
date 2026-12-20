@@ -31,6 +31,7 @@ const searchResultBudget = 3_600
 const searchExcerptLimit = 500
 const dateFilterPaddingMillis = 2 * 86_400_000
 const slackDateOperator = /(?:^|[\s(])(?:after|before|on|during):/i
+const slackThreadTsPattern = /^\d+\.\d{1,6}$/
 const slackQuotedPhrase = /"(?:[^"\\]|\\.)*(?:"|$)/g
 
 const textOf = (value: Optional) => value.tag === "SomeText" ? value.given.trim() : ""
@@ -125,6 +126,7 @@ effect function slackbotDestination(workspaces: SlackWorkspaces, account: SlackA
   const channel = named ? textOf(named.channel) : ""
   const person = named ? textOf(named.person) : ""
   const thread = named ? textOf(named.thread) : ""
+  if (thread !== "" && !slackThreadTsPattern.test(thread)) throw new SlackAsked({ text: "Give the thread parent ts Slack shows, like 1700000200.000000.", reason: "invalid-thread" })
   if (typeof scope === "object") {
     const selection = try workspaces.selectConversation(account, scope.channel)
     if (selection.kind !== "matched") throw wrongSender()
@@ -145,6 +147,7 @@ effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount
   const channel = textOf(named.channel).replace(/^#/, "")
   const person = textOf(named.person).replace(/^@/, "")
   const thread = textOf(named.thread)
+  if (thread !== "" && !slackThreadTsPattern.test(thread)) throw new SlackAsked({ text: "Give the thread parent ts Slack shows, like 1700000200.000000.", reason: "invalid-thread" })
   const threaded = thread === "" ? {} : { threadTs: thread }
   if (channel !== "") {
     const selection = try workspaces.selectConversation(account, channel)
