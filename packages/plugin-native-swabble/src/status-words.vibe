@@ -1,13 +1,15 @@
 // spec/nativeSwabble/index.md, "Story: Listen for a wake phrase only during the current authorized session"
 
-// One shared reader for every word a native swabble permission reply carries:
-// the microphone and speech-recognition permission states. A respelling of
-// either ("Granted", "DENIED", "not-supported", "notSupported") names the
-// same word the schema accepts, so it is read back to the canonical literal
-// before decoding instead of failing the whole permission reply (and with it
-// the wake-listening start that asked).
+// One shared reader for the non-granting words a native swabble permission
+// reply carries: the microphone and speech-recognition refusal states. A
+// respelling of one ("DENIED", "not-supported", "notSupported") is read back
+// to the canonical literal before decoding, so a refusal is reported as a
+// refusal instead of failing the whole permission reply as a bridge error.
+// "granted" is deliberately absent from the table: it is the gate for wake
+// listening, so only the exact literal the shipped producer emits passes
+// through (trimmed-exact, like any unknown word) and a respelled "Granted"
+// still fails the schema exactly as before -- folding can never grant.
 const swabbleWords: ReadonlyMap<string, string> = new Map([
-  ["granted", "granted"],
   ["denied", "denied"],
   ["prompt", "prompt"],
   ["not_supported", "not_supported"],
