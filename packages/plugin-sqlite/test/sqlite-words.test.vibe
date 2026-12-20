@@ -1,0 +1,168 @@
+// spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"; spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { Component, MessageContentPublicationParams, PatchOp, UUID } from "@elizaos/core"
+import { openSqliteAdapter, readSqliteWord } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000401" as UUID
+const WORLD = "00000000-0000-0000-0000-000000000410" as UUID
+const ROOM = "00000000-0000-0000-0000-000000000420" as UUID
+const ENTITY = "00000000-0000-0000-0000-000000000430" as UUID
+const MEM_1 = "00000000-0000-0000-0000-000000000450" as UUID
+const MEM_2 = "00000000-0000-0000-0000-000000000451" as UUID
+const COMP = "00000000-0000-0000-0000-000000000460" as UUID
+const PAIR_1 = "00000000-0000-0000-0000-000000000470" as UUID
+const PAIR_2 = "00000000-0000-0000-0000-000000000471" as UUID
+const PARENT = "00000000-0000-0000-0000-000000000480" as UUID
+
+effect function tempDbPath(fileName: string) {
+  const fs = try FileSystem.FileSystem
+  const path = try Path.Path
+  const folder = try fs.makeTempDirectoryScoped()
+  return path.join(folder, fileName)
+}
+
+it("Exact order, patch-op and publication-mode literals only, respellings read as unknown (spec/sqlite/index.md, \"A SQLite session fences competing writers with monotonic leases and atomic transactions\")", () => {
+  for (const word of ["asc", "desc"]) {
+    assert.strictEqual(readSqliteWord(word, ["asc", "desc"]), word, word)
+  }
+  for (const word of ["oldest", "newest"]) {
+    assert.strictEqual(readSqliteWord(word, ["oldest", "newest"]), word, word)
+  }
+  for (const word of ["set", "push", "remove", "increment"]) {
+    assert.strictEqual(readSqliteWord(word, ["set", "push", "remove", "increment"]), word, word)
+  }
+  for (const word of ["create", "replace"]) {
+    assert.strictEqual(readSqliteWord(word, ["create", "replace"]), word, word)
+  }
+  for (const word of ["ASC", " Asc ", "DESC", "ascending", "descending", "set", "newest", "create", "", "   ", "__proto__", "constructor"]) {
+    assert.isUndefined(readSqliteWord(word, ["asc", "desc"]), word)
+  }
+  for (const word of ["Newest", "NEWEST", "OLDEST", " oldest", "new", "old", "asc"]) {
+    assert.isUndefined(readSqliteWord(word, ["oldest", "newest"]), word)
+  }
+  for (const word of ["SET", "Remove", "INCREMENT", " Push ", "delete", "add", "update", "asc"]) {
+    assert.isUndefined(readSqliteWord(word, ["set", "push", "remove", "increment"]), word)
+  }
+  for (const word of ["CREATE", "Replace", " replace", "update", "upsert", "set"]) {
+    assert.isUndefined(readSqliteWord(word, ["create", "replace"]), word)
+  }
+  assert.isUndefined(readSqliteWord(undefined, ["asc", "desc"]))
+  assert.isUndefined(readSqliteWord(null, ["create", "replace"]))
+  assert.isUndefined(readSqliteWord(503, ["set", "push", "remove", "increment"]))
+})
+
+it.effect(`Exact order, patch-op and publication-mode literals apply, unknown words fail loudly (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("words.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT })
+      try ensuring(tryPromise(async () => {
+        await adapter.createMemories([
+          { tableName: "messages", memory: { id: MEM_1, agentId: AGENT, entityId: ENTITY, roomId: ROOM, worldId: WORLD, content: { text: "first" }, createdAt: 10 } },
+          { tableName: "messages", memory: { id: MEM_2, agentId: AGENT, entityId: ENTITY, roomId: ROOM, worldId: WORLD, content: { text: "second" }, createdAt: 20 } },
+        ])
+        const ascending = await adapter.getMemories({ tableName: "messages", orderDirection: "asc" })
+        assert.deepStrictEqual(ascending.map((m) => m.id), [MEM_1, MEM_2])
+        const descending = await adapter.getMemories({ tableName: "messages", orderDirection: "desc" })
+        assert.deepStrictEqual(descending.map((m) => m.id), [MEM_2, MEM_1])
+        const defaulted = await adapter.getMemories({ tableName: "messages" })
+        assert.deepStrictEqual(defaulted.map((m) => m.id), [MEM_2, MEM_1])
+        for (const written of ["ASC", "ascending"]) {
+          let orderErr: unknown
+          try {
+            await adapter.getMemories({ tableName: "messages", orderDirection: written as string as "asc" })
+          } catch (err) {
+            orderErr = err
+          }
+          assert.strictEqual((orderErr as { readonly code?: string } | undefined)?.code, "SQLITE_INVALID_ORDER", written)
+        }
+
+        await adapter.createComponents([{ id: COMP, agentId: AGENT, entityId: ENTITY, roomId: ROOM, worldId: WORLD, type: "words", createdAt: 1, data: { count: 1, tags: ["a"], drop: true, keep: true } } as Component])
+        await adapter.patchComponents([{
+          componentId: COMP,
+          ops: [
+            { op: "set", path: "label", value: "patched" },
+            { op: "increment", path: "count", value: 2 },
+            { op: "push", path: "tags", value: "b" },
+            { op: "remove", path: "drop" },
+          ] as PatchOp[],
+        }])
+        const [patched] = await adapter.getComponentsByIds([COMP])
+        assert.deepStrictEqual(patched?.data, { count: 3, tags: ["a", "b"], keep: true, label: "patched" })
+        for (const written of ["SET", "delete"]) {
+          let patchErr: unknown
+          try {
+            await adapter.patchComponents([{ componentId: COMP, ops: [{ op: written, path: "keep", value: false }] as PatchOp[] }])
+          } catch (err) {
+            patchErr = err
+          }
+          assert.strictEqual((patchErr as { readonly code?: string } | undefined)?.code, "SQLITE_INVALID_PATCH_OP", written)
+        }
+        const [unchanged] = await adapter.getComponentsByIds([COMP])
+        assert.deepStrictEqual(unchanged?.data, { count: 3, tags: ["a", "b"], keep: true, label: "patched" })
+
+        await adapter.createPairingRequests([
+          { id: PAIR_1, channel: "telegram", senderId: "first", code: "111111", createdAt: new Date(1000), lastSeenAt: new Date(1000), agentId: AGENT },
+          { id: PAIR_2, channel: "telegram", senderId: "second", code: "222222", createdAt: new Date(2000), lastSeenAt: new Date(2000), agentId: AGENT },
+        ])
+        const [newest] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT, order: "newest" }])
+        assert.deepStrictEqual(newest?.requests.map((r) => r.senderId), ["second", "first"])
+        const [oldest] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT, order: "oldest" }])
+        assert.deepStrictEqual(oldest?.requests.map((r) => r.senderId), ["first", "second"])
+        const [pairingDefault] = await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT }])
+        assert.deepStrictEqual(pairingDefault?.requests.map((r) => r.senderId), ["first", "second"])
+        let pairingErr: unknown
+        try {
+          await adapter.getPairingRequests([{ channel: "telegram", agentId: AGENT, order: "NEWEST" as string as "newest" }])
+        } catch (err) {
+          pairingErr = err
+        }
+        assert.strictEqual((pairingErr as { readonly code?: string } | undefined)?.code, "SQLITE_INVALID_ORDER")
+        let allowlistErr: unknown
+        try {
+          await adapter.getPairingAllowlists([{ channel: "telegram", agentId: AGENT, order: "NEWEST" as string as "newest" }])
+        } catch (err) {
+          allowlistErr = err
+        }
+        assert.strictEqual((allowlistErr as { readonly code?: string } | undefined)?.code, "SQLITE_INVALID_ORDER")
+
+        const created = await adapter.publishMessageContentSegments({
+          mode: "create",
+          parent: { id: PARENT, agentId: AGENT, entityId: ENTITY, roomId: ROOM, worldId: WORLD, content: { text: "parent" }, createdAt: 30 },
+          segments: [],
+        })
+        assert.strictEqual(created.status, "created")
+        const replaced = await adapter.publishMessageContentSegments({
+          mode: "replace",
+          agentId: AGENT,
+          messageId: PARENT,
+          expectedContent: { text: "parent" },
+          replacementContent: { text: "replaced" },
+          segments: [],
+          removeSegmentIds: [],
+        })
+        assert.strictEqual(replaced.status, "updated")
+        for (const written of ["CREATE", "Replace", "update"]) {
+          let modeErr: unknown
+          try {
+            await adapter.publishMessageContentSegments({
+              mode: written,
+              agentId: AGENT,
+              messageId: PARENT,
+              expectedContent: { text: "replaced" },
+              replacementContent: { text: "must not land" },
+              segments: [],
+              removeSegmentIds: [],
+            } as unknown as MessageContentPublicationParams)
+          } catch (err) {
+            modeErr = err
+          }
+          assert.strictEqual((modeErr as { readonly code?: string } | undefined)?.code, "SQLITE_INVALID_MODE", written)
+        }
+        const [parentAfter] = await adapter.getMemoriesByIds([PARENT], "messages")
+        assert.strictEqual(parentAfter?.content.text, "replaced")
+      }), orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
