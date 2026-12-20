@@ -83,6 +83,7 @@ export function readXAccountConfig(runtime: IAgentRuntime): XAccount | undefined
 export default XPlugin
 
 export * from "./actions.vibe"
+export * from "./x-words.vibe"
 export * from "./auth.vibe"
 export * from "./client.vibe"
 export * from "./limits-and-text.vibe"
