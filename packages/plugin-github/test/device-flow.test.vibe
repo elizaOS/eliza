@@ -1,6 +1,6 @@
 // spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"; spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"
 import { assert, describe, it } from "@effect/vitest"
-import { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+import { getGitHubDeviceFlowStatus, GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
 
 module node {
   import { Deferred, Effect, Layer } from "effect"
@@ -169,4 +169,32 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
       })
     }
   })
+  it.effect("keeps the newest device flow public when a superseded flow polls later (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
+    const runtime = recordingRuntime([])
+    const starts: string[] = []
+    const layer = try Effect.try(() => deviceFlowApi((method, url) => {
+      if (method === "POST" && url === "https://github.com/login/device/code") {
+        starts.push("start")
+        return { json: challengeJson(`dev-code-${starts.length}`, starts.length === 1 ? "AAAA-1111" : "BBBB-2222") }
+      }
+      if (method === "POST" && url === "https://github.com/login/oauth/access_token") {
+        return { json: { error: "authorization_pending" } }
+      }
+      return { status: 404, json: { error: "unexpected" } }
+    }))
+    provide layer {
+      const first = try startGitHubDeviceConnection(runtime, "agent-superseded")
+      const second = try startGitHubDeviceConnection(runtime, "agent-superseded")
+      const stalePoll = try first.poll(first.flowId, "agent-superseded")
+      const status = getGitHubDeviceFlowStatus("agent-superseded")
+      if (status !== undefined) Object.assign(status, { userCode: "HACK-9999" })
+      const reread = getGitHubDeviceFlowStatus("agent-superseded")
+      try Effect.try(() => {
+        assert.strictEqual(stalePoll.status, "pending")
+        assert.strictEqual(reread?.flowId, second.flowId)
+        assert.strictEqual(reread?.userCode, "BBBB-2222")
+      })
+    }
+  })
+
 })
