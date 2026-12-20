@@ -4,6 +4,7 @@ import type { IAgentRuntime } from "@elizaos/core"
 import { fileReceipt, type Sender } from "../gen/_machine.ts"
 import { initial, machineOver, enabled, type GithubDeviceBinding, type GithubDeviceFlow, type GithubDeviceObservation, type GithubDeviceState } from "../gen/github__deviceFlow.effect.vibe"
 import * as From from "./senders.auth.vibe"
+import { readGitHubDeviceProviderError, type GitHubDeviceProviderError } from "./words.vibe"
 
 module node {
   import { randomBytes } from "node:crypto"
@@ -159,7 +160,14 @@ export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agent
       } else {
         const awaiting = try model.state()
         if (awaiting.phase !== "GitHubDevicePolling" || awaiting.pollStartedAt !== nowMs) throw new GitHubDeviceConnectionFailed({ stage: "expired" })
-        observation = response === undefined ? "GitHubDeviceTransportFailure" : response.error === "authorization_pending" ? "GitHubDeviceStillPending" : response.error === "slow_down" ? "GitHubDeviceSlowDown" : response.error === "access_denied" ? "GitHubDeviceAccessDenied" : response.error === "expired_token" ? "GitHubDeviceCodeExpired" : "GitHubDeviceInvalid"
+        const providerError = response === undefined ? null : readGitHubDeviceProviderError(response.error)
+        const observationOf: Record<GitHubDeviceProviderError, GithubDeviceObservation> = {
+          authorization_pending: "GitHubDeviceStillPending",
+          slow_down: "GitHubDeviceSlowDown",
+          access_denied: "GitHubDeviceAccessDenied",
+          expired_token: "GitHubDeviceCodeExpired",
+        }
+        observation = response === undefined ? "GitHubDeviceTransportFailure" : providerError === null ? "GitHubDeviceInvalid" : observationOf[providerError]
       }
       const done = try model.observe(binding, nowMs, observation, From.deviceAdapter)
       recordPublicFlow(agentKey, challenge.user_code, challenge.verification_uri, done.state)

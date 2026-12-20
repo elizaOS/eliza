@@ -1,0 +1,81 @@
+// spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"; spec/github/index.md, "Only the owner may approve the exact preview while the captured account is current"
+//
+// One reader for the words a GitHub provider answer and an owner
+// confirmation name. The device-flow provider error was matched
+// exactly against "authorization_pending", "slow_down",
+// "access_denied" and "expired_token" in one scattered chain --
+// so a provider answer naming "Slow_Down" or "authorization-pending"
+// fell through to the invalid observation and failed a flow that
+// was only being told to wait, slow down, stop or restart. Those
+// four words are folded for case, camel-case humps, padding,
+// separators, trailing stops, quotes and fullwidth spellings
+// before the table lookup; invisible characters neither hide a
+// word nor invent one. Only a spelling of a word already named
+// reads as that word: no synonym or plural is widened in
+// ("pending", "denied", "slow_downs" still name nothing) and a
+// negated or unknown word still names nothing, so it still reads
+// as the invalid observation exactly as before. Folding a
+// provider error only ever waits, delays, denies or expires the
+// flow; it never stores a token or completes a sign-in, and the
+// access-token path is untouched.
+//
+// The owner confirmation status is the consent word, so it is
+// read exact-only through the same reader: only the canonical
+// "confirmed" or "cancelled" reads as that status, and a mangled
+// spelling still confirms nothing, exactly as before.
+
+export const GITHUB_DEVICE_PROVIDER_ERRORS = [
+  "authorization_pending",
+  "slow_down",
+  "access_denied",
+  "expired_token",
+] as const
+
+export type GitHubDeviceProviderError = (typeof GITHUB_DEVICE_PROVIDER_ERRORS)[number]
+
+export const GITHUB_CONFIRMATION_STATUSES = ["confirmed", "cancelled"] as const
+
+export type GitHubConfirmationStatus = (typeof GITHUB_CONFIRMATION_STATUSES)[number]
+
+function cleanWord(value: string): string {
+  const unquoted = value
+    .normalize("NFKC")
+    .replace(/\p{Cf}/gu, "")
+    .trim()
+  const pair = unquoted.length >= 2
+    && ((unquoted.startsWith("\"") && unquoted.endsWith("\""))
+      || (unquoted.startsWith("'") && unquoted.endsWith("'"))
+      || (unquoted.startsWith("`") && unquoted.endsWith("`"))
+      || (unquoted.startsWith("“") && unquoted.endsWith("”"))
+      || (unquoted.startsWith("‘") && unquoted.endsWith("’"))
+      || (unquoted.startsWith("(") && unquoted.endsWith(")"))
+      || (unquoted.startsWith("[") && unquoted.endsWith("]")))
+  return (pair ? unquoted.slice(1, -1) : unquoted).trim()
+}
+
+export function foldGitHubWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  return cleanWord(value)
+    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_\s'/+.]+/gu, "")
+}
+
+function tableOf<T extends string>(words: readonly T[]): ReadonlyMap<string, T> {
+  return new Map(words.map((word) => [foldGitHubWord(word), word] as const))
+}
+
+const providerErrorWords = tableOf(GITHUB_DEVICE_PROVIDER_ERRORS)
+
+// A device-flow provider error however it is written; anything
+// else names no provider answer and still reads as invalid.
+export function readGitHubDeviceProviderError(value: unknown): GitHubDeviceProviderError | null {
+  return providerErrorWords.get(foldGitHubWord(value)) ?? null
+}
+
+// The owner confirmation status, exact only: a mangled spelling
+// of the consent word still confirms nothing.
+export function readGitHubConfirmationStatus(value: unknown): GitHubConfirmationStatus | null {
+  return value === "confirmed" || value === "cancelled" ? value : null
+}

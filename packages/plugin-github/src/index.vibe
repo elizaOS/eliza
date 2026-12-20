@@ -7,6 +7,7 @@ import { githubAccountStatusProvider as githubAccountStatusInstance, githubActio
 import * as From from "./senders.auth.vibe"
 import { gitHubCredentialFingerprint, githubAuthorized } from "./authorization.egress.vibe"
 import { getGitHubDeviceFlowStatus } from "./device-flow.vibe"
+import { readGitHubConfirmationStatus } from "./words.vibe"
 
 export error GitHubUnavailable { stage: string; status: number; providerReceipt: string }
 
@@ -255,7 +256,7 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   const prompt = `${account} account · ${repo.owner}/${repo.name}\n${JSON.stringify(op)}\nReply yes to confirm or no to cancel.`
   const ask = () => requireConfirmation({ runtime, message, actionName: "GITHUB", pendingKey: account, prompt, ...(callback === undefined ? {} : { callback }), metadata: { signature, requestId: requested.requestId, credentialEpoch: previewEpoch } })
   let decision = try tryPromise(ask)
-  if (decision.status === "confirmed") {
+  if (readGitHubConfirmationStatus(decision.status) === "confirmed") {
     const priorEpoch = typeof decision.metadata?.credentialEpoch === "number" ? decision.metadata.credentialEpoch : undefined
     if (priorEpoch !== undefined && priorEpoch > 0 && priorEpoch !== previewEpoch) {
       const priorId = typeof decision.metadata?.requestId === "string" && decision.metadata.requestId !== "" ? decision.metadata.requestId : requested.requestId
@@ -266,8 +267,8 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
     }
     if (decision.metadata?.signature !== signature || typeof decision.metadata?.requestId !== "string" || decision.metadata.requestId === "") decision = try tryPromise(ask)
   }
-  if (decision.status === "cancelled") return { outcome: { ...failed("GitHub operation cancelled."), data: { status: decision.status } } }
-  if (decision.status !== "confirmed") return { outcome: { asked: prompt, data: { status: decision.status } } satisfies Asked }
+  if (readGitHubConfirmationStatus(decision.status) === "cancelled") return { outcome: { ...failed("GitHub operation cancelled."), data: { status: decision.status } } }
+  if (readGitHubConfirmationStatus(decision.status) !== "confirmed") return { outcome: { asked: prompt, data: { status: decision.status } } satisfies Asked }
   const requestId = decision.metadata?.requestId
   if (decision.metadata?.signature !== signature || typeof requestId !== "string" || requestId === "") return { outcome: failed("The GitHub preview could not be verified.") }
   if (!(try configuredOwner(runtime, message))) return { outcome: failed("The GitHub owner changed during confirmation.") }
