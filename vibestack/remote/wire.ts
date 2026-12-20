@@ -246,7 +246,7 @@ function fromBox(frame: Record<string, unknown>): FromBox {
   switch (frame.t) {
     case "need": if (isSha(frame.state) && typeof frame.repo === "string") return { t: "need", state: frame.state, repo: frame.repo }; break;
     case "ask-token": return { t: "ask-token" };
-    case "phase": if (typeof frame.phase === "string" && PHASES.has(frame.phase) && typeof frame.detail === "string") return frame as unknown as FromBox; break;
+    case "phase": if (typeof frame.phase === "string" && PHASES.has(frame.phase) && typeof frame.detail === "string" && frame.detail.trim()) return frame as unknown as FromBox; break;
     case "out": case "err": if (typeof frame.data === "string") return { t: frame.t, data: frame.data }; break;
     case "port": if (Number.isInteger(frame.port) && typeof frame.open === "boolean") return { t: "port", port: frame.port as number, open: frame.open }; break;
     case "synced": if (isSha(frame.state)) return { t: "synced", state: frame.state }; break;
