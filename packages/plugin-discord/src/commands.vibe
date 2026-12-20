@@ -283,7 +283,9 @@ const CHOICE_BLOCK_RE = /\[CHOICE:([a-zA-Z0-9_-]+)(?:\s+id=([a-zA-Z0-9_:-]+))?\]
 
 export function renderDiscordInteractions(rawText: string): DiscordInteractionRender {
   const blocks: DiscordInteractionBlock[] = []
-  const cleaned = rawText.replace(CHOICE_BLOCK_RE, (_m, kind: string, id: string | undefined, body: string) => {
+  const seenValues = new Set<string>()
+  const seenIds = new Set<string>()
+  const cleaned = rawText.replace(CHOICE_BLOCK_RE, (match, kind: string, id: string | undefined, body: string) => {
     const choices: DiscordInteractionChoice[] = []
     for (const line of body.split("\n")) {
       const trimmed = line.trim()
@@ -292,13 +294,24 @@ export function renderDiscordInteractions(rawText: string): DiscordInteractionRe
       if (eq <= 0) continue
       const value = truncateWellFormed(trimmed.slice(0, eq).trim(), 100)
       const label = truncateWellFormed(trimmed.slice(eq + 1).trim(), 80)
-      if (value && label && choices.length < 5) {
+      if (value && label && choices.length < 5 && !seenValues.has(value)) {
+        seenValues.add(value)
         choices.push({ value, label })
       }
     }
-    if (choices.length > 0) {
-      blocks.push({ id: id ?? `${kind}-${blocks.length + 1}`, kind, choices })
+    if (choices.length === 0) return ""
+    if (blocks.length >= 5) {
+      for (const choice of choices) seenValues.delete(choice.value)
+      return match
     }
+    let blockId = id ?? `${kind}-${blocks.length + 1}`
+    if (seenIds.has(blockId)) {
+      let suffix = 2
+      while (seenIds.has(`${blockId}-${suffix}`)) suffix += 1
+      blockId = `${blockId}-${suffix}`
+    }
+    seenIds.add(blockId)
+    blocks.push({ id: blockId, kind, choices })
     return ""
   }).trim()
 
