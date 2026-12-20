@@ -156,8 +156,8 @@ function closingPrefix(closing: Closing): string {
 export effect function closePeriods(tx: Tx, organizationId: string, closing: Closing, now: number): ReadonlyArray<PeriodStep>!AllowanceFailure {
   try lockOrganization(tx, organizationId)
   const rows = try tx.query(
-    "SELECT key FROM allowance_periods WHERE organization_id = $1 AND status = 'open' AND starts_with(key, $2) ORDER BY key FOR UPDATE",
-    [organizationId, closingPrefix(closing)]
+    `SELECT key FROM allowance_periods WHERE organization_id = $1 AND status = 'open' AND starts_with(key, $2)${closing.kind === "SupersededByPaid" ? " AND period_start <= $3" : ""} ORDER BY key FOR UPDATE`,
+    closing.kind === "SupersededByPaid" ? [organizationId, closingPrefix(closing), now] : [organizationId, closingPrefix(closing)]
   )
   const closed: PeriodStep[] = []
   for (const row of rows) {
