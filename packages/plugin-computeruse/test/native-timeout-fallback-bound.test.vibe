@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedNativeCommandTimeoutMs } from "../src/platform-native.vibe"
+
+it("NaN native command timeout falls back to the default", () => {
+  assert.strictEqual(boundedNativeCommandTimeoutMs(Number.NaN), 10_000)
+  assert.strictEqual(boundedNativeCommandTimeoutMs(Number.POSITIVE_INFINITY), 10_000)
+  assert.strictEqual(boundedNativeCommandTimeoutMs(undefined), 10_000)
+  assert.strictEqual(boundedNativeCommandTimeoutMs(0), 0)
+  assert.strictEqual(boundedNativeCommandTimeoutMs(3000), 3000)
+})
