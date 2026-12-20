@@ -1,0 +1,22 @@
+// spec/agent/voice/clientAudio.md, "Segments play in order once each, and Stop silences the reply at once"
+import { assert, it } from "@effect/vitest"
+import { speechSegmentsWithSource } from "../src/voice/playback.vibe"
+
+it("ends a spoken segment at the punctuation after a link, not only at a later sentence", () => {
+  assert.deepStrictEqual(
+    speechSegmentsWithSource("Visit https://example.com. Then go home.").map((segment) => segment.text),
+    ["Visit https://example.com.", "Then go home."],
+  )
+  assert.deepStrictEqual(
+    speechSegmentsWithSource("Visit https://example.com, then go home.").map((segment) => segment.text),
+    ["Visit https://example.com,", "then go home."],
+  )
+  assert.deepStrictEqual(
+    speechSegmentsWithSource("See (https://example.com/path). Then go.").map((segment) => segment.text),
+    ["See (https://example.com/path).", "Then go."],
+  )
+  assert.deepStrictEqual(
+    speechSegmentsWithSource("Open https://example.com/a.b?x=1.5 now. Then go.").map((segment) => segment.text),
+    ["Open https://example.com/a.b?x=1.5 now.", "Then go."],
+  )
+})

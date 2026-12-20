@@ -146,8 +146,13 @@ function sentenceEnd(text: string, at: number): boolean {
   return !abbreviation.test(text.slice(0, at))
 }
 
+function shelteredUrl(url: string): string {
+  const trailing = /[.!?;:,]+["')\]]*$/.exec(url)?.[0] ?? ""
+  return "x".repeat(url.length - trailing.length) + trailing
+}
+
 function firstSegment(value: string): readonly [string, string] {
-  const sheltered = value.replace(/https?:\/\/\S+/g, (url) => url.replace(/./g, "x"))
+  const sheltered = value.replace(/https?:\/\/\S+/g, shelteredUrl)
   for (const match of sheltered.matchAll(boundary)) {
     const punctuation = match[1] ?? ""
     if (punctuation.startsWith(".") && (punctuation.length >= 3 || !sentenceEnd(sheltered, match.index))) continue
