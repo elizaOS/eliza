@@ -28,6 +28,7 @@ import {
   asRecord,
   defaultPrivacySettings,
   delayWithAbort,
+  disappearingTimerOr,
   filterChatsPage,
   loadPersistedState,
   mergePrivacySettings,
@@ -807,7 +808,7 @@ function migrationAndAccountSettingsMethods(ctx: HttpServiceCtx): Pick<
           typingIndicators: readBool(res.data, "typingIndicators") ?? state.privacy.typingIndicators,
           linkPreviews: readBool(res.data, "linkPreviews") ?? state.privacy.linkPreviews,
           sealedSender: readBool(res.data, "sealedSender") ?? state.privacy.sealedSender,
-          defaultDisappearingSeconds: asDisappearingTimer(readNum(res.data, "defaultDisappearingSeconds") ?? state.privacy.defaultDisappearingSeconds),
+          defaultDisappearingSeconds: disappearingTimerOr(readNum(res.data, "defaultDisappearingSeconds"), state.privacy.defaultDisappearingSeconds),
           phoneNumberSharing: share === "everybody" || share === "contacts" || share === "nobody" ? share : state.privacy.phoneNumberSharing,
         }
       }
