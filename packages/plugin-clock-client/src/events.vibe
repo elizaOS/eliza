@@ -12,7 +12,7 @@ export interface Moment {
 }
 
 export function alarmEvent(rawIntent: AlarmIntent, alarms: Alarms, at: Moment): AlarmEvent {
-  const intent = readClockIntentWords(rawIntent) as AlarmIntent
+  const intent = readClockIntentWords(rawIntent)
   const fireAt = (hour: number, minute: number, daysMask: number) => nextAlarmAt(hour, minute, daysMask, at.now, at.zone)
   switch (intent.type) {
     case "create": return { ...intent, fireAt: fireAt(intent.hour, intent.minute, intent.daysMask) }
@@ -33,7 +33,7 @@ export function alarmEvent(rawIntent: AlarmIntent, alarms: Alarms, at: Moment): 
 }
 
 export function timerEvent(rawIntent: TimerIntent, at: Moment): TimerEvent {
-  const intent = readClockIntentWords(rawIntent) as TimerIntent
+  const intent = readClockIntentWords(rawIntent)
   switch (intent.type) {
     case "create": return { ...intent, at: at.now }
     case "addTime": return { ...intent, at: at.now }
@@ -47,5 +47,5 @@ export function timerEvent(rawIntent: TimerIntent, at: Moment): TimerEvent {
 }
 
 export function worldEvent(intent: WorldIntent): WorldEvent {
-  return readClockIntentWords(intent) as WorldIntent
+  return readClockIntentWords(intent)
 }
