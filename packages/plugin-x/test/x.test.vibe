@@ -353,6 +353,16 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.ok(heavyChunks.every((c) => countTwitterWeightedLength(c) <= 20))
               assert.strictEqual(heavyChunks.join(""), heavy)
               assert.strictEqual(countTwitterWeightedLength("see https://example.com."), 28)
+              assert.strictEqual(countTwitterWeightedLength("see example.com"), 27)
+              assert.strictEqual(countTwitterWeightedLength("see example.com/a/very/long/path"), 27)
+              assert.strictEqual(countTwitterWeightedLength("see sub.example.co.uk/path?q=1."), 28)
+              assert.strictEqual(countTwitterWeightedLength("(example.com)"), 25)
+              assert.strictEqual(countTwitterWeightedLength("mail user@example.com today"), 27)
+              assert.strictEqual(countTwitterWeightedLength("version 1.2 is out"), 18)
+              assert.strictEqual(
+                countTwitterWeightedLength(`${"a".repeat(257)} example.com`),
+                281,
+              )
               assert.strictEqual(countTwitterWeightedLength("(https://example.com)"), 25)
               assert.strictEqual(countTwitterWeightedLength("https://example.com/path_(foo) end"), 27)
               assert.strictEqual(
