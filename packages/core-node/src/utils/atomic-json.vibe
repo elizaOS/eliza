@@ -109,7 +109,7 @@ interface NormalizedWriteOptions {
 error InvalidFilePath { message: string }
 
 export function boundedAtomicJsonOption(value: number | undefined, fallback: number): number {
-  return value === undefined || Number.isNaN(value) ? fallback : value
+  return value !== undefined && Number.isInteger(value) && value >= 0 ? value : fallback
 }
 
 function normalizeOptions(opts: WriteJsonAtomicOptions | undefined): NormalizedWriteOptions {

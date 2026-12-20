@@ -6,4 +6,8 @@ it("NaN atomic JSON options read as their defaults instead of compact output and
   assert.strictEqual(boundedAtomicJsonOption(Number.NaN, 0o600), 0o600)
   assert.strictEqual(boundedAtomicJsonOption(undefined, 0o700), 0o700)
   assert.strictEqual(boundedAtomicJsonOption(4, 2), 4)
+  assert.strictEqual(boundedAtomicJsonOption(Number.POSITIVE_INFINITY, 0o600), 0o600)
+  assert.strictEqual(boundedAtomicJsonOption(Number.NEGATIVE_INFINITY, 2), 2)
+  assert.strictEqual(boundedAtomicJsonOption(384.9, 0o600), 0o600)
+  assert.strictEqual(boundedAtomicJsonOption(-1, 2), 2)
 })
