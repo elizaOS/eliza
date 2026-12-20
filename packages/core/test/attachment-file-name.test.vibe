@@ -11,7 +11,7 @@ describe("attachment file name display-spoofing predicate", () => {
     assert.strictEqual(sanitizeAttachmentFileName("emoji 😀.png"), "emoji 😀.png")
   })
 
-  it("drops bidi, control, unassigned and lone-surrogate names", () => {
+  it("drops bidi, zero-width format, control, unassigned and lone-surrogate names", () => {
     for (const name of [
       "evil\u202egnp.exe",
       "evil\u2066gnp.exe\u2069",
@@ -24,6 +24,13 @@ describe("attachment file name display-spoofing predicate", () => {
       "evil\u0378.txt",
       "evil\ud800.txt",
       "evil\udc00.txt",
+      "photo\u200b.png",
+      "photo\u200c.png",
+      "photo\u200d.png",
+      "photo\u2060.png",
+      "photo\ufeff.png",
+      "photo\u00ad.png",
+      "photo\u{e0067}.png",
     ]) {
       assert.strictEqual(sanitizeAttachmentFileName(name), undefined, JSON.stringify(name))
     }

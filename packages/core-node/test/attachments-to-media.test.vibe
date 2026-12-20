@@ -61,7 +61,7 @@ describe("connector attachment file names", () => {
   })
 
   it("drops display-spoofing, path and over-long names instead of storing them", () => {
-    for (const fileName of ["evil\u202egnp.exe", "evil\u2066gnp.exe\u2069", "evil\u0378.txt", "evil\ud800.txt", "../escape.txt", "a\\b.txt", "a".repeat(256)]) {
+    for (const fileName of ["evil\u202egnp.exe", "evil\u2066gnp.exe\u2069", "photo\u200b.png", "photo\u200d.png", "photo\u00ad.png", "evil\u0378.txt", "evil\ud800.txt", "../escape.txt", "a\\b.txt", "a".repeat(256)]) {
       assert.strictEqual(toMedia({ url: "https://example.com/a", fileName }).filename, undefined, JSON.stringify(fileName))
     }
   })
