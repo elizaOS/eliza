@@ -130,6 +130,7 @@ effect function machineOf(start: LocalModels) {
 const failed = (model: CatalogModel, reason: string) => new DownloadFailed({ model: model.name, reason })
 
 effect function presence(fs: FileSystem.FileSystem, path: Path.Path, directory: string, list: readonly InstalledFile[]) {
+  if (list.length === 0) return { kind: "absent" } satisfies Read<never>
   for (const file of list) {
     const info = try read(fs.stat(path.join(directory, file.path)))
     if (info.kind !== "read") return info
@@ -160,11 +161,15 @@ effect function writeAtomically(fs: FileSystem.FileSystem, file: string, value: 
 
 effect function fetchPlan(http: HttpClient.HttpClient, model: CatalogModel) {
   const source = model.source
-  if (source.kind === "pinned") return { files: source.files, evalsPassed: true }
+  if (source.kind === "pinned") {
+    if (source.files.length === 0) throw failed(model, "the catalog lists no files for this model")
+    return { files: source.files, evalsPassed: true }
+  }
   const response = (http.execute(HttpClientRequest.get(source.manifestUrl)) catch effect () => { throw failed(model, "the manifest is unreachable") })
   if (response.status !== 200) throw failed(model, `the manifest answered ${response.status}`)
   const text = (response.text catch effect () => { throw failed(model, "the manifest did not arrive whole") })
   const manifest = (decodeManifest(text) catch effect () => { throw failed(model, "the manifest is malformed") })
+  if (manifest.id !== model.name) throw failed(model, `the manifest names ${manifest.id}, not ${model.name}`)
   const digests = new Map<string, string>()
   for (const entry of Object.values(manifest.files).flat()) {
     const seen = digests.get(entry.path)
@@ -172,6 +177,7 @@ effect function fetchPlan(http: HttpClient.HttpClient, model: CatalogModel) {
     digests.set(entry.path, entry.sha256)
   }
   const published: PublishedFile[] = [...digests].map(([file, digest]) => ({ path: file, sha256: digest, url: `${source.fileBase}/${file}` }))
+  if (published.length === 0) throw failed(model, "the manifest lists no files")
   return { files: published, evalsPassed: manifest.evals.textEval.passed }
 }
 
@@ -265,7 +271,10 @@ effect function recoverModelStore(fs: FileSystem.FileSystem, path: Path.Path, st
     for (const model of Object.values(catalog)) start = withInstall(model.id, start, "Unreadable", false)
     try logWarning("The local model store cannot be read, so every model is reported unreadable", { directory: modelsDirectory, code: storeUnreadable })
   }
+  const seenInstalled = new Set<CatalogId>()
   for (const entry of installedRecord?.models ?? []) {
+    if (seenInstalled.has(entry.id)) continue
+    seenInstalled.add(entry.id)
     const found = try presence(fs, path, directoryOf(catalog[entry.id]), entry.files)
     if (found.kind === "absent") continue
     if (found.kind === "unreadable") {
@@ -376,7 +385,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
   }
 
   effect function adoptStaged(model: CatalogModel) {
-    if (model.source.kind !== "pinned" || modelOf(try models.get(), model.id).install !== "NotInstalled") return
+    if (model.source.kind !== "pinned" || model.source.files.length === 0 || modelOf(try models.get(), model.id).install !== "NotInstalled") return
     const directory = directoryOf(model)
     const verified: InstalledFile[] = []
     for (const file of model.source.files) {
