@@ -17,6 +17,7 @@ import defaultMcpPlugin, {
   mcpToolParameters,
   projectMcpSchema,
   validateMcpHttpUrl,
+  validateStdioArgs,
 } from "../src/index.vibe"
 
 module node {
@@ -463,6 +464,20 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(loopbackHttpResult.admitted, false)
     assert.strictEqual(safeHttpsResult.admitted, true)
     assert.ok("url" in localOptIn && localOptIn.url.hostname === "127.0.0.1")
+    assert.notStrictEqual(validateStdioArgs("bun", ["--require=./hook.js", "server.js"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("bun", ["--import", "./hook.js", "server.js"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("bun", ["-be", "console.log(1)"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("bun", ["-ie", "console.log(1)"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("bun", ["-bir", "./hook.js", "server.js"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("bun", ["run", "-be", "console.log(1)"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("bun", ["--inspect-wait=127.0.0.1:9229", "server.js"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("node", ["--inspect-wait", "server.js"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("deno", ["run", "--inspect=127.0.0.1:9229", "server.ts"]), undefined)
+    assert.notStrictEqual(validateStdioArgs("deno", ["run", "--inspect-brk", "server.ts"]), undefined)
+    assert.strictEqual(validateStdioArgs("bun", ["server.js"]), undefined)
+    assert.strictEqual(validateStdioArgs("bun", ["-b", "server.js"]), undefined)
+    assert.strictEqual(validateStdioArgs("bun", ["run", "server.js", "-best"]), undefined)
+    assert.strictEqual(validateStdioArgs("deno", ["run", "--allow-net", "server.ts"]), undefined)
     const fdicHttps = validateMcpHttpUrl("https://fdic.gov/mcp")
     const fcHttps = validateMcpHttpUrl("https://fc.example.com/mcp")
     const mappedMeta = validateMcpHttpUrl("https://[::ffff:169.254.169.254]/latest/meta-data")
