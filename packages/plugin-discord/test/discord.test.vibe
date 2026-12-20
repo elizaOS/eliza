@@ -59,6 +59,7 @@ import {
   mapDiscordMemoryToRef,
   normalizeDiscordAllowList,
   normalizeDiscordMessageText,
+  normalizeDiscordSlug,
   normalizePermissionList,
   operationToManagementKind,
   persistDiscordAccountDisabled,
@@ -448,6 +449,19 @@ describe("Route Discord messages and commands through the account that received 
       assert.isTrue(matchPrefixedBangMention.allowed && matchPrefixedBangMention.matchSource === "id")
       assert.isTrue(matchPrefixedPkMention.allowed && matchPrefixedPkMention.matchSource === "id")
       assert.isTrue(channelCfg?.allowed === true && channelCfg.requireMention === false)
+      assert.strictEqual(normalizeDiscordSlug("café"), "café")
+      assert.strictEqual(normalizeDiscordSlug("#東京 サーバー"), "東京-サーバー")
+      assert.isNull(
+        resolveDiscordGuildEntry({ "111": { slug: "大阪", requireMention: false } }, { id: "222", name: "東京" }),
+      )
+      assert.strictEqual(
+        resolveDiscordGuildEntry({ "111": { slug: "東京", requireMention: false } }, { id: "222", name: "東京" })
+          ?.requireMention,
+        false,
+      )
+      assert.isNull(
+        resolveDiscordGuildEntry({ "111": { slug: "!!!", requireMention: false } }, { id: "222", name: "???" }),
+      )
       for (const protoName of ["constructor", "toString", "valueOf", "hasOwnProperty"]) {
         assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: protoName }))
         assert.isNull(resolveDiscordChannelConfig({ channels: { "123456": { allow: true } } }, { id: "999999", name: "other", parentId: protoName }))
