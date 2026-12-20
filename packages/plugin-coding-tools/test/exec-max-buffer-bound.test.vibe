@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedExecMaxBuffer } from "../src/services/services.vibe"
+
+it("boundedExecMaxBuffer reads a NaN capture cap as the default instead of silently empty output", () => {
+  assert.strictEqual(boundedExecMaxBuffer(Number.NaN), 8 * 1024 * 1024)
+  assert.strictEqual(boundedExecMaxBuffer(undefined), 8 * 1024 * 1024)
+  assert.strictEqual(boundedExecMaxBuffer(1024), 1024)
+})
