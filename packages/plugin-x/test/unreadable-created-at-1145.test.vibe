@@ -1,0 +1,10 @@
+// spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection"
+import { assert, it } from "@effect/vitest"
+import { parseIsoTimestampSec } from "../src/limits-and-text.vibe"
+
+it("gives an unreadable created_at no timestamp instead of NaN", () => {
+  assert.strictEqual(parseIsoTimestampSec("not-a-date"), undefined)
+  assert.strictEqual(parseIsoTimestampSec(""), undefined)
+  assert.strictEqual(parseIsoTimestampSec(undefined), undefined)
+  assert.strictEqual(parseIsoTimestampSec("2026-01-01T00:00:00.000Z"), 1767225600)
+})
