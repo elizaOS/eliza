@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { summarizeShellCommand } from "../src/lib/format.vibe"
+
+it("a shell summary keeps its code span and its characters whole", () => {
+  assert.strictEqual(summarizeShellCommand("echo `whoami`"), "ran `echo 'whoami'`")
+  const long = `${"a".repeat(76)}\u{1F600}${"b".repeat(10)}`
+  const summary = summarizeShellCommand(long)
+  assert.strictEqual(summary, `ran \`${"a".repeat(76)}...\``)
+  assert.strictEqual(summary?.includes("\uFFFD"), false)
+})
