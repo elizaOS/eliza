@@ -16,6 +16,7 @@ import {
 } from "../gen/form.effect.vibe"
 import {
   evaluateFormVisibility,
+  InvalidFormDefinition,
   resolveFormDefinition,
   type FormDefinitionInput,
   type ResolvedFormDefinition,
@@ -73,6 +74,14 @@ export interface FormServiceHost {
 }
 
 const indexCacheKey = "form:sessions:index"
+
+effect function assertDefinedFields(definition: ResolvedFormDefinition, paths: readonly string[], role: string): void!InvalidFormDefinition {
+  for (const path of paths) {
+    if (!definition.fieldMap.has(path)) {
+      throw new InvalidFormDefinition({ reason: `Form "${definition.formId}" has no field "${path}" for ${role}.`, fieldPath: path })
+    }
+  }
+}
 
 effect function sessionKey(ref: FormReference) {
   if (ref.ownerId === "") throw new MissingFormIdentity({ field: "owner" })
@@ -346,6 +355,10 @@ export class FormService extends Service {
       const initialVisibility = definition !== undefined ? evaluateFormVisibility(definition, []) : undefined
       const visible = [...new Set(params.visible ?? initialVisibility?.visible ?? [])]
       const required = [...new Set(params.required ?? initialVisibility?.required ?? [])]
+      if (definition !== undefined) {
+        try assertDefinedFields(definition, visible, "the visible fields")
+        try assertDefinedFields(definition, required, "the required fields")
+      }
       const deadline = params.deadline ?? (now + (definition?.ttlMs ?? 3_600_000))
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({
@@ -378,6 +391,11 @@ export class FormService extends Service {
       const at = params.at ?? (try this.host.now)
       const version = params.version ?? current.revision
       const definition = this.definitions.get(current.formId)
+      if (definition !== undefined) {
+        try assertDefinedFields(definition, [params.question], "a recorded answer")
+        try assertDefinedFields(definition, params.visible ?? [], "the visible fields")
+        try assertDefinedFields(definition, params.required ?? [], "the required fields")
+      }
       const fieldMeta = definition?.fieldMap.get(params.question)
       const confirmed = params.confirmed ?? !(fieldMeta?.requiresConfirmation ?? false)
       let visible: string[]
@@ -423,6 +441,8 @@ export class FormService extends Service {
   ) {
     return try this.serial(effect {
       const current = try this.readStoredSession(ref)
+      const definition = this.definitions.get(current.formId)
+      if (definition !== undefined) try assertDefinedFields(definition, [params.question], "a confirmed answer")
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({
         type: "confirmAnswer",
