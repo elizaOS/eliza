@@ -154,3 +154,25 @@ it.effect(`Serialize concurrent database graph mutations so neither update is lo
     assert.strictEqual(snap.revision, 2)
   })
 })
+
+it.effect(`Resolve no identity to an entity that is not in the tenant graph (spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person")`, effect () => {
+  provide makeMemoryGraphStoreLayer({
+    revision: 3,
+    entities: [
+      { space: "other", entityId: "ada", entityName: "Other Ada" },
+      { space: "owner", entityId: "grace", entityName: "Grace Hopper" },
+    ],
+    edges: [],
+    identities: [
+      { tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" },
+      { tenant: "owner", entity: "grace", identitySource: "email", identityValue: "grace@example.com" },
+    ],
+  }) {
+    const ghost = try resolveIdentity("owner", "email", "ada@example.com")
+    const present = try resolveIdentity("owner", "email", "grace@example.com")
+    try Effect.try(() => {
+      assert.isUndefined(ghost)
+      assert.strictEqual(present, "grace")
+    })
+  }
+})
