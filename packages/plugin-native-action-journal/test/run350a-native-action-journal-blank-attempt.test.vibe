@@ -16,7 +16,7 @@ describe("markJournalEntryApplying blank-rendering attempt", () => {
       }, client as never)
       const refused = markJournalEntryApplying("\u200b", client as never) catch (error) =>
         error instanceof ActionJournalRefused ? "refused" : "unexpected"
-      for (const blank of ["\u200d", "\u2063", "\u2800", "\u3164"]) {
+      for (const blank of ["\u200d", "\u2063", "\u2800", "\u3164", "\u{E0061}", "\u0007", "\u0301"]) {
         const also = markJournalEntryApplying(blank, client as never) catch (error) =>
           error instanceof ActionJournalRefused ? "refused" : "unexpected"
         try Effect.try(() => assert.strictEqual(also, "refused"))
