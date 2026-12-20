@@ -1253,11 +1253,15 @@ it.live(`Decide one reviewed approval once and run its device step only as revie
   try promise(() => plant(rig.host.sql, [
     `UPDATE workflow_runs SET data = jsonb_set(data, '{approvals,1,expiresAt}', '0') WHERE id = '${second.id}'`,
   ]))
+  const forgedExpired = try Effect.flip(rig.request(`/api/workflow/executions/${second.id}/approvals/${notify.nodeId}/${notify.iteration}`, { approved: true, expectedVersionId: first.versionId, requestDigest: "0".repeat(64) }))
+  try check(() => assert.equal(forgedExpired._tag === "WorkflowHttpError" ? forgedExpired.code : undefined, "WORKFLOW_APPROVAL_NOT_APPLIED"))
+  const stillPending = (try rig.client.approvals(second))?.approvals.find((approval) => approval.nodeId === "tell")
+  try check(() => assert.equal(stillPending?.status, "pending"))
   const expired = try Effect.flip(rig.client.decideApproval(second, notify, true))
   try check(() => assert.equal(expired._tag === "WorkflowHttpError" ? expired.code : undefined, "WORKFLOW_APPROVAL_NOT_APPLIED"))
-  try rig.client.decideApproval(second, notify, false)
   const done = try settled(rig.client, second)
-  try check(() => assert.deepStrictEqual([done.status, phone.performed.map((step) => step.type)], ["failed", ["read_selected_notes"]]))
+  const settledApproval = (try rig.client.approvals(second))?.approvals.find((approval) => approval.nodeId === "tell")
+  try check(() => assert.deepStrictEqual([done.status, settledApproval?.status, phone.performed.map((step) => step.type)], ["failed", "denied", ["read_selected_notes"]]))
   const late = try Effect.flip(rig.client.decideApproval(second, { ...notify, status: "pending" }, true))
   try check(() => assert.equal(late._tag, "WorkflowHttpError"))
 

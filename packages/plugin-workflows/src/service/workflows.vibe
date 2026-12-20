@@ -1128,12 +1128,23 @@ function workflowContinuations(
       const index = row.approvals.findIndex((approval) => approval.nodeId === nodeId && approval.iteration === iteration)
       if (index < 0) return try refuse(404, "Approval not found")
       const approval = row.approvals[index]
-      if (p.approved && approval.machine.canonical === "PendingApproval" && (try now) >= approval.expiresAt) {
-        return try refuse(409, "This approval expired before it was decided; run the workflow again to review a fresh request", { code: "WORKFLOW_APPROVAL_NOT_APPLIED" })
-      }
+      const ownerOk = row.owner === owner
+      const versionOk = p.expectedVersionId === versionId(row.version)
+      const digestOk = p.requestDigest === approval.requestDigest
+      // Identity first: a caller who has not proven owner/version/digest gets the
+      // machine's identity refusal below, never the expiry outcome, and settles
+      // nothing. Canonical stays PendingApproval across failed/retry attempts
+      // (only ApprovedRequest/DeniedRequest are decided), so keying expiry on
+      // PendingApproval also covers those non-terminal retry states. An expired
+      // approve from the verified caller is then recorded through the ordinary
+      // denial path, so the approval reaches a terminal DeniedRequest and the
+      // run resumes as denied instead of parking in WaitApproval forever.
+      const expired = p.approved && ownerOk && versionOk && digestOk
+        && approval.machine.canonical === "PendingApproval" && (try now) >= approval.expiresAt
+      const decision: P.ApprovalState = expired ? "DeniedRequest" : wants
       const step = (machine: P.ApprovalRun, change: P.Event) => mapError(P.apply(machine, change), () => new WorkflowRefused({ status: 409, message: "The approval is out of step" }))
       const requested = try step(approval.machine, {
-        type: "requestDecision", caller, decision: wants, ownerOk: row.owner === owner, versionOk: p.expectedVersionId === versionId(row.version), digestOk: p.requestDigest === approval.requestDigest,
+        type: "requestDecision", caller, decision, ownerOk, versionOk, digestOk,
       })
       const acquired = try step(requested, { type: "acquireRun", caller })
       const reviewed = acquired.lock === caller ? try step(acquired, { type: "reviewApproval", caller }) : acquired
@@ -1144,29 +1155,29 @@ function workflowContinuations(
       })
       if (phase === "CallerFailed") {
         try persist(keep(reviewed, false))
-        return { row: keep(reviewed, false), resumed: false, refused: true }
+        return { row: keep(reviewed, false), resumed: false, refused: true, expired: false }
       }
       if (phase === "CallerResuming") {
         const answered = try step(reviewed, { type: "resumeRun", caller, resumed: true })
         try persist(keep(answered, false))
-        return { row: keep(answered, false), resumed: false, refused: false }
+        return { row: keep(answered, false), resumed: false, refused: false, expired: false }
       }
       const commanded = try step(reviewed, { type: "sendControl", caller, committed: true })
-      const decidedRow = { ...keep(commanded, true), events: [...row.events, try event(p.approved ? "ApprovalGranted" : "ApprovalDenied", nodeId)] }
+      const decidedRow = { ...keep(commanded, true), events: [...row.events, try event(decision === "ApprovedRequest" ? "ApprovalGranted" : "ApprovalDenied", nodeId)] }
       try persist(decidedRow)
       const readBack = try runOf(runId)
       const canonical = readBack.approvals[index]?.machine.canonical
-      const read = try step(commanded, { type: "readBack", caller, available: canonical === wants })
+      const read = try step(commanded, { type: "readBack", caller, available: canonical === decision })
       if (P.attemptOf(read, caller).phase === "CallerFailed") {
         const unread = { ...decidedRow, approvals: decidedRow.approvals.map((other, at_) => at_ === index ? { ...other, machine: read } : other) }
         try persist(unread)
-        return { row: unread, resumed: false, refused: true }
+        return { row: unread, resumed: false, refused: true, expired: false }
       }
       const persisted = try step(read, { type: "persistDecision", caller, committed: true })
       const answered = try step(persisted, { type: "resumeRun", caller, resumed: true })
       const settled = { ...decidedRow, approvals: decidedRow.approvals.map((other, at_) => at_ === index ? { ...other, machine: answered } : other) }
       try persist(settled)
-      return { row: settled, resumed: true, refused: false }
+      return { row: settled, resumed: true, refused: false, expired }
     })
     if (outcome.refused) return try refuse(409, "Approval identity changed or the decision is no longer available", { code: "WORKFLOW_APPROVAL_NOT_APPLIED" })
     if (outcome.resumed) {
@@ -1179,6 +1190,7 @@ function workflowContinuations(
         try launch(runId, resume)
       }
     }
+    if (outcome.expired) return try refuse(409, "This approval expired before it was decided; run the workflow again to review a fresh request", { code: "WORKFLOW_APPROVAL_NOT_APPLIED" })
     return approvalsView(try runOf(runId))
   }
 
