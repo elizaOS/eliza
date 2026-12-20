@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLeaseTtlMs } from "../src/sessions.vibe"
+
+it("a non-numeric lease TTL falls back instead of poisoning the session", () => {
+  assert.strictEqual(boundedLeaseTtlMs(Number.NaN, 300_000), 300_000)
+  assert.strictEqual(boundedLeaseTtlMs(Number.POSITIVE_INFINITY, 300_000), 300_000)
+  assert.strictEqual(boundedLeaseTtlMs("abc" as unknown as number, 300_000), 300_000)
+  assert.strictEqual(boundedLeaseTtlMs(undefined, 300_000), 300_000)
+  assert.strictEqual(boundedLeaseTtlMs(1, 300_000), 5_000)
+  assert.strictEqual(boundedLeaseTtlMs(60_000, 300_000), 60_000)
+  assert.strictEqual(boundedLeaseTtlMs(99_000_000, 300_000), 3_600_000)
+})
