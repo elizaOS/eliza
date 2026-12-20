@@ -58,6 +58,9 @@ import {
 } from "./definitions/messages.ts"
 
 export type * from "./definitions/messages.ts"
+import { readMessagesReply } from "./messages-words.vibe"
+
+export * from "./messages-words.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -250,7 +253,8 @@ effect function sendCallOf(entry: Pending, operationId: OperationId, method: "se
 }
 
 effect function notAttempted(operationId: OperationId, raw: unknown) {
-  const data = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : undefined
+  const read = readMessagesReply(raw)
+  const data = typeof read === "object" && read !== null ? (read as Record<string, unknown>) : undefined
   if (data?.kind !== "sms-send-not-attempted") return
   const reason = data.reason === "busy" || data.reason === "closed" ? data.reason : undefined
   if (Object.keys(data).length !== 3 || data.operationId !== operationId || reason === undefined) return try malformed("sendSms", "The not-attempted answer is not this send's")
@@ -265,7 +269,7 @@ effect function sendSms(reviews: Reviews, plugin: MessagesNativePlugin, review: 
   return try ensuring(effect {
     const raw = try sendCallOf(entry, id, "sendSms", () => plugin.sendSms({ operationId: id, recipients: review.recipients, body: review.body, subscriptionId: review.subscriptionId }))
     try notAttempted(id, raw)
-    const result = try checked("sendSms", (value) => parseSmsSendResult(value, review, id, hash), raw)
+    const result = try checked("sendSms", (value) => parseSmsSendResult(readMessagesReply(value), review, id, hash), raw)
     try settle(entry, id, result.status, partsPerRecipient(result.parts), "sendSms")
     return result
   }, release(reviews, id, entry))
@@ -278,7 +282,7 @@ effect function sendMms(reviews: Reviews, plugin: MessagesNativePlugin, review: 
   return try ensuring(effect {
     const attachments = binding.attachments.map((one, at) => ({ ...one, data: base64(review.attachments[at]?.bytes ?? new Uint8Array()) }))
     const raw = try sendCallOf(entry, id, "sendMms", () => plugin.sendMms({ operationId: id, recipients: binding.recipients, body: binding.body, attachments, subscriptionId: binding.subscriptionId }))
-    const result = try checked("sendMms", (value) => parseMmsSendResult(value, binding, id, hash), raw)
+    const result = try checked("sendMms", (value) => parseMmsSendResult(readMessagesReply(value), binding, id, hash), raw)
     try settle(entry, id, result.status, 1, "sendMms")
     return result
   }, release(reviews, id, entry))
@@ -296,19 +300,19 @@ effect function cancelSmsReview(reviews: Reviews, plugin: MessagesNativePlugin, 
 effect function smsSendResult(plugin: MessagesNativePlugin, review: DirectSmsReview, operationId: OperationId) {
   const id = try requestId(operationId)
   const hash = try promise(() => smsBindingHash(review))
-  return try checked("smsSendResult", (value) => parseSmsSendResult(value, review, id, hash), try nativeCall(PLUGIN, "smsSendResult", () => plugin.smsSendResult({ operationId: id })))
+  return try checked("smsSendResult", (value) => parseSmsSendResult(readMessagesReply(value), review, id, hash), try nativeCall(PLUGIN, "smsSendResult", () => plugin.smsSendResult({ operationId: id })))
 }
 
 effect function mmsSendResult(plugin: MessagesNativePlugin, review: MmsReview, operationId: OperationId) {
   const id = try requestId(operationId)
   const { binding, hash } = try promise(() => mmsBinding(review))
-  return try checked("mmsSendResult", (value) => parseMmsSendResult(value, binding, id, hash), try nativeCall(PLUGIN, "mmsSendResult", () => plugin.mmsSendResult({ operationId: id })))
+  return try checked("mmsSendResult", (value) => parseMmsSendResult(readMessagesReply(value), binding, id, hash), try nativeCall(PLUGIN, "mmsSendResult", () => plugin.mmsSendResult({ operationId: id })))
 }
 
 effect function composeSms(plugin: MessagesNativePlugin, review: SmsReview) {
   if (review.subscriptionId !== null) try refuse("sim-not-selectable")
   const raw = try nativeCall(PLUGIN, "composeSms", () => plugin.composeSms({ recipients: review.recipients, body: review.body }))
-  const handoff = try checked("composeSms", parseHandoff, raw)
+  const handoff = try checked("composeSms", parseHandoff, readMessagesReply(raw))
   const outcome: HandoffOutcome = handoff.status === "handed-off" ? "Opened" : "Refused"
   return { outcome, handler: handoff.handler, message: handoff.message, receipt: receiptOf(outcome) }
 }
@@ -338,19 +342,19 @@ effect function bounded(limit: number, before: number | undefined) {
 
 effect function listThreads(plugin: MessagesNativePlugin, journal: ActionJournalPlugin, limit: number, before: number | undefined) {
   const page = try bounded(limit, before)
-  return try withoutQueued(journal, "thread", try checked("listThreads", (raw) => parseThreads(raw, limit), try nativeCall(PLUGIN, "listThreads", () => plugin.listThreads(page))))
+  return try withoutQueued(journal, "thread", try checked("listThreads", (raw) => parseThreads(readMessagesReply(raw), limit), try nativeCall(PLUGIN, "listThreads", () => plugin.listThreads(page))))
 }
 
 effect function listMessages(plugin: MessagesNativePlugin, journal: ActionJournalPlugin, threadId: ThreadId, limit: number, before: number | undefined) {
   const thread = try requestThread(threadId)
   const page = try bounded(limit, before)
-  return try withoutQueued(journal, "message", try checked("listMessages", (raw) => parseMessages(raw, thread, limit), try nativeCall(PLUGIN, "listMessages", () => plugin.listMessages({ threadId: thread, ...page }))))
+  return try withoutQueued(journal, "message", try checked("listMessages", (raw) => parseMessages(readMessagesReply(raw), thread, limit), try nativeCall(PLUGIN, "listMessages", () => plugin.listMessages({ threadId: thread, ...page }))))
 }
 
 effect function threadPage(plugin: MessagesNativePlugin, journal: ActionJournalPlugin, cursor: ThreadCursor | undefined) {
   if (cursor !== undefined && threadCursorOf(cursor) === null) try refuse("invalid-cursor")
   const raw = try nativeCall(PLUGIN, "listThreads", () => plugin.listThreads(cursor === undefined ? { limit: READ_ALL } : { limit: READ_ALL, cursor }))
-  const rows = try checked("listThreads", (value) => parseThreads(value, READ_ALL), raw)
+  const rows = try checked("listThreads", (value) => parseThreads(readMessagesReply(value), READ_ALL), raw)
   const next = try checked("listThreads", (value) => parseNextCursor(value, threadCursorOf, rows.length, cursor), raw)
   return { rows: try withoutQueued(journal, "thread", rows), next }
 }
@@ -359,14 +363,14 @@ effect function messagePage(plugin: MessagesNativePlugin, journal: ActionJournal
   const thread = try requestThread(threadId)
   if (cursor !== undefined && messageCursorOf(cursor) === null) try refuse("invalid-cursor")
   const raw = try nativeCall(PLUGIN, "listMessages", () => plugin.listMessages(cursor === undefined ? { threadId: thread, limit: READ_ALL } : { threadId: thread, limit: READ_ALL, cursor }))
-  const rows = try checked("listMessages", (value) => parseMessages(value, thread, READ_ALL), raw)
+  const rows = try checked("listMessages", (value) => parseMessages(readMessagesReply(value), thread, READ_ALL), raw)
   const next = try checked("listMessages", (value) => parseNextCursor(value, messageCursorOf, rows.length, cursor), raw)
   return { rows: try withoutQueued(journal, "message", rows), next }
 }
 
 effect function latestIncomingSender(plugin: MessagesNativePlugin, includeAddress: boolean) {
   const raw = try nativeCall(PLUGIN, "latestIncomingSender", () => plugin.latestIncomingSender(includeAddress ? { includeAddress: true } : undefined))
-  return try checked("latestIncomingSender", (value) => parseLatestSender(value, includeAddress), raw)
+  return try checked("latestIncomingSender", (value) => parseLatestSender(readMessagesReply(value), includeAddress), raw)
 }
 
 function readMark(raw: unknown): { defaultSmsApp: boolean; updated: number } | undefined {
@@ -386,7 +390,7 @@ effect function markThreadRead(plugin: MessagesNativePlugin, threadId: ThreadId,
 effect function deleteMessage(plugin: MessagesNativePlugin, reference: MessageDeleteReference): MessageDeleteResult!(InvalidMessageRequest | BridgeFailure) {
   const expected = parseMessageDeleteReference({ id: reference.id, kind: reference.kind, threadId: reference.threadId, date: reference.date })
   if (expected === undefined) return try refuse("invalid-message")
-  const answer = try checked("deleteMessage", (raw) => parseMessageDeleteResult(raw, expected), try nativeCall(PLUGIN, "deleteMessage", () => plugin.deleteMessage({ ...expected })))
+  const answer = try checked("deleteMessage", (raw) => parseMessageDeleteResult(readMessagesReply(raw), expected), try nativeCall(PLUGIN, "deleteMessage", () => plugin.deleteMessage({ ...expected })))
   if (answer.status !== "queued") return { status: answer.status, deleteStatus: answer.deleteStatus, message: answer.reference }
   const deletion = try parseStagedDeletion(PLUGIN, "deleteMessage", "message", answer.deletion)
   return { status: "queued", deleteStatus: answer.deleteStatus, message: answer.reference, deletion }
@@ -395,7 +399,7 @@ effect function deleteMessage(plugin: MessagesNativePlugin, reference: MessageDe
 effect function deleteThread(plugin: MessagesNativePlugin, reference: ThreadDeleteReference): ThreadDeleteResult!(InvalidMessageRequest | BridgeFailure) {
   const expected = parseThreadDeleteReference({ threadId: reference.threadId, through: reference.through })
   if (expected === undefined) return try refuse("invalid-thread")
-  const answer = try checked("deleteThread", (raw) => parseThreadDeleteResult(raw, expected), try nativeCall(PLUGIN, "deleteThread", () => plugin.deleteThread({ ...expected })))
+  const answer = try checked("deleteThread", (raw) => parseThreadDeleteResult(readMessagesReply(raw), expected), try nativeCall(PLUGIN, "deleteThread", () => plugin.deleteThread({ ...expected })))
   if (answer.status !== "queued") return { status: answer.status, deleteStatus: answer.deleteStatus, thread: answer.reference }
   const deletion = try parseStagedDeletion(PLUGIN, "deleteThread", "thread", answer.deletion)
   return { status: "queued", deleteStatus: answer.deleteStatus, thread: answer.reference, deletion }
@@ -459,7 +463,7 @@ export function messagesClient(plugin: MessagesNativePlugin = messagesPlugin(), 
     sendSms: (review, operationId) => settled(sendSms(reviews, plugin, review, operationId)),
     sendMms: (review, operationId) => settled(sendMms(reviews, plugin, review, operationId)),
     cancelSmsReview: (operationId) => settled(cancelSmsReview(reviews, plugin, operationId)),
-    smsSendHistory: () => settled(effect { return try checked("smsSendHistory", parseSmsJournal, try nativeCall(PLUGIN, "smsSendHistory", () => plugin.smsSendHistory())) }),
+    smsSendHistory: () => settled(effect { return try checked("smsSendHistory", (value) => parseSmsJournal(readMessagesReply(value)), try nativeCall(PLUGIN, "smsSendHistory", () => plugin.smsSendHistory())) }),
     smsSendResult: (review, operationId) => settled(smsSendResult(plugin, review, operationId)),
     mmsSendResult: (review, operationId) => settled(mmsSendResult(plugin, review, operationId)),
   }
