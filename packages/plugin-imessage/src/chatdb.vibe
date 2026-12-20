@@ -673,7 +673,9 @@ export function parseMessagesFromAppleScript(result: string): IMessageMessage[] 
     if (!trimmed) continue
     const fields = trimmed.split("\t")
     if (fields.length < 6) continue
-    const [id, text, dateSent, isFromMeStr, chatIdentifier, sender] = fields
+    const id = fields[0]
+    const text = fields.slice(1, -4).join("\t")
+    const [dateSent, isFromMeStr, chatIdentifier, sender] = fields.slice(-4)
     const isFromMe = isFromMeStr === "1" || isFromMeStr.toLowerCase() === "true"
     const parsed = Number(dateSent)
     const timestamp = !Number.isNaN(parsed) && parsed > 0
