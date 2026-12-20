@@ -1221,3 +1221,14 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
   }
 }, 60_000)
+
+it.live('Read the EVM chain id its leading zeros spell, and leave a Solana cluster id as written (spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope")', () => effect {
+  const setting = (values: Record<string, string>) => (key: string) => values[key] ?? ""
+  const evm = networkPlan(setting({ WALLET_EVM_RPC_URL: "https://rpc.example", WALLET_EVM_CHAIN_ID: "01" }), "EvmWallet")
+  assert.strictEqual(evm?.chainId, "1")
+  assert.strictEqual(evm?.label, "Ethereum")
+  assert.ok((evm?.tokens.length ?? 0) > 0)
+  const solana = networkPlan(setting({ WALLET_SOLANA_RPC_URL: "https://rpc.example", WALLET_SOLANA_CHAIN_ID: "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d" }), "SolanaWallet")
+  assert.strictEqual(solana?.chainId, "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d")
+  assert.strictEqual(solana?.label, "Solana")
+})
