@@ -1,0 +1,94 @@
+// spec/maps/routing.md, "A place named with its locality is taken only from that locality, and otherwise Maps asks which one"; spec/maps/savedPlaces.md, "A place saved with the assistant is removed by its id, or by a name only one saved place has"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime, JsonObject, Memory } from "@elizaos/core"
+import { createMapsPlugin } from "../src/plugin.vibe"
+import type { AgentSavedPlaceStore } from "../src/saves.vibe"
+import type { MapsCloudLink } from "../src/service.vibe"
+
+const ferry = { latitude: 37.7955, longitude: -122.3937 }
+const tower = { latitude: 37.8024, longitude: -122.4058 }
+const here = { latitude: 37.7946, longitude: -122.3999 }
+
+function memoryStore(): AgentSavedPlaceStore {
+  const documents = new Map<string, { readonly revision: number; readonly text: string }>()
+  return {
+    read: (owner) => sync(() => documents.get(owner)),
+    write: (owner, expected, text) => sync(() => {
+      const current = documents.get(owner)
+      if (current?.revision !== expected) return false
+      documents.set(owner, { revision: (current?.revision ?? 0) + 1, text })
+      return true
+    }),
+  }
+}
+
+function linkFake(): MapsCloudLink {
+  return {
+    async request(request) {
+      const at = Date.now()
+      const place = (id: string, name: string, coordinate: { readonly latitude: number; readonly longitude: number }, address?: string) => ({ providerId: "google", id, name, coordinate, attribution: "Google", fetchedAt: at, ...(address === undefined ? {} : { address }) })
+      switch (request.path) {
+        case "/api/v1/maps/capabilities":
+          return { kind: "answered", status: 200, body: { available: true, providerId: "google", attribution: "Google Maps Platform via Eliza Cloud", capabilities: { modes: ["drive", "walk"], alternatives: true, traffic: "live" } } }
+        case "/api/v1/maps/places/search": {
+          const query = (request.body as { readonly query: string }).query
+          if (query === "Ferry Building") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("ferry", "Ferry Building", ferry)] } }
+          if (query === "Paris, Texas") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("paris-fr", "Paris", { latitude: 48.8566, longitude: 2.3522 }, "Paris, France"), place("paris-tx", "Paris", { latitude: 33.6609, longitude: -95.5555 }, "Paris, TX, USA")] } }
+          if (query === "Union Station, York") return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("union-ny", "Union Station", { latitude: 40.7527, longitude: -73.9772 }, "50 Massachusetts Ave NE, New York, NY 10001, USA"), place("union-chi", "Union Station", { latitude: 41.8787, longitude: -87.6403 }, "225 S Canal St, Chicago, IL 60606, USA")] } }
+          return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", places: [place("tower", "Coit Tower", tower)] } }
+        }
+        case "/api/v1/maps/routes": {
+          const mode = (request.body as { readonly mode?: string }).mode ?? "drive"
+          const planned = (id: string, minutes: number) => ({ providerId: "google", id, from: here, to: tower, mode, geometry: [here, tower], distanceMeters: minutes * 80, durationSeconds: minutes * 60, steps: [], attribution: "Google", fetchedAt: at, traffic: "live" })
+          return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google Maps Platform via Eliza Cloud", routes: [planned("best", 20), planned("other", 24)] } }
+        }
+        default:
+          return { kind: "refused", status: 404, body: { error: "not_found" } }
+      }
+    },
+  }
+}
+
+function messageWith(location: { readonly latitude: number; readonly longitude: number; readonly accuracyMeters: number; readonly capturedAt: number } | undefined, text: string): Memory {
+  const observation = { view: "maps", revision: 1, sensitive: false, ...(location === undefined ? {} : { location }) }
+  return { entityId: "00000000-0000-4000-8000-000000000001", roomId: "00000000-0000-4000-8000-000000000002", content: { text, source: "device", metadata: { observation } } }
+}
+
+it.live("A route from here honours the alternative the owner picks, a named locality matches its state abbreviation and never a longer city name, and removing a saved place by its exact label removes only that place (spec/maps/routing.md, \"A place named with its locality is taken only from that locality, and otherwise Maps asks which one\"; spec/maps/savedPlaces.md, \"A place saved with the assistant is removed by its id, or by a name only one saved place has\")", effect () => {
+  const store = memoryStore()
+  const plugin = createMapsPlugin({ cloud: () => linkFake(), navigation: () => sync(() => undefined), savedPlaces: () => store })
+  const runtime = {} as IAgentRuntime
+  const act = (name: string, message: Memory, parameters: JsonObject) => promise(async () => {
+    const action = plugin.actions?.find((found) => found.name === name)
+    if (action === undefined) throw new Error(`${name} is not registered`)
+    return await action.handler(runtime, message, undefined, { parameters })
+  })
+  const recent = messageWith({ latitude: here.latitude, longitude: here.longitude, accuracyMeters: 25, capturedAt: Date.now() - 60_000 }, "directions to Coit Tower")
+  const secondFromHere = try act("MAPS_ROUTE", recent, { destination: "Coit Tower", useCurrentLocation: true, routeIndex: 2 })
+  const thirdFromHere = try act("MAPS_ROUTE", recent, { destination: "Coit Tower", useCurrentLocation: true, routeIndex: 3 })
+  const zeroFromHere = try act("MAPS_ROUTE", recent, { destination: "Coit Tower", useCurrentLocation: true, routeIndex: 0 })
+  const paris = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Paris, Texas", travelMode: "walk" })
+  const york = try act("MAPS_ROUTE", recent, { origin: "Ferry Building", destination: "Union Station, York", travelMode: "walk" })
+  const plain = messageWith(undefined, "save my places")
+  const home = try act("MAPS_SAVE", plain, { query: "Coit Tower", label: "Home" })
+  const homeOffice = try act("MAPS_SAVE", plain, { query: "Ferry Building", label: "Home Office" })
+  const removed = try act("MAPS_SAVED_REMOVE", messageWith(undefined, "remove Home from my saved places"), { query: "Home" })
+  const listed = try act("MAPS_SAVED", plain, {})
+  try Effect.try(() => assert.deepStrictEqual({
+    secondFromHere: [secondFromHere.success, (secondFromHere.data as { readonly routeIndex?: number }).routeIndex, (secondFromHere.text ?? "").includes("24 min"), (secondFromHere.text ?? "").includes("Alternatives: 1. 20 min"), (secondFromHere.text ?? "").includes("(recommended)")],
+    refusedFromHere: [[thirdFromHere.success, thirdFromHere.text], [zeroFromHere.success, zeroFromHere.text]],
+    paris: [paris.success, (paris.data as { readonly destination?: { readonly providerPlaceId: string } }).destination?.providerPlaceId],
+    york: [york.success, (york.data as { readonly destination?: unknown }).destination],
+    saves: [home.success, homeOffice.success],
+    removed: [removed.success, removed.text],
+    listed: (listed.data as { readonly savedPlaces: ReadonlyArray<{ readonly label: string }> }).savedPlaces.map((saved) => saved.label),
+  }, {
+    secondFromHere: [true, 2, true, true, false],
+    refusedFromHere: [[false, "Route 3 is not available; this trip has only 2 routes."], [false, "Route 0 is not available; this trip has only 2 routes."]],
+    paris: [true, "paris-tx"],
+    york: [false, undefined],
+    saves: [true, true],
+    removed: [true, "Removed Home from the places saved with your assistant."],
+    listed: ["Home Office"],
+  }))
+})
