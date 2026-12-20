@@ -1,0 +1,15 @@
+// spec/calendar/screen/editor.md, "An event ends after it starts"
+import { assert, it } from "@effect/vitest"
+import { agentEventFields } from "../src/screen/writes.vibe"
+
+it("a timed event whose end is not after its start is given the default hour", () => {
+  const begin = Date.UTC(2026, 0, 15, 10, 0, 0)
+  const form = { title: "Dentist", place: "", notes: "", begin, allDay: false }
+  const equal = agentEventFields({ ...form, end: begin })
+  const backwards = agentEventFields({ ...form, end: begin - 3_600_000 })
+  const ordinary = agentEventFields({ ...form, end: begin + 1_800_000 })
+  assert.deepStrictEqual(
+    [equal.endAt, backwards.endAt, ordinary.endAt],
+    [new Date(begin + 3_600_000).toISOString(), new Date(begin + 3_600_000).toISOString(), new Date(begin + 1_800_000).toISOString()],
+  )
+})
