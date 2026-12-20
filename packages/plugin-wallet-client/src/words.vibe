@@ -79,7 +79,7 @@ const walletWordKeys: ReadonlySet<string> = new Set([
 
 export function readWalletWord(value: unknown): string {
   if (typeof value !== "string") return ""
-  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const trimmed = value.trim()
   const folded = trimmed
     .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
     .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
@@ -92,17 +92,19 @@ export function readWalletWord(value: unknown): string {
 
 // The same answer with its word-bearing keys read through
 // readWalletWord (the unread family list included) and
-// every other value left exactly as it arrived.
+// every other value left exactly as it arrived. The
+// rebuild goes through Object.fromEntries so an own
+// __proto__ key is carried as data instead of setting
+// the rebuilt object's prototype and dropping the key.
 export function readWalletAnswerWords(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => readWalletAnswerWords(item))
   if (typeof value !== "object" || value === null) return value
-  const answer: Record<string, unknown> = {}
-  for (const [key, item] of Object.entries(value)) {
-    answer[key] = walletWordKeys.has(key) && typeof item === "string"
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [
+    key,
+    walletWordKeys.has(key) && typeof item === "string"
       ? readWalletWord(item)
       : key === "unread" && Array.isArray(item)
         ? item.map((family) => typeof family === "string" ? readWalletWord(family) : family)
-        : readWalletAnswerWords(item)
-  }
-  return answer
+        : readWalletAnswerWords(item),
+  ]))
 }
