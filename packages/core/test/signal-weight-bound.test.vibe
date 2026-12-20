@@ -5,5 +5,7 @@ it("a NaN signal weight reads as the default instead of making the composite sco
   assert.strictEqual(boundedSignalWeight(Number.NaN, 1.5), 1.5)
   assert.strictEqual(boundedSignalWeight(undefined, 1.5), 1.5)
   assert.strictEqual(boundedSignalWeight(3, 1.5), 3)
+  assert.strictEqual(boundedSignalWeight(Number.POSITIVE_INFINITY, 1.5), 1.5)
+  assert.strictEqual(boundedSignalWeight(Number.NEGATIVE_INFINITY, 1.5), 1.5)
   assert.strictEqual((2 * boundedSignalWeight(Number.NaN, 1.5)) / boundedSignalWeight(Number.NaN, 1.5), 2)
 })
