@@ -169,10 +169,6 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
     const known = try Ref.get(registration)
     const url = ports.settings().registrationUrl
     if (url === undefined) return undefined
-    // Settings are read fresh on every call, so the cached registration is
-    // only valid for the URL it was fetched from. Returning it for a
-    // changed registration URL would sign in with the old app's client id
-    // (and derive the events URL from its notifications flag) until restart.
     if (known?.url === url) return known.value
     const fetched = slackGetJson(ports.web, url) catch () => undefined
     const decoded = fetched === undefined ? undefined : Schema.decodeUnknownOption(Registration)(fetched)
