@@ -23,7 +23,7 @@ it.effect('One reader for the action-kind words Safari proposals carry (spec/nat
   ] as const) {
     assert.strictEqual(readSafariWord(written), word, written)
   }
-  for (const word of ["navigate", "click", "type", "submit", "scroll", "extract", "tap", "open", "press", "goto", "__proto__", "constructor", ""]) {
+  for (const word of ["navigate", "click", "type", "submit", "scroll", "extract", "tap", "open", "press", "goto", "__proto__", "constructor", "toString", "hasOwnProperty", "valueOf", "isPrototypeOf", ""]) {
     assert.strictEqual(readSafariWord(word), word, word)
   }
   assert.strictEqual(readSafariWord(undefined), "")
@@ -61,6 +61,14 @@ it.effect('One reader for the action-kind words Safari proposals carry (spec/nat
       targetDomain: "amazon.com",
       reason: "Unknown kind test",
     }, port) catch (error) => error instanceof SafariActionRefused ? "refused" : "unexpected"
+    const prototypeKinds: string[] = []
+    for (const prototypeKind of ["__proto__", "constructor", "toString", "hasOwnProperty", "valueOf", "isPrototypeOf"]) {
+      prototypeKinds.push(proposeManagedSafariAction({
+        kind: prototypeKind as SafariActionPayload["kind"],
+        targetDomain: "amazon.com",
+        reason: "Prototype kind test",
+      }, port) catch (error) => error instanceof SafariActionRefused ? "refused" : "unexpected")
+    }
     const allowed = try proposeManagedSafariAction({
       id: "act-words-1",
       kind: " Click " as SafariActionPayload["kind"],
@@ -73,6 +81,7 @@ it.effect('One reader for the action-kind words Safari proposals carry (spec/nat
     try Effect.try(() => {
       assert.strictEqual(blocked, "chase.com")
       assert.strictEqual(unknown, "refused")
+      assert.deepStrictEqual(prototypeKinds, ["refused", "refused", "refused", "refused", "refused", "refused"])
       assert.deepStrictEqual(allowed, { ok: true, id: "act-words-1", targetDomain: "amazon.com", approvedByOwner: false })
       assert.strictEqual(queued.length, 1)
       assert.strictEqual(queued[0]?.kind, "click")

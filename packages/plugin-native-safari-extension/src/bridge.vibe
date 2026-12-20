@@ -197,6 +197,13 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
       domain: access.domain || action.targetDomain,
     })
   }
+  const specKind: SafariActionKind | undefined = Object.hasOwn(specActionKinds, kind) ? specActionKinds[kind] : undefined
+  if (specKind === undefined) {
+    throw new SafariActionRefused({
+      reason: `Unknown Safari action kind "${kind}".`,
+      domain: access.domain || action.targetDomain,
+    })
+  }
   const nowMs = try Clock.currentTimeMillis
   const actionId = action.id !== undefined ? action.id.trim() : `safari-action-${nowMs}`
   const gate = try Machine
@@ -206,7 +213,7 @@ export effect function proposeManagedSafariAction(action: SafariActionPayload, p
     targetDomain: access.domain,
     domainBlocked: access.blocked,
     domainAllowed: access.allowedMatch,
-    kind: specActionKinds[kind],
+    kind: specKind,
   }) catch effect () => {
     throw new SafariActionRefused({
       reason: `Safari action proposal refused for "${access.domain}".`,
