@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import {
   WORKFLOW_ENGINE, WORKFLOW_OPERATION_LABELS, compactStepOutput, digestInbox, digestZoneNote, estimateWorkflowCostMicros, estimateWorkflowTokens,
-  hostedDigestProtocol, keyValueIntentBackend, nextParallelWaveIndices, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice,
+  hostedDigestProtocol, keyValueIntentBackend, latestRetainedBrief, parseDigestResult, nextParallelWaveIndices, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice,
   revalidateWorkflowResultNotice, selectWorkflowModelTier, workflowApprovalNoticeIdentity, workflowApprovalProposalId, workflowClient, workflowHttpError,
   workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, workflowNoticeOffers, workflowNoticeReads, workflowOccurrenceNotRun,
   workflowRecovery, workflowResultNoticeIdentity, workflowRunDeepLink, workflowSpecDigest,
@@ -372,4 +372,21 @@ it.effect('Exercise workflow-client HTTP protocol, intent store custody, and ope
       helpers: ["missed", "Workflow needs clarification: add a step", true],
     }))
   }
+})
+
+it.effect('Refuse a digest date that does not exist instead of rolling it into the next month (spec/workflow/hostedDigest.md, "Story: Acknowledge a page of digests only after it is stored")', effect () => {
+  const row = (scheduledAt: string, completedAt: string, cursor: number): DigestResult => ({
+    cursor, runId: `digest-run-${cursor}`, workflowId: "wf-digest", workflowVersionId: "v1", templateVersion: "hosted-digest-1",
+    scheduledAt, source: { id: "src-1" }, status: "finished", startedAt: scheduledAt, completedAt, output: "brief", error: null,
+  })
+  const refused = try Effect.flip(parseDigestResult(row("2026-02-31T08:00:00.000Z", "2026-02-31T08:05:00.000Z", 1)))
+  const accepted = try parseDigestResult(row("2026-02-28T08:00:00.000Z", "2026-02-28T08:05:00.000Z", 2))
+  const latest = latestRetainedBrief([
+    row("2026-02-31T08:00:00.000Z", "2026-02-31T08:05:00.000Z", 3),
+    row("2026-02-28T08:00:00.000Z", "2026-02-28T08:05:00.000Z", 2),
+  ])
+  try Effect.try(() => assert.deepStrictEqual(
+    [refused.message, accepted.scheduledAt, latest?.ranAt],
+    ["Invalid digest date", "2026-02-28T08:00:00.000Z", "2026-02-28T08:05:00.000Z"],
+  ))
 })
