@@ -114,7 +114,7 @@ function positive(value: unknown, field: string, source: string, max: number): n
 }
 
 function strings(value: unknown, field: string, source: string, check?: (item: string) => boolean): string[] {
-  if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item.length > 0 && (!check || check(item)))) {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string" && item.trim().length > 0 && (!check || check(item)))) {
     throw new Error(`${source}.${field} must be a list of ${check ? "valid " : ""}non-empty strings`);
   }
   return value as string[];
