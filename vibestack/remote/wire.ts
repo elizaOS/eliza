@@ -194,7 +194,7 @@ function numbered<F>(line: string, decode: (frame: Record<string, unknown>) => F
       throw new Error("bad down");
     case "gone":
       if (frame.why === "unknown" || frame.why === "restarted") return { t: "gone", why: frame.why };
-      if (frame.why === "stopped" && typeof frame.detail === "string") return { t: "gone", why: "stopped", detail: frame.detail };
+      if (frame.why === "stopped" && typeof frame.detail === "string" && frame.detail.trim() !== "") return { t: "gone", why: "stopped", detail: frame.detail };
       throw new Error("bad gone");
   }
   const { n, ...rest } = frame;
