@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { readToolChoice } from "../src/index.vibe"
+
+it("a tool choice is read in the form it is stated, with no blank tool name", () => {
+  assert.deepStrictEqual(readToolChoice({ type: "auto" } as never), { type: "auto" })
+  assert.deepStrictEqual(readToolChoice(" Required " as never), { type: "any" })
+  assert.deepStrictEqual(readToolChoice({ type: "none" } as never), { type: "none" })
+  assert.strictEqual(readToolChoice({ type: "tool", name: "  " } as never), undefined)
+  assert.deepStrictEqual(readToolChoice({ type: "tool", name: " search " } as never), { type: "tool", name: "search" })
+})
