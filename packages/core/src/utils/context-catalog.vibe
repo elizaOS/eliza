@@ -235,11 +235,9 @@ export function resolveActionContexts(action: Action): AgentContext[] {
 export function lookupProviderCatalogContexts(
   name: string,
 ): AgentContext[] | undefined {
-  return (
-    PROVIDER_CONTEXT_MAP[name]
-      ?? PROVIDER_CONTEXT_MAP[name.toLowerCase()]
-      ?? PROVIDER_CONTEXT_MAP[name.toUpperCase()]
-  )
+  const found = [name, name.toLowerCase(), name.toUpperCase()]
+    .find((candidate) => Object.hasOwn(PROVIDER_CONTEXT_MAP, candidate))
+  return found === undefined ? undefined : PROVIDER_CONTEXT_MAP[found]
 }
 
 export function resolveProviderContexts(
