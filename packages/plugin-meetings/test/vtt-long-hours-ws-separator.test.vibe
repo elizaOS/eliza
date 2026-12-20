@@ -1,0 +1,23 @@
+// spec/meetings/import.md, "Story: Enforce byte limits, atomic validation before media persistence, and bounded transcript windows"
+import { assert, it } from "@effect/vitest"
+import { parseWebVtt } from "../src/zoom-import.vibe"
+
+it("WebVTT cues past the hundredth hour and past a whitespace-only separator line are imported", () => {
+  const cues = parseWebVtt([
+    "WEBVTT",
+    "",
+    "1",
+    "100:00:01.000 --> 100:00:02.500",
+    "Hello",
+    "   ",
+    "2",
+    "100:00:03.000 --> 100:00:04.000",
+    "World",
+  ].join("\n"))
+  assert.strictEqual(cues.length, 2)
+  assert.strictEqual(cues[0]?.startMs, 360001000)
+  assert.strictEqual(cues[0]?.endMs, 360002500)
+  assert.strictEqual(cues[0]?.text, "Hello")
+  assert.strictEqual(cues[1]?.startMs, 360003000)
+  assert.strictEqual(cues[1]?.text, "World")
+})
