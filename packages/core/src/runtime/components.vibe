@@ -378,8 +378,8 @@ export effect function unregisterResponseHandlerEvaluator(name: string): boolean
 export effect function registerResponseHandlerFieldEvaluator(evaluator: ResponseHandlerFieldEvaluator): void!Foreign!RuntimeKernel {
   const { runtime } = try Host
   if (hasNamed(runtime, runtime.responseHandlerFieldEvaluators, evaluator.name, "Response-handler field evaluator")) return
-  runtime.responseHandlerFieldEvaluators.push(evaluator)
   try Effect.try({ try: () => runtime.responseHandlerFieldRegistry.register(evaluator), catch: (cause) => new Foreign({ cause }) })
+  runtime.responseHandlerFieldEvaluators.push(evaluator)
   runtime.logger.debug(
     { src: "agent", agentId: runtime.agentId, evaluator: evaluator.name, priority: evaluator.priority ?? 100 },
     "Response-handler field evaluator registered",
