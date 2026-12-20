@@ -659,6 +659,8 @@ function loopbackAccountMethods(ctx: LoopbackCtx): Pick<
     state.pollAbort?.abort()
     state.pollAbort = undefined
     state.profile = undefined
+    state.privacy = defaultPrivacySettings()
+    state.lastDeviceName = "Alpha Phone"
     state.linkedDevices = []
     state.chats.clear()
     state.bridgeChatIds.clear()

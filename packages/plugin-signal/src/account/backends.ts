@@ -387,8 +387,19 @@ function stopHttpSockets(state: HttpServiceState): void {
 
 async function resetHttpLocalState(state: HttpServiceState, storage: SignalBackendStorage | undefined): Promise<void> {
   state.profile = undefined
+  state.privacy = defaultPrivacySettings()
   state.password = undefined
   state.identityPublicKey = undefined
+  state.sessionId = undefined
+  state.phone = undefined
+  state.transferId = undefined
+  state.provisioningUuid = undefined
+  state.provisioningCode = undefined
+  state.provisioningReady = false
+  state.provisionedAci = undefined
+  state.provisionedPni = undefined
+  state.provisionedPhone = undefined
+  state.provisionedPassword = undefined
   state.linkedDevices = []
   state.chats.clear()
   state.messages.clear()
@@ -586,7 +597,7 @@ function registrationAndLinkMethods(ctx: HttpServiceCtx): Pick<
       return state.provisioningReady
     },
     async finishLink(deviceName, signal) {
-      if (state.provisioningUuid !== undefined && !state.provisioningReady) {
+      if (!state.provisioningReady) {
         throw new SignalWireError(409, "LINK_PENDING", "Waiting for your primary phone to scan the QR code.")
       }
       const code = state.provisioningCode ?? "provision"
@@ -741,10 +752,15 @@ function migrationAndAccountSettingsMethods(ctx: HttpServiceCtx): Pick<
     cancelOnboarding() {
       closeProvisioningWs(state)
       state.sessionId = undefined
+      state.phone = undefined
       state.transferId = undefined
       state.provisioningUuid = undefined
       state.provisioningCode = undefined
       state.provisioningReady = false
+      state.provisionedAci = undefined
+      state.provisionedPni = undefined
+      state.provisionedPhone = undefined
+      state.provisionedPassword = undefined
       return Promise.resolve()
     },
     async restore(session) {
