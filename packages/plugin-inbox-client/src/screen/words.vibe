@@ -80,7 +80,7 @@ export function acceptable(address: string): boolean {
 }
 
 export function mibOf(bytes: number): number {
-  return Math.max(1, Math.ceil(bytes / 1_048_576))
+  return Number.isFinite(bytes) && bytes > 0 ? Math.max(1, Math.ceil(bytes / 1_048_576)) : 1
 }
 
 export function isQuotaError(cause: unknown): boolean {
