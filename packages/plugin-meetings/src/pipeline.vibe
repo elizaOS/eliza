@@ -737,6 +737,10 @@ export interface AsrBackend {
   transcribe(wav: Uint8Array, opts: AsrTranscribeOptions): Promise<AsrTranscribeResult>
 }
 
+export function boundedAsrRetryOption(value: number | undefined, fallback: number): number {
+  return value === undefined || Number.isNaN(value) ? fallback : value
+}
+
 export interface RuntimeModelAsrBackendConfig {
   maxRetries?: number
   retryDelayMs?: number
@@ -770,8 +774,8 @@ export class RuntimeModelAsrBackend implements AsrBackend {
 
   constructor(runtime: IAgentRuntime, config?: RuntimeModelAsrBackendConfig) {
     this.runtime = runtime
-    this.maxRetries = config?.maxRetries ?? 3
-    this.retryDelayMs = config?.retryDelayMs ?? 1000
+    this.maxRetries = boundedAsrRetryOption(config?.maxRetries, 3)
+    this.retryDelayMs = boundedAsrRetryOption(config?.retryDelayMs, 1000)
   }
 
   async transcribe(wav: Uint8Array, opts: AsrTranscribeOptions): Promise<AsrTranscribeResult> {
