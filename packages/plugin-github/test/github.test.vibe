@@ -189,6 +189,21 @@ describe(`List pull requests and triage notifications under the selected account
 })
 
 describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`GITHUB is offered to the configured owner when ELIZA_ADMIN_ENTITY_ID is uppercase (spec/github/index.md, "Only the configured owner may read from their personal GitHub account")`, () => effect {
+    const api = try Effect.try(() => githubApi({}))
+    const runtime = try ownerRuntime({ settings: {
+      ELIZA_ADMIN_ENTITY_ID: "00000000-0000-4000-8000-0000000000AA",
+      GITHUB_USER_PAT: "github-local-personal-token",
+    } })
+    const owner = turn("00000000-0000-4000-8000-000000000028", "triage my notifications")
+    const member = { ...owner, entityId: MEMBER_ID }
+    const action = githubActionOver(api.layer)
+    const offered = try promise(() => Promise.all([action.validate(runtime, owner), action.validate(runtime, member)]))
+    try Effect.try(() => assert.deepStrictEqual(offered, [true, false]))
+  })
+})
+
+describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
   it.effect(`Notification triage follows pages past the first fifty unread notifications (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => effect {
     const notice = (id: number) => ({ id: String(id), reason: "mention", subject: { title: `Notice ${id}`, type: "Issue" }, repository: { full_name: "octo/projects" }, updated_at: "2026-12-04T12:00:00Z" })
     const api = try Effect.try(() => githubApi({
