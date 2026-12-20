@@ -100,6 +100,12 @@ export function parseGoogleScopes(scopeText: string): GoogleScope[] {
   return [...result]
 }
 
+function requireBearerTokenType(stage: string, tokenType: string | undefined): void {
+  if (tokenType !== undefined && tokenType.trim().toLowerCase() !== "bearer") {
+    throw new WorkspaceOAuthFailed({ stage, detail: "OAuth token response did not name a Bearer token." })
+  }
+}
+
 const TokenExchangeResponse = Schema.Struct({
   access_token: Schemas.SecretGoogleToken,
   refresh_token: Schema.optionalKey(Schemas.SecretGoogleToken),
@@ -294,7 +300,9 @@ export class GoogleWorkspaceService extends Service {
         throw new WorkspaceOAuthFailed({ stage: "exchange", detail: "OAuth token response failed schema validation." })
       }
     }, FetchHttpClient.layer))
-    const parsedScopes = exchanged.scope !== undefined ? parseGoogleScopes(exchanged.scope) : [...(options.fallbackScopes ?? [])]
+    requireBearerTokenType("exchange", exchanged.token_type)
+    const grantedScopes = exchanged.scope !== undefined ? parseGoogleScopes(exchanged.scope) : []
+    const parsedScopes = grantedScopes.length > 0 ? grantedScopes : [...(options.fallbackScopes ?? [])]
     const nowSec = Math.floor(Date.now() / 1000)
     const expiresAt = nowSec + Math.max(1, Math.floor(exchanged.expires_in))
     const next = await this.stepEntry(entry, {
@@ -342,6 +350,7 @@ export class GoogleWorkspaceService extends Service {
         throw new WorkspaceOAuthFailed({ stage: "refresh", detail: "OAuth refresh response failed schema validation." })
       }
     }, FetchHttpClient.layer))
+    requireBearerTokenType("refresh", refreshed.token_type)
     const nowSec = Math.floor(Date.now() / 1000)
     const nextExpiresAt = Math.max(entry.connection.expiresAt + 1, nowSec + Math.max(1, Math.floor(refreshed.expires_in)))
     const next = await this.stepEntry(entry, { type: "refreshToken", ownerId, accountId, nextExpiresAt })
