@@ -3619,6 +3619,10 @@ const normalizeVisualGuidance = (raw) => {
  * walkthrough engine. Supports both step-by-step (`step()` + `resume()`) and
  * continuous (`run()`) execution.
  */
+export function boundedWalkthroughBudget(value, fallback) {
+  return value === undefined || !Number.isFinite(value) ? fallback : value;
+}
+
 export function createWalkthroughEngine({
   goal,
   transport,
@@ -3634,9 +3638,9 @@ export function createWalkthroughEngine({
     throw new Error("createWalkthroughEngine requires planner.plan.");
 
   const runId = goal.id || makeRunId();
-  const maxSteps = goal.maxSteps ?? 25;
-  const maxStagnantSteps = goal.maxStagnantSteps ?? 3;
-  const maxRepeatedActionAttempts = goal.maxRepeatedActionAttempts ?? 2;
+  const maxSteps = boundedWalkthroughBudget(goal.maxSteps, 25);
+  const maxStagnantSteps = boundedWalkthroughBudget(goal.maxStagnantSteps, 3);
+  const maxRepeatedActionAttempts = boundedWalkthroughBudget(goal.maxRepeatedActionAttempts, 2);
   const autoDismissBlockers = goal.autoDismissBlockers !== false;
   const requireApprovalForCommit = goal.requireApprovalForCommit !== false;
   const allowSameSiteSubdomains = goal.allowSameSiteSubdomains === true;
