@@ -161,6 +161,7 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
   const { port, calls } = createFakeWebsiteBlocker(makeStatus({ matchMode: "exact" }))
 
   const started = try applyWebsiteBlock({ domains: [" Social.Example ", "social.example."], durationMinutes: 10 }, port)
+  const statusBeforeExpiry = try getStatus(port)
   const blockedNow = try blockWebsite("social.example", port)
   const subExactNotBlocked = try blockWebsite("m.social.example", port)
 
@@ -184,6 +185,10 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     subExactNotBlocked,
     activeAfterExpiry: statusAfterExpiry.active,
     statusAfterExpiry: statusAfterExpiry.status,
+    blockedBeforeExpiry: statusBeforeExpiry.blockedWebsites,
+    websitesAfterExpiry: statusAfterExpiry.websites,
+    blockedAfterExpiryList: statusAfterExpiry.blockedWebsites,
+    requestedAfterExpiry: statusAfterExpiry.requestedWebsites,
     blockedAfterExpiry,
     stoppedSuccess: stopped.success,
     deniedRefused,
@@ -198,6 +203,10 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     subExactNotBlocked: false,
     activeAfterExpiry: false,
     statusAfterExpiry: "inactive",
+    blockedBeforeExpiry: ["social.example"],
+    websitesAfterExpiry: [],
+    blockedAfterExpiryList: [],
+    requestedAfterExpiry: ["social.example"],
     blockedAfterExpiry: false,
     stoppedSuccess: true,
     deniedRefused: "refused",
