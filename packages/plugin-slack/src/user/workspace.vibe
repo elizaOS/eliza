@@ -189,6 +189,16 @@ export function slackMentions(text: string, owner: string): boolean {
   return text.includes(`<@${owner}>`) || text.includes(`<@${owner}|`)
 }
 
+export function slackMessageMentions(message: SlackMessageRecord, owner: string): boolean {
+  if (owner === "") return false
+  if (slackMentions(message.text ?? "", owner)) return true
+  if (slackMentions(blockFallbackText(message.blocks), owner)) return true
+  return (message.attachments ?? []).some((item) =>
+    [item.pretext, item.title, item.text, item.fallback, ...(item.fields ?? []).flatMap((field) => [field.title, field.value])]
+      .some((part) => typeof part === "string" && slackMentions(part, owner)),
+  )
+}
+
 export function slackIsSystem(subtype: string | undefined): boolean {
   return subtype !== undefined && systemSubtypes.has(subtype)
 }
@@ -389,7 +399,7 @@ function slackPlain(text: string): string {
 }
 
 function seenOf(message: SlackMessageRecord, owner: string): SlackSeen {
-  return { ts: slackTsMicros(message.ts), fromOwner: message.user === owner, mentionsOwner: slackMentions(message.text ?? "", owner), system: slackIsSystem(message.subtype) }
+  return { ts: slackTsMicros(message.ts), fromOwner: message.user === owner, mentionsOwner: slackMessageMentions(message, owner), system: slackIsSystem(message.subtype) }
 }
 
 const cursorPage = (cursor: string | undefined) => {
