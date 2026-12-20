@@ -273,6 +273,23 @@ describe('Transcribe a video and reuse only completed work (spec/video/index.md,
 
         const secondService = await VideoService.start(runtime, { cacheDir: env.cacheDir, allowedLocalRoot: env.dir })
         try {
+          let abortChecks = 0
+          const abortDuringRecovery = {
+            aborted: false,
+            reason: new Error("aborted during recovery"),
+            throwIfAborted: () => {
+              abortChecks += 1
+              if (abortChecks >= 3) throw new Error("aborted during recovery")
+            },
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+          } as unknown as AbortSignal
+          const abortedRecovery = await secondService.convertMedia(env.localClip, "wav", abortDuringRecovery).catch((err: unknown) => err)
+          assert.ok(abortedRecovery instanceof Error)
+          assert.strictEqual(await env.ffmpegCalls(), callsAfterSingleFlight)
+          const recoveredConvert = await secondService.convertMedia(env.localClip, "wav")
+          assert.deepStrictEqual(recoveredConvert, convertedA)
+          assert.strictEqual(await env.ffmpegCalls(), callsAfterSingleFlight)
           const fromDiskCache = await secondService.transcribe(env.localClip)
           assert.strictEqual(fromDiskCache, "Local clip spoken transcript")
           assert.strictEqual(modelCalls, 1)

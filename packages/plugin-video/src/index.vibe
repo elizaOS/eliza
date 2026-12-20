@@ -499,7 +499,9 @@ export class VideoService extends Service {
       if (existing === undefined) {
         const recovered = new VideoRunSession()
         await recovered.begin({ sourceRef, job, formatName, sourceAllowed: true })
+        signal?.throwIfAborted()
         await recovered.publish({ sourceRef, job, formatName, artifactRef: key, verified: true })
+        signal?.throwIfAborted()
         this.#sessions.set(key, recovered)
       }
       this.#committedBytes.set(key, onDisk)
