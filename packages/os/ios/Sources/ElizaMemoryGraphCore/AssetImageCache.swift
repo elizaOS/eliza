@@ -295,11 +295,17 @@ public final class AssetImageCache: @unchecked Sendable {
     }
 
     public func removeCachedImages(forAssetId assetID: String) {
-        for dim: CGFloat in [220, 360, 1400] {
-            memoryCache.removeObject(forKey: Self.cacheKey(forAssetId: assetID, maxDimension: dim) as NSString)
+        // image(forAssetId:maxDimension:) trims the identifier and caches at
+        // every normalized bucket (220, 360, and each size from 600 to 1800),
+        // so removal must cover the same identifier and buckets; otherwise a
+        // size such as 1000 stays in memory after its files are deleted.
+        let trimmed = assetID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        for bucket in [220, 360] + Array(600...1800) {
+            memoryCache.removeObject(forKey: Self.cacheKey(forAssetId: trimmed, maxDimension: CGFloat(bucket)) as NSString)
         }
-        try? fileManager.removeItem(at: persistedOriginalURL(forAssetId: assetID))
-        try? fileManager.removeItem(at: persistedThumbURL(forAssetId: assetID))
+        try? fileManager.removeItem(at: persistedOriginalURL(forAssetId: trimmed))
+        try? fileManager.removeItem(at: persistedThumbURL(forAssetId: trimmed))
     }
 
     public func thumbnail(forAssetId assetID: String, maxDimension: CGFloat = 220) async -> UIImage? {
