@@ -1,0 +1,87 @@
+// spec/calendar/actions.md, "Story: Ask the agent about my calendar and get my active account's events"; spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/seriesScope.md, "A write names its scope: this event, this and following, or all"
+const calendarWords: ReadonlyMap<string, string> = new Map([
+  ["eliza", "eliza"],
+  ["google", "google"],
+  ["microsoft", "microsoft"],
+  ["applecalendar", "apple_calendar"],
+  ["apple_calendar", "apple_calendar"],
+  ["ics", "ics"],
+  ["device", "device"],
+  ["owner", "owner"],
+  ["agent", "agent"],
+  ["cache", "cache"],
+  ["synced", "synced"],
+  ["complete", "complete"],
+  ["partial", "partial"],
+  ["fresh", "fresh"],
+  ["error", "error"],
+  ["writer", "writer"],
+  ["reader", "reader"],
+  ["cancelled", "cancelled"],
+  ["accepted", "accepted"],
+  ["tentative", "tentative"],
+  ["declined", "declined"],
+  ["instance", "instance"],
+  ["thisandfollowing", "this_and_following"],
+  ["this_and_following", "this_and_following"],
+  ["series", "series"],
+  ["organizer_cancel", "organizer_cancel"],
+  ["organizercancel", "organizer_cancel"],
+  ["declineinvitation", "decline_invitation"],
+  ["decline_invitation", "decline_invitation"],
+  ["removeprivatecopy", "remove_private_copy"],
+  ["remove_private_copy", "remove_private_copy"],
+  ["scheduleevent", "schedule_event"],
+  ["schedule_event", "schedule_event"],
+  ["modify_event", "modify_event"],
+  ["modifyevent", "modify_event"],
+  ["cancel_event", "cancel_event"],
+  ["cancelevent", "cancel_event"],
+  ["respond_invitation", "respond_invitation"],
+  ["respondinvitation", "respond_invitation"],
+  ["nextevent", "next_event"],
+  ["next_event", "next_event"],
+])
+
+const calendarWordKeys: ReadonlySet<string> = new Set([
+  "provider",
+  "side",
+  "source",
+  "state",
+  "calendarFeedState",
+  "status",
+  "accessRole",
+  "responseStatus",
+  "response",
+  "recurrenceScope",
+  "scope",
+  "cancellationMode",
+  "operation",
+  "action",
+  "selection",
+])
+
+export function readCalendarWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return calendarWords.get(folded) ?? trimmed
+}
+
+export function readCalendarWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readCalendarWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const read: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    read[key] = calendarWordKeys.has(key) && typeof item === "string"
+      ? readCalendarWord(item)
+      : readCalendarWords(item)
+  }
+  return read
+}
