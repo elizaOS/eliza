@@ -37,6 +37,15 @@ public final class PlaceGeofenceEngine: NSObject, CLLocationManagerDelegate, @un
         return locA.distance(from: locB)
     }
 
+    /// Pending deadline alerts that a sync no longer wants: only this
+    /// engine's deadline identifiers, never arrival or foreign alerts.
+    static func staleDeadlineNotificationIds(
+        _ pending: [String],
+        desired: Set<String>
+    ) -> [String] {
+        pending.filter { $0.hasPrefix("eliza-deadline:") && !desired.contains($0) }
+    }
+
     public func reverseGeocodeEXIFClusters(
         database: MemoryGraphDatabase = .shared,
         maxClusters: Int = 18
@@ -245,7 +254,9 @@ public final class PlaceGeofenceEngine: NSObject, CLLocationManagerDelegate, @un
         regionIds: [String]? = nil
     ) async -> [String] {
         let geoRecords = (try? await database.geoTaggedRecords()) ?? []
-        let deadlineRecords = (try? await database.upcomingDeadlines(withinDays: 30)) ?? []
+        // A failed deadline read is not an empty deadline list: keep the
+        // pending alerts rather than reconciling them away on an error.
+        let deadlineRecords = try? await database.upcomingDeadlines(withinDays: 30)
         let effectiveCap = min(max(0, maxRegions ?? defaultMonitoredRegions), maxMonitoredRegions)
 
         let selectedRecords: [MemoryRecord]
@@ -298,12 +309,23 @@ public final class PlaceGeofenceEngine: NSObject, CLLocationManagerDelegate, @un
             return started
         }
 
-        guard Self.hasAppBundleProxy else { return armedIds }
+        guard Self.hasAppBundleProxy, let deadlineRecords else { return armedIds }
         let center = UNUserNotificationCenter.current()
-        for record in deadlineRecords.prefix(10) {
-            guard let deadline = record.deadlineAt else { continue }
+        let desired: [(record: MemoryRecord, alertDate: Date)] = deadlineRecords.prefix(10).compactMap { record in
+            guard let deadline = record.deadlineAt else { return nil }
             let alertDate = Calendar.current.date(byAdding: .day, value: -2, to: deadline) ?? deadline
-            guard alertDate > Date() else { continue }
+            return alertDate > Date() ? (record: record, alertDate: alertDate) : nil
+        }
+        // Sync means reconcile: an alert for a record that was deleted,
+        // completed, or pushed out of the upcoming window must not fire.
+        let stale = Self.staleDeadlineNotificationIds(
+            await center.pendingNotificationRequests().map(\.identifier),
+            desired: Set(desired.map { "eliza-deadline:\($0.record.id)" })
+        )
+        if !stale.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+        }
+        for (record, alertDate) in desired {
 
             let content = UNMutableNotificationContent()
             content.title = "Deadline approaching: \(record.title)"

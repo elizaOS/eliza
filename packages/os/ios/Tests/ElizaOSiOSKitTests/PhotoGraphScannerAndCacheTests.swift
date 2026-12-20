@@ -130,6 +130,16 @@ final class PhotoGraphScannerAndCacheTests: XCTestCase {
         XCTAssertNil(missing)
     }
 
+    func testStaleDeadlineNotificationsAreTheOnesSyncNoLongerWants() {
+        XCTAssertEqual(
+            PlaceGeofenceEngine.staleDeadlineNotificationIds(
+                ["eliza-deadline:keep", "eliza-deadline:gone", "eliza-arrive:gone", "other"],
+                desired: ["eliza-deadline:keep"]
+            ),
+            ["eliza-deadline:gone"]
+        )
+    }
+
     func testLiveVisionOCRSamplePackIndexesAndPersistsImages() async throws {
         let db = MemoryGraphDatabase(
             databaseURL: tempDirectory.appendingPathComponent("demo_pack.sqlite")
