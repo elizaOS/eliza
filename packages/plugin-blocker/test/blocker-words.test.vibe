@@ -6,38 +6,35 @@ import { owner } from "../src/senders.auth.vibe"
 
 const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
 
-it("One reader for the block kind, phase, reserved sender and generation words blocker carries (spec/blocker/index.md, \"Focus blocking actions and status are offered only to the owner\")", () => {
+it("Exact block kind, phase and generation literals pass through, respellings stay unknown, and only the reserved sender words fold (spec/blocker/index.md, \"Focus blocking actions and status are offered only to the owner\")", () => {
   for (const [written, word] of [
-    ["application_block", "ApplicationBlock"],
-    ["APPLICATION-BLOCK", "ApplicationBlock"],
-    ["website_block", "WebsiteBlock"],
-    ["Website Block", "WebsiteBlock"],
-    ["BLOCKING", "Blocking"],
-    ["block_failed", "BlockFailed"],
-    ["applying-block", "ApplyingBlock"],
-    ["Clearing Block", "ClearingBlock"],
-    ["block_idle", "BlockIdle"],
     ["Device", "device"],
     [" SCHEDULER ", "scheduler"],
-    ["some_int", "SomeInt"],
+    ["dev-ice", "device"],
     [" ApplicationBlock ", "ApplicationBlock"],
   ] as const) {
     assert.strictEqual(readBlockerWord(written), word, written)
   }
-  for (const word of ["ApplicationBlock", "WebsiteBlock", "Blocking", "BlockFailed", "ApplyingBlock", "ClearingBlock", "BlockIdle", "device", "scheduler", "SomeInt", "owner-1", "device-1", "scheduler2", "website", "application", "idle", "failed", "__proto__", "constructor", ""]) {
+  for (const word of ["ApplicationBlock", "WebsiteBlock", "Blocking", "BlockFailed", "ApplyingBlock", "ClearingBlock", "BlockIdle", "device", "scheduler", "SomeInt", "application_block", "APPLICATION-BLOCK", "website_block", "Website Block", "BLOCKING", "block_failed", "applying-block", "Clearing Block", "block_idle", "some_int", "owner-1", "device-1", "scheduler2", "website", "application", "idle", "failed", "__proto__", "constructor", ""]) {
     assert.strictEqual(readBlockerWord(word), word, word)
   }
+  assert.strictEqual(readBlockerWord("\uFF37ebsiteBlock"), "\uFF37ebsiteBlock")
+  assert.strictEqual(readBlockerWord("Web\u200bsiteBlock"), "Web\u200bsiteBlock")
   assert.strictEqual(readBlockerWord("   "), "")
+  assert.strictEqual(readBlockerWord("\u200b"), "")
   assert.strictEqual(readBlockerWord(undefined), "")
   assert.strictEqual(readBlockerWord(503), "")
   assert.strictEqual(readBlockerWord(null), "")
+  assert.notStrictEqual(readBlockerWord("website_block"), "WebsiteBlock")
+  assert.notStrictEqual(readBlockerWord("block_idle"), "BlockIdle")
+  assert.notStrictEqual(readBlockerWord("some_int"), "SomeInt")
   assert.notStrictEqual(readBlockerWord("ApplicationBlock"), readBlockerWord("WebsiteBlock"))
   assert.notStrictEqual(readBlockerWord("Blocking"), readBlockerWord("BlockIdle"))
   assert.notStrictEqual(readBlockerWord("device"), readBlockerWord("scheduler"))
   assert.notStrictEqual(readBlockerWord("device-1"), readBlockerWord("device"))
 })
 
-it.effect('A respelled block kind enables and clears the same block, and a respelled or blank reserved sender is refused while a lookalike owner still works (spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner")', effect () => {
+it.effect('An exact block kind enables and clears the same block, and a respelled or blank reserved sender is refused while a lookalike owner still works (spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner")', effect () => {
   const backend: FocusBackend.Shape = {
     effect apply() { return true },
     effect read() { return true },
@@ -45,11 +42,15 @@ it.effect('A respelled block kind enables and clears the same block, and a respe
     effect installedApps() { return [] },
   }
   provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
-    const blocked = try enableFocus({ ownerId: owner("owner-words"), blockKind: "website_block" as string as "WebsiteBlock", targets: ["https://Social.Example/path"], deadline: 30 * 60_000 })
-    const cleared = try clearFocus(owner("owner-words"), "WEBSITE-BLOCK" as string as "WebsiteBlock", blocked.generation, false)
+    const blocked = try enableFocus({ ownerId: owner("owner-words"), blockKind: "WebsiteBlock", targets: ["https://Social.Example/path"], deadline: 30 * 60_000 })
+    const cleared = try clearFocus(owner("owner-words"), "WebsiteBlock", blocked.generation, false)
     const lookalike = try enableFocus({ ownerId: owner("device-1"), blockKind: "WebsiteBlock", targets: ["news.example"], deadline: 30 * 60_000 })
     const reserved = (effect {
       try enableFocus({ ownerId: owner(" Device "), blockKind: "WebsiteBlock", targets: ["a.example"], deadline: 30 * 60_000 })
+      return "accepted"
+    }) catch () => "refused"
+    const scheduler = (effect {
+      try enableFocus({ ownerId: owner("SCHEDULER"), blockKind: "WebsiteBlock", targets: ["a.example"], deadline: 30 * 60_000 })
       return "accepted"
     }) catch () => "refused"
     const blank = (effect {
@@ -57,8 +58,8 @@ it.effect('A respelled block kind enables and clears the same block, and a respe
       return "accepted"
     }) catch () => "refused"
     try equal(
-      { blocked: [blocked.phase, blocked.blockKind, blocked.targets], cleared: cleared.phase, lookalike: lookalike.phase, reserved, blank },
-      { blocked: ["Blocking", "WebsiteBlock", ["social.example"]], cleared: "BlockIdle", lookalike: "Blocking", reserved: "refused", blank: "refused" },
+      { blocked: [blocked.phase, blocked.blockKind, blocked.targets], cleared: cleared.phase, lookalike: lookalike.phase, reserved, scheduler, blank },
+      { blocked: ["Blocking", "WebsiteBlock", ["social.example"]], cleared: "BlockIdle", lookalike: "Blocking", reserved: "refused", scheduler: "refused", blank: "refused" },
     )
   }
 })

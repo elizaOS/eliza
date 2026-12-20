@@ -1,34 +1,27 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner"
 
-const blockerWords: ReadonlyMap<string, string> = new Map([
-  ["application_block", "ApplicationBlock"],
-  ["applicationblock", "ApplicationBlock"],
-  ["website_block", "WebsiteBlock"],
-  ["websiteblock", "WebsiteBlock"],
-  ["blocking", "Blocking"],
-  ["block_failed", "BlockFailed"],
-  ["blockfailed", "BlockFailed"],
-  ["applying_block", "ApplyingBlock"],
-  ["applyingblock", "ApplyingBlock"],
-  ["clearing_block", "ClearingBlock"],
-  ["clearingblock", "ClearingBlock"],
-  ["block_idle", "BlockIdle"],
-  ["blockidle", "BlockIdle"],
+// Only the reserved sender words are folded, so a respelled or blank owner
+// identity is refused fail-closed. The block kind, phase and generation tag
+// are typed values produced as exact literals (ApplicationBlock/WebsiteBlock,
+// Blocking/BlockIdle, SomeInt), so they are deliberately not in this table:
+// an exact literal passes through trimmed and matches, while a respelled
+// kind, phase or tag passes through unknown and never reads as the literal.
+const reservedSenderWords: ReadonlyMap<string, string> = new Map([
   ["device", "device"],
   ["scheduler", "scheduler"],
-  ["some_int", "SomeInt"],
-  ["someint", "SomeInt"],
 ])
 
 export function readBlockerWord(value: unknown): string {
   if (typeof value !== "string") return ""
-  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
-  const folded = trimmed
+  const trimmed = value.trim()
+  const normalized = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  if (normalized === "") return ""
+  const folded = normalized
     .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
     .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
     .toLowerCase()
     .replace(/[\s\-./]+/gu, "_")
     .replace(/_+/gu, "_")
     .replace(/^_+|_+$/gu, "")
-  return blockerWords.get(folded) ?? blockerWords.get(folded.replace(/_/gu, "")) ?? trimmed
+  return reservedSenderWords.get(folded) ?? reservedSenderWords.get(folded.replace(/_/gu, "")) ?? trimmed
 }
