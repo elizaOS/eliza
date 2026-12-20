@@ -463,6 +463,35 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     await store.stopAll()
   })
 
+  it('keeps session snapshots, pool state and store options as copies, and scrollback well-formed (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const fake = makeFakeSpawn()
+    const bridge = new PtyConsoleBridge()
+    const opts = { allowedRoot: fsTools.cwd(), maxSessions: 2, idleTimeoutMs: 0 }
+    const store = new PtySessionStore(bridge, fake.resolver, opts)
+    opts.maxSessions = 99
+    const spec = makeSpec({ label: "snap" })
+    const info = await store.start(spec)
+    spec.args.push("spec-mutated")
+    info.args.push("return-mutated")
+    const listed = store.list()
+    listed[0].args.push("list-mutated")
+    expect(store.list()[0].args).toEqual(["/bin/eliza-code.js", "--interactive", "--coding-only"])
+    expect(fake.calls[0].args).toEqual(["/bin/eliza-code.js", "--interactive", "--coding-only"])
+    const pool = store.getPoolState()
+    ;(pool.entries as unknown[]).length = 0
+    expect(store.getPoolState().entries.length).toBe(1)
+    expect(store.getPoolState().maxSessions).toBe(2)
+    fake.ptys[0].emitData("x".repeat(10) + "\u{1F600}" + "y".repeat(199_999))
+    const buffered = store.getBufferedOutput(info.sessionId)
+    expect(buffered?.bufferStartOffset).toBe(12)
+    expect(buffered?.output.length).toBe(199_999)
+    expect(buffered?.output.startsWith("y")).toBe(true)
+    expect(buffered?.output.charCodeAt(0)).toBe(121)
+    await store.start(makeSpec({ label: "second" }))
+    await expect(store.start(makeSpec({ label: "third" }))).rejects.toThrow(/session limit reached \(2\)/)
+    await store.stopAll()
+  })
+
   it('holds capacity cap across concurrent start races (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const { store, fake } = makeStore({ maxSessions: 1, idleTimeoutMs: 0 })
     const results = await Promise.allSettled([
