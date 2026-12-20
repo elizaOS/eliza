@@ -1,0 +1,131 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Story: List, search, read, stream and export Drive files safely within bounds"
+const driveWords: ReadonlyMap<string, string> = new Map([
+  ["user", "user"],
+  ["group", "group"],
+  ["domain", "domain"],
+  ["anyone", "anyone"],
+  ["owner", "owner"],
+  ["organizer", "organizer"],
+  ["file_organizer", "fileOrganizer"],
+  ["fileorganizer", "fileOrganizer"],
+  ["writer", "writer"],
+  ["commenter", "commenter"],
+  ["reader", "reader"],
+  ["drive", "drive"],
+  ["all_drives", "allDrives"],
+  ["alldrives", "allDrives"],
+  ["folder_name", "folder,name"],
+  ["foldername", "folder,name"],
+  ["foldernamedesc", "folder,name desc"],
+  ["folder_name_desc", "folder,name desc"],
+  ["folder_modified_time_desc", "folder,modifiedTime desc"],
+  ["foldermodifiedtimedesc", "folder,modifiedTime desc"],
+  ["modifiedbymetimedesc", "modifiedByMeTime desc"],
+  ["modified_by_me_time_desc", "modifiedByMeTime desc"],
+  ["viewed_by_me_time_desc", "viewedByMeTime desc"],
+  ["viewedbymetimedesc", "viewedByMeTime desc"],
+  ["quota_bytes_used_desc", "quotaBytesUsed desc"],
+  ["quotabytesuseddesc", "quotaBytesUsed desc"],
+  ["shared_with_me_time_desc", "sharedWithMeTime desc"],
+  ["sharedwithmetimedesc", "sharedWithMeTime desc"],
+  ["recencydesc", "recency desc"],
+  ["recency_desc", "recency desc"],
+  ["applicationvndgoogleappsfolder", "application/vnd.google-apps.folder"],
+  ["application_vnd_google_apps_folder", "application/vnd.google-apps.folder"],
+  ["application_vnd_google_apps_shortcut", "application/vnd.google-apps.shortcut"],
+  ["applicationvndgoogleappsshortcut", "application/vnd.google-apps.shortcut"],
+  ["application_vnd_google_apps_document", "application/vnd.google-apps.document"],
+  ["applicationvndgoogleappsdocument", "application/vnd.google-apps.document"],
+  ["application_vnd_google_apps_spreadsheet", "application/vnd.google-apps.spreadsheet"],
+  ["applicationvndgoogleappsspreadsheet", "application/vnd.google-apps.spreadsheet"],
+  ["applicationvndgoogleappspresentation", "application/vnd.google-apps.presentation"],
+  ["application_vnd_google_apps_presentation", "application/vnd.google-apps.presentation"],
+  ["application_vnd_google_apps_drawing", "application/vnd.google-apps.drawing"],
+  ["applicationvndgoogleappsdrawing", "application/vnd.google-apps.drawing"],
+  ["application_pdf", "application/pdf"],
+  ["applicationpdf", "application/pdf"],
+  ["applicationvndopenxmlformatsofficedocumentwordprocessingmldocument", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  ["application_vnd_openxmlformats_officedocument_wordprocessingml_document", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  ["application_vnd_openxmlformats_officedocument_spreadsheetml_sheet", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ["applicationvndopenxmlformatsofficedocumentspreadsheetmlsheet", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ["applicationvndopenxmlformatsofficedocumentpresentationmlpresentation", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  ["application_vnd_openxmlformats_officedocument_presentationml_presentation", "application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+  ["text_plain", "text/plain"],
+  ["textplain", "text/plain"],
+  ["textmarkdown", "text/markdown"],
+  ["text_markdown", "text/markdown"],
+  ["text_html", "text/html"],
+  ["texthtml", "text/html"],
+  ["applicationvndoasisopendocumenttext", "application/vnd.oasis.opendocument.text"],
+  ["application_vnd_oasis_opendocument_text", "application/vnd.oasis.opendocument.text"],
+  ["textcsv", "text/csv"],
+  ["text_csv", "text/csv"],
+  ["texttabseparatedvalues", "text/tab-separated-values"],
+  ["text_tab_separated_values", "text/tab-separated-values"],
+  ["imagepng", "image/png"],
+  ["image_png", "image/png"],
+  ["image_jpeg", "image/jpeg"],
+  ["imagejpeg", "image/jpeg"],
+  ["imagesvgxml", "image/svg+xml"],
+  ["image_svg_xml", "image/svg+xml"],
+  ["rows", "ROWS"],
+  ["columns", "COLUMNS"],
+  ["formatted_value", "FORMATTED_VALUE"],
+  ["formattedvalue", "FORMATTED_VALUE"],
+  ["unformatted_value", "UNFORMATTED_VALUE"],
+  ["unformattedvalue", "UNFORMATTED_VALUE"],
+  ["formula", "FORMULA"],
+  ["user_entered", "USER_ENTERED"],
+  ["userentered", "USER_ENTERED"],
+  ["raw", "RAW"],
+  ["overwrite", "OVERWRITE"],
+  ["insert_rows", "INSERT_ROWS"],
+  ["insertrows", "INSERT_ROWS"],
+  ["accept", "ACCEPT"],
+  ["deny", "DENY"],
+  ["resolve", "resolve"],
+  ["reopen", "reopen"],
+  ["small", "SMALL"],
+  ["medium", "MEDIUM"],
+  ["large", "LARGE"],
+])
+
+const driveWordKeys: ReadonlySet<string> = new Set([
+  "type",
+  "role",
+  "corpora",
+  "orderBy",
+  "mimeType",
+  "targetMimeType",
+  "sourceMimeType",
+  "majorDimension",
+  "valueRenderOption",
+  "valueInputOption",
+  "insertDataOption",
+  "action",
+])
+
+export function readDriveWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return driveWords.get(folded) ?? trimmed
+}
+
+export function readDriveWords(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => readDriveWords(item))
+  if (typeof value !== "object" || value === null) return value
+  const read: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    read[key] = driveWordKeys.has(key) && typeof item === "string"
+      ? readDriveWord(item)
+      : readDriveWords(item)
+  }
+  return read
+}
