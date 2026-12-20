@@ -708,6 +708,7 @@ function sent(decided: Answer<WalletDecided>, signed: string) {
 effect function broadcastThrough({ chain, files, routes }: World, gateway: Gateway, automine: boolean) {
   chain.gateway = gateway
   chain.automine = automine
+  chain.uppercaseReceiptBlockHash = true
   const before = { paid: chain.balance(chain.recipient), sends: chain.sent.length }
   const asked = (try called<WalletRequestRow>(routes, "POST", "/api/wallet/requests", { family: "evm", recipient: chain.recipient, amount: "0.001" })).body
   try sync(() => files.keepDesk())
@@ -741,7 +742,7 @@ it.live(`Recover the real outcome of an EVM transfer whatever the RPC answers to
     const all = try world()
     const rows = try Effect.forEach(cases, ([gateway, automine]) => broadcastThrough(all, gateway, automine))
     const expected = cases.map(([gateway, automine]) => ({
-      gateway, automine, status: gateway === "pass" ? "submitted" : "unresolved", signedHash: true, retried: CLOSED,
+      gateway, automine, status: gateway === "pass" || gateway === "uppercaseHash" ? "submitted" : "unresolved", signedHash: true, retried: CLOSED,
       landed: gateway !== "refused", paid: gateway === "refused" ? "0" : AMOUNT, sends: 1,
       reopened: { reason: "That request was already decided.", paid: gateway === "refused" ? "0" : AMOUNT, sends: 1 },
       waiting: 0,

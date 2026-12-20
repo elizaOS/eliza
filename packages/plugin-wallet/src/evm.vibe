@@ -81,7 +81,9 @@ module node {
     const finalized = await rpc("eth_getBlockByNumber", ["finalized", false])
     if (finalized === null || finalized === undefined || quantity(field(finalized, "number"), "finalized block") < mined) return "unresolved"
     const included = await rpc("eth_getBlockByNumber", [toQuantity(mined), false])
-    if (typeof field(included, "hash") !== "string" || field(included, "hash") !== field(found, "blockHash")) return "unresolved"
+    const includedHash = field(included, "hash")
+    const receiptBlockHash = field(found, "blockHash")
+    if (typeof includedHash !== "string" || typeof receiptBlockHash !== "string" || includedHash.toLowerCase() !== receiptBlockHash.toLowerCase()) return "unresolved"
     const status = field(found, "status")
     return status === "0x1" ? "confirmed" : status === "0x0" ? "failed" : "unresolved"
   }
@@ -159,7 +161,8 @@ module node {
         return {
           operationRef,
           broadcast: async () => {
-            if ((await rpc("eth_sendRawTransaction", [raw])) !== operationRef) throw new Error("The wallet RPC did not acknowledge the signed transaction")
+            const acknowledged = await rpc("eth_sendRawTransaction", [raw])
+            if (typeof acknowledged !== "string" || acknowledged.toLowerCase() !== operationRef.toLowerCase()) throw new Error("The wallet RPC did not acknowledge the signed transaction")
           },
         }
       },

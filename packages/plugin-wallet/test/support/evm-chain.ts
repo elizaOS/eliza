@@ -20,6 +20,7 @@ export interface Chain {
   gateway: Gateway;
   automine: boolean;
   symbolEncoding: "string" | "bytes32";
+  uppercaseReceiptBlockHash: boolean;
   readonly sent: string[];
   readonly refusals: string[];
   /** @throws {never} */
@@ -95,7 +96,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     if (tx === undefined) return null;
     const index = blocks[tx.block]?.indexOf(tx.hash) ?? 0;
     return {
-      transactionHash: tx.hash, transactionIndex: toQuantity(index), blockHash: blockHash(tx.block), blockNumber: toQuantity(tx.block),
+      transactionHash: tx.hash, transactionIndex: toQuantity(index), blockHash: state.uppercaseReceiptBlockHash ? `0x${blockHash(tx.block).slice(2).toUpperCase()}` : blockHash(tx.block), blockNumber: toQuantity(tx.block),
       from: tx.from, to: tx.to, gasUsed: toQuantity(tx.gas), cumulativeGasUsed: toQuantity(tx.gas * BigInt(index + 1)),
       effectiveGasPrice: toQuantity(tx.price), contractAddress: null, logs: [], logsBloom: `0x${"0".repeat(512)}`, status: "0x1", type: "0x2",
     };
@@ -209,6 +210,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     gateway: "pass",
     automine: true,
     symbolEncoding: "string",
+    uppercaseReceiptBlockHash: false,
     sent: [],
     refusals,
     fund: (address, wei) => { balances.set(address.toLowerCase(), balance(address) + wei); },
