@@ -39,7 +39,8 @@ function canonicalIpv6(address: string): string | null {
     : null
 }
 
-const withoutTrailingDots = (host: string): string => host.replace(/\.+$/, "")
+// One trailing dot is the valid FQDN root spelling; two or more is an invalid host and must not classify as the bare name.
+const withoutTrailingDots = (host: string): string => host.endsWith("..") ? host : host.replace(/\.$/, "")
 
 export function stripOptionalHostPort(value: string): string {
   const host = value.trim().toLowerCase()
