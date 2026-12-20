@@ -178,13 +178,15 @@ export function filterMcpEnv(declared: Readonly<Record<string, string>>): {
   const env: Record<string, string> = {}
   const blocked: string[] = []
   for (const [key, value] of Object.entries(declared)) {
-    if (key === "" || BLOCKED_OBJECT_KEYS.has(key) || isBlockedSpawnEnvKey(key) || key.includes("\0") || value.includes("\0") || (value !== "" && mcpEnvValueText(value) !== value)) {
+    if (key === "" || BLOCKED_OBJECT_KEYS.has(key) || isBlockedSpawnEnvKey(key) || key.includes("\0") || value.includes("\0") || (value !== "" && mcpEnvValueText(value) === undefined)) {
       blocked.push(key)
       continue
     }
-    // Visible values pass exactly as given (empty stays empty); an all-blank
-    // or edge-contaminated/padded value was blocked above instead of being
-    // silently mutated before reaching the server.
+    // Visible values pass exactly as given (empty stays empty), padding and
+    // trailing blank-rendering characters included: env values are free-form
+    // and padding can be intentional. Only an entirely blank-rendering
+    // non-empty value was blocked above, alongside the dangerous-key and
+    // null-byte rules.
     env[key] = value
   }
   return { env, blocked }
