@@ -8,6 +8,8 @@ import {
   mobileSignalsMachine,
   observeMobileSignals,
   readMobileSignalSnapshot,
+  startMobileMonitor,
+  stopMobileMonitor,
   type MobileSignal,
   type MobileSignalsHealthSnapshot,
   type MobileSignalsPlugin,
@@ -224,6 +226,40 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       afterGeneration: 1,
       stops: 1,
       listenerRemoved: 1,
+    })
+  }
+})
+
+it.effect('Retired observation scope does not stop a newer monitor generation (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source")', effect () => {
+  const { port, getStops } = makeFakeSignalsPort(true)
+  const grants: SignalGrants = {
+    deviceAllowed: true,
+    screenTimeAllowed: true,
+    healthAllowed: true,
+    protectedDataAvailable: true,
+  }
+
+  provide mobileSignalsMachine() {
+    try Effect.scoped(effect {
+      try observeMobileSignals(() => grants, () => undefined, undefined, port)
+      try stopMobileMonitor(port)
+      try startMobileMonitor(port)
+    })
+
+    const afterOldScope = try currentMobileMonitor()
+    const stopsAfterOldScope = getStops()
+    try stopMobileMonitor(port)
+
+    try equal({
+      running: afterOldScope.running,
+      generation: afterOldScope.generation,
+      stopsAfterOldScope,
+      stopsAfterCleanup: getStops(),
+    }, {
+      running: true,
+      generation: 2,
+      stopsAfterOldScope: 1,
+      stopsAfterCleanup: 2,
     })
   }
 })
