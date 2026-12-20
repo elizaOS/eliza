@@ -566,7 +566,12 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
         if (ownerId !== "" && batch.screenEvents.length > 0) {
           const writeScreen = writeScreenEvents(ownerId, mergedScreenEvents) catch effect (failure) => {
             if (batch.observations.length > 0) {
-              try writeObservations(ownerId, existingObservations) catch () => undefined
+              const rollback = writeObservations(ownerId, existingObservations) catch effect (rollbackFailure) => {
+                throw new HealthReadFailed({
+                  reason: `${failure.reason}; rolling back the observations from the same ingest also failed: ${rollbackFailure.reason}`,
+                })
+              }
+              try rollback
             }
             throw failure
           }

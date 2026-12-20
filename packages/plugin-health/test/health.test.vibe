@@ -235,6 +235,35 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("A refused rollback is surfaced with the refused screen-event write (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const base = createMemoryHealthCache()
+    let observationWrites = 0
+    const cache = {
+      getCache: <T>(key: string) => base.getCache<T>(key),
+      setCache: <T>(key: string, value: T) => {
+        if (key.startsWith("health:screen-events:")) return Promise.resolve(false)
+        if (key.startsWith("health:observations:")) {
+          observationWrites += 1
+          if (observationWrites > 1) return Promise.resolve(false)
+        }
+        return base.setCache(key, value)
+      },
+      deleteCache: (key: string) => base.deleteCache(key),
+    }
+    const store = try runtimeHealthStore(cache)
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const payload = {
+      observations: [{ subjectId: ownerId, sourceId: "raw:watch", kind: "SleepInterval", span: { fromMs: t0, untilMs: t0 + 3_600_000 } }],
+      screenEvents: [{ subjectId: ownerId, sourceId: "raw:phone", fromMs: t0, untilMs: t0 + 1_800_000, foreground: true }],
+    }
+    const reason = try (store.ingest(ownerId, "raw", payload) catch effect (failure) => failure.reason)
+    try Effect.try(() => {
+      assert.strictEqual(typeof reason, "string")
+      assert.strictEqual(String(reason).includes("screen events"), true)
+      assert.strictEqual(String(reason).includes("rolling back the observations"), true)
+    })
+  })
+
   it.effect("Google Fit sleep segments skip awake and out-of-bed stages (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
     const ownerId = "owner-1"
     const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
