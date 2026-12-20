@@ -9,7 +9,7 @@ module pure {
     const open = text.lastIndexOf("[")
     if (open < 0 || text.indexOf("]", open) >= 0) return text
     const tail = text.slice(open + 1).toUpperCase()
-    return controlTags.some((tag) => tag.startsWith(tail) || tail.startsWith(tag)) ? text.slice(0, open) : text
+    return controlTags.some((tag) => tag.startsWith(tail) || (tail.startsWith(tag) && !/[A-Z]/.test(tail.charAt(tag.length)))) ? text.slice(0, open) : text
   }
 
   /** @throws {never} */
