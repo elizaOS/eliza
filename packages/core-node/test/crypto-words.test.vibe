@@ -1,0 +1,26 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"; spec/core/settingsKeys.md, "Recognized ciphertext fails explicitly when authentication or decryption fails"
+import { assert, it } from "@effect/vitest"
+import { CRYPTO_CIPHER_WORDS, CRYPTO_ENCODING_WORDS, CRYPTO_HASH_WORDS, createHash, readCryptoWord } from "../src/index.vibe"
+
+it("Exact crypto hash, encoding and cipher literals only, respellings read as unknown (spec/core/protocols.md, \\"Story: Share canonical values across hosts and plugins\\")", () => {
+  for (const word of CRYPTO_HASH_WORDS) assert.strictEqual(readCryptoWord(word, CRYPTO_HASH_WORDS), word, word)
+  for (const word of CRYPTO_ENCODING_WORDS) assert.strictEqual(readCryptoWord(word, CRYPTO_ENCODING_WORDS), word, word)
+  for (const word of CRYPTO_CIPHER_WORDS) assert.strictEqual(readCryptoWord(word, CRYPTO_CIPHER_WORDS), word, word)
+  for (const word of ["SHA256", " Sha256 ", "SHA-256", "MD5", "RIPEMD160", "sha-512", "utf8", "hex", "aes-256-cbc", "", "   ", "__proto__", "constructor"]) {
+    assert.isUndefined(readCryptoWord(word, CRYPTO_HASH_WORDS), word)
+  }
+  for (const word of ["UTF8", " UTF-8 ", "Base64", "BASE64", "HEX", "utf_8", "base-64", "sha256", "aes-256-cbc"]) {
+    assert.isUndefined(readCryptoWord(word, CRYPTO_ENCODING_WORDS), word)
+  }
+  for (const word of ["AES-256-CBC", " aes-256-cbc ", "aes256cbc", "aes-256-gcm", "sha256", "hex"]) {
+    assert.isUndefined(readCryptoWord(word, CRYPTO_CIPHER_WORDS), word)
+  }
+  assert.isUndefined(readCryptoWord(undefined, CRYPTO_HASH_WORDS))
+  assert.isUndefined(readCryptoWord(null, CRYPTO_ENCODING_WORDS))
+  assert.isUndefined(readCryptoWord(256, CRYPTO_CIPHER_WORDS))
+  assert.isUndefined(readCryptoWord(true, CRYPTO_HASH_WORDS))
+  assert.strictEqual(createHash("sha256").update("eliza").digest("hex").length, 64)
+  assert.throws(() => createHash("SHA256"))
+  assert.throws(() => createHash(" sha256 "))
+  assert.throws(() => createHash("sha256").update("eliza").digest("HEX" as never))
+})
