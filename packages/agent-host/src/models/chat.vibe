@@ -92,6 +92,7 @@ const Delta = Schema.Struct({
   choices: Schema.Array(Schema.Struct({
     delta: Schema.optionalKey(Schema.NullOr(Schema.Struct({
       content: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      refusal: Schema.optionalKey(Schema.NullOr(Schema.String)),
       reasoning: Schema.optionalKey(Schema.NullOr(Schema.String)),
       reasoning_content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       tool_calls: Schema.optionalKey(Schema.NullOr(Schema.Array(DeltaToolCall))),
@@ -577,7 +578,7 @@ effect function collectStream(result: HttpClientResponse.HttpClientResponse, sin
       call.name += piece.function?.name ?? ""
       call.arguments += piece.function?.arguments ?? ""
     }
-    const delta = choice.delta?.content
+    const delta = choice.delta?.content || choice.delta?.refusal
     if (!delta) return
     text += delta
     if (sink.onStreamChunk) try tryPromise({ try: async () => sink.onStreamChunk?.(delta, undefined, text), catch: (cause) => new StreamConsumerFailed({ cause }) })
@@ -620,7 +621,7 @@ effect function send(endpoint: Endpoint, credential: Redacted.Redacted<string>, 
   const message = choice.message
   const toolCalls = (message.tool_calls ?? []).map((call): ToolCall => ({ id: call.id, name: call.function.name, arguments: parsedArguments(call.function.arguments) }))
   return try answered({
-    text: message.content ?? message.refusal ?? "",
+    text: message.content?.trim() ? message.content : message.refusal || message.content || "",
     toolCalls,
     finishReason: choice.finish_reason ?? undefined,
     usage: usageOf(decoded.usage),
