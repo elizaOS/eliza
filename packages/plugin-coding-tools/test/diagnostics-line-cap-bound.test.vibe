@@ -5,6 +5,8 @@ it("a NaN diagnostics line cap reads as the default instead of collecting withou
   assert.strictEqual(boundedDiagnosticsLineCap(Number.NaN), 12)
   assert.strictEqual(boundedDiagnosticsLineCap(undefined), 12)
   assert.strictEqual(boundedDiagnosticsLineCap(3), 3)
+  assert.strictEqual(boundedDiagnosticsLineCap(Number.POSITIVE_INFINITY), 12)
+  assert.strictEqual(boundedDiagnosticsLineCap(Number.NEGATIVE_INFINITY), 12)
   const output = Array.from({ length: 20 }, (_, i) => `Error: failure ${i}`).join("\n")
   assert.strictEqual(extractCompactFailureDiagnostics(output, Number.NaN).length, 12)
 })

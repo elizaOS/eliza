@@ -1503,7 +1503,7 @@ export function shellVerificationReceipt(args: ShellReport): ShellVerificationRe
 }
 
 export function boundedDiagnosticsLineCap(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 12 : value
+  return value === undefined || !Number.isFinite(value) ? 12 : value
 }
 
 export function extractCompactFailureDiagnostics(output: string, maxLines?: number): string[] {
