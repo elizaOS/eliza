@@ -41,10 +41,11 @@ function mmsPartsSummary(result: MmsSendResult): MessageParts {
   return { expectedParts: 1, appliedParts, rejectedParts, providerAccepted }
 }
 
-effect function sendAuthorizedMessage<R>(
+effect function sendAuthorizedMessage<R extends { readonly operationId: OperationId }>(
   kind: NativeMessageKind,
   confirmedExactContent: boolean,
   device: MessagesClient,
+  operationId: OperationId,
   dispatch: () => Promise<R>,
   summarize: (result: R) => MessageParts,
 ) {
@@ -54,6 +55,13 @@ effect function sendAuthorizedMessage<R>(
     throw new NativeMessageSendRefused({ kind, authority })
   }
   const result = try tryPromise(dispatch)
+  if (result.operationId !== operationId) {
+    return {
+      result,
+      parts: { expectedParts: 0, appliedParts: 0, rejectedParts: 0, providerAccepted: false },
+      sendStatus: "MessageUnknown" as NativeSendStatus,
+    }
+  }
   const parts = summarize(result)
   return { result, parts, sendStatus: classifyNativeSendParts(parts) }
 }
@@ -62,14 +70,14 @@ export effect function sendNativeSms(
   input: { readonly review: DirectSmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
   device: MessagesClient = messagesClient(),
 ) {
-  return try sendAuthorizedMessage("NativeSms", input.confirmedExactContent, device, () => device.sendSms(input.review, input.operationId), smsPartsSummary)
+  return try sendAuthorizedMessage("NativeSms", input.confirmedExactContent, device, input.operationId, () => device.sendSms(input.review, input.operationId), smsPartsSummary)
 }
 
 export effect function sendNativeMms(
   input: { readonly review: MmsReview; readonly operationId: OperationId; readonly confirmedExactContent: boolean },
   device: MessagesClient = messagesClient(),
 ) {
-  return try sendAuthorizedMessage("NativeMms", input.confirmedExactContent, device, () => device.sendMms(input.review, input.operationId), mmsPartsSummary)
+  return try sendAuthorizedMessage("NativeMms", input.confirmedExactContent, device, input.operationId, () => device.sendMms(input.review, input.operationId), mmsPartsSummary)
 }
 
 export effect function inspectSmsSendStatus(
@@ -77,6 +85,13 @@ export effect function inspectSmsSendStatus(
   device: MessagesClient = messagesClient(),
 ) {
   const result = try tryPromise(() => device.smsSendResult(input.review, input.operationId))
+  if (result.operationId !== input.operationId) {
+    return {
+      result,
+      parts: { expectedParts: 0, appliedParts: 0, rejectedParts: 0, providerAccepted: false },
+      sendStatus: "MessageUnknown" as NativeSendStatus,
+    }
+  }
   const parts = smsPartsSummary(result)
   return { result, parts, sendStatus: classifyNativeSendParts(parts) }
 }
