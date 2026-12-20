@@ -50,6 +50,14 @@ it.effect('One reader for the words a wallet answer carries (spec/wallet/index.m
   assert.strictEqual(readWalletWord(undefined), "")
   assert.strictEqual(readWalletWord(503), "")
   assert.strictEqual(readWalletWord(null), "")
+  // Only the documented folding applies: invisible format
+  // characters and compatibility (fullwidth) spellings are
+  // not stripped or normalised away, so they stay exactly
+  // as written and still fail their schema, known word or
+  // unknown alike.
+  for (const word of ["rea\u200bdy", "pend\u00ading", "\uff52\uff45\uff41\uff44\uff59", "\uff44\uff45\uff4e\uff49\uff45\uff44"]) {
+    assert.strictEqual(readWalletWord(word), word, word)
+  }
 
   // Only the word-bearing keys are read: addresses, amounts,
   // commitments and messages in the same answer stay exact,
@@ -74,6 +82,18 @@ it.effect('One reader for the words a wallet answer carries (spec/wallet/index.m
       error: "The wallet is off.",
     },
   )
+
+  // An own __proto__ key is carried as data through the
+  // rebuild, not applied as the rebuilt object's prototype.
+  const protoAnswer = readWalletAnswerWords(Object.fromEntries([
+    ["__proto__", { polluted: true }],
+    ["custody", "READY"],
+  ]))
+  assert.deepStrictEqual(protoAnswer, Object.fromEntries([
+    ["__proto__", { polluted: true }],
+    ["custody", "ready"],
+  ]))
+  assert.strictEqual(Object.getPrototypeOf(protoAnswer), Object.prototype)
 
   // A respelled answer decodes as the answer it names, exactly
   // as its exact spelling does; a respelled refusal code keeps
