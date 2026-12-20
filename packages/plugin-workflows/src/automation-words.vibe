@@ -15,12 +15,18 @@ const exactAutomationWords: ReadonlySet<string> = new Set([
   "Acknowledged",
 ])
 
+// Distinct from every known word above, so the callers' exact comparisons
+// (=== "cron" / "once" / "manual" / "owner_local", waiting.includes(status))
+// all treat it as unknown and fall through to the existing unknown handling:
+// the event/manual branch, a not-waiting status, a literal timezone.
+const unknownAutomationWord = ""
+
 export function readAutomationWord(value: unknown): string {
-  if (typeof value !== "string") return ""
-  // Both branches return the input unchanged, deliberately: an exact literal
-  // matches the callers' comparisons as written, while a respelled or unknown
-  // value stays unknown and falls through to the existing unknown handling
-  // (event/manual branch, not-waiting status, literal timezone) instead of
-  // being silently reinterpreted as a word the writer never emitted.
-  return exactAutomationWords.has(value) ? value : value
+  // Validate, never canonicalise: only the 8 exact literals read as
+  // themselves. A respelled, unknown, or non-string value reads as the
+  // unknown sentinel instead of being silently reinterpreted as a word the
+  // writer never emitted.
+  return typeof value === "string" && exactAutomationWords.has(value)
+    ? value
+    : unknownAutomationWord
 }

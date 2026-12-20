@@ -3,11 +3,11 @@ import { assert, it } from "@effect/vitest"
 import { readAutomationWord } from "../src/index.vibe"
 
 it("One reader for the automation schedule and status words (spec/workflow/lifecycle.md, \"Story: Hear, run and schedule from chat everything my Workflows list holds\")", () => {
-  // Exact typed literals pass through as themselves.
+  // Exact typed literals validate as themselves.
   for (const word of ["cron", "once", "event", "manual", "owner_local", "Scheduled", "Fired", "Acknowledged"]) {
     assert.strictEqual(readAutomationWord(word), word, word)
   }
-  // Respellings are refused as canonical words: they come back unchanged, so
+  // Respellings do not validate: they read as the unknown sentinel (""), so
   // they stay unknown to the callers' exact comparisons and fall through to
   // the existing unknown handling instead of being reinterpreted.
   for (const [written, canonical] of [
@@ -22,18 +22,22 @@ it("One reader for the automation schedule and status words (spec/workflow/lifec
     ["FIRED", "Fired"],
     [" acknowledged ", "Acknowledged"],
   ] as const) {
-    assert.strictEqual(readAutomationWord(written), written, written)
+    assert.strictEqual(readAutomationWord(written), "", written)
     assert.notStrictEqual(readAutomationWord(written), canonical, written)
   }
-  // Unknown words and synonyms likewise pass through unchanged, never
+  // Unknown words and synonyms likewise read as the sentinel, never
   // canonicalised, and prototype keys stay inert.
   for (const word of ["crontab", "one-time", "automatic", "owner", "local", "pending", "completed", "__proto__", "constructor", "", "   "]) {
-    assert.strictEqual(readAutomationWord(word), word, word)
+    assert.strictEqual(readAutomationWord(word), "", word)
   }
   assert.strictEqual(readAutomationWord(undefined), "")
   assert.strictEqual(readAutomationWord(503), "")
   assert.strictEqual(readAutomationWord(null), "")
-  assert.notStrictEqual(readAutomationWord("CRON"), readAutomationWord("ONCE"))
+  // Every unknown reads as the same sentinel, distinct from every known word.
+  assert.strictEqual(readAutomationWord("CRON"), readAutomationWord("ONCE"))
+  assert.strictEqual(readAutomationWord("scheduled"), readAutomationWord("fired"))
   assert.notStrictEqual(readAutomationWord("manual"), readAutomationWord("event"))
-  assert.notStrictEqual(readAutomationWord("scheduled"), readAutomationWord("fired"))
+  for (const word of ["cron", "once", "event", "manual", "owner_local", "Scheduled", "Fired", "Acknowledged"]) {
+    assert.notStrictEqual(readAutomationWord("unknown"), word, word)
+  }
 })
