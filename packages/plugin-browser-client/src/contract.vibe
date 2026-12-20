@@ -78,7 +78,13 @@ function negotiatedOf(capabilities: readonly string[] | undefined): Negotiated {
 }
 
 export function isBrowserControlType(type: unknown): type is BrowserControlType {
-  return readBrowserControlType(type) !== null
+  // Exact only: a variant spelling ("Browser_Tab_Close") is
+  // canonicalised by the parse (withCanonicalBrowserWords) before
+  // it reaches this guard, so the guard must never claim a
+  // non-canonical value is a BrowserControlType -- callers index
+  // CONTROLS and compare operation.type exactly.
+  const read = readBrowserControlType(type)
+  return read !== null && read === type
 }
 
 export function isBrowserControl(value: unknown): value is BrowserControlOperation {
