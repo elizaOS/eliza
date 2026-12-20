@@ -7,3 +7,4 @@ export {
   ReminderPresentationInvalid, reminderPresentationAuthority, reminderPresentationValid, sharedReminderPresentationAuthority,
   type IssuedReminderPresentation, type ReminderAuthority, type ReminderPresentationAuthority, type ReminderPresentationEvent,
 } from "./reminder-presentation.vibe"
+export { readAssistantAnswerWords, readAssistantWord } from "./words.vibe"
