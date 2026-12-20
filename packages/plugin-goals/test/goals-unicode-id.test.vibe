@@ -1,0 +1,55 @@
+// spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
+import { assert, it } from "@effect/vitest"
+import { inMemoryGoalDirectory } from "../src/store.vibe"
+
+it.effect("composed and decomposed spellings of an owner and goal id name the same goal", () => effect {
+  const composedOwner = "own\u00e9r"
+  const decomposedOwner = "owne\u0301r"
+  const composedGoal = "goal-caf\u00e9"
+  const decomposedGoal = "goal-cafe\u0301"
+  const store = try inMemoryGoalDirectory({
+    goals: [
+      {
+        ownerId: decomposedOwner,
+        goalId: decomposedGoal,
+        title: "Practice piano",
+        goalStatus: "GoalActive",
+        goalReview: "OnTrack",
+      },
+    ],
+    checkins: [
+      {
+        reviewOwner: decomposedOwner,
+        reviewGoal: decomposedGoal,
+        recordedAt: 1000,
+        reviewText: "Played scales cleanly",
+      },
+    ],
+  })
+
+  const rows = try store.listForOwner(composedOwner)
+  const history = try store.checkinsForOwner(composedOwner, composedGoal)
+  const duplicate = try store.insertMissing({
+    ownerId: composedOwner,
+    goalId: composedGoal,
+    title: "Same goal, composed spelling",
+    goalStatus: "GoalActive",
+    goalReview: "ReviewIdle",
+  })
+  const updated = try store.upsertGoal({
+    ownerId: composedOwner,
+    goalId: decomposedGoal,
+    title: "Practice piano daily",
+    goalStatus: "GoalActive",
+    goalReview: "OnTrack",
+  })
+  const afterUpdate = try store.listForOwner(decomposedOwner)
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(rows.map((row) => row.goalId), [composedGoal])
+    assert.deepStrictEqual(history.map((entry) => entry.reviewText), ["Played scales cleanly"])
+    assert.strictEqual(duplicate, false)
+    assert.strictEqual(updated.goalId, composedGoal)
+    assert.deepStrictEqual(afterUpdate.map((row) => row.title), ["Practice piano daily"])
+  })
+})
