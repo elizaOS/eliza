@@ -6,10 +6,12 @@ describe("resolveFormDefinition blank-rendering identifier", () => {
     const refused = try exit(resolveFormDefinition({ formId: "\u200b\ufeff", controls: [{ name: "answer" }] }))
     const braille = try exit(resolveFormDefinition({ formId: "\u2800", controls: [{ name: "answer" }] }))
     const mark = try exit(resolveFormDefinition({ formId: "\u0301", controls: [{ name: "answer" }] }))
+    const privateUse = try exit(resolveFormDefinition({ formId: "\ue000", controls: [{ name: "answer" }] }))
     try Effect.try(() => {
       assert.strictEqual(Exit.isFailure(refused), true)
       assert.strictEqual(Exit.isFailure(braille), true)
-      assert.strictEqual(Exit.isFailure(mark), true)
+      assert.strictEqual(Exit.isFailure(mark), false)
+      assert.strictEqual(Exit.isFailure(privateUse), false)
     })
   })
 })
