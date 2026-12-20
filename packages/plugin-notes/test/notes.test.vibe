@@ -1249,3 +1249,17 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect('A search whose words no note holds offers the fractional-second newest note first (spec/notes/records.md, "A search whose words no note holds offers the newest notes for the model to judge by meaning")', effect () => {
+  const seeded = fixture()
+  seeded.kept.value = {
+    schemaVersion: 1, revision: 2, trash: [], creations: {}, recordingCleanup: [],
+    notes: [
+      { id: "note-old", title: "Alpha", body: "", color: "yellow", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" },
+      { id: "note-new", title: "Beta", body: "", color: "yellow", createdAt: "2026-01-01T00:00:00.500Z", updatedAt: "2026-01-01T00:00:00.500Z" },
+    ],
+  }
+  const notes = notesOver(seeded)
+  const fruit = try action(notesPlugin(notes), "NOTES_LIST")(message("where was that thing about a fruit"), { content: "fruit" })
+  assert.deepEqual([(fruit.data?.notes as readonly unknown[]).length, (fruit.data?.unmatchedNotes as readonly { id: string }[] | undefined)?.[0]?.id], [0, "note-new"])
+})
