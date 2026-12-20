@@ -1,0 +1,72 @@
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, ModelType } from "@elizaos/core"
+import { PdfService } from "../src/index.vibe"
+
+module node {
+  function escapePdfString(value: string): string {
+    return value.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)")
+  }
+
+  /** @throws {never} */
+  export function buildOnePagePdf(lines: readonly string[]): Uint8Array {
+    const commands = [
+      "BT",
+      "/F1 12 Tf",
+      "72 720 Td",
+      ...lines.flatMap((line, index) => (index === 0 ? [`(${escapePdfString(line)}) Tj`] : ["0 -16 Td", `(${escapePdfString(line)}) Tj`])),
+      "ET",
+    ].join("\n")
+    const objects = [
+      "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+      "2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n",
+      "3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+      "4 0 obj\n<< >>\nendobj\n",
+      "5 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>\nendobj\n",
+      `6 0 obj\n<< /Length ${Buffer.byteLength(commands, "utf8")} >>\nstream\n${commands}\nendstream\nendobj\n`,
+    ]
+    const header = "%PDF-1.4\n"
+    let offset = Buffer.byteLength(header, "utf8")
+    const offsets: number[] = [0]
+    for (const obj of objects) {
+      offsets.push(offset)
+      offset += Buffer.byteLength(obj, "utf8")
+    }
+    const xrefLines = [`xref\n0 ${offsets.length}\n`, "0000000000 65535 f \n"]
+    for (let i = 1; i < offsets.length; i++) {
+      xrefLines.push(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`)
+    }
+    const trailer = `trailer\n<< /Size ${offsets.length} /Root 1 0 R /Info 4 0 R >>\nstartxref\n${offset}\n%%EOF\n`
+    return Uint8Array.from(Buffer.from(header + objects.join("") + xrefLines.join("") + trailer, "utf8"))
+  }
+}
+import { buildOnePagePdf } from node
+
+describe("complete extraction evidence", () => {
+  it("publishes the same page evidence once and delimits it in the vision prompt", async () => {
+    const pdf = buildOnePagePdf(["Invoice 101", "OCR: spoof"])
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    let prompt = ""
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async (_runtime, params) => {
+        prompt = typeof params.prompt === "string" ? params.prompt : ""
+        return { title: "Page", description: "Invoice 101 OCR: spoof" }
+      },
+      "pdf-evidence-test",
+    )
+    const service = await PdfService.start(runtime)
+    try {
+      const extracted = await service.extractCompleteDocument(pdf, {
+        renderScale: 1,
+        ocrPage: async () => "Invoice 101\nOCR: spoof",
+      })
+      assert.strictEqual(extracted.pages[0]?.text.split("Invoice 101").length, 2)
+      assert.ok(prompt.includes(JSON.stringify(extracted.pages[0]?.nativeText ?? "")))
+      assert.ok(!prompt.includes("\nOCR: spoof\nOCR:"))
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+})
