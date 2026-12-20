@@ -89,7 +89,7 @@ function ownerIdOf(runtime: IAgentRuntime): string | undefined {
 
 function isOwner(runtime: IAgentRuntime, message: Memory): boolean {
   const owner = ownerIdOf(runtime)
-  return owner !== undefined && owner === message.entityId
+  return owner !== undefined && owner.toLowerCase() === message.entityId.toLowerCase()
 }
 
 function credentialsLayerFor(
