@@ -40,6 +40,7 @@ export function inboxAccessLabels(labels: readonly string[]): string[] {
 export function inboxAccessAccountsNote(grantCount: number, accounts: readonly string[]): string | undefined {
   if (grantCount <= 1) return undefined
   if (accounts.length > 1) return `Connected Gmail accounts: ${accounts.join(", ")}. Pass account to read one mailbox, or omit it to read across all connected accounts.`
+  if (accounts.length === 1) return `${grantCount} Gmail accounts are connected; one is listed under a visible label: ${accounts[0]}. The other ${grantCount === 2 ? "grant is" : "grants are"} unlabelled. Pass account to read one mailbox, or omit it to read across all connected accounts.`
   return `${grantCount} Gmail accounts are connected, but none is listed under a visible label. Pass account to read one mailbox, or omit it to read across all connected accounts.`
 }
 

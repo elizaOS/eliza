@@ -20,6 +20,7 @@ it("no connected account is listed by a blank-rendering label", () => {
 it("several grants with only blank labels still report the account count", () => {
   assert.strictEqual(inboxAccessAccountsNote(1, ["owner@example.com"]), undefined)
   assert.match(inboxAccessAccountsNote(2, []) ?? "", /^2 Gmail accounts are connected/)
-  assert.match(inboxAccessAccountsNote(2, ["owner@example.com"]) ?? "", /^2 Gmail accounts are connected/)
+  assert.strictEqual(inboxAccessAccountsNote(2, ["owner@example.com"]), "2 Gmail accounts are connected; one is listed under a visible label: owner@example.com. The other grant is unlabelled. Pass account to read one mailbox, or omit it to read across all connected accounts.")
+  assert.match(inboxAccessAccountsNote(3, ["owner@example.com"]) ?? "", /one is listed under a visible label: owner@example\.com\. The other grants are unlabelled\./)
   assert.match(inboxAccessAccountsNote(3, ["a@example.com", "b@example.com"]) ?? "", /^Connected Gmail accounts: a@example\.com, b@example\.com\./)
 })
