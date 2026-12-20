@@ -1004,7 +1004,7 @@ it.effect(`Offer review for a named Notes folder from Home with no folders yet (
 
 it.effect(`Ask about, delete or change a phone note only as the owner said it (spec/notes/read.md, "Story: Ask about or change a phone note in my own words"; spec/notes/read.md, "A phone Notes operation is offered only where the turn's own screen selects the phone's Notes"; spec/notes/read.md, "A phone note proposal names only words the owner said and only the note the owner has open"; spec/notes/read.md, "A phone note is edited only from the note the owner shared, in a review of its own"; spec/notes/trash.md, "Story: Delete the phone note I asked to delete"; spec/notes/trash.md, "A phone note a lookup found is offered for deletion only when the model read the request as a deletion"; spec/notes/organize.md, "A proposed folder is one the device sent, or a new name the owner said"; spec/notes/organize.md, "A proposal is reviewed or run only on the unlocked phone in Home or Notes, and recording only in Notes"; spec/notes/organize.md, "Moving, creating a folder or restoring is reviewed first; filtering and recording may run directly")`, effect () => {
   const eggs = patch({ action: "append", field: "item", text: "eggs" })
-  const model = phoneModel([eggs, eggs, eggs, JSON.stringify({ requiresInput: true, clarification: question, changes: [], textEdit: null })])
+  const model = phoneModel([eggs, eggs, eggs, JSON.stringify({ requiresInput: true, clarification: question, changes: [], textEdit: null }), patch(null, [{ field: "title", value: "First" }, { field: "title", value: "Second" }])])
   const family = notesDeviceFamily(model.runtime)
   assert.strictEqual(family.app, "notes")
   const home = { view: "home", revision: 1, sensitive: false }
@@ -1160,7 +1160,9 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
     { operation: undefined, answers: "the reading's question" },
     undefined,
   ])
-  assert.deepEqual(model.asked, ["Find my Shopping note and add eggs", "Add eggs to my Shopping note", "Add eggs to this note", "Change this note"])
+  assert.deepEqual(try afterRead("Rename this note", { type: "notes_update", target: phoneNote, fields: { title: "", body: "" } }, sharedNote("Shopping", "- milk"), opened),
+    { operation: undefined, answers: true })
+  assert.deepEqual(model.asked, ["Find my Shopping note and add eggs", "Add eggs to my Shopping note", "Add eggs to this note", "Change this note", "Rename this note"])
 })
 
 it.effect('Apply color updates alongside textEdit and authoredEdit and require expectedRevision when color changes (spec/notes/records.md, "Every commit advances the revision once, and a replacement needs the revision it was read at")', effect () => {
