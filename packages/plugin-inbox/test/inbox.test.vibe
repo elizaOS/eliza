@@ -635,6 +635,10 @@ it.effect(`Read the managed inbox fresh for the current account, and hand a new 
     multiRecap.kind === "recap" && [multiRecap.complete, multiRecap.messages.map((message) => [message.id, message.account])],
     [true, [["m-work", "ana@work.example"], ["m-personal", "ana@example.com"]]],
   )
+  assert.deepEqual(
+    multiRecap.kind === "recap" && multiRecap.messages.find((message) => message.id === "m-personal")?.subject,
+    "a".repeat(249),
+  )
   cloud.state.paths.splice(0)
 
   cloud.state.afterSearch = () => {
