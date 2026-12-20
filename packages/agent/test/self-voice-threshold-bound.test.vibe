@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSelfVoiceThreshold } from "../src/voice/heuristics.vibe"
+
+it("a NaN self-voice threshold reads as the default instead of never matching the owner", () => {
+  assert.strictEqual(boundedSelfVoiceThreshold(Number.NaN), 0.7)
+  assert.strictEqual(boundedSelfVoiceThreshold(undefined), 0.7)
+  assert.strictEqual(boundedSelfVoiceThreshold(0.9), 0.9)
+  assert.strictEqual(0.8 >= boundedSelfVoiceThreshold(Number.NaN), true)
+})
