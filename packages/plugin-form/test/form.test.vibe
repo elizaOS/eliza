@@ -357,3 +357,29 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Multi-turn conversational form lifecycle with service, provider, evaluator, actions, and callbacks (spec/form/index.md, \"Story: Complete a form across several turns\")", () => {
+  it.effect("Records and confirms no answer for a field the registered form does not define (spec/form/index.md, \"Each captured answer belongs to one field in the participant's current form\")", () => effect {
+    const { formService } = formRuntime(() => 1_000)
+    try formService.registerDefinitionEffect({ formId: "intake", controls: [{ name: "name", required: true }] })
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+    const unknownRequired = try exit(formService.startSessionEffect({ ownerId, sessionId: "s-unknown" }, { formId: "intake", required: ["ssn"] }))
+    try formService.startSessionEffect({ ownerId, sessionId: "s-1" }, { formId: "intake" })
+    const unknownAnswer = try exit(formService.recordAnswerEffect({ ownerId, sessionId: "s-1" }, { question: "ssn", answerText: "123-45-6789", confirmed: true }))
+    const unknownConfirm = try exit(formService.confirmAnswerEffect({ ownerId, sessionId: "s-1" }, { question: "ssn" }))
+    const session = try formService.readSessionEffect({ ownerId, sessionId: "s-1" })
+    try Effect.try(() => assert.deepStrictEqual({
+      unknownRequired: Exit.isFailure(unknownRequired),
+      unknownAnswer: Exit.isFailure(unknownAnswer),
+      unknownConfirm: Exit.isFailure(unknownConfirm),
+      answers: session.answers,
+      required: session.requiredFields,
+    }, {
+      unknownRequired: true,
+      unknownAnswer: true,
+      unknownConfirm: true,
+      answers: [],
+      required: ["name"],
+    }))
+  })
+})
