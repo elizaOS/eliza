@@ -257,8 +257,6 @@ export interface DiffGateResult {
   readonly summary: string
 }
 
-// Same shared provider-token table as log redaction and coding-tools, plus
-// PEM headers, so the diff gate flags every format the other surfaces know.
 const DIFF_SECRET_PATTERNS: readonly RegExp[] = [
   ...PROVIDER_SECRET_TOKEN_PATTERNS.flatMap((entry) => {
     const compiled = compileSensitiveTextPattern(entry.pattern)

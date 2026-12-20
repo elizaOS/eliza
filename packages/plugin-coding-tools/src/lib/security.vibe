@@ -250,10 +250,6 @@ export interface SecretMatch {
   readonly preview: string
 }
 
-// Provider token formats come from the shared core table so this detector
-// cannot drift behind log redaction again; only the formats core does not
-// carry (GitHub OAuth/app/refresh prefixes, Anthropic, PEM blocks, JWTs)
-// stay local, listed first so their names win for a shared match.
 const SECRET_PATTERNS: readonly { readonly name: string; readonly regex: RegExp }[] = [
   { name: "github_oauth", regex: /\bgho_[A-Za-z0-9]{36}\b/ },
   { name: "github_app", regex: /\b(?:ghu|ghs)_[A-Za-z0-9]{36}\b/ },
