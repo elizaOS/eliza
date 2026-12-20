@@ -226,7 +226,8 @@ export class FormService extends Service {
     })
     if (raw === undefined) return []
     const parsed = decodeIndex(raw)
-    return Option.isSome(parsed) ? parsed.value.entries : []
+    if (Option.isNone(parsed)) throw new FormStorageUnavailable({ reason: "Stored form session index is malformed." })
+    return parsed.value.entries
   }
 
   private effect trackSession(ref: FormReference): void!FormStorageUnavailable {
