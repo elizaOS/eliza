@@ -1,0 +1,27 @@
+// spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"
+
+const triggerWords: ReadonlyMap<string, string> = new Map([
+  ["cron", "cron"],
+  ["interval", "interval"],
+  ["once", "once"],
+  ["event", "event"],
+  ["after_task", "after_task"],
+  ["aftertask", "after_task"],
+  ["relative_to_anchor", "relative_to_anchor"],
+  ["relativetoanchor", "relative_to_anchor"],
+  ["during_window", "during_window"],
+  ["duringwindow", "during_window"],
+])
+
+export function readScheduleTriggerWord(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return triggerWords.get(folded) ?? triggerWords.get(folded.replace(/_/gu, "")) ?? trimmed
+}
