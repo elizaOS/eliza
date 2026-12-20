@@ -162,7 +162,12 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
         cursors.set(accountId, mailbox.value.cursor)
         return
       }
-      for (const item of mailbox.value.events) try arrived(accountId, answer.owner, item.event)
+      for (const item of mailbox.value.events) {
+        arrived(accountId, answer.owner, item.event) catch effect (failure) => {
+          if (failure._tag !== "SlackRefused" || failure.code === "ratelimited") throw failure
+          try logWarning("Slack refused to read a mailbox event's conversation, skipping it", failure.code)
+        }
+      }
       cursors.set(accountId, mailbox.value.cursor)
     }
   }
@@ -185,10 +190,14 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
         try logWarning("Slack refused to read a conversation's new messages", failure.code)
         return []
       }
+      let blocked = false
       for (const message of [...messages].reverse()) {
         arrived(accountId, owner, { ...message, channel: conversation.id }) catch effect (failure) => {
           try logWarning("Slack could not read a conversation for a new message", failure._tag)
+          if (failure._tag === "SlackRefused" && failure.code !== "ratelimited") seen.set(key, Math.max(seen.get(key) ?? from, slackTsMicros(message.ts)))
+          else blocked = true
         }
+        if (blocked) break
       }
     }
   }
