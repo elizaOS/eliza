@@ -258,12 +258,14 @@ effect function recoverModelStore(fs: FileSystem.FileSystem, path: Path.Path, st
 
   const installedText = store.kind === "unreadable" ? store : try readText(installedFile)
   const storeUnreadable = installedText.kind === "unreadable" ? installedText.code : undefined
-  let unreadable = storeUnreadable
-  const installedRecord = installedText.kind === "read" ? Option.getOrUndefined(decodeInstalled(installedText.value)) : installedText.kind === "absent" ? { version: 1 as const, models: [] } : undefined
+  const decodedInstalled = installedText.kind === "read" ? Option.getOrUndefined(decodeInstalled(installedText.value)) : undefined
+  const recordUnreadable = installedText.kind === "read" && decodedInstalled === undefined ? "malformed" : undefined
+  let unreadable = storeUnreadable ?? recordUnreadable
+  const installedRecord = decodedInstalled ?? (installedText.kind === "absent" ? { version: 1 as const, models: [] } : undefined)
   let start = initial
-  if (storeUnreadable !== undefined) {
+  if (storeUnreadable !== undefined || recordUnreadable !== undefined) {
     for (const model of Object.values(catalog)) start = withInstall(model.id, start, "Unreadable", false)
-    try logWarning("The local model store cannot be read, so every model is reported unreadable", { directory: modelsDirectory, code: storeUnreadable })
+    try logWarning("The local model store cannot be read, so every model is reported unreadable", { directory: modelsDirectory, code: storeUnreadable ?? recordUnreadable })
   }
   for (const entry of installedRecord?.models ?? []) {
     const found = try presence(fs, path, directoryOf(catalog[entry.id]), entry.files)
@@ -282,7 +284,7 @@ effect function recoverModelStore(fs: FileSystem.FileSystem, path: Path.Path, st
   const recorded = assignmentsText.kind === "absent" ? {} : assignmentsText.kind === "read" ? Option.getOrUndefined(Option.map(decodeAssignments(assignmentsText.value), (record) => record.assignments)) : undefined
   start = installedRecord !== undefined && recorded !== undefined ? withRecorded(start, recorded, catalog) : assignmentsUnreadable(start)
   return {
-    start, recorded, assignmentsAbsent: assignmentsText.kind === "absent", storeUnreadable, unreadable,
+    start, recorded, assignmentsAbsent: assignmentsText.kind === "absent", storeUnreadable, recordUnreadable, unreadable,
     installedFile, assignmentsFile, directoryOf, readText, files, kept,
   }
 }
@@ -315,7 +317,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       ...[...files].filter(([id]) => installed(state, id)).map(([id, list]) => ({ id, evalsPassed: modelOf(state, id).evalsPassed, files: list })),
       ...[...kept].filter(([id]) => modelOf(state, id).install === "Unreadable").map(([id, entry]) => ({ id, ...entry })),
     ]
-    if (recovered.storeUnreadable === undefined) try orDie(writeAtomically(fs, installedFile, { version: 1, models: record }))
+    if (recovered.storeUnreadable === undefined && recovered.recordUnreadable === undefined) try orDie(writeAtomically(fs, installedFile, { version: 1, models: record }))
     if (state.assignmentsReadable) try orDie(writeAtomically(fs, assignmentsFile, { version: 1, assignments: { ...keptSlots(state), ...recordOf(state, catalog) } }))
   }
 
