@@ -213,6 +213,10 @@ function isLifetime(value: unknown): value is Lifetime {
   return value.kind === "service" && isMs(value.orphanMs);
 }
 
+const isWatchLifetime = (needs: Record<string, unknown>): boolean =>
+  typeof needs.local === "boolean" && isLifetime(needs.lifetime)
+  && ((needs.watch === true && needs.lifetime.kind === "service") || (needs.watch === false && needs.lifetime.kind === "result"));
+
 const isStayOn = (value: unknown): value is StayOn => isRecord(value) && Array.isArray(value.argv) && value.argv.length > 0 &&
   value.argv.every((arg) => typeof arg === "string") && isMs(value.everyMs) && isMs(value.idleMs);
 
@@ -225,7 +229,7 @@ function isRunRequest(run: unknown): run is RunRequest {
     && typeof run.cwd === "string" && (run.cwd === "" || safePath(run.cwd))
     && Array.isArray(run.argv) && run.argv.length > 0 && run.argv.every((arg) => typeof arg === "string")
     && isJobKey(run.job) && (run.stayOn === null || isStayOn(run.stayOn)) && (run.packs === null || isPackRemote(run.packs))
-    && isRecord(run.needs) && isLifetime(run.needs.lifetime);
+    && isRecord(run.needs) && isWatchLifetime(run.needs);
 }
 
 function toBox(frame: Record<string, unknown>): ToBox {
