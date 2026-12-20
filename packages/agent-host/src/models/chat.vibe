@@ -231,9 +231,9 @@ module wireFormat {
     const wired = params.messages !== undefined && params.messages.length > 0 ? params.messages.map(wireOf) : undefined
     if (wired?.includes(undefined)) return undefined
     const asked: WireMessage[] = wired !== undefined ? wired.filter((message) => message !== undefined)
-      : !params.prompt ? []
+      : !params.prompt && attachments.length === 0 ? []
       : attachments.length === 0 ? [{ role: "user", content: params.prompt }]
-      : [{ role: "user", content: [{ type: "text", text: params.prompt }, ...attachments.map((file: GenerateTextAttachment) => fileOf(file.data, file.mediaType, file.filename))] }]
+      : [{ role: "user", content: [...(params.prompt ? [{ type: "text", text: params.prompt }] : []), ...attachments.map((file: GenerateTextAttachment) => fileOf(file.data, file.mediaType, file.filename))] }]
     const said = paired(asked)
     return params.system ? [{ role: "system", content: params.system }, ...said] : said
   }
