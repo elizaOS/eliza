@@ -37,7 +37,7 @@ const CREDENTIAL_FIELD =
   /(?:^|[^a-z0-9])(?:otp|totp|mfa|2fa)(?:$|[^a-z0-9])|password|passcode|one[\s_-]*time|verification[\s_-]*code|security[\s_-]*code|auth(?:entication)?[\s_-]*code/i
 const INVISIBLE = /[\u200b-\u200d\ufeff]/g
 const SKIPPED = ["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]
-const CHROME = ["NAV", "HEADER", "FOOTER", "A"]
+const CHROME = ["NAV", "HEADER", "FOOTER"]
 const INPUT_LABELS = ["autocomplete", "id", "name", "aria-label", "placeholder"]
 const ARTICLE_LABELS = ["type", "autocomplete", "id", "name", "class", "aria-label", "title", "placeholder"]
 const NODE_BUDGET = 12000
