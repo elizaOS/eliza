@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMailLinkCap, extractMailLinks } from "../src/mailbox/links.vibe"
+
+it("a NaN mail link cap reads as the default instead of omitting every link", () => {
+  assert.strictEqual(boundedMailLinkCap(Number.NaN), 50)
+  assert.strictEqual(boundedMailLinkCap(undefined), 50)
+  assert.strictEqual(boundedMailLinkCap(2), 2)
+  const result = extractMailLinks("https://example.com/a https://example.com/b", Number.NaN)
+  assert.strictEqual(result.links.length, 2)
+  assert.strictEqual(result.omitted, 0)
+})
