@@ -1,0 +1,77 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"; spec/health/index.md, "An inactivity signal does not count as active use"
+import { assert, it } from "@effect/vitest"
+import { decodeAppleHealthPayload, decodeHealthConnectorPayload } from "../src/connectors.vibe"
+import { readHealthWord } from "../src/health-words.vibe"
+import { classifyScreenSignal } from "../src/signals.vibe"
+
+it.effect('One reader for the provider, kind, and classification words health is driven by (spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "An inactivity signal does not count as active use")', effect () => {
+  for (const [written, word] of [
+    ["ACTIVITY-INTERVAL", "ActivityInterval"],
+    ["SCREEN-INTERVAL", "ScreenInterval"],
+    ["SLEEP-INTERVAL", "SleepInterval"],
+    ["ACTIVE", "active"],
+    ["ACTIVE-USE", "active_use"],
+    ["ALL", "all"],
+    ["APPLE-HEALTH", "apple_health"],
+    ["ASLEEP", "asleep"],
+    ["ASLEEPCORE", "asleepcore"],
+    ["ASLEEPDEEP", "asleepdeep"],
+    ["ASLEEPREM", "asleeprem"],
+    ["ASLEEPUNSPECIFIED", "asleepunspecified"],
+    ["AWAKE", "awake"],
+    ["BACKGROUND", "background"],
+    ["DEVICE-LOCKED", "device_locked"],
+    ["DISPLAY-OFF", "display_off"],
+    ["DISPLAY-SLEEP", "display_sleep"],
+    ["FOREGROUND", "foreground"],
+    ["FOREGROUND-USE", "foreground_use"],
+    ["GOOGLE-FIT", "google_fit"],
+    ["HEALTH-CONNECT", "health_connect"],
+    ["HKCATEGORYVALUESLEEPANALYSISASLEEP", "hkcategoryvaluesleepanalysisasleep"],
+    ["HKCATEGORYVALUESLEEPANALYSISASLEEPCORE", "hkcategoryvaluesleepanalysisasleepcore"],
+    ["HKCATEGORYVALUESLEEPANALYSISASLEEPDEEP", "hkcategoryvaluesleepanalysisasleepdeep"],
+    ["HKCATEGORYVALUESLEEPANALYSISASLEEPREM", "hkcategoryvaluesleepanalysisasleeprem"],
+    ["HKCATEGORYVALUESLEEPANALYSISASLEEPUNSPECIFIED", "hkcategoryvaluesleepanalysisasleepunspecified"],
+    ["HKCATEGORYVALUESLEEPANALYSISAWAKE", "hkcategoryvaluesleepanalysisawake"],
+    ["HKCATEGORYVALUESLEEPANALYSISINBED", "hkcategoryvaluesleepanalysisinbed"],
+    ["IDLE", "idle"],
+    ["INACTIVITY", "inactivity"],
+    ["INACTIVITY-PLACEHOLDER", "inactivity_placeholder"],
+    ["INBED", "inbed"],
+    ["INTERACTIVE", "interactive"],
+    ["KEYGUARD", "keyguard"],
+    ["LOCK-SCREEN", "lock_screen"],
+    ["LOCKED", "locked"],
+    ["PASSIVE", "passive"],
+    ["PLACEHOLDER", "placeholder"],
+    ["RAW", "raw"],
+    ["SCREEN-BLANK", "screen_blank"],
+    ["SCREEN-OFF", "screen_off"],
+    ["SCREENSAVER", "screensaver"],
+    ["SYSTEM-IDLE", "system_idle"],
+    ["UNCONFIRMED-USE", "unconfirmed_use"],
+  ] as const) assert.strictEqual(readHealthWord(written), word)
+  for (const word of ["apple_health", "SleepInterval", "device_locked", "foreground_use", "asleepcore", "inbed", "raw", "all"]) assert.strictEqual(readHealthWord(word), word)
+  assert.strictEqual(readHealthWord("sleep"), "SleepInterval")
+  assert.strictEqual(readHealthWord("Screen"), "ScreenInterval")
+  assert.strictEqual(readHealthWord("activity-interval"), "ActivityInterval")
+  assert.strictEqual(readHealthWord("  unknown_provider  "), "unknown_provider")
+  assert.strictEqual(readHealthWord(""), "")
+  assert.strictEqual(classifyScreenSignal({ classification: "DeviceLocked", foreground: true }), "DeviceLocked")
+  assert.strictEqual(classifyScreenSignal({ classification: "SCREEN-BLANK", foreground: true }), "ScreenBlank")
+  assert.strictEqual(classifyScreenSignal({ classification: "InactivityPlaceholder", foreground: true }), "InactivityPlaceholder")
+  assert.strictEqual(classifyScreenSignal({ classification: "foregroundUse" }), "ForegroundUse")
+  assert.strictEqual(classifyScreenSignal({ classification: "something_else", foreground: false }), "UnconfirmedUse")
+  const apple = try decodeAppleHealthPayload("owner-1", { samples: [
+    { type: "HKCategoryTypeIdentifierSleepAnalysis", value: "in_bed", startDate: 0, endDate: 3_600_000 },
+    { type: "HKCategoryTypeIdentifierSleepAnalysis", value: "HKCategoryValueSleepAnalysisAwake", startDate: 3_600_000, endDate: 7_200_000 },
+    { type: "HKCategoryTypeIdentifierSleepAnalysis", value: "asleep_core", startDate: 7_200_000, endDate: 10_800_000 },
+  ] })
+  const raw = try decodeHealthConnectorPayload("owner-1", "raw", { observations: [{ subjectId: "owner-1", sourceId: "watch", kind: "sleep-interval", span: { fromMs: 0, untilMs: 1000 } }] })
+  try Effect.try(() => {
+    assert.strictEqual(apple.observations.length, 1)
+    assert.strictEqual(apple.observations[0]?.kind, "SleepInterval")
+    assert.strictEqual(raw.provider, "raw")
+    assert.strictEqual(raw.observations[0]?.kind, "SleepInterval")
+  })
+})
