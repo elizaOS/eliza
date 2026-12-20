@@ -43,7 +43,7 @@ export const ACTION_CONSEQUENCE_ORDER = Object.freeze([
  * Page guidance keeps its state on `globalThis`, so with a scope a task
  * policy that names a guidance `actionId` is denied.
  */
-export function accessibleNameWritten(value: string): boolean {
+export function accessibleNameWritten(value) {
   return value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().length > 0;
 }
 
