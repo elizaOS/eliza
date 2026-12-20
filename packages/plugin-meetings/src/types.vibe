@@ -116,7 +116,7 @@ export interface MeetingPipelineOptions {
 const DEFAULT_MAX_TRACKER_ENTRIES = 500
 
 export function boundedTrackerMaxEntries(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? DEFAULT_MAX_TRACKER_ENTRIES : value
+  return value === undefined || !Number.isFinite(value) ? DEFAULT_MAX_TRACKER_ENTRIES : value
 }
 
 export class SpecMachineTracker<S, E> {
