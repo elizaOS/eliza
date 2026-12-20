@@ -1,0 +1,54 @@
+// spec/core/pairing/admission.md, "One read-check-write admission owns the captured row and exact payload"
+import { assert, it } from "@effect/vitest"
+import { PairingService } from "../src/services/pairing.vibe"
+import type { PairingAllowlistEntry, PairingRequest } from "../src/types/pairing.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000701" as UUID
+const REQUEST_ID = "00000000-0000-4000-8000-000000000702" as UUID
+
+it.effect("Approves a pairing code only once when two approvals race (spec/core/pairing/admission.md, \"One read-check-write admission owns the captured row and exact payload\")", effect () => {
+  const delay = () => new Promise<void>((resolve) => setTimeout(resolve, 10))
+  const requests: PairingRequest[] = [{
+    id: REQUEST_ID,
+    channel: "telegram",
+    senderId: "sender-1",
+    code: "ABCD1234",
+    createdAt: new Date(),
+    lastSeenAt: new Date(),
+    agentId: AGENT_ID,
+  }]
+  const entries: PairingAllowlistEntry[] = []
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: AGENT_ID,
+    logger: { info: () => undefined, warn: () => undefined },
+    getPairingRequests: async () => {
+      const snapshot = [...requests]
+      await delay()
+      return [{ requests: snapshot }]
+    },
+    getPairingAllowlists: async () => [{ entries: [...entries] }],
+    createPairingAllowlistEntry: async (entry: PairingAllowlistEntry) => {
+      entries.push(entry)
+    },
+    deletePairingRequest: async (id: UUID) => {
+      await delay()
+      const index = requests.findIndex((request) => request.id === id)
+      if (index >= 0) requests.splice(index, 1)
+    },
+  }) as IAgentRuntime
+  const service = new PairingService(runtime)
+
+  const results = try tryPromise(() => Promise.all([
+    service.approveCode({ channel: "telegram", code: "ABCD1234" }),
+    service.approveCode({ channel: "telegram", code: "ABCD1234" }),
+  ]))
+
+  try Effect.try(() => {
+    assert.strictEqual(results.filter((result) => result !== null).length, 1)
+    assert.strictEqual(results.filter((result) => result === null).length, 1)
+    assert.strictEqual(entries.length, 1)
+    assert.strictEqual(requests.length, 0)
+  })
+})
