@@ -204,9 +204,17 @@ export function getBaseURL(runtime: IAgentRuntime): string {
 
 export function getApiKey(runtime: IAgentRuntime): OpenAiCredential | undefined {
   const endpoint = getBaseURL(runtime)
-  return (isCerebrasMode(runtime) ? credential(runtime, cerebrasApiKey.instance, endpoint) : undefined)
+  const providerCredential = (isCerebrasMode(runtime) ? credential(runtime, cerebrasApiKey.instance, endpoint) : undefined)
     ?? (isEvoLinkMode(runtime) ? credential(runtime, evoLinkApiKey.instance, endpoint) : undefined)
-    ?? credential(runtime, openAiApiKey.instance, endpoint)
+  if (providerCredential !== undefined) return providerCredential
+  const explicitProvider = compatibleProvider(getSetting(runtime, "ELIZA_PROVIDER"))
+  if (
+    (explicitProvider === "cerebras" || explicitProvider === "evolink")
+    && firstPartyHostOwner(endpoint) === explicitProvider
+  ) {
+    return undefined
+  }
+  return credential(runtime, openAiApiKey.instance, endpoint)
 }
 
 export function hasCerebrasKey(runtime: Pick<IAgentRuntime, "getSecret">): boolean {
