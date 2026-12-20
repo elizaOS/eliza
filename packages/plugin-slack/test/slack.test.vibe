@@ -934,18 +934,24 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       const beforePosting = slack.calls.filter((method) => method === "chat.postMessage").length
       const ambiguousRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, sameName)
       const ambiguousSend = await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: sameName.channel, text: "Choose a conversation first" })
+      const bothRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "general", person: "bob", limit: 10 })
+      const bothSend = await act(actions, "SLACK_SEND_MESSAGE", host.runtime, { channel: "general", person: "bob", text: "Choose one destination first" })
       const exactRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "Focus", limit: 10 })
       const explicitRead = await act(actions, "SLACK_READ_MESSAGES", host.runtime, { channel: "DOTHERBOB", limit: 10 })
       const ambiguousDraft = ambiguousSend?.success === true ? decoded(SlackDraftWire, ambiguousSend.values?.slackDraft).channel : undefined
       assert.deepEqual({
         ambiguousRead: [ambiguousRead?.success, ambiguousRead?.data?.channel, ambiguousRead?.data?.refusal],
         ambiguousSend: [ambiguousSend?.success, ambiguousDraft, ambiguousSend?.data?.refusal],
+        bothRead: [bothRead?.success, bothRead?.data?.channel, bothRead?.data?.refusal],
+        bothSend: [bothSend?.success, bothSend?.data?.refusal],
         draftsAndPosts: [(await run(agent.drafts())).length, slack.calls.filter((method) => method === "chat.postMessage").length],
         exactRead: [exactRead?.success, exactRead?.data?.channel],
         explicitRead: [explicitRead?.success, explicitRead?.data?.channel, explicitRead?.data?.peer],
       }, {
         ambiguousRead: [false, undefined, "several-conversations"],
         ambiguousSend: [false, undefined, "several-conversations"],
+        bothRead: [false, undefined, "several-destinations"],
+        bothSend: [false, "several-destinations"],
         draftsAndPosts: [draftsBefore, beforePosting],
         exactRead: [true, "DFOCUS"],
         explicitRead: [true, "DOTHERBOB", "UOTHERBOB"],

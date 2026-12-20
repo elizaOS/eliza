@@ -146,6 +146,7 @@ effect function destinationOf(workspaces: SlackWorkspaces, account: SlackAccount
   const person = textOf(named.person).replace(/^@/, "")
   const thread = textOf(named.thread)
   const threaded = thread === "" ? {} : { threadTs: thread }
+  if (channel !== "" && person !== "") throw new SlackAsked({ text: "Say either the Slack channel or the person, not both.", reason: "several-destinations" })
   if (channel !== "") {
     const selection = try workspaces.selectConversation(account, channel)
     if (selection.kind === "matched") {
