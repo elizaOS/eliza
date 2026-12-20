@@ -61,6 +61,10 @@ export function brokerTransport(endpoint: string, bearer: Redacted.Redacted<Secr
   return {
     effect request(path, options) {
       if (options.body !== undefined) throw new MailProtocolFailed({ code: "http", status: 403, reason: "changes_off" })
+      const target = URL.parse(endpoint + path)
+      if (target === null || (target.pathname !== brokerPath && !target.pathname.startsWith(`${brokerPath}/`))) {
+        throw new MailProtocolFailed({ code: "http", status: 400, reason: "not-brokered" })
+      }
       const exchange = effect {
         const request = brokerAuthorized(HttpClientRequest.get(endpoint + path), bearer)
         const response = Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" })
