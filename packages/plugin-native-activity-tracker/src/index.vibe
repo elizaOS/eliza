@@ -68,6 +68,46 @@ function collectorLine(observation: ActivityObservation): CollectorLine {
   }
 }
 
+function hasDuplicateTopLevelKey(line: string): boolean {
+  const keys = new Set<string>()
+  let depth = 0
+  for (let i = 0; i < line.length; i++) {
+    const ch = line.charAt(i)
+    if (ch === '"') {
+      let j = i + 1
+      let raw = ""
+      while (j < line.length && line.charAt(j) !== '"') {
+        if (line.charAt(j) === "\\") {
+          raw += line.slice(j, j + 2)
+          j += 2
+        } else {
+          raw += line.charAt(j)
+          j += 1
+        }
+      }
+      if (depth === 1) {
+        let k = j + 1
+        while (k < line.length && /\s/.test(line.charAt(k))) k += 1
+        if (line.charAt(k) === ":") {
+          let key = raw
+          try {
+            key = JSON.parse(`"${raw}"`) as string
+          } catch {
+            key = raw
+          }
+          if (keys.has(key)) return true
+          keys.add(key)
+        }
+      }
+      i = j
+      continue
+    }
+    if (ch === "{" || ch === "[") depth += 1
+    else if (ch === "}" || ch === "]") depth -= 1
+  }
+  return false
+}
+
 export function isSupportedPlatform(): boolean {
   return isDarwin
 }
@@ -117,6 +157,10 @@ export effect function receiveCollectorEvent(input: unknown) {
 
 export effect function parseCollectorLine(line: string, generation: number) {
   const current = try currentCollectorState()
+  if (hasDuplicateTopLevelKey(line)) {
+    mayPublishCollectorLine(current, generation, { tag: "MalformedLine" })
+    return Option.none<ActivityObservation>()
+  }
   const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
   if (Option.isNone(decoded)) {
     mayPublishCollectorLine(current, generation, { tag: "MalformedLine" })
@@ -152,6 +196,7 @@ export effect function* observeActivity(
       }
     })
     for try (const line of Stream.splitLines(Stream.decodeText(child.stdout))) {
+      if (hasDuplicateTopLevelKey(line)) continue
       const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
       if (Option.isNone(decoded)) continue
       const value = decoded.value
