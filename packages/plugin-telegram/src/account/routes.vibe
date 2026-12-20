@@ -18,10 +18,10 @@ import { privateReply } from node
 const strict = { onExcessProperty: "error" } as const
 const Chat = PeerKeyWire
 const Positive = Schema.Int.check(Schema.isGreaterThan(0))
-const Text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096))
-const Key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128))
+const Text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(4096), Schema.isPattern(/\S/))
+const Key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128), Schema.isPattern(/\S/))
 
-const PhoneBody = Schema.Struct({ phone: Schema.String.check(Schema.isPattern(/^\+?[0-9 ()-]{5,24}$/)) })
+const PhoneBody = Schema.Struct({ phone: Schema.String.check(Schema.isPattern(/^\+?[0-9 ()-]{5,24}$/), Schema.isPattern(/^(?:\D*\d){7,15}\D*$/)) })
 const CodeBody = Schema.Struct({ code: Schema.String.check(Schema.isPattern(/^[0-9]{3,8}$/)) })
 const PasswordBody = Schema.Struct({ password: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)) })
 const Empty = Schema.Struct({}).annotate({ title: "Empty" })
@@ -32,14 +32,14 @@ const SendMediaBody = Schema.Struct({
   mime: SendMediaMimeWire,
   base64: MediaBase64Wire,
   fileName: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(255))),
-  caption: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024))),
+  caption: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024), Schema.isPattern(/\S|^$/))),
   replyTo: Schema.optionalKey(Positive),
   duration: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(86_400))),
   key: Schema.optionalKey(Key),
 })
 schema EditBody { readonly chat: Chat; readonly message: Positive; readonly text: Text }
 const DeleteBody = Schema.Struct({ chat: Chat, messages: Schema.Array(Positive).check(Schema.isMinLength(1), Schema.isMaxLength(100)) })
-const ReactBody = Schema.Struct({ chat: Chat, message: Positive, emoji: Schema.String.check(Schema.isMaxLength(16)) })
+const ReactBody = Schema.Struct({ chat: Chat, message: Positive, emoji: Schema.String.check(Schema.isMaxLength(16), Schema.isPattern(/\S|^$/)) })
 const ForwardBody = Schema.Struct({
   fromChat: Chat,
   toChat: Chat,
