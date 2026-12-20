@@ -168,3 +168,40 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Return snapshot copies and finite summaries, and keep a replacement service registered when the old one stops (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-copy", source: "chat" })
+  const stepId = service.startStep(runId)
+  service.logLlmCall({ stepId, model: "gpt-5", systemPrompt: "sys", userPrompt: "plan", response: "act", purpose: "reasoning", promptTokens: Number.NaN, completionTokens: -5, latencyMs: 1, runId })
+  service.logLlmCall({ stepId, model: "gpt-5", systemPrompt: "sys", userPrompt: "plan", response: "act", purpose: "reasoning", promptTokens: 10, completionTokens: 2, latencyMs: 1, runId })
+  service.completeStep(runId, stepId, { actionName: "TODO", success: true }, 1.0)
+  try tryPromise(() => service.endTrajectory(runId, "completed", { score: 7 }))
+  const snapshot = service.getTrajectory(runId)
+  assert.isDefined(snapshot)
+  const firstRecord = snapshot!.records[0]
+  const firstStep = snapshot!.steps[0]
+  if (firstRecord.details !== undefined) (firstRecord.details as Record<string, unknown>).model = "mutated"
+  if (firstStep.llmCalls?.[1] !== undefined) (firstStep.llmCalls[1] as { promptTokens?: number }).promptTokens = 999
+  if (firstStep.action !== undefined) (firstStep.action.parameters as Record<string, unknown>).injected = true
+  ;(snapshot!.metadata.finalMetrics as Record<string, unknown>).score = 99
+  const reread = service.getTrajectory(runId)
+  const summary = service.listSummaries().find((item) => item.id === runId)
+  try Effect.try(() => {
+    assert.strictEqual(reread?.records[0].details?.model, "gpt-5")
+    assert.strictEqual(reread?.steps[0].llmCalls?.[1].promptTokens, 10)
+    assert.deepStrictEqual(reread?.steps[0].action?.parameters, {})
+    assert.deepStrictEqual(reread?.metadata.finalMetrics, { score: 7 })
+    assert.strictEqual(summary?.totalPromptTokens, 10)
+    assert.strictEqual(summary?.totalCompletionTokens, 2)
+  })
+  try tryPromise(async () => {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    const replaced = new TrajectoryLoggerService(runtime)
+    const replacement = new TrajectoryLoggerService(runtime)
+    await replaced.stop()
+    assert.strictEqual(await TrajectoryLoggerService.start(runtime), replacement)
+    await replacement.stop()
+    await runtime.stop()
+  })
+})
