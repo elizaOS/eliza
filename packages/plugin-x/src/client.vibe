@@ -332,6 +332,16 @@ module node {
   import { fetchXApi } from "./client.egress.vibe"
   import type { XCredentials as NodeXCredentials } from "./types.vibe"
 
+  export function parseRetryAfterSec(raw: string | null, nowMs: number = Date.now()): number | undefined {
+    if (raw === null) return undefined
+    const trimmed = raw.trim()
+    if (/^\d+$/u.test(trimmed)) return Math.min(3600, Number(trimmed))
+    if (!/(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)/u.test(trimmed)) return undefined
+    const parsedDate = Date.parse(trimmed)
+    if (!Number.isFinite(parsedDate)) return undefined
+    return Math.min(3600, Math.max(0, Math.ceil((parsedDate - nowMs) / 1000)))
+  }
+
   export async function xHttpRequest(
     url: string,
     method: string,
@@ -347,11 +357,7 @@ module node {
   }> {
     const serialized = body !== undefined ? JSON.stringify(body) : undefined
     const res = await fetchXApi(url, method, credentials, serialized, timeoutMs, fetchImpl)
-    const rawRetryAfter = res.headers.get("retry-after")
-    const parsedRetry =
-      rawRetryAfter !== null && /^\d+$/u.test(rawRetryAfter.trim())
-        ? Number(rawRetryAfter.trim())
-        : undefined
+    const parsedRetry = parseRetryAfterSec(res.headers.get("retry-after"))
     let data: unknown
     try {
       data = await res.json()
@@ -377,7 +383,9 @@ module node {
     return client.v1.uploadMedia(Buffer.from(bytes), { mimeType })
   }
 }
-import { bytesToBase64, uploadSdkMediaV1, xHttpRequest } from node
+import { bytesToBase64, parseRetryAfterSec, uploadSdkMediaV1, xHttpRequest } from node
+
+export { parseRetryAfterSec }
 
 export interface XApiClientOptions {
   readonly credentials: XCredentials
@@ -460,8 +468,10 @@ export class XApiClient {
       const status = extractProviderStatusChain(error)
       if (status === 429) {
         const resetAt =
-          error instanceof ApiResponseError && typeof error.rateLimit?.reset === "number"
-            ? Math.max(1, error.rateLimit.reset - Math.floor(Date.now() / 1000))
+          error instanceof ApiResponseError &&
+          typeof error.rateLimit?.reset === "number" &&
+          Number.isFinite(error.rateLimit.reset)
+            ? Math.min(3600, Math.max(1, error.rateLimit.reset - Math.floor(Date.now() / 1000)))
             : 60
         this.onRateLimit?.(resetAt)
       }
