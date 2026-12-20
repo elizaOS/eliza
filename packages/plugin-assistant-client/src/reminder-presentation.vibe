@@ -39,9 +39,9 @@ export effect function reminderPresentationAuthority(): ReminderPresentationAuth
     state: () => machine.get(),
     step,
     issue: (identity, body, chatText, title) => effect {
-      const cleanTitle = title.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "")
+      const cleanTitle = title.replace(/[\u00ad\u034f\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "")
       const bodyPresent = body.trim() !== ""
-      const titlePresent = cleanTitle.trim() !== ""
+      const titlePresent = cleanTitle.replace(/[\u200c\u200d]/gu, "").trim() !== ""
       const startsWithBody = chatText.startsWith(body)
       const current = try machine.get()
       if (!canIssue(current, identity, bodyPresent, titlePresent, startsWithBody)) {
