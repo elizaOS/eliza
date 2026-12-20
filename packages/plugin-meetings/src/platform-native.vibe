@@ -340,7 +340,12 @@ module node {
     }
   }
 
-  export function float32ToWav(samples: Float32Array, sampleRate = 16000): Buffer {
+  function boundedWavSampleRate(value: number | undefined): number {
+    return value === undefined || Number.isNaN(value) ? 16000 : value
+  }
+
+  export function float32ToWav(samples: Float32Array, sampleRate?: number): Buffer {
+    const rate = boundedWavSampleRate(sampleRate)
     const dataSize = samples.length * BYTES_PER_SAMPLE
     const buffer = Buffer.alloc(WAV_HEADER_SIZE + dataSize)
     buffer.write("RIFF", 0)
@@ -350,8 +355,8 @@ module node {
     buffer.writeUInt32LE(16, 16)
     buffer.writeUInt16LE(1, 20)
     buffer.writeUInt16LE(1, 22)
-    buffer.writeUInt32LE(sampleRate, 24)
-    buffer.writeUInt32LE(sampleRate * BYTES_PER_SAMPLE, 28)
+    buffer.writeUInt32LE(rate, 24)
+    buffer.writeUInt32LE(rate * BYTES_PER_SAMPLE, 28)
     buffer.writeUInt16LE(BYTES_PER_SAMPLE, 32)
     buffer.writeUInt16LE(16, 34)
     buffer.write("data", 36)
