@@ -245,3 +245,17 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Refuse to attach when a tenant table policy no longer scopes by tenant and agent (spec/sql/index.md, "Attach a SQL adapter only after its schema is ready")`, effect () => {
+  const db = try tryPromise(() => PGlite.create({ extensions: { vector } }))
+  const client = try Effect.try(() => createPgliteClient(db))
+  try ensuring(effect {
+    try openPostgresAdapter({ connection: client, actor: { tenantId: "tenant-policy", agentId: AGENT_A } })
+    try tryPromise(async () => {
+      await client.exec("DROP POLICY eliza_agents_tenant_isolation ON eliza_agents")
+      await client.exec("CREATE POLICY eliza_agents_tenant_isolation ON eliza_agents USING (true)")
+    })
+    const reopened = try exit(openPostgresAdapter({ connection: client, actor: { tenantId: "tenant-policy", agentId: AGENT_A } }))
+    try Effect.try(() => assert.isTrue(Exit.isFailure(reopened)))
+  }, orDie(tryPromise(() => client.close())))
+})
