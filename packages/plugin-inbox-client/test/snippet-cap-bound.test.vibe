@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMailSnippetCap, compactMailSnippet } from "../src/mailbox/preview.vibe"
+
+it("a NaN snippet cap reads as the default instead of an ellipsis alone", () => {
+  assert.strictEqual(boundedMailSnippetCap(Number.NaN), 180)
+  assert.strictEqual(boundedMailSnippetCap(undefined), 180)
+  assert.strictEqual(boundedMailSnippetCap(24), 24)
+  assert.strictEqual(compactMailSnippet("y".repeat(300), Number.NaN).length, 180)
+})
