@@ -1,0 +1,117 @@
+// spec/agentOrchestrator/taskLifecycle.md, "Story: Track an orchestrated coding task from creation through verified completion"; spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"
+
+const taskWords: ReadonlyMap<string, string> = new Map([
+  ["open", "open"],
+  ["active", "active"],
+  ["waitingonuser", "waiting_on_user"],
+  ["waiting_on_user", "waiting_on_user"],
+  ["blocked", "blocked"],
+  ["validating", "validating"],
+  ["done", "done"],
+  ["failed", "failed"],
+  ["archived", "archived"],
+  ["interrupted", "interrupted"],
+  ["low", "low"],
+  ["normal", "normal"],
+  ["high", "high"],
+  ["urgent", "urgent"],
+  ["elizaos", "elizaos"],
+  ["pi_agent", "pi-agent"],
+  ["piagent", "pi-agent"],
+  ["claude", "claude"],
+  ["codex", "codex"],
+  ["kimi", "kimi"],
+  ["grok", "grok"],
+  ["running", "running"],
+  ["ready", "ready"],
+  ["busy", "busy"],
+  ["authenticating", "authenticating"],
+  ["completed", "completed"],
+  ["stopped", "stopped"],
+  ["errored", "errored"],
+  ["cancelled", "cancelled"],
+  ["toolrunning", "tool_running"],
+  ["tool_running", "tool_running"],
+  ["coordinator", "coordinator"],
+  ["contributor", "contributor"],
+  ["user", "user"],
+  ["orchestrator", "orchestrator"],
+  ["sub_agent", "sub_agent"],
+  ["subagent", "sub_agent"],
+  ["system", "system"],
+  ["stdout", "stdout"],
+  ["stderr", "stderr"],
+  ["stdin", "stdin"],
+  ["keys", "keys"],
+  ["measured", "measured"],
+  ["estimated", "estimated"],
+  ["unavailable", "unavailable"],
+  ["pending", "pending"],
+  ["passed", "passed"],
+  ["unknown", "unknown"],
+])
+
+export function readTaskWord(value: unknown): string {
+  if (typeof value !== "string") return ""
+  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
+  const folded = trimmed
+    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
+    .toLowerCase()
+    .replace(/[\s\-./,+]+/gu, "_")
+    .replace(/_+/gu, "_")
+    .replace(/^_+|_+$/gu, "")
+  return taskWords.get(folded) ?? trimmed
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function readWordFields(value: unknown, keys: readonly string[]): unknown {
+  if (!isRecord(value)) return value
+  let record = value
+  for (const key of keys) {
+    const item = record[key]
+    if (typeof item !== "string") continue
+    const word = readTaskWord(item)
+    if (word !== item) record = { ...record, [key]: word }
+  }
+  return record
+}
+
+function readWordRows(value: unknown, keys: readonly string[]): unknown {
+  return Array.isArray(value) ? value.map((row) => readWordFields(row, keys)) : value
+}
+
+export function readTaskDocumentWords(value: unknown): unknown {
+  if (!isRecord(value)) return value
+  let document = value
+  if (isRecord(document.task)) {
+    let task = readWordFields(document.task, ["status", "priority"]) as Record<string, unknown>
+    if (isRecord(task.providerPolicy)) {
+      let policy = readWordFields(task.providerPolicy, ["framework"]) as Record<string, unknown>
+      if (Array.isArray(policy.allowBackends)) {
+        policy = {
+          ...policy,
+          allowBackends: policy.allowBackends.map((item) =>
+            typeof item === "string" ? readTaskWord(item) : item,
+          ),
+        }
+      }
+      if (policy !== task.providerPolicy) task = { ...task, providerPolicy: policy }
+    }
+    if (task !== document.task) document = { ...document, task }
+  }
+  const rows: readonly (readonly [string, readonly string[]])[] = [
+    ["sessions", ["status", "role"]],
+    ["messages", ["senderKind", "direction"]],
+    ["usage", ["state"]],
+    ["artifacts", ["verificationStatus"]],
+  ]
+  for (const [key, keys] of rows) {
+    const read = readWordRows(document[key], keys)
+    if (read !== document[key]) document = { ...document, [key]: read }
+  }
+  return document
+}
