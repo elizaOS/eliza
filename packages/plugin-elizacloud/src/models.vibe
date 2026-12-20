@@ -107,9 +107,10 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
   }
   if (params.messages !== undefined && params.messages.length > 0) {
     for (const msg of params.messages) {
-      const role = msg.role === "developer" ? "system" : msg.role === "tool" ? "user" : msg.role
+      const role = msg.role === "tool" ? "user" : msg.role
+      const name = msg.role !== "tool" && typeof msg.name === "string" && msg.name.trim() !== "" ? msg.name.trim() : undefined
       if (typeof msg.content === "string") {
-        if (msg.content !== "") messages.push({ role, content: msg.content })
+        if (msg.content !== "") messages.push({ role, content: msg.content, ...(name === undefined ? {} : { name }) })
         continue
       }
       if (!Array.isArray(msg.content)) continue
@@ -127,6 +128,7 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
       const textOnly = parts.every((part) => part.type === "text")
       messages.push({
         role,
+        ...(name === undefined ? {} : { name }),
         content: textOnly
           ? parts.map((part) => part.type === "text" ? part.text : "").join("\n")
           : [firstPart, ...restParts],
