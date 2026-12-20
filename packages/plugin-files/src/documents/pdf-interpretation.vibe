@@ -112,10 +112,15 @@ function header(bytes: Uint8Array): boolean {
 }
 
 function decodeDataUrl(url: string): Uint8Array<ArrayBuffer> | undefined {
-  if (!url.startsWith("data:image/") || !url.includes(";base64,")) return undefined
-  const text = url.slice(url.indexOf(",") + 1)
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined
-  return base64Bytes(text)
+  const match = /^data:image\/[A-Za-z0-9][A-Za-z0-9.+-]*(?:;[^;,]+)*;base64,([A-Za-z0-9+/]+={0,2})$/u.exec(url)
+  if (match === null) return undefined
+  const text = match[1] as string
+  if (text.length % 4 !== 0) return undefined
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  if (text.endsWith("==") && alphabet.indexOf(text[text.length - 3] as string) % 16 !== 0) return undefined
+  if (!text.endsWith("==") && text.endsWith("=") && alphabet.indexOf(text[text.length - 2] as string) % 4 !== 0) return undefined
+  const bytes = base64Bytes(text)
+  return bytes.length > 0 ? bytes : undefined
 }
 
 function json(value: unknown): string {
