@@ -43,9 +43,13 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(mcpParseEnvText("\u034F"), undefined)
 })
 
-it("only blank-only env values do not parse", () => {
+it("blank-only and edge-contaminated env values do not parse", () => {
   assert.strictEqual(mcpParseEnvValue("\u200b"), false)
   assert.strictEqual(mcpParseEnvValue("tok\u200ben"), true)
+  assert.strictEqual(mcpParseEnvValue("\u200bsecret"), false)
+  assert.strictEqual(mcpParseEnvValue("secret\u200b"), false)
+  assert.strictEqual(mcpParseEnvValue(" \u200bsecret"), false)
+  assert.strictEqual(mcpParseEnvValue("secret\u200b "), false)
   assert.strictEqual(mcpParseEnvValue("-----BEGIN KEY-----\nabc\n-----END KEY-----\n"), true)
   assert.strictEqual(mcpParseEnvValue("a\tb"), true)
   assert.strictEqual(mcpParseEnvValue("password "), true)
@@ -58,7 +62,7 @@ it("only blank-only env values do not parse", () => {
 
 it("parsed server env drops blank entries and keeps exact ones", () => {
   const pem = "-----BEGIN KEY-----\nabc\ndef\n-----END KEY-----\n"
-  const parsed = parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", env: { KEEP: "token", EMPTY: "", BLANK: "\u200b", PEM: pem, TABBED: "a\tb", PADDED: "password ", "\u200b": "x" } } })
+  const parsed = parseMcpServersSetting({ srv: { transport: "StdioTransport", command: "node", env: { KEEP: "token", EMPTY: "", BLANK: "\u200b", EDGE: "\u200bsecret", TRAILING_EDGE: "secret\u200b", PEM: pem, TABBED: "a\tb", PADDED: "password ", "\u200b": "x" } } })
   const config = parsed.srv as { env: Record<string, string> }
   assert.deepStrictEqual(config.env, { KEEP: "token", EMPTY: "", PEM: pem, TABBED: "a\tb", PADDED: "password " })
 })
