@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedByteSizePrecision, formatByteSize } from "../src/utils/format-bytes.vibe"
+
+it("a NaN byte-size precision reads as the default instead of zero decimals", () => {
+  assert.strictEqual(boundedByteSizePrecision(Number.NaN), 1)
+  assert.strictEqual(boundedByteSizePrecision(undefined), 1)
+  assert.strictEqual(boundedByteSizePrecision(2), 2)
+  assert.strictEqual(formatByteSize(1536, { precision: Number.NaN }), "1.5 KB")
+})

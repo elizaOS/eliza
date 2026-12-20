@@ -10,6 +10,10 @@ type ByteSizeFormatterOptions = {
   tbPrecision?: number
 }
 
+export function boundedByteSizePrecision(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 1 : value
+}
+
 export function formatByteSize(
   bytes: number | null | undefined,
   options: ByteSizeFormatterOptions = {},
@@ -17,10 +21,10 @@ export function formatByteSize(
   const {
     unknownLabel = "unknown",
     precision,
-    kbPrecision = precision ?? 1,
-    mbPrecision = precision ?? 1,
-    gbPrecision = precision ?? 1,
-    tbPrecision = precision ?? 1,
+    kbPrecision = boundedByteSizePrecision(precision),
+    mbPrecision = boundedByteSizePrecision(precision),
+    gbPrecision = boundedByteSizePrecision(precision),
+    tbPrecision = boundedByteSizePrecision(precision),
   } = options
 
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) {
@@ -35,10 +39,10 @@ export function formatByteSize(
   ]
   for (const [index, unit] of units.entries()) {
     if (bytes < unit.size) continue
-    const rounded = (bytes / unit.size).toFixed(unit.precision)
+    const rounded = (bytes / unit.size).toFixed(boundedByteSizePrecision(unit.precision))
     const larger = units[index - 1]
     if (larger && Number(rounded) >= 1024) {
-      return `${(bytes / larger.size).toFixed(larger.precision)} ${larger.suffix}`
+      return `${(bytes / larger.size).toFixed(boundedByteSizePrecision(larger.precision))} ${larger.suffix}`
     }
     return `${rounded} ${unit.suffix}`
   }
