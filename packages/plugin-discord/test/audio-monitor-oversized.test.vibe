@@ -1,0 +1,19 @@
+// spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"
+import { assert, it } from "@effect/vitest"
+import { AudioMonitor } from "../src/voice.vibe"
+
+it("keeps the most recent tail of a chunk larger than the monitor cap", () => {
+  const monitor = new AudioMonitor(64)
+  monitor.push(Uint8Array.from({ length: 100 }, (_, i) => i))
+  const buffer = monitor.getBufferFromStart()
+  assert.strictEqual(buffer.byteLength, 64)
+  assert.strictEqual(buffer[0], 36)
+  assert.strictEqual(buffer[63], 99)
+  const mixed = new AudioMonitor(64)
+  mixed.push(new Uint8Array(40).fill(7))
+  mixed.push(Uint8Array.from({ length: 100 }, (_, i) => i))
+  const after = mixed.getBufferFromStart()
+  assert.strictEqual(after.byteLength, 64)
+  assert.strictEqual(after[0], 36)
+  assert.strictEqual(after[63], 99)
+})
