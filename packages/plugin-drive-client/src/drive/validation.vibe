@@ -305,3 +305,21 @@ export function isPermissionTargetValid(input: {
     ownerConfirmed: true,
   })
 }
+
+export function sheetValuesAnswerIssue(
+  values: readonly (readonly (string | number | boolean | null)[])[],
+  asked: { readonly rows: number; readonly cols: number },
+  majorDimension: "ROWS" | "COLUMNS",
+): string | undefined {
+  const outer = values.length
+  const inner = values.reduce((max, line) => Math.max(max, line.length), 0)
+  const rows = majorDimension === "COLUMNS" ? inner : outer
+  const cols = majorDimension === "COLUMNS" ? outer : inner
+  if (rows > asked.rows) return `sheet values answer has ${rows} rows, more than the ${asked.rows} rows asked for`
+  if (cols > asked.cols) return `sheet values answer has ${cols} columns, more than the ${asked.cols} columns asked for`
+  const payloadBytes = new TextEncoder().encode(JSON.stringify(values)).byteLength
+  if (!sheetReadAllowed({ explicitRange: true, rows: Math.max(rows, 1), cols: Math.max(cols, 1), payloadBytes })) {
+    return `sheet values answer payload of ${payloadBytes} bytes exceeds the ${DRIVE_SHEET_MAX_PAYLOAD_BYTES}-byte read bound`
+  }
+  return undefined
+}

@@ -17,7 +17,7 @@ import {
 } from "../drive/types.vibe"
 import {
   assertValidDriveId, chooseDriveUploadMode, isDrivePageResponseValid, isExportPairSupported,
-  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, validateDriveListPagination, workspaceBatchIssue,
+  isPermissionTargetValid, isResumableChunkValid, parseBoundedSheetRange, sheetValuesAnswerIssue, validateDriveListPagination, workspaceBatchIssue,
 } from "../drive/validation.vibe"
 import {
   DriveAboutWire, DriveAccessProposalsListWire, DriveAccountsWire, DriveBinaryPayloadWire, DriveCommentEnvelopeWire,
@@ -1071,7 +1071,8 @@ function driveWorkspaceMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DriveSheetValueRange!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
-      if (parseBoundedSheetRange(range) === null) {
+      const asked = parseBoundedSheetRange(range)
+      if (asked === null) {
         throw new DriveValidationFailed({ field: "range", detail: `Range "${range}" exceeds 200x50 A1 bounds or is invalid` })
       }
       const raw = try decoded(DriveSheetValuesGetWire, try call(`${driveBase}/sheets/${id}/values${query({
@@ -1081,10 +1082,13 @@ function driveWorkspaceMethods(call: DriveCall) {
         majorDimension: options.majorDimension,
       })}`, { method: "GET" }))
       const first = raw.valueRanges?.[0]
+      const values = first?.values ?? raw.values ?? []
+      const majorDimension = first?.majorDimension ?? options.majorDimension ?? "ROWS"
+      if (sheetValuesAnswerIssue(values, asked, majorDimension) !== undefined) throw invalidResponse("invalid_sheet_values_payload")
       return {
         range: first?.range ?? raw.range ?? range,
-        majorDimension: first?.majorDimension ?? options.majorDimension ?? "ROWS",
-        values: first?.values ?? raw.values ?? [],
+        majorDimension,
+        values,
       }
     },
 

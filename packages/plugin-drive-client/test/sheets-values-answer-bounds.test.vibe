@@ -1,0 +1,57 @@
+// spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"
+import { assert, it } from "@effect/vitest"
+import {
+  DRIVE_SHEET_MAX_PAYLOAD_BYTES,
+  managedDriveClient,
+  sheetValuesAnswerIssue,
+  type ManagedDriveTransport,
+} from "../src/index.vibe"
+
+const story = 'spec/cloud/services/google/drive.md, "Sheets v4 reads bound explicit A1 windows, and Slides v1 thumbnails expire after thirty minutes"'
+
+const asked = { rows: 2, cols: 2 }
+
+it.effect(`Sheets values answers stay inside the asked window and the 2 MiB read bound (${story})`, effect () => {
+  assert.isUndefined(sheetValuesAnswerIssue([["a", "b"], ["c", "d"]], asked, "ROWS"))
+  assert.isUndefined(sheetValuesAnswerIssue([["a", "b"], ["c"]], asked, "ROWS"))
+  assert.isUndefined(sheetValuesAnswerIssue([], asked, "ROWS"))
+  assert.isUndefined(sheetValuesAnswerIssue([["a", "c"], ["b", "d"]], asked, "COLUMNS"))
+  assert.isDefined(sheetValuesAnswerIssue(Array.from({ length: 201 }, () => ["x"]), { rows: 200, cols: 50 }, "ROWS"))
+  assert.isDefined(sheetValuesAnswerIssue(Array.from({ length: 5000 }, () => ["x", "y"]), asked, "ROWS"))
+  assert.isDefined(sheetValuesAnswerIssue([Array.from({ length: 500 }, () => "x")], asked, "ROWS"))
+  assert.isDefined(sheetValuesAnswerIssue([["a", "b", "c"], ["d", "e", "f"]], asked, "COLUMNS"))
+  assert.isDefined(sheetValuesAnswerIssue([["x".repeat(DRIVE_SHEET_MAX_PAYLOAD_BYTES + 1)]], asked, "ROWS"))
+})
+
+it.effect(`managedDriveClient refuses Sheets values answers outside the asked window (${story})`, effect () => {
+  let answer: unknown = { spreadsheetId: "sheet_1", range: "Sheet1!A1:B2", values: [["a", "b"], ["c", "d"]] }
+  const transport: ManagedDriveTransport = {
+    effect request() {
+      return answer
+    },
+  }
+  const client = managedDriveClient(transport)
+
+  const bounded = try client.getSheetValues("sheet_1", "Sheet1!A1:B2")
+  assert.deepEqual(bounded.values, [["a", "b"], ["c", "d"]])
+
+  answer = { spreadsheetId: "sheet_1", range: "Sheet1!A1:B2", values: Array.from({ length: 5000 }, () => ["x", "y"]) }
+  const tooManyRows = try Effect.flip(client.getSheetValues("sheet_1", "Sheet1!A1:B2"))
+  assert.equal(tooManyRows._tag, "DriveProtocolFailed")
+
+  answer = { spreadsheetId: "sheet_1", range: "Sheet1!A1:B2", values: [["x".repeat(DRIVE_SHEET_MAX_PAYLOAD_BYTES + 1)]] }
+  const tooLarge = try Effect.flip(client.getSheetValues("sheet_1", "Sheet1!A1:B2"))
+  assert.equal(tooLarge._tag, "DriveProtocolFailed")
+
+  answer = {
+    spreadsheetId: "sheet_1",
+    valueRanges: [{ range: "Sheet1!A1:B2", majorDimension: "COLUMNS", values: [["a", "c"], ["b", "d"]] }],
+  }
+  const columns = try client.getSheetValues("sheet_1", "Sheet1!A1:B2", { majorDimension: "COLUMNS" })
+  assert.equal(columns.majorDimension, "COLUMNS")
+  assert.deepEqual(columns.values, [["a", "c"], ["b", "d"]])
+
+  answer = { spreadsheetId: "sheet_1", range: "Sheet1!A1:B2", values: [] }
+  const empty = try client.getSheetValues("sheet_1", "Sheet1!A1:B2")
+  assert.deepEqual(empty.values, [])
+})
