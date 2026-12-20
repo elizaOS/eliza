@@ -1185,6 +1185,19 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       decision: "approve", intentId: remoteReviewAllowed.run.intent.intentId, commitment: remoteReviewAllowed.run.intent.commitment,
     })
 
+    const tokenReview = try wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "GovernanceWrite", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", atomicUnits: "800000000000000", governanceCalldata: "0xdeadbeef",
+    })
+    const tokenDecision = try wallet.decideOperation(tokenReview.run.intent.intentId, {
+      decision: "approve", intentId: tokenReview.run.intent.intentId, commitment: tokenReview.run.intent.commitment,
+    })
+    const tokenRoom = try wallet.spendRoom({ family: "EvmWallet", asset: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48" })
+    const tokenOverDaily = try Effect.flip(wallet.previewOperation({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "TokenSwap", intentMode: "WalletSimulation",
+      account: evmAddress, recipient: chain.recipient, asset: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", atomicUnits: "1300000000000000", slippageBps: 50,
+    }))
+
     try Effect.try(() => assert.deepStrictEqual({
       userCreate: userCreate.status,
       ownerCreate: [ownerCreate.status, ownerCreate.body.custody],
@@ -1200,7 +1213,10 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remoteDenied: deniedDecision._tag,
       remoteDisallowedReview: remoteDisallowedReview._tag,
       remoteRevokedDecision: [revokedDecision._tag, signCallsBeforeAllowed],
-      remoteAllowed: [allowedDecision, remoteSignCalls],
+      remoteAllowed: [allowedDecision, signCallsBeforeAllowed + 1],
+      tokenDecision,
+      tokenRoom: [tokenRoom.remaining.globalDay, tokenRoom.reservedToday],
+      tokenOverDaily: tokenOverDaily._tag,
     }, {
       userCreate: 409,
       ownerCreate: [200, "ready"],
@@ -1217,6 +1233,9 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remoteDisallowedReview: "WalletRefused",
       remoteRevokedDecision: ["WalletRefused", 0],
       remoteAllowed: [{ status: "submitted", operationRef: remoteHash }, 1],
+      tokenDecision: { status: "submitted", operationRef: remoteHash },
+      tokenRoom: ["1200000000000000", "800000000000000"],
+      tokenOverDaily: "WalletRefused",
     }))
   }
 }, 60_000)
