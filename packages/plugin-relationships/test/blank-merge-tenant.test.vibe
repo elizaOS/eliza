@@ -22,6 +22,9 @@ it("blank-rendering text reads as unset", () => {
 it("merge no entities under a blank-rendering tenant", () => {
   assert.strictEqual(graphMergeTenantId("tenant-1"), "tenant-1")
   assert.strictEqual(graphMergeTenantId("\u200b"), undefined)
-  assert.strictEqual(graphMergeTenantId("tenant\u200b-1"), undefined)
-  assert.strictEqual(graphMergeTenantId("tenant-1 \u0301"), undefined)
+  assert.strictEqual(graphMergeTenantId("tenant\u200b-1"), "tenant\u200b-1")
+  assert.strictEqual(graphMergeTenantId("tenant-1 \u0301"), "tenant-1 \u0301")
+  assert.strictEqual(graphMergeTenantId(" tenant-1 "), " tenant-1 ")
+  assert.strictEqual(graphMergeTenantId("tenant\uE000-1"), "tenant\uE000-1")
+  assert.strictEqual(graphMergeTenantId("\u2800\u200b"), undefined)
 })
