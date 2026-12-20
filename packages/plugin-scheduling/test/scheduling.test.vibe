@@ -1,5 +1,6 @@
 // spec/scheduling/index.md, "Story: Automatically run an eligible task without consuming its anchor during a manual run"; spec/scheduling/index.md, "An automatic claim must match both revisions and the waiting occurrence"; spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence"; spec/scheduling/index.md, "Every trigger kind evaluates due state and next fire time deterministically"; spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries"
 import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
 import { initial as initialTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
 import {
   claimScheduledTask,
@@ -169,5 +170,21 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
   try Effect.try(() => {
     assert.strictEqual(malformedErr._tag, "AnchorStoreUnavailable")
     assert.include(malformedErr.reason, "malformed")
+  })
+})
+
+it.effect(`Start one SchedulingService per runtime so anchors and hooks are not split (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: "00000000-0000-0000-0000-000000000401",
+  }) as unknown as IAgentRuntime
+  try tryPromise(async () => {
+    const first = await SchedulingService.start(runtime)
+    first.registerTickHook({ id: "reminders", onTick: () => undefined })
+    const second = await SchedulingService.start(runtime)
+    assert.strictEqual(second, first)
+    await first.stop()
+    const third = await SchedulingService.start(runtime)
+    assert.notStrictEqual(third, first)
+    await third.stop()
   })
 })
