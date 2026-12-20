@@ -53,8 +53,8 @@ type Reading =
 function reading(metadata: Readonly<Record<string, unknown>>, keys: readonly string[]): Reading {
   const value = keys.map((key) => metadata[key]).find((candidate) => candidate !== undefined && candidate !== null)
   if (value === undefined) return { clock: "ClockAbsent" }
-  const stamp = typeof value === "string" ? Date.parse(value) : Number.NaN
-  return Number.isFinite(stamp) ? { clock: "ClockRecent", iso: new Date(stamp).toISOString() } : { clock: "ClockInvalid" }
+  const stamp = typeof value === "string" ? Date.parse(value) : typeof value === "number" && value > 0 ? value : Number.NaN
+  return Number.isFinite(stamp) && Math.abs(stamp) <= 8_640_000_000_000_000 ? { clock: "ClockRecent", iso: new Date(stamp).toISOString() } : { clock: "ClockInvalid" }
 }
 
 export function providerTimestamps(metadata: Readonly<Record<string, unknown>>) {
