@@ -224,7 +224,14 @@ export interface SignalAccountClient {
 
 export function signalAccountClient(transport: SignalAccountTransport): SignalAccountClient {
   effect function call<A, I>(schema: Schema.Codec<A, I>, method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown): A!SignalAccountFailure {
+    const segments = (path.split("?")[0] ?? path).split("/").slice(1)
+    if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+      throw new SignalAccountInvalid({ path })
+    }
     const reply = try transport.request(method, `${signalAccountRoot}${path}`, body)
+    if (!Number.isInteger(reply.status) || reply.status < 100 || reply.status > 599) {
+      throw new SignalAccountInvalid({ path })
+    }
     if (reply.status < 200 || reply.status >= 300) {
       const refusal = decodeRefusal(reply.body)
       throw new SignalAccountRefused({
