@@ -44,6 +44,17 @@ export service GraphStore {
 const GRAPH_CACHE_KEY = "eliza:relationships:graph"
 const decodeGraph = Schema.decodeUnknownOption(Schemas.RelationshipGraph)
 
+function withoutDuplicateIdentityClaims(graph: RelationshipGraph): RelationshipGraph {
+  const seen = new Set<string>()
+  const identities = graph.identities.filter((claim) => {
+    const key = JSON.stringify([claim.tenant, claim.entity, claim.identitySource, claim.identityValue])
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  return identities.length === graph.identities.length ? graph : { ...graph, identities }
+}
+
 function snapshotFromGraph(graph: RelationshipGraph): GraphSnapshot {
   return {
     entities: [...graph.entities],
@@ -60,21 +71,23 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
       return snapshotFromGraph(state)
     },
     effect mutate(event: Event) {
-      const next = apply(state, event) catch effect () => {
+      const applied = apply(state, event) catch effect () => {
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
       }
+      const next = event.type === "mergeGraphEntities" ? withoutDuplicateIdentityClaims(applied) : applied
       state = next
       return state
     },
     effect merge(tenant: string, seenRevision: number, targetId: string, sourceIds: readonly string[], _edges: readonly GraphEdge[]) {
       if (state.revision !== seenRevision) return false
-      const next = apply(state, {
+      const applied = apply(state, {
         type: "mergeGraphEntities",
         tenant,
         targetId,
         sourceIds: [...new Set(sourceIds)],
       }) catch () => undefined
-      if (next === undefined) return false
+      if (applied === undefined) return false
+      const next = withoutDuplicateIdentityClaims(applied)
       state = next
       return true
     },
@@ -116,22 +129,24 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
     },
     mutate: (event) => lock.withPermits(1)(effect {
       const current = try load
-      const next = apply(current, event) catch effect () => {
+      const applied = apply(current, event) catch effect () => {
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
       }
+      const next = event.type === "mergeGraphEntities" ? withoutDuplicateIdentityClaims(applied) : applied
       try persist(next)
       return next
     }),
     merge: (tenant, seenRevision, targetId, sourceIds, _edges) => lock.withPermits(1)(effect {
       const current = try load
       if (current.revision !== seenRevision) return false
-      const next = apply(current, {
+      const applied = apply(current, {
         type: "mergeGraphEntities",
         tenant,
         targetId,
         sourceIds: [...new Set(sourceIds)],
       }) catch () => undefined
-      if (next === undefined) return false
+      if (applied === undefined) return false
+      const next = withoutDuplicateIdentityClaims(applied)
       try persist(next)
       return true
     }),
