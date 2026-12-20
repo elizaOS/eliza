@@ -1,0 +1,13 @@
+import { assert, it } from "@effect/vitest"
+import { boundedHistoryKeepRecentTokens, boundedHistoryPreviousBoundary } from "../src/runtime/history-window.vibe"
+
+it("NaN history-compaction bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedHistoryKeepRecentTokens(Number.NaN), 8_000)
+  assert.strictEqual(boundedHistoryKeepRecentTokens(Number.POSITIVE_INFINITY), 8_000)
+  assert.strictEqual(boundedHistoryKeepRecentTokens(undefined), 8_000)
+  assert.strictEqual(boundedHistoryKeepRecentTokens(-5), 0)
+  assert.strictEqual(boundedHistoryKeepRecentTokens(100), 100)
+  assert.strictEqual(boundedHistoryPreviousBoundary(Number.NaN), 0)
+  assert.strictEqual(boundedHistoryPreviousBoundary(-2), 0)
+  assert.strictEqual(boundedHistoryPreviousBoundary(3), 3)
+})
