@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedControllerMs } from "../src/messaging.vibe"
+
+it("NaN typing/draft controller options fall back to their defaults", () => {
+  assert.strictEqual(boundedControllerMs(Number.NaN, 8_000), 8_000)
+  assert.strictEqual(boundedControllerMs(Number.POSITIVE_INFINITY, 60_000), 60_000)
+  assert.strictEqual(boundedControllerMs(undefined, 1_000), 1_000)
+  assert.strictEqual(boundedControllerMs(5_000, 8_000), 5_000)
+})

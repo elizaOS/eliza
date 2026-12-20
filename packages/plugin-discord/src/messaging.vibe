@@ -682,6 +682,10 @@ export function createStatusReactionController(hooks: {
   }
 }
 
+export function boundedControllerMs(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback
+}
+
 export interface TypingController {
   start(): void
   stop(): void
@@ -694,8 +698,8 @@ export function createTypingController(
   maxDurationMs = 60_000,
 ): TypingController {
   let fiber: Fiber.Fiber<void, never> | null = null
-  const clampedInterval = Math.max(1000, intervalMs)
-  const maxTicks = Math.max(1, Math.ceil(maxDurationMs / clampedInterval))
+  const clampedInterval = Math.max(1000, boundedControllerMs(intervalMs, 8_000))
+  const maxTicks = Math.max(1, Math.ceil(boundedControllerMs(maxDurationMs, 60_000) / clampedInterval))
 
   return {
     start(): void {
@@ -731,7 +735,7 @@ export function createDraftStreamController(opts: {
   readonly editMessage: (messageId: string, text: string) => Promise<void>
   readonly minIntervalMs?: number
 }): DraftStreamController {
-  const minIntervalMs = Math.max(250, opts.minIntervalMs ?? 1_000)
+  const minIntervalMs = Math.max(250, boundedControllerMs(opts.minIntervalMs, 1_000))
   let messageId: string | undefined
   let lastEditAt = 0
   let latestText = ""
