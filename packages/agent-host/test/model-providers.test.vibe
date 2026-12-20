@@ -687,3 +687,18 @@ it.effect('An empty messages list does not swallow the prompt and its attachment
     { role: "user", content: [{ type: "text", text: "What is this?" }, { type: "image_url", image_url: { url: "https://example.test/cat.png" } }] },
   ])
 })
+
+it.effect('Attachments with empty messages and no prompt still reach the model (spec/agent/models/binding.md, "No text handler is ever served by a model on the device")', effect () => {
+  const cloud = try cloudFake(deviceKey)
+  const { runtime } = try cloudAgent(cloud)
+  try Effect.sync(() => cloud.script(text("Seen.")))
+  const said = try host("attachments only empty messages", () => runtime.useModel(ModelType.TEXT_SMALL, {
+    messages: [],
+    attachments: [{ mediaType: "image/png", data: "https://example.test/cat.png" }],
+  }))
+  assert.strictEqual(said, "Seen.")
+  const sent = cloud.calls.at(-1)?.body as { messages: Array<Record<string, unknown>> }
+  assert.deepStrictEqual(sent.messages.filter((message) => message.role !== "system"), [
+    { role: "user", content: [{ type: "image_url", image_url: { url: "https://example.test/cat.png" } }] },
+  ])
+})
