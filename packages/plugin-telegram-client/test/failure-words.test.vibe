@@ -1,0 +1,66 @@
+// spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
+import { assert, it } from "@effect/vitest"
+import {
+  failureOf,
+  readTelegramFailureWord,
+  telegramAccountClient,
+  TelegramAccountInvalid,
+  TelegramAccountRefused,
+  TelegramAccountUnreachable,
+  type TelegramAccountTransport,
+} from "../src/index.vibe"
+
+it.effect('One reader for the words a Telegram failure carries (spec/telegram/chats.md, "Story: Browse and search my Telegram chats")', effect () => {
+  // A known failure word reads however it is written: case,
+  // camel-case humps, padding and separators all fold to the
+  // one canonical spelling the client knows.
+  for (const [written, word] of [
+    ["telegram-signed-out", "TELEGRAM_SIGNED_OUT"],
+    ["TelegramSignedOut", "TELEGRAM_SIGNED_OUT"],
+    [" TELEGRAM SIGNED OUT ", "TELEGRAM_SIGNED_OUT"],
+    ["telegram_refused", "TELEGRAM_REFUSED"],
+    ["TelegramRefused", "TELEGRAM_REFUSED"],
+    ["telegram-account-unreachable", "TelegramAccountUnreachable"],
+    ["TELEGRAM_ACCOUNT_REFUSED", "TelegramAccountRefused"],
+    [" telegram account invalid ", "TelegramAccountInvalid"],
+    ["Delivered", "delivered"],
+    ["NOT_DELIVERED", "not-delivered"],
+    ["not delivered", "not-delivered"],
+    [" Unknown ", "unknown"],
+  ] as const) {
+    assert.strictEqual(readTelegramFailureWord(written), word, written)
+  }
+  // Exact canonical spellings, unknown words and non-words are
+  // read exactly as before: no synonym is widened in.
+  for (const word of ["TELEGRAM_SIGNED_OUT", "TELEGRAM_REFUSED", "TelegramAccountUnreachable", "TelegramAccountRefused", "TelegramAccountInvalid", "delivered", "not-delivered", "unknown", "UNREACHABLE", "signed-out", "revoked", "offline", ""]) {
+    assert.strictEqual(readTelegramFailureWord(word), word, word)
+  }
+  assert.strictEqual(readTelegramFailureWord(undefined), "")
+  assert.strictEqual(readTelegramFailureWord(401), "")
+  assert.strictEqual(readTelegramFailureWord(null), "")
+
+  // A respelled signed-out refusal classifies as the revoked
+  // account it names, exactly as its exact spelling does; the
+  // other failure words keep their exact-spelling answers.
+  for (const code of ["TELEGRAM_SIGNED_OUT", "telegram-signed-out", "TelegramSignedOut", " TELEGRAM SIGNED OUT "]) {
+    assert.strictEqual(failureOf(new TelegramAccountRefused({ status: 401, code, message: "" })), "Revoked", code)
+  }
+  assert.strictEqual(failureOf(new TelegramAccountRefused({ status: 500, code: "TELEGRAM_REFUSED", message: "" })), "Unreachable")
+  assert.strictEqual(failureOf(new TelegramAccountRefused({ status: 500, code: "some_other_code", message: "" })), "Unreachable")
+  assert.strictEqual(failureOf(new TelegramAccountUnreachable({ reason: "down" })), "Offline")
+  assert.strictEqual(failureOf(new TelegramAccountInvalid({ path: "/status" })), "Unreachable")
+
+  // The refusal the client hands back carries the canonical
+  // code, with the status untouched and an unknown code kept
+  // as written.
+  const refusing = (code: string): TelegramAccountTransport => ({
+    effect request() {
+      return { status: 401, body: { error: { code, message: "no" } } }
+    },
+  })
+  const respelled = telegramAccountClient(refusing("telegram-signed-out")).status() catch (failure) => failure
+  assert.strictEqual("code" in respelled && respelled.code, "TELEGRAM_SIGNED_OUT")
+  assert.strictEqual("status" in respelled && respelled.status, 401)
+  const unknown = telegramAccountClient(refusing("some_other_code")).status() catch (failure) => failure
+  assert.strictEqual("code" in unknown && unknown.code, "some_other_code")
+})
