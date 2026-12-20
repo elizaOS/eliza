@@ -1,0 +1,17 @@
+// spec/inbox/handoff.md, "Story: Put the agent's words into an email draft without sending it"
+import { assert, it } from "@effect/vitest"
+import { decodeEmailDraftOffers } from "../src/index.vibe"
+
+it("reads each stored email draft offer once, however often its id repeats", () => {
+  const offer = (status: string) => ({
+    id: "offer-1",
+    conversation: 1,
+    conversationId: "conversation-1",
+    message: "message-1",
+    draft: { version: 1, requestMessageId: "request-1", to: ["ana@example.com"], subject: "Hi", body: "Hello" },
+    status,
+  })
+  const read = decodeEmailDraftOffers(JSON.stringify([offer("dismissed"), offer("pending")]))
+  assert.equal(read.length, 1)
+  assert.equal(read[0]?.status, "dismissed")
+})
