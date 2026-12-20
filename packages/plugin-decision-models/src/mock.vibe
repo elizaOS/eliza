@@ -146,10 +146,14 @@ function scoreRubric(stateTokens: ReadonlySet<string>, question: DecisionScoreQu
   }
 }
 
+export function boundedMockTemperature(value: number | undefined): number {
+  return value === undefined || Number.isNaN(value) ? 0.5 : value
+}
+
 export function createCalibratedMockDecisionModel(options: CalibratedMockOptions = {}): DecisionModel {
   const provider = options.provider ?? MOCK_DECISION_PROVIDER
   const defaultModel = options.model ?? DEFAULT_MOCK_DECISION_MODEL
-  const temperature = options.temperature ?? 0.5
+  const temperature = boundedMockTemperature(options.temperature)
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
     if (params.signal?.aborted) {

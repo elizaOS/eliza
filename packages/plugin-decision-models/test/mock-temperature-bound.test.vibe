@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMockTemperature } from "../src/mock.vibe"
+
+it("a NaN mock temperature reads as the default instead of making probabilities NaN", () => {
+  assert.strictEqual(boundedMockTemperature(Number.NaN), 0.5)
+  assert.strictEqual(boundedMockTemperature(undefined), 0.5)
+  assert.strictEqual(boundedMockTemperature(1.2), 1.2)
+})
