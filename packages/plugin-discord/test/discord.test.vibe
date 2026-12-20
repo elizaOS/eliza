@@ -22,6 +22,7 @@ import {
   createDraftStreamController,
   createStatusReactionController,
   createTurnDrainRegistry,
+  createTypingController,
   deterministicDiscordNonce,
   DISCORD_CAPABILITY_MATRIX,
   discordAccountsProvider,
@@ -687,6 +688,25 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.deepStrictEqual(edits, ["init:drafting", "edit:draft-1:final answer"])
       assert.strictEqual(recon.reconciledReactions, 1)
     })
+  })
+
+  it.live("A typing controller that ran its full duration reports inactive and can start again (spec/discord/debouncer.md, \"Channel batching, pointer context, and turn drain obey strict capacity and shutdown bounds\")", () => effect {
+    let sends = 0
+    const typing = createTypingController(async () => { sends += 1 }, 1000, 1)
+    typing.start()
+    try Effect.try(() => assert.isTrue(typing.isActive()))
+    try Effect.sleep("1150 millis")
+    try Effect.try(() => {
+      assert.isFalse(typing.isActive())
+      assert.strictEqual(sends, 1)
+    })
+    typing.start()
+    try Effect.sleep("50 millis")
+    try Effect.try(() => {
+      assert.isTrue(typing.isActive())
+      assert.strictEqual(sends, 2)
+    })
+    typing.stop()
   })
 
   it.effect("Clips command and option descriptions at 100 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
