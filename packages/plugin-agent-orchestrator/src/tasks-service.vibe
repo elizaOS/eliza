@@ -374,7 +374,14 @@ export class OrchestratorTaskService extends Service {
   }
 
   notifyChange(taskId: string): void {
-    for (const listener of this.changeListeners) listener(taskId)
+    for (const listener of [...this.changeListeners]) {
+      try {
+        listener(taskId)
+      } catch {
+        // A listener observes a change that already persisted; its failure
+        // must not fail the mutator or starve the remaining listeners.
+      }
+    }
   }
 
   createTask(input: CreateTaskInput): OrchestratorTaskDocument | undefined {
@@ -778,7 +785,9 @@ export class OrchestratorTaskService extends Service {
       taskId,
       createdAt: new Date().toISOString(),
     }
-    return this.store.saveDocument({ ...doc, usage: [...doc.usage, entry] }) ? entry : undefined
+    if (!this.store.saveDocument({ ...doc, usage: [...doc.usage, entry] })) return undefined
+    this.notifyChange(taskId)
+    return entry
   }
 
   addArtifact(taskId: string, artifact: Omit<OrchestratorTaskArtifact, "id" | "taskId" | "createdAt">): OrchestratorTaskArtifact | undefined {
@@ -790,7 +799,9 @@ export class OrchestratorTaskService extends Service {
       taskId,
       createdAt: new Date().toISOString(),
     }
-    return this.store.saveDocument({ ...doc, artifacts: [...doc.artifacts, entry] }) ? entry : undefined
+    if (!this.store.saveDocument({ ...doc, artifacts: [...doc.artifacts, entry] })) return undefined
+    this.notifyChange(taskId)
+    return entry
   }
 
   createPlanRevision(taskId: string, input: {

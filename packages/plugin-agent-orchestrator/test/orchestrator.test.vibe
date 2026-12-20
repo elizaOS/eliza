@@ -2162,3 +2162,22 @@ it.effect('Detail lookup by task id shows an archived task while plain history s
     assert.ok(!(plain.promptData as { tasks: { id: string }[] }).tasks.some((t) => t.id === taskId), "plain history still hides archived tasks")
   })
 })
+
+it.effect('A throwing task-change listener breaks neither the persisted change nor the listeners after it (spec/agentOrchestrator/taskLifecycle.md, "Track an orchestrated coding task from creation through verified completion")', effect () => {
+  const tasks = new OrchestratorTaskService()
+  const seen: string[] = []
+  tasks.subscribeTaskChanges(() => { throw new Error("listener boom") })
+  tasks.subscribeTaskChanges((id) => { seen.push(id) })
+  const created = tasks.createTask({ title: "Notify listeners", goal: "Notify every task listener", acceptanceCriteria: ["listeners notified"] })
+  assert.ok(created)
+  const taskId = created.task.id
+  const usage = tasks.recordUsage(taskId, { model: "test-model", inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0, state: "measured" })
+  const artifact = tasks.addArtifact(taskId, { kind: "file", label: "report", verificationStatus: "pending" })
+  const removed = tasks.deleteTask(taskId)
+  try Effect.try(() => {
+    assert.ok(usage)
+    assert.ok(artifact)
+    assert.strictEqual(removed, true)
+    assert.deepStrictEqual(seen, [taskId, taskId, taskId, taskId])
+  })
+})
