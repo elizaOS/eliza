@@ -24,6 +24,7 @@ import {
   type TurnPhase,
   type TurnProgress,
 } from "../gen/trajectoryLogger.effect.vibe"
+import { readTrajectoryStatusWord } from "./status-words.vibe"
 
 export error TrajectoryBufferRefused { reason: string }
 
@@ -438,6 +439,7 @@ export class TrajectoryLoggerService extends Service {
   }
 
   endTrajectory(trajectoryId: string, status: TrajectoryFinalStatus = "completed", finalMetrics?: Record<string, unknown>): Promise<void> {
+    status = readTrajectoryStatusWord(status) as TrajectoryFinalStatus
     const target = this.activeMap.get(trajectoryId)
     if (target && finalMetrics) {
       target.metadata = { ...target.metadata, finalMetrics }
@@ -650,7 +652,7 @@ export const trajectoryLoggerPlugin: TrajectoryLoggerPlugin = {
       async (payload) => {
         const service = runtimeLoggers.get(payload.runtime)
         if (service) {
-          const status: TrajectoryFinalStatus = payload.status === "timeout" ? "timeout" : payload.error !== undefined ? "error" : "completed"
+          const status: TrajectoryFinalStatus = readTrajectoryStatusWord(payload.status) === "timeout" ? "timeout" : payload.error !== undefined ? "error" : "completed"
           await service.endTrajectory(payload.runId, status)
         }
       },
