@@ -1,0 +1,13 @@
+// spec/core/media.md, "Story: Fetch an attachment through its correct trust boundary"
+import { assert, it } from "@effect/vitest"
+import { contentTypeForMime, toMedia } from "../src/media/attachments.vibe"
+
+it("needs a real subtype before calling an attachment image, video, or audio", () => {
+  assert.strictEqual(contentTypeForMime("image/"), "document")
+  assert.strictEqual(contentTypeForMime("video/"), "document")
+  assert.strictEqual(contentTypeForMime("audio/"), "document")
+  assert.strictEqual(contentTypeForMime("image/png"), "image")
+  assert.strictEqual(contentTypeForMime("image/svg+xml"), "image")
+  assert.strictEqual(contentTypeForMime("audio/vnd.wave"), "audio")
+  assert.strictEqual(toMedia({ url: "https://example.com/a", mimeType: "image/" }).contentType, "document")
+})
