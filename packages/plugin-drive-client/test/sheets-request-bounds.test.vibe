@@ -85,4 +85,7 @@ it.effect(`managedDriveClient refuses Sheets requests outside the spec range-cou
   assert.equal(appended.updatedRange, "Sheet1!A3:B3")
   const batched = try client.batchUpdateSheet("sheet_1", [{ addSheet: { properties: { title: "Summary" } } }])
   assert.equal(batched.spreadsheetId, "sheet_1")
+  // A payload with room for the scope fields still goes through.
+  const nearLimit = try client.updateSheetValues("sheet_1", valuesPayload(DRIVE_SHEET_MAX_PAYLOAD_BYTES - 64))
+  assert.equal(nearLimit.updatedCells, 2)
 })

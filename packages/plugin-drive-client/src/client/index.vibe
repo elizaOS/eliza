@@ -1185,11 +1185,12 @@ function driveWorkspaceMethods(call: DriveCall) {
     ): DriveSheetBatchUpdateResult!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       if (requests.length === 0) throw new DriveValidationFailed({ field: "requests", detail: "requests must not be empty" })
-      const payloadIssue = sheetWritePayloadIssue("requests", { requests })
+      const body = { ...scopeBody(scope), requests }
+      const payloadIssue = sheetWritePayloadIssue("requests", body)
       if (payloadIssue !== undefined) throw payloadIssue
       const raw = try decoded(DriveSheetBatchUpdateWire, try call(`${driveBase}/sheets/${id}/batch-update`, {
         method: "POST",
-        body: { ...scopeBody(scope), requests },
+        body,
       }))
       return { spreadsheetId: raw.spreadsheetId, replies: raw.replies ?? [] }
     },

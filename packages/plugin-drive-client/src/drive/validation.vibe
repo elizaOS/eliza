@@ -204,7 +204,7 @@ export function sheetRangesIssue(includeGridData: boolean, rangeCount: number): 
     field: "ranges",
     detail: includeGridData && rangeCount === 0
       ? "Grid data reads require at least one explicit A1 range"
-      : `A Sheets read may contain at most ${DRIVE_SHEET_MAX_RANGES} ranges`,
+      : "A Sheets read contains more ranges than the spec allows",
   })
 }
 
