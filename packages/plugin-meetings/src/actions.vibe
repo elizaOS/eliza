@@ -89,7 +89,7 @@ function optionBoolean(options: unknown, key: string): boolean | undefined {
   return typeof value === "boolean" ? value : undefined
 }
 
-const URL_RE = /https?:\/\/[^\s<>"')\]\u0080-\uffff]+/gi
+const URL_RE = /https?:\/\/[^\s<>"')\]`\u0080-\uffff]+/gi
 
 export function findMeetingUrlInText(text: string): ParsedMeetingUrl | null {
   for (const match of text.matchAll(URL_RE)) {
