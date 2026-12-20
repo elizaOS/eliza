@@ -82,7 +82,7 @@ it.effect('Create, list, page history to the start, jump to a message and search
     text: index % 10 === 0 ? `needle ${index}` : `line ${index}`, at: base + Math.floor(index / 2),
   })))
   try seed(agent, blank.conversation.roomId, [
-    { text: "another NEEDLE here", at: base + 500 }, { text: privateNotice, at: base + 501 }, { text: "needle again", at: base + 502 },
+    { text: "another NEEDLE here", at: base + 500 }, { text: privateNotice, at: base + 501 }, { text: "needle again", at: base + 502 }, { text: "hello\nworld again", at: base + 503 },
   ])
   const pending = try host("pending fork", () => pendingBeside(agent.agent.runtime, plans.conversation.roomId, "Plans · edit"))
   try seed(agent, pending.roomId, [{ text: "needle in a pending fork", at: base + 600 }])
@@ -109,6 +109,7 @@ it.effect('Create, list, page history to the start, jump to a message and search
   const whole = try search(agent, "q=needle&limit=50&offset=0")
   const defaulted = try search(agent, "q=needle")
   const collapsed = try search(agent, "q=another%20%20%20needle")
+  const acrossLines = try search(agent, "q=hello%20world")
   const notice = try search(agent, "q=private%20information")
   const short = try search(agent, "q=%20n%20")
   const negative = try search(agent, "q=needle&offset=-1")
@@ -140,12 +141,12 @@ it.effect('Create, list, page history to the start, jump to a message and search
       statuses: [...pages.map(({ status }) => status), whole.status, short.status, negative.status],
       sizes: [...pages.map(({ hits }) => hits.length), whole.hits.length, defaulted.hits.length],
       joined, unique: new Set(joined).size,
-      collapsed: collapsed.hits.map(({ text }) => text), notice: notice.hits.length,
+      collapsed: collapsed.hits.map(({ text }) => text), acrossLines: acrossLines.hits.map(({ text }) => text), notice: notice.hits.length,
       fromPending: whole.hits.some(({ text }) => text.includes("pending")),
     }, {
       statuses: [200, 200, 200, 200, 400, 400], sizes: [10, 10, 5, 25, 20],
       joined: whole.hits.map(({ messageId }) => messageId), unique: 25,
-      collapsed: ["another NEEDLE here"], notice: 0, fromPending: false,
+      collapsed: ["another NEEDLE here"], acrossLines: ["hello\nworld again"], notice: 0, fromPending: false,
     })
   })
 }, 180_000)
