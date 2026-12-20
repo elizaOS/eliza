@@ -951,6 +951,20 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.include(deniedSlash.reply, "ADMIN")
       assert.strictEqual(rendered.blocks.length, 1)
       assert.strictEqual(payload.components.length, 1)
+      const dupChoices = renderDiscordInteractions(
+        "Pick\n[CHOICE:pick id=same]\nyes=Approve\nyes=Again\n[/CHOICE]\n[CHOICE:pick id=same]\nyes=Third\nno=Deny\n[/CHOICE]",
+      )
+      assert.deepStrictEqual(
+        dupChoices.blocks.map((b) => b.choices.map((c) => c.value)),
+        [["yes"], ["no"]],
+      )
+      assert.deepStrictEqual(dupChoices.blocks.map((b) => b.id), ["same", "same-2"])
+      const manyBlocks = renderDiscordInteractions(
+        Array.from({ length: 6 }, (_, i) => `[CHOICE:pick${i}]\nv${i}=Option ${i}\n[/CHOICE]`).join("\n"),
+      )
+      assert.strictEqual(manyBlocks.blocks.length, 5)
+      assert.strictEqual(manyBlocks.components.length, 5)
+      assert.include(manyBlocks.text, "v5=Option 5")
       assert.isDefined(getPreset("github"))
       assert.include(generateAllInviteUrls("123456789012345678").basic, "client_id=123456789012345678")
       const ownerSetupReply = interactionReplies.find((r) => r.id === "int-owner-setup")
