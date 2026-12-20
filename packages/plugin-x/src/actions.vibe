@@ -89,7 +89,8 @@ function maybeInt(value: MaybeInt): number | undefined {
 }
 
 function maybeReadKind(value: MaybeXReadKind): XReadKind {
-  return value.tag === "SomeXReadKind" ? READ_KIND_WIRE[value.given] : "timeline"
+  const wire = value.tag === "SomeXReadKind" ? READ_KIND_WIRE[value.given] : undefined
+  return (readXWord(wire, X_READ_KIND_WORDS) as XReadKind | undefined) ?? "timeline"
 }
 
 function strParam(params: Record<string, unknown>, key: string): string | undefined {
@@ -354,8 +355,8 @@ export const xAction: Action = defineAction(xConnectorAction, {
       const service = serviceOf(runtime, xServiceKey)
       if (!service) return refusedResult("engage", "X_SERVICE_UNAVAILABLE", "X service is not running.")
       const targetId = given.targetId.trim()
-      const verb = ENGAGE_VERB_WIRE[given.verb]
-      if (!targetId) {
+      const verb = readXWord(ENGAGE_VERB_WIRE[given.verb], X_ENGAGE_VERB_WORDS) as XEngageVerb | undefined
+      if (!targetId || !verb) {
         return refusedResult(
           "engage",
           "X_ENGAGE_PARAMS_REQUIRED",

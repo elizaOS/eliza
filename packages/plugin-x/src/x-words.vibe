@@ -5,5 +5,7 @@ export const X_ENGAGE_VERB_WORDS = ["like", "unlike", "repost", "unrepost", "del
 export const X_READ_KIND_WORDS = ["timeline", "mentions", "search", "post", "profile", "dms"] as const
 
 export function readXWord(value: unknown, allowed: readonly string[]): string | undefined {
-  return typeof value === "string" && allowed.includes(value) ? value : undefined
+  if (typeof value !== "string") return undefined
+  const normalized = value.trim().toLowerCase()
+  return allowed.includes(normalized) ? normalized : undefined
 }

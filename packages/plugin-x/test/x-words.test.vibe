@@ -2,18 +2,27 @@
 import { assert, it } from "@effect/vitest"
 import { readXWord, X_ENGAGE_VERB_WORDS, X_OP_WORDS, X_READ_KIND_WORDS, X_SUPPORTED_OPS } from "../src/index.vibe"
 
-it("Exact X operation, engage-verb and read-kind literals only, respellings read as unknown (spec/x/engagement.md, \"Fast read/engage/status subactions route to TEXT_SMALL while generation writes route to TEXT_LARGE\")", () => {
+it("X operation, engage-verb and read-kind words read through one shared reader, case/space respellings normalise and other words read as unknown (spec/x/engagement.md, \"Fast read/engage/status subactions route to TEXT_SMALL while generation writes route to TEXT_LARGE\")", () => {
   assert.deepStrictEqual([...X_SUPPORTED_OPS], [...X_OP_WORDS])
   for (const word of X_OP_WORDS) assert.strictEqual(readXWord(word, X_OP_WORDS), word, word)
   for (const word of X_ENGAGE_VERB_WORDS) assert.strictEqual(readXWord(word, X_ENGAGE_VERB_WORDS), word, word)
   for (const word of X_READ_KIND_WORDS) assert.strictEqual(readXWord(word, X_READ_KIND_WORDS), word, word)
-  for (const word of ["POST", " Post ", "REPLY", "DM", "Engage", "READ", " status", "tweet", "send", "like", "timeline", "", "   ", "__proto__", "constructor"]) {
+  for (const [word, expected] of [["POST", "post"], [" Post ", "post"], ["REPLY", "reply"], ["DM", "dm"], ["Engage", "engage"], ["READ", "read"], [" status", "status"]] as const) {
+    assert.strictEqual(readXWord(word, X_OP_WORDS), expected, word)
+  }
+  for (const [word, expected] of [["LIKE", "like"], [" Like ", "like"], ["Unrepost", "unrepost"], ["DELETE", "delete"], ["Follow", "follow"]] as const) {
+    assert.strictEqual(readXWord(word, X_ENGAGE_VERB_WORDS), expected, word)
+  }
+  for (const [word, expected] of [["Timeline", "timeline"], ["MENTIONS", "mentions"], [" search", "search"], ["PROFILE", "profile"], ["DMs", "dms"]] as const) {
+    assert.strictEqual(readXWord(word, X_READ_KIND_WORDS), expected, word)
+  }
+  for (const word of ["tweet", "send", "like", "timeline", "", "   ", "__proto__", "constructor"]) {
     assert.isUndefined(readXWord(word, X_OP_WORDS), word)
   }
-  for (const word of ["LIKE", " Like ", "Unrepost", "DELETE", "Follow", "un-like", "retweet", "post", "dms"]) {
+  for (const word of ["un-like", "retweet", "post", "dms"]) {
     assert.isUndefined(readXWord(word, X_ENGAGE_VERB_WORDS), word)
   }
-  for (const word of ["Timeline", "MENTIONS", " search", "PROFILE", "DMs", "dm", "feed", "like"]) {
+  for (const word of ["dm", "feed", "like"]) {
     assert.isUndefined(readXWord(word, X_READ_KIND_WORDS), word)
   }
   assert.isUndefined(readXWord(undefined, X_OP_WORDS))
