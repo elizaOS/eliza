@@ -120,11 +120,11 @@ module node {
   }
 
   function target(exportsField: unknown, subpath: string, mode: ModuleMode): string | undefined {
-    const pick = (value: unknown): string | undefined => {
-      if (typeof value === "string") return value
-      if (Array.isArray(value)) return value.map(pick).find((found) => found !== undefined)
+    const pick = (value: unknown, inArray = false): string | undefined => {
+      if (typeof value === "string") return inArray && !value.startsWith("./") ? undefined : value
+      if (Array.isArray(value)) return value.map((entry) => pick(entry, true)).find((found) => found !== undefined)
       if (typeof value === "object" && value !== null) for (const [condition, candidate] of Object.entries(value)) if (conditions[mode].has(condition)) {
-        const found = pick(candidate)
+        const found = pick(candidate, inArray)
         if (found !== undefined) return found
       }
       return undefined
@@ -228,9 +228,13 @@ module node {
         }
         let argument: SyntaxNode | undefined
         let mode: ModuleMode = "import"
+        let dynamic = false
         if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) argument = node.moduleSpecifier
         if (ts.isCallExpression(node)) {
-          if (node.expression.kind === ts.SyntaxKind.ImportKeyword) argument = node.arguments[0]
+          if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+            argument = node.arguments[0]
+            dynamic = true
+          }
           if (commonJs && ts.isIdentifier(node.expression) && node.expression.text === "require") {
             argument = node.arguments[0]
             mode = "require"
@@ -239,7 +243,7 @@ module node {
         if (argument !== undefined && ts.isStringLiteralLike(argument)) {
           const key = `${mode}:${argument.text}`
           const previous = loads.get(key)
-          loads.set(key, { specifier: argument.text, mode, optional: (previous?.optional ?? true) && mode === "require" && tried })
+          loads.set(key, { specifier: argument.text, mode, optional: (previous?.optional ?? true) && (mode === "require" || dynamic) && tried })
         }
         ts.forEachChild(node, (child) => visit(child, tried))
       }
@@ -281,16 +285,20 @@ module node {
     if (!isAbsolute(input.outputDir) || await exists(output)) return refuse("The worker artifact output must be fresh")
     if (input.entries.some((entry) => { const inside = relative(output, entry.from); return inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)) })) return refuse("The worker artifact cannot replace its source")
     if (!await noSymlinks(dirname(output))) return refuse("The worker artifact path contains a symlink")
+    const fail = async (reason: string): Promise<Checked<string>> => {
+      await rm(output, { recursive: true, force: true }).catch(() => undefined)
+      return refuse(reason)
+    }
     try {
       const listed: Record<string, string> = {}
       const all = [...input.entries.map((entry) => ({ path: entry.path, from: entry.from as string | undefined, text: undefined as string | undefined })),
         ...Object.entries(input.generated).map(([path, text]) => ({ path, from: undefined, text }))]
       for (const entry of all.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
-        if (!validRelativePath(entry.path) || entry.path in listed) return refuse("Invalid worker file name")
+        if (!validRelativePath(entry.path) || entry.path in listed) return fail("Invalid worker file name")
         await mkdir(dirname(join(output, entry.path)), { recursive: true })
         if (entry.from !== undefined) {
           const info = await lstat(entry.from)
-          if (!info.isFile()) return refuse("A worker source file is not a regular file")
+          if (!info.isFile()) return fail("A worker source file is not a regular file")
           await copyFile(entry.from, join(output, entry.path))
         } else await writeFile(join(output, entry.path), entry.text ?? "")
         listed[entry.path] = sha256(await readFile(join(output, entry.path)))
@@ -300,7 +308,7 @@ module node {
       await writeFile(join(output, "manifest.json"), bytes)
       return { ok: true, value: sha256(bytes) }
     } catch {
-      return refuse("The worker artifact could not be written")
+      return fail("The worker artifact could not be written")
     }
   }
 
@@ -338,7 +346,12 @@ module node {
     try {
       const descriptor = JSON.parse(await readFile(join(root, "compiler/compiler.json"), "utf8")) as CompilerDescriptor
       const libraries = [...seen].filter((path) => /^node_modules\/typescript\/lib\/lib\..*\.d\.ts$|^node_modules\/typescript\/lib\/lib\.d\.ts$/.test(path))
-      const bound = JSON.stringify(manifest.compiler) === JSON.stringify(descriptor)
+      const canonical = (value: unknown): string => Array.isArray(value)
+        ? `[${value.map(canonical).join(",")}]`
+        : typeof value === "object" && value !== null
+          ? `{${Object.entries(value).sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([key, entry]) => `${JSON.stringify(key)}:${canonical(entry)}`).join(",")}}`
+          : JSON.stringify(value) ?? "undefined"
+      const bound = canonical(manifest.compiler) === canonical(descriptor)
       return {
         typescript: bound && seen.has(descriptor.compilerModule) && libraries.length === descriptor.declarationFiles && seen.has("node_modules/typescript/lib/lib.es2022.d.ts"),
         engine: bound && seen.has(descriptor.engineDeclaration) && seen.has("src/worker/compiler.js") && seen.has("src/worker/engine.js") && seen.has("src/worker/guest.js"),
