@@ -74,16 +74,17 @@ interface ReceiptFacts {
 }
 
 function base({ operation, kind, id, key, at }: ReceiptFacts, replayed: boolean, outcome: string) {
+  const boundedAt = boundedReceiptAt(at)
   return {
-    receiptId: `personal-assistant:${operation}:${kind}:${id}:${outcome}:${at}`, operation, resource: { kind, id }, artifacts: [],
-    idempotency: { key, replayed }, observedAt: new Date(at).toISOString(),
+    receiptId: `personal-assistant:${operation}:${kind}:${id}:${outcome}:${boundedAt}`, operation, resource: { kind, id }, artifacts: [],
+    idempotency: { key, replayed }, observedAt: new Date(boundedAt).toISOString(),
   }
 }
 
 export function appliedReceipt(facts: ReceiptFacts, replayed = false): EffectReceipt {
   return replayed
     ? { ...base(facts, true, "noop"), outcome: "noop", reason: "Replayed the committed result of this request" }
-    : { ...base(facts, false, "applied"), outcome: "applied", commit: { kind: "durable", id: `${facts.kind}:${facts.id}`, committedAt: new Date(facts.at).toISOString() } }
+    : { ...base(facts, false, "applied"), outcome: "applied", commit: { kind: "durable", id: `${facts.kind}:${facts.id}`, committedAt: new Date(boundedReceiptAt(facts.at)).toISOString() } }
 }
 
 export function failedReceipt(facts: ReceiptFacts, code: string, acceptance: "rejected" | "unknown"): EffectReceipt {
@@ -114,4 +115,8 @@ export function settledActionResult(result: ActionResult, fallback: string): Han
         ...(result.verifiedUserFacing === undefined ? {} : { verifiedUserFacing: result.verifiedUserFacing }),
         filed: [] as const,
       }
+}
+
+export function boundedReceiptAt(at: number): number {
+  return Number.isFinite(at) && Math.abs(at) <= 8_640_000_000_000_000 ? at : 0
 }

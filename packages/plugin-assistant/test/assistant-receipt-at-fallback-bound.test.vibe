@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedReceiptAt } from "../src/replies.vibe"
+
+it("NaN receipt instant falls back to the epoch", () => {
+  assert.strictEqual(boundedReceiptAt(Number.NaN), 0)
+  assert.strictEqual(boundedReceiptAt(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedReceiptAt(1_700_000_000_000), 1_700_000_000_000)
+})
