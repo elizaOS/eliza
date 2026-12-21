@@ -26,6 +26,17 @@ it.effect(`Search includes resolved triage entries when unresolvedOnly is false 
     snippet: "Resolved item",
   })
   assert.isTrue(repo.markResolved(resolved.id))
+  const snoozed = repo.storeTriage({
+    source: "slack",
+    sourceMessageId: "search-snoozed",
+    channelName: "ops",
+    channelType: "group",
+    classification: "urgent",
+    urgency: "high",
+    confidence: 0.9,
+    snippet: "Snoozed item",
+  })
+  assert.isTrue(repo.snoozeUntil(snoozed.id, new Date(Date.now() + 60 * 60 * 1000).toISOString()))
 
   assert.deepEqual(service.search().map((entry) => entry.id), [open.id])
   assert.deepEqual(
@@ -35,5 +46,15 @@ it.effect(`Search includes resolved triage entries when unresolvedOnly is false 
   assert.deepEqual(
     service.search({ classification: "urgent", unresolvedOnly: false }).map((entry) => entry.id).sort(),
     [open.id, resolved.id].sort(),
+  )
+  assert.deepEqual(
+    service.search({ unresolvedOnly: false, includeSnoozed: true }).map((entry) => entry.id).sort(),
+    [open.id, resolved.id, snoozed.id].sort(),
+  )
+  assert.deepEqual(
+    service.search({ classification: "urgent", unresolvedOnly: false, includeSnoozed: true })
+      .map((entry) => entry.id)
+      .sort(),
+    [open.id, resolved.id, snoozed.id].sort(),
   )
 })
