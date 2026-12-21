@@ -390,10 +390,16 @@ export class HookService extends Service implements IHookService {
     pathStr: string,
   ): unknown {
     const parts = pathStr.split(".").filter(Boolean)
+    if (parts.length === 0) {
+      return undefined
+    }
     let current: unknown = config
 
     for (const part of parts) {
       if (typeof current !== "object" || current === null) {
+        return undefined
+      }
+      if (!Object.prototype.hasOwnProperty.call(current, part)) {
         return undefined
       }
       current = (current as Record<string, unknown>)[part]
@@ -410,7 +416,7 @@ export class HookService extends Service implements IHookService {
       return value
     }
     if (typeof value === "number") {
-      return value !== 0
+      return value !== 0 && !Number.isNaN(value)
     }
     if (typeof value === "string") {
       return value.trim().length > 0
