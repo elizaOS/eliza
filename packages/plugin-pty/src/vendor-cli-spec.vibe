@@ -24,6 +24,13 @@ module node {
   import type { PtySpawnSpec } from "./types.vibe"
   import type { ClaudeCliSpecOptions, CodexCliSpecOptions } from "./vendor-cli-spec.vibe"
 
+  function plainExtraEnv(extraEnv: Record<string, string | undefined> | undefined): Record<string, string | undefined> {
+    const env = { ...(extraEnv ?? {}) }
+    delete env.CLAUDE_CODE_OAUTH_TOKEN
+    delete env.OPENAI_API_KEY
+    return env
+  }
+
   /** @throws {Error} */
   export function buildClaudeCliSpec(opts: ClaudeCliSpecOptions): PtySpawnSpec {
     if (!opts.cwd?.trim()) {
@@ -36,7 +43,7 @@ module node {
       command: opts.binPath,
       args: [],
       cwd: path.resolve(opts.cwd),
-      env: { ...(opts.extraEnv ?? {}) },
+      env: plainExtraEnv(opts.extraEnv),
       credentials: opts.oauthToken === undefined ? {} : { CLAUDE_CODE_OAUTH_TOKEN: opts.oauthToken },
       label: "claude · interactive",
       kind: "claude",
@@ -58,8 +65,8 @@ module node {
       args: [],
       cwd,
       env: {
+        ...plainExtraEnv(opts.extraEnv),
         ...(codexHome ? { CODEX_HOME: codexHome } : {}),
-        ...(opts.extraEnv ?? {}),
       },
       label: "codex · interactive",
       kind: "codex",
