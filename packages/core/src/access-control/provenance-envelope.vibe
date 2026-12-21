@@ -275,13 +275,17 @@ export interface RecalledItem {
   rank: number
 }
 
+export function boundedRecallSelectionCount(value: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 200
+}
+
 export function selectBestRankedRecallItems(
   items: readonly RecalledItem[],
   count: number,
 ): RecalledItem[] {
   return [...items]
     .sort((a, b) => a.rank - b.rank)
-    .slice(0, count)
+    .slice(0, boundedRecallSelectionCount(count))
     .sort((a, b) => a.provenance.timestampMs - b.provenance.timestampMs)
 }
 

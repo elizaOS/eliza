@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRecallSelectionCount } from "../src/access-control/provenance-envelope.vibe"
+
+it("NaN recall count falls back to the default", () => {
+  assert.strictEqual(boundedRecallSelectionCount(Number.NaN), 200)
+  assert.strictEqual(boundedRecallSelectionCount(Number.POSITIVE_INFINITY), 200)
+  assert.strictEqual(boundedRecallSelectionCount(0), 0)
+  assert.strictEqual(boundedRecallSelectionCount(5), 5)
+})
