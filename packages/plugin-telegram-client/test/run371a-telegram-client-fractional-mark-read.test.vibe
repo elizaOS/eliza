@@ -12,6 +12,9 @@ describe("telegramAccountClient fractional mark-read", () => {
     }
     const client = telegramAccountClient(transport as never)
     client.markRead("user:2001", 41.9) catch () => undefined
-    try Effect.try(() => assert.deepStrictEqual(bodies, [{ chat: "user:2001", upTo: 41 }]))
+    client.markRead("user:2001", Number.NaN) catch () => undefined
+    client.markRead("user:2001", Number.POSITIVE_INFINITY) catch () => undefined
+    client.markRead("user:2001", -3.2) catch () => undefined
+    try Effect.try(() => assert.deepStrictEqual(bodies, [{ chat: "user:2001", upTo: 41 }, { chat: "user:2001", upTo: 0 }, { chat: "user:2001", upTo: 0 }, { chat: "user:2001", upTo: 0 }]))
   })
 })

@@ -159,7 +159,7 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     botCallback: (input) => call(BotCallbackAnswerWire, "POST", "/bot-callback", input),
     botCommands: (chat) => call(BotCommandsWire, "GET", `/bot-commands${query({ chat })}`),
     requestWebApp: (input) => call(WebAppWire, "POST", "/web-app", input),
-    markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo: Math.max(0, Math.floor(upTo)) }),
+    markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo: Number.isFinite(upTo) ? Math.max(0, Math.floor(upTo)) : 0 }),
     mute: (chat, muted) => call(MuteWire, "POST", "/mute", { chat, muted }),
     profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset, limit })}`),
     updateMeProfile: (input) => call(MeProfileWire, "POST", "/me/profile", input),
