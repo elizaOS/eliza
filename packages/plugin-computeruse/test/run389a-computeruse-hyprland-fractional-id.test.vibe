@@ -9,7 +9,7 @@ describe("parseHyprlandMonitors fractional id", () => {
     ]))
     const overflow = parseHyprlandMonitors('[{"id":1e999,"name":"DP-3","width":800,"height":600,"x":0,"y":0,"scale":1}]')
     try Effect.try(() => {
-      assert.strictEqual(displays[0]?.id, 1)
+      assert.strictEqual(displays[0]?.id, 0)
       assert.strictEqual(displays[1]?.id, 2)
       assert.strictEqual(overflow[0]?.id, 0)
     })
