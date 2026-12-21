@@ -14,6 +14,7 @@ module node {
     type TranscriptSegment,
   } from "@elizaos/core"
   import { chromium, type Browser, type BrowserContext, type ElementHandle, type Page } from "playwright"
+  import { readHeadlessSwitchWord, readMobilePlatformWord, readMobileSwitchWord } from "./config-words.vibe"
 
   export type BrowserChannel = "chrome" | "msedge"
   export type ChromiumSource = "override" | "system" | "bundled" | "channel"
@@ -197,10 +198,8 @@ module node {
   }
 
   export function isMobileHostEnv(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-    const cap = (env.CAPACITOR_PLATFORM ?? env.ELIZA_MOBILE_PLATFORM ?? env.MOBILE_PLATFORM ?? "").trim().toLowerCase()
-    if (cap === "ios" || cap === "android" || cap === "capacitor") return true
-    const raw = (env.ELIZA_IS_MOBILE ?? env.IS_MOBILE ?? "").trim().toLowerCase()
-    return raw === "1" || raw === "true" || raw === "yes"
+    if (readMobilePlatformWord(env.CAPACITOR_PLATFORM ?? env.ELIZA_MOBILE_PLATFORM ?? env.MOBILE_PLATFORM) !== undefined) return true
+    return readMobileSwitchWord(env.ELIZA_IS_MOBILE ?? env.IS_MOBILE) !== undefined
   }
 
   export function detectSystemBrowser(
@@ -266,11 +265,8 @@ module node {
     env: Readonly<Record<string, string | undefined>> = process.env,
     platform: NodeJS.Platform = process.platform,
   ): boolean {
-    const explicit = env.ELIZA_MEETINGS_HEADLESS?.trim().toLowerCase()
-    if (explicit) {
-      if (explicit === "true" || explicit === "1" || explicit === "yes" || explicit === "on") return true
-      if (explicit === "false" || explicit === "0" || explicit === "no" || explicit === "off") return false
-    }
+    const explicit = readHeadlessSwitchWord(env.ELIZA_MEETINGS_HEADLESS)
+    if (explicit !== undefined) return explicit === "headless"
     return !hasDisplay(platform, env)
   }
 
