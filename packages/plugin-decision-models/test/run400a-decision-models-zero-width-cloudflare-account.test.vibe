@@ -34,7 +34,8 @@ describe("Cloudflare zero-width account", () => {
         "https://api.cloudflare.com/client/v4/accounts/acct-1/ai/run/@cf/cloudflare/clef-2",
       ])
       assert.strictEqual(result.provider, "cloudflare-workers-ai")
-      assert.throws(() => createCloudflareClefAdapter({ accountId: "acct-\u200b1", apiToken: "cf-test-token", model: "clef-2", fetchFn: fetchFn as never }))
+      assert.ok(createCloudflareClefAdapter({ accountId: " acct-1 ", apiToken: "cf-test-token", model: "clef-2", fetchFn: fetchFn as never }))
+    assert.throws(() => createCloudflareClefAdapter({ accountId: "acct-\u200b1", apiToken: "cf-test-token", model: "clef-2", fetchFn: fetchFn as never }))
       assert.deepStrictEqual(sent, ["https://api.cloudflare.com/client/v4/accounts/acct-1/ai/run/@cf/cloudflare/clef-2"])
     })
   })
