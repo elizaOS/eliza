@@ -80,7 +80,7 @@ export function weekStart(civil: number): number {
 }
 
 export function localDateStart(iso: string): number {
-  const day = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(iso)
+  const day = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2}))?$/.exec(iso)
   if (day === null || day[0] !== iso || !Number.isFinite(Date.parse(iso.replace(" ", "T")))) return Number.NaN
   const midnight = new Date(`${iso.slice(0, 10)}T00:00:00`)
   return midnight.getFullYear() === Number(day[1]) && midnight.getMonth() === Number(day[2]) - 1 && midnight.getDate() === Number(day[3])
