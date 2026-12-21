@@ -1,0 +1,72 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"; spec/cloud/client.md, "A balance shows only from a snapshot under five minutes old, and a grant has ended once revoked or past its end"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  ACCOUNT_STATUS_WORDS,
+  FUNDING_LANE_WORDS,
+  PLAN_KEY_WORDS,
+  PLAN_SOURCE_WORDS,
+  SUBSCRIPTION_STATUS_WORDS,
+  accountStatusWord,
+  fundingLaneWord,
+  planKeyWord,
+  planSourceWord,
+  subscriptionStatusWord,
+} from "../src/client/snapshot-words.vibe"
+
+describe("Cloud snapshot words", () => {
+  it("reads the exact shipped wire literals through frozen tables", () => {
+    for (const table of [PLAN_KEY_WORDS, PLAN_SOURCE_WORDS, ACCOUNT_STATUS_WORDS, SUBSCRIPTION_STATUS_WORDS, FUNDING_LANE_WORDS]) {
+      assert.equal(Object.isFrozen(table), true)
+    }
+    assert.deepEqual([...PLAN_KEY_WORDS], ["free", "plus_monthly", "pro_monthly"])
+    assert.deepEqual([...PLAN_SOURCE_WORDS], ["subscription", "grant", "free"])
+    assert.deepEqual([...ACCOUNT_STATUS_WORDS], ["active", "deleting", "erased"])
+    assert.deepEqual([...SUBSCRIPTION_STATUS_WORDS], ["pending", "incomplete", "active", "dunning", "past_due", "unpaid", "canceled", "incomplete_expired"])
+    assert.deepEqual([...FUNDING_LANE_WORDS], ["allowanceThenCredits", "creditsOnly", "refused"])
+    assert.equal(planKeyWord("free"), "Free")
+    assert.equal(planKeyWord("plus_monthly"), "PlusMonthly")
+    assert.equal(planKeyWord("pro_monthly"), "ProMonthly")
+    assert.equal(planSourceWord("subscription"), "FromSubscription")
+    assert.equal(planSourceWord("grant"), "FromGrant")
+    assert.equal(planSourceWord("free"), "FromFree")
+    assert.equal(accountStatusWord("active"), "Active")
+    assert.equal(accountStatusWord("deleting"), "Deleting")
+    assert.equal(accountStatusWord("erased"), "Erased")
+    assert.equal(subscriptionStatusWord("pending"), "Pending")
+    assert.equal(subscriptionStatusWord("incomplete"), "Incomplete")
+    assert.equal(subscriptionStatusWord("active"), "Active")
+    assert.equal(subscriptionStatusWord("dunning"), "Dunning")
+    assert.equal(subscriptionStatusWord("past_due"), "PastDue")
+    assert.equal(subscriptionStatusWord("unpaid"), "Unpaid")
+    assert.equal(subscriptionStatusWord("canceled"), "Canceled")
+    assert.equal(subscriptionStatusWord("incomplete_expired"), "IncompleteExpired")
+    assert.equal(fundingLaneWord("allowanceThenCredits"), "AllowanceThenCredits")
+    assert.equal(fundingLaneWord("creditsOnly"), "CreditsOnly")
+    assert.equal(fundingLaneWord("refused"), "Refused")
+  })
+
+  it("reads no respelled, padded or unknown plan word as a paid plan", () => {
+    for (const word of ["Free", "PLUS_MONTHLY", "pro-monthly", "proMonthly", " pro_monthly", "pro_monthly ", "pro_monthly\u200b", "enterprise", "constructor", "toString", "__proto__", "", undefined, null, 0, true, ["free"], { key: "free" }]) {
+      assert.equal(planKeyWord(word), undefined, String(word))
+    }
+    for (const word of ["Subscription", "GRANT", "fromGrant", " grant", "grant ", "grant\u200b", "trial", "constructor", "toString", "__proto__", "", undefined, null, 0, ["grant"]]) {
+      assert.equal(planSourceWord(word), undefined, String(word))
+    }
+  })
+
+  it("reads no respelled, padded or unknown status word as active", () => {
+    for (const word of ["Active", "ACTIVE", " active", "active ", "active\u200b", "enabled", "constructor", "toString", "__proto__", "", undefined, null, 0, true, ["active"]]) {
+      assert.equal(accountStatusWord(word), undefined, String(word))
+      assert.equal(subscriptionStatusWord(word), undefined, String(word))
+    }
+    for (const word of ["Past_due", "past-due", "pastDue", "canceled ", "cancelled", "incomplete-expired", "trialing", "constructor", "__proto__"]) {
+      assert.equal(subscriptionStatusWord(word), undefined, String(word))
+    }
+  })
+
+  it("reads no respelled, padded or unknown funding lane as funded", () => {
+    for (const word of ["AllowanceThenCredits", "CREDITSONLY", "credits-only", " creditsOnly", "creditsOnly ", "creditsOnly\u200b", "unlimited", "constructor", "toString", "__proto__", "", undefined, null, 0, ["refused"]]) {
+      assert.equal(fundingLaneWord(word), undefined, String(word))
+    }
+  })
+})

@@ -1,0 +1,80 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"; spec/cloud/client.md, "A balance shows only from a snapshot under five minutes old, and a grant has ended once revoked or past its end"
+
+export const PLAN_KEY_WORDS: readonly string[] = Object.freeze(["free", "plus_monthly", "pro_monthly"])
+export const PLAN_SOURCE_WORDS: readonly string[] = Object.freeze(["subscription", "grant", "free"])
+export const ACCOUNT_STATUS_WORDS: readonly string[] = Object.freeze(["active", "deleting", "erased"])
+export const SUBSCRIPTION_STATUS_WORDS: readonly string[] = Object.freeze([
+  "pending",
+  "incomplete",
+  "active",
+  "dunning",
+  "past_due",
+  "unpaid",
+  "canceled",
+  "incomplete_expired",
+])
+export const FUNDING_LANE_WORDS: readonly string[] = Object.freeze(["allowanceThenCredits", "creditsOnly", "refused"])
+
+export type PlanKeyWord = "Free" | "PlusMonthly" | "ProMonthly"
+export type PlanSourceWord = "FromSubscription" | "FromGrant" | "FromFree"
+export type AccountStatusWord = "Active" | "Deleting" | "Erased"
+export type SubscriptionStatusWord =
+  | "Pending"
+  | "Incomplete"
+  | "Active"
+  | "Dunning"
+  | "PastDue"
+  | "Unpaid"
+  | "Canceled"
+  | "IncompleteExpired"
+export type FundingLaneWord = "AllowanceThenCredits" | "CreditsOnly" | "Refused"
+
+export function planKeyWord(word: unknown): PlanKeyWord | undefined {
+  switch (word) {
+    case "free": return "Free"
+    case "plus_monthly": return "PlusMonthly"
+    case "pro_monthly": return "ProMonthly"
+    default: return undefined
+  }
+}
+
+export function planSourceWord(word: unknown): PlanSourceWord | undefined {
+  switch (word) {
+    case "subscription": return "FromSubscription"
+    case "grant": return "FromGrant"
+    case "free": return "FromFree"
+    default: return undefined
+  }
+}
+
+export function accountStatusWord(word: unknown): AccountStatusWord | undefined {
+  switch (word) {
+    case "active": return "Active"
+    case "deleting": return "Deleting"
+    case "erased": return "Erased"
+    default: return undefined
+  }
+}
+
+export function subscriptionStatusWord(word: unknown): SubscriptionStatusWord | undefined {
+  switch (word) {
+    case "pending": return "Pending"
+    case "incomplete": return "Incomplete"
+    case "active": return "Active"
+    case "dunning": return "Dunning"
+    case "past_due": return "PastDue"
+    case "unpaid": return "Unpaid"
+    case "canceled": return "Canceled"
+    case "incomplete_expired": return "IncompleteExpired"
+    default: return undefined
+  }
+}
+
+export function fundingLaneWord(word: unknown): FundingLaneWord | undefined {
+  switch (word) {
+    case "allowanceThenCredits": return "AllowanceThenCredits"
+    case "creditsOnly": return "CreditsOnly"
+    case "refused": return "Refused"
+    default: return undefined
+  }
+}

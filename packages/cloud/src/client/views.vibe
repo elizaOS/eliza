@@ -1,14 +1,12 @@
 // spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"; spec/cloud/client.md, "A balance shows only from a snapshot under five minutes old, and a grant has ended once revoked or past its end"; spec/cloud/billing/grantCodes.md, "Story: Redeem a membership code once"
-import type { AccountStatus } from "../../gen/cloud__identity__accounts.ts"
 import type { PlanKey } from "../../gen/cloud__billing__plans.ts"
-import type { SubscriptionStatus } from "../../gen/cloud__billing__subscriptions.ts"
-import type { FundingLane } from "../../gen/cloud__shared__metering.ts"
-import type { GrantTerm, PlanAdmission, PlanSource, PlanView, SnapshotView } from "../../gen/cloud__client.ts"
+import type { GrantTerm, PlanAdmission, PlanView, SnapshotView } from "../../gen/cloud__client.ts"
 import {
   accountUsable as usableView, creditOf, grantEndedAt, grantEndedInSnapshot, planAdmission, planFromSnapshot as planOfView
 } from "../../gen/cloud__client.effect.vibe"
 import type { Micros, Millis } from "../../gen/cloud__shared__types.effect.vibe"
 import { CloudError, type CloudFailure } from "./errors.vibe"
+import { accountStatusWord, fundingLaneWord, planKeyWord, planSourceWord, subscriptionStatusWord } from "./snapshot-words.vibe"
 
 export type { PlanAdmission, PlanView }
 export { planAdmission }
@@ -30,10 +28,7 @@ const wireFundingLaneSchema = Schema.Literals(["allowanceThenCredits", "creditsO
 export type WirePlanKey = typeof wirePlanKeySchema.Type
 export type PaidWirePlanKey = typeof paidWirePlanKeySchema.Type
 export type WirePlanSource = typeof wirePlanSourceSchema.Type
-type WireAccountStatus = typeof wireAccountStatusSchema.Type
-type WireSubscriptionStatus = typeof wireSubscriptionStatusSchema.Type
 export type WireAllowanceState = typeof wireAllowanceStateSchema.Type
-type WireFundingLane = typeof wireFundingLaneSchema.Type
 
 const snapshotPlanSchema = Schema.Struct({ key: wirePlanKeySchema, source: wirePlanSourceSchema, effectiveUntil: Schema.NullOr(millis) })
 
@@ -182,39 +177,20 @@ export effect function checkoutFromResponse(body: unknown): CheckoutStart!CloudE
   return try decode(checkoutStartSchema, "checkout", body)
 }
 
-const planKeys = { free: "Free", plus_monthly: "PlusMonthly", pro_monthly: "ProMonthly" } as const satisfies Record<WirePlanKey, PlanKey>
-
-const planSources = { subscription: "FromSubscription", grant: "FromGrant", free: "FromFree" } as const satisfies Record<WirePlanSource, PlanSource>
-
-const accountStatuses = { active: "Active", deleting: "Deleting", erased: "Erased" } as const satisfies Record<WireAccountStatus, AccountStatus>
-
-const subscriptionStatuses = {
-  pending: "Pending",
-  incomplete: "Incomplete",
-  active: "Active",
-  dunning: "Dunning",
-  past_due: "PastDue",
-  unpaid: "Unpaid",
-  canceled: "Canceled",
-  incomplete_expired: "IncompleteExpired"
-} as const satisfies Record<WireSubscriptionStatus, SubscriptionStatus>
-
-const fundingLanes = { allowanceThenCredits: "AllowanceThenCredits", creditsOnly: "CreditsOnly", refused: "Refused" } as const satisfies Record<WireFundingLane, FundingLane>
-
 export function planKeyOf(key: WirePlanKey): PlanKey {
-  return planKeys[key]
+  return planKeyWord(key) ?? "Free"
 }
 
 export function snapshotView(snapshot: BillingSnapshot): SnapshotView {
   const allowance = snapshot.allowance
   return {
-    accountStatus: accountStatuses[snapshot.account.status],
+    accountStatus: accountStatusWord(snapshot.account.status) ?? "Erased",
     balance: snapshot.balance.usdMicros,
-    planKey: planKeys[snapshot.plan.key],
-    source: planSources[snapshot.plan.source],
-    subscription: snapshot.subscription === null ? "NoSubscription" : subscriptionStatuses[snapshot.subscription.status],
+    planKey: planKeyWord(snapshot.plan.key) ?? "Free",
+    source: planSourceWord(snapshot.plan.source) ?? "FromFree",
+    subscription: snapshot.subscription === null ? "NoSubscription" : subscriptionStatusWord(snapshot.subscription.status) ?? "Canceled",
     allowanceAvailable: allowance !== null && allowance.state === "open" ? allowance.available : 0,
-    inference: snapshot.includedPlanUsage === true || snapshot.complimentaryCompute !== undefined || snapshot.sponsoredInference === true ? "SponsoredInference" : fundingLanes[snapshot.funding.inference],
+    inference: snapshot.includedPlanUsage === true || snapshot.complimentaryCompute !== undefined || snapshot.sponsoredInference === true ? "SponsoredInference" : fundingLaneWord(snapshot.funding.inference) ?? "Refused",
     observedAt: snapshot.observedAt
   }
 }
