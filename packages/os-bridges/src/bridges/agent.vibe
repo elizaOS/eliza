@@ -17,7 +17,9 @@ export { agentPlugin }
 
 const PLUGIN = "ElizaAgent"
 
-const statusFacts = { available: Schema.Boolean, epoch: Schema.Int, requestBodyLimit: Schema.Int }
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const HttpStatus = Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 }))
+const statusFacts = { available: Schema.Boolean, epoch: Count, requestBodyLimit: Count }
 const Status = Schema.Union([
   Schema.Struct({ ...statusFacts, state: Schema.Literals(["unavailable", "stopped", "starting", "running"]) }),
   Schema.Struct({
@@ -27,36 +29,36 @@ const Status = Schema.Union([
     error: Schema.optionalKey(Schema.String),
   }),
 ])
-const Response = Schema.Struct({ status: Schema.Int, data: Schema.Unknown })
-schema CallId { id: string }
+const Response = Schema.Struct({ status: HttpStatus, data: Schema.Unknown })
+const CallId = Schema.Struct({ id: Schema.NonEmptyString })
 schema Abort { aborted: boolean }
-const delivered = { id: Schema.String, index: Schema.Int }
-const failed = { id: Schema.String, kind: Schema.Literal("failed"), code: Schemas.FailCode }
+const delivered = { id: Schema.NonEmptyString, index: Count }
+const failed = { id: Schema.NonEmptyString, kind: Schema.Literal("failed"), code: Schemas.FailCode }
 const StreamData = Schema.Union([
-  Schema.Struct({ ...delivered, kind: Schema.Literal("head"), status: Schema.Int, headers: Schema.Record(Schema.String, Schema.String) }),
+  Schema.Struct({ ...delivered, kind: Schema.Literal("head"), status: HttpStatus, headers: Schema.Record(Schema.String, Schema.String) }),
   Schema.Struct({ ...delivered, kind: Schema.Literal("chunk"), dataBase64: Schema.String }),
 ])
 const StreamEnd = Schema.Union([
-  Schema.Struct({ id: Schema.String, kind: Schema.Literals(["end", "error", "aborted"]) }),
+  Schema.Struct({ id: Schema.NonEmptyString, kind: Schema.Literals(["end", "error", "aborted"]) }),
   Schema.Struct(failed),
 ])
 const AgentEvent = Schema.Union([
   Schema.Struct({ ...delivered, kind: Schema.Literal("event"), event: Schema.Record(Schema.String, Schema.Unknown) }),
-  Schema.Struct({ id: Schema.String, kind: Schema.Literal("end") }),
+  Schema.Struct({ id: Schema.NonEmptyString, kind: Schema.Literal("end") }),
   Schema.Struct(failed),
 ])
 schema Unavailable { kind: "unavailable" }
 const Review = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("reviewable"), reviewToken: Schema.String, retainedCount: Schema.Int }),
+  Schema.Struct({ kind: Schema.Literal("reviewable"), reviewToken: Schema.NonEmptyString, retainedCount: Count }),
   Unavailable,
 ])
-const Archive = Schema.Union([Schema.Struct({ kind: Schema.Literal("archived"), archivedCount: Schema.Int }), Unavailable])
+const Archive = Schema.Union([Schema.Struct({ kind: Schema.Literal("archived"), archivedCount: Count }), Unavailable])
 const WalletExport: Schema.Codec<WalletPrivateKeyReveal> = Schema.Struct({ kind: Schema.Literals(["shown", "cancelled", "unavailable"]) })
 const WalletImport: Schema.Codec<WalletPrivateKeyImport> = Schema.Union([
   Schema.Struct({
     kind: Schema.Literals(["added", "alreadyHeld"]),
     family: Schema.Literals(["evm", "solana"]),
-    address: Schema.String,
+    address: Schema.NonEmptyString,
   }),
   Schema.Struct({ kind: Schema.Literals(["cancelled", "unavailable"]) }),
 ])
