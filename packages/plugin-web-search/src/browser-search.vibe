@@ -461,7 +461,7 @@ effect function searchAuthorizedBrowserOnMachine(
         ...link,
         description: link.title,
         content: link.title,
-        rawContent: index === 0 ? text : undefined,
+        rawContent: index === 0 && options?.includeAnswer !== false ? text : undefined,
         score: 1 / (index + 1),
       })),
       browser: { targetId, profileId, tabId, url: main.url },
