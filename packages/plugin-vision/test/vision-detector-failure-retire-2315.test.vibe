@@ -1,0 +1,33 @@
+// spec/vision/index.md, "Story: Name and track an observed subject with current evidence"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { VisionRefused, VisionService } from "../src/index.vibe"
+
+const SAMPLE_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="
+
+it("retires the accepted frame when subject detection fails", async () => {
+  let failDetector = true
+  const runtime = new AgentRuntime({
+    enableAutonomy: false,
+    logLevel: "fatal",
+    settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: "0" },
+  })
+  const service = await VisionService.start(runtime, {
+    captureProvider: async () => ({ dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }),
+    subjectDetector: async ({ frameRef, revision }) => {
+      if (failDetector) throw new Error("detector unavailable")
+      return [{ subjectId: "person-1", frameRef, revision, visible: true }]
+    },
+  })
+  try {
+    const refused = await service.trackScene("CameraSource").catch((err: unknown) => err)
+    assert.ok(refused instanceof VisionRefused)
+    assert.strictEqual((await service.state()).phase, "NoCapture")
+    failDetector = false
+    const tracked = await service.trackScene("CameraSource")
+    assert.strictEqual(tracked.subjects.length, 1)
+  } finally {
+    await service.stop()
+    await runtime.stop()
+  }
+})
