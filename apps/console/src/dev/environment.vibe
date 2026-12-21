@@ -286,6 +286,8 @@ module node {
         })).then((resolved) => {
           modules = resolved
           spawnAgent()
+        }).catch(() => {
+          if (!closing) apply({ type: "agentExited", code: 1 })
         })
       },
       async closeServer() {
