@@ -1,0 +1,26 @@
+import { assert, it } from "@effect/vitest"
+import { PhotoGraphRefused, scanDeviceScreenshots } from "../src/bridge.vibe"
+import type { PhotoGraphPlugin } from "../src/native-contract.vibe"
+
+it.effect("a screenshot scan reports only counts that can hold", effect () => {
+  let reply = { totalAssets: 10, scannedAssets: 50, newlyIndexed: 2, statusText: "done" }
+  const port = { scanScreenshots: async () => reply } as unknown as PhotoGraphPlugin
+
+  const overLimit = scanDeviceScreenshots(40, port, "PhotosAuthorized") catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "other"
+  assert.strictEqual(overLimit, "refused")
+
+  reply = { totalAssets: 10, scannedAssets: 8, newlyIndexed: 9, statusText: "done" }
+  const overScanned = scanDeviceScreenshots(40, port, "PhotosAuthorized") catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "other"
+  assert.strictEqual(overScanned, "refused")
+
+  reply = { totalAssets: 10, scannedAssets: 8.5, newlyIndexed: 2, statusText: "done" }
+  const fractional = scanDeviceScreenshots(40, port, "PhotosAuthorized") catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused" : "other"
+  assert.strictEqual(fractional, "refused")
+
+  reply = { totalAssets: 100, scannedAssets: 40, newlyIndexed: 2, statusText: "Indexed 2 screenshots." }
+  const scanned = try scanDeviceScreenshots(40, port, "PhotosAuthorized")
+  assert.strictEqual(scanned.newlyIndexed, 2)
+})
