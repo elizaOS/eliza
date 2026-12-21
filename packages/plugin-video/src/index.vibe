@@ -26,7 +26,8 @@ export interface VideoServiceOptions {
 module node {
   import { execFile } from "node:child_process"
   import { createHash, randomUUID } from "node:crypto"
-  import { mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
+  import { constants } from "node:fs"
+  import { lstat, mkdir, mkdtemp, open, readFile, realpath, rename, rm, stat, writeFile, type FileHandle } from "node:fs/promises"
   import { tmpdir } from "node:os"
   import { isAbsolute, join, relative, resolve, sep } from "node:path"
   import { fileURLToPath } from "node:url"
@@ -35,7 +36,7 @@ module node {
   import type { MediaFormat } from "./index.vibe"
 
   const run = promisify(execFile)
-  const convertedAudioMaxBytes = 24 * 1024 * 1024
+  export const convertedAudioByteLimit = 24 * 1024 * 1024
 
   /** @throws {never} */
   export function approvedVideoSource(raw: string): URL | undefined {
@@ -90,27 +91,58 @@ module node {
   }
 
   export async function ensureDir(directory: string): Promise<void> {
-    await mkdir(directory, { recursive: true })
+    await mkdir(directory, { recursive: true, mode: 0o700 })
   }
 
   export async function removePath(target: string): Promise<void> {
     await rm(target, { recursive: true, force: true })
   }
 
-  export async function readCachedBytes(cacheDir: string, key: string): Promise<Uint8Array | undefined> {
+  export async function readCachedBytes(cacheDir: string, key: string, maxBytes: number): Promise<Uint8Array | undefined> {
+    const path = join(cacheDir, key)
     try {
-      return Uint8Array.from(await readFile(join(cacheDir, key)))
+      const info = await lstat(path)
+      if (!info.isFile() || info.size === 0 || info.size > maxBytes) {
+        await rm(path, { recursive: true, force: true })
+        return undefined
+      }
     } catch {
       return undefined
+    }
+    let handle: FileHandle
+    try {
+      handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
+    } catch (error) {
+      if ((error as { readonly code?: string }).code === "ELOOP") {
+        await rm(path, { force: true }).catch(() => undefined)
+      }
+      return undefined
+    }
+    try {
+      const info = await handle.stat()
+      if (!info.isFile() || info.size === 0 || info.size > maxBytes) {
+        await rm(path, { recursive: true, force: true })
+        return undefined
+      }
+      const bytes = Uint8Array.from(await handle.readFile())
+      if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) {
+        await rm(path, { recursive: true, force: true })
+        return undefined
+      }
+      return bytes
+    } catch {
+      return undefined
+    } finally {
+      await handle.close().catch(() => undefined)
     }
   }
 
   export async function writeAndPromoteArtifact(cacheDir: string, key: string, bytes: Uint8Array): Promise<void> {
-    await mkdir(cacheDir, { recursive: true })
+    await mkdir(cacheDir, { recursive: true, mode: 0o700 })
     const tmpPath = join(cacheDir, `${key}.tmp-${randomUUID()}`)
     const finalPath = join(cacheDir, key)
     try {
-      await writeFile(tmpPath, bytes)
+      await writeFile(tmpPath, bytes, { mode: 0o600 })
       await rename(tmpPath, finalPath)
     } catch (error) {
       await rm(tmpPath, { force: true }).catch(() => undefined)
@@ -140,7 +172,7 @@ module node {
       const source = join(directory, "source")
       const output = join(directory, `converted.${format}`)
       await writeFile(source, bytes)
-      const cap = format === "mp4" ? maxBytes : Math.min(maxBytes, convertedAudioMaxBytes)
+      const cap = format === "mp4" ? maxBytes : Math.min(maxBytes, convertedAudioByteLimit)
       const args = format === "wav"
         ? ["-nostdin", "-protocol_whitelist", "file,pipe", "-i", source, "-vn", "-ac", "1", "-ar", "16000", "-fs", String(cap + 1), output]
         : format === "mp4"
@@ -156,7 +188,7 @@ module node {
   }
 
   export async function audioFromVideo(bytes: Uint8Array, signal: AbortSignal): Promise<Uint8Array | undefined> {
-    return convertMediaBytes(bytes, "wav", convertedAudioMaxBytes, signal)
+    return convertMediaBytes(bytes, "wav", convertedAudioByteLimit, signal)
   }
 }
 import {
@@ -164,6 +196,7 @@ import {
   artifactCacheKey,
   audioFromVideo,
   convertMediaBytes,
+  convertedAudioByteLimit,
   createTempCacheDir,
   ensureDir,
   inspect,
@@ -439,6 +472,13 @@ export class VideoRunSession {
   }
 }
 
+function cachedArtifactLimit(job: VideoJob, formatName: string): number {
+  if (job === "InspectMetadata") return 8388608
+  if (job === "BuildTranscript") return 33554432
+  if (job === "ConvertMedia" && formatName !== "mp4") return convertedAudioByteLimit
+  return requestedDownloadLimit("DirectVideo")
+}
+
 function canonicalSourceKey(source: string): string {
   const url = approvedVideoSource(source)
   if (url !== undefined) return url.href
@@ -491,7 +531,7 @@ export class VideoService extends Service {
     if (inMemory !== undefined) return Uint8Array.from(inMemory)
 
     const cacheDir = await this.#resolveCacheDir()
-    const onDisk = await readCachedBytes(cacheDir, key)
+    const onDisk = await readCachedBytes(cacheDir, key, cachedArtifactLimit(job, formatName))
     if (onDisk !== undefined && onDisk.byteLength > 0) {
       const existing = this.#sessions.get(key)
       if (existing === undefined) {
@@ -522,6 +562,7 @@ export class VideoService extends Service {
         return try withVideoFailureCleanup(effect {
           const produced = try produce()
           if (produced.byteLength === 0) throw new VideoFailure({ reason: "Video artifact was empty." })
+          if (produced.byteLength > cachedArtifactLimit(job, formatName)) throw new VideoFailure({ reason: "Video artifact exceeds its byte budget." })
           try tryPromise({
             try: () => writeAndPromoteArtifact(cacheDir, key, produced),
             catch: (cause) => new VideoFailure({ reason: "Video artifact could not be promoted to cache.", cause }),
