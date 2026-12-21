@@ -14,3 +14,16 @@ it.effect("a routine whose idempotency key names an object member is created onc
     assert.strictEqual(rowsOf(seen, "personal-assistant.routine").length, 1)
   }
 })
+
+it.effect("a routine whose idempotency key is __proto__ is created once, not recreated on repeat", effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const first = try createRoutine({ idempotencyKey: "__proto__", title: "Stretch", windows: ["afternoon"] })
+    const repeat = try createRoutine({ idempotencyKey: "__proto__", title: "Stretch", windows: ["afternoon"] })
+    assert.strictEqual(first.created, true)
+    assert.ok(first.routine !== undefined)
+    assert.strictEqual(repeat.created, false)
+    assert.strictEqual(repeat.routine?.id, first.routine?.id)
+    assert.strictEqual(rowsOf(seen, "personal-assistant.routine").length, 1)
+  }
+})

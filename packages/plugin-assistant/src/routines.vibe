@@ -55,7 +55,10 @@ const statusNames = { active: "DefinitionActive", paused: "DefinitionPaused", ar
 const wireStatus: Readonly<Record<DefinitionStatus, string>> = { DefinitionActive: "active", DefinitionPaused: "paused", DefinitionArchived: "archived", DefinitionAbsent: "deleted" }
 
 effect function routineIndex() {
-  return (try readRecord(indexKey, decodeIndex)) ?? { routines: [], keys: {} }
+  const index = (try readRecord(indexKey, decodeIndex)) ?? { routines: [], keys: {} }
+  // Null-prototype keys: an idempotency key like "__proto__" must stay an
+  // own entry, never a prototype mutation that hasOwn then misses.
+  return { routines: index.routines, keys: Object.assign(Object.create(null), index.keys) as Record<string, string> }
 }
 
 function wireRoutine(record: RoutineRecord, state: Routines) {
@@ -113,7 +116,7 @@ export effect function createRoutine(input: RoutineCreate) {
       routineId, title: input.title, windows: input.windows ?? [], taskId,
       ...(input.times === undefined ? {} : { times: input.times }), ...(input.days === undefined ? {} : { days: input.days }), ...(moreTaskIds.length === 0 ? {} : { moreTaskIds }),
     }
-    try writeRecord(indexKey, { routines: [...index.routines, record], keys: { ...index.keys, [input.idempotencyKey]: routineId } })
+    try writeRecord(indexKey, { routines: [...index.routines, record], keys: Object.defineProperty({ ...index.keys }, input.idempotencyKey, { value: routineId, enumerable: true, writable: true, configurable: true }) })
   }
   const state = try stepRoutine(routineId, { type: "createDefinition", idempotencyKey: input.idempotencyKey })
   const record = (try routineIndex()).routines.find((routine) => routine.routineId === routineId)
