@@ -493,8 +493,15 @@ describe("Health connectors, interval summaries, and screen-time classification 
       setCache: base.setCache,
       deleteCache: base.deleteCache,
     }
-    const first = try runtimeHealthStore(cache)
-    const second = try runtimeHealthStore(cache)
+    // Distinct wrapper objects over the same underlying cache must still
+    // serialize against each other.
+    const wrap = () => ({
+      getCache: cache.getCache,
+      setCache: cache.setCache,
+      deleteCache: cache.deleteCache,
+    })
+    const first = try runtimeHealthStore(wrap())
+    const second = try runtimeHealthStore(wrap())
     const observation = (sourceId: string, fromMs: number): HealthObservation => ({
       subjectId: ownerId,
       sourceId,
