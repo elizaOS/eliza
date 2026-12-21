@@ -393,6 +393,66 @@ it.live(
     assert.strictEqual(drained?.responseText, "from-low")
     assert.deepStrictEqual(order, ["high", "low"])
 
+    // Captures the drain's own abortSignal at start so mutating ctx.abortSignal mid-flight cannot cancel it,
+    // and aborting the originally captured signal still rejects even if ctx.abortSignal is replaced.
+    const signalCheck = try host(async () => {
+      const turnAController = new AbortController()
+      const turnBController = new AbortController()
+      turnBController.abort(new Error("turn-b-cancelled"))
+      const gateA = Promise.withResolvers<void>()
+      const startedA = Promise.withResolvers<void>()
+      let seenSignal: AbortSignal | undefined
+      preHandlers.register({
+        id: "high",
+        priority: 10,
+        tryHandle: async (c) => {
+          seenSignal = c.abortSignal
+          startedA.resolve()
+          await gateA.promise
+          return { responseText: "from-turn-a" }
+        },
+      })
+      const mutableCtx: ChatPreHandlerContext = { ...preCtx, abortSignal: turnAController.signal }
+      const turnADrain = preHandlers.drain(mutableCtx)
+      await startedA.promise
+      mutableCtx.abortSignal = turnBController.signal
+      gateA.resolve()
+      const turnAResult = await turnADrain
+
+      const ownAbortController = new AbortController()
+      const gateOwn = Promise.withResolvers<void>()
+      const startedOwn = Promise.withResolvers<void>()
+      preHandlers.register({
+        id: "high",
+        priority: 10,
+        tryHandle: async () => {
+          startedOwn.resolve()
+          await gateOwn.promise
+          return { responseText: "should-abort" }
+        },
+      })
+      const ownAbortCtx: ChatPreHandlerContext = { ...preCtx, abortSignal: ownAbortController.signal }
+      const ownAbortDrain = preHandlers.drain(ownAbortCtx)
+      await startedOwn.promise
+      ownAbortCtx.abortSignal = new AbortController().signal
+      ownAbortController.abort(new Error("turn-a-cancelled"))
+      gateOwn.resolve()
+      let ownAbortFailed = false
+      try {
+        await ownAbortDrain
+      } catch {
+        ownAbortFailed = true
+      }
+      return {
+        sameSignal: seenSignal === turnAController.signal,
+        responseText: turnAResult?.responseText,
+        ownAbortFailed,
+      }
+    })
+    assert.strictEqual(signalCheck.sameSignal, true)
+    assert.strictEqual(signalCheck.responseText, "from-turn-a")
+    assert.strictEqual(signalCheck.ownAbortFailed, true)
+
     const task = try Effect.try({
       try: () =>
         createInteractiveTaskOrThrow({
