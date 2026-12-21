@@ -130,19 +130,32 @@ function readJsonRecord(filePath: string): Record<string, unknown> | undefined {
   }
 }
 
-function readWorkspaceCatalogVibestack(root: string): string | undefined {
+function readWorkspaceCatalogVibestack(root: string, catalogName?: string): string | undefined {
   const wsFile = path.join(root, "pnpm-workspace.yaml");
   if (!fs.existsSync(wsFile)) return undefined;
   try {
     const lines = fs.readFileSync(wsFile, "utf8").split(/\r?\n/);
-    let inCatalog = false;
+    let section: "default" | "named" | undefined;
+    let namedCatalog: string | undefined;
+    let namedIndent = 0;
     for (const raw of lines) {
       const line = raw.replace(/\s+#.*$/, "");
       if (/^[^\s#]/.test(line)) {
-        inCatalog = /^catalog:\s*$/.test(line);
+        section = /^catalog:\s*$/.test(line) ? "default" : /^catalogs:\s*$/.test(line) ? "named" : undefined;
+        namedCatalog = undefined;
         continue;
       }
-      if (!inCatalog) continue;
+      if (section === "named") {
+        const head = /^(\s+)["']?([\w.-]+)["']?:\s*$/.exec(line);
+        if (head && (namedCatalog === undefined || head[1]!.length <= namedIndent)) {
+          namedCatalog = head[2];
+          namedIndent = head[1]!.length;
+          continue;
+        }
+        if (namedCatalog !== catalogName) continue;
+      } else if (section !== "default" || catalogName !== undefined) {
+        continue;
+      }
       const match = /^\s+["']?vibestack["']?:\s*["']?([^"'\s]+)["']?\s*$/.exec(line);
       if (match?.[1]) return match[1];
     }
@@ -161,6 +174,8 @@ function readPackageVibestackSpecifier(root: string, pkg: Record<string, unknown
       if (typeof value === "string" && value.trim()) {
         const trimmed = value.trim();
         if (trimmed === "catalog:") return readWorkspaceCatalogVibestack(root) ?? trimmed;
+        const namedCatalog = /^catalog:([\w.-]+)$/.exec(trimmed)?.[1];
+        if (namedCatalog) return readWorkspaceCatalogVibestack(root, namedCatalog) ?? trimmed;
         return trimmed;
       }
     }
