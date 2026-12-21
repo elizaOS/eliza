@@ -143,7 +143,8 @@ export effect function readSafariStatus(port: SafariExtensionPlugin = SafariExte
   return try nativeReply("ElizaSafariExtension", "getStatus", SafariStatusSchema, () => port.getStatus())
 }
 
-export effect function updateSafariPolicy(policy: SafariPolicyUpdate, port: SafariExtensionPlugin = SafariExtension) {
+export effect function updateSafariPolicy(policyInput: SafariPolicyUpdate, port: SafariExtensionPlugin = SafariExtension) {
+  const policy = structuredClone(policyInput)
   const normalizedAllowed = policy.allowedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
   const normalizedBlocked = policy.blockedDomains?.map(normalizeSafariDomain).filter((entry) => entry !== "")
   return try nativeReply("ElizaSafariExtension", "updatePolicy", SafariOkReplySchema, () => port.updatePolicy({
@@ -169,7 +170,8 @@ export effect function analyzeActiveSafariTab(question?: string, port: SafariExt
   ))
 }
 
-export effect function proposeManagedSafariAction(action: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
+export effect function proposeManagedSafariAction(actionInput: SafariActionPayload, port: SafariExtensionPlugin = SafariExtension) {
+  const action = structuredClone(actionInput)
   const status = try readSafariStatus(port)
   const access = evaluateSafariDomainAccess(action.targetDomain, status)
   const reason = action.reason.trim()
