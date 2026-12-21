@@ -1,0 +1,22 @@
+// spec/core/authorization.md, "Memory and artifact scopes enforce their distinct access rules"
+import { assert, it } from "@effect/vitest"
+import { scopedEntityIdFromMetadata } from "../src/access-control/memory-scope.vibe"
+
+it("falls back past a blank scoped entity id in memory metadata", () => {
+  assert.strictEqual(
+    scopedEntityIdFromMetadata({ scopedToEntityId: "  " }, "owner" as never),
+    "owner",
+  )
+  assert.strictEqual(
+    scopedEntityIdFromMetadata({ addedBy: "" }, "owner" as never),
+    "owner",
+  )
+  assert.strictEqual(
+    scopedEntityIdFromMetadata({ scopedToEntityId: " member " }, "owner" as never),
+    "member",
+  )
+  assert.strictEqual(
+    scopedEntityIdFromMetadata({ scopedToEntityId: "member", addedBy: "other" }, "owner" as never),
+    "member",
+  )
+})
