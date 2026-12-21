@@ -40,27 +40,52 @@ export type ServiceLoadRuntime = {
   readonly getServiceLoadPromise: (serviceType: string) => Promise<Service>
 }
 
+function isMintedServiceKey<V>(key: unknown): key is ServiceKey<string, V> {
+  if (key === null || typeof key !== "object") return false
+  const brandDesc = Object.getOwnPropertyDescriptor(key, minted)
+  if (!brandDesc || !("value" in brandDesc) || brandDesc.value !== true) return false
+  const keyDesc = Object.getOwnPropertyDescriptor(key, "key")
+  if (!keyDesc || !("value" in keyDesc) || typeof keyDesc.value !== "string" || keyDesc.value.length === 0) return false
+  const holdsDesc = Object.getOwnPropertyDescriptor(key, "holds")
+  if (!holdsDesc || !("value" in holdsDesc) || typeof holdsDesc.value !== "function") return false
+  return true
+}
+
 export function serviceKey<I extends ServiceInstance & { readonly allowsMultiple: false }, C extends ServiceClassFor<I>>(instance: I, of: C): ServiceKey<I["key"], ViewOf<C, I>> {
   const made: ServiceClass = of
-  return { [minted]: true as const, key: instance.key, holds: (found: unknown): found is ViewOf<C, I> => found instanceof made }
+  const mintedKey: ServiceKey<I["key"], ViewOf<C, I>> = {
+    [minted]: true as const,
+    key: instance.key,
+    holds: (found: unknown): found is ViewOf<C, I> => found instanceof made,
+  }
+  return Object.freeze(mintedKey)
 }
 
 export function serviceContractKey<K extends string, V>(key: K, holds: (found: unknown) => found is V): ServiceKey<K, V> {
-  return { [minted]: true as const, key, holds }
+  const mintedKey: ServiceKey<K, V> = { [minted]: true as const, key, holds }
+  return Object.freeze(mintedKey)
 }
 
 export function serviceOf<V>(runtime: ServiceLookupRuntime, key: ServiceKey<string, V>): V | null {
-  if (typeof runtime.getService !== "function") return null
+  if (runtime === null || typeof runtime !== "object" || typeof runtime.getService !== "function") return null
+  if (!isMintedServiceKey<V>(key)) return null
   const found: unknown = runtime.getService(key.key)
   return key.holds(found) ? found : null
 }
 
 export function servicesOf<V>(runtime: ServiceListRuntime, key: ServiceKey<string, V>): V[] {
-  if (typeof runtime.getServicesByType !== "function") return []
+  if (runtime === null || typeof runtime !== "object" || typeof runtime.getServicesByType !== "function") return []
+  if (!isMintedServiceKey<V>(key)) return []
   return runtime.getServicesByType(key.key).filter((found): found is V => key.holds(found))
 }
 
 export effect function loadService<V>(runtime: ServiceLoadRuntime, key: ServiceKey<string, V>): V!ServiceNotLoaded {
+  if (!isMintedServiceKey<V>(key)) {
+    throw new ServiceNotLoaded({ key: "" })
+  }
+  if (runtime === null || typeof runtime !== "object" || typeof runtime.getServiceLoadPromise !== "function") {
+    throw new ServiceNotLoaded({ key: key.key })
+  }
   const found: unknown = try tryPromise({ try: () => runtime.getServiceLoadPromise(key.key), catch: (cause) => new ServiceNotLoaded({ key: key.key, cause }) })
   if (!key.holds(found)) throw new ServiceNotLoaded({ key: key.key })
   return found

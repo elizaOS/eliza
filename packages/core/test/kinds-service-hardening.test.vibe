@@ -1,0 +1,52 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  loadService,
+  serviceContractKey,
+  serviceOf,
+  servicesOf,
+  ServiceNotLoaded,
+} from "../src/kinds/service.vibe"
+
+describe("kinds/service minted key and null runtime hardening", () => {
+  it("freezes minted ServiceKey objects and rejects forged/unminted keys and null runtimes", () => {
+    const validKey = serviceContractKey("demo", (v): v is { ok: boolean } =>
+      v !== null && typeof v === "object" && (v as { ok?: unknown }).ok === true,
+    )
+    expect(Object.isFrozen(validKey)).toBe(true)
+
+    const runtime = {
+      getService: () => ({ ok: true }),
+      getServicesByType: () => [{ ok: true }],
+    }
+    expect(serviceOf(runtime, validKey)).toEqual({ ok: true })
+    expect(servicesOf(runtime, validKey)).toEqual([{ ok: true }])
+
+    expect(serviceOf(null as never, validKey)).toBeNull()
+    expect(servicesOf(null as never, validKey)).toEqual([])
+
+    const forgedKey = { key: "demo", holds: (_v: unknown): _v is { ok: boolean } => true }
+    expect(serviceOf(runtime, forgedKey as never)).toBeNull()
+    expect(servicesOf(runtime, forgedKey as never)).toEqual([])
+
+    const inheritedKey = Object.create(validKey)
+    expect(serviceOf(runtime, inheritedKey)).toBeNull()
+  })
+
+  it.effect("fails with ServiceNotLoaded when loadService receives a forged key or null runtime", () =>
+    Effect.gen(function* () {
+      const validKey = serviceContractKey("demo", (v): v is { ok: boolean } =>
+        v !== null && typeof v === "object" && (v as { ok?: unknown }).ok === true,
+      )
+      const forgedKey = { key: "demo", holds: (_v: unknown): _v is { ok: boolean } => true }
+
+      const forgedErr = yield* Effect.flip(
+        loadService({ getServiceLoadPromise: () => Promise.resolve({ ok: true } as never) }, forgedKey as never),
+      )
+      expect(forgedErr).toBeInstanceOf(ServiceNotLoaded)
+
+      const nullRtErr = yield* Effect.flip(loadService(null as never, validKey))
+      expect(nullRtErr).toBeInstanceOf(ServiceNotLoaded)
+      expect(nullRtErr.key).toBe("demo")
+    }),
+  )
+})
