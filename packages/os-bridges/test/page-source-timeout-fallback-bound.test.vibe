@@ -6,4 +6,8 @@ it("NaN page source timeout falls back to the default", () => {
   assert.strictEqual(boundedPageSourceTimeoutMs(Number.POSITIVE_INFINITY), 5_000)
   assert.strictEqual(boundedPageSourceTimeoutMs(undefined), 5_000)
   assert.strictEqual(boundedPageSourceTimeoutMs(2_000), 2_000)
+  assert.strictEqual(boundedPageSourceTimeoutMs(-1), 5_000)
+  assert.strictEqual(boundedPageSourceTimeoutMs(1.5), 5_000)
+  assert.strictEqual(boundedPageSourceTimeoutMs(4_294_967_296), 5_000)
+  assert.strictEqual(boundedPageSourceTimeoutMs(0), 0)
 })

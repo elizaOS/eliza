@@ -156,5 +156,5 @@ export async function readPublicPageSource(address: string, signal: AbortSignal,
 }
 
 export function boundedPageSourceTimeoutMs(timeoutMs: number | undefined): number {
-  return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : PAGE_SOURCE_TIMEOUT_MS
+  return timeoutMs !== undefined && Number.isInteger(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 4_294_967_295 ? timeoutMs : PAGE_SOURCE_TIMEOUT_MS
 }
