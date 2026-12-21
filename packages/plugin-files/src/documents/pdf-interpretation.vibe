@@ -25,6 +25,9 @@ import {
   type DocumentEnvelope, type Event, type PageMethod, type PageText, type PdfFailure, type PdfRun, type ScopeCheck,
 } from "../../gen/files__pdfInterpretation.effect.vibe"
 import { absolute, base64Bytes, importFile } from node
+import { isBlankPageMarker, isPdfMediaType, renderedPageImageBase64 } from "./document-words.vibe"
+
+export { canonicalMediaType, isBlankPageMarker, isPdfMediaType, renderedPageImageBase64 } from "./document-words.vibe"
 
 export const DOCUMENT_RUNTIME_EXPORTS = ["pdfService", "imageDescription", "resolveAuthority", "nativeSlot", "callerAttribution"] as const
 
@@ -112,10 +115,8 @@ function header(bytes: Uint8Array): boolean {
 }
 
 function decodeDataUrl(url: string): Uint8Array<ArrayBuffer> | undefined {
-  if (!url.startsWith("data:image/") || !url.includes(";base64,")) return undefined
-  const text = url.slice(url.indexOf(",") + 1)
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return undefined
-  return base64Bytes(text)
+  const text = renderedPageImageBase64(url)
+  return text === undefined ? undefined : base64Bytes(text)
 }
 
 function json(value: unknown): string {
@@ -172,7 +173,7 @@ export effect function interpretPdf<A>(mimeType: string, input: Uint8Array, port
   }
 
   const bytes = Uint8Array.from(input)
-  const pdfInput = { exactMime: mimeType === "application/pdf", bytes: true, nonempty: bytes.length > 0, headerInFirst1024: header(bytes), lifecyclePort: true }
+  const pdfInput = { exactMime: isPdfMediaType(mimeType), bytes: true, nonempty: bytes.length > 0, headerInFirst1024: header(bytes), lifecyclePort: true }
   if (!pdfInputAccepted(pdfInput)) throw new PdfInterpretationFailed({ reason: pdfInput.exactMime ? "invalid-pdf" : "unsupported" })
   try current()
   const parser = ports.open(bytes) catch effect () => try fail("invalid-pdf")
@@ -199,7 +200,7 @@ export effect function interpretPdf<A>(mimeType: string, input: Uint8Array, port
     const visionText = typeof described === "string" ? described.trim() : ""
     const pageText: PageText = {
       nativeNonempty: nativeText !== "", noOperators: page.operatorCount === 0, ocrRan: ocr !== undefined, ocrNonempty: ocrText !== null,
-      visionNonempty: visionText !== "", visionBlank: visionText === "[BLANK PAGE]",
+      visionNonempty: visionText !== "", visionBlank: isBlankPageMarker(visionText),
     }
     const method = pageMethod(pageText)
     try send({ type: "keepPdfPage", pageNumber, pageText, scope: try current() }, "page-failed")
