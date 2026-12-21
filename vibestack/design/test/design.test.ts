@@ -251,6 +251,11 @@ test("a build rewrites only what changed and returns those files, and the ESLint
   const withPalette = linter("palette", JSON.stringify({ ...tokens, color: { light: { ...tokens.color.light, white: "oklch(1 0 0)", "red-500": "oklch(0.6 0.2 25)" }, dark: tokens.color.dark } }))
   expect(await lint("palette.tsx", withPalette, 'export const P = () => <p className="bg-white text-red-500">x</p>\n')).toEqual([])
   expect((await lint("palette.tsx", withPalette, 'export const P = () => <p className="bg-black">x</p>\n')).map(({ line, ruleId }: { line: number; ruleId: string }) => [line, ruleId])).toEqual([[1, restricted]])
+  // parseTokens refuses a dark-only color, so hand designSystem the Tokens directly to cover the union.
+  const darkTokens = { ...tokens, color: { light: tokens.color.light, dark: { ...tokens.color.dark, black: "oklch(0 0 0)", "blue-600": "oklch(0.5 0.2 260)" } } }
+  const darkPalette = new ESLint({ cwd: dir, overrideConfigFile: true, overrideConfig: [{ files: ["**/*.tsx"], languageOptions: { parser } }, ...designSystem({ tailwind, tokens: darkTokens, entryPoint: join(copy, "palette/generated/theme.css") })] })
+  expect(await lint("dark-palette.tsx", darkPalette, 'export const D = () => <p className="bg-black text-blue-600">x</p>\n')).toEqual([])
+  expect((await lint("dark-palette.tsx", darkPalette, 'export const D = () => <p className="bg-white">x</p>\n')).map(({ line, ruleId }: { line: number; ruleId: string }) => [line, ruleId])).toEqual([[1, restricted]])
   expect((await lint("scales.tsx", withScales)).map(({ line, ruleId }: { line: number; ruleId: string }) => [line, ruleId]))
     .toEqual(Array.from({ length: 12 }, (_, i) => [3 + i, restricted]))
 
