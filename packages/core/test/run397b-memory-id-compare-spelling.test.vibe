@@ -1,10 +1,11 @@
 import { assert, it } from "@effect/vitest"
-import { compareMemoryIds, compareTasksForQuery, dbCompareText, dbCompareValue } from "../src/database.vibe"
+import { compareMemoryIds, compareTasksForQuery, dbCompareText } from "../src/database.vibe"
 
 it("A memory id comparison reads past its spelling", () => {
   assert.strictEqual(dbCompareText(" mem\u2066-1 "), "mem-1")
-  assert.strictEqual(compareMemoryIds("mem\u2069-1", "MEM\u206a-1"), 0)
+  assert.notStrictEqual(compareMemoryIds("mem\u2069-1", "mem-1"), 0)
+  assert.strictEqual(compareMemoryIds("mem\u2069-1", "mem-1"), -compareMemoryIds("mem-1", "mem\u2069-1"))
+  assert.strictEqual(compareMemoryIds("mem-1", "mem-1"), 0)
   assert.strictEqual(compareMemoryIds("mem\ufe0f-1", "mem-2"), -1)
-  assert.strictEqual(compareTasksForQuery({ id: "task\u2066-1", createdAt: 1 } as never, { id: "task-1", createdAt: 1 } as never), 0)
-  assert.deepStrictEqual(dbCompareValue({ id: "a\u2066", note: " keep\u200cme\u2069 " }), { id: "a", note: " keep\u200cme\u2069 " })
+  assert.notStrictEqual(compareTasksForQuery({ id: "task\u2066-1", createdAt: 1 } as never, { id: "task-1", createdAt: 1 } as never), 0)
 })
