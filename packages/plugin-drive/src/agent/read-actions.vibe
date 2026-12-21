@@ -96,7 +96,18 @@ effect function readSheetValues(
   const firstTitle = sheet.sheets[0]?.title ?? "Sheet1"
   const range = requestedRange ?? `'${firstTitle.replaceAll("'", "''")}'!A1:Z50`
   const values = try client.getSheetValues(file.id, range, { valueRenderOption: "FORMATTED_VALUE" }, scope)
-  return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "" }
+  const notes: string[] = []
+  if (requestedRange === undefined) {
+    const otherTitles = sheet.sheets.slice(1).map((tab) => sanitizeDriveLabel(tab.title, 80)).filter((title) => title !== "")
+    if (otherTitles.length > 0) {
+      notes.push(`Only the first sheet tab was read. This spreadsheet also has these tabs, which were not read: ${otherTitles.join(", ")}. Read one with an explicit range such as '${otherTitles[0]?.replaceAll("'", "''")}'!A1:Z50.`)
+    }
+    if (values.values.length >= 50 || values.values.some((row) => row.length >= 26)) {
+      notes.push("The default A1:Z50 window was full, so rows or columns beyond it may exist and were not read. Read a further explicit range to see them.")
+    }
+  }
+  const bodyText = notes.length === 0 ? formatSheetValuesAsText(values) : `${formatSheetValuesAsText(values)}\n${notes.join("\n")}`
+  return { file, bodyText, revisionId: file.headRevisionId ?? "" }
 }
 
 function clampLimit(requested: number | undefined, fallback = 25): number {
