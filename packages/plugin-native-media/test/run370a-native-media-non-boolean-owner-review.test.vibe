@@ -9,7 +9,7 @@ describe("permanentlyDeleteReviewedMedia non-boolean owner review", () => {
       deletePermittedTrash: async () => { deletes += 1; return { status: "complete", outcomes: [] } },
     }
     const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
-    const refused = permanentlyDeleteReviewedMedia({
+    const refused = try permanentlyDeleteReviewedMedia({
       reviewed: fence, observed: { ...fence },
       item: { id: "photo42", revision: "rev-3" }, ownerReviewed: "false",
     } as never, device as never) catch (error) =>
@@ -18,7 +18,7 @@ describe("permanentlyDeleteReviewedMedia non-boolean owner review", () => {
       assert.strictEqual(refused, "refused")
       assert.strictEqual(deletes, 0)
     })
-    const refusedString = permanentlyDeleteReviewedMedia({
+    const refusedString = try permanentlyDeleteReviewedMedia({
       reviewed: fence, observed: { ...fence },
       item: { id: "photo42", revision: "rev-3" }, ownerReviewed: "true",
     } as never, device as never) catch (error) =>
@@ -27,7 +27,7 @@ describe("permanentlyDeleteReviewedMedia non-boolean owner review", () => {
       assert.strictEqual(refusedString, "refused")
       assert.strictEqual(deletes, 0)
     })
-    permanentlyDeleteReviewedMedia({
+    try permanentlyDeleteReviewedMedia({
       reviewed: fence, observed: { ...fence },
       item: { id: "photo42", revision: "rev-3" }, ownerReviewed: true,
     } as never, device as never)
