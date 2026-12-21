@@ -356,12 +356,18 @@ export class PriorityQueue<T> {
   drain(filter?: (item: T) => boolean): T[] {
     const buckets = [this.highItems, this.normalItems, this.lowItems]
     const out: T[] = []
+    const keptByBucket: T[][] = []
     for (const bucket of buckets) {
       const kept: T[] = []
       for (const item of bucket) {
         if (!filter || filter(item)) out.push(item)
         else kept.push(item)
       }
+      keptByBucket.push(kept)
+    }
+    for (let index = 0; index < buckets.length; index += 1) {
+      const bucket = buckets[index]
+      const kept = keptByBucket[index] ?? []
       bucket.length = 0
       for (const item of kept) bucket.push(item)
     }
