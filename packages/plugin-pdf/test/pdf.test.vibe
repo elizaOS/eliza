@@ -205,6 +205,9 @@ describe('Extract a complete document while active (spec/pdf/index.md, "Story: E
         lastPage: 2,
         nextPage: 3,
       })
+      const reused = await service.extractText(pdf, { session })
+      assert.strictEqual(reused.pages.length, 2)
+      assert.strictEqual((await session.state()).phase, "PdfReady")
     } finally {
       await session.dispose()
       await service.stop()
