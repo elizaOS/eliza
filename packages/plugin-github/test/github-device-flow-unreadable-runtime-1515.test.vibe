@@ -1,0 +1,31 @@
+// spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"
+import { assert, it } from "@effect/vitest"
+import { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export function unusedDeviceFlowApi() {
+    const client = HttpClient.make((request) =>
+      Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify({}), {
+        status: 500,
+        headers: { "content-type": "application/json" },
+      }))),
+    )
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
+}
+import { unusedDeviceFlowApi } from node
+
+it.effect("a runtime that cannot answer refuses the device flow as unconfigured", effect () => {
+  const layer = try Effect.try(() => unusedDeviceFlowApi())
+  const unreadable = try Effect.flip(Effect.provide(startGitHubDeviceConnection({ getSetting: () => { throw new Error("down") } } as never, "agent-1"), layer))
+  const absent = try Effect.flip(Effect.provide(startGitHubDeviceConnection({ getSetting: () => undefined } as never, "agent-1"), layer))
+  try Effect.try(() => {
+    assert.instanceOf(unreadable, GitHubDeviceConnectionFailed)
+    assert.strictEqual(unreadable.stage, "configuration")
+    assert.instanceOf(absent, GitHubDeviceConnectionFailed)
+    assert.strictEqual(absent.stage, "configuration")
+  })
+})
