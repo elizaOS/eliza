@@ -1,0 +1,30 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { resolveTraceCorrelationFromEnv, TRACE_ENV } from "../src/runtime/trace-correlation.vibe"
+
+it("TRACE_ENV and returned correlation are frozen, and non-object/non-string/inherited/getter env entries are ignored", () => {
+  assert.strictEqual(Object.isFrozen(TRACE_ENV), true)
+
+  assert.deepStrictEqual(resolveTraceCorrelationFromEnv(null as unknown as NodeJS.ProcessEnv), {})
+
+  const inherited = Object.create({
+    [TRACE_ENV.TRACE_ID]: "proto-trace",
+    [TRACE_ENV.TASK_ID]: "proto-task",
+  }) as NodeJS.ProcessEnv
+  assert.deepStrictEqual(resolveTraceCorrelationFromEnv(inherited), {})
+
+  let getterReads = 0
+  const hostile = {
+    get [TRACE_ENV.TRACE_ID]() {
+      getterReads += 1
+      return "getter-trace"
+    },
+    [TRACE_ENV.TASK_ID]: 12345,
+    [TRACE_ENV.SESSION_ID]: "  sess-42  ",
+  } as unknown as NodeJS.ProcessEnv
+
+  const result = resolveTraceCorrelationFromEnv(hostile)
+  assert.strictEqual(getterReads, 0)
+  assert.deepStrictEqual(result, { sessionId: "sess-42" })
+  assert.strictEqual(Object.isFrozen(result), true)
+})
