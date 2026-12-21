@@ -93,8 +93,35 @@ module walk {
     )
   }
 
-  function isNameList(value: unknown): boolean {
-    return Array.isArray(value) && value.every((name) => typeof name === "string")
+  function isNameList(value: unknown): value is string[] {
+    if (!Array.isArray(value)) return false
+    for (let i = 0; i < value.length; i += 1) {
+      if (!Object.hasOwn(value, i) || typeof value[i] !== "string") return false
+    }
+    return true
+  }
+
+  function projectNameList(value: string[], walk: Walk): string[] {
+    let changed = false
+    const projected: string[] = []
+    for (let i = 0; i < value.length; i += 1) {
+      const item = value[i]
+      const next = walk.redactText(item)
+      if (next !== item) changed = true
+      projected.push(next)
+    }
+    return changed ? projected : value
+  }
+
+  function projectNameListMap(value: Record<string, string[]>, walk: Walk): Record<string, string[]> {
+    let changed = false
+    const projected: Record<string, string[]> = {}
+    for (const [key, list] of Object.entries(value)) {
+      const next = projectNameList(list, walk)
+      if (next !== list) changed = true
+      defineOwnValue(projected, key, next)
+    }
+    return changed || Object.getPrototypeOf(value) !== Object.prototype ? projected : value
   }
 
   function schemaCycle(): ElizaError {
@@ -137,9 +164,11 @@ module walk {
 
   /** @throws {ElizaError} */
   function projectError(value: Error, walk: Walk, depth: number): Error {
-    const projected = new Error(walk.redactText(value.message))
-    projected.name = walk.redactText(value.name)
-    projected.stack = value.stack ? walk.redactText(value.stack) : undefined
+    const rawMessage = typeof value.message === "string" ? value.message : String(value.message ?? "")
+    const rawName = typeof value.name === "string" ? value.name : String(value.name ?? "Error")
+    const projected = new Error(walk.redactText(rawMessage))
+    projected.name = walk.redactText(rawName)
+    projected.stack = typeof value.stack === "string" ? walk.redactText(value.stack) : undefined
     if (value.cause !== undefined) {
       projected.cause = projectData(value.cause, walk, depth + 1)
     }
@@ -241,6 +270,9 @@ module walk {
   /** @throws {ElizaError} */
   export function projectData(value: unknown, walk: Walk, depth: number): unknown {
     if (typeof value === "string") return walk.redactText(value)
+    if (value instanceof String) return walk.redactText(String.prototype.valueOf.call(value))
+    if (value instanceof Number) return Number.prototype.valueOf.call(value)
+    if (value instanceof Boolean) return Boolean.prototype.valueOf.call(value)
     if (value === null || typeof value !== "object" || value instanceof Date) return value
     if (
       ArrayBuffer.isView(value)
@@ -274,7 +306,12 @@ module walk {
         const entries: unknown[] = []
         Map.prototype.forEach.call(value, (entryValue: unknown, entryKey: unknown) => {
           const safeKey = projectData(entryKey, walk, depth + 1)
-          const safeValue = typeof entryKey === "string" && isPrivateToolField(entryKey)
+          const rawKey = typeof entryKey === "string"
+            ? entryKey
+            : entryKey instanceof String
+            ? String.prototype.valueOf.call(entryKey)
+            : null
+          const safeValue = rawKey !== null && isPrivateToolField(rawKey)
             ? TOOL_DIAGNOSTIC_MASK
             : projectData(entryValue, walk, depth + 1)
           entries.push([safeKey, safeValue])
@@ -313,10 +350,11 @@ module walk {
   function projectDefinitionMap(value: unknown, walk: Walk, depth: number): unknown {
     if (!value || typeof value !== "object" || Array.isArray(value)) return projectData(value, walk, depth)
     return guarded(value, walk, depth, walk.defMapMemo, schemaCycle, () =>
-      projectEntries(value, (_name, schema) => isNameList(schema) ? schema : projectSchemaNode(schema, walk, depth + 1)))
+      projectEntries(value, (_name, schema) =>
+        isNameList(schema) ? projectNameList(schema, walk) : projectSchemaNode(schema, walk, depth + 1)))
   }
 
-  function isNameListMap(value: unknown): boolean {
+  function isNameListMap(value: unknown): value is Record<string, string[]> {
     return !!value && typeof value === "object" && !Array.isArray(value) && Object.values(value).every(isNameList)
   }
 
@@ -331,8 +369,10 @@ module walk {
           ? projectItems(entry, (item) => projectSchemaNode(item, walk, depth + 1))
           : JSON_SCHEMA_SINGLE_SCHEMA_KEYS.has(key)
           ? projectSchemaNode(entry, walk, depth + 1)
-          : key === "required" && isNameList(entry) || key === "dependentRequired" && isNameListMap(entry)
-          ? entry
+          : key === "required" && isNameList(entry)
+          ? projectNameList(entry, walk)
+          : key === "dependentRequired" && isNameListMap(entry)
+          ? projectNameListMap(entry, walk)
           : isPrivateToolField(key)
           ? TOOL_DIAGNOSTIC_MASK
           : projectData(entry, walk, depth + 1)))
@@ -388,11 +428,15 @@ const TOOLS_MODE: { mode: RedactSensitiveMode } = { mode: "tools" }
 export function composeToolDiagnosticRedactor(runtime?: {
   redactSecrets?(text: string): string
 }): ToolDiagnosticTextRedactor {
-  const redactSecrets = runtime?.redactSecrets?.bind(runtime)
+  const fn = runtime && typeof runtime.redactSecrets === "function" ? runtime.redactSecrets : null
+  const redactSecrets = fn ? fn.bind(runtime) : null
   if (!redactSecrets) {
     return (text) => redactSensitiveText(text, TOOLS_MODE)
   }
-  return (text) => redactSensitiveText(redactSecrets(text), TOOLS_MODE)
+  return (text) => {
+    const first = redactSecrets(text)
+    return redactSensitiveText(typeof first === "string" ? first : text, TOOLS_MODE)
+  }
 }
 
 function overlay(base: Record<string, unknown>) {
@@ -445,13 +489,13 @@ effect function projectModelCallSchemas(
   projected: ReturnType<typeof overlay>,
 ) {
   for (const schemaKey of ["responseSchema", "response_schema"]) {
-    if (!(schemaKey in value)) continue
+    if (!Object.hasOwn(value, schemaKey)) continue
     projected.set(schemaKey, try Effect.try({
       try: () => projectSchemaNode(value[schemaKey], walkWith(redactText, complete), 0),
       catch: elizaErrorOrForeign,
     }))
   }
-  if ("tools" in value) {
+  if (Object.hasOwn(value, "tools")) {
     projected.set("tools", try Effect.try({
       try: () => projectToolDefinition(value.tools, walkWith(redactText, complete), 0),
       catch: elizaErrorOrForeign,
@@ -487,7 +531,7 @@ effect function projectProtectedModelCallValue(
       "reasoning",
     ]
   ) {
-    if (!(key in value)) continue
+    if (!Object.hasOwn(value, key)) continue
     projected.set(key, try projectCompleteToolValueForModel(value[key], redactText))
   }
   try projectModelCallSchemas(value, redactText, true, projected)

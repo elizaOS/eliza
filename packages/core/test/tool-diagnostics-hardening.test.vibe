@@ -1,0 +1,84 @@
+import { assert, it } from "@effect/vitest"
+import {
+  composeToolDiagnosticRedactor,
+  projectModelCallDiagnosticValueOrThrow,
+  projectProtectedModelCallValueOrThrow,
+  projectToolDiagnosticValue,
+  TOOL_DIAGNOSTIC_MASK,
+} from "../src/security/tool-diagnostics.vibe"
+
+const maskSecret = (text: string): string => text.replace(/sk-live-[a-z0-9]+/g, "[SECRET]")
+
+it("redacts boxed String instances and masks Map entries with boxed sensitive String keys", () => {
+  const boxed = new String("Bearer sk-live-abc123")
+  const projected = projectToolDiagnosticValue(boxed, maskSecret)
+  assert.strictEqual(projected, "Bearer [SECRET]")
+
+  const map = new Map<unknown, unknown>([
+    [new String("api_key"), "plain-secret-value"],
+    ["note", new String("leak sk-live-xyz999")],
+  ])
+  const projectedMap = projectToolDiagnosticValue(map, maskSecret) as {
+    type: string
+    entries: [unknown, unknown][]
+  }
+  assert.strictEqual(projectedMap.type, "Map")
+  assert.strictEqual(projectedMap.entries[0]?.[0], "api_key")
+  assert.strictEqual(projectedMap.entries[0]?.[1], TOOL_DIAGNOSTIC_MASK)
+  assert.strictEqual(projectedMap.entries[1]?.[1], "leak [SECRET]")
+})
+
+it.effect("redacts secrets inside JSON Schema required, dependentRequired, and dependencies name lists", () =>
+  effect {
+    const schema = {
+      type: "object",
+      required: ["field", "token=sk-live-req1"],
+      dependentRequired: { a: ["dep=sk-live-dep2"] },
+      dependencies: { b: ["legacy=sk-live-leg3"] },
+    }
+    const call = { responseSchema: schema }
+    const projected = try Effect.try(() => projectModelCallDiagnosticValueOrThrow(call, maskSecret))
+    const serialized = JSON.stringify(projected)
+    assert.strictEqual(serialized.includes("sk-live-"), false)
+    assert.strictEqual(serialized.includes("token=[SECRET]"), true)
+    assert.strictEqual(serialized.includes("dep=[SECRET]"), true)
+    assert.strictEqual(serialized.includes("legacy=[SECRET]"), true)
+  },
+)
+
+it.effect("does not materialize prototype-inherited schema or protected keys on model call objects", () =>
+  effect {
+    const proto = {
+      tools: [{ name: "inheritedTool" }],
+      responseSchema: { type: "object" },
+      systemPrompt: "inherited-system-prompt",
+    }
+    const value = Object.create(proto) as Record<string, unknown>
+    value.prompt = "hello sk-live-own1"
+
+    const diag = try Effect.try(() => projectModelCallDiagnosticValueOrThrow(value, maskSecret))
+    assert.strictEqual(Object.hasOwn(diag, "tools"), false)
+    assert.strictEqual(Object.hasOwn(diag, "responseSchema"), false)
+
+    const protectedVal = try Effect.try(() => projectProtectedModelCallValueOrThrow(value, maskSecret))
+    assert.strictEqual(Object.hasOwn(protectedVal, "tools"), false)
+    assert.strictEqual(Object.hasOwn(protectedVal, "responseSchema"), false)
+    assert.strictEqual(Object.hasOwn(protectedVal, "systemPrompt"), false)
+    assert.strictEqual(protectedVal.prompt, "hello [SECRET]")
+  },
+)
+
+it("handles non-function runtime.redactSecrets in composeToolDiagnosticRedactor and non-string Error fields", () => {
+  const redactor = composeToolDiagnosticRedactor({
+    redactSecrets: "not-a-function" as unknown as (text: string) => string,
+  })
+  assert.strictEqual(typeof redactor("hello"), "string")
+
+  const err = new Error("boom sk-live-err1")
+  Object.defineProperty(err, "name", { value: 42, configurable: true, writable: true })
+  Object.defineProperty(err, "stack", { value: 99, configurable: true, writable: true })
+  const projected = projectToolDiagnosticValue(err, maskSecret) as Error
+  assert.strictEqual(projected instanceof Error, true)
+  assert.strictEqual(projected.message, "boom [SECRET]")
+  assert.strictEqual(typeof projected.name, "string")
+})
