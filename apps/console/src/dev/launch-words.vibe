@@ -1,0 +1,59 @@
+// spec/console/index.md, "The console excludes its listed file-writing agent tools from a launch"
+
+// One exact-literal reader for the console dev launch message word family:
+// the to-agent kinds (start, swap, invoked), the from-agent kinds (invoke,
+// console, restart) and the restart causes (AdapterChanged, AgentCrashed),
+// plus the words that name things inside those messages (invocation ids,
+// plugin module names and ids, invalidated files, launch plugin names).
+// Kind and cause words are read exact-literal with no trim and no case
+// folding, exactly as the live readers compared them: a respelled word
+// stays unknown and the message is refused. A naming word must name
+// something: blank and invisible-carrying spellings are refused instead of
+// being cleaned, and non-strings are never coerced.
+
+export const TO_AGENT_KIND_WORDS: readonly string[] = Object.freeze(["start", "swap", "invoked"])
+export const FROM_AGENT_KIND_WORDS: readonly string[] = Object.freeze(["invoke", "console", "restart"])
+export const RESTART_CAUSE_WORDS: readonly string[] = Object.freeze(["AdapterChanged", "AgentCrashed"])
+
+const INVISIBLE = /[\u200b-\u200d\u2060\ufeff]/
+
+export type ToAgentKind = "start" | "swap" | "invoked"
+export type FromAgentKind = "invoke" | "console" | "restart"
+export type RestartCause = "AdapterChanged" | "AgentCrashed"
+
+export function toAgentKindWord(word: unknown): ToAgentKind | undefined {
+  switch (word) {
+    case "start": return "start"
+    case "swap": return "swap"
+    case "invoked": return "invoked"
+    default: return undefined
+  }
+}
+
+export function fromAgentKindWord(word: unknown): FromAgentKind | undefined {
+  switch (word) {
+    case "invoke": return "invoke"
+    case "console": return "console"
+    case "restart": return "restart"
+    default: return undefined
+  }
+}
+
+export function restartCauseWord(word: unknown): RestartCause | undefined {
+  switch (word) {
+    case "AdapterChanged": return "AdapterChanged"
+    case "AgentCrashed": return "AgentCrashed"
+    default: return undefined
+  }
+}
+
+// A word that names an invocation, a plugin module, a file or a launch
+// plugin. The shipped producers send a UUID, a package name, a module id
+// and file paths, none of them blank or padded, so the word is read as
+// written and a blank, padded or invisible-carrying spelling is refused.
+export function namingWord(word: unknown): string | undefined {
+  if (typeof word !== "string") return undefined
+  if (word === "" || word.trim() !== word) return undefined
+  if (INVISIBLE.test(word)) return undefined
+  return word
+}
