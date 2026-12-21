@@ -23,9 +23,13 @@ export function scopedEntityIdFromMetadata<T extends UUID | undefined>(
   fallback: T,
 ): UUID | T {
   const scopedTo = metadata?.scopedToEntityId
-  if (typeof scopedTo === "string") return scopedTo as UUID
+  if (typeof scopedTo === "string" && scopedTo.trim() !== "") {
+    return scopedTo.trim() as UUID
+  }
   const addedBy = metadata?.addedBy
-  return typeof addedBy === "string" ? (addedBy as UUID) : fallback
+  return typeof addedBy === "string" && addedBy.trim() !== ""
+    ? (addedBy.trim() as UUID)
+    : fallback
 }
 
 export function parseShareGrantList(value: unknown): ArtifactShareGrant[] {
