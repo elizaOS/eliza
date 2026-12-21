@@ -7,4 +7,7 @@ it("NaN retry-after falls back to zero seconds", () => {
   assert.strictEqual(boundedSignalRetryAfter(30), 30)
   assert.strictEqual(troubleOf({ code: "FLOOD_WAIT", retryAfter: Number.NaN }).seconds, 0)
   assert.strictEqual(troubleOf({ code: "FLOOD_WAIT", retryAfter: 30 }).seconds, 30)
+  assert.strictEqual(boundedSignalRetryAfter(-30), 0)
+  assert.strictEqual(boundedSignalRetryAfter(1e18), 86_400)
+  assert.strictEqual(troubleOf({ code: "FLOOD_WAIT", retryAfter: -30 }).seconds, 0)
 })

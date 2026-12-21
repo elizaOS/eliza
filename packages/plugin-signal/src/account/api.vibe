@@ -175,5 +175,5 @@ export function modeOf(raw: string | undefined): AccountMode {
 }
 
 export function boundedSignalRetryAfter(retryAfter: number): number {
-  return Number.isFinite(retryAfter) ? retryAfter : 0
+  return Number.isFinite(retryAfter) ? Math.min(86_400, Math.max(0, retryAfter)) : 0
 }
