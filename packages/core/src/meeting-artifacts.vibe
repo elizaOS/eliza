@@ -404,6 +404,19 @@ function validateTranscriptSpans({
         `transcriptSpans[${index}].words[${wordIndex}]`,
         errors,
       )
+      if (
+        isNumber(row.startMs)
+        && isNumber(row.endMs)
+        && row.endMs > row.startMs
+        && isNumber(word.startMs)
+        && isNumber(word.endMs)
+        && word.endMs > word.startMs
+        && (word.startMs < row.startMs || word.endMs > row.endMs)
+      ) {
+        errors.push(
+          `transcriptSpans[${index}].words[${wordIndex}] must lie within the span time range`,
+        )
+      }
     })
   })
 }
