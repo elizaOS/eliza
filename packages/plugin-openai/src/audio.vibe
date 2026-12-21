@@ -44,6 +44,8 @@ const AUDIO_TTS_TIMEOUT_MS = 60000
 const MIN_DETECTION_BUFFER_SIZE = 12
 
 const WAV_HEADER = [0x52, 0x49, 0x46, 0x46] as const
+const RIFX_HEADER = [0x52, 0x49, 0x46, 0x58] as const
+const RF64_HEADER = [0x52, 0x46, 0x36, 0x34] as const
 const WAV_ID = [0x57, 0x41, 0x56, 0x45] as const
 const MP3_ID3 = [0x49, 0x44, 0x33] as const
 const OGG_HEADER = [0x4f, 0x67, 0x67, 0x53] as const
@@ -124,18 +126,42 @@ function matchBytes(buffer: Uint8Array, offset: number, expected: readonly numbe
   return true
 }
 
+function sniffAudioMimeTypeAt(buffer: Uint8Array, offset: number): AudioMimeType | undefined {
+  if (
+    (matchBytes(buffer, offset, WAV_HEADER) || matchBytes(buffer, offset, RIFX_HEADER) || matchBytes(buffer, offset, RF64_HEADER))
+    && matchBytes(buffer, offset + 8, WAV_ID)
+  ) {
+    return "audio/wav"
+  }
+  const first = buffer[offset]
+  const second = buffer[offset + 1]
+  if (first === 0xff && second !== undefined && (second & 0xe0) === 0xe0) return "audio/mpeg"
+  if (matchBytes(buffer, offset, OGG_HEADER)) return "audio/ogg"
+  if (matchBytes(buffer, offset, FLAC_HEADER)) return "audio/flac"
+  if (matchBytes(buffer, offset + 4, FTYP_HEADER)) return "audio/mp4"
+  if (matchBytes(buffer, offset, WEBM_EBML)) return "audio/webm"
+  return undefined
+}
+
+function id3TagEnd(buffer: Uint8Array): number | undefined {
+  if (buffer.length < 10 || !matchBytes(buffer, 0, MP3_ID3)) return undefined
+  if (buffer[3] === 0xff || buffer[4] === 0xff) return undefined
+  const sizeBytes = [buffer[6], buffer[7], buffer[8], buffer[9]]
+  if (sizeBytes.some((byte) => byte === undefined || byte >= 0x80)) return undefined
+  const tagSize = sizeBytes.reduce((total, byte) => total * 128 + (byte ?? 0), 0)
+  const footerSize = ((buffer[5] ?? 0) & 0x10) !== 0 ? 10 : 0
+  return 10 + tagSize + footerSize
+}
+
 export function detectAudioMimeType(buffer: Uint8Array): AudioMimeType {
   if (buffer.length < MIN_DETECTION_BUFFER_SIZE) return "application/octet-stream"
-  if (matchBytes(buffer, 0, WAV_HEADER) && matchBytes(buffer, 8, WAV_ID)) return "audio/wav"
-  const first = buffer[0]
-  const second = buffer[1]
-  if (matchBytes(buffer, 0, MP3_ID3) || (first === 0xff && second !== undefined && (second & 0xe0) === 0xe0)) {
+  const tagEnd = id3TagEnd(buffer)
+  if (tagEnd !== undefined) {
+    if (tagEnd < buffer.length) return sniffAudioMimeTypeAt(buffer, tagEnd) ?? "audio/mpeg"
     return "audio/mpeg"
   }
-  if (matchBytes(buffer, 0, OGG_HEADER)) return "audio/ogg"
-  if (matchBytes(buffer, 0, FLAC_HEADER)) return "audio/flac"
-  if (matchBytes(buffer, 4, FTYP_HEADER)) return "audio/mp4"
-  if (matchBytes(buffer, 0, WEBM_EBML)) return "audio/webm"
+  const sniffed = sniffAudioMimeTypeAt(buffer, 0)
+  if (sniffed !== undefined) return sniffed
   logger.debug("[OpenAI] Could not detect audio format from buffer; using generic binary type")
   return "application/octet-stream"
 }
@@ -199,7 +225,17 @@ effect function resolveUploadMimeType(blob: Blob, declaredType: string) {
     try: () => blob.slice(0, AUDIO_SNIFF_BYTES).arrayBuffer(),
     catch: (cause) => new OpenAiFailure({ reason: "Failed to read audio header bytes.", retryable: false, cause }),
   })
-  const sniffed = detectAudioMimeType(new Uint8Array(slice))
+  const header = new Uint8Array(slice)
+  const tagEnd = id3TagEnd(header)
+  if (tagEnd !== undefined && tagEnd >= header.length && tagEnd < blob.size) {
+    const afterTag = try tryPromise({
+      try: () => blob.slice(tagEnd, tagEnd + AUDIO_SNIFF_BYTES).arrayBuffer(),
+      catch: (cause) => new OpenAiFailure({ reason: "Failed to read audio header bytes.", retryable: false, cause }),
+    })
+    const sniffedAfterTag = detectAudioMimeType(new Uint8Array(afterTag))
+    return sniffedAfterTag === "application/octet-stream" ? "audio/mpeg" : sniffedAfterTag
+  }
+  const sniffed = detectAudioMimeType(header)
   if (sniffed !== "application/octet-stream") return sniffed
   return normalizeAudioMimeType(declaredType)
 }
