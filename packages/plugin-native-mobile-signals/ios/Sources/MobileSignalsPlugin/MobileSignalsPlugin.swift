@@ -1137,38 +1137,52 @@ public class MobileSignalsPlugin: CAPPlugin, CAPBridgedPlugin {
             return nil
         }
 
+        func makeEpisode(_ samples: [HKCategorySample]) -> SleepEpisode {
+            // Union of sample intervals: overlapping samples (multiple
+            // sources/stages covering the same minutes) must not double-count
+            // toward the episode duration.
+            var durationMinutes = 0.0
+            var segmentStart = samples[0].startDate
+            var segmentEnd = samples[0].endDate
+            for sample in samples.dropFirst() {
+                if sample.startDate <= segmentEnd {
+                    segmentEnd = max(segmentEnd, sample.endDate)
+                } else {
+                    durationMinutes += max(0, segmentEnd.timeIntervalSince(segmentStart)) / 60.0
+                    segmentStart = sample.startDate
+                    segmentEnd = sample.endDate
+                }
+            }
+            durationMinutes += max(0, segmentEnd.timeIntervalSince(segmentStart)) / 60.0
+            // Latest stage is the sample that ends last, not the one that
+            // merely starts last (a short late sample can end earlier).
+            let latest = samples.max {
+                ($0.endDate, $0.startDate) < ($1.endDate, $1.startDate)
+            } ?? samples[0]
+            return SleepEpisode(
+                startDate: samples.map(\.startDate).min() ?? samples[0].startDate,
+                endDate: samples.map(\.endDate).max() ?? samples[0].endDate,
+                durationMinutes: durationMinutes,
+                latestStageValue: latest.value
+            )
+        }
+
         let maxStageGap: TimeInterval = 90 * 60
         var episodes: [SleepEpisode] = []
-        var episodeStart = first.startDate
+        var episodeSamples: [HKCategorySample] = [first]
         var episodeEnd = first.endDate
-        var episodeDuration = first.endDate.timeIntervalSince(first.startDate) / 60.0
-        var latestStageValue = first.value
 
         for sample in sleepSamples.dropFirst() {
             if sample.startDate.timeIntervalSince(episodeEnd) <= maxStageGap {
+                episodeSamples.append(sample)
                 episodeEnd = max(episodeEnd, sample.endDate)
-                episodeDuration += sample.endDate.timeIntervalSince(sample.startDate) / 60.0
-                latestStageValue = sample.value
                 continue
             }
-            episodes.append(SleepEpisode(
-                startDate: episodeStart,
-                endDate: episodeEnd,
-                durationMinutes: episodeDuration,
-                latestStageValue: latestStageValue
-            ))
-            episodeStart = sample.startDate
+            episodes.append(makeEpisode(episodeSamples))
+            episodeSamples = [sample]
             episodeEnd = sample.endDate
-            episodeDuration = sample.endDate.timeIntervalSince(sample.startDate) / 60.0
-            latestStageValue = sample.value
         }
-
-        episodes.append(SleepEpisode(
-            startDate: episodeStart,
-            endDate: episodeEnd,
-            durationMinutes: episodeDuration,
-            latestStageValue: latestStageValue
-        ))
+        episodes.append(makeEpisode(episodeSamples))
         return episodes.sorted { left, right in left.endDate < right.endDate }.last
     }
 
