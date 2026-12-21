@@ -1,0 +1,28 @@
+// spec/agent/conversation/replyStream.md, "Progress is display only, and only the newest waiting progress is written"
+import { assert, it } from "@effect/vitest"
+import { readReplyStream } from "../src/client/stream-reader.vibe"
+
+it.effect("a throwing display hook does not drop the reply its stream carries (spec/agent/conversation/replyStream.md, 'Progress is display only, and only the newest waiting progress is written')", () =>
+  effect {
+    const frame = (value: Record<string, unknown>) => `data: ${JSON.stringify(value)}\n\n`
+    const bytes = async function* () {
+      yield new TextEncoder().encode(frame({ type: "token", text: "Hello", provisional: true }))
+      yield new TextEncoder().encode(frame({ type: "reply_ready", fullText: "Hello world", actionResults: [] }))
+      yield new TextEncoder().encode(frame({ type: "done", fullText: "Hello world", agentName: "Eliza", messageId: "m2", userMessageId: "m1", actionResults: [] }))
+    }
+    const seen: string[] = []
+    const outcome = try promise(() => readReplyStream(bytes(), {
+      onPreview: () => { throw new Error("preview render failed") },
+      onReady: (text) => { seen.push(text) },
+    }))
+    assert.strictEqual(outcome.kind, "Done")
+    assert.strictEqual(outcome.kind === "Done" ? outcome.text : undefined, "Hello world")
+    assert.deepStrictEqual(seen, ["Hello world"])
+    const readyThrows = try promise(() => readReplyStream(bytes(), {
+      onReady: () => { throw new Error("ready card render failed") },
+    }))
+    assert.strictEqual(readyThrows.kind, "Done")
+    const plain = try promise(() => readReplyStream(bytes(), {}))
+    assert.strictEqual(plain.kind, "Done")
+    assert.strictEqual(plain.kind === "Done" ? plain.text : undefined, "Hello world")
+  })
