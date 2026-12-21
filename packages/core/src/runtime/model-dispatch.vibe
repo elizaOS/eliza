@@ -2483,7 +2483,7 @@ export effect function recordUseModelTrajectory(core: DispatchCore, args: UseMod
         ...(fields.maxTokens !== undefined ? { maxTokens: fields.maxTokens } : {}),
         purpose: trajCtx.purpose ?? "action",
         actionType: "runtime.useModel",
-        latencyMs: Math.max(0, Math.round(args.elapsedTime)),
+        latencyMs: boundedModelLatencyMs(args.elapsedTime),
         promptTokens: asNumber(usageRecord.promptTokens),
         completionTokens: asNumber(usageRecord.completionTokens),
         cacheReadInputTokens: asNumber(usageRecord.cacheReadInputTokens),
@@ -2571,7 +2571,7 @@ export effect function recordFailedModelTrajectory(core: DispatchCore, args: Fai
         ...(fields.temperature !== undefined ? { temperature: fields.temperature } : {}),
         purpose: trajCtx.purpose ?? "action",
         actionType: "runtime.useModel",
-        latencyMs: Math.max(0, Math.round(args.elapsedTime)),
+        latencyMs: boundedModelLatencyMs(args.elapsedTime),
         ...trajectoryCallTail(trajCtx, args, fields, activeTrace?.id),
       }))
     })
@@ -2797,3 +2797,7 @@ module edge {
 }
 import { RuntimeModelDispatch } from edge
 export { RuntimeModelDispatch }
+
+export function boundedModelLatencyMs(elapsedTime: number | undefined): number {
+  return typeof elapsedTime === "number" && Number.isFinite(elapsedTime) ? Math.max(0, Math.round(elapsedTime)) : 0
+}
