@@ -127,11 +127,12 @@ effect function offerTemplate(templateKey: string) {
   }
 }
 
-effect function seedStarter(templateKey: string) {
+export effect function seedStarter(templateKey: string) {
   const template = starterRoutines[templateKey]
   if (template === undefined) return undefined
-  if (!(try offerTemplate(templateKey))) return undefined
-  return try createRoutine({ idempotencyKey: `template:${templateKey}`, title: template.title, windows: [...template.windows] })
+  const made = try createRoutine({ idempotencyKey: `template:${templateKey}`, title: template.title, windows: [...template.windows] })
+  if (!(try offerTemplate(templateKey)) && !made.created) return undefined
+  return made
 }
 
 export effect function updateRoutine(routineId: string, input: RoutineUpdate) {
