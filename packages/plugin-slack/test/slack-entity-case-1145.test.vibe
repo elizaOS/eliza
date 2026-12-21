@@ -1,0 +1,9 @@
+// spec/slack/index.md, "The agent reads the &, < and > a Slack member typed"
+import { assert, it } from "@effect/vitest"
+import { decodeSlackText } from "../src/text.vibe"
+
+it("a Slack entity counts however its case is written", () => {
+  assert.strictEqual(decodeSlackText("&AMP; &Lt; &GT;"), "& < >")
+  assert.strictEqual(decodeSlackText("&amp; &lt; &gt;"), "& < >")
+  assert.strictEqual(decodeSlackText("&quot; &amp"), "&quot; &amp")
+})
