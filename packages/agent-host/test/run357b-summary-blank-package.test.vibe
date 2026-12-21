@@ -7,5 +7,9 @@ it("No notification from a blank package is summarised", async () => {
   const route = routes.find((entry) => (entry as { maxBodyBytes?: number }).maxBodyBytes === 32768)
   const answer = await route?.handler({ body: { id: "n1", packageName: "   " }, signal: new AbortController().signal } as never)
   assert.deepStrictEqual(answer, { status: 400, body: { error: "invalid_notification_summary_request" } })
+  for (const packageName of ["", "\t\n"]) {
+    const blank = await route?.handler({ body: { id: "n1", packageName }, signal: new AbortController().signal } as never)
+    assert.deepStrictEqual(blank, { status: 400, body: { error: "invalid_notification_summary_request" } })
+  }
   assert.strictEqual(summarised, 0)
 })
