@@ -2,24 +2,28 @@
 export { deviceLibraryClient, deviceLibraryPlugin, permittedPhotosClient, permittedPhotosPlugin, photosClient, photosPlugin, selectedDocumentsClient, selectedDocumentsPlugin } from "@elizaos/os-bridges"
 export type { MediaId, MediaRevision, MediaCursor, TrashConfirmation, EditSessionId, EditOperationId, AlbumId, AlbumRevision, SelectionId, MediaKind, KindAccess, LibraryScopeKind, LibraryFilter, FlagChange, LibraryChange, RowStatus, LibraryAccess, LibraryScope, MediaItem, MediaPage, LibraryPage, Validated, RowOutcome, BatchReport, ChangedItem, Reviewed, HandoffStatus, ShareOpened, SharedMany, KeepOutcome, Thumbnail, LibrarySummary, PreparedTrash, TrashReceipt, TrashSelection, OwnedAlbum, AlbumList, AlbumChange, AlbumWritten, CropRect, PhotoEdit, EditPreview, EditStatus, EditReceipt, VideoEditSession, VideoEdit, DocumentStatus, SelectedDocument, PdfPage, DocumentText, DocumentHandoff, ListOptions, OwnedListOptions, LibraryPageOptions, PermittedPhotosPlugin, PhotosPlugin, DeviceLibraryPlugin, SelectedDocumentsPlugin, PermittedPhotosClient, PhotosClient, DeviceLibraryClient, SelectedDocumentsClient } from "@elizaos/os-bridges"
 export type { MediaFence, MediaOperation } from "../gen/nativeMedia.effect.vibe"
-export {
-  KIND_ACCESS_GRANTED_WORDS,
-  LIBRARY_SCOPE_GRANTED_WORDS,
-  MEDIA_IMAGE_KIND_WORDS,
-  MEDIA_VIDEO_KIND_WORDS,
-  libraryPermits,
-  readMediaWord,
-} from "./access-words.vibe"
 
 import { permittedPhotosClient, photosClient } from "@elizaos/os-bridges"
-import type { BatchReport, ChangedItem, EditReceipt, MediaId, MediaItem, MediaRevision, PermittedPhotosClient, PhotoEdit, PhotosClient, Reviewed } from "@elizaos/os-bridges"
-import { libraryPermits } from "./access-words.vibe"
+import type { BatchReport, ChangedItem, EditReceipt, KindAccess, LibraryAccess, MediaId, MediaItem, MediaKind, MediaRevision, PermittedPhotosClient, PhotoEdit, PhotosClient, Reviewed } from "@elizaos/os-bridges"
 import { mayUseMedia, type MediaFence, type MediaOperation } from "../gen/nativeMedia.effect.vibe"
 
 export error MediaSelectionRefused { operation: MediaOperation; itemId: string }
 
 function validFenceIntegers(fence: MediaFence): boolean {
   return Number.isSafeInteger(fence.providerRevision) && Number.isSafeInteger(fence.accessEpoch)
+}
+
+function kindAccessGranted(access: KindAccess): boolean {
+  return access === "full" || access === "selected" || access === "owned"
+}
+
+function libraryPermits(access: LibraryAccess, kind?: MediaKind): boolean {
+  const scopeGranted =
+    access.scope === "full" || access.scope === "partial" || access.scope === "selected" || access.scope === "owned"
+  if (!scopeGranted) return false
+  if (kind === "image") return kindAccessGranted(access.images)
+  if (kind === "video") return kindAccessGranted(access.videos)
+  return kindAccessGranted(access.images) || kindAccessGranted(access.videos)
 }
 
 effect function requireMediaFence(
