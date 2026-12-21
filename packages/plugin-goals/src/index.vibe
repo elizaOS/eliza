@@ -161,7 +161,7 @@ export const goalsOverviewProvider: Provider = defineProvider(goalsOverviewProvi
   dynamic: true,
   get: async (runtime): Promise<ProviderResult> => {
     const owner = ownerIdOf(runtime)
-    if (!owner) return { text: "", data: { activeGoals: [], archivedGoals: [], total: 0 } }
+    if (!owner) return { text: "", values: { activeGoalCount: 0, archivedGoalCount: 0 }, data: { activeGoals: [], archivedGoals: [], total: 0 } }
     const ownerId = owner
     const directory = await runtimeGoalDirectoryFor(runtime)
     const activeGoals = await runPromise(Effect.orElseSucceed(effect {
@@ -177,7 +177,7 @@ export const goalsOverviewProvider: Provider = defineProvider(goalsOverviewProvi
     if (activeGoals === null || archivedGoals === null) {
       return {
         text: "The owner's goals overview is unavailable because goal storage could not be read.",
-        values: {},
+        values: { activeGoalCount: 0, archivedGoalCount: 0 },
         data: { ownerId, activeGoals: [], archivedGoals: [], total: 0, unavailable: true },
       }
     }
