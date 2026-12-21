@@ -338,6 +338,7 @@ export effect function restoreIn(document: NotesDocument, request: { readonly id
 
 export effect function clearIn(document: NotesDocument, expectedRevision: number | undefined, at: Instant): Change<number>!NotesRefused {
   try requireRevision(document, true, expectedRevision)
+  if (document.notes.length === 0) return { next: undefined, value: 0, mutation: "notes:cleared" }
   return {
     next: { ...document, notes: [], trash: [...document.trash, ...document.notes.map((note) => ({ note: structuredClone(note), deletedAt: at.iso }))] },
     value: document.notes.length,
