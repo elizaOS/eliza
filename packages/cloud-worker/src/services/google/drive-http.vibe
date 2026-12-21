@@ -210,7 +210,7 @@ export effect function driveJson(accessToken: string, method: DriveMethod, path:
     return req
   }, idempotentOrRead)
   if (response.status === 204) return null
-  const limit = response.status >= 200 && response.status < 300 ? (options.maxBytes ?? defaultJsonMaxBytes) : defaultErrorMaxBytes
+  const limit = response.status >= 200 && response.status < 300 ? (boundedDriveMaxBytes(options.maxBytes)) : defaultErrorMaxBytes
   const text = boundedText(response, limit) catch effect (failure) => {
     if (failure instanceof ProviderBodyTooLarge) throw refused("ContentTooLarge")
     throw refused("ProviderUnavailable")
@@ -243,7 +243,7 @@ export effect function driveBinary(accessToken: string, path: string, options: {
     return req
   }, true)
   if (response.status === 200 || response.status === 206) {
-    const bytes = boundedBytes(response, options.maxBytes) catch effect (failure) => {
+    const bytes = boundedBytes(response, boundedDriveMaxBytes(options.maxBytes)) catch effect (failure) => {
       if (failure instanceof ProviderBodyTooLarge) throw refused("ContentTooLarge")
       throw refused("ProviderUnavailable")
     }
@@ -273,7 +273,7 @@ export effect function driveFetchTrustedBytes(targetUrl: string, options: { read
     response = try executeWithRetry(() => HttpClientRequest.get(next.url.href), true, "DownloadFollowUp")
   }
   if (response.status >= 200 && response.status < 300) {
-    const bytes = boundedBytes(response, options.maxBytes) catch effect (failure) => {
+    const bytes = boundedBytes(response, boundedDriveMaxBytes(options.maxBytes)) catch effect (failure) => {
       if (failure instanceof ProviderBodyTooLarge) throw refused("ContentTooLarge")
       throw refused("ProviderUnavailable")
     }
@@ -386,4 +386,8 @@ export effect function driveResumablePut(accessToken: string, sessionUri: string
   const errorText = boundedText(response, defaultErrorMaxBytes) catch () => ""
   const now = try Clock.currentTimeMillis
   throw mapGoogleError(response.status, parseJsonSafe(errorText), response.headers["retry-after"], now)
+}
+
+export function boundedDriveMaxBytes(maxBytes: number | undefined): number {
+  return typeof maxBytes === "number" && Number.isFinite(maxBytes) ? maxBytes : defaultJsonMaxBytes
 }
