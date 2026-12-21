@@ -24,6 +24,10 @@ interface HistoryPage {
   readonly seen: Set<string>
 }
 
+export function boundedLastMessageDate(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
+}
+
 export effect function telegramDayHistory(pages: DayPages, window: DayWindow): (DayHistory | undefined)!! {
   const deadline = (try Clock.currentTimeMillis) + dayReadBudgetMs
   const chats = new Map<string, TelegramChat>()
@@ -66,7 +70,7 @@ export effect function telegramDayHistory(pages: DayPages, window: DayWindow): (
   if (!sawDialogs) return undefined
 
   const historyPages: HistoryPage[] = [...chats.values()]
-    .sort((left, right) => (right.lastMessage?.date ?? 0) - (left.lastMessage?.date ?? 0))
+    .sort((left, right) => boundedLastMessageDate(right.lastMessage?.date) - boundedLastMessageDate(left.lastMessage?.date))
     .map((chat) => ({ chat, cursor: "", seen: new Set() }))
   const messages = new Map<string, DayHistory["messages"][number]>()
   let next = 0
