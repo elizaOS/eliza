@@ -220,17 +220,25 @@ function supportedVideoPage(url: URL): boolean {
   return ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.vimeo.com", "vimeo.com"].includes(url.hostname)
 }
 
-function directAudio(raw: unknown): URL | undefined {
+export function directAudio(raw: unknown): URL | undefined {
   const offered = Schema.decodeUnknownOption(OfferedFormats)(raw)
   if (Option.isNone(offered)) return undefined
-  for (const candidate of offered.value.formats.toReversed()) {
+  const eligible: { url: URL; rank: number; index: number }[] = []
+  offered.value.formats.forEach((candidate, index) => {
     const format = Schema.decodeUnknownOption(AudioFormat)(candidate)
-    if (Option.isSome(format) && format.value.acodec !== "none" && format.value.acodec !== "") {
-      const url = approvedVideoSource(format.value.url)
-      if (url !== undefined) return url
-    }
-  }
-  return undefined
+    if (Option.isNone(format) || format.value.acodec === "none" || format.value.acodec === "") return
+    const url = approvedVideoSource(format.value.url)
+    if (url === undefined) return
+    const language = candidate && typeof candidate === "object" ? (candidate as { language?: unknown }).language : undefined
+    const rank = typeof language === "string" && /^en(?:-|$)/i.test(language.trim())
+      ? 0
+      : typeof language === "string" && language.trim() !== ""
+        ? 2
+        : 1
+    eligible.push({ url, rank, index })
+  })
+  eligible.sort((a, b) => a.rank - b.rank || b.index - a.index)
+  return eligible[0]?.url
 }
 
 effect function inspectVideoPage(url: URL) {
