@@ -128,7 +128,7 @@ effect function covered(ticket: number): Ev!!(MapsScreenHost | Screen.Machine | 
     store.covered(ticket, found)
     if (!found.available) return { type: "answerCoverage", ticket, ok: true, covered: false, google: false, offer: noOffer }
     if (found.capabilities.map && found.tiles !== undefined) {
-      const z = Math.max(0, found.tiles.minZoom)
+      const z = boundedMapsMinZoom(found.tiles.minZoom)
       const probe = effect {
         const tile = try tryPromise({ try: (signal) => cloud.mapsTile({ z, x: 0, y: 0 }, { signal }), catch: (cause) => new MapsUnanswered({ cause }) })
         return { ok: true as const, bytes: tile.bytes }
@@ -841,4 +841,8 @@ export effect function openedFromChat(card: PlaceRef): boolean!!(MapsScreenHost 
   const belongs = needsCoverage ? whileCovered(ready.value) : undefined
   const event = { type: "openFromChat", place: store.numberOf(spot) } satisfies Ev
   return try (screen.send(event, belongs) |> Effect.as(%, true) |> Effect.orElseSucceed(%, () => false))
+}
+
+export function boundedMapsMinZoom(minZoom: number | undefined): number {
+  return typeof minZoom === "number" && Number.isFinite(minZoom) ? Math.max(0, minZoom) : 0
 }

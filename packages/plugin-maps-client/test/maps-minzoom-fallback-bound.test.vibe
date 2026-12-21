@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMapsMinZoom } from "../src/screen/jobs.vibe"
+
+it("NaN tile min zoom falls back to zero", () => {
+  assert.strictEqual(boundedMapsMinZoom(Number.NaN), 0)
+  assert.strictEqual(boundedMapsMinZoom(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedMapsMinZoom(undefined), 0)
+  assert.strictEqual(boundedMapsMinZoom(-3), 0)
+  assert.strictEqual(boundedMapsMinZoom(12), 12)
+})
