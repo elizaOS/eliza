@@ -10,6 +10,7 @@ import {
 } from "./document.vibe"
 import { followTask, patchItem, reconcile, snoozeFollowing, type Book, type Followed } from "./follow.vibe"
 import { newId, type RemindersUnavailable } from "./store.vibe"
+import { readReminderIdentifierWord } from "./identifier-words.vibe"
 
 export type Params = Readonly<Record<string, unknown>>
 
@@ -123,18 +124,23 @@ export function subtasksOf(value: unknown): ReminderSubtask[] | undefined {
     if (typeof entry !== "object" || entry === null) return []
     const row = paramsOf(entry)
     const title = text(row, "title")
-    return title === undefined ? [] : [{ id: text(row, "id") ?? newId("sub"), title, done: flag(row, "done") ?? false }]
+    return title === undefined ? [] : [{ id: readReminderIdentifierWord(text(row, "id")) ?? newId("sub"), title, done: flag(row, "done") ?? false }]
   })
 }
 
 function listNamed(snapshot: RemindersSnapshot, name: string | undefined): ReminderList | undefined {
-  const wanted = name?.toLowerCase()
-  return wanted === undefined ? undefined : snapshot.lists.find((list) => list.id.toLowerCase() === wanted || list.name.toLowerCase() === wanted)
+  if (name === undefined) return undefined
+  const wantedId = readReminderIdentifierWord(name)?.toLowerCase()
+  const wantedName = name.toLowerCase()
+  return snapshot.lists.find((list) => (wantedId !== undefined && list.id.toLowerCase() === wantedId) || list.name.toLowerCase() === wantedName)
 }
 
 function reminderNamed(snapshot: RemindersSnapshot, target: ReminderTarget): ReminderItem | undefined {
-  const id = givenText(target.id)
-  if (id !== undefined) return snapshot.items.find((item) => item.id === id)
+  const given = givenText(target.id)
+  if (given !== undefined) {
+    const id = readReminderIdentifierWord(given)
+    return id === undefined ? undefined : snapshot.items.find((item) => item.id === id)
+  }
   const title = givenText(target.title)?.toLowerCase()
   if (title === undefined) return undefined
   return snapshot.items.find((item) => item.title.toLowerCase() === title) ?? snapshot.items.find((item) => item.title.toLowerCase().includes(title))
@@ -381,7 +387,9 @@ export effect function deleteReminderList<R>(book: Book, asked: { readonly listN
   return removed === undefined ? refused("Cannot delete that reminder list.") : changedList(`Deleted list "${removed.name}".`, { op: "delete_list", list: removed }, removed, receipt)
 }
 
-export effect function deleteListFollowing(book: Book, listId: string, removal: "reassign" | "cascade"): { readonly removed: ReminderList | undefined; readonly followed: boolean }!RemindersUnavailable {
+export effect function deleteListFollowing(book: Book, rawListId: string, removal: "reassign" | "cascade"): { readonly removed: ReminderList | undefined; readonly followed: boolean }!RemindersUnavailable {
+  const listId = readReminderIdentifierWord(rawListId)
+  if (listId === undefined) return { removed: undefined, followed: true }
   if (removal === "cascade" && listId !== defaultListId) {
     const dismissed: ReminderItem[] = []
     for (const item of (try book.store.read()).items.filter((entry) => entry.listId === listId)) {

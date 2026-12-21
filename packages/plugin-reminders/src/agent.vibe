@@ -11,6 +11,7 @@ import {
   hasRequiredDueDate, paramsOf, rawText, renameReminderList, serially, subtasksOf, text, type Params,
 } from "./manage.vibe"
 import { newId, remindersStore, RemindersUnavailable, type RemindersStoreOptions } from "./store.vibe"
+import { readReminderIdentifierWord } from "./identifier-words.vibe"
 
 export const remindersModuleName = "@elizaos/plugin-reminders"
 
@@ -91,7 +92,7 @@ export function remindersProvider(book: Book): Provider {
       const flagged = open.filter((item) => item.flagged)
       const later = open.filter((item) => !late.includes(item) && !dueToday.includes(item))
       const rows = (heading: string, items: readonly ReminderItem[]) => items.length === 0 ? [] : [heading, ...items.slice(0, 8).map((item) => `- [${item.id}] ${item.title}${dueSummary(item, now, zone)}`)]
-      const selectedId = text(paramsOf(paramsOf(readTurnContext(message)?.observation).selectedObject), "id")
+      const selectedId = readReminderIdentifierWord(text(paramsOf(paramsOf(readTurnContext(message)?.observation).selectedObject), "id"))
       const selected = snapshot.items.find((item) => item.id === selectedId)
       return {
         text: [
@@ -222,7 +223,7 @@ effect function snoozeRoute(book: Book, runtime: IAgentRuntime | undefined, id: 
 
 effect function restoreRoute(book: Book, id: string, body: Params): Answer!RemindersUnavailable {
   const given = paramsOf(body.item)
-  if (given.id !== undefined && (typeof given.id !== "string" || given.id.trim() !== id)) return invalid("invalid_reminder_item")
+  if (given.id !== undefined && (typeof given.id !== "string" || readReminderIdentifierWord(given.id.trim()) !== id)) return invalid("invalid_reminder_item")
   const fallback = body.item === undefined ? undefined : decodeReminderItem({ ...given, id })
   const prior = (try book.store.stashed(id)) ?? (fallback !== undefined && Option.isSome(fallback) ? fallback.value : undefined)
   if (prior === undefined) return missing("reminder_not_found")
@@ -231,7 +232,7 @@ effect function restoreRoute(book: Book, id: string, body: Params): Answer!Remin
   return try taskAnswer(book, try followTask(book, before, restored))
 }
 
-const idOf = (input: RouteInput) => input.parameters.get("id") ?? ""
+const idOf = (input: RouteInput) => readReminderIdentifierWord(input.parameters.get("id")) ?? ""
 const bodyOf = (input: RouteInput): Params => paramsOf(input.body)
 
 export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute[] {
@@ -246,7 +247,9 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
       const body = bodyOf(input)
       const name = text(body, "name")
       if (name === undefined) return invalid("invalid_list_name")
-      const id = text(body, "id") ?? newId("list")
+      const givenListId = text(body, "id")
+      const id = givenListId === undefined ? newId("list") : readReminderIdentifierWord(givenListId)
+      if (id === undefined) return invalid("invalid_list_id")
       const list = try book.store.change((document, now) => {
         if (document.lists.some((entry) => entry.id === id)) return { next: undefined, value: undefined }
         return createList(document, now, { id, name, color: listColorOf(body.color), icon: listIconOf(body.icon) })
@@ -268,7 +271,9 @@ export function remindersRoutes(book: Book, runtime?: IAgentRuntime): LocalRoute
       const body = bodyOf(input)
       const title = text(body, "title")
       if (title === undefined) return invalid("invalid_reminder_title")
-      const id = text(body, "id") ?? newId("rem")
+      const givenItemId = text(body, "id")
+      const id = givenItemId === undefined ? newId("rem") : readReminderIdentifierWord(givenItemId)
+      if (id === undefined) return invalid("invalid_reminder_id")
       const dueMinute = dueMinuteOf(body)
       const recurrence = recurrenceOf(body.recurrence)
       const claimed = try book.store.change<{ readonly item: ReminderItem; readonly created: boolean } | undefined>((document, at) => {

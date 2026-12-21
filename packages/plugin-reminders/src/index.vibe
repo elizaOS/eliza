@@ -1,22 +1,29 @@
 // spec/reminders/index.md, "Story: Preserve a reminder and its escalation policy"; spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"
 import { escalationDue, mayImportReminder, validReminderDelivery, type ReminderDelivery } from "../gen/reminders.effect.vibe"
 import { ReminderRecords, ReminderRecordsUnavailable, reminderRecordsStore } from "./store.vibe"
+import { readReminderIdentifierWord } from "./identifier-words.vibe"
 
 export { ReminderRecords, ReminderRecordsUnavailable, reminderRecordsStore }
 
 export effect function importReminder(ownerId: string, row: ReminderDelivery) {
+  const owner = readReminderIdentifierWord(ownerId)
+  const rowOwner = readReminderIdentifierWord(row.ownerId)
+  const reminderId = readReminderIdentifierWord(row.reminderId)
+  if (owner === undefined || rowOwner === undefined || reminderId === undefined) return false
+  const clean = { ...row, ownerId: rowOwner, reminderId }
   const records = try ReminderRecords
-  const ids = try records.idsForOwner(ownerId)
-  if (!mayImportReminder(row, ownerId, [...new Set(ids)])) return false
-  return try records.insertMissing(row)
+  const ids = try records.idsForOwner(owner)
+  if (!mayImportReminder(clean, owner, [...new Set(ids)])) return false
+  return try records.insertMissing(clean)
 }
 
 export effect function overdueReminders(ownerId: string) {
-  if (ownerId === "") return []
+  const owner = readReminderIdentifierWord(ownerId)
+  if (owner === undefined) return []
   const at = try Clock.currentTimeMillis
   const records = try ReminderRecords
-  const pending = try records.pendingForOwner(ownerId)
-  return pending.filter((row) => row.ownerId === ownerId && validReminderDelivery(row) && escalationDue(row, at))
+  const pending = try records.pendingForOwner(owner)
+  return pending.filter((row) => readReminderIdentifierWord(row.ownerId) === owner && validReminderDelivery(row) && escalationDue(row, at))
 }
 
 export { remindersAction, remindersModule, remindersModuleName, remindersModuleWith, remindersPlugin, remindersProvider, remindersRoutes, RemindersUnavailable, type RemindersOptions } from "./agent.vibe"

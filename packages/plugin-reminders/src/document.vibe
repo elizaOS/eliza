@@ -4,6 +4,7 @@ import { nextOccurrence, validDate, type CivilDate, type Repeat } from "../gen/r
 import type {
   ReminderItem, ReminderList, ReminderListColor, ReminderListIcon, ReminderPriority, ReminderRecurrence, ReminderSubtask, RemindersSnapshot,
 } from "@elizaos/plugin-reminders-client"
+import { readReminderIdentifierWord } from "./identifier-words.vibe"
 
 module edge {
   /** @throws {never} */
@@ -171,7 +172,15 @@ function defaultList(now: number): ReminderList {
 }
 
 export function withDefaultList(lists: readonly ReminderList[], now: number): ReminderList[] {
-  const all = lists.some((list) => list.id === defaultListId) ? [...lists] : [defaultList(now), ...lists]
+  const seen = new Set<string>()
+  const folded = lists.flatMap((list) => {
+    const id = readReminderIdentifierWord(list.id)
+    if (id === undefined) return [list]
+    if (seen.has(id)) return []
+    seen.add(id)
+    return [{ ...list, id }]
+  })
+  const all = folded.some((list) => list.id === defaultListId) ? folded : [defaultList(now), ...folded]
   return all.map((list, order) => ({ ...list, isDefault: list.id === defaultListId, order }))
 }
 
@@ -180,7 +189,9 @@ export function emptyReminders(now: number): RemindersSnapshot {
 }
 
 function tombstoned(ids: readonly string[] | undefined, id: string): string[] {
-  return [...(ids ?? []).filter((entry) => entry !== id), id].slice(-tombstoneLimit)
+  const clean = readReminderIdentifierWord(id)
+  if (clean === undefined) return [...(ids ?? [])]
+  return [...(ids ?? []).filter((entry) => readReminderIdentifierWord(entry) !== clean), clean].slice(-tombstoneLimit)
 }
 
 function saved(document: RemindersSnapshot, now: number, change: Partial<RemindersSnapshot>): RemindersSnapshot {
@@ -203,7 +214,7 @@ export interface NewList {
 
 export function createList(document: RemindersSnapshot, now: number, input: NewList): Changed<ReminderList> {
   const list: ReminderList = {
-    id: input.id, name: capped(input.name.trim(), 80), color: input.color ?? "accent", icon: input.icon ?? "list",
+    id: readReminderIdentifierWord(input.id) ?? input.id, name: capped(input.name.trim(), 80), color: input.color ?? "accent", icon: input.icon ?? "list",
     isDefault: false, order: document.lists.length, createdAtMs: now, updatedAtMs: now,
   }
   const lists = withDefaultList([...document.lists.filter((entry) => entry.id !== list.id), list], now)
@@ -212,7 +223,9 @@ export function createList(document: RemindersSnapshot, now: number, input: NewL
 
 export type ListPatch = Partial<Pick<ReminderList, "name" | "color" | "icon">>
 
-export function updateList(document: RemindersSnapshot, now: number, id: string, patch: ListPatch): Changed<ReminderList | undefined> {
+export function updateList(document: RemindersSnapshot, now: number, rawId: string, patch: ListPatch): Changed<ReminderList | undefined> {
+  const id = readReminderIdentifierWord(rawId)
+  if (id === undefined) return unchanged(undefined)
   const existing = document.lists.find((entry) => entry.id === id)
   if (existing === undefined) return unchanged(undefined)
   const updated: ReminderList = {
@@ -225,7 +238,9 @@ export function updateList(document: RemindersSnapshot, now: number, id: string,
   return { next: saved(document, now, { lists: document.lists.map((entry) => entry.id === id ? updated : entry) }), value: updated }
 }
 
-export function deleteList(document: RemindersSnapshot, now: number, id: string, removal: ListRemoval): Changed<ReminderList | undefined> {
+export function deleteList(document: RemindersSnapshot, now: number, rawId: string, removal: ListRemoval): Changed<ReminderList | undefined> {
+  const id = readReminderIdentifierWord(rawId)
+  if (id === undefined) return unchanged(undefined)
   const existing = document.lists.find((entry) => entry.id === id)
   if (!mayDeleteList(id, existing !== undefined) || existing === undefined) return unchanged(undefined)
   const leaving = document.items.filter((item) => !itemKept(item.listId, id, removal))
@@ -252,17 +267,18 @@ export interface NewItem {
 }
 
 function knownList(document: RemindersSnapshot, listId: string | undefined): string | undefined {
-  return document.lists.find((list) => list.id === listId?.trim())?.id
+  const clean = listId === undefined ? undefined : readReminderIdentifierWord(listId.trim())
+  return clean === undefined ? undefined : document.lists.find((list) => list.id === clean)?.id
 }
 
 function subtasksOf(subtasks: readonly ReminderSubtask[]): ReminderSubtask[] {
-  return subtasks.map((sub, index) => ({ id: sub.id.trim() || `sub-${index + 1}`, title: sub.title.trim(), done: sub.done }))
+  return subtasks.map((sub, index) => ({ id: readReminderIdentifierWord(sub.id.trim()) ?? `sub-${index + 1}`, title: sub.title.trim(), done: sub.done }))
 }
 
 export function createItem(document: RemindersSnapshot, now: number, input: NewItem): Changed<ReminderItem> {
   const dueDate = input.dueDate != null && parseCivilDate(input.dueDate) !== undefined ? input.dueDate.trim() : null
   const item: ReminderItem = {
-    id: input.id,
+    id: readReminderIdentifierWord(input.id) ?? input.id,
     listId: knownList(document, input.listId) ?? defaultListId,
     title: capped(input.title.trim(), 240),
     notes: capped((input.notes ?? "").trim(), 2000),
@@ -306,13 +322,15 @@ function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch:
     completedAtMs: kept("completedAtMs", existing.completedAtMs),
     snoozedUntilMs: kept("snoozedUntilMs", existing.snoozedUntilMs),
     notifiedAtMs: kept("notifiedAtMs", existing.notifiedAtMs),
-    agentTaskId: kept("agentTaskId", existing.agentTaskId),
+    agentTaskId: patch.agentTaskId === undefined || patch.agentTaskId === null ? kept("agentTaskId", existing.agentTaskId) : readReminderIdentifierWord(patch.agentTaskId) ?? existing.agentTaskId,
     revision: existing.revision + 1,
     updatedAtMs: now,
   }
 }
 
-export function updateItem(document: RemindersSnapshot, now: number, id: string, patch: ItemPatch): Changed<ReminderItem | undefined> {
+export function updateItem(document: RemindersSnapshot, now: number, rawId: string, patch: ItemPatch): Changed<ReminderItem | undefined> {
+  const id = readReminderIdentifierWord(rawId)
+  if (id === undefined) return unchanged(undefined)
   const existing = document.items.find((entry) => entry.id === id)
   if (existing === undefined) return unchanged(undefined)
   const updated = patchedItem(document, existing, patch, now)
@@ -327,7 +345,9 @@ export interface Completed {
   readonly nextItem: ReminderItem | null
 }
 
-export function completeItem(document: RemindersSnapshot, now: number, id: string, timeZone: string): Changed<Completed | undefined> {
+export function completeItem(document: RemindersSnapshot, now: number, rawId: string, timeZone: string): Changed<Completed | undefined> {
+  const id = readReminderIdentifierWord(rawId)
+  if (id === undefined) return unchanged(undefined)
   const existing = document.items.find((entry) => entry.id === id)
   if (existing === undefined) return unchanged(undefined)
   const repeats = existing.recurrence !== "none" && existing.dueDate !== null
@@ -358,7 +378,9 @@ export function completeItem(document: RemindersSnapshot, now: number, id: strin
   }
 }
 
-export function deleteItem(document: RemindersSnapshot, now: number, id: string): Changed<ReminderItem | undefined> {
+export function deleteItem(document: RemindersSnapshot, now: number, rawId: string): Changed<ReminderItem | undefined> {
+  const id = readReminderIdentifierWord(rawId)
+  if (id === undefined) return unchanged(undefined)
   const existing = document.items.find((entry) => entry.id === id)
   if (existing === undefined) return unchanged(undefined)
   const deletedAgentTaskIds = existing.agentTaskId === null ? document.deletedAgentTaskIds ?? [] : tombstoned(document.deletedAgentTaskIds, existing.agentTaskId)
@@ -366,9 +388,10 @@ export function deleteItem(document: RemindersSnapshot, now: number, id: string)
 }
 
 export function restoreItem(document: RemindersSnapshot, now: number, prior: ReminderItem): Changed<ReminderItem> {
-  const current = document.items.find((entry) => entry.id === prior.id)
+  const priorId = readReminderIdentifierWord(prior.id) ?? prior.id
+  const current = document.items.find((entry) => entry.id === priorId)
   const restored: ReminderItem = {
-    ...prior, listId: knownList(document, prior.listId) ?? defaultListId, agentTaskId: current?.agentTaskId ?? null,
+    ...prior, id: priorId, listId: knownList(document, prior.listId) ?? defaultListId, agentTaskId: current?.agentTaskId ?? null,
     revision: Math.max(prior.revision, current?.revision ?? 0) + 1, updatedAtMs: now,
   }
   const items = current === undefined ? [...document.items, restored] : document.items.map((entry) => entry === current ? restored : entry)
@@ -431,7 +454,7 @@ function repeats(item: ReminderItem): boolean {
 }
 
 export function reconcileAgentTasks(document: RemindersSnapshot, now: number, tasks: readonly AgentTaskRow[], timeZone: string): Changed<readonly string[]> {
-  const tombstones = new Set(document.deletedAgentTaskIds ?? [])
+  const tombstones = new Set((document.deletedAgentTaskIds ?? []).flatMap((entry) => { const clean = readReminderIdentifierWord(entry); return clean === undefined ? [] : [clean] }))
   let current = document
   let changed = false
   const advanced: string[] = []
@@ -442,8 +465,11 @@ export function reconcileAgentTasks(document: RemindersSnapshot, now: number, ta
     }
     return step.value
   }
-  for (const task of tasks) {
-    if (task.kind !== reminderTaskKind) continue
+  for (const rawTask of tasks) {
+    if (rawTask.kind !== reminderTaskKind) continue
+    const taskId = readReminderIdentifierWord(rawTask.taskId)
+    if (taskId === undefined) continue
+    const task = { ...rawTask, taskId }
     const kept = current.items.find((item) => item.agentTaskId === task.taskId)
     const dueMs = onceDue(task)
     const completed = task.status === "Completed"
