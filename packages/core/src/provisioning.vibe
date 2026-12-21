@@ -9,6 +9,7 @@ import { ChannelType } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { isExactTrueEnvFlag } from "./utils/env.vibe"
 import { rawEnv } from "./utils/environment.vibe"
+import { defineOwnValue, isObjectRecord } from "./utils/type-guards.vibe"
 
 const logger = createLogger({ namespace: "provisioning", level: "info" })
 
@@ -53,16 +54,16 @@ export effect function runPluginMigrations(runtime: IAgentRuntime) {
   }
 
   const pluginsWithSchemas = runtime.plugins.flatMap((p) => {
-    if (!p.schema) return []
+    if (!isObjectRecord(p.schema)) return []
     const normalizedSchema: Record<string, JsonValue> = {}
     for (const [key, value] of Object.entries(p.schema)) {
       if (
         typeof value === "string"
-        || typeof value === "number"
+        || (typeof value === "number" && Number.isFinite(value))
         || typeof value === "boolean"
         || typeof value === "object"
       ) {
-        normalizedSchema[key] = value as JsonValue
+        defineOwnValue(normalizedSchema, key, value as JsonValue)
       }
     }
     return [{ name: p.name, schema: normalizedSchema }]
@@ -102,6 +103,13 @@ effect function ensureAgentInfrastructure(runtime: IAgentRuntime) {
   if (!hasAgentProvisioningRuntime(runtime)) {
     throw new ProvisioningUnsupported({ message: "Runtime does not support agent provisioning" })
   }
+  if (!adapter) {
+    throw new ProvisioningUnsupported({ message: "Database adapter not found for agent provisioning" })
+  }
+
+  const agentName = typeof character.name === "string" && character.name.trim().length > 0
+    ? character.name
+    : "Agent"
 
   const existingAgent = try foreign(() => runtime.ensureAgentExists({ ...character, id: agentId } as Partial<Agent>))
   if (!existingAgent) {
@@ -113,7 +121,7 @@ effect function ensureAgentInfrastructure(runtime: IAgentRuntime) {
     try foreign(() => adapter.createEntities([
       {
         id: agentId,
-        names: [character.name ?? "Agent"],
+        names: [agentName],
         metadata: {},
         agentId: existingAgent.id ?? agentId,
       },
@@ -125,11 +133,11 @@ effect function ensureAgentInfrastructure(runtime: IAgentRuntime) {
   }
 
   const rooms = try foreign(() => adapter.getRoomsByIds([agentId]))
-  if (rooms.length === 0) {
+  if (!rooms[0]) {
     try foreign(() => adapter.createRooms([
       {
         id: agentId,
-        name: character.name ?? "Agent",
+        name: agentName,
         source: "elizaos",
         type: ChannelType.SELF,
         channelId: agentId,
@@ -160,7 +168,19 @@ effect function ensureEmbeddingDimension(runtime: IAgentRuntime) {
   }
 
   const configured = runtime.getSetting("EMBEDDING_DIMENSIONS")
-  const raw = typeof configured === "number" ? String(configured) : typeof configured === "string" ? configured.trim() : ""
+  if (configured === undefined || configured === null) {
+    logger.debug(
+      { src: "provisioning", agentId: runtime.agentId },
+      "EMBEDDING_DIMENSIONS not set, skipping (set it in character settings to avoid LLM detection)",
+    )
+    return
+  }
+  if (typeof configured !== "number" && typeof configured !== "string") {
+    throw new InvalidEmbeddingDimensions({
+      message: `EMBEDDING_DIMENSIONS must be a positive integer, got "${String(configured)}"`,
+    })
+  }
+  const raw = typeof configured === "number" ? String(configured) : configured.trim()
   if (raw === "") {
     logger.debug(
       { src: "provisioning", agentId: runtime.agentId },
@@ -171,6 +191,13 @@ effect function ensureEmbeddingDimension(runtime: IAgentRuntime) {
   const dimension = /^\+?\d+$/.test(raw) ? Number(raw) : NaN
   if (!Number.isSafeInteger(dimension) || dimension <= 0) {
     throw new InvalidEmbeddingDimensions({ message: `EMBEDDING_DIMENSIONS must be a positive integer, got "${raw}"` })
+  }
+  if (!adapter) {
+    logger.warn(
+      { src: "provisioning", agentId: runtime.agentId },
+      "Database adapter not found, skipping embedding dimension",
+    )
+    return
   }
 
   try foreign(() => adapter.ensureEmbeddingDimension(dimension))
@@ -213,45 +240,39 @@ effect function mergeDbSettings(
     ...character.settings,
   }
 
-  const dbSecrets = existingAgent.secrets && typeof existingAgent.secrets === "object"
-    ? existingAgent.secrets
-    : {}
-  const dbSettingsSecrets = existingAgent.settings.secrets
-      && typeof existingAgent.settings.secrets === "object"
-    ? existingAgent.settings.secrets
-    : {}
-  const characterSecrets = character.secrets && typeof character.secrets === "object"
-    ? character.secrets
-    : {}
-  const characterSettingsSecrets = character.settings?.secrets
-      && typeof character.settings.secrets === "object"
-    ? character.settings.secrets
-    : {}
-  const mergedSecrets = {
-    ...dbSecrets,
-    ...dbSettingsSecrets,
-    ...characterSecrets,
-    ...characterSettingsSecrets,
+  const dbSecrets = isObjectRecord(existingAgent.secrets) ? existingAgent.secrets : {}
+  const dbSettingsSecrets = isObjectRecord(existingAgent.settings.secrets) ? existingAgent.settings.secrets : {}
+  const characterSecrets = isObjectRecord(character.secrets) ? character.secrets : {}
+  const characterSettingsSecrets = isObjectRecord(character.settings?.secrets) ? character.settings.secrets : {}
+  const mergedSecrets: Record<string, unknown> = {}
+  for (const source of [dbSecrets, dbSettingsSecrets, characterSecrets, characterSettingsSecrets]) {
+    for (const [key, value] of Object.entries(source)) {
+      defineOwnValue(mergedSecrets, key, value)
+    }
   }
 
+  let filteredSecrets: Record<string, string> | undefined
   if (Object.keys(mergedSecrets).length > 0) {
     const filtered: Record<string, string> = {}
     for (const [key, value] of Object.entries(mergedSecrets)) {
       if (value !== null && value !== undefined) {
-        filtered[key] = String(value)
+        defineOwnValue(filtered, key, String(value))
       }
     }
     if (Object.keys(filtered).length > 0) {
+      filteredSecrets = filtered
       mergedSettings.secrets = filtered
+    } else {
+      delete mergedSettings.secrets
     }
   }
 
   return {
     ...character,
     settings: mergedSettings,
-    secrets: Object.keys(mergedSecrets).length > 0
-      ? (mergedSettings.secrets as Record<string, string>)
-      : character.secrets,
+    secrets: filteredSecrets ?? (isObjectRecord(character.secrets) && Object.keys(mergedSecrets).length === 0
+      ? character.secrets
+      : undefined),
   }
 }
 

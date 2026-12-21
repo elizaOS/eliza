@@ -1,0 +1,186 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import { foreign } from "../src/edge.vibe"
+import {
+  ensureAgentInfrastructurePromise,
+  ensureEmbeddingDimensionPromise,
+  mergeDbSettingsPromise,
+  runPluginMigrations,
+} from "../src/provisioning.vibe"
+import type { Character } from "../src/types/agent.vibe"
+import type { IDatabaseAdapter } from "../src/types/database.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+module node {
+  import type { Agent, Character } from "../src/types/agent.vibe"
+  import type { IDatabaseAdapter } from "../src/types/database.vibe"
+  import type { UUID } from "../src/types/primitives.vibe"
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+  /** @throws {never} */
+  export function makeSchemaRuntime() {
+    const received: Array<{ name: string; schema: Record<string, unknown> }> = []
+    const protoSchema = Object.defineProperty(
+      { ok: "v", badNan: Number.NaN, badInf: Number.POSITIVE_INFINITY },
+      "__proto__",
+      { value: "safe-proto", enumerable: true, configurable: true, writable: true },
+    )
+    const runtime = {
+      agentId: "00000000-0000-0000-0000-000000000001" as UUID,
+      character: { name: "   " } as Character,
+      logger: { warn: () => {}, debug: () => {}, info: () => {}, error: () => {} },
+      plugins: [
+        { name: "arr-plugin", schema: ["not-a-record"] as unknown as Record<string, unknown> },
+        { name: "str-plugin", schema: "bad-schema" as unknown as Record<string, unknown> },
+        { name: "good-plugin", schema: protoSchema },
+      ],
+      adapter: {
+        runPluginMigrations: async (plugins: Array<{ name: string; schema: Record<string, unknown> }>) => {
+          received.push(...plugins)
+        },
+      } as unknown as IDatabaseAdapter,
+    } as unknown as IAgentRuntime
+    return { runtime, received }
+  }
+
+  /** @throws {never} */
+  export function makeInfraRuntime(opts: { withAdapter: boolean }) {
+    const createdEntities: unknown[] = []
+    const createdRooms: unknown[] = []
+    const runtime = {
+      agentId: "00000000-0000-0000-0000-000000000002" as UUID,
+      character: { name: "   " } as Character,
+      logger: { warn: () => {}, debug: () => {}, info: () => {}, error: () => {} },
+      ensureAgentExists: async (agent: Partial<Agent>) => ({ id: agent.id } as Agent),
+      adapter: opts.withAdapter
+        ? ({
+          getEntitiesByIds: async () => (createdEntities.length > 0 ? [{ id: "00000000-0000-0000-0000-000000000002" }] : []),
+          createEntities: async (items: unknown[]) => {
+            createdEntities.push(...items)
+            return true
+          },
+          getRoomsByIds: async () => [null],
+          createRooms: async (rooms: unknown[]) => {
+            createdRooms.push(...rooms)
+            return ["00000000-0000-0000-0000-000000000002"]
+          },
+          getParticipantsForRooms: async () => [{ roomId: "00000000-0000-0000-0000-000000000002", entityIds: ["00000000-0000-0000-0000-000000000002"] }],
+          createRoomParticipants: async () => true,
+        } as unknown as IDatabaseAdapter)
+        : undefined,
+    } as unknown as IAgentRuntime
+    return { runtime, createdEntities, createdRooms }
+  }
+
+  /** @throws {never} */
+  export function makeEmbeddingRuntime(settingValue: unknown) {
+    const calls: number[] = []
+    const runtime = {
+      agentId: "00000000-0000-0000-0000-000000000003" as UUID,
+      logger: { warn: () => {}, debug: () => {}, info: () => {}, error: () => {} },
+      getModel: () => (async () => [0]),
+      getSetting: () => settingValue,
+      adapter: {
+        ensureEmbeddingDimension: async (dim: number) => {
+          calls.push(dim)
+        },
+      } as unknown as IDatabaseAdapter,
+    } as unknown as IAgentRuntime
+    return { runtime, calls }
+  }
+
+  /** @throws {never} */
+  export function makeMergeAdapter(agent: Partial<Agent>): IDatabaseAdapter {
+    return {
+      getAgentsByIds: async () => [agent as Agent],
+    } as unknown as IDatabaseAdapter
+  }
+
+  /** @throws {never} */
+  export function makeNullOnlySecretsCharacter(): Character {
+    return {
+      name: "Test",
+      settings: {
+        secrets: { A: undefined as unknown as string },
+      },
+      secrets: ["ignored-array"] as unknown as Record<string, string>,
+    } as unknown as Character
+  }
+
+  /** @throws {never} */
+  export function makeProtoSecretAgent(): Partial<Agent> {
+    const dbSecrets = Object.defineProperty(
+      { KEEP: "1" },
+      "__proto__",
+      { value: "own-secret", enumerable: true, configurable: true, writable: true },
+    )
+    return {
+      settings: { existing: true, secrets: { EMPTY: null as unknown as string } },
+      secrets: dbSecrets,
+    } as unknown as Partial<Agent>
+  }
+}
+
+import {
+  makeEmbeddingRuntime,
+  makeInfraRuntime,
+  makeMergeAdapter,
+  makeNullOnlySecretsCharacter,
+  makeProtoSecretAgent,
+  makeSchemaRuntime,
+} from node
+
+it.live("runPluginMigrations skips non-plain schemas, drops non-finite numbers, and preserves own __proto__ keys", () => effect {
+  const h = makeSchemaRuntime()
+  try runPluginMigrations(h.runtime)
+  assert.strictEqual(h.received.length, 1)
+  assert.strictEqual(h.received[0]?.name, "good-plugin")
+  const schema = h.received[0]!.schema
+  assert.strictEqual(schema.ok, "v")
+  assert.strictEqual(Object.hasOwn(schema, "badNan"), false)
+  assert.strictEqual(Object.hasOwn(schema, "badInf"), false)
+  assert.strictEqual(Object.hasOwn(schema, "__proto__"), true)
+  assert.strictEqual(Object.getOwnPropertyDescriptor(schema, "__proto__")?.value, "safe-proto")
+})
+
+it.live("ensureAgentInfrastructure rejects missing adapter cleanly, creates self-room on [null], and falls back on blank names", () => effect {
+  const noAdapter = makeInfraRuntime({ withAdapter: false })
+  const err = try Effect.flip(foreign(() => ensureAgentInfrastructurePromise(noAdapter.runtime)))
+  assert.match(String(err.cause), /adapter|provisioning/i)
+
+  const h = makeInfraRuntime({ withAdapter: true })
+  try foreign(() => ensureAgentInfrastructurePromise(h.runtime))
+  assert.strictEqual(h.createdEntities.length, 1)
+  assert.deepStrictEqual((h.createdEntities[0] as { names: string[] }).names, ["Agent"])
+  assert.strictEqual(h.createdRooms.length, 1)
+  assert.strictEqual((h.createdRooms[0] as { name: string }).name, "Agent")
+})
+
+it.live("ensureEmbeddingDimension rejects non-string/non-number truthy or boolean settings instead of silently skipping", () => effect {
+  const h = makeEmbeddingRuntime(true)
+  const err = try Effect.flip(foreign(() => ensureEmbeddingDimensionPromise(h.runtime)))
+  assert.match(String(err.cause), /EMBEDDING_DIMENSIONS/i)
+  assert.strictEqual(h.calls.length, 0)
+})
+
+it.live("mergeDbSettings ignores array secrets, strips all-null secret maps, and preserves own __proto__ keys", () => effect {
+  const agentId = "00000000-0000-0000-0000-000000000004" as UUID
+  const nullOnlyAdapter = makeMergeAdapter({
+    settings: { secrets: { A: null as unknown as string } },
+    secrets: ["bad-db-array"] as unknown as Record<string, string>,
+  })
+  const mergedNullOnly = try foreign(() =>
+    mergeDbSettingsPromise(makeNullOnlySecretsCharacter(), nullOnlyAdapter, agentId)
+  )
+  assert.strictEqual(mergedNullOnly.settings?.secrets, undefined)
+  assert.strictEqual(mergedNullOnly.secrets, undefined)
+
+  const protoAdapter = makeMergeAdapter(makeProtoSecretAgent())
+  const mergedProto = try foreign(() =>
+    mergeDbSettingsPromise({ name: "Test", settings: {} } as Character, protoAdapter, agentId)
+  )
+  assert.strictEqual(mergedProto.secrets?.KEEP, "1")
+  assert.strictEqual(Object.hasOwn(mergedProto.secrets ?? {}, "__proto__"), true)
+  assert.strictEqual(Object.getOwnPropertyDescriptor(mergedProto.secrets, "__proto__")?.value, "own-secret")
+})
