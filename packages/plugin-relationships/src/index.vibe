@@ -357,20 +357,27 @@ export const relationshipsAction = defineAction(relationshipsActionInstance, {
       }),
     AddRelationship: (input, tools) =>
       withTenantGraph(tools.runtime, async (service, tenant) => {
+        // Endpoint ids are used exactly as the echo guard returns them, so
+        // a whitespace-padded id names the same entity as its trimmed form
+        // instead of being refused; a blank-contaminated id still refuses.
+        // The relation is stored and echoed in its cleaned form, so a
+        // blank-edged spelling records the same edge as the clean one.
+        const fromId = graphAddRelationshipEchoId(input.fromId)
+        const toId = graphAddRelationshipEchoId(input.toId)
         const relation = graphAddRelationshipEchoText(input.relation)
-        if (graphAddRelationshipEchoId(input.fromId) !== input.fromId || graphAddRelationshipEchoId(input.toId) !== input.toId || relation === undefined) {
+        if (fromId === undefined || toId === undefined || relation === undefined) {
           return { refused: "Relationship could not be added (endpoints must exist in tenant and be distinct)." }
         }
         try {
           const graph = await service.addRelationship({
             edgeSpace: tenant,
-            fromId: input.fromId,
-            toId: input.toId,
+            fromId,
+            toId,
             relation,
           })
           return {
             filed: [] as const,
-            text: `Recorded relationship ${input.fromId} -[${relation}]-> ${input.toId}.`,
+            text: `Recorded relationship ${fromId} -[${relation}]-> ${toId}.`,
             data: { revision: graph.revision },
           }
         } catch {

@@ -30,6 +30,12 @@ it("echo no blank-rendering relationship in an add-relationship reply", () => {
   assert.strictEqual(graphAddRelationshipEchoText("\u200b"), undefined)
   assert.strictEqual(graphAddRelationshipEchoId("entity-1"), "entity-1")
   assert.strictEqual(graphAddRelationshipEchoId("entity\u200b-1"), undefined)
+  // A whitespace-padded endpoint id resolves to the trimmed id the action
+  // now passes to the service and echoes, not a refusal.
+  assert.strictEqual(graphAddRelationshipEchoId(" entity-1 "), "entity-1")
+  // The cleaned relation is what gets stored, so a blank-edged spelling
+  // records the same edge as the clean spelling instead of duplicating it.
+  assert.strictEqual(graphAddRelationshipEchoText("\u200bknows"), graphAddRelationshipEchoText("knows"))
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
