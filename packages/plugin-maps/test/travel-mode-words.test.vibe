@@ -1,0 +1,25 @@
+// spec/maps/routing.md, "A route is planned only in a travel mode Cloud Maps offers, by car when the owner named none"
+import { assert, it } from "@effect/vitest"
+import { readTravelModeName, travelModeDisplayName, travelModeDisplayNames, travelModeNames } from "../src/travel-mode-words.vibe"
+
+it("reads every canonical travel mode however it is cased or padded", () => {
+  for (const name of travelModeNames) {
+    assert.strictEqual(readTravelModeName(name), name)
+    assert.strictEqual(readTravelModeName(` ${name.toUpperCase()} `), name)
+  }
+})
+
+it("reads the display names Maps itself offers back as the mode they name", () => {
+  assert.strictEqual(readTravelModeName("driving"), "drive")
+  assert.strictEqual(readTravelModeName(" Walking "), "walk")
+  assert.strictEqual(readTravelModeName("CYCLING"), "bicycle")
+  assert.strictEqual(readTravelModeName("transit"), "transit")
+  assert.deepStrictEqual(travelModeDisplayNames, ["driving", "walking", "cycling", "transit"])
+  for (const name of travelModeNames) assert.strictEqual(readTravelModeName(travelModeDisplayName(name)), name)
+})
+
+it("names nothing for unknown, prototype, blank, non-string or invisible-char words", () => {
+  for (const value of ["car", "bike", "foot", "public transit", "", "  ", "constructor", "toString", "__proto__", "walk\u200b", "\ufeffdrive", undefined, null, 42, true, ["walk"]]) {
+    assert.strictEqual(readTravelModeName(value), undefined)
+  }
+})
