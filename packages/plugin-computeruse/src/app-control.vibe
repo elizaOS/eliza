@@ -238,6 +238,8 @@ export class AppControlCoordinator {
   private readonly backend: AppControlBackend
   private readonly statesByApp = new Map<string, AppState>()
   private readonly statesById = new Map<string, AppState>()
+  private readonly latestCaptureByApp = new Map<string, number>()
+  private captureSequence = 0
 
   constructor(backend?: AppControlBackend) {
     this.backend = backend ?? {
@@ -285,6 +287,8 @@ export class AppControlCoordinator {
     if (!app) {
       throw new AppControlError({ code: "app_not_found", message: `Application "${appQuery}" not found` })
     }
+    const captureSequence = ++this.captureSequence
+    this.latestCaptureByApp.set(app.appId, captureSequence)
     const previous = this.statesByApp.get(app.appId)
     const captured = await this.backend.captureElements(app)
     const sanitizedElements: AppElement[] = captured.elements.map((el) => ({
@@ -304,8 +308,10 @@ export class AppControlCoordinator {
       axText: captured.axText,
       ...(diff ? { diff } : {}),
     }
-    this.statesByApp.set(app.appId, state)
     this.statesById.set(stateId, state)
+    if (this.latestCaptureByApp.get(app.appId) === captureSequence) {
+      this.statesByApp.set(app.appId, state)
+    }
     return state
   }
 
