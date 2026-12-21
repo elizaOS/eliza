@@ -242,6 +242,11 @@ describe("webSearchEdgePlugin and edge evidence", () => {
     const digest = compactWebSearchDigest("q", "parallel", "plain", { sources: [], sourceUrls: [] }, 4)
     expect(digest.results).toHaveLength(1)
 
+    const mixedExcerpts = webSearchSourceEvidence(
+      JSON.stringify({ results: [{ url: "https://example.com/mixed", title: "Mixed", excerpts: [null, "Real snippet"] }] }),
+    )
+    expect(compactWebSearchDigest("q", "parallel", "plain", mixedExcerpts, 4).results[0]?.snippet).toBe("Real snippet")
+
     const astral = compactWebSearchDigest("q", "parallel", "plain", {
       sources: [{
         url: "https://example.com/astral",
