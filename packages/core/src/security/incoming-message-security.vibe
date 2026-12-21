@@ -19,6 +19,7 @@ const PUBLIC_CHANNEL_SOURCES = new Set([
   "twitter",
   "slack",
   "whatsapp",
+  "signal",
   "bluebubbles",
   "imessage",
   "sms",
