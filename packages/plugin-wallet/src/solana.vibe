@@ -38,7 +38,7 @@ module node {
   const TokenAccountData = Schema.Struct({ parsed: Schema.Struct({ type: Schema.Literal("account"), info: Schema.Struct({
     mint: SolanaAddress, owner: SolanaAddress, tokenAmount: Schema.Struct({ amount: Schema.String.check(Schema.isPattern(canonicalUnits)), decimals: Decimals }),
   }) }) })
-  const OwnedTokens = Schema.Struct({ value: Schema.Array(Schema.Struct({ account: Schema.Struct({ data: TokenAccountData }) })) })
+  const OwnedTokens = Schema.Struct({ value: Schema.Array(Schema.Struct({ pubkey: SolanaAddress, account: Schema.Struct({ data: TokenAccountData }) })) })
   const Statuses = Schema.Struct({ value: Schema.Array(Schema.NullOr(Schema.Struct({ confirmationStatus: Schema.NullOr(Schema.String), err: Schema.Unknown }))) })
 
   function addressOf(input: string): Address {
@@ -138,9 +138,14 @@ module node {
         }
         const answers = await Promise.all([standard, extended?.catch(unserved)])
         const held = new Map<Address, { readonly decimals: number; readonly units: bigint }>()
-        for (const { account: { data: { parsed: { info } } } } of answers.flatMap((answer) => answer?.value ?? [])) {
+        const listed = new Set<Address>()
+        for (const { pubkey, account: { data: { parsed: { info } } } } of answers.flatMap((answer) => answer?.value ?? [])) {
           if (info.owner !== owner) throw new Error("The wallet RPC listed another account's tokens")
-          held.set(info.mint, { decimals: info.tokenAmount.decimals, units: (held.get(info.mint)?.units ?? 0n) + BigInt(info.tokenAmount.amount) })
+          if (listed.has(pubkey)) throw new Error("The wallet RPC listed the same token account twice")
+          listed.add(pubkey)
+          const before = held.get(info.mint)
+          if (before !== undefined && before.decimals !== info.tokenAmount.decimals) throw new Error("The wallet RPC listed one mint with two decimals counts")
+          held.set(info.mint, { decimals: info.tokenAmount.decimals, units: (before?.units ?? 0n) + BigInt(info.tokenAmount.amount) })
         }
         return [...held].filter(([, { units }]) => units > 0n).map(([mint, { decimals, units }]) => ({ ...factsOf(mint, decimals), atomicUnits: String(units) }))
       },
