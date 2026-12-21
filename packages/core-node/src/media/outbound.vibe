@@ -225,5 +225,5 @@ effect function resolveOutboundAttachmentBytes(
 export const resolveOutboundAttachmentBytesPromise = promised(resolveOutboundAttachmentBytes)
 
 export function boundedOutboundTimeoutMs(timeoutMs: number | undefined): number {
-  return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : DEFAULT_OUTBOUND_TIMEOUT_MS
+  return timeoutMs !== undefined && Number.isInteger(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 4_294_967_295 ? timeoutMs : DEFAULT_OUTBOUND_TIMEOUT_MS
 }

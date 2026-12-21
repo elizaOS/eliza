@@ -6,4 +6,8 @@ it("NaN outbound timeout falls back to the default", () => {
   assert.strictEqual(boundedOutboundTimeoutMs(Number.POSITIVE_INFINITY), 30_000)
   assert.strictEqual(boundedOutboundTimeoutMs(undefined), 30_000)
   assert.strictEqual(boundedOutboundTimeoutMs(5_000), 5_000)
+  assert.strictEqual(boundedOutboundTimeoutMs(-1), 30_000)
+  assert.strictEqual(boundedOutboundTimeoutMs(1.5), 30_000)
+  assert.strictEqual(boundedOutboundTimeoutMs(4_294_967_296), 30_000)
+  assert.strictEqual(boundedOutboundTimeoutMs(0), 0)
 })
