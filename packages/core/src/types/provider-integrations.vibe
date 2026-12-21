@@ -232,6 +232,10 @@ function invalid(
 
 effect function record(value: unknown, contract: string): Record<string, unknown>!ElizaError {
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw invalid(`${contract} must be an object.`, { contract })
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) {
+    throw invalid(`${contract} must be a plain object.`, { contract })
+  }
   return value as Record<string, unknown>
 }
 
@@ -711,7 +715,9 @@ export effect function consumeCapabilityAuthorization(
         && grant.requestDigest === request.requestDigest
         && registered.confirmationGrantDigest === grantDigest
         && Date.parse(grant.confirmedAt) >= Date.parse(decision.issuedAt)
+        && Date.parse(grant.confirmedAt) <= trustedNow
         && Date.parse(grant.expiresAt) > trustedNow
+        && Date.parse(grant.expiresAt) <= Date.parse(registered.expiresAt)
     if (
       !registered
       || !bindingMatches(registered, decisionDigest, decision, request)
@@ -722,8 +728,8 @@ export effect function consumeCapabilityAuthorization(
     ) {
       throw staleAuthorization("Capability authorization is missing, stale, or already consumed.", decision, request)
     }
-    const current = try foreignSync(() => state.isSnapshotCurrent(request, trustedNow))
     state.registered.delete(decision.decisionId)
+    const current = try foreignSync(() => state.isSnapshotCurrent(request, trustedNow))
     if (current !== true) throw staleAuthorization("Capability authorization account snapshot is no longer current.", decision, request)
   })
 }
@@ -878,7 +884,9 @@ effect function authorizeCapabilityDispatch(
       || confirmationGrant.decisionId !== decision.decisionId
       || confirmationGrant.requestDigest !== request.requestDigest
       || Date.parse(confirmationGrant.confirmedAt) < Date.parse(decision.issuedAt)
+      || Date.parse(confirmationGrant.confirmedAt) > trustedNow
       || Date.parse(confirmationGrant.expiresAt) <= trustedNow
+      || Date.parse(confirmationGrant.expiresAt) > Date.parse(decision.expiresAt)
     ) {
       throw invalid("Capability confirmation is stale or misbound.", { requestId: request.requestId }, "STALE_CAPABILITY_CONFIRMATION")
     }
