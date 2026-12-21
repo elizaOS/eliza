@@ -1,0 +1,12 @@
+// spec/files/scan/searchablePdf.md, "The resolved statuses cancelled, failed, unavailable or too-large are the only statuses permitting retry"
+import { assert, it } from "@effect/vitest"
+import { scanExportRetryable } from "../src/documents/scan-pdf.vibe"
+
+it("a scan export status permits retry however it is spelled", () => {
+  for (const status of [" Cancelled ", "FAILED", "\tunavailable\n", "Too-Large", "cancelled", "failed", "unavailable", "too-large"]) {
+    assert.strictEqual(scanExportRetryable(status), true, status)
+  }
+  for (const status of ["exported", "requested", "unverified", "mystery", "__proto__", "constructor", ""]) {
+    assert.strictEqual(scanExportRetryable(status), false, status)
+  }
+})
