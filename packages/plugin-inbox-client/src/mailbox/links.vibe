@@ -58,7 +58,7 @@ function trimmed(raw: string): string {
 }
 
 export function boundedMailLinkCap(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 50 : value
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : 50
 }
 
 export function extractMailLinks(text: string, maxLinks?: number): { readonly links: GmailLink[]; readonly omitted: number } {
