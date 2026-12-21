@@ -273,8 +273,8 @@ public actor MemoryGraphDatabase {
         bindText(stmt, 1, vector.id)
         bindOptionalBlob(stmt, 2, vector.textEmbedding)
         bindOptionalBlob(stmt, 3, vector.featurePrint)
-        bindText(stmt, 4, vector.visualLabels.joined(separator: ","))
-        bindText(stmt, 5, vector.qrPayloads.joined(separator: "\n"))
+        bindText(stmt, 4, Self.encodeMetadataList(vector.visualLabels))
+        bindText(stmt, 5, Self.encodeMetadataList(vector.qrPayloads))
         sqlite3_bind_int(stmt, 6, aiEnriched ? 1 : 0)
         sqlite3_bind_double(stmt, 7, Date().timeIntervalSince1970)
         guard sqlite3_step(stmt) == SQLITE_DONE else {
@@ -951,9 +951,33 @@ public actor MemoryGraphDatabase {
         guard sqlite3_step(stmt) == SQLITE_ROW else { return ([], []) }
         let labelsRaw = columnText(stmt, 0) ?? ""
         let qrRaw = columnText(stmt, 1) ?? ""
-        let labels = labelsRaw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        let qrs = qrRaw.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        return (labels, qrs)
+        return (
+            Self.decodeMetadataList(labelsRaw, legacySeparator: ","),
+            Self.decodeMetadataList(qrRaw, legacySeparator: "\n")
+        )
+    }
+
+    /// Metadata lists are stored as JSON so a value may itself contain the old
+    /// separator (a multiline QR payload, a label with a comma). An empty list
+    /// still stores as "" so the upsert's keep-existing rule is unchanged.
+    private static func encodeMetadataList(_ values: [String]) -> String {
+        guard !values.isEmpty,
+              let data = try? JSONEncoder().encode(values),
+              let text = String(data: data, encoding: .utf8) else {
+            return ""
+        }
+        return text
+    }
+
+    private static func decodeMetadataList(_ raw: String, legacySeparator: Character) -> [String] {
+        if raw.hasPrefix("["),
+           let decoded = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)) {
+            return decoded
+        }
+        // Rows written before JSON storage joined values on the separator.
+        return raw.split(separator: legacySeparator)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 
     public func spendingSummary(merchantFilter: String? = nil) throws -> SpendingSummaryReport {
