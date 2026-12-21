@@ -3320,7 +3320,7 @@ export function createClefWalkthroughPlanner({
           selAns?.type === "choice" && /^opt_(\d+)$/.test(selAns.choice ?? "")
             ? Number(selAns.choice.slice(4))
             : -1;
-        const picked = opts[idx] ?? opts.find((o) => !o.selected) ?? opts[0];
+        const picked = opts[idx] ?? null;
         if (!picked) {
           if (fallback) return fallback.plan(input);
           return {
