@@ -95,7 +95,12 @@ function isProfileTarget(value: unknown): value is ProfileTarget {
 }
 
 function settingsString(runtime: IAgentRuntime, name: string): string | null {
-  const value = runtime.getSetting?.(name)
+  let value: unknown
+  try {
+    value = runtime.getSetting?.(name)
+  } catch {
+    return null
+  }
   return typeof value === "string" && value.trim() ? value.trim() : null
 }
 
