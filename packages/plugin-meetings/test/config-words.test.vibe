@@ -1,0 +1,74 @@
+// spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts"; spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readCapturePolicyWord,
+  readCloudEnabledWord,
+  readHeadlessSwitchWord,
+  readMeetingOpWord,
+  readMobilePlatformWord,
+  readMobileSwitchWord,
+} from "../src/config-words.vibe"
+
+describe("One exact-literal reader for meetings config words", () => {
+  it("reads the exact operation, policy, platform and switch words", () => {
+    assert.strictEqual(readMeetingOpWord("import_zoom"), "import_zoom")
+    assert.strictEqual(readMeetingOpWord("join"), "join")
+    assert.strictEqual(readMeetingOpWord("leave"), "leave")
+    assert.strictEqual(readMeetingOpWord("status"), "status")
+    assert.strictEqual(readMeetingOpWord("transcript"), "transcript")
+    assert.strictEqual(readMeetingOpWord(" leave "), "leave")
+    assert.strictEqual(readCapturePolicyWord("allow"), "allow")
+    assert.strictEqual(readCapturePolicyWord("deny"), "deny")
+    assert.strictEqual(readCloudEnabledWord("true"), "enabled")
+    assert.strictEqual(readCloudEnabledWord("1"), "enabled")
+    assert.strictEqual(readMobilePlatformWord("ios"), "ios")
+    assert.strictEqual(readMobilePlatformWord("android"), "android")
+    assert.strictEqual(readMobilePlatformWord("capacitor"), "capacitor")
+    assert.strictEqual(readMobileSwitchWord("1"), "mobile")
+    assert.strictEqual(readMobileSwitchWord("true"), "mobile")
+    assert.strictEqual(readMobileSwitchWord("yes"), "mobile")
+    assert.strictEqual(readHeadlessSwitchWord("true"), "headless")
+    assert.strictEqual(readHeadlessSwitchWord("1"), "headless")
+    assert.strictEqual(readHeadlessSwitchWord("yes"), "headless")
+    assert.strictEqual(readHeadlessSwitchWord("on"), "headless")
+    assert.strictEqual(readHeadlessSwitchWord("false"), "headed")
+    assert.strictEqual(readHeadlessSwitchWord("0"), "headed")
+    assert.strictEqual(readHeadlessSwitchWord("no"), "headed")
+    assert.strictEqual(readHeadlessSwitchWord("off"), "headed")
+  })
+
+  it("names nothing for a respelled, unknown or prototype word", () => {
+    assert.strictEqual(readMeetingOpWord("LEAVE"), undefined)
+    assert.strictEqual(readMeetingOpWord("Join"), undefined)
+    assert.strictEqual(readMeetingOpWord("import-zoom"), undefined)
+    assert.strictEqual(readMeetingOpWord("exit"), undefined)
+    assert.strictEqual(readCapturePolicyWord("ALLOW"), undefined)
+    assert.strictEqual(readCapturePolicyWord("Allow"), undefined)
+    assert.strictEqual(readCapturePolicyWord("DENY"), undefined)
+    assert.strictEqual(readCapturePolicyWord("allowed"), undefined)
+    assert.strictEqual(readCloudEnabledWord("TRUE"), undefined)
+    assert.strictEqual(readCloudEnabledWord("yes"), undefined)
+    assert.strictEqual(readMobilePlatformWord("IOS"), undefined)
+    assert.strictEqual(readMobilePlatformWord("Android"), undefined)
+    assert.strictEqual(readMobilePlatformWord("CAPACITOR"), undefined)
+    assert.strictEqual(readMobileSwitchWord("YES"), undefined)
+    assert.strictEqual(readMobileSwitchWord("True"), undefined)
+    assert.strictEqual(readMobileSwitchWord("on"), undefined)
+    assert.strictEqual(readHeadlessSwitchWord("ON"), undefined)
+    assert.strictEqual(readHeadlessSwitchWord("Yes"), undefined)
+    assert.strictEqual(readHeadlessSwitchWord("FALSE"), undefined)
+    assert.strictEqual(readHeadlessSwitchWord("Off"), undefined)
+    assert.strictEqual(readMeetingOpWord("constructor"), undefined)
+    assert.strictEqual(readCapturePolicyWord("__proto__"), undefined)
+    assert.strictEqual(readCloudEnabledWord("toString"), undefined)
+    assert.strictEqual(readMobilePlatformWord("constructor"), undefined)
+    assert.strictEqual(readMobileSwitchWord("__proto__"), undefined)
+    assert.strictEqual(readHeadlessSwitchWord("constructor"), undefined)
+    assert.strictEqual(readMeetingOpWord(""), undefined)
+    assert.strictEqual(readCapturePolicyWord(undefined), undefined)
+    assert.strictEqual(readCloudEnabledWord(null), undefined)
+    assert.strictEqual(readMobilePlatformWord(1), undefined)
+    assert.strictEqual(readMobileSwitchWord(true), undefined)
+    assert.strictEqual(readHeadlessSwitchWord(null), undefined)
+  })
+})
