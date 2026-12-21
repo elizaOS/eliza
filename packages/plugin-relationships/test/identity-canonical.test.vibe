@@ -1,0 +1,31 @@
+// spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"
+import { assert, it } from "@effect/vitest"
+import {
+  addGraphEntity,
+  makeMemoryGraphStoreLayer,
+  recordGraphIdentity,
+  resolveIdentity,
+} from "../src/index.vibe"
+
+it.effect(`Resolve an email identity however its case and padding are spelled (spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person")`, effect () => {
+  provide makeMemoryGraphStoreLayer() {
+    try addGraphEntity("owner", "ada", "Ada Lovelace")
+    try addGraphEntity("owner", "grace", "Grace Hopper")
+    try recordGraphIdentity({ tenant: "owner", entity: "ada", identitySource: "email", identityValue: "ada@example.com" })
+    try recordGraphIdentity({ tenant: "owner", entity: "grace", identitySource: " Email ", identityValue: " Grace@Example.com " })
+
+    const capitalised = try resolveIdentity("owner", "email", "Ada@Example.com")
+    const padded = try resolveIdentity("owner", " Email ", " ada@example.com ")
+    const recorded = try resolveIdentity("owner", "email", "grace@example.com")
+    const otherTenant = try resolveIdentity("other", "email", "ada@example.com")
+    const blank = try resolveIdentity("owner", "email", "   ")
+
+    try Effect.try(() => {
+      assert.strictEqual(capitalised, "ada")
+      assert.strictEqual(padded, "ada")
+      assert.strictEqual(recorded, "grace")
+      assert.isUndefined(otherTenant)
+      assert.isUndefined(blank)
+    })
+  }
+})

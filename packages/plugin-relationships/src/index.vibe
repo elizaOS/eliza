@@ -11,7 +11,6 @@ import {
 import {
   apply,
   cleanMergedEdges,
-  findIdentity,
   graphFor,
   initial,
   mayMergeEntities,
@@ -142,10 +141,23 @@ export function makeDatabaseGraphStoreLayer(adapter: GraphCacheAdapter, cacheKey
   return Layer.succeed(GraphStore, makeDatabaseGraphStore(adapter, cacheKey))
 }
 
+function canonicalIdentity(source: string, value: string): { readonly source: string; readonly value: string } {
+  const canonicalSource = source.trim().toLowerCase()
+  const trimmed = value.trim()
+  return { source: canonicalSource, value: canonicalSource === "email" ? trimmed.toLowerCase() : trimmed }
+}
+
 export effect function resolveIdentity(tenant: string, source: string, identity: string) {
-  if (tenant === "" || source === "" || identity === "") return undefined
+  const asked = canonicalIdentity(source, identity)
+  if (tenant === "" || asked.source === "" || asked.value === "") return undefined
   const graph = try (try GraphStore).snapshot(tenant)
-  const matching = findIdentity(graph.identities, tenant, source, identity)
+  const matching = [...new Set(graph.identities
+    .filter((row) => {
+      if (row.tenant !== tenant) return false
+      const stored = canonicalIdentity(row.identitySource, row.identityValue)
+      return stored.source === asked.source && stored.value === asked.value
+    })
+    .map((row) => row.entity))]
   return matching.length === 1 ? matching[0] : undefined
 }
 
@@ -167,7 +179,8 @@ export effect function addGraphRelationship(edge: GraphEdge) {
 
 export effect function recordGraphIdentity(claim: GraphIdentity) {
   const store = try GraphStore
-  return try store.mutate({ type: "recordIdentity", claim })
+  const canonical = canonicalIdentity(claim.identitySource, claim.identityValue)
+  return try store.mutate({ type: "recordIdentity", claim: { ...claim, identitySource: canonical.source, identityValue: canonical.value } })
 }
 
 export effect function mergeEntities(tenant: string, targetId: string, sourceIds: readonly string[]) {
