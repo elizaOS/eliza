@@ -118,7 +118,7 @@ const rows: readonly Row[] = [
   [103, "Dhaka", "Bangladesh", "Asia/Dhaka"],
   [104, "Yangon", "Myanmar", "Asia/Yangon"],
   [105, "Bangkok", "Thailand", "Asia/Bangkok"],
-  [106, "Ho Chi Minh City", "Vietnam", "Asia/Ho_Chi_Minh"],
+  [106, "Ho Chi Minh City", "Vietnam", "Asia/Ho_Chi_Minh", ["saigon", "hcmc"]],
   [107, "Hanoi", "Vietnam", "Asia/Ho_Chi_Minh"],
   [108, "Jakarta", "Indonesia", "Asia/Jakarta"],
   [109, "Singapore", "Singapore", "Asia/Singapore", ["sg"]],
