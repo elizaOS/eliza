@@ -520,6 +520,14 @@ export function validateMeetingArtifact(
         `sourceStreams[${index}].platformParticipantId references missing participant`,
       )
     }
+    if (
+      row.channel !== undefined
+      && (!isNumber(row.channel) || !Number.isInteger(row.channel) || row.channel < 0)
+    ) {
+      errors.push(
+        `sourceStreams[${index}].channel must be a non-negative integer`,
+      )
+    }
   })
 
   speakers.forEach((row, index) => {
