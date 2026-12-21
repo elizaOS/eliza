@@ -97,4 +97,12 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
       }
     ))
   }), 60_000)
+
+  it.live("Timed speech frames read the same on a second run of the stream (spec/cloud/services/speech.md, \"Story: Speak a reply as audio\")", () => effect {
+    const line = new TextEncoder().encode(JSON.stringify({ audio_base64: "AA==", alignment: null }))
+    const frames = timedFrames(Stream.fromIterable([line]))
+    const first = Array.from(try Stream.runCollect(frames), (frame) => frame.audioBase64)
+    const second = Array.from(try Stream.runCollect(frames), (frame) => frame.audioBase64)
+    try Effect.try(() => assert.deepStrictEqual([first, second], [["AA=="], ["AA=="]]))
+  })
 })
