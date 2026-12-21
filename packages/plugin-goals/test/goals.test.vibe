@@ -265,4 +265,179 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(overview.data?.total, 0)
     })
   })
+
+  it.effect("Recognizes the owner however the owner UUID is cased, across action, provider, and routes (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\"; spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", () => effect {
+    const upperOwnerId = ownerId.toUpperCase() as UUID
+    const runtime = try Effect.try(() => makeRuntime(upperOwnerId))
+    const plugin = createGoalsPlugin()
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, runtime)))
+
+    const imported = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "import my goal"), undefined, {
+      parameters: { action: "import_goal", goalId: "goal-piano", title: "Practice piano", status: "goal_active", review: "on_track" },
+    }))
+    const listed = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(upperOwnerId, "list my goals"), undefined, {
+      parameters: { action: "list_goals", filter: "active_goals" },
+    }))
+    const refusedOther = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(otherId, "list owner goals"), undefined, {
+      parameters: { action: "list_goals" },
+    }))
+    const emptyState: State = { values: {}, data: {}, text: "" }
+    const overview = try tryPromise(() => goalsOverviewProvider.get(runtime, messageFrom(ownerId, "show my goals"), emptyState))
+    const listRoute = plugin.routes.find((route) => route.path === "/api/goals")
+    const routeListed = try tryPromise(() => listRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", "active"]]),
+      body: undefined,
+    }))
+
+    try Effect.try(() => {
+      assert.strictEqual(imported.success, true)
+      assert.strictEqual(listed.success, true)
+      assert.ok(listed.text?.includes("Practice piano"))
+      assert.strictEqual(refusedOther.success, false)
+      assert.ok(overview.text?.includes("Practice piano"))
+      assert.strictEqual(overview.data?.ownerId, ownerId)
+      assert.strictEqual(routeListed.status, 200)
+      assert.strictEqual((routeListed.body as { ownerId?: string }).ownerId, ownerId)
+      assert.ok(JSON.stringify(routeListed.body).includes("Practice piano"))
+    })
+  })
+
+  it.effect("Finds goals stored under an upper-case owner id before the casing fix (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\"; spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", () => effect {
+    const upperOwnerId = ownerId.toUpperCase() as UUID
+    const runtime = try Effect.try(() => makeRuntime(upperOwnerId))
+    const plugin = createGoalsPlugin()
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, runtime)))
+
+    try tryPromise(() => runtime.setCache("goals:directory:" + upperOwnerId + ":rows", [
+      { ownerId: upperOwnerId, goalId: "goal-prior-upper", title: "Stored before the fix", goalStatus: "GoalActive", goalReview: "OnTrack" },
+    ]))
+    try tryPromise(() => runtime.setCache("goals:directory:" + upperOwnerId + ":checkins:goal-prior-upper", [
+      { reviewOwner: upperOwnerId, reviewGoal: "goal-prior-upper", recordedAt: 3000, reviewText: "Checked in before the fix" },
+    ]))
+
+    const listed = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "list my goals"), undefined, {
+      parameters: { action: "list_goals", filter: "active_goals" },
+    }))
+    const history = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(upperOwnerId, "show history"), undefined, {
+      parameters: { action: "goal_history", goalId: "goal-prior-upper" },
+    }))
+    const emptyState: State = { values: {}, data: {}, text: "" }
+    const overview = try tryPromise(() => goalsOverviewProvider.get(runtime, messageFrom(ownerId, "show my goals"), emptyState))
+    const listRoute = plugin.routes.find((route) => route.path === "/api/goals")
+    const routeListed = try tryPromise(() => listRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", "active"]]),
+      body: undefined,
+    }))
+    const duplicateImport = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "import it again"), undefined, {
+      parameters: { action: "import_goal", goalId: "goal-prior-upper", title: "Stored before the fix" },
+    }))
+    const newImport = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "import a new goal"), undefined, {
+      parameters: { action: "import_goal", goalId: "goal-after-fix", title: "Imported after the fix", status: "goal_active", review: "on_track" },
+    }))
+    const listedAfterImport = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "list my goals"), undefined, {
+      parameters: { action: "list_goals", filter: "active_goals" },
+    }))
+    const priorRowsAfterImport = try tryPromise(() => runtime.getCache("goals:directory:" + upperOwnerId + ":rows"))
+    const canonicalRowsAfterImport = try tryPromise(() => runtime.getCache<GoalViewRow[]>("goals:directory:" + ownerId + ":rows"))
+
+    try Effect.try(() => {
+      assert.strictEqual(listed.success, true)
+      assert.ok(listed.text?.includes("Stored before the fix"))
+      assert.strictEqual(history.success, true)
+      assert.ok(history.text?.includes("Checked in before the fix"))
+      assert.ok(overview.text?.includes("Stored before the fix"))
+      assert.strictEqual(overview.data?.total, 1)
+      assert.strictEqual(routeListed.status, 200)
+      assert.ok(JSON.stringify(routeListed.body).includes("Stored before the fix"))
+      assert.strictEqual(duplicateImport.success, false)
+      assert.strictEqual(newImport.success, true)
+      assert.ok(listedAfterImport.text?.includes("Stored before the fix"))
+      assert.ok(listedAfterImport.text?.includes("Imported after the fix"))
+      assert.strictEqual(priorRowsAfterImport, undefined)
+      assert.deepStrictEqual(canonicalRowsAfterImport?.map((row) => [row.ownerId, row.goalId]), [
+        [ownerId, "goal-prior-upper"],
+        [ownerId, "goal-after-fix"],
+      ])
+    })
+  })
+
+  it.effect("Finds goals stored under a mixed-case owner id before the casing fix (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\"; spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", () => effect {
+    const mixedOwnerId = "00000000-0000-4000-8000-0000000000aA" as UUID
+    const runtime = try Effect.try(() => makeRuntime(mixedOwnerId))
+    const plugin = createGoalsPlugin()
+    if (plugin.init !== undefined) try tryPromise(() => Promise.resolve(plugin.init!({}, runtime)))
+
+    try tryPromise(() => runtime.setCache("goals:directory:" + mixedOwnerId + ":rows", [
+      { ownerId: mixedOwnerId, goalId: "goal-prior-mixed", title: "Stored under mixed case", goalStatus: "GoalActive", goalReview: "OnTrack" },
+    ]))
+    try tryPromise(() => runtime.setCache("goals:directory:" + mixedOwnerId + ":checkins:goal-prior-mixed", [
+      { reviewOwner: mixedOwnerId, reviewGoal: "goal-prior-mixed", recordedAt: 3000, reviewText: "Checked in under mixed case" },
+    ]))
+
+    const listed = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "list my goals"), undefined, {
+      parameters: { action: "list_goals", filter: "active_goals" },
+    }))
+    const history = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(mixedOwnerId, "show history"), undefined, {
+      parameters: { action: "goal_history", goalId: "goal-prior-mixed" },
+    }))
+    const emptyState: State = { values: {}, data: {}, text: "" }
+    const overview = try tryPromise(() => goalsOverviewProvider.get(runtime, messageFrom(ownerId, "show my goals"), emptyState))
+    const listRoute = plugin.routes.find((route) => route.path === "/api/goals")
+    const routeListed = try tryPromise(() => listRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", "active"]]),
+      body: undefined,
+    }))
+    const duplicateImport = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "import it again"), undefined, {
+      parameters: { action: "import_goal", goalId: "goal-prior-mixed", title: "Stored under mixed case" },
+    }))
+    const newImport = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "import a new goal"), undefined, {
+      parameters: { action: "import_goal", goalId: "goal-after-mixed-fix", title: "Imported after the mixed fix", status: "goal_active", review: "on_track" },
+    }))
+    const listedAfterImport = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "list my goals"), undefined, {
+      parameters: { action: "list_goals", filter: "active_goals" },
+    }))
+    const mixedRowsAfterImport = try tryPromise(() => runtime.getCache("goals:directory:" + mixedOwnerId + ":rows"))
+    const canonicalRowsAfterImport = try tryPromise(() => runtime.getCache<GoalViewRow[]>("goals:directory:" + ownerId + ":rows"))
+
+    const directory = try tryPromise(() => runtimeGoalDirectoryFor(runtime))
+    try directory.recordCheckin({
+      reviewOwner: mixedOwnerId,
+      reviewGoal: "goal-prior-mixed",
+      recordedAt: 4000,
+      reviewText: "Checked in after the mixed fix",
+    })
+    const mixedCheckinsAfterWrite = try tryPromise(() => runtime.getCache("goals:directory:" + mixedOwnerId + ":checkins:goal-prior-mixed"))
+    const historyAfterWrite = try tryPromise(() => goalViewsAction.handler(runtime, messageFrom(ownerId, "show history"), undefined, {
+      parameters: { action: "goal_history", goalId: "goal-prior-mixed" },
+    }))
+
+    try Effect.try(() => {
+      assert.strictEqual(listed.success, true)
+      assert.ok(listed.text?.includes("Stored under mixed case"))
+      assert.strictEqual(history.success, true)
+      assert.ok(history.text?.includes("Checked in under mixed case"))
+      assert.ok(overview.text?.includes("Stored under mixed case"))
+      assert.strictEqual(overview.data?.total, 1)
+      assert.strictEqual(overview.data?.ownerId, ownerId)
+      assert.strictEqual(routeListed.status, 200)
+      assert.strictEqual((routeListed.body as { ownerId?: string }).ownerId, ownerId)
+      assert.ok(JSON.stringify(routeListed.body).includes("Stored under mixed case"))
+      assert.strictEqual(duplicateImport.success, false)
+      assert.strictEqual(newImport.success, true)
+      assert.ok(listedAfterImport.text?.includes("Stored under mixed case"))
+      assert.ok(listedAfterImport.text?.includes("Imported after the mixed fix"))
+      assert.strictEqual(mixedRowsAfterImport, undefined)
+      assert.deepStrictEqual(canonicalRowsAfterImport?.map((row) => [row.ownerId, row.goalId]), [
+        [ownerId, "goal-prior-mixed"],
+        [ownerId, "goal-after-mixed-fix"],
+      ])
+      assert.strictEqual(mixedCheckinsAfterWrite, undefined)
+      assert.strictEqual(historyAfterWrite.success, true)
+      assert.ok(historyAfterWrite.text?.includes("Checked in under mixed case"))
+      assert.ok(historyAfterWrite.text?.includes("Checked in after the mixed fix"))
+    })
+  })
 })

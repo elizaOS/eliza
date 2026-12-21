@@ -24,6 +24,7 @@ export type GoalRoute = {
 
 export interface GoalRouteContext {
   readonly ownerId: string
+  readonly configuredOwnerId: string
   readonly directory: RuntimeGoalDirectory
 }
 
@@ -69,12 +70,12 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
       method: "GET",
       path: "/api/goals",
       query: [{ key: "filter", accepts: { kind: "any" } }],
-      handler: (input) => withContext(async ({ ownerId, directory }) => {
+      handler: (input) => withContext(async ({ ownerId, configuredOwnerId, directory }) => {
         const filter = parseFilter(input.query.get("filter"))
         if (filter === undefined) return refused(400, "GOALS_FILTER_INVALID", "Filter must be active, archived, or all.")
         const goals = await runPromise(Effect.orElseSucceed(effect {
           provide GoalDirectory = directory {
-            return try listGoals(ownerId, filter)
+            return try listGoals(configuredOwnerId, filter)
           }
         }, () => undefined))
         if (goals === undefined) return refused(503, "GOALS_READ_FAILED", "Could not read goals from the directory.")
@@ -84,12 +85,12 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
     {
       method: "GET",
       path: "/api/goals/{goalId}/history",
-      handler: (input) => withContext(async ({ ownerId, directory }) => {
+      handler: (input) => withContext(async ({ ownerId, configuredOwnerId, directory }) => {
         const goalId = (input.parameters.get("goalId") ?? "").trim()
         if (goalId === "") return refused(400, "GOALS_ID_REQUIRED", "A goal identifier is required.")
         const entries = await runPromise(Effect.orElseSucceed(effect {
           provide GoalDirectory = directory {
-            return try listGoalHistory(ownerId, goalId)
+            return try listGoalHistory(configuredOwnerId, goalId)
           }
         }, () => undefined))
         if (entries === undefined) return refused(503, "GOALS_HISTORY_FAILED", "Could not read check-in history for this goal.")
@@ -100,7 +101,7 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
       method: "POST",
       path: "/api/goals/import",
       maxBodyBytes: 16_384,
-      handler: (input) => withContext(async ({ ownerId, directory }) => {
+      handler: (input) => withContext(async ({ ownerId, configuredOwnerId, directory }) => {
         const decoded = decodeImportBody(input.body)
         if (Option.isNone(decoded)) {
           return refused(400, "GOALS_IMPORT_INVALID", "Goal import requires goalId and title, with optional goalStatus and goalReview.")
@@ -114,7 +115,7 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
         }
         const imported = await runPromise(Effect.orElseSucceed(effect {
           provide GoalDirectory = directory {
-            return try importGoal(ownerId, row)
+            return try importGoal(configuredOwnerId, row)
           }
         }, () => undefined))
         if (imported === undefined) return refused(503, "GOALS_IMPORT_FAILED", "Could not persist the imported goal.")

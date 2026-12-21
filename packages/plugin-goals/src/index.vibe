@@ -62,11 +62,13 @@ export {
 
 export type GoalsPlugin = Plugin & { readonly routes: readonly GoalRoute[] }
 
-const ownerIdOf = (runtime: IAgentRuntime): string | undefined => validateUuid(resolveCanonicalOwnerId(runtime)) ?? undefined
+const configuredOwnerIdOf = (runtime: IAgentRuntime): string | undefined => validateUuid(resolveCanonicalOwnerId(runtime)) ?? undefined
+
+const ownerIdOf = (runtime: IAgentRuntime): string | undefined => configuredOwnerIdOf(runtime)?.toLowerCase()
 
 const isOwnerMessage = (runtime: IAgentRuntime, message: Memory): string | undefined => {
   const configured = ownerIdOf(runtime)
-  return configured === message.entityId ? configured : undefined
+  return configured !== undefined && configured === message.entityId.toLowerCase() ? configured : undefined
 }
 
 function formatStatus(status: GoalViewRow["goalStatus"]): string {
@@ -103,7 +105,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const directory = await runtimeGoalDirectoryFor(runtime)
       const goals = await runPromise(Effect.orElseSucceed(effect {
         provide GoalDirectory = directory {
-          return try listGoals(ownerId, filter)
+          return try listGoals(configuredOwnerIdOf(runtime) ?? ownerId, filter)
         }
       }, () => undefined))
       if (goals === undefined) return { refused: "Could not read the owner's goals from storage." }
@@ -118,7 +120,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const directory = await runtimeGoalDirectoryFor(runtime)
       const entries = await runPromise(Effect.orElseSucceed(effect {
         provide GoalDirectory = directory {
-          return try listGoalHistory(ownerId, goalId)
+          return try listGoalHistory(configuredOwnerIdOf(runtime) ?? ownerId, goalId)
         }
       }, () => undefined))
       if (entries === undefined) return { refused: "Could not read check-in history from storage." }
@@ -140,7 +142,7 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const directory = await runtimeGoalDirectoryFor(runtime)
       const imported = await runPromise(Effect.orElseSucceed(effect {
         provide GoalDirectory = directory {
-          return try importGoal(ownerId, row)
+          return try importGoal(configuredOwnerIdOf(runtime) ?? ownerId, row)
         }
       }, () => undefined))
       if (imported === undefined) return { refused: "Could not persist the imported goal record." }
@@ -160,18 +162,18 @@ export const goalsOverviewProvider: Provider = defineProvider(goalsOverviewProvi
   private: true,
   dynamic: true,
   get: async (runtime): Promise<ProviderResult> => {
-    const owner = ownerIdOf(runtime)
-    if (!owner) return { text: "", data: { activeGoals: [], archivedGoals: [], total: 0 } }
-    const ownerId = owner
+    const configuredOwnerId = configuredOwnerIdOf(runtime)
+    if (!configuredOwnerId) return { text: "", data: { activeGoals: [], archivedGoals: [], total: 0 } }
+    const ownerId = configuredOwnerId.toLowerCase()
     const directory = await runtimeGoalDirectoryFor(runtime)
     const activeGoals = await runPromise(Effect.orElseSucceed(effect {
       provide GoalDirectory = directory {
-        return try listGoals(ownerId, "ActiveGoals")
+        return try listGoals(configuredOwnerId, "ActiveGoals")
       }
     }, () => null as GoalViewRow[] | null))
     const archivedGoals = await runPromise(Effect.orElseSucceed(effect {
       provide GoalDirectory = directory {
-        return try listGoals(ownerId, "ArchivedGoals")
+        return try listGoals(configuredOwnerId, "ArchivedGoals")
       }
     }, () => null as GoalViewRow[] | null))
     if (activeGoals === null || archivedGoals === null) {
@@ -197,10 +199,10 @@ export function createGoalsPlugin(): GoalsPlugin {
   let started: IAgentRuntime | undefined
   const routes = goalRoutes(async () => {
     if (started === undefined) return undefined
-    const ownerId = ownerIdOf(started)
-    if (ownerId === undefined) return undefined
+    const configuredOwnerId = configuredOwnerIdOf(started)
+    if (configuredOwnerId === undefined) return undefined
     const directory = await runtimeGoalDirectoryFor(started)
-    return { ownerId, directory }
+    return { ownerId: configuredOwnerId.toLowerCase(), configuredOwnerId, directory }
   })
   return {
     name: "@elizaos/plugin-goals",
