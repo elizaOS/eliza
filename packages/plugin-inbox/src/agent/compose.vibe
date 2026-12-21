@@ -19,7 +19,7 @@ const decodeNames = Schema.decodeUnknownOption(Schema.Array(Schema.String))
 
 function namesOf(value: unknown): readonly string[] | undefined {
   if (value === undefined || value === null || value === "") return []
-  return Option.getOrUndefined(decodeNames(typeof value === "string" ? value.split(",") : value))
+  return Option.getOrUndefined(decodeNames(typeof value === "string" ? value.split(",").map((entry) => entry.trim()).filter((entry) => entry !== "") : value))
 }
 
 const draftWaits = "Gmail is not connected for reading on this phone, so no draft opened: the phone shows this email as a card that offers Inbox, where the owner connects Gmail first. Nothing was sent, and no provider draft was made."
