@@ -255,9 +255,12 @@ export function createShownStore({ kept, keepNumbers, onReset }: ShownStoreOptio
 
   function revised(source: Source, row: ShownRead): number {
     if (row.changedAt !== undefined && Number.isFinite(row.changedAt)) return Math.trunc(row.changedAt)
-    const name = `${source}:${row.key}`
+    // Key the remembered content by the same occurrence identity the row id
+    // uses; keying by series alone makes occurrences with different content
+    // overwrite each other, so every re-read looks like a change.
+    const name = `${source}:${occurrenceOf(source, row)}`
     const series = source === "Phone" && row.recurring
-    const content = JSON.stringify(series ? [row.title, row.place, row.notes, row.allDay] : [row.title, row.place, row.notes, row.begin, row.end, row.allDay])
+    const content = JSON.stringify(series ? [row.title, row.place, row.notes, row.end, row.allDay] : [row.title, row.place, row.notes, row.begin, row.end, row.allDay])
     const before = seen.get(name)
     const revision = before === undefined ? 0 : before.content === content ? before.revision : before.revision + 1
     seen.set(name, { content, revision })
