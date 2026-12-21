@@ -581,7 +581,7 @@ const interactFieldNames: Readonly<Record<string, readonly string[]>> = {
 }
 
 function interactRefusal(capability: string, params: Params): string | undefined {
-  const allowed = interactFieldNames[capability]
+  const allowed = Object.hasOwn(interactFieldNames, capability) ? interactFieldNames[capability] : undefined
   if (allowed === undefined) return undefined
   const extra = Object.keys(params).filter((key) => params[key] !== undefined && !allowed.includes(key))
   if (extra.length > 0) return `Notes ${capability} does not take ${extra.join(", ")}; nothing was changed.`

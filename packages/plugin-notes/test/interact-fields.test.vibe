@@ -56,4 +56,5 @@ it.effect('Refuse a Notes interaction carrying fields its capability does not ta
     [["Packing", "yellow"], ["Groceries", "yellow"]])
   assert.equal(updated.success ? updated.data?.note.color : undefined, "rose")
   assert.equal(read.success ? read.data?.note.id : undefined, groceriesId)
+  assert.isFalse(inherited.success)
 })
