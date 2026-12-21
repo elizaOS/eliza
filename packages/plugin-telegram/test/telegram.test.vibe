@@ -5,6 +5,7 @@ import { admitRoute, turnNotes, type ModuleContext } from "@elizaos/agent-host"
 import { chatListScreen, conversationScreen, MessageMediaDataWire, telegramAccountClient, telegramAccountEvent, telegramMediaMaxBytes, type AccountEvent, type Status, type TelegramAccountClient, type TelegramAccountFailure } from "@elizaos/plugin-telegram-client"
 import { createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, mtcuteTelegram, telegramAccountModuleWith, verifyTelegramWebhookSecret } from "../src/index.vibe"
 import { host as telegramHostSender } from "../src/senders.auth.vibe"
+import { syncDirectory } from "../src/account/service.vibe"
 import { fakeTelegram, type FakeTelegram } from "./telegram-fake.vibe"
 import { Schemas as AccountSchemas } from "../gen/telegram__account.effect.vibe"
 
@@ -1002,4 +1003,18 @@ it.effect('Bot API webhook secret verification, monotonic offset deduplication, 
   assert.isTrue(try registry.step("cred-1", { type: "terminateTelegramPoller", claim: firstClaim! }, telegramHostSender))
   const secondClaim = try registry.claim("cred-1", { instanceId: "p-2", ownerId: "owner", accountId: "bot", mode: "TelegramStandalone" }, telegramHostSender)
   try Effect.try(() => assert.strictEqual(secondClaim?.generation, 2))
+})
+
+it.live('Store a Telegram session on Windows, where a directory cannot be opened for flushing (spec/telegram/account.md, "Story: Sign in to my Telegram user account")', effect () => {
+  const original = process.platform
+  const outcome = try tryPromise(async () => {
+    Object.defineProperty(process, "platform", { value: "win32" })
+    try {
+      await syncDirectory("/nonexistent-eliza-telegram-session")
+      return "skipped"
+    } finally {
+      Object.defineProperty(process, "platform", { value: original })
+    }
+  })
+  try Effect.try(() => assert.strictEqual(outcome, "skipped"))
 })

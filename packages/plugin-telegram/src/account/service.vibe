@@ -68,7 +68,8 @@ module files {
     } finally { await rm(draft, { force: true }) }
   }
 
-  async function syncDirectory(directory: string): Promise<void> {
+  export async function syncDirectory(directory: string): Promise<void> {
+    if (process.platform === "win32") return
     const parent = await open(directory, "r")
     try { await parent.sync() } finally { await parent.close() }
   }
@@ -138,7 +139,9 @@ module files {
     await syncDirectory(directory)
   }
 }
-import { freshRun, installSession, markSessionCleanup, readSession, wipeSession, type LocalSession } from files
+import { freshRun, installSession, markSessionCleanup, readSession, syncDirectory, wipeSession, type LocalSession } from files
+
+export { syncDirectory }
 
 error TelegramCallFailed { code: string; seconds: number }
 export error TelegramAccountRefused { status: number; code: string; message: string }
