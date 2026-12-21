@@ -205,7 +205,7 @@ export const HALLUCINATION_PHRASES: ReadonlySet<string> = new Set(
 
 export function isHallucination(text: string): boolean {
   if (!text?.trim()) return true
-  const trimmed = text.trim()
+  const trimmed = text.trim().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"')
   const lower = trimmed.toLowerCase()
   if (HALLUCINATION_PHRASES.has(lower)) return true
   const stripped = lower.replace(/[.!?…]+$/g, "").replace(/\.{2,}$/g, "")
