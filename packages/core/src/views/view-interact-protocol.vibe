@@ -17,10 +17,57 @@ export interface ViewInteractResult {
   error?: string
 }
 
+function ownDataProperty(target: unknown, key: string): unknown {
+  if (!target || typeof target !== "object" || Array.isArray(target)) {
+    return undefined
+  }
+  const desc = Object.getOwnPropertyDescriptor(target, key)
+  return desc && "value" in desc ? desc.value : undefined
+}
+
+function createFrozenStringSet(values: readonly string[]): ReadonlySet<string> {
+  const backing = new Set<string>(values)
+  const view: ReadonlySet<string> = {
+    get size() {
+      return backing.size
+    },
+    has(value: string): boolean {
+      return backing.has(value)
+    },
+    forEach(
+      callbackfn: (
+        value: string,
+        value2: string,
+        set: ReadonlySet<string>,
+      ) => void,
+      thisArg?: unknown,
+    ): void {
+      backing.forEach((value) => {
+        callbackfn.call(thisArg, value, value, view)
+      })
+    },
+    entries(): SetIterator<[string, string]> {
+      return backing.entries()
+    },
+    keys(): SetIterator<string> {
+      return backing.keys()
+    },
+    values(): SetIterator<string> {
+      return backing.values()
+    },
+    [Symbol.iterator](): SetIterator<string> {
+      return backing[Symbol.iterator]()
+    },
+  }
+  return Object.freeze(view)
+}
+
 export function readViewInteractionClientId(message: {
   content: unknown
 }): string | undefined {
-  return parseViewInteractionClientId(asObjectRecordOrUndefined(asObjectRecordOrUndefined(message.content)?.metadata)?.viewClientId)
+  const content = asObjectRecordOrUndefined(ownDataProperty(message, "content"))
+  const metadata = asObjectRecordOrUndefined(ownDataProperty(content, "metadata"))
+  return parseViewInteractionClientId(ownDataProperty(metadata, "viewClientId"))
 }
 
 export function parseViewInteractionClientId(
@@ -31,18 +78,18 @@ export function parseViewInteractionClientId(
     : undefined
 }
 
-export const STANDARD_CAPABILITIES = {
+export const STANDARD_CAPABILITIES = Object.freeze({
   GET_STATE: "get-state",
   REFRESH: "refresh",
   FOCUS_ELEMENT: "focus-element",
   GET_TEXT: "get-text",
   CLICK_ELEMENT: "click-element",
   FILL_INPUT: "fill-input",
-} as const
+} as const)
 
 export type StandardCapability = (typeof STANDARD_CAPABILITIES)[keyof typeof STANDARD_CAPABILITIES]
 
-export const READ_ONLY_VIEW_CAPABILITY_IDS: ReadonlySet<string> = new Set([
+export const READ_ONLY_VIEW_CAPABILITY_IDS: ReadonlySet<string> = createFrozenStringSet([
   STANDARD_CAPABILITIES.GET_STATE,
   STANDARD_CAPABILITIES.GET_TEXT,
   "list-elements",
@@ -51,7 +98,7 @@ export const READ_ONLY_VIEW_CAPABILITY_IDS: ReadonlySet<string> = new Set([
   "get-agent-state",
 ])
 
-export const AGENT_SURFACE_CAPABILITY_IDS: ReadonlySet<string> = new Set([
+export const AGENT_SURFACE_CAPABILITY_IDS: ReadonlySet<string> = createFrozenStringSet([
   "list-elements",
   "describe-element",
   "get-focus",
