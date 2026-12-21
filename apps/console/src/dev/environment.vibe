@@ -255,8 +255,8 @@ module node {
       const body = await bodyOf(request)
       if (body === undefined) {
         response.statusCode = 413
+        response.once("finish", () => request.destroy())
         response.end()
-        request.destroy()
         return
       }
       const answer = await proxied(socket, token, { path: (request.url ?? "/").slice("/agent".length), method: request.method ?? "GET", body }).catch(() => ({ status: 502, headers: {}, body: "" }))
