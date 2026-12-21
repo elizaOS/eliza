@@ -15,6 +15,21 @@ import {
 import { buildPromotedDriveWriteActions, runApprovedDriveAction, driveEditAction, driveOrganizeAction, driveShareAction } from "./agent/write-actions.vibe"
 
 export {
+  isReadableDriveTextMime,
+  readDriveCorporaWord,
+  readDriveMimeTypeWord,
+  readDrivePermissionRoleWord,
+  readDrivePermissionTypeWord,
+  readDriveProposalRoleWord,
+  readDriveTabWord,
+  readDriveValueInputOptionWord,
+  type DriveCorporaWord,
+  type DrivePermissionRoleWord,
+  type DrivePermissionTypeWord,
+  type DriveProposalRoleWord,
+  type DriveValueInputOptionWord,
+} from "./agent/drive-words.vibe"
+export {
   DRIVE_MAX_LIST_ITEMS,
   DRIVE_MAX_TEXT_BYTES,
   DRIVE_RECENT_MAX_ITEMS,
