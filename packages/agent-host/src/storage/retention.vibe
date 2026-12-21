@@ -31,7 +31,7 @@ export effect function logSweeps(launch: LaunchDocument["retention"]): LogSweeps
 function sweepTargets(inventory: Inventory, retention: Prune, now: number): UUID[] {
   const held = inventory.flatMap(({ id, roomId, createdAt }) => id === undefined ? [] : [{ key: id, room: roomId ?? "", at: createdAt.getTime() }])
   return [...Map.groupBy(held, ({ room }) => room)].flatMap(([room, inRoom]) => {
-    const oldestFirst = inRoom.toSorted((a, b) => a.at - b.at || (a.key < b.key ? -1 : 1))
+    const oldestFirst = inRoom.toSorted((a, b) => boundedRetentionAt(a.at) - boundedRetentionAt(b.at) || (a.key < b.key ? -1 : 1))
     const rows = oldestFirst.map(({ at }, id) => ({ id, room, at }))
     const newest = rows.slice(Math.max(0, rows.length - retention.maxRowsPerRoom))
     return rows.flatMap((row) => expired(newest, row, retention, now) ? [oldestFirst[row.id].key] : [])
@@ -80,4 +80,8 @@ export effect function scheduleSweeps(adapter: IDatabaseAdapter, sweeps: LogSwee
       return undefined
     }),
   }
+}
+
+export function boundedRetentionAt(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
