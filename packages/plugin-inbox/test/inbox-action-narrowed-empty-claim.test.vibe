@@ -1,0 +1,44 @@
+// spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"
+import { assert, describe, it } from "@effect/vitest"
+import { executeInboxQueueOperation } from "../src/agent/inbox-action.vibe"
+import { clearInboxChannelBindings, setInboxFetchers } from "../src/inbox/aggregate.vibe"
+import { clearInboxRepository, InboxRepository } from "../src/inbox/repository.vibe"
+
+describe("A narrowed triage view with no rows", () => {
+  it.effect("does not claim a clean empty inbox when other entries are pending outside the view", effect () => {
+    const agentId = "triage-narrowed-view-agent"
+    clearInboxRepository(agentId)
+    const runtime = { agentId } as never
+    const repo = new InboxRepository(agentId)
+    const urgent = repo.storeTriage({
+      source: "gmail",
+      sourceMessageId: "urgent-1",
+      channelName: "inbox",
+      channelType: "dm",
+      classification: "urgent",
+      urgency: "high",
+      confidence: 0.9,
+      snippet: "Server down",
+    })
+    setInboxFetchers(runtime, { gmail: async () => [] })
+    const filtered = try executeInboxQueueOperation({
+      runtime,
+      subaction: "triage",
+      params: { classification: "needs_reply", platforms: ["gmail"], limit: 20 },
+      authorization: { kind: "route", send: true },
+    })
+    assert.include(filtered.text, "no pending items in this view")
+    assert.notInclude(filtered.text, "no unresolved items pending")
+    repo.snoozeUntil(urgent.id, new Date(Date.now() + 60 * 60 * 1000).toISOString())
+    const snoozed = try executeInboxQueueOperation({
+      runtime,
+      subaction: "triage",
+      params: { platforms: ["gmail"], limit: 20 },
+      authorization: { kind: "route", send: true },
+    })
+    assert.include(snoozed.text, "no pending items in this view")
+    assert.notInclude(snoozed.text, "no unresolved items pending")
+    clearInboxChannelBindings(runtime)
+    clearInboxRepository(agentId)
+  })
+})

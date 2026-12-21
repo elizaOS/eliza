@@ -336,10 +336,13 @@ export effect function executeInboxQueueOperation(args: {
       const entries = classification
         ? repo.getByClassification(classification, { limit, includeSnoozed })
         : repo.getUnresolved({ limit, includeSnoozed })
+      const narrowedView = classification !== null || !includeSnoozed
       const summaryLine = entries.length === 0
-        ? canClaimCleanEmptyInbox(entries.length, fetched.degraded.length)
-          ? `Triaged ${classifiedCount} new message(s); no unresolved items pending.`
-          : `Triaged ${classifiedCount} new message(s); no pending items from reachable platforms.${degradedSuffix(fetched.degraded)}`
+        ? narrowedView
+          ? `Triaged ${classifiedCount} new message(s); no pending items in this view.${degradedSuffix(fetched.degraded)}`
+          : canClaimCleanEmptyInbox(entries.length, fetched.degraded.length)
+            ? `Triaged ${classifiedCount} new message(s); no unresolved items pending.`
+            : `Triaged ${classifiedCount} new message(s); no pending items from reachable platforms.${degradedSuffix(fetched.degraded)}`
         : `Triaged ${classifiedCount} new message(s); ${entries.length} pending item(s).${degradedSuffix(fetched.degraded)}`
       return {
         success: true,
