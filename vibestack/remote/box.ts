@@ -1097,6 +1097,7 @@ const SLICE_PATH = SLICE === "vs.slice" ? [SLICE] : ["vs.slice", SLICE];
 
 /** Pure. The sandbox a stay-on command renews by name (`boat extend <id>`), if it names one. */
 export function sandboxOf(stayOn: StayOn): string | undefined {
+  if (stayOn.argv.length !== 3) return undefined;
   const [command, verb, sandbox] = stayOn.argv;
   if (command && path.basename(command) === "boat" && verb === "extend" && sandbox && sandbox !== "self" && /^\w[\w-]*$/.test(sandbox)) return sandbox;
 }
