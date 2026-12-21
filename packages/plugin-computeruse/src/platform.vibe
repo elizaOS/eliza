@@ -378,12 +378,16 @@ export function parseHyprlandMonitors(jsonText: string): DisplayDescriptor[] {
   const parsed = parseJsonSafe(jsonText)
   if (!Array.isArray(parsed)) return []
   const out: DisplayDescriptor[] = []
+  const takenIds = new Set(parsed.map((entry) => (entry as Record<string, unknown>).id).filter((id): id is number => typeof id === "number" && Number.isInteger(id)))
   for (let i = 0; i < parsed.length; i += 1) {
     const item = parsed[i] as Record<string, unknown>
     const width = typeof item.width === "number" ? item.width : 1920
     const height = typeof item.height === "number" ? item.height : 1080
+    let fallbackId = i
+    while (takenIds.has(fallbackId)) fallbackId += 1
+    takenIds.add(fallbackId)
     out.push({
-      id: typeof item.id === "number" && Number.isInteger(item.id) ? item.id : i,
+      id: typeof item.id === "number" && Number.isInteger(item.id) ? item.id : fallbackId,
       name: typeof item.name === "string" ? item.name : `hypr-${i}`,
       bounds: {
         x: typeof item.x === "number" ? item.x : 0,

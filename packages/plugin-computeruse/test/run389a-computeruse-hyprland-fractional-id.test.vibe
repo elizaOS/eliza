@@ -12,6 +12,8 @@ describe("parseHyprlandMonitors fractional id", () => {
       assert.strictEqual(displays[0]?.id, 0)
       assert.strictEqual(displays[1]?.id, 2)
       assert.strictEqual(overflow[0]?.id, 0)
+      const colliding = parseHyprlandMonitors(JSON.stringify([{ id: 1, name: "DP-1" }, { id: 2.5, name: "DP-2" }]))
+      assert.notStrictEqual(colliding[0]?.id, colliding[1]?.id)
     })
   })
 })
