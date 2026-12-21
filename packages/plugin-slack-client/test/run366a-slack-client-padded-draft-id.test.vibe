@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { slackAgent } from "../src/index.vibe"
+import { SlackAgentFailed, slackAgent } from "../src/index.vibe"
 
 module node {
   import { Effect, Layer } from "effect"
@@ -30,6 +30,13 @@ describe("slackAgent padded draft id", () => {
     const api = mockHttp()
     const client = slackAgent({ base: "http://agent.local" }, api.layer)
     try client.decline(" draft-1 ")
-    try Effect.try(() => assert.deepStrictEqual(api.sent, ["http://agent.local/api/slack/drafts/draft-1/decline"]))
+    const refused = client.decline(" ") catch (error) =>
+      error instanceof SlackAgentFailed ? error.code : "unexpected"
+    const approveRefused = client.approve("  ", 1) catch (error) =>
+      error instanceof SlackAgentFailed ? error.code : "unexpected"
+    try Effect.try(() => {
+      assert.deepStrictEqual(api.sent, ["http://agent.local/api/slack/drafts/draft-1/decline"])
+      assert.deepStrictEqual([refused, approveRefused], ["SLACK_INVALID_DRAFT_ID", "SLACK_INVALID_DRAFT_ID"])
+    })
   })
 })
