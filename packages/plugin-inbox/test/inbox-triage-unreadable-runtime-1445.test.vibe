@@ -1,0 +1,11 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { loadInboxTriageConfig } from "../src/inbox/config.vibe"
+
+it("a runtime that cannot answer loads the default inbox triage config", () => {
+  const unreadable = loadInboxTriageConfig({ getSetting: () => { throw new Error("down") } } as never)
+  assert.strictEqual(unreadable.enabled, false)
+  assert.strictEqual(unreadable.retentionDays, 30)
+  const configured = loadInboxTriageConfig({ getSetting: () => JSON.stringify({ enabled: true }) } as never)
+  assert.strictEqual(configured.enabled, true)
+})
