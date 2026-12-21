@@ -1,0 +1,134 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(): Record<string, any> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "platform_bot",
+      platform: "zoom",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [{ id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" }],
+    sourceStreams: [
+      { id: "stream-1", kind: "bot_participant_audio", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [],
+    diarizedSpeakers: [
+      { id: "speaker-1", sourceStreamIds: ["stream-1"] },
+      { id: "speaker-2", sourceStreamIds: ["stream-1"] },
+      { id: "speaker-3", sourceStreamIds: ["stream-1"] },
+    ],
+    entityBindings: [],
+    transcriptSpans: [{
+      id: "span-1",
+      startMs: 0,
+      endMs: 2000,
+      text: "hello world",
+      speakerId: "speaker-1",
+      sourceStreamId: "stream-1",
+      words: [{ text: "hello", startMs: 0, endMs: 2000 }],
+    }],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+function binding(id: string, speakerId: string, extra: Record<string, any>): Record<string, any> {
+  return {
+    id,
+    diarizedSpeakerId: speakerId,
+    entityId: "entity-1",
+    status: "active",
+    provenance: "platform",
+    confidence: 0.9,
+    ...extra,
+  }
+}
+
+it("accepts a merge chain that ends at a live entity", () => {
+  const artifact = validArtifact()
+  artifact.entityBindings = [
+    binding("binding-1", "speaker-1", { status: "merged", mergedIntoEntityId: "entity-2" }),
+    binding("binding-2", "speaker-2", { entityId: "entity-2", status: "merged", mergedIntoEntityId: "entity-3" }),
+    binding("binding-3", "speaker-3", { entityId: "entity-3" }),
+  ]
+  const result = validateMeetingArtifact(artifact)
+  assert.deepStrictEqual(result, { valid: true, errors: [] })
+})
+
+it("rejects two entities merged into each other", () => {
+  const artifact = validArtifact()
+  artifact.entityBindings = [
+    binding("binding-1", "speaker-1", { status: "merged", mergedIntoEntityId: "entity-2" }),
+    binding("binding-2", "speaker-2", { entityId: "entity-2", status: "merged", mergedIntoEntityId: "entity-1" }),
+  ]
+  const result = validateMeetingArtifact(artifact)
+  assert.strictEqual(result.valid, false)
+  assert.ok(result.errors.includes(
+    "entityBindings[0].mergedIntoEntityId creates a cycle of merged entities",
+  ))
+  assert.ok(result.errors.includes(
+    "entityBindings[1].mergedIntoEntityId creates a cycle of merged entities",
+  ))
+})
+
+it("rejects a three-entity merge cycle and leaves the chain into it unflagged", () => {
+  const artifact = validArtifact()
+  artifact.entityBindings = [
+    binding("binding-1", "speaker-1", { status: "merged", mergedIntoEntityId: "entity-2" }),
+    binding("binding-2", "speaker-2", { entityId: "entity-2", status: "merged", mergedIntoEntityId: "entity-3" }),
+    binding("binding-3", "speaker-3", { entityId: "entity-3", status: "merged", mergedIntoEntityId: "entity-2" }),
+  ]
+  const result = validateMeetingArtifact(artifact)
+  assert.strictEqual(result.valid, false)
+  assert.deepStrictEqual(result.errors, [
+    "entityBindings[1].mergedIntoEntityId creates a cycle of merged entities",
+    "entityBindings[2].mergedIntoEntityId creates a cycle of merged entities",
+  ])
+})
+
+it("rejects two entities each split from the other", () => {
+  const artifact = validArtifact()
+  artifact.entityBindings = [
+    binding("binding-1", "speaker-1", { status: "split", splitFromEntityId: "entity-2" }),
+    binding("binding-2", "speaker-2", { entityId: "entity-2", status: "split", splitFromEntityId: "entity-1" }),
+  ]
+  const result = validateMeetingArtifact(artifact)
+  assert.strictEqual(result.valid, false)
+  assert.ok(result.errors.includes(
+    "entityBindings[0].splitFromEntityId creates a cycle of split entities",
+  ))
+  assert.ok(result.errors.includes(
+    "entityBindings[1].splitFromEntityId creates a cycle of split entities",
+  ))
+})
+
+it("accepts a split followed by a merge back across the two relations", () => {
+  const artifact = validArtifact()
+  artifact.entityBindings = [
+    binding("binding-1", "speaker-1", { entityId: "entity-2", status: "split", splitFromEntityId: "entity-1" }),
+    binding("binding-2", "speaker-2", { status: "merged", mergedIntoEntityId: "entity-2" }),
+  ]
+  const result = validateMeetingArtifact(artifact)
+  assert.deepStrictEqual(result, { valid: true, errors: [] })
+})
+
+it("keeps only the pre-existing error when a binding's speaker is missing", () => {
+  const artifact = validArtifact()
+  artifact.entityBindings = [
+    binding("binding-1", "speaker-9", { status: "merged", mergedIntoEntityId: "entity-2" }),
+    binding("binding-2", "speaker-2", { entityId: "entity-2", status: "merged", mergedIntoEntityId: "entity-1" }),
+  ]
+  const result = validateMeetingArtifact(artifact)
+  assert.strictEqual(result.valid, false)
+  assert.ok(result.errors.includes(
+    "entityBindings[0].diarizedSpeakerId references missing speaker",
+  ))
+})
