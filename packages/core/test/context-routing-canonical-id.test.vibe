@@ -1,0 +1,36 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  getActiveRoutingContexts,
+  parseContextList,
+  routingContextsOverlap,
+  shouldIncludeByContext,
+} from "../src/utils/context-routing.vibe"
+
+describe("context-routing canonical context ids", () => {
+  it("matches a routing context spelled with hyphens or spaces to the canonical underscore id", () => {
+    assert.isTrue(shouldIncludeByContext(["social_posting"], ["social-posting"]))
+    assert.isTrue(shouldIncludeByContext(["screen_time"], ["Screen Time"]))
+    assert.isTrue(routingContextsOverlap(["social-posting"], ["social_posting"]))
+    assert.isFalse(shouldIncludeByContext(["social_posting"], ["wallet"]))
+  })
+
+  it("canonicalizes parsed and active contexts without duplicating spelling variants", () => {
+    assert.deepStrictEqual(
+      parseContextList(["social-posting", "social_posting", "Screen Time"]),
+      ["social_posting", "screen_time"],
+    )
+    assert.deepStrictEqual(
+      getActiveRoutingContexts({
+        primaryContext: "social-posting",
+        secondaryContexts: ["social_posting"],
+      }),
+      ["social_posting", "general"],
+    )
+  })
+
+  it("keeps page-scoped contexts in their page- form", () => {
+    assert.deepStrictEqual(parseContextList(["page-home"]), ["page-home"])
+    assert.isTrue(shouldIncludeByContext(["page-home"], ["page-home"]))
+  })
+})
