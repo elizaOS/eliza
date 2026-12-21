@@ -5,7 +5,7 @@ it("NaN cache TTL falls back to the default", () => {
   assert.strictEqual(boundedAwarenessCacheTtl(Number.NaN), DEFAULT_CACHE_TTL_MS)
   assert.strictEqual(boundedAwarenessCacheTtl(Number.POSITIVE_INFINITY), 60_000)
   assert.strictEqual(boundedAwarenessCacheTtl(undefined), 60_000)
-  assert.strictEqual(boundedAwarenessCacheTtl(0), DEFAULT_CACHE_TTL_MS)
+  assert.strictEqual(boundedAwarenessCacheTtl(0), 0)
   assert.strictEqual(boundedAwarenessCacheTtl(-1), DEFAULT_CACHE_TTL_MS)
   assert.strictEqual(boundedAwarenessCacheTtl(5_000), 5_000)
 })

@@ -8,7 +8,9 @@ export const SELF_STATUS_SCHEMA_VERSION = 1
 export const DEFAULT_CACHE_TTL_MS = 60_000
 
 export function boundedAwarenessCacheTtl(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : DEFAULT_CACHE_TTL_MS
+  // An explicit 0 disables caching (expiresAt = now, never fresh); only an
+  // absent/non-finite/negative TTL falls back to the default.
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : DEFAULT_CACHE_TTL_MS
 }
 
 export type AwarenessInvalidationEvent =
