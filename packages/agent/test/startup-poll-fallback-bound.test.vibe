@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedStartupPollMs } from "../src/client/coordination.vibe"
+
+it("NaN startup poll interval falls back to one second", () => {
+  assert.strictEqual(boundedStartupPollMs(Number.NaN), 1000)
+  assert.strictEqual(boundedStartupPollMs(Number.POSITIVE_INFINITY), 1000)
+  assert.strictEqual(boundedStartupPollMs(undefined), 1000)
+  assert.strictEqual(boundedStartupPollMs(250), 250)
+  assert.strictEqual(boundedStartupPollMs(0), 0)
+})

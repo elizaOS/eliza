@@ -48,8 +48,12 @@ export effect function pollStartup<I extends { report: StatusReport }, E>(
 ) {
   let found = observation
   while (found === undefined || (found.report.tag === "Available" && found.report.phase === "Starting")) {
-    try Effect.sleep(pollMs)
+    try Effect.sleep(boundedStartupPollMs(pollMs))
     found = try probe()
   }
   return found
+}
+
+export function boundedStartupPollMs(pollMs: number | undefined): number {
+  return typeof pollMs === "number" && Number.isFinite(pollMs) ? pollMs : 1000
 }
