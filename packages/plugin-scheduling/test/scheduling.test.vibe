@@ -171,3 +171,27 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
     assert.include(malformedErr.reason, "malformed")
   })
 })
+
+it.effect(`A failing gate or completion check never masks the other ports (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
+  const service = new SchedulingService()
+  service.registerGate({
+    id: "broken-gate",
+    evaluate: () => {
+      throw new Error("calendar down")
+    },
+  })
+  service.registerGate({ id: "allow", evaluate: () => true })
+  service.registerCompletionCheck({
+    id: "broken-check",
+    isCompleted: () => {
+      throw new Error("db down")
+    },
+  })
+  service.registerCompletionCheck({ id: "done-check", isCompleted: ({ taskId }) => taskId === "already-done" })
+
+  try tryPromise(async () => {
+    assert.isFalse(await service.evaluateGates("dossier", 15_000))
+    assert.isTrue(await service.isTaskAlreadyCompleted("already-done", 15_000))
+    assert.isFalse(await service.isTaskAlreadyCompleted("still-open", 15_000))
+  })
+})

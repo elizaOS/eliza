@@ -318,14 +318,26 @@ export class SchedulingService extends Service {
 
   async evaluateGates(taskId: string, nowMs: number): Promise<boolean> {
     for (const gate of this.gates.values()) {
-      if (!(await gate.evaluate({ taskId, nowMs }))) return false
+      let allowed: boolean
+      try {
+        allowed = await gate.evaluate({ taskId, nowMs })
+      } catch {
+        return false
+      }
+      if (!allowed) return false
     }
     return true
   }
 
   async isTaskAlreadyCompleted(taskId: string, nowMs: number): Promise<boolean> {
     for (const check of this.completionChecks.values()) {
-      if (await check.isCompleted({ taskId, nowMs })) return true
+      let completed: boolean
+      try {
+        completed = await check.isCompleted({ taskId, nowMs })
+      } catch {
+        continue
+      }
+      if (completed) return true
     }
     return false
   }
