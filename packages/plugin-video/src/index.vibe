@@ -185,6 +185,7 @@ const videoMetadata = Schema.Struct({
   title: Schema.String,
   description: Schema.optionalKey(Schema.String),
   channel: Schema.optionalKey(Schema.String),
+  uploader: Schema.optionalKey(Schema.String),
   duration: Schema.optionalKey(Schema.Number),
   thumbnail: Schema.optionalKey(Schema.String),
   upload_date: Schema.optionalKey(Schema.String),
@@ -239,7 +240,9 @@ effect function inspectVideoPage(url: URL) {
   const date = info.upload_date
   const uploaded = date !== undefined && /^\d{8}$/.test(date) && compactVideoDateValid(Number(date.slice(0, 4)), Number(date.slice(4, 6)), Number(date.slice(6)))
     ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : undefined
-  return { metadata: { ...info, uploaded } as VideoInfo, audio: directAudio(raw) }
+  const { uploader, ...rest } = info
+  const channel = rest.channel !== undefined && rest.channel !== "" ? rest.channel : uploader
+  return { metadata: { ...rest, ...(channel === undefined ? {} : { channel }), uploaded } as VideoInfo, audio: directAudio(raw) }
 }
 
 export effect function probeVideo(source: string) {
