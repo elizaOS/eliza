@@ -4,6 +4,12 @@ import { resolveFormDefinition } from "../src/definition.vibe"
 describe("resolveFormDefinition zero-width title", () => {
   it.effect("titles a form by the title its zero-width characters hide", effect () => {
     const definition = try resolveFormDefinition({ formId: "intake", title: "Inta\u200bke form", controls: [{ name: "name" }] })
-    try Effect.try(() => assert.strictEqual(definition.title, "Intake form"))
+    const nonJoiner = try resolveFormDefinition({ formId: "intake", title: "Inta\u200cke form", controls: [{ name: "name" }] })
+    const joiner = try resolveFormDefinition({ formId: "intake", title: "Inta\u200dke form", controls: [{ name: "name" }] })
+    try Effect.try(() => {
+      assert.strictEqual(definition.title, "Intake form")
+      assert.strictEqual(nonJoiner.title, "Intake form")
+      assert.strictEqual(joiner.title, "Intake form")
+    })
   })
 })
