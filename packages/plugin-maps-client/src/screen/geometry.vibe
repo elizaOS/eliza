@@ -105,8 +105,8 @@ export interface MapView {
 
 export function normalizedView(view: MapView): MapView {
   return {
-    north: Math.max(-90, Math.min(90, view.north)),
-    south: Math.max(-90, Math.min(90, view.south)),
+    north: Math.max(-90, Math.min(90, boundedViewLatitude(view.north))),
+    south: Math.max(-90, Math.min(90, boundedViewLatitude(view.south))),
     east: normalizeLng(view.east),
     west: normalizeLng(view.west),
     zoom: view.zoom,
@@ -128,4 +128,8 @@ export function viewWithin(rawView: MapView, area: MapView): boolean {
   const view = normalizedView(rawView)
   return view.zoom === area.zoom && view.north <= area.north && view.south >= area.south
     && (area.west === -180 && area.east === 180 || (view.east >= view.west && view.east <= area.east && view.west >= area.west))
+}
+
+export function boundedViewLatitude(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
