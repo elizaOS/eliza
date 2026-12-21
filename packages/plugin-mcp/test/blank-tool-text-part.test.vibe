@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
 import { assert, it } from "@effect/vitest"
-import { mcpToolTextPartId, mcpToolTextPartText, mcpToolTextPartType } from "../src/index.vibe"
+import { mcpToolTextPartId, mcpToolTextPartText, mcpToolTextPartType, toolText } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpToolTextPartText("\u200b"), undefined)
@@ -52,4 +52,11 @@ it("a text part type with a trailing selector or extender still reads as text", 
   assert.strictEqual(mcpToolTextPartType("text\u034F"), "text")
   assert.strictEqual(mcpToolTextPartType("\u200btext\u200b"), "text")
   assert.strictEqual(mcpToolTextPartType("\uFE0F"), undefined)
+})
+
+it("interior blank-rendering characters in the part type still read as text and toolText keeps or falls back", () => {
+  assert.strictEqual(mcpToolTextPartType("te\u200bxt"), "text")
+  assert.strictEqual(toolText({ content: [{ type: "\u200btext\u200b", text: "hello" }], structuredContent: { a: 1 } }), "hello")
+  assert.strictEqual(toolText({ content: [{ type: "te\u200bxt", text: "hello" }], structuredContent: { a: 1 } }), "hello")
+  assert.strictEqual(toolText({ content: [{ type: "text", text: "\u200b" }], structuredContent: { a: 1 } }), "{\"a\":1}")
 })

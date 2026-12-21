@@ -144,11 +144,11 @@ export function mcpToolTextPartType(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined
   const cleaned = mcpToolTextPartText(value)
   if (cleaned === undefined) return undefined
-  const stripped = cleaned.replace(new RegExp(`(?:\\s|\\p{M}|${MCP_TOOL_TEXT_PART_BLANK_RENDERING.source})+$`, "u"), "")
+  const stripped = cleaned.replace(MCP_TOOL_TEXT_PART_BLANK_RENDERING, "").replace(/\p{M}/gu, "").replace(/\s+$/u, "")
   return stripped === "" ? undefined : stripped
 }
 
-function toolText(result: SchemaNode): string {
+export function toolText(result: SchemaNode): string {
   const text = (Array.isArray(result.content) ? result.content : [])
     .flatMap((part) => isSchemaNode(part) && mcpToolTextPartType(part.type) === "text" && typeof part.text === "string" ? [part.text] : [])
     .join("\n")
