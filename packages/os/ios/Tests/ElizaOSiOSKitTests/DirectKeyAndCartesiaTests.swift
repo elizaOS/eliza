@@ -1411,4 +1411,37 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
 
         print("[LIVE_CEREBRAS_METRICS] model=\(activeModel) probeLatencyMs=\(probe.latencyMs) modelsCount=\(probe.models.count) homeLatencyMs=\(homeLatencyMs) timerLatencyMs=\(timerLatencyMs) homeCall=\(viewsCall?.name ?? "")(\(viewsCall?.argumentsJSON ?? "")) timerCall=\(timerCall?.name ?? "")(\(timerCall?.argumentsJSON ?? ""))")
     }
+
+
+    func testOpenAISSEErrorPayloadThrowsInsteadOfEmptySuccess() async throws {
+        let secretStore = InMemoryDirectSecretStore()
+        let coordinator = DirectLlmCoordinator(
+            session: MockDirectURLProtocol.makeSession(),
+            defaults: ephemeralDefaults,
+            secretStore: secretStore
+        )
+        _ = try await coordinator.saveConfig(
+            enabled: true,
+            provider: .cerebras,
+            model: "qwen-3.8-27b",
+            apiKey: "csk-test-secret-1234567890"
+        )
+        let sse = Data("data: {\"error\":{\"message\":\"stream exploded\",\"code\":\"boom\"}}\n\ndata: [DONE]\n\n".utf8)
+        MockDirectURLProtocol.reset { _ in
+            MockDirectURLProtocol.ResponsePlan(
+                statusCode: 200,
+                headers: ["Content-Type": "text/event-stream"],
+                chunks: [sse]
+            )
+        }
+        do {
+            _ = try await coordinator.generateStream(
+                streamId: "stream-sse-error",
+                messages: [DirectLlmMessage(role: "user", content: "hi")]
+            )
+            XCTFail("Expected SSE error payload to throw")
+        } catch let error as DirectLlmError {
+            XCTAssertTrue(error.localizedDescription.contains("stream exploded"))
+        }
+    }
 }
