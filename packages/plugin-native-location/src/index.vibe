@@ -91,7 +91,8 @@ export effect function receiveLocationWatchEvent(input: unknown) {
   }
 }
 
-export effect function readCurrentDeviceLocation(client: LocationClient, options?: LocationOptions) {
+export effect function readCurrentDeviceLocation(client: LocationClient, requested?: LocationOptions) {
+  const options = requested === undefined ? undefined : structuredClone(requested)
   const reading = try tryPromise(() => client.getCurrentPosition(options))
   if (reading.kind !== "fix") return reading
   const permission = try tryPromise(() => client.checkPermissions())
@@ -110,8 +111,9 @@ export effect function readCurrentDeviceLocation(client: LocationClient, options
 export effect function watchDeviceLocation(
   client: LocationClient,
   onFix: (result: LocationResult, state: LocationWatch) => void,
-  options?: WatchLocationOptions,
+  requested?: WatchLocationOptions,
 ) {
+  const options = requested === undefined ? undefined : structuredClone(requested)
   const permission = try tryPromise(() => client.checkPermissions())
   const grant = toSpecGrant(accessOf(permission))
   if (grant === "NoLocation") {

@@ -19,6 +19,7 @@ function makeFakeLocationClient(config: {
   permission: LocationPermissionStatus
   reading: LocationReading
   watchId?: string
+  onGetCurrentPosition?: () => void
 }) {
   let listener: ((location: LocationResult) => void) | undefined
   let clearedIds: string[] = []
@@ -31,6 +32,7 @@ function makeFakeLocationClient(config: {
       return config.permission
     },
     async getCurrentPosition() {
+      config.onGetCurrentPosition?.()
       return config.reading
     },
     async watchPosition() {
@@ -181,4 +183,36 @@ it.effect('A watch the machine refuses is cleared natively instead of leaking (s
       })
     })
   }
+})
+
+it.effect('A location fix is judged by the cache age as called, however the options are edited while the device answers (spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const coords = { latitude: 37.7749, longitude: -122.4194, accuracy: 8, timestamp: nowMs - 1000 }
+  const strictOptions: { maxAge: number } = { maxAge: 0 }
+  const strict = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "fix", source: "cached", coords, precise: true },
+    onGetCurrentPosition: () => {
+      Object.assign(strictOptions, { maxAge: 5000 })
+    },
+  })
+  const strictResult = readCurrentDeviceLocation(strict.client, strictOptions) catch (error) => error instanceof NativeLocationRejected ? "rejected-cache" : "other"
+
+  const lenientOptions: { maxAge: number } = { maxAge: 5000 }
+  const lenient = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "fix", source: "cached", coords, precise: true },
+    onGetCurrentPosition: () => {
+      Object.assign(lenientOptions, { maxAge: 0 })
+    },
+  })
+  const lenientResult = try readCurrentDeviceLocation(lenient.client, lenientOptions)
+
+  try equal({
+    strictResult,
+    lenientKind: lenientResult.kind,
+  }, {
+    strictResult: "rejected-cache",
+    lenientKind: "fix",
+  })
 })
