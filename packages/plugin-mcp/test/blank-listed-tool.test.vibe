@@ -1,6 +1,7 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
 import { assert, it } from "@effect/vitest"
 import { mcpListedToolId, mcpListedToolText, mcpListedToolName, mcpListedToolMatches } from "../src/client.vibe"
+  assert.strictEqual(JSON.stringify(mcpListedToolMatches([{ name: "search" }, { name: "\u200bsearch\u200b" }], "search")), JSON.stringify([{ name: "search" }]))
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpListedToolText("\u200b"), undefined)
