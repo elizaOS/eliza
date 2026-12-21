@@ -575,7 +575,7 @@ effect function addEmbeddingToMemory(
     return memory
   }
   const memoryText = memory.content.text
-  if (!memoryText) {
+  if (!memoryText?.trim()) {
     throw new EmptyMemoryContent({ message: "Cannot generate embedding: Memory content is empty" })
   }
   if (isGenerationDisabled(state)) {
@@ -673,7 +673,7 @@ effect function queueEmbeddingGeneration(
   if (
     !memory
     || (Array.isArray(memory.embedding) && memory.embedding.length > 0)
-    || !memory.content.text
+    || !memory.content.text?.trim()
   ) {
     return
   }
