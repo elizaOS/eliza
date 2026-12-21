@@ -557,10 +557,13 @@ export class VisionService extends Service {
 
       let subjects: readonly SubjectObservation[] = []
       if (purpose === "TrackScene" && subjectDetector !== undefined) {
-        const detected = try tryPromise({
+        const detected = (tryPromise({
           try: (signal) => subjectDetector({ dataUrl: captured.dataUrl, frameRef: captureId, revision, signal }),
           catch: () => new VisionRefused({ reason: "Scene subject detection failed." }),
-        })
+        })) catch effect (err) => {
+          (tryPromise(() => retireCapture({ captureId, revision }))) catch () => undefined
+          throw err
+        }
         subjects = detected.filter((candidate) => subjectIsCurrent(snapshot, candidate))
         const detectorProtected = source === "ScreenSource" ? (try screenIsProtected(runtime)) : false
         if (mode !== visionMode(runtime) || camera !== readSetting(runtime, "VISION_CAMERA_INPUT") || detectorProtected) {
