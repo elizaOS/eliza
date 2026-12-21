@@ -471,3 +471,35 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
     })
   })
 })
+
+describe("Knowledge plugin runtime binding (spec/knowledge/index.md, \"Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT\")", () => {
+  it.effect("Stops serving routes from a disposed runtime and refuses a second live runtime", () => effect {
+    const first = knowledgeRuntime()
+    const second = knowledgeRuntime()
+    const plugin = createKnowledgePlugin()
+    try promise(() => Promise.resolve(plugin.init?.({}, first.runtime)))
+    try first.knowledgeService.ingestDocumentEffect({
+      docId: "bound-doc",
+      ownerId: "owner-1",
+      title: "Bound Doc",
+      content: "Documents belong to the runtime that ingested them.",
+    })
+    const listRoute = plugin.routes.find((r) => r.method === "GET" && r.path === "/api/knowledge/documents")
+    const list = () => listRoute!.handler({ principalId: "owner-1", parameters: new Map(), query: new Map(), body: undefined })
+    const before = try promise(list)
+    try Effect.try(() => assert.strictEqual(before.status, 200))
+
+    const secondInit = try exit(promise(() => Promise.resolve(plugin.init?.({}, second.runtime))))
+    try Effect.try(() => assert.isTrue(Exit.isFailure(secondInit)))
+    const stillFirst = try promise(list)
+    try Effect.try(() => assert.strictEqual(stillFirst.status, 200))
+
+    try promise(() => Promise.resolve(plugin.dispose?.(first.runtime)))
+    const afterDispose = try promise(list)
+    try Effect.try(() => assert.strictEqual(afterDispose.status, 503))
+
+    try promise(() => Promise.resolve(plugin.init?.({}, second.runtime)))
+    const rebound = try promise(list)
+    try Effect.try(() => assert.strictEqual(rebound.status, 200))
+  })
+})
