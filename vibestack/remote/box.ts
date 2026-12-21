@@ -676,6 +676,14 @@ async function fetchOrigin(session: Session, run: RunRequest, bare: string) {
   }
 }
 
+/** Pure. The worktree an `owned` file names, if it names one this agent may take over: an absolute path past the root and the home itself, the same bounds a fresh wanted path gets. */
+export function ownedWorktree(raw: string | null, home: string = HOME): string | undefined {
+  const owned = raw?.trim();
+  if (!owned || !path.isAbsolute(owned)) return undefined;
+  const resolved = path.resolve(owned);
+  return resolved === "/" || resolved === path.resolve(home) ? undefined : resolved;
+}
+
 /**
  * The laptop's path when the box can host it, so error output names real
  * local files. A directory the agent did not create is never taken over.
@@ -684,7 +692,7 @@ function worktreeDir(run: RunRequest, stateDir: string): string {
   const fallback = path.join(HOME, "vs", run.key);
   const wanted = path.resolve(run.worktree);
   const ownedFile = path.join(stateDir, "owned");
-  const owned = fs.existsSync(ownedFile) ? fs.readFileSync(ownedFile, "utf8") : null;
+  const owned = ownedWorktree(fs.existsSync(ownedFile) ? fs.readFileSync(ownedFile, "utf8") : null);
   if (owned) return owned;
   let chosen = fallback;
   if (wanted === run.worktree && wanted !== "/" && wanted !== HOME) {
