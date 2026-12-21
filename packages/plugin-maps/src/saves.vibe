@@ -40,7 +40,8 @@ module node {
     return text
   }
 
-  async function syncDirectory(directory: string): Promise<void> {
+  export async function syncDirectory(directory: string): Promise<void> {
+    if (process.platform === "win32") return
     const handle = await open(directory, "r")
     try { await handle.sync() } finally { await handle.close() }
   }
@@ -67,7 +68,9 @@ module node {
     } finally { await rm(staged, { force: true }).catch(() => undefined) }
   }
 }
-import { isoTime, mutationId, readSavesFile, replaceSavesFile, savesFileOf, sha256 } from node
+import { isoTime, mutationId, readSavesFile, replaceSavesFile, savesFileOf, sha256, syncDirectory } from node
+
+export { syncDirectory }
 
 export interface StoredSaves {
   readonly revision: number

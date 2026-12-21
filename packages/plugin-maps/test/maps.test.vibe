@@ -11,7 +11,7 @@ import {
 import { mapsModule, mapsPlugin } from "../src/index.vibe"
 import { addressArea, createMapsPlugin, phonePositionProvider } from "../src/plugin.vibe"
 import { mapsNavigationRelay, type MapsDeviceNavigation } from "../src/relay.vibe"
-import { AgentSavedPlace, type AgentSavedPlaceStore } from "../src/saves.vibe"
+import { AgentSavedPlace, syncDirectory, type AgentSavedPlaceStore } from "../src/saves.vibe"
 import { mapsService, type MapsCloudLink } from "../src/service.vibe"
 
 const ferry = { latitude: 37.7955, longitude: -122.3937 }
@@ -1669,4 +1669,18 @@ it.live(`Hear Maps answer in its own words and isolate navigation relays per run
     rerouteDisconnected: [false, "MAPS_DEVICE_UNAVAILABLE"],
     isolated: [200, 409],
   }))
+})
+
+it.live('Save a place on Windows, where a directory cannot be opened for flushing (spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes")', effect () => {
+  const original = process.platform
+  const outcome = try tryPromise(async () => {
+    Object.defineProperty(process, "platform", { value: "win32" })
+    try {
+      await syncDirectory("/nonexistent-eliza-maps-saved-places")
+      return "skipped"
+    } finally {
+      Object.defineProperty(process, "platform", { value: original })
+    }
+  })
+  try Effect.try(() => assert.strictEqual(outcome, "skipped"))
 })
