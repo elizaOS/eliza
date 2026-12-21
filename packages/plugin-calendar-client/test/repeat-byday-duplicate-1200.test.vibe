@@ -1,0 +1,10 @@
+// spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"
+import { assert, it } from "@effect/vitest"
+import { repeatText } from "../src/screen/rows.vibe"
+
+it("a repeat rule names each of its days once", () => {
+  assert.strictEqual(repeatText(["RRULE:FREQ=WEEKLY;BYDAY=MO,MO"], true), "Repeats weekly on Mon")
+  assert.strictEqual(repeatText(["RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,FR"], true), "Repeats every weekday")
+  assert.strictEqual(repeatText(["RRULE:FREQ=WEEKLY;BYDAY=FR,MO,TU,WE,TH"], true), "Repeats every weekday")
+  assert.strictEqual(repeatText(["RRULE:FREQ=WEEKLY;BYDAY=SA,SU"], true), "Repeats weekly on Sat, Sun")
+})
