@@ -59,6 +59,7 @@ export function effectDeliveryBindingProvesApplication(
   return (
     binding?.applied === true
     && binding.receiptIds.length > 0
+    && binding.receiptIds.every((receiptId) => receiptId.trim() !== "")
     && effectDeliveryBindingIsValid(content)
   )
 }
