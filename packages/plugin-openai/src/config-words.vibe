@@ -1,0 +1,61 @@
+// spec/openai/index.md, "Confidential and capability requirements are routing constraints"; spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for"
+//
+// One exact-literal reader for every word an OpenAI-plugin setting is
+// written with: the boolean switch (the confidential-routing settings),
+// the compatible provider named by ELIZA_PROVIDER, and the reasoning
+// effort named by OPENAI_REASONING_EFFORT. Previously each site folded
+// case on its own, so a respelled word such as "TRUE", "CEREBRAS" or
+// "HIGH" was read as the canonical word and selected confidential
+// routing, that provider's mode and credential, or that effort. Now
+// only the exact literals in the tables below name anything; padding
+// is trimmed as these settings already were, but no case, separator,
+// punctuation or fullwidth respelling is folded, and an unknown or
+// prototype name reads as nothing so each caller keeps its existing
+// fallback (the boolean default / not-enabled, provider detection
+// from the base URL and keys, or the model default effort).
+
+export type ProviderWord = "openai" | "cerebras" | "evolink"
+export type ReasoningEffortWord = "minimal" | "low" | "medium" | "high" | "xhigh" | "none"
+
+export const REASONING_EFFORT_WORDS = ["minimal", "low", "medium", "high", "xhigh"] as const
+
+function readExactWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw.trim())
+}
+
+const BOOLEAN_WORDS: ReadonlyMap<string, "enabled"> = new Map([
+  ["true", "enabled"],
+  ["1", "enabled"],
+  ["yes", "enabled"],
+])
+
+export function readBooleanWord(raw: unknown): "enabled" | undefined {
+  return readExactWord(BOOLEAN_WORDS, raw)
+}
+
+const PROVIDER_WORDS: ReadonlyMap<string, ProviderWord> = new Map([
+  ["openai", "openai"],
+  ["cerebras", "cerebras"],
+  ["evolink", "evolink"],
+])
+
+export function readProviderWord(raw: unknown): ProviderWord | undefined {
+  return readExactWord(PROVIDER_WORDS, raw)
+}
+
+const REASONING_EFFORT_TABLE: ReadonlyMap<string, ReasoningEffortWord> = new Map([
+  ["minimal", "minimal"],
+  ["low", "low"],
+  ["medium", "medium"],
+  ["high", "high"],
+  ["xhigh", "xhigh"],
+  ["none", "none"],
+])
+
+export function readReasoningEffortWord(raw: unknown): ReasoningEffortWord | undefined {
+  return readExactWord(REASONING_EFFORT_TABLE, raw)
+}
