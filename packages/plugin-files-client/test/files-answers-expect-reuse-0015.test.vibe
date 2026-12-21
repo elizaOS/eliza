@@ -1,0 +1,18 @@
+// spec/files/screen/index.md, "Story: Let the agent read my files"
+import { assert, it } from "@effect/vitest"
+import { FilesAnswers, filesAnswers } from "../src/screen/index.vibe"
+
+it.effect("settles every waiter on a files answer, not only the last", () => effect {
+  provide filesAnswers {
+    const answers = try FilesAnswers
+    const first = try answers.expect(7)
+    const second = try answers.expect(7)
+    try answers.tell(7, { ok: true, items: [], complete: true })
+    const settledFirst = try Deferred.poll(first)
+    const settledSecond = try Deferred.poll(second)
+    try Effect.try(() => {
+      assert.isTrue(Option.isSome(settledFirst))
+      assert.isTrue(Option.isSome(settledSecond))
+    })
+  }
+})
