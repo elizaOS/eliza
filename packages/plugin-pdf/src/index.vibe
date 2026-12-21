@@ -105,6 +105,15 @@ function joinRuns(runs: readonly TextRun[]): string {
   return runs.map((run) => run.letters + (run.hardBreak ? "\n" : "")).join("")
 }
 
+export function decodeRenderedPng(image: unknown): Uint8Array | undefined {
+  const prefix = "data:image/png;base64,"
+  if (typeof image !== "string" || !image.startsWith(prefix)) return undefined
+  const payload = image.slice(prefix.length)
+  if (payload === "" || payload.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) return undefined
+  const bytes = pngBytes(image)
+  return bytes.length === 0 ? undefined : bytes
+}
+
 function hasHeader(input: Uint8Array): boolean {
   const header = [37, 80, 68, 70, 45]
   return input.subarray(0, 1024).some((_byte, offset) => header.every((byte, i) => input[offset + i] === byte))
@@ -175,12 +184,13 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
             try: () => renderPdfPage(document, pageNumber, scale),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page rendering failed.", cause }),
           })
-          if (typeof image !== "string" || !image.startsWith("data:image/")) throw new PdfExtractionFailed({ reason: "Rendered PDF page was not an image." })
+          const imageBytes = decodeRenderedPng(image)
+          if (imageBytes === undefined) throw new PdfExtractionFailed({ reason: "Rendered PDF page was not an image." })
           try ensureCurrent(options)
           const ocrPage = options.ocrPage
           if (ocrPage !== undefined) {
             const recognized = try tryPromise({
-              try: () => ocrPage({ pageNumber, pngBytes: pngBytes(image) }),
+              try: () => ocrPage({ pageNumber, pngBytes: imageBytes }),
               catch: (cause) => new PdfExtractionFailed({ reason: "PDF page OCR failed.", cause }),
             })
             ocrText = recognized.trim() || null
