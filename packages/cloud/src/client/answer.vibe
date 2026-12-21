@@ -15,6 +15,12 @@ export function unreadable(issue: unknown): CloudError {
   return new CloudError({ failure: { tag: "CloudProviderIssue" }, cause: issue })
 }
 
+// The bound refuses a declared-oversized answer before any read. The
+// CloudAnswer interface exposes no stream, so an undeclared or chunked
+// body is materialised by text()/arrayBuffer() before the size check:
+// that bounds parsing and retention, not peak memory during the read,
+// and text.length counts UTF-16 code units, not bytes. Stream-bounding
+// that path needs a streaming CloudAnswer first.
 export const cloudAnswerLimit = 16 * 1024 * 1024
 
 function declaredTooLarge(answer: CloudAnswer): boolean {
