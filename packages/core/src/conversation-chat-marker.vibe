@@ -5,7 +5,7 @@ import { stringToUuid } from "./utils/string-to-uuid.vibe"
 import type { InvalidUuidSource } from "./utils/uuid.vibe"
 
 export function boundedChatIdempotencyMaxKeyLength(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 128
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 128
 }
 
 export function normalizeChatIdempotencyKey(
