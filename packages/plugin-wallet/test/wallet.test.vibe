@@ -1209,6 +1209,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remoteDisallowedReview: remoteDisallowedReview._tag,
       remoteRevokedDecision: [revokedDecision._tag, signCallsBeforeAllowed],
       remoteAllowed: [allowedDecision, remoteSignCalls],
+      localOperation: [localDecision.status, localOperation?.symbol, localOperation?.maximumFee !== "20000000000000000"],
     }, {
       userCreate: 409,
       ownerCreate: [200, "ready"],
