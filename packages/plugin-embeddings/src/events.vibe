@@ -64,7 +64,24 @@ export function embeddingUsageErrorId(value: string | undefined): string | undef
 }
 
 export function embeddingUsageErrorModelType(type: unknown): string {
-  return typeof type === "string" ? embeddingUsageErrorText(type) ?? "unknown" : "unknown"
+  if (typeof type !== "string") return "unknown"
+  const cleaned = embeddingUsageErrorText(type)
+  if (cleaned === undefined) return "unknown"
+  // This value is only a grouping/reporting label, so clean interior
+  // blank-rendering characters too: "TEXT\u200BEMBEDDING" must not group
+  // separately from the same type spelled without the invisible split.
+  // Grapheme extenders after a visible base (variation selectors, tag
+  // sequences, joiners) are kept, tracking the last visible base so a
+  // full tag-sequence flag is not truncated.
+  const blank = new RegExp(`^(?:${EMBEDDING_USAGE_ERROR_BLANK_RENDERING.source})$`, "u")
+  let out = ""
+  let lastVisibleBase: string | undefined
+  for (const char of cleaned) {
+    if (!blank.test(char)) { out += char; lastVisibleBase = char; continue }
+    const extender = char === "\u200C" || char === "\u200D" || /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u{E0020}-\u{E007F}]$/u.test(char)
+    if (extender && lastVisibleBase !== undefined && !/\s/u.test(lastVisibleBase)) out += char
+  }
+  return embeddingUsageErrorText(out) ?? "unknown"
 }
 
 export interface EmbeddingUsage {
