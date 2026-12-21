@@ -6,6 +6,8 @@ describe("selectGeofenceCandidates zero-width identity", () => {
     const selected = selectGeofenceCandidates([
       { id: "ferry", latitude: 37.7955, longitude: -122.3937 },
       { id: "fer\u200bry", latitude: 37.7955, longitude: -122.3937 },
+      { id: "fer\u2060ry", latitude: 37.7955, longitude: -122.3937 },
+      { id: "fer\u00adry", latitude: 37.7955, longitude: -122.3937 },
       { id: "\u200b", latitude: 37.7955, longitude: -122.3937 },
     ])
     assert.deepStrictEqual(selected.map((place) => place.id), ["ferry"])
