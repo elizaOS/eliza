@@ -1,0 +1,12 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseWebResourceAddress } from "../src/utils/resource-address.vibe"
+
+it("a bare IPv6 address counts as a web resource address", () => {
+  assert.strictEqual(parseWebResourceAddress("[::1]:8080/path")?.href, "https://[::1]:8080/path")
+  assert.strictEqual(parseWebResourceAddress("[2001:db8::1]")?.href, "https://[2001:db8::1]/")
+  assert.strictEqual(parseWebResourceAddress("https://[::1]:8080/path")?.href, "https://[::1]:8080/path")
+  assert.strictEqual(parseWebResourceAddress("example.com")?.href, "https://example.com/")
+  assert.strictEqual(parseWebResourceAddress("[::1"), undefined)
+  assert.strictEqual(parseWebResourceAddress("localhost"), undefined)
+})
