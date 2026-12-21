@@ -1,0 +1,64 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, it } from "@effect/vitest"
+import { type Action, Foreign, validateActionParams } from "../src/index.vibe"
+
+const action: Action = {
+  name: "CONFIGURE",
+  description: "Configure",
+  validate: () => Promise.resolve(true),
+  handler: () => Promise.resolve({ success: true }),
+  parameters: [
+    {
+      name: "level",
+      description: "level",
+      required: true,
+      schema: { type: "number", enumValues: [1, 2, 3] },
+    },
+    {
+      name: "label",
+      description: "label",
+      required: true,
+      schema: { type: "string", minLength: 2, maxLength: 4 },
+    },
+    {
+      name: "counts",
+      description: "counts",
+      required: false,
+      schema: { type: "array", items: { type: "integer", minimum: 0 } },
+    },
+    {
+      name: "options",
+      description: "options",
+      required: false,
+      schema: {
+        type: "object",
+        properties: { retries: { type: "integer", maximum: 5 } },
+        required: ["retries"],
+        additionalProperties: false,
+      },
+    },
+  ],
+}
+
+it.live("validateActionParams honours declared enum, length, item and object constraints", () => effect {
+  const check = (params: Record<string, unknown>) =>
+    Effect.try({
+      try: () => validateActionParams(action, params as never),
+      catch: (cause) => new Foreign({ cause }),
+    })
+
+  assert.isTrue((try check({ level: 2, label: "ok" })).valid)
+  assert.isFalse((try check({ level: 9, label: "ok" })).valid)
+  assert.isFalse((try check({ level: 2, label: "x" })).valid)
+  assert.isFalse((try check({ level: 2, label: "toolong" })).valid)
+  assert.isFalse((try check({ level: 2, label: "ok", counts: [1, -1] })).valid)
+  assert.isFalse((try check({ level: 2, label: "ok", counts: [1.5] })).valid)
+  assert.isFalse((try check({ level: 2, label: "ok", options: {} })).valid)
+  assert.isFalse((try check({ level: 2, label: "ok", options: { retries: 9 } })).valid)
+  assert.isFalse(
+    (try check({ level: 2, label: "ok", options: { retries: 1, extra: true } })).valid,
+  )
+  assert.isTrue(
+    (try check({ level: 2, label: "ok", counts: [0, 3], options: { retries: 5 } })).valid,
+  )
+})
