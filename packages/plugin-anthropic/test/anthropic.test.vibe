@@ -434,6 +434,11 @@ describe('Anthropic model tiers, output caps, thinking/effort, and sampling (spe
       assert.strictEqual(shouldEnable({ env: { ANTHROPIC_API_KEY: "sk-ant" } }), true)
       assert.strictEqual(shouldEnable({ env: { CLAUDE_API_KEY: "sk-claude" } }), true)
       assert.strictEqual(shouldEnable({ env: { ANTHROPIC_API_KEY: "   " } }), false)
+      assert.strictEqual(shouldEnable({ env: { ANTHROPIC_AUTH_MODE: "cli" } }), true)
+      assert.strictEqual(shouldEnable({ env: { ANTHROPIC_AUTH_MODE: " OAuth " } }), true)
+      assert.strictEqual(shouldEnable({ env: { CLAUDE_CODE_OAUTH_TOKEN: "oauth-token" } }), true)
+      assert.strictEqual(shouldEnable({ env: { ANTHROPIC_AUTH_MODE: "apikey" } }), false)
+      assert.strictEqual(shouldEnable({ env: { CLAUDE_CODE_OAUTH_TOKEN: "   " } }), false)
       assert.strictEqual(plugin.modelMetadata?.[ModelType.TEXT_LARGE]?.streamable, true)
 
       const plannerModel = "claude-sonnet-4-5-20250929"
