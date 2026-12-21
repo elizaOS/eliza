@@ -252,9 +252,9 @@ describe("Health connectors, interval summaries, and screen-time classification 
         metadata: { dataOrigin: { packageName: "com.oura.ring" } },
         stages: [
           stage(1, 0, 1),
-          stage(4, 1, 3),
+          stage("4", 1, 3),
           stage(7, 3, 4),
-          stage(5, 4, 6),
+          { startTime: t0 + 4 * hour, endTime: t0 + 6 * hour, stage: 0, stageType: 5 },
           stage(3, 6, 7),
           stage("STAGE_TYPE_REM", 7, 8),
         ],
