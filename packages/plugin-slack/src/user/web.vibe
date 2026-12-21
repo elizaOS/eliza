@@ -79,7 +79,7 @@ effect function answered(web: SlackWeb, request: HttpClientRequest.HttpClientReq
       if (response.status >= 500) throw new SlackLost({ stage: `status ${response.status}` })
       const unread = response.status >= 400 ? new SlackRefused({ code: `status ${response.status}` }) : new SlackLost({ stage: "answer" })
       const body = response.json catch effect () => { throw unread }
-      return { kind: "answered" as const, body, unread }
+      return { kind: "answered" as const, body, unread, status: response.status }
     }
     const executed = within(web, exchange)
     const outcome = policy.timeoutMs === undefined
@@ -89,7 +89,10 @@ effect function answered(web: SlackWeb, request: HttpClientRequest.HttpClientReq
     if (outcome.kind === "answered") {
       const answer = Schema.decodeUnknownOption(SlackAnswer)(outcome.body)
       if (answer._tag === "None") throw outcome.unread
-      if (answer.value.ok) return outcome.body
+      if (answer.value.ok && answer.value.error === undefined) {
+        if (outcome.status >= 200 && outcome.status < 300) return outcome.body
+        throw outcome.unread
+      }
       if (answer.value.error === "ratelimited" && attempt < policy.maxAttempts) {
         const waitMs = 1_000
         if (remainingWaitMs === undefined) {
