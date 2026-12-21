@@ -1,0 +1,154 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, describe, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function binding(
+  id: string,
+  diarizedSpeakerId: string,
+  status: string,
+  entityId: string | null,
+): Record<string, unknown> {
+  return {
+    id,
+    diarizedSpeakerId,
+    entityId,
+    status,
+    provenance: "platform",
+    confidence: 0.9,
+  }
+}
+
+function baseArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      platform: "local",
+      captureMode: "local_capture",
+      consent: { state: "granted" },
+      retentionPolicy: {
+        retainAudio: false,
+        retainTranscript: true,
+        scope: "owner-private",
+      },
+    },
+    media: [
+      {
+        id: "media-1",
+        url: "/api/media/0123456789abcdef.mp3",
+        mimeType: "audio/mpeg",
+      },
+    ],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [],
+    diarizedSpeakers: [
+      {
+        id: "speaker-1",
+        sourceStreamIds: ["stream-1"],
+        entityBindingId: "binding-1",
+      },
+      { id: "speaker-2", sourceStreamIds: ["stream-1"] },
+    ],
+    entityBindings: [binding("binding-1", "speaker-1", "active", "entity-1")],
+    transcriptSpans: [
+      {
+        id: "span-1",
+        startMs: 0,
+        endMs: 1000,
+        text: "hello",
+        sourceStreamId: "stream-1",
+        speakerId: "speaker-1",
+        words: [{ text: "hello", startMs: 0, endMs: 1000 }],
+      },
+    ],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+function bindingsOf(
+  artifact: Record<string, unknown>,
+): Record<string, unknown>[] {
+  return artifact.entityBindings as Record<string, unknown>[]
+}
+
+describe("meeting artifact duplicate active binding validation", () => {
+  it("accepts one active binding per speaker alongside retired bindings", () => {
+    const artifact = baseArtifact()
+    bindingsOf(artifact).push(
+      binding("binding-2", "speaker-1", "revoked", "entity-2"),
+      binding("binding-3", "speaker-2", "active", "entity-3"),
+    )
+    const result = validateMeetingArtifact(artifact)
+    assert.isTrue(result.valid)
+    assert.deepStrictEqual(result.errors, [])
+  })
+
+  it("rejects a second active binding for the same speaker", () => {
+    const artifact = baseArtifact()
+    bindingsOf(artifact).push(
+      binding("binding-2", "speaker-1", "active", "entity-2"),
+    )
+    const result = validateMeetingArtifact(artifact)
+    assert.isFalse(result.valid)
+    assert.include(
+      result.errors.join("\n"),
+      "entityBindings[1] duplicates the active binding for speaker speaker-1",
+    )
+  })
+
+  it("rejects duplicate active bindings even for the same entity", () => {
+    const artifact = baseArtifact()
+    bindingsOf(artifact).push(
+      binding("binding-2", "speaker-1", "active", "entity-1"),
+    )
+    const result = validateMeetingArtifact(artifact)
+    assert.isFalse(result.valid)
+    assert.include(
+      result.errors.join("\n"),
+      "entityBindings[1] duplicates the active binding for speaker speaker-1",
+    )
+  })
+
+  it("flags each active binding past the first, per speaker", () => {
+    const artifact = baseArtifact()
+    bindingsOf(artifact).push(
+      binding("binding-2", "speaker-2", "active", "entity-2"),
+      binding("binding-3", "speaker-2", "active", "entity-3"),
+      binding("binding-4", "speaker-1", "active", "entity-4"),
+    )
+    const result = validateMeetingArtifact(artifact)
+    assert.isFalse(result.valid)
+    assert.include(
+      result.errors.join("\n"),
+      "entityBindings[2] duplicates the active binding for speaker speaker-2",
+    )
+    assert.include(
+      result.errors.join("\n"),
+      "entityBindings[3] duplicates the active binding for speaker speaker-1",
+    )
+  })
+
+  it("does not pile a duplicate error onto bindings for a missing speaker", () => {
+    const artifact = baseArtifact()
+    bindingsOf(artifact).push(
+      binding("binding-2", "ghost-speaker", "active", "entity-2"),
+      binding("binding-3", "ghost-speaker", "active", "entity-3"),
+    )
+    const result = validateMeetingArtifact(artifact)
+    assert.isFalse(result.valid)
+    assert.include(
+      result.errors.join("\n"),
+      "entityBindings[2].diarizedSpeakerId references missing speaker",
+    )
+    assert.notInclude(
+      result.errors.join("\n"),
+      "duplicates the active binding",
+    )
+  })
+})

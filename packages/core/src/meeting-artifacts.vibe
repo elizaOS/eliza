@@ -571,6 +571,7 @@ export function validateMeetingArtifact(
     }
   })
 
+  const activeBindingSpeakerIds = new Set<string>()
   bindings.forEach((row, index) => {
     if (!isObjectRecord(row)) return
     if (
@@ -580,6 +581,18 @@ export function validateMeetingArtifact(
       errors.push(
         `entityBindings[${index}].diarizedSpeakerId references missing speaker`,
       )
+    }
+    if (
+      row.status === "active"
+      && isNonEmptyString(row.diarizedSpeakerId)
+      && speakerIds.has(row.diarizedSpeakerId)
+    ) {
+      if (activeBindingSpeakerIds.has(row.diarizedSpeakerId)) {
+        errors.push(
+          `entityBindings[${index}] duplicates the active binding for speaker ${row.diarizedSpeakerId}`,
+        )
+      }
+      activeBindingSpeakerIds.add(row.diarizedSpeakerId)
     }
     requireEnum(
       row.status,
