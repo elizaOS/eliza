@@ -1,0 +1,43 @@
+// spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"
+import { assert, describe, it } from "@effect/vitest"
+import { identifierWordPattern, labelOrEmptyWordPattern, labelWordPattern, readIdentifierWord, readLabelWord } from "../src/services/chat-request-words.ts"
+
+describe("chat request words", () => {
+  it("reads shipped model, function and tool-call identifiers exactly, case preserved", () => {
+    for (const value of ["gpt-4o-mini", "meta-llama/llama-3.1-8b-instruct:free", "get_weather", "call_ABC123", "tool-1", "café-1"]) {
+      assert.strictEqual(readIdentifierWord(value), value)
+      assert.isTrue(identifierWordPattern.test(value), value)
+    }
+  })
+
+  it("refuses respelled identifiers instead of reading them as another model, function or call", () => {
+    for (const value of ["\u200b", " gpt-4o-mini", "gpt-4o-mini ", "gpt 4o", "\u00a0get_weather", "get_weather\ufeff", "\u2003call_1", "call_1\u3000", "get\u200b_weather", "call\u202e1", "a\u0085b", "a\u0001b", "a\u007fb", "", " ", "\u00a0"]) {
+      assert.strictEqual(readIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(identifierWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readIdentifierWord(42), undefined)
+    assert.strictEqual(readIdentifierWord(null), undefined)
+    assert.strictEqual(readIdentifierWord(undefined), undefined)
+  })
+
+  it("keeps message names and prompt cache keys with their spaces, and an empty name empty", () => {
+    for (const value of ["Ada Lovelace", "cache key 1", "café run"]) {
+      assert.strictEqual(readLabelWord(value), value)
+      assert.isTrue(labelWordPattern.test(value), value)
+      assert.isTrue(labelOrEmptyWordPattern.test(value), value)
+    }
+    assert.isTrue(labelOrEmptyWordPattern.test(""))
+  })
+
+  it("refuses names and cache keys that render as nothing or carry invisible or control characters", () => {
+    for (const value of ["\u200b", " ", "\u00a0", "\ufeff", "Ada\u200b Lovelace", "Ada \u202eLovelace", "a\u0085b", "a\u0001b", ""]) {
+      assert.strictEqual(readLabelWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(labelWordPattern.test(value), JSON.stringify(value))
+    }
+    for (const value of ["\u200b", " ", "Ada\u200b"]) {
+      assert.isFalse(labelOrEmptyWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readLabelWord(42), undefined)
+    assert.strictEqual(readLabelWord(null), undefined)
+  })
+})

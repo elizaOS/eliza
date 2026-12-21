@@ -1,5 +1,9 @@
 // spec/cloud/index.md, "Story: Use inference on my subscription or funded pilot account"
 import { Schema } from "effect";
+import { identifierWordPattern, labelOrEmptyWordPattern, labelWordPattern } from "./chat-request-words.ts";
+
+const IdentifierWord = Schema.String.check(Schema.isPattern(identifierWordPattern));
+const LabelOrEmptyWord = Schema.String.check(Schema.isPattern(labelOrEmptyWordPattern));
 
 const tokens = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
@@ -17,11 +21,11 @@ export const ContentPart = Schema.Union([TextPart, ImagePart]);
 export type ContentPart = typeof ContentPart.Type;
 
 const content = Schema.Union([Schema.String, Schema.NonEmptyArray(ContentPart)]);
-const name = Schema.optionalKey(Schema.String);
-const functionName = Schema.String.check(Schema.isMinLength(1));
+const name = Schema.optionalKey(LabelOrEmptyWord);
+const functionName = IdentifierWord;
 
 export const ToolCall = Schema.Struct({
-  id: Schema.String.check(Schema.isMinLength(1)),
+  id: IdentifierWord,
   type: Schema.Literal("function"),
   function: Schema.Struct({ name: functionName, arguments: Schema.String }),
 });
@@ -35,7 +39,7 @@ export const ChatMessage = Schema.Union([
     tool_calls: Schema.optionalKey(Schema.NonEmptyArray(ToolCall)),
     reasoning: Schema.optionalKey(Schema.String),
   }),
-  Schema.Struct({ role: Schema.Literal("tool"), tool_call_id: Schema.String.check(Schema.isMinLength(1)), content: Schema.Union([Schema.String, Schema.NonEmptyArray(TextPart)]) }),
+  Schema.Struct({ role: Schema.Literal("tool"), tool_call_id: IdentifierWord, content: Schema.Union([Schema.String, Schema.NonEmptyArray(TextPart)]) }),
 ]);
 export type ChatMessage = typeof ChatMessage.Type;
 
@@ -71,7 +75,7 @@ export const ResponseFormat = Schema.Union([
 export type ResponseFormat = typeof ResponseFormat.Type;
 
 export const ChatRequest = Schema.Struct({
-  model: Schema.String.check(Schema.isMinLength(1)),
+  model: IdentifierWord,
   messages: Schema.NonEmptyArray(ChatMessage),
   stream: Schema.optionalKey(Schema.Boolean),
   stream_options: Schema.optionalKey(Schema.Struct({ include_usage: Schema.optionalKey(Schema.Boolean) })),
@@ -87,6 +91,6 @@ export const ChatRequest = Schema.Struct({
   seed: Schema.optionalKey(Schema.Int),
   frequency_penalty: Schema.optionalKey(penalty),
   presence_penalty: Schema.optionalKey(penalty),
-  prompt_cache_key: Schema.optionalKey(Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1024))),
+  prompt_cache_key: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024), Schema.isPattern(labelWordPattern))),
 });
 export type ChatRequest = typeof ChatRequest.Type;
