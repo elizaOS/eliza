@@ -409,7 +409,7 @@ module node {
         signal: options.signal,
       },
     )
-    return text === undefined ? undefined : { provider: "parallel", text, truncated: false }
+    return text === undefined || isEmptyParallelResult(text) ? undefined : { provider: "parallel", text, truncated: false }
   }
 }
 
