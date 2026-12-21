@@ -1936,7 +1936,13 @@ final class CanvasA2UIMessageHandler: NSObject, WKScriptMessageHandler {
 extension UIColor {
     convenience init?(hex: String) {
         var hexSanitized = hex.trimmingCharacters(in: .whitespacesAndNewlines)
-        hexSanitized = hexSanitized.replacingOccurrences(of: "#", with: "")
+        if hexSanitized.hasPrefix("#") {
+            hexSanitized.removeFirst()
+        }
+        // Scanner stops at the first non-hex character, so without this
+        // check "12zz34" parsed as 0x12 instead of being rejected.
+        guard hexSanitized.count == 6 || hexSanitized.count == 8,
+              hexSanitized.allSatisfy({ $0.isHexDigit }) else { return nil }
 
         var rgb: UInt64 = 0
         guard Scanner(string: hexSanitized).scanHexInt64(&rgb) else { return nil }
