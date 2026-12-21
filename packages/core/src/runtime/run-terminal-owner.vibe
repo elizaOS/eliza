@@ -28,13 +28,23 @@ export interface RunTerminalState {
 }
 
 export effect function recordRunActionResult(state: RunTerminalState, result: ActionResult) {
+  if (state.terminalRequest || !result || typeof result !== "object") {
+    return
+  }
   state.settledEffects = try mergeEffectReceipts(state.settledEffects, result.effectReceipts)
 }
 
 export effect function runOwnedWork(state: RunTerminalState, label: string, work: unknown!(Foreign | ElizaError)) {
+  if (typeof label !== "string" || label.trim().length === 0) {
+    throw new ElizaError("Run-owned work requires a non-blank label", {
+      code: "INVALID_RUN_TASK_LABEL",
+      context: { runId: state.runId },
+    })
+  }
+  const normalizedLabel = label.trim()
   const { runtime, runId } = state
   if (state.terminalRequest) {
-    const context = { label, runId, messageId: state.message.id }
+    const context = { label: normalizedLabel, runId, messageId: state.message.id }
     const error = new ElizaError("Run-owned work cannot start after terminalization was requested", {
       code: "RUN_TASK_AFTER_TERMINAL",
       context: { ...context },
@@ -50,7 +60,7 @@ export effect function runOwnedWork(state: RunTerminalState, label: string, work
       effect {
         work catch effect (failure) => {
           const cause = thrownValue(failure)
-          try foreignSync(() => runtime.reportError("PostDeliveryTask", cause, { agentId: runtime.agentId, label, runId }))
+          try foreignSync(() => runtime.reportError("PostDeliveryTask", cause, { agentId: runtime.agentId, label: normalizedLabel, runId }))
         }
       },
       effect {
@@ -62,6 +72,12 @@ export effect function runOwnedWork(state: RunTerminalState, label: string, work
 }
 
 export effect function trackRunWorkAfterDelivery(state: RunTerminalState, label: string, task: () => Promise<unknown>) {
+  if (typeof task !== "function") {
+    throw new ElizaError("Post-delivery run work requires a function task", {
+      code: "INVALID_POST_DELIVERY_TASK",
+      context: { runId: state.runId, label },
+    })
+  }
   const delivered = try roomDeliverySettlement(state.runtime, state.message.roomId, state.roomHandlerLease)
   return try runOwnedWork(state, label, effect {
     if (!(try delivered)) {
@@ -76,6 +92,7 @@ export effect function trackRunWorkAfterDelivery(state: RunTerminalState, label:
 effect function emitRunEnded(state: RunTerminalState, terminal: TerminalRequest) {
   for (const work of [...state.pending]) try Deferred.await(work)
   const endTime = Date.now()
+  const duration = Number.isFinite(state.startTime) ? Math.max(0, endTime - state.startTime) : 0
   const payload = {
     runtime: state.runtime,
     source: "messageHandler",
@@ -87,7 +104,7 @@ effect function emitRunEnded(state: RunTerminalState, terminal: TerminalRequest)
     status: terminal.outcome.status,
     outcome: terminal.outcome,
     endTime,
-    duration: endTime - state.startTime,
+    duration,
     ...(terminal.error === undefined
       ? {}
       : { error: terminal.error instanceof Error ? terminal.error : String(terminal.error) }),
@@ -100,6 +117,9 @@ function runEndedTask(state: RunTerminalState, terminal: TerminalRequest): () =>
 }
 
 export effect function requestRunTerminal(state: RunTerminalState, outcome: TurnOutcome, error?: unknown) {
+  if (state.terminalRequest) {
+    return Effect.void
+  }
   const terminal: TerminalRequest = {
     outcome: { ...outcome, effects: try mergeEffectReceipts(state.settledEffects, outcome.effects) },
     error,
@@ -157,7 +177,7 @@ module edge {
 
     /** @throws {never} */
     get effects(): readonly EffectReceipt[] {
-      return this.#state.settledEffects
+      return Object.freeze([...this.#state.settledEffects])
     }
 
     /** @throws {unknown} */
