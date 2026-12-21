@@ -1,3 +1,4 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
 import { assert, it } from "@effect/vitest"
 import { compileSensitiveTextPattern, sensitivePatternWritten } from "../src/security/log-redaction.vibe"
 
@@ -12,4 +13,7 @@ it("No sensitive pattern renders as nothing", () => {
   assert.isTrue(sensitivePatternWritten("secret"))
   assert.strictEqual(compileSensitiveTextPattern("\u2060"), null)
   assert.strictEqual(compileSensitiveTextPattern("/\u200b/g"), null)
+  assert.strictEqual(compileSensitiveTextPattern("/(?:)/g"), null)
+  assert.strictEqual(compileSensitiveTextPattern("/^/g"), null)
+  assert.notStrictEqual(compileSensitiveTextPattern("/secret/g"), null)
 })

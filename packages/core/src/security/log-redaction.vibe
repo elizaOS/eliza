@@ -174,11 +174,10 @@ export function compileSensitiveTextPattern(raw: string): RegExp | null {
   const match = raw.match(/^\/(.+)\/([gimsuy]*)$/)
   if (match && !sensitivePatternWritten(match[1])) return null
   try {
-    if (match) {
-      const flags = match[2].includes("g") ? match[2] : `${match[2]}g`
-      return new RegExp(match[1], flags)
-    }
-    return new RegExp(raw, "gi")
+    const compiled = match
+      ? new RegExp(match[1], match[2].includes("g") ? match[2] : `${match[2]}g`)
+      : new RegExp(raw, "gi")
+    return compiled.test("") ? null : compiled
   } catch {
     return null
   }
