@@ -56,6 +56,7 @@ import {
   resolveBackfillRows,
   resolveHeartbeatIntervalMs,
   resolveIMessageAccount,
+  resolveIMessageGroupConfig,
   setNativeContactsBridge,
   shouldEnableIMessage,
   splitMessageForIMessage,
@@ -851,6 +852,30 @@ async function runActionsProvidersRoutesJourney(): Promise<void> {
     assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_TRANSPORT: "blooio" }, config: {} }))
     assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "false", IMESSAGE_TRANSPORT: "blooio" }, config: {} }))
     assert.strictEqual(resolveIMessageAccount(harness.runtime).accountId, "default")
+    const configRuntime = {
+      character: {
+        settings: {
+          imessage: {
+            accounts: {
+              main: { groups: { room1: { requireMention: false } } },
+              constructor: { name: "Ctor" },
+            },
+            groups: {
+              constructor: { enabled: false, requireMention: true },
+              room1: { requireMention: true },
+            },
+          },
+        },
+      },
+      getSetting: () => undefined,
+    } as never
+    assert.deepStrictEqual(resolveIMessageGroupConfig(configRuntime, "main", "room1"), { requireMention: false })
+    assert.deepStrictEqual(resolveIMessageGroupConfig(configRuntime, "main", "constructor"), { enabled: false, requireMention: true })
+    assert.strictEqual(resolveIMessageGroupConfig(configRuntime, "main", "toString"), undefined)
+    assert.strictEqual(resolveIMessageGroupConfig(configRuntime, "main", "__proto__"), undefined)
+    assert.strictEqual(resolveIMessageGroupConfig(configRuntime, "main", "hasOwnProperty"), undefined)
+    assert.strictEqual(resolveIMessageGroupConfig(configRuntime, "main", "Room1"), undefined)
+    assert.strictEqual(resolveIMessageAccount(configRuntime, "constructor").name, "Ctor")
     assert.strictEqual(listEnabledIMessageAccounts(harness.runtime).length, 1)
     assert.strictEqual(imessagePlugin.name, "@elizaos/plugin-imessage")
     await service.stop()
