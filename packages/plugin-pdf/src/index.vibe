@@ -1,6 +1,7 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
 import { ModelType, Service, ServiceType, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import { Machine, machine, normalizedPdfLast, validPdfWindow, type PdfRead, type PdfReadMode, type TextRun } from "../gen/pdf.effect.vibe"
+import { isBlankPdfPageWord, pdfPhaseWord, pdfReadModeWord, pdfSessionEventWord } from "./pdf-words.vibe"
 
 module node {
   import { getDocumentProxy, renderPageAsImage } from "unpdf"
@@ -120,6 +121,8 @@ effect function ensureCurrent(options: PdfReadOptions) {
 }
 
 effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, options: PdfReadOptions, mode: PdfReadMode) {
+  const readMode = pdfReadModeWord(mode)
+  if (readMode === undefined) throw new PdfExtractionFailed({ reason: "PDF read mode is unknown." })
   if (!hasHeader(bytes)) throw new PdfExtractionFailed({ reason: "The input is not a PDF." })
   try ensureCurrent(options)
   const document = try tryPromise({
@@ -128,7 +131,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
   })
   return try ensuring(effect {
     const pageCount = document.numPages
-    const complete = mode === "CompleteDocument"
+    const complete = readMode === "CompleteDocument"
     const first = complete ? 1 : options.startPage ?? 1
     const last = complete ? pageCount : options.endPage ?? pageCount
     const scale = options.renderScale ?? 2
@@ -137,7 +140,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
     }
     const read = try Machine
     const documentRef = "active"
-    try read.send({ type: "beginPdfRead", kind: mode, document: documentRef, first, lastPage: last, pageCount, authorized: true })
+    try read.send({ type: "beginPdfRead", kind: readMode, document: documentRef, first, lastPage: last, pageCount, authorized: true })
     const work = effect {
       const rawMetadata = try tryPromise({
         try: () => document.getMetadata(),
@@ -195,14 +198,14 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
           })
           try ensureCurrent(options)
           visionText = observation.description.trim()
-          if (visionText === "" || (visionText === "[BLANK PAGE]" && (nativeText.trim() !== "" || ocrText !== null || (operations.fnArray.length > 0 && ocrPage === undefined)))) {
+          if (visionText === "" || (isBlankPdfPageWord(visionText) && (nativeText.trim() !== "" || ocrText !== null || (operations.fnArray.length > 0 && ocrPage === undefined)))) {
             throw new PdfExtractionFailed({ reason: "PDF page visual transcription lacked matching evidence." })
           }
-          method = visionText === "[BLANK PAGE]" ? "blank" : nativeText.trim() === "" ? "vision" : "native+vision"
+          method = isBlankPdfPageWord(visionText) ? "blank" : nativeText.trim() === "" ? "vision" : "native+vision"
         }
         const result: PdfReadPage = {
           pageNumber, width: viewport.width, height: viewport.height, nativeText, visionText, ocrText, hasVisualContent, method,
-          text: [nativeText, ocrText ?? "", visionText === "[BLANK PAGE]" ? "" : visionText].filter((part) => part !== "").join("\n\n"),
+          text: [nativeText, ocrText ?? "", isBlankPdfPageWord(visionText) ? "" : visionText].filter((part) => part !== "").join("\n\n"),
         }
         try read.send({ type: "recordPdfPage", document: documentRef, pageNumber, visualSucceeded: !complete || visionText !== "", authorized: true })
         pages.push(result)
@@ -218,7 +221,8 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
     return try onExit(work, (outcome) => effect {
       if (Exit.isSuccess(outcome)) return
       const current = try read.get()
-      if (current.phase !== "ReadingPdf") return
+      const phase = pdfPhaseWord(current.phase)
+      if (phase !== undefined && phase !== "ReadingPdf") return
       const squashed = Cause.squash(outcome.cause)
       const cancelled = options.signal?.aborted === true ||
         Cause.hasInterrupts(outcome.cause) ||
@@ -252,9 +256,11 @@ export class PdfReadSession {
     readonly pageCount: number
     readonly authorized: boolean
   }): Promise<PdfRead> {
+    const readMode = pdfReadModeWord(input.kind)
+    if (readMode === undefined) return Promise.reject(new PdfExtractionFailed({ reason: "PDF read mode is unknown." }))
     return this.#runtime.runPromise(effect {
       const read = try Machine
-      return try read.send({ type: "beginPdfRead", ...input })
+      return try read.send({ type: "beginPdfRead", ...input, kind: readMode })
     })
   }
 
@@ -292,6 +298,9 @@ export class PdfReadSession {
   }
 
   receive(raw: unknown): Promise<PdfRead> {
+    if (typeof raw === "object" && raw !== null && "type" in raw && pdfSessionEventWord(raw.type) === undefined) {
+      return Promise.reject(new PdfExtractionFailed({ reason: "PDF session event is unknown." }))
+    }
     return this.#runtime.runPromise(effect {
       const read = try Machine
       return try read.receive(raw)

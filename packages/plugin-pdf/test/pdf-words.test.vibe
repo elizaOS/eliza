@@ -1,0 +1,62 @@
+// spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  isBlankPdfPageWord,
+  PDF_PHASE_WORDS,
+  PDF_READ_MODE_WORDS,
+  PDF_SESSION_EVENT_WORDS,
+  pdfPhaseWord,
+  pdfReadModeWord,
+  pdfSessionEventWord,
+} from "../src/pdf-words.vibe"
+
+describe("PDF read-mode, phase and session-event words", () => {
+  it("reads the exact shipped literals through frozen tables", () => {
+    assert.equal(Object.isFrozen(PDF_READ_MODE_WORDS), true)
+    assert.equal(Object.isFrozen(PDF_PHASE_WORDS), true)
+    assert.equal(Object.isFrozen(PDF_SESSION_EVENT_WORDS), true)
+    assert.deepEqual([...PDF_READ_MODE_WORDS], ["NativeText", "CompleteDocument"])
+    assert.deepEqual([...PDF_PHASE_WORDS], ["IdlePdf", "ReadingPdf", "PdfReady", "PdfRefused", "PdfCancelled"])
+    assert.deepEqual([...PDF_SESSION_EVENT_WORDS], ["beginPdfRead", "recordPdfPage", "publishPdfRead", "cancelPdfRead", "failPdfRead"])
+    assert.equal(pdfReadModeWord("NativeText"), "NativeText")
+    assert.equal(pdfReadModeWord("CompleteDocument"), "CompleteDocument")
+    assert.equal(pdfPhaseWord("IdlePdf"), "IdlePdf")
+    assert.equal(pdfPhaseWord("ReadingPdf"), "ReadingPdf")
+    assert.equal(pdfPhaseWord("PdfReady"), "PdfReady")
+    assert.equal(pdfPhaseWord("PdfRefused"), "PdfRefused")
+    assert.equal(pdfPhaseWord("PdfCancelled"), "PdfCancelled")
+    assert.equal(pdfSessionEventWord("beginPdfRead"), "beginPdfRead")
+    assert.equal(pdfSessionEventWord("recordPdfPage"), "recordPdfPage")
+    assert.equal(pdfSessionEventWord("publishPdfRead"), "publishPdfRead")
+    assert.equal(pdfSessionEventWord("cancelPdfRead"), "cancelPdfRead")
+    assert.equal(pdfSessionEventWord("failPdfRead"), "failPdfRead")
+  })
+
+  it("reads respelled, padded or invisible-carrying words as unknown", () => {
+    for (const word of ["nativetext", "Native", " CompleteDocument ", "complete_document", "Complete", "", "   ", "__proto__", "constructor", "\ufeffNativeText", "CompleteDocument\u200b"]) {
+      assert.isUndefined(pdfReadModeWord(word), word)
+    }
+    for (const word of ["readingpdf", "Reading", " PdfReady ", "pdf_ready", "Ready", "NativeText", "", "__proto__", "\ufeffIdlePdf", "PdfCancelled\u200b"]) {
+      assert.isUndefined(pdfPhaseWord(word), word)
+    }
+    for (const word of ["beginpdfread", "begin", " recordPdfPage ", "publish_pdf_read", "cancel", "ReadingPdf", "", "__proto__", "\ufeffbeginPdfRead", "failPdfRead\u200b"]) {
+      assert.isUndefined(pdfSessionEventWord(word), word)
+    }
+    assert.isUndefined(pdfReadModeWord(undefined))
+    assert.isUndefined(pdfPhaseWord(null))
+    assert.isUndefined(pdfSessionEventWord(42))
+    assert.isUndefined(pdfReadModeWord(["CompleteDocument"]))
+  })
+
+  it("folds the descriptive blank-page sentinel but nothing else", () => {
+    assert.equal(isBlankPdfPageWord("[BLANK PAGE]"), true)
+    assert.equal(isBlankPdfPageWord("[Blank Page]"), true)
+    assert.equal(isBlankPdfPageWord("  [blank page]  "), true)
+    assert.equal(isBlankPdfPageWord("[BLANK  PAGE]"), false)
+    assert.equal(isBlankPdfPageWord("BLANK PAGE"), false)
+    assert.equal(isBlankPdfPageWord("[BLANK PAGE] with text"), false)
+    assert.equal(isBlankPdfPageWord(""), false)
+    assert.equal(isBlankPdfPageWord(undefined), false)
+    assert.equal(isBlankPdfPageWord(42), false)
+  })
+})

@@ -1,0 +1,56 @@
+// spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
+
+export const PDF_READ_MODE_WORDS: readonly string[] = Object.freeze(["NativeText", "CompleteDocument"])
+export const PDF_PHASE_WORDS: readonly string[] = Object.freeze(["IdlePdf", "ReadingPdf", "PdfReady", "PdfRefused", "PdfCancelled"])
+export const PDF_SESSION_EVENT_WORDS: readonly string[] = Object.freeze(["beginPdfRead", "recordPdfPage", "publishPdfRead", "cancelPdfRead", "failPdfRead"])
+
+export type PdfReadModeWord = "NativeText" | "CompleteDocument"
+export type PdfPhaseWord = "IdlePdf" | "ReadingPdf" | "PdfReady" | "PdfRefused" | "PdfCancelled"
+export type PdfSessionEventWord = "beginPdfRead" | "recordPdfPage" | "publishPdfRead" | "cancelPdfRead" | "failPdfRead"
+
+// The read-mode word decides whether every page is rendered and visually
+// transcribed or only the requested native-text window is read, and the
+// phase word decides whether an interrupted read is cancelled/failed or left
+// alone. Both are shipped only as the exact literals above (the generated
+// PdfReadMode and PdfPhase unions in spec/pdf/index.md), so a respelled,
+// padded or invisible-carrying word reads as unknown: the caller refuses an
+// unknown mode instead of falling through to a native partial read, and an
+// unknown phase no longer silently skips the cancel/fail cleanup.
+export function pdfReadModeWord(word: unknown): PdfReadModeWord | undefined {
+  switch (word) {
+    case "NativeText": return "NativeText"
+    case "CompleteDocument": return "CompleteDocument"
+    default: return undefined
+  }
+}
+
+export function pdfPhaseWord(word: unknown): PdfPhaseWord | undefined {
+  switch (word) {
+    case "IdlePdf": return "IdlePdf"
+    case "ReadingPdf": return "ReadingPdf"
+    case "PdfReady": return "PdfReady"
+    case "PdfRefused": return "PdfRefused"
+    case "PdfCancelled": return "PdfCancelled"
+    default: return undefined
+  }
+}
+
+export function pdfSessionEventWord(word: unknown): PdfSessionEventWord | undefined {
+  switch (word) {
+    case "beginPdfRead": return "beginPdfRead"
+    case "recordPdfPage": return "recordPdfPage"
+    case "publishPdfRead": return "publishPdfRead"
+    case "cancelPdfRead": return "cancelPdfRead"
+    case "failPdfRead": return "failPdfRead"
+    default: return undefined
+  }
+}
+
+// The blank-page sentinel is descriptive model output, not an authorisation
+// word: the prompt asks for "[BLANK PAGE]" only for a visually blank page.
+// Folding case and surrounding whitespace keeps a respelled sentinel from
+// leaking into the extracted text as if it were page content, while the
+// bracketed words themselves must still match exactly.
+export function isBlankPdfPageWord(word: unknown): boolean {
+  return typeof word === "string" && word.trim().toLowerCase() === "[blank page]"
+}
