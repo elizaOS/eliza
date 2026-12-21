@@ -18,5 +18,19 @@ describe("permanentlyDeleteReviewedMedia non-boolean owner review", () => {
       assert.strictEqual(refused, "refused")
       assert.strictEqual(deletes, 0)
     })
+    const refusedString = permanentlyDeleteReviewedMedia({
+      reviewed: fence, observed: { ...fence },
+      item: { id: "photo42", revision: "rev-3" }, ownerReviewed: "true",
+    } as never, device as never) catch (error) =>
+      error instanceof MediaSelectionRefused ? "refused" : "unexpected"
+    try Effect.try(() => {
+      assert.strictEqual(refusedString, "refused")
+      assert.strictEqual(deletes, 0)
+    })
+    permanentlyDeleteReviewedMedia({
+      reviewed: fence, observed: { ...fence },
+      item: { id: "photo42", revision: "rev-3" }, ownerReviewed: true,
+    } as never, device as never)
+    try Effect.try(() => assert.strictEqual(deletes, 1))
   })
 })
