@@ -1,0 +1,9 @@
+// spec/agent/deviceActions/telephony.md, "An emergency request is never refused for its recipient, and the owner dials it themselves on the keypad"
+import { assert, it } from "@effect/vitest"
+import { emergencyServicesRequest, namesEmergencyService } from "../src/device-actions/proposal/telephony/request.vibe"
+
+it("treats the coast guard as the emergency service it is", () => {
+  assert.strictEqual(emergencyServicesRequest("call the coast guard now"), true)
+  assert.strictEqual(namesEmergencyService("coast guard"), true)
+  assert.strictEqual(emergencyServicesRequest("call the coast guard office about a permit"), false)
+})
