@@ -175,6 +175,17 @@ function runAsync<T>(fn: () => Promise<T>) {
   })
 }
 
+async function rejectionRetryable(fn: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await fn()
+  } catch (err) {
+    return typeof err === "object" && err !== null && "retryable" in err
+      ? (err as { retryable: unknown }).retryable
+      : undefined
+  }
+  throw new Error("Expected promise to reject, but it resolved")
+}
+
 describe("Cloudflare Workers AI Clef adapter", () => {
   it.live("sends exact clef-2 REST wire payload with images and unwraps Cloudflare result envelope", () => effect {
     const { calls, fetchFn } = captureFetch(() =>
@@ -680,6 +691,26 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
       ),
     )
     assert.strictEqual(aborted.ok, false)
+  })
+
+  it.live("marks a caller-aborted decision as not retryable", () => effect {
+    const controller = makeAbortController()
+    controller.abort("caller cancelled")
+    const params: DecisionParams = {
+      state: { text: "ping" },
+      questions: { q1: { type: "noul", instructions: "Is ping?" } },
+      signal: controller.signal,
+    }
+    const mock = createCalibratedMockDecisionModel()
+    const mockRetryable = try runAsync(() => rejectionRetryable(() => mock.decide(params)))
+    assert.strictEqual(mockRetryable, false)
+    const adapter = createCloudflareClefAdapter({
+      accountId: "acct_123",
+      apiToken: "cf-tok",
+      fetchFn: failingFetch("network unreachable"),
+    })
+    const adapterRetryable = try runAsync(() => rejectionRetryable(() => adapter.decide(params)))
+    assert.strictEqual(adapterRetryable, false)
   })
 })
 
