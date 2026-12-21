@@ -1,3 +1,4 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"
 import { assert, it } from "@effect/vitest"
 import { generateInputWritten } from "../src/runtime/dispatch.vibe"
 
@@ -10,4 +11,6 @@ it("No generation input renders as nothing", () => {
   assert.isFalse(generateInputWritten("\u0301"))
   assert.isFalse(generateInputWritten("  "))
   assert.isTrue(generateInputWritten("hello"))
+  assert.isTrue(generateInputWritten("e\u0301"))
+  assert.isTrue(generateInputWritten("\u{1f600}"))
 })
