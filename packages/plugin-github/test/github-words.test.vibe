@@ -1,0 +1,35 @@
+// spec/github/index.md, "Story: List pull requests and triage notifications under the selected account"; spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository"
+import { assert, describe, it } from "@effect/vitest"
+import { githubAccountKindWordOf, githubAccountKindWords, githubListedStateWordOf, githubListedStateWords, githubReviewKindWordOf, githubReviewKindWords } from "../src/index.vibe"
+
+describe("Exact account-kind, listed-state and review-kind literals only (spec/github/index.md, \"Story: Review the exact GitHub operation before it changes a repository\")", () => {
+  it("reads the shipped account, state and review words exactly", () => {
+    assert.strictEqual(githubAccountKindWordOf("UserAccount"), "UserAccount")
+    assert.strictEqual(githubAccountKindWordOf("AgentAccount"), "AgentAccount")
+    assert.strictEqual(githubListedStateWordOf("Open"), "Open")
+    assert.strictEqual(githubListedStateWordOf("Closed"), "Closed")
+    assert.strictEqual(githubListedStateWordOf("All"), "All")
+    assert.strictEqual(githubReviewKindWordOf("ApproveReview"), "ApproveReview")
+    assert.strictEqual(githubReviewKindWordOf("RequestChanges"), "RequestChanges")
+    assert.strictEqual(githubReviewKindWordOf("ReviewComment"), "ReviewComment")
+    assert.isTrue(Object.isFrozen(githubAccountKindWords))
+    assert.isTrue(Object.isFrozen(githubListedStateWords))
+    assert.isTrue(Object.isFrozen(githubReviewKindWords))
+  })
+
+  it("reads respelled, padded or invisible-carrying words as unknown", () => {
+    for (const word of ["useraccount", "User", " UserAccount ", "Agent", "agent_account", "Open", "", "   ", "__proto__", "constructor", "\ufeffUserAccount", "AgentAccount\u200b"]) {
+      assert.isUndefined(githubAccountKindWordOf(word), word)
+    }
+    for (const word of ["open", "closed", "all", " Closed ", "merged", "UserAccount", "", "__proto__", "\ufeffOpen", "All\u200b"]) {
+      assert.isUndefined(githubListedStateWordOf(word), word)
+    }
+    for (const word of ["approvereview", "Approve", " ApproveReview ", "comment", "approve_review", "Open", "", "__proto__", "\ufeffApproveReview", "ReviewComment\u200b"]) {
+      assert.isUndefined(githubReviewKindWordOf(word), word)
+    }
+    assert.isUndefined(githubAccountKindWordOf(undefined))
+    assert.isUndefined(githubListedStateWordOf(null))
+    assert.isUndefined(githubReviewKindWordOf(42))
+    assert.isUndefined(githubReviewKindWordOf(["ApproveReview"]))
+  })
+})

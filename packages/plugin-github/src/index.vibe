@@ -7,6 +7,7 @@ import { githubAccountStatusProvider as githubAccountStatusInstance, githubActio
 import * as From from "./senders.auth.vibe"
 import { gitHubCredentialFingerprint, githubAuthorized } from "./authorization.egress.vibe"
 import { getGitHubDeviceFlowStatus } from "./device-flow.vibe"
+import { githubAccountKindWordOf, githubListedStateWordOf, githubReviewKindWordOf } from "./github-words.vibe"
 
 export error GitHubUnavailable { stage: string; status: number; providerReceipt: string }
 
@@ -131,7 +132,10 @@ type Adapter = Sender<"GitHubAdapter">
 
 function given(value: MaybeText): string { return value.tag === "SomeText" ? value.given.trim() : "" }
 function names(value: MaybeNames): string[] { return value.tag === "SomeNames" ? [...value.given] : [] }
-function accountOf(value: MaybeAccountKind, otherwise: GitHubAccountKind): "user" | "agent" { return (value.tag === "SomeAccountKind" ? value.given : otherwise) === "UserAccount" ? "user" : "agent" }
+function accountOf(value: MaybeAccountKind, otherwise: GitHubAccountKind): "user" | "agent" | undefined {
+  const word = githubAccountKindWordOf(value.tag === "SomeAccountKind" ? value.given : otherwise)
+  return word === undefined ? undefined : word === "UserAccount" ? "user" : "agent"
+}
 
 function mutationOf(input: Mutating): GitHubMutation {
   switch (input.tag) {
@@ -162,7 +166,11 @@ function requestFor(proposal: GitHubRequest): { path: string; method: "POST" | "
     case "ReopenIssue": return { path: `${repo}/issues/${op.issue}`, method: "PATCH", body: { state: "open" } }
     case "CommentIssue": return { path: `${repo}/issues/${op.issue}/comments`, method: "POST", body: { body: op.body } }
     case "LabelIssue": return { path: `${repo}/issues/${op.issue}/labels`, method: "POST", body: { labels: op.labels } }
-    case "ReviewPr": return { path: `${repo}/pulls/${op.pullRequest}/reviews`, method: "POST", body: { event: op.reviewKind === "ApproveReview" ? "APPROVE" : op.reviewKind === "RequestChanges" ? "REQUEST_CHANGES" : "COMMENT", body: op.reviewBody } }
+    case "ReviewPr": {
+      const kind = githubReviewKindWordOf(op.reviewKind)
+      if (kind === undefined) throw new Error(`GitHub review kind is not supported: ${String(op.reviewKind)}`)
+      return { path: `${repo}/pulls/${op.pullRequest}/reviews`, method: "POST", body: { event: kind === "ApproveReview" ? "APPROVE" : kind === "RequestChanges" ? "REQUEST_CHANGES" : "COMMENT", body: op.reviewBody } }
+    }
   }
 }
 
@@ -204,6 +212,7 @@ const personalReadRefused = failed("Only the configured owner may read from thei
 
 effect function notifications(runtime: IAgentRuntime, message: Memory, input: Extract<GithubActionInput, { readonly tag: "NotificationTriage" }>) {
   const account = accountOf(input.account, "UserAccount")
+  if (account === undefined) return failed("Name the GitHub account as the user account or the agent account.")
   if (!(try readableAccount(runtime, message, account))) return personalReadRefused
   const { token } = tokenOf(runtime, account)
   if (token === undefined) return failed("Connect the selected GitHub account first.")
@@ -219,6 +228,7 @@ effect function notifications(runtime: IAgentRuntime, message: Memory, input: Ex
 
 effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Extract<GithubActionInput, { readonly tag: "PrList" }>) {
   const account = accountOf(input.account, "AgentAccount")
+  if (account === undefined) return failed("Name the GitHub account as the user account or the agent account.")
   if (!(try readableAccount(runtime, message, account))) return personalReadRefused
   const { token } = tokenOf(runtime, account)
   if (token === undefined) return failed("Connect the selected GitHub account first.")
@@ -228,7 +238,9 @@ effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Ext
   const me = try Schema.decodeUnknownEffect(User)(try githubRequest(token, "GET", "/user"))
   const author = effectiveGitHubAuthor(given(input.author), me.login)
   if (author !== "" && !/^[A-Za-z0-9-]{1,39}$/.test(author)) return failed("Name a GitHub login without query modifiers.")
-  const state = input.state.tag === "SomeListedState" ? input.state.given === "Closed" ? "closed" : input.state.given === "All" ? "all" : "open" : "open"
+  const listed = input.state.tag === "SomeListedState" ? githubListedStateWordOf(input.state.given) : "Open"
+  if (listed === undefined) return failed("Name the pull request state as open, closed, or all.")
+  const state = listed === "Closed" ? "closed" : listed === "All" ? "all" : "open"
   if (!validGitHubRead({ tag: "ListPrs", repoOwner: repo?.owner ?? "", repoName: repo?.name ?? "", author, prState: state === "open" ? "OpenPrs" : state === "closed" ? "ClosedPrs" : "AllPrs" }, me.login)) return failed("Name a GitHub repository or author to list pull requests.")
   const pulls: PullRequest[] = []
   for (let page = 1; page <= 10; page += 1) {
@@ -242,11 +254,13 @@ effect function pullRequests(runtime: IAgentRuntime, message: Memory, input: Ext
 export effect function githubChange(runtime: IAgentRuntime, message: Memory, input: Mutating, by: Adapter, callback: HandlerCallback | undefined) {
   if (!(try configuredOwner(runtime, message))) return { outcome: failed("Only the configured owner may change a GitHub repository.") }
   const account = accountOf(input.account, "AgentAccount")
+  if (account === undefined) return { outcome: failed("Name the GitHub account as the user account or the agent account.") }
   const { token } = tokenOf(runtime, account)
   const previewEpoch = trackCredentialEpoch(runtime, account, token === undefined ? undefined : gitHubCredentialFingerprint(token))
   if (token === undefined || previewEpoch <= 0) return { outcome: failed("Connect the selected GitHub account first.") }
   const repo = repoOf(input.repo)
   const op = mutationOf(input)
+  if (op.tag === "ReviewPr" && githubReviewKindWordOf(op.reviewKind) === undefined) return { outcome: failed("Name the GitHub review as an approval, a change request, or a comment.") }
   if (repo === undefined || message.id === undefined) return { outcome: failed("The GitHub operation needs an exact repository and a bound request.") }
   const requested: GitHubRequest = { requestId: message.id, accountId: account, credentialEpoch: previewEpoch, repoOwner: repo.owner, repoName: repo.name, mutation: op }
   if (!validGitHubRequest(requested)) return { outcome: failed("The GitHub operation is missing required fields.") }
@@ -405,6 +419,7 @@ export const githubAccountStatusProvider = defineProvider(githubAccountStatusIns
 export const githubAction = githubActionOver(FetchHttpClient.layer)
 
 export { getGitHubDeviceFlowStatus, GitHubDeviceConnectionFailed, openGitHubDeviceFlow, startGitHubDeviceConnection, type GitHubDeviceFlowPublicStatus } from "./device-flow.vibe"
+export { githubAccountKindWordOf, githubAccountKindWords, githubListedStateWordOf, githubListedStateWords, githubReviewKindWordOf, githubReviewKindWords, type GitHubAccountKindWord, type GitHubListedStateWord, type GitHubReviewKindWord } from "./github-words.vibe"
 
 export const githubPlugin: Plugin = {
   name: "@elizaos/plugin-github",

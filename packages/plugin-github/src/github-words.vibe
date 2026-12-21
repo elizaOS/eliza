@@ -1,0 +1,34 @@
+// spec/github/index.md, "Story: List pull requests and triage notifications under the selected account"; spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository"
+
+export const githubAccountKindWords = Object.freeze(["UserAccount", "AgentAccount"] as const)
+export type GitHubAccountKindWord = typeof githubAccountKindWords[number]
+
+export const githubListedStateWords = Object.freeze(["Open", "Closed", "All"] as const)
+export type GitHubListedStateWord = typeof githubListedStateWords[number]
+
+export const githubReviewKindWords = Object.freeze(["ApproveReview", "RequestChanges", "ReviewComment"] as const)
+export type GitHubReviewKindWord = typeof githubReviewKindWords[number]
+
+// The account-kind word decides whose credential a read or mutation runs
+// under, the listed-state word decides which pull requests are listed, and
+// the review-kind word decides whether a review approves, requests changes
+// or only comments. All three are shipped only as the exact literals above
+// (the generated GitHubAccountKind, GitHubListedState and GitHubReviewKind
+// unions), so a respelled, padded or invisible-carrying word reads as
+// unknown and the caller refuses instead of falling through to the agent
+// account, the open list or a comment review.
+function readExactGitHubWord<W extends string>(value: unknown, words: readonly W[]): W | undefined {
+  return typeof value === "string" && (words as readonly string[]).includes(value) ? value as W : undefined
+}
+
+export function githubAccountKindWordOf(value: unknown): GitHubAccountKindWord | undefined {
+  return readExactGitHubWord(value, githubAccountKindWords)
+}
+
+export function githubListedStateWordOf(value: unknown): GitHubListedStateWord | undefined {
+  return readExactGitHubWord(value, githubListedStateWords)
+}
+
+export function githubReviewKindWordOf(value: unknown): GitHubReviewKindWord | undefined {
+  return readExactGitHubWord(value, githubReviewKindWords)
+}
