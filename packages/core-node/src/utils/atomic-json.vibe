@@ -108,12 +108,16 @@ interface NormalizedWriteOptions {
 
 error InvalidFilePath { message: string }
 
+export function boundedAtomicJsonValue<T extends number | string>(value: T | undefined, fallback: T): T {
+  return typeof value === "string" || (typeof value === "number" && Number.isFinite(value)) ? value : fallback
+}
+
 function normalizeOptions(opts: WriteJsonAtomicOptions | undefined): NormalizedWriteOptions {
   return {
-    mode: opts?.mode ?? 0o600,
-    dirMode: opts?.dirMode ?? 0o700,
+    mode: boundedAtomicJsonValue(opts?.mode, 0o600),
+    dirMode: boundedAtomicJsonValue(opts?.dirMode, 0o700),
     trailingNewline: opts?.trailingNewline ?? false,
-    indent: opts?.indent ?? 2,
+    indent: boundedAtomicJsonValue(opts?.indent, 2),
     skipMkdir: opts?.skipMkdir ?? false,
   }
 }
