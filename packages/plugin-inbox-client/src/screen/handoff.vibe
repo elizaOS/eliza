@@ -3,6 +3,7 @@ import { type Mailbox, accessOf, readable } from "../../gen/inbox__screen.effect
 import { type Composer, canStartedWith, editable } from "../../gen/inbox__screen__drafts.effect.vibe"
 import { canPlace } from "../../gen/inbox__screen__shelf.effect.vibe"
 import { acceptable } from "./words.vibe"
+import { addressKey } from "../address-words.vibe"
 
 export const inboxComposeActionName = "INBOX_COMPOSE_EMAIL"
 
@@ -77,7 +78,7 @@ function recipientsOf(addresses: readonly string[]): string[] | undefined {
     if (headerBreak.test(raw) || raw.length > maxAddressLength) return undefined
     const address = raw.trim()
     if (!acceptable(address)) return undefined
-    const key = address.toLowerCase()
+    const key = addressKey(address)
     if (seen.has(key)) continue
     seen.add(key)
     recipients.push(address)
