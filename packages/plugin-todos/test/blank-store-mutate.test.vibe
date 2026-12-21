@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoStoreMutateId, todoStoreMutateText, todoStoreMutateEvent } from "../src/index.vibe"
+import { makeDatabaseTodoStore, makeMemoryTodoStore, todoStoreMutateId, todoStoreMutateText, todoStoreMutateEvent, type TodoCacheAdapter } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoStoreMutateText("\u200b"), undefined)
@@ -54,4 +54,43 @@ it("a joiner after any Indic virama survives", () => {
   assert.strictEqual(todoStoreMutateText("\u{11191}\u{111C0}\u200D"), "\u{11191}\u{111C0}\u200D")
   assert.strictEqual(todoStoreMutateText("\u1000\u1039\u200C"), "\u1000\u1039\u200C")
   assert.strictEqual(todoStoreMutateText("Ana \u0301\u200D"), "Ana")
+})
+
+it.effect("both todo stores refuse a blank or padded owner/key without mutating", effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(todoStoreMutateId(" owner-1 "), undefined)
+    assert.strictEqual(todoStoreMutateId("owner-1"), "owner-1")
+    assert.strictEqual(todoStoreMutateEvent({ type: "previewClear", key: " key-1 " }), undefined)
+  })
+
+  const memory = makeMemoryTodoStore()
+  const memoryOwnerErr = try Effect.flip(memory.mutate(" owner-1 ", { type: "createTodo", key: "k1", content: "Buy milk", affirmed: false }))
+  const memoryKeyErr = try Effect.flip(memory.mutate("owner-1", { type: "previewClear", key: "\u200b" }))
+  const memoryRows = try memory.list("owner-1")
+  try Effect.try(() => {
+    assert.strictEqual(memoryOwnerErr._tag, "TodoMutationRejected")
+    assert.strictEqual(memoryKeyErr._tag, "TodoMutationRejected")
+    assert.strictEqual(memoryRows.length, 0)
+  })
+
+  const backing = new Map<string, unknown>()
+  const adapter: TodoCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      return new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const item of entries) backing.set(item.key, item.value)
+      return true
+    },
+  }
+  const database = makeDatabaseTodoStore(adapter)
+  const databaseOwnerErr = try Effect.flip(database.mutate("\u200bowner-1", { type: "createTodo", key: "k1", content: "Buy milk", affirmed: false }))
+  const databaseKeyErr = try Effect.flip(database.mutate("owner-1", { type: "createTodo", key: " k1 ", content: "Buy milk", affirmed: false }))
+  const databaseRows = try database.list("owner-1")
+  try Effect.try(() => {
+    assert.strictEqual(databaseOwnerErr._tag, "TodoMutationRejected")
+    assert.strictEqual(databaseKeyErr._tag, "TodoMutationRejected")
+    assert.strictEqual(databaseRows.length, 0)
+    assert.strictEqual(backing.size, 0)
+  })
 })

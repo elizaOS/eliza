@@ -97,6 +97,9 @@ export function todoStoreMutateText(value: string | undefined): string | undefin
 
 export function todoStoreMutateId(value: string | undefined): string | undefined {
   if (value === undefined) return undefined
+  // A whitespace-padded id is contaminated, not an alias for the unpadded
+  // id: refuse it like a zero-width-padded one instead of trimming it clean.
+  if (value !== value.trim()) return undefined
   const trimmed = value.trim()
   if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
   if (todoStoreMutateText(trimmed) !== trimmed) return undefined
