@@ -73,13 +73,19 @@ module node {
     }
   }
 
+  function maybeQuantity(value: unknown): bigint | undefined {
+    return typeof value === "string" && /^0x[0-9a-fA-F]+$/.test(value) ? BigInt(value) : undefined
+  }
+
   async function receipt(rpc: Rpc, operationRef: string): Promise<ChainReceipt> {
     const found = await rpc("eth_getTransactionReceipt", [operationRef])
     const hash = field(found, "transactionHash")
     if (typeof hash !== "string" || hash.toLowerCase() !== operationRef.toLowerCase()) return "unresolved"
-    const mined = quantity(field(found, "blockNumber"), "receipt block")
+    const mined = maybeQuantity(field(found, "blockNumber"))
+    if (mined === undefined) return "unresolved"
     const finalized = await rpc("eth_getBlockByNumber", ["finalized", false])
-    if (finalized === null || finalized === undefined || quantity(field(finalized, "number"), "finalized block") < mined) return "unresolved"
+    const finalizedNumber = finalized === null || finalized === undefined ? undefined : maybeQuantity(field(finalized, "number"))
+    if (finalizedNumber === undefined || finalizedNumber < mined) return "unresolved"
     const included = await rpc("eth_getBlockByNumber", [toQuantity(mined), false])
     if (typeof field(included, "hash") !== "string" || field(included, "hash") !== field(found, "blockHash")) return "unresolved"
     const status = field(found, "status")
