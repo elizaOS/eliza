@@ -1,6 +1,11 @@
 // spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
 import { failingAs, thrown } from "../edge.vibe"
-import { asObjectRecord } from "../utils/type-guards.vibe"
+import { asObjectRecord, isPlainObject } from "../utils/type-guards.vibe"
+
+const PROVENANCE_KEYS = new Set(["kind", "boundary", "code", "retryable"])
+const CONTROL_CHAR = /[\u0000-\u001f\u007f]/u
+const LONE_SURROGATE = /(?:[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF])/
+const MAX_PROVENANCE_CODE_LENGTH = 128
 
 export type ActionFailureProvenance =
   | {
@@ -29,13 +34,22 @@ export error InvalidActionFailureProvenance { message: string }
 export effect function normalizeActionFailureProvenance(
   value: unknown,
 ): ActionFailureProvenance!InvalidActionFailureProvenance {
-  const record = asObjectRecord(value)
-  if (!record) {
-    throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance must be an object." })
+  if (!isPlainObject(value)) {
+    throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance must be a plain object." })
   }
+  const keys = Object.keys(value)
+  if (keys.length !== PROVENANCE_KEYS.size || keys.some((key) => !PROVENANCE_KEYS.has(key))) {
+    throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance contains unexpected or missing fields." })
+  }
+  const record = value
   const code = typeof record.code === "string" ? record.code.trim() : ""
-  if (!code) {
-    throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance.code must be a non-empty string." })
+  if (
+    !code
+    || code.length > MAX_PROVENANCE_CODE_LENGTH
+    || CONTROL_CHAR.test(code)
+    || LONE_SURROGATE.test(code)
+  ) {
+    throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance.code must be a bounded clean non-empty string." })
   }
   if (typeof record.retryable !== "boolean") {
     throw new InvalidActionFailureProvenance({ message: "ActionResult.failureProvenance.retryable must be a boolean." })
@@ -84,8 +98,12 @@ export function readActionFailureProvenance(
 ): ActionFailureProvenance | null {
   const record = asObjectRecord(error)
   if (!record) return null
-  const candidate = record.failureProvenance
-    ?? asObjectRecord(record.context)?.failureProvenance
+  let candidate: unknown
+  if (Object.hasOwn(record, "failureProvenance") && record.failureProvenance !== undefined) {
+    candidate = record.failureProvenance
+  } else if (Object.hasOwn(record, "context") && isPlainObject(record.context) && Object.hasOwn(record.context, "failureProvenance")) {
+    candidate = record.context.failureProvenance
+  }
   if (candidate === undefined) return null
   return match (runSyncExit(normalizeActionFailureProvenance(candidate))) {
     when Exit.Success(let value): value;
