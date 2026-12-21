@@ -137,7 +137,7 @@ export function buildClockHandoffRequest(form: ClockHandoffForm, timeZone: strin
       if (time === null || form.label.length > 200 || hasControlChar(form.label)) return { refused: "Choose a valid time and a label up to 200 characters." }
       if (zone === undefined) return { refused: "The phone's time zone is not one Clock accepts." }
       const days = ascending(form.days)
-      if (form.days.length > 0 && (days.length > 7 || new Set(days).size !== days.length || days.some((day) => !Number.isInteger(day) || day < 1 || day > 7))) return { refused: "Choose each repeat day once." }
+      if (form.days.length > 0 && (days.length !== form.days.length || days.length > 7 || new Set(days).size !== days.length || days.some((day) => !Number.isInteger(day) || day < 1 || day > 7))) return { refused: "Choose each repeat day once." }
       return {
         action: "set", hour: Number(time[1]), minute: Number(time[2]), label: form.label.trim(), timeZone: zone, reviewed: true,
         ...(days.length > 0 ? { days: days as ClockDay[] } : {}),

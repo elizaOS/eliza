@@ -1,9 +1,17 @@
 import { assert, it } from "@effect/vitest"
-import { ascending } from "../src/clock.vibe"
+import { ascending, buildClockHandoffRequest } from "../src/clock.vibe"
 
 it("malformed clock repeat days are dropped, never invented (days are 1-7, Sunday first)", () => {
   assert.deepStrictEqual(ascending([3, Number.NaN, 1]), [1, 3])
   assert.deepStrictEqual(ascending([Number.NaN]), [])
   assert.deepStrictEqual(ascending([0, 8, 2]), [2])
   assert.deepStrictEqual(ascending([Number.POSITIVE_INFINITY, 7, 2.5, 999]), [7])
+})
+
+it("a malformed submitted repeat day is refused, never silently downgraded to a one-off", () => {
+  const form = { action: "set", time: "07:30", label: "wake", snooze: "" } as const
+  assert.deepStrictEqual(buildClockHandoffRequest({ ...form, days: [0] }, "UTC"), { refused: "Choose each repeat day once." })
+  assert.deepStrictEqual(buildClockHandoffRequest({ ...form, days: [8] }, "UTC"), { refused: "Choose each repeat day once." })
+  assert.deepStrictEqual(buildClockHandoffRequest({ ...form, days: [2.5] }, "UTC"), { refused: "Choose each repeat day once." })
+  assert.deepStrictEqual(buildClockHandoffRequest({ ...form, days: [3, 1] }, "UTC"), { action: "set", hour: 7, minute: 30, label: "wake", timeZone: "UTC", reviewed: true, days: [1, 3] })
 })
