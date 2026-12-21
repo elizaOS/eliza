@@ -80,6 +80,9 @@ export function localVolume(root: string, name = "Internal storage") {
     const exists = (path: string) => Effect.catch(fs.exists(path), () => Effect.succeed(false))
     const identity = (path: string) => promise(() => identityOf(at(path)))
     const escaped = (path: string) => promise(() => hasSymlinkSegment(root, path))
+    effect function trashLinked() {
+      return (try escaped(`${TRASH}/files`)) || (try escaped(`${TRASH}/info`))
+    }
 
     effect function entry(path: string): (StorageEntry | undefined)!! {
       const info = (fs.stat(at(path)) catch () => undefined)
@@ -154,7 +157,7 @@ export function localVolume(root: string, name = "Internal storage") {
       const origin = try entry(path)
       if (origin === undefined) return { path, status: "missing" }
       const id = (Effect.try(trashId) catch () => undefined)
-      if (id === undefined) return { path, status: "failed" }
+      if (id === undefined || (try trashLinked())) return { path, status: "failed" }
       fs.makeDirectory(paths.join(root, TRASH, "files"), { recursive: true }) catch () => undefined
       fs.makeDirectory(paths.join(root, TRASH, "info"), { recursive: true }) catch () => undefined
       const journal = try journalOf(id, { name: origin.name, origin: origin.path, directory: origin.directory, size: origin.size, mimeType: origin.mimeType })
@@ -232,6 +235,7 @@ export function localVolume(root: string, name = "Internal storage") {
       }),
       trash: ({ paths: selected, reviewed }) => namespace(trashEach(selected, reviewed, trashRow)),
       trashList: () => namespace(effect {
+        if (try trashLinked()) throw refused("unavailable", "The Trash item could not be read")
         const now = try Clock.currentTimeMillis
         const items: TrashEntry[] = []
         for (const id of try trashIds()) {
@@ -252,6 +256,7 @@ export function localVolume(root: string, name = "Internal storage") {
         return newestFirst(items)
       }),
       restore: (ids) => namespace(effect {
+        if (try trashLinked()) return ids.map((id) => ({ path: id, status: "failed" as const }))
         const outcomes: RowOutcome[] = []
         for (const id of ids) {
           const { kept, read } = try record(id)
@@ -273,6 +278,7 @@ export function localVolume(root: string, name = "Internal storage") {
       }),
       emptyTrash: (ids, confirmed) => namespace(effect {
         try checkErase(ids, confirmed, "Select the Trash items to erase")
+        if (try trashLinked()) return 0
         const known = new Set(try trashIds())
         let count = 0
         for (const id of ids) {
