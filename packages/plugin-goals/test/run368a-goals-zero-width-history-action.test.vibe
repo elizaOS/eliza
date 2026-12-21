@@ -35,9 +35,14 @@ describe("goal history action zero-width goal id", () => {
     const result = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
       parameters: { action: "goal_history", goalId: "goal\u200b-piano" },
     }))
+    const joined = try tryPromise(() => goalViewsAction.handler(runtime, message, undefined, {
+      parameters: { action: "goal_history", goalId: "goal\u200c-piano" },
+    }))
     try Effect.try(() => {
       assert.strictEqual(result.success, true)
       assert.include(result.text ?? "", "Practiced etude")
+      assert.strictEqual(joined.success, true)
+      assert.include(joined.text ?? "", "Practiced etude")
     })
   })
 })
