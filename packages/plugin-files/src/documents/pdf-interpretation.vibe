@@ -15,8 +15,10 @@ module node {
     return Uint8Array.from(Buffer.from(text, "base64"))
   }
 
-  export async function importFile(path: string): Promise<Record<string, unknown>> {
-    return import(pathToFileURL(path).href)
+  export async function importFile(path: string, version: string): Promise<Record<string, unknown>> {
+    const url = pathToFileURL(path)
+    url.searchParams.set("sha256", version)
+    return import(url.href)
   }
 }
 
@@ -55,7 +57,7 @@ export effect function loadDocumentRuntime(pin: DocumentRuntimePin) {
     importSucceeded: false, pdfService: false, imageDescription: false, resolveAuthority: false, nativeSlot: false, callerAttribution: false,
   }
   if (!artifactImportAllowed(input)) throw new PdfInterpretationFailed({ reason: "artifact-refused" })
-  const loaded = try tryPromise({ try: () => importFile(pin.path), catch: () => new PdfInterpretationFailed({ reason: "artifact-shape" }) })
+  const loaded = try tryPromise({ try: () => importFile(pin.path, sidecar?.sha256 ?? ""), catch: () => new PdfInterpretationFailed({ reason: "artifact-shape" }) })
   const callable = (name: string) => typeof loaded[name] === "function"
   if (!artifactUsable({ ...input, importSucceeded: true, pdfService: callable("pdfService"), imageDescription: callable("imageDescription"),
     resolveAuthority: callable("resolveAuthority"), nativeSlot: callable("nativeSlot"), callerAttribution: callable("callerAttribution") })) {
