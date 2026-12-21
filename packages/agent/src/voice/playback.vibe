@@ -131,7 +131,7 @@ module browser {
 import { audioClip, browserSpeechMedia } from browser
 
 const abbreviation = /(?:Mr|Mrs|Ms|Dr|Jr|Sr|St|vs|etc|approx|Prof|Rev|Gen|Sgt|Lt|Col|Maj|Capt|Corp|Pvt|Ave|Blvd|dept|est|govt|assn)$/
-const boundary = /([.!?;:,]+(?:["')\]]+)?)(?:\s|$)/g
+const boundary = /([.!?;:,]+(?:["')\]]+)?)(?:\s|$)|([。！？；：、]+(?:["'」』）】]+)?)\s*/g
 const longSegmentUnits = 180
 const shortestCutUnits = 100
 
@@ -149,7 +149,7 @@ function sentenceEnd(text: string, at: number): boolean {
 function firstSegment(value: string): readonly [string, string] {
   const sheltered = value.replace(/https?:\/\/\S+/g, (url) => url.replace(/./g, "x"))
   for (const match of sheltered.matchAll(boundary)) {
-    const punctuation = match[1] ?? ""
+    const punctuation = match[1] ?? match[2] ?? ""
     if (punctuation.startsWith(".") && (punctuation.length >= 3 || !sentenceEnd(sheltered, match.index))) continue
     const end = match.index + match[0].length
     const first = value.slice(0, end).trim()
