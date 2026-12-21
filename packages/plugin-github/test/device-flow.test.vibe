@@ -75,7 +75,7 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
     }
   })
 
-  it.effect("retries a transient identity lookup failure instead of discarding the redeemed token (spec/github/deviceFlow.md, "Story: Sign in to GitHub from the account setup screen")", () => effect {
+  it.effect("retries a transient identity lookup failure instead of discarding the redeemed token (spec/github/deviceFlow.md, \"Story: Sign in to GitHub from the account setup screen\")", () => effect {
     const stored: string[] = []
     const runtime = recordingRuntime(stored)
     let userCalls = 0
