@@ -68,15 +68,10 @@ function normalizeMessageExamples(
   input?: MessageExamplesInput,
 ): MessageExampleGroup[] {
   if (!input || input.length === 0) return []
-  const first = input[0]
-  if (Array.isArray(first)) {
-    const exampleSets = input as MessageExample[][]
-    return exampleSets.map((examples) => ({ examples }))
-  }
-  if (isMessageExampleGroup(first)) {
-    return input as MessageExampleGroup[]
-  }
-  return []
+  return input.map((entry) => {
+    if (Array.isArray(entry)) return { examples: entry }
+    return entry as MessageExampleGroup
+  })
 }
 
 function normalizeDocumentItem(
