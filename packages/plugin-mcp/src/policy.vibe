@@ -1,6 +1,9 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
 import { isBlockedSpawnEnvKey, isLoopbackHost, isPrivateIpAddress, normalizeHostLike } from "@elizaos/core"
 import { connectionAllowed, type McpServer } from "../gen/mcp.effect.vibe"
+import { DEFAULT_ALLOWED_STDIO_COMMANDS, isAllowedStdioCommand, normalizeMcpCommand, readBlockedStdioFirstPositional, readBlockedStdioFlags } from "./command-words.vibe"
+
+export { DEFAULT_ALLOWED_STDIO_COMMANDS, isAllowedStdioCommand, normalizeMcpCommand, readBlockedStdioFirstPositional, readBlockedStdioFlags }
 
 module node {
   /** @throws {never} */
@@ -47,42 +50,7 @@ export interface McpConnectionPolicyOptions {
   readonly allowLocalHttp?: boolean
 }
 
-export const DEFAULT_ALLOWED_STDIO_COMMANDS = ["node", "npx", "uvx", "python", "python3", "deno", "bun"] as const
-
-const BLOCKED_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype", "$include"])
-
-const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
-  (
-    [
-      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk"],
-      ["bun", "-e --eval -p --print -r --preload --inspect --inspect-brk"],
-      ["python", "-c --command"],
-      ["python3", "-c --command"],
-      ["npx", "-c --call --shell"],
-      ["uvx", "-c --call --shell"],
-      ["deno", "-A --allow-all"],
-    ] as const
-  ).map(([cmd, flagList]) => [cmd, new Set<string>(flagList.split(" "))]),
-)
-
-const BLOCKED_FIRST_POSITIONAL_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = {
-  deno: new Set(["eval", "repl"]),
-}
-
 const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "100.100.100.200"])
-
-export function normalizeMcpCommand(command: string): string {
-  const trimmed = command.trim()
-  if (trimmed === "" || /[\0\r\n;|&$`<>]/.test(trimmed)) return ""
-  const baseName = trimmed.replace(/\\/g, "/").split("/").pop() ?? ""
-  return baseName.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase()
-}
-
-export function isAllowedStdioCommand(command: string, allowedCommands: readonly string[] = DEFAULT_ALLOWED_STDIO_COMMANDS): boolean {
-  const normalized = normalizeMcpCommand(command)
-  if (normalized === "") return false
-  return allowedCommands.some((allowed) => normalizeMcpCommand(allowed) === normalized)
-}
 
 function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
   for (const arg of args) {
@@ -108,12 +76,12 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
     if (arg.includes("\0")) return "stdio arguments must not contain null bytes"
   }
   const normalized = normalizeMcpCommand(command)
-  const blockedFlags = BLOCKED_FLAGS_BY_COMMAND[normalized]
+  const blockedFlags = readBlockedStdioFlags(normalized)
   if (blockedFlags !== undefined) {
     const matched = findBlockedFlag(args, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
-  const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
+  const blockedPositional = readBlockedStdioFirstPositional(normalized)
   if (blockedPositional !== undefined) {
     const first = firstPositionalArg(args)
     if (first !== undefined && blockedPositional.has(first)) return `stdio subcommand "${first}" is blocked for "${normalized}"`
