@@ -552,3 +552,32 @@ describe(`GitHub device sign-in and account status provider (spec/github/deviceF
     }
   }))
 })
+
+describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
+  it.effect(`Issue creation sends label and assignee names trimmed, non-empty and deduplicated (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "POST /repos/octo/projects/issues": {
+        id: 9004,
+        number: 100,
+        html_url: "https://github.com/octo/projects/issues/100",
+        labels: [{ name: "bug" }],
+        assignees: [{ login: "alice" }],
+      },
+    }))
+    const runtime = try ownerRuntime()
+    const creation = { parameters: { action: "issue_create", repo: "octo/projects", title: "Track release", labels: [" bug ", "", "BUG", " bug"], assignees: [" alice ", "", "ALICE"] } }
+    try run(runtime, turn("00000000-0000-4000-8000-000000000060", "open release issue"), creation, api.layer)
+    const result = try run(runtime, turn("00000000-0000-4000-8000-000000000061", "yes"), creation, api.layer)
+    try Effect.try(() => assert.deepStrictEqual(
+      { result: { ...outcome(result), data: result.data }, sent: api.sent.map(entry => ({ method: entry.method, url: entry.url, body: JSON.parse(entry.body) })) },
+      {
+        result: {
+          success: true,
+          text: "GitHub confirmed the operation for #100. https://github.com/octo/projects/issues/100",
+          data: { receiptId: 9004 },
+        },
+        sent: [{ method: "POST", url: "https://api.github.com/repos/octo/projects/issues", body: { title: "Track release", body: "", labels: ["bug"], assignees: ["alice"] } }],
+      },
+    ))
+  })
+})
