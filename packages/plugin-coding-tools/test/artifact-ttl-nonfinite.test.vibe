@@ -19,6 +19,13 @@ it("Expire a leased output artifact whose ttl is not finite (spec/codingTools/sh
   const infiniteTtl = await persistShellOutputArtifact({ runtime, conversationId: "ttl-test", stdout: "out", stderr: "", ttlMs: Number.POSITIVE_INFINITY, now })
   assert.strictEqual(infiniteTtl.expiresAt, now + 30 * 60 * 1000)
   assert.strictEqual(await deleteShellOutputArtifact({ runtime, conversationId: "ttl-test", handle: infiniteTtl.handle }), true)
+  const hugeTtl = await persistShellOutputArtifact({ runtime, conversationId: "ttl-test", stdout: "out", stderr: "", ttlMs: 1e308, now })
+  assert.strictEqual(hugeTtl.expiresAt, now + 24 * 60 * 60 * 1000)
+  assert.deepStrictEqual(
+    renewShellOutputArtifactLease({ runtime, conversationId: "ttl-test", handle: hugeTtl.handle, ttlMs: 1e308, now }),
+    { ok: true, expiresAt: now + 24 * 60 * 60 * 1000 },
+  )
+  assert.strictEqual(await deleteShellOutputArtifact({ runtime, conversationId: "ttl-test", handle: hugeTtl.handle }), true)
   const shortTtl = await persistShellOutputArtifact({ runtime, conversationId: "ttl-test", stdout: "out", stderr: "", ttlMs: 1, now })
   assert.strictEqual(shortTtl.expiresAt, now + 60_000)
   assert.strictEqual(await deleteShellOutputArtifact({ runtime, conversationId: "ttl-test", handle: shortTtl.handle }), true)
