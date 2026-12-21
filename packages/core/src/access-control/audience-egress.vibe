@@ -39,7 +39,9 @@ export function parseEgressDisclosureSubject(
   if (typeof value !== "object") {
     return { scope: "owner-private" }
   }
-  const record = egressValue(value) as Record<string, unknown>
+  const record = value as Record<string, unknown>
+  // A decorated scope/entity spelling fails closed instead of widening.
+  if (Object.entries(record).some(([k, v]) => egressText(k) !== k.trim() || (typeof v === "string" && (k === "scope" || k === "scopedEntityId") && egressText(v) !== v.trim()))) return { scope: "owner-private" }
   const scope = isMemoryScope(record.scope) ? record.scope : "owner-private"
   const scopedEntityId = validateUuid(record.scopedEntityId)
   const grants = parseShareGrantList(record.grants)
