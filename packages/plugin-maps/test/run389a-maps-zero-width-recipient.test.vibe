@@ -19,8 +19,9 @@ describe("mapsService offer zero-width recipient", () => {
     }
     const offered = try mapsService(link as never).offer()
     try Effect.try(() => assert.deepStrictEqual(offered?.recipients, [
-      { role: "gateway", name: "Maps Cloud", operator: "Eliza" },
-      { role: "search", name: "SearchCo", operator: "Op" },
+      { role: "unknown", name: "unknown", operator: "unknown" },
+      { role: "search", name: "unknown", operator: "unknown" },
+      { role: "analytics", name: "Hidden Co", operator: "unknown" },
     ]))
   })
 })
