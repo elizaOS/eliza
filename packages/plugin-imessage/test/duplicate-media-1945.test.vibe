@@ -1,0 +1,72 @@
+// spec/imessage/delivery.md, "Every attachment must be validated and bounded before the first chunk is sent"
+import { assert, describe, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import {
+  DeliveryJobTracker,
+  executeOutboundDelivery,
+  type NativeMessagesExecutor,
+} from "../src/delivery.vibe"
+
+module node {
+  import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export function createTempDir(prefix: string): string {
+    return mkdtempSync(join(tmpdir(), prefix))
+  }
+
+  export function removeTempDir(dir: string): void {
+    rmSync(dir, { recursive: true, force: true })
+  }
+
+  export function writeTempFile(dir: string, name: string, content: string): string {
+    const filePath = join(dir, name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(filePath, content)
+    return filePath
+  }
+}
+
+describe("outbound iMessage media", () => {
+  it("sends an attachment named by both mediaUrl and mediaUrls only once", async () => {
+    const dir = createTempDir("imessage-duplicate-media-")
+    try {
+      const first = writeTempFile(dir, "first.txt", "hello attachment bytes")
+      const second = writeTempFile(dir, "second.txt", "hello attachment bytes")
+      const sentAttachments: string[] = []
+      const nativeExecutor: NativeMessagesExecutor = {
+        sendText: async () => "imessage-effect:text",
+        sendAttachment: async (_to, mediaPath) => {
+          sentAttachments.push(mediaPath)
+          return `imessage-effect:attachment-${sentAttachments.length}`
+        },
+      }
+      const runtime = {
+        getSetting: () => undefined,
+        reportError: () => undefined,
+      } as unknown as IAgentRuntime
+      const result = await executeOutboundDelivery(
+        {
+          runtime,
+          transport: "native",
+          nativeExecutor,
+          tracker: new DeliveryJobTracker(),
+          outboundMediaRoot: dir,
+        },
+        "+15551234567",
+        "",
+        {
+          mediaUrl: first,
+          mediaUrls: [` ${first} `, second, first],
+          maxBytes: 44,
+        },
+      )
+      assert.strictEqual(result.success, true)
+      assert.strictEqual(sentAttachments.length, 2)
+      assert.strictEqual(result.localEffectIds?.length, 2)
+    } finally {
+      removeTempDir(dir)
+    }
+  })
+})
