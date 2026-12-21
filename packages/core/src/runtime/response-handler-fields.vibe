@@ -361,12 +361,17 @@ function defaultValueForType(type: string): unknown {
   }
 }
 
+export function boundedResponseHandlerFieldPriority(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 100
+}
+
 module edge {
   import { toError, runDetached, runDetachedSync } from "../edge.vibe"
   import type { JSONSchema } from "../types/model.vibe"
   import {
     admitResponseHandlerField,
     composeResponseHandlerPromptSlices,
+    boundedResponseHandlerFieldPriority,
     dispatchResponseHandlerFields,
     type ResponseHandlerDispatchArgs,
     type ResponseHandlerFieldContext,
@@ -380,8 +385,8 @@ module edge {
     a: ResponseHandlerFieldEvaluator,
     b: ResponseHandlerFieldEvaluator,
   ): number {
-    const pa = a.priority ?? 100
-    const pb = b.priority ?? 100
+    const pa = boundedResponseHandlerFieldPriority(a.priority)
+    const pb = boundedResponseHandlerFieldPriority(b.priority)
     if (pa !== pb) return pa - pb
     return a.name.localeCompare(b.name)
   }
