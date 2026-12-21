@@ -52,7 +52,7 @@ effect function totalMeasure(values: readonly unknown[], mode: EstimationMode): 
 }
 
 export function estimateTokensFromChars(chars: number): number {
-  return Math.ceil(chars / 3.5)
+  return Math.ceil(boundedTokenEstimateChars(chars) / 3.5)
 }
 
 interface ModelInput {
@@ -146,4 +146,8 @@ export function withModelInputBudgetProviderOptions<
       modelInputBudget: budget,
     },
   } as T
+}
+
+export function boundedTokenEstimateChars(chars: number | undefined): number {
+  return typeof chars === "number" && Number.isFinite(chars) ? chars : 0
 }
