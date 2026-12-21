@@ -845,6 +845,8 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(stripUrlQuery("https://bank.example/pay?token=secret#step2")).toBe(
       "https://bank.example/pay",
     );
+    expect(stripUrlQuery("data:text/plain,password-hunter2")).toBe("");
+    expect(stripUrlQuery("file:///home/user/private/statement.pdf")).toBe("");
 
     expect(
       isOriginAllowed("https://pay.portal.example/step", {
