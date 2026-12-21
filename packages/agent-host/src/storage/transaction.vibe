@@ -14,10 +14,6 @@ module node {
   export function sqlConnection(value: object, rawStore: string): Sql {
     const store = storeText(rawStore)
     if ("query" in value && typeof value.query === "function") return value as Sql
-    const keys = new Set<string>()
-    for (let proto: object | null = value; proto !== null && proto !== Object.prototype; proto = Object.getPrototypeOf(proto)) {
-      for (const key of Object.getOwnPropertyNames(proto)) keys.add(key)
-    }
     throw new TypeError(`The ${store} needs a SQL connection`)
   }
 
