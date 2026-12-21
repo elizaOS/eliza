@@ -1675,4 +1675,44 @@ describe("Mode-1 Python native emitter and TargetBackend", () => {
     expect(mypyArgs).toContain("--strict");
     expect(mypyArgs).toContain("gen");
   });
+
+  it.concurrent("spreads the same field twice in Python records and matched variants", async () => {
+    const md = [
+      "# Twice",
+      "",
+      "## Rules",
+      "",
+      "### Twice state",
+      "",
+      "```quint",
+      "type Action = Deposit({ note: str }) | Reset",
+      "type State = { balance: int, last: Action }",
+      'pure val initial: State = { balance: 0, last: Deposit({ note: "seed" }) }',
+      "pure def alwaysNonNeg(s: State): bool = s.balance >= 0",
+      "pure def canBump(s: State): bool = true",
+      "pure def bump(s: State): State = { ...s, balance: s.balance + 1 }",
+      "pure def twice(s: State): State = { ...{ ...s, balance: 1 }, balance: 2 }",
+      "pure def rename(a: Action): Action = match a {",
+      '  | Deposit(d) => Deposit({ ...{ ...d, note: "inner" }, note: "outer" })',
+      "  | Reset => Reset",
+      "}",
+      "```",
+      "",
+    ].join("\n");
+    const spec = parseSpec("", "spec/twice.md", md);
+    const specs = [spec];
+    const models = await compileSpecs(specs);
+    const ownerDir = makeTempDir("vs-py-twice-");
+    const owner = defaultPythonOwner();
+    writeEmittedFiles(ownerDir, {
+      root: ownerDir, ownerDir, namespace: "twice-py", owner, specs, models, needed: ["twice"],
+    });
+    const script = [
+      "from gen import twice",
+      "assert twice.twice(twice.initial).balance == 2",
+      "assert twice.rename(twice.initial.last).note == 'outer'",
+      "print('ALL_OK')",
+    ].join("\n");
+    expect((await runPython(ownerDir, script)).trim()).toBe("ALL_OK");
+  });
 });
