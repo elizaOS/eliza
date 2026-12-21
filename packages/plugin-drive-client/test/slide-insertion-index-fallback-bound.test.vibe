@@ -6,4 +6,6 @@ it("NaN slide insertion index falls back to the default", () => {
   assert.strictEqual(boundedSlideInsertionIndex(Number.POSITIVE_INFINITY), 0)
   assert.strictEqual(boundedSlideInsertionIndex(undefined), 0)
   assert.strictEqual(boundedSlideInsertionIndex(4), 4)
+  assert.strictEqual(boundedSlideInsertionIndex(-3), 0)
+  assert.strictEqual(boundedSlideInsertionIndex(1.5), 0)
 })
