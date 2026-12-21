@@ -1,0 +1,67 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { createSharedTodoSnapshot } from "../src/index.vibe"
+
+const record = (overrides: Record<string, unknown> = {}) => ({
+  sourceId: "11111111-1111-4111-8111-111111111111",
+  roomId: null,
+  worldId: null,
+  content: "ship it",
+  activeForm: "shipping it",
+  status: "pending",
+  parentSourceId: null,
+  parentTrajectoryStepId: null,
+  metadata: {},
+  createdAt: "2026-01-01T00:00:00Z",
+  updatedAt: "2026-01-02T00:00:00Z",
+  completedAt: null,
+  ...overrides,
+})
+
+const snapshot = (todo: Record<string, unknown>) =>
+  createSharedTodoSnapshot({
+    sourceAgentId: "agent-1",
+    todos: [todo],
+    mutations: [],
+  })
+
+const rejects = async (todo: Record<string, unknown>) => {
+  let rejected = false
+  try {
+    await snapshot(todo)
+  } catch {
+    rejected = true
+  }
+  return rejected
+}
+
+it('A todo snapshot record keeps its completion time with its status and its timestamps in order (spec/core/protocols.md, "A store holds only values of the version it declares")', async () => {
+  assert.strictEqual(await rejects(record({ status: "completed" })), true)
+  assert.strictEqual(
+    await rejects(record({ completedAt: "2026-01-02T00:00:00Z" })),
+    true,
+  )
+  assert.strictEqual(
+    await rejects(record({ updatedAt: "2025-12-31T00:00:00Z" })),
+    true,
+  )
+  assert.strictEqual(
+    await rejects(
+      record({ status: "completed", completedAt: "2025-12-31T00:00:00Z" }),
+    ),
+    true,
+  )
+  assert.strictEqual(
+    await rejects(
+      record({ status: "completed", completedAt: "2026-01-03T00:00:00Z" }),
+    ),
+    true,
+  )
+
+  const pending = await snapshot(record())
+  assert.strictEqual(pending.todos[0]?.status, "pending")
+  const completed = await snapshot(
+    record({ status: "completed", completedAt: "2026-01-02T00:00:00Z" }),
+  )
+  assert.strictEqual(completed.todos[0]?.completedAt, "2026-01-02T00:00:00.000Z")
+})
