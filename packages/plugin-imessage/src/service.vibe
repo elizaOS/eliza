@@ -236,9 +236,12 @@ export function resolveBackfillRows(raw: string | undefined): number {
   return backfill
 }
 
-function isPassiveConnectorsEnabled(runtime: IAgentRuntime): boolean {
-  const raw = runtime.getSetting?.("ELIZA_PASSIVE_CONNECTORS")
+export function settingEnabled(raw: unknown): boolean {
   return raw === true || (typeof raw === "string" && raw.trim().toLowerCase() === "true")
+}
+
+function isPassiveConnectorsEnabled(runtime: IAgentRuntime): boolean {
+  return settingEnabled(runtime.getSetting?.("ELIZA_PASSIVE_CONNECTORS"))
 }
 
 function resolveInteractionAppBaseUrl(runtime: IAgentRuntime): string | undefined {
@@ -1843,7 +1846,7 @@ export class IMessageService extends Service implements IIMessageService {
   private isAutoReplyEnabled(): boolean {
     if (!this.runtime) return false
     const raw = this.runtime.getSetting("IMESSAGE_AUTO_REPLY")
-    return !isPassiveConnectorsEnabled(this.runtime) && (raw === true || raw === "true")
+    return !isPassiveConnectorsEnabled(this.runtime) && settingEnabled(raw)
   }
 
   private async evaluateInboundDisposition(input: {
@@ -1891,7 +1894,7 @@ export class IMessageService extends Service implements IIMessageService {
       groupMatched: matched,
       paired,
       pairingOffered: Boolean(pairingReplyMessage),
-      automaticReply: autoReplySetting === true || autoReplySetting === "true",
+      automaticReply: settingEnabled(autoReplySetting),
       passive: this.runtime ? isPassiveConnectorsEnabled(this.runtime) : true,
     }
     const decision = imessageDisposition(
