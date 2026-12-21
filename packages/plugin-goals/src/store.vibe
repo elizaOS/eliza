@@ -93,17 +93,40 @@ export function goalCacheFailureText(value: string | undefined): string | undefi
   return cleaned.replace(GOAL_CACHE_FAILURE_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
-export function goalCacheFailureId(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (goalCacheFailureText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(GOAL_CACHE_FAILURE_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
-}
-
 export function goalCacheFailureReason(operation: string, cause: unknown): string {
-  const detail = cause instanceof Error ? cause.message : String(cause)
-  return `Goal directory ${operation} failed: ${goalCacheFailureText(detail) ?? "unknown error"}`
+  // A plain-object cause renders through its message or JSON form, never
+  // as "[object Object]"; an unrenderable cause reads as unknown.
+  let detail: string | undefined
+  if (cause instanceof Error) {
+    detail = cause.message
+  } else if (typeof cause === "object" && cause !== null) {
+    const message = (cause as { message?: unknown }).message
+    if (typeof message === "string") {
+      detail = message
+    } else {
+      try {
+        detail = JSON.stringify(cause)
+      } catch {
+        detail = undefined
+      }
+    }
+  } else if (cause !== undefined) {
+    detail = String(cause)
+  }
+  const cleaned = detail === undefined ? undefined : goalCacheFailureText(detail)
+  // The reported reason carries no blank-rendering character anywhere, not
+  // only at the edges; grapheme extenders that follow a visible base
+  // (variation selectors, keycap, tag, Mongolian/CGJ, ZWJ/ZWNJ between
+  // visible characters) are part of the visible detail and stay.
+  const visible = cleaned === undefined ? undefined : [...cleaned].filter((char, index, chars) => {
+    if (!new RegExp(`^(?:${GOAL_CACHE_FAILURE_BLANK_RENDERING.source})$`, "u").test(char)) return true
+    const previous = chars[index - 1]
+    if (previous === undefined || /\s/u.test(previous)) return false
+    if (/^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u20E3\u{E0020}-\u{E007F}\u180B-\u180D\u180F\u034F]$/u.test(char)) return true
+    const next = chars[index + 1]
+    return /^[\u200C\u200D]$/u.test(char) && next !== undefined && !/\s/u.test(next)
+  }).join("")
+  return `Goal directory ${operation} failed: ${visible === undefined || visible === "" ? "unknown error" : visible}`
 }
 
 function cacheFailure(operation: string, cause: unknown): GoalDirectoryFailed {
