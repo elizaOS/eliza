@@ -42,6 +42,7 @@ import {
   runProviderExecution,
   throwIfProviderCompositionAborted,
 } from "./provider-execution.vibe"
+import { stableJson } from "./stable-json.vibe"
 import { buildProviderAttributionsFromState, type TrajectoryProviderAttribution } from "./trajectory-provider-attribution.vibe"
 import type { TurnAbortedError } from "./turn-aborted-error.vibe"
 
@@ -160,6 +161,29 @@ function trajectoryStepIdFor(message: Memory): string | undefined {
 
 function emptyState(): State {
   return { values: {}, data: {}, text: "" }
+}
+
+let unhashableProviderInputCount = 0
+
+function providerInputKeyFor(message: Memory): string {
+  if (!message.id) return ""
+  try {
+    return sha256HexDigest(stableJson([
+      message.id,
+      message.roomId,
+      message.entityId,
+      message.agentId,
+      message.worldId,
+      message.sessionId,
+      message.sessionKey,
+      message.createdAt,
+      message.content,
+      message.metadata,
+    ]))
+  } catch {
+    unhashableProviderInputCount += 1
+    return `unhashable:${unhashableProviderInputCount}`
+  }
 }
 
 function reusableState(
@@ -676,7 +700,7 @@ effect function composeState(
   const runtime = composer.runtime
   const trajectoryStepId = trajectoryStepIdFor(message)
   const audienceCacheKey = trustedDeliveryAudienceCacheKey(message)
-  const providerInputKey = message.id ? sha256HexDigest(JSON.stringify([message.id, message.roomId, message.entityId, message.content.text])) : ""
+  const providerInputKey = providerInputKeyFor(message)
   const candidate = reusableState(composer, message, skipCache, audienceCacheKey, providerInputKey)
   const providerNames = try selectProviderNames(composer, message, candidate, includeList, onlyInclude)
   const admission = try admitProviders(
