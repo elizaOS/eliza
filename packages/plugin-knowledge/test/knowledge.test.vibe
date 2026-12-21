@@ -470,4 +470,38 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
       )
     })
   })
+  it.effect("Refuses knowledge reads and returns empty context when the document store is unavailable (spec/knowledge/index.md, \"Story: Expose knowledge search, management, and context through the agent runtime\")", () => effect {
+    const services = new Map<string, unknown>()
+    const runtimeStub = {
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      getCache: async <T,>(_key: string): Promise<T | undefined> => { throw new Error("store down") },
+      setCache: async <T,>(_key: string, _value: T) => false,
+      getService: (type: string) => services.get(type) ?? null,
+      getServiceLoadPromise: async (type: string) => services.get(type) ?? null,
+    }
+    const runtime: IAgentRuntime = runtimeStub as IAgentRuntime
+    services.set(KnowledgeService.serviceType, new KnowledgeService(runtime))
+    const ownerMsg = viewerMessage("00000000-0000-4000-8000-0000000000aa", "quantum")
+    const searched = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
+      parameters: { action: "search_knowledge", query: "quantum" },
+    }, undefined))
+    const listed = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
+      parameters: { action: "list_knowledge" },
+    }, undefined))
+    const read = try promise(() => knowledgeAction.handler(runtime, ownerMsg, emptyState, {
+      parameters: { action: "read_knowledge", docId: "handbook" },
+    }, undefined))
+    const context = try promise(() => knowledgeContextProvider.get(runtime, ownerMsg, emptyState))
+    try Effect.try(() => {
+      assert.strictEqual(searched.success, false)
+      assert.strictEqual(listed.success, false)
+      assert.strictEqual(read.success, false)
+      assert.strictEqual(JSON.stringify(searched).includes("Knowledge service is not available."), true)
+      assert.strictEqual(JSON.stringify(read).includes("was not found"), false)
+      assert.strictEqual(context.text, "")
+      assert.strictEqual(context.values?.knowledgeDocumentCount, 0)
+      assert.strictEqual(context.values?.knowledgeHitCount, 0)
+    })
+  })
+
 })
