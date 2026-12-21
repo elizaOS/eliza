@@ -936,9 +936,12 @@ effect function solanaTokenTransfer(chain: SolanaChain, program: TokenProgram) {
   const payer = chain.wallet(SOLANA_FUNDED)
   const payee = chain.wallet(0n)
   const stranger = chain.wallet(0n)
+  const frozenPayee = chain.wallet(0n)
   const mint = chain.mint(program, 6)
   chain.tokenAccount(payer.address, mint, 5_000_000n)
   chain.tokenAccount(payee.address, mint, 0n)
+  chain.tokenAccount(frozenPayee.address, mint, 0n)
+  chain.freeze(frozenPayee.address, mint)
   const before = chain.sent.length
   const signer = try promise(() => openSolanaSigner(solanaNetwork(chain), payer.seed))
   const send = (recipient: string, atomicUnits: string): AssetTransfer => ({ asset: { kind: "token", address: mint }, recipient, atomicUnits })
@@ -947,12 +950,16 @@ effect function solanaTokenTransfer(chain: SolanaChain, program: TokenProgram) {
   try promise(() => signed.broadcast())
   chain.mine()
   chain.finalize()
+  const strangerOutcome = try solanaOutcome(() => signer.sign(send(stranger.address, "1"), quote))
+  const frozenDestination = try solanaOutcome(() => signer.sign(send(frozenPayee.address, "1"), quote))
+  const overdrawn = try solanaOutcome(() => signer.sign(send(payee.address, "3750001"), quote))
+  const withoutTokens = try solanaOutcome(() => openSolanaAccount(solanaNetwork(chain), stranger.address).then((bare) => bare.quote(send(payee.address, "1"))))
+  chain.freeze(payer.address, mint)
+  const frozenSource = try solanaOutcome(() => signer.sign(send(payee.address, "1"), quote))
   return {
     program, quote, receipt: try promise(() => signer.receipt(signed.operationRef)),
     payer: String(chain.tokens(payer.address, mint)), payee: String(chain.tokens(payee.address, mint)), lamports: String(SOLANA_FUNDED - chain.balance(payer.address)),
-    stranger: try solanaOutcome(() => signer.sign(send(stranger.address, "1"), quote)),
-    overdrawn: try solanaOutcome(() => signer.sign(send(payee.address, "3750001"), quote)),
-    withoutTokens: try solanaOutcome(() => openSolanaAccount(solanaNetwork(chain), stranger.address).then((bare) => bare.quote(send(payee.address, "1")))),
+    stranger: strangerOutcome, frozenDestination, frozenSource, overdrawn, withoutTokens,
     sends: chain.sent.length - before,
   }
 }
@@ -963,7 +970,9 @@ it.live('Send a token under either token program to a wallet that already holds 
   const rows = try Effect.forEach(programs, (program) => solanaTokenTransfer(chain, program))
   try Effect.try(() => assert.deepStrictEqual(rows, programs.map((program) => ({
     program, quote: { maximumFee: SOLANA_FEE }, receipt: "confirmed", payer: "3750000", payee: "1250000", lamports: SOLANA_FEE,
-    stranger: "The recipient has no account for this token yet", overdrawn: "This wallet holds less of this token than the transfer sends",
+    stranger: "The recipient has no account for this token yet",
+    frozenDestination: "The recipient's account for this token is frozen", frozenSource: "This wallet's account for this token is frozen",
+    overdrawn: "This wallet holds less of this token than the transfer sends",
     withoutTokens: "This wallet has no account for this token", sends: 1,
   }))))
 })
