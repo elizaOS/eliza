@@ -102,6 +102,10 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
   let ending: ReplyOutcome | undefined
   let refused: ReplyOutcome | undefined
   const deliver = (payload: string): void => {
+    // An event whose data buffer is empty carries no frame: server-sent
+    // event dispatch drops it, so it is neither a malformed frame nor a
+    // frame after the terminal one.
+    if (payload.trim() === "") return
     if (ending !== undefined) {
       refused = afterEnd
       return
