@@ -1,0 +1,18 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { getEmbeddingBaseURL, getEmbeddingFallbackBaseURL, shouldEnable } from "../src/config.vibe"
+
+it.effect("Accepts only http(s) embedding endpoint urls", effect () => {
+  const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal", character: { name: "Agent", bio: [] } })
+  const settings: Record<string, string> = {
+    EMBEDDING_BASE_URL: "ftp://embed.test",
+    EMBEDDING_FALLBACK_BASE_URL: "relative/path",
+  }
+  runtime.getSetting = (key: string) => settings[key] ?? null
+  assert.strictEqual(getEmbeddingBaseURL(runtime), undefined)
+  assert.strictEqual(getEmbeddingFallbackBaseURL(runtime), undefined)
+  assert.strictEqual(shouldEnable({ env: { EMBEDDING_BASE_URL: "ftp://embed.test" }, config: {}, isNativePlatform: false }), false)
+  settings.EMBEDDING_BASE_URL = "https://embed.test/v1"
+  assert.strictEqual(getEmbeddingBaseURL(runtime), "https://embed.test/v1")
+})
