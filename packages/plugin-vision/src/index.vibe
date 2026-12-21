@@ -456,6 +456,10 @@ export class VisionService extends Service {
         throw new VisionRefused({ reason: "The selected visual source is disabled, unavailable, or protected." })
       }
 
+      if (purpose === "TrackScene" && subjectDetector === undefined) {
+        throw new VisionRefused({ reason: "Scene subject detection is unavailable on this device." })
+      }
+
       if (purpose === "DescribeScene") {
         const snapshot = resourceProbe()
         const allowed = visionDescriptionAllowed({
