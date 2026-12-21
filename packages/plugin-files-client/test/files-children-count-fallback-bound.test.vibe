@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { itemChildrenOf } from "../src/screen/items.vibe"
+
+it("NaN folder child count falls back to zero", () => {
+  assert.strictEqual(itemChildrenOf({ directory: true, children: Number.NaN }), 0)
+  assert.strictEqual(itemChildrenOf({ directory: true, children: Number.POSITIVE_INFINITY }), 0)
+  assert.strictEqual(itemChildrenOf({ directory: true, children: 3.9 }), 3)
+  assert.strictEqual(itemChildrenOf({ directory: true }), 0)
+  assert.strictEqual(itemChildrenOf({ directory: false, children: 5 }), 0)
+})
