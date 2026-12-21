@@ -420,7 +420,7 @@ export interface CuratedCodingMemoryNote {
 }
 
 export function redactCodingMemoryText(text: string): string {
-  return text.replace(/(?:(?:csk-|sk-|ghp_|github_pat_)[A-Za-z0-9_-]{16,}|Bearer\s+[A-Za-z0-9._-]{16,})/gu, "[REDACTED]")
+  return text.replace(/(?:(?:csk-|sk-|ghp_|github_pat_)[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|Bearer\s+[A-Za-z0-9._-]{16,})/gu, "[REDACTED]")
 }
 
 export class CuratedCodingMemoryStore {
