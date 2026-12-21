@@ -898,5 +898,5 @@ export function createComputerUseDirectRoutingRule(): DirectActionRoutingRule {
 
 export function boundedComputerUseMaxSteps(maxSteps: number | undefined): number {
   const bounded = maxSteps !== undefined && Number.isFinite(maxSteps) ? maxSteps : 10
-  return Math.max(1, Math.min(30, bounded))
+  return Math.max(1, Math.min(30, Math.floor(bounded)))
 }

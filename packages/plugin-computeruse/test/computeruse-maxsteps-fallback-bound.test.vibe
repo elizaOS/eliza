@@ -8,4 +8,6 @@ it("NaN computer-use step limit falls back to the default", () => {
   assert.strictEqual(boundedComputerUseMaxSteps(3), 3)
   assert.strictEqual(boundedComputerUseMaxSteps(99), 30)
   assert.strictEqual(boundedComputerUseMaxSteps(0), 1)
+  assert.strictEqual(boundedComputerUseMaxSteps(2.5), 2)
+  assert.strictEqual(boundedComputerUseMaxSteps(29.9), 29)
 })
