@@ -96,15 +96,30 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
     edit: (accountId, channel, ts, text) => Effect.asVoid(call("POST", `${account(accountId)}/messages/edit`, Done, { channel, ts, text })),
     remove: (accountId, channel, ts) => Effect.asVoid(call("POST", `${account(accountId)}/messages/delete`, Done, { channel, ts })),
     react: (accountId, channel, ts, name, add) => Effect.asVoid(call("POST", `${account(accountId)}/reactions`, Done, { channel, ts, name, add })),
-    search: (accountId, search, page) => call("GET", `${account(accountId)}/search${query({ query: search, page: page === undefined ? undefined : String(page) })}`, SlackSearchWire),
+    effect search(accountId, search, page) {
+      if (page !== undefined && (!Number.isSafeInteger(page) || page < 1 || page > 999)) {
+        throw new SlackAgentFailed({ status: 0, code: "SLACK_INVALID_REQUEST", message: "A Slack search page must be a whole number from 1 to 999." })
+      }
+      return try call("GET", `${account(accountId)}/search${query({ query: search, page: page === undefined ? undefined : String(page) })}`, SlackSearchWire)
+    },
     commands: (accountId) => Effect.map(call("GET", `${account(accountId)}/commands`, SlackCommandsWire), (listed) => listed.commands),
     runCommand: (accountId, request) => call("POST", `${account(accountId)}/commands`, SlackCommandResultWire, request),
     drafts: () => Effect.map(call("GET", "/api/slack/drafts", SlackDraftsWire), (listed) => listed.drafts),
     revise: (draftId, text) => call("POST", `/api/slack/drafts/${piece(draftId)}/revise`, SlackDraftWire, { text }),
-    approve: (draftId, revision) => call("POST", `/api/slack/drafts/${piece(draftId)}/approve`, SlackDraftWire, { revision }),
+    effect approve(draftId, revision) {
+      if (!Number.isSafeInteger(revision) || revision < 1) {
+        throw new SlackAgentFailed({ status: 0, code: "SLACK_INVALID_REQUEST", message: "A Slack draft revision must be a positive whole number." })
+      }
+      return try call("POST", `/api/slack/drafts/${piece(draftId)}/approve`, SlackDraftWire, { revision })
+    },
     decline: (draftId) => call("POST", `/api/slack/drafts/${piece(draftId)}/decline`, SlackDraftWire),
     front: (accountId, channel) => Effect.asVoid(call("POST", "/api/slack/front", Done, { ...(accountId === undefined ? {} : { accountId }), ...(channel === undefined ? {} : { channel }) })),
-    activity: (after, shown) => call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId, channel: shown?.channel })}`, SlackActivityPageWire),
+    effect activity(after, shown) {
+      if (!Number.isSafeInteger(after) || after < 0 || after > 999_999_999_999_999) {
+        throw new SlackAgentFailed({ status: 0, code: "SLACK_INVALID_REQUEST", message: "A Slack activity cursor must be a whole number of at most 15 digits." })
+      }
+      return try call("GET", `/api/slack/activity${query({ after: String(after), account: shown?.accountId, channel: shown?.channel })}`, SlackActivityPageWire)
+    },
   }
 }
 
