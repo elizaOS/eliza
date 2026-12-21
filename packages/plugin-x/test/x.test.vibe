@@ -1111,6 +1111,15 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
     )
   })
 
+  it.effect('Refuses an OAuth callback whose stored flow has no finite expiry (spec/x/auth.md, "Story: Enforce fail-closed retry, OAuth state, and Cloud credential boundaries")', effect () => {
+    const { runtime, cache } = makeRuntime()
+    runtime.registerServiceInstance(XService.serviceType, new XService(runtime))
+    cache.set("twitter/oauth_flow/state-x", { id: "flow-1", provider: "x", state: "state-x", status: "pending", createdAt: 1, updatedAt: 1, expiresAt: Number.NaN })
+    const reply = try promise(() => handleXRoute(runtime, { method: "POST", path: "/api/x/oauth/callback", body: { code: "real-code", state: "state-x" } }))
+    assert.strictEqual(reply.status, 400)
+    assert.strictEqual((reply.body as { code?: string }).code, "X_OAUTH_FLOW_INVALID")
+  })
+
   it.effect('Respects stored dry-run and write policy values (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")', effect () => {
     const runtime = try Effect.try(() => new AgentRuntime({ character: {
       name: "X policy test",

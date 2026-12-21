@@ -131,7 +131,7 @@ export async function handleXRoute(
         readonly expiresAt: number
       }>(cacheKey)
       await runtime.deleteCache(cacheKey)
-      if (!storedFlow || storedFlow.state !== receivedState || storedFlow.expiresAt < Date.now()) {
+      if (!storedFlow || storedFlow.state !== receivedState || !Number.isFinite(storedFlow.expiresAt) || storedFlow.expiresAt < Date.now()) {
         return {
           status: 400,
           body: { ok: false, code: "X_OAUTH_FLOW_INVALID", error: "Unknown or expired OAuth flow." },
