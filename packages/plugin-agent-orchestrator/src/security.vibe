@@ -110,6 +110,7 @@ import {
   sha256Hex,
 } from node
 import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
+import { readSandboxWord } from "./command-words.vibe"
 import {
   isAttendanceAuthValid,
 } from "../gen/agentOrchestrator__sessionAdmission.effect.vibe"
@@ -573,11 +574,7 @@ export effect function ensureTaskWorkdir(
 export type CodexSandboxMode = "read-only" | "workspace-write" | "danger-full-access"
 
 export function normalizeCodexSandboxMode(raw: string | undefined): CodexSandboxMode | undefined {
-  const value = raw?.trim().toLowerCase()
-  if (value === "read-only" || value === "workspace-write" || value === "danger-full-access") {
-    return value
-  }
-  return undefined
+  return readSandboxWord(raw)
 }
 
 export function resolveCodexSandboxApprovalPair(
