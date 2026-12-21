@@ -314,4 +314,17 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         XCTAssertEqual(sMid.delta, "")
         XCTAssertEqual(sMid.nextEmitted, "The slow brown fox jumps")
     }
+
+    func testParseOrRepairJSONObjectPreservesStringValues() {
+        // Trailing-comma repair must not delete a comma inside a string value.
+        let trailing = OnDeviceIntelligence.parseOrRepairJSONObject(#"{"title":"meet, } soon",}"#)
+        XCTAssertEqual(trailing?["title"] as? String, "meet, } soon")
+        // Unquoted-key repair must not quote `y:` inside a string value.
+        let unquoted = OnDeviceIntelligence.parseOrRepairJSONObject(#"{title:"x, y: z"}"#)
+        XCTAssertEqual(unquoted?["title"] as? String, "x, y: z")
+        // The repairs themselves still work.
+        let repaired = OnDeviceIntelligence.parseOrRepairJSONObject(#"{title:"x",list:[1,2,],}"#)
+        XCTAssertEqual(repaired?["title"] as? String, "x")
+        XCTAssertEqual((repaired?["list"] as? [Any])?.count, 2)
+    }
 }
