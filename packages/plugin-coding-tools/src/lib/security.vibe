@@ -158,7 +158,7 @@ export function isUncPath(p: string): boolean {
 }
 
 export function isProtectedSegment(segment: string): boolean {
-  const folded = segment.toLowerCase()
+  const folded = (segment.split(":")[0] ?? "").replace(/[. ]+$/, "").toLowerCase()
   return folded === ".git" || folded === ".ssh" || folded === ".env" || folded.startsWith(".env.")
 }
 
