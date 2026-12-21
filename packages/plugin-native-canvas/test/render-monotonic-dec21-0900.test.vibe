@@ -1,0 +1,27 @@
+// spec/nativeCanvas/index.md, "Story: Render and interact with the current canvas only"
+import { assert, it } from "@effect/vitest"
+import { observeCanvasRender, type CanvasFrame, type CanvasPlugin, type CanvasRenderEvent } from "../src/index.vibe"
+
+it.effect("render observation forwards no duplicate or regressing frame", effect () => {
+  const frame: CanvasFrame = { canvasId: "drawing", widthPx: 800, heightPx: 600, live: true, attached: false, touchEnabled: true }
+  let handler: ((event: CanvasRenderEvent) => void) | undefined
+  const port = {
+    addListener: async (_name: string, listener: (event: CanvasRenderEvent) => void) => {
+      handler = listener
+      return { remove: async () => { handler = undefined } }
+    },
+  } as unknown as CanvasPlugin
+  const rendered: CanvasRenderEvent[] = []
+  try scoped(effect {
+    try observeCanvasRender(() => frame, "drawing", (event) => { rendered.push(event) }, port)
+    handler?.({ timestamp: 1000, frameNumber: 2, fps: 60 })
+    handler?.({ timestamp: 1016, frameNumber: 2, fps: 60 })
+    handler?.({ timestamp: 1032, frameNumber: 1, fps: 60 })
+    handler?.({ timestamp: 900, frameNumber: 3, fps: 60 })
+    handler?.({ timestamp: 1048, frameNumber: 3, fps: 60 })
+  })
+  try Effect.try(() => assert.deepStrictEqual(rendered, [
+    { timestamp: 1000, frameNumber: 2, fps: 60 },
+    { timestamp: 1048, frameNumber: 3, fps: 60 },
+  ]))
+})
