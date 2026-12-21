@@ -316,8 +316,11 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
 
 export function handleCloudTextToSpeech(runtime: IAgentRuntime, params: TextToSpeechParams | string): Promise<Uint8Array> {
   return runPromise(effect {
-    const access = try requireCloudAccess(runtime)
     const text = typeof params === "string" ? params : params.text
+    if (text.trim() === "") {
+      throw new CloudModelFailed({ stage: "tts", status: 400, detail: "Cloud text-to-speech requires non-empty text." })
+    }
+    const access = try requireCloudAccess(runtime)
     const voice = (typeof params === "string" ? "" : params.voice?.trim() ?? "") || readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE")
     const model = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_MODEL") || readCloudTextSetting(runtime, "TTS_MODEL")
     const speed = typeof params === "string" ? undefined : params.speed
