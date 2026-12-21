@@ -394,9 +394,8 @@ async function performSingleRead(params: {
   if (params.unit === "byte") {
     const rawBytes = visible === decoded.text ? decoded.raw : new TextEncoder().encode(visible)
     const offset = boundedFileReadOffset(params.offset, rawBytes.byteLength)
-    const requestedLimit = params.limit !== undefined
-      ? Math.max(1, Math.floor(params.limit))
-      : Math.min(Math.max(1, rawBytes.byteLength - offset), DEFAULT_OUTPUT_MAX_BYTES)
+    const defaultLimit = Math.min(Math.max(1, rawBytes.byteLength - offset), DEFAULT_OUTPUT_MAX_BYTES)
+    const requestedLimit = Math.max(1, Math.floor(boundedFileReadLimit(params.limit, defaultLimit)))
     if (maxSizeSetting !== undefined && requestedLimit > maxSizeSetting) {
       return { ok: false, result: failureToActionResult({ reason: "invalid_param", message: `requested bytes exceed CODING_TOOLS_MAX_FILE_SIZE_BYTES (${maxSizeSetting})` }) }
     }

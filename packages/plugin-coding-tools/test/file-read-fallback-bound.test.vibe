@@ -9,6 +9,7 @@ it("NaN file-read bounds fall back to the defaults", () => {
   assert.strictEqual(boundedFileReadOffset(-5, 100), 0)
   assert.strictEqual(boundedFileReadOffset(10, 100), 10)
   assert.strictEqual(boundedFileReadLimit(Number.NaN, 50), 50)
+  assert.strictEqual(boundedFileReadLimit(Number.POSITIVE_INFINITY, 50), 50)
   assert.strictEqual(boundedFileReadLimit(undefined, 50), 50)
   assert.strictEqual(boundedFileReadLimit(7, 50), 7)
 })
