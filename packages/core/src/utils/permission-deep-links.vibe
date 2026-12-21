@@ -49,6 +49,7 @@ module node {
     if (p === "darwin" || p === "win32" || p === "linux") return p
     if (typeof navigator !== "undefined" && typeof navigator.userAgent === "string") {
       const ua = navigator.userAgent
+      if (/iPhone|iPad|iPod|Android/i.test(ua)) return "unknown"
       if (/Mac/.test(ua)) return "darwin"
       if (/Win/.test(ua)) return "win32"
       if (/Linux/.test(ua)) return "linux"
@@ -58,10 +59,16 @@ module node {
 
   /** @throws {never} */
   export function openInWindow(url: string): void {
+    if (!url.startsWith("x-apple.systempreferences:")) return
     if (typeof window !== "undefined" && typeof window.open === "function") window.open(url, "_self")
   }
+
+  /** @throws {never} */
+  export function sanitizeLogToken(value: unknown): string {
+    return String(value).replace(/[\x00-\x1f\x7f]/g, "")
+  }
 }
-import { detectPlatform, openInWindow, type Platform } from node
+import { detectPlatform, openInWindow, sanitizeLogToken, type Platform } from node
 
 export interface OpenPermissionSettingsDeps {
   open?: (url: string) => void | Promise<void>
@@ -70,14 +77,17 @@ export interface OpenPermissionSettingsDeps {
 }
 
 effect function openPermissionSettings(id: PermissionId, deps: OpenPermissionSettingsDeps = {}) {
-  const platform = deps.platform ?? detectPlatform()
+  const safeDeps = deps && typeof deps === "object" ? deps : {}
+  const platform = safeDeps.platform ?? detectPlatform()
   if (platform !== "darwin") {
     const hostConsole = try Console.Console
-    try foreignSync(() => hostConsole.warn(`[permission-deep-links] openPermissionSettings: no system-settings deep link for platform=${platform} (id=${id}); please open settings manually.`))
+    const safeId = sanitizeLogToken(id)
+    const safePlatform = sanitizeLogToken(platform)
+    try foreignSync(() => hostConsole.warn(`[permission-deep-links] openPermissionSettings: no system-settings deep link for platform=${safePlatform} (id=${safeId}); please open settings manually.`))
     return
   }
   const url = getMacPermissionDeepLink(id)
-  const opener = deps.open ?? openInWindow
+  const opener = typeof safeDeps.open === "function" ? safeDeps.open : openInWindow
   try foreign(() => opener(url))
 }
 
