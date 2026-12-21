@@ -5,24 +5,42 @@ import {
   readConfirmationWord,
   readPriorityCategoryWord,
   readRouteBooleanWord,
+  readRouteFlagWord,
   readUrgencyWord,
 } from "../src/inbox/answer-words.vibe"
 
-describe("One exact-literal reader for inbox triage and confirmation words", () => {
-  it("reads the exact classification, urgency and category words", () => {
+describe("Shared reader for inbox triage and confirmation words", () => {
+  it("canonicalises descriptive classification, urgency and category words case-insensitively", () => {
     for (const word of ["ignore", "info", "notify", "needs_reply", "urgent"] as const) {
       assert.strictEqual(readClassificationWord(word), word)
       assert.strictEqual(readClassificationWord(` ${word} `), word)
+      assert.strictEqual(readClassificationWord(word.toUpperCase()), word)
     }
+    assert.strictEqual(readClassificationWord("Urgent"), "urgent")
+    assert.strictEqual(readClassificationWord("Needs_Reply"), "needs_reply")
     for (const word of ["low", "medium", "high"] as const) {
       assert.strictEqual(readUrgencyWord(word), word)
+      assert.strictEqual(readUrgencyWord(word.toUpperCase()), word)
     }
+    assert.strictEqual(readUrgencyWord("High"), "high")
     for (const word of ["important", "planning", "casual"] as const) {
       assert.strictEqual(readPriorityCategoryWord(word), word)
+      assert.strictEqual(readPriorityCategoryWord(word.toUpperCase()), word)
     }
+    assert.strictEqual(readPriorityCategoryWord("IMPORTANT"), "important")
+    assert.strictEqual(readPriorityCategoryWord("Casual"), "casual")
   })
 
-  it("reads the exact confirmation and route boolean words", () => {
+  it("folds case for the non-authorising route flag word", () => {
+    for (const word of ["1", "true", "yes", "on", "TRUE", "Yes", "ON"]) {
+      assert.strictEqual(readRouteFlagWord(word), "yes")
+    }
+    assert.strictEqual(readRouteFlagWord(true), "yes")
+    assert.strictEqual(readRouteFlagWord(false), undefined)
+    assert.strictEqual(readRouteFlagWord("no"), undefined)
+  })
+
+  it("reads only the exact confirmation and authorising route boolean words", () => {
     assert.strictEqual(readConfirmationWord(true), "confirmed")
     assert.strictEqual(readConfirmationWord("true"), "confirmed")
     assert.strictEqual(readConfirmationWord(" true "), "confirmed")
@@ -32,14 +50,7 @@ describe("One exact-literal reader for inbox triage and confirmation words", () 
     assert.strictEqual(readRouteBooleanWord(true), "yes")
   })
 
-  it("names nothing for a respelled, unknown or prototype word", () => {
-    assert.strictEqual(readClassificationWord("URGENT"), undefined)
-    assert.strictEqual(readClassificationWord("Needs_Reply"), undefined)
-    assert.strictEqual(readClassificationWord("needs-reply"), undefined)
-    assert.strictEqual(readUrgencyWord("HIGH"), undefined)
-    assert.strictEqual(readUrgencyWord("High"), undefined)
-    assert.strictEqual(readPriorityCategoryWord("IMPORTANT"), undefined)
-    assert.strictEqual(readPriorityCategoryWord("Casual"), undefined)
+  it("names nothing for a respelled authorisation, unknown or prototype word", () => {
     assert.strictEqual(readConfirmationWord("TRUE"), undefined)
     assert.strictEqual(readConfirmationWord("True"), undefined)
     assert.strictEqual(readConfirmationWord("yes"), undefined)
@@ -48,11 +59,15 @@ describe("One exact-literal reader for inbox triage and confirmation words", () 
     assert.strictEqual(readRouteBooleanWord("On"), undefined)
     assert.strictEqual(readRouteBooleanWord("TRUE"), undefined)
     assert.strictEqual(readRouteBooleanWord(false), undefined)
+    assert.strictEqual(readClassificationWord("needs-reply"), undefined)
+    assert.strictEqual(readClassificationWord("NEEDS-REPLY"), undefined)
     assert.strictEqual(readClassificationWord("constructor"), undefined)
+    assert.strictEqual(readClassificationWord("CONSTRUCTOR"), undefined)
     assert.strictEqual(readUrgencyWord("__proto__"), undefined)
     assert.strictEqual(readPriorityCategoryWord(""), undefined)
     assert.strictEqual(readConfirmationWord(undefined), undefined)
     assert.strictEqual(readRouteBooleanWord(null), undefined)
+    assert.strictEqual(readRouteFlagWord(null), undefined)
     assert.strictEqual(readClassificationWord(1), undefined)
   })
 })
