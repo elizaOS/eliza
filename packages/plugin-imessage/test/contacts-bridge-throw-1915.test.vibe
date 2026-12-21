@@ -1,0 +1,45 @@
+// spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  addContact,
+  deleteContact,
+  getLastContactsFailure,
+  listAllContacts,
+  loadContacts,
+  setNativeContactsBridge,
+  updateContact,
+  type NativeContactsBridge,
+} from "../src/contacts.vibe"
+
+describe("contacts bridge failures", () => {
+  it("turns a throwing bridge into the recorded empty failure result", async () => {
+    const bridge: NativeContactsBridge = {
+      loadContacts: () => {
+        throw new Error("bridge exploded")
+      },
+      listAllContacts: async () => {
+        throw new Error("bridge exploded")
+      },
+      addContact: () => Promise.reject(new Error("bridge exploded")),
+      updateContact: () => {
+        throw new Error("not authorized to read contacts")
+      },
+      deleteContact: async () => {
+        throw new Error("bridge exploded")
+      },
+    }
+    setNativeContactsBridge(bridge)
+    try {
+      assert.strictEqual((await loadContacts()).size, 0)
+      assert.strictEqual(getLastContactsFailure(), "native_error")
+      assert.deepStrictEqual(await listAllContacts(), [])
+      assert.strictEqual(await addContact({ firstName: "Ada" }), null)
+      assert.strictEqual(await updateContact("person-1", { firstName: "Ada" }), false)
+      assert.strictEqual(getLastContactsFailure(), "permission")
+      assert.strictEqual(await deleteContact("person-1"), false)
+      assert.strictEqual(getLastContactsFailure(), "native_error")
+    } finally {
+      setNativeContactsBridge(null)
+    }
+  })
+})
