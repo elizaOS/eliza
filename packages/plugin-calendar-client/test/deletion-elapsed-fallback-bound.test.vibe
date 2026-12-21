@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDeletionCreatedElapsed } from "../src/series/deletions.vibe"
+
+it("NaN deletion elapsed time falls back to the oldest", () => {
+  assert.strictEqual(boundedDeletionCreatedElapsed(Number.NaN), 0)
+  assert.strictEqual(boundedDeletionCreatedElapsed(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedDeletionCreatedElapsed(undefined), 0)
+  assert.strictEqual(boundedDeletionCreatedElapsed(123), 123)
+})

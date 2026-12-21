@@ -105,7 +105,7 @@ export function deletionPending(document: CalendarDocument, row: CalendarRow): b
 const definite = (entry: CalendarDeletion) => entry.tx.phase === "DeleteDeleted" || entry.tx.phase === "DeleteUndone" || entry.tx.phase === "DeleteConflict"
 
 export function trimJournal(document: CalendarDocument): CalendarDocument {
-  const terminal = Object.values(document.deletions).filter(definite).sort((left, right) => left.deadline.createdElapsed - right.deadline.createdElapsed)
+  const terminal = Object.values(document.deletions).filter(definite).sort((left, right) => boundedDeletionCreatedElapsed(left.deadline.createdElapsed) - boundedDeletionCreatedElapsed(right.deadline.createdElapsed))
   const retired = new Set(terminal.slice(0, terminal.length - afterTerminalTrim(terminal.length)).map((entry) => entry.id))
   const deletions = Object.fromEntries(Object.entries(document.deletions).filter(([id]) => !retired.has(id)))
   const deleteClaims = Object.fromEntries(Object.entries(document.deleteClaims).filter(([, id]) => Object.hasOwn(deletions, id)))
@@ -198,4 +198,8 @@ export function pendingDeletions(document: CalendarDocument, clock: DeletionCloc
 export function deletionReceipt(document: CalendarDocument, id: string): CalendarDeletion | undefined {
   const entry = entryOf(document, id)
   return entry === undefined ? undefined : structuredClone(entry)
+}
+
+export function boundedDeletionCreatedElapsed(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
