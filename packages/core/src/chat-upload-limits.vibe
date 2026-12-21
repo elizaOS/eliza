@@ -19,14 +19,14 @@ export const MAX_CHAT_MEDIA_RAW_BYTES = maxRawBytesForBase64(
   MAX_CHAT_MEDIA_BASE64_BYTES,
 )
 
-export const CHAT_IMAGE_MIME_TYPES = [
+export const CHAT_IMAGE_MIME_TYPES = Object.freeze([
   "image/jpeg",
   "image/png",
   "image/gif",
   "image/webp",
-] as const
+] as const)
 
-export const CHAT_UPLOAD_MIME_TYPES = [
+export const CHAT_UPLOAD_MIME_TYPES = Object.freeze([
   ...CHAT_IMAGE_MIME_TYPES,
   "audio/mpeg",
   "audio/mp3",
@@ -49,14 +49,47 @@ export const CHAT_UPLOAD_MIME_TYPES = [
   "text/csv",
   "text/markdown",
   "application/json",
-] as const
+] as const)
 
 export type ChatUploadMimeType = (typeof CHAT_UPLOAD_MIME_TYPES)[number]
 
-export const CHAT_IMAGE_MIME_TYPE_SET: ReadonlySet<string> = new Set(
+function createReadonlyMimeSet(values: readonly string[]): ReadonlySet<string> {
+  const backing = new Set(values)
+  const view: ReadonlySet<string> = Object.freeze({
+    get size(): number {
+      return backing.size
+    },
+    has(value: string): boolean {
+      return backing.has(value)
+    },
+    forEach(
+      callbackfn: (value: string, value2: string, set: ReadonlySet<string>) => void,
+      thisArg?: unknown,
+    ): void {
+      for (const value of backing) {
+        callbackfn.call(thisArg, value, value, view)
+      }
+    },
+    entries(): SetIterator<[string, string]> {
+      return backing.entries()
+    },
+    keys(): SetIterator<string> {
+      return backing.keys()
+    },
+    values(): SetIterator<string> {
+      return backing.values()
+    },
+    [Symbol.iterator](): SetIterator<string> {
+      return backing[Symbol.iterator]()
+    },
+  })
+  return view
+}
+
+export const CHAT_IMAGE_MIME_TYPE_SET: ReadonlySet<string> = createReadonlyMimeSet(
   CHAT_IMAGE_MIME_TYPES,
 )
 
-export const CHAT_UPLOAD_MIME_TYPE_SET: ReadonlySet<string> = new Set(
+export const CHAT_UPLOAD_MIME_TYPE_SET: ReadonlySet<string> = createReadonlyMimeSet(
   CHAT_UPLOAD_MIME_TYPES,
 )
