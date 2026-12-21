@@ -1,35 +1,13 @@
 // spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"
 import { telegramMediaMaxBytes, type TelegramMediaMime, type TelegramProfilePhotoMime, type TelegramSendMediaKind, type TelegramSendMediaMime } from "@elizaos/plugin-telegram-client"
+import { readTelegramDownloadMediaMimeWord, telegramMediaExtensionWord, telegramMediaMimeAllowedForKind } from "./media-words.ts"
 
-const allowedDownloadMimes: ReadonlySet<TelegramMediaMime> = new Set([
-  "image/jpeg", "image/png", "image/webp", "image/gif",
-  "application/pdf", "text/plain", "text/csv", "application/json",
-])
-
-const photoUploadMimes: ReadonlySet<TelegramSendMediaMime> = new Set(["image/jpeg", "image/png", "image/webp"])
-
-const voiceUploadMimes: ReadonlySet<TelegramSendMediaMime> = new Set([
-  "audio/ogg", "audio/opus", "audio/mpeg", "audio/mp4", "audio/webm",
-])
-
-const extensionByMime: Readonly<Record<TelegramSendMediaMime, string>> = {
-  "image/jpeg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/gif": "gif",
-  "application/pdf": "pdf",
-  "text/plain": "txt",
-  "text/csv": "csv",
-  "application/json": "json",
-  "audio/ogg": "ogg",
-  "audio/opus": "ogg",
-  "audio/mpeg": "mp3",
-  "audio/mp4": "m4a",
-  "audio/webm": "webm",
+export function allowedDownloadMediaMime(mime: string): TelegramMediaMime | undefined {
+  return readTelegramDownloadMediaMimeWord(mime)
 }
 
-export function isAllowedMediaMime(mime: string): mime is TelegramMediaMime {
-  return allowedDownloadMimes.has(mime as TelegramMediaMime)
+export function isAllowedMediaMime(mime: string): boolean {
+  return allowedDownloadMediaMime(mime) !== undefined
 }
 
 export function isJpegBytes(bytes: Uint8Array): boolean {
@@ -81,9 +59,7 @@ export function validMediaPayloadBytes(mime: TelegramSendMediaMime, bytes: Uint8
 }
 
 export function isMimeAllowedForKind(kind: TelegramSendMediaKind, mime: TelegramSendMediaMime): boolean {
-  if (kind === "photo") return photoUploadMimes.has(mime)
-  if (kind === "voice") return voiceUploadMimes.has(mime)
-  return true
+  return telegramMediaMimeAllowedForKind(kind, mime)
 }
 
 export function decodeValidatedMedia(mime: TelegramSendMediaMime, base64: string): Uint8Array | undefined {
@@ -106,7 +82,7 @@ export function sanitizeUploadFileName(fileName: string | undefined): string | u
 }
 
 export function defaultUploadFileName(kind: TelegramSendMediaKind, mime: TelegramSendMediaMime): string {
-  const ext = extensionByMime[mime]
+  const ext = telegramMediaExtensionWord(mime)
   if (kind === "photo") return `photo.${ext}`
   if (kind === "voice") return `voice.${ext}`
   return `file.${ext}`
