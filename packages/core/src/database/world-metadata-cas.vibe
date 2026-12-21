@@ -133,10 +133,16 @@ export const advanceWorldMetadataRevisionOrThrow = thrown(advanceWorldMetadataRe
 effect function appendWorldMetadataRoleAudit(
   metadata: Metadata | undefined,
   audit: Record<string, unknown>,
-): Metadata!Foreign {
+): Metadata!(ElizaError | Foreign) {
   const replacement = try cloneMetadata(metadata)
   const prior = replacement[WORLD_METADATA_ROLE_AUDIT_KEY]
-  const entries = Array.isArray(prior) ? prior : []
+  if (prior !== undefined && !Array.isArray(prior)) {
+    throw new ElizaError("World metadata role audit history is malformed", {
+      code: "WORLD_METADATA_ROLE_AUDIT_MALFORMED",
+      context: { reason: "malformed_role_audit" },
+    })
+  }
+  const entries = prior ?? []
   replacement[WORLD_METADATA_ROLE_AUDIT_KEY] = [
     ...entries,
     try foreignSync(() => structuredClone(audit)),
