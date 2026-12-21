@@ -105,10 +105,11 @@ export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter,
     },
     effect write(taskId: string, anchor: AnchorState) {
       const key = `${keyPrefix}${taskId}`
-      try tryPromise({
+      const persisted = try tryPromise({
         try: () => adapter.setCaches([{ key, value: anchor }]),
         catch: () => new AnchorStoreUnavailable({ reason: "Failed to write anchor to database cache" }),
       })
+      if (!persisted) throw new AnchorStoreUnavailable({ reason: "Failed to write anchor to database cache" })
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
       const key = `${keyPrefix}${taskId}`
