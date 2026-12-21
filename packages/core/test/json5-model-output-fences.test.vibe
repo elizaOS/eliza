@@ -84,6 +84,19 @@ it.effect("parseJSONObjectFromText parses tilde-fenced JSON and json info string
   const labeledTildeWithLiteral = ["~~~~JSON5 title=example.json", JSON.stringify(withLiteral), "~~~~~"].join("\n")
   const backtickAfterUnlabeledTilde = ["~~~", '{"title":"Unlabeled"}', "~~~", "````", '{"title":"Garden"}', "````"].join("\n")
   const backtickAfterTilde = tildeJson + '\nResult: ```json {title: "Garden"} ```'
+  const embeddedInNonJsonTilde = [
+    "~~~ts",
+    'const example = "```json {value:1} ```"',
+    "~~~",
+    "```json",
+    '{"value":2}',
+    "```",
+  ].join("\n")
+  const embeddedOnlyInNonJsonTilde = [
+    "~~~ts",
+    'const example = "```json {value:1} ```"',
+    "~~~",
+  ].join("\n")
 
   assert.deepStrictEqual({
     tildeJson: parseJSONObjectFromText(tildeJson),
@@ -92,6 +105,9 @@ it.effect("parseJSONObjectFromText parses tilde-fenced JSON and json info string
     labeledTildeWithLiteral: parseJSONObjectFromText(labeledTildeWithLiteral),
     backtickAfterUnlabeledTilde: parseJSONObjectFromText(backtickAfterUnlabeledTilde),
     backtickAfterTilde: parseJSONObjectFromText(backtickAfterTilde),
+    embeddedInNonJsonTilde: parseJSONObjectFromText(embeddedInNonJsonTilde),
+    embeddedInNonJsonTildeOrThrow: extractAndParseJSONObjectFromTextOrThrow(embeddedInNonJsonTilde),
+    embeddedOnlyInNonJsonTilde: parseJSONObjectFromText(embeddedOnlyInNonJsonTilde),
   }, {
     tildeJson: { title: "Tilde", description: "Valid CommonMark tilde fence" },
     attrJson: { title: "Attributed", description: "Info string with metadata" },
@@ -99,6 +115,9 @@ it.effect("parseJSONObjectFromText parses tilde-fenced JSON and json info string
     labeledTildeWithLiteral: withLiteral,
     backtickAfterUnlabeledTilde: { title: "Garden" },
     backtickAfterTilde: { title: "Garden" },
+    embeddedInNonJsonTilde: { value: 2 },
+    embeddedInNonJsonTildeOrThrow: { value: 2 },
+    embeddedOnlyInNonJsonTilde: null,
   })
 })
 
