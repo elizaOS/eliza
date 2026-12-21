@@ -358,6 +358,11 @@ export function resetPairRateLimitStateForTesting(): void {
 function getPairMachine(key: string): PairingGateState {
   const existing = pairMachines.get(key)
   if (existing) return existing
+  while (pairMachines.size >= MAX_TRACKED_PAIR_USERS) {
+    const oldest = pairMachines.keys().next().value
+    if (oldest === undefined) break
+    pairMachines.delete(oldest)
+  }
   pairMachines.set(key, initialPair)
   return initialPair
 }
