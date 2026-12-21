@@ -7,6 +7,8 @@ import {
   currentMobileMonitor,
   mobileSignalsMachine,
   observeMobileSignals,
+  startMobileMonitor,
+  stopMobileMonitor,
   readMobileSignalSnapshot,
   type MobileSignal,
   type MobileSignalsHealthSnapshot,
@@ -224,6 +226,46 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       afterGeneration: 1,
       stops: 1,
       listenerRemoved: 1,
+    })
+  }
+})
+
+it.effect('A native stop that does not stop the monitor leaves it running so the stop can be retried (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source")', effect () => {
+  const { port: basePort } = makeFakeSignalsPort(true)
+  let stopAttempts = 0
+  const port: MobileSignalsPlugin = {
+    ...basePort,
+    async stopMonitoring() {
+      stopAttempts += 1
+      if (stopAttempts === 2) throw new Error("native stop failed")
+      return { stopped: stopAttempts > 2 }
+    },
+  }
+  provide mobileSignalsMachine() {
+    const started = try startMobileMonitor(port)
+    const refused = stopMobileMonitor(port) catch (error) => error instanceof MobileMonitorRefused ? "refused" : "other"
+    const afterRefusal = try currentMobileMonitor()
+    const failed = stopMobileMonitor(port) catch () => "failed"
+    const afterFailure = try currentMobileMonitor()
+    const stopped = try stopMobileMonitor(port)
+    try equal({
+      startedRunning: started.state.running,
+      refused,
+      runningAfterRefusal: afterRefusal.running,
+      failed,
+      runningAfterFailure: afterFailure.running,
+      stopped: stopped.stopped,
+      runningAfterStop: stopped.state.running,
+      stopAttempts,
+    }, {
+      startedRunning: true,
+      refused: "refused",
+      runningAfterRefusal: true,
+      failed: "failed",
+      runningAfterFailure: true,
+      stopped: true,
+      runningAfterStop: false,
+      stopAttempts: 3,
     })
   }
 })
