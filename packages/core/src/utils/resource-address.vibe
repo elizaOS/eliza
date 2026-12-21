@@ -19,7 +19,7 @@ export function parseWebResourceAddress(value: string): URL | undefined {
   }
   const labels = url.hostname.replace(/\.$/u, "").split(".")
 
-  if (!explicit && (labels.length < 2 || /^\d+$/u.test(labels.at(-1) ?? ""))) {
+  if (!explicit && !url.hostname.startsWith("[") && (labels.length < 2 || /^\d+$/u.test(labels.at(-1) ?? ""))) {
     return
   }
   if (
