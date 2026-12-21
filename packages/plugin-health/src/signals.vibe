@@ -8,6 +8,7 @@ import {
   type HealthWindow,
   type ScreenSignal,
 } from "../gen/health.effect.vibe"
+import { readHealthIdentifierWord } from "./identifier-words.vibe"
 
 export schema ScreenEventInput {
   readonly platform?: string
@@ -138,10 +139,12 @@ export function screenEventToObservation(event: RecordedScreenEvent): HealthObse
   if (!countsAsScreenUse(signal)) return undefined
   if (!Number.isSafeInteger(event.fromMs) || !Number.isSafeInteger(event.untilMs)) return undefined
   const span: HealthWindow = { fromMs: event.fromMs, untilMs: event.untilMs }
-  if (!validHealthWindow(span) || event.subjectId.trim() === "" || event.sourceId.trim() === "") return undefined
+  const subjectId = readHealthIdentifierWord(event.subjectId)
+  const sourceId = readHealthIdentifierWord(event.sourceId)
+  if (!validHealthWindow(span) || subjectId === undefined || sourceId === undefined) return undefined
   return {
-    subjectId: event.subjectId.trim(),
-    sourceId: event.sourceId.trim(),
+    subjectId,
+    sourceId,
     kind: "ScreenInterval",
     span,
   }
@@ -159,29 +162,31 @@ export function screenBreakdown(
     InactivityPlaceholder: 0,
     UnconfirmedUse: 0,
   }
-  if (ownerId === "" || !validHealthWindow(window)) {
+  const owner = readHealthIdentifierWord(ownerId)
+  if (owner === undefined || !validHealthWindow(window)) {
     return { ownerId, window, activeMs: 0, activeObservations: [], signalCounts: counts, excludedCount: 0, sources: [] }
   }
   const activeCandidates: HealthObservation[] = []
   let excludedCount = 0
   for (const event of events) {
-    if (event.subjectId !== ownerId) continue
+    if (readHealthIdentifierWord(event.subjectId) !== owner) continue
     if (!Number.isSafeInteger(event.fromMs) || !Number.isSafeInteger(event.untilMs)) continue
     const span: HealthWindow = { fromMs: event.fromMs, untilMs: event.untilMs }
     if (!validHealthWindow(span) || span.fromMs >= window.untilMs || span.untilMs <= window.fromMs) continue
     const signal = classifyScreenSignal(event)
     counts[signal] += 1
     if (countsAsScreenUse(signal)) {
-      if (event.sourceId.trim() !== "") {
-        activeCandidates.push({ subjectId: event.subjectId, sourceId: event.sourceId.trim(), kind: "ScreenInterval", span })
+      const sourceId = readHealthIdentifierWord(event.sourceId)
+      if (sourceId !== undefined) {
+        activeCandidates.push({ subjectId: owner, sourceId, kind: "ScreenInterval", span })
       }
     } else {
       excludedCount += 1
     }
   }
-  const activeObservations = observationsFor(activeCandidates, ownerId, window, "ScreenInterval")
+  const activeObservations = observationsFor(activeCandidates, owner, window, "ScreenInterval")
   const orderedSpans = activeObservations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs)
   const activeMs = intervalCoverage(orderedSpans, window)
   const sources = [...new Set(activeObservations.map((item) => item.sourceId))].sort()
-  return { ownerId, window, activeMs, activeObservations, signalCounts: counts, excludedCount, sources }
+  return { ownerId: owner, window, activeMs, activeObservations, signalCounts: counts, excludedCount, sources }
 }

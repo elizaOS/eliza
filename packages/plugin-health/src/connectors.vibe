@@ -13,6 +13,7 @@ import {
   RecordedScreenEvent,
   screenEventToObservation,
 } from "./signals.vibe"
+import { readHealthIdentifierWord } from "./identifier-words.vibe"
 
 export error HealthReadFailed { reason: string }
 export error InvalidHealthWindow
@@ -275,10 +276,10 @@ function deduplicateScreenEvents(events: readonly RecordedScreenEvent[]): Record
 }
 
 export effect function decodeAppleHealthPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
-  if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "apple_health", reason: "Owner identifier is required." })
+  const subjectId = readHealthIdentifierWord(ownerId)
+  if (subjectId === undefined) throw new HealthPayloadInvalid({ provider: "apple_health", reason: "Owner identifier is required." })
   const decoded = decodeApplePayload(payload)
   if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "apple_health", reason: "Payload is not a valid Apple Health export object." })
-  const subjectId = ownerId.trim()
   const observations: HealthObservation[] = []
   const screenEvents: RecordedScreenEvent[] = []
   const samples = [...(decoded.value.samples ?? []), ...(decoded.value.records ?? [])]
@@ -325,10 +326,10 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
 }
 
 export effect function decodeHealthConnectPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
-  if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "health_connect", reason: "Owner identifier is required." })
+  const subjectId = readHealthIdentifierWord(ownerId)
+  if (subjectId === undefined) throw new HealthPayloadInvalid({ provider: "health_connect", reason: "Owner identifier is required." })
   const decoded = decodeHealthConnect(payload)
   if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "health_connect", reason: "Payload is not a valid Android Health Connect object." })
-  const subjectId = ownerId.trim()
   const observations: HealthObservation[] = []
   const screenEvents: RecordedScreenEvent[] = []
   for (const sleep of decoded.value.sleepSessions ?? []) {
@@ -372,10 +373,10 @@ export effect function decodeHealthConnectPayload(ownerId: string, payload: unkn
 }
 
 export effect function decodeGoogleFitPayload(ownerId: string, payload: unknown): DecodedHealthBatch!HealthPayloadInvalid {
-  if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "google_fit", reason: "Owner identifier is required." })
+  const subjectId = readHealthIdentifierWord(ownerId)
+  if (subjectId === undefined) throw new HealthPayloadInvalid({ provider: "google_fit", reason: "Owner identifier is required." })
   const decoded = decodeGoogleFit(payload)
   if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "google_fit", reason: "Payload is not a valid Google Fit object." })
-  const subjectId = ownerId.trim()
   const observations: HealthObservation[] = []
   const screenEvents: RecordedScreenEvent[] = []
   const datasets = [
@@ -441,17 +442,27 @@ export effect function decodeHealthConnectorPayload(
     case "google_fit":
       return try decodeGoogleFitPayload(ownerId, payload)
     case "raw": {
-      if (ownerId.trim() === "") throw new HealthPayloadInvalid({ provider: "raw", reason: "Owner identifier is required." })
+      const subjectId = readHealthIdentifierWord(ownerId)
+      if (subjectId === undefined) throw new HealthPayloadInvalid({ provider: "raw", reason: "Owner identifier is required." })
       const decoded = decodeRawPayload(payload)
       if (Option.isNone(decoded)) throw new HealthPayloadInvalid({ provider: "raw", reason: "Raw health payload must contain observations and/or screenEvents." })
-      const subjectId = ownerId.trim()
-      const screenEvents = deduplicateScreenEvents((decoded.value.screenEvents ?? []).filter((event) => event.subjectId === subjectId))
+      const screenEvents = deduplicateScreenEvents((decoded.value.screenEvents ?? []).flatMap((event) => {
+        const sourceId = readHealthIdentifierWord(event.sourceId)
+        return readHealthIdentifierWord(event.subjectId) === subjectId && sourceId !== undefined
+          ? [{ ...event, subjectId, sourceId }]
+          : []
+      }))
       const derivedScreen = screenEvents.flatMap((event) => {
         const obs = screenEventToObservation(event)
         return obs === undefined ? [] : [obs]
       })
       const observations = deduplicateObservations([
-        ...(decoded.value.observations ?? []).filter((item) => item.subjectId === subjectId && item.sourceId !== "" && validHealthWindow(item.span)),
+        ...(decoded.value.observations ?? []).flatMap((item) => {
+          const sourceId = readHealthIdentifierWord(item.sourceId)
+          return readHealthIdentifierWord(item.subjectId) === subjectId && sourceId !== undefined && validHealthWindow(item.span)
+            ? [{ ...item, subjectId, sourceId }]
+            : []
+        }),
         ...derivedScreen,
       ])
       return { provider: "raw", observations, screenEvents }
@@ -521,44 +532,64 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
   }
 
   effect function appendObservations(ownerId: string, items: readonly HealthObservation[]): number!HealthReadFailed {
-    if (ownerId === "" || items.length === 0) return 0
+    const owner = readHealthIdentifierWord(ownerId)
+    if (owner === undefined || items.length === 0) return 0
+    const owned = items.flatMap((item) => {
+      const sourceId = readHealthIdentifierWord(item.sourceId)
+      return readHealthIdentifierWord(item.subjectId) === owner && sourceId !== undefined
+        ? [{ ...item, subjectId: owner, sourceId }]
+        : []
+    })
+    if (owned.length === 0) return 0
     return try serialize(effect {
-      const existing = try readObservations(ownerId)
-      const merged = deduplicateObservations([...existing, ...items])
-      try writeObservations(ownerId, merged)
+      const existing = try readObservations(owner)
+      const merged = deduplicateObservations([...existing, ...owned])
+      try writeObservations(owner, merged)
       return merged.length - existing.length
     })
   }
 
   effect function appendScreenEvents(ownerId: string, events: readonly RecordedScreenEvent[]): number!HealthReadFailed {
-    if (ownerId === "" || events.length === 0) return 0
+    const owner = readHealthIdentifierWord(ownerId)
+    if (owner === undefined || events.length === 0) return 0
+    const owned = events.flatMap((event) => {
+      const sourceId = readHealthIdentifierWord(event.sourceId)
+      return readHealthIdentifierWord(event.subjectId) === owner && sourceId !== undefined
+        ? [{ ...event, subjectId: owner, sourceId }]
+        : []
+    })
+    if (owned.length === 0) return 0
     return try serialize(effect {
-      const existing = try readScreenEvents(ownerId)
-      const merged = deduplicateScreenEvents([...existing, ...events])
-      try writeScreenEvents(ownerId, merged)
+      const existing = try readScreenEvents(owner)
+      const merged = deduplicateScreenEvents([...existing, ...owned])
+      try writeScreenEvents(owner, merged)
       return merged.length - existing.length
     })
   }
 
   return {
     observations: (ownerId, window, kind) => effect {
-      if (ownerId === "" || !validHealthWindow(window)) return []
-      return observationsFor(try readObservations(ownerId), ownerId, window, kind)
+      const owner = readHealthIdentifierWord(ownerId)
+      if (owner === undefined || !validHealthWindow(window)) return []
+      return observationsFor(try readObservations(owner), owner, window, kind)
     },
     allObservations: (ownerId) => effect {
-      if (ownerId === "") return []
-      return try readObservations(ownerId)
+      const owner = readHealthIdentifierWord(ownerId)
+      if (owner === undefined) return []
+      return try readObservations(owner)
     },
     screenEvents: (ownerId) => effect {
-      if (ownerId === "") return []
-      return try readScreenEvents(ownerId)
+      const owner = readHealthIdentifierWord(ownerId)
+      if (owner === undefined) return []
+      return try readScreenEvents(owner)
     },
     addObservations: appendObservations,
     addScreenEvents: appendScreenEvents,
     ingest: (ownerId, provider, payload) => effect {
       const batch = try decodeHealthConnectorPayload(ownerId, provider, payload)
-      const ingestedObservations = try appendObservations(ownerId, batch.observations)
-      const ingestedScreenEvents = try appendScreenEvents(ownerId, batch.screenEvents)
+      const owner = readHealthIdentifierWord(ownerId)
+      const ingestedObservations = owner === undefined ? 0 : try appendObservations(owner, batch.observations)
+      const ingestedScreenEvents = owner === undefined ? 0 : try appendScreenEvents(owner, batch.screenEvents)
       const byKind = {
         SleepInterval: batch.observations.filter((item) => item.kind === "SleepInterval").length,
         ScreenInterval: batch.observations.filter((item) => item.kind === "ScreenInterval").length,
@@ -602,9 +633,10 @@ export effect function summarizeIntervals(
   if (!Number.isSafeInteger(window.fromMs) || !Number.isSafeInteger(window.untilMs) || !validHealthWindow(window)) {
     throw new InvalidHealthWindow()
   }
-  if (ownerId === "") return { observations: [], coveredMs: 0 }
+  const owner = readHealthIdentifierWord(ownerId)
+  if (owner === undefined) return { observations: [], coveredMs: 0 }
   const connector = try HealthConnector
-  const observations = observationsFor(try connector.observations(ownerId, window, kind), ownerId, window, kind)
+  const observations = observationsFor(try connector.observations(owner, window, kind), owner, window, kind)
   const spans = observations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs)
   return { observations, coveredMs: intervalCoverage(spans, window) }
 }
