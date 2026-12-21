@@ -752,3 +752,19 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
     })
   }
 })
+
+it.effect('Save the place as called, however the input is edited while the store answers (spec/maps/places.md, "Story: Keep my saved places")', effect () => {
+  const input = { label: "Home", coordinate: { latitude: 37.7749, longitude: -122.4194 } }
+  const mutating = Layer.effect(KeyValueStore.KeyValueStore, effect {
+    const store = try KeyValueStore.KeyValueStore
+    return { ...store, get: (key: string) => effect {
+      Object.assign(input, { label: "", providerId: "edited", providerPlaceId: "edited-place" })
+      return try store.get(key)
+    } }
+  }) |> Layer.provide(%, KeyValueStore.layerMemory)
+  provide mutating {
+    const places = try savedPlaces("maps/saved-as-called")
+    const saved = try places.save(input)
+    try checked([saved.label, saved.providerId, saved.providerPlaceId], ["Home", undefined, undefined])
+  }
+})
