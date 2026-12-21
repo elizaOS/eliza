@@ -132,16 +132,15 @@ export function mcpToolActionErrorText(value: string | undefined): string | unde
   return cleaned.replace(MCP_TOOL_ACTION_ERROR_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
-export function mcpToolActionErrorId(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (mcpToolActionErrorText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(MCP_TOOL_ACTION_ERROR_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
+export function mcpToolActionErrorReason(reason: string, fallback: string): string {
+  // Interior blank-rendering characters in a visible reason are preserved:
+  // the reported reason quotes what the server actually said, with only the
+  // blank edges stripped.
+  return mcpToolActionErrorText(reason) ?? fallback
 }
 
-export function mcpToolActionErrorReason(reason: string, fallback: string): string {
-  return mcpToolActionErrorText(reason) ?? fallback
+export function mcpToolActionErrorFallback(serverId: string, toolName: string): string {
+  return `The ${mcpToolActionErrorText(serverId) ?? "(blank)"} MCP server could not run ${mcpToolActionErrorText(toolName) ?? "(blank)"}.`
 }
 
 function toolText(result: SchemaNode): string {
@@ -157,7 +156,7 @@ effect function toolResult(server: McpServer, toolName: string, parameters: Read
     const result: SchemaNode = try callMcpTool(server, toolName, [parameters])
     const text = toolText(result)
     return (result.isError === true ? { success: false, text, error: text || `${toolName} failed` } : { success: true, text }) satisfies ActionResult
-  } catch (failure) => ({ success: false, error: failure instanceof McpRefused ? mcpToolActionErrorReason(failure.reason, `The ${server.serverId} MCP server could not run ${toolName}.`) : `The ${server.serverId} MCP server could not run ${toolName}.` }) satisfies ActionResult
+  } catch (failure) => ({ success: false, error: failure instanceof McpRefused ? mcpToolActionErrorReason(failure.reason, mcpToolActionErrorFallback(server.serverId, toolName)) : mcpToolActionErrorFallback(server.serverId, toolName) }) satisfies ActionResult
 }
 
 export effect function mcpToolActions(server: McpServer) {

@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A tool's parameters keep the nested shape of its input schema down to a fixed depth"; spec/mcp/index.md, "Provider schema projections retain the meaning of omitted constraints in the prompt"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
 import { assert, it } from "@effect/vitest"
-import { mcpToolActionErrorId, mcpToolActionErrorText, mcpToolActionErrorReason } from "../src/index.vibe"
+import { mcpToolActionErrorFallback, mcpToolActionErrorText, mcpToolActionErrorReason } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpToolActionErrorText("\u200b"), undefined)
@@ -27,9 +27,15 @@ it("blank-rendering text reads as unset", () => {
 it("report no blank-rendering refusal reason for an MCP tool action", () => {
   assert.strictEqual(mcpToolActionErrorText("server is not configured"), "server is not configured")
   assert.strictEqual(mcpToolActionErrorText("\u200b"), undefined)
-  assert.strictEqual(mcpToolActionErrorId("srv-1"), "srv-1")
   assert.strictEqual(mcpToolActionErrorReason("\u200b", "could not run"), "could not run")
   assert.strictEqual(mcpToolActionErrorReason("\u200brefused by policy", "could not run"), "refused by policy")
+  // Interior blank-rendering characters stay: the reported reason quotes
+  // what the server said, with only blank edges stripped.
+  assert.strictEqual(mcpToolActionErrorReason("denied\u200bby policy", "could not run"), "denied\u200bby policy")
+  // The fallback names the server/tool cleaned, so a blank-rendering id or
+  // tool name does not produce a blank-looking error there either.
+  assert.strictEqual(mcpToolActionErrorFallback("srv-1", "search"), "The srv-1 MCP server could not run search.")
+  assert.strictEqual(mcpToolActionErrorFallback("\u200b", "\u2800"), "The (blank) MCP server could not run (blank).")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
