@@ -158,6 +158,15 @@ export function normalizeTriggerIntervalMs(intervalMs: number): number {
   return clamp(rounded, MIN_TRIGGER_INTERVAL_MS, MAX_TRIGGER_INTERVAL_MS)
 }
 
+function isUnrestrictedCronField(raw: string): boolean {
+  return raw
+    .split(",")
+    .some((chunk) => {
+      const trimmed = chunk.trim()
+      return trimmed === "*" || trimmed === "*/1"
+    })
+}
+
 export function parseCronExpression(expression: string): CronSchedule | null {
   const trimmed = expression.trim()
   if (!trimmed) return null
@@ -180,8 +189,8 @@ export function parseCronExpression(expression: string): CronSchedule | null {
     dayOfMonth,
     month,
     dayOfWeek,
-    dayOfMonthRestricted: !parts[2].trim().startsWith("*"),
-    dayOfWeekRestricted: !parts[4].trim().startsWith("*"),
+    dayOfMonthRestricted: !isUnrestrictedCronField(parts[2]),
+    dayOfWeekRestricted: !isUnrestrictedCronField(parts[4]),
   }
 }
 
@@ -258,7 +267,7 @@ function offsetMsFromFormatter(
         day = Number(part.value)
         break
       case "hour":
-        hour = Number(part.value)
+        hour = Number(part.value) % 24
         break
       case "minute":
         minute = Number(part.value)
@@ -283,26 +292,27 @@ function cronMatches(
   const candidateOffset = offsetMsFromFormatter(formatter, candidateMs)
   const wallMs = candidateMs + candidateOffset
   if (!cronMatchesUTC(schedule, wallMs)) {
-    const priorOffset = offsetMsFromFormatter(
-      formatter,
-      candidateMs - CRON_SPRING_FORWARD_LOOKBACK_MS,
-    )
+    const springProbeMs = candidateMs - CRON_SPRING_FORWARD_LOOKBACK_MS
+    if (springProbeMs < -MAX_REPRESENTABLE_MS) return false
+    const priorOffset = offsetMsFromFormatter(formatter, springProbeMs)
     if (priorOffset >= candidateOffset) return false
     const gapMs = candidateOffset - priorOffset
+    const preGapMs = candidateMs - gapMs
+    if (preGapMs < -MAX_REPRESENTABLE_MS) return false
     return (
-      offsetMsFromFormatter(formatter, candidateMs - gapMs) === priorOffset
+      offsetMsFromFormatter(formatter, preGapMs) === priorOffset
       && cronMatchesUTC(schedule, candidateMs + priorOffset)
     )
   }
 
   for (const lookbackMs of CRON_FALLBACK_LOOKBACKS_MS) {
-    const priorOffset = offsetMsFromFormatter(
-      formatter,
-      candidateMs - lookbackMs,
-    )
+    const probeMs = candidateMs - lookbackMs
+    if (probeMs < -MAX_REPRESENTABLE_MS) continue
+    const priorOffset = offsetMsFromFormatter(formatter, probeMs)
     if (priorOffset <= candidateOffset) continue
     const offsetDelta = priorOffset - candidateOffset
     const priorSameWallMs = candidateMs - offsetDelta
+    if (priorSameWallMs < -MAX_REPRESENTABLE_MS) continue
     const priorWallMs = priorSameWallMs + offsetMsFromFormatter(formatter, priorSameWallMs)
     if (wallMs === priorWallMs) return false
   }
@@ -318,7 +328,7 @@ export function computeNextCronRunAtMs(
   const schedule = parseCronExpression(expression)
   if (!schedule) return null
 
-  if (!Number.isFinite(fromMs) || fromMs >= MAX_REPRESENTABLE_MS) return null
+  if (!Number.isFinite(fromMs) || fromMs < -MAX_REPRESENTABLE_MS || fromMs >= MAX_REPRESENTABLE_MS) return null
 
   const start = Math.floor(fromMs / CRON_MINUTE_MS) * CRON_MINUTE_MS
 
@@ -338,9 +348,10 @@ export function computeNextCronRunAtMs(
     if (day !== checkedDay) {
       checkedDay = day
 
-      dayCanMatch = (formatter ? ZONED_DAY_OFFSETS : UTC_DAY_OFFSETS).some(
-        (offset) => cronDateMatchesUTC(schedule, new Date(day + offset * CRON_DAY_MS)),
-      )
+      dayCanMatch = (formatter ? ZONED_DAY_OFFSETS : UTC_DAY_OFFSETS).some((offset) => {
+        const offsetDay = day + offset * CRON_DAY_MS
+        return Math.abs(offsetDay) <= MAX_REPRESENTABLE_MS && cronDateMatchesUTC(schedule, new Date(offsetDay))
+      })
     }
     if (!dayCanMatch) {
       candidate = day + CRON_DAY_MS - CRON_MINUTE_MS
@@ -369,11 +380,11 @@ effect function resolveScheduledAtIsoInTimeZone(
   const formatter = buildTzFormatter(timezone)
   if (!formatter) throw new InvalidTimeZone({ message: `Invalid time zone: ${timezone}` })
 
-  const fractionMs = wallMs % 1000
-  const wallSecondMs = wallMs - fractionMs
+  const wallSecondMs = Math.floor(wallMs / 1000) * 1000
+  const fractionMs = wallMs - wallSecondMs
   const offsetAt = (atMs: number) => offsetMsFromFormatter(formatter, atMs)
-  const offsetBefore = offsetAt(wallSecondMs - CRON_DAY_MS)
-  const offsetAfter = offsetAt(wallSecondMs + CRON_DAY_MS)
+  const offsetBefore = offsetAt(Math.max(-MAX_REPRESENTABLE_MS, wallSecondMs - CRON_DAY_MS))
+  const offsetAfter = offsetAt(Math.min(MAX_REPRESENTABLE_MS, wallSecondMs + CRON_DAY_MS))
   const early = wallSecondMs - offsetBefore
   const late = wallSecondMs - offsetAfter
   const instantMs = offsetAt(early) !== offsetBefore && offsetAt(late) === offsetAfter

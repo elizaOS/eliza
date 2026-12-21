@@ -1,0 +1,50 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import {
+  computeNextCronRunAtMs,
+  parseCronExpression,
+  resolveScheduledAtIsoInTimeZoneOrThrow,
+} from "../src/services/trigger-scheduling.vibe"
+
+it.live("computeNextCronRunAtMs returns null cleanly for timestamps below -MAX_REPRESENTABLE_MS and near Date bounds with timezones", () => effect {
+  // Below -MAX_REPRESENTABLE_MS must return null immediately rather than scanning ~4.2M minutes of Invalid Date
+  assert.strictEqual(computeNextCronRunAtMs("0 0 * * *", -9_000_000_000_000_000), null)
+  assert.strictEqual(computeNextCronRunAtMs("0 0 * * *", -9_000_000_000_000_000, "America/New_York"), null)
+
+  // Near -MAX_REPRESENTABLE_MS with a non-UTC timezone must not throw RangeError: Invalid time value
+  const nearMin = -8_640_000_000_000_000 + 60_000
+  const nextMin = computeNextCronRunAtMs("* * * * *", nearMin, "America/New_York", nearMin + 120_000)
+  assert.strictEqual(nextMin, nearMin + 60_000)
+
+  // Near +MAX_REPRESENTABLE_MS with a non-UTC timezone must not throw RangeError from +1 day offset probe
+  const nearMax = 8_640_000_000_000_000 - 120_000
+  const nextMax = computeNextCronRunAtMs("* * * * *", nearMax, "America/New_York")
+  assert.strictEqual(nextMax, nearMax + 60_000)
+})
+
+it.live("parseCronExpression treats stepped wildcards like */2 as restricted day fields for POSIX DOM/DOW OR semantics", () => effect {
+  // 2026-01-05 is Monday (DOW=1), DOM=5 (matches */2: 1,3,5,...)
+  // 2026-01-06 is Tuesday (DOW=2), DOM=6 (does NOT match */2)
+  // 2026-01-07 is Wednesday (DOW=3), DOM=7 (matches */2!)
+  // With "0 0 */2 * 1", DOM is restricted (*/2) and DOW is restricted (1),
+  // so POSIX OR semantics must fire on Wednesday Jan 7 (DOM=7) rather than skipping to Monday Jan 19.
+  const schedule = parseCronExpression("0 0 */2 * 1")
+  assert.isNotNull(schedule)
+  assert.strictEqual(schedule!.dayOfMonthRestricted, true)
+  assert.strictEqual(schedule!.dayOfWeekRestricted, true)
+
+  const fromMs = Date.UTC(2026, 0, 5, 0, 0, 0)
+  const next = computeNextCronRunAtMs("0 0 */2 * 1", fromMs, "UTC")
+  assert.strictEqual(next, Date.UTC(2026, 0, 7, 0, 0, 0))
+})
+
+it.live("resolveScheduledAtIsoInTimeZone handles pre-1970 fractional timestamps without negative remainder drift", () => effect {
+  // America/New_York in 1969-12-31 is EST (UTC-5): 1969-12-31T23:59:59.250 EST == 1970-01-01T04:59:59.250Z
+  const resolved = resolveScheduledAtIsoInTimeZoneOrThrow("1969-12-31T23:59:59.250", "America/New_York")
+  assert.strictEqual(resolved, "1970-01-01T04:59:59.250Z")
+
+  // DST fall-back boundary in pre-1970: 1969-10-26 01:59:59.000 America/New_York resolves to first occurrence (EDT UTC-4 -> 05:59:59Z).
+  // With negative wallMs % 1000 = -250, wallSecondMs rounded UP to 02:00:00 EST, jumping a full hour to 06:59:59.750Z!
+  const preFallBack = resolveScheduledAtIsoInTimeZoneOrThrow("1969-10-26T01:59:59.750", "America/New_York")
+  assert.strictEqual(preFallBack, "1969-10-26T05:59:59.750Z")
+})
