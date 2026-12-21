@@ -1779,7 +1779,8 @@ public actor DirectLlmCoordinator {
 
             // Providers can fail mid-stream with an SSE error payload; surface
             // it instead of returning an empty successful completion.
-            if json["error"] != nil {
+            // An explicit "error": null (NSNull) on success chunks is absent.
+            if let errorValue = json["error"], !(errorValue is NSNull) {
                 throw DirectLlmWire.parseProviderError(statusCode: 500, data: data)
             }
 
