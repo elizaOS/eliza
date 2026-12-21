@@ -770,5 +770,8 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(signalBridgeAdmits(true, verifyBearerConstantTime("Bearer secret-token-123456", "secret-token-123456")), true)
     assert.strictEqual(signalBridgeAdmits(false, true), false)
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
+    assert.strictEqual(verifyBearerConstantTime("bearer secret-token-123456", "secret-token-123456"), true)
+    assert.strictEqual(verifyBearerConstantTime("BEARER secret-token-123456", "secret-token-123456"), true)
+    assert.strictEqual(verifyBearerConstantTime("bearer wrong-token-1234567", "secret-token-123456"), false)
   })
 })
