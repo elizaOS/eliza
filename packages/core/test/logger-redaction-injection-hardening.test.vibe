@@ -1,0 +1,159 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  addLogListener,
+  createLogger,
+  logChatIn,
+  logChatOut,
+  logPrompt,
+  logResponse,
+  recentLogs,
+  registerLoggerNodeHost,
+  type LoggerNodeHost,
+} from "../src/logger.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeNullProtoObject(props: Record<string, unknown>): Record<string, unknown> {
+    const out = Object.create(null) as Record<string, unknown>
+    for (const [k, v] of Object.entries(props)) {
+      out[k] = v
+    }
+    return out
+  }
+
+  /** @throws {never} */
+  export function makeCircularWithBigInt(): Record<string, unknown> {
+    const obj: Record<string, unknown> = { count: 42n, tag: Symbol("diag") }
+    obj.self = obj
+    return obj
+  }
+
+  /** @throws {never} */
+  export function callLoggerWithNull(log: unknown): void {
+    const fn = (log as { info: (...args: unknown[]) => void }).info
+    fn(null, "null-context message", makeCircularWithBigInt())
+  }
+
+  /** @throws {never} */
+  export function makeWeirdBindings(): unknown {
+    return { level: makeNullProtoObject({}), namespace: Symbol("ns") }
+  }
+
+  /** @throws {never} */
+  export function setLogFileEnv(value: string | undefined): string | undefined {
+    const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+    const prev = proc?.env?.LOG_FILE
+    if (proc?.env) {
+      if (value === undefined) delete proc.env.LOG_FILE
+      else proc.env.LOG_FILE = value
+    }
+    return prev
+  }
+}
+import {
+  callLoggerWithNull,
+  makeCircularWithBigInt,
+  makeWeirdBindings,
+  setLogFileEnv,
+} from node
+
+describe("logger redaction, injection, and crash hardening", () => {
+  it("redacts secrets in prompt/response file logs and survives circular/BigInt metadata", () => {
+    const writes = new Map<number, string[]>()
+    const prevLogFile = setLogFileEnv("test-sink")
+    const host: LoggerNodeHost = {
+      processId: () => 123,
+      hostName: () => "test-host",
+      onProcessExit: () => {},
+      prepareSinkPaths: () => ["out.log", "prompt.log", "chat.log"],
+      openPrivate: (p) => (p === "out.log" ? 10 : p === "prompt.log" ? 11 : 12),
+      closeDescriptor: () => true,
+      writeDescriptor: (fd, parts) => {
+        const list = writes.get(fd) ?? []
+        list.push(parts.join(""))
+        writes.set(fd, list)
+        return undefined
+      },
+    }
+    registerLoggerNodeHost(host)
+    try {
+      const secret = "sk-proj-9876543210abcdefghijklmnopqrstuvwxyz654321"
+      const meta = makeCircularWithBigInt()
+      meta.apiKey = secret
+      const slug = logPrompt("TEXT_LARGE\nFAKE", `Authorization: Bearer ${secret}`, {
+        agentName: "Eliza\nForged",
+        ...meta,
+      })
+      expect(slug).not.toContain("\n")
+      expect(slug).not.toContain(secret)
+
+      const respSlug = logResponse("TEXT_LARGE", `token=${secret}`, {
+        promptSlug: slug,
+        secretMeta: secret,
+        extra: makeCircularWithBigInt(),
+      })
+      expect(respSlug).toBe(slug)
+
+      const promptOutput = (writes.get(11) ?? []).join("")
+      expect(promptOutput).toContain("PROMPT:")
+      expect(promptOutput).toContain("RESPONSE:")
+      expect(promptOutput).not.toContain(secret)
+      expect(promptOutput).toContain("[Circular]")
+    } finally {
+      setLogFileEnv(prevLogFile)
+    }
+  })
+
+  it("redacts secrets and neutralizes CWE-117 newlines in logChatIn and logChatOut", () => {
+    const secret = "sk-proj-1234567890abcdefghijklmnopqrstuvwxyz123456"
+    const inLine = logChatIn({
+      agentName: "Eliza\n[CHAT:IN] #agent:Spoof",
+      agentId: "agent-1",
+      roomId: "room\r\n9999",
+      messageId: "msg\n1234",
+      text: `Please use Authorization: Bearer ${secret} now`,
+      source: "discord\nforged=1",
+    })
+    expect(inLine).not.toContain(secret)
+    expect(inLine).not.toContain("\n")
+    expect(inLine).not.toContain("\r")
+
+    const outLine = logChatOut({
+      agentName: "Eliza\r\nFake",
+      agentId: "agent-1",
+      roomId: "room\n1234",
+      action: "REPLY\nINJECTED",
+      actions: ["REPLY\nFAKE"],
+      emoji: "🔥\nX",
+      providers: ["prov\r\n1"],
+      text: `token=${secret}`,
+      reasoning: `copied api_key=${secret}`,
+    })
+    expect(outLine).not.toContain(secret)
+    expect(outLine).not.toContain("\n")
+    expect(outLine).not.toContain("\r")
+  })
+
+  it("isolates listener entry clones so mutating entry.time cannot break recentLogs", () => {
+    const log = createLogger({ level: "info" })
+    const unsubscribe = addLogListener((entry) => {
+      entry.time = Number.NaN
+      entry.msg = "mutated-by-listener"
+    })
+    try {
+      log.info({ src: "test" }, "listener-isolation-sentinel")
+    } finally {
+      unsubscribe()
+    }
+    const output = recentLogs()
+    expect(output).toContain("listener-isolation-sentinel")
+    expect(output).not.toContain("mutated-by-listener")
+  })
+
+  it("handles null-prototype level, Symbol namespace, null log context, BigInt, and circular extras without throwing", () => {
+    const log = createLogger(makeWeirdBindings() as never)
+    expect(() => callLoggerWithNull(log)).not.toThrow()
+    expect(() => log.info(makeCircularWithBigInt(), "bigint-circular-ok")).not.toThrow()
+    expect(recentLogs()).toContain("bigint-circular-ok")
+  })
+})

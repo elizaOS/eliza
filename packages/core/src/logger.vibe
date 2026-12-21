@@ -267,7 +267,9 @@ function resolveConfiguredLogLevel(
 ): string {
   const trimmed = typeof raw === "string" ? raw.trim().toLowerCase() : ""
   if (trimmed.length === 0) return fallback
-  const level = LOG_LEVEL_ALIASES[trimmed] ?? trimmed
+  const level = Object.hasOwn(LOG_LEVEL_ALIASES, trimmed)
+    ? LOG_LEVEL_ALIASES[trimmed]
+    : trimmed
   if (Object.hasOwn(LOG_LEVEL_PRIORITY, level)) return level
   const known = Object.keys(LOG_LEVEL_PRIORITY).join(", ")
   const message = `[logger] ignoring unknown ${source}=${
@@ -289,19 +291,45 @@ const LEVEL_TO_NAME: Record<number, string> = {
   60: "fatal",
 }
 
-function safeStringify(obj: unknown): string {
+function safeFallbackString(obj: unknown): string {
+  if (typeof obj === "symbol") return obj.toString()
+  if (typeof obj === "bigint") return obj.toString()
+  try {
+    return String(obj)
+  } catch {
+    return "[Unserializable]"
+  }
+}
+
+function safeStringify(obj: unknown, space?: number): string {
   try {
     const seen = new WeakSet()
-    return JSON.stringify(obj, (_, value) => {
-      if (typeof value === "object" && value !== null) {
-        if (seen.has(value)) return "[Circular]"
-        seen.add(value)
-      }
-      return value
-    })
+    const result = JSON.stringify(
+      obj,
+      (_, value) => {
+        if (typeof value === "bigint") return value.toString()
+        if (typeof value === "symbol") return value.toString()
+        if (typeof value === "object" && value !== null) {
+          if (seen.has(value)) return "[Circular]"
+          seen.add(value)
+        }
+        return value
+      },
+      space,
+    )
+    return result === undefined ? safeFallbackString(obj) : result
   } catch {
-    return String(obj)
+    return safeFallbackString(obj)
   }
+}
+
+function formatLogTimestamp(time: number): string {
+  const date = new Date(Number.isFinite(time) ? time : 0)
+  return Number.isNaN(date.getTime()) ? new Date(0).toISOString() : date.toISOString()
+}
+
+function sanitizeSingleLineLogField(value: string): string {
+  return redactSensitiveLogText(value).replace(/[\r\n\u2028\u2029]+/g, " ").trim()
 }
 
 function parseBooleanFromText(value: string | undefined | null): boolean {
@@ -322,6 +350,9 @@ function formatExtraValue(value: unknown): string {
   if (typeof value === "number" || typeof value === "boolean") {
     return String(value)
   }
+  if (typeof value === "bigint" || typeof value === "symbol") {
+    return value.toString()
+  }
   if (value instanceof Error) return value.message
   return safeStringify(value)
 }
@@ -329,11 +360,14 @@ function formatExtraValue(value: unknown): string {
 const PRETTY_EXCLUDED_KEYS = new Set(["src", "agentId", "agentName"])
 
 function formatPrettyLog(
-  context: Record<string, unknown>,
+  context: Record<string, unknown> | null | undefined,
   message: string,
 ): string {
-  const src = context.src
-  let line = src ? `[${String(src).toUpperCase()}] ` : ""
+  if (!context || typeof context !== "object") return message
+  const src = Object.hasOwn(context, "src") ? context.src : undefined
+  let line = src !== undefined && src !== null && src !== ""
+    ? `[${formatExtraValue(src).toUpperCase()}] `
+    : ""
   line += message
   let extras = ""
   for (const key in context) {
@@ -435,8 +469,10 @@ effect function activeSinks(): (Descriptors | undefined)!Rejected {
 effect function writeOutputLine(entry: LogEntry) {
   const fds = try activeSinks()
   if (fds?.[0] === undefined) return
-  const timestamp = new Date(entry.time).toISOString()
-  const levelStr = LEVEL_TO_NAME[entry.level ?? 30] || "info"
+  const timestamp = formatLogTimestamp(entry.time)
+  const levelStr = Object.hasOwn(LEVEL_TO_NAME, entry.level ?? 30)
+    ? LEVEL_TO_NAME[entry.level ?? 30]
+    : "info"
   const failure = writeDescriptor(fds[0], [`${timestamp} [${levelStr.toUpperCase().padEnd(8)}] ${stripAnsi(entry.msg)}\n`])
   const warned = try sinks.read((state) => state.outputWarned)
   try sinks.step({ type: "writeOutput", succeeded: failure === undefined }, unchanged)
@@ -480,7 +516,7 @@ function promptSlug(
   agentName: string,
   modelType: string,
 ): string {
-  return `#${String(counter).padStart(4, "0")}/${agentName}/${modelType}`
+  return `#${String(counter).padStart(4, "0")}/${sanitizeSingleLineLogField(agentName)}/${sanitizeSingleLineLogField(modelType)}`
 }
 
 function writeToPromptLog(
@@ -493,14 +529,23 @@ function writeToPromptLog(
   const fd = sinkDescriptor(1)
   if (fd === undefined) return
   try {
+    const safeSlug = sanitizeSingleLineLogField(slug)
+    const safeModelType = sanitizeSingleLineLogField(modelType)
+    const safeBody = redactSensitiveLogText(body)
     const sep = "=".repeat(80)
-    let header = `${sep}\n ${slug}  ${kind}: ${modelType} (${body.length} chars)\n`
+    let header = `${sep}\n ${safeSlug}  ${kind}: ${safeModelType} (${safeBody.length} chars)\n`
     header += ` ${new Date().toISOString()}\n`
     if (metadata) {
-      header += ` ${JSON.stringify(metadata, null, 2)}\n`
+      let safeMetadata: unknown
+      try {
+        safeMetadata = redactLogValue(metadata, new WeakSet<object>(), 0)
+      } catch {
+        safeMetadata = { redactionError: REDACTION_FAILED_VALUE }
+      }
+      header += ` ${safeStringify(safeMetadata, 2)}\n`
     }
     header += `${sep}\n`
-    writeDescriptor(fd, [header, body, `\n${sep}\n\n`])
+    writeDescriptor(fd, [header, safeBody, `\n${sep}\n\n`])
   } catch {
   }
 }
@@ -576,46 +621,52 @@ function writeChatLine(line: string): void {
 }
 
 export function logChatIn(params: ChatInLogParams): string {
+  const redactedText = redactSensitiveLogText(params.text)
   const preview = escapeChatPreview(
-    params.text.length > CHAT_PREVIEW_IN_MAX
-      ? `${params.text.slice(0, CHAT_PREVIEW_IN_MAX)}...`
-      : params.text,
+    redactedText.length > CHAT_PREVIEW_IN_MAX
+      ? `${redactedText.slice(0, CHAT_PREVIEW_IN_MAX)}...`
+      : redactedText,
   )
-  const roomShort = params.roomId.slice(0, 8)
-  const msgShort = params.messageId.slice(0, 8)
-  const source = params.source ?? "unknown"
-  const line = `[CHAT:IN]  #agent:${params.agentName} room=${roomShort} msg=${msgShort} source=${source} "${preview}"`
+  const agentName = sanitizeSingleLineLogField(params.agentName)
+  const roomShort = sanitizeSingleLineLogField(params.roomId).slice(0, 8)
+  const msgShort = sanitizeSingleLineLogField(params.messageId).slice(0, 8)
+  const source = sanitizeSingleLineLogField(params.source ?? "unknown")
+  const line = `[CHAT:IN]  #agent:${agentName} room=${roomShort} msg=${msgShort} source=${source} "${preview}"`
   writeChatLine(line)
   return line
 }
 
 export function logChatOut(params: ChatOutLogParams): string {
-  const roomShort = params.roomId.slice(0, 8)
-  let part = `[CHAT:OUT] #agent:${params.agentName} room=${roomShort} action=${params.action}`
+  const agentName = sanitizeSingleLineLogField(params.agentName)
+  const roomShort = sanitizeSingleLineLogField(params.roomId).slice(0, 8)
+  const action = sanitizeSingleLineLogField(params.action)
+  let part = `[CHAT:OUT] #agent:${agentName} room=${roomShort} action=${action}`
   if (params.actions && params.actions.length > 0) {
-    part += ` actions=${params.actions.join(",")}`
+    part += ` actions=${params.actions.map(sanitizeSingleLineLogField).join(",")}`
   }
   if (params.emoji) {
-    part += ` emoji=${params.emoji}`
+    part += ` emoji=${sanitizeSingleLineLogField(params.emoji)}`
   }
   if (params.text !== undefined && params.text !== "") {
+    const redactedText = redactSensitiveLogText(params.text)
     const preview = escapeChatPreview(
-      params.text.length > CHAT_PREVIEW_OUT_MAX
-        ? `${params.text.slice(0, CHAT_PREVIEW_OUT_MAX)}...`
-        : params.text,
+      redactedText.length > CHAT_PREVIEW_OUT_MAX
+        ? `${redactedText.slice(0, CHAT_PREVIEW_OUT_MAX)}...`
+        : redactedText,
     )
-    part += ` len=${params.text.length} "${preview}"`
+    part += ` len=${redactedText.length} "${preview}"`
   } else if (params.emoji) {
     part += " len=0"
   }
   if (params.providers && params.providers.length > 0) {
-    part += ` providers=${params.providers.join(",")}`
+    part += ` providers=${params.providers.map(sanitizeSingleLineLogField).join(",")}`
   }
   if (params.reasoning !== undefined && params.reasoning !== "") {
+    const redactedReasoning = redactSensitiveLogText(params.reasoning)
     const safe = escapeChatPreview(
-      params.reasoning.length > 80
-        ? `${params.reasoning.slice(0, 80)}...`
-        : params.reasoning,
+      redactedReasoning.length > 80
+        ? `${redactedReasoning.slice(0, 80)}...`
+        : redactedReasoning,
     )
     part += ` reasoning="${safe}"`
   }
@@ -629,7 +680,8 @@ function createInMemoryDestination(initialMaxLogs = 100): InMemoryDestination {
 
   return {
     write(entry: LogEntry): void {
-      logs.push(entry)
+      const storedEntry: LogEntry = { ...entry }
+      logs.push(storedEntry)
       while (logs.length > maxLogs) {
         logs.shift()
       }
@@ -638,7 +690,7 @@ function createInMemoryDestination(initialMaxLogs = 100): InMemoryDestination {
       for (const listener of [...logListeners]) {
         if (!logListeners.has(listener)) continue
         try {
-          listener(entry)
+          listener({ ...storedEntry })
         } catch {
           if (!warnedLogListeners.has(listener)) {
             warnedLogListeners.add(listener)
@@ -663,10 +715,12 @@ function createInMemoryDestination(initialMaxLogs = 100): InMemoryDestination {
       return logs
         .map((entry) => {
           const timestamp = showTimestamps
-            ? new Date(entry.time).toISOString()
+            ? formatLogTimestamp(entry.time)
             : ""
 
-          const levelStr = LEVEL_TO_NAME[entry.level ?? 30] || "info"
+          const levelStr = Object.hasOwn(LEVEL_TO_NAME, entry.level ?? 30)
+            ? LEVEL_TO_NAME[entry.level ?? 30]
+            : "info"
           return `${timestamp} ${levelStr} ${entry.msg}`.trim()
         })
         .join("\n")
@@ -840,15 +894,17 @@ function extractBindingsConfig(bindings: LoggerBindings | boolean): {
   let maxMemoryLogs: number | undefined
 
   if (typeof bindings === "object" && bindings !== null) {
-    if ("level" in bindings) {
+    if (Object.hasOwn(bindings, "level") && bindings.level !== undefined) {
       level = resolveConfiguredLogLevel(
-        String(bindings.level),
+        typeof bindings.level === "string"
+          ? bindings.level
+          : safeFallbackString(bindings.level),
         effectiveLogLevel,
         "bindings.level",
       )
     }
     if (
-      "maxMemoryLogs" in bindings
+      Object.hasOwn(bindings, "maxMemoryLogs")
       && typeof bindings.maxMemoryLogs === "number"
     ) {
       maxMemoryLogs = bindings.maxMemoryLogs
@@ -882,7 +938,9 @@ function createLogger(bindings: LoggerBindings | boolean = false): Logger {
   const sealed = sealAdze(base) as Log & AdzeLogMethods
 
   const currentPriority = LOG_LEVEL_PRIORITY[currentLevel]
-  const namespacePrefix = base.namespace ? `#${base.namespace}  ` : ""
+  const namespacePrefix = typeof base.namespace === "string" && base.namespace.length > 0
+    ? `#${base.namespace}  `
+    : ""
   let warnedSinkFailure = false
 
   const invoke = (
@@ -957,6 +1015,11 @@ function createLogger(bindings: LoggerBindings | boolean = false): Logger {
         errorWrapper,
         ...redactTrailingArgs(rest),
       ]
+    }
+
+    if (obj === null || obj === undefined || typeof obj !== "object") {
+      const rest = cleanMsg !== undefined ? [cleanMsg, ...args] : args
+      return redactTrailingArgs([obj, ...rest])
     }
 
     const redactedObj = safeRedact(obj)
