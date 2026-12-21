@@ -1,0 +1,27 @@
+import { assert, it } from "@effect/vitest"
+import { blockingSpans } from "../src/plugin/free-time.vibe"
+
+const event = (status: string, startAt: string, endAt: string) => ({
+  status,
+  attendees: [],
+  metadata: {},
+  isAllDay: false,
+  startAt,
+  endAt,
+  timezone: null,
+}) as never
+
+it("a free-time read is refused when a blocking event ends before it starts", () => {
+  assert.strictEqual(
+    blockingSpans([event("confirmed", "2026-12-21T11:00:00.000Z", "2026-12-21T10:00:00.000Z")], "UTC"),
+    undefined,
+  )
+  assert.deepStrictEqual(
+    blockingSpans([event("confirmed", "2026-12-21T10:00:00.000Z", "2026-12-21T11:00:00.000Z")], "UTC"),
+    [{ begin: Date.parse("2026-12-21T10:00:00.000Z"), finish: Date.parse("2026-12-21T11:00:00.000Z") }],
+  )
+  assert.deepStrictEqual(
+    blockingSpans([event("cancelled", "2026-12-21T11:00:00.000Z", "2026-12-21T10:00:00.000Z")], "UTC"),
+    [],
+  )
+})
