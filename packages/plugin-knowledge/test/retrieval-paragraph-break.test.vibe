@@ -1,0 +1,18 @@
+import { assert, describe, it } from "@effect/vitest"
+import { chunkText } from "../src/index.vibe"
+
+describe("Knowledge paragraph breaks", () => {
+  it.effect("Reads a blank line holding spaces or tabs as a paragraph break", () => effect {
+    const first = "alpha ".repeat(7).trim()
+    const second = "bravo ".repeat(7).trim()
+    try Effect.try(() => {
+      for (const separator of ["\n\n", "\n   \n", "\n\t\n"]) {
+        const chunks = chunkText("doc-paragraphs", `${first}${separator}${second}`, { maxChars: 64, overlapChars: 0 })
+        assert.deepStrictEqual(chunks.map((chunk) => chunk.text), [first, second])
+      }
+      const singleLine = chunkText("doc-single-line", `${first}\n${second}`, { maxChars: 600, overlapChars: 0 })
+      assert.strictEqual(singleLine.length, 1)
+      assert.strictEqual(singleLine[0].text, `${first}\n${second}`)
+    })
+  })
+})
