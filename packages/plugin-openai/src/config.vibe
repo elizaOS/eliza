@@ -55,7 +55,12 @@ function normalizeEndpointSetting(value: string | undefined): string | undefined
 }
 
 export function getSetting(runtime: IAgentRuntime, key: string, defaultValue?: string): string | undefined {
-  const value = runtime.getSetting(key)
+  let value: unknown
+  try {
+    value = runtime.getSetting(key)
+  } catch {
+    return readProcessEnv(key) ?? defaultValue
+  }
   if (value !== undefined && value !== null) {
     return String(value)
   }
@@ -194,7 +199,12 @@ export function resolveOpenAIBaseURL(readSetting: EndpointSettingReader, configu
 
 export function getBaseURL(runtime: IAgentRuntime): string {
   return resolveOpenAIBaseURL((key) => {
-    const runtimeValue = runtime.getSetting(key)
+    let runtimeValue: unknown
+    try {
+      runtimeValue = runtime.getSetting(key)
+    } catch {
+      return readProcessEnv(key)
+    }
     const normalizedRuntime = normalizeEndpointSetting(
       runtimeValue === undefined || runtimeValue === null ? undefined : String(runtimeValue),
     )
