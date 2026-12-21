@@ -47,7 +47,7 @@ export function classifyNativeSendParts(parts: MessageParts): NativeSendStatus {
   return nativeSendStatus(parts)
 }
 
-function smsPartsSummary(result: SmsSendResult): MessageParts {
+export function smsPartsSummary(result: SmsSendResult): MessageParts {
   const notDispatched = readMessageWord(result.status, SMS_NOT_DISPATCHED_WORDS) !== undefined
   const expectedParts = notDispatched ? Math.max(1, result.parts.length) : result.parts.length
   const appliedParts = result.parts.filter((part) => readMessageWord(part.sent, SEND_PART_APPLIED_WORDS) !== undefined).length
@@ -56,7 +56,7 @@ function smsPartsSummary(result: SmsSendResult): MessageParts {
   return { expectedParts, appliedParts, rejectedParts, providerAccepted }
 }
 
-function mmsPartsSummary(result: MmsSendResult): MessageParts {
+export function mmsPartsSummary(result: MmsSendResult): MessageParts {
   const appliedParts = readMessageWord(result.status, MMS_APPLIED_WORDS) !== undefined ? 1 : 0
   const rejectedParts = readMessageWord(result.status, MMS_REJECTED_WORDS) !== undefined ? 1 : 0
   const providerAccepted = readMessageWord(result.status, MMS_PROVIDER_ACCEPTED_WORDS) !== undefined
@@ -102,3 +102,4 @@ export effect function inspectSmsSendStatus(
   const parts = smsPartsSummary(result)
   return { result, parts, sendStatus: classifyNativeSendParts(parts) }
 }
+
