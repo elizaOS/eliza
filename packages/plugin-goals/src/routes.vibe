@@ -1,6 +1,7 @@
 // spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"
 import { Schemas as PolicySchemas } from "../gen/assistant__goals.effect.vibe"
 import type { GoalViewFilter, GoalViewRow } from "../gen/goals.effect.vibe"
+import { readGoalFilterName } from "./filter-words.vibe"
 import { GoalDirectory, importGoal, listGoalHistory, listGoals, type RuntimeGoalDirectory } from "./store.vibe"
 
 export interface GoalRouteInput {
@@ -36,23 +37,11 @@ const ImportGoalBody = Schema.Struct({
 
 const decodeImportBody = Schema.decodeUnknownOption(ImportGoalBody, { onExcessProperty: "error" })
 
-const filterAliases: Readonly<Record<string, GoalViewFilter>> = {
-  active: "ActiveGoals",
-  active_goals: "ActiveGoals",
-  ActiveGoals: "ActiveGoals",
-  archived: "ArchivedGoals",
-  archived_goals: "ArchivedGoals",
-  ArchivedGoals: "ArchivedGoals",
-  all: "AllGoals",
-  all_goals: "AllGoals",
-  AllGoals: "AllGoals",
-}
-
 const refused = (status: number, code: string, error: string): GoalRouteReply => ({ status, body: { code, error } })
 
 function parseFilter(raw: string | undefined): GoalViewFilter | undefined {
-  if (raw === undefined || raw.trim() === "") return "AllGoals"
-  return Object.hasOwn(filterAliases, raw.trim()) ? filterAliases[raw.trim()] : undefined
+  if (raw === undefined || /^[ \t\n\r]*$/u.test(raw)) return "AllGoals"
+  return readGoalFilterName(raw)
 }
 
 export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | undefined>): readonly GoalRoute[] {
