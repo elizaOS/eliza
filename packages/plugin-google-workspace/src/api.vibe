@@ -73,7 +73,7 @@ effect function authorizedWorkspaceRequest(
   permissions: readonly GoogleScope[],
   source: string,
   build: (token: Redacted.Redacted<SecretGoogleToken>) => HttpClientRequest.HttpClientRequest,
-  expectText?: boolean,
+  options?: { readonly expectText?: boolean; readonly mutating?: boolean },
 ): unknown!(WorkspaceAccessRefused | GoogleWorkspaceFailure)!(WorkspaceCredentials | HttpClient.HttpClient) {
   const before = try verifyCredential(principal, permissions)
   const request = build(before.token)
@@ -85,10 +85,13 @@ effect function authorizedWorkspaceRequest(
   }
   const data = response.status === 204
     ? { deleted: true }
-    : expectText === true
+    : options?.expectText === true
       ? (response.text catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
       : (response.json catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
-  try verifyCredential(principal, permissions)
+  // A mutation that Google already applied cannot be un-applied by a
+  // credential epoch advancing mid-request; reporting it refused would
+  // invite a duplicate retry. Reads still re-verify before returning data.
+  if (options?.mutating !== true) try verifyCredential(principal, permissions)
   return data
 }
 
@@ -151,7 +154,7 @@ effect function postConfirmedGmail(
     googleAuthorized(HttpClientRequest.post(url), token).pipe(
       HttpClientRequest.acceptJson,
       HttpClientRequest.bodyText(JSON.stringify(wrapRaw(raw)), "application/json"),
-    ),
+    ), { mutating: true },
   )
 }
 
@@ -197,7 +200,7 @@ export effect function calendarCreateEvent(
     googleAuthorized(HttpClientRequest.post(url), token).pipe(
       HttpClientRequest.acceptJson,
       HttpClientRequest.bodyText(JSON.stringify(payload), "application/json"),
-    ),
+    ), { mutating: true },
   )
 }
 
@@ -219,7 +222,7 @@ export effect function calendarUpdateEvent(
     googleAuthorized(HttpClientRequest.patch(url), token).pipe(
       HttpClientRequest.acceptJson,
       HttpClientRequest.bodyText(JSON.stringify(payload), "application/json"),
-    ),
+    ), { mutating: true },
   )
 }
 
@@ -231,7 +234,7 @@ export effect function calendarDeleteEvent(
 ) {
   const url = `${endpoints.calendarBaseUrl}/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`
   return try authorizedWorkspaceRequest(principal, ["CalendarWrite"], "calendar", (token) =>
-    googleAuthorized(HttpClientRequest.delete(url), token),
+    googleAuthorized(HttpClientRequest.delete(url), token), { mutating: true },
   )
 }
 
@@ -243,7 +246,7 @@ export effect function driveReadFile(
   const url = `${endpoints.driveBaseUrl}/drive/v3/files/${encodeURIComponent(fileId)}`
   return try authorizedWorkspaceRequest(principal, ["DriveRead"], "drive", (token) =>
     googleAuthorized(HttpClientRequest.get(url, { urlParams: { alt: "media" } }), token),
-    true,
+    { expectText: true },
   )
 }
 
@@ -276,7 +279,7 @@ export effect function driveUploadFile(
     googleAuthorized(HttpClientRequest.post(url, { urlParams: { uploadType: "multipart" } }), token).pipe(
       HttpClientRequest.acceptJson,
       HttpClientRequest.bodyText(multipart, `multipart/related; boundary=${boundary}`),
-    ),
+    ), { mutating: true },
   )
 }
 

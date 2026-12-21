@@ -336,6 +336,35 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       })
   }))
 
+  it.live('reports a Gmail send that landed even when the credential epoch advances during the request (spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes")', () => withLoopbackWorkspace(({ server, svc }) => effect {
+      const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailWrite"] }))
+      try tryPromise(() => svc.completeConnect(OWNER_ID, "work", { state: started.state, code: "c", redirectUri: "http://127.0.0.1/cb" }))
+      let verifications = 0
+      const sent = Effect.provide(
+        gmailSendMessage(
+          { ownerId: OWNER_ID, accountId: "work", seenEpoch: 2 },
+          { claim: "DirectAddress", contactAddress: "", exactAddresses: ["ada@example.com"], subject: "Test", body: "Body" },
+          loopbackEndpoints(server.origin),
+        ),
+        Layer.merge(
+          FetchHttpClient.layer,
+          Layer.succeed(WorkspaceCredentials, {
+            account: (ownerId, accountId) => {
+              verifications += 1
+              const credential = svc.resolveAuthorizedToken(ownerId, accountId, 2, ["GmailWrite"])
+              return succeed(verifications === 1 || credential === undefined
+                ? credential
+                : { ...credential, account: { ...credential.account, credentialEpoch: 3 } })
+            },
+          }),
+        ),
+      ) catch (err) => err._tag
+      try Effect.try(() => {
+        assert.deepStrictEqual(sent, { id: "sent-201", labelIds: ["SENT"] })
+        assert.strictEqual(server.state.sentMessages.length, 1)
+      })
+  }))
+
   it.live('verifies Google Chat service-account webhooks via chatDeliveryAllowed and rejects tampered or disallowed deliveries (spec/googleWorkspace/index.md, "Google Chat service-account messages use their configured installation and space"; spec/googleWorkspace/index.md, "Google Workspace secrets leave only through authorized OAuth, API, sealing and webhook verification sinks")', () => withLoopbackWorkspace(({ runtime }) => effect {
       const chatKey = try Effect.try(() => runtime.getSecret(googleChatServiceAccountKey.instance, Schemas.SecretGoogleChatKey)!)
       const validBody = JSON.stringify({ appId: "chat-app-1", spaceId: "spaces/team", eventId: "evt-900", text: "Hello team", sender: "users/1" })
