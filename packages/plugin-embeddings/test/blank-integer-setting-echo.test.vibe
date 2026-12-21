@@ -1,6 +1,6 @@
 // spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
 import { assert, it } from "@effect/vitest"
-import { embeddingIntegerSettingId, embeddingIntegerSettingText, embeddingIntegerSettingReason } from "../src/config.vibe"
+import { embeddingIntegerSettingText, embeddingIntegerSettingReason } from "../src/config.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(embeddingIntegerSettingText("\u200b"), undefined)
@@ -27,9 +27,13 @@ it("blank-rendering text reads as unset", () => {
 it("echo no blank-rendering integer setting value in an embedding error", () => {
   assert.strictEqual(embeddingIntegerSettingText("12x"), "12x")
   assert.strictEqual(embeddingIntegerSettingText("\u200b"), undefined)
-  assert.strictEqual(embeddingIntegerSettingId("EMBEDDING_DIMENSIONS"), "EMBEDDING_DIMENSIONS")
   assert.strictEqual(embeddingIntegerSettingReason("EMBEDDING_DIMENSIONS", "\u200b"), "Setting 'EMBEDDING_DIMENSIONS' must be a valid integer, got: (blank)")
   assert.strictEqual(embeddingIntegerSettingReason("EMBEDDING_DIMENSIONS", "\u200b12x"), "Setting 'EMBEDDING_DIMENSIONS' must be a valid integer, got: 12x")
+  // Interior blank-rendering characters stay, so the error names the value
+  // actually given instead of a cleaned-up valid-looking one.
+  assert.strictEqual(embeddingIntegerSettingReason("EMBEDDING_DIMENSIONS", "12\u200b3"), "Setting 'EMBEDDING_DIMENSIONS' must be a valid integer, got: 12\u200b3")
+  assert.strictEqual(embeddingIntegerSettingReason("\u200b", "12x"), "Setting '(blank)' must be a valid integer, got: 12x")
+  assert.strictEqual(embeddingIntegerSettingReason("EMBEDDING_DIMENSIONS", "x".repeat(100)), `Setting 'EMBEDDING_DIMENSIONS' must be a valid integer, got: ${"x".repeat(64)}…`)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

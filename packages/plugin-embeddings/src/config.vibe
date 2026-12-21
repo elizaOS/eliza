@@ -69,16 +69,14 @@ export function embeddingIntegerSettingText(value: string | undefined): string |
   return cleaned.replace(EMBEDDING_INTEGER_SETTING_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
-export function embeddingIntegerSettingId(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (embeddingIntegerSettingText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(EMBEDDING_INTEGER_SETTING_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
-}
-
 export function embeddingIntegerSettingReason(key: string, value: string | undefined): string {
-  return `Setting '${key}' must be a valid integer, got: ${embeddingIntegerSettingText(value) ?? "(blank)"}`
+  // Interior blank-rendering characters are preserved so the message names
+  // what was actually given ("12\u200b3" is not shown as the valid "123");
+  // only the blank edges are stripped. A very long value is capped so the
+  // error stays readable, and the key is cleaned the same way.
+  const shown = embeddingIntegerSettingText(value) ?? "(blank)"
+  const capped = [...shown].length > 64 ? `${[...shown].slice(0, 64).join("")}…` : shown
+  return `Setting '${embeddingIntegerSettingText(key) ?? "(blank)"}' must be a valid integer, got: ${capped}`
 }
 
 const VALID_DIMENSIONS: readonly number[] = Object.values(VECTOR_DIMS)
