@@ -22,6 +22,14 @@ const aliases: Readonly<Record<string, string>> = {
   mt: "America/Denver", mst: "America/Denver", mdt: "America/Denver", mountain: "America/Denver",
   ct: "America/Chicago", cst: "America/Chicago", cdt: "America/Chicago", central: "America/Chicago",
   et: "America/New_York", est: "America/New_York", edt: "America/New_York", eastern: "America/New_York",
+  wib: "Asia/Jakarta", wita: "Asia/Makassar", wit: "Asia/Jayapura",
+  kst: "Asia/Seoul", sgt: "Asia/Singapore", hkt: "Asia/Hong_Kong",
+  awst: "Australia/Perth", aest: "Australia/Sydney", aedt: "Australia/Sydney",
+  acst: "Australia/Adelaide", acdt: "Australia/Adelaide",
+  nzst: "Pacific/Auckland", nzdt: "Pacific/Auckland",
+  sast: "Africa/Johannesburg", wat: "Africa/Lagos", eat: "Africa/Nairobi",
+  akst: "America/Anchorage", akdt: "America/Anchorage", hst: "Pacific/Honolulu",
+  msk: "Europe/Moscow",
 }
 
 export function resolveZone(named: string): string | undefined {
