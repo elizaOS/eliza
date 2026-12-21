@@ -40,13 +40,22 @@ function asErrorObject(error: unknown): ErrorWithStatus | null {
 }
 
 function unwrapRetryError(error: unknown): unknown {
-  const candidate = asErrorObject(error)
-  if (!candidate) return error
-  if (candidate.lastError) return candidate.lastError
-  if (Array.isArray(candidate.errors) && candidate.errors.length > 0) {
-    return candidate.errors[candidate.errors.length - 1]
+  let current = error
+  const seen = new Set<object>()
+  while (true) {
+    const candidate = asErrorObject(current)
+    if (!candidate || seen.has(candidate)) return current
+    seen.add(candidate)
+    if (candidate.lastError) {
+      current = candidate.lastError
+      continue
+    }
+    if (Array.isArray(candidate.errors) && candidate.errors.length > 0) {
+      current = candidate.errors[candidate.errors.length - 1]
+      continue
+    }
+    return current
   }
-  return error
 }
 
 export function isModelProviderRetryBudgetExhaustedError(
@@ -60,7 +69,36 @@ export function isModelProviderRetryBudgetExhaustedError(
 
 function hasHttpStatus(error: unknown, statuses: readonly number[]): boolean {
   const status = modelProviderErrorStatus(error)
-  return status !== undefined && statuses.includes(status)
+  if (status !== undefined && statuses.includes(status)) return true
+  const unwrapped = unwrapRetryError(error)
+  if (unwrapped === error) return false
+  const unwrappedStatus = modelProviderErrorStatus(unwrapped)
+  return unwrappedStatus !== undefined && statuses.includes(unwrappedStatus)
+}
+
+function errorSearchFragment(value: unknown): string | undefined {
+  if (value instanceof Error) {
+    const text = `${value.name} ${value.message}`.trim()
+    return text.length > 0 ? text : undefined
+  }
+  const candidate = asErrorObject(value)
+  if (!candidate) return undefined
+  const message = extractErrorMessage(candidate)
+  const name = typeof candidate.name === "string" ? candidate.name.trim() : ""
+  if (name && message) return `${name} ${message}`
+  return message ?? (name || undefined)
+}
+
+function errorSearchText(error: unknown): string | undefined {
+  const unwrapped = unwrapRetryError(error)
+  const parts: string[] = []
+  const inner = errorSearchFragment(unwrapped)
+  if (inner) parts.push(inner)
+  if (unwrapped !== error) {
+    const outer = errorSearchFragment(error)
+    if (outer && outer !== inner) parts.push(outer)
+  }
+  return parts.length > 0 ? parts.join(" ") : undefined
 }
 
 function extractErrorMessage(error: unknown): string | undefined {
@@ -110,8 +148,9 @@ export function isRateLimitError(error: unknown): boolean {
   if (hasHttpStatus(error, [429])) {
     return true
   }
-  if (!(error instanceof Error)) return false
-  const haystack = `${error.name} ${error.message}`.toLowerCase()
+  const text = errorSearchText(error)
+  if (!text) return false
+  const haystack = text.toLowerCase()
   return (
     haystack.includes("too many requests")
     || haystack.includes("rate limit")
@@ -159,7 +198,7 @@ export function isInsufficientCreditsError(error: unknown): boolean {
   ) {
     return true
   }
-  const message = unwrapped instanceof Error ? unwrapped.message : ""
+  const message = extractErrorMessage(unwrapped) ?? extractErrorMessage(error) ?? ""
   if (isInsufficientCreditsMessage(message)) return true
   return hasHttpStatus(error, [429]) && BILLING_KEYWORDS_RE.test(message)
 }
@@ -168,8 +207,9 @@ export function isAuthError(error: unknown): boolean {
   if (hasHttpStatus(error, [401, 403])) {
     return true
   }
-  if (!(error instanceof Error)) return false
-  const haystack = `${error.name} ${error.message}`.toLowerCase()
+  const text = errorSearchText(error)
+  if (!text) return false
+  const haystack = text.toLowerCase()
   return (
     haystack.includes("invalid or expired api key")
     || haystack.includes("authentication_required")
@@ -219,8 +259,9 @@ function failureClassOf(error: unknown): FailureClass {
   }
   if (isRateLimitError(error)) return "RateLimited"
   if (hasHttpStatus(error, [500, 502, 503, 504, 529])) return "ServerFailing"
-  if (!(error instanceof Error)) return "UnclassedFailure"
-  const haystack = `${error.name} ${error.message}`.toLowerCase()
+  const text = errorSearchText(error)
+  if (!text) return "UnclassedFailure"
+  const haystack = text.toLowerCase()
   return (
     haystack.includes("timeout")
     || haystack.includes("timed out")
