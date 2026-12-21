@@ -1,0 +1,37 @@
+// spec/network/index.md, "Only the authenticated turn may request a state write or relay"
+import { assert, it } from "@effect/vitest"
+import { postNetwork } from "../src/index.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+
+  export function capturingApi(seen: string[]) {
+    const client = HttpClient.make((request, url) => {
+      seen.push(url.href)
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })))
+    })
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
+}
+import { capturingApi } from node
+
+it.effect("accepts the IPv6 loopback as a local test origin", () => effect {
+  const seen: string[] = []
+  const layer = try Effect.try(() => capturingApi(seen))
+  provide layer {
+    const result = try postNetwork(
+      { baseUrl: "http://[::1]:8080", secret: Redacted.make("network-ipv6-fixture-secret-32-bytes") },
+      "/internal/updates",
+      "request-1",
+      { memberId: "member-1" },
+    )
+    try Effect.try(() => {
+      assert.deepStrictEqual(result, { ok: true })
+      assert.deepStrictEqual(seen, ["http://[::1]:8080/internal/updates"])
+    })
+  }
+})
