@@ -48,7 +48,7 @@ export async function handleXRoute(
     return { status: 503, body: { ok: false, code: "X_SERVICE_UNAVAILABLE", error: "X service is not running." } }
   }
   const method = req.method.toUpperCase()
-  const pathname = req.path.split("?")[0] ?? req.path
+  const pathname = (req.path.split("?")[0] ?? req.path).replace(/\/+$/, "") || "/"
   const body = asRecord(req.body)
 
   try {
