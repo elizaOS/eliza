@@ -382,7 +382,7 @@ export const githubAccountStatusProvider = defineProvider(githubAccountStatusIns
       `GitHub device sign-in: ${deviceFlowConfigured ? "configured" : "not configured"}`,
     ]
     if (activeFlow !== undefined) {
-      lines.push(`Active device sign-in flow ${activeFlow.flowId}: ${activeFlow.phase} (code ${activeFlow.userCode} at ${activeFlow.verificationUri})`)
+      lines.push(`Active device sign-in flow ${activeFlow.flowId}: ${activeFlow.phase} (code ${activeFlow.userCode} at ${activeFlow.verificationUriComplete ?? activeFlow.verificationUri})`)
     }
     return {
       text: lines.join("\n"),
