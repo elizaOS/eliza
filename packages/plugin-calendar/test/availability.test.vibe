@@ -142,3 +142,10 @@ it.effect('Read the reviewed local source with its actual calendar rules (spec/c
   assert.deepStrictEqual(documentAvailability(crowded, week), { status: "too-many" })
   assert.strictEqual(expandDocumentCalendar([weekly], month, 0), undefined)
 })
+
+it.effect('Zones whose DST transitions differ are not the same rules (spec/calendar/availability.md, "Enforce source identity and local freshness before reading instances")', effect () => {
+  assert.strictEqual(sameZoneRules("Asia/Jerusalem", "Asia/Beirut"), false)
+  assert.strictEqual(sameZoneRules("Asia/Beirut", "Asia/Nicosia"), false)
+  assert.strictEqual(sameZoneRules("America/New_York", "America/Toronto"), true)
+  assert.strictEqual(sameZoneRules("Asia/Jakarta", "Asia/Jakarta"), true)
+})
