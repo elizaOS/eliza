@@ -1,0 +1,61 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  DEFAULT_ALLOWED_STDIO_COMMANDS,
+  isAllowedStdioCommand,
+  normalizeMcpCommand,
+  readBlockedStdioFirstPositional,
+  readBlockedStdioFlags,
+} from "../src/command-words.vibe"
+import { validateStdioArgs } from "../src/policy.vibe"
+
+describe("One reader for MCP stdio command words", () => {
+  it("reads every default allowed command and its shipped spellings", () => {
+    for (const command of DEFAULT_ALLOWED_STDIO_COMMANDS) {
+      assert.isTrue(isAllowedStdioCommand(command))
+      assert.isTrue(isAllowedStdioCommand(` ${command} `))
+      assert.isTrue(isAllowedStdioCommand(command.toUpperCase()))
+      assert.isTrue(isAllowedStdioCommand(`/usr/local/bin/${command}`))
+      assert.isTrue(isAllowedStdioCommand(`C:\\tools\\${command}.exe`))
+      assert.strictEqual(normalizeMcpCommand(command), command)
+    }
+    assert.isFalse(isAllowedStdioCommand("bash"))
+    assert.isFalse(isAllowedStdioCommand(""))
+    assert.isFalse(isAllowedStdioCommand("node;rm"))
+    assert.isTrue(isAllowedStdioCommand("constructor", ["constructor"]))
+  })
+
+  it("reads the blocked flag table for every command that has one", () => {
+    const expected: Readonly<Record<string, readonly string[]>> = {
+      node: ["-e", "--eval", "-p", "--print", "-r", "--require", "--import", "--loader", "--experimental-loader", "--inspect", "--inspect-brk"],
+      bun: ["-e", "--eval", "-p", "--print", "-r", "--preload", "--inspect", "--inspect-brk"],
+      python: ["-c", "--command"],
+      python3: ["-c", "--command"],
+      npx: ["-c", "--call", "--shell"],
+      uvx: ["-c", "--call", "--shell"],
+      deno: ["-A", "--allow-all"],
+    }
+    for (const [command, flags] of Object.entries(expected)) {
+      const read = readBlockedStdioFlags(command)
+      assert.isDefined(read)
+      assert.deepStrictEqual([...(read ?? [])].sort(), [...flags].sort())
+      assert.deepStrictEqual([...(readBlockedStdioFlags(command.toUpperCase()) ?? [])].sort(), [...flags].sort())
+      for (const flag of flags) {
+        assert.isDefined(validateStdioArgs(command, [flag]))
+      }
+    }
+    assert.deepStrictEqual([...(readBlockedStdioFirstPositional("deno") ?? [])].sort(), ["eval", "repl"])
+    assert.isDefined(validateStdioArgs("deno", ["eval"]))
+    assert.isDefined(validateStdioArgs("deno", ["REPL"]))
+    assert.isUndefined(validateStdioArgs("node", ["server.js"]))
+    assert.isUndefined(validateStdioArgs("deno", ["run", "main.ts"]))
+  })
+
+  it("reads no blocked table for a prototype or unknown command name", () => {
+    for (const command of ["constructor", "__proto__", "prototype", "toString", "hasOwnProperty", "valueOf", "bash", ""]) {
+      assert.isUndefined(readBlockedStdioFlags(command))
+      assert.isUndefined(readBlockedStdioFirstPositional(command))
+      assert.isUndefined(validateStdioArgs(command, ["-e", "eval"]))
+    }
+  })
+})
