@@ -622,6 +622,10 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               }
             }
             if (req.method === "POST" && req.path.includes("/2/dm_conversations/")) {
+              const dmBody = req.body as { text?: string }
+              if (dmBody.text?.startsWith("bbbb")) {
+                return { status: 400, body: { detail: "second DM part refused" } }
+              }
               return { body: { data: { dm_event_id: "dm-sent-1" } } }
             }
             return { status: 404, body: {} }
@@ -673,6 +677,28 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const dmRequests = receivedQueries.filter(
               (r) => r.method === "POST" && r.path.includes("/2/dm_conversations/"),
             )
+            const emptyDmErr = try promise(() =>
+              messageService
+                .sendMessage({
+                  agentId: AGENT_ID,
+                  roomId: ROOM_ID,
+                  text: "",
+                  type: MessageType.DIRECT_MESSAGE,
+                  metadata: { participantId: "888" },
+                })
+                .catch((e: unknown) => e),
+            )
+            const partialDmErr = try promise(() =>
+              messageService
+                .sendMessage({
+                  agentId: AGENT_ID,
+                  roomId: ROOM_ID,
+                  text: `${"a".repeat(10_000)}${"b".repeat(10_000)}c`,
+                  type: MessageType.DIRECT_MESSAGE,
+                  metadata: { participantId: "888" },
+                })
+                .catch((e: unknown) => e),
+            )
 
             const promoted = buildPromotedXActions()
             const metrics = measureXActionSchemaOptimization()
@@ -714,6 +740,24 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.deepStrictEqual(
                 dmRequests.map((r) => (r.body as { text?: string }).text?.length),
                 [13, 10_000, 1],
+              )
+              assert.strictEqual((emptyDmErr as { code?: string }).code, "X_DM_TEXT_EMPTY")
+              assert.strictEqual((partialDmErr as { code?: string }).code, "X_DM_PARTIAL")
+              assert.deepStrictEqual(
+                (partialDmErr as { context?: { sentEventIds?: string[] } }).context?.sentEventIds,
+                ["dm-sent-1"],
+              )
+              assert.strictEqual(
+                (partialDmErr as { context?: { sentParts?: number } }).context?.sentParts,
+                1,
+              )
+              assert.strictEqual(
+                (partialDmErr as { context?: { totalParts?: number } }).context?.totalParts,
+                3,
+              )
+              assert.strictEqual(
+                (partialDmErr as { context?: { failedPart?: number } }).context?.failedPart,
+                2,
               )
               assert.strictEqual(metrics.umbrellaPrivate, true)
               assert.strictEqual(metrics.publicActionCount, 7)
