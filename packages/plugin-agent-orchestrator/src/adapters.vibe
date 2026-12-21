@@ -324,7 +324,7 @@ export function preparePiProviderRoute(
 }
 
 export function normalizeTaskAgentAdapter(raw: string | undefined): KnownAdapterId | undefined {
-  const value = raw?.trim().toLowerCase()
+  const value = raw?.trim().toLowerCase().replaceAll("_", "-")
   if (!value) return undefined
   if (value === "eliza" || value === "elizaos" || value === "eliza-code" || value === "eliza-code-acp") return "elizaos"
   if (value === "pi" || value === "pi-agent" || value === "pi-coding-agent") return "pi-agent"
