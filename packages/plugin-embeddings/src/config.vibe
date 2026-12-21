@@ -154,10 +154,14 @@ export function shouldEnable(ctx: PluginAutoEnableContext): boolean {
 }
 
 export function hasEmbeddingConfig(runtime: IAgentRuntime): boolean {
-  return autoEnableEmbedding(
-    getEmbeddingBaseURL(runtime) !== undefined,
-    getEmbeddingApiKey(runtime) !== undefined,
-  )
+  try {
+    return autoEnableEmbedding(
+      getEmbeddingBaseURL(runtime) !== undefined,
+      getEmbeddingApiKey(runtime) !== undefined,
+    )
+  } catch {
+    return false
+  }
 }
 
 export function readInitialPluginConfig(): Record<string, string | null> {
