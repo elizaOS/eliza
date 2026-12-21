@@ -237,6 +237,41 @@ describe("Health connectors, interval summaries, and screen-time classification 
     })
   })
 
+  it.effect("Health Connect sleep sessions count only their asleep stages (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const stage = (code: number | string, startHour: number, endHour: number) => ({
+      startTime: t0 + startHour * hour,
+      endTime: t0 + endHour * hour,
+      stage: code,
+    })
+    const decoded = try decodeHealthConnectPayload(ownerId, {
+      sleepSessions: [{
+        startTime: t0,
+        endTime: t0 + 8 * hour,
+        metadata: { dataOrigin: { packageName: "com.oura.ring" } },
+        stages: [
+          stage(1, 0, 1),
+          stage(4, 1, 3),
+          stage(7, 3, 4),
+          stage(5, 4, 6),
+          stage(3, 6, 7),
+          stage("STAGE_TYPE_REM", 7, 8),
+        ],
+      }],
+    })
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => [item.kind, item.span.fromMs, item.span.untilMs]),
+        [
+          ["SleepInterval", t0 + hour, t0 + 3 * hour],
+          ["SleepInterval", t0 + 4 * hour, t0 + 6 * hour],
+          ["SleepInterval", t0 + 7 * hour, t0 + 8 * hour],
+        ],
+      )
+    })
+  })
+
   it.effect("Classifies platform lock, screen-blank, inactivity placeholders, and unconfirmed signals as non-active use (spec/health/index.md, \"An inactivity signal does not count as active use\")", () => effect {
     const window = { fromMs: 1000, untilMs: 10_000 }
     const classified = {

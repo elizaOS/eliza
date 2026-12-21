@@ -112,11 +112,19 @@ const HealthConnectMetadata = Schema.Struct({
   device: Schema.optionalKey(Schema.Struct({ manufacturer: Schema.optionalKey(Schema.String), model: Schema.optionalKey(Schema.String) })),
 })
 
+const HealthConnectSleepStage = Schema.Struct({
+  startTime: TimestampInput,
+  endTime: TimestampInput,
+  stage: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])),
+  stageType: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])),
+})
+
 const HealthConnectSession = Schema.Struct({
   startTime: TimestampInput,
   endTime: TimestampInput,
   sourceId: Schema.optionalKey(Schema.String),
   metadata: Schema.optionalKey(HealthConnectMetadata),
+  stages: Schema.optionalKey(Schema.Array(HealthConnectSleepStage)),
 })
 
 const HealthConnectScreenEvent = Schema.Struct({
@@ -190,6 +198,27 @@ const decodeStoredScreenEvents = Schema.decodeUnknownOption(Schema.Array(Recorde
 const appleSleepValues = new Set(["asleep", "asleepcore", "asleepdeep", "asleeprem", "asleepunspecified", "hkcategoryvaluesleepanalysisasleep", "hkcategoryvaluesleepanalysisasleepcore", "hkcategoryvaluesleepanalysisasleepdeep", "hkcategoryvaluesleepanalysisasleeprem", "hkcategoryvaluesleepanalysisasleepunspecified", "1", "3", "4", "5"])
 const appleExcludedSleepValues = new Set(["awake", "inbed", "hkcategoryvaluesleepanalysisawake", "hkcategoryvaluesleepanalysisinbed", "0", "2"])
 const googleFitSleepActivities = new Set([72, 109, 110, 111])
+// Health Connect SleepSessionRecord stage types: 0 unknown, 1 awake,
+// 2 sleeping, 3 out of bed, 4 light, 5 deep, 6 REM, 7 awake in bed.
+const healthConnectSleepStageCodes = new Set([2, 4, 5, 6])
+const healthConnectSleepStageNames = new Set([
+  "sleeping",
+  "light",
+  "deep",
+  "rem",
+  "asleep",
+  "stagetypesleeping",
+  "stagetypelight",
+  "stagetypedeep",
+  "stagetyperem",
+])
+
+function isHealthConnectSleepStage(raw: string | number | undefined): boolean {
+  if (typeof raw === "number") return healthConnectSleepStageCodes.has(raw)
+  if (typeof raw !== "string") return false
+  const normalized = raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, "")
+  return healthConnectSleepStageNames.has(normalized)
+}
 
 function normalizeSourceSegment(raw: string | undefined, fallback: string): string {
   const cleaned = (raw ?? "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")
@@ -332,8 +361,25 @@ export effect function decodeHealthConnectPayload(ownerId: string, payload: unkn
   const observations: HealthObservation[] = []
   const screenEvents: RecordedScreenEvent[] = []
   for (const sleep of decoded.value.sleepSessions ?? []) {
-    const span = makeSpan(parseTimestampMs(sleep.startTime), parseTimestampMs(sleep.endTime))
-    if (span !== undefined) observations.push({ subjectId, sourceId: healthConnectSourceId(sleep), kind: "SleepInterval", span })
+    const sourceId = healthConnectSourceId(sleep)
+    const sessionSpan = makeSpan(parseTimestampMs(sleep.startTime), parseTimestampMs(sleep.endTime))
+    const stages = sleep.stages ?? []
+    if (stages.length === 0) {
+      if (sessionSpan !== undefined) observations.push({ subjectId, sourceId, kind: "SleepInterval", span: sessionSpan })
+      continue
+    }
+    // A session that reports its stages counts only the stages spent
+    // asleep; awake and out-of-bed stages inside the session bounds are
+    // not sleep, matching the Apple Health and Google Fit stage handling.
+    for (const stage of stages) {
+      if (!isHealthConnectSleepStage(stage.stage ?? stage.stageType)) continue
+      const stageSpan = makeSpan(parseTimestampMs(stage.startTime), parseTimestampMs(stage.endTime))
+      if (stageSpan === undefined) continue
+      const span = sessionSpan === undefined
+        ? stageSpan
+        : makeSpan(Math.max(stageSpan.fromMs, sessionSpan.fromMs), Math.min(stageSpan.untilMs, sessionSpan.untilMs))
+      if (span !== undefined) observations.push({ subjectId, sourceId, kind: "SleepInterval", span })
+    }
   }
   const activityItems = [
     ...(decoded.value.exerciseSessions ?? []),
