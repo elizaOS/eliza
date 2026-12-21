@@ -246,3 +246,29 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Remove only stored segments when replacing published content (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-segments", agentId: AGENT_A } })
+  try ensuring(tryPromise(async () => {
+    await adapter.createMemories([{ tableName: "notes", memory: { id: MEM_2, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "unrelated note" }, createdAt: 30 } }])
+    const created = await adapter.publishMessageContentSegments({
+      mode: "create",
+      parent: { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "parent" }, createdAt: 10 },
+      segments: [{ id: SEG_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, content: { text: "segment one" }, createdAt: 11 }],
+    })
+    assert.strictEqual(created.status, "created")
+    const replaced = await adapter.publishMessageContentSegments({
+      mode: "replace",
+      agentId: AGENT_A,
+      messageId: MEM_1,
+      expectedContent: { text: "parent" },
+      replacementContent: { text: "parent v2" },
+      segments: [],
+      removeSegmentIds: [MEM_2, SEG_1],
+    })
+    assert.strictEqual(replaced.status, "updated")
+    assert.deepStrictEqual(replaced.status === "updated" ? replaced.removedSegmentIds : [], [SEG_1])
+    assert.strictEqual((await adapter.getMemoriesByIds([MEM_2], "notes")).length, 1)
+    assert.strictEqual((await adapter.getMemoriesByIds([SEG_1], "message_content_segments")).length, 0)
+  }), orDie(tryPromise(() => adapter.close())))
+})
