@@ -1,0 +1,15 @@
+// spec/cloud/services/google/drive.md, "Story: Edit Docs, Sheets and Slides safely with optimistic concurrency, bounds and SSRF protection"
+import { it } from "@effect/vitest"
+import { assertBatchRequestsSafe } from "../src/services/google/drive-validation.vibe"
+
+it.effect("batch request screening terminates on cyclic and shared request objects", effect () => {
+  const cyclic: Record<string, unknown> = { name: "rename" }
+  cyclic.self = cyclic
+  try assertBatchRequestsSafe([cyclic])
+
+  let shared: Record<string, unknown> = { name: "leaf" }
+  for (let depth = 0; depth < 24; depth++) {
+    shared = { left: shared, right: shared }
+  }
+  try assertBatchRequestsSafe([shared])
+})
