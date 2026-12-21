@@ -309,6 +309,37 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       assert.deepStrictEqual(detail?.chunks.map((chunk) => chunk.text), firstChunks.map((chunk) => chunk.text))
     })
   })
+
+  it.effect("Refuses an index completion with no chunks and leaves the document indexing and recoverable (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
+    const { knowledgeService } = knowledgeRuntime()
+    try knowledgeService.ingestDocumentEffect({
+      docId: "doc-empty-complete",
+      ownerId: "owner-1",
+      title: "Empty completion",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+      autoIndex: false,
+    })
+    const refused = try Effect.flip(knowledgeService.completeDocumentIndexEffect("doc-empty-complete", []))
+    try Effect.try(() => {
+      assert.ok(refused instanceof DocumentStoreUnavailable)
+      assert.strictEqual(refused.reason, "Index completion for doc-empty-complete supplied no chunks.")
+    })
+    const lifecycle = try knowledgeService.getLifecycleEffect("doc-empty-complete")
+    try Effect.try(() => {
+      assert.strictEqual(lifecycle.doc.documentState, "IndexingDocument")
+      assert.strictEqual(lifecycle.chunkCount, 0)
+    })
+    const indexed = try knowledgeService.completeDocumentIndexEffect(
+      "doc-empty-complete",
+      chunkText("doc-empty-complete", "Architecture notes about distributed consensus."),
+    )
+    const hits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => {
+      assert.strictEqual(indexed.doc.documentState, "ReadyDocument")
+      assert.strictEqual(hits.length, 1)
+    })
+  })
 })
 
 describe("Knowledge agent action, context provider, and HTTP routes (spec/knowledge/index.md, \"Story: Expose knowledge search, management, and context through the agent runtime\"; spec/knowledge/index.md, \"Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT\")", () => {
