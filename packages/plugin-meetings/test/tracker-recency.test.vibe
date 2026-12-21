@@ -1,0 +1,29 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"; spec/meetings/disclosure.md, "Story: Enforce fail-closed transcript disclosure on session reads"
+import { assert, it } from "@effect/vitest"
+import { DisclosureAuditTracker, SpecMachineTracker } from "../src/index.vibe"
+
+it("a bounded tracker evicts the entry idle longest, not the one just used, and a refused event for a new key evicts nothing (spec/meetings/sessions.md, \"Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle\")", () => {
+  const audit = new DisclosureAuditTracker(2)
+  audit.stepMachine("a", { type: "recordRead", viewerSessionId: "a", verdict: "FullDisclosure" })
+  audit.stepMachine("b", { type: "recordRead", viewerSessionId: "b", verdict: "FullDisclosure" })
+  audit.stepMachine("a", { type: "recordRead", viewerSessionId: "a", verdict: "FullDisclosure" })
+  audit.stepMachine("c", { type: "recordRead", viewerSessionId: "c", verdict: "FullDisclosure" })
+  assert.strictEqual(audit.size(), 2)
+  assert.strictEqual(audit.getState("a").totalReads, 2)
+  assert.strictEqual(audit.getState("b").totalReads, 0)
+  assert.strictEqual(audit.getState("c").totalReads, 1)
+
+  const tracker = new SpecMachineTracker<number, string>(
+    0,
+    (_state, event) => event === "advance",
+    (state) => state + 1,
+    2,
+  )
+  tracker.stepMachine("a", "advance")
+  tracker.stepMachine("b", "advance")
+  const refused = tracker.stepMachine("c", "refuse")
+  assert.strictEqual(refused.accepted, false)
+  assert.strictEqual(tracker.size(), 2)
+  assert.strictEqual(tracker.getState("a"), 1)
+  assert.strictEqual(tracker.getState("b"), 1)
+})
