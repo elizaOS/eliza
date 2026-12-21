@@ -1,0 +1,36 @@
+// spec/maps/navigationService.md, "Location events require the live watch attempt and cleanup preserves failures"
+import { assert, it } from "@effect/vitest"
+import { LocationBridgeFailed, nativeMapsLocation } from "../src/client/location.vibe"
+
+it.effect("a watch that arrives after stop reports a failed late clear instead of dropping it", effect () => {
+  const watchAsked = try Deferred.make<void>()
+  const watchGate = try Deferred.make<{ readonly watchId: string }>()
+  const errors: string[] = []
+  let clears = 0
+  const location = try nativeMapsLocation({
+    checkPermissions: () => sync(() => ({ location: "granted" as const, accuracy: "precise" as const })),
+    requestPermissions: () => sync(() => ({ location: "granted" as const, accuracy: "precise" as const })),
+    cancelPermissionRequest: () => sync(() => undefined),
+    watchPosition: () => effect {
+      try Deferred.succeed(watchAsked, undefined)
+      return try Deferred.await(watchGate)
+    },
+    clearWatch: () => effect {
+      clears += 1
+      throw new LocationBridgeFailed({ operation: "clearWatch" })
+    },
+    onFix: () => sync(() => sync(() => undefined)),
+    onError: () => sync(() => sync(() => undefined)),
+  }, {
+    isNative: () => true,
+    available: () => true,
+    hidden: () => false,
+    visible: () => Effect.void,
+  })
+  const starting = fork location.start(false, () => undefined, (error) => { errors.push(error.code) })
+  try Deferred.await(watchAsked)
+  try location.stop()
+  try Deferred.succeed(watchGate, { watchId: "late-1" })
+  try join starting
+  try Effect.try(() => assert.deepStrictEqual({ clears, errors }, { clears: 1, errors: ["unavailable"] }))
+})
