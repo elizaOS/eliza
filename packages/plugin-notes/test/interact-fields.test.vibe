@@ -49,6 +49,7 @@ it.effect('Refuse a Notes interaction carrying fields its capability does not ta
   const kept = try interact("get-notes", {})
   const updated = try interact("update-note", { id: groceriesId, color: "rose", expectedRevision: revision })
   const read = try interact("get-note", { title: "Groceries" })
+  const inherited = try interact("constructor", { id: groceriesId })
 
   assert.deepEqual([...conflicting, ...dropped].map((result) => [result.success, result.success ? undefined : result.code]),
     [...conflicting, ...dropped].map(() => [false, "NOTES_VALIDATION_FAILED"]))
