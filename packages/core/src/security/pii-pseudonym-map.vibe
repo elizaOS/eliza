@@ -263,6 +263,10 @@ module edge {
     return out
   }
 
+  export function boundedPseudonymMinAliasLength(value: number | undefined): number {
+    return typeof value === "number" && Number.isFinite(value) ? value : 2
+  }
+
   export class CorpusPseudonymMap {
     private readonly salt: string
     private readonly blocklistLower: ReadonlySet<string>
@@ -281,7 +285,7 @@ module edge {
     constructor(options: CorpusPseudonymMapOptions = {}) {
       this.salt = options.salt ?? BufferUtils.toHex(BufferUtils.randomBytes(16))
       this.blocklistLower = pseudonymBlocklist(options)
-      this.minAliasLength = options.minAliasLength ?? 2
+      this.minAliasLength = boundedPseudonymMinAliasLength(options.minAliasLength)
       this.now = options.now ?? Date.now
     }
 

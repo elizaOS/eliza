@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPseudonymMinAliasLength } from "../src/security/pii-pseudonym-map.vibe"
+
+it("NaN minimum alias length falls back to the default", () => {
+  assert.strictEqual(boundedPseudonymMinAliasLength(Number.NaN), 2)
+  assert.strictEqual(boundedPseudonymMinAliasLength(Number.POSITIVE_INFINITY), 2)
+  assert.strictEqual(boundedPseudonymMinAliasLength(undefined), 2)
+  assert.strictEqual(boundedPseudonymMinAliasLength(4), 4)
+})
