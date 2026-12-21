@@ -1,6 +1,6 @@
 // spec/files/library.md, "Story: Keep my browser files and change each only as I last saw it"; spec/files/library.md, "Story: Let a workflow save and read my browser files without repeating or half-reading anything"; spec/files/localOcr.md, "Story: Read the selected image on device and stop the worker when I cancel"; spec/files/images.md, "Story: Refuse an image before it can exhaust the device"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"
 module browser {
-  export function engineUrl(mode: "ok" | "failing" | "hanging"): string {
+  export function engineUrl(mode: "ok" | "failing" | "hanging" | "malformed-layout" | "no-layout"): string {
     const script = mode === "failing"
       ? "onmessage = () => { throw new Error('engine down') }"
       : mode === "hanging"
@@ -10,7 +10,14 @@ module browser {
         if (data.action !== "recognize") return reply("resolve", {})
         reply("progress", { status: "recognizing text", progress: 0.4 })
       }`
-        : `
+        : mode === "malformed-layout" || mode === "no-layout"
+          ? `
+      onmessage = ({ data }) => {
+        const reply = (status, body) => postMessage({ workerId: data.workerId, jobId: data.jobId, action: data.action, status, data: body })
+        if (data.action !== "recognize") return reply("resolve", {})
+        reply("resolve", { text: "Total 12", confidence: 91, blocks: ${mode === "malformed-layout" ? "[{ paragraphs: { lines: [] } }]" : "null"} })
+      }`
+          : `
       onmessage = ({ data }) => {
         const reply = (status, body) => postMessage({ workerId: data.workerId, jobId: data.jobId, action: data.action, status, data: body })
         if (data.action !== "recognize") return reply("resolve", {})
@@ -262,6 +269,8 @@ it.effect('Read the selected image on device and stop the worker when I cancel (
   assert.equal(try reason(recognizeLocalText(config, image, () => {}, false, () => false)), "not-current")
   assert.equal(try reason(recognizeLocalText({ ...config, workerUrl: try Effect.try(() => engineUrl("failing")) }, image)), "engine-start")
   assert.equal(try reason(recognizeLocalText(config, try Effect.try(unsupportedImage))), "unsupported")
+  assert.equal(try reason(recognizeLocalText({ ...config, workerUrl: try Effect.try(() => engineUrl("malformed-layout")) }, image, () => {}, true)), "invalid-position")
+  assert.equal(try reason(recognizeLocalText({ ...config, workerUrl: try Effect.try(() => engineUrl("no-layout")) }, image, () => {}, true)), "no-positions")
   const started = try Deferred.make<void>()
   const running = try fork recognizeLocalText(
     { ...config, workerUrl: try Effect.try(() => engineUrl("hanging")) },
