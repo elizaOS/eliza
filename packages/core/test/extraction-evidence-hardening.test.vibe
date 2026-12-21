@@ -1,0 +1,63 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  hasNoPersonalExtractionSources,
+  isActiveMemoryEvidence,
+  isProtectedMemoryEvidence,
+} from "../src/utils/extraction-evidence.vibe"
+
+describe("extraction-evidence hardening", () => {
+  it("fails closed on null/non-object memory and rejects inherited or getter protection flags", () => {
+    expect(isProtectedMemoryEvidence(null as never)).toBe(false)
+    expect(isActiveMemoryEvidence(null as never)).toBe(false)
+
+    const inheritedMem = Object.create({ source: "MEMORY" })
+    expect(isProtectedMemoryEvidence(inheritedMem)).toBe(false)
+
+    const inheritedMeta = Object.create({ verificationStatus: "confirmed" })
+    expect(isProtectedMemoryEvidence({ metadata: inheritedMeta })).toBe(false)
+
+    let getterCalls = 0
+    const getterMeta = {
+      get verificationStatus() {
+        getterCalls += 1
+        return "confirmed"
+      },
+    }
+    expect(isProtectedMemoryEvidence({ metadata: getterMeta })).toBe(false)
+    expect(getterCalls).toBe(0)
+
+    expect(isProtectedMemoryEvidence({ metadata: { verificationStatus: "confirmed" } })).toBe(true)
+    expect(isActiveMemoryEvidence({ metadata: { extractionStatus: "source_invalidated" } })).toBe(false)
+  })
+
+  it("handles malformed context/messages and refuses undefined===undefined false matches in hasNoPersonalExtractionSources", () => {
+    expect(hasNoPersonalExtractionSources(null as never)).toBe(false)
+    expect(hasNoPersonalExtractionSources({ message: null, options: null } as never)).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: {} as never,
+        options: { extraction: { messages: [{} as never] } } as never,
+      }),
+    ).toBe(true)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: {
+          extraction: {
+            messages: [null as never, Object.create({ entityId: "user-1" })],
+          },
+        } as never,
+      }),
+    ).toBe(true)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: {
+          extraction: {
+            messages: [{ entityId: "user-1" }],
+          },
+        } as never,
+      }),
+    ).toBe(false)
+  })
+})

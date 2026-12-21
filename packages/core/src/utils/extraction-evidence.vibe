@@ -2,18 +2,28 @@
 import type { EvaluatorRunContext } from "../types/evaluator.vibe"
 import { isObjectRecord } from "./type-guards.vibe"
 
+function readOwnDataProperty(target: unknown, key: string): unknown {
+  if (target === null || typeof target !== "object") return undefined
+  const desc = Object.getOwnPropertyDescriptor(target, key)
+  if (!desc || !("value" in desc)) return undefined
+  return desc.value
+}
+
 export function isProtectedMemoryEvidence(memory: {
   source?: unknown
   metadata?: unknown
   content?: unknown
 }): boolean {
-  const metadata = isObjectRecord(memory.metadata) ? memory.metadata : {}
-  const content = isObjectRecord(memory.content) ? memory.content : {}
+  if (!isObjectRecord(memory)) return false
+  const rawMetadata = readOwnDataProperty(memory, "metadata")
+  const rawContent = readOwnDataProperty(memory, "content")
+  const metadata = isObjectRecord(rawMetadata) ? rawMetadata : {}
+  const content = isObjectRecord(rawContent) ? rawContent : {}
   return (
-    memory.source === "MEMORY"
-    || metadata.source === "MEMORY"
-    || content.source === "MEMORY"
-    || metadata.verificationStatus === "confirmed"
+    readOwnDataProperty(memory, "source") === "MEMORY"
+    || readOwnDataProperty(metadata, "source") === "MEMORY"
+    || readOwnDataProperty(content, "source") === "MEMORY"
+    || readOwnDataProperty(metadata, "verificationStatus") === "confirmed"
   )
 }
 
@@ -22,22 +32,36 @@ export function isActiveMemoryEvidence(memory: {
   metadata?: unknown
   content?: unknown
 }): boolean {
+  if (!isObjectRecord(memory)) return false
   if (isProtectedMemoryEvidence(memory)) return true
-  const metadata = isObjectRecord(memory.metadata) ? memory.metadata : {}
+  const rawMetadata = readOwnDataProperty(memory, "metadata")
+  const metadata = isObjectRecord(rawMetadata) ? rawMetadata : {}
   return (
-    metadata.extractionStatus !== "source_invalidated"
-    && metadata.extractionReviewRequired !== true
+    readOwnDataProperty(metadata, "extractionStatus") !== "source_invalidated"
+    && readOwnDataProperty(metadata, "extractionReviewRequired") !== true
   )
 }
 
-export function hasNoPersonalExtractionSources({
-  message,
-  options,
-}: Pick<EvaluatorRunContext, "message" | "options">): boolean {
-  return (
-    options.extraction !== undefined
-    && !options.extraction.messages.some(
-      (source) => source.entityId === message.entityId,
-    )
-  )
+export function hasNoPersonalExtractionSources(
+  context: Pick<EvaluatorRunContext, "message" | "options">,
+): boolean {
+  if (!isObjectRecord(context)) return false
+  const rawOptions = readOwnDataProperty(context, "options")
+  if (!isObjectRecord(rawOptions)) return false
+  const rawExtraction = readOwnDataProperty(rawOptions, "extraction")
+  if (!isObjectRecord(rawExtraction)) return false
+  const rawMessages = readOwnDataProperty(rawExtraction, "messages")
+  if (!Array.isArray(rawMessages)) return true
+  const rawMessage = readOwnDataProperty(context, "message")
+  const messageEntityId = readOwnDataProperty(rawMessage, "entityId")
+  if (typeof messageEntityId !== "string" || messageEntityId.length === 0) return true
+  for (let i = 0; i < rawMessages.length; i += 1) {
+    if (!Object.hasOwn(rawMessages, i)) continue
+    const source = rawMessages[i]
+    if (!isObjectRecord(source)) continue
+    if (readOwnDataProperty(source, "entityId") === messageEntityId) {
+      return false
+    }
+  }
+  return true
 }
