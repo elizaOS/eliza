@@ -94,7 +94,7 @@ function normalizeTokenUsage(rawUsage) {
 }
 
 const SECRET_QUERY_KEY =
-  /^(?:token|access_token|id_token|refresh_token|api_key|apikey|key|secret|password|passwd|pwd|pass|code|otp|auth|session|sid|ssn|cvv|cvc|pin)$/i;
+  /^(?:(?:.*[_-])?(?:token|secret|password|passwd|pwd|pass|otp|auth|session|sid|ssn|cvv|cvc|pin|apikey|key|code)|api[_-]?key|session[_-]?id|password[_-]?hash)$/i;
 
 const luhnValid = (digits) => {
   if (digits.length < 13 || digits.length > 19) return false;
