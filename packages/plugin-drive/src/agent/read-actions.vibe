@@ -5,11 +5,14 @@ import {
 } from "@elizaos/core"
 import {
   DRIVE_MIME_TYPES, DriveProtocolFailed, classifyDriveError, extractDocPlainText, extractSlideTextAndNotes, formatSheetValuesAsText,
-  type DriveFailure, type DriveFile, type DriveListFilter, type DriveScopeContext, type ManagedDriveClient,
+  type DriveFailure, type DriveFile, type DriveScopeContext, type ManagedDriveClient,
 } from "@elizaos/plugin-drive-client"
 import type { MaybeFlag, MaybeInt, MaybeText } from "../../gen/core__actionInput.effect.vibe"
 import { driveRead } from "../../gen/drive.effect.vibe"
 import { agentDriveClient, matchDriveAccount, withVerifiedDriveGrant, type ReadableDriveAccount } from "./cloud.vibe"
+import {
+  isReadableDriveTextMime, readDriveCorporaWord, readDriveMimeTypeWord, readDriveTabWord,
+} from "./drive-words.vibe"
 import {
   DRIVE_MAX_LIST_ITEMS, DRIVE_MAX_TEXT_BYTES, evaluateDrivePolicy, formatStorageBytes,
   isOwnerAloneTurn, refusedFromFailure, refusedFromGrantReason,
@@ -164,18 +167,6 @@ async function ensureOwnerReadAccess(
   return { ok: true, client, account: reviewed ?? requested }
 }
 
-function parseCorpora(value: string | undefined): DriveListFilter["corpora"] {
-  return value === "user" || value === "drive" || value === "allDrives" ? value : undefined
-}
-
-function isReadableTextMime(mimeType: string): boolean {
-  return mimeType.startsWith("text/")
-    || mimeType === "application/json"
-    || mimeType === "application/xml"
-    || mimeType === "application/javascript"
-    || mimeType === "application/typescript"
-}
-
 async function handleReadFileBody(
   client: ManagedDriveClient,
   fileId: string,
@@ -208,7 +199,7 @@ async function handleReadFileBody(
       if (!shouldFallbackToWorkspaceExport(deckResult.failure)) throw deckResult.failure
       return try exportWorkspaceTextFallback(client, file, DRIVE_MIME_TYPES.plainText, scope)
     }
-    if (isReadableTextMime(file.mimeType)) {
+    if (isReadableDriveTextMime(file.mimeType)) {
       if (file.size === 0) return { file, bodyText: "", revisionId: file.headRevisionId ?? "" }
       const binary = try client.getFileContent(file.id, { acknowledgeAbuse: false, rangeStart: 0, rangeEnd: maxBytes - 1, previewKind: "agent_text" }, scope)
       return { file, bodyText: decodeBase64Utf8(binary.dataBase64), revisionId: file.headRevisionId ?? "" }
@@ -273,7 +264,7 @@ export const driveReadAction = defineAction(driveRead, {
       if (!access.ok) return access.refusal
       const fileId = givenText(asked.fileId)
       const folderId = givenText(asked.folderId)
-      const tab = givenText(asked.tab) ?? "home"
+      const tab = readDriveTabWord(givenText(asked.tab))
       const accountId = givenText(asked.accountId)
       return {
         text: "Prepared a Google Drive destination for the host.",
@@ -294,7 +285,7 @@ export const driveReadAction = defineAction(driveRead, {
       const limit = clampLimit(givenInt(asked.limit))
       const folderId = givenText(asked.folderId)
       const driveId = givenText(asked.driveId)
-      const corpora = parseCorpora(givenText(asked.corpora))
+      const corpora = readDriveCorporaWord(givenText(asked.corpora))
       const pageToken = givenText(asked.pageToken)
       const trashed = givenFlag(asked.trashed)
       const starred = givenFlag(asked.starred)
@@ -327,7 +318,7 @@ export const driveReadAction = defineAction(driveRead, {
       const access = await ensureOwnerReadAccess(runtime, message, state, true, givenText(asked.accountId))
       if (!access.ok || access.client === undefined) return access.ok ? { refused: noCloudText } : access.refusal
       const limit = clampLimit(givenInt(asked.limit))
-      const mimeType = givenText(asked.mimeType)
+      const mimeType = readDriveMimeTypeWord(givenText(asked.mimeType))
       const pageToken = givenText(asked.pageToken)
       const term = asked.query.trim()
       if (term === "") return { refused: "Provide a non-empty search query." }
