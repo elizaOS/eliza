@@ -280,7 +280,16 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
     },
     { method: "POST", path: `${signalAccountRoot}/forward`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(ForwardBody, input, "forward"); return try account.forward(b.fromChat, b.toChat, b.message) }) },
     { method: "POST", path: `${signalAccountRoot}/react`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(ReactBody, input, "react"); return try account.react(b.chat, b.message, b.emoji) }) },
-    { method: "POST", path: `${signalAccountRoot}/edit`, maxBodyBytes: 16384, handler: (input) => answer(effect { const b = try bodyOf(EditBody, input, "edit"); return try account.edit(b.chat, b.message, b.text) }) },
+    {
+      method: "POST",
+      path: `${signalAccountRoot}/edit`,
+      maxBodyBytes: 16384,
+      handler: (input) => answer(effect {
+        const b = try bodyOf(EditBody, input, "edit")
+        if (b.text.trim() === "") throw invalid("edit")
+        return try account.edit(b.chat, b.message, b.text)
+      }),
+    },
     { method: "POST", path: `${signalAccountRoot}/delete`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(DeleteBody, input, "delete"); return try account.remove(b.chat, b.message, b.forEveryone) }) },
     { method: "POST", path: `${signalAccountRoot}/read`, maxBodyBytes: 512, handler: (input) => answer(effect { const b = try bodyOf(ReadBody, input, "read"); return try account.markRead(b.chat, b.upTo) }) },
     { method: "POST", path: `${signalAccountRoot}/typing`, maxBodyBytes: 512, handler: (input) => answer(effect { const b = try bodyOf(TypingBody, input, "typing"); try account.sendTyping(b.chat, b.typing); return { ok: true } }) },
