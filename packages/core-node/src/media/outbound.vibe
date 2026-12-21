@@ -188,7 +188,7 @@ effect function resolveOutboundAttachmentBytes(
     )
   }
   const maxBytes = opts.maxBytes ?? DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
-  const timeoutMs = opts.timeoutMs ?? DEFAULT_OUTBOUND_TIMEOUT_MS
+  const timeoutMs = boundedOutboundTimeoutMs(opts.timeoutMs)
 
   if (isDataUrl(trimmed)) {
     return try decodeDataUrl(trimmed, maxBytes)
@@ -223,3 +223,7 @@ effect function resolveOutboundAttachmentBytes(
   } satisfies ResolvedAttachmentBytes
 }
 export const resolveOutboundAttachmentBytesPromise = promised(resolveOutboundAttachmentBytes)
+
+export function boundedOutboundTimeoutMs(timeoutMs: number | undefined): number {
+  return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : DEFAULT_OUTBOUND_TIMEOUT_MS
+}
