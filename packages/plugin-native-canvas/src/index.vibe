@@ -160,6 +160,9 @@ export effect function observeCanvasRender(frame: () => CanvasFrame, canvasId: s
     throw new CanvasOperationRefused({ canvasId, operation: "ReadCanvasPixels" })
   }
   let retired = false
+  let lastFrameNumber = 0
+  let lastTimestamp = -1
+  let lastCanvasId = canvasId
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("render", (raw) => {
       const current = frame()
@@ -168,6 +171,14 @@ export effect function observeCanvasRender(frame: () => CanvasFrame, canvasId: s
       if (Option.isNone(parsed)) return
       const event = parsed.value
       if (!Number.isFinite(event.timestamp) || event.timestamp < 0 || event.frameNumber < 1 || !Number.isFinite(event.fps) || event.fps < 0) return
+      if (current.canvasId !== lastCanvasId) {
+        lastCanvasId = current.canvasId
+        lastFrameNumber = 0
+        lastTimestamp = -1
+      }
+      if (event.frameNumber <= lastFrameNumber || event.timestamp < lastTimestamp) return
+      lastFrameNumber = event.frameNumber
+      lastTimestamp = event.timestamp
       forward({ timestamp: event.timestamp, frameNumber: event.frameNumber, fps: event.fps })
     })), (listener) => effect {
       retired = true
