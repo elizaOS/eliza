@@ -20,6 +20,7 @@ import {
   type GoalViewFilter,
   type GoalViewRow,
 } from "../gen/goals.effect.vibe"
+import { goalFilterNames, readGoalFilterName, type GoalFilterName } from "./filter-words.vibe"
 import { goalRoutes, type GoalRoute, type GoalRouteContext, type GoalRouteInput, type GoalRouteReply } from "./routes.vibe"
 import {
   GoalDirectory,
@@ -39,6 +40,8 @@ import {
 } from "./store.vibe"
 
 export {
+  goalFilterNames,
+  readGoalFilterName,
   GoalDirectory,
   GoalDirectoryFailed,
   createMemoryGoalCache,
@@ -52,6 +55,7 @@ export {
   runtimeGoalDirectoryFor,
   runtimeGoalDirectoryLayer,
   type GoalCache,
+  type GoalFilterName,
   type GoalDirectorySeed,
   type GoalRoute,
   type GoalRouteContext,
