@@ -129,15 +129,6 @@ effect function machineOf(start: LocalModels) {
 
 const failed = (model: CatalogModel, reason: string) => new DownloadFailed({ model: model.name, reason })
 
-effect function presence(fs: FileSystem.FileSystem, path: Path.Path, directory: string, list: readonly InstalledFile[]) {
-  for (const file of list) {
-    const info = try read(fs.stat(path.join(directory, file.path)))
-    if (info.kind !== "read") return info
-    if (Number(info.value.size) !== file.bytes) return { kind: "absent" } satisfies Read<never>
-  }
-  return { kind: "read", value: list } satisfies Read<readonly InstalledFile[]>
-}
-
 effect function digestOf(fs: FileSystem.FileSystem, file: string) {
   const digest = sha256()
   try Stream.runForEach(fs.stream(file), (chunk) => sync(() => digest.update(chunk)))
@@ -150,6 +141,15 @@ effect function stagedFile(fs: FileSystem.FileSystem, target: string) {
   const digest = try read(digestOf(fs, target))
   if (digest.kind !== "read") return digest
   return { kind: "read", value: { sha256: digest.value, bytes: Number(info.value.size) } } satisfies Read<{ sha256: string; bytes: number }>
+}
+
+effect function presence(fs: FileSystem.FileSystem, path: Path.Path, directory: string, list: readonly InstalledFile[]) {
+  for (const file of list) {
+    const staged = try stagedFile(fs, path.join(directory, file.path))
+    if (staged.kind !== "read") return staged
+    if (staged.value.bytes !== file.bytes || staged.value.sha256 !== file.sha256) return { kind: "absent" } satisfies Read<never>
+  }
+  return { kind: "read", value: list } satisfies Read<readonly InstalledFile[]>
 }
 
 effect function writeAtomically(fs: FileSystem.FileSystem, file: string, value: object) {
