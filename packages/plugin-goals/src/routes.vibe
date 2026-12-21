@@ -36,6 +36,31 @@ const ImportGoalBody = Schema.Struct({
 
 const decodeImportBody = Schema.decodeUnknownOption(ImportGoalBody, { onExcessProperty: "error" })
 
+const goalStatusSpellings: Readonly<Record<string, string>> = {
+  goalactive: "GoalActive",
+  goalarchived: "GoalArchived",
+  goalpaused: "GoalPaused",
+  goaldeleted: "GoalDeleted",
+}
+
+const goalReviewSpellings: Readonly<Record<string, string>> = {
+  ontrack: "OnTrack",
+  reviewidle: "ReviewIdle",
+  atrisk: "AtRisk",
+}
+
+function spelledImportBody(body: unknown): unknown {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return body
+  const row = body as Record<string, unknown>
+  const spelled = (value: unknown, known: Readonly<Record<string, string>>) =>
+    typeof value === "string" ? known[value.trim().toLowerCase()] ?? value : value
+  return {
+    ...row,
+    ...("goalStatus" in row ? { goalStatus: spelled(row.goalStatus, goalStatusSpellings) } : {}),
+    ...("goalReview" in row ? { goalReview: spelled(row.goalReview, goalReviewSpellings) } : {}),
+  }
+}
+
 const filterAliases: Readonly<Record<string, GoalViewFilter>> = {
   active: "ActiveGoals",
   active_goals: "ActiveGoals",
@@ -101,7 +126,7 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
       path: "/api/goals/import",
       maxBodyBytes: 16_384,
       handler: (input) => withContext(async ({ ownerId, directory }) => {
-        const decoded = decodeImportBody(input.body)
+        const decoded = decodeImportBody(spelledImportBody(input.body))
         if (Option.isNone(decoded)) {
           return refused(400, "GOALS_IMPORT_INVALID", "Goal import requires goalId and title, with optional goalStatus and goalReview.")
         }
