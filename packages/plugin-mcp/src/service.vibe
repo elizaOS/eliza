@@ -299,13 +299,17 @@ export function mcpProviderCounts(
   tools: readonly McpDiscoveredTool[],
 ): { readonly mcpServerCount: number; readonly mcpToolCount: number } {
   return {
-    mcpServerCount: servers.filter((entry) => mcpProviderCountId(entry.server.serverId) === entry.server.serverId).length,
-    mcpToolCount: tools.filter((tool) => mcpProviderCountId(tool.name) === tool.name).length,
+    // A padded-but-readable id/name still names a real server/tool, so it
+    // counts; a blank-rendering or leading-mark one names nothing and does
+    // not. The text/data lists below are the full snapshot, so they can
+    // hold more entries than these counts (see the provider description).
+    mcpServerCount: servers.filter((entry) => mcpProviderCountId(entry.server.serverId) !== undefined).length,
+    mcpToolCount: tools.filter((tool) => mcpProviderCountId(tool.name) !== undefined).length,
   }
 }
 
 export const mcpProvider: Provider = defineProvider(mcpServersProvider, {
-  description: "Configured MCP servers and their discovered tools.",
+  description: "Configured MCP servers and their discovered tools. The mcpServerCount/mcpToolCount values count only servers/tools with a readable (non-blank-rendering) id/name; the text and data lists are the full snapshot and may include additional blank-named entries.",
   dynamic: true,
   get: async (runtime: IAgentRuntime): Promise<ProviderResult> => {
     const service = serviceOf(runtime, mcpServiceKey)

@@ -29,6 +29,9 @@ it("count no MCP server or tool with a blank-rendering id or name in provider va
   assert.strictEqual(mcpProviderCountText("\u200b"), undefined)
   assert.strictEqual(mcpProviderCountId("srv-1"), "srv-1")
   assert.deepStrictEqual(mcpProviderCounts([{ server: { serverId: "srv-1" } }, { server: { serverId: "\u200b" } }] as never, [{ name: "search" }, { name: "\u2800" }, { name: "sea\u200brch" }] as never), { mcpServerCount: 1, mcpToolCount: 1 })
+  // A padded-but-readable id/name is a real server/tool and counts; a
+  // leading combining mark names nothing and does not.
+  assert.deepStrictEqual(mcpProviderCounts([{ server: { serverId: " server " } }, { server: { serverId: "\u0301server" } }] as never, [{ name: " search " }, { name: "\u0301search" }] as never), { mcpServerCount: 1, mcpToolCount: 1 })
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
