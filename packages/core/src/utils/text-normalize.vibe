@@ -113,6 +113,14 @@ module walk {
           ? [Date.prototype.toString.call(value)]
           : [Date.prototype.toISOString.call(value)]
       }
+      const boxed = getBoxedPrimitive(value)
+      if (boxed !== undefined) {
+        if (typeof boxed === "string") {
+          const trimmed = boxed.trim()
+          return trimmed ? [trimmed] : []
+        }
+        return [String(boxed)]
+      }
       if (ctx.ancestors.has(value)) {
         return []
       }
@@ -143,6 +151,27 @@ module walk {
     const name = error.name || "Error"
     const message = typeof error.message === "string" ? error.message.trim() : ""
     return message ? `${name}: ${message}` : name
+  }
+
+  function getBoxedPrimitive(
+    value: object,
+  ): string | number | boolean | bigint | undefined {
+    try {
+      switch (Object.prototype.toString.call(value)) {
+        case "[object String]":
+          return String.prototype.valueOf.call(value)
+        case "[object Number]":
+          return Number.prototype.valueOf.call(value)
+        case "[object Boolean]":
+          return Boolean.prototype.valueOf.call(value)
+        case "[object BigInt]":
+          return BigInt.prototype.valueOf.call(value)
+        default:
+          return undefined
+      }
+    } catch {
+      return undefined
+    }
   }
 
   function getDateTimestamp(value: object): number | undefined {
