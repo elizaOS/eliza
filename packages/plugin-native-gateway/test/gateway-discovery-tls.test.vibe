@@ -1,0 +1,35 @@
+// spec/nativeGateway/index.md, "Discovery does not create a connected gateway"
+import { assert, describe, it } from "@effect/vitest"
+import { discoverGateways, listDiscoveredGateways } from "../src/index.vibe"
+
+describe("gateway discovery tls fingerprint", () => {
+  it.effect("lists no discovered gateway whose tls fingerprint cannot pin it", effect () => {
+    const gateway = (stableId: string, patch: Record<string, unknown>) => ({
+      stableId, name: stableId, host: "gw.local", port: 443, tlsEnabled: false, isLocal: true, ...patch,
+    })
+    const fingerprint = "ab".repeat(32)
+    const colonFingerprint = Array.from({ length: 32 }, () => "ab").join(":")
+    const reply = {
+      status: "ok",
+      gateways: [
+        gateway("plain", {}),
+        gateway("pinned", { tlsEnabled: true, tlsFingerprintSha256: fingerprint }),
+        gateway("colon-pinned", { tlsEnabled: true, tlsFingerprintSha256: colonFingerprint }),
+        gateway("unpinned", { tlsEnabled: true }),
+        gateway("malformed", { tlsEnabled: true, tlsFingerprintSha256: "not-a-fingerprint" }),
+        gateway("short", { tlsEnabled: true, tlsFingerprintSha256: "abcd" }),
+        gateway("plaintext-with-fingerprint", { tlsFingerprintSha256: fingerprint }),
+      ],
+    }
+    const port = {
+      startDiscovery: async () => reply,
+      getDiscoveredGateways: async () => reply,
+    }
+    const discovered = try discoverGateways({ timeout: 500 }, port as never)
+    const listed = try listDiscoveredGateways(port as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual(discovered.gateways.map((entry) => entry.stableId), ["plain", "pinned", "colon-pinned"])
+      assert.deepStrictEqual(listed.gateways.map((entry) => entry.stableId), ["plain", "pinned", "colon-pinned"])
+    })
+  })
+})
