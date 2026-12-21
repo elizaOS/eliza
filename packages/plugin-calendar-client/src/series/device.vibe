@@ -149,10 +149,9 @@ export effect function deviceCalendar(port: DeviceCalendarPort, session: DeviceS
         return { status: "external" }
       }
       return try guarded(row, "EditWrite", effect (captured) => {
-        const sameOwner = session.owner() === captured.owner
         return try (save |> Effect.matchEffect(%, {
-          onSuccess: (reply) => succeed<DeviceWriteResult>({ status: "sent", reply, applied: sameOwner && reply === "saved",
-            uncertain: reply === "unknown" && deleteOutcome(sameOwner, "UnknownReply").markUncertain }),
+          onSuccess: (reply) => succeed<DeviceWriteResult>({ status: "sent", reply, applied: session.owner() === captured.owner && reply === "saved",
+            uncertain: reply === "unknown" && deleteOutcome(session.owner() === captured.owner, "UnknownReply").markUncertain }),
           onFailure: (fault) => adopt(captured, fault.invoked ? "AfterBridgeFault" : "BeforeBridgeFault", "fault"),
         }))
       })
