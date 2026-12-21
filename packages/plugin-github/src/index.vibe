@@ -64,6 +64,7 @@ schema AppliedLabel {
 schema MutationReceipt {
   readonly id: Schema.Int
   readonly number?: Schema.Int
+  readonly state?: string
   readonly html_url?: string
   readonly assignees?: readonly User[]
   readonly labels?: readonly LabelName[]
@@ -311,14 +312,16 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   if (op.tag === "LabelIssue") {
     const labels = try Schema.decodeUnknownEffect(Schema.Array(AppliedLabel))(observed)
     const first = labels[0]
-    if (first === undefined) return { outcome: failed("GitHub returned no expected label receipt.") }
+    if (first === undefined || labels.some(label => label.id <= 0)) return { outcome: failed("GitHub returned no expected label receipt.") }
     const accepted = try journal.observe(proposal, { tag: "GitHubSuccess", providerReceipt: String(first.id) }, by)
     const appliedLabels = labels.map(label => label.name)
     const omitted = omissions({ labels: missingCaseInsensitive(op.labels, appliedLabels), assignees: [] })
     return { accepted, changed: { text: `Updated labels on #${op.issue}.${omitted.text}`, data: { receiptId: first.id, labels: appliedLabels, ...omitted.data }, resourceId: `${where}#${op.issue}` } }
   }
   const receipt = try Schema.decodeUnknownEffect(MutationReceipt)(observed)
-  if (receipt.id <= 0) return { outcome: failed("GitHub did not return a mutation receipt.") }
+  if (receipt.id <= 0 || (receipt.number !== undefined && receipt.number <= 0)) return { outcome: failed("GitHub did not return a mutation receipt.") }
+  const expectedState = op.tag === "CreateIssue" || op.tag === "ReopenIssue" ? "open" : op.tag === "CloseIssue" ? "closed" : op.tag === "ReviewPr" ? op.reviewKind === "ApproveReview" ? "APPROVED" : op.reviewKind === "RequestChanges" ? "CHANGES_REQUESTED" : "COMMENTED" : undefined
+  if (expectedState !== undefined && receipt.state !== undefined && receipt.state !== expectedState) return { outcome: failed("GitHub returned a receipt whose state contradicts the operation.") }
   const accepted = try journal.observe(proposal, { tag: "GitHubSuccess", providerReceipt: String(receipt.id) }, by)
   const assigned = receipt.assignees?.map(user => user.login) ?? []
   const link = receipt.html_url === undefined ? "" : ` ${receipt.html_url}`
