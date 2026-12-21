@@ -2,8 +2,8 @@
 import { assert, describe, it } from "@effect/vitest"
 import { readBooleanWord, readEmbeddingProviderWord } from "../src/config-words.vibe"
 
-describe("One exact-literal reader for local-inference config words", () => {
-  it("reads every exact boolean word and a real boolean", () => {
+describe("One shared reader for local-inference config words", () => {
+  it("reads every boolean word and a real boolean", () => {
     for (const word of ["1", "true", "yes"]) {
       assert.strictEqual(readBooleanWord(word), true)
       assert.strictEqual(readBooleanWord(` ${word} `), true)
@@ -16,16 +16,28 @@ describe("One exact-literal reader for local-inference config words", () => {
     assert.strictEqual(readBooleanWord(false), false)
   })
 
-  it("reads the exact local embedding-provider word", () => {
+  it("keeps reading operator case and padding variants as before", () => {
+    for (const word of ["TRUE", "True", "YES", "Yes", "  TRUE  ", "\tYes\n"]) {
+      assert.strictEqual(readBooleanWord(word), true)
+    }
+    for (const word of ["FALSE", "False", "NO", "No", "  FALSE  "]) {
+      assert.strictEqual(readBooleanWord(word), false)
+    }
+    for (const word of ["LOCAL", "Local", "  LOCAL  "]) {
+      assert.strictEqual(readEmbeddingProviderWord(word), "local")
+    }
+  })
+
+  it("reads the local embedding-provider word", () => {
     assert.strictEqual(readEmbeddingProviderWord("local"), "local")
     assert.strictEqual(readEmbeddingProviderWord(" local "), "local")
   })
 
   it("names nothing for a respelled, unknown or prototype word", () => {
-    for (const word of ["TRUE", "True", "YES", "Yes", "FALSE", "False", "NO", "No", "on", "off", "enabled", "disabled", "2", "", "constructor", "__proto__", "toString", "\u{FF54}rue"]) {
+    for (const word of ["on", "off", "enabled", "disabled", "2", "", "t_rue", "true!", "yes-no", "constructor", "__proto__", "toString", "\u{FF54}rue", "ＴＲＵＥ"]) {
       assert.strictEqual(readBooleanWord(word), undefined)
     }
-    for (const word of ["LOCAL", "Local", "local-embedding", "device", "", "constructor", "__proto__", "\u{FF4C}ocal"]) {
+    for (const word of ["local-embedding", "local_embedding", "device", "", "constructor", "__proto__", "\u{FF4C}ocal", "ＬＯＣＡＬ"]) {
       assert.strictEqual(readEmbeddingProviderWord(word), undefined)
     }
   })
