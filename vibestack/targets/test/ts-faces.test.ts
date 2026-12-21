@@ -276,7 +276,7 @@ describe("Wave 1C TypeScript & VibeLang faces", () => {
 
       // Null-prototype $-free map + bigint decimal string decoding
       const rawLedger = JSON.parse(
-        `{"total":"9007199254740993123456","balances":{"alice":5,"__proto__":9,"constructor":7},"roleCounts":{"Admin":1},"byId":{"1":"x"},"tags":["t1"],"meta":{"tag":"A","note":"ok"}}`,
+        `{"total":"9007199254740993123456","balances":{"alice":5,"__proto__":9,"constructor":7},"roleCounts":{"Admin":1},"byId":{"1":"x","1000000000000000":"big"},"tags":["t1"],"meta":{"tag":"A","note":"ok"}}`,
       );
       const decoded = Schema.decodeUnknownSync(mod.Schemas.Ledger)(rawLedger);
       expect(decoded.total).toBe(9007199254740993123456n);
@@ -284,6 +284,9 @@ describe("Wave 1C TypeScript & VibeLang faces", () => {
       expect(Object.hasOwn(decoded.balances, "__proto__")).toBe(true);
       expect(decoded.balances["__proto__"]).toBe(9);
       expect(decoded.balances.constructor).toBe(7);
+      // A 16-digit safe-integer key, which parseState accepts, is a key the Schema holds too.
+      expect(decoded.byId[1000000000000000]).toBe("big");
+      expect(() => Schema.decodeUnknownSync(mod.Schemas.Ledger)({ ...rawLedger, byId: { "9007199254740992": "unsafe" } })).toThrow();
       expect(Object.getPrototypeOf(decoded.roleCounts)).toBeNull();
 
       // Out-of-range U256 rejected
