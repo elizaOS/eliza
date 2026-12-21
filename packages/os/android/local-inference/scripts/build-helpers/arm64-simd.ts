@@ -98,7 +98,12 @@ export function androidArm64SimdCmakeFlags(
  * @throws {never}
  */
 export function missingKleidiAiSymbols(symbolTable: string): string[] {
-  return ANDROID_ARM64_KLEIDIAI_SYMBOLS.filter(
-    (symbol) => !new RegExp(`\\b${symbol}\\b`).test(symbolTable),
-  );
+  // llvm-nm marks an undefined reference with a U (or weak w/v) type letter;
+  // only a defined symbol proves the microkernel was linked in.
+  const defined = new Set<string>();
+  for (const line of symbolTable.split(/\r?\n/)) {
+    const match = /^(?:[0-9a-fA-F]+\s+)?([A-Za-z])\s+(\S+)$/.exec(line.trim());
+    if (match && !"Uuwv".includes(match[1])) defined.add(match[2]);
+  }
+  return ANDROID_ARM64_KLEIDIAI_SYMBOLS.filter((symbol) => !defined.has(symbol));
 }
