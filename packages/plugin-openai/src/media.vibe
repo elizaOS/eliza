@@ -218,22 +218,27 @@ export function handleImageGeneration(
     const mimeType = `image/${parsed.output_format ?? "png"}`
     const results: ExtendedImageGenerationResult[] = []
     for (const item of parsed.data) {
-      if (item.url !== undefined && item.url.length > 0) {
+      const url = item.url?.trim() ?? ""
+      const parsedUrl = url === "" ? null : URL.parse(url)
+      const payload = item.b64_json?.trim() ?? ""
+      const usablePayload = payload.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(payload) ? payload : ""
+      if (parsedUrl !== null && (parsedUrl.protocol === "https:" || parsedUrl.protocol === "http:")) {
         results.push({
-          url: item.url,
+          url,
           ...(item.revised_prompt !== undefined ? { revisedPrompt: item.revised_prompt } : {}),
         })
-      } else if (item.b64_json !== undefined && item.b64_json.length > 0) {
+      } else if (usablePayload !== "") {
         results.push({
-          url: `data:${mimeType};base64,${item.b64_json}`,
+          url: `data:${mimeType};base64,${usablePayload}`,
           ...(item.revised_prompt !== undefined ? { revisedPrompt: item.revised_prompt } : {}),
-        })
-      } else {
-        throw new OpenAiFailure({
-          reason: "OpenAI API returned an image without a URL or b64_json data.",
-          retryable: false,
         })
       }
+    }
+    if (results.length === 0) {
+      throw new OpenAiFailure({
+        reason: "OpenAI API returned an image without a URL or b64_json data.",
+        retryable: false,
+      })
     }
     return results
   })
