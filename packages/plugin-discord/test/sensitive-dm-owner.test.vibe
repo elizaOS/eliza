@@ -1,0 +1,57 @@
+import { assert, it } from "@effect/vitest"
+import { DmChannelRegistry } from "../src/access.vibe"
+import { createDiscordDmSensitiveRequestAdapter } from "../src/adapters.vibe"
+import { DiscordService } from "../src/service.vibe"
+
+module node {
+  import { mkdtempSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export function tempRegistryPath(): string {
+    return join(mkdtempSync(join(tmpdir(), "discord-sensitive-dm-")), "dm.json")
+  }
+}
+import { tempRegistryPath } from node
+
+it.effect("sensitive Discord DM falls back to the owner's DM, not the most recent DM", () => effect {
+  const ownerId = "123456789012345678"
+  const ownerChannel = "222222222222222222"
+  const strangerChannel = "333333333333333333"
+  const registry = new DmChannelRegistry(tempRegistryPath())
+  registry.record(ownerChannel, ownerId, 1000)
+  // A later DM from someone else is the registry head (most recent first).
+  registry.record(strangerChannel, "999999999999999999", 2000)
+
+  const sent: string[] = []
+  const service = new DiscordService()
+  Object.defineProperty(service, "dmRegistry", { value: registry })
+  Object.assign(service, {
+    sendConnectorMessage: async (params: { readonly channelId: string }) => {
+      sent.push(params.channelId)
+      return { ok: true, messageIds: ["1"] }
+    },
+  })
+  const runtime = {
+    services: new Map([["discord", [service]]]),
+    getSetting: (key: string) =>
+      key === "ELIZA_DISCORD_OWNER_USER_IDS_JSON" ? JSON.stringify([ownerId]) : undefined,
+  } as never
+  const adapter = createDiscordDmSensitiveRequestAdapter(runtime)
+
+  const fallback = try promise(() => adapter.deliver({
+    request: { id: "sr-1", kind: "secret" },
+    runtime,
+  }))
+  assert.isTrue(fallback.delivered)
+  assert.strictEqual(fallback.channelId, ownerChannel)
+  assert.deepStrictEqual(sent, [ownerChannel])
+
+  const explicitStranger = try promise(() => adapter.deliver({
+    request: { id: "sr-2", kind: "secret" },
+    channelId: strangerChannel,
+    runtime,
+  }))
+  assert.isFalse(explicitStranger.delivered)
+  assert.deepStrictEqual(sent, [ownerChannel])
+})

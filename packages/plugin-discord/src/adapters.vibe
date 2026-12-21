@@ -18,7 +18,7 @@ import {
 } from "@elizaos/core"
 import { contentTypeForMime } from "@elizaos/core-node"
 import { discordLocalClientSecret, Schemas } from "../gen/discord.effect.vibe"
-import { generateInviteUrl, PERMISSIONS_BASIC } from "./access.vibe"
+import { extractDiscordOwnerUserIds, generateInviteUrl, PERMISSIONS_BASIC } from "./access.vibe"
 import {
   isDiscordAccountDisabledByPolicy,
   listDiscordAccountIds,
@@ -128,7 +128,22 @@ export function createDiscordDmSensitiveRequestAdapter(
       if (!service) {
         return { delivered: false, target: "dm", error: "DiscordService is unavailable." }
       }
-      const targetChannel = args.channelId ?? service.dmRegistry.list()[0]?.channelId
+      const ownerIds = extractDiscordOwnerUserIds(runtime)
+      const knownDms = service.dmRegistry.list()
+      let targetChannel = args.channelId
+      if (targetChannel === undefined) {
+        // The registry records every observed DM, most recent first, so its
+        // head is not necessarily the owner. When owner ids are configured,
+        // a sensitive request may only fall back to an owner's DM.
+        targetChannel = ownerIds.length > 0
+          ? knownDms.find((entry) => ownerIds.includes(entry.userId))?.channelId
+          : knownDms[0]?.channelId
+      } else if (ownerIds.length > 0) {
+        const known = knownDms.find((entry) => entry.channelId === targetChannel)
+        if (known && !ownerIds.includes(known.userId)) {
+          return { delivered: false, target: "dm", channelId: targetChannel, error: "Discord DM channel does not belong to a configured owner." }
+        }
+      }
       if (!targetChannel || !isValidSnowflake(targetChannel)) {
         return { delivered: false, target: "dm", error: "No verified Discord DM channel is available." }
       }
