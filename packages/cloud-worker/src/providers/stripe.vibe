@@ -181,7 +181,7 @@ effect function send(call: Call) {
     const text = response.text catch effect () => { throw new StripeUnavailable({ path: call.path, status: response.status }) }
     return { status: response.status, body: parsed(text), requestId: response.headers["request-id"], idempotencyKey: response.headers["idempotency-key"] }
   }
-  const answer = try timeoutOrElse(answered, { duration: Duration.millis(Math.max(1, call.timeout)), orElse: () => fail(new StripeUnavailable({ path: call.path, status: null })) })
+  const answer = try timeoutOrElse(answered, { duration: Duration.millis(boundedStripeTimeoutMs(call.timeout)), orElse: () => fail(new StripeUnavailable({ path: call.path, status: null })) })
   if (answer.status >= 200 && answer.status < 300 && answer.body !== undefined) return answer
   throw failureOf(call.path, answer.status, answer.body)
 }
@@ -756,4 +756,8 @@ export effect function providerReply<A, R>(call: A!StripeFailure!R): ProviderRep
     onFailure: (failure): ProviderReply<A> => failureReply(failure),
     onSuccess: (value): ProviderReply<A> => ({ kind: "applied", value })
   })
+}
+
+export function boundedStripeTimeoutMs(timeout: number | undefined): number {
+  return typeof timeout === "number" && Number.isFinite(timeout) ? Math.max(1, timeout) : 1
 }
