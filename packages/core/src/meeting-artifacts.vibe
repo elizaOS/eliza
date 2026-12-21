@@ -290,7 +290,13 @@ function requireRefs(
     errors.push(`${path} must be a non-empty array`)
     return
   }
+  const seen = new Set<string>()
   ids.forEach((id, index) => {
+    if (isNonEmptyString(id) && seen.has(id)) {
+      errors.push(`duplicate id in ${path}: ${id}`)
+      return
+    }
+    if (isNonEmptyString(id)) seen.add(id)
     if (!isNonEmptyString(id) || !known.has(id)) {
       errors.push(`${path}[${index}] references missing id: ${String(id)}`)
     }
@@ -649,12 +655,12 @@ export effect function assertValidMeetingArtifact(value: unknown): void!InvalidM
 }
 
 module edge {
-  import { asLegacy, runDetachedSync } from "./edge.vibe"
+  import { toError, runDetachedSync } from "./edge.vibe"
   import { assertValidMeetingArtifact, type MeetingArtifact } from "./meeting-artifacts.vibe"
 
   /** @throws {Error} */
   export function assertValidMeetingArtifactOrThrow(value: unknown): asserts value is MeetingArtifact {
-    runDetachedSync(asLegacy(Error, assertValidMeetingArtifact(value)))
+    runDetachedSync(toError(Error, assertValidMeetingArtifact(value)))
   }
 }
 import { assertValidMeetingArtifactOrThrow } from edge
