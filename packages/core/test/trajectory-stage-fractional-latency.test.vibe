@@ -1,0 +1,43 @@
+// spec/core/trajectories.md, "Story: Record a turn's trajectory"
+import { assert, it } from "@effect/vitest"
+import { parseTrajectorySemanticStageOrThrow } from "../src/services/trajectory-semantic-stage.vibe"
+
+it.effect('parseTrajectorySemanticStage accepts a fractional latency that float subtraction renders inexact (spec/core/trajectories.md, "Story: Record a turn\'s trajectory")', effect () => {
+  const fractional = parseTrajectorySemanticStageOrThrow({
+    schemaVersion: 1,
+    stageId: "stage-fractional",
+    kind: "planner",
+    startedAt: 0.1,
+    endedAt: 0.3,
+    latencyMs: 0.2,
+    payload: {},
+  })
+  assert.strictEqual(fractional.latencyMs, 0.2)
+
+  const integer = parseTrajectorySemanticStageOrThrow({
+    schemaVersion: 1,
+    stageId: "stage-integer",
+    kind: "planner",
+    startedAt: 100,
+    endedAt: 250,
+    latencyMs: 150,
+    payload: {},
+  })
+  assert.strictEqual(integer.latencyMs, 150)
+
+  let rejected = false
+  try {
+    parseTrajectorySemanticStageOrThrow({
+      schemaVersion: 1,
+      stageId: "stage-mismatch",
+      kind: "planner",
+      startedAt: 0.1,
+      endedAt: 0.3,
+      latencyMs: 1.2,
+      payload: {},
+    })
+  } catch {
+    rejected = true
+  }
+  assert.strictEqual(rejected, true)
+})
