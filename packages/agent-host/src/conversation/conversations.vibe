@@ -33,7 +33,8 @@ module node {
     readonly touch: (roomId: UUID, at: number) => Promise<void>
   }
 
-  const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+  const maxDateMs = 8_640_000_000_000_000
+  const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(maxDateMs))
   const Stored = Schema.Struct({
     id: Schema.String,
     createdAt: Count,
@@ -121,7 +122,7 @@ module node {
       touch: (roomId, at) => exclusive(async () => {
         const room = await roomOf(roomId)
         const record = room === undefined ? undefined : recordOf(room)
-        if (room === undefined || record?.publication !== "Published" || at <= record.updatedAt) return
+        if (!Number.isSafeInteger(at) || at > maxDateMs || room === undefined || record?.publication !== "Published" || at <= record.updatedAt) return
         await keep(room, { ...record, updatedAt: at })
       }),
     }
