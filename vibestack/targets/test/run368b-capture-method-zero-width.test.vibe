@@ -4,5 +4,12 @@ import { captureTextWritten } from "../../emulate/verify.ts"
 it("No captured exchange method renders as nothing", () => {
   assert.isFalse(captureTextWritten("\u200b"))
   assert.isFalse(captureTextWritten("  "))
+  assert.isFalse(captureTextWritten("\u2060"))
+  assert.isFalse(captureTextWritten("\u00ad"))
+  assert.isFalse(captureTextWritten("\u200e"))
+  assert.isFalse(captureTextWritten("\u200f"))
+  assert.isFalse(captureTextWritten("\u0007"))
+  assert.isFalse(captureTextWritten("\u0301"))
+  assert.isFalse(captureTextWritten("\u0600"))
   assert.isTrue(captureTextWritten("GET"))
 })
