@@ -1,5 +1,6 @@
 // spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
 import {
+  signalMaxReadLimit,
   SignalAccountEventWire,
   SignalAccountProfileWire,
   SignalAttachmentDataWire,
@@ -236,6 +237,12 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new SignalAccountInvalid({ path }) })
   }
   const encoded = (value: string) => encodeURIComponent(value)
+  effect function readLimit(limit: number | undefined) {
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > signalMaxReadLimit)) {
+      throw new SignalAccountRefused({ status: 0, code: "SIGNAL_INVALID_LIMIT", message: `A Signal read limit must be a whole number from 1 to ${signalMaxReadLimit}.` })
+    }
+    return limit
+  }
   return {
     status: () => call(SignalStatusWire, "GET", "/status"),
     registerStart: (input) => call(SignalStatusWire, "POST", "/register/start", input),
@@ -260,7 +267,10 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     unlinkDevice: (deviceId, confirm = true) => call(SignalStatusWire, "POST", "/devices/unlink", { deviceId, confirm }),
     confirmUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/confirm", {}),
     dismissUnlinkDevice: () => call(SignalStatusWire, "POST", "/devices/unlink/dismiss", {}),
-    chats: (asked) => call(SignalChatPageWire, "GET", `/chats${query({ filter: asked.filter, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
+    effect chats(asked) {
+      const limit = try readLimit(asked.limit)
+      return try call(SignalChatPageWire, "GET", `/chats${query({ filter: asked.filter, query: asked.query, cursor: asked.cursor, limit })}`)
+    },
     createChat: (recipient, title) => call(SignalChatWire, "POST", "/chats/new", title === undefined ? { recipient } : { recipient, title }),
     pinChat: (chat, pinned) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin`, { pinned }),
     muteChat: (chat, muted, mutedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/mute`, mutedUntil === undefined ? { muted } : { muted, mutedUntil }),
@@ -271,8 +281,14 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     pinMessage: (chat, message, pinnedUntil) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/pin-message`, { message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) }),
     respondRequest: (chat, decision) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/request`, { decision }),
     setDisappearing: (chat, seconds) => call(SignalChangeWire, "POST", `/chats/${encoded(chat)}/disappearing`, { seconds }),
-    history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
-    search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
+    effect history(chat, cursor, limit) {
+      const checked = try readLimit(limit)
+      return try call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit: checked })}`)
+    },
+    effect search(text, chat, cursor, limit) {
+      const checked = try readLimit(limit)
+      return try call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit: checked })}`)
+    },
     send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
     reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
     forward: (fromChat, toChat, message) => call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message }),
