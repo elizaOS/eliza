@@ -626,6 +626,27 @@ export function validateMeetingArtifact(
         `evidenceArtifacts[${index}].mediaRefId references missing media`,
       )
     }
+    const expectedMimeType = row.kind === "video"
+      ? "video"
+      : row.kind === "screenshot"
+        ? "image"
+        : undefined
+    if (expectedMimeType !== undefined && isNonEmptyString(row.mediaRefId)) {
+      const referenced = media.find(
+        (entry) => isObjectRecord(entry) && entry.id === row.mediaRefId,
+      )
+      if (referenced && isNonEmptyString(referenced.mimeType)) {
+        const mimeTopLevel = referenced.mimeType.trim().toLowerCase().split("/")[0]
+        if (
+          ["audio", "image", "video", "text"].includes(mimeTopLevel)
+          && mimeTopLevel !== expectedMimeType
+        ) {
+          errors.push(
+            `evidenceArtifacts[${index}] ${row.kind} evidence must reference ${expectedMimeType} media, not ${referenced.mimeType}`,
+          )
+        }
+      }
+    }
     if (row.transcriptSpanIds !== undefined) {
       requireRefs(
         row.transcriptSpanIds,
