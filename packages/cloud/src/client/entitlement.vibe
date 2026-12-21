@@ -2,6 +2,7 @@
 import { millisPerSecond, type Micros, type Millis } from "../../gen/cloud__shared__types.effect.vibe"
 import { nextRefreshDelay } from "../../gen/cloud__client.effect.vibe"
 import { EntitlementKey as entitlementKeySchema } from "../profile/profile.schema.ts"
+import { identifierWordPattern } from "./identifier-words.vibe"
 
 module web {
   /** @throws {never} */
@@ -75,20 +76,21 @@ export interface EntitlementExpectation {
 
 const numericDate = Schema.Int.check(Schema.isGreaterThan(0))
 const amount = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
-const label = (maximum: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum), Schema.isPattern(/^[^\p{Cc}]*$/u))
+const label = (maximum: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum), Schema.isPattern(/^[^\p{Cc}\p{Cf}]*$/u))
+const identifier = (maximum: number) => Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum), Schema.isPattern(identifierWordPattern))
 
-const Header = Schema.Struct({ alg: Schema.String, typ: Schema.String, kid: label(128), crit: Schema.optionalKey(Schema.Unknown) })
+const Header = Schema.Struct({ alg: Schema.String, typ: Schema.String, kid: identifier(128), crit: Schema.optionalKey(Schema.Unknown) })
 
 const Claims = Schema.Struct({
   iss: Schema.String,
   aud: Schema.String,
-  sub: label(128),
-  org: label(128),
-  jti: label(128),
+  sub: identifier(128),
+  org: identifier(128),
+  jti: identifier(128),
   iat: numericDate,
   exp: numericDate,
   ver: Schema.Int,
-  plan: Schema.Struct({ id: label(128), name: label(80), status: Schema.Literals(["active", "past_due", "canceled", "none"]) }),
+  plan: Schema.Struct({ id: identifier(128), name: label(80), status: Schema.Literals(["active", "past_due", "canceled", "none"]) }),
   plan_ends_at: Schema.NullOr(numericDate),
   services: Schema.Array(Schema.Literals(["inference", "speech", "maps"])).check(Schema.isMaxLength(16)),
   plan_allowance: Schema.NullOr(Schema.Struct({

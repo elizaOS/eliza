@@ -1,0 +1,7 @@
+// spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"; spec/cloud/billing/entitlements.md, "Story: Read my plan without substituting another account or source"
+// eslint-disable-next-line no-control-regex -- Identifier words refuse whitespace, C0/C1 controls, DEL and invisible format characters instead of aliasing a clean identifier.
+export const identifierWordPattern = /^[^\s\p{Cc}\p{Cf}]+$/u
+
+export function readIdentifierWord(value: unknown): string | undefined {
+  return typeof value === "string" && identifierWordPattern.test(value) ? value : undefined
+}
