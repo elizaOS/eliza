@@ -263,16 +263,26 @@ effect function screenIsProtected(runtime: IAgentRuntime) {
   }))
 }
 
-function words(table: string, scaleX = 1, scaleY = 1): VisionTextElement[] {
-  return table.split(/\r?\n/).slice(1).flatMap((entry) => {
+function words(table: string, scaleX = 1, scaleY = 1): { readonly elements: VisionTextElement[]; readonly text: string } {
+  const parsed = table.split(/\r?\n/).slice(1).flatMap((entry) => {
     const fields = entry.split("\t")
     const [level, left, top, width, height, text] = [fields[0], Number(fields[6]), Number(fields[7]), Number(fields[8]), Number(fields[9]), fields.slice(11).join("\t").trim()]
     if (level !== "5" || text === "" || ![left, top, width, height].every((value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0)) return []
     if (typeof left !== "number" || typeof top !== "number" || typeof width !== "number" || typeof height !== "number") return []
     const scaledLeft = Math.round(left * scaleX)
     const scaledTop = Math.round(top * scaleY)
-    return [{ left: scaledLeft, top: scaledTop, width: Math.round((left + width) * scaleX) - scaledLeft, height: Math.round((top + height) * scaleY) - scaledTop, text }]
+    return [{ line: fields.slice(2, 5).join("\t"), element: { left: scaledLeft, top: scaledTop, width: Math.round((left + width) * scaleX) - scaledLeft, height: Math.round((top + height) * scaleY) - scaledTop, text } }]
   })
+  const lines: string[] = []
+  let currentLine: string | undefined
+  for (const { line, element } of parsed) {
+    if (line === currentLine && lines.length > 0) lines[lines.length - 1] += ` ${element.text}`
+    else {
+      lines.push(element.text)
+      currentLine = line
+    }
+  }
+  return { elements: parsed.map(({ element }) => element), text: lines.join("\n") }
 }
 
 function captureScale(returned: number, source: number | undefined): number {
@@ -500,8 +510,7 @@ export class VisionService extends Service {
         throw new VisionRefused({ reason: "The capture authorization changed while the device was processing it." })
       }
 
-      const elements = words(captured.controlTable, captureScale(captured.width, captured.sourceWidth), captureScale(captured.height, captured.sourceHeight))
-      const ocr = elements.map((word) => word.text).join(" ")
+      const { elements, text: ocr } = words(captured.controlTable, captureScale(captured.width, captured.sourceWidth), captureScale(captured.height, captured.sourceHeight))
 
       let title = ocr
       if (purpose === "DescribeScene") {
