@@ -197,3 +197,6 @@ export {
   createTelegramDeliveryGate, createTelegramPollerRegistry, createTelegramWebhookGuard, extractTelegramRetryAfterSeconds, verifyTelegramWebhookSecret,
   type OutboundAcquireResult, type PollerClaimRequest, type TelegramDeliveryGate, type TelegramPollerRegistry, type TelegramWebhookGuard, type WebhookAcceptResult,
 } from "./bot-reliability.vibe"
+export {
+  readTelegramDownloadMediaMimeWord, readTelegramMediaMimeWord, telegramMediaExtensionWord, telegramMediaMimeAllowedForKind,
+} from "./account/media-words.ts"
