@@ -1,35 +1,35 @@
 // spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"
 //
-// One exact-literal reader for every word that sets a Discord policy or
+// One canonicalising reader for every word that sets a Discord policy or
 // selects a guild operation: the DM policy and group policy words, the
 // staleness-behaviour word, the audio-lane word, the boolean setting
 // words, the guild-management operation words, the Discord permission
 // names a role may be given, and the source words that mark a message
-// as Discord's. The settings and callers that produce these words write
-// them exactly as listed below. Previously each site folded case (and
-// the operation and permission sites also folded separators) on its
-// own, so a respelled word such as "OPEN" opened the DM and group
-// policies instead of keeping the pairing/allowlist defaults, "SKIP"
-// dropped stale replies, "TRUE"/"YES"/"ON" enabled a boolean setting,
-// "BAN"/"delete channel"/"delete-channel" selected that guild
-// operation, "manageroles"/"MANAGE_ROLES" named that permission, and
-// "DISCORD" claimed the Discord source, exactly as the canonical words
-// did. Now only the exact literals in the tables below name anything;
-// padding is trimmed as these settings already were, but no case,
-// separator, punctuation or fullwidth respelling is folded, and an
-// unknown or prototype name reads as nothing so each caller keeps its
-// existing fallback (the pairing/allowlist/tag/tts defaults, the
-// boolean fallback, no operation, an unknown permission, or not the
-// Discord source).
+// as Discord's. These are operator-setting and model/tool-call words,
+// not confirmation words: each site deliberately trimmed and folded
+// case before (the operation and permission sites also folded
+// separators), because settings and tool-call values arrive respelled
+// ("OPEN", "FALSE", "BAN", "delete channel", "manageroles"). That
+// canonicalisation is preserved exactly here, in one place, instead of
+// being re-implemented per site. Authorisation does not rest on the
+// spelling: the policy defaults, the guild-management gates, the
+// required-permission check and the Administrator rejection downstream
+// decide what may happen. What does fail closed is a word outside the
+// tables: lookup is through a Map, so an unknown, punctuation-respelled
+// or prototype name ("constructor", "__proto__", "toString") reads as
+// nothing and each caller keeps its existing fallback (the
+// pairing/allowlist/tag/tts defaults, the boolean fallback, no
+// operation, an unknown permission, or not the Discord source).
 
 import type { DiscordDmPolicy, DiscordGroupPolicy, DiscordStalenessBehavior } from "./types.vibe"
 
-function readExactWord<T extends string>(
+function readCanonicalWord<T extends string>(
   table: ReadonlyMap<string, T>,
   raw: unknown,
+  canonicalise: (word: string) => string = (word) => word.trim().toLowerCase(),
 ): T | undefined {
   if (typeof raw !== "string") return undefined
-  return table.get(raw.trim())
+  return table.get(canonicalise(raw))
 }
 
 const DM_POLICY_WORDS: ReadonlyMap<string, DiscordDmPolicy> = new Map([
@@ -40,7 +40,7 @@ const DM_POLICY_WORDS: ReadonlyMap<string, DiscordDmPolicy> = new Map([
 ])
 
 export function readDmPolicyWord(raw: unknown): DiscordDmPolicy | undefined {
-  return readExactWord(DM_POLICY_WORDS, raw)
+  return readCanonicalWord(DM_POLICY_WORDS, raw)
 }
 
 const GROUP_POLICY_WORDS: ReadonlyMap<string, DiscordGroupPolicy> = new Map([
@@ -50,7 +50,7 @@ const GROUP_POLICY_WORDS: ReadonlyMap<string, DiscordGroupPolicy> = new Map([
 ])
 
 export function readGroupPolicyWord(raw: unknown): DiscordGroupPolicy | undefined {
-  return readExactWord(GROUP_POLICY_WORDS, raw)
+  return readCanonicalWord(GROUP_POLICY_WORDS, raw)
 }
 
 const STALENESS_WORDS: ReadonlyMap<string, DiscordStalenessBehavior> = new Map([
@@ -60,7 +60,7 @@ const STALENESS_WORDS: ReadonlyMap<string, DiscordStalenessBehavior> = new Map([
 ])
 
 export function readStalenessWord(raw: unknown): DiscordStalenessBehavior | undefined {
-  return readExactWord(STALENESS_WORDS, raw)
+  return readCanonicalWord(STALENESS_WORDS, raw)
 }
 
 export type AudioLaneWord = "tts" | "music" | "sfx" | "ambient"
@@ -73,7 +73,7 @@ const AUDIO_LANE_WORDS: ReadonlyMap<string, AudioLaneWord> = new Map([
 ])
 
 export function readAudioLaneWord(raw: unknown): AudioLaneWord | undefined {
-  return readExactWord(AUDIO_LANE_WORDS, raw)
+  return readCanonicalWord(AUDIO_LANE_WORDS, raw)
 }
 
 const BOOL_WORDS: ReadonlyMap<string, "true" | "false"> = new Map([
@@ -88,7 +88,7 @@ const BOOL_WORDS: ReadonlyMap<string, "true" | "false"> = new Map([
 ])
 
 export function readBoolWord(raw: unknown): boolean | undefined {
-  const word = readExactWord(BOOL_WORDS, raw)
+  const word = readCanonicalWord(BOOL_WORDS, raw)
   return word === undefined ? undefined : word === "true"
 }
 
@@ -119,39 +119,48 @@ const GUILD_OPERATION_TABLE: ReadonlyMap<string, GuildOperationWord> = new Map(
 )
 
 export function readGuildOperationWord(raw: unknown): GuildOperationWord | undefined {
-  return readExactWord(GUILD_OPERATION_TABLE, raw)
+  // The pre-existing operation normaliser: trim, fold case, and fold
+  // runs of whitespace/hyphens to the underscore the table writes.
+  return readCanonicalWord(GUILD_OPERATION_TABLE, raw, (word) =>
+    word.trim().toLowerCase().replace(/[\s-]+/g, "_"),
+  )
 }
 
+// Keys are the folded form the pre-existing permission normaliser
+// produced (trim, fold case, drop whitespace/underscore/hyphen runs),
+// including its "createthreads" alias for CreatePublicThreads.
 const PERMISSION_WORDS: ReadonlyMap<string, string> = new Map([
-  ["ViewChannel", "ViewChannel"],
-  ["SendMessages", "SendMessages"],
-  ["SendMessagesInThreads", "SendMessagesInThreads"],
+  ["viewchannel", "ViewChannel"],
+  ["sendmessages", "SendMessages"],
+  ["sendmessagesinthreads", "SendMessagesInThreads"],
   ["createthreads", "CreatePublicThreads"],
-  ["CreatePublicThreads", "CreatePublicThreads"],
-  ["CreatePrivateThreads", "CreatePrivateThreads"],
-  ["EmbedLinks", "EmbedLinks"],
-  ["AttachFiles", "AttachFiles"],
-  ["ReadMessageHistory", "ReadMessageHistory"],
-  ["AddReactions", "AddReactions"],
-  ["ManageMessages", "ManageMessages"],
-  ["ManageChannels", "ManageChannels"],
-  ["ManageRoles", "ManageRoles"],
-  ["ManageThreads", "ManageThreads"],
-  ["CreateInstantInvite", "CreateInstantInvite"],
-  ["Connect", "Connect"],
-  ["Speak", "Speak"],
-  ["Stream", "Stream"],
-  ["MuteMembers", "MuteMembers"],
-  ["DeafenMembers", "DeafenMembers"],
-  ["MoveMembers", "MoveMembers"],
-  ["KickMembers", "KickMembers"],
-  ["BanMembers", "BanMembers"],
-  ["ModerateMembers", "ModerateMembers"],
-  ["Administrator", "Administrator"],
+  ["createpublicthreads", "CreatePublicThreads"],
+  ["createprivatethreads", "CreatePrivateThreads"],
+  ["embedlinks", "EmbedLinks"],
+  ["attachfiles", "AttachFiles"],
+  ["readmessagehistory", "ReadMessageHistory"],
+  ["addreactions", "AddReactions"],
+  ["managemessages", "ManageMessages"],
+  ["managechannels", "ManageChannels"],
+  ["manageroles", "ManageRoles"],
+  ["managethreads", "ManageThreads"],
+  ["createinstantinvite", "CreateInstantInvite"],
+  ["connect", "Connect"],
+  ["speak", "Speak"],
+  ["stream", "Stream"],
+  ["mutemembers", "MuteMembers"],
+  ["deafenmembers", "DeafenMembers"],
+  ["movemembers", "MoveMembers"],
+  ["kickmembers", "KickMembers"],
+  ["banmembers", "BanMembers"],
+  ["moderatemembers", "ModerateMembers"],
+  ["administrator", "Administrator"],
 ])
 
 export function readPermissionWord(raw: unknown): string | undefined {
-  return readExactWord(PERMISSION_WORDS, raw)
+  return readCanonicalWord(PERMISSION_WORDS, raw, (word) =>
+    word.trim().toLowerCase().replace(/[\s_-]+/g, ""),
+  )
 }
 
 const SOURCE_WORDS: ReadonlyMap<string, "discord"> = new Map([
@@ -160,5 +169,5 @@ const SOURCE_WORDS: ReadonlyMap<string, "discord"> = new Map([
 ])
 
 export function readSourceWord(raw: unknown): "discord" | undefined {
-  return readExactWord(SOURCE_WORDS, raw)
+  return readCanonicalWord(SOURCE_WORDS, raw)
 }

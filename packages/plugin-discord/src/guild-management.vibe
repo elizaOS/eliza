@@ -105,6 +105,21 @@ export function requiredDiscordPermissionForOperation(operation: GuildManagement
   return REQUIRED_DISCORD_PERM_BY_OP[operation]
 }
 
+export function resolveGuildManagementGates(actions?: DiscordActionConfig): GuildManagementGates {
+  return {
+    channels: actions?.channels === true,
+    roles: actions?.roles === true,
+    permissions: actions?.permissions === true,
+    invites: actions?.invites === true,
+    moderation: actions?.moderation === true,
+    templates: actions?.templates === true,
+  }
+}
+
+export function normalizeGuildManagementOperation(raw: string): GuildManagementOperation | undefined {
+  return readGuildOperationWord(raw)
+}
+
 export function normalizePermissionName(raw: string): string | undefined {
   return readPermissionWord(raw)
 }
