@@ -1,5 +1,6 @@
+// spec/cloud/shared/rateLimit.md, "Story: Refuse excess requests with a usable retry time"
 import { assert, it } from "@effect/vitest"
-import { forwardedAddressWritten } from "../src/worker/canonical.vibe"
+import { clientAddress, forwardedAddressWritten, forwardedClientAddress } from "../src/worker/canonical.vibe"
 
 it("No forwarded address renders as nothing", () => {
   assert.isFalse(forwardedAddressWritten("\u200b"))
@@ -10,4 +11,12 @@ it("No forwarded address renders as nothing", () => {
   assert.isFalse(forwardedAddressWritten("\u0301"))
   assert.isFalse(forwardedAddressWritten("  "))
   assert.isTrue(forwardedAddressWritten("203.0.113.7"))
+  assert.strictEqual(forwardedClientAddress("203.0.113.7"), "203.0.113.7")
+  assert.strictEqual(forwardedClientAddress("203.0.113.\u03017"), undefined)
+  assert.strictEqual(forwardedClientAddress("not-an-ip"), undefined)
+  const remote = Option.some("198.51.100.9")
+  const request = (forwarded: string) => ({ headers: { "cf-connecting-ip": forwarded }, remoteAddress: remote }) as never
+  assert.deepStrictEqual(clientAddress(request("\u200b")), remote)
+  assert.deepStrictEqual(clientAddress(request("not-an-ip")), remote)
+  assert.deepStrictEqual(clientAddress(request("203.0.113.7")), Option.some("203.0.113.7"))
 })

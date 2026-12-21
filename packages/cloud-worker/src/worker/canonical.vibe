@@ -255,9 +255,18 @@ export function forwardedAddressWritten(value: string | undefined): boolean {
   return value !== undefined && value.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim().length > 0
 }
 
-function clientAddress(request: HttpServerRequest.HttpServerRequest): Option.Option<string> {
-  const forwarded = request.headers["cf-connecting-ip"]
-  return !forwardedAddressWritten(forwarded) ? request.remoteAddress : Option.some((forwarded ?? "").replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Co}|\p{Cn}|\p{M}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "").trim())
+export function forwardedClientAddress(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined
+  const forwarded = value.trim()
+  const octets = forwarded.split(".")
+  if (octets.length === 4 && octets.every((octet) => /^\d{1,3}$/.test(octet) && Number(octet) <= 255)) return forwarded
+  if (forwarded.includes(":") && /^[0-9a-fA-F]{0,4}(:[0-9a-fA-F]{0,4}){2,7}$/.test(forwarded)) return forwarded
+  return undefined
+}
+
+export function clientAddress(request: HttpServerRequest.HttpServerRequest): Option.Option<string> {
+  const forwarded = forwardedClientAddress(request.headers["cf-connecting-ip"])
+  return forwarded === undefined ? request.remoteAddress : Option.some(forwarded)
 }
 
 type TableMode = "compute" | "cachedDeployment" | "database" | "methodNotAllowed"
