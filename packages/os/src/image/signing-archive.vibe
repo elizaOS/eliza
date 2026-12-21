@@ -244,7 +244,7 @@ export effect function archiveEntries(zip: string) {
 
 export effect function archiveEntry(zip: string, name: string, maxBytes: number = metadataLimit) {
   if (!literalMember(name)) throw new SigningRefused({ reason: "Invalid release ZIP entry" })
-  return try archiveBytes(zip, name, maxBytes)
+  return try archiveBytes(zip, name, boundedArchiveEntryMaxBytes(maxBytes))
 }
 
 export effect function archiveDigest(zip: string, name: string, copy?: { readonly file: string; readonly sizeBytes: number }) {
@@ -429,4 +429,8 @@ export effect function verifiedBoot(zip: string, device: string, enrolledKey: st
     try Effect.try({ try: () => firmwareHashMatches(image, hash), catch: (cause) => toolRefused(member, String(cause)) })
   }
   return layout.record
+}
+
+export function boundedArchiveEntryMaxBytes(maxBytes: number | undefined): number {
+  return typeof maxBytes === "number" && Number.isFinite(maxBytes) ? maxBytes : metadataLimit
 }
