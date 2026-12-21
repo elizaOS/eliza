@@ -298,7 +298,10 @@ export function normalizeCaptionText(text: string): string {
       const line = payload[payloadIndex]!
       const nextLine = payload[payloadIndex + 1]
       if (/^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->/.test(line)) continue
-      if (/^\d+$/.test(line.trim()) && nextLine !== undefined && /^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->/.test(nextLine)) continue
+      // Only an SRT cue index (comma timing) is dropped this way; a
+      // numeric spoken line before a joined WebVTT cue (dot timing) is
+      // dialogue, not an index.
+      if (/^\d+$/.test(line.trim()) && nextLine !== undefined && /^\s*(?:\d+:)?\d{2}:\d{2},\d{3}\s+-->/.test(nextLine)) continue
       const clean = line
         .replace(/<\/?[A-Za-z][^>]*>/g, "")
         .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
