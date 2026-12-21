@@ -1118,6 +1118,14 @@ let scopes: boolean | null = null;
 /** How long a lingering user's failed scope probe stands before a run probes again. */
 const SCOPE_RETRY_MS = 10 * 60_000;
 
+/** Whether a cached failed scope probe (`0:<epoch ms>`) is still fresh at `now`; a stamp in the future, or one no clock wrote, stands for nothing. */
+export function scopeRetryFresh(cached: string, now: number): boolean {
+  const stamp = /^0:(\d+)$/.exec(cached)?.[1];
+  if (stamp === undefined) return false;
+  const at = Number(stamp);
+  return Number.isSafeInteger(at) && at <= now && now - at < SCOPE_RETRY_MS;
+}
+
 function canScope(): boolean {
   if (scopes !== null) return scopes;
   const boot = bootId();
@@ -1127,7 +1135,7 @@ function canScope(): boolean {
     try {
       const cached = fs.readFileSync(cacheFile, "utf8").trim();
       if (cached === "1" || cached === "0") return (scopes = cached === "1");
-      if (Date.now() - Number(/^0:(\d+)$/.exec(cached)?.[1] ?? 0) < SCOPE_RETRY_MS) return (scopes = false);
+      if (scopeRetryFresh(cached, Date.now())) return (scopes = false);
     } catch { /* probe below */ }
   }
   const lingers = fs.existsSync(path.join(LINGER_DIR, os.userInfo().username));
