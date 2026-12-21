@@ -5,6 +5,9 @@ describe("shouldEnableIMessage disable spelling", () => {
   it.effect("enables no iMessage connector switched off as disable", effect () => {
     try Effect.try(() => {
       assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "disable" }, config: {} }))
+      assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "off" }, config: {} }))
+      assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "disabled" }, config: {} }))
+      assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: " Disable " }, config: {} }))
       assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "on" }, config: {} }))
     })
   })
