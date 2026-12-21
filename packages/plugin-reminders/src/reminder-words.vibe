@@ -1,0 +1,46 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/recurrence.md, "Story: Repeat reminders cleanly across months and leap years"
+
+export const reminderListColors = ["accent", "blue", "green", "amber", "rose", "violet"] as const
+export type ReminderListColorName = typeof reminderListColors[number]
+
+export const reminderListIcons = ["list", "home", "work", "shopping", "heart", "star", "bookmark", "bolt"] as const
+export type ReminderListIconName = typeof reminderListIcons[number]
+
+export const reminderRecurrences = ["none", "daily", "weekdays", "weekly", "monthly", "yearly"] as const
+export type ReminderRecurrenceName = typeof reminderRecurrences[number]
+
+export const reminderPriorities = ["none", "low", "medium", "high"] as const
+export type ReminderPriorityName = typeof reminderPriorities[number]
+
+const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+
+function readWord<const Names extends readonly string[]>(names: Names, value: unknown): Names[number] | undefined {
+  if (typeof value !== "string") return undefined
+  if (invisible.test(value)) return undefined
+  const word = value.trim().toLowerCase()
+  if (word === "") return undefined
+  return (names as readonly string[]).includes(word) ? word as Names[number] : undefined
+}
+
+export function listColorOf(value: unknown): ReminderListColorName | undefined {
+  return readWord(reminderListColors, value)
+}
+
+export function listIconOf(value: unknown): ReminderListIconName | undefined {
+  return readWord(reminderListIcons, value)
+}
+
+export function recurrenceOf(value: unknown): ReminderRecurrenceName | undefined {
+  return readWord(reminderRecurrences, value)
+}
+
+export function priorityOf(value: unknown): ReminderPriorityName | undefined {
+  return readWord(reminderPriorities, value)
+}
+
+// Deleting a list with its items is destructive, so "cascade" is read as an
+// exact literal only: a respelled or padded word keeps the protective
+// "reassign" reading instead of being folded into the destructive one.
+export function readListRemovalMode(...values: readonly unknown[]): "cascade" | "reassign" {
+  return values.some((value) => value === "cascade") ? "cascade" : "reassign"
+}
