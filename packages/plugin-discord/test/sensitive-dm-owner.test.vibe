@@ -54,4 +54,24 @@ it.effect("sensitive Discord DM falls back to the owner's DM, not the most recen
   }))
   assert.isFalse(explicitStranger.delivered)
   assert.deepStrictEqual(sent, [ownerChannel])
+
+  const explicitUnknown = try promise(() => adapter.deliver({
+    request: { id: "sr-3", kind: "secret" },
+    channelId: "444444444444444444",
+    runtime,
+  }))
+  assert.isFalse(explicitUnknown.delivered)
+  assert.deepStrictEqual(sent, [ownerChannel])
+
+  const malformedRuntime = {
+    services: new Map([["discord", [service]]]),
+    getSetting: (key: string) =>
+      key === "ELIZA_DISCORD_OWNER_USER_IDS_JSON" ? `["${ownerId}"` : undefined,
+  } as never
+  const malformed = try promise(() => createDiscordDmSensitiveRequestAdapter(malformedRuntime).deliver({
+    request: { id: "sr-4", kind: "secret" },
+    runtime: malformedRuntime,
+  }))
+  assert.isFalse(malformed.delivered)
+  assert.deepStrictEqual(sent, [ownerChannel])
 })
