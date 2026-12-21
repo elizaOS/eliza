@@ -14,7 +14,7 @@ export effect function readNativeContacts(device: AddressBookClient, ask: Contac
   if (!status.available || !mayUseContacts(status, "BrowseContacts")) throw new NativeContactsUnavailable()
   const page = try tryPromise(() => device.list(ask))
   const maxRows = ask.limit ?? ADDRESS_BOOK_DEFAULT_PAGE
-  if (!Number.isSafeInteger(maxRows) || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
+  if (!Number.isSafeInteger(maxRows) || (ask.cursor !== undefined && page.next === ask.cursor) || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
     throw new NativeContactsUnavailable()
   }
   return page
