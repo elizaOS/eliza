@@ -118,7 +118,7 @@ const OAUTH_BETA_HEADER = "oauth-2025-04-20"
 const HTTP_TIMEOUT_MS = 120_000
 const DEFAULT_IMAGE_DESCRIPTION_PROMPT =
   "Analyze this image and respond with:\nTitle: <short title>\nDescription: <detailed description>"
-const LEADING_TITLE_RE = /^\s*title[:\s]+(.+?)(?:\n|$)/i
+const LEADING_TITLE_RE = /^\s*title(?:[ \t]*:[ \t]*|[ \t]+)(\S.*?)[ \t]*(?:\r?\n|$)/i
 
 const answerSchema = Schema.Struct({
   content: Schema.Array(
@@ -1272,20 +1272,28 @@ export const handleActionPlanner = makeTextHandler(getActionPlannerModel, "large
 export const handleReasoningSmall = makeTextHandler(getReasoningSmallModel, "small", ModelType.TEXT_REASONING_SMALL)
 export const handleReasoningLarge = makeTextHandler(getReasoningLargeModel, "large", ModelType.TEXT_REASONING_LARGE)
 
+function firstMeaningfulLine(content: string): string | undefined {
+  return content
+    .split("\n")
+    .map((line) => line.trim().replace(/^(?:title|description)[ \t]*:[ \t]*/i, "").trim())
+    .find((line) => line.length > 0)
+}
+
 function parseImageTitle(content: string): string {
   const titleMatch = content.match(LEADING_TITLE_RE)
   if (titleMatch?.[1]) return titleMatch[1].trim()
-  const firstLine = content
-    .split("\n")
-    .map((line) => line.trim())
-    .find((line) => line.length > 0)
-  return firstLine ?? "Image Analysis"
+  return firstMeaningfulLine(content) ?? "Image Analysis"
 }
 
 function parseImageDescription(content: string): string {
-  const withoutTitle = content.replace(LEADING_TITLE_RE, "").trim()
-  const withoutLabel = withoutTitle.replace(/^description[:\s]+/i, "").trim()
-  return withoutLabel.length > 0 ? withoutLabel : content.trim()
+  const withoutTitle = content
+    .replace(LEADING_TITLE_RE, "")
+    .replace(/^\s*title[ \t]*:?[ \t]*(?:\r?\n|$)/i, "")
+    .trim()
+  const withoutLabel = withoutTitle
+    .replace(/^description(?:[ \t]*:[ \t]*|[ \t]*\r?\n[ \t]*)/i, "")
+    .trim()
+  return withoutLabel.length > 0 ? withoutLabel : (firstMeaningfulLine(content) ?? content.trim())
 }
 
 export async function handleImageDescription(
