@@ -33,6 +33,67 @@ export interface RuntimeCapabilityServiceOptions {
   fallback?: ElizaCapabilityRouter
 }
 
+type CapabilityKey = "fs" | "pty" | "git" | "model" | "plugin"
+
+const CAPABILITY_KEYS: readonly CapabilityKey[] = [
+  "fs",
+  "pty",
+  "git",
+  "model",
+  "plugin",
+]
+
+function isNonArrayObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function hasNonProtoProperty(target: object, key: string): boolean {
+  let current: object | null = target
+  while (current !== null && current !== Object.prototype) {
+    if (Object.prototype.hasOwnProperty.call(current, key)) {
+      return true
+    }
+    current = Object.getPrototypeOf(current) as object | null
+  }
+  return false
+}
+
+function normalizeStrategies(
+  strategies: unknown,
+): readonly CapabilityStrategy[] {
+  if (!Array.isArray(strategies)) return Object.freeze([])
+  const result: CapabilityStrategy[] = []
+  for (let i = 0; i < strategies.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(strategies, String(i))) continue
+    const entry: unknown = strategies[i]
+    if (isNonArrayObject(entry)) {
+      result.push(entry as unknown as CapabilityStrategy)
+    }
+  }
+  return Object.freeze(result)
+}
+
+function isValidFallbackRouter(candidate: unknown): candidate is ElizaCapabilityRouter {
+  if (!isNonArrayObject(candidate)) return false
+  if (typeof candidate.environment !== "string" || candidate.environment.trim().length === 0) {
+    return false
+  }
+  if (typeof candidate.availability !== "function") return false
+  for (const key of CAPABILITY_KEYS) {
+    if (!hasNonProtoProperty(candidate, key) || !isNonArrayObject(candidate[key])) {
+      return false
+    }
+  }
+  return true
+}
+
+function createDefaultFallback(): ElizaCapabilityRouter {
+  return new UnavailableCapabilityRouter(
+    "unknown",
+    "no-capability-strategy-configured",
+  )
+}
+
 export class RuntimeCapabilityService extends Service implements ElizaCapabilityRouter {
   static override serviceType = CAPABILITY_ROUTER_SERVICE_TYPE
 
@@ -40,7 +101,7 @@ export class RuntimeCapabilityService extends Service implements ElizaCapability
     + "invocations to whichever strategy (local remote-mode plugin or remote "
     + "HTTPS endpoint) is configured for the capability."
 
-  private strategies: CapabilityStrategy[]
+  private strategies: readonly CapabilityStrategy[]
   private fallback: ElizaCapabilityRouter
 
   constructor(
@@ -48,12 +109,11 @@ export class RuntimeCapabilityService extends Service implements ElizaCapability
     options: RuntimeCapabilityServiceOptions = {},
   ) {
     super(runtime)
-    this.strategies = options.strategies ?? []
-    this.fallback = options.fallback
-      ?? new UnavailableCapabilityRouter(
-        "unknown",
-        "no-capability-strategy-configured",
-      )
+    const opts = isNonArrayObject(options) ? options : {}
+    this.strategies = normalizeStrategies(opts.strategies)
+    this.fallback = isValidFallbackRouter(opts.fallback)
+      ? opts.fallback
+      : createDefaultFallback()
   }
 
   static override async start(
@@ -65,7 +125,14 @@ export class RuntimeCapabilityService extends Service implements ElizaCapability
   override async stop(): Promise<void> {}
 
   get environment(): CapabilityEnvironment {
-    return this.strategies[0]?.environment ?? this.fallback.environment
+    const first = this.strategies[0]
+    if (first && hasNonProtoProperty(first, "environment")) {
+      const env: unknown = first.environment
+      if (typeof env === "string" && env.trim().length > 0) {
+        return env as CapabilityEnvironment
+      }
+    }
+    return this.fallback.environment
   }
 
   availability(): Promise<CapabilityAvailability> {
@@ -73,38 +140,44 @@ export class RuntimeCapabilityService extends Service implements ElizaCapability
   }
 
   get fs(): FileCapability {
-    return this.pickStrategy("fs")?.fs ?? this.fallback.fs
+    return this.pickCapability("fs") ?? this.fallback.fs
   }
 
   get pty(): TerminalCapability {
-    return this.pickStrategy("pty")?.pty ?? this.fallback.pty
+    return this.pickCapability("pty") ?? this.fallback.pty
   }
 
   get git(): GitCapability {
-    return this.pickStrategy("git")?.git ?? this.fallback.git
+    return this.pickCapability("git") ?? this.fallback.git
   }
 
   get model(): LocalModelCapability {
-    return this.pickStrategy("model")?.model ?? this.fallback.model
+    return this.pickCapability("model") ?? this.fallback.model
   }
 
   get plugin(): RemotePluginCapability {
-    return this.pickStrategy("plugin")?.plugin ?? this.fallback.plugin
+    return this.pickCapability("plugin") ?? this.fallback.plugin
   }
 
   setStrategies(strategies: CapabilityStrategy[]): void {
-    this.strategies = strategies
+    this.strategies = normalizeStrategies(strategies)
   }
 
   setFallback(fallback: ElizaCapabilityRouter): void {
-    this.fallback = fallback
+    this.fallback = isValidFallbackRouter(fallback)
+      ? fallback
+      : createDefaultFallback()
   }
 
-  private pickStrategy(
-    capability: "fs" | "pty" | "git" | "model" | "plugin",
-  ): CapabilityStrategy | undefined {
+  private pickCapability<K extends CapabilityKey>(
+    capability: K,
+  ): NonNullable<CapabilityStrategy[K]> | undefined {
     for (const strategy of this.strategies) {
-      if (strategy[capability]) return strategy
+      if (!hasNonProtoProperty(strategy, capability)) continue
+      const candidate: unknown = strategy[capability]
+      if (isNonArrayObject(candidate)) {
+        return candidate as unknown as NonNullable<CapabilityStrategy[K]>
+      }
     }
     return undefined
   }
