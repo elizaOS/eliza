@@ -4,5 +4,10 @@ import { bosAppTextWritten } from "../../package.ts"
 it("No bosApp id renders as nothing", () => {
   assert.isFalse(bosAppTextWritten("\u200b"))
   assert.isFalse(bosAppTextWritten("  "))
+  assert.isFalse(bosAppTextWritten("\u2060"))
+  assert.isFalse(bosAppTextWritten("\u00ad"))
+  assert.isFalse(bosAppTextWritten("\u0007"))
+  assert.isFalse(bosAppTextWritten("\u0301"))
+  assert.isFalse(bosAppTextWritten("\u2800"))
   assert.isTrue(bosAppTextWritten("mail-app"))
 })
