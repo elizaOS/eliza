@@ -810,6 +810,8 @@ export function parseCargoAuditJson(stdout: string): { readonly ok: boolean; rea
   try {
     const parsed = JSON.parse(stdout.slice(start)) as {
       vulnerabilities?: {
+        found?: boolean;
+        count?: number;
         list?: { advisory?: { id?: string; title?: string }; package?: { name?: string; version?: string } }[];
       };
     } | null;
@@ -823,6 +825,12 @@ export function parseCargoAuditJson(stdout: string): { readonly ok: boolean; rea
       const pkg = v.package?.name ? ` (${v.package.name}@${v.package.version ?? "?"})` : "";
       return `[${id}]${pkg} ${title}`;
     });
+    const reported = typeof parsed.vulnerabilities?.count === "number" ? parsed.vulnerabilities.count : advisories.length;
+    if (reported > advisories.length) {
+      advisories.push(`[parse-error] cargo-audit reported ${reported} vulnerabilities but listed ${advisories.length}`);
+    } else if (parsed.vulnerabilities?.found === true && advisories.length === 0) {
+      advisories.push("[parse-error] cargo-audit reported vulnerabilities found but listed none");
+    }
     return { ok: advisories.length === 0, advisories };
   } catch (error) {
     return {
