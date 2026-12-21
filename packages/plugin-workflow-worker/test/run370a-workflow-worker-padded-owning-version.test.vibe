@@ -35,5 +35,10 @@ describe("workerArtifactClosure padded owning version", () => {
       assert.deepStrictEqual(closure.dependencies, { "pad-dep": "1.0.0" })
       assert.isTrue(closure.entries.some((entry) => entry.path === "node_modules/pad-dep/index.js"))
     })
+    try promise(() => writeFiles(dir.path, {
+      "node_modules/pad-dep/package.json": JSON.stringify({ name: "pad-dep", version: "   ", main: "./index.js" }),
+    }))
+    const blank = try workerArtifactClosure(dir.path)
+    try Effect.try(() => assert.deepStrictEqual(blank.dependencies, { "pad-dep": "0.0.0" }))
   })
 })
