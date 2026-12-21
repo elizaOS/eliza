@@ -462,7 +462,7 @@ export class KnowledgeService extends Service {
       const candidateChunks: KnowledgeChunk[] = []
       for (const doc of readyDocs) {
         const payload = try this.readPayload(doc.docId)
-        for (const chunk of payload.chunks) candidateChunks.push(chunk)
+        for (const chunk of payload.chunks) candidateChunks.push(chunk.docId === doc.docId ? chunk : { ...chunk, docId: doc.docId })
       }
       if (candidateChunks.length === 0) return []
       let queryEmbedding = options?.queryEmbedding
