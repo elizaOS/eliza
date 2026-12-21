@@ -1,0 +1,64 @@
+// spec/agent/tasks/wire.md, "Story: Stop a task even before its creation reply arrives"; spec/agent/tasks/wire.md, "A view shows six public fields of the held task, or null"
+
+export const TASK_COMMAND_WORDS: readonly string[] = Object.freeze(["pause", "close", "resume", "cancel"])
+export const TASK_STATUS_WORDS: readonly string[] = Object.freeze(["active", "paused", "waiting", "blocked", "completed", "cancelled"])
+export const TASK_SHOWN_STATUS_WORDS: readonly string[] = Object.freeze(["ShownActive", "ShownPaused", "ShownWaiting", "ShownBlocked", "ShownCompleted", "ShownCancelled"])
+
+export type TaskCommandWord = "Pause" | "Close" | "Resume" | "Cancel"
+export type TaskStatusWord = "Active" | "Paused" | "Waiting" | "Blocked" | "Completed" | "Cancelled"
+export type TaskShownStatusWord = "ShownActive" | "ShownPaused" | "ShownWaiting" | "ShownBlocked" | "ShownCompleted" | "ShownCancelled"
+export type TaskWireStatusWord = "active" | "paused" | "waiting" | "blocked" | "completed" | "cancelled"
+
+// Task commands are control words shipped only as the exact literals above.
+// The lifecycle dispatch used to special-case resume/cancel and treat every
+// other word as a pause, so an unknown or respelled command silently paused
+// the held task. An unrecognised command now reads as unknown and the caller
+// refuses it instead of pausing.
+export function taskCommandWord(word: unknown): TaskCommandWord | undefined {
+  switch (word) {
+    case "pause": return "Pause"
+    case "close": return "Close"
+    case "resume": return "Resume"
+    case "cancel": return "Cancel"
+    default: return undefined
+  }
+}
+
+// The task status arrives as one of the exact wire literals above (the
+// TaskView schema). A respelled or unknown status reads as unknown instead
+// of leaking through a plain-object table lookup.
+export function taskStatusWord(word: unknown): TaskStatusWord | undefined {
+  switch (word) {
+    case "active": return "Active"
+    case "paused": return "Paused"
+    case "waiting": return "Waiting"
+    case "blocked": return "Blocked"
+    case "completed": return "Completed"
+    case "cancelled": return "Cancelled"
+    default: return undefined
+  }
+}
+
+export function taskShownStatusWord(word: unknown): TaskShownStatusWord | undefined {
+  switch (word) {
+    case "active": return "ShownActive"
+    case "paused": return "ShownPaused"
+    case "waiting": return "ShownWaiting"
+    case "blocked": return "ShownBlocked"
+    case "completed": return "ShownCompleted"
+    case "cancelled": return "ShownCancelled"
+    default: return undefined
+  }
+}
+
+export function taskWireStatusWord(word: unknown): TaskWireStatusWord | undefined {
+  switch (word) {
+    case "ShownActive": return "active"
+    case "ShownPaused": return "paused"
+    case "ShownWaiting": return "waiting"
+    case "ShownBlocked": return "blocked"
+    case "ShownCompleted": return "completed"
+    case "ShownCancelled": return "cancelled"
+    default: return undefined
+  }
+}
