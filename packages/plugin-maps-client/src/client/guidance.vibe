@@ -43,7 +43,7 @@ export function advanceStep(
   let current = evidence(hold)
   const near = (at: number) => {
     const maneuver = route.steps[at]
-    return maneuver !== undefined && distanceToRoute(fix.coordinate, [maneuver.coordinate]) < nearManeuverMeters
+    return maneuver !== undefined && fix.accuracyMeters >= 0 && fix.accuracyMeters < nearManeuverMeters && distanceToRoute(fix.coordinate, [maneuver.coordinate]) < nearManeuverMeters
   }
   while (index < last && near(index)) {
     current = progressStep(current, { type: "nearPosition" })
