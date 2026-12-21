@@ -168,10 +168,18 @@ export effect function scanDeviceScreenshots(
         : "Screenshot scan limit must be a positive integer.",
     })
   }
-  return try nativeReply("ElizaPhotoGraph", "scanScreenshots", PhotoGraphScanResultSchema, () => port.scanScreenshots({
+  const reply = try nativeReply("ElizaPhotoGraph", "scanScreenshots", PhotoGraphScanResultSchema, () => port.scanScreenshots({
     screenshotsOnly: true,
     limit,
   }))
+  if (!Number.isSafeInteger(reply.totalAssets) || !Number.isSafeInteger(reply.scannedAssets) ||
+      !Number.isSafeInteger(reply.newlyIndexed) || reply.totalAssets < 0 ||
+      reply.scannedAssets < 0 || reply.newlyIndexed < 0 ||
+      reply.scannedAssets > reply.totalAssets || reply.scannedAssets > limit ||
+      reply.newlyIndexed > reply.scannedAssets || reply.statusText.trim() === "") {
+    throw new PhotoGraphRefused({ reason: "Screenshot scan reported counts that cannot hold." })
+  }
+  return reply
 }
 
 export effect function runPhotoGraphDemoOCR(port: PhotoGraphPlugin = PhotoGraph) {
