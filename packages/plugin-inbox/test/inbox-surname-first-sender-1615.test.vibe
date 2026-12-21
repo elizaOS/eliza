@@ -1,0 +1,11 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { namesShareWholeTokens } from "../src/index.vibe"
+
+it('matches a sender named surname-first in triage lookup (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")', () => {
+  assert.strictEqual(namesShareWholeTokens("Smith, John", "John Smith"), true)
+  assert.strictEqual(namesShareWholeTokens("Smith, Mary Ann", "Mary Ann Smith"), true)
+  assert.strictEqual(namesShareWholeTokens("John Smith", "John Doe"), false)
+  assert.strictEqual(namesShareWholeTokens("Smith", "John Smith"), true)
+  assert.strictEqual(namesShareWholeTokens("John Smith", "Smith John Doe"), false)
+})
