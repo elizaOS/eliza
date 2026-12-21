@@ -22,5 +22,11 @@ describe("applyVolume zero-width reported reading", () => {
     const visibleDiff = { ...device, setVolume: async () => ({ reading: { kind: "reportxd", level: 10 } }) }
     const unconfirmed2 = try applyVolume("music" as never, 10, visibleDiff as never)
     try Effect.try(() => assert.notStrictEqual(unconfirmed2, "SettingApplied"))
+    const combining = { ...device, setVolume: async () => ({ reading: { kind: "report\u0301ed", level: 10 } }) }
+    const unconfirmed3 = try applyVolume("music" as never, 10, combining as never)
+    try Effect.try(() => assert.notStrictEqual(unconfirmed3, "SettingApplied"))
+    const privateUse = { ...device, setVolume: async () => ({ reading: { kind: "report\ue000ed", level: 10 } }) }
+    const unconfirmed4 = try applyVolume("music" as never, 10, privateUse as never)
+    try Effect.try(() => assert.notStrictEqual(unconfirmed4, "SettingApplied"))
   })
 })
