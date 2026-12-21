@@ -422,6 +422,68 @@ describe("Cloudflare Workers AI Clef adapter", () => {
   })
 })
 
+describe("Decision response probabilities", () => {
+  it.live("rejects probabilities that name options the question never offered or do not sum to one", () => effect {
+    const params: DecisionParams = {
+      state: { msg: "route this" },
+      questions: {
+        route: {
+          type: "choice",
+          instructions: "Pick the next routing decision.",
+          criteria: { reply: "Reply directly.", ignore: "Stay quiet." },
+        },
+        urgency: {
+          type: "score",
+          instructions: "Rate urgency.",
+          criteria: ["low urgency", "high urgency"],
+        },
+      },
+    }
+    const foreignKeys = createTypeSafeJevAdapter({
+      apiKey: "ts-key",
+      fetchFn: captureFetch(() =>
+        makeJsonResponse({
+          model: "jev-2",
+          answers: {
+            route: { type: "choice", choice: "reply", probabilities: { wrong: 1, also_wrong: 1 }, confidence: 0.9 },
+            urgency: { type: "score", score: 1, probabilities: { "0": 0.25, "1": 0.75 }, confidence: 0.8 },
+          },
+        }),
+      ).fetchFn,
+    })
+    const foreignErr = try runAsync(() => expectRejects(() => foreignKeys.decide(params)))
+    assert.isTrue(foreignErr.includes("never offered"))
+    const badSum = createTypeSafeJevAdapter({
+      apiKey: "ts-key",
+      fetchFn: captureFetch(() =>
+        makeJsonResponse({
+          model: "jev-2",
+          answers: {
+            route: { type: "choice", choice: "reply", probabilities: { reply: 0.9, ignore: 0.9 }, confidence: 0.9 },
+            urgency: { type: "score", score: 1, probabilities: { "0": 0.25, "1": 0.75 }, confidence: 0.8 },
+          },
+        }),
+      ).fetchFn,
+    })
+    const sumErr = try runAsync(() => expectRejects(() => badSum.decide(params)))
+    assert.isTrue(sumErr.includes("sum to"))
+    const missingLevel = createTypeSafeJevAdapter({
+      apiKey: "ts-key",
+      fetchFn: captureFetch(() =>
+        makeJsonResponse({
+          model: "jev-2",
+          answers: {
+            route: { type: "choice", choice: "reply", probabilities: { reply: 0.75, ignore: 0.25 }, confidence: 0.9 },
+            urgency: { type: "score", score: 1, legend: { "9": "invented" }, probabilities: { "1": 1 }, confidence: 0.8 },
+          },
+        }),
+      ).fetchFn,
+    })
+    const levelErr = try runAsync(() => expectRejects(() => missingLevel.decide(params)))
+    assert.isTrue(levelErr.includes("omit offered option"))
+  }))
+})
+
 describe("TypeSafe AI Jev adapter", () => {
   it.live("sends exact /v1/systemone payload and parses unwrapped System One answers", () => effect {
     const { calls, fetchFn } = captureFetch(() =>
