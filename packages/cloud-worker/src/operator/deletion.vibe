@@ -11,13 +11,14 @@ export function deletionText(value: string): string {
 
 export function deletionUserId(value: string): string | undefined {
   const userId = deletionText(value)
-  return userId === "" ? undefined : userId
+  // A decorated spelling must not target the plain account.
+  return userId === "" || userId !== value.trim() ? undefined : userId
 }
 
 effect function deleteAccount(tx: Tx, flags: OperatorFlags, now: number, verdict: RunningVerdict) {
   const userId = deletionUserId(try flags.required("user"))
   if (userId === undefined) return ["Refused: --user needs a visible user id."]
-  return [deletionText(verdict) === "Proceed" ? try requestDeletion(tx, userId, now) : try existingDeletion(tx, userId, now)]
+  return [verdict === "Proceed" ? try requestDeletion(tx, userId, now) : try existingDeletion(tx, userId, now)]
 }
 
 export const commands: ReadonlyArray<OperatorCommandHandler> = [
