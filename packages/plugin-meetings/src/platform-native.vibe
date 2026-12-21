@@ -341,7 +341,7 @@ module node {
   }
 
   function boundedWavSampleRate(value: number | undefined): number {
-    return value === undefined || Number.isNaN(value) ? 16000 : value
+    return value !== undefined && Number.isInteger(value) && value >= 1000 && value <= 384000 ? value : 16000
   }
 
   export function float32ToWav(samples: Float32Array, sampleRate?: number): Buffer {

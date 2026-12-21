@@ -5,4 +5,8 @@ it("a NaN WAV sample rate reads as the default instead of a zero-rate header", (
   const wav = float32ToWav(new Float32Array([0, 0.5]), Number.NaN)
   assert.strictEqual(wav.readUInt32LE(24), 16000)
   assert.strictEqual(float32ToWav(new Float32Array([0]), 8000).readUInt32LE(24), 8000)
+  assert.strictEqual(float32ToWav(new Float32Array([0]), 0).readUInt32LE(24), 16000)
+  assert.strictEqual(float32ToWav(new Float32Array([0]), -8000).readUInt32LE(24), 16000)
+  assert.strictEqual(float32ToWav(new Float32Array([0]), Number.POSITIVE_INFINITY).readUInt32LE(24), 16000)
+  assert.strictEqual(float32ToWav(new Float32Array([0]), 8000.5).readUInt32LE(24), 16000)
 })
