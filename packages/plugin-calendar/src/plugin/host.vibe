@@ -9,6 +9,7 @@ import { type ManagedCalendarBroker, sameSourceKey, sourceKeyId, type CalendarEv
 import { invitationChangeOf, providerMutationPort, reviewDigest } from "../mutations/provider-port.vibe"
 import { eventInWindow, eventVersion, hasOtherAttendees, ownerRole, residentCalendar, type CalendarAccount, type CalendarProviderPort } from "./providers.vibe"
 import { blockingSpans, dayMs } from "./free-time.vibe"
+import { calendarIdentifierRefused, readCalendarIdentifierWord } from "./identifier-words.vibe"
 import { lookupMatches } from "./lookup.vibe"
 import { managedGoogleCalendar } from "./managed-provider.vibe"
 import { cacheKeyValueStore, type CalendarCache } from "./runtime-store.vibe"
@@ -169,19 +170,25 @@ export effect function calendarHost(options: CalendarHostOptions) {
   }
 
   function rowMatchesAccount(row: CalendarSummary, account: string): boolean {
-    const trimmed = account.trim()
-    if (trimmed === "") return false
-    return row.grantId === trimmed || (row.accountEmail ?? "").trim().toLowerCase() === trimmed.toLowerCase()
+    const word = readCalendarIdentifierWord(account)
+    if (word === undefined) return false
+    return row.grantId === word || (row.accountEmail ?? "").trim().toLowerCase() === word.toLowerCase()
   }
 
-  function narrowedTo(found: readonly { readonly row: CalendarSummary }[], calendarId: string | undefined): string | undefined {
+  function narrowedTo(found: readonly { readonly row: CalendarSummary }[], calendarId: string | undefined): string | null | undefined {
     if (calendarId === undefined) return undefined
-    return readScope(true, found.some(({ row }) => row.calendarId === calendarId)) === "OneListed" ? calendarId : undefined
+    if (calendarIdentifierRefused(calendarId)) return null
+    const word = readCalendarIdentifierWord(calendarId)
+    if (word === undefined) return undefined
+    return readScope(true, found.some(({ row }) => row.calendarId === word)) === "OneListed" ? word : undefined
   }
 
-  function narrowedAccount(found: readonly { readonly row: CalendarSummary }[], filter: string | undefined): string | undefined {
-    if (filter === undefined || filter.trim() === "") return undefined
-    return readScope(true, found.some(({ row }) => rowMatchesAccount(row, filter))) === "OneListed" ? filter : undefined
+  function narrowedAccount(found: readonly { readonly row: CalendarSummary }[], filter: string | undefined): string | null | undefined {
+    if (filter === undefined) return undefined
+    if (calendarIdentifierRefused(filter)) return null
+    const word = readCalendarIdentifierWord(filter)
+    if (word === undefined) return undefined
+    return readScope(true, found.some(({ row }) => rowMatchesAccount(row, word))) === "OneListed" ? word : undefined
   }
 
   effect function calendars(): (readonly CalendarSummary[] | undefined)!! {
@@ -203,7 +210,7 @@ export effect function calendarHost(options: CalendarHostOptions) {
     const accountFilter = narrowedAccount(found, request.grantId ?? request.account)
     for (const { port, row } of found) {
       if (calendarId !== undefined && row.calendarId !== calendarId) continue
-      if (accountFilter !== undefined && !rowMatchesAccount(row, accountFilter)) continue
+      if (accountFilter !== undefined && (accountFilter === null || !rowMatchesAccount(row, accountFilter))) continue
       const read = port.read(account, row, request.timeMin, request.timeMax) catch () => undefined
       const status = sourceStatus[sourceRead(read !== undefined, read?.complete === true, (read?.events.length ?? 0) > 0)]
       sources.push({ key: { provider: row.provider, side: row.side, grantId: row.grantId, connectorAccountId: row.connectorAccountId, calendarId: row.calendarId },
@@ -224,6 +231,8 @@ export effect function calendarHost(options: CalendarHostOptions) {
   }
 
   effect function find(eventId: string, calendarId?: string, grantId?: string): (CalendarFound | undefined)!! {
+    const namedEvent = readCalendarIdentifierWord(eventId)
+    if (namedEvent === undefined) return undefined
     const account = try Ref.get(active)
     if (account === undefined) return undefined
     const { found } = try listed(account)
@@ -231,8 +240,8 @@ export effect function calendarHost(options: CalendarHostOptions) {
     const accountFilter = narrowedAccount(found, grantId)
     for (const { port, row } of found) {
       if (narrowed !== undefined && row.calendarId !== narrowed) continue
-      if (accountFilter !== undefined && !rowMatchesAccount(row, accountFilter)) continue
-      const event = port.get(account, row, eventId) catch () => undefined
+      if (accountFilter !== undefined && (accountFilter === null || !rowMatchesAccount(row, accountFilter))) continue
+      const event = port.get(account, row, namedEvent) catch () => undefined
       if (event !== undefined && eventVisible(event.connectorAccountId ?? row.connectorAccountId, account.accountId, true)) {
         return { event, source: { provider: row.provider, side: row.side, grantId: row.grantId, connectorAccountId: row.connectorAccountId, calendarId: row.calendarId } }
       }
@@ -261,8 +270,9 @@ export effect function calendarHost(options: CalendarHostOptions) {
   effect function writeTarget(calendarId?: string, targetAccount?: string): (CalendarSourceKey | undefined)!! {
     const account = try Ref.get(active)
     if (account === undefined) return undefined
-    const accountFilter = targetAccount?.trim() || undefined
-    const wanted = calendarId?.trim() || undefined
+    if (calendarIdentifierRefused(calendarId) || calendarIdentifierRefused(targetAccount)) return undefined
+    const accountFilter = readCalendarIdentifierWord(targetAccount)
+    const wanted = readCalendarIdentifierWord(calendarId)
     const writable = (try listed(account)).found.filter(({ row }) => writableRow(row)
       && (wanted === undefined || row.calendarId === wanted)
       && (accountFilter === undefined || rowMatchesAccount(row, accountFilter)))

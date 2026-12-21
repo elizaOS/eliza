@@ -1,0 +1,81 @@
+// spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/actions.md, "A calendar the active account does not list never narrows a read"
+import { assert, describe, it } from "@effect/vitest"
+import { calendarHost, calendarRoutes, type CalendarCache, type CalendarRouteInput } from "../src/index.vibe"
+import { calendarIdentifierRefused, readCalendarIdentifierWord } from "../src/plugin/identifier-words.vibe"
+
+function memoryCache(): CalendarCache {
+  const rows = new Map<string, unknown>()
+  return {
+    async getCache<T>(key: string) { return rows.get(key) as T | undefined },
+    async setCache<T>(key: string, value: T) { rows.set(key, value); return true },
+    async deleteCache(key: string) { return rows.delete(key) },
+  }
+}
+
+const window = { timeMin: Date.UTC(2030, 2, 1), timeMax: Date.UTC(2030, 2, 10) }
+
+describe("calendar identifier words", () => {
+  it("reads shipped identifiers exactly, case preserved, edge padding folded, blank absent", () => {
+    for (const value of ["work", "primary", "grant", "resident", "owner@example.com", "g-1", "key-1", "inv-1+", "[REDACTED]", "resident:agent"]) {
+      assert.strictEqual(readCalendarIdentifierWord(value), value)
+      assert.strictEqual(calendarIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readCalendarIdentifierWord("  primary  "), "primary")
+    assert.strictEqual(readCalendarIdentifierWord("\tgrant\t"), "grant")
+    assert.strictEqual(readCalendarIdentifierWord("   "), undefined)
+    assert.strictEqual(calendarIdentifierRefused("   "), false)
+    assert.strictEqual(calendarIdentifierRefused(""), false)
+  })
+
+  it("refuses respelled identifiers instead of aliasing a clean one", () => {
+    for (const value of ["primary\u200b", "\u200b", "\u00a0primary", "pri\u00a0mary", "primary\u202e", "pri\u0085mary", "pri\u0007mary", "primary\n", "\ufeffprimary", "key-1\u2060"]) {
+      assert.strictEqual(readCalendarIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(calendarIdentifierRefused(value), true, JSON.stringify(value))
+    }
+    assert.strictEqual(readCalendarIdentifierWord(42), undefined)
+    assert.strictEqual(readCalendarIdentifierWord(null), undefined)
+    assert.strictEqual(calendarIdentifierRefused(undefined), false)
+  })
+
+  it.effect("narrows reads and writes by the identifier asked for, never widening a respelled one", () => effect {
+    const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+    const routes = calendarRoutes(async () => host)
+    const call = (method: string, path: string, input: Partial<CalendarRouteInput> = {}) => {
+      const route = routes.find((held) => held.method === method && held.path === path)
+      return tryPromise(() => route === undefined ? Promise.reject(new Error(`${method} ${path} is not a calendar route`))
+        : route.handler({ parameters: new Map(), query: new Map(), body: undefined, ...input }))
+    }
+    const body = { title: "Haircut", startAt: "2030-03-06T18:00:00Z", endAt: "2030-03-06T19:00:00Z", timeZone: "UTC", calendarId: "  primary  ", idempotencyKey: "key-1" }
+    const made = try call("POST", "/api/calendar/events", { body })
+    const event = (made.body as { event?: { id?: string } }).event
+    assert.strictEqual(made.status, 200)
+    const replayed = try call("POST", "/api/calendar/events", { body: { ...body, calendarId: "primary", idempotencyKey: "  key-1  " } })
+    assert.strictEqual(replayed.status, 200)
+    assert.strictEqual((replayed.body as { event?: { id?: string } }).event?.id, event?.id)
+    const respelledKey = try call("POST", "/api/calendar/events", { body: { ...body, title: "Other", idempotencyKey: "key-1\u200b" } })
+    assert.strictEqual(respelledKey.status, 400)
+    const respelledCalendar = try call("POST", "/api/calendar/events", { body: { ...body, title: "Other", calendarId: "primary\u200b", idempotencyKey: "key-2" } })
+    assert.strictEqual(respelledCalendar.status, 403)
+    const blankCalendar = try call("POST", "/api/calendar/events", { body: { ...body, title: "Trim", startAt: "2030-03-06T20:00:00Z", endAt: "2030-03-06T21:00:00Z", calendarId: "  ", grantId: "", idempotencyKey: "key-3" } })
+    assert.strictEqual(blankCalendar.status, 200)
+
+    const padded = try host.search({ ...window, calendarId: "  primary  " })
+    const respelled = try host.search({ ...window, calendarId: "primary\u200b" })
+    const unlisted = try host.search({ ...window, calendarId: "[REDACTED]" })
+    const respelledAccount = try host.search({ ...window, account: "resident\u200b" })
+    const paddedAccount = try host.search({ ...window, account: "  resident  " })
+    assert.deepStrictEqual([padded?.events.length, padded?.sources.length], [2, 1])
+    assert.deepStrictEqual([respelled?.events.length, respelled?.sources.length], [0, 0])
+    assert.deepStrictEqual([unlisted?.events.length, unlisted?.sources.length], [2, 1])
+    assert.deepStrictEqual([respelledAccount?.events.length, respelledAccount?.sources.length], [0, 0])
+    assert.deepStrictEqual([paddedAccount?.events.length, paddedAccount?.sources.length], [2, 1])
+
+    const found = try host.find(`  ${event?.id}  `, "  primary  ", "  resident  ")
+    assert.strictEqual(found?.event.id, event?.id)
+    assert.strictEqual(try host.find(`${event?.id}\u200b`), undefined)
+    assert.strictEqual(try host.find(event?.id ?? "", "primary\u200b"), undefined)
+    assert.strictEqual((try host.writeTarget("  primary  "))?.calendarId, "primary")
+    assert.strictEqual(try host.writeTarget("primary\u200b"), undefined)
+    assert.strictEqual((try host.writeTarget("  ", ""))?.calendarId, "primary")
+  })
+})
