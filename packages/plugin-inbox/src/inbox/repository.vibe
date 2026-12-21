@@ -84,7 +84,7 @@ export function clearInboxRepository(agentId: string): void {
 }
 
 export function boundedInboxDigestLimit(value: number, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : fallback
 }
 
 export class InboxRepository {

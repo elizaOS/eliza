@@ -3,6 +3,7 @@ import { boundedInboxDigestLimit } from "../src/inbox/repository.vibe"
 
 it("NaN digest limits fall back to the defaults", () => {
   assert.strictEqual(boundedInboxDigestLimit(Number.NaN, 50), 50)
+  assert.strictEqual(boundedInboxDigestLimit(-1, 50), 50)
   assert.strictEqual(boundedInboxDigestLimit(Number.POSITIVE_INFINITY, 10), 10)
   assert.strictEqual(boundedInboxDigestLimit(0, 50), 0)
   assert.strictEqual(boundedInboxDigestLimit(5, 50), 5)
