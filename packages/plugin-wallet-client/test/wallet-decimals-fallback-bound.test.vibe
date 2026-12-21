@@ -7,4 +7,6 @@ it("NaN wallet decimals fall back to zero", () => {
   assert.strictEqual(boundedWalletDecimals(undefined), 0)
   assert.strictEqual(boundedWalletDecimals(6), 6)
   assert.strictEqual(boundedWalletDecimals(0), 0)
+  assert.strictEqual(boundedWalletDecimals(-1), 0)
+  assert.strictEqual(boundedWalletDecimals(2.5), 0)
 })
