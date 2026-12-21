@@ -8,9 +8,14 @@ describe("noteScheduleDraft zero-width title", () => {
       createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z",
     }
     const result = try tryPromise(() => noteScheduleDraft(note, "reminder"))
+    const joined = try tryPromise(() => noteScheduleDraft({ ...note, title: "Err\u200cands" }, "reminder"))
+    const invisible = try tryPromise(() => noteScheduleDraft({ ...note, title: "\u200d" }, "reminder"))
     try Effect.try(() => {
       assert.strictEqual(result.status, "ready")
       if (result.status === "ready") assert.strictEqual(result.draft.title, "Errands")
+      assert.strictEqual(joined.status, "ready")
+      if (joined.status === "ready") assert.strictEqual(joined.draft.title, "Errands")
+      assert.strictEqual(invisible.status, "invalid")
     })
   })
 })
