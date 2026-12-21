@@ -2,7 +2,7 @@
 import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
 import type { TokenUsage } from "../types/model.vibe"
-import { formatError } from "./errors.vibe"
+import { formatError, readDiagnosticProperty } from "./errors.vibe"
 
 const TRANSIENT_MODEL_ERROR_PATTERNS = [
   "service temporarily unavailable",
@@ -31,7 +31,7 @@ export function isTransientModelError(error: unknown): boolean {
 
 export function isModelFundingAuthorityError(error: unknown): boolean {
   for (const node of modelErrorChain(error, Number.POSITIVE_INFINITY)) {
-    if ((node as { code?: unknown }).code === "MODEL_FUNDING_AUTHORITY_FAILED") {
+    if (readDiagnosticProperty(node, "code") === "MODEL_FUNDING_AUTHORITY_FAILED") {
       return true
     }
   }
@@ -96,45 +96,54 @@ export function modelOutputIncompleteEvidence(error: unknown):
   | undefined
 {
   for (const node of modelErrorChain(error)) {
-    const value = node as { code?: unknown; context?: Record<string, unknown> }
-    if (value.code !== "MODEL_OUTPUT_INCOMPLETE" || !value.context) continue
-    const c = value.context
+    if (readDiagnosticProperty(node, "code") !== "MODEL_OUTPUT_INCOMPLETE") continue
+    const context = readDiagnosticProperty(node, "context")
+    if (!context || typeof context !== "object") continue
+    const c = context as Record<string, unknown>
+    const finishReason = readDiagnosticProperty(c, "finishReason")
     if (
-      typeof c.finishReason !== "string"
-      || !INCOMPLETE_FINISH_REASONS.has(normalizeFinishReason(c.finishReason))
+      typeof finishReason !== "string"
+      || !INCOMPLETE_FINISH_REASONS.has(normalizeFinishReason(finishReason))
     ) {
       continue
     }
     const usage: Partial<TokenUsage> = {}
-    if (c.usage && typeof c.usage === "object") {
+    const rawUsage = readDiagnosticProperty(c, "usage")
+    if (rawUsage && typeof rawUsage === "object") {
       for (const key of TOKEN_USAGE_KEYS) {
-        const count = (c.usage as Record<string, unknown>)[key]
+        const count = readDiagnosticProperty(rawUsage, key)
         if (typeof count === "number" && Number.isFinite(count) && count >= 0) {
           usage[key] = count
         }
       }
     }
+    const emptyVisibleOutput = readDiagnosticProperty(c, "emptyVisibleOutput")
+    const finishReasonSource = readDiagnosticProperty(c, "finishReasonSource")
+    const provider = readDiagnosticProperty(c, "provider")
+    const model = readDiagnosticProperty(c, "model")
+    const maxTokens = readDiagnosticProperty(c, "maxTokens")
+    const costUsd = readDiagnosticProperty(c, "costUsd")
     return {
-      finishReason: c.finishReason,
-      ...(typeof c.emptyVisibleOutput === "boolean"
-        ? { emptyVisibleOutput: c.emptyVisibleOutput }
+      finishReason,
+      ...(typeof emptyVisibleOutput === "boolean"
+        ? { emptyVisibleOutput }
         : {}),
-      ...(c.finishReasonSource === "cloud-chat-completions"
-        ? { finishReasonSource: c.finishReasonSource }
+      ...(finishReasonSource === "cloud-chat-completions"
+        ? { finishReasonSource }
         : {}),
-      ...(typeof c.provider === "string" ? { provider: c.provider } : {}),
-      ...(typeof c.model === "string" ? { model: c.model } : {}),
-      ...(c.maxTokens === null
-          || (typeof c.maxTokens === "number"
-            && Number.isFinite(c.maxTokens)
-            && c.maxTokens > 0)
-        ? { maxTokens: c.maxTokens }
+      ...(typeof provider === "string" ? { provider } : {}),
+      ...(typeof model === "string" ? { model } : {}),
+      ...(maxTokens === null
+          || (typeof maxTokens === "number"
+            && Number.isFinite(maxTokens)
+            && maxTokens > 0)
+        ? { maxTokens }
         : {}),
       ...(Object.keys(usage).length ? { usage } : {}),
-      ...(typeof c.costUsd === "number"
-          && Number.isFinite(c.costUsd)
-          && c.costUsd >= 0
-        ? { costUsd: c.costUsd }
+      ...(typeof costUsd === "number"
+          && Number.isFinite(costUsd)
+          && costUsd >= 0
+        ? { costUsd }
         : {}),
     }
   }
@@ -193,15 +202,13 @@ function* modelErrorChain(error: unknown, limit = 12): Generator<object> {
     if (typeof node !== "object" || node === null || seen.has(node)) continue
     seen.add(node)
     yield node
-    const c = node as {
-      cause?: unknown
-      lastError?: unknown
-      errors?: unknown
-    }
-    if (c.cause !== undefined) stack.push(c.cause)
-    if (c.lastError !== undefined) stack.push(c.lastError)
-    if (Array.isArray(c.errors)) {
-      for (const e of c.errors) stack.push(e)
+    const cause = readDiagnosticProperty(node, "cause")
+    if (cause !== undefined) stack.push(cause)
+    const lastError = readDiagnosticProperty(node, "lastError")
+    if (lastError !== undefined) stack.push(lastError)
+    const errors = readDiagnosticProperty(node, "errors")
+    if (Array.isArray(errors)) {
+      for (const e of errors) stack.push(e)
     }
   }
 }
@@ -218,11 +225,10 @@ function httpStatusValue(raw: unknown): number | undefined {
 }
 
 export function readHttpStatus(node: object): number | undefined {
-  const { statusCode, status } = node as {
-    statusCode?: unknown
-    status?: unknown
-  }
-  return httpStatusValue(statusCode) ?? httpStatusValue(status)
+  return (
+    httpStatusValue(readDiagnosticProperty(node, "statusCode"))
+    ?? httpStatusValue(readDiagnosticProperty(node, "status"))
+  )
 }
 
 export function modelProviderErrorStatus(error: unknown): number | undefined {
@@ -238,7 +244,7 @@ export function hasModelErrorCode(
   codes: ReadonlySet<string>,
 ): boolean {
   for (const node of modelErrorChain(error)) {
-    const code = (node as { code?: unknown }).code
+    const code = readDiagnosticProperty(node, "code")
     if (typeof code === "string" && codes.has(code)) return true
   }
   return false
@@ -246,8 +252,12 @@ export function hasModelErrorCode(
 
 export function isModelCancellationError(error: unknown): boolean {
   for (const node of modelErrorChain(error, Number.POSITIVE_INFINITY)) {
-    const { name, code } = node as { name?: unknown; code?: unknown }
-    if (name === "AbortError" || code === "ABORT_ERR") return true
+    if (
+      readDiagnosticProperty(node, "name") === "AbortError"
+      || readDiagnosticProperty(node, "code") === "ABORT_ERR"
+    ) {
+      return true
+    }
   }
   return false
 }
@@ -296,7 +306,7 @@ export function modelProviderErrorDetail(
   let url: string | undefined
   for (const node of modelErrorChain(error)) {
     status ??= readHttpStatus(node)
-    const body = (node as { responseBody?: unknown }).responseBody
+    const body = readDiagnosticProperty(node, "responseBody")
     if (typeof body === "string" && body.trim().length > 0) {
       if (responseBodyExcerpt === undefined) {
         responseBodyExcerpt = body
@@ -309,7 +319,7 @@ export function modelProviderErrorDetail(
       }
     }
     if (url === undefined) {
-      const rawUrl = (node as { url?: unknown }).url
+      const rawUrl = readDiagnosticProperty(node, "url")
       if (typeof rawUrl === "string" && rawUrl.length > 0) url = rawUrl
     }
   }
@@ -332,7 +342,7 @@ export function isModelProviderError(error: unknown): boolean {
   for (const node of modelErrorChain(error)) {
     const status = readHttpStatus(node)
     if (typeof status === "number" && status >= 400) return true
-    const code = (node as { code?: unknown }).code
+    const code = readDiagnosticProperty(node, "code")
     if (typeof code === "string" && NETWORK_ERROR_CODES.has(code)) return true
   }
   return false
@@ -346,8 +356,8 @@ export function isProviderSchemaRejection(error: unknown): boolean {
   if (status !== undefined && status !== 400 && status !== 422) return false
   for (const node of modelErrorChain(error)) {
     const status = readHttpStatus(node)
-    const code = (node as { code?: unknown }).code
-    const name = (node as { name?: unknown }).name
+    const code = readDiagnosticProperty(node, "code")
+    const name = readDiagnosticProperty(node, "name")
     const providerEvidence = status === 400
       || status === 422
       || code === "MODEL_PROVIDER_FAILED"
@@ -391,11 +401,11 @@ const PROVIDER_CONTEXT_OVERFLOW_CODES = new Set([
 function hasProviderOverflowEvidence(node: object): boolean {
   const status = readHttpStatus(node)
   if (status !== undefined && status >= 400) return true
-  const name = (node as { name?: unknown }).name
+  const name = readDiagnosticProperty(node, "name")
   if (typeof name === "string" && PROVIDER_API_ERROR_NAMES.has(name)) {
     return true
   }
-  const code = (node as { code?: unknown }).code
+  const code = readDiagnosticProperty(node, "code")
   return (
     typeof code === "string"
     && PROVIDER_CONTEXT_OVERFLOW_CODES.has(code.trim().toLowerCase())
@@ -404,9 +414,9 @@ function hasProviderOverflowEvidence(node: object): boolean {
 
 function nodeOverflowTexts(node: object): string[] {
   const texts: string[] = []
-  const message = (node as { message?: unknown }).message
+  const message = readDiagnosticProperty(node, "message")
   if (typeof message === "string" && message.length > 0) texts.push(message)
-  const body = (node as { responseBody?: unknown }).responseBody
+  const body = readDiagnosticProperty(node, "responseBody")
   if (typeof body === "string" && body.length > 0) texts.push(body)
   return texts
 }

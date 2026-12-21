@@ -1,0 +1,75 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  hasModelErrorCode,
+  isModelCancellationError,
+  isModelFundingAuthorityError,
+  isModelProviderError,
+  isTransientModelError,
+  modelProviderErrorStatus,
+  readHttpStatus,
+} from "../src/utils/model-errors.vibe"
+
+function withThrowingGetter<T extends object>(value: T, property: string): T {
+  Object.defineProperty(value, property, {
+    configurable: true,
+    get() {
+      throw new Error("getter exploded")
+    },
+  })
+  return value
+}
+
+describe("model-errors classification past throwing getters", () => {
+  it("classifies a transient error whose cause getter throws", () => {
+    const error = withThrowingGetter(
+      new Error("HTTP 503 Service Unavailable"),
+      "cause",
+    )
+    assert.isTrue(isTransientModelError(error))
+  })
+
+  it("reads the status past a throwing statusCode getter", () => {
+    const node = withThrowingGetter({ status: 429 }, "statusCode")
+    assert.strictEqual(readHttpStatus(node), 429)
+    assert.strictEqual(modelProviderErrorStatus(node), 429)
+  })
+
+  it("finds a network code in the cause past a throwing code getter", () => {
+    const inner = Object.assign(new Error("reset"), { code: "ECONNRESET" })
+    const outer = withThrowingGetter(
+      Object.assign(new Error("wrap"), { cause: inner }),
+      "code",
+    )
+    assert.isTrue(isModelProviderError(outer))
+    assert.isTrue(hasModelErrorCode(outer, new Set(["ECONNRESET"])))
+  })
+
+  it("finds a cancellation in the cause past a throwing name getter", () => {
+    const inner = Object.assign(new Error("aborted"), { name: "AbortError" })
+    const outer = withThrowingGetter(
+      Object.assign(new Error("wrap"), { cause: inner }),
+      "name",
+    )
+    assert.isTrue(isModelCancellationError(outer))
+  })
+
+  it("finds the funding code in the cause past a throwing lastError getter", () => {
+    const inner = Object.assign(new Error("funding"), {
+      code: "MODEL_FUNDING_AUTHORITY_FAILED",
+    })
+    const outer = withThrowingGetter(
+      Object.assign(new Error("wrap"), { cause: inner }),
+      "lastError",
+    )
+    assert.isTrue(isModelFundingAuthorityError(outer))
+    assert.isFalse(isTransientModelError(outer))
+  })
+
+  it("returns a plain negative instead of throwing on a lone throwing code getter", () => {
+    const error = withThrowingGetter(new Error("plain"), "code")
+    assert.isFalse(hasModelErrorCode(error, new Set(["ECONNRESET"])))
+    assert.isFalse(isModelProviderError(error))
+    assert.isUndefined(modelProviderErrorStatus(error))
+  })
+})
