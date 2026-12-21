@@ -156,7 +156,21 @@ function hasOnlyKeys(rec: Record<string, unknown>, allowed: readonly string[]): 
 
 /** Structural runtime check for `ShapeNode` descriptors (holds only type tags, never raw secret values). */
 export function isShapeNodeLike(value: unknown): boolean {
+  return isShapeNodeLikeInner(value, new WeakSet<object>());
+}
+
+function isShapeNodeLikeInner(value: unknown, seen: WeakSet<object>): boolean {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  if (seen.has(value)) return false;
+  seen.add(value);
+  try {
+    return isShapeNodeFields(value, seen);
+  } finally {
+    seen.delete(value);
+  }
+}
+
+function isShapeNodeFields(value: object, seen: WeakSet<object>): boolean {
   const rec = value as Record<string, unknown>;
   const kind = rec.kind;
   if (typeof kind !== "string") return false;
@@ -179,19 +193,19 @@ export function isShapeNodeLike(value: unknown): boolean {
     case "array":
       return (
         hasOnlyKeys(rec, ["kind", "item", "empty"]) &&
-        isShapeNodeLike(rec.item) &&
+        isShapeNodeLikeInner(rec.item, seen) &&
         (rec.empty === undefined || typeof rec.empty === "boolean")
       );
     case "object": {
       if (!hasOnlyKeys(rec, ["kind", "fields"])) return false;
       if (typeof rec.fields !== "object" || rec.fields === null || Array.isArray(rec.fields)) return false;
-      return Object.values(rec.fields as Record<string, unknown>).every((v) => isShapeNodeLike(v));
+      return Object.values(rec.fields as Record<string, unknown>).every((v) => isShapeNodeLikeInner(v, seen));
     }
     case "union":
       return (
         hasOnlyKeys(rec, ["kind", "variants"]) &&
         Array.isArray(rec.variants) &&
-        rec.variants.every((v) => isShapeNodeLike(v))
+        rec.variants.every((v) => isShapeNodeLikeInner(v, seen))
       );
     default:
       return false;
@@ -472,6 +486,14 @@ function redactHeadersObject(
   return out;
 }
 
+function cloneShapeValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(cloneShapeValue);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, cloneShapeValue(v)]));
+  }
+  return value;
+}
+
 function redactValueInner(
   value: unknown,
   seen: WeakSet<object>,
@@ -494,6 +516,15 @@ function redactValueInner(
         return REDACTED;
       }
       return value.map((item) => redactValueInner(item, seen, inheritedSecretKey, currentKey));
+    }
+
+    if (inheritedSecretKey === undefined && isShapeNodeLike(value)) return cloneShapeValue(value);
+    if (inheritedSecretKey === undefined && isResponseShapeLike(value)) {
+      const rec = value as Record<string, unknown>;
+      return Object.fromEntries(Object.entries(rec).map(([key, entry]) => [
+        key,
+        key === "body" ? cloneShapeValue(entry) : key === "contentType" && typeof entry === "string" ? redactStringSecrets(entry) : entry,
+      ]));
     }
 
     const out: Record<string, unknown> = {};
