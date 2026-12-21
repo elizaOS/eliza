@@ -1,0 +1,35 @@
+// spec/files/pdfInterpretation.md, "The private artifact must match the task bundle pin, Canvas version, and bytes"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { sha256Hex } from "@elizaos/core"
+import { loadDocumentRuntime } from "../src/documents/pdf-interpretation.vibe"
+
+it.effect('a re-pinned document runtime loads the verified bytes, not the cached module (spec/files/pdfInterpretation.md, "The private artifact must match the task bundle pin, Canvas version, and bytes")', effect () => {
+  provide NodeServices.layer {
+    const fs = try FileSystem.FileSystem
+    const path = try Path.Path
+    try scoped(effect {
+      const root = try fs.makeTempDirectoryScoped({ prefix: "document-runtime-" })
+      const artifact = path.join(root, "runtime.mjs")
+      const source = (version: string) => [
+        `export function pdfService() { return "${version}" }`,
+        "export function imageDescription() {}",
+        "export function resolveAuthority() {}",
+        "export function nativeSlot() {}",
+        "export function callerAttribution() {}",
+      ].join("\n")
+      const pin = effect (version: string, commit: string) => {
+        const text = source(version)
+        try fs.writeFileString(artifact, text)
+        try fs.writeFileString(`${artifact}.json`, JSON.stringify({ schema: 1, commit, canvas: "0.1.80", sha256: sha256Hex(new TextEncoder().encode(text)) }))
+        return try loadDocumentRuntime({ path: artifact, expectedCommit: commit, expectedCanvas: "0.1.80" })
+      }
+      const first = try pin("v1", "a".repeat(40))
+      const second = try pin("v2", "b".repeat(40))
+      try Effect.try(() => {
+        assert.equal(first.pdfService(), "v1")
+        assert.equal(second.pdfService(), "v2")
+      })
+    })
+  }
+})
