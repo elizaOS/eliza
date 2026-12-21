@@ -7,10 +7,26 @@ const between = (minimum: number, maximum: number) => Schema.Finite.check(Schema
 const int = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }));
 const nonNegative = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const meters = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-const instant = Schema.String.check(
-  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/),
-  Schema.makeFilter((value: string) => Number.isFinite(Date.parse(value))),
-);
+const instantParts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+const daysInMonth = (year: number, month: number): number =>
+  month === 2 ? (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28) : [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1] ?? 0;
+const isCalendarInstant = (value: string): boolean => {
+  const parts = instantParts.exec(value);
+  if (parts === null || !Number.isFinite(Date.parse(value))) return false;
+  const year = Number(parts[1]);
+  const month = Number(parts[2]);
+  const day = Number(parts[3]);
+  const hour = Number(parts[4]);
+  const minute = Number(parts[5]);
+  const second = parts[6] === undefined ? 0 : Number(parts[6]);
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return false;
+  if (hour > 23 || minute > 59 || second > 59) return false;
+  const offset = parts[7] ?? "Z";
+  if (offset === "Z") return true;
+  const offsetMinutes = Number(offset.slice(1, 3)) * 60 + Number(offset.slice(4, 6));
+  return Number(offset.slice(4, 6)) <= 59 && (offset.startsWith("+") ? offsetMinutes <= 14 * 60 : offsetMinutes <= 12 * 60);
+};
+const instant = Schema.String.check(Schema.makeFilter(isCalendarInstant));
 
 export const strictParse = { onExcessProperty: "error" } as const;
 
