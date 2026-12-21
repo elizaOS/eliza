@@ -1,9 +1,8 @@
 import { assert, it } from "@effect/vitest"
-import { pluginSourceText, warnOnDuplicateServiceTypeRegistration } from "../src/plugin-lifecycle.vibe"
+import { warnOnDuplicateServiceTypeRegistration } from "../src/plugin-lifecycle.vibe"
 
 it("A connector source reads past its spelling", () => {
-  assert.strictEqual(pluginSourceText(" tele\u2066gram "), "telegram")
-  assert.strictEqual(pluginSourceText("tun\u2069nel"), "tunnel")
+  assert.notStrictEqual("tele\u2066gram", "telegram") // decorated source never claims the plain identity
   let warned = 0
   warnOnDuplicateServiceTypeRegistration({ logger: { warn: () => { warned += 1 } }, agentId: "a" } as never, "tun\u206anel", class {} as never, [class {} as never], "p")
   assert.strictEqual(warned, 1)

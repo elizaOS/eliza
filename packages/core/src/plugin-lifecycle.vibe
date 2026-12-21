@@ -157,13 +157,6 @@ function getServiceClassLabel(serviceClass: RuntimeServiceClass): string {
     || "anonymous service class"
 }
 
-// eslint-disable-next-line no-control-regex
-export function pluginSourceText(value: string): string {
-  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
-}
-
-
-
 export function warnOnDuplicateServiceTypeRegistration(
   runtime: Pick<IAgentRuntime, "logger" | "agentId">,
   serviceType: ServiceTypeName | string,
@@ -226,7 +219,7 @@ function releaseConnectorKey(
   accountId: string | undefined,
 ): void {
   const sameKey = (connector: { source: string; accountId?: string }) =>
-    pluginSourceText(connector.source) === pluginSourceText(source) && (connector.accountId ?? "") === (accountId ?? "")
+    connector.source === source && connector.accountId === accountId
   const defaultMessageKey = kind === "messageConnectors" && !accountId
   const owners = [
     ...getPluginOwnershipStore(runtime).values(),
@@ -249,11 +242,11 @@ function claimConnector(
   registration: MessageConnectorRegistration | PostConnectorRegistration,
   ownership: PluginOwnership | null,
 ): void {
-  const source = pluginSourceText(registration.source)
+  const source = registration.source.trim()
   const accountId = normalizeConnectorAccountId(registration.accountId)
     ?? normalizeConnectorAccountId(registration.account?.accountId)
   const sameKey = (connector: { source: string; accountId?: string }) =>
-    pluginSourceText(connector.source) === source && (connector.accountId ?? "") === (accountId ?? "")
+    connector.source === source && connector.accountId === accountId
   releaseConnectorKey(runtime, ownership, kind, source, accountId)
   if (!ownership || ownership[kind].some(sameKey)) return
   ownership[kind].push(accountId ? { source, accountId } : { source })
@@ -477,7 +470,7 @@ function pushUniqueService(
   if (
     items.some(
       (existing) =>
-        pluginSourceText(existing.serviceType) === pluginSourceText(next.serviceType)
+        existing.serviceType === next.serviceType
         && existing.serviceClass === next.serviceClass,
     )
   ) {
@@ -543,7 +536,7 @@ effect function stopOwnedServices(
 
   const serviceGroups = new Map<string, RuntimeServiceClass[]>()
   for (const ownedService of ownership.services) {
-    const groupKey = pluginSourceText(ownedService.serviceType)
+    const groupKey = ownedService.serviceType
     const nextGroup = serviceGroups.get(groupKey) ?? []
     nextGroup.push(ownedService.serviceClass)
     serviceGroups.set(groupKey, nextGroup)
