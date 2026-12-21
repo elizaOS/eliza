@@ -182,8 +182,13 @@ export function isEmail(input: string): boolean {
 export function isValidIMessageTarget(target: string): boolean {
   const trimmed = target.trim()
   if (!trimmed || hasC0Control(trimmed)) return false
-  if (trimmed.startsWith("chat_id:")) {
+  const lower = trimmed.toLowerCase()
+  if (lower.startsWith("chat_id:")) {
     return trimmed.slice("chat_id:".length).trim().length > 0
+  }
+  if (lower.startsWith("imessage:")) {
+    const rest = trimmed.slice("imessage:".length).trim()
+    return rest !== "" && isValidIMessageTarget(rest)
   }
   return isPhoneNumber(trimmed) || isEmail(trimmed)
 }
@@ -191,10 +196,14 @@ export function isValidIMessageTarget(target: string): boolean {
 export function normalizeIMessageTarget(target: string): string | null {
   const trimmed = target.trim()
   if (!trimmed || hasC0Control(trimmed)) return null
-  if (trimmed.startsWith("chat_id:")) return trimmed
-  if (trimmed.toLowerCase().startsWith("imessage:")) {
-    const rest = trimmed.slice(9).trim()
-    return rest || null
+  const lower = trimmed.toLowerCase()
+  if (lower.startsWith("chat_id:")) {
+    const id = trimmed.slice("chat_id:".length).trim()
+    return id === "" ? null : `chat_id:${id}`
+  }
+  if (lower.startsWith("imessage:")) {
+    const rest = trimmed.slice("imessage:".length).trim()
+    return rest === "" ? null : normalizeIMessageTarget(rest)
   }
   return trimmed
 }
@@ -222,7 +231,7 @@ export function normalizeIMessageConnectorHandle(value: string): string {
     .trim()
     .replace(/^(?:messages?|sms|text):/i, "")
     .trim()
-  const normalizedTarget = normalizeIMessageTarget(stripped) ?? stripped
+  const normalizedTarget = normalizeIMessageTarget(stripped)
   if (!normalizedTarget || hasC0Control(normalizedTarget)) return ""
   if (normalizedTarget.startsWith("chat_id:")) return normalizedTarget
   if (/^(?:imessage|sms|rcs);/i.test(normalizedTarget)) {
