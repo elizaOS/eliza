@@ -309,6 +309,35 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       assert.deepStrictEqual(detail?.chunks.map((chunk) => chunk.text), firstChunks.map((chunk) => chunk.text))
     })
   })
+
+  it.effect("Attributes a search hit to the readable document holding the chunk, not the docId stored inside the chunk (spec/knowledge/index.md, \"Access follows the document owner, the resolved sharing audience, and the document's removal state\")", () => effect {
+    const { knowledgeService } = knowledgeRuntime()
+    try knowledgeService.ingestDocumentEffect({
+      docId: "doc-private-other",
+      ownerId: "owner-2",
+      title: "Private Other",
+      content: "Unrelated private notes.",
+      scope: "OwnerDocument",
+    })
+    try knowledgeService.ingestDocumentEffect({
+      docId: "doc-holder",
+      ownerId: "owner-1",
+      title: "Holder",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+      autoIndex: false,
+    })
+    try knowledgeService.completeDocumentIndexEffect(
+      "doc-holder",
+      chunkText("doc-private-other", "Architecture notes about distributed consensus."),
+    )
+    const hits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus")
+    try Effect.try(() => {
+      assert.strictEqual(hits.length, 1)
+      assert.strictEqual(hits[0]?.doc.docId, "doc-holder")
+      assert.strictEqual(hits[0]?.chunk.docId, "doc-holder")
+    })
+  })
 })
 
 describe("Knowledge agent action, context provider, and HTTP routes (spec/knowledge/index.md, \"Story: Expose knowledge search, management, and context through the agent runtime\"; spec/knowledge/index.md, \"Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT\")", () => {
