@@ -37,7 +37,9 @@ export type ReadingNeeds = Surface | Reader.Machine | PageReading | BrowserReadi
 const proposed = "Summarize this excerpt."
 
 // spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
-export const truncateCodePoints = (value: string, limit: number): string => Array.from(value).slice(0, limit).join("")
+export const boundedTruncateLimit = (limit: number): number => Number.isFinite(limit) ? limit : Number.POSITIVE_INFINITY
+
+export const truncateCodePoints = (value: string, limit: number): string => Array.from(value).slice(0, boundedTruncateLimit(limit)).join("")
 
 export const readingLabelOf = (title: string | undefined, fallback: string): string => {
   if (title === undefined || title === "") return fallback

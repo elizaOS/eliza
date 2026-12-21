@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTruncateLimit } from "../src/screen/reading.vibe"
+
+it("NaN truncate limit keeps the whole text", () => {
+  assert.strictEqual(boundedTruncateLimit(Number.NaN), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedTruncateLimit(Number.NEGATIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedTruncateLimit(120), 120)
+})
