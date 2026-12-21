@@ -63,7 +63,7 @@ export function buildDeepLink(args: {
   if (source === "telegram") {
     const username = [str(room.username), str(world.username)]
       .map((candidate) => candidate?.trim().replace(/^@+/, ""))
-      .find((candidate) => candidate !== undefined && /^[A-Za-z0-9_]+$/.test(candidate))
+      .find((candidate) => candidate !== undefined && /^[A-Za-z0-9_]{5,32}$/.test(candidate))
     if (username) {
       return args.messageId ? `https://t.me/${encodeURIComponent(username)}/${encodeURIComponent(args.messageId)}` : `https://t.me/${encodeURIComponent(username)}`
     }
@@ -91,8 +91,9 @@ export function buildDeepLink(args: {
     const jidPhone = jid?.includes("@") ? jid.slice(0, jid.indexOf("@")) : jid
     const raw = str(room.phoneNumber) ?? jidPhone
     if (!raw) return null
+    if (!/^\+?[0-9][0-9\s().-]*$/.test(raw.trim())) return null
     const digits = raw.replace(/\D/g, "")
-    return digits.length > 0 ? `https://wa.me/${digits}` : null
+    return digits.length >= 7 && digits.length <= 15 ? `https://wa.me/${digits}` : null
   }
 
   if (source === "slack") {
