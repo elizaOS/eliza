@@ -109,10 +109,10 @@ effect function optionalNonNegativeInteger(
 ): (number | undefined)!ElizaError {
   const value = record[field]
   if (value === undefined) return undefined
-  if (!Number.isInteger(value) || (value as number) < 0) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
     throw invalidSemanticStage(field, value)
   }
-  return value as number
+  return value
 }
 
 function isJsonValue(
@@ -145,7 +145,8 @@ function isJsonValue(
     pending.push({ leave: current })
     if (Array.isArray(current)) {
       for (let index = current.length - 1; index >= 0; index--) {
-        if (index in current) pending.push({ value: current[index] })
+        if (!(index in current)) return false
+        pending.push({ value: current[index] })
       }
       continue
     }
@@ -189,7 +190,7 @@ effect function recordedStageToSemanticStage(
     kind: stage.kind,
     ...(stage.iteration !== undefined ? { iteration: stage.iteration } : {}),
     ...(stage.retryIdx !== undefined ? { retryIdx: stage.retryIdx } : {}),
-    ...(stage.parentStageId ? { parentStageId: stage.parentStageId } : {}),
+    ...(stage.parentStageId !== undefined ? { parentStageId: stage.parentStageId } : {}),
     startedAt: stage.startedAt,
     endedAt: stage.endedAt,
     latencyMs: stage.latencyMs,
@@ -203,6 +204,7 @@ effect function recordedStagesToSemanticStages(
 ): TrajectorySemanticStageRecord[]!ElizaError {
   const converted = try mapPresent(stages, recordedStageToSemanticStage)
   try assertUniqueStageIds(converted)
+  try assertAcyclicParentStages(converted)
   return converted
 }
 export const recordedStagesToSemanticStagesOrThrow = thrown(recordedStagesToSemanticStages)
@@ -216,6 +218,32 @@ effect function assertUniqueStageIds(
       throw invalidSemanticStage("stageId.duplicate", stage.stageId)
     }
     stageIds.add(stage.stageId)
+  }
+}
+
+effect function assertAcyclicParentStages(
+  stages: readonly TrajectorySemanticStageRecord[],
+): void!ElizaError {
+  const parentById = new Map<string, string>()
+  for (const stage of stages) {
+    if (stage.parentStageId !== undefined) {
+      parentById.set(stage.stageId, stage.parentStageId)
+    }
+  }
+  const visited = new Set<string>()
+  for (const startId of parentById.keys()) {
+    if (visited.has(startId)) continue
+    const trail = new Set<string>()
+    let cursor: string | undefined = startId
+    while (cursor !== undefined) {
+      if (trail.has(cursor)) {
+        throw invalidSemanticStage("parentStageId.cycle", cursor)
+      }
+      if (visited.has(cursor)) break
+      trail.add(cursor)
+      cursor = parentById.get(cursor)
+    }
+    for (const id of trail) visited.add(id)
   }
 }
 
@@ -292,12 +320,13 @@ effect function parseTrajectorySemanticStages(
   const stageIds = new Set<string>()
   const parsed: TrajectorySemanticStageRecord[] = new Array(value.length)
   for (let index = 0; index < parsed.length; index++) {
-    if (!(index in value)) continue
+    if (!(index in value)) throw invalidSemanticStage("semanticStages")
     const stage = try parseTrajectorySemanticStageWithState(value[index], validationState)
     if (stageIds.has(stage.stageId)) throw invalidSemanticStage("stageId.duplicate", stage.stageId)
     stageIds.add(stage.stageId)
     parsed[index] = stage
   }
+  try assertAcyclicParentStages(parsed)
   return parsed
 }
 export const parseTrajectorySemanticStagesOrThrow = thrown(parseTrajectorySemanticStages)

@@ -1,0 +1,95 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  parseTrajectorySemanticStageOrThrow,
+  parseTrajectorySemanticStagesOrThrow,
+  recordedStageToSemanticStageOrThrow,
+  TRAJECTORY_SEMANTIC_STAGE_SCHEMA_VERSION,
+} from "../src/services/trajectory-semantic-stage.vibe"
+import type { RecordedStage } from "../src/runtime/trajectory-recorder.vibe"
+
+function validStage(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schemaVersion: TRAJECTORY_SEMANTIC_STAGE_SCHEMA_VERSION,
+    stageId: "stage-1",
+    kind: "tool",
+    startedAt: 100,
+    endedAt: 150,
+    latencyMs: 50,
+    payload: { tool: { name: "search" } },
+    ...overrides,
+  }
+}
+
+describe("trajectory-semantic-stage hardening", () => {
+  it.effect("rejects sparse array holes in parseTrajectorySemanticStages and payload arrays", () =>
+    effect {
+      const sparseStages = new Array(2)
+      sparseStages[0] = validStage({ stageId: "s-0" })
+      const stagesExit = try Effect.exit(
+        Effect.try(() => parseTrajectorySemanticStagesOrThrow(sparseStages)),
+      )
+      expect(Exit.isFailure(stagesExit)).toBe(true)
+
+      const sparsePayloadArr = new Array(2)
+      sparsePayloadArr[0] = "ok"
+      const payloadExit = try Effect.exit(
+        Effect.try(() =>
+          parseTrajectorySemanticStageOrThrow(
+            validStage({ payload: { tool: { items: sparsePayloadArr } } }),
+          ),
+        ),
+      )
+      expect(Exit.isFailure(payloadExit)).toBe(true)
+    })
+
+  it.effect("rejects blank parentStageId instead of silently dropping it in recordedStageToSemanticStage", () =>
+    effect {
+      const blankParentExit = try Effect.exit(
+        Effect.try(() =>
+          recordedStageToSemanticStageOrThrow({
+            stageId: "stage-blank-parent",
+            kind: "tool",
+            parentStageId: "",
+            startedAt: 100,
+            endedAt: 120,
+            latencyMs: 20,
+          } as unknown as RecordedStage),
+        ),
+      )
+      expect(Exit.isFailure(blankParentExit)).toBe(true)
+    })
+
+  it.effect("rejects multi-node parentStageId cycles in parseTrajectorySemanticStages", () =>
+    effect {
+      const cycleExit = try Effect.exit(
+        Effect.try(() =>
+          parseTrajectorySemanticStagesOrThrow([
+            validStage({ stageId: "a", parentStageId: "b" }),
+            validStage({ stageId: "b", parentStageId: "a" }),
+          ]),
+        ),
+      )
+      expect(Exit.isFailure(cycleExit)).toBe(true)
+    })
+
+  it.effect("rejects unsafe integers for iteration and retryIdx", () =>
+    effect {
+      const iterExit = try Effect.exit(
+        Effect.try(() =>
+          parseTrajectorySemanticStageOrThrow(
+            validStage({ iteration: Number.MAX_SAFE_INTEGER + 2 }),
+          ),
+        ),
+      )
+      expect(Exit.isFailure(iterExit)).toBe(true)
+
+      const retryExit = try Effect.exit(
+        Effect.try(() =>
+          parseTrajectorySemanticStageOrThrow(
+            validStage({ retryIdx: Number.MAX_SAFE_INTEGER + 2 }),
+          ),
+        ),
+      )
+      expect(Exit.isFailure(retryExit)).toBe(true)
+    })
+})
