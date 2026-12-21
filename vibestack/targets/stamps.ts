@@ -74,8 +74,14 @@ const INHERITED_PYTEST_FILES = [...PYTEST_CONFIG_FILES, "conftest.py"];
 
 export function inheritedPytestFiles(root: string, ownerDir: string): string[] {
   const project = path.resolve(root);
+  const owner = path.resolve(ownerDir);
+  // An owner outside the project inherits nothing from it: walking up from
+  // there never reaches `project`, so it would collect pytest files from
+  // every ancestor up to the filesystem root instead.
+  const rel = path.relative(project, owner);
+  if (rel.startsWith(`..${path.sep}`) || rel === ".." || path.isAbsolute(rel)) return [];
   const inherited: string[] = [];
-  for (let current = path.resolve(ownerDir); current !== project && current !== path.dirname(current);) {
+  for (let current = owner; current !== project && current !== path.dirname(current);) {
     current = path.dirname(current);
     for (const name of INHERITED_PYTEST_FILES) {
       const file = path.join(current, name);
