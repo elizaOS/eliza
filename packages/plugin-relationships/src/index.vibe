@@ -404,13 +404,23 @@ export function graphProviderDataValue(value: string): string {
 }
 
 export function graphProviderDataEdges(edges: readonly GraphEdge[]): GraphEdge[] {
-  return edges.map((edge) => ({
-    ...edge,
-    edgeSpace: graphProviderDataValue(edge.edgeSpace),
-    fromId: graphProviderDataValue(edge.fromId),
-    toId: graphProviderDataValue(edge.toId),
-    relation: graphProviderDataValue(edge.relation),
-  }))
+  return edges
+    .map((edge) => ({
+      ...edge,
+      edgeSpace: graphProviderDataValue(edge.edgeSpace),
+      fromId: graphProviderDataValue(edge.fromId),
+      toId: graphProviderDataValue(edge.toId),
+      relation: graphProviderDataValue(edge.relation),
+    }))
+    // An edge whose cleaned space, endpoint, or relation names nobody is
+    // not provider data: dropping it keeps a blank-only endpoint out of
+    // the text, the count, and data.relationships alike.
+    .filter((edge) =>
+      graphProviderDataId(edge.edgeSpace) !== undefined &&
+      graphProviderDataId(edge.fromId) !== undefined &&
+      graphProviderDataId(edge.toId) !== undefined &&
+      edge.relation !== "",
+    )
 }
 
 export const relationshipsContextProvider = defineProvider(relationshipsContextProviderInstance, {

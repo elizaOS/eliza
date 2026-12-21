@@ -1,6 +1,7 @@
 // spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
 import { assert, it } from "@effect/vitest"
-import { graphProviderDataId, graphProviderDataText, graphProviderDataValue, graphProviderDataEdges } from "../src/index.vibe"
+import type { IAgentRuntime, Memory, UUID } from "@elizaos/core"
+import { graphProviderDataId, graphProviderDataText, graphProviderDataValue, graphProviderDataEdges, relationshipsContextProvider, RelationshipsService } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(graphProviderDataText("\u200b"), undefined)
@@ -47,4 +48,33 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphProviderDataText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(graphProviderDataText("\u180B"), undefined)
   assert.strictEqual(graphProviderDataText("\u034F"), undefined)
+})
+
+it("blank-only endpoints drop the edge instead of reporting a phantom relationship", () => {
+  const edges = graphProviderDataEdges([
+    { edgeSpace: "tenant-1", fromId: "ana-1", toId: "bo-1", relation: "knows" },
+    { edgeSpace: "tenant-1", fromId: "\u200b", toId: "bo-1", relation: "knows" },
+    { edgeSpace: "tenant-1", fromId: "ana-1", toId: "\u2800", relation: "knows" },
+    { edgeSpace: "\u200b", fromId: "ana-1", toId: "bo-1", relation: "knows" },
+    { edgeSpace: "tenant-1", fromId: "ana-1", toId: "bo-1", relation: "\u200b" },
+  ] as never)
+  assert.deepStrictEqual(edges, [{ edgeSpace: "tenant-1", fromId: "ana-1", toId: "bo-1", relation: "knows" }])
+})
+
+it("provider text and data carry only the cleaned, named edges", async () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    agentId: "00000000-0000-0000-0000-000000000301" as UUID,
+    getSetting: (key: string) => (key === "ELIZA_TENANT_ID" ? "tenant-1" : null),
+  }) as IAgentRuntime
+  const service = new RelationshipsService(runtime)
+  service.listRelationships = async () => [
+    { edgeSpace: "\u200btenant-1", fromId: "ana-1\u2800", toId: "\u200bbo-1", relation: "\u200bknows\u200b" },
+    { edgeSpace: "tenant-1", fromId: "\u200b", toId: "bo-1", relation: "knows" },
+  ] as never
+  const msg: Memory = { entityId: "00000000-0000-0000-0000-000000000303" as UUID, roomId: "00000000-0000-0000-0000-000000000302" as UUID, content: { text: "context" } }
+  const context = await relationshipsContextProvider.get(runtime, msg, { values: {}, data: {}, text: "" })
+  assert.strictEqual(context.text, "# Relationships\n- ana-1 -[knows]-> bo-1")
+  const data = context.data as { count?: number; relationships?: unknown }
+  assert.strictEqual(data.count, 1)
+  assert.deepStrictEqual(data.relationships, [{ edgeSpace: "tenant-1", fromId: "ana-1", toId: "bo-1", relation: "knows" }])
 })
