@@ -405,6 +405,19 @@ describe("Personal Shared cutover reminder containment in Workerd", () => {
                 ? await store.merge(body.agentId, body.channelId, body.messages)
                 : await store.load(body.agentId, body.channelId));
             }
+            if (new URL(request.url).pathname === "/__test/network-alarm") {
+              await request.json();
+              const storage = this.testState.storage;
+              const existing = await storage.get("alarm-deadlines") ?? {};
+              await storage.put("alarm-deadlines", {
+                ...existing, networkDeliveryRetryAt: 1, networkDeliveryAckRetryAt: 1,
+              });
+              await super.alarm();
+              return Response.json({
+                active: !!(await storage.get("network-delivery-active")),
+                acks: (await storage.get("network-delivery-ack-pending") ?? []).length,
+              });
+            }
             if (new URL(request.url).pathname === "/__test/legacy-intents") {
               await request.json();
               // Rewrite delivery intents as stored before dispatchedAt existed.
@@ -2226,13 +2239,15 @@ describe("Personal Shared cutover reminder containment in Workerd", () => {
         },
       },
     };
-    async function submit(value = payload, jwt = gatewayJWT, signed = true) {
+    async function submit<
+      T extends { networkHandled: { request: { messageId: string } } },
+    >(value: T | typeof payload = payload, jwt = gatewayJWT, signed = true) {
       const body = JSON.stringify(value);
       const proof = signed
         ? await svcSign("continuity-fixture-service-secret-0123456789", {
             method: "POST",
             path,
-            id: request.messageId,
+            id: value.networkHandled.request.messageId,
             body,
           })
         : {};
@@ -2309,6 +2324,125 @@ describe("Personal Shared cutover reminder containment in Workerd", () => {
         }),
       ]),
     );
+    // A verified direct profile read carries its own bubble through the same
+    // account owner. Earlier SMS and compliance deliveries stay unthreaded.
+    expect(gatewayRequests.at(-1)?.networkReplyTo).toBeUndefined();
+    const profile = {
+      ...request,
+      messageId: "owned-profile-8u1b4n7",
+      transport: "imessage",
+      to: payload.connectorAccountId,
+      text: "SHOW MY NETWORK PROFILE",
+    };
+    const question = {
+      ...payload,
+      message: profile.text,
+      messageId: `blooio:eliza-app:${profile.messageId}`,
+      transport: profile.transport,
+      networkHandled: {
+        request: profile,
+        response: {
+          ...payload.networkHandled.response,
+          replyKind: "reply",
+          reason: "profile_read",
+          replies: ["A verified response."],
+          replyIds: ["profile-response"],
+        },
+      },
+    };
+    const answered = await submit(question);
+    expect(answered.status, await answered.clone().text()).toBe(200);
+    expect((await submit(question)).status).toBe(200);
+    expect(gatewayRequests).toHaveLength(sends + 2);
+    expect(gatewayRequests.at(-1)).toMatchObject({
+      networkReplyTo: profile.messageId,
+      phoneNumber: request.from,
+      connectorAccountId: payload.connectorAccountId,
+    });
+    const quietRequest = {
+      ...profile,
+      messageId: "owned-silent",
+      text: "Any matches?",
+    };
+    const quiet = {
+      ...question,
+      message: quietRequest.text,
+      messageId: `blooio:eliza-app:${quietRequest.messageId}`,
+      networkHandled: {
+        request: quietRequest,
+        response: {
+          ...question.networkHandled.response,
+          reason: "join_asked",
+          replies: [],
+          replyIds: [],
+        },
+      },
+    };
+    for (let i = 0; i < 2; i++) {
+      const silent = await submit(quiet);
+      expect(silent.status, await silent.clone().text()).toBe(200);
+      expect(await silent.json()).toMatchObject({
+        data: {
+          delivery: {
+            providerMessageIds: [],
+            history: false,
+          },
+        },
+      });
+    }
+    expect(gatewayRequests).toHaveLength(sends + 2);
+    expect(serviceAcknowledgements.at(-1)).toMatchObject({
+      messageId: quietRequest.messageId,
+      replyIds: [],
+      providerMessageIds: [],
+      historyRecorded: false,
+    });
+    // An ambiguous provider result may be reconciled by this room only.
+    // A second HTTP request with no admission must never become a recovery.
+    const lostId = "owned-lost-receipt";
+    const lost = {
+      ...question,
+      messageId: `blooio:eliza-app:${lostId}`,
+      networkHandled: {
+        request: { ...profile, messageId: lostId },
+        response: {
+          ...question.networkHandled.response,
+          replyIds: ["lost-reply"],
+        },
+      },
+    };
+    const paths: Array<{ path: string; abandonUnclaimed: boolean }> = [];
+    const runAlarm = async () =>
+      (await post(`${agentId}:${agentId}`, "/__test/network-alarm", {})).json();
+    gatewayDown = paths;
+    try {
+      expect((await submit(lost)).status).toBe(202);
+      expect((await submit(lost, gatewayJWT, false)).status).toBe(403);
+      expect(await runAlarm()).toMatchObject({ active: true });
+      expect(paths.map((p) => p.path)).toEqual([
+        "/internal/deliver",
+        "/internal/deliver/receipt",
+      ]);
+    } finally {
+      gatewayDown = null;
+    }
+    const beforeAck = serviceAcknowledgements.length;
+    serviceReplyMode = "redirect";
+    try {
+      expect(await runAlarm()).toMatchObject({ active: false, acks: 1 });
+    } finally {
+      serviceReplyMode = "accepted";
+    }
+    const afterRead = gatewayRequests.length;
+    expect(await runAlarm()).toMatchObject({ active: false, acks: 0 });
+    expect(serviceAcknowledgements.length).toBeGreaterThan(beforeAck);
+    expect(serviceAcknowledgements.at(-1)).toMatchObject({
+      messageId: lostId,
+      historyRecorded: true,
+    });
+    expect(gatewayRequests).toHaveLength(afterRead);
+    expect((await submit(lost)).status).toBe(200);
+    expect(gatewayRequests).toHaveLength(afterRead);
     expect(modelRequests).toEqual([]);
   }, 120_000);
   test("a legacy dispatching intent without dispatchedAt keeps the claim grace window", async () => {

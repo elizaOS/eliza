@@ -8,6 +8,12 @@ export const IMESSAGE_CLASSIC_REACTIONS = [
   "question",
 ] as const;
 
+/** Shared UI hint. Identity, transport and sender approval belong to the host. */
+export function isImessageQuestion(text: string): boolean {
+  const body = text.trim();
+  return /[?？]$/u.test(body) || /^show my network profile[.!]?$/iu.test(body);
+}
+
 // Unicode's complete RGI sequences include flags, modifiers, ZWJ and keycaps.
 // Also admit a standalone text-default emoji (e.g. ❤), but not components/digits.
 // Keep the runtime's Unicode v semantics without requiring every transitive

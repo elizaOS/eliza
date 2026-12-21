@@ -109,6 +109,11 @@ test("HANDLED signed envelope binds original sender text and collected outputs w
   const envelope = await signed({ ...ingress, networkHandled: handled });
   const result = await verifyNetworkHandledEnvelope(envelope, bindings);
   expect(result?.handled.response.replyIds).toEqual(["reply-1"]);
+  const crossed = await signed({
+    ...ingress,
+    networkHandled: { ...handled, request: { ...handled.request, to: "+15555550199" } },
+  });
+  expect(await verifyNetworkHandledEnvelope(crossed, bindings)).toBeUndefined();
   expect(isVerifiedNetworkAdmission(result)).toBe(false);
   expect(
     await verifyNetworkHandledEnvelope(

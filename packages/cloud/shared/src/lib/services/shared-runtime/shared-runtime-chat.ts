@@ -82,11 +82,12 @@ import {
   admitOrganizationInference,
   InferenceAdmissionUnavailableError,
 } from "../organization-inference-admission";
-import { hydrationSettledWithin, SHARED_TURN_HYDRATION_WAIT_MS } from "./bounded-hydration";
+import { hydrationSettledWithin } from "./bounded-hydration";
 import {
   formatNetworkSharedTurnForModel,
   type NetworkSharedTurnObservation,
   networkSharedTurnMatches,
+  unverifiedNetworkReply,
 } from "./network-shared-context";
 import {
   formatPersonalSharedFallbackAccountContext,
@@ -100,6 +101,7 @@ import {
   resolvePersonalSharedSeedanceOptions,
 } from "./personal-shared-seedance";
 import {
+  appendSharedTurn,
   type RunSharedAgentTurnInput,
   type RunSharedAgentTurnResult,
   resolveSharedAgentTurnModel,
@@ -1511,6 +1513,22 @@ export class SharedRuntimeChatService {
     }
 
     const messageIds = turnMessageIds(agent.id, roomId, claimKey);
+    // Keep the normal admission, conversation, and receipt path. An ordinary
+    // personal DM cannot turn recalled profile text into a live product claim.
+    const unverifiedReply =
+      options.funding === "platform" &&
+      messageRole === "user" &&
+      options.channel?.type === ChannelType.DM &&
+      options.channel.source === "blooio" &&
+      !options.transientInput &&
+      !options.trustedAccountState &&
+      !options.trustedNetworkAdmission &&
+      options.trustedNetworkTurn === undefined &&
+      (!options.trustedNetworkContext || "status" in options.trustedNetworkContext) &&
+      isCanonicalPersonalSharedAgent(agent) &&
+      roomId === sharedRuntimeRoomKey(agent.id, agent.id)
+        ? unverifiedNetworkReply(options.trustedUserUtterance ?? text, history)
+        : undefined;
     const memoryStore = options.transientInput ? null : sharedTurnMemoryStore(agent, roomId);
     const [factsContext, recallBlock] = await Promise.all([
       sharedTurnFactsContext(memoryStore, options.trustedAccountState),
@@ -1525,41 +1543,51 @@ export class SharedRuntimeChatService {
     let terminalTiming: SharedRuntimeTimingReceipt | undefined;
     let turn: RunSharedAgentTurnResult;
     try {
-      turn = await runSharedAgentTurn({
-        ownerCapture: options.ownerCapture,
-        abortSignal: options.abortSignal,
-        character,
-        history,
-        message: text,
-        ...(recallContext ? { recallContext } : {}),
-        ...(options.trustedUserUtterance ? { capabilityText: options.trustedUserUtterance } : {}),
-        messageRole,
-        messageIds,
-        ...(claimKey ? { originClientMessageId: claimKey } : {}),
-        onProviderDispatch: billing?.markProviderDispatched,
-        traceId: options.traceId ?? messageIds.assistant,
-        onRuntimeTiming: (receipt) => {
-          terminalTiming = receipt;
-        },
-        ...(memoryStore ? { memory: memoryStore } : {}),
-        execution: sharedElizaRuntimeExecution(
-          agent,
-          roomId,
-          claimKey,
-          params,
-          options.funding,
-          options.executionCtx,
-          options.mobilePushDispatch,
-          options.channel,
-          options.trustedNetworkTurn,
-          options.trustedNetworkAdmission,
-          {
-            messageRole,
-            fallback: options.trustedAccountState !== undefined,
-            transient: options.transientInput === true,
+      options.abortSignal?.throwIfAborted();
+      if (unverifiedReply) {
+        turn = {
+          reply: unverifiedReply,
+          history: appendSharedTurn(history, text, unverifiedReply, messageIds),
+          model: "none",
+          degraded: false,
+        };
+      } else {
+        turn = await runSharedAgentTurn({
+          ownerCapture: options.ownerCapture,
+          abortSignal: options.abortSignal,
+          character,
+          history,
+          message: text,
+          ...(recallContext ? { recallContext } : {}),
+          ...(options.trustedUserUtterance ? { capabilityText: options.trustedUserUtterance } : {}),
+          messageRole,
+          messageIds,
+          ...(claimKey ? { originClientMessageId: claimKey } : {}),
+          onProviderDispatch: billing?.markProviderDispatched,
+          traceId: options.traceId ?? messageIds.assistant,
+          onRuntimeTiming: (receipt) => {
+            terminalTiming = receipt;
           },
-        ),
-      });
+          ...(memoryStore ? { memory: memoryStore } : {}),
+          execution: sharedElizaRuntimeExecution(
+            agent,
+            roomId,
+            claimKey,
+            params,
+            options.funding,
+            options.executionCtx,
+            options.mobilePushDispatch,
+            options.channel,
+            options.trustedNetworkTurn,
+            options.trustedNetworkAdmission,
+            {
+              messageRole,
+              fallback: options.trustedAccountState !== undefined,
+              transient: options.transientInput === true,
+            },
+          ),
+        });
+      }
     } catch (error) {
       recordFailedTurnTraceOffPath(
         options.executionCtx,

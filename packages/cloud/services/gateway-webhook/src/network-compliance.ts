@@ -62,35 +62,50 @@ export function takeoverAppliesTo(
   return allowed.has(sender.trim());
 }
 
-/** Shared takeover is opt-in for one existing project and a non-empty owned sender allowlist. */
-export function networkTakeoverAppliesTo(
+type NetworkEvent = Pick<
+  ChatEvent,
+  "platform" | "senderId" | "chatType" | "membershipChange"
+>;
+
+/** Use the actual routing decision for diagnostics. These labels contain no
+ * sender, message text, connector credentials or configured values. */
+export function networkTakeoverDecision(
   project: string,
-  event: Pick<
-    ChatEvent,
-    "platform" | "senderId" | "chatType" | "membershipChange"
-  >,
+  event: NetworkEvent,
   explicitAgentId?: string,
   env: Record<string, string | undefined> = process.env,
-): boolean {
+) {
+  if (env.NETWORK_TAKEOVER !== "1") return "disabled";
   if (
-    env.NETWORK_TAKEOVER !== "1" ||
     explicitAgentId ||
     event.membershipChange ||
     (event.platform !== "blooio" && event.platform !== "twilio") ||
     event.chatType === "group" ||
     event.chatType === "supergroup"
   )
-    return false;
-  if (isNetworkProject(project)) return takeoverAppliesTo(event.senderId, env);
-  const sharedProject = env.NETWORK_SHARED_PROJECT?.trim();
-  const canonicalProject = env.ELIZA_APP_WEBHOOK_PROJECT?.trim() || "eliza-app";
-  return (
-    !!sharedProject &&
-    sharedProject === canonicalProject &&
-    project === sharedProject &&
-    !!env.NETWORK_TAKEOVER_ALLOWLIST?.trim() &&
-    takeoverAppliesTo(event.senderId, env)
-  );
+    return "outside_scope";
+  if (!isNetworkProject(project)) {
+    const sharedProject = env.NETWORK_SHARED_PROJECT?.trim();
+    const canonicalProject =
+      env.ELIZA_APP_WEBHOOK_PROJECT?.trim() || "eliza-app";
+    if (
+      !sharedProject ||
+      sharedProject !== canonicalProject ||
+      project !== sharedProject
+    )
+      return "project_mismatch";
+    if (!env.NETWORK_TAKEOVER_ALLOWLIST?.trim()) return "empty_allowlist";
+  }
+  return takeoverAppliesTo(event.senderId, env)
+    ? "selected"
+    : "sender_not_selected";
+}
+
+/** Shared takeover is opt-in for one existing project and a non-empty owned sender allowlist. */
+export function networkTakeoverAppliesTo(
+  ...args: Parameters<typeof networkTakeoverDecision>
+): boolean {
+  return networkTakeoverDecision(...args) === "selected";
 }
 
 export const STOP_WORDS = [

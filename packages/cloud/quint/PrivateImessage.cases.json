@@ -1,0 +1,44 @@
+{
+  "sources": [
+    "packages/cloud/services/gateway-webhook/src/adapters/blooio.ts",
+    "packages/contracts/src/imessage-reaction.ts",
+    "packages/cloud/services/gateway-webhook/src/adapters/types.ts",
+    "packages/cloud/services/gateway-webhook/src/internal-delivery.ts",
+    "packages/cloud/services/gateway-webhook/src/network-compliance.ts",
+    "packages/cloud/services/gateway-webhook/__tests__/network-takeover.test.ts",
+    "packages/cloud/api/src/shared-runtime-conversation.ts",
+    "packages/cloud/api/__tests__/shared-runtime-cutover-reminder.miniflare.test.ts",
+    "packages/cloud/shared/src/lib/services/shared-runtime/network-shared-admission.ts",
+    "packages/cloud/services/gateway-webhook/src/webhook-handler.ts",
+    "packages/cloud/services/gateway-webhook/__tests__/typing-feedback-order.test.ts",
+    "packages/cloud/shared/src/lib/services/shared-runtime/network-shared-context.ts",
+    "packages/cloud/shared/src/lib/services/shared-runtime/shared-eliza-runtime.ts",
+    "packages/cloud/shared/src/lib/services/shared-runtime/shared-runtime-chat.ts",
+    "packages/cloud/shared/src/lib/services/shared-runtime/network-membership-client.test.ts",
+    "packages/cloud/quint/check-reviewed-cloud.mjs",
+    "packages/cloud/quint/reviewed-cloud-checks.json"
+  ],
+  "conformance": "packages/cloud/quint/check-reviewed-cloud.mjs",
+  "bounds": "One verified private event, one possible later bubble, four decisions, one pre-send cancellation, one accepted or uncertain provider outcome and one possible receipt confirmation for an earlier attempt. An unverified profile read returns an availability notice. The model checks logical actions. Handset presentation, provider scheduling, model quality, competing processes and the separate consent ledger are outside these bounds.",
+  "cases": [
+    {
+      "name": "single-owner-feedback",
+      "main": "PrivateImessage",
+      "init": "init",
+      "step": "step",
+      "invariants": ["BoundToSource", "TruthfulFeedback"],
+      "temporal": ["Finishes"],
+      "temporalChecks": [
+        {
+          "property": "Finishes",
+          "expect": "holds",
+          "assumptions": [
+            "The pending decision and any attempted provider operation eventually settle or time out. No assumption requires provider acceptance."
+          ]
+        }
+      ],
+      "maxSteps": 8,
+      "samples": 200
+    }
+  ]
+}
