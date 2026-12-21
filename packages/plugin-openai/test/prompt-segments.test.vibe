@@ -1,0 +1,21 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { buildWireMessages } from "../src/schema.vibe"
+
+it("promptSegments reach the wire when no prompt or messages are given", () => {
+  const runtime = { character: undefined } as never
+  const messages = buildWireMessages(runtime, {
+    promptSegments: [
+      { content: "Stable context", stable: true },
+      { content: "Dynamic question", stable: false },
+    ],
+  }, undefined, new Map())
+  assert.deepStrictEqual(messages, [
+    { role: "user", content: "Stable context\n\nDynamic question" },
+  ])
+  const withPrompt = buildWireMessages(runtime, {
+    prompt: "Explicit prompt",
+    promptSegments: [{ content: "Stable context", stable: true }],
+  }, undefined, new Map())
+  assert.deepStrictEqual(withPrompt, [{ role: "user", content: "Explicit prompt" }])
+})

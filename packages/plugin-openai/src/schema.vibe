@@ -915,7 +915,15 @@ export function buildWireMessages(
   if (effectiveSystem) {
     out.push({ role: "system", content: toWellFormedUnicode(effectiveSystem) })
   }
-  const promptText = toWellFormedUnicode(params.prompt ?? "")
+  const segmentText = Array.isArray(params.promptSegments)
+    ? params.promptSegments
+      .map((segment) => (typeof segment?.content === "string" ? segment.content : ""))
+      .filter((content) => content.trim().length > 0)
+      .join("\n\n")
+    : ""
+  const promptText = toWellFormedUnicode(
+    params.prompt && params.prompt.trim().length > 0 ? params.prompt : segmentText,
+  )
   if ((params.attachments?.length ?? 0) > 0) {
     out.push({
       role: "user",
