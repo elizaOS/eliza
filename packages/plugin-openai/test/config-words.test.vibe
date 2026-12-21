@@ -2,8 +2,8 @@
 import { assert, describe, it } from "@effect/vitest"
 import { readBooleanWord, readProviderWord, readReasoningEffortWord } from "../src/config-words.vibe"
 
-describe("One exact-literal reader for OpenAI config words", () => {
-  it("reads the exact boolean, provider and reasoning-effort words", () => {
+describe("One shared reader for OpenAI config words", () => {
+  it("reads the boolean, provider and reasoning-effort words", () => {
     assert.strictEqual(readBooleanWord("true"), "enabled")
     assert.strictEqual(readBooleanWord("1"), "enabled")
     assert.strictEqual(readBooleanWord("yes"), "enabled")
@@ -21,23 +21,40 @@ describe("One exact-literal reader for OpenAI config words", () => {
     assert.strictEqual(readReasoningEffortWord(" high "), "high")
   })
 
-  it("names nothing for a respelled, unknown or prototype word", () => {
-    assert.strictEqual(readBooleanWord("TRUE"), undefined)
-    assert.strictEqual(readBooleanWord("True"), undefined)
-    assert.strictEqual(readBooleanWord("YES"), undefined)
+  it("keeps the existing trim + lowercase reading of ordinary spellings", () => {
+    assert.strictEqual(readBooleanWord("TRUE"), "enabled")
+    assert.strictEqual(readBooleanWord("True"), "enabled")
+    assert.strictEqual(readBooleanWord("YES"), "enabled")
+    assert.strictEqual(readBooleanWord(" Yes "), "enabled")
+    assert.strictEqual(readProviderWord("CEREBRAS"), "cerebras")
+    assert.strictEqual(readProviderWord("OpenAI"), "openai")
+    assert.strictEqual(readProviderWord("EVOLINK"), "evolink")
+    assert.strictEqual(readProviderWord(" Cerebras "), "cerebras")
+    assert.strictEqual(readReasoningEffortWord("HIGH"), "high")
+    assert.strictEqual(readReasoningEffortWord("None"), "none")
+    assert.strictEqual(readReasoningEffortWord(" XHigh "), "xhigh")
+  })
+
+  it("names nothing for a separator, fullwidth, unknown or prototype word", () => {
     assert.strictEqual(readBooleanWord("on"), undefined)
     assert.strictEqual(readBooleanWord("false"), undefined)
-    assert.strictEqual(readProviderWord("CEREBRAS"), undefined)
-    assert.strictEqual(readProviderWord("OpenAI"), undefined)
-    assert.strictEqual(readProviderWord("EVOLINK"), undefined)
+    assert.strictEqual(readBooleanWord("t-rue"), undefined)
+    assert.strictEqual(readBooleanWord("true!"), undefined)
+    assert.strictEqual(readBooleanWord("ｔｒｕｅ"), undefined)
     assert.strictEqual(readProviderWord("open-router"), undefined)
-    assert.strictEqual(readReasoningEffortWord("HIGH"), undefined)
-    assert.strictEqual(readReasoningEffortWord("None"), undefined)
+    assert.strictEqual(readProviderWord("open_ai"), undefined)
+    assert.strictEqual(readProviderWord("openai."), undefined)
+    assert.strictEqual(readProviderWord("ｃｅｒｅｂｒａｓ"), undefined)
     assert.strictEqual(readReasoningEffortWord("x-high"), undefined)
+    assert.strictEqual(readReasoningEffortWord("x_high"), undefined)
+    assert.strictEqual(readReasoningEffortWord("high-"), undefined)
+    assert.strictEqual(readReasoningEffortWord("ｈｉｇｈ"), undefined)
     assert.strictEqual(readReasoningEffortWord("max"), undefined)
     assert.strictEqual(readBooleanWord("constructor"), undefined)
+    assert.strictEqual(readBooleanWord("CONSTRUCTOR"), undefined)
     assert.strictEqual(readProviderWord("__proto__"), undefined)
     assert.strictEqual(readReasoningEffortWord("toString"), undefined)
+    assert.strictEqual(readReasoningEffortWord("ToString"), undefined)
     assert.strictEqual(readBooleanWord(""), undefined)
     assert.strictEqual(readProviderWord(undefined), undefined)
     assert.strictEqual(readReasoningEffortWord(null), undefined)

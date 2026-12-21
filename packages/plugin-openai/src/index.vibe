@@ -70,8 +70,6 @@ import {
   warnWhenApiKeyIsMissing,
   type EndpointSettingReader,
   type OpenAiUsageProvider,
-  type ProviderWord,
-  type ReasoningEffortWord,
 } from "./config.vibe"
 import {
   emitModelUsageEvent,
@@ -535,6 +533,8 @@ export {
   type OpenAiRunEvent,
   type OpenAiRunSession,
   type OpenAiUsageProvider,
+  type ProviderWord,
+  type ReasoningEffortWord,
   type SupportedTiktokenEncoding,
   type TranscriptionInput,
   type TTSOutputFormat,
