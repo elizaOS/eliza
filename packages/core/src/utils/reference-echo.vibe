@@ -12,9 +12,13 @@ export function describeUserReference(
   return nameShaped ? `"${trimmed}"` : safeFallback
 }
 
-export function userReferenceLogView(reference: string): string {
+function visibleReference(reference: string): string {
   const safeRef = typeof reference === "string" ? reference : ""
-  const collapsed = toWellFormedUnicode(safeRef.replace(/\s+/g, " ").trim())
+  return toWellFormedUnicode(safeRef.replace(/\s+/g, " ").replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/gu, "").trim())
+}
+
+export function userReferenceLogView(reference: string): string {
+  const collapsed = visibleReference(reference)
   if (collapsed.length <= 120) {
     return collapsed
   }
@@ -22,6 +26,5 @@ export function userReferenceLogView(reference: string): string {
 }
 
 export function completeUserReferenceView(reference: string): string {
-  const safeRef = typeof reference === "string" ? reference : ""
-  return toWellFormedUnicode(safeRef.replace(/\s+/g, " ").trim())
+  return visibleReference(reference)
 }
