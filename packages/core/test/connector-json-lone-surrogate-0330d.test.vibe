@@ -1,0 +1,29 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import {
+  cloneConnectorJsonObjectOrThrow,
+  cloneConnectorJsonValueOrThrow,
+  redactConnectorJsonAuditOrThrow,
+} from "../src/database/connector-json.vibe"
+
+it("Refuses connector JSON text that is not well-formed Unicode (spec/core/storage.md, \"Story: Enforce storage contracts without hiding unsupported operations\")", () => {
+  assert.throws(
+    () => cloneConnectorJsonValueOrThrow({ note: "bad \ud800 text" }),
+    /unbounded \(leaf\)/,
+  )
+  assert.throws(
+    () => cloneConnectorJsonObjectOrThrow({ ["bad \udfff key"]: "value" }),
+    /unbounded \(leaf\)/,
+  )
+  assert.deepStrictEqual(
+    cloneConnectorJsonValueOrThrow({ note: "paired \ud83d\ude00 text" }),
+    { note: "paired \ud83d\ude00 text" },
+  )
+})
+
+it("Bounds ill-formed connector JSON text in an audit instead of copying it (spec/core/storage.md, \"Story: Enforce storage contracts without hiding unsupported operations\")", () => {
+  assert.deepStrictEqual(
+    redactConnectorJsonAuditOrThrow({ note: "bad \ud800 text" }, () => false),
+    { note: "[BOUNDED]" },
+  )
+})
