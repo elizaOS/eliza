@@ -13,6 +13,7 @@ import {
   type PhotoAccess,
 } from "../gen/nativePhotoGraph.effect.vibe"
 import type { PhotoGraphPlugin, PhotoGraphRecord } from "./native-contract.vibe"
+import { photoAccessWord } from "./photo-access-words.vibe"
 
 module capacitor {
   import { registerPlugin } from "@capacitor/core"
@@ -117,10 +118,13 @@ export effect function currentPhotoGraphIndex() {
 export effect function indexPhotoGraphAsset(access: PhotoAccess, assetId: string) {
   const index = try Machine
   return index.send({ type: "indexAsset", access, assetId }) catch effect () => {
+    const accessWord = photoAccessWord(access)
     throw new PhotoGraphRefused({
-      reason: access === "PhotosDenied"
+      reason: accessWord === "PhotosDenied"
         ? "Photos access is denied; cannot index asset."
-        : `Asset "${assetId}" is invalid or already indexed.`,
+        : accessWord === undefined
+          ? "Photo access is not a known access word; cannot index asset."
+          : `Asset "${assetId}" is invalid or already indexed.`,
     })
   }
 }
@@ -162,10 +166,13 @@ export effect function scanDeviceScreenshots(
   access: PhotoAccess = "PhotosAuthorized",
 ) {
   if (!Number.isSafeInteger(limit) || !mayScanPhotos(access, limit)) {
+    const accessWord = photoAccessWord(access)
     throw new PhotoGraphRefused({
-      reason: access === "PhotosDenied"
+      reason: accessWord === "PhotosDenied"
         ? "Photos access is denied; grant Limited or Full Photos access before scanning."
-        : "Screenshot scan limit must be a positive integer.",
+        : accessWord === undefined
+          ? "Photo access is not a known access word; grant Limited or Full Photos access before scanning."
+          : "Screenshot scan limit must be a positive integer.",
     })
   }
   return try nativeReply("ElizaPhotoGraph", "scanScreenshots", PhotoGraphScanResultSchema, () => port.scanScreenshots({
