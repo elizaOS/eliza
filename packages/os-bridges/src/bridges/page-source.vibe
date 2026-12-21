@@ -11,8 +11,13 @@ module web {
   }
 
   /** @throws {never} */
+  export function boundedPageSourceTimeoutMs(timeoutMs: number): number {
+    return Number.isFinite(timeoutMs) ? timeoutMs : 5_000
+  }
+
+  /** @throws {never} */
   export function requestSignal(signal: AbortSignal, timeoutMs: number): AbortSignal {
-    return AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    return AbortSignal.any([signal, AbortSignal.timeout(boundedPageSourceTimeoutMs(timeoutMs))])
   }
 
   /** @throws {never} */
@@ -28,7 +33,8 @@ module web {
     })
   }
 }
-import { publicRequest, requestSignal, templateParser } from web
+import { boundedPageSourceTimeoutMs, publicRequest, requestSignal, templateParser } from web
+export { boundedPageSourceTimeoutMs }
 
 export type PageSource =
   | { readonly text: string; readonly truncated: boolean; readonly blocked?: false }
