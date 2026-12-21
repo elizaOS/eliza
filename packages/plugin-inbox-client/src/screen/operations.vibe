@@ -6,8 +6,9 @@ import type { GmailAccount } from "../mailbox/types.vibe"
 import type { Attached } from "./words.vibe"
 
 export function accountGrantOf(account: GmailAccount): Grant {
-  const has = (capability: string) => account.grantedCapabilities.includes(capability)
-  const read = gmailReadable(account)
+  const grantedCapabilities = account.grantedCapabilities.map((capability) => capability.trim().toLowerCase())
+  const has = (capability: string) => grantedCapabilities.includes(capability)
+  const read = gmailReadable({ ...account, grantedCapabilities })
   return { read, send: read && has("google.gmail.send"), modify: read && (has("google.gmail.manage") || has("google.gmail.mailbox")) }
 }
 
