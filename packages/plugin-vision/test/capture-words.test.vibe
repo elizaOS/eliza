@@ -1,0 +1,56 @@
+// spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"
+import { assert, describe, it } from "@effect/vitest"
+import { capturePlatformWordOf, captureSourceWordOf, resolveCaptureCommand } from "../src/index.vibe"
+
+describe("Exact capture-source and capture-platform literals only (spec/vision/index.md, \"VISION captures a still, reads the screen or describes a scene\")", () => {
+  it("reads the shipped source and platform words exactly", () => {
+    assert.strictEqual(captureSourceWordOf("ScreenSource"), "ScreenSource")
+    assert.strictEqual(captureSourceWordOf("CameraSource"), "CameraSource")
+    assert.strictEqual(capturePlatformWordOf("darwin"), "darwin")
+    assert.strictEqual(capturePlatformWordOf("linux"), "linux")
+    assert.strictEqual(capturePlatformWordOf("win32"), "win32")
+    for (const word of ["screensource", "Screen", " ScreenSource", "CameraSource ", "Camera", "webcam", "darwin", "", "   ", "__proto__", "constructor", "\ufeffScreenSource", "CameraSource\u200b"]) {
+      assert.isUndefined(captureSourceWordOf(word), word)
+    }
+    for (const word of ["Darwin", "LINUX", " linux", "win32 ", "macos", "windows", "freebsd", "ScreenSource", "", "__proto__", "\ufeffdarwin", "linux\u200b"]) {
+      assert.isUndefined(capturePlatformWordOf(word), word)
+    }
+    assert.isUndefined(captureSourceWordOf(undefined))
+    assert.isUndefined(captureSourceWordOf(null))
+    assert.isUndefined(capturePlatformWordOf(42))
+    assert.isUndefined(capturePlatformWordOf(["linux"]))
+  })
+
+  it("resolves exact screen and camera commands and refuses unknown sources", () => {
+    assert.deepStrictEqual(
+      resolveCaptureCommand("darwin", "ScreenSource", "0", "/tmp/a.png"),
+      { bin: "/usr/sbin/screencapture", args: ["-x", "-t", "png", "/tmp/a.png"] },
+    )
+    assert.deepStrictEqual(
+      resolveCaptureCommand("linux", "CameraSource", "/dev/video0", "/tmp/a.png"),
+      { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", "/dev/video0", "-frames:v", "1", "/tmp/a.png"] },
+    )
+    assert.deepStrictEqual(
+      resolveCaptureCommand("win32", "CameraSource", "Integrated Webcam", "C:\\tmp\\cap.png"),
+      { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", "video=Integrated Webcam", "-frames:v", "1", "C:\\tmp\\cap.png"] },
+    )
+    for (const source of ["screensource", "Screen", " ScreenSource ", "Camera", "webcam", "", "\ufeffCameraSource"]) {
+      let thrown: unknown
+      try {
+        resolveCaptureCommand("darwin", source as never, "0", "/tmp/a.png")
+      } catch (err) {
+        thrown = err
+      }
+      assert.ok(thrown instanceof Error && /Capture source is not supported/.test(thrown.message), source)
+    }
+    for (const platform of ["Darwin", " darwin ", "macos", "freebsd"]) {
+      let thrown: unknown
+      try {
+        resolveCaptureCommand(platform, "ScreenSource", "0", "/tmp/a.png")
+      } catch (err) {
+        thrown = err
+      }
+      assert.ok(thrown instanceof Error && /not supported/.test(thrown.message), platform)
+    }
+  })
+})

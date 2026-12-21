@@ -101,6 +101,7 @@ module node {
   import { promisify } from "node:util"
   import sharp from "sharp"
   import type { CaptureSource } from "../gen/vision.ts"
+  import { capturePlatformWordOf, captureSourceWordOf } from "./capture-words.vibe"
 
   const run = promisify(execFile)
   export const captureIdentity = randomUUID
@@ -166,16 +167,21 @@ module node {
       readonly windowsScreenTool?: { readonly bin: string; readonly args: (file: string) => readonly string[] }
     },
   ): CaptureCommandSpec {
-    if (source === "ScreenSource") {
-      if (targetPlatform === "darwin") {
+    const sourceWord = captureSourceWordOf(source)
+    if (sourceWord === undefined) {
+      throw new Error(`Capture source is not supported: ${String(source)}`)
+    }
+    const platformWord = capturePlatformWordOf(targetPlatform)
+    if (sourceWord === "ScreenSource") {
+      if (platformWord === "darwin") {
         return { bin: "/usr/sbin/screencapture", args: ["-x", "-t", "png", file] }
       }
-      if (targetPlatform === "linux") {
+      if (platformWord === "linux") {
         const tool = overrides?.linuxScreenTool ?? resolveLinuxScreenTool()
         if (tool === undefined) throw new Error("No supported Linux screen capture tool (grim, scrot, import) is available.")
         return { bin: tool.bin, args: tool.args(file) }
       }
-      if (targetPlatform === "win32") {
+      if (platformWord === "win32") {
         const tool = overrides?.windowsScreenTool ?? resolveWindowsScreenTool()
         if (tool === undefined) {
           return { bin: "ffmpeg", args: ["-nostdin", "-f", "gdigrab", "-i", "desktop", "-frames:v", "1", file] }
@@ -184,14 +190,14 @@ module node {
       }
       throw new Error("Desktop screen capture is not supported on this platform.")
     }
-    if (targetPlatform === "darwin") {
+    if (platformWord === "darwin") {
       return { bin: "ffmpeg", args: ["-nostdin", "-f", "avfoundation", "-i", camera, "-frames:v", "1", file] }
     }
-    if (targetPlatform === "win32") {
+    if (platformWord === "win32") {
       const dshowInput = camera.startsWith("video=") ? camera : `video=${camera}`
       return { bin: "ffmpeg", args: ["-nostdin", "-f", "dshow", "-i", dshowInput, "-frames:v", "1", file] }
     }
-    if (targetPlatform === "linux") {
+    if (platformWord === "linux") {
       return { bin: "ffmpeg", args: ["-nostdin", "-f", "v4l2", "-i", camera, "-frames:v", "1", file] }
     }
     throw new Error("Camera capture is not supported on this platform.")
@@ -199,9 +205,10 @@ module node {
 
   /** @throws {never} */
   export function hasDesktopCapture(): boolean {
-    if (platform === "darwin") return existsSync("/usr/sbin/screencapture")
-    if (platform === "linux") return resolveLinuxScreenTool() !== undefined
-    if (platform === "win32") return resolveWindowsScreenTool() !== undefined
+    const platformWord = capturePlatformWordOf(platform)
+    if (platformWord === "darwin") return existsSync("/usr/sbin/screencapture")
+    if (platformWord === "linux") return resolveLinuxScreenTool() !== undefined
+    if (platformWord === "win32") return resolveWindowsScreenTool() !== undefined
     return false
   }
 
@@ -225,6 +232,7 @@ module node {
 }
 import { captureIdentity, captureNative, hasDesktopCapture, resolveCaptureCommand, type CaptureCommandSpec } from node
 export { resolveCaptureCommand, type CaptureCommandSpec }
+export { capturePlatformWordOf, capturePlatformWords, captureSourceWordOf, captureSourceWords, type CapturePlatformWord, type CaptureSourceWord } from "./capture-words.vibe"
 
 export error VisionRefused { reason: string }
 

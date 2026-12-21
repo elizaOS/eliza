@@ -1,0 +1,25 @@
+// spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"
+
+export const captureSourceWords = ["ScreenSource", "CameraSource"] as const
+export type CaptureSourceWord = typeof captureSourceWords[number]
+
+export const capturePlatformWords = ["darwin", "linux", "win32"] as const
+export type CapturePlatformWord = typeof capturePlatformWords[number]
+
+// The capture source decides whether the screen or the camera is captured,
+// and the platform word decides which capture tool runs. Both are shipped
+// only as these exact literals (the generated CaptureSource union and
+// node:process platform), so a respelled, padded or invisible-carrying
+// word reads as unknown and the caller fails loudly instead of treating
+// every non-screen word as a camera capture.
+function readCaptureWord<W extends string>(value: unknown, words: readonly W[]): W | undefined {
+  return typeof value === "string" && (words as readonly string[]).includes(value) ? value as W : undefined
+}
+
+export function captureSourceWordOf(value: unknown): CaptureSourceWord | undefined {
+  return readCaptureWord(value, captureSourceWords)
+}
+
+export function capturePlatformWordOf(value: unknown): CapturePlatformWord | undefined {
+  return readCaptureWord(value, capturePlatformWords)
+}
