@@ -1,0 +1,169 @@
+// spec/os/image/product.md, "Story: Enroll my product's update channel"; spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  apkIndexSchemaWord,
+  apkSchemaWord,
+  buildFingerprintWord,
+  hostWord,
+  LOOPBACK_HOST_WORDS,
+  loopbackHostWord,
+  otaUrlWord,
+  publishedAtWord,
+  sha256Word,
+  tokenWord,
+  variantWord,
+} from "../src/release/manifest-words.vibe"
+import {
+  isLoopbackHost,
+  validateApkIndexManifest,
+  validateApkReleaseManifest,
+  validateOsOtaManifest,
+  validateOtaUrl,
+} from "../src/release/manifest.vibe"
+
+const SIGNER = "a".repeat(64)
+const DIGEST = "c".repeat(64)
+const apkPolicy = {
+  allowedHosts: ["updates.grace.example"],
+  pinnedSignerSha256: SIGNER,
+  expectedSchema: "grace-update/v1",
+  expectedVariant: "tablet",
+  currentVersionCode: 10,
+}
+const validApk = {
+  schema: "grace-update/v1",
+  variant: "tablet",
+  versionCode: 11,
+  versionName: "1.1.0",
+  apkUrl: "https://updates.grace.example/grace-11.apk",
+  sha256: DIGEST,
+  sizeBytes: 42_000_000,
+  signerSha256: SIGNER,
+}
+const osPolicy = {
+  allowedHosts: ["ota.grace.example"],
+  product: "grace_frankel",
+  device: "frankel",
+  minBuildTimestamp: 1_790_000_000,
+  currentBuildFingerprint: "Grace/grace_frankel/frankel:17/CP3A/1:user/release-keys",
+}
+const validOs = {
+  schema: 1,
+  product: "grace_frankel",
+  device: "frankel",
+  url: "https://ota.grace.example/frankel/ota-2.zip",
+  sha256: DIGEST,
+  sizeBytes: 1_500_000_000,
+  buildFingerprint: "Grace/grace_frankel/frankel:17/CP3A/2:user/release-keys",
+  buildTimestamp: 1_791_000_000,
+}
+const pads = [" ", "\t", "\u00a0", "\ufeff", "\u2003"]
+
+describe("OTA manifest words", () => {
+  it("reads every shipped manifest word exactly, with digest and host case folding only", () => {
+    assert.equal(Object.isFrozen(LOOPBACK_HOST_WORDS), true)
+    assert.deepEqual([...LOOPBACK_HOST_WORDS], ["127.0.0.1", "localhost", "10.0.2.2"])
+    assert.equal(apkSchemaWord("grace-update/v1"), "grace-update/v1")
+    assert.equal(apkSchemaWord("grace-update/v1", "grace-update/v1"), "grace-update/v1")
+    assert.equal(apkIndexSchemaWord("grace-update/index-v1"), "grace-update/index-v1")
+    assert.equal(variantWord("tablet"), "tablet")
+    assert.equal(variantWord("constructor"), "constructor")
+    assert.equal(tokenWord("grace_frankel"), "grace_frankel")
+    assert.equal(sha256Word("A".repeat(64)), SIGNER)
+    assert.equal(hostWord("OTA.Grace.Example"), "ota.grace.example")
+    for (const host of LOOPBACK_HOST_WORDS) {
+      assert.equal(loopbackHostWord(host), host)
+      assert.equal(isLoopbackHost(host), true)
+    }
+    assert.equal(loopbackHostWord("LOCALHOST"), "localhost")
+    assert.equal(otaUrlWord(validApk.apkUrl), validApk.apkUrl)
+    assert.equal(buildFingerprintWord(validOs.buildFingerprint), validOs.buildFingerprint)
+    assert.equal(publishedAtWord("2026-12-21T00:00:00Z"), "2026-12-21T00:00:00Z")
+    assert.isTrue(validateApkReleaseManifest(validApk, apkPolicy).ok)
+    assert.isTrue(validateOsOtaManifest(validOs, osPolicy).ok)
+    assert.isTrue(
+      validateApkIndexManifest(
+        { schema: "grace-update/index-v1", defaultVariant: "tablet", variants: { tablet: validApk } },
+        { ...apkPolicy, expectedIndexSchema: "grace-update/index-v1" },
+      ).ok,
+    )
+    assert.deepEqual(validateOtaUrl(validApk.apkUrl, apkPolicy.allowedHosts), [])
+    assert.deepEqual(validateOtaUrl("http://localhost:8080/x.apk", ["localhost"], true), [])
+  })
+
+  it("refuses padded and invisible-carrying spellings instead of cleaning them into policy words", () => {
+    for (const pad of pads) {
+      assert.isUndefined(apkSchemaWord(`${pad}grace-update/v1${pad}`))
+      assert.isUndefined(apkIndexSchemaWord(`${pad}grace-update/index-v1${pad}`))
+      assert.isUndefined(variantWord(`${pad}tablet${pad}`))
+      assert.isUndefined(tokenWord(`${pad}grace_frankel${pad}`))
+      assert.isUndefined(sha256Word(`${pad}${SIGNER}${pad}`))
+      assert.isUndefined(hostWord(`${pad}ota.grace.example${pad}`))
+      assert.isUndefined(loopbackHostWord(`${pad}localhost${pad}`))
+      assert.isUndefined(otaUrlWord(`${pad}${validApk.apkUrl}${pad}`))
+      assert.isUndefined(buildFingerprintWord(`${pad}${validOs.buildFingerprint}${pad}`))
+      assert.isUndefined(publishedAtWord(`${pad}2026-12-21T00:00:00Z${pad}`))
+      assert.isFalse(validateApkReleaseManifest({ ...validApk, schema: `${pad}grace-update/v1${pad}` }, apkPolicy).ok)
+      assert.isFalse(validateApkReleaseManifest({ ...validApk, variant: `${pad}tablet${pad}` }, apkPolicy).ok)
+      assert.isFalse(validateApkReleaseManifest({ ...validApk, apkUrl: `${pad}${validApk.apkUrl}${pad}` }, apkPolicy).ok)
+      assert.isFalse(validateApkReleaseManifest({ ...validApk, sha256: `${pad}${DIGEST}${pad}` }, apkPolicy).ok)
+      assert.isFalse(validateApkReleaseManifest({ ...validApk, signerSha256: `${pad}${SIGNER}${pad}` }, apkPolicy).ok)
+      assert.isFalse(validateOsOtaManifest({ ...validOs, product: `${pad}grace_frankel${pad}` }, osPolicy).ok)
+      assert.isFalse(validateOsOtaManifest({ ...validOs, device: `${pad}frankel${pad}` }, osPolicy).ok)
+      assert.isFalse(validateOsOtaManifest({ ...validOs, url: `${pad}${validOs.url}${pad}` }, osPolicy).ok)
+      assert.isFalse(
+        validateOsOtaManifest({ ...validOs, buildFingerprint: `${pad}${validOs.buildFingerprint}${pad}` }, osPolicy).ok,
+      )
+      assert.isFalse(
+        validateApkIndexManifest(
+          { schema: "grace-update/index-v1", defaultVariant: `${pad}tablet${pad}`, variants: { tablet: validApk } },
+          { ...apkPolicy, expectedIndexSchema: "grace-update/index-v1" },
+        ).ok,
+      )
+    }
+    for (const invisible of ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"]) {
+      assert.isUndefined(variantWord(`tab${invisible}let`))
+      assert.isUndefined(tokenWord(`grace${invisible}_frankel`))
+      assert.isUndefined(otaUrlWord(`https://updates.grace.example/grace${invisible}-11.apk`))
+      assert.isUndefined(buildFingerprintWord(`Grace${invisible}/x:17/1:user/release-keys`))
+    }
+    assert.isUndefined(otaUrlWord("https://updates.grace.example/grace\t-11.apk"))
+    assert.isUndefined(otaUrlWord("https://updates.grace.example/grace\n-11.apk"))
+    assert.isFalse(validateApkReleaseManifest({ ...validApk, publishedAt: "   " }, apkPolicy).ok)
+    assert.isTrue(validateApkReleaseManifest({ ...validApk, publishedAt: "2026-12-21T00:00:00Z" }, apkPolicy).ok)
+  })
+
+  it("keeps respelled, prototype and non-string words unknown", () => {
+    for (const word of ["GRACE-UPDATE/V1", "grace_update/v1", "grace-update/v2", "constructor", "toString", "__proto__", ""]) {
+      assert.isUndefined(apkSchemaWord(word))
+    }
+    assert.isUndefined(apkSchemaWord("grace-update/v1", "other-update/v1"))
+    assert.isUndefined(variantWord("Tablet"))
+    assert.isUndefined(variantWord("__proto__"))
+    assert.isUndefined(tokenWord("Grace_Frankel"))
+    assert.isUndefined(tokenWord("grace-frankel"))
+    assert.isUndefined(sha256Word("g".repeat(64)))
+    assert.isUndefined(sha256Word("a".repeat(63)))
+    assert.isUndefined(hostWord("ota grace.example"))
+    assert.isUndefined(hostWord("constructor "))
+    assert.isUndefined(loopbackHostWord("constructor"))
+    assert.isUndefined(loopbackHostWord("toString"))
+    assert.isUndefined(loopbackHostWord("__proto__"))
+    assert.equal(isLoopbackHost("constructor"), false)
+    for (const word of [undefined, null, 1, true, ["tablet"], { toString: () => "tablet" }]) {
+      assert.isUndefined(apkSchemaWord(word))
+      assert.isUndefined(variantWord(word))
+      assert.isUndefined(tokenWord(word))
+      assert.isUndefined(sha256Word(word))
+      assert.isUndefined(hostWord(word))
+      assert.isUndefined(loopbackHostWord(word))
+      assert.isUndefined(otaUrlWord(word))
+      assert.isUndefined(buildFingerprintWord(word))
+      assert.isUndefined(publishedAtWord(word))
+    }
+    assert.isFalse(validateApkReleaseManifest({ ...validApk, variant: ["tablet"] }, apkPolicy).ok)
+    assert.isFalse(validateOsOtaManifest({ ...validOs, device: ["frankel"] }, osPolicy).ok)
+    assert.isTrue(validateOtaUrl(validApk.apkUrl, [" updates.grace.example "]).length > 0)
+    assert.isTrue(validateOtaUrl("http:// localhost /x.apk", ["localhost"], true).length > 0)
+  })
+})
