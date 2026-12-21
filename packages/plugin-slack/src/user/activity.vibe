@@ -199,8 +199,8 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
       for (const message of [...messages].reverse()) {
         let blocked = false
         arrived(accountId, owner, { ...message, channel: conversation.id }) catch effect (failure) => {
-          try logWarning("Slack could not process a new message, retrying it next poll", failure._tag)
-          blocked = true
+          blocked = failure._tag === "SlackLost" || (failure._tag === "SlackRefused" && failure.code === "ratelimited")
+          try logWarning(blocked ? "Slack could not process a new message, retrying it next poll" : "Slack could not process a new message, skipping it", failure._tag)
         }
         if (blocked) break
       }
