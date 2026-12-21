@@ -1,0 +1,16 @@
+import { assert, it } from "@effect/vitest"
+import { extractEntities } from "../src/account/rich-content.vibe"
+
+it.effect("a message entity that splits a surrogate pair is not extracted", () => effect {
+  const entities = extractEntities({
+    message: "a\u{1F600}b",
+    entities: [
+      { _: "messageEntityBold", offset: 1, length: 2 },
+      { _: "messageEntityItalic", offset: 1, length: 1 },
+      { _: "messageEntityCode", offset: 2, length: 1 },
+      { _: "messageEntityUnderline", offset: 0, length: 1 },
+      { _: "messageEntityStrike", offset: 3, length: 1 },
+    ],
+  } as never)
+  assert.deepStrictEqual(entities?.map((entity) => entity.type), ["bold", "underline", "strike"])
+})
