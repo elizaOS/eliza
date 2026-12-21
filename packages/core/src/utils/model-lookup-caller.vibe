@@ -6,10 +6,34 @@ export type ModelLookupCallerTrace = {
 }
 
 const INTERNAL_FRAME_RE =
-  /model-lookup-caller\.(?:ts|js)(?::|$)|(?:^|[/\\])runtime\.(?:ts|js)|(?:^|[/\\])getModel|(?:^|[/\\])useModel|resolveModelRegistration|node:internal|@vitest\/|vitest\//
+  /model-lookup-caller\.(?:vibe|ts|js)(?::|$)|(?:^|[/\\])runtime\.(?:vibe|ts|js)|(?:^|[/\\])getModel|(?:^|[/\\])useModel|resolveModelRegistration|node:internal|@vitest\/|vitest\//
 
 const STACK_FRAME_WITH_FN_RE = /^(?:async )?(.+?) \((.+?):(\d+):(\d+)\)$/
 const STACK_FRAME_FILE_ONLY_RE = /^(.+?):(\d+):(\d+)$/
+
+module node {
+  /** @throws {never} */
+  export function normalizeFramePath(raw: string): string {
+    let framePath = raw.trim()
+    const queryIdx = framePath.indexOf("?")
+    const hashIdx = framePath.indexOf("#")
+    const cut = queryIdx === -1 ? hashIdx : hashIdx === -1 ? queryIdx : Math.min(queryIdx, hashIdx)
+    if (cut !== -1) framePath = framePath.slice(0, cut)
+    if (framePath.startsWith("file://")) {
+      framePath = framePath.slice("file://".length)
+      try {
+        framePath = decodeURIComponent(framePath)
+      } catch {
+        // Keep undecoded path if percent-encoding is malformed
+      }
+      if (/^\/[A-Za-z]:\//.test(framePath)) {
+        framePath = framePath.slice(1)
+      }
+    }
+    return framePath.replace(/\\/g, "/")
+  }
+}
+import { normalizeFramePath } from node
 
 function parseFrameOrigin(line: string): string | null {
   const trimmed = line.trim()
@@ -20,11 +44,7 @@ function parseFrameOrigin(line: string): string | null {
   const file = withFn?.[2] ?? STACK_FRAME_FILE_ONLY_RE.exec(rest)?.[1]
   if (!file) return null
 
-  let framePath = file.trim()
-  if (framePath.startsWith("file://")) {
-    framePath = framePath.slice("file://".length)
-  }
-  framePath = framePath.replace(/\\/g, "/")
+  const framePath = normalizeFramePath(file)
 
   if (INTERNAL_FRAME_RE.test(framePath)) return null
   if (withFn?.[1] && INTERNAL_FRAME_RE.test(withFn[1])) return null
@@ -45,30 +65,21 @@ function parseFrameOrigin(line: string): string | null {
   return null
 }
 
-function dedupeConsecutive(names: string[]): string[] {
-  const out: string[] = []
-  for (const name of names) {
-    if (out[out.length - 1] === name) continue
-    out.push(name)
-  }
-  return out
-}
-
 function captureModelLookupCallerFromStack(
   stack: string | undefined,
   maxFrames = 4,
 ): ModelLookupCallerTrace | undefined {
   if (!stack) return undefined
 
-  const origins: string[] = []
+  const callerStack: string[] = []
   for (const line of stack.split("\n").slice(1)) {
     const origin = parseFrameOrigin(line)
     if (!origin) continue
-    origins.push(origin)
-    if (origins.length >= maxFrames) break
+    if (callerStack[callerStack.length - 1] === origin) continue
+    callerStack.push(origin)
+    if (callerStack.length >= maxFrames) break
   }
 
-  const callerStack = dedupeConsecutive(origins)
   if (callerStack.length === 0) return undefined
 
   return {
