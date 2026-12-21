@@ -398,9 +398,9 @@ module edge {
   /** @throws {never} */
   function fieldSelectionKey(
     options: ResponseHandlerFieldSelectionOptions,
-  ): string {
+  ): string | null {
     const include = normalizeFieldSelection(options)
-    return include ? [...include].sort().join("\0") : ""
+    return include ? [...include].sort().join("\0") : null
   }
 
   export class ResponseHandlerFieldRegistry {
@@ -443,7 +443,7 @@ module edge {
     /** @throws {never} */
     composeSchema(options: ResponseHandlerFieldSelectionOptions = {}): JSONSchema {
       const selectionKey = fieldSelectionKey(options)
-      if (!selectionKey && this.cachedSchema) return this.cachedSchema
+      if (selectionKey === null && this.cachedSchema) return this.cachedSchema
       const sorted = this.sortedEvaluators(options)
       const properties: Record<string, JSONSchema> = {}
       const required: string[] = []
@@ -457,7 +457,7 @@ module edge {
         properties,
         required,
       }
-      if (selectionKey) return schema
+      if (selectionKey !== null) return schema
       this.cachedSchema = schema
       this.cachedSchemaSignature = JSON.stringify(schema)
       return schema
@@ -466,7 +466,7 @@ module edge {
     /** @throws {never} */
     composeSchemaSignature(options: ResponseHandlerFieldSelectionOptions = {}): string {
       const selectionKey = fieldSelectionKey(options)
-      if (selectionKey) return JSON.stringify(this.composeSchema(options))
+      if (selectionKey !== null) return JSON.stringify(this.composeSchema(options))
       if (!this.cachedSchemaSignature) this.composeSchema()
       return this.cachedSchemaSignature ?? ""
     }
