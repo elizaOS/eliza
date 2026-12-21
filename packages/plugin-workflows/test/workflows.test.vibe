@@ -19,6 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
+import { namedAutomations, type AutomationRow } from "../src/automations.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
@@ -2301,5 +2302,24 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     genericList: [false, [], true, true],
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
+  }))
+})
+
+it.effect(`Match an automation across singular and plural spellings (spec/workflow/lifecycle.md, "Story: Hear, run and schedule from chat everything my Workflows list holds")`, effect () => {
+  const row = (name: string): AutomationRow => ({ kind: "prompt", label: "scheduled prompt", id: name, name, on: true, schedule: { kind: "manual" }, timeZone: "UTC", revision: 1, lastRan: "never" })
+  const rows = [row("Daily report"), row("Categories list"), row("Daily summary")]
+  const names = (reference: string, whole = false) => namedAutomations(rows, reference, whole).map((found) => found.name)
+  try check(() => assert.deepStrictEqual({
+    pluralToSingular: names("daily reports"),
+    singularToPlural: names("categories"),
+    categoryToCategories: names("category"),
+    wholePlural: names("daily reports", true),
+    unrelated: names("weekly reports"),
+  }, {
+    pluralToSingular: ["Daily report"],
+    singularToPlural: ["Categories list"],
+    categoryToCategories: ["Categories list"],
+    wholePlural: ["Daily report"],
+    unrelated: [],
   }))
 })
