@@ -1,0 +1,118 @@
+// spec/core/responseFields.md, "Story: Extend structured responses without hiding sibling failures"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "../src/index.vibe"
+import {
+  admitResponseHandlerField,
+  dispatchResponseHandlerFields,
+  type ResponseHandlerFieldEvaluator,
+  ResponseHandlerFieldRegistry,
+} from "../src/runtime/response-handler-fields.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { JSONSchema } from "../src/types/model.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { State } from "../src/types/state.vibe"
+
+module node {
+  import type { ResponseHandlerFieldEvaluator } from "../src/runtime/response-handler-fields.vibe"
+
+  /** @throws {never} */
+  export function makeThrowingHandleEvaluator(): ResponseHandlerFieldEvaluator {
+    const evaluator: ResponseHandlerFieldEvaluator = {
+      name: "customField",
+      description: "Custom field",
+      schema: { type: "string" },
+    }
+    Object.defineProperty(evaluator, "handle", {
+      enumerable: true,
+      get() {
+        throw new Error("handle getter exploded")
+      },
+    })
+    return evaluator
+  }
+}
+import { makeThrowingHandleEvaluator } from node
+
+function stubRuntime(reportedStages: string[]): IAgentRuntime {
+  return {
+    logger: {
+      warn: () => {},
+      debug: () => {},
+      info: () => {},
+      error: () => {},
+    },
+    reportError: (stage: string) => {
+      reportedStages.push(stage)
+    },
+  } as unknown as IAgentRuntime
+}
+
+it.live("throwing handle getter does not duplicate trace or misreport stage as shouldRun", () => effect {
+  const reportedStages: string[] = []
+  const runtime = stubRuntime(reportedStages)
+  const evaluator = makeThrowingHandleEvaluator()
+
+  const out = try dispatchResponseHandlerFields([evaluator], {
+    rawParsed: { customField: "hello" },
+    runtime,
+    message: {} as Memory,
+    state: {} as State,
+    senderRole: "USER",
+    turnSignal: new AbortController().signal,
+  })
+
+  assert.strictEqual(out.traces.length, 1)
+  assert.strictEqual(out.traces[0]?.fieldName, "customField")
+  assert.strictEqual(out.traces[0]?.parsed, true)
+  assert.match(out.fieldErrors.customField ?? "", /handle getter exploded/)
+  assert.deepStrictEqual(reportedStages, ["ResponseHandlerFieldRegistry.handle"])
+})
+
+it.live("own-property reads ignore Object.prototype properties and admitResponseHandlerField rejects array schemas", () => effect {
+  const reportedStages: string[] = []
+  const runtime = stubRuntime(reportedStages)
+  let seenRaw: unknown = "unset"
+  const evaluator: ResponseHandlerFieldEvaluator = {
+    name: "toString",
+    description: "Field named like an Object.prototype property",
+    schema: { type: "string" },
+    parse: (raw) => {
+      seenRaw = raw
+      return typeof raw === "string" ? raw : ""
+    },
+  }
+
+  const out = try dispatchResponseHandlerFields([evaluator], {
+    rawParsed: {},
+    runtime,
+    message: {} as Memory,
+    state: {} as State,
+    senderRole: "USER",
+    turnSignal: new AbortController().signal,
+  })
+
+  assert.strictEqual(seenRaw, undefined)
+  assert.strictEqual(Object.hasOwn(out.parsed, "toString"), true)
+  assert.strictEqual((out.parsed as Record<string, unknown>)["toString"], "")
+
+  const arraySchemaErr = try Effect.flip(admitResponseHandlerField(new Map(), {
+    name: "badSchema",
+    description: "Bad schema",
+    schema: [] as unknown as JSONSchema,
+  }))
+  assert.match(arraySchemaErr.message, /JSONSchema/)
+
+  const registry = new ResponseHandlerFieldRegistry()
+  try Effect.try({
+    try: () =>
+      registry.register({
+        name: "__proto__",
+        description: "Proto field",
+        schema: { type: "string" },
+      }),
+    catch: (cause) => new Foreign({ cause }),
+  })
+  const schema = registry.composeSchema()
+  const props = schema.properties as Record<string, unknown>
+  assert.strictEqual(Object.hasOwn(props, "__proto__"), true)
+})

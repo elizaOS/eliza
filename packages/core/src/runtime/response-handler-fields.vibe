@@ -111,6 +111,19 @@ export interface ResponseHandlerFieldRunResult {
 
 export error InvalidFieldEvaluator { message: string }
 
+function setOwnProperty(
+  target: Record<string, unknown>,
+  key: string,
+  value: unknown,
+): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  })
+}
+
 export effect function admitResponseHandlerField(
   registered: ReadonlyMap<string, ResponseHandlerFieldEvaluator>,
   evaluator: ResponseHandlerFieldEvaluator,
@@ -124,7 +137,7 @@ export effect function admitResponseHandlerField(
         `ResponseHandlerFieldEvaluator '${evaluator.name}' must have a non-empty description (used verbatim in the system prompt)`,
     })
   }
-  if (!evaluator.schema || typeof evaluator.schema !== "object") {
+  if (!evaluator.schema || typeof evaluator.schema !== "object" || Array.isArray(evaluator.schema)) {
     throw new InvalidFieldEvaluator({ message: `ResponseHandlerFieldEvaluator '${evaluator.name}' must declare a JSONSchema` })
   }
   return !registered.has(evaluator.name)
@@ -184,7 +197,7 @@ function recordFieldFailure(
 ): void {
   const messageStr = formatError(error)
   trace.errorMessage = messageStr
-  fieldErrors[evaluatorName] = messageStr
+  setOwnProperty(fieldErrors, evaluatorName, messageStr)
   runtime.logger.warn(
     { src: "response-handler-field-registry", field: evaluatorName, err: messageStr },
     logMessage,
@@ -268,7 +281,10 @@ export effect function dispatchResponseHandlerFields(
       traces.push(trace)
       continue
     }
-    const reading = try attemptField(foreignSync(() => ({ raw: args.rawParsed[evaluator.name], parses: Boolean(evaluator.parse) })))
+    const reading = try attemptField(foreignSync(() => ({
+      raw: Object.hasOwn(args.rawParsed, evaluator.name) ? args.rawParsed[evaluator.name] : undefined,
+      parses: Boolean(evaluator.parse),
+    })))
     if (!reading.ok) {
       failActivation(reading.cause)
       continue
@@ -285,18 +301,18 @@ export effect function dispatchResponseHandlerFields(
       if (parsing.value === null) {
         trace.parseOutcome = "soft-fail"
         traces.push(trace)
-        fieldErrors[evaluator.name] = "parse returned null (soft fail)"
+        setOwnProperty(fieldErrors, evaluator.name, "parse returned null (soft fail)")
         continue
       }
       value = parsing.value
     }
     trace.parsed = true
     trace.parseOutcome = "ok"
-    parsed[evaluator.name] = value
+    setOwnProperty(parsed, evaluator.name, value)
     traces.push(trace)
     const handles = try attemptField(foreignSync(() => Boolean(evaluator.handle)))
     if (!handles.ok) {
-      failActivation(handles.cause)
+      recordFieldFailure(args.runtime, evaluator.name, trace, fieldErrors, handles.cause, "handle", "Response-handler field handler failed")
       continue
     }
     if (handles.value) handlers.push({ evaluator, trace, value })
@@ -325,8 +341,8 @@ function buildDefaultedResult(
 ): ResponseHandlerResult {
   const result = { ...raw } as Record<string, unknown>
   for (const evaluator of evaluators) {
-    if (result[evaluator.name] === undefined) {
-      result[evaluator.name] = defaultValueForSchema(evaluator.schema)
+    if (!Object.hasOwn(result, evaluator.name) || result[evaluator.name] === undefined) {
+      setOwnProperty(result, evaluator.name, defaultValueForSchema(evaluator.schema))
     }
   }
   return result as ResponseHandlerResult
@@ -448,7 +464,12 @@ module edge {
       const properties: Record<string, JSONSchema> = {}
       const required: string[] = []
       for (const evaluator of sorted) {
-        properties[evaluator.name] = evaluator.schema
+        Object.defineProperty(properties, evaluator.name, {
+          value: evaluator.schema,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
         required.push(evaluator.name)
       }
       const schema: JSONSchema = {
