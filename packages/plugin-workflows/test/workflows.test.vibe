@@ -19,6 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
+import { nameMatchTier } from "../src/request.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
@@ -2301,5 +2302,25 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     genericList: [false, [], true, true],
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
+  }))
+})
+
+it.effect(`Match a workflow name across singular and plural spellings (spec/workflow/lifecycle.md, "A workflow reference resolves to the one workflow the owner named, and a remove or rename never acts on part of a name")`, effect () => {
+  try check(() => assert.deepStrictEqual({
+    singularToPlural: nameMatchTier("daily reports archive", "daily report"),
+    pluralToSingular: nameMatchTier("daily report archive", "daily reports"),
+    categoryToCategories: nameMatchTier("categories list", "category"),
+    categoriesToCategory: nameMatchTier("category list", "categories"),
+    classesToClass: nameMatchTier("class notes", "classes"),
+    unrelated: nameMatchTier("daily summary archive", "daily reports"),
+    invariant: nameMatchTier("new archive", "news"),
+  }, {
+    singularToPlural: "partial",
+    pluralToSingular: "partial",
+    categoryToCategories: "partial",
+    categoriesToCategory: "partial",
+    classesToClass: "partial",
+    unrelated: undefined,
+    invariant: undefined,
   }))
 })
