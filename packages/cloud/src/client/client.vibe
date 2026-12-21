@@ -284,7 +284,11 @@ export function createCloudClient(options: CloudClientOptions) {
       return keys
     },
     async subscriptionCommands(page: PageRequest = {}, options: CallOptions = {}): Promise<CommandsPage> {
-      return Effect.runPromise(commandsFromResponse(await bodyOf(await call(routesByName.commands, { query: queryOf({ ...page }), signal: options.signal }))))
+      if (page.limit !== undefined && (!Number.isSafeInteger(page.limit) || page.limit < 1)) {
+        throw invalidRequest("The commands page limit must be a positive integer")
+      }
+      const cursor = page.cursor?.trim() || undefined
+      return Effect.runPromise(commandsFromResponse(await bodyOf(await call(routesByName.commands, { query: queryOf({ limit: page.limit, cursor }), signal: options.signal }))))
     },
     async models(options: CallOptions = {}): Promise<ModelList> {
       return answerOf(await call(routesByName.models, { signal: options.signal }), Models)
