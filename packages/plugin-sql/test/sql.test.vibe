@@ -247,3 +247,31 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Take the database migration lock before reading the ledger (spec/sql/index.md, "Applied migrations are a prefix of the desired sequence and must match their recorded checksum")`, effect () => {
+  const statements: string[] = []
+  let ledgerReads = 0
+  const fakeClient: SqlQueryClient = {
+    kind: "postgres",
+    query: async <T,>(sql: string): Promise<{ rows: readonly T[] }> => {
+      statements.push(sql)
+      if (sql.includes("FROM eliza_plugin_sql_migrations")) {
+        ledgerReads += 1
+        return { rows: (ledgerReads === 1 ? [] : [{ revision: 1, checksum: "lock-test" }]) as unknown as T[] }
+      }
+      if (sql.includes("pg_extension")) return { rows: [{ matched: 1 }] as unknown as T[] }
+      return { rows: [] }
+    },
+    exec: async (sql: string) => { statements.push(sql) },
+    transaction: async (fn) => fn(fakeClient),
+    close: async () => {},
+  }
+  const settled = try prepareSqlClient(fakeClient, [], [{ revision: 1, checksum: "lock-test", sql: "CREATE TABLE lock_test (id integer)" }], false)
+  try Effect.try(() => {
+    assert.strictEqual(settled.length, 1)
+    const lockAt = statements.findIndex((sql) => sql.includes("pg_advisory_xact_lock"))
+    const ledgerAt = statements.findIndex((sql) => sql.includes("FROM eliza_plugin_sql_migrations"))
+    assert.isTrue(lockAt >= 0)
+    assert.isTrue(lockAt < ledgerAt)
+  })
+})
