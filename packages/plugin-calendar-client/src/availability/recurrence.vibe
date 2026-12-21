@@ -50,7 +50,12 @@ function seriesStarts(series: CalendarRow) {
   }
 }
 
+export function boundedCalendarMaximum(maximum: number): number {
+  return Number.isFinite(maximum) ? maximum : rangeCap
+}
+
 export function seriesOccurrences(series: CalendarRow, win: TimeWindow, overrides: readonly CalendarRow[], maximum: number) {
+  maximum = boundedCalendarMaximum(maximum)
   const starts = seriesStarts(series)
   if (starts === undefined) return undefined
   const { span } = starts
