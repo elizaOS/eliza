@@ -81,7 +81,7 @@ function wireValue(value: unknown): unknown {
   return out;
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b || a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -101,6 +101,11 @@ function deepEqual(a: unknown, b: unknown): boolean {
     }
     return true;
   }
+  // A Promise has no own enumerable keys, so the key comparison below would
+  // call every Promise equal to every other Promise and to {}. Its settled
+  // value is not synchronously observable, so distinct Promises are unequal
+  // (the same reference already returned true via Object.is above).
+  if (a instanceof Promise || b instanceof Promise) return false;
   const keysA = Object.keys(a).sort();
   const keysB = Object.keys(b).sort();
   if (keysA.length !== keysB.length) return false;
