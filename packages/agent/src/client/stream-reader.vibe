@@ -101,6 +101,17 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
   let data: string[] | undefined
   let ending: ReplyOutcome | undefined
   let refused: ReplyOutcome | undefined
+  // Progress hooks are display only (spec/agent/conversation/replyStream.md,
+  // "Progress is display only, and only the newest waiting progress is
+  // written"): a throwing hook must not break the read or lose the reply
+  // the stream is carrying, so each hook runs isolated from the read.
+  const notify = (call: () => void): void => {
+    try {
+      call()
+    } catch {
+      // A display failure is the display's problem, never the turn's.
+    }
+  }
   const deliver = (payload: string): void => {
     if (ending !== undefined) {
       refused = afterEnd
@@ -119,14 +130,14 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
         const wire = textFrame(frame)
         shown = applyFrame(shown, wire)
         provisional = markOf(wire) || (wire.tag === "Token" && provisional)
-        hooks.onPreview?.(textOf(shown), provisional)
+        notify(() => hooks.onPreview?.(textOf(shown), provisional))
         break
       }
-      case "acknowledgment": hooks.onAcknowledgment?.(frame.text); break
-      case "status": hooks.onStatus?.(frame.activity); break
-      case "tool": hooks.onTool?.(frame.name, frame.label); break
-      case "steps": hooks.onSteps?.(frame.steps); break
-      case "reply_ready": hooks.onReady?.(frame.fullText, frame.actionResults); break
+      case "acknowledgment": notify(() => hooks.onAcknowledgment?.(frame.text)); break
+      case "status": notify(() => hooks.onStatus?.(frame.activity)); break
+      case "tool": notify(() => hooks.onTool?.(frame.name, frame.label)); break
+      case "steps": notify(() => hooks.onSteps?.(frame.steps)); break
+      case "reply_ready": notify(() => hooks.onReady?.(frame.fullText, frame.actionResults)); break
       case "done": ending = done(frame); break
       case "error": ending = { kind: "Failed", code: frame.code, message: frame.message }; break
     }

@@ -194,7 +194,12 @@ function guarded(hooks: TurnStreamHooks, signal: AbortSignal, quiet: boolean): R
   const narrate = live(hooks.onNarration)
   let lastStepCount = 0
   const steps = narrate === undefined ? showSteps : (snapshot: readonly ShownStep[]) => {
-    showSteps?.(snapshot)
+    try {
+      showSteps?.(snapshot)
+    } catch {
+      // Showing steps is display only: its failure must not skip the
+      // narration or the step count the next snapshot is compared with.
+    }
     const words = stepNarration(snapshot, lastStepCount, quiet)
     lastStepCount = snapshot.length
     if (words !== undefined) narrate(words)
