@@ -2,6 +2,7 @@
 import { cacheContains, cachedEntry, storeRewrite, touchCache, type StyleCacheEntry, type StyleCacheKey } from "../../gen/core__outboundStyle.effect.vibe"
 import { foreign, promised } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
+import { sha256Hex } from "../runtime/trajectory-provider-attribution.vibe"
 import { readReminderPresentation } from "../types/reminder-presentation.vibe"
 import { runWithTrajectoryPurpose } from "../trajectory-context.vibe"
 import { readActionReplyFailure } from "../types/action-reply.vibe"
@@ -16,15 +17,6 @@ export interface EnsureAgentVoiceOptions {
 }
 
 let voiceCache: StyleCacheEntry[] = []
-
-function hashText(text: string): string {
-  let h = 0x811c9dc5
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 0x01000193)
-  }
-  return (h >>> 0).toString(36)
-}
 
 function joinLines(...parts: (string | undefined | false)[]): string {
   return parts.filter((p): p is string => typeof p === "string").join("\n")
@@ -113,7 +105,7 @@ export effect function ensureAgentVoice(
   if (content.agentVoiced === true) return content
   if (typeof runtime.useModel !== "function") return content
 
-  const key: StyleCacheKey = { agent: String(runtime.agentId), source: String(options.source), hash: hashText(raw) }
+  const key: StyleCacheKey = { agent: String(runtime.agentId), source: String(options.source), hash: sha256Hex(raw) }
   if (cacheContains(voiceCache, key)) {
     const cached = cachedEntry(voiceCache, key).text
     voiceCache = touchCache(voiceCache, key)

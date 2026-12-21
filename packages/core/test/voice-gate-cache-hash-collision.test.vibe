@@ -1,0 +1,38 @@
+// spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure"
+import { assert, it } from "@effect/vitest"
+import { ensureAgentVoicePromise } from "../src/security/voice-gate.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+it('two different messages never share a cached voice rewrite (spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure")', async () => {
+  let calls = 0
+  const runtime = {
+    agentId: "voice-cache-collision-test-agent",
+    character: { name: "Test" },
+    getSetting: () => undefined,
+    reportError: () => undefined,
+    useModel: async () => {
+      calls += 1
+      return `rewrite ${calls}`
+    },
+  } as unknown as IAgentRuntime
+  const source = "voice-cache-collision-test"
+  const first = await ensureAgentVoicePromise(
+    runtime,
+    { text: "Your order 539599 has shipped." },
+    { source },
+  )
+  const second = await ensureAgentVoicePromise(
+    runtime,
+    { text: "Your order 722382 has shipped." },
+    { source },
+  )
+  const repeat = await ensureAgentVoicePromise(
+    runtime,
+    { text: "Your order 539599 has shipped." },
+    { source },
+  )
+  assert.strictEqual(first.text, "rewrite 1")
+  assert.strictEqual(second.text, "rewrite 2")
+  assert.strictEqual(repeat.text, "rewrite 1")
+  assert.strictEqual(calls, 2)
+})
