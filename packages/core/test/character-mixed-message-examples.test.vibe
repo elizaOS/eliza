@@ -1,0 +1,22 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { normalizeCharacterInput } from "../src/index.vibe"
+
+it('normalizes a character whose message examples mix grouped and bare conversations (spec/core/runtime.md, "Story: Initialize an explicit host composition")', () => {
+  const grouped = {
+    examples: [{ name: "{{user1}}", content: { text: "Grouped hello" } }],
+  }
+  const bare = [{ name: "{{user1}}", content: { text: "Bare hello" } }]
+
+  const groupFirst = normalizeCharacterInput({
+    name: "Mixed",
+    messageExamples: [grouped, bare] as never,
+  })
+  assert.deepStrictEqual(groupFirst.messageExamples, [grouped, { examples: bare }])
+
+  const bareFirst = normalizeCharacterInput({
+    name: "Mixed",
+    messageExamples: [bare, grouped] as never,
+  })
+  assert.deepStrictEqual(bareFirst.messageExamples, [{ examples: bare }, grouped])
+})
