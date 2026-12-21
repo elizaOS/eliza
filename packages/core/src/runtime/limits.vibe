@@ -174,5 +174,5 @@ effect function assertRepeatedFailureLimit(params: {
 export const assertRepeatedFailureLimitOrThrow = thrown(assertRepeatedFailureLimit)
 
 export function boundedChainingLimit(limit: number, fallback: number): number {
-  return Number.isNaN(limit) ? fallback : limit
+  return Number.isFinite(limit) || (limit === Number.POSITIVE_INFINITY && fallback === Number.POSITIVE_INFINITY) ? limit : fallback
 }
