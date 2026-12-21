@@ -287,7 +287,12 @@ import { hostZoneName } from node
 
 function runtimeFacts(runtime: IAgentRuntime): Facts.Shape {
   const setting = (name: string) => {
-    const zone = runtime.getSetting(name)
+    let zone: unknown
+    try {
+      zone = runtime.getSetting(name)
+    } catch {
+      return ""
+    }
     return typeof zone === "string" ? zone.trim() : ""
   }
   return {
