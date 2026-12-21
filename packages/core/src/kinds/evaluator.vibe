@@ -29,9 +29,34 @@ function described(schema: ActionParameterSchema): JSONSchema {
   }
 }
 
+function variantSchema(variant: Variant, tagged: boolean): JSONSchema {
+  const properties = Object.fromEntries(variant.fields.map((f) => [f.name, described(f.schema)]))
+  return {
+    type: "object",
+    additionalProperties: false,
+    properties: tagged ? { kind: { type: "string", enum: [variant.wire] }, ...properties } : properties,
+    required: [...(tagged ? ["kind"] : []), ...variant.fields.filter((f) => !f.optional).map((f) => f.name)],
+  }
+}
+
 function schemaOf(variants: readonly Variant[]): JSONSchema {
   const names = [...new Set(variants.flatMap((v) => v.fields.map((f) => f.name)))].sort()
   const tagged = variants.length > 1
+  if (tagged) {
+    const hasConflict = names.some((name) => {
+      const serialized = new Set(
+        variants
+          .flatMap((v) => v.fields.filter((f) => f.name === name))
+          .map((f) => JSON.stringify(described(f.schema))),
+      )
+      return serialized.size > 1
+    })
+    if (hasConflict) {
+      return {
+        oneOf: variants.map((v) => variantSchema(v, true)),
+      }
+    }
+  }
   const properties = Object.fromEntries(names.map((name) => [name, described(variants.flatMap((v) => v.fields).find((f) => f.name === name)!.schema)]))
   return {
     type: "object",
