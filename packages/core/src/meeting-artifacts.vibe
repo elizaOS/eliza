@@ -522,6 +522,20 @@ export function validateMeetingArtifact(
     }
   })
 
+  const streamParticipantById = new Map<string, string>()
+  const seenStreamIds = new Set<string>()
+  streams.forEach((row) => {
+    if (!isObjectRecord(row) || !isNonEmptyString(row.id)) return
+    if (seenStreamIds.has(row.id)) return
+    seenStreamIds.add(row.id)
+    if (
+      isNonEmptyString(row.platformParticipantId)
+      && participantIds.has(row.platformParticipantId)
+    ) {
+      streamParticipantById.set(row.id, row.platformParticipantId)
+    }
+  })
+
   speakers.forEach((row, index) => {
     if (!isObjectRecord(row)) return
     requireRefs(
@@ -537,6 +551,30 @@ export function validateMeetingArtifact(
         `diarizedSpeakers[${index}].platformParticipantIds`,
         errors,
       )
+    }
+    if (
+      Array.isArray(row.platformParticipantIds)
+      && row.platformParticipantIds.length > 0
+      && row.platformParticipantIds.every(
+        (id) => isNonEmptyString(id) && participantIds.has(id),
+      )
+      && Array.isArray(row.sourceStreamIds)
+    ) {
+      const declaredParticipants = new Set(row.platformParticipantIds as string[])
+      const reportedStreams = new Set<string>()
+      row.sourceStreamIds.forEach((streamId, streamIndex) => {
+        if (!isNonEmptyString(streamId) || reportedStreams.has(streamId)) return
+        const streamParticipant = streamParticipantById.get(streamId)
+        if (
+          streamParticipant !== undefined
+          && !declaredParticipants.has(streamParticipant)
+        ) {
+          reportedStreams.add(streamId)
+          errors.push(
+            `diarizedSpeakers[${index}].sourceStreamIds[${streamIndex}] is the stream of platform participant ${streamParticipant}, who is not among diarizedSpeakers[${index}].platformParticipantIds`,
+          )
+        }
+      })
     }
     if (
       row.entityBindingId !== undefined
@@ -649,12 +687,12 @@ export effect function assertValidMeetingArtifact(value: unknown): void!InvalidM
 }
 
 module edge {
-  import { asLegacy, runDetachedSync } from "./edge.vibe"
+  import { toError, runDetachedSync } from "./edge.vibe"
   import { assertValidMeetingArtifact, type MeetingArtifact } from "./meeting-artifacts.vibe"
 
   /** @throws {Error} */
   export function assertValidMeetingArtifactOrThrow(value: unknown): asserts value is MeetingArtifact {
-    runDetachedSync(asLegacy(Error, assertValidMeetingArtifact(value)))
+    runDetachedSync(toError(Error, assertValidMeetingArtifact(value)))
   }
 }
 import { assertValidMeetingArtifactOrThrow } from edge

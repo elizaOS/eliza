@@ -1,0 +1,88 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(): Record<string, any> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "platform_bot",
+      platform: "zoom",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [{ id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" }],
+    sourceStreams: [
+      { id: "stream-1", kind: "bot_participant_audio", mediaRefId: "media-1", platformParticipantId: "participant-1" },
+      { id: "stream-2", kind: "bot_participant_audio", mediaRefId: "media-1", platformParticipantId: "participant-2" },
+      { id: "stream-3", kind: "mixed_room_mic", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [{ id: "participant-1" }, { id: "participant-2" }, { id: "participant-3" }],
+    diarizedSpeakers: [
+      { id: "speaker-1", sourceStreamIds: ["stream-1"], platformParticipantIds: ["participant-1"] },
+      { id: "speaker-2", sourceStreamIds: ["stream-2"], platformParticipantIds: ["participant-2"] },
+    ],
+    entityBindings: [],
+    transcriptSpans: [{
+      id: "span-1",
+      startMs: 0,
+      endMs: 2000,
+      text: "hello world",
+      speakerId: "speaker-1",
+      sourceStreamId: "stream-1",
+      words: [{ text: "hello", startMs: 0, endMs: 2000 }],
+    }],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+it("accepts a speaker whose declared participants cover their streams' participants", () => {
+  const result = validateMeetingArtifact(validArtifact())
+  assert.deepStrictEqual(result, { valid: true, errors: [] })
+})
+
+it("rejects a speaker sourced from another participant's stream", () => {
+  const artifact = validArtifact()
+  artifact.diarizedSpeakers[0].platformParticipantIds = ["participant-2"]
+  const result = validateMeetingArtifact(artifact)
+  assert.strictEqual(result.valid, false)
+  assert.ok(result.errors.some((e) => e.includes("diarizedSpeakers[0].sourceStreamIds[0] is the stream of platform participant participant-1")))
+})
+
+it("rejects a second stream whose participant the speaker does not declare", () => {
+  const artifact = validArtifact()
+  artifact.diarizedSpeakers[0].sourceStreamIds = ["stream-1", "stream-2"]
+  const result = validateMeetingArtifact(artifact)
+  assert.strictEqual(result.valid, false)
+  assert.ok(result.errors.some((e) => e.includes("diarizedSpeakers[0].sourceStreamIds[1] is the stream of platform participant participant-2")))
+})
+
+it("accepts a speaker who declares no platform participants", () => {
+  const artifact = validArtifact()
+  delete artifact.diarizedSpeakers[0].platformParticipantIds
+  const result = validateMeetingArtifact(artifact)
+  assert.deepStrictEqual(result, { valid: true, errors: [] })
+})
+
+it("accepts a speaker on a stream with no declared participant and extra declared participants", () => {
+  const artifact = validArtifact()
+  artifact.diarizedSpeakers[0].sourceStreamIds = ["stream-3", "stream-1"]
+  artifact.diarizedSpeakers[0].platformParticipantIds = ["participant-1", "participant-3"]
+  const result = validateMeetingArtifact(artifact)
+  assert.deepStrictEqual(result, { valid: true, errors: [] })
+})
+
+it("keeps only the pre-existing error when the declared participant list itself is invalid", () => {
+  const artifact = validArtifact()
+  artifact.diarizedSpeakers[0].platformParticipantIds = ["participant-404"]
+  const result = validateMeetingArtifact(artifact)
+  assert.strictEqual(result.valid, false)
+  assert.deepStrictEqual(result.errors, [
+    "diarizedSpeakers[0].platformParticipantIds[0] references missing id: participant-404",
+  ])
+})
