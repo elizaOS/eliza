@@ -46,6 +46,8 @@ export const activityCollectorMachine = machine
 function collectorLine(observation: ActivityObservation): CollectorLine {
   if (!Number.isFinite(observation.ts) || !Number.isSafeInteger(Math.floor(observation.ts))) return { tag: "MalformedLine" }
   const rounded = Math.floor(observation.ts)
+  // Safe-integer range is wider than the Date-representable instant range.
+  if (Math.abs(rounded) > 8_640_000_000_000_000) return { tag: "MalformedLine" }
   if (observation.event === "hid_idle") {
     if (!Number.isFinite(observation.idleSeconds)) return { tag: "MalformedLine" }
     return {

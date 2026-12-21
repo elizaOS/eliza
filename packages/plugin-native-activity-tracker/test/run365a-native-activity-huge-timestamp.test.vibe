@@ -6,10 +6,12 @@ describe("parseCollectorLine huge timestamp", () => {
     provide activityCollectorMachine() {
       const started = try startActivityCollector("MacCollector", true)
       const huge = try parseCollectorLine('{"ts":1e20,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
+      const beyondDate = try parseCollectorLine('{"ts":9000000000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
       const valid = try parseCollectorLine('{"ts":1714000000000,"event":"activate","bundleId":"com.apple.Safari","appName":"Safari"}', started.generation)
       try stopActivityCollector()
       try Effect.try(() => {
         assert.strictEqual(Option.isNone(huge), true)
+        assert.strictEqual(Option.isNone(beyondDate), true)
         assert.strictEqual(Option.isSome(valid), true)
       })
     }
