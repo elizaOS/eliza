@@ -1,0 +1,15 @@
+// spec/assistant/reminders.md, "A reminder is written at most once, and a refusal writes nothing"
+import { assert, it } from "@effect/vitest"
+import { Facts, onAgent } from "../src/host.vibe"
+
+it.effect("a runtime that cannot answer reads as no zone fact", effect () => {
+  const unreadable = { getSetting: () => { throw new Error("down") } } as never
+  const zone = try tryPromise(() => onAgent(unreadable, effect { return try (try Facts).runtimeZone() }))
+  const scheduling = try tryPromise(() => onAgent(unreadable, effect { return try (try Facts).schedulingZone() }))
+  const configured = try tryPromise(() => onAgent({ getSetting: () => "  Asia/Jakarta  " } as never, effect { return try (try Facts).runtimeZone() }))
+  try Effect.try(() => {
+    assert.strictEqual(zone, "")
+    assert.strictEqual(scheduling, "")
+    assert.strictEqual(configured, "Asia/Jakarta")
+  })
+})
