@@ -1,0 +1,10 @@
+// spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"
+import { assert, it } from "@effect/vitest"
+import { configuredSignalApi } from "../src/account/module.vibe"
+
+it("a runtime that cannot answer reads as the default signal api", () => {
+  const unreadable = configuredSignalApi({ getSetting: () => { throw new Error("down") } } as never)
+  assert.strictEqual(typeof unreadable?.registerStart, "function")
+  const unconfigured = configuredSignalApi({ getSetting: () => "", getSecret: () => undefined } as never)
+  assert.strictEqual(typeof unconfigured?.registerStart, "function")
+})
