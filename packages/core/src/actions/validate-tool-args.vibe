@@ -75,6 +75,10 @@ function formatPath(path: string): string {
   return path || "<args>"
 }
 
+function describeValue(value: unknown): string {
+  return typeof value === "symbol" ? value.toString() : String(value)
+}
+
 function validateEnum(
   schema: JsonSchema,
   value: unknown,
@@ -96,7 +100,7 @@ function validateEnum(
   }
 
   errors.push(
-    `Argument '${formatPath(path)}' value '${String(value)}' is not one of: ${schema.enum.join(", ")}`,
+    `Argument '${formatPath(path)}' value '${describeValue(value)}' is not one of: ${schema.enum.join(", ")}`,
   )
   return value
 }
@@ -146,6 +150,7 @@ function validateObject(
       if (
         schema.additionalProperties
         && typeof schema.additionalProperties === "object"
+        && !Array.isArray(schema.additionalProperties)
       ) {
         const before = errors.length
         const childValue = validateSchema(
@@ -352,14 +357,26 @@ export function validateSchema(
         )
         return value
       }
-      return value.map((entry, index) =>
-        validateSchema(
-          schema.items ?? { type: "string" },
-          entry,
-          `${path}[${index}]`,
-          errors,
+      const itemSchema = schema.items ?? { type: "string" }
+      const validatedItems: unknown[] = []
+      for (let index = 0; index < value.length; index++) {
+        if (!Object.hasOwn(value, index)) {
+          errors.push(
+            `Argument '${path}[${index}]' is missing (sparse array entry)`,
+          )
+          validatedItems.push(undefined)
+          continue
+        }
+        validatedItems.push(
+          validateSchema(
+            itemSchema,
+            value[index],
+            `${path}[${index}]`,
+            errors,
+          ),
         )
-      )
+      }
+      return validatedItems
 
     case "object":
       if (!isRecord(value)) {
@@ -389,7 +406,9 @@ effect function normalizeModelParameters(
     const schema = parameter.schema
     let value = suppliedValue
     if (parameter.caseInsensitiveEnum && typeof suppliedValue === "string") {
-      const choices = toolSchema.properties[parameter.name]?.enum
+      const choices = Object.hasOwn(toolSchema.properties, parameter.name)
+        ? toolSchema.properties[parameter.name]?.enum
+        : undefined
       if (choices !== undefined && !choices.includes(suppliedValue)) {
         const folded = suppliedValue.trim().toLowerCase()
         const matches = choices.filter((choice) => typeof choice === "string" && choice.trim().toLowerCase() === folded)
@@ -441,7 +460,9 @@ function admitRequiredAlternatives(
   const required = schema.required.filter((name) => {
     if (Object.hasOwn(args, name)) return true
     const parameter = action.parameters?.find((entry) => entry.name === name)
-    const canonical = schema.properties[name]
+    const canonical = Object.hasOwn(schema.properties, name)
+      ? schema.properties[name]
+      : undefined
     if (canonical?.type !== "string") return true
     return !parameter?.requiredAlternatives?.some((alternative) => {
       if (
