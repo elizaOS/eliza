@@ -1,0 +1,24 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseFenceSpans } from "../src/markdown/code.vibe"
+
+it("parseFenceSpans reads a fenced block inside a blockquote (spec/core/protocols.md, \"Story: Share canonical values across hosts and plugins\")", () => {
+  const quoted = parseFenceSpans("> ```ts\n> code\n>\n> ```\nafter")
+  assert.strictEqual(quoted.length, 1)
+  assert.strictEqual(quoted[0]?.start, 0)
+  assert.strictEqual(quoted[0]?.marker, "```")
+  assert.strictEqual(quoted[0]?.indent, "> ")
+  assert.strictEqual(quoted[0]?.openLine, "> ```ts")
+
+  const nested = parseFenceSpans(">> ```\n>> code\n>> ```")
+  assert.strictEqual(nested.length, 1)
+  assert.strictEqual(nested[0]?.indent, ">> ")
+
+  const unquotedClose = parseFenceSpans("> ```\n> code\n```\n> more\n> ```")
+  assert.strictEqual(unquotedClose.length, 1)
+  assert.strictEqual(unquotedClose[0]?.end, 29)
+
+  const plain = parseFenceSpans("  ```js\ncode\n  ```")
+  assert.strictEqual(plain.length, 1)
+  assert.strictEqual(plain[0]?.indent, "  ")
+})
