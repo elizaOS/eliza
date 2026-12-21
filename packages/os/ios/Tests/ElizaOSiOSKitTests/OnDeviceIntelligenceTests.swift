@@ -331,6 +331,13 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         )
         XCTAssertEqual(unclosed.toolCalls.count, 1)
         XCTAssertEqual(unclosed.toolCalls.first?.name, "notes_create")
+        // Balanced prose wrapper around the envelope must not swallow it.
+        let wrapped = OnDeviceIntelligence.parseToolCallResponse(
+            #"Sure {note: {"tool_calls":[{"name":"notes_create","arguments":{"title":"x"}}]}}"#,
+            allowedTools: allowed
+        )
+        XCTAssertEqual(wrapped.toolCalls.count, 1)
+        XCTAssertEqual(wrapped.toolCalls.first?.name, "notes_create")
         // Brace-heavy prose terminates without a spurious envelope.
         let braceHeavy = OnDeviceIntelligence.parseToolCallResponse(
             String(repeating: "{", count: 5000),
