@@ -22,7 +22,9 @@ import {
   screenSignalIsActive,
   splitObservationByLocalDay,
   summarizeIntervals,
+  type RuntimeHealthStore,
 } from "../src/index.vibe"
+import { summarizeHealthKinds } from "../src/routes.vibe"
 
 const ownerId: UUID = "00000000-0000-4000-8000-0000000000aa"
 const otherId: UUID = "00000000-0000-4000-8000-0000000000bb"
@@ -477,6 +479,38 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.ok(screenAction.text?.includes("1 inactivity/unconfirmed excluded"))
       assert.strictEqual(healthSummaryProvider.disclosureGate?.require, "owner_exclusive")
       assert.ok(providerResult.text?.includes("Sleep: 7h 30m"))
+    })
+  })
+
+  it.effect("Summarizes every kind from one stored snapshot (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    let allReads = 0
+    const stored: HealthObservation[] = [
+      { subjectId: ownerId, sourceId: "watch", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 3000 } },
+      { subjectId: ownerId, sourceId: "phone", kind: "ScreenInterval", span: { fromMs: 3000, untilMs: 4000 } },
+      { subjectId: otherId, sourceId: "watch", kind: "SleepInterval", span: { fromMs: 1000, untilMs: 9000 } },
+    ]
+    const store = {
+      allObservations: (_ownerId: string) => effect {
+        allReads += 1
+        return stored
+      },
+      // A per-kind read that disagrees with the stored snapshot must not
+      // leak into the summary: kinds are derived from the one read above.
+      observations: (_ownerId: string, _window: unknown, _kind: unknown) => effect {
+        return [] as HealthObservation[]
+      },
+    } as unknown as RuntimeHealthStore
+    const summaries = try tryPromise(() => summarizeHealthKinds(
+      store,
+      ownerId,
+      { fromMs: 0, untilMs: 10_000 },
+      ["SleepInterval", "ScreenInterval", "ActivityInterval"],
+    ))
+    try Effect.try(() => {
+      assert.strictEqual(allReads, 1)
+      assert.strictEqual(summaries?.SleepInterval?.coveredMs, 2000)
+      assert.strictEqual(summaries?.ScreenInterval?.coveredMs, 1000)
+      assert.strictEqual(summaries?.ActivityInterval?.coveredMs, 0)
     })
   })
 })

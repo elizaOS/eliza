@@ -84,11 +84,21 @@ export function summarizeHealthKinds(
   kinds: readonly ObservationKind[],
 ): Promise<Record<string, IntervalSummary> | undefined> {
   return runPromise(Effect.orElseSucceed(effect {
-    provide HealthConnector = store {
-      const entries: Record<string, IntervalSummary> = {}
-      for (const kind of kinds) entries[kind] = try summarizeIntervals(ownerId, window, kind)
+    if (!validHealthWindow(window)) return undefined
+    const entries: Record<string, IntervalSummary> = {}
+    if (ownerId === "") {
+      for (const kind of kinds) entries[kind] = { observations: [], coveredMs: 0 }
       return entries
     }
+    // Read the stored observations once so every kind in one summary comes
+    // from the same snapshot, even if an ingest lands while summarizing.
+    const all = try store.allObservations(ownerId)
+    for (const kind of kinds) {
+      const observations = observationsFor(all, ownerId, window, kind)
+      const spans = observations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs)
+      entries[kind] = { observations, coveredMs: intervalCoverage(spans, window) }
+    }
+    return entries
   }, () => undefined))
 }
 
