@@ -92,7 +92,7 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
     : `@cf/cloudflare/${rawDefaultModel.trim() || DEFAULT_CLOUDFLARE_CLEF_MODEL}`
 
   const decideEffect = effect (params: DecisionParams): DecisionResult!DecisionModelFailed => {
-    if (accountId === "") {
+    if (accountId === "" || accountId === "." || accountId === "..") {
       throw new DecisionModelFailed({
         provider: CLOUDFLARE_DECISION_PROVIDER,
         stage: "config",
