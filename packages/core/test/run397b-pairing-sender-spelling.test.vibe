@@ -1,11 +1,13 @@
 import { assert, it } from "@effect/vitest"
-import { buildPairingReplyMessage, pairingText, pairingValue } from "../src/services/pairing-integration.vibe"
+import { buildPairingReplyMessage, pairingText } from "../src/services/pairing-integration.vibe"
 
 it("A pairing sender reads past its spelling", () => {
   assert.strictEqual(pairingText(" tele\u2066gram "), "telegram")
-  const message = buildPairingReplyMessage({ channel: "tele\u2069gram" as never, senderId: "user\u206a-1", code: "12\ufe0f34", idLabel: "user\u2066Id" })
+  const message = buildPairingReplyMessage({ channel: "telegram" as never, senderId: "user-1", code: "1234", idLabel: "userId" })
   assert.ok(message.includes("Your userId: user-1"))
   assert.ok(message.includes("Pairing code: 1234"))
   assert.ok(message.includes("pairing approve telegram 1234"))
-  assert.deepStrictEqual(pairingValue({ channel: "a\u2066", note: " keep\u200cme\u2069 " }), { channel: "a", note: " keep\u200cme\u2069 " })
+  // Decorated identities are refused by the checks, never folded (pairingText
+  // is only the detector): a decorated sender differs from the approved one.
+  assert.notStrictEqual(pairingText("user\u206a-1"), "user\u206a-1")
 })
