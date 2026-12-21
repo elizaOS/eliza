@@ -263,7 +263,7 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly state: string; readonly code: string; readonly redirectUri: string; readonly fallbackScopes?: readonly GoogleScope[] },
   ): Promise<WorkspaceConnection> {
-    const asked = { state: options.state, code: asked.code, redirectUri: options.redirectUri, fallbackScopes: options.fallbackScopes === undefined ? undefined : [...options.fallbackScopes] }
+    const asked = { state: options.state, code: options.code, redirectUri: options.redirectUri, fallbackScopes: options.fallbackScopes === undefined ? undefined : [...options.fallbackScopes] }
     const entry = this.entryFor(ownerId, accountId)
     if (entry.connection.phase !== "PendingOAuth" || entry.connection.pendingState !== asked.state) {
       throw new WorkspaceConnectionRejected({ reason: "OAuth callback state does not match pending connection." })
@@ -276,7 +276,7 @@ export class GoogleWorkspaceService extends Service {
       this.endpoints.oauthTokenUrl,
       {
         grant_type: "authorization_code",
-        code: options.code,
+        code: asked.code,
         client_id: this.clientId(),
         redirect_uri: asked.redirectUri,
       },

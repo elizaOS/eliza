@@ -367,6 +367,7 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       const completeOptions = { state: started.state, code: "auth-code-123", redirectUri: "http://127.0.0.1/callback" }
       const completePromise = svc.completeConnect(OWNER_ID, "work", completeOptions)
       completeOptions.state = "wrong-state"
+      completeOptions.code = "wrong-code"
       const connected = try tryPromise(() => completePromise)
       const principal = { ownerId: OWNER_ID, accountId: "work", seenEpoch: connected.credentialEpoch }
       const read = Effect.provide(
