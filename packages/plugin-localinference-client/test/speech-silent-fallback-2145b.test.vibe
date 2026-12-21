@@ -1,0 +1,17 @@
+// spec/localInference/speechRoute.md, "A network route that fails before audio hands its turn to this device once and holds its key off the network"
+import { assert, it } from "@effect/vitest"
+import { speakOnRoute, speechKeyChanged, speechRouting } from "../src/speech-route.vibe"
+
+it.effect("Hands a silent network turn to the device like a failed one", effect () => {
+  const routes: string[] = []
+  provide speechRouting() {
+    try speechKeyChanged({ tag: "CloudKey", credential: 1 })
+    const heard = try speakOnRoute((route, heardAudio) => effect {
+      routes.push(route)
+      if (route === "DeviceRoute") try heardAudio()
+      return route
+    })
+    assert.strictEqual(heard, "DeviceRoute")
+    assert.deepStrictEqual(routes, ["CloudRoute", "DeviceRoute"])
+  }
+})
