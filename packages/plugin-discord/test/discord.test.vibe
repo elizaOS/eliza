@@ -847,6 +847,17 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     const rendered = renderDiscordInteractions("Confirm?\n[CHOICE:confirm id=c1]\nyes=Approve\nno=Deny\n[/CHOICE]")
     const payload = buildDiscordReplyPayload("Confirm?\n[CHOICE:confirm]\nyes=Approve\n[/CHOICE]")
 
+    const healthSvc = new DiscordService(slashRuntime)
+    healthSvc.attachClientForAccount("default", {} as never)
+    const healthState = healthSvc.pool.get("default")
+    if (healthState) {
+      healthState.loginFailed = true
+      healthState.connected = false
+      healthState.client = null
+    }
+    healthSvc.attachClientForAccount("default", {} as never)
+    const healthyAfterAttach = healthSvc.isHealthy()
+
     const interactionAdmission = try createDiscordAdmissionMachine()
     const connectedStep = try interactionAdmission.send({ type: "connectDiscord", accountId: "default" }, From.gateway)
     const interactionRuntime = try makeRuntime(
@@ -949,6 +960,7 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.include(transcribeStartSlash.reply, "Started live transcription")
       assert.include(settingsSlash.reply, "DM policy")
       assert.include(deniedSlash.reply, "ADMIN")
+      assert.isTrue(healthyAfterAttach)
       assert.strictEqual(rendered.blocks.length, 1)
       assert.strictEqual(payload.components.length, 1)
       assert.isDefined(getPreset("github"))
