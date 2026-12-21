@@ -51,18 +51,19 @@ function canonicalTime(value: string, allDay: boolean, normalize: boolean): stri
 }
 
 function semanticText(event: LinkedCalendarSemanticEvent, normalize: boolean): string {
+  const text = (value: string) => normalize ? value.normalize("NFC").trim() : value.trim()
   return JSON.stringify({
-    title: event.title.trim(),
-    description: event.description.trim(),
-    location: event.location.trim(),
+    title: text(event.title),
+    description: text(event.description),
+    location: text(event.location),
     startAt: canonicalTime(event.startAt, event.isAllDay, normalize),
     endAt: canonicalTime(event.endAt, event.isAllDay, normalize),
     timeZone: event.isAllDay ? null : event.timeZone,
     ...(event.isAllDay ? { isAllDay: true } : {}),
-    attendees: event.attendees.map((attendee) => ({ email: attendee.email.trim().toLowerCase(), optional: attendee.optional }))
+    attendees: event.attendees.map((attendee) => ({ email: text(attendee.email).toLowerCase(), optional: attendee.optional }))
       .sort((left, right) => left.email < right.email ? -1 : left.email > right.email ? 1 : 0),
     deleted: event.deleted === true,
-    ...(event.recurrence?.length ? { recurrence: event.recurrence.map((line) => line.trim()).sort() } : {}),
+    ...(event.recurrence?.length ? { recurrence: event.recurrence.map((line) => text(line)).sort() } : {}),
   })
 }
 
