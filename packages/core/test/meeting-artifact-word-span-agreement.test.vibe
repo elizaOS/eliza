@@ -1,0 +1,101 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(): Record<string, any> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [{ id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" }],
+    sourceStreams: [
+      { id: "stream-1", kind: "bot_participant_audio", mediaRefId: "media-1" },
+      { id: "stream-2", kind: "system_audio", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [{ id: "participant-1" }, { id: "participant-2" }],
+    diarizedSpeakers: [
+      { id: "speaker-1", sourceStreamIds: ["stream-1"] },
+      { id: "speaker-2", sourceStreamIds: ["stream-2"] },
+    ],
+    entityBindings: [],
+    transcriptSpans: [{
+      id: "span-1",
+      startMs: 0,
+      endMs: 2000,
+      text: "hello world",
+      speakerId: "speaker-1",
+      sourceStreamId: "stream-1",
+      words: [
+        { text: "hello", startMs: 0, endMs: 900, speakerId: "speaker-1", sourceStreamId: "stream-1" },
+        { text: "world", startMs: 1000, endMs: 2000 },
+      ],
+    }],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+it("accepts a word whose speaker and stream agree with its span", () => {
+  const result = validateMeetingArtifact(validArtifact())
+  assert.deepStrictEqual(result, { valid: true, errors: [] })
+})
+
+it("rejects a word attributed to a different speaker than its span", () => {
+  const artifact = validArtifact()
+  artifact.transcriptSpans[0].words[0].speakerId = "speaker-2"
+  const result = validateMeetingArtifact(artifact)
+  assert.strictEqual(result.valid, false)
+  assert.ok(result.errors.some((e) => e.includes("words[0].speakerId does not match the speaker of its span")))
+})
+
+it("rejects a word attributed to a different stream than its span", () => {
+  const artifact = validArtifact()
+  artifact.transcriptSpans[0].words[0].sourceStreamId = "stream-2"
+  const result = validateMeetingArtifact(artifact)
+  assert.strictEqual(result.valid, false)
+  assert.ok(result.errors.some((e) => e.includes("words[0].sourceStreamId does not match the source stream of its span")))
+})
+
+it("rejects a mismatch on a later word and reports both disagreements", () => {
+  const artifact = validArtifact()
+  artifact.transcriptSpans[0].words[1].speakerId = "speaker-2"
+  artifact.transcriptSpans[0].words[1].sourceStreamId = "stream-2"
+  const result = validateMeetingArtifact(artifact)
+  assert.strictEqual(result.valid, false)
+  assert.ok(result.errors.some((e) => e.includes("words[1].speakerId does not match")))
+  assert.ok(result.errors.some((e) => e.includes("words[1].sourceStreamId does not match")))
+})
+
+it("accepts a word that names no speaker or stream of its own", () => {
+  const artifact = validArtifact()
+  delete artifact.transcriptSpans[0].words[0].speakerId
+  delete artifact.transcriptSpans[0].words[0].sourceStreamId
+  const result = validateMeetingArtifact(artifact)
+  assert.deepStrictEqual(result, { valid: true, errors: [] })
+})
+
+it("accepts a word-level speaker when the span names none", () => {
+  const artifact = validArtifact()
+  delete artifact.transcriptSpans[0].speakerId
+  const result = validateMeetingArtifact(artifact)
+  assert.deepStrictEqual(result, { valid: true, errors: [] })
+})
+
+it("keeps the pre-existing missing-stream error when span and word name the same unknown stream", () => {
+  const artifact = validArtifact()
+  artifact.transcriptSpans[0].sourceStreamId = "ghost-stream"
+  artifact.transcriptSpans[0].words[0].sourceStreamId = "ghost-stream"
+  const result = validateMeetingArtifact(artifact)
+  assert.strictEqual(result.valid, false)
+  assert.deepStrictEqual(result.errors, [
+    "transcriptSpans[0].sourceStreamId references missing stream",
+  ])
+})
