@@ -93,16 +93,10 @@ effect function mutateSourceEvidence<A, E>(
 }
 
 function redactMemoryText(host: RuntimeDataMutationsHost, memory: Memory): Memory {
-  if (!memory.content.text) return memory
+  if (!memory.content) return memory
   return {
     ...memory,
-    content: {
-      ...memory.content,
-      text: redactWithSecrets(memory.content.text, {
-        secrets: host.getSecretsForRedaction(),
-        applyPatterns: true,
-      }),
-    },
+    content: redactMessageContentForStorage(host, memory.content),
   }
 }
 
@@ -135,10 +129,14 @@ effect function upsertMemories(
   memories: Array<{ memory: Memory; tableName: string }>,
   options?: { entityContext?: UUID },
 ): void!Foreign {
+  const redactedMemories = memories.map((entry) => ({
+    ...entry,
+    memory: redactMemoryText(owner.host, entry.memory),
+  }))
   const messages: Array<Memory & { id: UUID }> = []
   const messageIds: UUID[] = []
   const messageRoomIds = new Set<UUID>()
-  for (const { memory, tableName } of memories) {
+  for (const { memory, tableName } of redactedMemories) {
     if (tableName !== "messages") continue
     messageRoomIds.add(memory.roomId)
     if (memory.id) {
@@ -150,7 +148,7 @@ effect function upsertMemories(
     owner,
     messageIds,
     messages,
-    asVoid(mutate(owner, "MessageCreate", (adapter) => adapter.upsertMemories(memories, options), () => [...messageRoomIds])),
+    asVoid(mutate(owner, "MessageCreate", (adapter) => adapter.upsertMemories(redactedMemories, options), () => [...messageRoomIds])),
   )
 }
 
@@ -165,10 +163,10 @@ effect function createMemories(
       adapter.createMemories(
         memories.map((entry) => ({
           ...entry,
-          memory: {
+          memory: redactMemoryText(owner.host, {
             ...entry.memory,
             agentId: entry.memory.agentId ?? owner.runtime.agentId,
-          },
+          }),
         })),
       ),
     () => memories.filter((entry) => entry.tableName === "messages" && entry.memory.roomId).map((entry) => entry.memory.roomId),
@@ -176,11 +174,14 @@ effect function createMemories(
 }
 
 effect function updateMemories(owner: MutationOwner, memories: MemoryPatch[]): void!Foreign {
+  const redactedMemories = memories.map((row) => row.content
+    ? { ...row, content: redactMessageContentForStorage(owner.host, row.content) }
+    : row)
   try mutateSourceEvidence(
     owner,
-    memories.map((row) => row.id),
-    memories,
-    asVoid(mutate(owner, "MessagePartialWrite", (adapter) => adapter.updateMemories(memories))),
+    redactedMemories.map((row) => row.id),
+    redactedMemories,
+    asVoid(mutate(owner, "MessagePartialWrite", (adapter) => adapter.updateMemories(redactedMemories))),
   )
   invalidate(owner.host, "MessagePartialWrite", [])
 }
