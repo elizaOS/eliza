@@ -32,7 +32,15 @@ module node {
 import { sha256Hex } from node
 export { sha256Hex }
 
+function readOwnData(obj: unknown, key: string): { present: boolean; value: unknown } {
+  if (!obj || typeof obj !== "object") return { present: false, value: undefined }
+  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  if (!desc || !Object.hasOwn(desc, "value")) return { present: false, value: undefined }
+  return { present: true, value: desc.value }
+}
+
 export function estimateTrajectoryTextTokens(text: string): number {
+  if (typeof text !== "string" || text.length === 0) return 0
   return Math.ceil(text.length / 3.5)
 }
 
@@ -61,6 +69,9 @@ export function canonicalPromptForModelCall(args: {
   messages?: readonly ChatMessage[] | readonly unknown[] | undefined
   prompt?: string | null | undefined
 }): string {
+  if (!args || typeof args !== "object") {
+    return ""
+  }
   const fromMessages = flattenTrajectoryMessages(args.messages)
   if (fromMessages.length > 0) {
     return fromMessages
@@ -71,30 +82,50 @@ export function canonicalPromptForModelCall(args: {
 export function omitUnvalidatedProviderSpans(
   attributions: readonly TrajectoryProviderAttribution[] | undefined,
 ): TrajectoryProviderAttribution[] | undefined {
-  if (!attributions || attributions.length === 0) {
-    return attributions === undefined ? undefined : []
+  if (!Array.isArray(attributions)) {
+    return undefined
   }
-  return attributions.map((entry) => {
+  if (attributions.length === 0) {
+    return []
+  }
+  const out: TrajectoryProviderAttribution[] = []
+  for (let i = 0; i < attributions.length; i++) {
+    if (!Object.hasOwn(attributions, i)) continue
+    const entry = attributions[i]
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue
     const { spanStart: _spanStart, spanEnd: _spanEnd, ...rest } = entry
-    return {
+    out.push({
       ...rest,
       tokenCountEstimated: rest.tokenCountEstimated ?? true,
-    }
-  })
+    })
+  }
+  return out
 }
 
 function providerSnapshotsFromState(state: State | undefined): {
   providerOrder: string[]
   snapshots: ProviderTextSnapshot[]
 } {
-  const providers = state?.data?.providers
-  if (!providers || typeof providers !== "object") {
+  const data = readOwnData(state, "data").value
+  const providers = readOwnData(data, "providers").value
+  if (!providers || typeof providers !== "object" || Array.isArray(providers)) {
     return { providerOrder: [], snapshots: [] }
   }
   const providerMap = providers as Record<string, unknown>
-  const providerOrder = Array.isArray(state.data.providerOrder)
-    ? state.data.providerOrder.map((name) => String(name))
-    : Object.keys(providerMap).sort((left, right) => left.localeCompare(right))
+  const rawOrder = readOwnData(data, "providerOrder").value
+  let providerOrder: string[]
+  if (Array.isArray(rawOrder)) {
+    providerOrder = []
+    for (let i = 0; i < rawOrder.length; i++) {
+      if (!Object.hasOwn(rawOrder, i)) continue
+      const name = rawOrder[i]
+      if (typeof name === "string" && name.length > 0) {
+        providerOrder.push(name)
+      }
+    }
+  } else {
+    providerOrder = Object.keys(providerMap).sort((left, right) => left.localeCompare(right))
+  }
   const seen = new Set<string>()
   const snapshots: ProviderTextSnapshot[] = []
   for (const providerName of providerOrder) {
@@ -102,11 +133,13 @@ function providerSnapshotsFromState(state: State | undefined): {
       continue
     }
     seen.add(providerName)
-    const provider = providerMap[providerName]
-    if (!provider || typeof provider !== "object") {
+    const providerEntry = readOwnData(providerMap, providerName)
+    const provider = providerEntry.present ? providerEntry.value : undefined
+    if (!provider || typeof provider !== "object" || Array.isArray(provider)) {
       continue
     }
-    const text = (provider as { text?: unknown }).text
+    const textEntry = readOwnData(provider, "text")
+    const text = textEntry.present ? textEntry.value : undefined
     if (typeof text !== "string") continue
     const trimmed = text.trim()
     if (trimmed === "") continue
@@ -120,7 +153,7 @@ function locateProviderSpan(
   snapshot: ProviderTextSnapshot,
   cursor: number,
 ): { start?: number; end?: number; nextCursor: number } {
-  if (!prompt) {
+  if (typeof prompt !== "string" || prompt.length === 0) {
     return { nextCursor: cursor }
   }
   const direct = prompt.indexOf(snapshot.text, cursor)
@@ -152,6 +185,9 @@ export function buildProviderAttributionsFromState(args: {
   providerOrder: string[]
   providerAttributions: TrajectoryProviderAttribution[]
 } {
+  if (!args || typeof args !== "object") {
+    return { providerOrder: [], providerAttributions: [] }
+  }
   const { providerOrder, snapshots } = providerSnapshotsFromState(args.state)
   let cursor = 0
   const providerAttributions = snapshots.map((snapshot) => {
