@@ -752,3 +752,16 @@ it.live(`See the map, show the right copyright for the view, keep only saved pla
     })
   }
 })
+
+it.effect('Concurrent saved-place changes keep every confirmed place (spec/maps/savedPlaces.md, "A saved list is changed only when it reads back, and a change counts only once it is confirmed")', effect () => {
+  provide KeyValueStore.layerMemory {
+    const first = try savedPlaces("maps/saved-concurrent-0300c")
+    const second = try savedPlaces("maps/saved-concurrent-0300c")
+    try Effect.all([
+      first.save({ label: "Home", coordinate: start }),
+      second.save({ label: "Library", coordinate: ferry }),
+    ], { concurrency: "unbounded" })
+    const listed = try first.host.list()
+    try checked(listed.map((item) => item.label).sort(), ["Home", "Library"])
+  }
+})
