@@ -3,10 +3,12 @@ import { getTrimmedSetting } from "../src/config.vibe"
 
 describe("getTrimmedSetting zero-width model", () => {
   it.effect("uses the model its setting zero-width characters hide", effect () => {
-    const runtime = { getSetting: (key: string) => ({ OPENAI_SMALL_MODEL: "gpt\u200b-5.6-luna" }[key]) } as never
+    const runtime = { getSetting: (key: string) => ({ OPENAI_SMALL_MODEL: "gpt\u200b-5.6-luna", OPENAI_MEDIUM_MODEL: "gpt\u200c-5.6-luna", OPENAI_LARGE_MODEL: "gpt\u200d-5.6-luna" }[key]) } as never
     try Effect.try(() => {
       assert.strictEqual(getTrimmedSetting(runtime, "OPENAI_SMALL_MODEL"), "gpt-5.6-luna")
-      assert.strictEqual(getTrimmedSetting(runtime, "OPENAI_LARGE_MODEL"), "")
+      assert.strictEqual(getTrimmedSetting(runtime, "OPENAI_MEDIUM_MODEL"), "gpt-5.6-luna")
+      assert.strictEqual(getTrimmedSetting(runtime, "OPENAI_LARGE_MODEL"), "gpt-5.6-luna")
+      assert.strictEqual(getTrimmedSetting(runtime, "OPENAI_EMBEDDING_MODEL"), "")
     })
   })
 })
