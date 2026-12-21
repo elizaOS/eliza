@@ -6,6 +6,10 @@ module node {
   import { declassifyToEmbeddingAuthorization } from "../gen/embeddings.effect.vibe"
   import type { EmbeddingApiKey } from "./config.vibe"
 
+  export function boundedEmbeddingTimeoutMs(timeoutMs: number): number {
+    return Number.isFinite(timeoutMs) ? timeoutMs : 30_000
+  }
+
   /** @throws {never} */
   export function requestEmbedding(
     url: string,
@@ -18,8 +22,8 @@ module node {
     timeoutMs: number,
   ): Promise<Response> {
     const signals = callerSignal === undefined
-      ? [signal, AbortSignal.timeout(timeoutMs)]
-      : [signal, callerSignal, AbortSignal.timeout(timeoutMs)]
+      ? [signal, AbortSignal.timeout(boundedEmbeddingTimeoutMs(timeoutMs))]
+      : [signal, callerSignal, AbortSignal.timeout(boundedEmbeddingTimeoutMs(timeoutMs))]
     return fetchWithConfidentialInference(
       url,
       {
@@ -38,4 +42,4 @@ module node {
   }
 }
 
-export { requestEmbedding } from node
+export { boundedEmbeddingTimeoutMs, requestEmbedding } from node
