@@ -860,7 +860,10 @@ function emitRecordVariantCallOp(h: ExprHelpers, e: Json, state: ExprState, slot
     const updates = new Map<string, Json>();
     let base = a[0];
     while (base.kind === "app" && base.opcode === "with") {
-      updates.set(base.args[1].value, base.args[2]);
+      // The outermost update is applied last, so it wins: keep the first
+      // value seen for a field while walking inwards, as the record
+      // `with` emitter already does.
+      if (!updates.has(base.args[1].value)) updates.set(base.args[1].value, base.args[2]);
       base = base.args[0];
     }
     if (base.kind === "name" && state.matchTag.get(base.name) === tagName) {
