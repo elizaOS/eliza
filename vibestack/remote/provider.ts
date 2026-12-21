@@ -57,7 +57,7 @@ function poolProvider(name: string, config: Extract<ProviderConfig, { kind: "ssh
 
 export function providerFor(machine: MachineConfig, marker: RepoMarker | null): Provider {
   const name = marker?.provider || machine.defaultProvider || Object.keys(machine.providers)[0];
-  const config = name ? machine.providers[name] : undefined;
+  const config = name && Object.hasOwn(machine.providers, name) ? machine.providers[name] : undefined;
   if (!name || !config) throw new Error("no remote provider is configured; run `vibestack-remote add boat` or `vibestack-remote add ssh <host>`");
   return config.kind === "boat" ? boatProvider(name, config) : poolProvider(name, config);
 }
