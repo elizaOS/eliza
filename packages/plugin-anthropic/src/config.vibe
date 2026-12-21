@@ -70,9 +70,16 @@ function getRawSetting(runtime: IAgentRuntime, key: string): string | undefined 
 
 export function shouldEnable(ctx: Pick<PluginAutoEnableContext, "env">): boolean {
   const env = ctx.env
+  const authMode = typeof env.ANTHROPIC_AUTH_MODE === "string"
+    ? env.ANTHROPIC_AUTH_MODE.trim().toLowerCase()
+    : ""
   return Boolean(
     (typeof env.ANTHROPIC_API_KEY === "string" && env.ANTHROPIC_API_KEY.trim() !== "")
-      || (typeof env.CLAUDE_API_KEY === "string" && env.CLAUDE_API_KEY.trim() !== ""),
+      || (typeof env.CLAUDE_API_KEY === "string" && env.CLAUDE_API_KEY.trim() !== "")
+      || authMode === "cli"
+      || authMode === "claude-cli"
+      || authMode === "oauth"
+      || (typeof env.CLAUDE_CODE_OAUTH_TOKEN === "string" && env.CLAUDE_CODE_OAUTH_TOKEN.trim() !== ""),
   )
 }
 
