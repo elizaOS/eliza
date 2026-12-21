@@ -46,14 +46,20 @@ export function plainStoreTs(name: string, source: string, text: string): string
   const sender = step.params[2] && typed(step.params[2].type, "Parameters<typeof M.step>[2]");
   const emits = step.returnType !== step.params[0].type;
   const admitted = consts.some((c) => c.name === "admits");
+  // A state holding a string-keyed map is kept in the versioned storage format (gen/typescript.ts,
+  // `parseStoredState`/`encodeStoredState`), as the Effect faces keep it: that is what reads a state
+  // stored by Vibestack 0.3.4 and earlier, whose string map keys carry one extra "$".
+  const storageCodec = names.includes("parseStoredState");
   const signed = (event: string) => (sender ? `, by: Sender<${admitted ? `(typeof M.admits)[${event}["type"]][number]` : sender}>` : "");
   const byParam = sender ? `, by: ${sender}` : "";
   const passed = sender ? ", by" : "";
   const proven = (event: string) => `Proven<${stepped}, ${JSON.stringify(name)}, ${event}>`;
   const usesBigInt = /\bbigint\b/.test(text);
-  const stringifyExpr = usesBigInt
-    ? `JSON.stringify(next, (_k, v) => (typeof v === "bigint" ? v.toString() : v))`
-    : `JSON.stringify(next)`;
+  const stringifyExpr = storageCodec
+    ? `M.encodeStoredState(nextState)`
+    : usesBigInt
+      ? `JSON.stringify(nextState, (_k, v) => (typeof v === "bigint" ? v.toString() : v))`
+      : `JSON.stringify(nextState)`;
 
   return [
     `// GENERATED from ${source} by vibestack/spec.ts. Do not edit: change the spec and run \`pnpm gen\`.`,
@@ -169,7 +175,10 @@ export function plainStoreTs(name: string, source: string, text: string): string
     `function parseStored(raw: string): Result<${state}, NotAState> {`,
     `  let parsed: unknown;`,
     `  try { parsed = JSON.parse(raw) as unknown; } catch { return { ok: false, error: { _tag: "NotAState", input: raw } }; }`,
-    `  return decodeState(parsed);`,
+    ...(storageCodec ? [
+      `  const storedState = M.parseStoredState(parsed);`,
+      `  return storedState === undefined ? { ok: false, error: { _tag: "NotAState", input: parsed } } : { ok: true, value: freeze(storedState) };`,
+    ] : [`  return decodeState(parsed);`]),
     `}`,
     ``,
     `export async function createStoredMachine(storage: AsyncStorage, key: string, start: ${state} = M.initial): Promise<Result<AsyncPlainMachine, NotAState>> {`,
@@ -197,7 +206,7 @@ export function plainStoreTs(name: string, source: string, text: string): string
     `      if (!M.enabled(current, input.event${sender ? ", input.by" : ""})) return { ok: false, error: { _tag: "Rejected", ...input, state: current } };`,
     `      const next = freeze(M.step(current, input.event${sender ? ", input.by" : ""}));`,
     `      const nextState = ${emits ? "next.state" : "next"};`,
-    `      const raw = ${stringifyExpr.replace("next", "nextState")};`,
+    `      const raw = ${stringifyExpr};`,
     `      await storage.set(key, raw);`,
     `      if (!Object.is(current, nextState)) notify();`,
     `      return { ok: true, value: freeze(prove(${JSON.stringify(name)}, next, input.event)) };`,
