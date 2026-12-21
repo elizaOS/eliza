@@ -18,13 +18,35 @@ export type ProviderShell = Omit<Provider, "name" | "contexts" | "contextGate" |
 
 export function defineProvider(bound: { readonly instance: ProviderInstance }, shell: ProviderShell): Provider {
   const { instance } = bound
-  const contexts: AgentContext[] = [...instance.contexts.map((context) => snake(context) as AgentContext), ...instance.ownContexts]
-  return {
-    ...shell,
+  const safeShell: Record<string, unknown> = {}
+  if (shell !== null && typeof shell === "object") {
+    for (const [key, value] of Object.entries(shell)) {
+      if (
+        key !== "name"
+        && key !== "contexts"
+        && key !== "contextGate"
+        && key !== "roleGate"
+        && key !== "disclosureGate"
+      ) {
+        safeShell[key] = value
+      }
+    }
+  }
+  const contexts = Object.freeze([
+    ...instance.contexts.map((context) => snake(context) as AgentContext),
+    ...instance.ownContexts,
+  ]) as unknown as AgentContext[]
+  const contextGate = Object.freeze({ anyOf: Object.freeze([...contexts]) as unknown as AgentContext[] })
+  const roleGate = Object.freeze({ minRole: instance.role.toUpperCase() as RoleGateRole })
+  const disclosureGate = instance.ownerOnly
+    ? Object.freeze({ require: "owner_exclusive" as const })
+    : undefined
+  return Object.freeze({
+    ...(safeShell as ProviderShell),
     name: instance.name,
     contexts,
-    contextGate: { anyOf: [...contexts] },
-    roleGate: { minRole: instance.role.toUpperCase() as RoleGateRole },
-    ...(instance.ownerOnly ? { disclosureGate: { require: "owner_exclusive" as const } } : {}),
-  }
+    contextGate,
+    roleGate,
+    ...(disclosureGate ? { disclosureGate } : {}),
+  })
 }

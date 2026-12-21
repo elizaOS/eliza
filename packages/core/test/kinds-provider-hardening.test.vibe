@@ -1,0 +1,54 @@
+import { describe, expect, it } from "@effect/vitest"
+import { defineProvider } from "../src/kinds/provider.vibe"
+
+describe("kinds/provider defineProvider hardening", () => {
+  it("strips spoofed gate properties from shell and freezes returned provider and access gates", () => {
+    const provider = defineProvider(
+      {
+        instance: {
+          name: "TEST_PROVIDER",
+          contexts: ["directMessage" as never],
+          ownContexts: ["custom_ctx"],
+          role: "admin" as never,
+          ownerOnly: false,
+        },
+      },
+      {
+        description: "desc",
+        get: async () => ({ text: "ok" }),
+        disclosureGate: { require: "owner_exclusive" },
+        roleGate: { minRole: "GUEST" },
+      } as never,
+    )
+
+    expect(provider.name).toBe("TEST_PROVIDER")
+    expect(provider.roleGate).toEqual({ minRole: "ADMIN" })
+    expect(provider.disclosureGate).toBeUndefined()
+    expect(Object.isFrozen(provider)).toBe(true)
+    expect(Object.isFrozen(provider.contexts)).toBe(true)
+    expect(Object.isFrozen(provider.contextGate)).toBe(true)
+    expect(Object.isFrozen(provider.contextGate?.anyOf)).toBe(true)
+    expect(Object.isFrozen(provider.roleGate)).toBe(true)
+  })
+
+  it("freezes disclosureGate when ownerOnly is true", () => {
+    const provider = defineProvider(
+      {
+        instance: {
+          name: "OWNER_PROVIDER",
+          contexts: [],
+          ownContexts: [],
+          role: "owner" as never,
+          ownerOnly: true,
+        },
+      },
+      {
+        description: "owner only",
+        get: async () => ({ text: "secret" }),
+      },
+    )
+
+    expect(provider.disclosureGate).toEqual({ require: "owner_exclusive" })
+    expect(Object.isFrozen(provider.disclosureGate)).toBe(true)
+  })
+})
