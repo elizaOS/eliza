@@ -1,0 +1,51 @@
+// spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readAnthropicAuthModeWord,
+  readAnthropicCacheTtlWord,
+  readAnthropicDisableStreamWord,
+  readAnthropicEffortWord,
+} from "../src/config-words.vibe"
+
+describe("One exact-literal reader for Anthropic config words", () => {
+  it("reads the exact effort, auth, cache TTL and stream words", () => {
+    assert.strictEqual(readAnthropicEffortWord("low"), "low")
+    assert.strictEqual(readAnthropicEffortWord("medium"), "medium")
+    assert.strictEqual(readAnthropicEffortWord("high"), "high")
+    assert.strictEqual(readAnthropicEffortWord("xhigh"), "xhigh")
+    assert.strictEqual(readAnthropicEffortWord("max"), "max")
+    assert.strictEqual(readAnthropicEffortWord(" high "), "high")
+    assert.strictEqual(readAnthropicAuthModeWord("cli"), "cli")
+    assert.strictEqual(readAnthropicAuthModeWord("claude-cli"), "cli")
+    assert.strictEqual(readAnthropicAuthModeWord("oauth"), "oauth")
+    assert.strictEqual(readAnthropicAuthModeWord("apikey"), "apikey")
+    assert.strictEqual(readAnthropicCacheTtlWord("5m"), "5m")
+    assert.strictEqual(readAnthropicCacheTtlWord("1h"), "1h")
+    assert.strictEqual(readAnthropicDisableStreamWord("1"), "disabled")
+    assert.strictEqual(readAnthropicDisableStreamWord("true"), "disabled")
+  })
+
+  it("names nothing for a respelled, unknown or prototype word", () => {
+    assert.strictEqual(readAnthropicEffortWord("HIGH"), undefined)
+    assert.strictEqual(readAnthropicEffortWord("High"), undefined)
+    assert.strictEqual(readAnthropicEffortWord("x-high"), undefined)
+    assert.strictEqual(readAnthropicEffortWord("maximum"), undefined)
+    assert.strictEqual(readAnthropicAuthModeWord("CLI"), undefined)
+    assert.strictEqual(readAnthropicAuthModeWord("OAuth"), undefined)
+    assert.strictEqual(readAnthropicAuthModeWord("claude_cli"), undefined)
+    assert.strictEqual(readAnthropicAuthModeWord("api-key"), undefined)
+    assert.strictEqual(readAnthropicCacheTtlWord("1H"), undefined)
+    assert.strictEqual(readAnthropicCacheTtlWord("60m"), undefined)
+    assert.strictEqual(readAnthropicDisableStreamWord("TRUE"), undefined)
+    assert.strictEqual(readAnthropicDisableStreamWord("yes"), undefined)
+    assert.strictEqual(readAnthropicEffortWord("constructor"), undefined)
+    assert.strictEqual(readAnthropicAuthModeWord("__proto__"), undefined)
+    assert.strictEqual(readAnthropicCacheTtlWord("toString"), undefined)
+    assert.strictEqual(readAnthropicDisableStreamWord("constructor"), undefined)
+    assert.strictEqual(readAnthropicEffortWord(""), undefined)
+    assert.strictEqual(readAnthropicEffortWord(undefined), undefined)
+    assert.strictEqual(readAnthropicAuthModeWord(null), undefined)
+    assert.strictEqual(readAnthropicCacheTtlWord(1), undefined)
+    assert.strictEqual(readAnthropicDisableStreamWord(true), undefined)
+  })
+})
