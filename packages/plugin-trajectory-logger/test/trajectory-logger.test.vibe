@@ -168,3 +168,19 @@ it.effect(`Read the latest completed run when a trajectory id is reused (spec/tr
     )
   })
 })
+
+it.effect(`Keep final metrics handed in after a trajectory already completed (spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 4 })
+  service.startTrajectory("agent-1", { trajectoryId: "turn-late-metrics", source: "chat" })
+  try tryPromise(() => service.endTrajectory("turn-late-metrics", "completed"))
+  service.startTrajectory("agent-1", { trajectoryId: "turn-late-metrics", source: "task" })
+  try tryPromise(() => service.endTrajectory("turn-late-metrics", "error"))
+  try tryPromise(() => service.endTrajectory("turn-late-metrics", "error", { score: 7 }))
+  try Effect.try(() => {
+    const runs = service.listTrajectories().filter((item) => item.trajectoryId === "turn-late-metrics")
+    assert.strictEqual(runs.length, 2)
+    assert.strictEqual(runs[0]?.metadata.finalMetrics, undefined)
+    assert.deepStrictEqual(runs[1]?.metadata.finalMetrics, { score: 7 })
+    assert.strictEqual(service.getTrajectory("turn-late-metrics")?.status, "error")
+  })
+})
