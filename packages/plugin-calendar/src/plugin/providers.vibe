@@ -239,9 +239,9 @@ export effect function residentCalendar(): CalendarProviderPort!!KeyValueStore.K
     effect read(account, source, timeMin, timeMax) {
       if (!isResident(account, source)) return { events: [], complete: false }
       const document = try readable(account)
-      const range = expandDocumentCalendar(document.rows, { start: new Date(timeMin).toISOString(), end: new Date(timeMax).toISOString() })
+      const range = expandDocumentCalendar(document.rows, { start: new Date(boundedCalendarReadInstant(timeMin)).toISOString(), end: new Date(boundedCalendarReadInstant(timeMax)).toISOString() })
       if (range === undefined) throw new CalendarSourceUnavailable({ provider: "eliza", reason: "The resident calendar's series could not be expanded over that range" })
-      return { events: range.rows.map((row) => eventOf(account, document, row)).filter((event) => eventInWindow(event, timeMin, timeMax)), complete: !range.truncated }
+      return { events: range.rows.map((row) => eventOf(account, document, row)).filter((event) => eventInWindow(event, boundedCalendarReadInstant(timeMin), boundedCalendarReadInstant(timeMax))), complete: !range.truncated }
     },
     effect get(account, source, eventId) {
       if (!isResident(account, source)) return undefined
@@ -273,4 +273,8 @@ export effect function residentCalendar(): CalendarProviderPort!!KeyValueStore.K
       })
     },
   }
+}
+
+export function boundedCalendarReadInstant(instant: number | undefined): number {
+  return typeof instant === "number" && Number.isFinite(instant) ? instant : 0
 }

@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCalendarReadInstant } from "../src/plugin/providers.vibe"
+
+it("NaN calendar read bound falls back to zero", () => {
+  assert.strictEqual(boundedCalendarReadInstant(Number.NaN), 0)
+  assert.strictEqual(boundedCalendarReadInstant(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedCalendarReadInstant(undefined), 0)
+  assert.strictEqual(boundedCalendarReadInstant(1700000000000), 1700000000000)
+  assert.strictEqual(boundedCalendarReadInstant(0), 0)
+})
