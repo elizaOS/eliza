@@ -107,10 +107,16 @@ function deepEqual(a: unknown, b: unknown): boolean {
   return keysA.every((k, i) => k === keysB[i] && deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
-function isStandardValid(schema: StandardSchemaLike, input: unknown): { ok: true; value: unknown } | { ok: false } {
-  const res = schema["~standard"].validate(input);
+export function isStandardValid(schema: StandardSchemaLike, input: unknown): { ok: true; value: unknown } | { ok: false } {
+  const res: unknown = schema["~standard"].validate(input);
+  // A Standard Schema validate may be async; a Promise has no "issues" key,
+  // so it used to read as { ok: true, value: undefined } and every malformed
+  // input passed. A null/empty result crashed or read as valid the same way.
+  // Only a settled result carrying "value" (and no issues) is valid here.
+  if (res === null || typeof res !== "object") return { ok: false };
   if ("issues" in res) return { ok: false };
-  return { ok: true, value: res.value };
+  if (!("value" in res)) return { ok: false };
+  return { ok: true, value: (res as { value: unknown }).value };
 }
 
 function generateMalformedPayloads(rng: SeededRng, template: unknown, count: number): unknown[] {
