@@ -1426,6 +1426,20 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
             model: "qwen-3.8-27b",
             apiKey: "csk-test-secret-1234567890"
         )
+        // A success chunk carrying "error": null must stream normally first.
+        let okSse = Data("data: {\"error\":null,\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".utf8)
+        MockDirectURLProtocol.reset { _ in
+            MockDirectURLProtocol.ResponsePlan(
+                statusCode: 200,
+                headers: ["Content-Type": "text/event-stream"],
+                chunks: [okSse]
+            )
+        }
+        let ok = try await coordinator.generateStream(
+            streamId: "stream-sse-error-null",
+            messages: [DirectLlmMessage(role: "user", content: "hi")]
+        )
+        XCTAssertEqual(ok.text, "hi")
         let sse = Data("data: {\"error\":{\"message\":\"stream exploded\",\"code\":\"boom\"}}\n\ndata: [DONE]\n\n".utf8)
         MockDirectURLProtocol.reset { _ in
             MockDirectURLProtocol.ResponsePlan(
