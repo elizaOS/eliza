@@ -63,21 +63,28 @@ export function mimeFromName(name: string): string {
   return dot > 0 ? EXTENSIONS[name.slice(dot + 1).toLowerCase()] ?? "application/octet-stream" : "application/octet-stream"
 }
 
+const trimmedPath = (path: string): string => path.replace(/\/+$/, "")
+
 export function parentOf(path: string): string {
-  const slash = path.lastIndexOf("/")
-  return slash < 0 ? "" : path.slice(0, slash)
+  const trimmed = trimmedPath(path)
+  const slash = trimmed.lastIndexOf("/")
+  return slash < 0 ? "" : trimmed.slice(0, slash)
 }
 
 export function baseName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1)
+  const trimmed = trimmedPath(path)
+  return trimmed.slice(trimmed.lastIndexOf("/") + 1)
 }
 
 export function joinPath(folder: string, name: string): string {
-  return folder === "" ? name : `${folder}/${name}`
+  const trimmed = trimmedPath(folder)
+  const leaf = name.replace(/^\/+/, "")
+  return trimmed === "" ? leaf : leaf === "" ? trimmed : `${trimmed}/${leaf}`
 }
 
 export function within(path: string, folder: string): boolean {
-  return folder === "" || path === folder || path.startsWith(`${folder}/`)
+  const trimmed = trimmedPath(folder)
+  return trimmed === "" || path === trimmed || path.startsWith(`${trimmed}/`)
 }
 
 export function inCategory(category: FilesCategory, entry: Pick<StorageEntry, "path" | "directory" | "mimeType">): boolean {
@@ -149,7 +156,7 @@ export function sortEntries<T extends Pick<StorageEntry, "name" | "directory" | 
 export const SORT_LABELS: Readonly<Record<SortMode, string>> = { name: "Name", date: "Date", size: "Size" }
 
 export function breadcrumbs(path: string, rootLabel = "Internal storage"): { label: string; path: string }[] {
-  const parts = path === "" ? [] : path.split("/")
+  const parts = path.split("/").filter((part) => part !== "")
   return [{ label: rootLabel, path: "" }, ...parts.map((label, index) => ({ label, path: parts.slice(0, index + 1).join("/") }))]
 }
 
