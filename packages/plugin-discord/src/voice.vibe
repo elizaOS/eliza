@@ -402,7 +402,8 @@ export class VoiceManager {
 
   stopTranscription(accountId: string, guildId: string, channelId: string): VoiceTranscriptEntry[] {
     const key = `${guildId}:${channelId}`
-    this.registry.stepMachine(key, { type: "stopTranscription", account: accountId })
+    const res = this.registry.stepMachine(key, { type: "stopTranscription", account: accountId })
+    if (!res.accepted) return []
     const entries = [...(this.transcripts.get(key) ?? [])]
     this.transcripts.delete(key)
     return entries

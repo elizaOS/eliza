@@ -993,6 +993,8 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     const ttsHandle = sink ? try promise(() => sink.play("hello", { lane: "tts" })) : undefined
     const startedTx = service.voice.startTranscription("default", "g1", "v1")
     service.voice.recordTranscriptUtterance("g1", "v1", { speakerId: "u1", speakerName: "Ada", text: "Ship it", timestamp: 1000 })
+    const refusedEntries = service.voice.stopTranscription("alt", "g1", "v1")
+    const keptEntries = service.voice.getTranscriptSnapshot("g1", "v1")
     const stoppedEntries = service.voice.stopTranscription("default", "g1", "v1")
     const left = try promise(() => service.voice.leaveChannel("default", "g1", "v1"))
     const badJoin = try promise(() => discordVoiceAction.handler(runtime, makeMemory("voice"), {} as State, {
@@ -1047,6 +1049,8 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(musicHandle?.lane, "music")
       assert.strictEqual(ttsHandle?.lane, "tts")
       assert.isTrue(startedTx)
+      assert.deepStrictEqual(refusedEntries, [])
+      assert.strictEqual(keptEntries.length, 1)
       assert.strictEqual(stoppedEntries.length, 1)
       assert.isTrue(left)
       assert.isFalse(service.voice.registry.isClaimed("g1", "v1"))
