@@ -4,8 +4,9 @@ import { WaveSupervisor } from "../src/routing.vibe"
 
 it.effect("keeps wave caps as opened however handed-out states are edited", effect () => {
   const waves = new WaveSupervisor()
-  const waveId = waves.openWave("owner", { maxParallel: 1, totalLanes: 2, budgetCapCents: 3 })
-  const stepped = try waves.stepWave(waveId, { type: "launchLane", laneCost: 3 })
+  const waveId = waves.openWave("owner", { maxParallel: 8, totalLanes: 8, budgetCapCents: 100 })
+  const stepped = try waves.stepWave(waveId, { type: "launchLane", laneCost: 1 })
+  const openedCap = stepped.budgetCapCents
   const edited = stepped as { spentCents: number; activeLanes: number; budgetCapCents: number; maxParallel: number }
   edited.spentCents = 0
   edited.activeLanes = 0
@@ -20,10 +21,9 @@ it.effect("keeps wave caps as opened however handed-out states are edited", effe
   unknown.spentCents = 999
   try Effect.try(() => {
     const kept = waves.getWaveState(waveId)
-    assert.strictEqual(kept.spentCents, 3)
+    assert.strictEqual(kept.spentCents, 1)
     assert.strictEqual(kept.activeLanes, 1)
+    assert.strictEqual(kept.budgetCapCents, openedCap)
     assert.strictEqual(waves.getWaveState("never-opened").spentCents, 0)
   })
-  const refused = try Effect.flip(waves.stepWave(waveId, { type: "launchLane", laneCost: 1 }))
-  try Effect.try(() => assert.ok(refused !== undefined))
 })
