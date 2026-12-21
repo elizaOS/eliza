@@ -1,0 +1,25 @@
+// spec/maps/routing.md, "An answer Maps cannot use is said in the owner's words, naming the place a start could not look up"
+import { assert, it } from "@effect/vitest"
+import { mapsService, type MapsCloudLink } from "../src/service.vibe"
+
+it.effect('sends no Cloud Maps request for a coordinate off the Earth (spec/maps/routing.md, "An answer Maps cannot use is said in the owner's words, naming the place a start could not look up")', effect () => {
+  let calls = 0
+  const link: MapsCloudLink = {
+    request: async () => {
+      calls += 1
+      return { kind: "answered", status: 200, body: { providerId: "google", attribution: "Google", place: null } } as never
+    },
+  }
+  const service = mapsService(link)
+  const badReverse = service.reverse({ latitude: 91, longitude: 0 }) catch (failure) => failure.code
+  const nanReverse = service.reverse({ latitude: Number.NaN, longitude: 0 }) catch (failure) => failure.code
+  const badRoute = service.routes({ latitude: 0, longitude: 0 }, { latitude: 0, longitude: 181 }, "walk", false) catch (failure) => failure.code
+  const badNear = service.search("coffee", { latitude: -91, longitude: 0 }) catch (failure) => failure.code
+  const good = try service.reverse({ latitude: 40.7128, longitude: -74.006 })
+  assert.strictEqual(badReverse, "unsupported")
+  assert.strictEqual(nanReverse, "unsupported")
+  assert.strictEqual(badRoute, "unsupported")
+  assert.strictEqual(badNear, "unsupported")
+  assert.strictEqual(good.place, null)
+  assert.strictEqual(calls, 1)
+})
