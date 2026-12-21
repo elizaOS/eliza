@@ -1,9 +1,10 @@
 // spec/inbox/triage.md, "Classifier output is accepted only with closed reasoning and structured JSON, and degraded platforms never claim a clean empty inbox"
 import { ModelType, parseJsonModelRecord, runWithTrajectoryPurpose, type IAgentRuntime } from "@elizaos/core"
 import { compactMailSnippet } from "@elizaos/plugin-inbox-client"
+import { readPriorityCategoryWord, type PriorityCategoryWord } from "./answer-words.vibe"
 import { parseFlagsEffect } from "./priority-flags.vibe"
 
-export type PriorityCategory = "important" | "planning" | "casual"
+export type PriorityCategory = PriorityCategoryWord
 
 export interface PriorityScore {
   readonly score: number
@@ -31,7 +32,6 @@ export interface ScoreInboxMessagesOptions {
 const BATCH_SIZE = 10
 const DEFAULT_CONCURRENCY = 4
 const CACHE_MAX_ENTRIES = 5_000
-const VALID_CATEGORIES = new Set<PriorityCategory>(["important", "planning", "casual"])
 
 const runtimeCaches = new WeakMap<IAgentRuntime, Map<string, PriorityScore>>()
 
@@ -130,8 +130,8 @@ effect function scoreBatch(
     const id = typeof rec.id === "string" ? rec.id : null
     if (!id || !out.has(id)) continue
     const rawScore = typeof rec.score === "number" ? rec.score : typeof rec.score === "string" ? Number(rec.score) : Number.NaN
-    const cat = typeof rec.category === "string" ? rec.category.trim().toLowerCase() as PriorityCategory : null
-    if (!Number.isFinite(rawScore) || !cat || !VALID_CATEGORIES.has(cat)) continue
+    const cat = readPriorityCategoryWord(rec.category) ?? null
+    if (!Number.isFinite(rawScore) || !cat) continue
     const flags = parseFlagsEffect(rec.flags) catch () => null
     if (flags === null) continue
     const scored: PriorityScore = { score: Math.max(0, Math.min(100, Math.round(rawScore))), category: cat, flags }
