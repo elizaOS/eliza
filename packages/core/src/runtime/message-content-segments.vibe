@@ -327,6 +327,7 @@ export function messageTextSourceDescriptor(
 export function attachmentTextSourceDescriptor(
   attachment: Media,
 ): MessageContentSourceDescriptor | null {
+  if (!attachment || typeof attachment !== "object") return null
   const candidate = (attachment as Media & { textSource?: unknown }).textSource
   return isMessageContentSourceDescriptor(candidate, "attachment-text")
     ? candidate
@@ -396,8 +397,11 @@ effect function authorizeMessageContentRead(args: {
   }
   return (args.parent.content.attachments ?? []).some(
     (attachment) =>
-      hashAttachmentIdForLocator(attachment.id)
-      === args.selector.attachmentIdHash,
+      attachment !== null
+      && typeof attachment === "object"
+      && typeof attachment.id === "string"
+      && hashAttachmentIdForLocator(attachment.id)
+        === args.selector.attachmentIdHash,
   )
 }
 export const authorizeMessageContentReadOrThrow = thrown(authorizeMessageContentRead)
@@ -458,7 +462,29 @@ effect function readMessageContentProjection(args: {
       context: { messageId: args.messageId, rows: args.segments.length },
     })
   }
-  const ordered = [...args.segments].sort((left, right) => {
+  const denseSegments: Memory[] = []
+  for (let index = 0; index < args.segments.length; index++) {
+    if (!Object.hasOwn(args.segments, index)) {
+      throw new ElizaError("Message content segments are corrupt", {
+        code: "MESSAGE_CONTENT_CORRUPT",
+        context: { messageId: args.messageId, index },
+      })
+    }
+    const segment = args.segments[index]
+    if (
+      !segment
+      || typeof segment !== "object"
+      || !segment.content
+      || typeof segment.content !== "object"
+    ) {
+      throw new ElizaError("Message content segments are corrupt", {
+        code: "MESSAGE_CONTENT_CORRUPT",
+        context: { messageId: args.messageId, index },
+      })
+    }
+    denseSegments.push(segment)
+  }
+  const ordered = denseSegments.sort((left, right) => {
     const leftStart = nonnegativeSafeInteger(
       (left.metadata as Record<string, unknown> | undefined)?.byteStart,
     )
@@ -489,7 +515,11 @@ effect function readMessageContentProjection(args: {
       || start === null
       || end === null
       || end <= start
+      || end > args.descriptor.byteLength
       || ordinal === null
+      || ordinal >= args.descriptor.segmentCount
+      || (ordinal === 0 && start !== 0)
+      || (ordinal === args.descriptor.segmentCount - 1 && end !== args.descriptor.byteLength)
       || typeof text !== "string"
       || encoded === undefined
       || encoded.length !== end - start
