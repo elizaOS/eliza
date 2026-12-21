@@ -1,8 +1,12 @@
 import { assert, it } from "@effect/vitest"
-import { routeSegmentWritten } from "../src/host/module.vibe"
+import { routePrefix, routeSegmentWritten } from "../src/host/module.vibe"
 
 it("No route segment renders as nothing", () => {
   assert.isFalse(routeSegmentWritten("\u200b"))
   assert.isFalse(routeSegmentWritten("  "))
   assert.isTrue(routeSegmentWritten("wallet"))
+  assert.isFalse(routeSegmentWritten("\u2060"))
+  assert.isFalse(routeSegmentWritten("\ufe0f"))
+  assert.strictEqual(routePrefix("/\u2060/wallet/extra"), "/wallet/extra")
+  assert.strictEqual(routePrefix("/\ufe0f/wallet/extra"), "/wallet/extra")
 })
