@@ -66,19 +66,36 @@ class SeededRng {
   }
 }
 
-function wireValue(value: unknown): unknown {
-  if (typeof value === "bigint") return value.toString();
-  if (value === null || typeof value !== "object") return value;
-  if (value instanceof Set) return [...value].map(wireValue);
-  if (value instanceof Map) {
+export function wireValue(value: unknown): unknown {
+  const seen = new Map<object, unknown>();
+  const wire = (input: unknown): unknown => {
+    if (typeof input === "bigint") return input.toString();
+    if (input === null || typeof input !== "object") return input;
+    if (seen.has(input)) return seen.get(input);
+    if (input instanceof Set) {
+      const out: unknown[] = [];
+      seen.set(input, out);
+      for (const item of input) out.push(wire(item));
+      return out;
+    }
+    if (input instanceof Map) {
+      const out: Record<string, unknown> = {};
+      seen.set(input, out);
+      for (const [k, v] of input.entries()) out[String(k)] = wire(v);
+      return out;
+    }
+    if (Array.isArray(input)) {
+      const out: unknown[] = [];
+      seen.set(input, out);
+      for (const item of input) out.push(wire(item));
+      return out;
+    }
     const out: Record<string, unknown> = {};
-    for (const [k, v] of value.entries()) out[String(k)] = wireValue(v);
+    seen.set(input, out);
+    for (const [k, v] of Object.entries(input)) out[k] = wire(v);
     return out;
-  }
-  if (Array.isArray(value)) return value.map(wireValue);
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(value)) out[k] = wireValue(v);
-  return out;
+  };
+  return wire(value);
 }
 
 function deepEqual(a: unknown, b: unknown): boolean {
