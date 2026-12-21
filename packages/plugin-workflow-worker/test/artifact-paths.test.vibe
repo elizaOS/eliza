@@ -1,0 +1,54 @@
+// spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets"; spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity"
+import { assert, it } from "@effect/vitest"
+import { hasOwnArtifactWord, isArtifactPath, isReservedArtifactPath, isStagedArtifactPath, relativePathEscapes, RESERVED_ARTIFACT_PATHS, setOwnArtifactWord } from "../src/artifact-paths.vibe"
+
+it("stages ordinary, dotted and prototype-named worker paths", () => {
+  for (const path of ["src/worker/main.js", "node_modules/@scope/pkg/index.js", "..foo.js", "..foo/bar.js", ".../x.js", ".hidden/x.js", "constructor", "toString", "__proto__", "hasOwnProperty", "a/manifest.json", "a/files.sha256", "Manifest.json", "manifest.json.bak"]) {
+    assert.strictEqual(isArtifactPath(path), true, path)
+    assert.strictEqual(isStagedArtifactPath(path), true, path)
+  }
+})
+
+it("stages no empty, parent, padded, invisible or non-string worker path", () => {
+  for (const path of ["", ".", "..", "./a.js", "a/./b.js", "a/../b.js", "a//b.js", "/a.js", "a.js/", "a b.js", "a\\b.js", "a\u200bb.js", " a.js", "a.js ", undefined, null, 42, true, ["a.js"]]) {
+    assert.strictEqual(isArtifactPath(path), false, String(path))
+    assert.strictEqual(isStagedArtifactPath(path), false, String(path))
+  }
+})
+
+it("reserves only the exact top-level manifest and extraction-index names", () => {
+  assert.deepStrictEqual([...RESERVED_ARTIFACT_PATHS], ["manifest.json", "files.sha256"])
+  for (const path of ["manifest.json", "files.sha256"]) {
+    assert.strictEqual(isReservedArtifactPath(path), true, path)
+    assert.strictEqual(isArtifactPath(path), true, path)
+    assert.strictEqual(isStagedArtifactPath(path), false, path)
+  }
+  for (const path of ["Manifest.json", "FILES.SHA256", " manifest.json", "manifest.json ", "a/manifest.json", "a/files.sha256", "manifest.json.bak", undefined, null, 42]) {
+    assert.strictEqual(isReservedArtifactPath(path), false, String(path))
+  }
+})
+
+it("escapes only on an exact parent segment, however the separator is spelled", () => {
+  for (const inside of ["..", "../x.js", "..\\x.js", "../..foo.js", "..\\..foo.js"]) {
+    assert.strictEqual(relativePathEscapes(inside), true, inside)
+  }
+  for (const inside of ["", "..foo.js", "..foo/bar.js", "..foo\\bar.js", ".../x.js", ".hidden/x.js", "a/..foo.js", "src/worker/main.js"]) {
+    assert.strictEqual(relativePathEscapes(inside), false, inside)
+  }
+})
+
+it("reads and writes prototype words as own artifact words only", () => {
+  const record: Record<string, string> = {}
+  for (const word of ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]) {
+    assert.strictEqual(hasOwnArtifactWord(record, word), false, word)
+    setOwnArtifactWord(record, word, `v-${word}`)
+    assert.strictEqual(hasOwnArtifactWord(record, word), true, word)
+    assert.strictEqual(record[word], `v-${word}`, word)
+  }
+  assert.deepStrictEqual(Object.keys(record).sort(), ["__proto__", "constructor", "hasOwnProperty", "toString", "valueOf"])
+  assert.strictEqual(JSON.parse(JSON.stringify(record))["__proto__"], "v-__proto__")
+  assert.strictEqual(Object.getPrototypeOf(record), Object.prototype)
+  const generated: Record<string, string> = { "package.json": "{}" }
+  assert.strictEqual(hasOwnArtifactWord(generated, "package.json"), true)
+  assert.strictEqual(hasOwnArtifactWord(generated, "constructor"), false)
+})

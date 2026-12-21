@@ -1,0 +1,30 @@
+// spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets"; spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity"
+
+export const RESERVED_ARTIFACT_PATHS: readonly string[] = ["manifest.json", "files.sha256"]
+
+const artifactPathPattern = /^[A-Za-z0-9@_.+/-]+$/
+
+export function isArtifactPath(path: unknown): path is string {
+  return typeof path === "string" && artifactPathPattern.test(path) &&
+    !path.split("/").some((part) => part === "" || part === "." || part === "..")
+}
+
+export function isReservedArtifactPath(path: unknown): boolean {
+  return path === "manifest.json" || path === "files.sha256"
+}
+
+export function isStagedArtifactPath(path: unknown): path is string {
+  return isArtifactPath(path) && !isReservedArtifactPath(path)
+}
+
+export function relativePathEscapes(inside: string): boolean {
+  return inside.split(/[\\/]/)[0] === ".."
+}
+
+export function hasOwnArtifactWord(record: Readonly<Record<string, unknown>>, word: string): boolean {
+  return Object.hasOwn(record, word)
+}
+
+export function setOwnArtifactWord(record: Record<string, string>, word: string, value: string): void {
+  Object.defineProperty(record, word, { value, enumerable: true, writable: true, configurable: true })
+}

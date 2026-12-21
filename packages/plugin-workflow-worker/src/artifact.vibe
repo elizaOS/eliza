@@ -1,6 +1,9 @@
 // spec/workflow/worker.md, "Story: Run workflows from the reviewed source and signed device assets"; spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity"
 import { GENERATED_ENGINE_DECLARATION } from "@elizaos/plugin-workflow-client"
+import { hasOwnArtifactWord } from "./artifact-paths.vibe"
 import { initial, machineOver, type Worker } from "../gen/workflow__worker.effect.vibe"
+
+export { hasOwnArtifactWord, isArtifactPath, isReservedArtifactPath, isStagedArtifactPath, relativePathEscapes, RESERVED_ARTIFACT_PATHS, setOwnArtifactWord } from "./artifact-paths.vibe"
 
 export interface StagedWorkerArtifact { readonly files: number; readonly bytes: number; readonly indexSha256: string }
 
@@ -17,6 +20,7 @@ module node {
   import { copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises"
   import { dirname, isAbsolute, join, relative, resolve } from "node:path"
   import type { Node as SyntaxNode } from "typescript"
+  import { hasOwnArtifactWord, isArtifactPath, isReservedArtifactPath, isStagedArtifactPath, relativePathEscapes, setOwnArtifactWord } from "./artifact-paths.vibe"
 
   export interface WorkerIdentity { readonly sourceStampSha256: string; readonly lockSha256: string }
   export interface WorkerManifest extends WorkerIdentity { readonly version: 1; readonly compiler?: unknown; readonly files: Readonly<Record<string, string>> }
@@ -32,11 +36,6 @@ module node {
   const sha256 = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
   const refuse = <A>(reason: string): Checked<A> => ({ ok: false, reason })
   const digestPattern = /^[a-f0-9]{64}$/
-  const pathPattern = /^[A-Za-z0-9@_.+/-]+$/
-
-  function validRelativePath(path: string): boolean {
-    return pathPattern.test(path) && !path.split("/").some((part) => part === "" || part === "." || part === "..")
-  }
 
   async function exists(path: string): Promise<boolean> {
     try {
@@ -90,7 +89,7 @@ module node {
       let total = manifestBytes.byteLength
       const files: (readonly [string, string])[] = []
       for (const [path, hash] of entries) {
-        if (!validRelativePath(path) || path === "manifest.json" || !seen.has(path)) {
+        if (!isArtifactPath(path) || isReservedArtifactPath(path) || !seen.has(path)) {
           return refuse("Invalid or missing worker file")
         }
         const bytes = await readFile(join(root, path))
@@ -204,12 +203,12 @@ module node {
       if (seen.has(current)) continue
       seen.add(current)
       const inside = relative(dist, current)
-      if (!inside.startsWith("..") && !isAbsolute(inside)) entries.push({ path: inside.split("\\").join("/"), from: current })
+      if (!relativePathEscapes(inside) && !isAbsolute(inside)) entries.push({ path: inside.split("\\").join("/"), from: current })
       else {
         const owner = await owningPackage(current)
         if (owner === undefined) return refuse(`A worker dependency file has no package: ${current}`)
-        if (!(owner.name in dependencies)) {
-          dependencies[owner.name] = owner.version
+        if (!hasOwnArtifactWord(dependencies, owner.name)) {
+          setOwnArtifactWord(dependencies, owner.name, owner.version)
           entries.push({ path: `node_modules/${owner.name}/package.json`, from: join(owner.root, "package.json") })
         }
         entries.push({ path: `node_modules/${owner.name}/${relative(owner.root, current).split("\\").join("/")}`, from: current })
@@ -279,21 +278,21 @@ module node {
   export async function build(input: { outputDir: string; identity: WorkerIdentity; entries: readonly { readonly path: string; readonly from: string }[]; generated: Readonly<Record<string, string>>; compiler: CompilerDescriptor }): Promise<Checked<string>> {
     const output = resolve(input.outputDir)
     if (!isAbsolute(input.outputDir) || await exists(output)) return refuse("The worker artifact output must be fresh")
-    if (input.entries.some((entry) => { const inside = relative(output, entry.from); return inside === "" || (!inside.startsWith("..") && !isAbsolute(inside)) })) return refuse("The worker artifact cannot replace its source")
+    if (input.entries.some((entry) => { const inside = relative(output, entry.from); return inside === "" || (!relativePathEscapes(inside) && !isAbsolute(inside)) })) return refuse("The worker artifact cannot replace its source")
     if (!await noSymlinks(dirname(output))) return refuse("The worker artifact path contains a symlink")
     try {
       const listed: Record<string, string> = {}
       const all = [...input.entries.map((entry) => ({ path: entry.path, from: entry.from as string | undefined, text: undefined as string | undefined })),
         ...Object.entries(input.generated).map(([path, text]) => ({ path, from: undefined, text }))]
       for (const entry of all.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)) {
-        if (!validRelativePath(entry.path) || entry.path in listed) return refuse("Invalid worker file name")
+        if (!isStagedArtifactPath(entry.path) || hasOwnArtifactWord(listed, entry.path)) return refuse("Invalid worker file name")
         await mkdir(dirname(join(output, entry.path)), { recursive: true })
         if (entry.from !== undefined) {
           const info = await lstat(entry.from)
           if (!info.isFile()) return refuse("A worker source file is not a regular file")
           await copyFile(entry.from, join(output, entry.path))
         } else await writeFile(join(output, entry.path), entry.text ?? "")
-        listed[entry.path] = sha256(await readFile(join(output, entry.path)))
+        setOwnArtifactWord(listed, entry.path, sha256(await readFile(join(output, entry.path))))
       }
       const manifest: WorkerManifest = { version: 1, ...input.identity, compiler: input.compiler, files: listed }
       const bytes = Buffer.from(JSON.stringify(manifest, null, 2) + "\n")
@@ -400,8 +399,8 @@ module node {
       let filesMatch = lines.length > 0
       for (const parts of lines) {
         const [hash, path] = parts
-        if (parts.length !== 2 || hash === undefined || path === undefined || !digestPattern.test(hash) || !validRelativePath(path)) {
-          if (path !== undefined && !validRelativePath(path)) pathSafe = false
+        if (parts.length !== 2 || hash === undefined || path === undefined || !digestPattern.test(hash) || !isArtifactPath(path)) {
+          if (path !== undefined && !isArtifactPath(path)) pathSafe = false
           filesMatch = false
           break
         }
@@ -463,7 +462,7 @@ export effect function workerProvenance(start: Worker = initial) {
           "workflow-worker.json": JSON.stringify({ executable: WORKER_EXECUTABLE, sha256: try promise(() => sha256Of(program.from)) }) + "\n",
         }
         const entries = [...found.entries, ...compiler.entries.filter((extra) => !found.entries.some((entry) => entry.path === extra.path))]
-        return try checked(() => build({ outputDir: input.outputDir, identity: input.identity, entries: entries.filter((entry) => !(entry.path in generated)), generated, compiler: compiler.descriptor }))
+        return try checked(() => build({ outputDir: input.outputDir, identity: input.identity, entries: entries.filter((entry) => !hasOwnArtifactWord(generated, entry.path)), generated, compiler: compiler.descriptor }))
       } catch effect (error) => {
         try send({ type: "observeArtifact", build: { sourceStamp: "", lockDigest: "", manifestDigest: "", treeMatches: false, pathSafe: false, requiredFiles: false } })
         throw error
