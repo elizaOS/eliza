@@ -401,6 +401,7 @@ effect function quarantineOrphanTask(
       }))
     }
     try note(runner, "warn", context, "Orphaned task auto-paused (no worker registered)")
+    runner.quarantinedOrphans.add(taskId)
   }
   quarantine catch (failure) => {
     errors.push(
@@ -412,7 +413,6 @@ effect function quarantineOrphanTask(
       }),
     )
   }
-  runner.quarantinedOrphans.add(taskId)
 }
 
 effect function resumeHealedOrphanTask(
