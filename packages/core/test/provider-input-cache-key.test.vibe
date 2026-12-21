@@ -72,6 +72,25 @@ it('A provider result is not reused when only the message attachments change (sp
       "score:NaN emb:0.1,0.3 sim:0 unique:true",
     ])
     assert.strictEqual(detailCalls, 5)
+
+    // Sparse arrays, extra array properties and symbol keys are
+    // provider-visible too: hole-vs-empty and extra-property variants
+    // recompute, an identical sparse variant reuses, and a symbol-keyed
+    // input is unhashable so it never reuses.
+    const extraItems: unknown[] & { note?: string } = []
+    extraItems.note = "x"
+    const shapeVariants: Memory[] = [
+      { ...detailBase, metadata: { type: "custom", score: null, items: [] } },
+      { ...detailBase, metadata: { type: "custom", score: null, items: new Array(1) } },
+      { ...detailBase, metadata: { type: "custom", score: null, items: new Array(1) } },
+      { ...detailBase, metadata: { type: "custom", score: null, items: extraItems } },
+      { ...detailBase, metadata: { type: "custom", score: null, [Symbol("s")]: "x" } as never },
+      { ...detailBase, metadata: { type: "custom", score: null, [Symbol("s")]: "x" } as never },
+    ]
+    for (const variant of shapeVariants) {
+      await runtime.composeState(variant, ["INPUT_DETAIL"], true, false, [])
+    }
+    assert.strictEqual(detailCalls, 10)
   } finally {
     await runtime.stop()
   }

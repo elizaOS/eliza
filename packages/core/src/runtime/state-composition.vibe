@@ -189,16 +189,36 @@ function providerInputFingerprint(value: unknown, seen: Set<object>): string {
   if (seen.has(value)) throw new TypeError("Cannot fingerprint circular provider input")
   seen.add(value)
   try {
+    if (Object.getOwnPropertySymbols(value).length > 0) {
+      // Symbol identity cannot be fingerprinted injectively; treat the
+      // input as unhashable so its result is never reused.
+      throw new TypeError("Cannot fingerprint symbol-keyed provider input")
+    }
+    const record = value as Record<string, unknown>
+    const ownKeys = Object.getOwnPropertyNames(record)
+      .sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
     if (Array.isArray(value)) {
-      return `[${value.map((entry) => providerInputFingerprint(entry, seen)).join(",")}]`
+      // Length and hole positions are provider-visible: a sparse length-1
+      // array is not an empty array. Extra own (non-index) properties on
+      // the array are fingerprinted too.
+      const entries: string[] = []
+      for (let index = 0; index < value.length; index++) {
+        entries.push(Object.hasOwn(value, index)
+          ? providerInputFingerprint(value[index], seen)
+          : "hole")
+      }
+      const extraKeys = ownKeys.filter((key) => key !== "length"
+        && !(String(Number(key)) === key && Number.isInteger(Number(key)) && Number(key) >= 0 && Number(key) < value.length))
+      const extra = extraKeys
+        .map((key) => `${JSON.stringify(key)}:${providerInputFingerprint(record[key], seen)}`)
+        .join(",")
+      return `a:${value.length}:[${entries.join(",")}]{${extra}}`
     }
     const prototype: unknown = Object.getPrototypeOf(value)
     if (prototype !== Object.prototype && prototype !== null) {
       throw new TypeError("Cannot fingerprint non-plain provider input")
     }
-    const record = value as Record<string, unknown>
-    const keys = Object.keys(record).sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
-    return `{${keys.map((key) => `${JSON.stringify(key)}:${providerInputFingerprint(record[key], seen)}`).join(",")}}`
+    return `{${ownKeys.map((key) => `${JSON.stringify(key)}:${providerInputFingerprint(record[key], seen)}`).join(",")}}`
   } finally {
     seen.delete(value)
   }
