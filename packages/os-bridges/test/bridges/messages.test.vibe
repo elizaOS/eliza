@@ -341,6 +341,10 @@ it.live("Send only what I reviewed, once: a repeated operation answers its recor
   const draft = { recipients: ["+1 (555) 010-0101", "555 0102"], body: "Running late" }
   const reviewed = reviewSms(draft, status, "direct")
   const review = ("review" in reviewed ? reviewed.review : reviewed) as DirectSmsReview
+  const draftBytes = new Uint8Array([1, 2, 3])
+  const reviewedMms = reviewMms({ ...draft, attachments: [{ contentType: "image/png", name: "map.png", bytes: draftBytes }] }, status)
+  draftBytes[0] = 9
+  const mmsReviewBytes = "review" in reviewedMms ? [...(reviewedMms.review.attachments[0]?.bytes ?? [])] : reviewedMms
   const checks = {
     tooMany: reviewSms({ ...draft, recipients: ["1", "2", "3", "4", "5", "6"] }, status, "direct"),
     tooLong: reviewSms({ ...draft, body: "x".repeat(1601) }, status, "direct"),
@@ -422,7 +426,7 @@ it.live("Send only what I reviewed, once: a repeated operation answers its recor
 
   try Effect.try(() => assert.deepStrictEqual(
     {
-      review, checks, sent: brief(sent), again: again.createdAt === sent.createdAt && brief(again) === brief(sent), reused, expired, tooManyParts: brief(tooManyParts),
+      review, mmsReviewBytes, checks, sent: brief(sent), again: again.createdAt === sent.createdAt && brief(again) === brief(sent), reused, expired, tooManyParts: brief(tooManyParts),
       pending, cancel, cancelled: brief(cancelled), refusedCancel, submitted: brief(submitted), otherCancel,
       interrupted: brief(interrupted), failedPart: brief(failedPart), delivered: brief(delivered), overclaimed, busy, ungranted, noSms, locked, badId,
       mmsDenied, mmsWithoutRole, mms: mms.status, mmsAgain: mmsAgain.status, recorded: brief(recorded),
@@ -431,6 +435,7 @@ it.live("Send only what I reviewed, once: a repeated operation answers its recor
     },
     {
       review: { recipients: ["+15550100101", "5550102"], body: "Running late", subscriptionId: 1 },
+      mmsReviewBytes: [1, 2, 3],
       checks: {
         tooMany: { problem: "too-many-recipients" },
         tooLong: { problem: "body-too-long" },
