@@ -1,0 +1,13 @@
+// spec/nativeSettings/index.md, "Story: Adjust the device settings from the local overlay"; spec/nativeSettings/index.md, "A setting write is admitted by its current capability and valid level"
+import { assert, it } from "@effect/vitest"
+import { volumeControlLimit } from "../src/index.vibe"
+
+it('sets no volume for a stream whose reported level sits outside its maximum (spec/nativeSettings/index.md, "A setting write is admitted by its current capability and valid level")', () => {
+  assert.deepStrictEqual(volumeControlLimit({ current: 7, max: 15 }), { maxLevel: 15, canWrite: true })
+  assert.deepStrictEqual(volumeControlLimit({ current: 0, max: 15 }), { maxLevel: 15, canWrite: true })
+  assert.deepStrictEqual(volumeControlLimit({ current: 15, max: 15 }), { maxLevel: 15, canWrite: true })
+  assert.deepStrictEqual(volumeControlLimit({ current: 20, max: 15 }), { maxLevel: 15, canWrite: false })
+  assert.deepStrictEqual(volumeControlLimit({ current: -1, max: 15 }), { maxLevel: 15, canWrite: false })
+  assert.deepStrictEqual(volumeControlLimit({ current: 7.5, max: 15 }), { maxLevel: 15, canWrite: false })
+  assert.deepStrictEqual(volumeControlLimit(undefined), { maxLevel: 0, canWrite: false })
+})
