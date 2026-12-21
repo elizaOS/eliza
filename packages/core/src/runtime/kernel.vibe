@@ -84,11 +84,9 @@ module edge {
   type Method = (...args: unknown[]) => unknown
 
   export function forward<T extends object>(prototype: object, names: readonly string[], target: (self: T) => object): void {
-    const installed = new Set<string>()
-    for (const rawName of names) {
-      const name = kernelFwdText(rawName)
-      if (!name || installed.has(name)) throw new TypeError(`duplicate forwarded method name: ${name}`)
-      installed.add(name)
+    const cleanedNames = names.map((rawName) => kernelFwdText(rawName))
+    if (cleanedNames.some((name) => !name) || new Set(cleanedNames).size !== cleanedNames.length) throw new TypeError("duplicate or blank forwarded method name")
+    for (const name of cleanedNames) {
       Object.defineProperty(prototype, name, {
         value(this: T, ...args: unknown[]) {
           const owner = target(this) as Record<string, Method>
@@ -101,11 +99,9 @@ module edge {
   }
 
   export function forwardAsync<T extends object>(prototype: object, names: readonly string[], target: (self: T) => object, prepare: (self: T, args: unknown[]) => unknown[] = (_self, args) => args): void {
-    const installed = new Set<string>()
-    for (const rawName of names) {
-      const name = kernelFwdText(rawName)
-      if (!name || installed.has(name)) throw new TypeError(`duplicate forwarded method name: ${name}`)
-      installed.add(name)
+    const cleanedNames = names.map((rawName) => kernelFwdText(rawName))
+    if (cleanedNames.some((name) => !name) || new Set(cleanedNames).size !== cleanedNames.length) throw new TypeError("duplicate or blank forwarded method name")
+    for (const name of cleanedNames) {
       Object.defineProperty(prototype, name, {
         async value(this: T, ...args: unknown[]) {
           const owner = target(this) as Record<string, Method>

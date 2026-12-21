@@ -11,4 +11,7 @@ it("A kernel method reads past its spelling", async () => {
   assert.strictEqual(await (proto.fetchRoom as (id: string) => Promise<string>)("r2"), "fetch:r2")
   assert.throws(() => forward({}, ["get\u206aRoom", "getRoom"], () => owner))
   assert.throws(() => forwardAsync({}, ["fetchRoom", "fetch\ufe0fRoom"], () => owner))
+  const atomic: Record<string, unknown> = {}
+  assert.throws(() => forward(atomic, ["getRoom", "get\u206aRoom"], () => owner))
+  assert.deepStrictEqual(Object.keys(atomic), [])
 })
