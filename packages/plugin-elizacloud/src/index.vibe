@@ -56,6 +56,13 @@ import {
   readCloudApiKey,
   resolveCloudBaseUrl,
 } from "./models.vibe"
+import {
+  readCloudImageMediaTypeWord,
+  readCloudImageUrlWord,
+  readCloudMediaTypeWord,
+  readCloudResponseFormatWord,
+  type CloudResponseFormatWord,
+} from "./media-words.ts"
 
 export error CloudAccountUnavailable { reason: string }
 
@@ -320,10 +327,15 @@ export {
   handleCloudTranscription,
   normalizeCloudModelIdentifier,
   parseSecureCheckoutUrl,
+  readCloudImageMediaTypeWord,
+  readCloudImageUrlWord,
+  readCloudMediaTypeWord,
+  readCloudResponseFormatWord,
   resolveCloudFundingUrl,
   resolveEffectiveCloudModels,
   validateCloudOrigin,
   type CloudConnectionMachine,
   type FundingDestinationRequest,
+  type CloudResponseFormatWord,
   type ValidatedCloudOrigin,
 }
