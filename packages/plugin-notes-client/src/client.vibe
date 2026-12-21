@@ -1,6 +1,6 @@
 // spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/client.md, "A save owns the captured draft and adopts only the server's exact target"; spec/notes/client.md, "Late reads and old owner snapshots cannot replace the current collection"; spec/notes/trash.md, "A recording's cleanup is acknowledged only with the device's proof that the audio is gone"
 import { initial as initialNoteView, machineOver as noteViewOver, type Event as NoteViewEvent, type NoteView } from "../gen/notes__client.effect.vibe"
-import { sameJson } from "./json-equality.vibe"
+import { canonicalJson, sameJson } from "./json-equality.vibe"
 import { NoteRow, Revision, TrashRow } from "./records.schema.vibe"
 import type { NoteJson, NotesSnapshot, NotesTrashErase, NotesTrashRecordingCleanup, StickyNote } from "./types.vibe"
 
@@ -318,7 +318,7 @@ export function noteLinkOf(value: unknown): NoteLink | undefined {
 }
 
 export function recordNoteRevision(note: { id: string; title?: unknown; body?: unknown; format?: unknown }): Promise<string> {
-  return sha256(encode([note.id, String(note.title ?? ""), String(note.body ?? ""), note.format ?? null]))
+  return sha256(canonicalJson([note.id, String(note.title ?? ""), String(note.body ?? ""), note.format ?? null]))
 }
 
 export async function recordNoteOriginFor(note: { id: string; title?: unknown; body?: unknown; format?: unknown }): Promise<RecordNoteOrigin | undefined> {
