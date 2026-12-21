@@ -138,18 +138,19 @@ export function buildTriagePrompt(
     readonly ownerContext?: string
   } = {},
 ): string {
+  const quoted = (value: unknown, maxLen = 180): string => JSON.stringify(formatScalar(value, maxLen))
   const sections: string[] = [INBOX_TRIAGE_INSTRUCTIONS]
-  if (opts.ownerContext) sections.push("", `Owner context: ${formatScalar(opts.ownerContext, 400)}`)
+  if (opts.ownerContext) sections.push("", `Owner context: ${quoted(opts.ownerContext, 400)}`)
   if (opts.config?.prioritySenders.length) {
-    sections.push("", `Priority senders: ${opts.config.prioritySenders.slice(0, 20).map((s) => formatScalar(s, 80)).join(", ")}`)
+    sections.push("", `Priority senders: ${opts.config.prioritySenders.slice(0, 20).map((s) => quoted(s, 80)).join(", ")}`)
   }
   if (opts.config?.priorityChannels.length) {
-    sections.push("", `Priority channels: ${opts.config.priorityChannels.slice(0, 20).map((c) => formatScalar(c, 80)).join(", ")}`)
+    sections.push("", `Priority channels: ${opts.config.priorityChannels.slice(0, 20).map((c) => quoted(c, 80)).join(", ")}`)
   }
   if (opts.examples && opts.examples.length > 0) {
     sections.push("", "Past corrections:")
     for (const ex of opts.examples.slice(0, 8)) {
-      sections.push(`- [${ex.source}] "${formatScalar(ex.snippet, 120)}" -> ${ex.ownerClassification ?? ex.classification}`)
+      sections.push(`- [${quoted(ex.source, 80)}] ${quoted(ex.snippet, 120)} -> ${quoted(ex.ownerClassification ?? ex.classification, 80)}`)
     }
   }
   sections.push("", "Messages:")
@@ -159,7 +160,7 @@ export function buildTriagePrompt(
     if (msg.gmailLikelyReplyNeeded) hints.push("reply-likely")
     const hintText = hints.length > 0 ? ` hints=${hints.join(",")}` : ""
     sections.push(
-      `[${index}] src=${msg.source} ch="${formatScalar(msg.channelName, 80)}" type=${msg.channelType} from="${formatScalar(msg.senderName, 80)}"${hintText} text="${formatScalar(msg.text || msg.snippet, 240)}"`,
+      `[${index}] src=${quoted(msg.source, 80)} ch=${quoted(msg.channelName, 80)} type=${quoted(msg.channelType, 80)} from=${quoted(msg.senderName, 80)}${hintText} text=${quoted(msg.text || msg.snippet, 240)}`,
     )
   }
   return sections.join("\n")
