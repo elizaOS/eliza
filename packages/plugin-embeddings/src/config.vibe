@@ -212,7 +212,10 @@ export function embeddingAutoEnableId(value: string | undefined): string | undef
 export function embeddingAutoEnableName(key: string): string | undefined {
   const cleaned = embeddingAutoEnableText(key)
   if (cleaned === undefined) return undefined
-  if (embeddingAutoEnableId(cleaned) === cleaned) return cleaned
+  // Strip trailing marks/extenders before the Id check: a base-plus-mark
+  // ending ("EMBEDDING_API_KEY\u0301") is visible text, so Text and Id both
+  // pass it unchanged and an Id-first return would keep the mark, missing
+  // the env name it renders as.
   const stripped = cleaned.replace(/[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u034F\u180B-\u180D\u180F\p{M}]+$/u, "")
   return stripped !== "" && embeddingAutoEnableId(stripped) === stripped ? stripped : undefined
 }
