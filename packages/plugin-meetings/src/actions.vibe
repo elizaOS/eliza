@@ -29,6 +29,7 @@ import {
   leaveMeetingAction as leaveMeetingActionInstance,
   meetingsAction as meetingsActionInstance,
 } from "../gen/meetings.effect.vibe"
+import { readMeetingOpWord } from "./config-words.vibe"
 import { canViewerReadTranscriptRow, selectSessionForViewer } from "./disclosure.vibe"
 import { MeetingJoinError, ZoomCloudImportError } from "./platform-native.vibe"
 import { meetingsServiceKey, type MeetingService } from "./service.vibe"
@@ -154,10 +155,8 @@ export function resolveTargetSession(
 }
 
 function normalizeMeetingOp(options: unknown, message?: Memory): MeetingOp {
-  const raw = (optionString(options, "action") ?? optionString(options, "subaction") ?? "").toLowerCase()
-  if (raw === "join" || raw === "leave" || raw === "transcript" || raw === "status" || raw === "import_zoom") {
-    return raw
-  }
+  const op = readMeetingOpWord(optionString(options, "action") ?? optionString(options, "subaction"))
+  if (op !== undefined) return op
   if (optionString(options, "meetingId")) return "import_zoom"
   const text = message ? messageText(message) : ""
   if (/\b(leave|exit|stop|end|drop)\b/i.test(text)) return "leave"
