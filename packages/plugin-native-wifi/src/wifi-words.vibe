@@ -1,0 +1,78 @@
+// spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"; spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link"
+//
+// One shared reader for every word a native Wi-Fi join is reported
+// with. The join-status words decide whether a join is reported as
+// saved pending approval, checked against Android's observed link,
+// not joined, or unanswered, and the panel words decide whether an
+// approval handoff is awaited, so both families are exact-literal
+// and fail closed: only "connected" and "captivePortal" send the
+// caller to the connectivity read that can confirm a join, only
+// "savedNetwork" opens the approval panel, only "Opened" awaits
+// approval, and a respelled, unknown or prototype word reads as
+// nothing, so the caller keeps its existing fallback (an unanswered
+// join, no panel awaited). No case, padding, separator, punctuation
+// or fullwidth respelling is folded for any word, and lookup is
+// through a Map, so inherited names never resolve.
+
+export type WifiJoinStatusWord =
+  | "connected"
+  | "captivePortal"
+  | "declined"
+  | "unverified"
+  | "notConnected"
+  | "wrongPassword"
+  | "savedNetwork"
+
+export type WifiPanelWord = "Opened" | "Refused"
+
+export type WifiJoinDisposition = "saved" | "joined" | "disconnected" | "unanswered"
+
+function readExactWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw)
+}
+
+const JOIN_STATUS_WORDS: ReadonlyMap<string, WifiJoinStatusWord> = new Map([
+  ["connected", "connected"],
+  ["captivePortal", "captivePortal"],
+  ["declined", "declined"],
+  ["unverified", "unverified"],
+  ["notConnected", "notConnected"],
+  ["wrongPassword", "wrongPassword"],
+  ["savedNetwork", "savedNetwork"],
+])
+
+export function readWifiJoinStatusWord(raw: unknown): WifiJoinStatusWord | undefined {
+  return readExactWord(JOIN_STATUS_WORDS, raw)
+}
+
+const PANEL_WORDS: ReadonlyMap<string, WifiPanelWord> = new Map([
+  ["Opened", "Opened"],
+  ["Refused", "Refused"],
+])
+
+export function readWifiPanelWord(raw: unknown): WifiPanelWord | undefined {
+  return readExactWord(PANEL_WORDS, raw)
+}
+
+const JOIN_DISPOSITIONS: ReadonlyMap<WifiJoinStatusWord, WifiJoinDisposition> = new Map([
+  ["savedNetwork", "saved"],
+  ["connected", "joined"],
+  ["captivePortal", "joined"],
+  ["declined", "disconnected"],
+  ["notConnected", "disconnected"],
+  ["wrongPassword", "disconnected"],
+  ["unverified", "unanswered"],
+])
+
+export function wifiJoinDisposition(raw: unknown): WifiJoinDisposition {
+  const status = readWifiJoinStatusWord(raw)
+  return (status === undefined ? undefined : JOIN_DISPOSITIONS.get(status)) ?? "unanswered"
+}
+
+export function wifiPanelAwaitingApproval(raw: unknown): boolean {
+  return readWifiPanelWord(raw) === "Opened"
+}

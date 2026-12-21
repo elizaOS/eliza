@@ -1,0 +1,58 @@
+// spec/nativeWifi/index.md, "Story: See whether I joined the network I chose"; spec/nativeWifi/index.md, "A confirmed join names the same network and Android's observed link"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readWifiJoinStatusWord,
+  readWifiPanelWord,
+  wifiJoinDisposition,
+  wifiPanelAwaitingApproval,
+} from "../src/wifi-words.vibe"
+
+describe("One shared reader for native Wi-Fi words", () => {
+  it("reads every exact join-status and panel word", () => {
+    for (const word of ["connected", "captivePortal", "declined", "unverified", "notConnected", "wrongPassword", "savedNetwork"]) {
+      assert.strictEqual(readWifiJoinStatusWord(word), word)
+    }
+    for (const word of ["Opened", "Refused"]) {
+      assert.strictEqual(readWifiPanelWord(word), word)
+    }
+  })
+
+  it("classifies every exact join status by what the caller does next", () => {
+    assert.strictEqual(wifiJoinDisposition("savedNetwork"), "saved")
+    assert.strictEqual(wifiJoinDisposition("connected"), "joined")
+    assert.strictEqual(wifiJoinDisposition("captivePortal"), "joined")
+    assert.strictEqual(wifiJoinDisposition("declined"), "disconnected")
+    assert.strictEqual(wifiJoinDisposition("notConnected"), "disconnected")
+    assert.strictEqual(wifiJoinDisposition("wrongPassword"), "disconnected")
+    assert.strictEqual(wifiJoinDisposition("unverified"), "unanswered")
+    assert.strictEqual(wifiPanelAwaitingApproval("Opened"), true)
+    assert.strictEqual(wifiPanelAwaitingApproval("Refused"), false)
+  })
+
+  it("names no join status for a respelled, unknown or prototype word", () => {
+    for (const word of ["Connected", "CONNECTED", " connected ", "captive-portal", "captive_portal", "saved-network", "saved", "granted", "success", "", "constructor", "__proto__", "toString", "\u{FF43}onnected", "ＣＯＮＮＥＣＴＥＤ"]) {
+      assert.strictEqual(readWifiJoinStatusWord(word), undefined)
+      assert.strictEqual(wifiJoinDisposition(word), "unanswered")
+    }
+  })
+
+  it("awaits no approval for a respelled, unknown or prototype panel word", () => {
+    for (const word of ["opened", "OPENED", " Opened ", "open", "granted", "", "constructor", "__proto__", "toString", "\u{FF2F}pened"]) {
+      assert.strictEqual(readWifiPanelWord(word), undefined)
+      assert.strictEqual(wifiPanelAwaitingApproval(word), false)
+    }
+    for (const word of ["refused", " REFUSED ", "denied", "constructor", "__proto__"]) {
+      assert.strictEqual(readWifiPanelWord(word), undefined)
+      assert.strictEqual(wifiPanelAwaitingApproval(word), false)
+    }
+  })
+
+  it("names nothing for a non-string word", () => {
+    for (const value of [undefined, null, 1, 0, true, {}, []]) {
+      assert.strictEqual(readWifiJoinStatusWord(value), undefined)
+      assert.strictEqual(readWifiPanelWord(value), undefined)
+      assert.strictEqual(wifiJoinDisposition(value), "unanswered")
+      assert.strictEqual(wifiPanelAwaitingApproval(value), false)
+    }
+  })
+})
