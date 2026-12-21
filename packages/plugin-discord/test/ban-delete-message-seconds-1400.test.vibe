@@ -1,0 +1,52 @@
+// spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"
+import { assert, it } from "@effect/vitest"
+import {
+  executeGuildManagement,
+  resolveGuildManagementGates,
+  type ManageableGuildBackend,
+} from "../src/guild-management.vibe"
+
+it("a ban purge window reaches the backend, clamped to Discord's seven-day maximum", async () => {
+  const bans: Array<{ memberId: string; reason: string; deleteMessageSeconds?: number }> = []
+  const backend: ManageableGuildBackend = {
+    id: "900000000000000001",
+    name: "Test Guild",
+    createCategory: async (name) => ({ id: "cat-1", name }),
+    createChannel: async (input) => ({ id: "ch-1", name: input.name }),
+    editChannel: async (id, patch) => ({ id, name: patch.name ?? "edited" }),
+    deleteChannel: async () => undefined,
+    createRole: async (input) => ({ id: "role-1", name: input.name }),
+    editRole: async (id, patch) => ({ id, name: patch.name ?? "edited" }),
+    deleteRole: async () => undefined,
+    editPermissions: async () => undefined,
+    assignRole: async () => undefined,
+    removeRole: async () => undefined,
+    createInvite: async () => ({ code: "abc", url: "https://discord.gg/abc" }),
+    kickMember: async () => undefined,
+    banMember: async (memberId, reason, deleteMessageSeconds) => {
+      bans.push({ memberId, reason, deleteMessageSeconds })
+    },
+    unbanMember: async () => undefined,
+    timeoutMember: async () => undefined,
+  }
+  const base = {
+    accountId: "default",
+    guildId: backend.id,
+    requesterId: "admin-1",
+    grant: { forAccount: "default", forGuild: backend.id, requestedBy: "admin-1", operation: "DiscordManageMembers" as const },
+    providerAllows: true,
+    gates: resolveGuildManagementGates({ moderation: true }),
+    operation: "ban" as const,
+    auditReason: "spam raid",
+    memberId: "123456789012345678",
+  }
+  const purged = await executeGuildManagement(backend, { ...base, deleteMessageSeconds: 86400 })
+  const clamped = await executeGuildManagement(backend, { ...base, deleteMessageSeconds: 30 * 86400 })
+  const plain = await executeGuildManagement(backend, base)
+  assert.isTrue(purged.ok)
+  assert.isTrue(clamped.ok)
+  assert.isTrue(plain.ok)
+  assert.strictEqual(bans[0]?.deleteMessageSeconds, 86400)
+  assert.strictEqual(bans[1]?.deleteMessageSeconds, 7 * 86400)
+  assert.strictEqual(bans[2]?.deleteMessageSeconds, undefined)
+})
