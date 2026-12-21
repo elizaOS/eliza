@@ -1,0 +1,27 @@
+// spec/agent/conversation/replyStream.md, "Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written"
+import { assert, it } from "@effect/vitest"
+import { readReplyStream } from "../src/client/stream-reader.vibe"
+
+it.effect("an event with an empty data buffer carries no frame and does not fail the reply (spec/agent/conversation/replyStream.md, 'Every stream that is not dropped ends with exactly one done or error frame, after which nothing is written')", () =>
+  effect {
+    const frame = (value: Record<string, unknown>) => `data: ${JSON.stringify(value)}\n\n`
+    const bytesOf = (text: string) => async function* () {
+      yield new TextEncoder().encode(text)
+    }
+    const token = frame({ type: "token", text: "Hello", provisional: true })
+    const done = frame({ type: "done", fullText: "Hello world", agentName: "Eliza", messageId: "m2", userMessageId: "m1", actionResults: [] })
+    const beforeDone = try promise(() => readReplyStream(bytesOf(token + "data:\n\n" + done)))
+    assert.strictEqual(beforeDone.kind, "Done")
+    assert.strictEqual(beforeDone.kind === "Done" ? beforeDone.text : undefined, "Hello world")
+    const bareData = try promise(() => readReplyStream(bytesOf(token + "data\n\n" + done)))
+    assert.strictEqual(bareData.kind, "Done")
+    const afterDone = try promise(() => readReplyStream(bytesOf(done + "data:\n\n")))
+    assert.strictEqual(afterDone.kind, "Done")
+    const malformed = try promise(() => readReplyStream(bytesOf(token + "data: {nope\n\n" + done)))
+    assert.strictEqual(malformed.kind, "Failed")
+    const frameAfterDone = try promise(() => readReplyStream(bytesOf(done + token)))
+    assert.strictEqual(frameAfterDone.kind, "Failed")
+    const plain = try promise(() => readReplyStream(bytesOf(token + done)))
+    assert.strictEqual(plain.kind, "Done")
+    assert.strictEqual(plain.kind === "Done" ? plain.text : undefined, "Hello world")
+  })
