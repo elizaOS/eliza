@@ -362,6 +362,7 @@ function redactInlineParamsAndPatterns(text: string): string {
 
 function redactParsedUrl(rawUrl: string): string | undefined {
   const isAbsolute = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(rawUrl);
+  const isProtocolRelative = !isAbsolute && rawUrl.startsWith("//");
   const isRelative = !isAbsolute && (rawUrl.startsWith("/") || rawUrl.startsWith("?") || rawUrl.startsWith("#"));
   if (!isAbsolute && !isRelative) return undefined;
   try {
@@ -390,6 +391,9 @@ function redactParsedUrl(rawUrl: string): string | undefined {
     }
     parsed.pathname = pathname;
     const full = parsed.toString();
+    // A protocol-relative URL names its own host: keep the `//host` form
+    // instead of inventing the sentinel's `http:` scheme for it.
+    if (isProtocolRelative) return full.replace(/^http:/, "");
     if (!isAbsolute && full.startsWith(RELATIVE_URL_SENTINEL_ORIGIN)) {
       const stripped = full.slice(RELATIVE_URL_SENTINEL_ORIGIN.length);
       if (rawUrl.startsWith("?") || rawUrl.startsWith("#")) {
