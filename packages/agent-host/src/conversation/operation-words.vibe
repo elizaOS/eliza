@@ -1,0 +1,158 @@
+// spec/agent/conversation/planning.md, "Calls of one response run together only when each one only reads, and otherwise one at a time in the model's order"; spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
+//
+// One exact-literal reader for every word that selects a device
+// operation, names a live-context scope, or marks a call as only
+// reading: the registered device-operation types, the built-in
+// live-scope words and the exact names scopes and providers are
+// registered under, the "capability:read" tag, the read-only action
+// names and per-action read-only operation words, and the phone-read
+// operation words. The registrations and callers that produce these
+// words write them exactly as listed or registered below (device
+// operation validation already matches its type exactly). Previously
+// each site folded case on its own, so a respelled word such as
+// "SCREEN" read the screen live scope, "Capability:Read" marked a
+// call as only reading so it could run beside its siblings, "LIST"
+// named a read-only calendar operation, a lowercased device-operation
+// type selected that operation, and "propose_device_action" named
+// the proposal action in a recorded call, exactly as the canonical
+// words did. Now only the exact literals below name anything; padding
+// is trimmed as these words already were, but no case, separator,
+// punctuation or fullwidth respelling is folded, and an unknown or
+// prototype name reads as nothing so each caller keeps its existing
+// fallback (no operation, an unknown scope, or a call that is not
+// treated as only reading).
+
+function readExactWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw.trim())
+}
+
+/** The exact registered name `raw` names, or nothing for a respelling. */
+export function readExactName(
+  raw: unknown,
+  names: Iterable<string>,
+): string | undefined {
+  const table: ReadonlyMap<string, string> = new Map(
+    [...names].map((name) => [name.trim(), name.trim()]),
+  )
+  return readExactWord(table, raw)
+}
+
+/** The registry key for a scope name: the name itself, padding trimmed. */
+export function scopeNameKey(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined
+  const name = raw.trim()
+  return name === "" ? undefined : name
+}
+
+const CAPABILITY_READ_WORDS: ReadonlyMap<string, "capability:read"> = new Map([
+  ["capability:read", "capability:read"],
+])
+
+export function readCapabilityReadTag(
+  raw: unknown,
+): "capability:read" | undefined {
+  return readExactWord(CAPABILITY_READ_WORDS, raw)
+}
+
+export const READ_ONLY_ACTION_WORDS = [
+  "NOTES_LIST",
+  "NOTES_GET",
+  "INBOX_READ",
+  "MAPS_WHERE_AM_I",
+  "MAPS_PLACE",
+  "MAPS_ROUTE",
+  "MAPS_COVERAGE",
+  "MAPS_SAVED",
+] as const
+
+export type ReadOnlyActionWord = (typeof READ_ONLY_ACTION_WORDS)[number]
+
+const READ_ONLY_ACTION_TABLE: ReadonlyMap<string, ReadOnlyActionWord> =
+  new Map(READ_ONLY_ACTION_WORDS.map((word) => [word, word]))
+
+export function readReadOnlyActionWord(
+  raw: unknown,
+): ReadOnlyActionWord | undefined {
+  return readExactWord(READ_ONLY_ACTION_TABLE, raw)
+}
+
+export interface ReadOnlyOperation {
+  readonly field: string
+  readonly allowMissing: boolean
+  readonly words: ReadonlyMap<string, string>
+}
+
+function readOnlyOperation(
+  field: string,
+  words: readonly string[],
+  allowMissing = false,
+): ReadOnlyOperation {
+  return {
+    field,
+    allowMissing,
+    words: new Map(words.map((word) => [word, word])),
+  }
+}
+
+export const READ_ONLY_OPERATIONS: ReadonlyMap<string, ReadOnlyOperation> =
+  new Map([
+    ["BRIEF", readOnlyOperation("action", ["compose_morning", "compose_evening", "compose_weekly"], true)],
+    ["CLOCK_ALARM", readOnlyOperation("action", ["list_alarms"])],
+    ["CLOCK_TIMER", readOnlyOperation("action", ["list_timers"])],
+    ["CLOCK_WORLD", readOnlyOperation("action", ["list_cities", "time_in"])],
+    ["REMINDERS_MANAGE", readOnlyOperation("action", ["list_reminders", "query"])],
+    ["CALENDAR", readOnlyOperation("action", ["list", "get", "free_time", "list_calendars"])],
+    ["OWNER_REMINDERS", readOnlyOperation("action", ["list"])],
+    ["OWNER_GOALS", readOnlyOperation("action", ["list"])],
+    ["OWNER_TODOS", readOnlyOperation("action", ["list"])],
+    ["OWNER_ROUTINES", readOnlyOperation("action", ["list"])],
+  ])
+
+export function isReadOnlyOperationWord(
+  operation: ReadOnlyOperation,
+  raw: unknown,
+): boolean {
+  if (raw === undefined) return operation.allowMissing
+  return readExactWord(operation.words, raw) !== undefined
+}
+
+export const LIVE_SCOPE_WORDS = [
+  "screen",
+  "device_status",
+  "browser_page",
+  "reviewed_email",
+  "voice_note",
+] as const
+
+export type LiveScopeWord = (typeof LIVE_SCOPE_WORDS)[number]
+
+const LIVE_SCOPE_TABLE: ReadonlyMap<string, LiveScopeWord> = new Map(
+  LIVE_SCOPE_WORDS.map((word) => [word, word]),
+)
+
+export function readLiveScopeWord(raw: unknown): LiveScopeWord | undefined {
+  return readExactWord(LIVE_SCOPE_TABLE, raw)
+}
+
+export const PHONE_READ_WORDS = [
+  "sms_latest_sender",
+  "messages_read_selected",
+  "messages_read_recent",
+  "calls_read_recent",
+  "voicemail_read_selected",
+  "contact_read_selected",
+] as const
+
+export type PhoneReadWord = (typeof PHONE_READ_WORDS)[number]
+
+const PHONE_READ_TABLE: ReadonlyMap<string, PhoneReadWord> = new Map(
+  PHONE_READ_WORDS.map((word) => [word, word]),
+)
+
+export function readPhoneReadWord(raw: unknown): PhoneReadWord | undefined {
+  return readExactWord(PHONE_READ_TABLE, raw)
+}
