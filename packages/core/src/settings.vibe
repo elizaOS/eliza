@@ -14,6 +14,24 @@ import { BufferUtils } from "./utils/buffer.vibe"
 import { installedSecretCipher } from "./utils/crypto-primitives.vibe"
 import { getEnv, getEnvironment } from "./utils/environment.vibe"
 
+module node {
+  /** @throws {never} */
+  export function setOwnRecordEntry<T>(
+    target: Record<string, T>,
+    key: string,
+    value: T,
+  ): void {
+    Object.defineProperty(target, key, {
+      value,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+}
+
+import { setOwnRecordEntry } from node
+
 export function createSettingFromConfig(
   configSetting: Omit<Setting, "value">,
 ): Setting {
@@ -130,14 +148,14 @@ function isEncryptedV1(value: string): boolean {
 }
 
 function isEncryptedV2(value: string): boolean {
-  if (!value.startsWith("v2:")) return false
-  const parts = value.trimEnd().split(":")
+  if (!value.startsWith("v2:") || /\s/.test(value)) return false
+  const parts = value.split(":")
   if (parts.length !== 4) return false
   const [, ivHex, ciphertextHex, tagHex] = parts
   return (
-    /^[0-9a-fA-F]{24}$/.test(ivHex.replace(/\s/g, ""))
-    && /^([0-9a-fA-F]{2})*$/.test(ciphertextHex.replace(/\s/g, ""))
-    && /^[0-9a-fA-F]{32}$/.test(tagHex.replace(/\s/g, ""))
+    /^[0-9a-fA-F]{24}$/.test(ivHex)
+    && /^(?:[0-9a-fA-F]{2})*$/.test(ciphertextHex)
+    && /^[0-9a-fA-F]{32}$/.test(tagHex)
   )
 }
 
@@ -175,7 +193,7 @@ effect function decryptEnvelope(value: string, salt: string) {
   if (kind === "Plaintext") {
     return value
   }
-  const parts = value.trimEnd().split(":")
+  const parts = value.split(":")
   const key = settingsKey(salt)
 
   if (kind === "AuthenticatedGcm") {
@@ -241,7 +259,11 @@ export const unsaltSettingValueOrThrow = thrown(unsaltSettingValue)
 function extractSettingsRecord(
   worldSettings: WorldSettings,
 ): Record<string, Setting> {
-  if (worldSettings.settings && typeof worldSettings.settings === "object") {
+  if (
+    worldSettings.settings
+    && typeof worldSettings.settings === "object"
+    && !Array.isArray(worldSettings.settings)
+  ) {
     return worldSettings.settings
   }
   const { settings: _settings, ...rest } = worldSettings as
@@ -258,10 +280,18 @@ effect function mapWorldSettings<E>(
   const settings: Record<string, Setting> = {}
 
   for (const [key, setting] of Object.entries(extractSettingsRecord(worldSettings))) {
-    settings[key] = try transform(setting, salt)
+    if (!setting || typeof setting !== "object" || Array.isArray(setting)) {
+      continue
+    }
+    setOwnRecordEntry(settings, key, try transform(setting, salt))
   }
 
-  if (worldSettings.settings !== undefined) {
+  if (
+    worldSettings.settings !== undefined
+    && worldSettings.settings !== null
+    && typeof worldSettings.settings === "object"
+    && !Array.isArray(worldSettings.settings)
+  ) {
     return { ...worldSettings, settings }
   }
   return settings as WorldSettings
@@ -292,14 +322,17 @@ effect function updateWorldSettings(
     return false
   }
 
-  if (!world.metadata) {
-    world.metadata = {}
+  const salt = try getSalt()
+  const saltedSettings = try saltWorldSettings(worldSettings, salt)
+  const updatedWorld: World = {
+    ...world,
+    metadata: {
+      ...(world.metadata ?? {}),
+      settings: saltedSettings,
+    },
   }
 
-  const salt = try getSalt()
-  world.metadata.settings = try saltWorldSettings(worldSettings, salt)
-
-  try foreign(() => runtime.updateWorld(world))
+  try foreign(() => runtime.updateWorld(updatedWorld))
 
   return true
 }
@@ -341,17 +374,19 @@ effect function initializeSetup(
 
   if (config.settings) {
     for (const [key, configSetting] of Object.entries(config.settings)) {
-      worldSettings[key] = createSettingFromConfig(configSetting)
+      setOwnRecordEntry(worldSettings, key, createSettingFromConfig(configSetting))
     }
   }
 
-  if (!world.metadata) {
-    world.metadata = {}
+  const updatedWorld: World = {
+    ...world,
+    metadata: {
+      ...(world.metadata ?? {}),
+      settings: worldSettings as WorldSettings,
+    },
   }
 
-  world.metadata.settings = worldSettings as WorldSettings
-
-  try foreign(() => runtime.updateWorld(world))
+  try foreign(() => runtime.updateWorld(updatedWorld))
 
   logger.info(
     { src: "core:settings", serverId: world.messageServerId },
@@ -415,9 +450,9 @@ effect function mapStringValues<E>(
 
   for (const [key, value] of Object.entries(obj)) {
     if (typeof value === "string" && value) {
-      result[key] = try transform(value, salt)
+      setOwnRecordEntry(result, key, try transform(value, salt))
     } else {
-      result[key] = value
+      setOwnRecordEntry(result, key, value)
     }
   }
 
