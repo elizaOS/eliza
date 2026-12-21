@@ -51,13 +51,12 @@ export function hasNoPersonalExtractionSources(
   const rawExtraction = readOwnDataProperty(rawOptions, "extraction")
   if (!isObjectRecord(rawExtraction)) return false
   const rawMessages = readOwnDataProperty(rawExtraction, "messages")
-  if (!Array.isArray(rawMessages)) return true
+  if (!Array.isArray(rawMessages)) return false
   const rawMessage = readOwnDataProperty(context, "message")
   const messageEntityId = readOwnDataProperty(rawMessage, "entityId")
-  if (typeof messageEntityId !== "string" || messageEntityId.length === 0) return true
+  if (typeof messageEntityId !== "string" || messageEntityId.length === 0) return false
   for (let i = 0; i < rawMessages.length; i += 1) {
-    if (!Object.hasOwn(rawMessages, i)) continue
-    const source = rawMessages[i]
+    const source = readOwnDataProperty(rawMessages, String(i))
     if (!isObjectRecord(source)) continue
     if (readOwnDataProperty(source, "entityId") === messageEntityId) {
       return false

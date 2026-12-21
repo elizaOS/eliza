@@ -30,15 +30,46 @@ describe("extraction-evidence hardening", () => {
     expect(isActiveMemoryEvidence({ metadata: { extractionStatus: "source_invalidated" } })).toBe(false)
   })
 
-  it("handles malformed context/messages and refuses undefined===undefined false matches in hasNoPersonalExtractionSources", () => {
+  it("fails closed on malformed context, non-array messages, or missing entityId and avoids array element getters", () => {
     expect(hasNoPersonalExtractionSources(null as never)).toBe(false)
     expect(hasNoPersonalExtractionSources({ message: null, options: null } as never)).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: { extraction: { messages: "not-an-array" } } as never,
+      }),
+    ).toBe(false)
     expect(
       hasNoPersonalExtractionSources({
         message: {} as never,
         options: { extraction: { messages: [{} as never] } } as never,
       }),
+    ).toBe(false)
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "" } as never,
+        options: { extraction: { messages: [] } } as never,
+      }),
+    ).toBe(false)
+
+    let elementGetterCalls = 0
+    const getterMessages: unknown[] = []
+    Object.defineProperty(getterMessages, "0", {
+      enumerable: true,
+      configurable: true,
+      get() {
+        elementGetterCalls += 1
+        return { entityId: "user-1" }
+      },
+    })
+    expect(
+      hasNoPersonalExtractionSources({
+        message: { entityId: "user-1" } as never,
+        options: { extraction: { messages: getterMessages } } as never,
+      }),
     ).toBe(true)
+    expect(elementGetterCalls).toBe(0)
+
     expect(
       hasNoPersonalExtractionSources({
         message: { entityId: "user-1" } as never,
