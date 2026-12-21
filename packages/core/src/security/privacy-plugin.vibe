@@ -10,17 +10,42 @@ export interface PrivacyMode {
   readonly localPiiRedaction?: boolean
 }
 
+const ALLOWED_PRIVACY_SETTINGS = Object.freeze([
+  SECRET_SWAP_ENABLED_SETTING,
+  PII_SWAP_ENABLED_SETTING,
+  LOCAL_PII_REDACTION_ENABLED_SETTING,
+] as const)
+
+function readOwnBooleanData(source: unknown, key: string): boolean | undefined {
+  if (!source || typeof source !== "object") return undefined
+  const descriptor = Object.getOwnPropertyDescriptor(source, key)
+  if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "boolean") {
+    return undefined
+  }
+  return descriptor.value
+}
+
 export function privacyPlugin(mode: PrivacyMode): Plugin {
-  return {
+  const secretSwap = readOwnBooleanData(mode, "secretSwap") ?? true
+  const piiSwap = readOwnBooleanData(mode, "piiSwap") ?? true
+  const localPiiRedaction = readOwnBooleanData(mode, "localPiiRedaction")
+  const config = Object.freeze({
+    [SECRET_SWAP_ENABLED_SETTING]: secretSwap,
+    [PII_SWAP_ENABLED_SETTING]: piiSwap,
+    ...(localPiiRedaction === undefined ? {} : { [LOCAL_PII_REDACTION_ENABLED_SETTING]: localPiiRedaction }),
+  })
+  const plugin: Plugin = {
     name: "@elizaos/core/privacy",
     description: "Swap credentials, contacts and names out of model input in the launch's mode",
-    config: {
-      [SECRET_SWAP_ENABLED_SETTING]: mode.secretSwap,
-      [PII_SWAP_ENABLED_SETTING]: mode.piiSwap,
-      ...(mode.localPiiRedaction === undefined ? {} : { [LOCAL_PII_REDACTION_ENABLED_SETTING]: mode.localPiiRedaction }),
-    },
-    init: (config, runtime) => {
-      for (const [key, value] of Object.entries(config)) runtime.setSetting(key, value)
+    config,
+    init: (initConfig, runtime) => {
+      if (!initConfig || typeof initConfig !== "object") return
+      if (!runtime || typeof runtime.setSetting !== "function") return
+      for (const key of ALLOWED_PRIVACY_SETTINGS) {
+        const value = readOwnBooleanData(initConfig, key)
+        if (value !== undefined) runtime.setSetting(key, value)
+      }
     },
   }
+  return Object.freeze(plugin)
 }
