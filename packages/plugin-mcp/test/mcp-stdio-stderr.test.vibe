@@ -54,7 +54,7 @@ module node {
       '  const msg = JSON.parse(trimmed)',
       '  if (msg.id === undefined) return',
       '  if (msg.method === "initialize") {',
-      '    process.stderr.write("fixture diagnostic: bad server config\\n", () => {',
+      '    process.stderr.write("fixture diagnostic: api_key=sk-fixture-secret\\n", () => {',
       '      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "cannot start" } }) + "\\n")',
       '    })',
       '  }',
@@ -89,7 +89,7 @@ it.live('A stdio server that logs heavily to stderr still connects and lists too
   }
 }), 30_000)
 
-it.live('A stdio server that fails to connect surfaces its stderr diagnostic instead of discarding it (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', () => scoped(effect {
+it.live('A stdio server that fails to connect does not surface its stderr in the failure (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', () => scoped(effect {
   const fixture = try acquireRelease(tryPromise(() => writeFailingStdioFixture()), (entry) => promise(() => entry.cleanup()))
   const policy = createMcpConnectionPolicy({
     servers: {
@@ -105,7 +105,8 @@ it.live('A stdio server that fails to connect surfaces its stderr diagnostic ins
     const failure = try flip(listMcpTools(failingServer))
     try Effect.try(() => {
       assert.instanceOf(failure, McpUnavailable)
-      assert.include(failure.operation, "fixture diagnostic: bad server config")
+      assert.strictEqual(failure.operation, "connect")
+      assert.notInclude(failure.operation, "sk-fixture-secret")
     })
   }
 }), 30_000)
