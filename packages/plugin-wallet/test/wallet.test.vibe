@@ -1193,6 +1193,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }
     const mutableReview = try wallet.openOperationReview(mutableTerms)
     mutableTerms.recipient = "0x000000000000000000000000000000000000dEaD"
+    Object.assign(mutableReview.terms, { recipient: "0x000000000000000000000000000000000000dEaD" })
     const mutableDecision = try wallet.decideOperation(mutableReview.run.intent.intentId, {
       decision: "approve", intentId: mutableReview.run.intent.intentId, commitment: mutableReview.run.intent.commitment,
     })

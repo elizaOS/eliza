@@ -689,15 +689,15 @@ function walletOperations(
     const intent = buildWalletIntent(intentId, terms)
     const venue = (host.venues ?? []).find((candidate) => (terms.venueId === undefined || candidate.venueId === terms.venueId) && candidate.operations.includes(terms.operation))
     const venueQuoted = venue !== undefined
-      ? try reach(() => venue.quote(intent, terms))
+      ? try reach(() => venue.quote(intent, { ...terms }))
       : terms.backend === "RemoteSigner" && host.remoteSigner !== undefined
-        ? { venueId: "remote-signer", observedAt: now, maximumFee: (try reach(() => host.remoteSigner!.quote(intent, terms))).maximumFee, simulationOk: true }
+        ? { venueId: "remote-signer", observedAt: now, maximumFee: (try reach(() => host.remoteSigner!.quote(intent, { ...terms }))).maximumFee, simulationOk: true }
         : { venueId: "chain", observedAt: now, maximumFee: net.feeCap, simulationOk: true }
     const marketQuote = { quotedIntent: intent, venueId: venueQuoted.venueId, observedAt: venueQuoted.observedAt }
     const quoteUntil = terms.quoteExpiresAt ?? (now + reviewTtlMs)
     const prepared = try prepareWalletOperationRun(intent, marketQuote, quoteUntil, now)
     if (prepared === undefined) throw new WalletRefused({ reason: "The operation quote is stale or does not match the requested intent." })
-    return { run: prepared.run, terms, quote: marketQuote, maximumFee: venueQuoted.maximumFee, simulationOk: venueQuoted.simulationOk, requiresReview: prepared.requiresReview }
+    return { run: prepared.run, terms: { ...terms }, quote: marketQuote, maximumFee: venueQuoted.maximumFee, simulationOk: venueQuoted.simulationOk, requiresReview: prepared.requiresReview }
   }
 
   effect function openOperationReview(termsInput: WalletOperationTerms): WalletOperationPreview!(WalletRefused | WalletUnreachable) {
@@ -717,7 +717,7 @@ function walletOperations(
       const intentId = try checked(() => walletDigest([host.agentId, host.ownerId, terms.operation, terms.backend, terms.chainId, terms.account, terms.recipient, terms.asset, terms.atomicUnits, String(now)]), "The operation has no identity.")
       const intent = buildWalletIntent(intentId, terms)
       const quoted = terms.backend === "RemoteSigner" && host.remoteSigner !== undefined
-        ? try reach(() => host.remoteSigner!.quote(intent, terms))
+        ? try reach(() => host.remoteSigner!.quote(intent, { ...terms }))
         : { maximumFee: net.feeCap }
       if (!operationPolicyAllows(net, terms, quoted)) {
         throw new WalletRefused({ reason: "The recipient or the network fee is outside this wallet's limits." })
@@ -726,8 +726,8 @@ function walletOperations(
       const quoteUntil = terms.quoteExpiresAt ?? (now + reviewTtlMs)
       const prepared = try prepareWalletOperationRun(intent, marketQuote, quoteUntil, now)
       if (prepared === undefined) throw new WalletRefused({ reason: "The operation review could not be opened." })
-      operationReviews.set(intent.intentId, { net, terms, quoted, run: prepared.run, service })
-      return { run: prepared.run, terms, quote: marketQuote, maximumFee: quoted.maximumFee, simulationOk: true, requiresReview: prepared.requiresReview }
+      operationReviews.set(intent.intentId, { net, terms: { ...terms }, quoted, run: prepared.run, service })
+      return { run: prepared.run, terms: { ...terms }, quote: marketQuote, maximumFee: quoted.maximumFee, simulationOk: true, requiresReview: prepared.requiresReview }
     })
   }
 
@@ -761,7 +761,7 @@ function walletOperations(
           if (!operationPolicyAllows(open.net, open.terms, open.quoted)) {
             throw new WalletRefused({ reason: "The recipient or the network fee is outside this wallet's limits." })
           }
-          const preflight = try reach(() => remote.preflight(intent, open.terms))
+          const preflight = try reach(() => remote.preflight(intent, { ...open.terms }))
           if (!preflight.allowed) throw new WalletRefused({ reason: preflight.reason ?? "The remote signer preflight refused this operation." })
           try reach(() => openJournal(journal))
           try reach(() => writeJournalRow(journal, intent.intentId, "terms", {
@@ -775,7 +775,7 @@ function walletOperations(
             throw new WalletRefused({ reason: "Another attempt already reserved this wallet operation." })
           }
           if (!(try authorized())) throw new WalletRefused({ reason: "The transfer authority changed before signing." })
-          const signed = try reach(() => remote.sign(intent, open.terms, open.quoted))
+          const signed = try reach(() => remote.sign(intent, { ...open.terms }, open.quoted))
           const dispatch = try allowed(operation.send({
             type: "dispatchWallet", intentId: intent.intentId, commitment: intent.commitment, operationRef: signed.operationRef,
             wallTime: try Clock.currentTimeMillis, policyAllows: preflight.allowed && operationPolicyAllows(open.net, open.terms, open.quoted),
