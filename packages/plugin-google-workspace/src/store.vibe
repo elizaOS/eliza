@@ -241,18 +241,19 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
   ): Promise<BeginOAuthResult> {
+    const asked = { redirectUri: options.redirectUri, scopes: [...options.scopes], state: options.state }
     const entry = this.entryFor(ownerId, accountId)
-    const state = options.state !== undefined && options.state.trim() !== "" ? options.state.trim() : generateOAuthStateToken()
+    const state = asked.state !== undefined && asked.state.trim() !== "" ? asked.state.trim() : generateOAuthStateToken()
     const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
     entry.sealedAccess = undefined
     entry.sealedRefresh = undefined
     const authorize = new URL(this.endpoints.oauthAuthorizeUrl)
     authorize.searchParams.set("client_id", this.clientId())
-    authorize.searchParams.set("redirect_uri", options.redirectUri)
+    authorize.searchParams.set("redirect_uri", asked.redirectUri)
     authorize.searchParams.set("response_type", "code")
     authorize.searchParams.set("access_type", "offline")
     authorize.searchParams.set("prompt", "consent")
-    authorize.searchParams.set("scope", formatGoogleScopes(options.scopes))
+    authorize.searchParams.set("scope", formatGoogleScopes(asked.scopes))
     authorize.searchParams.set("state", state)
     return { authorizeUrl: authorize.toString(), state, connection }
   }
@@ -262,8 +263,9 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly state: string; readonly code: string; readonly redirectUri: string; readonly fallbackScopes?: readonly GoogleScope[] },
   ): Promise<WorkspaceConnection> {
+    const asked = { state: options.state, code: asked.code, redirectUri: options.redirectUri, fallbackScopes: options.fallbackScopes === undefined ? undefined : [...options.fallbackScopes] }
     const entry = this.entryFor(ownerId, accountId)
-    if (entry.connection.phase !== "PendingOAuth" || entry.connection.pendingState !== options.state) {
+    if (entry.connection.phase !== "PendingOAuth" || entry.connection.pendingState !== asked.state) {
       throw new WorkspaceConnectionRejected({ reason: "OAuth callback state does not match pending connection." })
     }
     const secret = this.clientSecret()
@@ -276,7 +278,7 @@ export class GoogleWorkspaceService extends Service {
         grant_type: "authorization_code",
         code: options.code,
         client_id: this.clientId(),
-        redirect_uri: options.redirectUri,
+        redirect_uri: asked.redirectUri,
       },
       secret,
     )
@@ -294,14 +296,14 @@ export class GoogleWorkspaceService extends Service {
         throw new WorkspaceOAuthFailed({ stage: "exchange", detail: "OAuth token response failed schema validation." })
       }
     }, FetchHttpClient.layer))
-    const parsedScopes = exchanged.scope !== undefined ? parseGoogleScopes(exchanged.scope) : [...(options.fallbackScopes ?? [])]
+    const parsedScopes = exchanged.scope !== undefined ? parseGoogleScopes(exchanged.scope) : [...(asked.fallbackScopes ?? [])]
     const nowSec = Math.floor(Date.now() / 1000)
     const expiresAt = nowSec + Math.max(1, Math.floor(exchanged.expires_in))
     const next = await this.stepEntry(entry, {
       type: "completeConnect",
       ownerId,
       accountId,
-      stateToken: options.state,
+      stateToken: asked.state,
       grantedScopes: parsedScopes,
       expiresAt,
     })
@@ -353,6 +355,7 @@ export class GoogleWorkspaceService extends Service {
   }
 
   async revokeConnection(ownerId: string, accountId: string, options?: { readonly notifyProvider?: boolean }): Promise<WorkspaceConnection> {
+    const notifyProvider = options?.notifyProvider
     const entry = this.entryFor(ownerId, accountId)
     const key = this.sealKey()
     const tokenToRevoke = entry.sealedRefresh !== undefined
@@ -363,7 +366,7 @@ export class GoogleWorkspaceService extends Service {
     const next = await this.stepEntry(entry, { type: "revokeConnection", ownerId, accountId })
     entry.sealedAccess = undefined
     entry.sealedRefresh = undefined
-    if (options?.notifyProvider !== false && tokenToRevoke !== undefined) {
+    if (notifyProvider !== false && tokenToRevoke !== undefined) {
       const request = googleOAuthRevokeRequest(this.endpoints.oauthRevokeUrl, tokenToRevoke)
       await runPromise(Effect.provide(effect {
         return timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "10 seconds") catch () => undefined
