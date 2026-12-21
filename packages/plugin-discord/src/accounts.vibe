@@ -132,13 +132,26 @@ function toSecretDiscordToken(raw: string): Redacted.Redacted<SecretDiscordToken
   return Redacted.make(Schema.decodeUnknownSync(Schemas.SecretDiscordToken)(raw))
 }
 
+function accountConfigFor(
+  multi: DiscordMultiAccountConfig,
+  normalizedId: string,
+): DiscordAccountConfig | undefined {
+  const accounts = multi.accounts
+  if (accounts === undefined) return undefined
+  if (Object.hasOwn(accounts, normalizedId)) return accounts[normalizedId]
+  for (const [key, config] of Object.entries(accounts)) {
+    if (normalizeAccountId(key) === normalizedId) return config
+  }
+  return undefined
+}
+
 export function resolveDiscordToken(
   runtime: IAgentRuntime,
   accountId?: string | null,
 ): DiscordTokenResolution {
   const normalizedId = normalizeAccountId(accountId)
   const multi = getMultiAccountConfig(runtime)
-  const accountCfg = multi.accounts?.[normalizedId]
+  const accountCfg = accountConfigFor(multi, normalizedId)
   const accountToken = normalizeDiscordToken(accountCfg?.token)
   if (accountToken) return { token: accountToken, secretToken: toSecretDiscordToken(accountToken), source: "config" }
 
@@ -191,7 +204,7 @@ export function resolveDiscordAccount(
 ): ResolvedDiscordAccount {
   const normalizedId = normalizeAccountId(accountId)
   const multi = getMultiAccountConfig(runtime)
-  const perAccount = multi.accounts?.[normalizedId]
+  const perAccount = accountConfigFor(multi, normalizedId)
   const mergedConfig: DiscordAccountConfig = {
     ...multi,
     ...(perAccount ?? {}),
