@@ -26,15 +26,43 @@ function denial(
   })
 }
 
+function isNonBlankIdentifier(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0
+}
+
 effect function authorizeManageServerDestination(
   runtime: IAgentRuntime,
   requesterEntityId: UUID,
   destination: MessageConnectorManageServerDestination,
 ): MessageConnectorManageServerAuthorization!(ElizaError | Foreign) {
+  if (!isNonBlankIdentifier(requesterEntityId)) {
+    throw denial(
+      "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
+      "The requester entity ID must be a non-empty identifier.",
+      destination,
+    )
+  }
+  if (
+    !destination
+    || !isNonBlankIdentifier(destination.source)
+    || !isNonBlankIdentifier(destination.accountId)
+    || !isNonBlankIdentifier(destination.serverId)
+    || !isNonBlankIdentifier(destination.messageServerId)
+    || !isNonBlankIdentifier(destination.destinationWorldId)
+  ) {
+    throw denial(
+      "MANAGE_SERVER_DESTINATION_UNBOUND",
+      "The requested server destination is missing required binding identifiers.",
+      destination,
+    )
+  }
+
   const world = try foreign(() => runtime.getWorld(destination.destinationWorldId))
   if (
     !world
+    || world.id !== destination.destinationWorldId
     || world.agentId !== runtime.agentId
+    || !isNonBlankIdentifier(world.messageServerId)
     || world.messageServerId !== destination.messageServerId
   ) {
     throw denial(
@@ -43,9 +71,13 @@ effect function authorizeManageServerDestination(
       destination,
     )
   }
-  const serverRooms = (try foreign(() => runtime.getRooms(world.id))).filter(
+  const rawRooms = try foreign(() => runtime.getRooms(world.id))
+  const serverRooms = (Array.isArray(rawRooms) ? rawRooms : []).filter(
     (room) =>
-      room.worldId === world.id
+      Boolean(room)
+      && isNonBlankIdentifier(room.id)
+      && room.worldId === world.id
+      && (room.agentId === undefined || room.agentId === runtime.agentId)
       && room.source === destination.source
       && room.serverId === destination.serverId
       && room.messageServerId === destination.messageServerId,
@@ -68,14 +100,21 @@ effect function authorizeManageServerDestination(
     ),
     foreign(() => runtime.getRoomsForParticipant(runtime.agentId)),
   ]
-  const agentRooms = new Set(agentRoomIds)
+  const agentRooms = new Set(
+    (Array.isArray(agentRoomIds) ? agentRoomIds : []).filter(isNonBlankIdentifier),
+  )
   const destinationRoomIds = new Set(serverRooms.map((room) => room.id))
 
   for (let index = 0; index < requesterEntityIds.length; index += 1) {
     const entityId = requesterEntityIds[index]
-    if (!entityId) continue
+    if (!isNonBlankIdentifier(entityId)) continue
+    const participantRooms = requesterRoomLists[index]
     const sharedDestinationRoomIds = Array.from(
-      new Set(requesterRoomLists[index] ?? []),
+      new Set(
+        (Array.isArray(participantRooms) ? participantRooms : []).filter(
+          isNonBlankIdentifier,
+        ),
+      ),
     ).filter(
       (roomId) => agentRooms.has(roomId) && destinationRoomIds.has(roomId),
     )

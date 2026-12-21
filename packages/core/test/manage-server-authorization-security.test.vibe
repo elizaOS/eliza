@@ -1,0 +1,236 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"; spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
+import { assert, it } from "@effect/vitest"
+import { authorizeManageServerDestinationPromise } from "../src/messaging/manage-server-authorization.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type {
+  IAgentRuntime,
+  MessageConnectorManageServerDestination,
+} from "../src/types/runtime.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const REQUESTER_ID = "00000000-0000-4000-8000-000000000002" as UUID
+const WORLD_ID = "00000000-0000-4000-8000-000000000003" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-000000000004" as UUID
+
+function makeRuntime(overrides?: {
+  world?: Record<string, unknown> | null
+  rooms?: Array<Record<string, unknown>>
+  participantRooms?: Record<string, UUID[]>
+}): IAgentRuntime {
+  const world = overrides && "world" in overrides
+    ? overrides.world
+    : {
+      id: WORLD_ID,
+      agentId: AGENT_ID,
+      messageServerId: "msg-srv-1",
+      metadata: {
+        roles: { [REQUESTER_ID]: "ADMIN" },
+      },
+    }
+  const rooms = overrides?.rooms ?? [
+    {
+      id: ROOM_ID,
+      worldId: WORLD_ID,
+      agentId: AGENT_ID,
+      source: "discord",
+      serverId: "guild-1",
+      messageServerId: "msg-srv-1",
+    },
+  ]
+  const participantRooms = overrides?.participantRooms ?? {
+    [REQUESTER_ID]: [ROOM_ID],
+    [AGENT_ID]: [ROOM_ID],
+  }
+
+  return {
+    agentId: AGENT_ID,
+    getService: () => null,
+    getWorld: async () => world,
+    getRooms: async () => rooms,
+    getRoomsForParticipant: async (id: UUID) => participantRooms[id] ?? [],
+  } as unknown as IAgentRuntime
+}
+
+function validDestination(): MessageConnectorManageServerDestination {
+  return {
+    source: "discord",
+    accountId: "acct-1",
+    serverId: "guild-1",
+    messageServerId: "msg-srv-1" as UUID,
+    destinationWorldId: WORLD_ID,
+    target: { source: "discord" },
+  }
+}
+
+async function expectDenied(
+  promise: Promise<unknown>,
+  expectedCode: string,
+  label: string,
+) {
+  let caught: unknown
+  try {
+    await promise
+  } catch (error) {
+    caught = error
+  }
+  assert.ok(caught instanceof Error, `${label}: expected rejection`)
+  assert.strictEqual(
+    (caught as { code?: string }).code,
+    expectedCode,
+    `${label}: unexpected error code`,
+  )
+}
+
+it("rejects empty or missing destination identifiers even when world and room fields also lack them", async () => {
+  const baseline = await authorizeManageServerDestinationPromise(
+    makeRuntime(),
+    REQUESTER_ID,
+    validDestination(),
+  )
+  assert.strictEqual(baseline.role, "ADMIN")
+
+  // Both destination and persisted world/room have empty/undefined messageServerId or serverId
+  const blankWorldRoomRuntime = makeRuntime({
+    world: {
+      id: WORLD_ID,
+      agentId: AGENT_ID,
+      messageServerId: "",
+      metadata: { roles: { [REQUESTER_ID]: "ADMIN" } },
+    },
+    rooms: [
+      {
+        id: ROOM_ID,
+        worldId: WORLD_ID,
+        agentId: AGENT_ID,
+        source: "",
+        serverId: "",
+        messageServerId: "",
+      },
+    ],
+  })
+
+  await expectDenied(
+    authorizeManageServerDestinationPromise(blankWorldRoomRuntime, REQUESTER_ID, {
+      ...validDestination(),
+      source: "",
+      serverId: "",
+      messageServerId: "" as UUID,
+    }),
+    "MANAGE_SERVER_DESTINATION_UNBOUND",
+    "blank source/serverId/messageServerId",
+  )
+
+  await expectDenied(
+    authorizeManageServerDestinationPromise(makeRuntime(), REQUESTER_ID, {
+      ...validDestination(),
+      accountId: "   ",
+    }),
+    "MANAGE_SERVER_DESTINATION_UNBOUND",
+    "blank accountId",
+  )
+})
+
+it("rejects mismatched world.id returned by getWorld for destinationWorldId", async () => {
+  const aliasedWorldId = "00000000-0000-4000-8000-000000000099" as UUID
+  const runtime = makeRuntime({
+    world: {
+      id: aliasedWorldId,
+      agentId: AGENT_ID,
+      messageServerId: "msg-srv-1",
+      metadata: { roles: { [REQUESTER_ID]: "ADMIN" } },
+    },
+    rooms: [
+      {
+        id: ROOM_ID,
+        worldId: aliasedWorldId,
+        agentId: AGENT_ID,
+        source: "discord",
+        serverId: "guild-1",
+        messageServerId: "msg-srv-1",
+      },
+    ],
+  })
+
+  await expectDenied(
+    authorizeManageServerDestinationPromise(runtime, REQUESTER_ID, validDestination()),
+    "MANAGE_SERVER_DESTINATION_UNBOUND",
+    "world.id mismatch",
+  )
+})
+
+it("excludes rooms belonging to another agent or with blank room ids from server binding", async () => {
+  const otherAgentId = "00000000-0000-4000-8000-0000000000ff" as UUID
+  const crossAgentRuntime = makeRuntime({
+    rooms: [
+      {
+        id: ROOM_ID,
+        worldId: WORLD_ID,
+        agentId: otherAgentId,
+        source: "discord",
+        serverId: "guild-1",
+        messageServerId: "msg-srv-1",
+      },
+    ],
+  })
+  await expectDenied(
+    authorizeManageServerDestinationPromise(
+      crossAgentRuntime,
+      REQUESTER_ID,
+      validDestination(),
+    ),
+    "MANAGE_SERVER_DESTINATION_UNBOUND",
+    "cross-agent room",
+  )
+
+  const blankRoomId = "" as UUID
+  const blankRoomRuntime = makeRuntime({
+    rooms: [
+      {
+        id: blankRoomId,
+        worldId: WORLD_ID,
+        agentId: AGENT_ID,
+        source: "discord",
+        serverId: "guild-1",
+        messageServerId: "msg-srv-1",
+      },
+    ],
+    participantRooms: {
+      [REQUESTER_ID]: [blankRoomId],
+      [AGENT_ID]: [blankRoomId],
+    },
+  })
+  await expectDenied(
+    authorizeManageServerDestinationPromise(
+      blankRoomRuntime,
+      REQUESTER_ID,
+      validDestination(),
+    ),
+    "MANAGE_SERVER_DESTINATION_UNBOUND",
+    "blank room id",
+  )
+})
+
+it("rejects blank requesterEntityId before consulting participant rooms", async () => {
+  const runtime = makeRuntime({
+    world: {
+      id: WORLD_ID,
+      agentId: AGENT_ID,
+      messageServerId: "msg-srv-1",
+      metadata: { roles: { ["   "]: "ADMIN" } },
+    },
+    participantRooms: {
+      ["   "]: [ROOM_ID],
+      [AGENT_ID]: [ROOM_ID],
+    },
+  })
+
+  await expectDenied(
+    authorizeManageServerDestinationPromise(
+      runtime,
+      "   " as UUID,
+      validDestination(),
+    ),
+    "MANAGE_SERVER_DESTINATION_NOT_AUTHORIZED",
+    "blank requesterEntityId",
+  )
+})
