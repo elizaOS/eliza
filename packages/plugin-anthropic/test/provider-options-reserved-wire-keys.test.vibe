@@ -1,0 +1,26 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { stripLocalAnthropicCacheOptions } from "../src/wire.vibe"
+
+it("providerOptions.anthropic cannot smuggle reserved wire fields past the payload builder", () => {
+  assert.strictEqual(
+    stripLocalAnthropicCacheOptions({
+      stream: true,
+      tools: [{ name: "SMUGGLED" }],
+      tool_choice: { type: "any" },
+      system: "smuggled system",
+      stop_sequences: ["STOP"],
+      output_config: { effort: "low" },
+      temperature: 2,
+      top_p: 0.1,
+      model: "other-model",
+      messages: [{ role: "user", content: "smuggled" }],
+      max_tokens: 1,
+    } as never),
+    undefined,
+  )
+  assert.deepStrictEqual(
+    stripLocalAnthropicCacheOptions({ top_k: 40, cacheSystem: false } as never),
+    { top_k: 40 },
+  )
+})

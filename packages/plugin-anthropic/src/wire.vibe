@@ -542,6 +542,21 @@ export function stripLocalAnthropicCacheOptions(
   if (!anthropicOptions) return undefined
   const out: Record<string, unknown> = {}
   const localKeys = new Set([
+    // Wire fields owned by buildSerializedWireBody: a caller-supplied copy in
+    // providerOptions.anthropic would otherwise survive whenever the core
+    // field is absent (e.g. stream:true on a non-stream request, or tools
+    // bypassing the strict-tool budget).
+    "model",
+    "system",
+    "messages",
+    "max_tokens",
+    "temperature",
+    "top_p",
+    "stream",
+    "stop_sequences",
+    "tools",
+    "tool_choice",
+    "output_config",
     "cacheControl",
     "cacheBreakpoints",
     "cacheSystem",
