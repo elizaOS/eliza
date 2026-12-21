@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedIntegrationDurationMs } from "../src/integration-observability.vibe"
+
+it("NaN telemetry clock falls back to zero duration", () => {
+  assert.strictEqual(boundedIntegrationDurationMs(1000, Number.NaN), 0)
+  assert.strictEqual(boundedIntegrationDurationMs(Number.NaN, 2000), 0)
+  assert.strictEqual(boundedIntegrationDurationMs(undefined, 2000), 0)
+  assert.strictEqual(boundedIntegrationDurationMs(1000, 1123), 123)
+  assert.strictEqual(boundedIntegrationDurationMs(2000, 1000), 0)
+})
