@@ -129,6 +129,15 @@ export function createDiscordDmSensitiveRequestAdapter(
         return { delivered: false, target: "dm", error: "DiscordService is unavailable." }
       }
       const ownerIds = extractDiscordOwnerUserIds(runtime)
+      const rawOwnerSetting = runtime.getSetting("ELIZA_DISCORD_OWNER_USER_IDS_JSON")
+      const ownerSettingPresent = Array.isArray(rawOwnerSetting)
+        ? rawOwnerSetting.length > 0
+        : rawOwnerSetting !== undefined && rawOwnerSetting !== null && String(rawOwnerSetting).trim() !== ""
+      if (ownerSettingPresent && ownerIds.length === 0) {
+        // A malformed owner setting must fail closed, not silently disable
+        // the owner restriction and fall back to the most recent DM.
+        return { delivered: false, target: "dm", error: "Discord owner ids are configured but none are valid." }
+      }
       const knownDms = service.dmRegistry.list()
       let targetChannel = args.channelId
       if (targetChannel === undefined) {
@@ -140,7 +149,7 @@ export function createDiscordDmSensitiveRequestAdapter(
           : knownDms[0]?.channelId
       } else if (ownerIds.length > 0) {
         const known = knownDms.find((entry) => entry.channelId === targetChannel)
-        if (known && !ownerIds.includes(known.userId)) {
+        if (!known || !ownerIds.includes(known.userId)) {
           return { delivered: false, target: "dm", channelId: targetChannel, error: "Discord DM channel does not belong to a configured owner." }
         }
       }
