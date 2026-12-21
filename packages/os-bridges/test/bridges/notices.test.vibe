@@ -180,6 +180,12 @@ it.effect('A tap opens only its exact route, in the account it belongs to, and o
   device.tap = tap
   live = false
   const signedOutTap = try resolve(binding)
+  live = true
+  device.tap = { ...tap, workflowId: "" }
+  const blankIdTap = try resolve(binding)
+  device.tap = { ...tap, runId: "   " }
+  const spacedIdTap = try resolve(binding)
+  try Effect.try(() => assert.deepStrictEqual([blankIdTap.kind === "ready", spacedIdTap.kind === "ready"], [false, false]))
   try Effect.try(() => assert.deepStrictEqual([ready, otherAccount.kind, replaced.kind, unposted.kind, none.kind, signedOutTap.kind], [
     { kind: "ready", token: "t1", target: "run r1", question: false }, "other-account", "unavailable", "unavailable", "none", "other-account",
   ]))
