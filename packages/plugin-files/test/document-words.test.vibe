@@ -1,0 +1,32 @@
+// spec/files/pdfInterpretation.md, "The PDF service reads a copied byte array and checks every rendered page"
+import { assert, it } from "@effect/vitest"
+import { canonicalMediaType, isBlankPageMarker, isPdfMediaType, renderedPageImageBase64 } from "../src/documents/document-words.vibe"
+
+it.effect(`Read document media and blank-page words through one shared reader (spec/files/pdfInterpretation.md, "The PDF service reads a copied byte array and checks every rendered page")`, effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(canonicalMediaType("application/pdf"), "application/pdf")
+    assert.strictEqual(canonicalMediaType(" Application/PDF ; charset=binary "), "application/pdf")
+    assert.strictEqual(canonicalMediaType("text/plain"), "text/plain")
+    assert.strictEqual(canonicalMediaType("application"), "")
+    assert.strictEqual(canonicalMediaType("application/pdf/extra"), "")
+    assert.isTrue(isPdfMediaType("application/pdf"))
+    assert.isTrue(isPdfMediaType("APPLICATION/PDF"))
+    assert.isTrue(isPdfMediaType(" application/pdf;charset=binary"))
+    assert.isFalse(isPdfMediaType("text/plain"))
+    assert.isFalse(isPdfMediaType("application/x-pdf"))
+    assert.isFalse(isPdfMediaType("application/pdfx"))
+    assert.strictEqual(renderedPageImageBase64("data:image/png;base64,iVBORw0KGgo="), "iVBORw0KGgo=")
+    assert.strictEqual(renderedPageImageBase64("DATA:IMAGE/PNG;BASE64,iVBORw0KGgo="), "iVBORw0KGgo=")
+    assert.strictEqual(renderedPageImageBase64("data:image/png;charset=binary;base64,iVBORw0KGgo="), "iVBORw0KGgo=")
+    assert.isUndefined(renderedPageImageBase64("data:text/plain;base64,aGk="))
+    assert.isUndefined(renderedPageImageBase64("data:image/png,iVBORw0KGgo="))
+    assert.isUndefined(renderedPageImageBase64("data:image/png;base64,not base64!"))
+    assert.isUndefined(renderedPageImageBase64("https://example.com/page.png"))
+    assert.isTrue(isBlankPageMarker("[BLANK PAGE]"))
+    assert.isTrue(isBlankPageMarker(" [blank page] "))
+    assert.isTrue(isBlankPageMarker("[Blank  Page]"))
+    assert.isFalse(isBlankPageMarker("[BLANK PAGE]."))
+    assert.isFalse(isBlankPageMarker("blank page"))
+    assert.isFalse(isBlankPageMarker("Lease terms"))
+  })
+})
