@@ -1,0 +1,30 @@
+// spec/sqlite/index.md, "Only the next unapplied migration can change the SQLite schema version"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { openSqlite } from "../src/index.vibe"
+
+effect function tempDbPath(fileName: string) {
+  const fs = try FileSystem.FileSystem
+  const path = try Path.Path
+  const folder = try fs.makeTempDirectoryScoped()
+  return path.join(folder, fileName)
+}
+
+it.effect("a blank migration is refused and does not advance the schema version", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("blank-migration.sqlite")
+      const lease = { processKey: "fixture", leaseGeneration: 1 }
+      const blank = try exit(openSqlite(databasePath, "agent-a", lease, [{ revision: 1, sql: "   " }]))
+      try Effect.try(() => assert.isTrue(Exit.isFailure(blank)))
+      const database = try openSqlite(databasePath, "agent-a", lease, [
+        { revision: 1, sql: "CREATE TABLE todo (id integer primary key, body text not null)" },
+      ])
+      const row = try ensuring(
+        Effect.try(() => database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'todo'").get()),
+        orDie(Effect.try(() => database.close())),
+      )
+      try Effect.try(() => assert.isTrue(row !== undefined))
+    })
+  }
+})
