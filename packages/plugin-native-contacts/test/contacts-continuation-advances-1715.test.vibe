@@ -1,0 +1,44 @@
+// spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions"; spec/nativeContacts/index.md, "A contacts read needs a read grant and a write needs a write grant"
+import { assert, it } from "@effect/vitest"
+import {
+  NativeContactsUnavailable,
+  readNativeContacts,
+  type AddressBookClient,
+  type ContactCursor,
+} from "../src/index.vibe"
+
+const cursor = "v1.1.101.ada" as unknown as ContactCursor
+const advancing = "v1.2.102.ada" as unknown as ContactCursor
+
+function clientReturning(next: ContactCursor | null) {
+  return {
+    status: async () => ({ available: true, readable: true, writable: false }),
+    list: async () => ({
+      contacts: [
+        {
+          id: "102",
+          lookup: "lookup-102",
+          name: "Grace Hopper",
+          revision: "rev-1",
+          starred: false,
+          phones: [],
+          emails: [],
+        },
+      ],
+      next,
+    }),
+  } as unknown as AddressBookClient
+}
+
+it.effect('a contacts page whose continuation repeats the cursor just used is refused instead of looping on the same page (spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions")', effect () => {
+  const stuck = readNativeContacts(clientReturning(cursor), { query: "ada", limit: 10, cursor }) catch (error) =>
+    error instanceof NativeContactsUnavailable ? "unavailable" : "unexpected"
+  const page = try readNativeContacts(clientReturning(advancing), { query: "ada", limit: 10, cursor })
+  const last = try readNativeContacts(clientReturning(null), { query: "ada", limit: 10, cursor })
+
+  try Effect.try(() => {
+    assert.strictEqual(stuck, "unavailable")
+    assert.strictEqual(page.next, advancing)
+    assert.strictEqual(last.next, null)
+  })
+})
