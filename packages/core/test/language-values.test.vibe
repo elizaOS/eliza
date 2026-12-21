@@ -30,6 +30,14 @@ it('reads a language however it is spelled (spec/core/protocols.md, "Story: Shar
   // An Accept-Language list reads as its first supported entry.
   assert.strictEqual(normalizeLanguage("fr-FR,fr;q=0.9,es;q=0.8"), "es")
   assert.strictEqual(normalizeLanguage("es;q=0,en;q=0.5"), "en")
+  assert.strictEqual(normalizeLanguage("es;q=0.1,en;q=0.9"), "en")
+  assert.strictEqual(normalizeLanguage("es-MX-u-nu-latn"), "es")
+  assert.strictEqual(normalizeLanguage("zh-CN-u-co-pinyin"), "zh-CN")
+  assert.strictEqual(normalizeLanguage("zh-cmn-Hans-CN"), "zh-CN")
+  assert.strictEqual(normalizeLanguage("es-MX-x-private"), "es")
+  assert.strictEqual(normalizeCharacterLanguage("ja-JP-u-ca-japanese"), "ja")
+  assert.strictEqual(parseLanguageValue("es-MX-abc-u-nu-latn"), undefined)
+  assert.strictEqual(parseLanguageValue("es-abcdefghi"), undefined)
 })
 
 it('reads no traditional Chinese tag as the simplified language (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', () => {
@@ -38,6 +46,8 @@ it('reads no traditional Chinese tag as the simplified language (spec/core/proto
   assert.strictEqual(normalizeLanguage("zh-Hant"), "en")
   assert.strictEqual(normalizeCharacterLanguage("繁體中文"), "en")
   assert.strictEqual(parseLanguageValue("zh-HK")?.traditionalChinese, true)
+  assert.strictEqual(normalizeLanguage("yue-Hans"), "zh-CN")
+  assert.strictEqual(parseLanguageValue("yue-Hans")?.traditionalChinese, false)
   assert.strictEqual(parseLanguageValue("und"), undefined)
   assert.strictEqual(parseLanguageValue(""), undefined)
   assert.strictEqual(normalizeLanguage("fr_FR"), "en")
@@ -55,6 +65,19 @@ it('canonicalizes the owner locale through the same reader (spec/core/protocols.
   assert.strictEqual(
     resolveOwnerLocale({ ownerLocale: "\u200b", defaultLocale: "ko" }),
     "ko",
+  )
+  assert.strictEqual(resolveOwnerLocale({ ownerLocale: "es-MX-u-nu-latn" }), "es")
+  assert.strictEqual(
+    resolveOwnerLocale({ ownerLocale: "und", defaultLocale: "ko" }),
+    "ko",
+  )
+  assert.strictEqual(
+    resolveOwnerLocale({ ownerLocale: "unknown", recentMessage: "hola gracias" }),
+    "es",
+  )
+  assert.strictEqual(
+    resolveOwnerLocale({ ownerLocale: "auto", defaultLocale: "ja" }),
+    "ja",
   )
   assert.strictEqual(resolveOwnerLocale({}), "en")
 })
