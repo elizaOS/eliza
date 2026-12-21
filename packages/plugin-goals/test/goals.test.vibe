@@ -9,13 +9,13 @@ import {
   goalsOverviewProvider,
   goalsPlugin,
   importGoal,
-  importLegacyGoal,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
   listGoals,
   runtimeGoalDirectoryFor,
   runtimeGoalDirectoryLayer,
 } from "../src/index.vibe"
+import { importLegacyGoal } from "../src/index.vibe"
 
 const testIds = {
   owner: "00000000-0000-4000-8000-0000000000aa" as UUID,
