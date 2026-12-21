@@ -46,3 +46,8 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingProviderHeaderText("\u180B"), undefined)
   assert.strictEqual(embeddingProviderHeaderText("\u034F"), undefined)
 })
+
+it("present-but-empty headers stay present and interior blank-rendering value characters are removed", () => {
+  assert.strictEqual(JSON.stringify(embeddingProviderHeaders({ "x-custom": "" })), JSON.stringify({ "x-custom": "" }))
+  assert.strictEqual(JSON.stringify(embeddingProviderHeaders({ "x-request-id": "req\u00ad-1", "retry-after": "5\u0080" })), JSON.stringify({ "x-request-id": "req-1", "retry-after": "5" }))
+})
