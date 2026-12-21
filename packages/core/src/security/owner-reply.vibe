@@ -3,32 +3,77 @@ import { getTrajectoryContext, runWithTrajectoryContext, type TrajectoryContext 
 import type { PseudonymSession } from "./pii-pseudonymizer.vibe"
 import type { SecretSwapSession } from "./secret-swap.vibe"
 
+function readOwnDataProperty(target: unknown, key: string): unknown {
+  if (target === null || typeof target !== "object") return undefined
+  const desc = Object.getOwnPropertyDescriptor(target, key)
+  if (!desc || !("value" in desc)) return undefined
+  return desc.value
+}
+
+function asPseudonymSession(value: unknown): PseudonymSession | undefined {
+  if (value === null || typeof value !== "object") return undefined
+  const candidate = value as Partial<PseudonymSession>
+  return typeof candidate.restoreText === "function" ? (candidate as PseudonymSession) : undefined
+}
+
+function asSecretSwapSession(value: unknown): SecretSwapSession | undefined {
+  if (value === null || typeof value !== "object") return undefined
+  const candidate = value as Partial<SecretSwapSession>
+  return typeof candidate.redactRestoredSecretValues === "function"
+    ? (candidate as SecretSwapSession)
+    : undefined
+}
+
 export function restoreOwnerReplyText(
   pii: PseudonymSession | undefined,
   secrets: SecretSwapSession | undefined,
   text: string,
 ): string {
-  const named = pii ? pii.restoreText(text) : text
-  return secrets ? secrets.redactRestoredSecretValues(named) : named
+  const safeText = typeof text === "string" ? text : ""
+  const safePii = asPseudonymSession(pii)
+  const safeSecrets = asSecretSwapSession(secrets)
+  const named = safePii ? safePii.restoreText(safeText) : safeText
+  return safeSecrets ? safeSecrets.redactRestoredSecretValues(named) : named
 }
 
 export function ownerReplyText(text: string): string {
   const scope = getTrajectoryContext()
-  return restoreOwnerReplyText(scope?.piiSwapSession, scope?.secretSwapSession, text)
+  const pii = asPseudonymSession(readOwnDataProperty(scope, "piiSwapSession"))
+  const secrets = asSecretSwapSession(readOwnDataProperty(scope, "secretSwapSession"))
+  return restoreOwnerReplyText(pii, secrets, text)
 }
 
 export function withOwnerReplyScope<T>(
   conversation: string | undefined,
   compose: (shown: (text: string) => string) => Promise<T>,
 ): Promise<T> {
-  const { secretSwapSession, piiSwapSession, ...outer } = getTrajectoryContext() ?? {}
-  const held = conversation === undefined || outer.roomId === conversation
-  const scope: TrajectoryContext = {
-    ...outer,
-    ...(conversation === undefined ? {} : { roomId: conversation }),
-    ...(held && secretSwapSession !== undefined ? { secretSwapSession } : {}),
-    ...(held && piiSwapSession !== undefined ? { piiSwapSession } : {}),
+  const outerCtx = getTrajectoryContext()
+  const outerRecord: Record<string, unknown> = {}
+  if (outerCtx !== null && typeof outerCtx === "object") {
+    for (const [key, val] of Object.entries(outerCtx)) {
+      if (key !== "secretSwapSession" && key !== "piiSwapSession") {
+        outerRecord[key] = val
+      }
+    }
   }
+  const outerRoomId = readOwnDataProperty(outerCtx, "roomId")
+  const outerSecrets = asSecretSwapSession(readOwnDataProperty(outerCtx, "secretSwapSession"))
+  const outerPii = asPseudonymSession(readOwnDataProperty(outerCtx, "piiSwapSession"))
+
+  const validConversation = typeof conversation === "string" && conversation.length > 0 ? conversation : undefined
+  const held = conversation === undefined
+    ? true
+    : validConversation !== undefined && typeof outerRoomId === "string" && outerRoomId === validConversation
+
+  const boundSecrets = held ? outerSecrets : undefined
+  const boundPii = held ? outerPii : undefined
+
+  const scope: TrajectoryContext = Object.freeze({
+    ...(outerRecord as TrajectoryContext),
+    ...(conversation === undefined ? {} : { roomId: conversation }),
+    ...(boundSecrets !== undefined ? { secretSwapSession: boundSecrets } : {}),
+    ...(boundPii !== undefined ? { piiSwapSession: boundPii } : {}),
+  })
   return Promise.resolve(runWithTrajectoryContext(scope, () =>
-    compose((text) => restoreOwnerReplyText(scope.piiSwapSession, scope.secretSwapSession, text))))
+    compose((text) => restoreOwnerReplyText(boundPii, boundSecrets, text))))
 }

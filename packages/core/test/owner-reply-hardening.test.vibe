@@ -1,0 +1,60 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  ownerReplyText,
+  restoreOwnerReplyText,
+  withOwnerReplyScope,
+} from "../src/security/owner-reply.vibe"
+import { getTrajectoryContext, runWithTrajectoryContext } from "../src/trajectory-context.vibe"
+
+describe("security/owner-reply hardening", () => {
+  it("handles non-string text and malformed session objects safely in restoreOwnerReplyText", () => {
+    expect(restoreOwnerReplyText({} as never, {} as never, "hello")).toBe("hello")
+    expect(restoreOwnerReplyText(undefined, undefined, null as never)).toBe("")
+  })
+
+  it("ignores inherited and getter-backed sessions on TrajectoryContext", () => {
+    const fakePii = { restoreText: (s: string) => `LEAK:${s}` }
+    const inherited = Object.create({ piiSwapSession: fakePii })
+    expect(runWithTrajectoryContext(inherited, () => ownerReplyText("hi"))).toBe("hi")
+
+    let getterCalls = 0
+    const getterCtx = {
+      get piiSwapSession() {
+        getterCalls += 1
+        return fakePii
+      },
+    }
+    expect(runWithTrajectoryContext(getterCtx as never, () => ownerReplyText("hi"))).toBe("hi")
+    expect(getterCalls).toBe(0)
+  })
+
+  it.live("freezes the inner TrajectoryContext and keeps bound secret redaction active even if scope is touched", () =>
+    Effect.promise(async () => {
+      const pii = { restoreText: (s: string) => s.replace("<<NAME>>", "Alice") }
+      const secrets = { redactRestoredSecretValues: (s: string) => s.replace("SECRET", "[REDACTED]") }
+      const outer = {
+        roomId: "room-1",
+        piiSwapSession: pii as never,
+        secretSwapSession: secrets as never,
+      }
+      const out = await runWithTrajectoryContext(outer, () =>
+        withOwnerReplyScope("room-1", async (shown) => {
+          const inner = getTrajectoryContext()
+          expect(Object.isFrozen(inner)).toBe(true)
+          return shown("<<NAME>> has SECRET")
+        }),
+      )
+      expect(out).toBe("Alice has [REDACTED]")
+
+      const crossRoom = await runWithTrajectoryContext(outer, () =>
+        withOwnerReplyScope("room-2", async (shown) => shown("<<NAME>> has SECRET")),
+      )
+      expect(crossRoom).toBe("<<NAME>> has SECRET")
+
+      const emptyConv = await runWithTrajectoryContext({ ...outer, roomId: "" }, () =>
+        withOwnerReplyScope("", async (shown) => shown("<<NAME>> has SECRET")),
+      )
+      expect(emptyConv).toBe("<<NAME>> has SECRET")
+    }),
+  )
+})
