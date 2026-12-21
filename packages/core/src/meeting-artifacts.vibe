@@ -405,6 +405,20 @@ function validateTranscriptSpans({
         errors,
       )
     })
+    if (Array.isArray(row.correctionHistory)) {
+      row.correctionHistory.forEach((correction, correctionIndex) => {
+        if (!isObjectRecord(correction)) return
+        if (
+          correction.previousSpeakerId !== undefined
+          && (!isNonEmptyString(correction.previousSpeakerId)
+            || !speakerIds.has(correction.previousSpeakerId))
+        ) {
+          errors.push(
+            `transcriptSpans[${index}].correctionHistory[${correctionIndex}].previousSpeakerId references missing speaker`,
+          )
+        }
+      })
+    }
   })
 }
 
@@ -649,12 +663,12 @@ export effect function assertValidMeetingArtifact(value: unknown): void!InvalidM
 }
 
 module edge {
-  import { asLegacy, runDetachedSync } from "./edge.vibe"
+  import { toError, runDetachedSync } from "./edge.vibe"
   import { assertValidMeetingArtifact, type MeetingArtifact } from "./meeting-artifacts.vibe"
 
   /** @throws {Error} */
   export function assertValidMeetingArtifactOrThrow(value: unknown): asserts value is MeetingArtifact {
-    runDetachedSync(asLegacy(Error, assertValidMeetingArtifact(value)))
+    runDetachedSync(toError(Error, assertValidMeetingArtifact(value)))
   }
 }
 import { assertValidMeetingArtifactOrThrow } from edge
