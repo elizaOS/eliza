@@ -556,11 +556,17 @@ export function createChannelDebouncer(
           list.splice(0, list.length - MAX_RECENT_UNADDRESSED_BUFFER)
         }
         recentUnaddressed.set(channelId, list)
+        return
       }
+      const bufferedContext = bufferUnaddressed && botId
+        ? (recentUnaddressed.get(channelId) ?? []).map((entry) => entry.message)
+        : []
+      if (bufferedContext.length > 0) recentUnaddressed.delete(channelId)
 
       if (debounceMs === 0) {
+        const room = Math.max(0, maxBatch - 1)
         try {
-          onFlush([message])
+          onFlush([...bufferedContext.slice(Math.max(0, bufferedContext.length - room)), message])
         } catch {
           return
         }
@@ -572,7 +578,8 @@ export function createChannelDebouncer(
         bucket = { messages: [], fiber: null }
         pending.set(channelId, bucket)
       }
-      bucket.messages.push(message)
+      const room = Math.max(0, maxBatch - bucket.messages.length - 1)
+      bucket.messages.push(...bufferedContext.slice(Math.max(0, bufferedContext.length - room)), message)
       if (bucket.messages.length >= maxBatch) {
         deliverChannel(channelId)
         return
