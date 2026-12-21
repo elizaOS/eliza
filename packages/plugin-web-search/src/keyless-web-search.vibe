@@ -53,6 +53,7 @@ module node {
   const DEFAULT_TIMEOUT_MS = 15_000
   const DEFAULT_FETCH_TIMEOUT_MS = 5_000
   const DEFAULT_RESPONSE_BYTES = 256 * 1024
+  const MAX_ARTICLE_URL_CHARS = 8192
   const MCP_REQUEST_ID = 1
   const DEFAULT_FETCH_OBJECTIVE =
     "Return each article's own title, original publication date and opening article header. Preserve conflicting dates. Do not substitute modified, retrieval or related-article dates."
@@ -374,6 +375,9 @@ module node {
     }
     let allCanonicalPublic = true
     for (const value of urls) {
+      if (value.length > MAX_ARTICLE_URL_CHARS) {
+        throw new Error("Canonical public article URL is required")
+      }
       const url = new URL(value)
       if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.href !== value) {
         throw new Error("Canonical public article URL is required")
