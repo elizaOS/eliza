@@ -7,6 +7,10 @@ export const SELF_STATUS_SCHEMA_VERSION = 1
 
 export const DEFAULT_CACHE_TTL_MS = 60_000
 
+export function boundedAwarenessCacheTtl(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : DEFAULT_CACHE_TTL_MS
+}
+
 export type AwarenessInvalidationEvent =
   | "permission-changed"
   | "plugin-changed"
@@ -126,7 +130,7 @@ effect function cachedSummary(
   contributor: AwarenessContributor,
   runtime: IAgentRuntime,
 ): string!Foreign {
-  const ttl = contributor.cacheTtl ?? DEFAULT_CACHE_TTL_MS
+  const ttl = boundedAwarenessCacheTtl(contributor.cacheTtl)
   let cache = contributors.cache.get(contributor.id)
   if (!cache) {
     cache = new WeakMap()
