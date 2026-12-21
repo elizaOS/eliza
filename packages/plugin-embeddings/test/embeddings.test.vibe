@@ -695,7 +695,7 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
         if (abortOnPrimary !== undefined) {
           abortOnPrimary.abort(new Error("caller cancelled after primary failure"))
         }
-        res.writeHead(503, { "content-type": "application/json", "retry-after": "5" })
+        res.writeHead(503, { "content-type": "application/json", "retry-after": "5", "set-cookie": "session=provider-secret; HttpOnly", "x-api-key": "provider-key" })
         res.end(JSON.stringify({ error: { message: "primary overloaded" } }))
         return
       }
@@ -716,6 +716,8 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
       assert.strictEqual(detail?.providerMessage, "primary overloaded")
       assert.strictEqual(detail?.url, `${server.baseUrl}/embeddings`)
       assert.strictEqual((httpErr as { responseHeaders?: Record<string, string> }).responseHeaders?.["retry-after"], "5")
+      assert.strictEqual((httpErr as { responseHeaders?: Record<string, string> }).responseHeaders?.["set-cookie"], undefined)
+      assert.strictEqual((httpErr as { responseHeaders?: Record<string, string> }).responseHeaders?.["x-api-key"], undefined)
 
       server.requests.length = 0
       const { runtime: withFallback } = makeRuntime({
