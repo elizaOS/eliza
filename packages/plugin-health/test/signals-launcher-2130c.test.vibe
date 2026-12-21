@@ -1,0 +1,12 @@
+// spec/health/index.md, "An inactivity signal does not count as active use"
+import { assert, it } from "@effect/vitest"
+import { classifyScreenSignal, screenSignalIsActive } from "../src/signals.vibe"
+
+it("counts no home screen or launcher as foreground use (spec/health/index.md)", () => {
+  for (const appId of ["com.apple.springboard", "com.sec.android.app.launcher", "com.microsoft.launcher", "com.teslacoilsw.launcher"]) {
+    const signal = classifyScreenSignal({ appId, foreground: true })
+    assert.strictEqual(signal, "InactivityPlaceholder")
+    assert.strictEqual(screenSignalIsActive(signal), false)
+  }
+  assert.strictEqual(classifyScreenSignal({ appId: "com.example.notes", foreground: true }), "ForegroundUse")
+})
