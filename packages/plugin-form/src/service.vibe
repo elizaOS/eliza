@@ -344,8 +344,16 @@ export class FormService extends Service {
       const definition = this.definitions.get(params.formId)
       const now = try this.host.now
       const initialVisibility = definition !== undefined ? evaluateFormVisibility(definition, []) : undefined
-      const visible = [...new Set(params.visible ?? initialVisibility?.visible ?? [])]
-      const required = [...new Set(params.required ?? initialVisibility?.required ?? [])]
+      const fieldList = (entries: readonly string[] | undefined, fallback: readonly string[] | undefined) => [...new Set((entries ?? fallback ?? []).map((entry) => {
+        const parts = entry.split(".").map((part) => part.trim())
+        if (parts.every((part) => part === "")) return ""
+        const spelled = parts.join(".")
+        if (definition === undefined || definition.fieldMap.has(spelled)) return spelled
+        const matches = definition.order.filter((path) => path.toLowerCase() === spelled.toLowerCase())
+        return matches.length === 1 ? (matches[0] ?? spelled) : spelled
+      }).filter((entry) => entry !== ""))]
+      const visible = fieldList(params.visible, initialVisibility?.visible)
+      const required = fieldList(params.required, initialVisibility?.required)
       const deadline = params.deadline ?? (now + (definition?.ttlMs ?? 3_600_000))
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({
