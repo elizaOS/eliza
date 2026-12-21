@@ -13,11 +13,15 @@ it.effect(`Refuse to start a form whose deadline has already elapsed (spec/form/
   const ref = { ownerId: "person", sessionId: "s-elapsed" }
   const atDeadline = try exit(service.startSessionEffect(ref, { formId: "intake", visible: ["name"], required: ["name"], deadline: 1_000 }))
   const beforeDeadline = try exit(service.startSessionEffect(ref, { formId: "intake", visible: ["name"], required: ["name"], deadline: 999 }))
+  const nanDeadline = try exit(service.startSessionEffect(ref, { formId: "intake", visible: ["name"], required: ["name"], deadline: Number.NaN }))
+  const infiniteDeadline = try exit(service.startSessionEffect(ref, { formId: "intake", visible: ["name"], required: ["name"], deadline: Number.POSITIVE_INFINITY }))
   const listed = try service.listSessionsEffect("person")
   const started = try service.startSessionEffect(ref, { formId: "intake", visible: ["name"], required: ["name"], deadline: 2_000 })
   try Effect.try(() => {
     assert.strictEqual(Exit.isFailure(atDeadline), true)
     assert.strictEqual(Exit.isFailure(beforeDeadline), true)
+    assert.strictEqual(Exit.isFailure(nanDeadline), true)
+    assert.strictEqual(Exit.isFailure(infiniteDeadline), true)
     assert.deepStrictEqual(listed, [])
     assert.strictEqual(started.session.formPhase, "WorkingForm")
     assert.strictEqual(started.session.expiresAt, 2_000)
