@@ -111,8 +111,14 @@ export effect function queryWorkspace(
   query: WorkspaceQuery,
   endpoints: GoogleApiEndpoints = DEFAULT_GOOGLE_API_ENDPOINTS,
 ) {
-  const target = workspaceQueryTarget(query, endpoints)
-  return try authorizedWorkspaceRequest(principal, [target.scope], query.kind, (token) =>
+  const normalized: WorkspaceQuery = query.kind === "gmail" || query.kind === "drive" || query.kind === "contacts"
+    ? { ...query, query: query.query.trim() }
+    : query
+  if ((normalized.kind === "gmail" || normalized.kind === "drive" || normalized.kind === "contacts") && normalized.query === "") {
+    throw new GoogleWorkspaceFailure({ source: normalized.kind, status: 400 })
+  }
+  const target = workspaceQueryTarget(normalized, endpoints)
+  return try authorizedWorkspaceRequest(principal, [target.scope], normalized.kind, (token) =>
     googleAuthorized(HttpClientRequest.get(target.url, { urlParams: target.parameters }), token).pipe(HttpClientRequest.acceptJson),
   )
 }
