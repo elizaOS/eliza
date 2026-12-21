@@ -323,7 +323,15 @@ effect function validateActionParams(
           `Required parameter '${paramDef.name}' was not provided for action ${action.name}`,
         )
       } else if (paramDef.schema.default !== undefined) {
-        params[paramDef.name] = paramDef.schema.default
+        const defaultError = paramDef.schema.default === null ? undefined : validateParamType(
+          paramDef,
+          paramDef.schema.default as ValidatableParamValue,
+        )
+        if (defaultError) {
+          errors.push(defaultError)
+        } else {
+          params[paramDef.name] = paramDef.schema.default
+        }
       }
     } else {
       const typeError = validateParamType(paramDef, extractedValue)
@@ -396,16 +404,54 @@ function validateParamType(
   paramDef: ActionParameter,
   value: ValidatableParamValue,
 ): string | undefined {
-  const { schema, name } = paramDef
+  return validateValueAgainstSchema(paramDef.schema, paramDef.name, value, 0)
+}
+
+const MAX_PARAM_SCHEMA_DEPTH = 32
+
+function validateValueAgainstSchema(
+  schema: ActionParameterSchema,
+  name: string,
+  value: ValidatableParamValue,
+  depth: number,
+): string | undefined {
+  if (depth > MAX_PARAM_SCHEMA_DEPTH) {
+    return `Parameter '${name}' schema is nested too deeply to validate`
+  }
+
+  const enumValues = schema.enumValues ?? schema.enum
+  if (enumValues && !enumValues.includes(value as string | number | boolean | null)) {
+    return `Parameter '${name}' value '${String(value)}' not in allowed values: ${enumValues.join(", ")}`
+  }
+
+  if (schema.anyOf?.length) {
+    const matches = schema.anyOf.some(
+      (branch) => validateValueAgainstSchema(branch, name, value, depth + 1) === undefined,
+    )
+    if (!matches) {
+      return `Parameter '${name}' did not satisfy any anyOf branch`
+    }
+  }
+  if (schema.oneOf?.length) {
+    const matches = schema.oneOf.filter(
+      (branch) => validateValueAgainstSchema(branch, name, value, depth + 1) === undefined,
+    ).length
+    if (matches !== 1) {
+      return `Parameter '${name}' satisfied ${matches} oneOf branches, expected exactly one`
+    }
+  }
 
   switch (schema.type) {
     case "string": {
       if (typeof value !== "string") {
         return `Parameter '${name}' expected string, got ${typeof value}`
       }
-      const enumValues = schema.enumValues ?? schema.enum
-      if (enumValues && !enumValues.includes(value)) {
-        return `Parameter '${name}' value '${value}' not in allowed values: ${enumValues.join(", ")}`
+      const length = [...value].length
+      if (schema.minLength !== undefined && length < schema.minLength) {
+        return `Parameter '${name}' length ${length} is below minimum ${schema.minLength}`
+      }
+      if (schema.maxLength !== undefined && length > schema.maxLength) {
+        return `Parameter '${name}' length ${length} exceeds maximum ${schema.maxLength}`
       }
       if (schema.pattern) {
         const result = testSchemaPattern(schema.pattern, value)
@@ -440,17 +486,63 @@ function validateParamType(
       }
       break
 
-    case "array":
+    case "array": {
       if (!Array.isArray(value)) {
         return `Parameter '${name}' expected array, got ${typeof value}`
       }
+      if (schema.items) {
+        for (let index = 0; index < value.length; index += 1) {
+          const itemError = validateValueAgainstSchema(
+            schema.items,
+            `${name}[${index}]`,
+            value[index] as ValidatableParamValue,
+            depth + 1,
+          )
+          if (itemError) return itemError
+        }
+      }
       break
+    }
 
-    case "object":
+    case "object": {
       if (typeof value !== "object" || value === null || Array.isArray(value)) {
         return `Parameter '${name}' expected object, got ${typeof value}`
       }
+      const record = value as Record<string, ValidatableParamValue>
+      const properties = schema.properties ?? {}
+      for (const requiredName of schema.required ?? []) {
+        if (!Object.hasOwn(record, requiredName) || record[requiredName] === undefined) {
+          return `Parameter '${name}.${requiredName}' is required`
+        }
+      }
+      for (const [key, childSchema] of Object.entries(properties)) {
+        if (Object.hasOwn(record, key) && record[key] !== undefined) {
+          const childError = validateValueAgainstSchema(
+            childSchema,
+            `${name}.${key}`,
+            record[key],
+            depth + 1,
+          )
+          if (childError) return childError
+        }
+      }
+      if (schema.additionalProperties !== undefined && schema.additionalProperties !== true) {
+        for (const key of Object.keys(record)) {
+          if (Object.hasOwn(properties, key)) continue
+          if (schema.additionalProperties === false) {
+            return `Parameter '${name}.${key}' is not an allowed property`
+          }
+          const childError = validateValueAgainstSchema(
+            schema.additionalProperties,
+            `${name}.${key}`,
+            record[key],
+            depth + 1,
+          )
+          if (childError) return childError
+        }
+      }
       break
+    }
   }
 
   return undefined
