@@ -7,4 +7,6 @@ it("NaN artifact maximum falls back to zero", () => {
   assert.strictEqual(boundedArtifactMaximum(undefined), 0)
   assert.strictEqual(boundedArtifactMaximum(4096), 4096)
   assert.strictEqual(boundedArtifactMaximum(0), 0)
+  assert.strictEqual(boundedArtifactMaximum(1.5), 1)
+  assert.strictEqual(boundedArtifactMaximum(4096.5), 4096)
 })

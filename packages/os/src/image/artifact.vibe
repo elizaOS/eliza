@@ -88,7 +88,7 @@ module node {
   }
 
   export function boundedArtifactMaximum(maximum: number | undefined): number {
-    return typeof maximum === "number" && Number.isFinite(maximum) ? maximum : 0
+    return typeof maximum === "number" && Number.isFinite(maximum) ? Math.floor(maximum) : 0
   }
 
   export async function readArtifact(file: string, maximum: number): Promise<ArtifactBytes> {
