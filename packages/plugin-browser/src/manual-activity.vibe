@@ -74,7 +74,6 @@ export function makeManualActivityGuide(): ManualActivityGuide {
   }
 
   function refresh(input: ActivityRefreshInput): ActivityRefreshOutcome {
-    const consumedPoint = consumePointedForm()
     if (input.waiting !== undefined && shouldWithdrawHostAnswer(input.waiting)) {
       hostAnswers.clear()
     }
@@ -87,6 +86,7 @@ export function makeManualActivityGuide(): ManualActivityGuide {
       pointedForm = undefined
       return { decision: "invalid-evidence" }
     }
+    const consumedPoint = consumePointedForm()
     const unexplainedIds = parsed.gapIdStrings.filter((gapId) => !explainedGaps.has(explainedGapIdentity(input.epoch, input.documentId, gapId)))
     const namedGap = unexplainedIds.length > 0
     let remainingGaps = activity.captureGap ? (namedGap ? unexplainedIds.length : 1) : 0
