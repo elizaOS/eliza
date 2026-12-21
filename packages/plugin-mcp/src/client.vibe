@@ -6,6 +6,16 @@ import { Ajv } from "ajv"
 import { connectionAllowed, initial, machineOver, type McpInvocation, type McpServer, type Rejected } from "../gen/mcp.effect.vibe"
 import { McpConnectionPolicy, McpRefused, McpUnavailable } from "./policy.vibe"
 
+function snapshotArguments(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(snapshotArguments)
+  if (typeof value !== "object" || value === null) return value
+  const prototype: unknown = Object.getPrototypeOf(value)
+  if (prototype !== Object.prototype && prototype !== null) return value
+  return Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, snapshotArguments(entry)]),
+  )
+}
+
 export interface McpInvocationSession<A, E, R> {
   readonly state: () => McpInvocation!!
   readonly submitArguments: (candidate: Readonly<Record<string, unknown>>) => McpInvocation!(McpRefused | Rejected)
@@ -27,12 +37,13 @@ export effect function createMcpInvocationSession<A, E, R>(
   return {
     state: () => invocation.get(),
     effect submitArguments(candidate: Readonly<Record<string, unknown>>) {
+      const snapshot = snapshotArguments(candidate) as Readonly<Record<string, unknown>>
       const valid = try Effect.try({
-        try: () => validate(candidate),
+        try: () => validate(snapshot),
         catch: () => new McpRefused({ serverId, reason: "argument validation failed" }),
       })
       const next = try invocation.send({ type: "observeArguments", valid })
-      if (valid) try Ref.set(acceptedArgs, { ...candidate })
+      if (valid) try Ref.set(acceptedArgs, snapshot)
       return next
     },
     effect authorizeAndInvoke() {
