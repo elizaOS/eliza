@@ -22,6 +22,8 @@ export interface SolanaChain {
   /** @throws {never} */
   tokenAccount(owner: string, mint: string, amount: bigint, associated?: boolean): string
   /** @throws {never} */
+  freeze(owner: string, mint: string): void
+  /** @throws {never} */
   balance(address: string): bigint
   /** @throws {never} */
   tokens(owner: string, mint: string): bigint
@@ -35,7 +37,7 @@ export interface SolanaChain {
 interface Call { readonly id: unknown; readonly method: string; readonly params: readonly unknown[] }
 interface Answer { readonly result?: unknown; readonly error?: { readonly code: number; readonly message: string } }
 interface Mint { readonly program: PublicKey; readonly decimals: number }
-interface TokenAccount { readonly program: PublicKey; readonly mint: string; readonly owner: string; amount: bigint }
+interface TokenAccount { readonly program: PublicKey; readonly mint: string; readonly owner: string; amount: bigint; frozen: boolean }
 type Transfer =
   | { readonly kind: "native"; readonly from: string; readonly to: string; readonly lamports: bigint }
   | { readonly kind: "token"; readonly program: PublicKey; readonly source: string; readonly mint: string; readonly destination: string; readonly owner: string; readonly amount: bigint; readonly decimals: number }
@@ -86,6 +88,7 @@ export async function startSolanaChain(): Promise<SolanaChain> {
     if (!source.program.equals(transfer.program) || !destination.program.equals(transfer.program)) return "incorrect program id for instruction"
     if (source.mint !== transfer.mint || destination.mint !== transfer.mint || mint.decimals !== transfer.decimals) return "custom program error: 0x3"
     if (source.owner !== transfer.owner) return "custom program error: 0x4"
+    if (source.frozen || destination.frozen) return "custom program error: 0x11"
     return source.amount < transfer.amount ? "custom program error: 0x1" : undefined
   }
   const execute = ({ transfer }: Pooled) => {
@@ -136,7 +139,7 @@ export async function startSolanaChain(): Promise<SolanaChain> {
     data: {
       program: account.program.equals(programs.token) ? "spl-token" : "spl-token-2022", space: 165,
       parsed: { type: "account", info: {
-        isNative: false, mint: account.mint, owner: account.owner, state: "initialized",
+        isNative: false, mint: account.mint, owner: account.owner, state: account.frozen ? "frozen" : "initialized",
         tokenAmount: { amount: String(account.amount), decimals: mints.get(account.mint)?.decimals ?? 0 },
       } },
     },
@@ -225,8 +228,11 @@ export async function startSolanaChain(): Promise<SolanaChain> {
       const program = mints.get(mint)?.program ?? programs.token
       const seeds = [new PublicKey(owner), program, new PublicKey(mint)].map((key) => key.toBuffer())
       const address = associated ? PublicKey.findProgramAddressSync(seeds, associatedTokenProgram)[0].toBase58() : fresh()
-      tokenAccounts.set(address, { program, mint, owner, amount })
+      tokenAccounts.set(address, { program, mint, owner, amount, frozen: false })
       return address
+    },
+    freeze: (owner, mint) => {
+      for (const account of tokenAccounts.values()) if (account.owner === owner && account.mint === mint) account.frozen = true
     },
     balance,
     tokens: (owner, mint) => [...tokenAccounts.values()].filter((account) => account.owner === owner && account.mint === mint).reduce((sum, account) => sum + account.amount, 0n),
