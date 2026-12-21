@@ -678,12 +678,24 @@ async function readFiles(runtime: IAgentRuntime, message: Memory, read: ReadRequ
   }
 
   if (batchPaths && batchPaths.length > 0) {
-    const limitPerFile = limit ?? Math.max(40, Math.floor((unit === "byte" ? DEFAULT_OUTPUT_MAX_BYTES : DEFAULT_OUTPUT_MAX_LINES) / batchPaths.length))
+    // A batch shares one offset/limit across its paths, so a repeated path
+    // (including another spelling of the same file) can only show the same
+    // chunk again while spending the shared output budget and shrinking the
+    // per-file limit. Keep the first spelling of each resolved path.
+    const seenBatchPaths = new Set<string>()
+    const uniqueBatchPaths = batchPaths.filter((itemPath) => {
+      const resolved = resolveInputPath(runtime, conversationId, itemPath)
+      const key = resolved.ok ? resolved.value : itemPath
+      if (seenBatchPaths.has(key)) return false
+      seenBatchPaths.add(key)
+      return true
+    })
+    const limitPerFile = limit ?? Math.max(40, Math.floor((unit === "byte" ? DEFAULT_OUTPUT_MAX_BYTES : DEFAULT_OUTPUT_MAX_LINES) / uniqueBatchPaths.length))
     const budget: BatchBudget = { lines: DEFAULT_OUTPUT_MAX_LINES - 2, bytes: DEFAULT_OUTPUT_MAX_BYTES - BATCH_STOP_NOTICE_RESERVE_BYTES }
     const entries: ProviderDataRecord[] = []
     const chunks: string[] = []
     const notShown: string[] = []
-    for (const itemPath of batchPaths) {
+    for (const itemPath of uniqueBatchPaths) {
       if (budget.lines < 3 || budget.bytes < 64) {
         notShown.push(itemPath)
         entries.push({ path: itemPath, shown: false })
