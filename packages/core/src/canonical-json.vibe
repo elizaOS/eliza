@@ -48,8 +48,12 @@ module walk {
     options: CanonicalJsonOptions
   }
 
+  export function boundedCanonicalBudget(budget: number | undefined): number {
+    return typeof budget === "number" && Number.isFinite(budget) ? budget : 0
+  }
+
   function newWalkContext(options: CanonicalJsonOptions): CanonicalWalkContext {
-    return { visits: 0, emitted: 0, visiting: new WeakSet<object>(), options }
+    return { visits: 0, emitted: 0, visiting: new WeakSet<object>(), options: { ...options, maxDepth: boundedCanonicalBudget(options.maxDepth), maxNodes: boundedCanonicalBudget(options.maxNodes), ...(options.maxOutputChars === undefined ? {} : { maxOutputChars: boundedCanonicalBudget(options.maxOutputChars) }) } }
   }
 
   function reserveVisits(ctx: CanonicalWalkContext, count: number): void {
@@ -255,6 +259,7 @@ module walk {
 }
 import {
   AGENT_BACKUP_CANONICAL_JSON,
+  boundedCanonicalBudget,
   CANONICAL_JSON_UNBOUNDED,
   canonicalJsonString,
   failCanonicalJsonUnbounded,
@@ -266,6 +271,7 @@ import {
 } from walk
 export {
   AGENT_BACKUP_CANONICAL_JSON,
+  boundedCanonicalBudget,
   CANONICAL_JSON_UNBOUNDED,
   canonicalJsonString,
   failCanonicalJsonUnbounded,
