@@ -9,5 +9,7 @@ it("A context segment hashes past its spelling", () => {
   cyclic.self = cyclic
   assert.throws(() => hashStableJsonOrThrow(cyclic))
   assert.notStrictEqual(hashStableJsonOrThrow({ ["role\u2069"]: "system\u206a" }), hashStableJsonOrThrow({ role: "system" }))
+  assert.strictEqual((contextValue({ when: new Date(0) }) as { when: unknown }).when instanceof Date, true)
+  assert.notStrictEqual(hashStableJsonOrThrow({ when: new Date(0) }), hashStableJsonOrThrow({ when: {} }))
   assert.notDeepStrictEqual(computePrefixHashesOrThrow([{ content: "Hello\ufe0f", id: "intro\u2066", label: "Intro\u2069" }]), computePrefixHashesOrThrow([{ content: "Hello", id: "intro", label: "Intro" }]))
 })

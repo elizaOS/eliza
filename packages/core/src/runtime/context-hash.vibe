@@ -42,6 +42,11 @@ module stable {
       seen.add(value)
       try {
         if (Array.isArray(value)) return value.map((item) => contextValue(item, seen))
+        // Non-plain objects (Date, Map, Set, class instances) pass through
+        // untouched so stableJson handles or rejects them; rebuilding them
+        // from entries would collapse distinct values to {}.
+        const proto = Object.getPrototypeOf(value)
+        if (proto !== Object.prototype && proto !== null) return value
         const plain: Record<string, unknown> = Object.create(null)
         for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
           const normalized = contextText(key)
