@@ -741,5 +741,5 @@ effect function registerProviderModels(
 export const registerProviderModelsOrThrow = thrown(registerProviderModels)
 
 export function boundedTruncateMaxLength(maxLength: number): number {
-  return Number.isFinite(maxLength) ? maxLength : 0
+  return Number.isNaN(maxLength) ? 0 : maxLength
 }

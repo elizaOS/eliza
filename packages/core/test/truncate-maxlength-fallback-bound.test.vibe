@@ -3,8 +3,10 @@ import { boundedTruncateMaxLength, truncateToCompleteSentence } from "../src/uti
 
 it("NaN truncate maximum falls back to zero", () => {
   assert.strictEqual(boundedTruncateMaxLength(Number.NaN), 0)
-  assert.strictEqual(boundedTruncateMaxLength(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedTruncateMaxLength(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
   assert.strictEqual(boundedTruncateMaxLength(10), 10)
   assert.strictEqual(truncateToCompleteSentence("hello world. again", Number.NaN), "")
   assert.strictEqual(truncateToCompleteSentence("hi", 10), "hi")
+  assert.strictEqual(truncateToCompleteSentence("hello world. again", Number.POSITIVE_INFINITY), "hello world. again")
+  assert.strictEqual(truncateToCompleteSentence("hello world. again", Number.NEGATIVE_INFINITY), "")
 })
