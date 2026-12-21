@@ -479,11 +479,11 @@ export effect function stringifyData(value: unknown): string!ComputerUsePlainDat
 }
 
 export function boundedTruncateMaxChars(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 12_000
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.max(1, Math.floor(value)) : 12_000
 }
 
 export function boundedTruncateMaxLines(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 240
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.max(1, Math.floor(value)) : 240
 }
 
 export function truncateOutputText(
