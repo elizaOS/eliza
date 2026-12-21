@@ -93,7 +93,12 @@ function recordPublicFlow(agentKey: string, userCode: string, verificationUri: s
 }
 
 export effect function startGitHubDeviceConnection(runtime: IAgentRuntime, agentKey: string) {
-  const raw = runtime.getSetting("GITHUB_OAUTH_CLIENT_ID")
+  let raw: unknown
+  try {
+    raw = runtime.getSetting("GITHUB_OAUTH_CLIENT_ID")
+  } catch {
+    raw = undefined
+  }
   const clientId = typeof raw === "string" ? raw.trim() : ""
   if (agentKey.trim() === "" || clientId === "") throw new GitHubDeviceConnectionFailed({ stage: "configuration" })
   const challenge = try Schema.decodeUnknownEffect(ProviderChallenge)(try githubDeviceForm("/login/device/code", new URLSearchParams({ client_id: clientId, scope: "repo read:user notifications" })))
