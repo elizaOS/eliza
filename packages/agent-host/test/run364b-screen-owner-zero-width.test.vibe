@@ -3,5 +3,8 @@ import { ownerWordsWritten } from "../src/device-actions/proposal/families/scree
 
 it("No screen press rests on owner words that render as nothing", () => {
   assert.isFalse(ownerWordsWritten("\u200b"))
+  assert.isFalse(ownerWordsWritten("\u2060"))
+  assert.isFalse(ownerWordsWritten("\u034f"))
+  assert.isFalse(ownerWordsWritten("\u00ad\u061c"))
   assert.isTrue(ownerWordsWritten("Tap Send"))
 })
