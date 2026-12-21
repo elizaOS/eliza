@@ -33,7 +33,7 @@ const BlockedEnvironmentNames = new Set([
 const EnvironmentName = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/), Schema.makeFilter((name) =>
   !BlockedEnvironmentNames.has(name)
   && !BlockedEnvironmentPrefixes.some((prefix) => name.startsWith(prefix))))
-const EnvironmentValue = Schema.String.check(Schema.isPattern(/^[^\^@\r\n]*$/))
+const EnvironmentValue = Schema.String.check(Schema.isPattern(/^[^\0\r\n]*$/))
 const Zone = Schema.String.check(Schema.makeFilter((name) => {
   try { new Intl.DateTimeFormat("en", { timeZone: name }); return true }
   catch { return false }

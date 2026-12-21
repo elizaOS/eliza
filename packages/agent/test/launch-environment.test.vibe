@@ -17,6 +17,10 @@ function launch(environment: Record<string, string>): string {
 it.live("launch environment keeps ordinary plugin settings and refuses spawn-hijack keys", () => effect {
   const accepted = try Effect.exit(decodeLaunchDocument(launch({ EMBEDDING_PROVIDER: "local" })))
   assert.strictEqual(accepted._tag, "Success")
+  const emailed = try Effect.exit(decodeLaunchDocument(launch({ CONTACT_EMAIL: "ada@example.com", MIRROR_URL: "https://example.com/a^b" })))
+  assert.strictEqual(emailed._tag, "Success")
+  const nulled = try Effect.exit(decodeLaunchDocument(launch({ PLUGIN_SETTING: "a\u0000b" })))
+  assert.strictEqual(nulled._tag, "Failure")
   for (const name of [
     "DYLD_INSERT_LIBRARIES",
     "DYLD_LIBRARY_PATH",
