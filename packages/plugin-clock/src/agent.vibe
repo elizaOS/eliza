@@ -69,7 +69,7 @@ const unknownDays = (unknown: readonly string[]) =>
   refused(`Not a day of the week: ${unknown.join(", ")}. Name each repeat day, sunday to saturday, or leave days out for an alarm that rings once.`)
 
 function labelOf(label: MaybeText, fallback: string): string | undefined {
-  if (label.tag === "NoText") return fallback
+  if (label.tag === "NoText" || label.given.trim() === "") return fallback
   return Option.isSome(Schema.decodeUnknownOption(ClockLabel)(label.given.trim())) ? label.given.trim() : undefined
 }
 
@@ -156,7 +156,7 @@ effect function updateAlarm<R>(keeper: ClockKeeper, asked: AlarmCreate, receipt:
   const label = labelOf(asked.label, alarm.label)
   if (label === undefined) return refused("An alarm's label is at most 200 characters, with no control characters.")
   const hour = givenInt(asked.hour) ?? alarm.hour
-  const minute = givenInt(asked.minute) ?? (givenInt(asked.hour) === undefined ? alarm.minute : 0)
+  const minute = givenInt(asked.minute) ?? alarm.minute
   const update: AlarmIntent = {
     type: "update", id: alarm.id, hour, minute, daysMask: days.mask, snoozeMinutes: givenInt(asked.snoozeMinutes) ?? alarm.snoozeMinutes,
     vibrate: alarm.vibrate, label, sound: alarm.sound,
