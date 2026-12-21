@@ -1,6 +1,7 @@
 // spec/files/requests.md, "An empty or complete claim needs a full, known listing"; spec/files/requests.md, "Downloads is the Download folder with its folders, and a missing one is empty"; spec/files/reviewedOperations.md, "Trash owns a journal entry before moving the row"; spec/files/reviewedOperations.md, "The mutation re-reads each selected row and reports each outcome"; spec/files/reviewedOperations.md, "A trash record that cannot be read is listed as unreadable, refuses only its own restore, and can be emptied"
 import { expiryMillis } from "../../gen/files__reviewedOperations.effect.vibe"
 import { downloadsKnown, listingComplete, listingEmpty, type DownloadFolder } from "../../gen/files__requests.effect.vibe"
+import { readFileName, readFilePath } from "./path-words.vibe"
 
 export type StorageEntry = {
   readonly path: string
@@ -106,22 +107,15 @@ export function groupByFolder(entries: readonly StorageEntry[], counted?: readon
     .sort((a, b) => b.latest.modified - a.latest.modified || a.folder.localeCompare(b.folder))
 }
 
-// eslint-disable-next-line no-control-regex -- File names reject path separators, C0 controls, and DEL.
-const invalidNameCharacter = /[/\\\u0000-\u001f\u007f]/
 // eslint-disable-next-line no-control-regex -- File filter text excludes exactly the C0 control range.
 const filterControlCharacter = /[\u0000-\u001f]/
 
 export function validName(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const name = value.trim()
-  return name !== "" && name.length <= 255 && name !== "." && name !== ".." && !invalidNameCharacter.test(name) ? name : undefined
+  return readFileName(value)
 }
 
 export function validPath(value: unknown, allowRoot = false): string | undefined {
-  if (typeof value !== "string" || value.length > 1024) return undefined
-  const path = value.replace(/^\/+|\/+$/g, "")
-  if (path === "") return allowRoot ? "" : undefined
-  return path.split("/").every((part) => validName(part) === part) ? path : undefined
+  return readFilePath(value, allowRoot)
 }
 
 export function freeName(name: string, taken: Iterable<string>, directory = false): string | undefined {

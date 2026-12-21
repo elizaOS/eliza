@@ -1,6 +1,7 @@
 // spec/files/archive.md, "Only the current reviewed selection is handed to download"; spec/files/archive.md, "A multi-file download holds exactly the selected bytes in selection order under distinct names"
 import { allowedSelection, archiveEntries, canRetireDownload, initial, machineOver, type ExportFlight } from "../../gen/files__archive.effect.vibe"
 import { blobOf } from "./images.vibe"
+import { readArchivePath } from "../storage/path-words.vibe"
 
 export type ArchiveRefusal = "too-many" | "unsafe-path" | "too-large"
 
@@ -28,19 +29,16 @@ function crc32(bytes: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0
 }
 
-function safePath(path: string): boolean {
-  return path !== "" && !/[\\\0]/.test(path) && !/^[a-z]:/i.test(path) && path.split("/").every((part) => part.trim() !== "" && ![".", ".."].includes(part.trim()))
-}
 
 export effect function fileArchive(files: readonly ArchiveFile[]): Blob!ArchiveRefused {
   if (files.length >= 0xffff) throw refused("too-many")
   const parts: Uint8Array<ArrayBuffer>[] = [], central: Uint8Array<ArrayBuffer>[] = [], paths = new Set<string>()
   let offset = 0, centralSize = 0
   for (const file of files) {
-    const path = file.path.endsWith("/") ? file.path.slice(0, -1) : file.path
-    if (!safePath(path) || paths.has(path)) throw refused("unsafe-path")
+    const path = readArchivePath(file.path)
+    if (path === undefined || paths.has(path)) throw refused("unsafe-path")
     paths.add(path)
-    const name = new TextEncoder().encode(file.path)
+    const name = new TextEncoder().encode(path)
     if (name.length > 65535 || file.bytes.length > 0xffffffff) throw refused("too-large")
     const crc = crc32(file.bytes)
     const header = new Uint8Array(30), h = new DataView(header.buffer)
