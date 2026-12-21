@@ -110,6 +110,9 @@ public final class DocumentExportTest {
     rejects(() -> PdfPageLimits.fit(20001, 10), "page larger than the point limit");
     check(PdfPageLimits.argbLength(10, 20) == 800, "ARGB length");
     rejects(() -> PdfPageLimits.argbLength(Integer.MAX_VALUE, 2), "ARGB overflow");
+    rejects(() -> PdfPageLimits.argbLength(-100, -100), "ARGB negative page");
+    rejects(() -> PdfPageLimits.argbLength(0, 100), "ARGB empty width");
+    rejects(() -> PdfPageLimits.argbLength(100, 0), "ARGB empty height");
 
     int w = 600, h = 800;
     long size = (long) w * h * 4;
