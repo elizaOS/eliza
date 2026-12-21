@@ -1,0 +1,127 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(): Record<string, any> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [{ id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" }],
+    sourceStreams: [
+      { id: "stream-1", kind: "bot_participant_audio", mediaRefId: "media-1", platformParticipantId: "participant-1" },
+      { id: "stream-2", kind: "system_audio", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [
+      { id: "participant-1", joinedAtMs: 0, leftAtMs: 10000 },
+      { id: "participant-2", joinedAtMs: 0, leftAtMs: 10000 },
+    ],
+    diarizedSpeakers: [{
+      id: "speaker-1",
+      sourceStreamIds: ["stream-1", "stream-2"],
+      platformParticipantIds: ["participant-1", "participant-2"],
+      entityBindingId: "binding-1",
+      name: { displayName: "Ada", provenance: "self_introduction", confidence: 0.9 },
+    }],
+    entityBindings: [{
+      id: "binding-1",
+      diarizedSpeakerId: "speaker-1",
+      entityId: "entity-1",
+      status: "active",
+      provenance: "self_introduction",
+      confidence: 0.9,
+    }],
+    transcriptSpans: [
+      {
+        id: "span-1",
+        sourceStreamId: "stream-1",
+        speakerId: "speaker-1",
+        platformParticipantId: "participant-1",
+        startMs: 0,
+        endMs: 2000,
+        text: "hello world",
+        words: [
+          { text: "hello", startMs: 0, endMs: 500 },
+          { text: "world", startMs: 500, endMs: 900 },
+        ],
+      },
+      {
+        id: "span-2",
+        sourceStreamId: "stream-2",
+        speakerId: "speaker-1",
+        platformParticipantId: "participant-2",
+        startMs: 2000,
+        endMs: 3000,
+        text: "again",
+        words: [{ text: "again", startMs: 2000, endMs: 2400 }],
+      },
+    ],
+    notes: [{ id: "note-1", text: "n", transcriptSpanIds: ["span-1", "span-2"] }],
+    actionItems: [{ id: "action-1", text: "do it", transcriptSpanIds: ["span-1"] }],
+    decisions: [{ id: "decision-1", text: "decided", transcriptSpanIds: ["span-2"] }],
+    evidenceArtifacts: [{ id: "evidence-1", kind: "media", mediaRefId: "media-1", transcriptSpanIds: ["span-1"] }],
+  }
+}
+
+it("rejects a span attributed to a different participant than its stream declares", () => {
+  const broken = validArtifact()
+  broken.transcriptSpans[0].platformParticipantId = "participant-2"
+  const res = validateMeetingArtifact(broken)
+  assert.strictEqual(res.valid, false)
+  assert.ok(res.errors.some((e) => e.includes("transcriptSpans[0].platformParticipantId does not match the platform participant of stream stream-1")))
+})
+
+it("rejects the mismatch on a second declaring stream and without a speaker", () => {
+  const second = validArtifact()
+  second.sourceStreams[1].platformParticipantId = "participant-2"
+  second.transcriptSpans[1].platformParticipantId = "participant-1"
+  assert.strictEqual(validateMeetingArtifact(second).valid, false)
+
+  const noSpeaker = validArtifact()
+  delete noSpeaker.transcriptSpans[0].speakerId
+  noSpeaker.transcriptSpans[0].platformParticipantId = "participant-2"
+  assert.strictEqual(validateMeetingArtifact(noSpeaker).valid, false)
+})
+
+it("accepts matching, absent, and undeclared participant attribution", () => {
+  assert.strictEqual(validateMeetingArtifact(validArtifact()).valid, true)
+
+  const absent = validArtifact()
+  delete absent.transcriptSpans[0].platformParticipantId
+  assert.strictEqual(validateMeetingArtifact(absent).valid, true)
+
+  const undeclared = validArtifact()
+  undeclared.transcriptSpans[1].platformParticipantId = "participant-1"
+  assert.strictEqual(validateMeetingArtifact(undeclared).valid, true)
+
+  const matchingSecond = validArtifact()
+  matchingSecond.sourceStreams[1].platformParticipantId = "participant-2"
+  assert.strictEqual(validateMeetingArtifact(matchingSecond).valid, true)
+})
+
+it("does not pile a mismatch error onto missing references", () => {
+  const ghostSpan = validArtifact()
+  ghostSpan.transcriptSpans[0].platformParticipantId = "ghost"
+  const ghostSpanRes = validateMeetingArtifact(ghostSpan)
+  assert.strictEqual(ghostSpanRes.valid, false)
+  assert.ok(!ghostSpanRes.errors.some((e) => e.includes("does not match")))
+
+  const ghostDecl = validArtifact()
+  ghostDecl.sourceStreams[0].platformParticipantId = "ghost"
+  const ghostDeclRes = validateMeetingArtifact(ghostDecl)
+  assert.strictEqual(ghostDeclRes.valid, false)
+  assert.ok(!ghostDeclRes.errors.some((e) => e.includes("does not match")))
+
+  const ghostStream = validArtifact()
+  ghostStream.transcriptSpans[0].sourceStreamId = "ghost-stream"
+  ghostStream.transcriptSpans[0].platformParticipantId = "participant-2"
+  const ghostStreamRes = validateMeetingArtifact(ghostStream)
+  assert.strictEqual(ghostStreamRes.valid, false)
+  assert.ok(!ghostStreamRes.errors.some((e) => e.includes("does not match")))
+})
