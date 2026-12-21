@@ -605,6 +605,7 @@ export effect function summarizeIntervals(
   if (ownerId === "") return { observations: [], coveredMs: 0 }
   const connector = try HealthConnector
   const observations = observationsFor(try connector.observations(ownerId, window, kind), ownerId, window, kind)
+    .sort((left, right) => left.span.fromMs - right.span.fromMs || left.span.untilMs - right.span.untilMs || left.sourceId.localeCompare(right.sourceId))
   const spans = observations.map(({ span }) => span).sort((left, right) => left.fromMs - right.fromMs)
   return { observations, coveredMs: intervalCoverage(spans, window) }
 }
