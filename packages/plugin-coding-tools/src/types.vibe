@@ -75,7 +75,7 @@ export const FileOperationSchema = Schema.Struct({
   type: Schema.Literals(["read", "write", "edit", "list", "search"]),
   target: Schema.String,
   size: Schema.optionalKey(count),
-})
+}).check(Schema.makeFilter((operation) => operation.target.trim().length > 0))
 
 export const CommandResultSchema = Schema.Struct({
   command: Schema.String,
@@ -85,7 +85,11 @@ export const CommandResultSchema = Schema.Struct({
   executedIn: Schema.String,
   durationMs: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))),
   success: Schema.Boolean,
-}).check(Schema.makeFilter((result) => !result.success || result.exitCode === 0))
+}).check(Schema.makeFilter((result) =>
+  result.command.trim().length > 0 &&
+  result.executedIn.trim().length > 0 &&
+  (!result.success || result.exitCode === 0)
+))
 
 export const CapturedErrorSchema = Schema.Struct({
   category: Schema.Literals(["compile", "runtime", "test", "lint", "other"]),
@@ -93,7 +97,10 @@ export const CapturedErrorSchema = Schema.Struct({
   filePath: Schema.optionalKey(Schema.String),
   line: Schema.optionalKey(count),
   raw: Schema.optionalKey(Schema.String),
-})
+}).check(Schema.makeFilter((error) =>
+  error.message.trim().length > 0 &&
+  (error.filePath === undefined || error.filePath.trim().length > 0)
+))
 
 export const HumanFeedbackSchema = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -101,7 +108,7 @@ export const HumanFeedbackSchema = Schema.Struct({
   text: Schema.String,
   iterationRef: Schema.optionalKey(count),
   type: Schema.Literals(["correction", "guidance", "approval", "rejection"]),
-})
+}).check(Schema.makeFilter((feedback) => feedback.id.trim().length > 0 && feedback.text.trim().length > 0))
 
 export const CodingIterationSchema = Schema.Struct({
   index: count,
@@ -114,7 +121,14 @@ export const CodingIterationSchema = Schema.Struct({
   feedback: Schema.Array(HumanFeedbackSchema),
   selfCorrected: Schema.Boolean,
   summary: Schema.optionalKey(Schema.String),
-}).check(Schema.makeFilter((iteration) => iteration.completedAt === undefined || iteration.completedAt >= iteration.startedAt))
+}).check(Schema.makeFilter((iteration) =>
+  (iteration.completedAt === undefined || iteration.completedAt >= iteration.startedAt) &&
+  iteration.feedback.every((feedback) =>
+    (feedback.iterationRef === undefined || feedback.iterationRef === iteration.index) &&
+    feedback.timestamp >= iteration.startedAt
+  ) &&
+  new Set(iteration.feedback.map((feedback) => feedback.id)).size === iteration.feedback.length
+))
 
 export const ConnectorTypeSchema = Schema.Literals([
   "local-fs",
@@ -129,7 +143,7 @@ export const ConnectorConfigSchema = Schema.Struct({
   basePath: Schema.String,
   available: Schema.Boolean,
   metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-})
+}).check(Schema.makeFilter((connector) => connector.basePath.trim().length > 0))
 
 export const InteractionModeSchema = Schema.Literals([
   "fully-automated",
@@ -150,11 +164,29 @@ export const CodingAgentContextSchema = Schema.Struct({
   createdAt: count,
   updatedAt: count,
 }).check(Schema.makeFilter((context) =>
+  context.sessionId.trim().length > 0 &&
+  context.taskDescription.trim().length > 0 &&
+  context.workingDirectory.trim().length > 0 &&
   context.updatedAt >= context.createdAt &&
   context.iterations.length <= context.maxIterations &&
   (!context.active || context.iterations.length < context.maxIterations) &&
-  context.iterations.every((iteration, index) => iteration.index === index) &&
-  context.allFeedback.every(({ iterationRef }) => iterationRef === undefined || iterationRef < context.iterations.length) &&
+  context.iterations.every((iteration, index) => {
+    const previous = context.iterations[index - 1]
+    return iteration.index === index &&
+      iteration.startedAt >= context.createdAt &&
+      (iteration.completedAt === undefined || iteration.completedAt <= context.updatedAt) &&
+      iteration.feedback.every((feedback) => feedback.timestamp <= context.updatedAt) &&
+      (previous === undefined ||
+        (iteration.startedAt >= previous.startedAt &&
+          (previous.completedAt === undefined || iteration.startedAt >= previous.completedAt)))
+  }) &&
+  context.allFeedback.every((feedback) =>
+    feedback.timestamp >= context.createdAt &&
+    feedback.timestamp <= context.updatedAt &&
+    (feedback.iterationRef === undefined ||
+      (feedback.iterationRef < context.iterations.length &&
+        feedback.timestamp >= context.iterations[feedback.iterationRef].startedAt))
+  ) &&
   new Set(context.allFeedback.map((feedback) => feedback.id)).size === context.allFeedback.length
 ))
 

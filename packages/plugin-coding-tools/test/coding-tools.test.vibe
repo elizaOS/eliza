@@ -2782,3 +2782,38 @@ it.effect('A ripgrep fallback search honours a path glob against the path relati
   })
   try tryPromise(() => removeDir(root))
 })
+
+it.effect('Coding agent context refuses blank identity, out-of-window iterations and feedback naming another iteration (spec/codingTools/index.md, "Story: Read and edit my authorized project files")', effect () => {
+  const base = appendCodingFeedback(
+    appendCodingIteration(
+      createCodingAgentContext({ sessionId: "s-coherent", taskDescription: "fix", workingDirectory: "/work", now: 100 }),
+      {
+        index: 0, startedAt: 100, completedAt: 110,
+        fileOperations: [{ type: "read", target: "/work/a.ts" }],
+        commandResults: [{ command: "ls", exitCode: 0, stdout: "", stderr: "", executedIn: "/work", success: true }],
+        errors: [{ category: "test", message: "boom", filePath: "/work/a.ts" }],
+        feedback: [{ id: "f0", timestamp: 105, text: "note", type: "comment", iterationRef: 0 }],
+        selfCorrected: true,
+      },
+      110,
+    ),
+    { id: "f1", timestamp: 120, text: "looks good", type: "approval", iterationRef: 0 },
+    120,
+  )
+  const isContext = Schema.is(CodingAgentContextSchema)
+  assert.equal(isContext(base), true)
+  assert.equal(isContext({ ...base, sessionId: " " }), false)
+  assert.equal(isContext({ ...base, taskDescription: " " }), false)
+  assert.equal(isContext({ ...base, workingDirectory: " " }), false)
+  assert.equal(isContext({ ...base, connector: { ...base.connector, basePath: " " } }), false)
+  assert.equal(isContext({ ...base, iterations: [{ ...base.iterations[0], startedAt: 99 }] }), false)
+  assert.equal(isContext({ ...base, iterations: [{ ...base.iterations[0], completedAt: 121 }] }), false)
+  assert.equal(isContext({ ...base, iterations: [{ ...base.iterations[0], fileOperations: [{ type: "read", target: " " }] }] }), false)
+  assert.equal(isContext({ ...base, iterations: [{ ...base.iterations[0], commandResults: [{ command: " ", exitCode: 0, stdout: "", stderr: "", executedIn: "/work", success: true }] }] }), false)
+  assert.equal(isContext({ ...base, iterations: [{ ...base.iterations[0], errors: [{ category: "test", message: " " }] }] }), false)
+  assert.equal(isContext({ ...base, iterations: [{ ...base.iterations[0], feedback: [{ id: "f9", timestamp: 105, text: "x", type: "comment", iterationRef: 1 }] }] }), false)
+  assert.equal(isContext({ ...base, iterations: [{ ...base.iterations[0], feedback: [{ id: "f9", timestamp: 99, text: "x", type: "comment" }] }] }), false)
+  assert.equal(isContext({ ...base, allFeedback: [{ id: "f9", timestamp: 121, text: "x", type: "comment" }] }), false)
+  assert.equal(isContext({ ...base, allFeedback: [{ id: " ", timestamp: 120, text: "x", type: "comment" }] }), false)
+  assert.throws(() => createCodingAgentContext({ sessionId: " ", taskDescription: "fix", workingDirectory: "/work", now: 100 }))
+})
