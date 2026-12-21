@@ -171,8 +171,12 @@ function defaultList(now: number): ReminderList {
 }
 
 export function withDefaultList(lists: readonly ReminderList[], now: number): ReminderList[] {
-  const all = lists.some((list) => list.id === defaultListId) ? [...lists] : [defaultList(now), ...lists]
-  return all.map((list, order) => ({ ...list, isDefault: list.id === defaultListId, order }))
+  const present = lists.some((list) => list.id === defaultListId)
+  const all = present ? [...lists] : [defaultList(now), ...lists]
+  const ordered = present
+    ? all.map((list, index) => ({ list, index })).sort((left, right) => left.list.order - right.list.order || left.index - right.index).map((entry) => entry.list)
+    : all
+  return ordered.map((list, order) => ({ ...list, isDefault: list.id === defaultListId, order }))
 }
 
 export function emptyReminders(now: number): RemindersSnapshot {
@@ -204,7 +208,7 @@ export interface NewList {
 export function createList(document: RemindersSnapshot, now: number, input: NewList): Changed<ReminderList> {
   const list: ReminderList = {
     id: input.id, name: capped(input.name.trim(), 80), color: input.color ?? "accent", icon: input.icon ?? "list",
-    isDefault: false, order: document.lists.length, createdAtMs: now, updatedAtMs: now,
+    isDefault: false, order: Math.max(0, ...document.lists.map((entry) => entry.order)) + 1, createdAtMs: now, updatedAtMs: now,
   }
   const lists = withDefaultList([...document.lists.filter((entry) => entry.id !== list.id), list], now)
   return { next: saved(document, now, { lists }), value: lists.find((entry) => entry.id === list.id) ?? list }

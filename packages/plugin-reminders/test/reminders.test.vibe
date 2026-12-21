@@ -9,7 +9,7 @@ import { importReminder, overdueReminders, reminderRecordsStore, ReminderRecords
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
-import { createItem, createList, emptyReminders } from "../src/document.vibe"
+import { createItem, createList, emptyReminders, withDefaultList } from "../src/document.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -775,5 +775,19 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
   try Effect.try(() => assert.deepStrictEqual(
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
+  ))
+})
+
+it.effect("Reminder lists keep the order they were saved in, and a new list goes last (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const base = emptyReminders(start)
+  const fallback = { id: "default", name: "Reminders", color: "accent", icon: "list", isDefault: true, order: 0, createdAtMs: start, updatedAtMs: start } as const
+  const work = { ...fallback, id: "list-work", name: "Work", isDefault: false, order: 2 }
+  const home = { ...fallback, id: "list-home", name: "Home", isDefault: false, order: 1 }
+  const kept = withDefaultList([work, fallback, home], start)
+  const sparse = { ...base, lists: [fallback, { ...work, order: 5 }] }
+  const made = createList(sparse, start, { id: "list-new", name: "New" })
+  try Effect.try(() => assert.deepStrictEqual(
+    [kept.map((list) => [list.name, list.order]), made.next?.lists.map((list) => [list.name, list.order])],
+    [[["Reminders", 0], ["Home", 1], ["Work", 2]], [["Reminders", 0], ["Work", 1], ["New", 2]]],
   ))
 })
