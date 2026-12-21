@@ -1,0 +1,21 @@
+// spec/computerUse/index.md, "A command is scoped to one session generation, surface and authorized operation"
+import { assert, it } from "@effect/vitest"
+import { validateFilePath } from "../src/security.vibe"
+
+it.effect("validateFilePath blocks a credential file named through its NTFS main stream", effect () => {
+  const blocked = [
+    "C:\\Users\\me\\.aws\\credentials::$DATA",
+    "C:\\Users\\me\\.netrc::$DATA",
+    "C:\\Users\\me\\.npmrc::$DATA",
+    "C:\\Users\\me\\.ssh\\authorized_keys::$DATA",
+    "C:\\Users\\me\\.ssh\\config::$DATA",
+    "C:\\Users\\me\\.kube\\config::$DATA",
+  ].map((path) => validateFilePath(path).allowed)
+  const allowed = [
+    "C:\\Users\\me\\projects\\notes.txt",
+    "C:\\Users\\me\\projects\\notes.txt::$DATA",
+    "/Users/me/projects/notes.txt",
+  ].map((path) => validateFilePath(path).allowed)
+  assert.deepStrictEqual(blocked, [false, false, false, false, false, false])
+  assert.deepStrictEqual(allowed, [true, true, true])
+})
