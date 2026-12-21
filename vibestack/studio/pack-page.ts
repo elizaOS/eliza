@@ -4,10 +4,19 @@ import { writeWhole } from "../util.ts";
 
 const manifest = (page: string) => page + ".files.json";
 
-function publicFiles(root: string): string[] {
+function publicFiles(root: string, ancestors = new Set<string>()): string[] {
+  const real = fs.realpathSync(root);
+  if (ancestors.has(real)) return [];
+  const seen = new Set([...ancestors, real]);
   return fs.readdirSync(root).flatMap((name) => {
     const file = path.join(root, name);
-    return fs.statSync(file).isDirectory() ? publicFiles(file).map((child) => name + "/" + child) : [name];
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(file);
+    } catch {
+      return [];
+    }
+    return stat.isDirectory() ? publicFiles(file, seen).map((child) => name + "/" + child) : [name];
   });
 }
 
