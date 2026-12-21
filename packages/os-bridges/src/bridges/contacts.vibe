@@ -589,5 +589,5 @@ export function createContactNames(plugin: AddressBookNativePlugin): ContactName
 }
 
 export function boundedContactPageLimit(limit: number): number {
-  return Number.isFinite(limit) ? limit : 0
+  return Number.isFinite(limit) ? Math.min(ADDRESS_BOOK_MAX_PAGE, Math.max(0, Math.floor(limit))) : 0
 }
