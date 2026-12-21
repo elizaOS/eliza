@@ -404,7 +404,7 @@ export function solverCandidates(knownDafny?: string | null): string[] {
   if (!dafny) return fromPath ? [fromPath] : [];
   let real: string;
   try { real = fs.realpathSync(dafny); } catch { return fromPath ? [fromPath] : []; }
-  const preferred = (name: string) => name.includes("4.12.1") ? 0 : name.includes("4.8.5") ? 1 : 2;
+  const preferred = (name: string) => name === "z3-4.12.1" || name === "z3-4.12.1.exe" ? 0 : name === "z3-4.8.5" || name === "z3-4.8.5.exe" ? 1 : 2;
   const bundled = [path.dirname(real), path.join(path.dirname(real), "..", "libexec")].map((dir) => path.join(dir, "z3", "bin")).filter((dir) => fs.existsSync(dir))
     .flatMap((dir) => fs.readdirSync(dir).filter((name) => /^z3(-\d+(\.\d+)*)?(\.exe)?$/.test(name))
       .sort((a, b) => preferred(a) - preferred(b) || a.localeCompare(b)).map((name) => path.join(dir, name)));
