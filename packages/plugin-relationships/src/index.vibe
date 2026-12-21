@@ -126,6 +126,9 @@ export function makeMemoryGraphStore(start: RelationshipGraph = initial): GraphS
       return snapshotFromGraph(state)
     },
     effect mutate(event: Event) {
+      if (event.type === "mergeGraphEntities" && !graphStoreMergeAllowed(event.tenant, event.targetId, event.sourceIds)) {
+        throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
+      }
       const next = apply(state, event) catch effect () => {
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
       }
@@ -182,6 +185,9 @@ export function makeDatabaseGraphStore(adapter: GraphCacheAdapter, cacheKey = GR
       return snapshotFromGraph(try load)
     },
     mutate: (event) => lock.withPermits(1)(effect {
+      if (event.type === "mergeGraphEntities" && !graphStoreMergeAllowed(event.tenant, event.targetId, event.sourceIds)) {
+        throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })
+      }
       const current = try load
       const next = apply(current, event) catch effect () => {
         throw new RelationshipStoreFailure({ reason: `Graph mutation refused: ${event.type}` })

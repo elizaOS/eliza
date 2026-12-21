@@ -1,6 +1,6 @@
 // spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
 import { assert, it } from "@effect/vitest"
-import { graphStoreMergeId, graphStoreMergeText, graphStoreMergeAllowed } from "../src/index.vibe"
+import { graphStoreMergeId, graphStoreMergeText, graphStoreMergeAllowed, makeDatabaseGraphStore, makeMemoryGraphStore, type GraphCacheAdapter } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(graphStoreMergeText("\u200b"), undefined)
@@ -46,4 +46,52 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphStoreMergeText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(graphStoreMergeText("\u180B"), undefined)
   assert.strictEqual(graphStoreMergeText("\u034F"), undefined)
+})
+
+it.effect("both graph stores refuse blank merge and mergeGraphEntities mutate without changing state", effect () => {
+  const memory = makeMemoryGraphStore()
+  try memory.mutate({ type: "addEntity", space: "owner", entityId: "ada", entityName: "Ada" })
+  try memory.mutate({ type: "addEntity", space: "owner", entityId: "ada-dup", entityName: "Ada Dup" })
+  try memory.mutate({ type: "addRelationship", edge: { edgeSpace: "owner", fromId: "ada-dup", toId: "ada", relation: "alias" } })
+  const memoryBefore = try memory.snapshot("owner")
+  const memoryBlankTenant = try memory.merge("\u200b", memoryBefore.revision, "ada", ["ada-dup"], [])
+  const memoryContaminatedSource = try memory.merge("owner", memoryBefore.revision, "ada", ["\u200bada-dup\u200b"], [])
+  const memoryMutateError = try Effect.flip(memory.mutate({ type: "mergeGraphEntities", tenant: "\u200b", targetId: "ada", sourceIds: ["ada-dup"] }))
+  const memoryMutateTargetError = try Effect.flip(memory.mutate({ type: "mergeGraphEntities", tenant: "owner", targetId: "ada\u200b", sourceIds: ["ada-dup"] }))
+  const memoryAfter = try memory.snapshot("owner")
+
+  const backing = new Map<string, unknown>()
+  const adapter: GraphCacheAdapter = {
+    getCaches: <T,>(keys: string[]) =>
+      Promise.resolve(new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))),
+    setCaches: <T,>(entries: Array<{ key: string; value: T }>) => {
+      entries.forEach(({ key, value }) => backing.set(key, value))
+      return Promise.resolve(true)
+    },
+  }
+  const database = makeDatabaseGraphStore(adapter, "test:blank-store-merge")
+  try database.mutate({ type: "addEntity", space: "owner", entityId: "ada", entityName: "Ada" })
+  try database.mutate({ type: "addEntity", space: "owner", entityId: "ada-dup", entityName: "Ada Dup" })
+  try database.mutate({ type: "addRelationship", edge: { edgeSpace: "owner", fromId: "ada-dup", toId: "ada", relation: "alias" } })
+  const databaseBefore = try database.snapshot("owner")
+  const databaseBlankTenant = try database.merge("\u200b", databaseBefore.revision, "ada", ["ada-dup"], [])
+  const databaseContaminatedSource = try database.merge("owner", databaseBefore.revision, "ada", ["\u200bada-dup\u200b"], [])
+  const databaseMutateError = try Effect.flip(database.mutate({ type: "mergeGraphEntities", tenant: "owner", targetId: "ada", sourceIds: ["\u200b"] }))
+  const databaseAfter = try database.snapshot("owner")
+
+  try Effect.try(() => {
+    assert.isFalse(memoryBlankTenant)
+    assert.isFalse(memoryContaminatedSource)
+    assert.strictEqual(memoryMutateError._tag, "RelationshipStoreFailure")
+    assert.strictEqual(memoryMutateTargetError._tag, "RelationshipStoreFailure")
+    assert.strictEqual(memoryAfter.revision, memoryBefore.revision)
+    assert.deepStrictEqual(memoryAfter.entities, memoryBefore.entities)
+    assert.deepStrictEqual(memoryAfter.edges, memoryBefore.edges)
+    assert.isFalse(databaseBlankTenant)
+    assert.isFalse(databaseContaminatedSource)
+    assert.strictEqual(databaseMutateError._tag, "RelationshipStoreFailure")
+    assert.strictEqual(databaseAfter.revision, databaseBefore.revision)
+    assert.deepStrictEqual(databaseAfter.entities, databaseBefore.entities)
+    assert.deepStrictEqual(databaseAfter.edges, databaseBefore.edges)
+  })
 })
