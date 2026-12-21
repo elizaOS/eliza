@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedVoiceGapWait } from "../src/voice/session.vibe"
+
+it("NaN voice clock falls back to no gap wait", () => {
+  assert.strictEqual(boundedVoiceGapWait(1000, 300, Number.NaN), 0)
+  assert.strictEqual(boundedVoiceGapWait(Number.NaN, 300, 1000), 0)
+  assert.strictEqual(boundedVoiceGapWait(1000, Number.POSITIVE_INFINITY, 1000), 0)
+  assert.strictEqual(boundedVoiceGapWait(1000, 300, 1100), 200)
+  assert.strictEqual(boundedVoiceGapWait(1000, 300, 2000), 0)
+})
