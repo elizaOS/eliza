@@ -1,12 +1,9 @@
 import { assert, it } from "@effect/vitest"
-import { ascending, boundedClockDay } from "../src/clock.vibe"
+import { ascending } from "../src/clock.vibe"
 
-it("NaN clock repeat day falls back to zero", () => {
-  assert.strictEqual(boundedClockDay(Number.NaN), 0)
-  assert.strictEqual(boundedClockDay(Number.POSITIVE_INFINITY), 0)
-  assert.strictEqual(boundedClockDay(undefined), 0)
-  assert.strictEqual(boundedClockDay(3), 3)
+it("malformed clock repeat days are dropped, never invented (days are 1-7, Sunday first)", () => {
   assert.deepStrictEqual(ascending([3, Number.NaN, 1]), [1, 3])
   assert.deepStrictEqual(ascending([Number.NaN]), [])
   assert.deepStrictEqual(ascending([0, 8, 2]), [2])
+  assert.deepStrictEqual(ascending([Number.POSITIVE_INFINITY, 7, 2.5, 999]), [7])
 })

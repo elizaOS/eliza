@@ -152,6 +152,3 @@ export function buildClockHandoffRequest(form: ClockHandoffForm, timeZone: strin
   }
 }
 
-export function boundedClockDay(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0
-}
