@@ -7,6 +7,7 @@ describe("decodeFilesFilter zero-width text", () => {
     const entry = { path: "report/notes.txt", name: "report.txt", directory: false, mimeType: "text/plain", size: 1, modified: 1 }
     try Effect.try(() => {
       assert.strictEqual(filter.text, "report")
+      assert.strictEqual((try decodeFilesFilter({ text: "report\t2024" })).text, "report\t2024")
       assert.isTrue(filterMatches(filter, entry))
     })
   })
