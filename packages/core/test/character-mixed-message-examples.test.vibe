@@ -19,4 +19,10 @@ it('normalizes a character whose message examples mix grouped and bare conversat
     messageExamples: [bare, grouped] as never,
   })
   assert.deepStrictEqual(bareFirst.messageExamples, [{ examples: bare }, grouped])
+
+  const withMalformed = normalizeCharacterInput({
+    name: "Mixed",
+    messageExamples: [grouped, null, "hi", { examples: "nope" }, bare] as never,
+  })
+  assert.deepStrictEqual(withMalformed.messageExamples, [grouped, { examples: bare }])
 })
