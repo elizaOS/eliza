@@ -134,5 +134,5 @@ export const mapsScreenRunning: Layer.Layer<Screen.Machine | Credits.Machine, ne
 
 export function boundedMapsTimerWaitMs(at: number | undefined, now: number | undefined): number {
   if (typeof at !== "number" || Number.isNaN(at) || typeof now !== "number" || !Number.isFinite(now)) return 0
-  return at === Number.POSITIVE_INFINITY ? 2_147_483_647 : Math.max(0, at - now)
+  return Math.min(2_147_483_647, Math.max(0, at - now))
 }

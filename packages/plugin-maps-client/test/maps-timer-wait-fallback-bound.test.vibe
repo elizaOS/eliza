@@ -9,4 +9,5 @@ it("NaN timer target falls back to no wait", () => {
   assert.strictEqual(boundedMapsTimerWaitMs(1000, 2000), 0)
   assert.strictEqual(boundedMapsTimerWaitMs(Number.POSITIVE_INFINITY, 1000), 2_147_483_647)
   assert.strictEqual(boundedMapsTimerWaitMs(Number.NEGATIVE_INFINITY, 1000), 0)
+  assert.strictEqual(boundedMapsTimerWaitMs(1000 + 3_000_000_000, 1000), 2_147_483_647)
 })
