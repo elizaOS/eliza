@@ -66,9 +66,13 @@ class SeededRng {
   }
 }
 
-function wireValue(value: unknown): unknown {
+export function wireValue(value: unknown): unknown {
   if (typeof value === "bigint") return value.toString();
   if (value === null || typeof value !== "object") return value;
+  // Date/RegExp have no own enumerable entries, so the object branch below
+  // would wire every instant and every pattern to {}.
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString();
+  if (value instanceof RegExp) return `/${value.source}/${value.flags}`;
   if (value instanceof Set) return [...value].map(wireValue);
   if (value instanceof Map) {
     const out: Record<string, unknown> = {};
