@@ -12,18 +12,39 @@ interface SessionContext {
   entry?: SessionEntry
 }
 
-export function extractSessionContext(memory: Memory): SessionContext | null {
-  const directSessionId = memory.sessionId || undefined
-  const directSessionKey = memory.sessionKey || undefined
+function readOwnData(obj: unknown, key: string): unknown {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return undefined
+  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  return desc && Object.hasOwn(desc, "value") ? desc.value : undefined
+}
 
-  const metadata = memory.metadata as
+function readOwnString(obj: unknown, key: string): string | undefined {
+  const val = readOwnData(obj, key)
+  return typeof val === "string" && val.length > 0 ? val : undefined
+}
+
+function readOwnObject(obj: unknown, key: string): Record<string, unknown> | undefined {
+  const val = readOwnData(obj, key)
+  return val && typeof val === "object" && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : undefined
+}
+
+export function extractSessionContext(memory: Memory): SessionContext | null {
+  if (!memory || typeof memory !== "object" || Array.isArray(memory)) {
+    return null
+  }
+  const directSessionId = readOwnString(memory, "sessionId")
+  const directSessionKey = readOwnString(memory, "sessionKey")
+
+  const metadata = readOwnObject(memory, "metadata") as
     | (MemoryMetadata & Record<string, unknown>)
     | undefined
-  const metaSessionId = metadata?.sessionId as string | undefined
-  const metaSessionKey = metadata?.sessionKey as string | undefined
-  const metaSession = metadata?.session as SessionEntry | undefined
+  const metaSessionId = readOwnString(metadata, "sessionId")
+  const metaSessionKey = readOwnString(metadata, "sessionKey")
+  const metaSession = readOwnObject(metadata, "session") as SessionEntry | undefined
 
-  const sessionId = directSessionId ?? metaSessionId ?? metaSession?.sessionId
+  const sessionId = directSessionId ?? metaSessionId ?? readOwnString(metaSession, "sessionId")
   const sessionKey = directSessionKey ?? metaSessionKey
 
   if (!sessionId && !sessionKey) {
@@ -59,29 +80,35 @@ function describeSession(context: SessionContext): ProviderResult {
   }
 
   if (entry) {
-    if (entry.label) {
-      lines.push(`Label: ${entry.label}`)
+    const label = readOwnString(entry, "label")
+    if (label) {
+      lines.push(`Label: ${label}`)
     }
-    if (entry.chatType) {
-      lines.push(`Chat Type: ${entry.chatType}`)
+    const chatType = readOwnString(entry, "chatType")
+    if (chatType) {
+      lines.push(`Chat Type: ${chatType}`)
     }
-    if (entry.channel) {
-      lines.push(`Channel: ${entry.channel}`)
+    const channel = readOwnString(entry, "channel")
+    if (channel) {
+      lines.push(`Channel: ${channel}`)
     }
-    if (entry.modelOverride) {
-      lines.push(`Model Override: ${entry.modelOverride}`)
+    const modelOverride = readOwnString(entry, "modelOverride")
+    if (modelOverride) {
+      lines.push(`Model Override: ${modelOverride}`)
     }
-    if (entry.thinkingLevel) {
-      lines.push(`Thinking Level: ${entry.thinkingLevel}`)
+    const thinkingLevel = readOwnString(entry, "thinkingLevel")
+    if (thinkingLevel) {
+      lines.push(`Thinking Level: ${thinkingLevel}`)
     }
-    if (entry.sendPolicy === "deny") {
+    if (readOwnData(entry, "sendPolicy") === "deny") {
       lines.push(
         "",
         "⚠️ SEND POLICY: DENY - Do not send messages externally.",
       )
     }
-    if (entry.totalTokens) {
-      lines.push(`Total Tokens Used: ${entry.totalTokens}`)
+    const totalTokens = readOwnData(entry, "totalTokens")
+    if (typeof totalTokens === "number" && Number.isFinite(totalTokens) && totalTokens > 0) {
+      lines.push(`Total Tokens Used: ${totalTokens}`)
     }
   }
 
@@ -109,25 +136,43 @@ export function createSessionProvider(): Provider {
 }
 
 function describeSessionSkills(context: SessionContext): ProviderResult {
-  const snapshot = context.entry?.skillsSnapshot
-  if (!snapshot?.skills.length) {
+  const snapshot = readOwnObject(context.entry, "skillsSnapshot")
+  const rawSkills = readOwnData(snapshot, "skills")
+  if (!Array.isArray(rawSkills) || rawSkills.length === 0) {
     return {
       text: "",
       data: { hasSkills: false, skills: [] },
     }
   }
 
-  const skillNames = snapshot.skills.map((s) => s.name)
+  const validSkills: unknown[] = []
+  const skillNames: string[] = []
+  for (let i = 0; i < rawSkills.length; i++) {
+    if (!Object.hasOwn(rawSkills, i)) continue
+    const skill = rawSkills[i]
+    const name = readOwnString(skill, "name")
+    if (!name) continue
+    validSkills.push(skill)
+    skillNames.push(name)
+  }
+  if (skillNames.length === 0) {
+    return {
+      text: "",
+      data: { hasSkills: false, skills: [] },
+    }
+  }
+  const rawPrompt = readOwnData(snapshot, "prompt")
+  const prompt = typeof rawPrompt === "string" ? rawPrompt : ""
   return {
-    text: [`Active Skills: ${skillNames.join(", ")}`, "", snapshot.prompt].join("\n"),
+    text: [`Active Skills: ${skillNames.join(", ")}`, "", prompt].join("\n"),
     values: {
       skillCount: skillNames.length,
       skillNames,
     },
     data: {
       hasSkills: true,
-      skills: snapshot.skills,
-      prompt: snapshot.prompt,
+      skills: validSkills,
+      prompt,
     },
   }
 }
@@ -140,7 +185,7 @@ export function createSessionSkillsProvider(): Provider {
 }
 
 function describeSendPolicy(context: SessionContext | null): ProviderResult {
-  if (context?.entry?.sendPolicy === "deny") {
+  if (readOwnData(context?.entry, "sendPolicy") === "deny") {
     return {
       text: [
         "🚫 SEND POLICY: DENY",
