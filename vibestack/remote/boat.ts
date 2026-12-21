@@ -158,8 +158,26 @@ export async function whileUnreachable<T>(work: () => Promise<T>, limitMs = UNRE
 export function jsonValues(stdout: string): unknown[] {
   const trimmed = stdout.trim();
   if (!trimmed) return [];
-  try { return [JSON.parse(trimmed)]; } catch { /* JSON lines */ }
-  return trimmed.split("\n").flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+  try { return [JSON.parse(trimmed)]; } catch { /* JSON lines, or values beside other output */ }
+  const lines = trimmed.split("\n").flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+  if (lines.length) return lines;
+  const values: unknown[] = [];
+  for (let at = 0; at < trimmed.length; at++) {
+    if (trimmed[at] !== "{" && trimmed[at] !== "[") continue;
+    let depth = 0, quoted = false, escaped = false;
+    for (let end = at; end < trimmed.length; end++) {
+      const ch = trimmed[end]!;
+      if (quoted) { if (escaped) escaped = false; else if (ch === "\\") escaped = true; else if (ch === '"') quoted = false; continue; }
+      if (ch === '"') quoted = true;
+      else if (ch === "{" || ch === "[") depth++;
+      else if (ch === "}" || ch === "]") {
+        if (--depth !== 0) continue;
+        try { values.push(JSON.parse(trimmed.slice(at, end + 1))); at = end; } catch { /* not a value: keep scanning */ }
+        break;
+      }
+    }
+  }
+  return values;
 }
 
 /** The first value under `key` anywhere in `value`, depth first. */
