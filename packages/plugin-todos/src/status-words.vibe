@@ -1,0 +1,33 @@
+// spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"
+import type { TodoListFilter } from "../gen/todos.effect.vibe"
+
+export const todoStatusFilterNames = ["pending", "in_progress", "completed", "cancelled"] as const
+export type TodoStatusFilterName = typeof todoStatusFilterNames[number]
+
+const namedFilters: Readonly<Record<string, TodoListFilter>> = {
+  pending: { tag: "SelectedTodoStatus", wantedStatus: "TodoPending" },
+  todopending: { tag: "SelectedTodoStatus", wantedStatus: "TodoPending" },
+  in_progress: { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" },
+  "in-progress": { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" },
+  "in progress": { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" },
+  todoinprogress: { tag: "SelectedTodoStatus", wantedStatus: "TodoInProgress" },
+  completed: { tag: "SelectedTodoStatus", wantedStatus: "TodoCompleted" },
+  done: { tag: "SelectedTodoStatus", wantedStatus: "TodoCompleted" },
+  todocompleted: { tag: "SelectedTodoStatus", wantedStatus: "TodoCompleted" },
+  cancelled: { tag: "SelectedTodoStatus", wantedStatus: "TodoCancelled" },
+  canceled: { tag: "SelectedTodoStatus", wantedStatus: "TodoCancelled" },
+  todocancelled: { tag: "SelectedTodoStatus", wantedStatus: "TodoCancelled" },
+  all: { tag: "EveryTodo" },
+  every: { tag: "EveryTodo" },
+  everytodo: { tag: "EveryTodo" },
+}
+
+const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+
+export function readTodoStatusFilter(value: unknown): TodoListFilter | undefined {
+  if (typeof value !== "string") return undefined
+  if (invisible.test(value)) return undefined
+  const word = value.trim().toLowerCase()
+  if (word === "") return { tag: "EveryTodo" }
+  return Object.hasOwn(namedFilters, word) ? namedFilters[word] : undefined
+}
