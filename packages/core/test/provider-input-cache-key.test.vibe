@@ -1,0 +1,43 @@
+// spec/core/stateComposition.md, "The cache key is reused exactly when the composed context is unchanged"; spec/core/providers/index.md, "Share exactly equivalent provider requests"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid, type Memory } from "../src/index.vibe"
+
+it('A provider result is not reused when only the message attachments change (spec/core/stateComposition.md, "The cache key is reused exactly when the composed context is unchanged")', async () => {
+  const runtime = new AgentRuntime({ character: { name: "Cache Key", bio: ["local"] } })
+  let calls = 0
+  try {
+    runtime.registerProvider({
+      name: "ATTACHMENT_COUNT",
+      description: "Reports how many attachments the message carries",
+      get: async (_runtime, message) => {
+        calls += 1
+        return { text: `attachments:${message.content.attachments?.length ?? 0}` }
+      },
+    })
+    const base: Memory = {
+      id: stringToUuid("provider-input-cache-key-message"),
+      entityId: stringToUuid("provider-input-cache-key-entity"),
+      agentId: runtime.agentId,
+      roomId: stringToUuid("provider-input-cache-key-room"),
+      createdAt: 1_700_000_000_000,
+      content: {
+        text: "same text",
+        source: "chat",
+        attachments: [{ id: "file-1", url: "https://example.com/file-1" }],
+      },
+    }
+    const first = await runtime.composeState(base, ["ATTACHMENT_COUNT"], true, false, [])
+    const unchanged = await runtime.composeState(base, ["ATTACHMENT_COUNT"], true, false, [])
+    const withoutAttachment: Memory = {
+      ...base,
+      content: { text: "same text", source: "chat", attachments: [] },
+    }
+    const changed = await runtime.composeState(withoutAttachment, ["ATTACHMENT_COUNT"], true, false, [])
+    assert.deepStrictEqual(
+      [first.text, unchanged.text, changed.text, calls],
+      ["attachments:1", "attachments:1", "attachments:0", 2],
+    )
+  } finally {
+    await runtime.stop()
+  }
+})
