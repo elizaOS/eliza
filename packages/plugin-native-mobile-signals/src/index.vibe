@@ -142,8 +142,13 @@ export effect function startMobileMonitor(
   options?: MobileSignalsStartOptions,
 ) {
   const monitor = try Machine
+  const before = try monitor.get()
+  if (before.running) {
+    throw new MobileMonitorRefused({ reason: "Cannot start mobile signals monitor." })
+  }
   const started = try nativeReply("MobileSignals", "startMonitoring", StartMonitoringSchema, () => port.startMonitoring(options))
   const next = monitor.send({ type: "startMonitoring", supported: started.supported && started.enabled }) catch effect () => {
+    nativeCall("MobileSignals", "stopMonitoring", () => port.stopMonitoring()) catch () => undefined
     throw new MobileMonitorRefused({ reason: "Cannot start mobile signals monitor." })
   }
   return { state: next, started }
@@ -151,10 +156,14 @@ export effect function startMobileMonitor(
 
 export effect function stopMobileMonitor(port: MobileSignalsPlugin = MobileSignals) {
   const monitor = try Machine
-  const next = monitor.send({ type: "stopMonitoring" }) catch effect () => {
+  const before = try monitor.get()
+  if (!before.running) {
     throw new MobileMonitorRefused({ reason: "Mobile signals monitor is not running." })
   }
   const stopped = try nativeReply("MobileSignals", "stopMonitoring", StopMonitoringSchema, () => port.stopMonitoring())
+  const next = monitor.send({ type: "stopMonitoring" }) catch effect () => {
+    throw new MobileMonitorRefused({ reason: "Mobile signals monitor is not running." })
+  }
   return { state: next, stopped: stopped.stopped }
 }
 
