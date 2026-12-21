@@ -1,7 +1,11 @@
 // spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"; spec/core/packageExports.md, "An admitted pack serves exactly the declared leaves, each free of host-only code"
 import { thrown } from "../edge.vibe"
 import { ElizaError } from "../errors.vibe"
-import { asObjectRecord } from "../utils/type-guards.vibe"
+import { isPlainObject } from "../utils/type-guards.vibe"
+
+function asPlainRecord(value: unknown): Record<string, unknown> | undefined {
+  return isPlainObject(value) ? (value as Record<string, unknown>) : undefined
+}
 
 export interface EffectResourceRef {
   kind: string
@@ -198,7 +202,7 @@ effect function normalizeResourceRef(
   field: string,
   context: Record<string, unknown>,
 ): EffectResourceRef!ElizaError {
-  const raw = asObjectRecord(value)
+  const raw = asPlainRecord(value)
   if (!raw) {
     throw invalid(`Effect receipt field '${field}' must be a resource reference.`, { ...context, field })
   }
@@ -238,7 +242,7 @@ export effect function normalizeUserFacingEffectReceiptIds(
 export const normalizeUserFacingEffectReceiptIdsOrThrow = thrown(normalizeUserFacingEffectReceiptIds)
 
 export effect function normalizeEffectReceipt(value: unknown): EffectReceipt!ElizaError {
-  const raw = asObjectRecord(value)
+  const raw = asPlainRecord(value)
   if (!raw) {
     throw invalid("Effect receipt must be an object.", {})
   }
@@ -252,7 +256,7 @@ export effect function normalizeEffectReceipt(value: unknown): EffectReceipt!Eli
   const artifacts = Object.freeze(
     try mapChecked(raw.artifacts, (artifact, index) => normalizeResourceRef(artifact, `artifacts[${index}]`, context)),
   )
-  const idempotencyRaw = asObjectRecord(raw.idempotency)
+  const idempotencyRaw = asPlainRecord(raw.idempotency)
   if (!idempotencyRaw) {
     throw invalid("Effect receipt field 'idempotency' must be an object.", context)
   }
@@ -288,7 +292,7 @@ export effect function normalizeEffectReceipt(value: unknown): EffectReceipt!Eli
 
   switch (outcome) {
     case "applied": {
-      const commitRaw = asObjectRecord(raw.commit)
+      const commitRaw = asPlainRecord(raw.commit)
       if (!commitRaw) {
         throw invalid("Applied effect receipts require commit proof.", context)
       }
@@ -298,13 +302,17 @@ export effect function normalizeEffectReceipt(value: unknown): EffectReceipt!Eli
       ) {
         throw invalid("Applied effect receipt has an invalid commit kind.", { ...context, commitKind: commitRaw.kind })
       }
+      const committedAt = try isoTimestamp(commitRaw.committedAt, "commit.committedAt", context)
+      if (Date.parse(committedAt) > Date.parse(observedAt)) {
+        throw invalid("Applied effect receipt commit.committedAt cannot be after observedAt.", context)
+      }
       return Object.freeze({
         ...base,
         outcome: "applied",
         commit: Object.freeze({
           kind: commitRaw.kind,
           id: try nonEmptyString(commitRaw.id, "commit.id", context),
-          committedAt: try isoTimestamp(commitRaw.committedAt, "commit.committedAt", context),
+          committedAt,
         }),
       })
     }
@@ -317,7 +325,7 @@ export effect function normalizeEffectReceipt(value: unknown): EffectReceipt!Eli
         reason: try nonEmptyString(raw.reason, "reason", context),
       })
     case "failed": {
-      const failureRaw = asObjectRecord(raw.failure)
+      const failureRaw = asPlainRecord(raw.failure)
       if (!failureRaw) {
         throw invalid("Failed effect receipts require failure details.", context)
       }
@@ -341,7 +349,7 @@ export effect function normalizeEffectReceipt(value: unknown): EffectReceipt!Eli
       })
     }
     case "rolled_back": {
-      const rollbackRaw = asObjectRecord(raw.rollback)
+      const rollbackRaw = asPlainRecord(raw.rollback)
       if (!rollbackRaw) {
         throw invalid("Rolled-back effect receipts require rollback proof.", context)
       }
@@ -353,13 +361,20 @@ export effect function normalizeEffectReceipt(value: unknown): EffectReceipt!Eli
       if (revertedReceiptIds.length === 0) {
         throw invalid("Rolled-back effect receipts must identify at least one reverted receipt.", context)
       }
+      if (revertedReceiptIds.includes(receiptId)) {
+        throw invalid("Rolled-back effect receipt cannot revert itself.", context)
+      }
+      const rolledBackAt = try isoTimestamp(rollbackRaw.rolledBackAt, "rollback.rolledBackAt", context)
+      if (Date.parse(rolledBackAt) > Date.parse(observedAt)) {
+        throw invalid("Rolled-back effect receipt rollback.rolledBackAt cannot be after observedAt.", context)
+      }
       return Object.freeze({
         ...base,
         outcome: "rolled_back",
         rollback: Object.freeze({
           receiptId: try nonEmptyString(rollbackRaw.receiptId, "rollback.receiptId", context),
           revertedReceiptIds,
-          rolledBackAt: try isoTimestamp(rollbackRaw.rolledBackAt, "rollback.rolledBackAt", context),
+          rolledBackAt,
         }),
       })
     }
@@ -396,7 +411,9 @@ export function tagsMayProduceEffects(
   tags: readonly string[] | undefined,
 ): boolean {
   return (
-    tags?.some((tag) => MUTATING_EFFECT_CAPABILITY_TAGS.has(tag.trim().toLowerCase())) === true
+    tags?.some(
+      (tag) => typeof tag === "string" && MUTATING_EFFECT_CAPABILITY_TAGS.has(tag.trim().toLowerCase()),
+    ) === true
   )
 }
 
@@ -406,7 +423,7 @@ export function tagsPermitAutomaticRetry(
   return (
     !tagsMayProduceEffects(tags)
     || tags?.some(
-      (tag) => tag.trim().toLowerCase() === IDEMPOTENT_EFFECT_ACTION_TAG,
+      (tag) => typeof tag === "string" && tag.trim().toLowerCase() === IDEMPOTENT_EFFECT_ACTION_TAG,
     ) === true
   )
 }
@@ -416,7 +433,7 @@ export function tagsRequireEffectReceipts(
 ): boolean {
   return (
     tags?.some(
-      (tag) => tag.trim().toLowerCase() === EFFECT_RECEIPT_REQUIRED_ACTION_TAG,
+      (tag) => typeof tag === "string" && tag.trim().toLowerCase() === EFFECT_RECEIPT_REQUIRED_ACTION_TAG,
     ) === true
   )
 }

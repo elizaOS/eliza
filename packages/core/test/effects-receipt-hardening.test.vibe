@@ -1,0 +1,121 @@
+// spec/core/index.md, "Promise entry points translate asynchronous results without losing failures"
+import { assert, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  normalizeEffectReceiptOrThrow,
+  tagsMayProduceEffects,
+  tagsPermitAutomaticRetry,
+  tagsRequireEffectReceipts,
+} from "../src/types/effects.vibe"
+
+function baseReceipt(overrides: Record<string, unknown> = {}) {
+  return {
+    receiptId: "rcpt-1",
+    operation: "calendar.create",
+    resource: { kind: "event", id: "evt-1" },
+    artifacts: [],
+    idempotency: { key: "idem-1", replayed: false },
+    observedAt: "2026-12-21T01:00:00.000Z",
+    ...overrides,
+  }
+}
+
+function expectInvalidReceipt(fn: () => unknown, label: string): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (err) {
+    caught = err
+  }
+  assert.instanceOf(caught, ElizaError, `${label}: expected ElizaError`)
+  assert.strictEqual(
+    (caught as ElizaError).code,
+    "INVALID_EFFECT_RECEIPT",
+    `${label}: expected INVALID_EFFECT_RECEIPT`,
+  )
+}
+
+it("rejects self-reverting rolled_back receipts whose revertedReceiptIds includes receiptId", () => {
+  expectInvalidReceipt(
+    () =>
+      normalizeEffectReceiptOrThrow(
+        baseReceipt({
+          receiptId: "rcpt-rb-1",
+          outcome: "rolled_back",
+          rollback: {
+            receiptId: "rb-proof-1",
+            revertedReceiptIds: ["rcpt-rb-1"],
+            rolledBackAt: "2026-12-21T00:59:00.000Z",
+          },
+        }),
+      ),
+    "self-reverting rollback receipt",
+  )
+})
+
+it("rejects applied and rolled_back receipts whose commit or rollback timestamp is after observedAt", () => {
+  expectInvalidReceipt(
+    () =>
+      normalizeEffectReceiptOrThrow(
+        baseReceipt({
+          outcome: "applied",
+          commit: {
+            kind: "durable",
+            id: "commit-1",
+            committedAt: "2026-12-21T02:00:00.000Z",
+          },
+        }),
+      ),
+    "committedAt after observedAt",
+  )
+
+  expectInvalidReceipt(
+    () =>
+      normalizeEffectReceiptOrThrow(
+        baseReceipt({
+          receiptId: "rcpt-rb-2",
+          outcome: "rolled_back",
+          rollback: {
+            receiptId: "rb-proof-2",
+            revertedReceiptIds: ["rcpt-orig-1"],
+            rolledBackAt: "2026-12-21T02:00:00.000Z",
+          },
+        }),
+      ),
+    "rolledBackAt after observedAt",
+  )
+})
+
+it("handles non-string entries in capability tags without throwing TypeError", () => {
+  const dirtyTags = [null, 42, {}, "capability:write"] as unknown as readonly string[]
+  assert.isTrue(tagsMayProduceEffects(dirtyTags))
+  assert.isFalse(tagsPermitAutomaticRetry(dirtyTags))
+  assert.isFalse(tagsRequireEffectReceipts([null, 42] as unknown as readonly string[]))
+  assert.isTrue(
+    tagsRequireEffectReceipts([null, "effect:receipt-required"] as unknown as readonly string[]),
+  )
+})
+
+it("rejects prototype-inherited objects and non-plain built-in objects in normalizeEffectReceiptOrThrow", () => {
+  const valid = baseReceipt({ outcome: "preview" })
+  const inherited = Object.create(valid)
+  expectInvalidReceipt(
+    () => normalizeEffectReceiptOrThrow(inherited),
+    "prototype-inherited receipt",
+  )
+
+  const mapReceipt = Object.assign(new Map(), valid)
+  expectInvalidReceipt(
+    () => normalizeEffectReceiptOrThrow(mapReceipt),
+    "Map-backed receipt",
+  )
+
+  const mapResource = baseReceipt({
+    outcome: "preview",
+    resource: Object.assign(new Map(), { kind: "event", id: "evt-1" }),
+  })
+  expectInvalidReceipt(
+    () => normalizeEffectReceiptOrThrow(mapResource),
+    "Map-backed resource ref",
+  )
+})
