@@ -84,11 +84,12 @@ export function embeddingSettingLookupKey(key: string): string | undefined {
 }
 
 export function embeddingSettingLookupDefault(value: string | undefined): string | undefined {
-  return embeddingSettingLookupText(value)
+  const cleaned = embeddingSettingLookupText(value)
+  return cleaned !== undefined && embeddingSettingLookupId(cleaned) === cleaned ? cleaned : undefined
 }
 
 export function embeddingSettingLookupValue(value: string | undefined, defaultValue?: string): string | undefined {
-  return embeddingSettingLookupText(value) ?? embeddingSettingLookupText(defaultValue)
+  return embeddingSettingLookupDefault(value) ?? embeddingSettingLookupDefault(defaultValue)
 }
 
 const VALID_DIMENSIONS: readonly number[] = Object.values(VECTOR_DIMS)
