@@ -259,7 +259,8 @@ export function parseProviderResetAt(value: unknown): string | undefined {
     const offsetMinutes = Number(match[9])
     if (offsetHours > 23 || offsetMinutes > 59) return undefined
   }
-  const calendar = new Date(Date.UTC(year, month - 1, day))
+  const calendar = new Date(0)
+  calendar.setUTCFullYear(year, month - 1, day)
   if (
     calendar.getUTCFullYear() !== year
     || calendar.getUTCMonth() !== month - 1
