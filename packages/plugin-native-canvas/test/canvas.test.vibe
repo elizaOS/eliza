@@ -89,9 +89,10 @@ function createFakeCanvas(initialLayers: readonly string[]) {
     setTouchEnabled: async () => {},
     navigate: async () => {},
     eval: async () => ({ result: "" }),
-    snapshot: async () => {
+    snapshot: async (options) => {
       calls.push("snapshot")
-      return { base64: "iVBORw0KGgo=", width: 800, height: 600, format: "png" }
+      const width = options?.maxWidth ?? 800
+      return { base64: "iVBORw0KGgo=", width, height: Math.round((width * 600) / 800), format: options?.format ?? "png" }
     },
     a2uiPush: async () => {
       calls.push("a2uiPush")
