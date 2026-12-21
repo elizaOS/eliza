@@ -521,6 +521,36 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
     }
   })
 
+  it('spawns the spec as validated, not as mutated while the spawn resolver ran (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"; spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds")', async () => {
+    const fake = makeFakeSpawn()
+    const spec = makeSpec()
+    const store = new PtySessionStore(
+      new PtyConsoleBridge(),
+      async () => {
+        spec.command = "mutated-command"
+        spec.args.push("--mutated")
+        spec.cwd = fsTools.tmpdir()
+        spec.cols = 0
+        spec.rows = 9999
+        spec.env = { TERM: "mutated-term" }
+        spec.label = "mutated label"
+        return fake.spawn
+      },
+      { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0 },
+    )
+    const info = await store.start(spec)
+    expect(fake.calls).toHaveLength(1)
+    expect(fake.calls[0].file).toBe("bun")
+    expect(fake.calls[0].args).toEqual(["/bin/eliza-code.js", "--interactive", "--coding-only"])
+    expect(fake.calls[0].opts.cwd).toBe(fsTools.realpathSync(fsTools.cwd()))
+    expect(fake.calls[0].opts.cols).toBe(120)
+    expect(fake.calls[0].opts.rows).toBe(30)
+    expect(fake.calls[0].opts.env?.TERM).toBe("xterm-256color")
+    expect(info.command).toBe("bun")
+    expect(info.label).toBe("eliza-code · fast")
+    await store.stopAll()
+  })
+
   it('keeps live session observable on failed stop and retries idle stop cleanly (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
     const unhandled: unknown[] = []
     const detach = fsTools.onUnhandled((reason) => unhandled.push(reason))
