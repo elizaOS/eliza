@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedArtifactMaximum } from "../src/image/artifact.vibe"
+
+it("NaN artifact maximum falls back to zero", () => {
+  assert.strictEqual(boundedArtifactMaximum(Number.NaN), 0)
+  assert.strictEqual(boundedArtifactMaximum(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedArtifactMaximum(undefined), 0)
+  assert.strictEqual(boundedArtifactMaximum(4096), 4096)
+  assert.strictEqual(boundedArtifactMaximum(0), 0)
+})

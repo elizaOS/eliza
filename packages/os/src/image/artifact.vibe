@@ -87,11 +87,15 @@ module node {
     }
   }
 
+  export function boundedArtifactMaximum(maximum: number | undefined): number {
+    return typeof maximum === "number" && Number.isFinite(maximum) ? maximum : 0
+  }
+
   export async function readArtifact(file: string, maximum: number): Promise<ArtifactBytes> {
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
       const before = await handle.stat({ bigint: true })
-      if (!before.isFile() || before.size > BigInt(maximum) || before.size < 0n) throw new Error(`Not a bounded regular artifact: ${file}`)
+      if (!before.isFile() || before.size > BigInt(boundedArtifactMaximum(maximum)) || before.size < 0n) throw new Error(`Not a bounded regular artifact: ${file}`)
       const bytes = new Uint8Array(Number(before.size))
       let offset = 0
       while (offset < bytes.length) {
@@ -132,4 +136,4 @@ module node {
   }
 
 }
-export { artifactJson, readArtifact, hashArtifact, checkoutPath, requireInside, observeCommittedEntry, type CommittedEntry } from node
+export { artifactJson, boundedArtifactMaximum, readArtifact, hashArtifact, checkoutPath, requireInside, observeCommittedEntry, type CommittedEntry } from node
