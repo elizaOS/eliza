@@ -207,7 +207,7 @@ export class WaveSupervisor extends Service {
   private opened = 0
 
   getWaveState(waveId: string): WaveState {
-    return this.waves.get(waveId)?.state ?? initialWaveState
+    return { ...(this.waves.get(waveId)?.state ?? initialWaveState) }
   }
 
   openWave(owner: string, limits: { readonly maxParallel: number; readonly totalLanes: number; readonly budgetCapCents: number; readonly roomId?: string }): string {
@@ -252,13 +252,13 @@ export class WaveSupervisor extends Service {
     const wave = this.waves.get(waveId)
     if (wave) wave.state = next
     else this.waves.set(waveId, { state: next })
-    return next
+    return { ...next }
   }
 
   getWaveStatuses(): readonly { readonly waveId: string; readonly owner?: string; readonly state: WaveState }[] {
     return [...this.waves.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([waveId, { owner, state }]) => ({ waveId, owner, state }))
+      .map(([waveId, { owner, state }]) => ({ waveId, owner, state: { ...state } }))
   }
 
   override async stop(): Promise<void> {

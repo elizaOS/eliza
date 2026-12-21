@@ -1,0 +1,29 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"
+import { assert, it } from "@effect/vitest"
+import { WaveSupervisor } from "../src/routing.vibe"
+
+it.effect("keeps wave caps as opened however handed-out states are edited", effect () => {
+  const waves = new WaveSupervisor()
+  const waveId = waves.openWave("owner", { maxParallel: 1, totalLanes: 2, budgetCapCents: 3 })
+  const stepped = try waves.stepWave(waveId, { type: "launchLane", laneCost: 3 })
+  const edited = stepped as { spentCents: number; activeLanes: number; budgetCapCents: number; maxParallel: number }
+  edited.spentCents = 0
+  edited.activeLanes = 0
+  edited.budgetCapCents = 999
+  edited.maxParallel = 99
+  const listed = waves.getWaveStatuses()[0]?.state as { spentCents: number; budgetCapCents: number } | undefined
+  if (listed !== undefined) {
+    listed.spentCents = 0
+    listed.budgetCapCents = 999
+  }
+  const unknown = waves.getWaveState("never-opened") as { spentCents: number }
+  unknown.spentCents = 999
+  try Effect.try(() => {
+    const kept = waves.getWaveState(waveId)
+    assert.strictEqual(kept.spentCents, 3)
+    assert.strictEqual(kept.activeLanes, 1)
+    assert.strictEqual(waves.getWaveState("never-opened").spentCents, 0)
+  })
+  const refused = try Effect.flip(waves.stepWave(waveId, { type: "launchLane", laneCost: 1 }))
+  try Effect.try(() => assert.ok(refused !== undefined))
+})
