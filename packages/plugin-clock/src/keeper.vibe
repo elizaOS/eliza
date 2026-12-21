@@ -167,14 +167,27 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
 
   effect function followNotices() {
     const ringing = ringingNotices(try alarms.get(), try timers.get())
-    const before = try Ref.getAndSet(shown, ringing)
+    const before = try Ref.get(shown)
+    const next = new Map(before)
+    let failure: string | undefined
     for (const [key, notice] of ringing) {
-      if (!before.has(key)) try options.notices.post(key, notice)
+      if (before.has(key)) continue
+      const posted = try Effect.exit(options.notices.post(key, notice))
+      if (Exit.isSuccess(posted)) next.set(key, notice)
+      else failure ??= Cause.pretty(posted.cause)
     }
     for (const key of before.keys()) {
-      if (!ringing.has(key)) try options.notices.withdraw(key)
+      if (ringing.has(key)) continue
+      const withdrawn = try Effect.exit(options.notices.withdraw(key))
+      if (Exit.isSuccess(withdrawn)) next.delete(key)
+      else failure ??= Cause.pretty(withdrawn.cause)
     }
-    if ((try Ref.getAndSet(touched, false)) && options.changed !== undefined) try options.changed()
+    try Ref.set(shown, next)
+    if ((try Ref.getAndSet(touched, false)) && options.changed !== undefined) {
+      const changed = try Effect.exit(options.changed())
+      if (Exit.isFailure(changed)) failure ??= Cause.pretty(changed.cause)
+    }
+    if (failure !== undefined) try annotateLogs(logWarning("a Clock notice could not be delivered and will be retried"), { cause: failure })
   }
 
   effect function snapshotAt(at: Moment) {
