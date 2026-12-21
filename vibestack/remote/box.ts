@@ -703,12 +703,17 @@ const STALE_GIT_LOCK_MS = 5 * 60_000;
 /** When this boot of the box began (epoch ms); 0 where the kernel does not say. */
 const bootedAt = () => Number(/^btime (\d+)$/m.exec(readText("/proc/stat"))?.[1] ?? 0) * 1000;
 
+/** Whether an fd link names `file` held open; the kernel appends ` (deleted)` once the file was unlinked under its holder, and that holder still holds it. */
+export function holdsFile(link: string, file: string): boolean {
+  return link === file || link === `${file} (deleted)`;
+}
+
 /** Whether a process has `file` open; false where there is no /proc to ask. */
 function heldOpen(file: string): boolean {
   let pids: string[];
   try { pids = fs.readdirSync("/proc").filter((name) => /^\d+$/.test(name)); } catch { return false; }
   return pids.some((pid) => {
-    try { return fs.readdirSync(`/proc/${pid}/fd`).some((fd) => fs.readlinkSync(`/proc/${pid}/fd/${fd}`) === file); } catch { return false; }
+    try { return fs.readdirSync(`/proc/${pid}/fd`).some((fd) => holdsFile(fs.readlinkSync(`/proc/${pid}/fd/${fd}`), file)); } catch { return false; }
   });
 }
 
