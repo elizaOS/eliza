@@ -1,0 +1,35 @@
+// spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"
+import { assert, it } from "@effect/vitest"
+import { fileOperationWordOf, isLocalYoloRuntime, isStoreBuildVariant, platformWordOf } from "../src/lib/coding-words.vibe"
+
+it.effect(`Read coding file-operation, build-variant, platform and runtime-mode words through one shared reader (spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs")`, effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(fileOperationWordOf("write"), "write")
+    assert.strictEqual(fileOperationWordOf("create"), "create")
+    assert.strictEqual(fileOperationWordOf("edit"), "edit")
+    assert.strictEqual(fileOperationWordOf("read"), "read")
+    assert.strictEqual(fileOperationWordOf(" Write "), "write")
+    assert.strictEqual(fileOperationWordOf("EDIT"), "edit")
+    assert.isUndefined(fileOperationWordOf("delete"))
+    assert.isUndefined(fileOperationWordOf("constructor"))
+    assert.isUndefined(fileOperationWordOf("write\u200b"))
+    assert.isUndefined(fileOperationWordOf("\ufeffread"))
+    assert.isUndefined(fileOperationWordOf(undefined))
+    assert.isUndefined(fileOperationWordOf(["read"]))
+    assert.strictEqual(isStoreBuildVariant("store"), true)
+    assert.strictEqual(isStoreBuildVariant(" Store "), true)
+    assert.strictEqual(isStoreBuildVariant("dev"), false)
+    assert.strictEqual(isStoreBuildVariant(undefined), false)
+    assert.strictEqual(platformWordOf("android"), "android")
+    assert.strictEqual(platformWordOf(" Android "), "android")
+    assert.strictEqual(platformWordOf("IOS"), "ios")
+    assert.isUndefined(platformWordOf("linux"))
+    assert.isUndefined(platformWordOf(undefined))
+    assert.strictEqual(isLocalYoloRuntime("local-yolo"), true)
+    assert.strictEqual(isLocalYoloRuntime(" Local-Yolo "), true)
+    assert.strictEqual(isLocalYoloRuntime("local_yolo"), false)
+    assert.strictEqual(isLocalYoloRuntime("\ufefflocal-yolo"), false)
+    assert.strictEqual(isLocalYoloRuntime("local-yolo\u200b"), false)
+    assert.strictEqual(isLocalYoloRuntime(undefined), false)
+  })
+})
