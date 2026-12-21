@@ -7,6 +7,7 @@ import type { PlannedStep } from "./planning.vibe"
 import { proposeDeviceAction } from "../../gen/agent__plugins__profile.ts"
 import { GET_LIVE_CONTEXT_NAME, RUN_ACTION_NAME, TOOL_SEARCH_NAME } from "./planner-profile.vibe"
 import { maxCueLength } from "./reply-text.vibe"
+import { readExactName, readLiveScopeWord, readPhoneReadWord } from "./operation-words.vibe"
 
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
 type RecordedScalar = string | number | boolean
@@ -277,7 +278,7 @@ function emptyLiveScope([scope, value]: [string, unknown]): boolean {
   const item = asRecord(value)
   if (item === null) return false
   const fields = Object.keys(item).length
-  switch (scope.trim().toLowerCase()) {
+  switch (readLiveScopeWord(scope)) {
     case "browser_page":
     case "reviewed_email": return fields === 1 && item.available === false
     case "voice_note": return fields === 1 && typeof item.useSelectedVoiceNoteTranscript === "boolean"
@@ -376,20 +377,16 @@ export function sanitizeVolatileToolResultContent(content: string): string {
   return cleaned.changed ? JSON.stringify(cleaned.value) : content
 }
 
-const phoneReadTypes = new Set([
-  "sms_latest_sender", "messages_read_selected", "messages_read_recent", "calls_read_recent", "voicemail_read_selected", "contact_read_selected",
-])
-
 function phoneReadCall(call: RecordedToolCall): boolean {
   if (call.name !== proposeDeviceAction.name && call.name !== RUN_ACTION_NAME) return false
   const args = asRecord(typeof call.arguments === "string" ? parseJsonSafe(call.arguments) : call.arguments)
   const deferred = call.name === RUN_ACTION_NAME
-  const action = deferred && typeof args?.action === "string" ? args.action.trim().toLowerCase() : ""
-  if (deferred && action !== proposeDeviceAction.name.toLowerCase() && !deviceOperationTypes.some((type) => type === action)) return false
+  const action = deferred ? readExactName(args?.action, [proposeDeviceAction.name, ...deviceOperationTypes]) ?? "" : ""
+  if (deferred && action === "") return false
   const input = deferred ? asRecord(args?.args) : args
   const raw = input?.operation
   const type = asRecord(typeof raw === "string" ? parseJsonSafe(raw) : raw)?.type ?? (deferred ? input?.type ?? action : undefined)
-  return typeof type === "string" && phoneReadTypes.has(type)
+  return readPhoneReadWord(type) !== undefined
 }
 
 function historyExchange(exchange: RecordedExchange): RecordedExchange {
