@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTruncateMaxLength, truncateToCompleteSentence } from "../src/utils.vibe"
+
+it("NaN truncate maximum falls back to zero", () => {
+  assert.strictEqual(boundedTruncateMaxLength(Number.NaN), 0)
+  assert.strictEqual(boundedTruncateMaxLength(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedTruncateMaxLength(10), 10)
+  assert.strictEqual(truncateToCompleteSentence("hello world. again", Number.NaN), "")
+  assert.strictEqual(truncateToCompleteSentence("hi", 10), "hi")
+})
