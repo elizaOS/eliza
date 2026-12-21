@@ -108,6 +108,19 @@ it.effect(`Sanitize inert mail previews, links, and headers without leaking HTML
   assert.isFalse(linkTextMismatch({ href: "https://sub.bank.example./login", text: "bank.example" }))
 })
 
+it.effect(`Show a repeated mailbox row with its newest state once (spec/inbox/reads.md, "Story: Read my mailbox without mixing account pages or endlessly reusing a cursor")`, effect () => {
+  const feed = try mailboxFeed()
+  const request = { connectionId: "grant-a", folder: "inbox", search: "in:inbox" } as const
+  const receipt = try feed.begin(request)
+  if (receipt === null) return assert.fail("the read did not begin")
+  const row = (id: string, unread: boolean, snippet: string): GmailMessage => ({ id, threadId: `t-${id}`, subject: `Subject ${id}`, from: "Bo <bo@example.com>", fromEmail: "bo@example.com", to: ["ana@example.com"], cc: [], snippet, receivedAt: "2026-11-20T10:00:00.000Z", unread, starred: false, historyId: "41" })
+  const page = (messages: readonly GmailMessage[], nextPageToken: string | null, mailboxHistoryId: string) => ({ messages, syncedAt: "2026-11-20T10:00:00.000Z", nextPageToken, mailboxHistoryId, supportsSpamTrash: false })
+  assert.isTrue(try feed.accept(receipt, null, page([{ ...row("m1", true, "first"), hasAttachments: true }, { ...row("m2", true, "old"), hasAttachments: false }], "p1", "41")))
+  assert.isTrue(try feed.accept(receipt, "p1", page([row("m2", false, "new"), row("m3", true, "third")], null, "42")))
+  const view = try feed.view()
+  assert.deepEqual(view.messages.map((message) => [message.id, message.unread, message.snippet, message.hasAttachments]), [["m1", true, "first", true], ["m2", false, "new", false], ["m3", true, "third", undefined]])
+})
+
 it.effect(`Read ahead one page at a time, clear pending on error, and respect TTL (${story.display})`, effect () => {
   const ahead = try mailReadAhead<string, string>()
   let reads = 0
