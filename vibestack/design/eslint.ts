@@ -95,8 +95,8 @@ export function designSystem<Plugin>({ tailwind, tokens, entryPoint }: { tailwin
   const extraRadii = besides(radii)
   const extraShadows = besides(Object.keys(tokens.shadow))
   // A declared color is never refused, as with the scales, radii, shadows and `font-serif` above:
-  // a project that names its own `white` or `red-500` token may use the classes it generates.
-  const declaredPalette = Object.keys(tokens.color.light)
+  // a project that names its own `white` or `red-500` token (light or dark) may use the classes it generates.
+  const declaredPalette = [...new Set([...Object.keys(tokens.color.light), ...Object.keys(tokens.color.dark)])]
     .filter((name) => name === "white" || name === "black" || new RegExp(`^(?:${palette})-\\d{2,3}$`).test(name))
   const palettePattern = `${variants}${declaredPalette.length ? `(?![a-z-]+-(?:${declaredPalette.join("|")})${opacity})` : ""}[a-z-]+-(?:(?:${palette})-\\d{2,3}|white|black)${opacity}`
   const restrict = [
