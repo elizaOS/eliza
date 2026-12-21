@@ -1,0 +1,12 @@
+// spec/assistant/todos.md, "A change by text applies only when exactly one item matches"
+import { assert, it } from "@effect/vitest"
+import { normalizeTodoText } from "../src/index.vibe"
+
+it("matches a to-do by the full case folding of its text", () => {
+  assert.strictEqual(normalizeTodoText("Buy Straße map"), normalizeTodoText("buy strasse map"))
+  assert.strictEqual(normalizeTodoText("STRASSE"), normalizeTodoText("Straße"))
+  assert.strictEqual(normalizeTodoText("ΟΔΟΣ"), normalizeTodoText("οδοσ"))
+  assert.strictEqual(normalizeTodoText("Learn C++"), "learn c++")
+  assert.strictEqual(normalizeTodoText("Buy milk."), normalizeTodoText("Buy milk"))
+  assert.notStrictEqual(normalizeTodoText("Buy Straße map"), normalizeTodoText("Buy Strasse maps"))
+})
