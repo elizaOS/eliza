@@ -245,3 +245,23 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Keep an attached adapter in the tenant and agent it was opened for, not later caller edits (spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent")`, effect () => {
+  const db = try tryPromise(() => PGlite.create({ extensions: { vector } }))
+  const client = try Effect.try(() => createPgliteClient(db))
+  try ensuring(effect {
+    const actor = { tenantId: "tenant-a", agentId: AGENT_A }
+    const adapterA = try openPostgresAdapter({ connection: client, actor })
+    const adapterB = try openPostgresAdapter({ connection: client, actor: { tenantId: "tenant-b", agentId: AGENT_B } })
+    try tryPromise(async () => {
+      await adapterA.setCaches([{ key: "secret", value: "alpha-only" }])
+      await adapterB.setCaches([{ key: "secret", value: "beta-only" }])
+      actor.tenantId = "tenant-b"
+      actor.agentId = AGENT_B
+      assert.strictEqual((await adapterA.getCaches<string>(["secret"])).get("secret"), "alpha-only")
+      await adapterA.setCaches([{ key: "after-edit", value: "still-alpha" }])
+      assert.strictEqual((await adapterA.getCaches<string>(["after-edit"])).get("after-edit"), "still-alpha")
+      assert.isUndefined((await adapterB.getCaches<string>(["after-edit"])).get("after-edit"))
+    })
+  }, orDie(tryPromise(() => client.close())))
+})
