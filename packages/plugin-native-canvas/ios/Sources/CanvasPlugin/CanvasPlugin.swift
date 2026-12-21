@@ -716,6 +716,14 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
             // (width 1e30) or the byte-count multiplication and trap.
             let requestedRegion = rectObj.map { self.rectFromObject($0) }
                 ?? CGRect(origin: .zero, size: canvas.size)
+            // Reject non-positive/non-finite sizes before intersecting:
+            // CGRect.intersection standardizes negative-size rects into a
+            // different valid region instead of surfacing the bad request.
+            guard requestedRegion.width > 0, requestedRegion.height > 0,
+                  requestedRegion.width.isFinite, requestedRegion.height.isFinite else {
+                call.reject("Invalid dimensions")
+                return
+            }
             let region = requestedRegion.intersection(CGRect(origin: .zero, size: canvas.size))
             guard !region.isNull, region.width >= 1, region.height >= 1,
                   region.origin.x.isFinite, region.origin.y.isFinite else {
