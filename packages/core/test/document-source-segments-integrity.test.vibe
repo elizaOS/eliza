@@ -1,0 +1,212 @@
+// spec/core/storage.md, "A stale or malformed revision, or invalid pagination, exposes no page"
+import { assert, it } from "@effect/vitest"
+import {
+  buildDocumentSourceProjectionOrThrow,
+  readDocumentSourceProjectionOrThrow,
+  requireDocumentSourceReadMetadataOrThrow,
+} from "../src/database/document-source-segments.vibe"
+import { ElizaError } from "../src/errors.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const DOC_ID = "00000000-0000-4000-8000-000000000101" as UUID
+const OTHER_DOC_ID = "00000000-0000-4000-8000-000000000102" as UUID
+const AGENT_ID = "00000000-0000-4000-8000-000000000201" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-000000000301" as UUID
+const ENTITY_ID = "00000000-0000-4000-8000-000000000401" as UUID
+
+function makeProjection(text = "line one\nline two\n", docId: UUID = DOC_ID) {
+  return buildDocumentSourceProjectionOrThrow({
+    text,
+    documentId: docId,
+    agentId: AGENT_ID,
+    roomId: ROOM_ID,
+    entityId: ENTITY_ID,
+    documentMetadata: {
+      source: "upload",
+      documentRevision: 2,
+      revisionAttemptId: "rev-attempt-2",
+    },
+  })
+}
+
+function expectElizaCode(fn: () => unknown, code: string, label: string): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (err) {
+    caught = err
+  }
+  assert.instanceOf(caught, ElizaError, `${label}: expected ElizaError`)
+  assert.strictEqual((caught as ElizaError).code, code, `${label}: wrong error code`)
+}
+
+it("rejects cross-document and stale-revision segments in readDocumentSourceProjectionOrThrow", () => {
+  const proj = makeProjection()
+  const parent = requireDocumentSourceReadMetadataOrThrow(
+    {
+      ...proj.metadata,
+      documentRevision: 2,
+      revisionAttemptId: "rev-attempt-2",
+    },
+    DOC_ID,
+  )
+
+  const otherDocProj = makeProjection("line one\nline two\n", OTHER_DOC_ID)
+  expectElizaCode(
+    () =>
+      readDocumentSourceProjectionOrThrow({
+        documentId: DOC_ID,
+        parent,
+        segments: otherDocProj.segments,
+        params: { unit: "byte", offset: 0, limit: 32 },
+        sourceQueryCount: 1,
+      }),
+    "DOCUMENT_SOURCE_CORRUPT",
+    "cross-document segment",
+  )
+
+  const staleRevisionSegments: Memory[] = proj.segments.map((seg) => ({
+    ...seg,
+    metadata: { ...seg.metadata, documentRevision: 1 } as Memory["metadata"],
+  }))
+  expectElizaCode(
+    () =>
+      readDocumentSourceProjectionOrThrow({
+        documentId: DOC_ID,
+        parent,
+        segments: staleRevisionSegments,
+        params: { unit: "byte", offset: 0, limit: 32 },
+        sourceQueryCount: 1,
+      }),
+    "DOCUMENT_SOURCE_CORRUPT",
+    "stale revision segment",
+  )
+
+  const wrongAttemptSegments: Memory[] = proj.segments.map((seg) => ({
+    ...seg,
+    metadata: { ...seg.metadata, revisionAttemptId: "rev-attempt-1" } as Memory["metadata"],
+  }))
+  expectElizaCode(
+    () =>
+      readDocumentSourceProjectionOrThrow({
+        documentId: DOC_ID,
+        parent,
+        segments: wrongAttemptSegments,
+        params: { unit: "byte", offset: 0, limit: 32 },
+        sourceQueryCount: 1,
+      }),
+    "DOCUMENT_SOURCE_CORRUPT",
+    "mismatched revisionAttemptId segment",
+  )
+})
+
+it("rejects segments whose byte range overflows parent.sourceByteLength or starts non-zero at position 0", () => {
+  const proj = makeProjection("hello world\n")
+  const parent = requireDocumentSourceReadMetadataOrThrow(
+    { ...proj.metadata, documentRevision: 2 },
+    DOC_ID,
+  )
+
+  expectElizaCode(
+    () =>
+      readDocumentSourceProjectionOrThrow({
+        documentId: DOC_ID,
+        parent: { ...parent, sourceByteLength: 5 },
+        segments: proj.segments,
+        params: { unit: "byte", offset: 0, limit: 5 },
+        sourceQueryCount: 1,
+      }),
+    "DOCUMENT_SOURCE_CORRUPT",
+    "segment end > parent.sourceByteLength",
+  )
+
+  const shifted: Memory[] = proj.segments.map((seg) => ({
+    ...seg,
+    metadata: {
+      ...seg.metadata,
+      sourceByteStart: 2,
+      sourceByteEnd: 2 + proj.metadata.sourceByteLength,
+    } as Memory["metadata"],
+  }))
+  expectElizaCode(
+    () =>
+      readDocumentSourceProjectionOrThrow({
+        documentId: DOC_ID,
+        parent: { ...parent, sourceByteLength: proj.metadata.sourceByteLength + 4 },
+        segments: shifted,
+        params: { unit: "byte", offset: 2, limit: 5 },
+        sourceQueryCount: 1,
+      }),
+    "DOCUMENT_SOURCE_CORRUPT",
+    "position 0 with non-zero start",
+  )
+})
+
+it("rejects unknown read unit values instead of silently falling through to fragment reads", () => {
+  const proj = makeProjection()
+  const parent = requireDocumentSourceReadMetadataOrThrow(
+    { ...proj.metadata, documentRevision: 2 },
+    DOC_ID,
+  )
+  expectElizaCode(
+    () =>
+      readDocumentSourceProjectionOrThrow({
+        documentId: DOC_ID,
+        parent,
+        segments: proj.segments,
+        params: { unit: "char" as never, offset: 0, limit: 1 },
+        sourceQueryCount: 1,
+      }),
+    "DOCUMENT_READ_INVALID_RANGE",
+    "unknown unit",
+  )
+})
+
+it("rejects inconsistent parent source metadata (empty source with non-zero counts, non-empty source with zero lines/fragments, or mismatched sourceSha256)", () => {
+  const proj = makeProjection("abc\n")
+  expectElizaCode(
+    () =>
+      requireDocumentSourceReadMetadataOrThrow(
+        {
+          ...proj.metadata,
+          documentRevision: 1,
+          sourceByteLength: 0,
+          sourceSegmentCount: 1,
+          sourceLineCount: 0,
+          sourceFragmentCount: 0,
+        },
+        DOC_ID,
+      ),
+    "DOCUMENT_SOURCE_CORRUPT",
+    "zero bytes with segments",
+  )
+
+  expectElizaCode(
+    () =>
+      requireDocumentSourceReadMetadataOrThrow(
+        {
+          ...proj.metadata,
+          documentRevision: 1,
+          sourceLineCount: 0,
+        },
+        DOC_ID,
+      ),
+    "DOCUMENT_SOURCE_CORRUPT",
+    "non-zero bytes with zero lines",
+  )
+
+  expectElizaCode(
+    () =>
+      requireDocumentSourceReadMetadataOrThrow(
+        {
+          ...proj.metadata,
+          documentRevision: 1,
+          sourceSha256: "f".repeat(64),
+        },
+        DOC_ID,
+      ),
+    "DOCUMENT_SOURCE_CORRUPT",
+    "sourceSha256 mismatch with sourceFingerprint",
+  )
+})

@@ -290,7 +290,12 @@ effect function requireDocumentSourceReadMetadata(
     || sourceSegmentCount === null
     || typeof metadata.sourceFingerprint !== "string"
     || !/^sha256:[a-f0-9]{64}$/u.test(metadata.sourceFingerprint)
-    || (sourceByteLength > 0 && sourceSegmentCount === 0)
+    || (metadata.sourceSha256 !== undefined
+      && metadata.sourceSha256 !== metadata.sourceFingerprint.slice("sha256:".length))
+    || (sourceByteLength === 0
+      && (sourceSegmentCount !== 0 || sourceLineCount !== 0 || sourceFragmentCount !== 0))
+    || (sourceByteLength > 0
+      && (sourceSegmentCount === 0 || sourceLineCount === 0 || sourceFragmentCount === 0))
   ) {
     throw new ElizaError("Canonical document source metadata is invalid", {
       code: "DOCUMENT_SOURCE_CORRUPT",
@@ -380,10 +385,18 @@ effect function orderedSourceSegments(args: DocumentSourceProjectionArgs): Memor
     if (
       metadata.fragmentRole !== "source-segment"
       || metadata.sourceSegmentVersion !== DOCUMENT_SOURCE_SEGMENT_VERSION
+      || metadata.documentId !== args.documentId
+      || (metadata.documentRevision !== undefined
+        && metadata.documentRevision !== args.parent.documentRevision)
+      || (args.parent.revisionAttemptId !== undefined
+        && metadata.revisionAttemptId !== undefined
+        && metadata.revisionAttemptId !== args.parent.revisionAttemptId)
       || start === null
       || end === null
       || end <= start
+      || end > args.parent.sourceByteLength
       || position === null
+      || (position === 0 && start !== 0)
       || typeof text !== "string"
       || utf8ByteLength(text) !== end - start
       || typeof metadata.sourceSegmentSha256 !== "string"
@@ -490,7 +503,10 @@ effect function readBytePage(
 
 effect function readDocumentSourceProjection(args: DocumentSourceProjectionArgs): DocumentRangeReadResult!ElizaError {
   if (
-    !Number.isSafeInteger(args.params.offset)
+    (args.params.unit !== "byte"
+      && args.params.unit !== "line"
+      && args.params.unit !== "fragment")
+    || !Number.isSafeInteger(args.params.offset)
     || args.params.offset < 0
     || !Number.isSafeInteger(args.params.limit)
     || args.params.limit < 1
