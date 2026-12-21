@@ -1,0 +1,10 @@
+// spec/files/reviewedOperations.md, "Other packages reach the agent's workspace through the device_filesystem service, without changing reviewed owner files"
+import { assert, it } from "@effect/vitest"
+import { deviceFilesystem } from "../src/index.vibe"
+
+it("a runtime that cannot answer reads as no device filesystem", () => {
+  assert.strictEqual(deviceFilesystem(null as never), undefined)
+  assert.strictEqual(deviceFilesystem({} as never), undefined)
+  assert.strictEqual(deviceFilesystem({ getService: () => { throw new Error("down") } } as never), undefined)
+  assert.strictEqual(deviceFilesystem({ getService: () => null } as never), undefined)
+})
