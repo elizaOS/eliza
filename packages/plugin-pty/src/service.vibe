@@ -65,6 +65,7 @@ module node {
     public static override serviceType = "PTY_SERVICE"
     readonly consoleBridge: PtyConsoleBridge
     private readonly store: PtySessionStore
+    private stopped = false
 
     /** @throws {never} */
     constructor(
@@ -93,6 +94,11 @@ module node {
     }
 
     async startSession(spec: PtySpawnSpec): Promise<PtySessionInfo> {
+      if (this.stopped) {
+        throw new ElizaError("PTY_SERVICE has stopped and cannot start new sessions.", {
+          code: "PTY_SERVICE_STOPPED",
+        })
+      }
       return this.store.start(spec)
     }
 
@@ -130,6 +136,7 @@ module node {
     }
 
     async stop(): Promise<void> {
+      this.stopped = true
       await this.store.stopAll()
       logger.info("[plugin-pty] PTY_SERVICE stopped; all sessions killed")
     }

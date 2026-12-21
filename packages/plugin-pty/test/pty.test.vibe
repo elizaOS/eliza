@@ -949,3 +949,22 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     })
   })
 })
+
+describe("PTY start and stop lifecycle", () => {
+  it('stopAll waits for an in-flight start and a stopped service starts nothing new (spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown")', async () => {
+    const fake = makeFakeSpawn()
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const svc = new PtyService(undefined, () => gate.then(() => fake.spawn), { allowedRoot: fsTools.cwd(), idleTimeoutMs: 0 })
+    const started = svc.startSession(makeSpec({ label: "in-flight" }))
+    const stopped = svc.stop()
+    release?.()
+    const info = await started
+    await stopped
+    expect(info.sessionId).toBeTruthy()
+    expect(svc.listSessions()).toEqual([])
+    expect(fake.ptys[0].killed).toBe(true)
+    await expect(svc.startSession(makeSpec({ label: "too-late" }))).rejects.toMatchObject({ code: "PTY_SERVICE_STOPPED" })
+    expect(fake.calls).toHaveLength(1)
+  })
+})
