@@ -30,6 +30,7 @@ function getOrCreate(): AsyncContextManager<ActionRoutingContext | undefined> {
 }
 
 const VALID_REPLY_OWNERS = new Set<string>(["planner"])
+const VALID_MODEL_CLASSES = new Set<string>(["TEXT_LARGE", "TEXT_SMALL", "LOCAL"])
 
 function readOwnData<T>(obj: Record<string, unknown>, key: string): T | undefined {
   const desc = Object.getOwnPropertyDescriptor(obj, key)
@@ -52,10 +53,13 @@ function snapshotActionRoutingContext(
   }
   const raw = ctx as unknown as Record<string, unknown>
   const actionName = readOwnString(raw, "actionName")
-  if (actionName === undefined) {
+  if (actionName === undefined || actionName.trim().length === 0) {
     return undefined
   }
-  const modelClass = readOwnString(raw, "modelClass") as ActionModelClass | undefined
+  const rawModelClass = readOwnString(raw, "modelClass")
+  const modelClass = rawModelClass !== undefined && VALID_MODEL_CLASSES.has(rawModelClass)
+    ? (rawModelClass as ActionModelClass)
+    : undefined
   const rawReplyOwner = readOwnString(raw, "replyOwner")
   const replyOwner = rawReplyOwner !== undefined && VALID_REPLY_OWNERS.has(rawReplyOwner)
     ? (rawReplyOwner as "planner")

@@ -62,14 +62,17 @@ describe("action-routing-context hardening", () => {
 
     const badOwner = {
       actionName: "TEST_ACTION",
-      modelClass: undefined,
+      modelClass: "INVALID_CLASS",
       replyOwner: "spoofed",
     }
     runWithActionRoutingContext(badOwner as unknown as ActionRoutingContext, () => {
-      expect(getActionRoutingContext()?.replyOwner).toBeUndefined()
+      const active = getActionRoutingContext()
+      expect(active?.actionName).toBe("TEST_ACTION")
+      expect(active?.modelClass).toBeUndefined()
+      expect(active?.replyOwner).toBeUndefined()
     })
 
-    for (const invalid of [null, "bad", 42, { modelClass: "TEXT_SMALL" }]) {
+    for (const invalid of [null, "bad", 42, { modelClass: "TEXT_SMALL" }, { actionName: "", modelClass: "TEXT_SMALL" }, { actionName: "   ", modelClass: "LOCAL" }]) {
       runWithActionRoutingContext(invalid as unknown as ActionRoutingContext, () => {
         expect(getActionRoutingContext()).toBeUndefined()
       })
