@@ -1,0 +1,57 @@
+import { assert, describe, it } from "@effect/vitest"
+import { NativeMessageSendRefused, sendNativeMms, sendNativeSms } from "../src/index.vibe"
+
+describe("native message send non-boolean authority", () => {
+  it.effect("refuses SMS and MMS sends on authority flags that are not booleans", effect () => {
+    const calls = { sendSms: 0, sendMms: 0 }
+    const makeDevice = (status: Record<string, unknown>) => ({
+      status: async () => ({
+        smsCapable: true,
+        permissions: { sms: "granted", sendSms: "granted", phoneState: "granted" },
+        roles: { sms: { held: true } },
+        ...status,
+      }),
+      sendSms: async () => {
+        calls.sendSms += 1
+        return { status: "sent", parts: [{ sent: "success" }] }
+      },
+      sendMms: async () => {
+        calls.sendMms += 1
+        return { status: "sent" }
+      },
+    })
+    const smsInput = (confirmedExactContent: unknown) => ({
+      review: { recipients: ["+14155550101"], body: "Hello", subscriptionId: 1 },
+      operationId: "op-sms-1",
+      confirmedExactContent,
+    }) as never
+    const mmsInput = (confirmedExactContent: unknown) => ({
+      review: { recipients: ["+14155550101"], body: "Photo", attachments: [], subscriptionId: 1 },
+      operationId: "op-mms-1",
+      confirmedExactContent,
+    }) as never
+    const incapable = sendNativeSms(smsInput(true), makeDevice({ smsCapable: "false" }) as never) catch (error) =>
+      error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+    const noRole = sendNativeMms(mmsInput(true), makeDevice({ roles: { sms: { held: "false" } } }) as never) catch (error) =>
+      error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+    const unconfirmed = sendNativeSms(smsInput("false"), makeDevice({}) as never) catch (error) =>
+      error instanceof NativeMessageSendRefused ? error.kind : "unexpected"
+    const exactSms = try sendNativeSms(smsInput(true), makeDevice({}) as never)
+    const exactMms = try sendNativeMms(mmsInput(true), makeDevice({}) as never)
+    try Effect.try(() => assert.deepStrictEqual({
+      incapable,
+      noRole,
+      unconfirmed,
+      exactSms: exactSms.sendStatus,
+      exactMms: exactMms.sendStatus,
+      calls,
+    }, {
+      incapable: "NativeSms",
+      noRole: "NativeMms",
+      unconfirmed: "NativeSms",
+      exactSms: "MessageSent",
+      exactMms: "MessageSent",
+      calls: { sendSms: 1, sendMms: 1 },
+    }))
+  })
+})
