@@ -1167,3 +1167,37 @@ it.effect(`Verify website goal contracts, completion reviews, observed answers, 
     assert.strictEqual(boardAfterExpiry.length, 0)
   })
 })
+
+it.effect('A remote dispatch whose transport throws still leaves a recoverable pending enqueue (spec/browser/remoteControl.md, "A command is sent once, under the current grant, and never replayed")', effect () => {
+  const controller = try makePairedRemoteBrowserController()
+  let enqueueCalls = 0
+  let mode = "persist-throws"
+  const transport = {
+    enqueue: () => mode === "enqueue-throws"
+      ? Effect.fail(new Error("enqueue unavailable"))
+      : Effect.sync(() => { enqueueCalls += 1; return true }),
+    persistReceipt: () => mode === "persist-throws"
+      ? Effect.fail(new Error("receipt store unavailable"))
+      : Effect.succeed(true),
+  }
+  try controller.pair(1)
+  const unpersisted = try controller.dispatch({ subaction: "reload" }, 1, transport)
+  const blockedPending = try controller.dispatch({ subaction: "forward" }, 1, transport)
+  const recovered = try controller.recoverPendingEnqueue()
+  mode = "enqueue-throws"
+  const unsent = try controller.dispatch({ subaction: "forward" }, 1, transport)
+  const recoveredAgain = try controller.recoverPendingEnqueue()
+  mode = "ok"
+  const sent = try controller.dispatch({ subaction: "forward" }, 1, transport)
+  try Effect.try(() => {
+    assert.strictEqual(unpersisted.ok, false)
+    assert.strictEqual(unpersisted.state.pendingEnqueue, true)
+    assert.strictEqual(blockedPending.ok, false)
+    assert.strictEqual(recovered?.pendingEnqueue, false)
+    assert.strictEqual(unsent.ok, false)
+    assert.strictEqual(unsent.state.pendingEnqueue, true)
+    assert.strictEqual(recoveredAgain?.pendingEnqueue, false)
+    assert.strictEqual(sent.ok, true)
+    assert.strictEqual(enqueueCalls, 2)
+  })
+})
