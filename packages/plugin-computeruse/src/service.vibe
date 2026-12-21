@@ -398,7 +398,14 @@ export class ComputerUseService extends Service {
   }
 
   getRecentActions(limit = this.computerConfig.maxHistoryEntries): ActionHistoryEntry[] {
-    return this.recentActions.slice(-Math.max(1, limit))
+    const configured = this.computerConfig.maxHistoryEntries
+    const effective = Number.isNaN(limit)
+      ? Number.isFinite(configured) && configured > 0
+        ? Math.floor(configured)
+        : 24
+      : Math.floor(limit)
+    if (effective <= 0) return []
+    return this.recentActions.slice(-effective)
   }
 
   getApprovalMode(): ApprovalMode {
