@@ -50,14 +50,23 @@ export function serviceContractKey<K extends string, V>(key: K, holds: (found: u
 }
 
 export function serviceOf<V>(runtime: ServiceLookupRuntime, key: ServiceKey<string, V>): V | null {
-  if (typeof runtime.getService !== "function") return null
-  const found: unknown = runtime.getService(key.key)
-  return key.holds(found) ? found : null
+  try {
+    if (typeof runtime.getService !== "function") return null
+    const found: unknown = runtime.getService(key.key)
+    return key.holds(found) ? found : null
+  } catch {
+    return null
+  }
 }
 
 export function servicesOf<V>(runtime: ServiceListRuntime, key: ServiceKey<string, V>): V[] {
-  if (typeof runtime.getServicesByType !== "function") return []
-  return runtime.getServicesByType(key.key).filter((found): found is V => key.holds(found))
+  try {
+    if (typeof runtime.getServicesByType !== "function") return []
+    const found: unknown = runtime.getServicesByType(key.key)
+    return Array.isArray(found) ? found.filter((entry): entry is V => key.holds(entry)) : []
+  } catch {
+    return []
+  }
 }
 
 export effect function loadService<V>(runtime: ServiceLoadRuntime, key: ServiceKey<string, V>): V!ServiceNotLoaded {
