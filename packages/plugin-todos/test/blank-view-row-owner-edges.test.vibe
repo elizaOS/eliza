@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoViewOwnerId, todoViewOwnerText, todoViewOwnerKey, toViewRows } from "../src/index.vibe"
+import { makeDatabaseTodoStore, makeMemoryTodoStore, todoViewOwnerId, todoViewOwnerText, todoViewOwnerKey, toViewRows, type TodoCacheAdapter } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoViewOwnerText("\u200b"), undefined)
@@ -56,4 +56,48 @@ it("an owner key is the same bucket for reads and writes", () => {
   assert.strictEqual(todoViewOwnerKey("owner-1 "), "owner-1")
   assert.strictEqual(todoViewOwnerKey("\u2800owner-2"), "owner-2")
   assert.strictEqual(todoViewOwnerKey("\u200b"), "")
+})
+
+it.effect("seed collision prefers the canonical owner spelling", () => effect {
+  const canonical = { todos: [{ todoId: 1, content: "Canonical", todoStatus: "TodoPending" }], clearPreviewed: false, previewIds: [], lastOutcome: "Applied" }
+  const edged = { todos: [{ todoId: 1, content: "Edged", todoStatus: "TodoPending" }], clearPreviewed: false, previewIds: [], lastOutcome: "Applied" }
+  const store = makeMemoryTodoStore({ "\u200balice": edged, alice: canonical } as never)
+  const loaded = try store.loadState("alice")
+  const loadedEdged = try store.loadState("\u200balice")
+  try Effect.try(() => {
+    assert.strictEqual(loaded.todos[0]?.content, "Canonical")
+    assert.strictEqual(loadedEdged.todos[0]?.content, "Canonical")
+  })
+})
+
+it.effect("database store dual-reads a legacy blank-edged owner row and migrates it", () => effect {
+  const storeMap = new Map<string, unknown>()
+  const adapter: TodoCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      return keys.reduce((acc, k) => {
+        if (storeMap.has(k)) acc.set(k, storeMap.get(k) as T)
+        return acc
+      }, new Map<string, T>())
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const item of entries) storeMap.set(item.key, item.value)
+      return true
+    },
+  }
+  const store = makeDatabaseTodoStore(adapter)
+  const created = try store.mutate("alice", { type: "createTodo", key: "k1", content: "Legacy task", affirmed: false } as never)
+  // Simulate a pre-canonicalization row: only the blank-edged key exists.
+  storeMap.clear()
+  storeMap.set("eliza:todos:\u200balice", created)
+  const rows = try store.list("\u200balice")
+  const migrated = storeMap.has("eliza:todos:alice")
+  const visibleRows = try store.list("alice")
+  try Effect.try(() => {
+    assert.strictEqual(rows.length, 1)
+    assert.strictEqual(rows[0]?.listOwner, "alice")
+    assert.strictEqual(rows[0]?.value.content, "Legacy task")
+    assert.strictEqual(migrated, true)
+    assert.strictEqual(visibleRows.length, 1)
+    assert.strictEqual(visibleRows[0]?.value.content, "Legacy task")
+  })
 })
