@@ -227,6 +227,8 @@ function matchesAny(value: string, patterns: readonly (string | RegExp)[] | unde
  */
 export function attachQaProbes(page: QaPageLike, options: QaProbeOptions = {}): QaProbeHandle {
   const minStatus = options.minErrorStatus ?? 400;
+  if (!Number.isInteger(minStatus) || minStatus < 100 || minStatus > 599)
+    throw new Error(`attachQaProbes: minErrorStatus must be an HTTP status code from 100 to 599, got ${String(options.minErrorStatus)}`);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const consoleErrors: QaConsoleError[] = [];
   const pageErrors: string[] = [];
