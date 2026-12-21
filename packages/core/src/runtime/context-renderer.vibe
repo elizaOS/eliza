@@ -97,7 +97,9 @@ function messageStamp(at: unknown, zone: unknown, newestYear: unknown): string |
 }
 
 export function stampYear(newest: number, zone: unknown): string | undefined {
-  return newest > 0 ? wallClock(newest, zone)?.year : undefined
+  return typeof newest === "number" && Number.isSafeInteger(newest) && newest > 0
+    ? wallClock(newest, zone)?.year
+    : undefined
 }
 
 export function stampedMessage(content: string, at: unknown, zone: unknown, newestYear: unknown): string {
@@ -107,13 +109,15 @@ export function stampedMessage(content: string, at: unknown, zone: unknown, newe
 
 const GMT_PREFIX = /^GMT/
 const UTC_OFFSET = /^(?:Z|[+-]\d{2}:\d{2})$/
+const MAX_DISPLAY_ZONE_FORMATTERS = 64
 
 const displayZoneFormatters = new Map<string, Intl.DateTimeFormat>()
 function displayZoneFormatter(zone: string): Intl.DateTimeFormat {
-  let formatter = displayZoneFormatters.get(zone)
+  const normalizedZone = zone.trim()
+  let formatter = displayZoneFormatters.get(normalizedZone)
   if (!formatter) {
     formatter = new Intl.DateTimeFormat("en-CA", {
-      timeZone: zone,
+      timeZone: normalizedZone,
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
@@ -122,7 +126,13 @@ function displayZoneFormatter(zone: string): Intl.DateTimeFormat {
       hourCycle: "h23",
       timeZoneName: "longOffset",
     })
-    displayZoneFormatters.set(zone, formatter)
+    if (displayZoneFormatters.size >= MAX_DISPLAY_ZONE_FORMATTERS) {
+      const oldestKey = displayZoneFormatters.keys().next().value
+      if (oldestKey !== undefined) {
+        displayZoneFormatters.delete(oldestKey)
+      }
+    }
+    displayZoneFormatters.set(normalizedZone, formatter)
   }
   return formatter
 }
@@ -192,11 +202,31 @@ export function buildStageChatMessages(args: {
   ]
 }
 
+function safeJsonStringify(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? String(value)
+  } catch {
+    const seen = new WeakSet<object>()
+    try {
+      return JSON.stringify(value, (_key, item: unknown) => {
+        if (typeof item === "bigint") return item.toString()
+        if (typeof item === "object" && item !== null) {
+          if (seen.has(item)) return "[Circular]"
+          seen.add(item)
+        }
+        return item
+      }) ?? String(value)
+    } catch {
+      return String(value)
+    }
+  }
+}
+
 function textFromUnknown(value: unknown): string {
   if (typeof value === "string") {
     return value
   }
-  return JSON.stringify(value)
+  return safeJsonStringify(value)
 }
 
 const DIALOGUE_CONTENT_FIELDS = new Set([
@@ -243,14 +273,16 @@ function isStringArray(value: unknown): boolean {
 }
 
 function isChatIdempotencyMarker(value: unknown): boolean {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  if (!isPlainObject(value)) return false
   const fields = Object.entries(value)
   return (
     fields.length === 4
     && fields.every(([key, item]) =>
       key === "version"
         ? item === 1
-        : CHAT_IDEMPOTENCY_STRING_FIELDS.has(key) && typeof item === "string"
+        : CHAT_IDEMPOTENCY_STRING_FIELDS.has(key)
+          && typeof item === "string"
+          && item.trim().length > 0
     )
   )
 }
@@ -268,13 +300,23 @@ function isDialogueMetadataValue(key: string, value: unknown): boolean {
     return isStringArray(value)
   }
   if (key === "__responseContext" || key === "injectionRisk") {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
+    if (!isPlainObject(value)) {
       return false
     }
-    return Object.entries(value).every(([field, item]) => {
+    const entries = Object.entries(value)
+    if (entries.length === 0) return false
+    if (
+      key === "__responseContext"
+      && (!Object.hasOwn(value, "primaryContext")
+        || typeof value.primaryContext !== "string"
+        || !value.primaryContext.trim())
+    ) {
+      return false
+    }
+    return entries.every(([field, item]) => {
       if (key === "__responseContext") {
         return field === "primaryContext"
-          ? typeof item === "string"
+          ? typeof item === "string" && item.trim().length > 0
           : field === "secondaryContexts" && isStringArray(item)
       }
       if (field === "socialEngineeringClasses") return isStringArray(item)
@@ -282,6 +324,7 @@ function isDialogueMetadataValue(key: string, value: unknown): boolean {
         INJECTION_RISK_NUMBER_FIELDS.has(field)
         && typeof item === "number"
         && Number.isFinite(item)
+        && item >= 0
       )
     })
   }
@@ -294,9 +337,7 @@ function renderMessageContent(event: ContextMessageEvent): string {
     return textFromUnknown(content)
   }
   if (
-    !content
-    || typeof content !== "object"
-    || Array.isArray(content)
+    !isPlainObject(content)
     || !("text" in content)
   ) {
     return textFromUnknown(content)
@@ -324,9 +365,7 @@ function renderMessageContent(event: ContextMessageEvent): string {
   }
   if ("metadata" in content && content.metadata !== undefined) {
     if (
-      !content.metadata
-      || typeof content.metadata !== "object"
-      || Array.isArray(content.metadata)
+      !isPlainObject(content.metadata)
       || Object.entries(content.metadata).some(
         ([key, value]) =>
           !DIALOGUE_METADATA_FIELDS.has(key)
@@ -362,13 +401,13 @@ function renderMessageContent(event: ContextMessageEvent): string {
     }
   }
   if ("attachments" in content && Array.isArray(content.attachments)) {
-    lines.push(`attachments: ${JSON.stringify(content.attachments)}`)
+    lines.push(`attachments: ${safeJsonStringify(content.attachments)}`)
   }
   return lines.join("\n\n")
 }
 
 function renderEvidenceValue(value: unknown): string {
-  return value === undefined ? "undefined" : JSON.stringify(value)
+  return value === undefined ? "undefined" : safeJsonStringify(value)
 }
 
 function toChatRole(role: string | undefined): ChatMessageRole {
