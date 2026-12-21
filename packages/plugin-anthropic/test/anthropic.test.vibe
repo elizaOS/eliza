@@ -1258,3 +1258,46 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
     assert.strictEqual(isTemperatureLockedModel(runtime, " claude-opus-4-8 "), true)
   })
 })
+
+describe('Anthropic planned cache breakpoints (spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits")', () => {
+  it('spends the breakpoint budget only on valid, distinct segment indices', async () => {
+    const server = await startAnthropicServer((_captured, _req, res) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ content: [{ type: "text", text: "plain" }], stop_reason: "end_turn" }))
+    })
+    try {
+      const segments = [
+        { content: "seg0", stable: true },
+        { content: "seg1", stable: true },
+        { content: "seg2", stable: true },
+      ]
+      await handleTextSmall(makeRuntime(server.baseUrl), {
+        promptSegments: segments,
+        providerOptions: {
+          anthropic: {
+            cacheSystem: false,
+            maxBreakpoints: 2,
+            cacheBreakpoints: [{ segmentIndex: 0 }, { segmentIndex: 99 }, { segmentIndex: 1.5 }],
+          },
+        },
+      })
+      await handleTextSmall(makeRuntime(server.baseUrl), {
+        promptSegments: segments,
+        providerOptions: {
+          anthropic: {
+            cacheSystem: false,
+            maxBreakpoints: 2,
+            cacheBreakpoints: [{ segmentIndex: 0 }, { segmentIndex: 1 }, { segmentIndex: 1 }],
+          },
+        },
+      })
+      const stamped = server.requests.map((request) => {
+        const messages = request.json?.messages as Array<{ content: Array<{ text: string; cache_control?: unknown }> }>
+        return (messages[0]?.content ?? []).filter((part) => part.cache_control !== undefined).map((part) => part.text)
+      })
+      assert.deepStrictEqual(stamped, [["seg0"], ["seg0", "seg1"]])
+    } finally {
+      await server.close()
+    }
+  })
+})
