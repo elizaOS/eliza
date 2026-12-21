@@ -1,8 +1,15 @@
 import { assert, it } from "@effect/vitest"
-import { apkSegmentWritten } from "../src/image/apk.vibe"
+import { apkSegmentWritten, safeArchiveEntry } from "../src/image/apk.vibe"
 
 it("No APK entry segment renders as nothing", () => {
   assert.isFalse(apkSegmentWritten("\u200b"))
   assert.isFalse(apkSegmentWritten("  "))
   assert.isTrue(apkSegmentWritten("classes.dex"))
+  // Win32 strips trailing dots/spaces per segment, so disguised dot
+  // segments resolve as traversal there and are refused here.
+  assert.isFalse(safeArchiveEntry("a/.. /b"))
+  assert.isFalse(safeArchiveEntry(".../evil"))
+  assert.isFalse(safeArchiveEntry(". /evil"))
+  assert.isTrue(safeArchiveEntry("classes.dex"))
+  assert.isTrue(safeArchiveEntry("a/b.c/d"))
 })

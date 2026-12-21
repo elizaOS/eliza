@@ -110,7 +110,7 @@ module node {
 
   export function safeArchiveEntry(entry: string): boolean {
     const file = entry.endsWith("/") ? entry.slice(0, -1) : entry
-    return file !== "" && !entry.includes("\\") && !entry.includes("\0") && !file.split("/").some((segment) => !apkSegmentWritten(segment) || segment === "." || segment === "..")
+    return file !== "" && !entry.includes("\\") && !entry.includes("\0") && !file.split("/").some((segment) => !apkSegmentWritten(segment) || /^[\s.]*$/.test(segment.replace(/[\u200b-\u200d\ufeff]/g, "")))
   }
 
   function wide(view: DataView, offset: number): number {
