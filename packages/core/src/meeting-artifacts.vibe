@@ -355,6 +355,7 @@ function validateTranscriptSpans({
   participantIds,
   errors,
 }: TranscriptSpanValidation): void {
+  const previousSpanStartByStream = new Map<string, number>()
   rows.forEach((row, index) => {
     if (!isObjectRecord(row)) return
     requireTimeRange(row, `transcriptSpans[${index}]`, errors)
@@ -365,6 +366,22 @@ function validateTranscriptSpans({
       errors.push(
         `transcriptSpans[${index}].sourceStreamId references missing stream`,
       )
+    }
+    if (
+      isNonEmptyString(row.sourceStreamId)
+      && streamIds.has(row.sourceStreamId)
+      && isNumber(row.startMs)
+      && row.startMs >= 0
+    ) {
+      const previousStartMs = previousSpanStartByStream.get(
+        row.sourceStreamId,
+      )
+      if (previousStartMs !== undefined && row.startMs < previousStartMs) {
+        errors.push(
+          `transcriptSpans[${index}].startMs is earlier than the previous span on its stream`,
+        )
+      }
+      previousSpanStartByStream.set(row.sourceStreamId, row.startMs)
     }
     if (
       row.speakerId !== undefined
