@@ -32,22 +32,29 @@ function emptyTotals(): TrajectoryUsageTotals {
   }
 }
 
-function finiteOrZero(value: number | undefined): number {
+function finiteOrZero(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0
+}
+
+function ownMetric(
+  metrics: RecordedTrajectoryMetrics,
+  key: keyof RecordedTrajectoryMetrics,
+): number {
+  return Object.hasOwn(metrics, key) ? finiteOrZero(metrics[key]) : 0
 }
 
 function addMetrics(
   into: TrajectoryUsageTotals,
   metrics: RecordedTrajectoryMetrics,
 ): void {
-  const promptTokens = finiteOrZero(metrics.totalPromptTokens)
-  const completionTokens = finiteOrZero(metrics.totalCompletionTokens)
+  const promptTokens = ownMetric(metrics, "totalPromptTokens")
+  const completionTokens = ownMetric(metrics, "totalCompletionTokens")
   into.promptTokens += promptTokens
   into.completionTokens += completionTokens
-  into.cacheReadTokens += finiteOrZero(metrics.totalCacheReadTokens)
-  into.cacheCreationTokens += finiteOrZero(metrics.totalCacheCreationTokens)
-  into.reasoningTokens += finiteOrZero(metrics.totalReasoningTokens)
-  into.costUsd += finiteOrZero(metrics.totalCostUsd)
+  into.cacheReadTokens += ownMetric(metrics, "totalCacheReadTokens")
+  into.cacheCreationTokens += ownMetric(metrics, "totalCacheCreationTokens")
+  into.reasoningTokens += ownMetric(metrics, "totalReasoningTokens")
+  into.costUsd += ownMetric(metrics, "totalCostUsd")
   into.totalTokens += promptTokens + completionTokens
   into.trajectoryCount += 1
 }
@@ -57,10 +64,19 @@ export function rollUpTrajectoryUsage(
 ): TrajectoryUsageRollup {
   const buckets = new Map<string, TrajectoryUsageTotals>()
   const grand = emptyTotals()
+  if (
+    !trajectories
+    || typeof trajectories !== "object"
+    || typeof trajectories[Symbol.iterator] !== "function"
+  ) {
+    return { ...grand, byTrace: [] }
+  }
   for (const trajectory of trajectories) {
-    const metrics = trajectory.metrics
-    if (!metrics) continue
-    const key = trajectory.traceId ?? ""
+    if (!trajectory || typeof trajectory !== "object") continue
+    const metrics = Object.hasOwn(trajectory, "metrics") ? trajectory.metrics : undefined
+    if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) continue
+    const rawTraceId = Object.hasOwn(trajectory, "traceId") ? trajectory.traceId : undefined
+    const key = typeof rawTraceId === "string" ? rawTraceId.trim() : ""
     let bucket = buckets.get(key)
     if (!bucket) {
       bucket = emptyTotals()
