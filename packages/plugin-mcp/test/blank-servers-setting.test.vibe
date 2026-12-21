@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
 import { assert, it } from "@effect/vitest"
-import { mcpServersSettingId, mcpServersSettingText, mcpServersSettingValue } from "../src/service.vibe"
+import { mcpServersSettingText, mcpServersSettingValue, parseMcpServersSetting } from "../src/service.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(mcpServersSettingText("\u200b"), undefined)
@@ -27,9 +27,11 @@ it("blank-rendering text reads as unset", () => {
 it("parse no MCP servers setting with blank-rendering edges", () => {
   assert.strictEqual(mcpServersSettingText("{\"servers\":{}}"), "{\"servers\":{}}")
   assert.strictEqual(mcpServersSettingText("\u200b"), undefined)
-  assert.strictEqual(mcpServersSettingId("MCP_SERVERS"), "MCP_SERVERS")
   assert.strictEqual(mcpServersSettingValue("\u200b{\"servers\":{}}\u200b"), "{\"servers\":{}}")
   assert.strictEqual(mcpServersSettingValue("\u2800"), "")
+  assert.strictEqual(mcpServersSettingValue("{\"servers\":{}}\u0301"), "{\"servers\":{}}")
+  assert.strictEqual(mcpServersSettingValue("\u0301{\"servers\":{}}"), "{\"servers\":{}}")
+  assert.deepEqual(Object.keys(parseMcpServersSetting("{\"servers\":{\"a\":{\"transport\":\"stdio\",\"command\":\"x\"}}}\u0301")), ["a"])
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

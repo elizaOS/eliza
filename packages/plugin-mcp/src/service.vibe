@@ -91,16 +91,14 @@ export function mcpServersSettingText(value: string | undefined): string | undef
   return cleaned.replace(MCP_SERVERS_SETTING_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
-export function mcpServersSettingId(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (mcpServersSettingText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(MCP_SERVERS_SETTING_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
-}
-
 export function mcpServersSettingValue(raw: string): string {
-  return mcpServersSettingText(raw) ?? ""
+  const cleaned = mcpServersSettingText(raw) ?? ""
+  // Valid JSON never ends with a combining mark or a blank-rendering
+  // character, so a trailing run of either here is edge garbage that
+  // would make JSON.parse reject the whole setting; strip it. The
+  // grapheme-preserving text helper above keeps trailing marks for
+  // display text, which is why this lives in the JSON wrapper.
+  return cleaned.replace(new RegExp(`(?:\\p{M}|\\s|${MCP_SERVERS_SETTING_BLANK_RENDERING.source})+$`, "u"), "")
 }
 
 function parseServerConfig(raw: unknown): McpServerConfig | undefined {
