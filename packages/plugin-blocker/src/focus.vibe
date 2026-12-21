@@ -103,6 +103,7 @@ export interface FocusRequest {
 }
 
 export effect function enableFocus(request: FocusRequest) {
+  const requestedInput = [...request.targets]
   const ownerId = request.ownerId
   const blockKind = request.blockKind
   const deadline = request.deadline
@@ -110,7 +111,7 @@ export effect function enableFocus(request: FocusRequest) {
   const key = try blockKey(ownerId, blockKind)
   const now = try Clock.currentTimeMillis
   const backend = try FocusBackend
-  const requested = requestedTargets(blockKind, request.targets)
+  const requested = requestedTargets(blockKind, requestedInput)
   const targets = try installedTargets(backend, blockKind, requested)
   provide stored(key) {
     const gate = try Machine

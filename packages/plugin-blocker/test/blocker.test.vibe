@@ -313,6 +313,12 @@ it.effect('Enable the focus block as called, not as the request is later mutated
     targets: ["com.slack"],
     deadline: 30 * 60_000,
   }
+  Object.defineProperty(request, "requestedBy", {
+    get() {
+      Object.assign(request, { targets: ["com.other"] })
+      return undefined
+    },
+  })
   const applied: string[] = []
   const backend: FocusBackend.Shape = {
     effect apply(block) { applied.push(`${block.ownerId}:${block.blockKind}:${block.expiry}`); return true },
