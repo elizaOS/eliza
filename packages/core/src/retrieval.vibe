@@ -705,7 +705,11 @@ export class Tokenizer {
 
   constructor(options: TokenizerOptions = {}) {
     const mergedOptions = { ...Tokenizer.DEFAULT_OPTIONS, ...options }
-    this.stopWords = mergedOptions.stopWords
+    this.stopWords = new Set(
+      [...mergedOptions.stopWords]
+        .map((word) => word.trim().toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, ""))
+        .filter((word) => word.length > 0),
+    )
     this.minLength = mergedOptions.minLength
     this.stemming = mergedOptions.stemming
 
@@ -733,7 +737,12 @@ export class Tokenizer {
     }
     const startTime = includeStats ? Date.now() : 0
     const tokens: string[] = []
+    let stopWordsRemoved = 0
     for (const token of this.cleanText(text).split(/\s+/)) {
+      if (this.stopWords.has(token)) {
+        stopWordsRemoved += 1
+        continue
+      }
       if (!this.isValidToken(token)) continue
       tokens.push(this.stemming ? this.stemWord(token) : token)
     }
@@ -742,7 +751,7 @@ export class Tokenizer {
       const originalWords = text.split(/\s+/).filter((word) => word.length > 0)
       stats = {
         originalWordCount: originalWords.length,
-        stopWordsRemoved: originalWords.length - tokens.length,
+        stopWordsRemoved,
         stemmedWords: this.stemming ? tokens.length : 0,
         processingTimeMs: Date.now() - startTime,
       }
