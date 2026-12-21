@@ -50,8 +50,10 @@ effect function normalizeClefModelSelector(raw: string | undefined) {
 }
 
 export function resolveCloudflareClefOptions(runtime?: IAgentRuntime): CloudflareClefAdapterOptions | undefined {
+  const configuredAccountId = readRuntimeOrEnvString(runtime, "CLOUDFLARE_ACCOUNT_ID")
   // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-  const accountId = readRuntimeOrEnvString(runtime, "CLOUDFLARE_ACCOUNT_ID").replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  const accountId = configuredAccountId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  if (accountId !== configuredAccountId) return undefined
   const apiToken = decisionCredential(runtime, cloudflareToken)
   if (accountId === "" || apiToken === undefined) return undefined
   const model = readRuntimeOrEnvString(runtime, "CLOUDFLARE_CLEF_MODEL") || DEFAULT_CLOUDFLARE_CLEF_MODEL
@@ -85,6 +87,7 @@ effect function unwrapCloudflareEnvelope(parsed: unknown) {
 export function createCloudflareClefAdapter(options: CloudflareClefAdapterOptions): DecisionModel {
   // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
   const accountId = options.accountId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
+  if (accountId !== options.accountId.trim()) throw new Error("CLOUDFLARE_ACCOUNT_ID must be exact; decorated account ids are refused")
   const redactedToken = typeof options.apiToken === "string" ? Redacted.make(options.apiToken.trim()) : options.apiToken
   const rawBaseUrl = options.baseUrl ?? DEFAULT_CLOUDFLARE_AI_BASE_URL
   const rawDefaultModel = options.model ?? DEFAULT_CLOUDFLARE_CLEF_MODEL
