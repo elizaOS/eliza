@@ -35,6 +35,8 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
           const refused = try failureTag(synthesize(settings, synthesis, false))
           const outage = try failureTag(synthesize(settings, synthesis, false))
           const garbled = try failureTag(Effect.flatMap(prepareTranscription(settings, { audio: new Uint8Array([1, 2]), mimeType: "audio/wav" }), (start) => start(Effect.void)))
+          try sync(() => fake.script({ kind: "bad-spans" }))
+          const badSpans = try failureTag(Effect.flatMap(prepareTranscription(settings, { audio: new Uint8Array([3]), mimeType: "audio/wav" }), (start) => start(Effect.void)))
           const stt = try openStt()
           try stt.send(new Uint8Array(640))
           const edges = Array.from(try Stream.runCollect(Stream.take(stt.edges, 4)))
@@ -54,7 +56,7 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
             audio,
             timed: timed.map((frame) => frame.alignment?.characters.join("")),
             heard,
-            refusals: [refused, outage, garbled, badOpen],
+            refusals: [refused, outage, garbled, badSpans, badOpen],
             edges: edges.map((edge) => [edge.kind, edge.transcript]),
             drained,
             closedWrites: [sttAfterClose, ttsClosed, ttsCode, ttsAfterClose],
@@ -78,13 +80,13 @@ describe("WP6 Speech provider (spec/cloud/services/speechRelay.md)", () => {
           audio: Array.from(synthesizedAudio),
           timed: ["Hello ", "there"],
           heard: { transcript: spokenTranscript, durationMs: 2_500, words: spokenTranscript.split(" ").map((word, index) => ({ text: word, startMs: index * 400, endMs: index * 400 + 300 })) },
-          refusals: ["ProviderRefused", "ProviderRefused", "ProviderInvalidResponse", "ProviderUnreachable"],
+          refusals: ["ProviderRefused", "ProviderRefused", "ProviderInvalidResponse", "ProviderInvalidResponse", "ProviderUnreachable"],
           edges: [["SttConnected", ""], ["StartOfTurn", ""], ["TranscriptUpdate", spokenTranscript.slice(0, 7)], ["EndOfTurn", spokenTranscript]],
           drained: true,
           closedWrites: ["ProviderClosedBeforeWrite", 1, 1000, "ProviderClosedBeforeWrite"],
           spoken: [`audio:${pcmChunkBytes}`, "flushed", "completed"]
         },
-        transcribed: [["audio/wav", "ink-whisper", "en", 4], ["audio/wav", "ink-whisper", null, 2]],
+        transcribed: [["audio/wav", "ink-whisper", "en", 4], ["audio/wav", "ink-whisper", null, 2], ["audio/wav", "ink-whisper", null, 1]],
         connections: [
           ["/stt/turns/websocket", "ink-2", "16000", secrets.SPEECH_API_KEY],
           ["/tts/websocket", null, null, secrets.SPEECH_API_KEY],
