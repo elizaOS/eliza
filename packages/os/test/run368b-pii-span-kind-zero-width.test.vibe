@@ -4,5 +4,12 @@ import { spanKindWritten } from "../src/inference/index.vibe"
 it("No PII span kind renders as nothing", () => {
   assert.isFalse(spanKindWritten("\u200b"))
   assert.isFalse(spanKindWritten("  "))
+  assert.isFalse(spanKindWritten("\u2060"))
+  assert.isFalse(spanKindWritten("\u00ad"))
+  assert.isFalse(spanKindWritten("\u200e"))
+  assert.isFalse(spanKindWritten("\u200f"))
+  assert.isFalse(spanKindWritten("\u0007"))
+  assert.isFalse(spanKindWritten("\u0301"))
+  assert.isFalse(spanKindWritten("\u0600"))
   assert.isTrue(spanKindWritten("email"))
 })
