@@ -8,6 +8,10 @@ export function voiceProduct(inputs) {
   const spanish = inputs.spanish?.enabled === true;
   if (
     !Array.isArray(inputs.espeak?.data) ||
+    inputs.espeak.data.some(
+      (file) => typeof file !== "string" || file.trim() === "",
+    ) ||
+    new Set(inputs.espeak.data).size !== inputs.espeak.data.length ||
     (spanish &&
       SPANISH_ESPEAK_DATA.some((file) => !inputs.espeak.data.includes(file)))
   ) {
