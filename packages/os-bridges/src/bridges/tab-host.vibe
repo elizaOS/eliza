@@ -45,25 +45,25 @@ const FOREIGN = 2
 const TAB_ID = /^[A-Za-z0-9_-]{1,80}$/
 const NAVIGATION_ID = /^[1-9][0-9]{0,15}$/
 
-schema TabState {
-  session: string
-  id: string
-  sequence: number
-  navigation?: string
-  url?: string
-  title?: string
-  loading?: boolean
-  committed?: boolean
-  httpStatus?: number
-  progress?: number
-  canBack?: boolean
-  canForward?: boolean
-  error?: string
-  private?: boolean
-  surfaceResumed?: boolean
-  externalOnly?: boolean
-  sameDocument?: boolean
-}
+const TabState = Schema.Struct({
+  session: Schema.String,
+  id: Schema.String,
+  sequence: Schema.Number,
+  navigation: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
+  title: Schema.optionalKey(Schema.String),
+  loading: Schema.optionalKey(Schema.Boolean),
+  committed: Schema.optionalKey(Schema.Boolean),
+  httpStatus: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 }))),
+  progress: Schema.optionalKey(Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 }))),
+  canBack: Schema.optionalKey(Schema.Boolean),
+  canForward: Schema.optionalKey(Schema.Boolean),
+  error: Schema.optionalKey(Schema.String),
+  private: Schema.optionalKey(Schema.Boolean),
+  surfaceResumed: Schema.optionalKey(Schema.Boolean),
+  externalOnly: Schema.optionalKey(Schema.Boolean),
+  sameDocument: Schema.optionalKey(Schema.Boolean),
+})
 schema TabOpened { session: string; id: string; opener?: string; private?: boolean }
 schema TabEvent { session: string; id: string }
 schema TabNotice { session: string; id: string; message: string }
