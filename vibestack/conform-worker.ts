@@ -25,18 +25,22 @@ function errorDetail(value: unknown): string {
   }
 }
 
-function errorText(error: unknown): string {
+export function errorText(error: unknown, seen: ReadonlySet<object> = new Set()): string {
   if (error instanceof Error) {
-    if (error.message.trim()) return error.message;
+    if (seen.has(error)) return "";
+    const cause = "cause" in error ? error.cause : undefined;
+    const causeText = cause === undefined ? "" : errorText(cause, new Set([...seen, error]));
+    const suffix = causeText ? ` (cause: ${causeText})` : "";
+    if (error.message.trim()) return `${error.message}${suffix}`;
     const tag = "_tag" in error && typeof error._tag === "string" && error._tag.trim() ? error._tag.trim() : "";
     const label = tag || (error.name && error.name !== "Error" ? error.name : "");
-    if (!label) return "";
+    if (!label) return causeText ? `cause: ${causeText}` : "";
     const details = Object.entries(error)
-      .filter(([key, value]) => key !== "_tag" && key !== "message" && !(key === "name" && (!tag || value === tag || value === "Error")) && value !== undefined)
+      .filter(([key, value]) => key !== "_tag" && key !== "message" && key !== "cause" && !(key === "name" && (!tag || value === tag || value === "Error")) && value !== undefined)
       .slice(0, 4)
       .map(([key, value]) => `${key}=${errorDetail(value)}`)
       .join(", ");
-    return details ? `${label}: ${details}` : label;
+    return `${details ? `${label}: ${details}` : label}${suffix}`;
   }
   return String(error);
 }
