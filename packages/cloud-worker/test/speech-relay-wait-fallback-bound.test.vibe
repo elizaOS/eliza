@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRelayWaitMs } from "../src/services/speech-relay.vibe"
+
+it("NaN relay wait target falls back to no wait", () => {
+  assert.strictEqual(boundedRelayWaitMs(Number.NaN, 1000), 0)
+  assert.strictEqual(boundedRelayWaitMs(2000, Number.NaN), 0)
+  assert.strictEqual(boundedRelayWaitMs(undefined, 1000), 0)
+  assert.strictEqual(boundedRelayWaitMs(1123, 1000), 123)
+  assert.strictEqual(boundedRelayWaitMs(1000, 2000), 0)
+})

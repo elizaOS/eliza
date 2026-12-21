@@ -421,7 +421,7 @@ effect function openFirstWindow(shell: Shell, ports: RelayPorts, sessionId: stri
 
 effect function untilAt(at: number) {
   const now = try Clock.currentTimeMillis
-  try sleep(Duration.millis(Math.max(0, at - now)))
+  try sleep(Duration.millis(boundedRelayWaitMs(at, now)))
 }
 
 effect function watchObservation(ports: RelayPorts, sessionId: string) {
@@ -692,3 +692,7 @@ export const relaySpeechRoutes: ReadonlyArray<Route> = [{
   method: "GET", upgrade: "websocket", path: "/api/v1/voice/speech/ws", auth: "Public", area: "SpeechRelayRoutes",
   handler: (context) => relay({ session: context.compute === undefined ? relaySession : cachedRelaySession(context.compute), links: { openStt, openTts } }, context),
 }]
+
+export function boundedRelayWaitMs(at: number | undefined, now: number | undefined): number {
+  return typeof at === "number" && Number.isFinite(at) && typeof now === "number" && Number.isFinite(now) ? Math.max(0, at - now) : 0
+}
