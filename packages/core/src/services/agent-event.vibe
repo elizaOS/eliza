@@ -91,31 +91,26 @@ export class AgentEventService extends Service {
       return
     }
 
-    if (context.sessionKey && existing.sessionKey !== context.sessionKey) {
-      existing.sessionKey = context.sessionKey
+    if (Object.hasOwn(context, "sessionKey")) {
+      existing.sessionKey = context.sessionKey || undefined
     }
-    if (
-      context.verboseLevel
-      && existing.verboseLevel !== context.verboseLevel
-    ) {
+    if (Object.hasOwn(context, "verboseLevel")) {
       existing.verboseLevel = context.verboseLevel
     }
-    if (
-      context.isHeartbeat !== undefined
-      && existing.isHeartbeat !== context.isHeartbeat
-    ) {
+    if (Object.hasOwn(context, "isHeartbeat")) {
       existing.isHeartbeat = context.isHeartbeat
     }
-    if (context.agentId && existing.agentId !== context.agentId) {
-      existing.agentId = context.agentId
+    if (Object.hasOwn(context, "agentId")) {
+      existing.agentId = context.agentId || undefined
     }
-    if (context.roomId && existing.roomId !== context.roomId) {
-      existing.roomId = context.roomId
+    if (Object.hasOwn(context, "roomId")) {
+      existing.roomId = context.roomId || undefined
     }
   }
 
   getRunContext(runId: string): AgentRunContext | undefined {
-    return this.runContextById.get(runId)
+    const context = this.runContextById.get(runId)
+    return context ? { ...context } : undefined
   }
 
   clearRunContext(runId: string): void {
