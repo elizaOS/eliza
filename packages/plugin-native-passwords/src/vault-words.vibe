@@ -1,0 +1,47 @@
+// spec/nativePasswords/index.md, "Story: Manage saved passwords without revealing them to the application renderer"; spec/nativePasswords/index.md, "The renderer can observe only public vault status and owner-authorized metadata"
+
+export const VAULT_ACTION_WORDS = ["VaultStatus", "ListVaultMetadata", "OpenVaultEditor", "RemoveVaultEntry", "ResetVault", "OpenNativeReveal", "OpenNativeCopy", "OpenAutofillSettings"] as const
+
+export const VAULT_PAYLOAD_WORDS = ["PublicVaultStatus", "PublicVaultMetadata", "VaultReceipt", "PlaintextPassword"] as const
+
+export const PUBLIC_VAULT_PAYLOAD_WORDS = ["PublicVaultStatus", "PublicVaultMetadata", "VaultReceipt"] as const
+
+export type VaultActionWord = (typeof VAULT_ACTION_WORDS)[number]
+
+export type VaultPayloadWord = (typeof VAULT_PAYLOAD_WORDS)[number]
+
+export type PublicVaultPayloadWord = (typeof PUBLIC_VAULT_PAYLOAD_WORDS)[number]
+
+export function readVaultWord(value: unknown, allowed: readonly string[]): string | undefined {
+  return typeof value === "string" && allowed.includes(value) ? value : undefined
+}
+
+export function vaultActionWord(value: unknown): VaultActionWord | undefined {
+  const word = readVaultWord(value, VAULT_ACTION_WORDS)
+  if (word === "VaultStatus") return "VaultStatus"
+  if (word === "ListVaultMetadata") return "ListVaultMetadata"
+  if (word === "OpenVaultEditor") return "OpenVaultEditor"
+  if (word === "RemoveVaultEntry") return "RemoveVaultEntry"
+  if (word === "ResetVault") return "ResetVault"
+  if (word === "OpenNativeReveal") return "OpenNativeReveal"
+  if (word === "OpenNativeCopy") return "OpenNativeCopy"
+  if (word === "OpenAutofillSettings") return "OpenAutofillSettings"
+  return undefined
+}
+
+export function vaultPayloadWord(value: unknown): VaultPayloadWord | undefined {
+  const word = readVaultWord(value, VAULT_PAYLOAD_WORDS)
+  if (word === "PublicVaultStatus") return "PublicVaultStatus"
+  if (word === "PublicVaultMetadata") return "PublicVaultMetadata"
+  if (word === "VaultReceipt") return "VaultReceipt"
+  if (word === "PlaintextPassword") return "PlaintextPassword"
+  return undefined
+}
+
+export function publicVaultPayloadWord(value: unknown): PublicVaultPayloadWord | undefined {
+  const word = readVaultWord(value, PUBLIC_VAULT_PAYLOAD_WORDS)
+  if (word === "PublicVaultStatus") return "PublicVaultStatus"
+  if (word === "PublicVaultMetadata") return "PublicVaultMetadata"
+  if (word === "VaultReceipt") return "VaultReceipt"
+  return undefined
+}
