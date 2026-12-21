@@ -150,8 +150,15 @@ export async function ensureNode(version: string): Promise<string> {
   return bin;
 }
 
+/** The uptime `/proc/uptime` spells, or null when it spells none: an unreadable age is unknown, not a young box. */
+export function parseUptime(text: string): number | null {
+  const token = text.trim().split(/\s+/)[0];
+  const value = token ? Number(token) : NaN;
+  return Number.isFinite(value) && value >= 0 ? value : null;
+}
+
 function uptimeSeconds(): number | null {
-  try { return Number(fs.readFileSync("/proc/uptime", "utf8").split(" ")[0]); } catch { return null; }
+  try { return parseUptime(fs.readFileSync("/proc/uptime", "utf8")); } catch { return null; }
 }
 
 /**
