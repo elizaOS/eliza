@@ -19,6 +19,7 @@ it.effect(`Evaluate all seven trigger kinds deterministically (spec/scheduling/i
   const intervalWait = evaluateTrigger({ kind: "interval", intervalMs: 60_000, lastFiredAt: now - 10_000 }, now)
   const onceDue = evaluateTrigger({ kind: "once", atMs: now - 1, lastFiredAt: 0 }, now)
   const onceAlreadyFired = evaluateTrigger({ kind: "once", atMs: now - 1, lastFiredAt: now - 1 }, now)
+  const onceRescheduled = evaluateTrigger({ kind: "once", atMs: now + 60_000, lastFiredAt: now - 1000 }, now)
   const eventOn = evaluateTrigger({ kind: "event", eventName: "sync", matched: true }, now)
   const afterTask = evaluateTrigger({ kind: "after_task", dependsOnTaskId: "t1", dependencyCompleted: true }, now)
   const relative = evaluateTrigger({ kind: "relative_to_anchor", anchorName: "wake", anchorTimeMs: now - 1000, offsetMs: 500 }, now)
