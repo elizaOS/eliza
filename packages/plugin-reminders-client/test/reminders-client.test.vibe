@@ -402,3 +402,24 @@ it.effect("RemindersScreen, ReminderEditor, ReminderAlerts, and shared machine e
     assert.deepStrictEqual(sharedStates, ["Idle", "Planned", "Free", "Kept"])
   })
 })
+
+it.effect("writeReminder decodes the answer as called, however the write is edited while the agent answers (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const itemWrite: ReminderWrite = { kind: "createItem", item: { title: "Pay rent" } }
+  const listWrite: ReminderWrite = { kind: "createList", list: { name: "Work" } }
+  const client = stubHttp((request, url) => {
+    if (request.method === "POST" && url.pathname === "/api/reminders/items") {
+      Object.assign(itemWrite, { kind: "createList" })
+      return { status: 201, body: { item: sampleItem, snapshot: sampleSnapshot } }
+    }
+    Object.assign(listWrite, { kind: "createItem" })
+    return { status: 201, body: { list: workList, snapshot: sampleSnapshot } }
+  })
+  provide HttpClient.HttpClient = client {
+    const createdItem = try writeReminder(itemWrite, "k-as-called-item")
+    const createdList = try writeReminder(listWrite, "k-as-called-list")
+    try Effect.try(() => {
+      assert.strictEqual(createdItem.kind, "item")
+      assert.strictEqual(createdList.kind, "list")
+    })
+  }
+})
