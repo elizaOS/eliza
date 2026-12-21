@@ -1,0 +1,17 @@
+// spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence"
+import { assert, it } from "@effect/vitest"
+import { makeMemoryScheduleAnchors } from "../src/index.vibe"
+
+it.effect("Refuse a stale anchor write after the occurrence is claimed", effect () => {
+  const store = makeMemoryScheduleAnchors()
+  const seeded = { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false }
+  try store.write("dossier", seeded)
+  const claimed = try store.compareAndSwap("dossier", 1, seeded, { ...seeded, anchorRevision: 2, consumed: true })
+  const stale = try Effect.flip(store.write("dossier", seeded))
+  const current = try store.read("dossier")
+  try Effect.try(() => {
+    assert.strictEqual(claimed, true)
+    assert.strictEqual(stale._tag, "AnchorStoreUnavailable")
+    assert.deepStrictEqual(current, { ...seeded, anchorRevision: 2, consumed: true })
+  })
+})
