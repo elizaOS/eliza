@@ -1221,6 +1221,23 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(jsonl).not.toContain("123456");
     expect(jsonl).not.toContain("123-45-6789");
     expect(jsonl).toContain("[redacted-ssn]");
+    // Every string field is redacted, not only targetLabel/narration/detail,
+    // and an aliased usage object (tokenUsage === usage) is not nulled.
+    const aliasedUsage = { promptTokens: 10, completionTokens: 2, totalTokens: 12 };
+    const deepJsonl = formatTelemetryJsonl([
+      {
+        urlOriginPath: "https://portal.test/step",
+        summary: "password: hunter2value",
+        error: "SSN 123-45-6789",
+        tokenUsage: aliasedUsage,
+        usage: aliasedUsage,
+      },
+    ]);
+    expect(deepJsonl).not.toContain("hunter2value");
+    expect(deepJsonl).not.toContain("123-45-6789");
+    const deepEvent = parseJsonRecord(deepJsonl);
+    expect(deepEvent.tokenUsage).toEqual(aliasedUsage);
+    expect(deepEvent.usage).toEqual(aliasedUsage);
     expect(
       detectDarkPatterns({
         blockers: [{ kind: "modal", text: "Try membership free", ref: "3" }],
