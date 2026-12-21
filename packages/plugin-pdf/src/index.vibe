@@ -1,7 +1,7 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
 import { ModelType, Service, ServiceType, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import { Machine, machine, normalizedPdfLast, validPdfWindow, type PdfRead, type PdfReadMode, type TextRun } from "../gen/pdf.effect.vibe"
-import { isBlankPdfPageWord, pdfPhaseWord, pdfReadModeWord, pdfSessionEventWord } from "./pdf-words.vibe"
+import { hasUnknownPdfSessionEventType, isBlankPdfPageWord, pdfPhaseWord, pdfReadModeWord } from "./pdf-words.vibe"
 
 module node {
   import { getDocumentProxy, renderPageAsImage } from "unpdf"
@@ -298,7 +298,7 @@ export class PdfReadSession {
   }
 
   receive(raw: unknown): Promise<PdfRead> {
-    if (typeof raw === "object" && raw !== null && "type" in raw && pdfSessionEventWord(raw.type) === undefined) {
+    if (hasUnknownPdfSessionEventType(raw)) {
       return Promise.reject(new PdfExtractionFailed({ reason: "PDF session event is unknown." }))
     }
     return this.#runtime.runPromise(effect {

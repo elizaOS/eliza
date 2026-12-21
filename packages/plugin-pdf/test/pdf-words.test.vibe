@@ -1,6 +1,7 @@
 // spec/pdf/index.md, "Story: Read text and metadata from a PDF"; spec/pdf/index.md, "Story: Extract a complete document while my request is active"
 import { assert, describe, it } from "@effect/vitest"
 import {
+  hasUnknownPdfSessionEventType,
   isBlankPdfPageWord,
   PDF_PHASE_WORDS,
   PDF_READ_MODE_WORDS,
@@ -46,6 +47,52 @@ describe("PDF read-mode, phase and session-event words", () => {
     assert.isUndefined(pdfPhaseWord(null))
     assert.isUndefined(pdfSessionEventWord(42))
     assert.isUndefined(pdfReadModeWord(["CompleteDocument"]))
+  })
+
+  it("reads the session event type only as an own data property", () => {
+    for (const type of PDF_SESSION_EVENT_WORDS) {
+      assert.equal(hasUnknownPdfSessionEventType({ type }), false, type)
+    }
+    assert.equal(hasUnknownPdfSessionEventType({}), false)
+    assert.equal(hasUnknownPdfSessionEventType(null), false)
+    assert.equal(hasUnknownPdfSessionEventType(undefined), false)
+    assert.equal(hasUnknownPdfSessionEventType("beginPdfRead"), false)
+    assert.equal(hasUnknownPdfSessionEventType({ type: "beginpdfread" }), true)
+    assert.equal(hasUnknownPdfSessionEventType({ type: " beginPdfRead " }), true)
+    assert.equal(hasUnknownPdfSessionEventType(Object.create({ type: "beginPdfRead" })), true)
+    let getterCalls = 0
+    const accessor = {}
+    Object.defineProperty(accessor, "type", {
+      get() {
+        getterCalls += 1
+        return "beginPdfRead"
+      },
+    })
+    assert.equal(hasUnknownPdfSessionEventType(accessor), true)
+    const throwing = {}
+    Object.defineProperty(throwing, "type", {
+      get() {
+        getterCalls += 1
+        throw new Error("hostile getter")
+      },
+    })
+    assert.equal(hasUnknownPdfSessionEventType(throwing), true)
+    assert.equal(getterCalls, 0)
+    const proxy = new Proxy({}, {
+      getOwnPropertyDescriptor() {
+        throw new Error("hostile proxy")
+      },
+      has() {
+        throw new Error("hostile proxy")
+      },
+    })
+    assert.equal(hasUnknownPdfSessionEventType(proxy), true)
+    const hasProxy = new Proxy({}, {
+      has() {
+        throw new Error("hostile proxy")
+      },
+    })
+    assert.equal(hasUnknownPdfSessionEventType(hasProxy), true)
   })
 
   it("folds the descriptive blank-page sentinel but nothing else", () => {

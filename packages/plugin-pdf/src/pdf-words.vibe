@@ -46,6 +46,25 @@ export function pdfSessionEventWord(word: unknown): PdfSessionEventWord | undefi
   }
 }
 
+export function hasUnknownPdfSessionEventType(raw: unknown): boolean {
+  if (typeof raw !== "object" || raw === null) return false
+  let descriptor: PropertyDescriptor | undefined
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(raw, "type")
+  } catch {
+    return true
+  }
+  if (descriptor === undefined) {
+    try {
+      return "type" in raw
+    } catch {
+      return true
+    }
+  }
+  if (!("value" in descriptor)) return true
+  return pdfSessionEventWord(descriptor.value) === undefined
+}
+
 // The blank-page sentinel is descriptive model output, not an authorisation
 // word: the prompt asks for "[BLANK PAGE]" only for a visually blank page.
 // Folding case and surrounding whitespace keeps a respelled sentinel from
