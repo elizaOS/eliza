@@ -230,10 +230,19 @@ export effect function reconcileCheckins(key: string, chosen: readonly SlotName[
 }
 
 export effect function followOwnerClock(key: string) {
-  const zone = try reconcileCheckins(`${key}:checkins`)
-  try followGoalClock(zone, `${key}:goals`)
-  try followRoutineClock(zone, `${key}:routines`)
-  try followReminderClock(zone, `${key}:reminders`)
+  const zone = try ownerClockAt(try (try Facts).now())
+  let firstFailure: unknown
+  const families = [
+    reconcileCheckins(`${key}:checkins`),
+    followGoalClock(zone, `${key}:goals`),
+    followRoutineClock(zone, `${key}:routines`),
+    followReminderClock(zone, `${key}:reminders`),
+  ]
+  for (const family of families) {
+    const outcome = family catch (failed) => ({ failed })
+    if (typeof outcome === "object" && outcome !== null && "failed" in outcome && firstFailure === undefined) firstFailure = outcome.failed
+  }
+  if (firstFailure !== undefined) throw firstFailure
   return zone
 }
 

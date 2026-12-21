@@ -1941,3 +1941,33 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
 })
+
+it.effect('Following the owner clock moves every standing family even when one edit is refused, and reports the refusal (spec/assistant/timezone.md, "At a tick, the owner\'s clock is the travel zone while travelling, else the first zone known")', effect () => {
+  const seen = ports()
+  seen.answers.push(check({}))
+  const zonesOf = (kind: string) => rowsOf(seen, kind).map(({ trigger }) => trigger.kind === "cron" ? trigger.tz : trigger.kind)
+  provide portsLayer(seen) {
+    try setCheckinTimes({ morning: "07:30" }, "follow-checkin")
+    try changeGoal({ op: "create", title: "Read more", cadence: "weekly" }, "follow-goal")
+    try createRoutine({ idempotencyKey: "follow:stretch", title: "Stretch", times: ["07:00"] })
+    try createReminder({ plan: { title: "Call the dentist", due: { kind: "repeat", time: "08:00" }, destination: null, alert: null }, messageId: "follow-reminder", text: "remind me every day at 8 to call the dentist", roomId: undefined })
+    const before = [zonesOf(checkinKind), zonesOf(goalCheckinKind), zonesOf(routineKind), zonesOf(reminderKind)]
+    try stateOwnerZone("Europe/Berlin")
+    seen.refusals = 1
+    const refused = try Effect.exit(followOwnerClock("follow-berlin"))
+    const afterRefusal = [zonesOf(checkinKind), zonesOf(goalCheckinKind), zonesOf(routineKind), zonesOf(reminderKind)]
+    const moved = try followOwnerClock("follow-berlin-again")
+    try stateOwnerZone("Asia/Jakarta")
+    seen.refusals = 1
+    const refusedAgain = try Effect.exit(followOwnerClock("follow-jakarta"))
+    const afterSecondRefusal = [zonesOf(checkinKind), zonesOf(goalCheckinKind), zonesOf(routineKind), zonesOf(reminderKind)]
+    try equal({ before, refused: refused._tag, afterRefusal, moved, refusedAgain: refusedAgain._tag, afterSecondRefusal }, {
+      before: [["America/New_York"], ["America/New_York"], ["America/New_York"], ["America/New_York"]],
+      refused: "Failure",
+      afterRefusal: [["America/New_York"], ["Europe/Berlin"], ["Europe/Berlin"], ["Europe/Berlin"]],
+      moved: "Europe/Berlin",
+      refusedAgain: "Failure",
+      afterSecondRefusal: [["Europe/Berlin"], ["Asia/Jakarta"], ["Asia/Jakarta"], ["Asia/Jakarta"]],
+    })
+  }
+})

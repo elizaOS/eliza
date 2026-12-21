@@ -10,6 +10,7 @@ export error SchedulerUnavailable { reason: string }
 export error ModelUnavailable { reason: string }
 export error DeliveryFailed { reason: string; ending: DeliveryEnd }
 export error RecordUnreadable { key: string }
+export error ClockFollowRefused { reason: string }
 
 export type TaskTrigger =
   | { readonly kind: "once"; readonly atIso: string }
