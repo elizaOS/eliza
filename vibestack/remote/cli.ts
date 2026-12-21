@@ -299,7 +299,9 @@ function run(command: string, args: string[], options: { shell?: boolean } = {})
 }
 
 export function idleMinutesOf(raw: string): number | undefined {
-  return /^\d+$/.test(raw.trim()) ? Number(raw.trim()) : undefined;
+  if (!/^\d+$/.test(raw.trim())) return undefined;
+  const minutes = Number(raw.trim());
+  return Number.isSafeInteger(minutes) ? minutes : undefined;
 }
 
 export function sshPortOf(raw: string): number | undefined {
