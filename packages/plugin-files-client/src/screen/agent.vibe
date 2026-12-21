@@ -178,7 +178,7 @@ effect function byPaths(paths: ReadonlyArray<string>): ReadonlyArray<Item | unde
     const entry = entries.get(path)
     const id = numbers.get(path)
     if (entry === undefined || id === undefined || volume === undefined) return undefined
-    return { id, volume, name: entry.name, kind: itemKindOf(entry), revision: Math.max(0, Math.trunc(entry.modified)), bytes: entry.directory ? 0 : Math.max(0, Math.trunc(entry.size)), children: itemChildrenOf(entry) }
+    return { id, volume, name: entry.name, kind: itemKindOf(entry), revision: Math.max(0, Math.trunc(boundedFileEntryNumber(entry.modified))), bytes: entry.directory ? 0 : Math.max(0, Math.trunc(boundedFileEntryNumber(entry.size))), children: itemChildrenOf(entry) }
   })
 }
 
@@ -338,4 +338,8 @@ export effect function fileAction(operation: FilesAgentOperation, call: FilesCal
     report?.({ kind: operation.type === "files_move" ? "Move" : "Trash", done: receipt.done, requested: bound.targets.length })
   }
   return receiptResult(receipt)
+}
+
+export function boundedFileEntryNumber(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
