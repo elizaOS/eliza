@@ -305,8 +305,19 @@ export function isMessageContentSourceDescriptor(
     && SHA256_HEX.test(record.sha256)
     && Number.isSafeInteger(record.byteLength)
     && (record.byteLength as number) > MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES
+    && record.revision === `rev:${record.sha256}`
     && Number.isSafeInteger(record.segmentCount)
-    && (record.segmentCount as number) > 0
+    && (record.segmentCount as number)
+      >= Math.ceil(
+        (record.byteLength as number) / MESSAGE_CONTENT_SEGMENT_MAX_BYTES,
+      )
+    && (record.segmentCount as number)
+      <= Math.ceil(
+        (record.byteLength as number)
+          / (MESSAGE_CONTENT_SEGMENT_MAX_BYTES - 3),
+      )
+    && (record.kind !== "message-text"
+      || record.attachmentIdHash === undefined)
     && (record.kind !== "attachment-text"
       || (typeof record.attachmentIdHash === "string"
         && SHA256_HEX.test(record.attachmentIdHash)))
