@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDispatchWithin } from "../src/shared/dispatch-once.vibe"
+
+it("NaN dispatch window falls back to the minimum", () => {
+  assert.strictEqual(boundedDispatchWithin(Number.NaN), 1)
+  assert.strictEqual(boundedDispatchWithin(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedDispatchWithin(undefined), 1)
+  assert.strictEqual(boundedDispatchWithin(0), 1)
+  assert.strictEqual(boundedDispatchWithin(123), 123)
+})
