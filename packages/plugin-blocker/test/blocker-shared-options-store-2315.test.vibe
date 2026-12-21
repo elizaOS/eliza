@@ -1,0 +1,44 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid } from "@elizaos/core"
+import { createBlockerActions, createFocusStatusProvider, FocusBackend } from "../src/index.vibe"
+
+it.live("Actions and status built from the same options share one focus store", effect () => {
+  let activeWebsites: readonly string[] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) {
+      if (block.blockKind === "WebsiteBlock") activeWebsites = block.targets
+      return true
+    },
+    effect read(block) {
+      return block.blockKind === "WebsiteBlock" && activeWebsites.length === block.targets.length
+    },
+    effect clear(block) {
+      if (block.blockKind === "WebsiteBlock") activeWebsites = []
+      return true
+    },
+    effect installedApps() { return [] },
+  }
+  const options = { backend }
+  const actions = createBlockerActions(options)
+  const provider = createFocusStatusProvider(options)
+  const ownerId = try Effect.try(() => stringToUuid("focus-owner-shared"))
+  const roomId = try Effect.try(() => stringToUuid("focus-room-shared"))
+  const runtime = try Effect.try(() => new AgentRuntime({
+    character: { name: "Eliza", bio: [] },
+    settings: { OWNER_ENTITY_ID: ownerId },
+  }))
+  const enableAction = actions.find((entry) => entry.name === "ENABLE_FOCUS_BLOCK")
+  assert.ok(enableAction)
+  const ownerMessage = { entityId: ownerId, roomId, content: { text: "block social.example" } }
+  const emptyState = { values: {}, data: {}, text: "" }
+  const enabledResult = try tryPromise(() => enableAction.handler(runtime, ownerMessage, emptyState, {
+    parameters: { blockKind: "website_block", targets: ["Social.Example"], durationMinutes: 15 },
+  }))
+  const status = try tryPromise(() => provider.get(runtime, ownerMessage, emptyState))
+  try Effect.try(() => {
+    assert.strictEqual(enabledResult?.success, true)
+    assert.strictEqual(status.values?.websitePhase, "Blocking")
+    assert.ok(status.text?.includes("social.example"))
+  })
+})
