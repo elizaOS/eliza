@@ -14,6 +14,7 @@ describe("parseCompletionReview zero-width source id", () => {
       assert.isDefined(contract)
       assert.strictEqual(parseCompletionReview(contract as never, sources, review("current\u2066\u2069\u206a\ufe0f"), 1).verdict, "supported")
       assert.strictEqual(parseCompletionReview(contract as never, sources, review("other"), 1).verdict, "invalid")
+      assert.strictEqual(parseCompletionReview(contract as never, [{ id: "current", text: "Price visible" }, { id: "curr\u200bent", text: "Other" }], review("current"), 1).verdict, "invalid")
     })
   })
 })
