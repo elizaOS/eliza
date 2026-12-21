@@ -1,9 +1,9 @@
 // spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
 import { ModelType, parseJsonModelRecord, runWithTrajectoryPurpose, toWellFormedUnicode, type IAgentRuntime } from "@elizaos/core"
+import { readConfirmationWord } from "./answer-words.vibe"
 
 function readBoolean(value: unknown): boolean {
-  if (typeof value === "boolean") return value
-  return typeof value === "string" && value.trim().toLowerCase() === "true"
+  return readConfirmationWord(value) !== undefined
 }
 
 function readReasoning(value: unknown): string {
