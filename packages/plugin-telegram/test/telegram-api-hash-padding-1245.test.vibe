@@ -1,0 +1,12 @@
+// spec/telegram/account.md, "The app's API hash leaves only to its shape check, the MTProto client and the QR login request"
+import { assert, it } from "@effect/vitest"
+import { Redacted } from "effect"
+import { telegramApiHashWellFormed } from "../src/account/mtproto.egress.vibe"
+
+it("a telegram api hash counts however it is padded", () => {
+  assert.strictEqual(telegramApiHashWellFormed(Redacted.make("a".repeat(32)) as never), true)
+  assert.strictEqual(telegramApiHashWellFormed(Redacted.make(`  ${"A".repeat(32)}\n`) as never), true)
+  assert.strictEqual(telegramApiHashWellFormed(Redacted.make("a".repeat(31)) as never), false)
+  assert.strictEqual(telegramApiHashWellFormed(Redacted.make("g".repeat(32)) as never), false)
+  assert.strictEqual(telegramApiHashWellFormed(Redacted.make(`${"a".repeat(16)} ${"a".repeat(15)}`) as never), false)
+})
