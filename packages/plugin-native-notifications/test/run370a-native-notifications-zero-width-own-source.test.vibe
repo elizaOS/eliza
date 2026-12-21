@@ -18,5 +18,8 @@ describe("listMirroredNotifications zero-width own source", () => {
     }
     const listed = try listMirroredNotifications({ unlocked: true, foreground: true }, device as never)
     try Effect.try(() => assert.deepStrictEqual(listed.items.map((item) => item.title), ["Message"]))
+    const external = { ...device, list: async () => ({ items: [{ id: "notice-2", revision: "rev-2", source: "external\u200b", appLabel: "ChatApp", title: "Secret", text: "Hidden", at: 1700000000000, clearable: true, canOpen: true }], scope: "owner" }) }
+    const withheld = try listMirroredNotifications({ unlocked: true, foreground: true }, external as never)
+    try Effect.try(() => assert.deepStrictEqual(withheld.items.map((item) => item.title), [""]))
   })
 })

@@ -46,6 +46,8 @@ function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
 
 function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled: boolean): boolean {
   if (!previewsEnabled) return false
+  // row.source is the bridge-assigned NoticeSourceKind ("own" | "external"),
+  // not mirrored-app payload; stripping only recovers that kind's spelling.
   if (row.source.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "") === "own") return true
   const matched = status.apps.filter((app) => app.label === row.appLabel)
   return matched.length > 0 && matched.every((app) => app.available && app.preview)
