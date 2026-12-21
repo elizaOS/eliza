@@ -282,7 +282,7 @@ export effect function calendarHost(options: CalendarHostOptions) {
     }
     const zone = asked.slotZone ?? "UTC"
     const checked = slotChecked(asked.slotZone !== undefined, !asked.fields.isAllDay, moved, applied)
-    const read = checked ? try search({ timeMin: Math.max(0, span.begin - dayMs), timeMax: span.finish + dayMs }) : undefined
+    const read = checked ? try search(boundedCalendarSearchWindow(span.begin, span.finish, dayMs)) : undefined
     const taken = (read?.events ?? []).filter((event) => !(own !== undefined && event.id === own.id && event.calendarId === own.calendarId && event.provider === own.provider
       && (event.grantId ?? "") === (own.grantId ?? ""))
       && (blockingSpans([event], zone) ?? []).some((busy) => positiveOverlap(span, busy)))
@@ -363,3 +363,12 @@ export effect function calendarHost(options: CalendarHostOptions) {
 }
 
 export type CalendarHost = Effect.Success<ReturnType<typeof calendarHost>>
+
+export function boundedCalendarSearchWindow(begin: number | undefined, finish: number | undefined, day: number): { timeMin: number; timeMax: number } {
+  const start = typeof begin === "number" && Number.isFinite(begin) ? begin : undefined
+  const end = typeof finish === "number" && Number.isFinite(finish) ? finish : undefined
+  return {
+    timeMin: start === undefined ? 0 : Math.max(0, start - day),
+    timeMax: end === undefined ? (start === undefined ? day : start + day) : end + day,
+  }
+}

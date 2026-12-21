@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCalendarSearchWindow } from "../src/plugin/host.vibe"
+
+it("NaN event span falls back to a bounded search window", () => {
+  assert.strictEqual(boundedCalendarSearchWindow(Number.NaN, Number.NaN, 86400000).timeMin, 0)
+  assert.strictEqual(boundedCalendarSearchWindow(Number.NaN, Number.NaN, 86400000).timeMax, 86400000)
+  assert.strictEqual(boundedCalendarSearchWindow(172800000, Number.NaN, 86400000).timeMax, 259200000)
+  assert.strictEqual(boundedCalendarSearchWindow(172800000, 259200000, 86400000).timeMin, 86400000)
+  assert.strictEqual(boundedCalendarSearchWindow(172800000, 259200000, 86400000).timeMax, 345600000)
+  assert.strictEqual(boundedCalendarSearchWindow(1000, 2000, 86400000).timeMin, 0)
+})
