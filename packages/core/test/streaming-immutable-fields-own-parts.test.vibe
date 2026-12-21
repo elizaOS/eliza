@@ -1,0 +1,48 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  ResponseSkeletonStreamExtractor,
+  StructuredFieldStreamExtractor,
+} from "../src/utils/streaming.vibe"
+
+describe("streaming extractor immutable streamFields and own streamParts lookups", () => {
+  it("uses constructor-time streamFieldSet in StructuredFieldStreamExtractor.flush even if caller mutates streamFields", () => {
+    const emitted: Array<{ field: string; chunk: string }> = []
+    const streamFields = ["public"]
+    const extractor = new StructuredFieldStreamExtractor({
+      level: 2,
+      schema: [
+        { field: "public", description: "public text" },
+        { field: "private", description: "private text" },
+      ],
+      streamFields,
+      onChunk: (chunk, field) => {
+        emitted.push({ field: field ?? "", chunk })
+      },
+    })
+
+    extractor.push("private: secret\n")
+    streamFields.push("private")
+    extractor.flush()
+
+    expect(emitted.some((e) => e.field === "private" || e.chunk.includes("secret"))).toBe(false)
+  })
+
+  it("does not treat inherited Object.prototype keys on streamParts as part arrays in ResponseSkeletonStreamExtractor", () => {
+    const emitted: string[] = []
+    const extractor = new ResponseSkeletonStreamExtractor({
+      skeleton: { spans: [] },
+      unordered: true,
+      streamFields: ["constructor"],
+      streamParts: {},
+      onChunk: (chunk) => {
+        emitted.push(chunk)
+      },
+    })
+
+    expect(() => {
+      extractor.push('{"constructor":[{"kind":"text","value":"x"}]}')
+      extractor.flush()
+    }).not.toThrow()
+    expect(emitted).toEqual([])
+  })
+})
