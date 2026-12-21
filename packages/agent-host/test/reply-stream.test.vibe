@@ -33,6 +33,31 @@ module node {
     return response.body
   }
 
+
+  export async function brokenReader(message: string) {
+    const encoder = new TextEncoder()
+    const bytes: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]() {
+        let sent = false
+        return {
+          async next(): Promise<IteratorResult<Uint8Array>> {
+            if (!sent) {
+              sent = true
+              return { done: false, value: encoder.encode('data: {"type":"token","text":"Par","provisional":true}\n\n') }
+            }
+            throw new Error(message)
+          },
+        }
+      },
+    }
+    try {
+      const result = await readReplyStream(bytes)
+      return result.kind
+    } catch (error) {
+      return error instanceof Error ? `threw:${error.message}` : "threw:unknown"
+    }
+  }
+
   export async function slowReader(end: TurnEnd, cancel: boolean) {
     const aborted = Promise.withResolvers<boolean>()
     const body = await openOwnedStream(async (writer, left) => {
@@ -360,3 +385,12 @@ it.live('A held post-turn evaluator never blocks a later streamed turn in the sa
     afterRelease: [1, 0],
   }))
 }, 60_000)
+
+it.live('A stream broken by a runtime-client failure keeps that failure instead of reading as dropped (spec/agent/client/runtimeClient.md, "Failure"; spec/agent/client/turns.md, "A conversation the agent no longer has ends the turn as a conversation failure and unbinds it")', effect () => {
+  const reads = try host("read streams broken by client failures", () => Promise.all([
+    brokenReader("AccountChanged"), brokenReader("NoRoute"), brokenReader("TransportFailed"), brokenReader("socket reset"),
+  ]))
+  try Effect.try(() => assert.deepStrictEqual(reads, [
+    "threw:AccountChanged", "threw:NoRoute", "Dropped", "Dropped",
+  ]))
+})
