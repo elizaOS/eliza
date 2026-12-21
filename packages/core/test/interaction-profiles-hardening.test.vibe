@@ -1,0 +1,103 @@
+// spec/core/connectorRegistries.md, "Target sources replace in place and profile collisions preserve the incumbent"
+import { assert, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  type ConnectorInteractionCapabilityProfile,
+  INTERACTION_PROFILE_VERSION,
+  type InteractionDeliveryMode,
+  negotiateInteractionDelivery,
+  normalizeConnectorInteractionCapabilityProfile,
+} from "../src/messaging/interaction-profiles.vibe"
+import type { InteractionBlock } from "../src/types/interactions.vibe"
+
+function sampleProfile(): ConnectorInteractionCapabilityProfile {
+  return {
+    profileVersion: INTERACTION_PROFILE_VERSION,
+    profileId: "ip1:test",
+    connector: { source: "discord", accountId: "acct-1" },
+    target: { kind: "channel", id: "ch-1" },
+    blocks: {
+      choice: { modes: ["native", "conversational"], maxSessionTtlMs: 60_000 },
+      form: { modes: ["native", "conversational"], maxSessionTtlMs: 60_000 },
+      followups: { modes: ["native", "conversational"], maxSessionTtlMs: 60_000 },
+      task: { modes: ["native", "conversational"], maxSessionTtlMs: 60_000 },
+      secret: { modes: ["sensitive-request"], maxSessionTtlMs: 60_000 },
+    },
+    limits: {
+      buttons: { supported: true, maxPerRow: 5, maxPerMessage: 25, maxLabelBytes: 80, maxCallbackBytes: 100 },
+      lists: { supported: true, maxItems: 25, maxLabelBytes: 80, maxDescriptionBytes: 100 },
+      modals: { supported: true, maxFields: 5, maxTitleBytes: 45 },
+      forms: { supported: true, maxFields: 5, maxOptionsPerField: 25 },
+      links: { supported: true, maxUrlBytes: 512 },
+      edits: { supported: true, windowMs: 10_000 },
+      threads: { supported: true, maxTitleBytes: 100 },
+      text: { maxMessageBytes: 2000 },
+      attachments: { supported: true, maxCount: 2, maxBytesEach: 1024, mimeTypes: ["image/png"] },
+    },
+    nonSecretFallbacks: ["native", "conversational"],
+    sensitiveFallback: "sensitive-request",
+  }
+}
+
+it.live("negotiateInteractionDelivery fails closed on non-finite or regressive edit window timestamps and NaN attachment maxBytes", () => effect {
+  const profile = sampleProfile()
+  const choiceBlock: InteractionBlock = {
+    id: "b1",
+    kind: "choice",
+    scope: "turn",
+    prompt: "Pick one",
+    options: [{ value: "o1", label: "Yes" }],
+  }
+
+  // NaN now must report edit window unknown and fall back from native
+  const nanNow = try negotiateInteractionDelivery(choiceBlock, profile, {
+    requiresEdit: true,
+    sourceMessageCreatedAt: 1000,
+    now: Number.NaN,
+  })
+  assert.strictEqual(nanNow.mode, "conversational")
+  assert.include(nanNow.limitations, "edit window unknown")
+
+  // Clock behind sourceMessageCreatedAt must not pass silently as within window
+  const regressive = try negotiateInteractionDelivery(choiceBlock, profile, {
+    requiresEdit: true,
+    sourceMessageCreatedAt: 20_000,
+    now: 5_000,
+  })
+  assert.strictEqual(regressive.mode, "conversational")
+  assert.include(regressive.limitations, "edit window unknown")
+
+  // Form attachment with NaN maxBytes must not bypass maxBytesEach limit
+  const formBlock: InteractionBlock = {
+    id: "f1",
+    kind: "form",
+    title: "Upload",
+    fields: [{ name: "file1", label: "Photo", type: "image", maxBytes: Number.NaN, mimeTypes: ["image/png"] }],
+  }
+  const nanAttachment = try negotiateInteractionDelivery(formBlock, profile)
+  assert.strictEqual(nanAttachment.mode, "conversational")
+  assert.include(nanAttachment.limitations, "attachment bytes")
+})
+
+it.live("normalizeConnectorInteractionCapabilityProfile rejects sparse mode arrays and non-string identifiers with ElizaError", () => effect {
+  const base = sampleProfile()
+  const sparseModes = new Array<InteractionDeliveryMode>(2)
+  sparseModes[0] = "conversational"
+  const sparseProfile: ConnectorInteractionCapabilityProfile = {
+    ...base,
+    blocks: {
+      ...base.blocks,
+      choice: { modes: sparseModes, maxSessionTtlMs: 60_000 },
+    },
+  }
+  const sparseErr = try Effect.flip(normalizeConnectorInteractionCapabilityProfile(sparseProfile))
+  assert.instanceOf(sparseErr, ElizaError)
+  assert.strictEqual(sparseErr.code, "INVALID_INTERACTION_CAPABILITY_PROFILE")
+
+  const badIdErr = try Effect.flip(normalizeConnectorInteractionCapabilityProfile({
+    ...base,
+    profileId: 123 as unknown as string,
+  }))
+  assert.instanceOf(badIdErr, ElizaError)
+  assert.strictEqual(badIdErr.code, "INVALID_INTERACTION_CAPABILITY_PROFILE")
+})
