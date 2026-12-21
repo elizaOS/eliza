@@ -1,0 +1,50 @@
+// spec/core/sessions.md, "Only the committing owner may invoke and committed ambiguity cannot be reclaimed"
+import { assert, it } from "@effect/vitest"
+import { applyMessageInteractionCompletionOrThrow } from "../src/messaging/interaction-sessions.vibe"
+
+it("an interaction receipt completed before the effect committed is refused (spec/core/sessions.md, \"Only the committing owner may invoke and committed ambiguity cannot be reclaimed\")", () => {
+  const session = {
+    reference: "a".repeat(32),
+    revision: 2,
+    consume: {
+      state: "committed",
+      claimId: "claim-1",
+      replayKey: "replay-1",
+      responseDigest: "digest",
+      response: { value: "yes" },
+      claimedAt: "2026-12-21T02:59:00.000Z",
+      committedAt: "2026-12-21T03:00:00.000Z",
+      attempt: 1,
+    },
+  }
+  const context = {
+    reference: "a".repeat(32),
+    claimId: "claim-1",
+    replayKey: "replay-1",
+    now: Date.parse("2026-12-21T03:01:00.000Z"),
+    receipt: {
+      receiptId: "receipt-1",
+      idempotencyKey: "replay-1",
+      status: "completed",
+      completedAt: "2026-12-21T02:59:30.000Z",
+      result: { ok: true },
+    },
+  }
+  assert.throws(() =>
+    applyMessageInteractionCompletionOrThrow(
+      session as never,
+      context as never,
+    ),
+  )
+  const completed = applyMessageInteractionCompletionOrThrow(
+    session as never,
+    {
+      ...context,
+      receipt: {
+        ...context.receipt,
+        completedAt: "2026-12-21T03:00:30.000Z",
+      },
+    } as never,
+  )
+  assert.strictEqual(completed.consume.state, "completed")
+})

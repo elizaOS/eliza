@@ -750,6 +750,13 @@ effect function applyMessageInteractionCompletion(
       "Interaction completion does not own the current claim.",
     )
   }
+  const committedAt = parseCanonicalIso(session.consume.committedAt)
+  if (!Number.isFinite(committedAt) || receiptCompletedAt < committedAt) {
+    throw sessionError(
+      "INVALID_MESSAGE_INTERACTION_RECEIPT",
+      "Effect receipt completed before the interaction effect committed.",
+    )
+  }
   if (
     context.receipt.idempotencyKey !== context.replayKey
     || context.receipt.status !== "completed"
