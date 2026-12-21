@@ -140,14 +140,15 @@ export function digestSummaryText(result: Pick<DigestResult, "runId" | "output" 
 }
 
 export function digestRenewals(sources: readonly DigestSource[], loops: readonly DigestLoop[], now: number): DigestRenewal[] {
+  const boundedNow = boundedDigestNow(now)
   return sources.flatMap((source) => {
     const bound = loops.filter((loop) => !loop.removed && loop.spec.enabled && loop.spec.sourceId === source.id)
     if (bound.length === 0) return []
     const reported = bound.find((loop) => loop.sourceState !== undefined && loop.sourceState !== "current")?.sourceState
     const expiresAt = Date.parse(source.expiresAt)
     const state: DigestRenewal["state"] = source.revoked || reported === "revoked" ? "revoked"
-      : expiresAt <= now || reported === "expired" ? "expired"
-      : expiresAt - now <= DIGEST_RENEWAL_WINDOW_MS ? "expiring" : "current"
+      : expiresAt <= boundedNow || reported === "expired" ? "expired"
+      : expiresAt - boundedNow <= DIGEST_RENEWAL_WINDOW_MS ? "expiring" : "current"
     return state === "current" ? [] : [{ source, state, loops: bound }]
   })
 }
@@ -511,3 +512,7 @@ export function digestTemplateName(template: DigestTemplate): string {
 }
 
 export const DIGEST_INBOX_LIMITS = { page: DIGEST_PAGE_LIMIT, retained: DIGEST_RETAINED_RESULTS } as const
+
+export function boundedDigestNow(now: number): number {
+  return Number.isFinite(now) ? now : Number.POSITIVE_INFINITY
+}

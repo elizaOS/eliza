@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDigestNow } from "../src/digests/inbox.vibe"
+
+it("NaN digest renewal instant falls back so expiry surfaces", () => {
+  assert.strictEqual(boundedDigestNow(Number.NaN), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedDigestNow(Number.NEGATIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedDigestNow(1700000000000), 1700000000000)
+  assert.strictEqual(boundedDigestNow(0), 0)
+})
