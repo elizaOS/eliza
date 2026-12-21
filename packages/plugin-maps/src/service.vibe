@@ -130,15 +130,15 @@ export function mapsService(link: MapsCloudLink) {
     }
     const { modes, alternatives, traffic, reverseGeocode, distanceRank, transit, offline } = answer.capabilities
     const offered: MapsOffer = {
-      providerId: answer.providerId, attribution: answer.attribution, modes, alternatives,
+      providerId: answer.providerId, attribution: answer.attribution, modes: [...new Set(modes)], alternatives,
       ...(answer.revision === undefined ? {} : { revision: answer.revision }),
-      regions: (answer.regions ?? []).map((region) => region.name),
+      regions: [...new Set((answer.regions ?? []).map((region) => region.name))],
       liveTraffic: traffic === "live",
       ...(reverseGeocode === undefined ? {} : { reverseGeocode }),
       ...(distanceRank === undefined ? {} : { distanceRank }),
       ...(transit === undefined ? {} : { transitSchedules: transit === "scheduled" }),
       ...(offline === undefined ? {} : { offline: offline.map || offline.search || offline.routing }),
-      recipients: answer.disclosure?.recipients ?? [],
+      recipients: [...new Map((answer.disclosure?.recipients ?? []).map((recipient) => [JSON.stringify([recipient.role, recipient.name, recipient.operator]), recipient])).values()],
     }
     offerCache.set(link, { offer: offered, expiresAt: (try Clock.currentTimeMillis) + offerCacheTtlMs })
     return offered
