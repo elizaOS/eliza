@@ -65,7 +65,7 @@ function registry(env: NativeRegistryEnv) {
       credentialTtl: item.credentialTtlMs ?? defaultCredentialTtl, nativeGoogle: item.nativeGoogle === true, enabled: item.enabled
     })
   }
-  const served: Registration["environment"] = env.CLOUD_ENVIRONMENT === "production" ? "Production" : "Staging"
+  const served: Registration["environment"] = env.CLOUD_ENVIRONMENT?.trim().toLowerCase() === "production" ? "Production" : "Staging"
   if (!registryValid(entries, served)) return null
   return { entries, served, backupRegistrations: new Map(parsed.value.map((item) => [item.clientId, {
     approval: item.passwordBackupApproval ?? "browser", presenters: item.androidGoogleAuthorizedParties ?? []
