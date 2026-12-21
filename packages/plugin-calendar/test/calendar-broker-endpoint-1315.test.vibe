@@ -1,0 +1,18 @@
+// spec/calendar/managedFeed.md, "The agent reads managed calendars through the device's broker when the host names one, and otherwise through its cloud link"
+import { assert, it } from "@effect/vitest"
+import { Redacted } from "effect"
+import { calendarBrokerPrivate } from "../src/plugin/broker.vibe"
+
+it("the calendar broker counts however its endpoint is spelled", () => {
+  const bearer = Redacted.make("c".repeat(64)) as never
+  assert.strictEqual(calendarBrokerPrivate("http://127.0.0.1:40123/__owner-gmail", bearer), true)
+  assert.strictEqual(calendarBrokerPrivate("  http://127.0.0.1:40123/__owner-gmail\n", bearer), true)
+  assert.strictEqual(calendarBrokerPrivate("HTTP://127.0.0.1:40123/__owner-gmail", bearer), true)
+  assert.strictEqual(calendarBrokerPrivate("http://localhost:40123/__owner-gmail", bearer), false)
+  assert.strictEqual(calendarBrokerPrivate("https://127.0.0.1:40123/__owner-gmail", bearer), false)
+  assert.strictEqual(calendarBrokerPrivate("http://127.0.0.1:40123/__owner-gmail?x=1", bearer), false)
+  assert.strictEqual(calendarBrokerPrivate("http://user@127.0.0.1:40123/__owner-gmail", bearer), false)
+  assert.strictEqual(calendarBrokerPrivate("http://127.0.0.1/__owner-gmail", bearer), false)
+  assert.strictEqual(calendarBrokerPrivate("http://127.0.0.1:40123/__owner-gmail", Redacted.make("short") as never), false)
+  assert.strictEqual(calendarBrokerPrivate("http://127.0.0.1:40123/__owner-gmail", undefined), false)
+})
