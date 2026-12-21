@@ -1006,6 +1006,35 @@ pure def stepComplex(before: State, after: State): bool = after.items.foldl(0, (
     expect(checkWagmiAbiSync(root, contractsDir).ok).toBe(true);
   });
 
+  it.concurrent("detects wagmi ABI drift in stateMutability, indexed, and anonymous", () => {
+    const root = makeTempDir("vs-sol-wagmi-flags-");
+    const contractsDir = path.join(root, "contracts");
+    const webDir = path.join(root, "apps", "web");
+    fs.mkdirSync(path.join(contractsDir, "out", "Vault.sol"), { recursive: true });
+    fs.mkdirSync(path.join(webDir, "src", "gen"), { recursive: true });
+    fs.writeFileSync(
+      path.join(contractsDir, "out", "Vault.sol", "Vault.abi.json"),
+      JSON.stringify([
+        { type: "function", name: "balance", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] },
+        { type: "event", name: "Deposited", anonymous: false, inputs: [{ type: "address", indexed: true }] },
+      ]),
+      "utf8",
+    );
+    fs.writeFileSync(path.join(webDir, "wagmi.config.ts"), `export default { out: "src/gen/wagmi.ts" };\n`, "utf8");
+    fs.writeFileSync(
+      path.join(webDir, "src", "gen", "wagmi.ts"),
+      `export const vaultAbi = [{ type: "function", name: "balance", stateMutability: "nonpayable", inputs: [], outputs: [{ type: "uint256" }] }, { type: "event", name: "Deposited", anonymous: true, inputs: [{ type: "address", indexed: false }] }] as const;\n`,
+      "utf8",
+    );
+    expect(checkWagmiAbiSync(root, contractsDir).ok).toBe(false);
+    fs.writeFileSync(
+      path.join(webDir, "src", "gen", "wagmi.ts"),
+      `export const vaultAbi = [{ type: "function", name: "balance", stateMutability: "view", inputs: [], outputs: [{ type: "uint256" }] }, { type: "event", name: "Deposited", anonymous: false, inputs: [{ type: "address", indexed: true }] }] as const;\n`,
+      "utf8",
+    );
+    expect(checkWagmiAbiSync(root, contractsDir).ok).toBe(true);
+  });
+
   it.skipIf(!HAS_FORGE)("invokes the live user contract in Foundry replay and detects stateSnapshot divergence", async () => {
     const counterSpec = `# Counter
 
