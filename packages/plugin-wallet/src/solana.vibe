@@ -36,7 +36,8 @@ module node {
   const Account = Schema.Struct({ value: Schema.NullOr(Schema.Struct({ owner: SolanaAddress, data: Schema.Unknown })) })
   const MintData = Schema.Struct({ parsed: Schema.Struct({ type: Schema.Literal("mint"), info: Schema.Struct({ decimals: Decimals }) }) })
   const TokenAccountData = Schema.Struct({ parsed: Schema.Struct({ type: Schema.Literal("account"), info: Schema.Struct({
-    mint: SolanaAddress, owner: SolanaAddress, tokenAmount: Schema.Struct({ amount: Schema.String.check(Schema.isPattern(canonicalUnits)), decimals: Decimals }),
+    mint: SolanaAddress, owner: SolanaAddress, state: Schema.optional(Schema.String),
+    tokenAmount: Schema.Struct({ amount: Schema.String.check(Schema.isPattern(canonicalUnits)), decimals: Decimals }),
   }) }) })
   const OwnedTokens = Schema.Struct({ value: Schema.Array(Schema.Struct({ account: Schema.Struct({ data: TokenAccountData }) })) })
   const Statuses = Schema.Struct({ value: Schema.Array(Schema.NullOr(Schema.Struct({ confirmationStatus: Schema.NullOr(Schema.String), err: Schema.Unknown }))) })
@@ -77,7 +78,8 @@ module node {
       const [account] = await getProgramDerivedAddress({ programAddress: associatedTokenProgram, seeds: [holder, program, mint].map((seed) => getAddressEncoder().encode(seed)) })
       const found = (await rpc("getAccountInfo", [account, jsonParsed], Account)).value
       const info = Option.getOrUndefined(Schema.decodeUnknownOption(TokenAccountData)(found?.data))?.parsed.info
-      return { account, units: found?.owner === program && info?.mint === mint && info.owner === holder ? BigInt(info.tokenAmount.amount) : undefined }
+      const matched = found?.owner === program && info?.mint === mint && info.owner === holder
+      return { account, units: matched && info !== undefined ? BigInt(info.tokenAmount.amount) : undefined, state: matched ? info?.state : undefined }
     }
     const instructionFor = async (transfer: AssetTransfer): Promise<Instruction<string, readonly AccountMeta[]>> => {
       const recipient = addressOf(transfer.recipient)
@@ -94,8 +96,10 @@ module node {
       const source = await associatedAccount(owner, mint, program)
       const destination = await associatedAccount(recipient, mint, program)
       if (source.units === undefined) throw new Error("This wallet has no account for this token")
+      if (source.state !== undefined && source.state !== "initialized") throw new Error(source.state === "frozen" ? "This wallet's account for this token is frozen" : "This wallet's account for this token is not initialized")
       if (source.units < units) throw new Error("This wallet holds less of this token than the transfer sends")
       if (destination.units === undefined) throw new Error("The recipient has no account for this token yet")
+      if (destination.state !== undefined && destination.state !== "initialized") throw new Error(destination.state === "frozen" ? "The recipient's account for this token is frozen" : "The recipient's account for this token is not initialized")
       return {
         programAddress: program,
         accounts: [
