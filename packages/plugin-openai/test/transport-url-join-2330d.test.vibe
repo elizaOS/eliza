@@ -1,0 +1,20 @@
+// spec/openai/index.md, "Confidential and capability requirements are routing constraints"
+import { assert, it } from "@effect/vitest"
+import { joinOpenAiUrl, openAiPost } from "../src/transport.vibe"
+
+it("joins a transport base url and path with exactly one slash", () => {
+  assert.strictEqual(joinOpenAiUrl("https://api.openai.com/v1", "chat/completions"), "https://api.openai.com/v1/chat/completions")
+  assert.strictEqual(joinOpenAiUrl("https://api.openai.com/v1///", "/chat/completions"), "https://api.openai.com/v1/chat/completions")
+  assert.strictEqual(joinOpenAiUrl("  https://api.openai.com/v1/  ", "  /chat/completions  "), "https://api.openai.com/v1/chat/completions")
+})
+
+it.effect("refuses a blank transport base url, blank path, or invalid timeout before dispatch", effect () => {
+  const blankBase = try exit(openAiPost({ baseURL: "  ", path: "/chat/completions", apiKey: undefined, allowKeyless: true, body: {} }))
+  try Effect.try(() => assert.isTrue(Exit.isFailure(blankBase)))
+  const blankPath = try exit(openAiPost({ baseURL: "https://api.openai.com/v1", path: " ", apiKey: undefined, allowKeyless: true, body: {} }))
+  try Effect.try(() => assert.isTrue(Exit.isFailure(blankPath)))
+  const badTimeout = try exit(openAiPost({ baseURL: "https://api.openai.com/v1", path: "/chat/completions", apiKey: undefined, allowKeyless: true, body: {}, timeoutMs: Number.NaN }))
+  try Effect.try(() => assert.isTrue(Exit.isFailure(badTimeout)))
+  const zeroTimeout = try exit(openAiPost({ baseURL: "https://api.openai.com/v1", path: "/chat/completions", apiKey: undefined, allowKeyless: true, body: {}, timeoutMs: 0 }))
+  try Effect.try(() => assert.isTrue(Exit.isFailure(zeroTimeout)))
+})
