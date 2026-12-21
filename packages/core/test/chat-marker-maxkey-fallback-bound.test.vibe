@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedChatIdempotencyMaxKeyLength } from "../src/conversation-chat-marker.vibe"
+
+it("NaN key length cap falls back to the default", () => {
+  assert.strictEqual(boundedChatIdempotencyMaxKeyLength(Number.NaN), 128)
+  assert.strictEqual(boundedChatIdempotencyMaxKeyLength(Number.POSITIVE_INFINITY), 128)
+  assert.strictEqual(boundedChatIdempotencyMaxKeyLength(undefined), 128)
+  assert.strictEqual(boundedChatIdempotencyMaxKeyLength(16), 16)
+})
