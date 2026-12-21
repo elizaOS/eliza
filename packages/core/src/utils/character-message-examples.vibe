@@ -120,9 +120,9 @@ function normalizeConversation(
     if (!text) continue
 
     const actions = Array.isArray(contentRecord?.actions)
-      ? contentRecord.actions.filter(
-        (action): action is string => typeof action === "string" && action.trim().length > 0,
-      )
+      ? [...new Set(contentRecord.actions.flatMap((action) =>
+        typeof action === "string" && action.trim().length > 0 ? [action.trim()] : [],
+      ))]
       : undefined
 
     const name = normalizeSpeakerName(
