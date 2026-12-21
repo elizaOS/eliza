@@ -36,9 +36,10 @@ export function eventFormOf(row: ShownRow): EventForm {
 }
 
 function providerTimes(form: EventForm): { readonly begin: number; readonly end: number; readonly timeZone: string } {
-  const startDay = civilDay(form.begin)
-  const exclusiveEndDay = form.end <= form.begin ? startDay + 1 : Math.max(startDay + 1, civilDay(Math.max(form.begin, form.end - 1)) + 1)
-  return form.allDay ? { begin: utcStart(startDay), end: utcStart(exclusiveEndDay), timeZone: "UTC" } : { begin: form.begin, end: form.end, timeZone: deviceTimeZone() }
+  const bounded = boundedEventFormTimes(form.begin, form.end)
+  const startDay = civilDay(bounded.begin)
+  const exclusiveEndDay = bounded.end <= bounded.begin ? startDay + 1 : Math.max(startDay + 1, civilDay(Math.max(bounded.begin, bounded.end - 1)) + 1)
+  return form.allDay ? { begin: utcStart(startDay), end: utcStart(exclusiveEndDay), timeZone: "UTC" } : { begin: bounded.begin, end: bounded.end, timeZone: deviceTimeZone() }
 }
 
 export function agentEventFields(form: EventForm): { readonly title: string; readonly description: string; readonly location: string; readonly startAt: string; readonly endAt: string; readonly isAllDay: boolean; readonly timeZone: string } {
@@ -64,4 +65,9 @@ export function writeSeen(found: ReadonlyArray<ReadBackEvent> | undefined, row: 
     : kind === "ChangeKind" ? (event !== undefined && (form === undefined || updatedMatches(event, form)) ? "ReadbackFound" : "ReadbackMissing")
     : event === undefined || (row.cancel === "DeclineInvitation" && answered("declined")) ? "ReadbackMissing" : "ReadbackFound"
   return readbackSeen(kind, readback)
+}
+
+export function boundedEventFormTimes(begin: number | undefined, end: number | undefined): { readonly begin: number; readonly end: number } {
+  const start = typeof begin === "number" && Number.isFinite(begin) ? begin : 0
+  return { begin: start, end: typeof end === "number" && Number.isFinite(end) ? end : start + 3_600_000 }
 }

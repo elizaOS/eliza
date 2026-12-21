@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedEventFormTimes } from "../src/screen/writes.vibe"
+
+it("NaN event form times fall back to a bounded hour", () => {
+  assert.strictEqual(boundedEventFormTimes(Number.NaN, Number.NaN).begin, 0)
+  assert.strictEqual(boundedEventFormTimes(Number.NaN, Number.NaN).end, 3600000)
+  assert.strictEqual(boundedEventFormTimes(1000, Number.NaN).end, 3601000)
+  assert.strictEqual(boundedEventFormTimes(1000, 2000).begin, 1000)
+  assert.strictEqual(boundedEventFormTimes(1000, 2000).end, 2000)
+})
