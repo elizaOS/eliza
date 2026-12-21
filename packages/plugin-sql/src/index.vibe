@@ -42,7 +42,8 @@ export service SqlMigrationStore {
   exclusive<A, E, R>(run: (transaction: MigrationTransaction) => A!E!R): A!(E | SqlMigrationFailed)!R
 }
 
-export effect function prepareSqlStore(desired: readonly SqlMigration[]) {
+export effect function prepareSqlStore(desiredInput: readonly SqlMigration[]) {
+  const desired = desiredInput.map((migration) => ({ ...migration }))
   if (desired.some((migration, index) => migration.revision !== index + 1 || migration.checksum === "" || migration.sql === "")) {
     throw new SqlMigrationFailed({ reason: "invalid migration sequence" })
   }
@@ -79,7 +80,8 @@ schema CountRow {
 const ledgerSchema = Schema.decodeUnknownEffect(Schema.Array(LedgerRow))
 const countsSchema = Schema.decodeUnknownEffect(Schema.Array(CountRow))
 
-function clientTransaction(client: SqlQueryClient, tenantTables: readonly string[]): MigrationTransaction {
+function clientTransaction(client: SqlQueryClient, tenantTablesInput: readonly string[]): MigrationTransaction {
+  const tenantTables = [...tenantTablesInput]
   return {
     effect ledger() {
       const stored = try tryPromise({
