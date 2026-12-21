@@ -89,6 +89,17 @@ module node {
     return Object.entries(criteria).every(([k, expected]) => JSON.stringify(value[k]) === JSON.stringify(expected))
   }
 
+  function canonicalJson(value: unknown): string {
+    if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(",")}]`
+    if (value && typeof value === "object") {
+      const entries = Object.entries(value as Record<string, unknown>)
+        .filter(([, item]) => item !== undefined)
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`
+    }
+    return JSON.stringify(value) ?? "null"
+  }
+
   function decodeJson<T>(raw: unknown): T {
     return JSON.parse(String(raw)) as T
   }
@@ -1202,7 +1213,7 @@ module node {
         const obsoleteIds = isCreate ? [] : input.removeSegmentIds
         if (!isCreate) {
           if (!current) return { status: "not_found" }
-          if (JSON.stringify(current.content) !== JSON.stringify(input.expectedContent)) return { status: "conflict" }
+          if (canonicalJson(current.content) !== canonicalJson(input.expectedContent)) return { status: "conflict" }
           await this.deleteMemories(obsoleteIds)
         }
         await this.createMemories(input.segments.map((memory) => ({ memory, tableName: "message_content_segments" })))
