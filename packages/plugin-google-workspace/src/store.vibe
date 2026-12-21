@@ -83,8 +83,25 @@ const URI_TO_SCOPES: Readonly<Record<string, readonly GoogleScope[]>> = {
   "https://www.googleapis.com/auth/contacts": ["ContactsRead"],
 }
 
+/**
+ * One exact-literal reader for both scope tables, which are keyed by a
+ * string stated outside this package: a scope name a caller names and a
+ * scope URI the provider returns in the token response. Only an own entry
+ * under the exact name counts, so an inherited name such as "constructor",
+ * "toString" or "__proto__" is an unknown scope that grants nothing, never
+ * a value read off Object.prototype. No respellings are accepted.
+ */
+function readScopeEntry<T>(table: Readonly<Record<string, T>>, name: string): T | undefined {
+  return Object.hasOwn(table, name) ? table[name] : undefined
+}
+
 export function formatGoogleScopes(scopes: readonly GoogleScope[]): string {
-  return [...new Set(scopes.map((scope) => SCOPE_TO_URI[scope]))].join(" ")
+  const uris = new Set<string>()
+  for (const scope of scopes) {
+    const uri = readScopeEntry(SCOPE_TO_URI, scope)
+    if (uri !== undefined) uris.add(uri)
+  }
+  return [...uris].join(" ")
 }
 
 export function parseGoogleScopes(scopeText: string): GoogleScope[] {
@@ -92,7 +109,7 @@ export function parseGoogleScopes(scopeText: string): GoogleScope[] {
   for (const part of scopeText.split(/\s+/u)) {
     const trimmed = part.trim()
     if (trimmed === "") continue
-    const mapped = URI_TO_SCOPES[trimmed]
+    const mapped = readScopeEntry(URI_TO_SCOPES, trimmed)
     if (mapped !== undefined) {
       for (const scope of mapped) result.add(scope)
     }
