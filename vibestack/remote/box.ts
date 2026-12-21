@@ -957,6 +957,28 @@ const PAGE = (() => {
 /** `cpu`: clock ticks the process and its reaped children used. */
 interface ProcessInfo { readonly ppid: number; readonly pgrp: number; readonly sid: number; readonly rss: number; readonly cpu: number }
 
+/**
+ * Pure. One `/proc/<pid>/stat` line as the table holds it, or null where the line cannot name a
+ * process the box may act on: every count a plain non-negative integer, the group past init
+ * (`killGroup` signals `-pgrp`, so `1` is the broadcast form and `0`/negative names another
+ * process or this one), the session positive, and the resident bytes a size a process can hold.
+ * A line that fails reads as no process, the same answer one that exited mid-scan already gets.
+ */
+export function parseProcStat(stat: string, pageSize: number): ProcessInfo | null {
+  const close = stat.lastIndexOf(")");
+  if (close < 0 || !Number.isSafeInteger(pageSize) || pageSize <= 0) return null;
+  const fields = stat.slice(close + 2).split(" ");
+  const count = (field: string | undefined) => (/^\d+$/.test(field ?? "") ? Number(field) : NaN);
+  const ppid = count(fields[1]);
+  const pgrp = count(fields[2]);
+  const sid = count(fields[3]);
+  const cpu = count(fields[11]) + count(fields[12]) + count(fields[13]) + count(fields[14]);
+  const rssPages = count(fields[21]);
+  if (!Number.isSafeInteger(ppid) || !Number.isSafeInteger(pgrp) || pgrp <= 1 || !Number.isSafeInteger(sid) || sid <= 0 || !Number.isSafeInteger(cpu) || !Number.isSafeInteger(rssPages)) return null;
+  const rss = rssPages * pageSize;
+  return Number.isSafeInteger(rss) ? { ppid, pgrp, sid, rss, cpu } : null;
+}
+
 /** Every process by pid. */
 function processes(): Map<number, ProcessInfo> {
   const out = new Map<number, ProcessInfo>();
@@ -964,11 +986,11 @@ function processes(): Map<number, ProcessInfo> {
   try { names = fs.readdirSync("/proc"); } catch { return out; }
   for (const name of names) {
     if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    if (!Number.isSafeInteger(pid) || pid <= 0) continue;
     try {
-      const stat = fs.readFileSync(`/proc/${name}/stat`, "utf8");
-      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-      const cpu = Number(fields[11]) + Number(fields[12]) + Number(fields[13]) + Number(fields[14]);
-      out.set(Number(name), { ppid: Number(fields[1]), pgrp: Number(fields[2]), sid: Number(fields[3]), rss: Number(fields[21]) * PAGE, cpu });
+      const info = parseProcStat(fs.readFileSync(`/proc/${name}/stat`, "utf8"), PAGE);
+      if (info) out.set(pid, info);
     } catch { /* exited */ }
   }
   return out;
