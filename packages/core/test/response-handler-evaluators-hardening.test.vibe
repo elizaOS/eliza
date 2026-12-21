@@ -1,0 +1,120 @@
+// spec/core/responseEvaluation.md, "Story: Apply response evaluator decisions in priority order"
+import { assert, it } from "@effect/vitest"
+import {
+  type ResponseHandlerEvaluator,
+  runResponseHandlerEvaluatorsPromise,
+} from "../src/runtime/response-handler-evaluators.vibe"
+import type { MessageHandlerResult } from "../src/types/components.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { State } from "../src/types/state.vibe"
+
+module node {
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+  import type { ResponseHandlerEvaluator } from "../src/runtime/response-handler-evaluators.vibe"
+
+  /** @throws {never} */
+  export function makeThrowingReportRuntime(): IAgentRuntime {
+    return {
+      responseHandlerEvaluators: [],
+      reportError: () => {
+        throw new Error("telemetry reporter failed")
+      },
+      logger: {
+        warn: () => {},
+        debug: () => {},
+        info: () => {},
+        error: () => {},
+      },
+    } as unknown as IAgentRuntime
+  }
+
+  /** @throws {never} */
+  export function makeFailingEvaluator(name: string, priority: number): ResponseHandlerEvaluator {
+    return {
+      name,
+      priority,
+      shouldRun: () => true,
+      evaluate: () => {
+        throw new Error("evaluator boom")
+      },
+    }
+  }
+}
+import { makeFailingEvaluator, makeThrowingReportRuntime } from node
+
+function makeMessageHandler(): MessageHandlerResult {
+  return {
+    processMessage: "RESPOND",
+    plan: {
+      contexts: [],
+      intents: ["initial"],
+      requiresTool: false,
+    },
+  } as unknown as MessageHandlerResult
+}
+
+it.live("rejects sparse arrays in replaceIntentScope, normalizes non-finite priorities, and isolates reportError failures", () => effect {
+  const order: string[] = []
+  const sparseIntents = new Array<string>(2)
+  sparseIntents[0] = "observe"
+
+  const sparseEval: ResponseHandlerEvaluator = {
+    name: "sparse",
+    priority: Number.NaN,
+    shouldRun: () => true,
+    evaluate: () => {
+      order.push("sparse")
+      return {
+        replaceIntentScope: {
+          intents: sparseIntents,
+          invalidateFields: [],
+        },
+      }
+    },
+  }
+
+  const firstEval: ResponseHandlerEvaluator = {
+    name: "first",
+    priority: 10,
+    shouldRun: () => true,
+    evaluate: () => {
+      order.push("first")
+      return { debug: ["ran-first"] }
+    },
+  }
+
+  const lastEval: ResponseHandlerEvaluator = {
+    name: "last",
+    priority: 200,
+    shouldRun: () => true,
+    evaluate: () => {
+      order.push("last")
+      return { debug: ["ran-last"] }
+    },
+  }
+
+  const runtime = makeThrowingReportRuntime()
+  const messageHandler = makeMessageHandler()
+  const failing = makeFailingEvaluator("broken", 50)
+
+  const run = try Effect.promise(() =>
+    runResponseHandlerEvaluatorsPromise({
+      runtime,
+      message: {} as Memory,
+      state: {} as State,
+      messageHandler,
+      availableContexts: [],
+      evaluators: [lastEval, sparseEval, failing, firstEval],
+    })
+  )
+
+  // Priority order: first (10) -> broken (50) -> sparse (NaN -> 100) -> last (200)
+  assert.deepStrictEqual(order, ["first", "sparse", "last"])
+  // Both broken and sparse (invalid sparse intents) recorded errors without aborting later evaluators
+  assert.strictEqual(run.errors.length, 2)
+  assert.strictEqual(run.errors[0]?.evaluatorName, "broken")
+  assert.strictEqual(run.errors[1]?.evaluatorName, "sparse")
+  // Original intents must stay intact because the sparse replaceIntentScope was rejected
+  assert.deepStrictEqual(messageHandler.plan.intents, ["initial"])
+})
