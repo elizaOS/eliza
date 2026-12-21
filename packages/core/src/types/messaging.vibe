@@ -95,9 +95,31 @@ export type SendHandlerResult = Promise<
 
 export type PostHandlerResult = Promise<Memory | Memory[] | undefined | void>
 
+module node {
+  /** @throws {never} */
+  export function isPlainObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+  }
+
+  /** @throws {never} */
+  export function ownProp(record: Record<string, unknown>, key: string): unknown {
+    return Object.hasOwn(record, key) ? record[key] : undefined
+  }
+
+  /** @throws {never} */
+  export function isDenseArray(value: unknown): value is readonly unknown[] {
+    if (!Array.isArray(value)) return false
+    for (let i = 0; i < value.length; i += 1) {
+      if (!Object.hasOwn(value, i)) return false
+    }
+    return true
+  }
+}
+import { isDenseArray, isPlainObject, ownProp } from node
+
 function isStringArray(value: unknown): value is readonly string[] {
   return (
-    Array.isArray(value)
+    isDenseArray(value)
     && value.every((item) => typeof item === "string" && item.trim().length > 0)
   )
 }
@@ -105,100 +127,109 @@ function isStringArray(value: unknown): value is readonly string[] {
 function isPersistenceFailure(
   value: unknown,
 ): value is SendHandlerPersistenceFailure {
-  if (typeof value !== "object" || value === null) return false
-  const candidate = value as Partial<SendHandlerPersistenceFailure>
+  if (!isPlainObject(value)) return false
+  const providerMessageId = ownProp(value, "providerMessageId")
+  const stage = ownProp(value, "stage")
+  const code = ownProp(value, "code")
+  const message = ownProp(value, "message")
   return (
-    typeof candidate.providerMessageId === "string"
-    && candidate.providerMessageId.trim().length > 0
-    && (candidate.stage === "connection" || candidate.stage === "memory")
-    && typeof candidate.code === "string"
-    && typeof candidate.message === "string"
+    typeof providerMessageId === "string"
+    && providerMessageId.trim().length > 0
+    && (stage === "connection" || stage === "memory")
+    && typeof code === "string"
+    && typeof message === "string"
   )
 }
 
 function isSendHandlerPersistence(
   value: unknown,
 ): value is SendHandlerPersistence {
-  if (typeof value !== "object" || value === null || !("status" in value)) {
+  if (!isPlainObject(value)) {
     return false
   }
-  const candidate = value as Record<string, unknown>
-  if (candidate.status === "persisted") {
-    return isStringArray(candidate.memoryIds)
+  const status = ownProp(value, "status")
+  if (status === "persisted") {
+    return isStringArray(ownProp(value, "memoryIds"))
   }
-  if (candidate.status === "partial") {
+  if (status === "partial") {
+    const failures = ownProp(value, "failures")
     return (
-      isStringArray(candidate.memoryIds)
-      && Array.isArray(candidate.failures)
-      && candidate.failures.length > 0
-      && candidate.failures.every(isPersistenceFailure)
+      isStringArray(ownProp(value, "memoryIds"))
+      && isDenseArray(failures)
+      && failures.length > 0
+      && failures.every(isPersistenceFailure)
     )
   }
-  if (candidate.status === "failed") {
+  if (status === "failed") {
+    const failures = ownProp(value, "failures")
     return (
-      Array.isArray(candidate.failures)
-      && candidate.failures.length > 0
-      && candidate.failures.every(isPersistenceFailure)
+      isDenseArray(failures)
+      && failures.length > 0
+      && failures.every(isPersistenceFailure)
     )
   }
+  const reason = ownProp(value, "reason")
   return (
-    candidate.status === "not_attempted"
-    && typeof candidate.reason === "string"
-    && candidate.reason.trim().length > 0
+    status === "not_attempted"
+    && typeof reason === "string"
+    && reason.trim().length > 0
   )
 }
 
 function isSendHandlerReceipt(value: unknown): value is SendHandlerReceipt {
-  if (typeof value !== "object" || value === null) return false
-  const candidate = value as Partial<SendHandlerReceipt>
-  if (!isStringArray(candidate.providerMessageIds)) return false
-  if (candidate.providerMessageIds.length <= 0) return false
-  if (typeof candidate.acceptedAt !== "number") return false
-  if (!Number.isFinite(candidate.acceptedAt)) return false
+  if (!isPlainObject(value)) return false
+  const providerMessageIds = ownProp(value, "providerMessageIds")
+  if (!isStringArray(providerMessageIds)) return false
+  if (providerMessageIds.length <= 0) return false
+  const acceptedAt = ownProp(value, "acceptedAt")
+  if (typeof acceptedAt !== "number") return false
+  if (!Number.isFinite(acceptedAt)) return false
 
+  const evidenceKind = ownProp(value, "evidenceKind")
   if (
-    candidate.evidenceKind !== undefined
-    && candidate.evidenceKind !== "provider"
-    && candidate.evidenceKind !== "local-effect"
+    evidenceKind !== undefined
+    && evidenceKind !== "provider"
+    && evidenceKind !== "local-effect"
   ) {
     return false
   }
-  return isSendHandlerPersistence(candidate.persistence)
+  return isSendHandlerPersistence(ownProp(value, "persistence"))
 }
 
 export function isSendHandlerOutcome(
   value: unknown,
 ): value is SendHandlerOutcome {
-  if (typeof value !== "object" || value === null || !("kind" in value)) {
+  if (!isPlainObject(value)) {
     return false
   }
-  const candidate = value as Record<string, unknown>
-  if (candidate.kind === "not_delivered") {
+  const kind = ownProp(value, "kind")
+  if (kind === "not_delivered") {
     return (
-      typeof candidate.code === "string"
-      && typeof candidate.message === "string"
+      typeof ownProp(value, "code") === "string"
+      && typeof ownProp(value, "message") === "string"
     )
   }
-  if (candidate.kind === "delivered") {
+  if (kind === "delivered") {
     return (
-      isSendHandlerReceipt(candidate.receipt)
-      && Array.isArray(candidate.memories)
+      isSendHandlerReceipt(ownProp(value, "receipt"))
+      && isDenseArray(ownProp(value, "memories"))
     )
   }
-  if (candidate.kind === "partially_delivered") {
+  if (kind === "partially_delivered") {
     return (
-      isSendHandlerReceipt(candidate.receipt)
-      && Array.isArray(candidate.memories)
-      && typeof candidate.code === "string"
-      && typeof candidate.message === "string"
+      isSendHandlerReceipt(ownProp(value, "receipt"))
+      && isDenseArray(ownProp(value, "memories"))
+      && typeof ownProp(value, "code") === "string"
+      && typeof ownProp(value, "message") === "string"
     )
   }
-  if (candidate.kind !== "duplicate") return false
-  if (candidate.priorDelivery === "in_flight") return true
+  if (kind !== "duplicate") return false
+  const priorDelivery = ownProp(value, "priorDelivery")
+  if (priorDelivery === "in_flight") return true
   return (
-    (candidate.priorDelivery === "delivered"
-      || candidate.priorDelivery === "partially_delivered")
-    && isSendHandlerReceipt(candidate.receipt)
+    (priorDelivery === "delivered"
+      || priorDelivery === "partially_delivered")
+    && isSendHandlerReceipt(ownProp(value, "receipt"))
   )
 }
 
@@ -234,9 +265,7 @@ export type SendHandlerDisposition =
   }
 
 function memoryProviderMessageId(memory: Memory): string | undefined {
-  const metadata = typeof memory.metadata === "object" && memory.metadata !== null
-    ? (memory.metadata as Record<string, unknown>)
-    : undefined
+  const metadata = isPlainObject(memory.metadata) ? memory.metadata : undefined
   for (
     const field of [
       "platformMessageId",
@@ -244,12 +273,14 @@ function memoryProviderMessageId(memory: Memory): string | undefined {
       "messageIdFull",
     ] as const
   ) {
-    const value = metadata?.[field]
+    const value = metadata ? ownProp(metadata, field) : undefined
     if (typeof value === "string" && value.trim().length > 0) {
       return value
     }
   }
-  return typeof memory.id === "string" ? memory.id : undefined
+  return typeof memory.id === "string" && memory.id.trim().length > 0
+    ? memory.id
+    : undefined
 }
 
 export function inspectSendHandlerResult(
@@ -261,12 +292,13 @@ export function inspectSendHandlerResult(
       message: "The connector returned no delivery evidence; provider acceptance is unknown.",
     }
   }
-  if (
-    typeof value === "object"
-    && value !== null
-    && "kind" in value
-    && !isSendHandlerOutcome(value)
-  ) {
+  if (!isPlainObject(value)) {
+    return {
+      kind: "unknown",
+      message: "The connector returned a non-object delivery result; provider acceptance is unknown.",
+    }
+  }
+  if ("kind" in value && !isSendHandlerOutcome(value)) {
     return {
       kind: "unknown",
       message: "The connector returned an invalid structural delivery outcome; provider acceptance is unknown.",
