@@ -10,7 +10,7 @@ const latinLetters: Record<string, string> = { "ø": "o", "æ": "ae", "ß": "ss"
 const latinFolded = (text: string) => text.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase().trim().replace(/[øæßđłþœð]/gu, (letter) => latinLetters[letter] ?? letter)
 const words = (text: string, norm: (s: string) => string) => norm(text).split(/[^\p{L}\p{N}'’]+/u).map((word) => word.replace(/['’]s$/u, "").replace(/^['’]+|['’]+$/gu, "")).filter((word) => word !== "")
 
-const invariant = new Set(["news", "lens", "series", "species", "chaos"])
+const invariant = new Set(["news", "lens", "series", "species", "chaos", "status", "canvas", "gas", "atlas", "alias", "bias", "analysis", "basis", "crisis", "thesis", "diagnosis", "octopus", "virus", "focus", "cactus", "bus"])
 
 function forms(word: string): readonly string[] {
   // Words whose final s is not a plural must not stem into a different word:
@@ -19,7 +19,7 @@ function forms(word: string): readonly string[] {
   const found = new Set([word])
   if (word.length > 3 && word.endsWith("ies")) found.add(`${word.slice(0, -3)}y`)
   if (word.length > 4 && word.endsWith("es")) found.add(word.slice(0, -2))
-  if (word.length > 3 && word.endsWith("s") && !/(?:ss|us|is|as)$/.test(word)) found.add(word.slice(0, -1))
+  if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) found.add(word.slice(0, -1))
   return [...found]
 }
 

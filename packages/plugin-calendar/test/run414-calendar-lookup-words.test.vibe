@@ -24,6 +24,12 @@ describe("calendar lookup word normalisation", () => {
       assert.deepStrictEqual(titles("chaos", "Chao"), [])
       assert.deepStrictEqual(titles("chaos", "Chaos theory"), ["Chaos theory"])
       assert.deepStrictEqual(titles("photos", "Photo walk"), ["Photo walk"])
+      assert.deepStrictEqual(titles("areas", "Area map"), ["Area map"])
+      assert.deepStrictEqual(titles("menus", "Menu plan"), ["Menu plan"])
+      assert.deepStrictEqual(titles("taxis", "Taxi rank"), ["Taxi rank"])
+      assert.deepStrictEqual(titles("visas", "Visa office"), ["Visa office"])
+      assert.deepStrictEqual(titles("status", "Statu"), [])
+      assert.deepStrictEqual(titles("canvas", "Canva"), [])
     })
   })
 
