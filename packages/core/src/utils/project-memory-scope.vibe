@@ -4,19 +4,56 @@ import { ElizaError } from "../errors.vibe"
 import type { UUID } from "../types/primitives.vibe"
 import { stringToUuid } from "./string-to-uuid.vibe"
 
+module node {
+  /** @throws {never} */
+  export function hasOwnProp(value: object, key: string): boolean {
+    return Object.hasOwn(value, key)
+  }
+
+  /** @throws {never} */
+  export function hasArraySlot(values: readonly unknown[], index: number): boolean {
+    return Object.hasOwn(values, index)
+  }
+
+  /** @throws {never} */
+  export function getOwnWorldId(value: unknown): unknown {
+    if (!value || typeof value !== "object") return undefined
+    return Object.hasOwn(value, "worldId")
+      ? (value as { worldId?: unknown }).worldId
+      : undefined
+  }
+}
+
+import { getOwnWorldId, hasArraySlot, hasOwnProp } from node
+
 export const PROJECT_WORLD_PREFIX = "project:"
 
 function projectMemoryScopeError(message: string, code: string, context: Record<string, unknown>): ElizaError {
   return new ElizaError(message, { code, context, severity: "fatal" })
 }
 
-function normalizeProjectId(projectId: string | undefined): string | undefined {
-  const trimmed = projectId?.trim()
-  return trimmed && trimmed.length > 0 ? trimmed : undefined
+effect function resolveOptionalProjectId(projectId: unknown): (string | undefined)!ElizaError {
+  if (projectId === undefined) return undefined
+  if (typeof projectId !== "string") {
+    throw projectMemoryScopeError(
+      "projectWorldId: projectId must be a non-empty string",
+      "PROJECT_MEMORY_SCOPE_INVALID_PROJECT_ID",
+      { projectId },
+    )
+  }
+  const trimmed = projectId.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+function worldIdMatches(candidate: unknown, expectedWorldId: UUID): boolean {
+  return (
+    typeof candidate === "string"
+    && candidate.trim().toLowerCase() === expectedWorldId.toLowerCase()
+  )
 }
 
 effect function projectWorldId(agentId: UUID, projectId: string) {
-  const normalizedProjectId = normalizeProjectId(projectId)
+  const normalizedProjectId = try resolveOptionalProjectId(projectId)
   if (!normalizedProjectId) {
     throw projectMemoryScopeError(
       "projectWorldId: projectId must be a non-empty string",
@@ -49,14 +86,18 @@ export interface WorldScopedFilter {
 }
 
 export effect function scopeMemoryFilterToProject<T extends WorldScopedFilter>(filter: T, opts: ProjectScopeOptions) {
-  const projectId = normalizeProjectId(opts.projectId)
+  const rawProjectId = opts && typeof opts === "object" && hasOwnProp(opts, "projectId")
+    ? opts.projectId
+    : undefined
+  const projectId = try resolveOptionalProjectId(rawProjectId)
   if (!projectId) return filter
   const worldId = try projectWorldId(opts.agentId, projectId)
-  if (filter.worldId != null && filter.worldId !== worldId) {
+  const filterWorldId = getOwnWorldId(filter)
+  if (filterWorldId != null && !worldIdMatches(filterWorldId, worldId)) {
     throw projectMemoryScopeError(
-      `scopeMemoryFilterToProject: filter.worldId (${filter.worldId}) conflicts with active project world (${worldId}); refusing cross-project read`,
+      `scopeMemoryFilterToProject: filter.worldId (${String(filterWorldId)}) conflicts with active project world (${worldId}); refusing cross-project read`,
       "PROJECT_MEMORY_SCOPE_FILTER_WORLD_CONFLICT",
-      { agentId: opts.agentId, projectId, filterWorldId: filter.worldId, projectWorldId: worldId },
+      { agentId: opts.agentId, projectId, filterWorldId, projectWorldId: worldId },
     )
   }
   return { ...filter, worldId }
@@ -68,30 +109,60 @@ export interface WorldScopedMemory {
 }
 
 export effect function scopeMemoryToProject<T extends WorldScopedMemory>(memory: T, opts: ProjectScopeOptions) {
-  const projectId = normalizeProjectId(opts.projectId)
+  const rawProjectId = opts && typeof opts === "object" && hasOwnProp(opts, "projectId")
+    ? opts.projectId
+    : undefined
+  const projectId = try resolveOptionalProjectId(rawProjectId)
   if (!projectId) return memory
   const worldId = try projectWorldId(opts.agentId, projectId)
-  if (memory.worldId != null && memory.worldId !== worldId) {
+  const memoryWorldId = getOwnWorldId(memory)
+  if (memoryWorldId != null && !worldIdMatches(memoryWorldId, worldId)) {
     throw projectMemoryScopeError(
-      `scopeMemoryToProject: memory.worldId (${memory.worldId}) conflicts with active project world (${worldId}); refusing to write cross-project memory`,
+      `scopeMemoryToProject: memory.worldId (${String(memoryWorldId)}) conflicts with active project world (${worldId}); refusing to write cross-project memory`,
       "PROJECT_MEMORY_SCOPE_MEMORY_WORLD_CONFLICT",
-      { agentId: opts.agentId, projectId, memoryWorldId: memory.worldId, projectWorldId: worldId },
+      { agentId: opts.agentId, projectId, memoryWorldId, projectWorldId: worldId },
     )
   }
   return { ...memory, worldId }
 }
 
 export effect function assertMemoriesInProject<T extends WorldScopedMemory>(memories: readonly T[], opts: ProjectScopeOptions) {
-  const projectId = normalizeProjectId(opts.projectId)
+  const rawProjectId = opts && typeof opts === "object" && hasOwnProp(opts, "projectId")
+    ? opts.projectId
+    : undefined
+  const projectId = try resolveOptionalProjectId(rawProjectId)
   if (!projectId) return memories
   const worldId = try projectWorldId(opts.agentId, projectId)
-  for (const memory of memories) {
-    if (memory.worldId == null) continue
-    if (memory.worldId !== worldId) {
+  if (!Array.isArray(memories)) {
+    throw projectMemoryScopeError(
+      "assertMemoriesInProject: memories must be an array",
+      "PROJECT_MEMORY_SCOPE_RETRIEVED_WORLD_CONFLICT",
+      { agentId: opts.agentId, projectId, projectWorldId: worldId },
+    )
+  }
+  for (let i = 0; i < memories.length; i += 1) {
+    if (!hasArraySlot(memories, i)) {
       throw projectMemoryScopeError(
-        `assertMemoriesInProject: retrieved memory in world ${memory.worldId} does not belong to active project world ${worldId}; refusing cross-project leak`,
+        `assertMemoriesInProject: retrieved memory at index ${i} is missing; refusing sparse result`,
         "PROJECT_MEMORY_SCOPE_RETRIEVED_WORLD_CONFLICT",
-        { agentId: opts.agentId, projectId, memoryWorldId: memory.worldId, projectWorldId: worldId },
+        { agentId: opts.agentId, projectId, index: i, projectWorldId: worldId },
+      )
+    }
+    const memory = memories[i]
+    if (!memory || typeof memory !== "object") {
+      throw projectMemoryScopeError(
+        `assertMemoriesInProject: retrieved memory at index ${i} is not an object`,
+        "PROJECT_MEMORY_SCOPE_RETRIEVED_WORLD_CONFLICT",
+        { agentId: opts.agentId, projectId, index: i, projectWorldId: worldId },
+      )
+    }
+    const memoryWorldId = getOwnWorldId(memory)
+    if (memoryWorldId == null) continue
+    if (!worldIdMatches(memoryWorldId, worldId)) {
+      throw projectMemoryScopeError(
+        `assertMemoriesInProject: retrieved memory in world ${String(memoryWorldId)} does not belong to active project world ${worldId}; refusing cross-project leak`,
+        "PROJECT_MEMORY_SCOPE_RETRIEVED_WORLD_CONFLICT",
+        { agentId: opts.agentId, projectId, memoryWorldId, projectWorldId: worldId },
       )
     }
   }
