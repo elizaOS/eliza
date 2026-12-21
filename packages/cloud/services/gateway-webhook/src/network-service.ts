@@ -16,7 +16,10 @@ import type {
   TurnResponse,
 } from "@elizaos/plugin-network/contract";
 import type { ChatEvent } from "./adapters/types";
-import type { NetworkConsentLedger } from "./network-compliance";
+import {
+  detectNetworkKeyword,
+  type NetworkConsentLedger,
+} from "./network-compliance";
 
 /** Canonical Shared admission policy parsing and scope matching, preserved from its EA owner. */
 export interface NetworkIngressScope {
@@ -141,6 +144,11 @@ export function turnRequestFor(event: ChatEvent): TurnRequest {
     throw new Error("Network turn requires a durable ingress timestamp");
   return {
     messageId: event.messageId,
+    ...(event.platform === "blooio" &&
+    event.replyToMessageId !== undefined &&
+    !detectNetworkKeyword(event.text)
+      ? { replyToMessageId: event.replyToMessageId }
+      : {}),
     channel: event.platform === "twilio" ? "twilio" : "blooio",
     from: event.senderId,
     to: event.receivingNumber ?? event.channelId ?? null,
@@ -190,11 +198,14 @@ export async function runNetworkServiceTurn(
         at: new Date(res.consent.at).toISOString(),
       });
     }
+    // Only the Network service resolves the inbound thread. Cloud's strict
+    // delivery envelope must never use this reference as an outbound target.
+    const { replyToMessageId: _parent, ...cloudRequest } = request;
     return {
       kind: "reply",
       texts: res.replies,
       reason: res.reason,
-      request,
+      request: cloudRequest,
       handled: res,
     };
   }

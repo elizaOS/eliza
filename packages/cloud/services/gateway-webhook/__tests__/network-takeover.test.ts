@@ -130,6 +130,7 @@ async function inbound(
   options: {
     project?: string;
     messageId?: string;
+    replyToMessageId?: string;
     adapter?: PlatformAdapter;
     configuredService?: boolean;
     receivingNumber?: string;
@@ -150,6 +151,9 @@ async function inbound(
       ? { receivingNumber: options.receivingNumber }
       : {}),
     ...(chatType ? { chatType } : {}),
+    ...(options.replyToMessageId
+      ? { replyToMessageId: options.replyToMessageId }
+      : {}),
     ...(options.protocol ? { protocol: options.protocol } : {}),
     rawPayload: {},
   };
@@ -595,10 +599,12 @@ describe("Network admission on the existing Shared project", () => {
       await inbound("hello", phone, "private", {
         project: "eliza-app",
         messageId: "owned-replay",
+        replyToMessageId: "msg_older_invitation",
         adapter: fakeBlooio,
       }),
     ).toBe("delivered");
     expect(turns).toHaveLength(1);
+    expect(turns[0]?.req.replyToMessageId).toBe("msg_older_invitation");
     expect(cloudBodies[0]).toMatchObject({
       project: "eliza-app",
       connectorAccountId: "+14155550030",
@@ -609,6 +615,7 @@ describe("Network admission on the existing Shared project", () => {
       await inbound("hello", phone, "private", {
         project: "eliza-app",
         messageId: "owned-replay",
+        replyToMessageId: "msg_older_invitation",
         adapter: fakeBlooio,
       }),
     ).toBe("delivered");
@@ -724,9 +731,18 @@ describe("Shared Network admission and consent boundaries", () => {
         replyIds: [],
       });
       expect(
-        await inbound("profile", phone, "private", { ...options, protocol }),
+        await inbound("profile", phone, "private", {
+          ...options,
+          protocol,
+          replyToMessageId: "msg_current_question",
+        }),
       ).toBe("delivered");
+      expect(turns[0]?.req.replyToMessageId).toBeUndefined();
       expect(turns[1]?.req.transport).toBe(protocol);
+      expect(turns[1]?.req.replyToMessageId).toBe("msg_current_question");
+      expect(cloudBodies[1]).not.toHaveProperty(
+        "networkHandled.request.replyToMessageId",
+      );
       expect(cloudBodies[1]?.transport).toBe(protocol);
       expect(cloudBodies[1]).toMatchObject({
         networkHandled: { request: { transport: protocol } },
@@ -885,8 +901,10 @@ describe("Shared Network admission and consent boundaries", () => {
       await inbound("STOP", phone, "private", {
         ...options,
         messageId: "shared-stop",
+        replyToMessageId: "msg_earlier",
       }),
     ).toBe("delivered");
+    expect(turns[0]?.req.replyToMessageId).toBeUndefined();
     expect(cloudBodies[0]).toMatchObject({
       project: "eliza-app",
       messageId: "blooio:eliza-app:shared-stop",
@@ -902,6 +920,7 @@ describe("Shared Network admission and consent boundaries", () => {
       await inbound("STOP", phone, "private", {
         ...options,
         messageId: "shared-stop",
+        replyToMessageId: "msg_earlier",
       }),
     ).toBe("delivered");
     expect(sent).toHaveLength(1);

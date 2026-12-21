@@ -76,6 +76,8 @@ export interface TurnRequest {
   networkAuthority?: NetworkRouteAuthorityV1;
   /** The provider message id (Blooio msg_… / Twilio SM…). Idempotency key: a replay returns the stored result and runs nothing. */
   messageId: string;
+  /** Blooio ID of the message the sender answered. Used only to scope an inbound reply. */
+  replyToMessageId?: string;
   channel: "blooio" | "twilio";
   /** Sender, E.164. */
   from: string;

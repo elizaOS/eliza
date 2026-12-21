@@ -17,7 +17,7 @@ import { describe, it } from "node:test";
 
 const MIRRORED_CONTRACT_SHA256: Record<string, string> = {
   "contract.ts":
-    "564b22b222547f47bf11908a7074c7f640f5059925460ccdb2e69d4d2fb20d42",
+    "7fcf3a0344691a2005d26d2f16dc5cb20befdf68f92cc76890d5235050fa5dbf",
   "svc-auth.ts":
     "80c561af25581926e6317837f91e92063e4655e5cd9a687597ce4ea8ce297c70",
 };
