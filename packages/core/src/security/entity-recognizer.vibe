@@ -533,8 +533,8 @@ export class CachingEntityRecognizer implements PiiEntityRecognizer {
   ) {
     this.inner = inner
     this.name = `cached(${inner.name})`
-    this.maxEntries = Math.max(1, options.maxEntries ?? DEFAULT_RECOGNIZER_CACHE_MAX_ENTRIES)
-    this.maxTextLength = Math.max(1, options.maxTextLength ?? DEFAULT_RECOGNIZER_CACHE_MAX_TEXT_LENGTH)
+    this.maxEntries = boundedRecognizerCacheLimit(options.maxEntries, DEFAULT_RECOGNIZER_CACHE_MAX_ENTRIES)
+    this.maxTextLength = boundedRecognizerCacheLimit(options.maxTextLength, DEFAULT_RECOGNIZER_CACHE_MAX_TEXT_LENGTH)
     this.keyPrefix = options.cacheKeyPrefix ?? ""
   }
 
@@ -770,4 +770,8 @@ export function canonicalKind(raw: string): string {
     default:
       return label || raw
   }
+}
+
+export function boundedRecognizerCacheLimit(limit: number | undefined, fallback: number): number {
+  return limit !== undefined && Number.isFinite(limit) ? Math.max(1, limit) : fallback
 }
