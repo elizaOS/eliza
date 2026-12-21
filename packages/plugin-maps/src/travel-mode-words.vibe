@@ -1,0 +1,36 @@
+// spec/maps/routing.md, "A route is planned only in a travel mode Cloud Maps offers, by car when the owner named none"
+
+export const travelModeNames = ["drive", "walk", "bicycle", "transit"] as const
+export type TravelModeName = typeof travelModeNames[number]
+
+const displayNames: Readonly<Record<TravelModeName, string>> = {
+  drive: "driving",
+  walk: "walking",
+  bicycle: "cycling",
+  transit: "transit",
+}
+
+export const travelModeDisplayNames: readonly string[] = travelModeNames.map((name) => displayNames[name])
+
+const namedModes: Readonly<Record<string, TravelModeName>> = {
+  drive: "drive",
+  driving: "drive",
+  walk: "walk",
+  walking: "walk",
+  bicycle: "bicycle",
+  cycling: "bicycle",
+  transit: "transit",
+}
+
+const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+
+export function readTravelModeName(value: unknown): TravelModeName | undefined {
+  if (typeof value !== "string") return undefined
+  if (invisible.test(value)) return undefined
+  const word = value.trim().toLowerCase()
+  return Object.hasOwn(namedModes, word) ? namedModes[word] : undefined
+}
+
+export function travelModeDisplayName(mode: TravelModeName): string {
+  return displayNames[mode]
+}
