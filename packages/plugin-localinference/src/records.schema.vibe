@@ -23,21 +23,29 @@ export schema BundleManifest {
   readonly evals: ManifestEvals
 }
 
-schema InstalledFileEntry {
-  readonly path: RelativePath
-  readonly sha256: Digest
-  readonly bytes: NonNegativeInt
-}
+const InstalledFileEntry = Schema.Struct({
+  path: RelativePath,
+  sha256: Digest,
+  bytes: NonNegativeInt,
+})
 
-schema InstalledModelEntry {
-  readonly id: "model1" | "model2" | "model3" | "model4"
-  readonly evalsPassed: boolean
-  readonly files: readonly InstalledFileEntry[]
-}
+const InstalledFiles = Schema.Array(InstalledFileEntry).check(
+  Schema.makeFilter((files: readonly (typeof InstalledFileEntry.Type)[]) => new Set(files.map((file) => file.path)).size === files.length),
+)
+
+const InstalledModelEntry = Schema.Struct({
+  id: Schema.Literals(["model1", "model2", "model3", "model4"]),
+  evalsPassed: Schema.Boolean,
+  files: InstalledFiles,
+})
+
+const InstalledModels = Schema.Array(InstalledModelEntry).check(
+  Schema.makeFilter((models: readonly (typeof InstalledModelEntry.Type)[]) => new Set(models.map((model) => model.id)).size === models.length),
+)
 
 export schema InstalledRecord {
   readonly version: 1
-  readonly models: readonly InstalledModelEntry[]
+  readonly models: InstalledModels
 }
 
 schema SlotAssignments {
