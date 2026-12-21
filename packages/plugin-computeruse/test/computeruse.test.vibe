@@ -466,6 +466,23 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.deepStrictEqual(clipboardQueued, ["clipboard_read"])
         assert.strictEqual(clipboardResult.success, false)
       })
+      service.setApprovalMode("smart_approve")
+      const requestedParameters: Record<string, unknown> = { coordinate: [20, 30], nested: { text: "before" } }
+      const pendingCopy = fork promise(() => service.getApprovalManager().requestApproval("click", requestedParameters))
+      try yieldNow
+      const shownParameters = service.getApprovalSnapshot().pendingApprovals[0]?.parameters
+      ;(requestedParameters.coordinate as number[])[0] = 999
+      ;(requestedParameters.nested as { text: string }).text = "after"
+      ;(shownParameters?.coordinate as number[])[1] = 888
+      const copiedParameters = service.getApprovalSnapshot().pendingApprovals[0]?.parameters
+      const copyId = service.getApprovalSnapshot().pendingApprovals[0]?.id ?? ""
+      service.resolveApproval(copyId, false)
+      const copyResult = join pendingCopy
+      try Effect.try(() => {
+        assert.deepStrictEqual(copiedParameters, { coordinate: [20, 30], nested: { text: "before" } })
+        assert.strictEqual(copyResult.approved, false)
+        assert.strictEqual(service.getApprovalSnapshot().pendingCount, 0)
+      })
     },
   )
 

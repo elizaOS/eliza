@@ -91,6 +91,23 @@ interface PendingEntry {
   readonly onAbort?: () => void
 }
 
+function copyApprovalValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(copyApprovalValue)
+  if (value !== null && typeof value === "object") {
+    const prototype: unknown = Object.getPrototypeOf(value)
+    if (prototype === Object.prototype || prototype === null) {
+      return Object.fromEntries(
+        Object.entries(value as Record<string, unknown>).map(([key, entry]) => [key, copyApprovalValue(entry)]),
+      )
+    }
+  }
+  return value
+}
+
+function copyApprovalParameters(parameters: Record<string, unknown>): Record<string, unknown> {
+  return copyApprovalValue(parameters) as Record<string, unknown>
+}
+
 export type ApprovalListener = (snapshot: ApprovalSnapshot) => void
 
 export class ComputerUseApprovalManager {
@@ -242,7 +259,7 @@ export class ComputerUseApprovalManager {
       numericId: assignedNumericId,
       id,
       command,
-      parameters,
+      parameters: copyApprovalParameters(parameters),
       requestedAt,
       resolve: deferred.resolve,
       ...(signal ? { signal, onAbort: cancel } : {}),
@@ -291,7 +308,7 @@ export class ComputerUseApprovalManager {
     const pendingApprovals: PendingApproval[] = [...this.pending.values()].map((entry) => ({
       id: entry.id,
       command: entry.command,
-      parameters: entry.parameters,
+      parameters: copyApprovalParameters(entry.parameters),
       requestedAt: entry.requestedAt,
     }))
     return {
