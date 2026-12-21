@@ -160,15 +160,15 @@ export interface DiscordTriageRef {
 export function mapDiscordMemoryToRef(memory: Memory): DiscordTriageRef {
   const text = (memory.content?.text ?? "").trim()
   const meta = asRecord(memory.content?.metadata)
-  const channelId = typeof meta?.channelId === "string" ? meta.channelId : String(memory.roomId)
-  const senderName = typeof meta?.senderName === "string" ? meta.senderName : "Discord user"
+  const channelId = typeof meta?.channelId === "string" && meta.channelId.trim() !== "" ? meta.channelId.trim() : String(memory.roomId)
+  const senderName = typeof meta?.senderName === "string" && meta.senderName.trim() !== "" ? meta.senderName.trim() : "Discord user"
   return {
     id: String(memory.id ?? createUniqueUuid({ agentId: memory.agentId } as IAgentRuntime, text)),
     source: "discord",
     channelId,
     senderName,
     preview: truncateWellFormed(text, 240),
-    timestamp: memory.createdAt ?? Date.now(),
+    timestamp: typeof memory.createdAt === "number" && Number.isFinite(memory.createdAt) ? memory.createdAt : Date.now(),
   }
 }
 
@@ -236,13 +236,17 @@ export function createDiscordTargetSource(runtime: IAgentRuntime): {
 }
 
 export function historyAttachmentMedia(attachments: readonly { readonly id: string; readonly url: string; readonly name?: string | null; readonly contentType?: string | null }[]): Media[] {
-  return attachments.map((att) => ({
-    id: att.id,
-    url: att.url,
-    title: att.name ?? "attachment",
-    source: "discord",
-    ...(att.contentType ? { contentType: contentTypeForMime(att.contentType), mimeType: att.contentType } : {}),
-  }))
+  return attachments.map((att) => {
+    const mimeType = (att.contentType ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? ""
+    const name = att.name?.trim() ?? ""
+    return {
+      id: att.id,
+      url: att.url.trim(),
+      title: name !== "" ? name : "attachment",
+      source: "discord",
+      ...(mimeType ? { contentType: contentTypeForMime(mimeType), mimeType } : {}),
+    }
+  })
 }
 
 export interface DiscordLocalStatus {
