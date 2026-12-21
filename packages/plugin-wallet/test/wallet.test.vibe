@@ -1184,6 +1184,14 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     const allowedDecision = try wallet.decideOperation(remoteReviewAllowed.run.intent.intentId, {
       decision: "approve", intentId: remoteReviewAllowed.run.intent.intentId, commitment: remoteReviewAllowed.run.intent.commitment,
     })
+    const localReview = try wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "LocalSigner", operation: "AssetTransfer", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: "native", atomicUnits: "100000000000000",
+    })
+    const localDecision = try wallet.decideOperation(localReview.run.intent.intentId, {
+      decision: "approve", intentId: localReview.run.intent.intentId, commitment: localReview.run.intent.commitment,
+    })
+    const localOperation = (try wallet.activity()).find((operation) => operation.intentId === localReview.run.intent.intentId)
 
     try Effect.try(() => assert.deepStrictEqual({
       userCreate: userCreate.status,
