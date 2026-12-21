@@ -49,7 +49,12 @@ export function plainStoreTs(name: string, source: string, text: string): string
   // A state holding a string-keyed map is kept in the versioned storage format (gen/typescript.ts,
   // `parseStoredState`/`encodeStoredState`), as the Effect faces keep it: that is what reads a state
   // stored by Vibestack 0.3.4 and earlier, whose string map keys carry one extra "$".
-  const storageCodec = names.includes("parseStoredState");
+  const codecConst = consts.find((c) => c.name === "parseStoredState" || c.name === "encodeStoredState");
+  if (codecConst) fail(`${source}: \`${codecConst.name}\` is a const, not one of the generated storage-codec functions; name the definition otherwise`);
+  const parsesStored = funs.some((f) => f.name === "parseStoredState");
+  const encodesStored = funs.some((f) => f.name === "encodeStoredState");
+  if (parsesStored !== encodesStored) fail(`${source}: \`parseStoredState\` and \`encodeStoredState\` are a pair; a module carrying only \`${parsesStored ? "parseStoredState" : "encodeStoredState"}\` cannot keep its state in the versioned storage format`);
+  const storageCodec = parsesStored;
   const signed = (event: string) => (sender ? `, by: Sender<${admitted ? `(typeof M.admits)[${event}["type"]][number]` : sender}>` : "");
   const byParam = sender ? `, by: ${sender}` : "";
   const passed = sender ? ", by" : "";

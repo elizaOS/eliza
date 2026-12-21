@@ -29,3 +29,15 @@ test("a plain stored machine without the storage codec keeps the bare JSON state
   expect(store).toContain("const raw = JSON.stringify(nextState);");
   expect(store).not.toContain("parseStoredState");
 });
+
+test("a plain stored machine refuses half a storage codec at generation time", () => {
+  const parseOnly = moduleWith(true).replace('export function encodeStoredState(current: Ledger): string { return ""; }\n', "");
+  const encodeOnly = moduleWith(true).replace('export function parseStoredState(x: unknown): Ledger | undefined { return undefined; }\n', "");
+  expect(() => plainStoreTs("ledger", "spec/ledger.md", parseOnly)).toThrow(/parseStoredState.*encodeStoredState.*pair/);
+  expect(() => plainStoreTs("ledger", "spec/ledger.md", encodeOnly)).toThrow(/parseStoredState.*encodeStoredState.*pair/);
+});
+
+test("a plain stored machine refuses a storage-codec name held by a const", () => {
+  const constCodec = `${moduleWith(false)}export const parseStoredState: number = 0;\n`;
+  expect(() => plainStoreTs("ledger", "spec/ledger.md", constCodec)).toThrow(/parseStoredState.*const/);
+});
