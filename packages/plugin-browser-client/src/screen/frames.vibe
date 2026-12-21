@@ -38,6 +38,8 @@ type WebTab = {
 export type WebMove = Exclude<Way, "Address" | "Query">
 export const emptyFrames: FrameView = { frames: [], placement: null }
 
+const maxTabAddresses = 100
+
 export class WebFrames {
   private readonly tabs = new Map<string, WebTab>()
   private readonly listeners = new Set<() => void>()
@@ -86,7 +88,7 @@ export class WebFrames {
     if (tab === undefined || !isWebAddress(url)) return false
     const destination = new URL(url).href
     if (tab.frame === null && tab.addresses[tab.position] === destination) return this.request(tab, id, load, tab.position)
-    tab.addresses = [...tab.addresses.slice(0, tab.position + 1), destination]
+    tab.addresses = [...tab.addresses.slice(0, tab.position + 1), destination].slice(-maxTabAddresses)
     return this.request(tab, id, load, tab.addresses.length - 1)
   }
 
@@ -138,6 +140,9 @@ export class WebFrames {
   }
 
   present(placement: FramePlacement | null): void {
+    if (placement !== null && (!Number.isFinite(placement.x) || !Number.isFinite(placement.y)
+      || !Number.isFinite(placement.width) || !Number.isFinite(placement.height)
+      || placement.width < 0 || placement.height < 0)) return
     const previous = this.placement
     if (previous === placement || (previous !== null && placement !== null
       && previous.id === placement.id && previous.x === placement.x && previous.y === placement.y
