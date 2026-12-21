@@ -405,6 +405,31 @@ function validateTranscriptSpans({
         errors,
       )
     })
+    if (Array.isArray(row.correctionHistory)) {
+      let previousCorrectionAtMs: number | undefined
+      row.correctionHistory.forEach((correction, correctionIndex) => {
+        if (!isObjectRecord(correction)) return
+        if (!isNumber(correction.atMs) || correction.atMs < 0) return
+        if (
+          isNumber(row.startMs)
+          && row.startMs >= 0
+          && correction.atMs < row.startMs
+        ) {
+          errors.push(
+            `transcriptSpans[${index}].correctionHistory[${correctionIndex}].atMs precedes the span it corrects`,
+          )
+        }
+        if (
+          previousCorrectionAtMs !== undefined
+          && correction.atMs < previousCorrectionAtMs
+        ) {
+          errors.push(
+            `transcriptSpans[${index}].correctionHistory[${correctionIndex}].atMs is earlier than the previous correction`,
+          )
+        }
+        previousCorrectionAtMs = correction.atMs
+      })
+    }
   })
 }
 
@@ -649,12 +674,12 @@ export effect function assertValidMeetingArtifact(value: unknown): void!InvalidM
 }
 
 module edge {
-  import { asLegacy, runDetachedSync } from "./edge.vibe"
+  import { toError, runDetachedSync } from "./edge.vibe"
   import { assertValidMeetingArtifact, type MeetingArtifact } from "./meeting-artifacts.vibe"
 
   /** @throws {Error} */
   export function assertValidMeetingArtifactOrThrow(value: unknown): asserts value is MeetingArtifact {
-    runDetachedSync(asLegacy(Error, assertValidMeetingArtifact(value)))
+    runDetachedSync(toError(Error, assertValidMeetingArtifact(value)))
   }
 }
 import { assertValidMeetingArtifactOrThrow } from edge
