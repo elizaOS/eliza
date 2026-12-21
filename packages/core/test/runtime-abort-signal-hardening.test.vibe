@@ -1,0 +1,46 @@
+// spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"
+import { assert, it } from "@effect/vitest"
+import { isRuntimeAbortSignal, registerProxyInspector } from "../src/security/runtime-abort-signal.vibe"
+
+it("isRuntimeAbortSignal returns false for null, primitives, revoked proxies, and forged prototypes", () => {
+  assert.strictEqual(isRuntimeAbortSignal(null as unknown as object), false)
+  assert.strictEqual(isRuntimeAbortSignal(undefined as unknown as object), false)
+  assert.strictEqual(isRuntimeAbortSignal("signal" as unknown as object), false)
+  assert.strictEqual(isRuntimeAbortSignal(42 as unknown as object), false)
+
+  const { proxy, revoke } = Proxy.revocable(new AbortController().signal, {})
+  revoke()
+  assert.strictEqual(isRuntimeAbortSignal(proxy), false)
+
+  const forged = Object.create(AbortSignal.prototype) as object
+  assert.strictEqual(isRuntimeAbortSignal(forged), false)
+})
+
+it("registerProxyInspector ignores non-function inputs without breaking real AbortSignal detection", () => {
+  const controller = new AbortController()
+  assert.strictEqual(isRuntimeAbortSignal(controller.signal), true)
+
+  registerProxyInspector(null as unknown as (value: object) => boolean)
+  registerProxyInspector({} as unknown as (value: object) => boolean)
+
+  assert.strictEqual(isRuntimeAbortSignal(controller.signal), true)
+})
+
+it("isRuntimeAbortSignal rejects objects whose prototype or ownKeys trap fails", () => {
+  const throwingProto = new Proxy(
+    {},
+    {
+      getPrototypeOf() {
+        return Reflect.getPrototypeOf(null as unknown as object)
+      },
+    },
+  )
+  assert.strictEqual(isRuntimeAbortSignal(throwingProto), false)
+
+  const throwingKeys = new Proxy(new AbortController().signal, {
+    ownKeys() {
+      return Reflect.ownKeys(null as unknown as object)
+    },
+  })
+  assert.strictEqual(isRuntimeAbortSignal(throwingKeys), false)
+})

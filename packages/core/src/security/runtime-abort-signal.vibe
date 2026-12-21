@@ -4,6 +4,7 @@ export type ProxyInspector = (value: object) => boolean
 let activeInspector: ProxyInspector | undefined
 
 export function registerProxyInspector(inspector: ProxyInspector): void {
+  if (typeof inspector !== "function") return
   activeInspector = inspector
 }
 
@@ -23,15 +24,16 @@ const abortedGetter = signalPrototype
   && Object.getOwnPropertyDescriptor(signalPrototype, "aborted")?.get
 
 export function isRuntimeAbortSignal(value: object): boolean {
+  if (value === null || typeof value !== "object") return false
   if (!signalPrototype || !abortedGetter || mayBeProxy(value)) return false
-  if (Object.getPrototypeOf(value) !== signalPrototype) return false
-  for (const key of Reflect.ownKeys(value)) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, key)
-    if (!descriptor || typeof key === "string" || !("value" in descriptor)) {
-      return false
-    }
-  }
   try {
+    if (Object.getPrototypeOf(value) !== signalPrototype) return false
+    for (const key of Reflect.ownKeys(value)) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, key)
+      if (!descriptor || typeof key === "string" || !("value" in descriptor)) {
+        return false
+      }
+    }
     return typeof abortedGetter.call(value) === "boolean"
   } catch {
     return false
