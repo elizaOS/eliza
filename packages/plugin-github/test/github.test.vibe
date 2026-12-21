@@ -424,7 +424,7 @@ describe(`GitHub device sign-in and account status provider (spec/github/deviceF
       "device-code-expire": [],
     }
     const challenges = [
-      { device_code: "device-code-happy", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", expires_in: 60, interval: 5 },
+      { device_code: "device-code-happy", user_code: "ABCD-1234", verification_uri: "https://github.com/login/device", verification_uri_complete: "https://github.com/login/device?user_code=ABCD-1234", expires_in: 60, interval: 5 },
       { device_code: "device-code-denied", user_code: "DENY-5678", verification_uri: "https://github.com/login/device", expires_in: 60, interval: 5 },
       { device_code: "device-code-expire", user_code: "EXPR-9012", verification_uri: "https://github.com/login/device", expires_in: 10, interval: 5 },
     ]
@@ -465,6 +465,7 @@ describe(`GitHub device sign-in and account status provider (spec/github/deviceF
       const activeStatus = try promise(() => githubAccountStatusProvider.get(runtime, ownerMsg, { values: {}, data: {}, text: "" }))
       const activeText = activeStatus.text ?? ""
       const leaksSecret = activeText.includes("device-code-happy") || activeText.includes("gho-loopback-personal-token")
+      const completeLink = [flow.verificationUriComplete, activeText.includes("https://github.com/login/device?user_code=ABCD-1234")]
 
       const poll1 = try flow.poll(flow.flowId, AGENT_ID)
       const callsAfterPoll1 = loopback.sent.length
@@ -503,6 +504,7 @@ describe(`GitHub device sign-in and account status provider (spec/github/deviceF
           providerGate: { roleGate: githubAccountStatusProvider.roleGate, disclosureGate: githubAccountStatusProvider.disclosureGate },
           activeStatusValues: activeStatus.values,
           leaksSecret,
+          completeLink,
           poll1,
           earlyPoll,
           earlyNoNetwork: callsAfterEarlyPoll === callsAfterPoll1,
@@ -528,6 +530,7 @@ describe(`GitHub device sign-in and account status provider (spec/github/deviceF
             githubActiveDeviceFlowPhase: "GitHubDevicePending",
           },
           leaksSecret: false,
+          completeLink: ["https://github.com/login/device?user_code=ABCD-1234", true],
           poll1: { status: "pending", retryAfterSeconds: 5 },
           earlyPoll: { status: "pending", retryAfterSeconds: 3 },
           earlyNoNetwork: true,
