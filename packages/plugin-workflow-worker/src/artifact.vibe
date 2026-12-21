@@ -336,12 +336,18 @@ module node {
 
   export async function compilerStaged(root: string, seen: ReadonlySet<string>, manifest: { readonly compiler?: unknown }): Promise<{ readonly typescript: boolean; readonly engine: boolean }> {
     try {
-      const descriptor = JSON.parse(await readFile(join(root, "compiler/compiler.json"), "utf8")) as CompilerDescriptor
+      const descriptor = JSON.parse(await readFile(join(root, "compiler/compiler.json"), "utf8")) as Partial<CompilerDescriptor>
       const libraries = [...seen].filter((path) => /^node_modules\/typescript\/lib\/lib\..*\.d\.ts$|^node_modules\/typescript\/lib\/lib\.d\.ts$/.test(path))
       const bound = JSON.stringify(manifest.compiler) === JSON.stringify(descriptor)
+      const compilerModule = descriptor.compilerModule
+      const moduleStaged = typeof compilerModule === "string" && validRelativePath(compilerModule)
+        && compilerModule.startsWith("node_modules/typescript/") && /\.(?:m|c)?js$/.test(compilerModule) && seen.has(compilerModule)
+      const declarationStaged = descriptor.engineDeclaration === "compiler/eliza-workflow.d.ts" && seen.has(descriptor.engineDeclaration)
+      const packagesStaged = typeof descriptor.packages?.typescript === "string" && descriptor.packages.typescript !== ""
       return {
-        typescript: bound && seen.has(descriptor.compilerModule) && libraries.length === descriptor.declarationFiles && seen.has("node_modules/typescript/lib/lib.es2022.d.ts"),
-        engine: bound && seen.has(descriptor.engineDeclaration) && seen.has("src/worker/compiler.js") && seen.has("src/worker/engine.js") && seen.has("src/worker/guest.js"),
+        typescript: bound && moduleStaged && packagesStaged && Number.isSafeInteger(descriptor.declarationFiles)
+          && libraries.length === descriptor.declarationFiles && seen.has("node_modules/typescript/lib/lib.es2022.d.ts"),
+        engine: bound && declarationStaged && seen.has("src/worker/compiler.js") && seen.has("src/worker/engine.js") && seen.has("src/worker/guest.js"),
       }
     } catch {
       return { typescript: false, engine: false }
