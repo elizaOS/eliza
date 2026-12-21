@@ -314,4 +314,23 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         XCTAssertEqual(sMid.delta, "")
         XCTAssertEqual(sMid.nextEmitted, "The slow brown fox jumps")
     }
+
+    func testParseToolCallResponseRejectsNonObjectArguments() {
+        let allowed = [IntelligenceToolDefinition(name: "notes_create", parametersJSON: "{}")]
+        for raw in [
+            #"{"tool_calls\":[{"name":"notes_create","arguments":42}]}"#,
+            #"{"tool_calls\":[{"name":"notes_create","arguments":["x"]}]}"#,
+            #"{"tool_calls\":[{"name":"notes_create","argumentsJSON":true}]}"#,
+        ] {
+            let parsed = OnDeviceIntelligence.parseToolCallResponse(raw, allowedTools: allowed)
+            XCTAssertTrue(parsed.toolCalls.isEmpty, raw)
+            XCTAssertTrue(parsed.needsRetry, raw)
+        }
+        let valid = OnDeviceIntelligence.parseToolCallResponse(
+            #"{"tool_calls\":[{"name":"notes_create","arguments":{"title":"x"}}]}"#,
+            allowedTools: allowed
+        )
+        XCTAssertEqual(valid.toolCalls.count, 1)
+        XCTAssertEqual(valid.toolCalls.first?.decodedArguments()["title"] as? String, "x")
+    }
 }
