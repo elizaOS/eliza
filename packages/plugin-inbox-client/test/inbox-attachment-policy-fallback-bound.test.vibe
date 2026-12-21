@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOutgoingPolicyLimit } from "../src/mailbox/attachments.vibe"
+
+it("NaN attachment policy limit fails closed", () => {
+  assert.strictEqual(boundedOutgoingPolicyLimit(Number.NaN, 10), 0)
+  assert.strictEqual(boundedOutgoingPolicyLimit(Number.POSITIVE_INFINITY, 10), 0)
+  assert.strictEqual(boundedOutgoingPolicyLimit(3, 10), 3)
+  assert.strictEqual(boundedOutgoingPolicyLimit(30, 10), 10)
+})

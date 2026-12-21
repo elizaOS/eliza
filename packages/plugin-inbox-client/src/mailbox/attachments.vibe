@@ -61,11 +61,13 @@ export effect function checkOutgoingAttachments(
   policy: OutgoingPolicy = { maximumOutgoing: maximumFiles, maximumTotalBytes },
   forwarded: readonly { readonly name: string; readonly size: number }[] | { readonly partIds: readonly string[] } = [],
 ): void!OutgoingAttachmentsRefused {
+  const policyFiles = boundedOutgoingPolicyLimit(policy.maximumOutgoing, maximumFiles)
+  const policyBytes = boundedOutgoingPolicyLimit(policy.maximumTotalBytes, maximumTotalBytes)
   if (!("partIds" in forwarded) && forwarded.some((file) => !Number.isFinite(file.size) || file.size < 0)) {
     throw new OutgoingAttachmentsRefused({
       check: "TooManyBytes",
-      maximumFiles: Math.min(policy.maximumOutgoing, maximumFiles),
-      maximumBytes: Math.min(policy.maximumTotalBytes, maximumTotalBytes),
+      maximumFiles: policyFiles,
+      maximumBytes: policyBytes,
     })
   }
   const originals = "partIds" in forwarded ? { count: forwarded.partIds.length, names: [], bytes: 0 } : {
@@ -73,12 +75,12 @@ export effect function checkOutgoingAttachments(
   }
   const names = [...files.map((file) => file.name.trim().toLowerCase()), ...originals.names]
   const total = files.reduce((sum, file) => sum + attachmentBytes(file), 0) + originals.bytes
-  const check = outgoingCheck(files.length + originals.count, new Set(names).size === names.length, total, policy.maximumOutgoing, policy.maximumTotalBytes)
+  const check = outgoingCheck(files.length + originals.count, new Set(names).size === names.length, total, policyFiles, policyBytes)
   if (check !== "OutgoingFits") {
     throw new OutgoingAttachmentsRefused({
       check,
-      maximumFiles: Math.min(policy.maximumOutgoing, maximumFiles),
-      maximumBytes: Math.min(policy.maximumTotalBytes, maximumTotalBytes),
+      maximumFiles: policyFiles,
+      maximumBytes: policyBytes,
     })
   }
 }
@@ -117,4 +119,8 @@ export effect function reviewOpaqueAttachment(file: OutgoingMailAttachment): Opa
     sha256: try sha256Bytes(bytes),
     opaque: true,
   }
+}
+
+export function boundedOutgoingPolicyLimit(limit: number, sharedMaximum: number): number {
+  return Number.isFinite(limit) ? Math.min(limit, sharedMaximum) : 0
 }
