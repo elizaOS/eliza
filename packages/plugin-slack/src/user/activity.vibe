@@ -192,7 +192,9 @@ export function slackActivity(ports: SlackActivityPorts): SlackActivity {
       let messages = try rawPage(accountId, conversation.id, from, limit)
       while (messages.length >= limit && limit < polledWidest) {
         limit = Math.min(limit * 2, polledWidest)
-        messages = try rawPage(accountId, conversation.id, from, limit)
+        const widened = try rawPage(accountId, conversation.id, from, limit)
+        if (widened.length === 0) break
+        messages = widened
       }
       for (const message of [...messages].reverse()) try arrived(accountId, owner, { ...message, channel: conversation.id })
     }
