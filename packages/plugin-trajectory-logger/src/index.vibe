@@ -147,6 +147,10 @@ interface MutableTrajectory {
   metadata: Record<string, unknown>
 }
 
+const MAX_STEPS_PER_TRAJECTORY = 512
+const MAX_CALLS_PER_STEP = 512
+const MAX_STORED_RESPONSE_LENGTH = 20000
+
 const runtimeLoggers = new WeakMap<IAgentRuntime, TrajectoryLoggerService>()
 
 export class TrajectoryLoggerService extends Service {
@@ -277,7 +281,7 @@ export class TrajectoryLoggerService extends Service {
 
   startStep(trajectoryId: string, envState?: { readonly timestamp?: number; readonly parentStepId?: string }): string {
     const target = this.activeMap.get(trajectoryId)
-    if (!target) return ""
+    if (!target || target.steps.length >= MAX_STEPS_PER_TRAJECTORY) return ""
     this.seq += 1
     const stepId = `step-${this.seq}`
     target.steps.push({
@@ -306,6 +310,9 @@ export class TrajectoryLoggerService extends Service {
 
   logLlmCall(params: TrajectoryRuntimeLlmCallParams): void {
     const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
+    const owner = trajectoryId ? this.activeMap.get(trajectoryId) : undefined
+    const ownerStep = owner?.steps.find((step) => step.stepId === params.stepId)
+    if (ownerStep && (ownerStep.llmCalls?.length ?? 0) >= MAX_CALLS_PER_STEP) return
     const target = this.recordActiveTrace(
       trajectoryId,
       { tag: "ModelCall", label: normalizedLlmLabel(params) },
@@ -336,7 +343,7 @@ export class TrajectoryLoggerService extends Service {
           promptTokens: params.promptTokens,
           completionTokens: params.completionTokens,
           latencyMs: params.latencyMs,
-          response: params.response,
+          response: typeof params.response === "string" && params.response.length > MAX_STORED_RESPONSE_LENGTH ? params.response.slice(0, MAX_STORED_RESPONSE_LENGTH) : params.response,
           timestamp: Date.now(),
         },
       ]
@@ -345,6 +352,9 @@ export class TrajectoryLoggerService extends Service {
 
   logProviderAccess(params: TrajectoryProviderAccessParams): void {
     const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
+    const owner = trajectoryId ? this.activeMap.get(trajectoryId) : undefined
+    const ownerStep = owner?.steps.find((step) => step.stepId === params.stepId)
+    if (ownerStep && (ownerStep.providerAccesses?.length ?? 0) >= MAX_CALLS_PER_STEP) return
     const target = this.recordActiveTrace(
       trajectoryId,
       { tag: "ProviderRead" },
