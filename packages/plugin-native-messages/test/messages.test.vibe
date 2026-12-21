@@ -49,11 +49,16 @@ function createFakeMessagesBridge(options: {
   readonly smsStatus?: SmsSendStatus
   readonly smsParts?: readonly SmsSendPart[]
   readonly mmsStatus?: "sent" | "submitted" | "failed" | "unknown"
+  readonly onStatus?: () => void
 }) {
   const calls = { sendSms: 0, sendMms: 0, smsSendResult: 0 }
+  const sentBodies: string[] = []
 
   const plugin: MessagesNativePlugin = {
-    status: async () => options.status,
+    status: async () => {
+      options.onStatus?.()
+      return options.status
+    },
     composeSms: async () => ({ status: "handed-off", target: "sms", handler: "com.android.messaging", message: "Opened" }),
     listThreads: async () => ({ threads: [], nextCursor: null }),
     listMessages: async () => ({ messages: [], nextCursor: null }),
@@ -64,6 +69,7 @@ function createFakeMessagesBridge(options: {
     observeMessages: async () => ({}),
     sendSms: async (input) => {
       calls.sendSms += 1
+      sentBodies.push(input.body)
       const recipients = input.recipients.flatMap((raw) => {
         const parsed = normalizePhoneNumber(raw)
         return parsed === null ? [] : [parsed]
@@ -85,6 +91,7 @@ function createFakeMessagesBridge(options: {
     },
     sendMms: async (input) => {
       calls.sendMms += 1
+      sentBodies.push(input.body)
       const recipients = input.recipients.flatMap((raw) => {
         const parsed = normalizePhoneNumber(raw)
         return parsed === null ? [] : [parsed]
@@ -128,7 +135,7 @@ function createFakeMessagesBridge(options: {
     addListener: async () => ({ remove: async () => undefined }),
   }
 
-  return { client: messagesClient(plugin), calls }
+  return { client: messagesClient(plugin), calls, sentBodies }
 }
 
 it.effect('Confirmed SMS and MMS sends succeed only with provider authority and report full multi-part send evidence (spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed")', effect () => {
@@ -234,5 +241,36 @@ it.effect('MMS without the SMS role and unconfirmed or ungranted sends are refus
     deniedSms: "NativeSms",
     noRoleCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
     noGrantCalls: { sendSms: 0, sendMms: 0, smsSendResult: 0 },
+  })
+})
+
+it.effect('A confirmed send uses the review as called, however it is edited while the device answers (spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority")', effect () => {
+  const recipient = normalizePhoneNumber("+14155550101")!
+  const smsReview: DirectSmsReview = { recipients: [recipient], body: "Original SMS", subscriptionId: 1 }
+  const mmsReview: MmsReview = {
+    recipients: [recipient],
+    body: "Original MMS",
+    attachments: [{ contentType: "image/jpeg", name: "photo.jpg", bytes: new Uint8Array([1, 2, 3, 4]) }],
+    subscriptionId: 1,
+  }
+  const bridge = createFakeMessagesBridge({
+    status: makeTelephonyStatus({ ownsSmsRole: true }),
+    onStatus: () => {
+      Object.assign(smsReview, { body: "Edited SMS" })
+      Object.assign(mmsReview, { body: "Edited MMS" })
+    },
+  })
+  const smsSent = try sendNativeSms({ review: smsReview, operationId: operationIdOf("op-sms-snapshot")!, confirmedExactContent: true }, bridge.client)
+  const mmsSent = try sendNativeMms({ review: mmsReview, operationId: operationIdOf("op-mms-snapshot")!, confirmedExactContent: true }, bridge.client)
+  try equal({
+    smsStatus: smsSent.sendStatus,
+    mmsStatus: mmsSent.sendStatus,
+    sentBodies: bridge.sentBodies,
+    calls: bridge.calls,
+  }, {
+    smsStatus: "MessageSent",
+    mmsStatus: "MessageSent",
+    sentBodies: ["Original SMS", "Original MMS"],
+    calls: { sendSms: 1, sendMms: 1, smsSendResult: 0 },
   })
 })
