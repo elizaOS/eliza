@@ -1,0 +1,29 @@
+// spec/core/models.md, "Story: Dispatch a complete admitted request"
+import { assert, it } from "@effect/vitest"
+import { parseAndValidate } from "../src/index.vibe"
+
+it.live("parseAndValidate returns the normalized value it validated", () => effect {
+  const result = parseAndValidate(
+    JSON.stringify({ mode: " fast ", nested: {} }),
+    {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: ["fast", "slow"] },
+        retries: { type: "integer", default: 2 },
+        nested: {
+          type: "object",
+          properties: { enabled: { type: "boolean", default: true } },
+        },
+      },
+      required: ["mode"],
+      additionalProperties: false,
+    },
+  )
+
+  assert.isTrue(result.valid)
+  assert.deepStrictEqual(result.parsed, {
+    mode: "fast",
+    retries: 2,
+    nested: { enabled: true },
+  })
+})
