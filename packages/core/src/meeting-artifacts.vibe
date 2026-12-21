@@ -345,6 +345,8 @@ type TranscriptSpanValidation = {
   streamIds: ReadonlySet<string>
   speakerIds: ReadonlySet<string>
   participantIds: ReadonlySet<string>
+  speakerStreamIds: ReadonlyMap<string, ReadonlySet<string>>
+  speakerParticipantIds: ReadonlyMap<string, ReadonlySet<string>>
   errors: string[]
 }
 
@@ -353,6 +355,8 @@ function validateTranscriptSpans({
   streamIds,
   speakerIds,
   participantIds,
+  speakerStreamIds,
+  speakerParticipantIds,
   errors,
 }: TranscriptSpanValidation): void {
   rows.forEach((row, index) => {
@@ -382,6 +386,30 @@ function validateTranscriptSpans({
       errors.push(
         `transcriptSpans[${index}].platformParticipantId references missing participant`,
       )
+    }
+    if (isNonEmptyString(row.speakerId) && speakerIds.has(row.speakerId)) {
+      const coveredStreams = speakerStreamIds.get(row.speakerId)
+      if (
+        coveredStreams !== undefined
+        && isNonEmptyString(row.sourceStreamId)
+        && streamIds.has(row.sourceStreamId)
+        && !coveredStreams.has(row.sourceStreamId)
+      ) {
+        errors.push(
+          `transcriptSpans[${index}].sourceStreamId is not among the source streams of speaker ${row.speakerId}`,
+        )
+      }
+      const coveredParticipants = speakerParticipantIds.get(row.speakerId)
+      if (
+        coveredParticipants !== undefined
+        && isNonEmptyString(row.platformParticipantId)
+        && participantIds.has(row.platformParticipantId)
+        && !coveredParticipants.has(row.platformParticipantId)
+      ) {
+        errors.push(
+          `transcriptSpans[${index}].platformParticipantId is not among the platform participants of speaker ${row.speakerId}`,
+        )
+      }
     }
     const words = Array.isArray(row.words) ? row.words : []
     if (!Array.isArray(row.words)) {
@@ -598,7 +626,35 @@ export function validateMeetingArtifact(
     }
   })
 
-  validateTranscriptSpans({ rows: spans, streamIds, speakerIds, participantIds, errors })
+  const speakerStreamIds = new Map<string, ReadonlySet<string>>()
+  const speakerParticipantIds = new Map<string, ReadonlySet<string>>()
+  speakers.forEach((row) => {
+    if (!isObjectRecord(row) || !isNonEmptyString(row.id)) return
+    const knownRefs = (ids: unknown, known: ReadonlySet<string>) =>
+      Array.isArray(ids)
+      && ids.length > 0
+      && ids.every((id) => isNonEmptyString(id) && known.has(id))
+        ? new Set(ids as string[])
+        : undefined
+    if (!speakerStreamIds.has(row.id)) {
+      const covered = knownRefs(row.sourceStreamIds, streamIds)
+      if (covered !== undefined) speakerStreamIds.set(row.id, covered)
+    }
+    if (!speakerParticipantIds.has(row.id)) {
+      const covered = knownRefs(row.platformParticipantIds, participantIds)
+      if (covered !== undefined) speakerParticipantIds.set(row.id, covered)
+    }
+  })
+
+  validateTranscriptSpans({
+    rows: spans,
+    streamIds,
+    speakerIds,
+    participantIds,
+    speakerStreamIds,
+    speakerParticipantIds,
+    errors,
+  })
 
   for (const key of ["notes", "actionItems", "decisions"] as const) {
     const rows = Array.isArray(value[key]) ? value[key] : []
@@ -649,12 +705,12 @@ export effect function assertValidMeetingArtifact(value: unknown): void!InvalidM
 }
 
 module edge {
-  import { asLegacy, runDetachedSync } from "./edge.vibe"
+  import { toError, runDetachedSync } from "./edge.vibe"
   import { assertValidMeetingArtifact, type MeetingArtifact } from "./meeting-artifacts.vibe"
 
   /** @throws {Error} */
   export function assertValidMeetingArtifactOrThrow(value: unknown): asserts value is MeetingArtifact {
-    runDetachedSync(asLegacy(Error, assertValidMeetingArtifact(value)))
+    runDetachedSync(toError(Error, assertValidMeetingArtifact(value)))
   }
 }
 import { assertValidMeetingArtifactOrThrow } from edge
