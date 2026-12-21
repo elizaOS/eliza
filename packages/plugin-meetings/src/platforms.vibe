@@ -1533,7 +1533,7 @@ export interface PulsePcmCaptureOptions {
 const MAX_PULSE_PENDING_BYTES = 2 * 1024 * 1024
 
 export function boundedMeetingCaptureOption(value: number | undefined, fallback: number): number {
-  const requested = value === undefined || Number.isNaN(value) ? fallback : value
+  const requested = value === undefined || !Number.isFinite(value) ? fallback : value
   return Math.max(1, Math.floor(requested))
 }
 

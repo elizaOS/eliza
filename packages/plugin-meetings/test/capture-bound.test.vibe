@@ -3,6 +3,9 @@ import { boundedMeetingCaptureOption } from "../src/platforms.vibe"
 
 it("boundedMeetingCaptureOption reads a NaN option as its default instead of never chunking or locking", () => {
   assert.strictEqual(boundedMeetingCaptureOption(Number.NaN, 4096), 4096)
+  assert.strictEqual(boundedMeetingCaptureOption(Number.POSITIVE_INFINITY, 4096), 4096)
+  assert.strictEqual(boundedMeetingCaptureOption(Number.POSITIVE_INFINITY, 2), 2)
+  assert.strictEqual(boundedMeetingCaptureOption(Number.NEGATIVE_INFINITY, 2), 2)
   assert.strictEqual(boundedMeetingCaptureOption(undefined, 2), 2)
   assert.strictEqual(boundedMeetingCaptureOption(0, 4096), 1)
   assert.strictEqual(boundedMeetingCaptureOption(100.9, 4096), 100)
