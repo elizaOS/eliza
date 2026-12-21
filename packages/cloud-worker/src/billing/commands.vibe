@@ -542,7 +542,7 @@ effect function stripe(call: { readonly method: "GET" | "POST"; readonly path: s
     return { kind: "refused", code: "OtherRefusal" } as const
   }
   return Effect.timeoutOrElse(exchange, {
-    duration: Duration.millis(Math.max(1, call.deadline - now)),
+    duration: Duration.millis(boundedBillingTimeoutMs(call.deadline, now)),
     orElse: () => Effect.succeed<ProviderReply<unknown>>({ kind: "unknown", cause: "the provider did not answer before the stale time" })
   }) catch (failure) => ({ kind: "unknown", cause: failure._tag })
 }
@@ -695,3 +695,7 @@ export function planCommandStatusRoute<E extends { readonly _tag: string }>(
 }
 
 export const sweeps: ReadonlyArray<Sweep> = [{ name: "subscription commands", everyMs: 60_000, run: sweepCommands([cancelCommand, undoCommand]) }]
+
+export function boundedBillingTimeoutMs(deadline: number | undefined, now: number | undefined): number {
+  return typeof deadline === "number" && Number.isFinite(deadline) && typeof now === "number" && Number.isFinite(now) ? Math.max(1, deadline - now) : 1
+}
