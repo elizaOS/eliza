@@ -1,0 +1,102 @@
+// spec/core/catalog.md, "Story: Discover and register first-party capabilities"
+import { assert, it } from "@effect/vitest"
+import {
+  decodeRuntimeRegistryOrThrow,
+  runtimeRegistryEntrySchema,
+} from "../src/catalog/runtime-kernel.vibe"
+
+function validWireEntry(overrides: Record<string, unknown> = {}) {
+  return {
+    git: { repo: "elizaos-plugins/plugin-example", v0: {}, v1: {}, v2: {} },
+    npm: { repo: "@elizaos/plugin-example" },
+    supports: { v0: false, v1: false, v2: true },
+    topics: ["agents"],
+    directory: "packages/plugin-example",
+    ...overrides,
+  }
+}
+
+effect function isEntryAccepted(entry: unknown) {
+  const parsed = try Effect.try(() => runtimeRegistryEntrySchema.safeParse(entry))
+  return parsed.success
+}
+
+it.effect("decodeRuntimeRegistry rejects malformed, traversal, and URL-injecting git.repo slugs", effect () => {
+  const badRepos = [
+    "@attacker.example/evil",
+    "../../evil/repo",
+    "owner/repo?ref=main#frag",
+    "owner/repo/extra",
+    "owner/repo --upload-pack=sh",
+    "owner/..",
+    "owner/.",
+    "owner/-flag",
+    "-owner/repo",
+    "single-segment",
+  ]
+  for (const repo of badRepos) {
+    const entry = validWireEntry({
+      git: { repo, v0: {}, v1: {}, v2: {} },
+    })
+    assert.strictEqual(try isEntryAccepted(entry), false, `expected git.repo ${repo} to fail`)
+    assert.throws(() => decodeRuntimeRegistryOrThrow({ registry: { plugin: entry } }))
+  }
+})
+
+it.effect("decodeRuntimeRegistry validates npm.repo with isValidRegistryPackageName", effect () => {
+  const badPackages = [
+    "https://attacker.example/pkg.tgz",
+    "../local-pkg",
+    "@elizaos/plugin; rm -rf /",
+    "UPPERCASE-PKG",
+    "-leading-dash",
+  ]
+  for (const repo of badPackages) {
+    const entry = validWireEntry({ npm: { repo } })
+    assert.strictEqual(try isEntryAccepted(entry), false, `expected npm.repo ${repo} to fail`)
+    assert.throws(() => decodeRuntimeRegistryOrThrow({ registry: { plugin: entry } }))
+  }
+})
+
+it.effect("decodeRuntimeRegistry rejects traversal, absolute, Windows, and control-char directory paths", effect () => {
+  const badDirs = [
+    "",
+    "/etc/passwd",
+    "../secret",
+    "packages/../../evil",
+    "packages/./plugin",
+    "packages\\plugin",
+    "packages/plugin/",
+    "packages//plugin",
+    "C:/windows/system32",
+    "packages/evil\0name",
+  ]
+  for (const directory of badDirs) {
+    const entry = validWireEntry({ directory })
+    assert.strictEqual(try isEntryAccepted(entry), false, `expected directory ${JSON.stringify(directory)} to fail`)
+    assert.throws(() => decodeRuntimeRegistryOrThrow({ registry: { plugin: entry } }))
+  }
+})
+
+it.effect("decodeRuntimeRegistry accepts valid entries and defensively copies topics and supports", effect () => {
+  const wire = validWireEntry()
+  const decoded = decodeRuntimeRegistryOrThrow({
+    registry: { "@elizaos/plugin-example": wire },
+  })
+  const entry = decoded.get("@elizaos/plugin-example")
+  assert.isDefined(entry)
+  assert.strictEqual(entry.gitUrl, "https://github.com/elizaos-plugins/plugin-example.git")
+  assert.strictEqual(entry.directory, "packages/plugin-example")
+  assert.strictEqual(entry.npm.package, "@elizaos/plugin-example")
+
+  ;(wire.topics as string[]).push("mutated")
+  ;(wire.supports as { v2: boolean }).v2 = false
+  assert.deepStrictEqual(entry.topics, ["agents"])
+  assert.strictEqual(entry.supports.v2, true)
+
+  const withoutDir = decodeRuntimeRegistryOrThrow({
+    registry: { plugin: validWireEntry({ directory: null, git: { repo: "fx/plugin.v2", v0: {}, v1: {}, v2: {} }, npm: { repo: "@fx/plugin" } }) },
+  })
+  assert.strictEqual(withoutDir.get("plugin")?.directory, null)
+  assert.strictEqual(withoutDir.get("plugin")?.gitUrl, "https://github.com/fx/plugin.v2.git")
+})
