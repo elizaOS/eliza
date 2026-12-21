@@ -27,7 +27,7 @@ export interface AnthropicWireMessage {
 
 const DATA_IMAGE_RE = /^data:(image\/(?:png|jpeg|jpg|gif|webp))(?:;[^;,]+)*;base64,([\s\S]+)$/i
 const DATA_PDF_RE = /^data:(application\/pdf)(?:;[^;,]+)*;base64,([\s\S]+)$/i
-const DATA_TEXT_RE = /^data:(text\/plain)(?:;[^;,]+)*;base64,([\s\S]+)$/i
+const DATA_TEXT_RE = /^data:(text\/[a-z0-9][a-z0-9!#$&^_.+-]*)(?:;[^;,]+)*;base64,([\s\S]+)$/i
 const TRAJECTORY_CACHEABLE_TYPES = new Set(["text", "tool_use", "tool_result"])
 
 function normalizeImageMediaType(mediaType: string | undefined): string {
