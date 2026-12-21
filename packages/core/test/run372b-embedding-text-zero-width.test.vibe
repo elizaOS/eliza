@@ -4,5 +4,10 @@ import { embeddingTextWritten } from "../src/services/embedding.vibe"
 it("No embedding text renders as nothing", () => {
   assert.isFalse(embeddingTextWritten("\u200b"))
   assert.isFalse(embeddingTextWritten("  "))
+  assert.isFalse(embeddingTextWritten("\u2060"))
+  assert.isFalse(embeddingTextWritten("\u2800"))
+  assert.isFalse(embeddingTextWritten("\u0301"))
+  assert.isFalse(embeddingTextWritten("\ufe0f"))
   assert.isTrue(embeddingTextWritten("hello"))
+  assert.isTrue(embeddingTextWritten("e\u0301"))
 })
