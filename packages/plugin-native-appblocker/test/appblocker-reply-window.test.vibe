@@ -1,0 +1,53 @@
+// spec/nativeAppblocker/index.md, "Story: Block only the apps I selected for a chosen interval"
+import { assert, describe, it } from "@effect/vitest"
+import { AppBlockSelectionRefused, applyAppBlock } from "../src/index.vibe"
+
+const status = {
+  available: true,
+  active: false,
+  status: "inactive",
+  platform: "android",
+  engine: "usage-stats-overlay",
+  capabilities: {
+    canSelectApps: true,
+    canBlockApps: true,
+    canScheduleTimedBlocks: true,
+    canUnblockEarly: true,
+    requiresFamilyControls: false,
+    requiresUsageAccess: true,
+    requiresOverlay: true,
+  },
+  blockedCount: 0,
+  blockedPackageNames: [],
+  endsAt: null,
+  permissionStatus: "granted",
+  canRequest: false,
+  canOpenSettings: false,
+  settingsTarget: null,
+}
+
+const portReplying = (reply: unknown) => ({
+  getStatus: async () => status,
+  blockApps: async () => reply,
+})
+
+describe("app blocker reply window", () => {
+  it.effect("refuses a successful reply whose window is not the window requested", effect () => {
+    const elapsed = applyAppBlock({ packageNames: ["com.example.social"], durationMinutes: 5 }, portReplying({ success: true, endsAt: "2000-01-01T00:00:00.000Z", blockedCount: 1 }) as never) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+    const missingEnd = applyAppBlock({ packageNames: ["com.example.social"], durationMinutes: 5 }, portReplying({ success: true, endsAt: null, blockedCount: 1 }) as never) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+    const indefiniteWithEnd = applyAppBlock({ packageNames: ["com.example.social"] }, portReplying({ success: true, endsAt: "2999-01-01T00:00:00.000Z", blockedCount: 1 }) as never) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+    const mismatchedEnds = applyAppBlock({ packageNames: ["com.example.social"], durationMinutes: 5 }, portReplying({ success: true, endsAt: "2999-01-01T00:00:00.000Z", expiresAt: "2999-01-02T00:00:00.000Z", blockedCount: 1 }) as never) catch (error) => error instanceof AppBlockSelectionRefused ? "refused" : "unexpected"
+    const timed = try applyAppBlock({ packageNames: ["com.example.social"], durationMinutes: 5 }, portReplying({ success: true, endsAt: "2999-01-01T00:00:00.000Z", blockedCount: 1 }) as never)
+    const indefinite = try applyAppBlock({ packageNames: ["com.example.social"] }, portReplying({ success: true, endsAt: null, blockedCount: 1 }) as never)
+    try Effect.try(() => {
+      assert.deepStrictEqual({ elapsed, missingEnd, indefiniteWithEnd, mismatchedEnds }, {
+        elapsed: "refused",
+        missingEnd: "refused",
+        indefiniteWithEnd: "refused",
+        mismatchedEnds: "refused",
+      })
+      assert.strictEqual(timed.success, true)
+      assert.strictEqual(indefinite.success, true)
+    })
+  })
+})
