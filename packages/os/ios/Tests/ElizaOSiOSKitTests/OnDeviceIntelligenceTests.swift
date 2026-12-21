@@ -314,4 +314,9 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         XCTAssertEqual(sMid.delta, "")
         XCTAssertEqual(sMid.nextEmitted, "The slow brown fox jumps")
     }
+
+    func testStripScreenshotChromeKeepsShortPriceLine() {
+        let cleaned = OnDeviceIntelligence.stripScreenshotChrome("9:41\nCoffee receipt\n$5\nThank you")
+        XCTAssertEqual(cleaned.components(separatedBy: .newlines), ["Coffee receipt", "$5", "Thank you"])
+    }
 }
