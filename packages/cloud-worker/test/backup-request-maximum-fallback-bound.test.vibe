@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedBackupRequestMaximum } from "../src/password-backup.vibe"
+
+it("NaN backup maximum falls back to the default", () => {
+  assert.strictEqual(boundedBackupRequestMaximum(Number.NaN), 8192)
+  assert.strictEqual(boundedBackupRequestMaximum(Number.POSITIVE_INFINITY), 8192)
+  assert.strictEqual(boundedBackupRequestMaximum(undefined), 8192)
+  assert.strictEqual(boundedBackupRequestMaximum(4096), 4096)
+})
