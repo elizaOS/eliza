@@ -136,6 +136,9 @@ it.effect(`Change my calendar only as I asked and know it happened (spec/calenda
   assert.deepStrictEqual([at(updated.data, "subaction"), at(updated.data, "targetEvent", "id"), at(updated.data, "targetEvent", "metadata", "etag"), at(updated.data, "event", "id"), at(updated.data, "event", "title"), at(updated.data, "event", "location")],
     ["update_event", id, etag, id, "Dentist moved", "Main St"])
   assert.notStrictEqual(changedEtag, etag)
+  const rezoned = try runCalendarAction(host, { ...ask, id: "message-2a" }, { subaction: "update_event", eventId: id, title: "Dentist moved again", timeZone: "Mars/Olympus" })
+  assert.deepStrictEqual([rezoned.success, at(rezoned.data, "event", "title"), at(rezoned.data, "event", "timezone")],
+    [true, "Dentist moved again", at(updated.data, "event", "timezone")])
   assert.deepStrictEqual([at(updated.effectReceipts?.[0], "operation"), at(updated.effectReceipts?.[0], "outcome"), at(updated.effectReceipts?.[0], "resource", "version")], ["calendar.event.update", "applied", changedEtag])
 
   const stillThere = effect (query: string) => at((try runCalendarAction(host, ask, { subaction: "search_events", query, ...march })).data, "events", "length")

@@ -587,7 +587,7 @@ function updatedFields(found: CalendarFound, parameters: Parameters, zone: strin
     endAt: new Date(changedEndMs(Date.parse(event.startAt), Date.parse(event.endAt), parameters.startAt !== undefined, Date.parse(parameters.startAt ?? event.startAt),
       parameters.endAt !== undefined, Date.parse(parameters.endAt ?? event.endAt))).toISOString(),
     isAllDay: parameters.isAllDay ?? event.isAllDay,
-    timeZone: parameters.timeZone ?? event.timezone ?? zone,
+    timeZone: knownTimeZone(parameters.timeZone) ? parameters.timeZone : knownTimeZone(event.timezone) ? event.timezone : zone,
   }
 }
 
