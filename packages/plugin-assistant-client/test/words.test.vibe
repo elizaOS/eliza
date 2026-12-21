@@ -78,6 +78,15 @@ it.effect('One reader for the words a foreground review carries (spec/agent/devi
     },
   )
 
+  const protoRead = readAssistantAnswerWords(JSON.parse('{"type":"NotesSearch","__proto__":{"polluted":true},"constructor":"kept","query":{"kind":"Content","__proto__":"kept"}}'))
+  assert.isTrue(typeof protoRead === "object" && protoRead !== null && Object.prototype.hasOwnProperty.call(protoRead, "__proto__"))
+  assert.strictEqual(Object.getPrototypeOf(protoRead), Object.prototype)
+  assert.deepStrictEqual(
+    Object.entries(protoRead as Record<string, unknown>),
+    [["type", "notes_search"], ["__proto__", { polluted: true }], ["constructor", "kept"], ["query", JSON.parse('{"kind":"content","__proto__":"kept"}')]],
+  )
+  assert.strictEqual(({} as Record<string, unknown>)["polluted"], undefined)
+
   // A respelled review operation reads as the operation it
   // names, exactly as its exact spelling does; a non-review
   // operation stays unread however it is spelled.

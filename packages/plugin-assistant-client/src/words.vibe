@@ -91,11 +91,12 @@ export function readAssistantWord(value: unknown): string {
 export function readAssistantAnswerWords(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => readAssistantAnswerWords(item))
   if (typeof value !== "object" || value === null) return value
-  const answer: Record<string, unknown> = {}
-  for (const [key, item] of Object.entries(value)) {
-    answer[key] = assistantWordKeys.has(key) && typeof item === "string"
-      ? readAssistantWord(item)
-      : readAssistantAnswerWords(item)
-  }
-  return answer
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      assistantWordKeys.has(key) && typeof item === "string"
+        ? readAssistantWord(item)
+        : readAssistantAnswerWords(item),
+    ]),
+  )
 }
