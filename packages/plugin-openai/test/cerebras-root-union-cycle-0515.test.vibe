@@ -1,0 +1,21 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { wrapCerebrasRootUnion } from "../src/index.vibe"
+
+it("refuses a cyclic Cerebras root-union schema instead of walking it forever (spec/openai/index.md, \"Story: Use an OpenAI-compatible model for the requested capability\")", () => {
+  const selfUnion: Record<string, unknown> = { anyOf: [] }
+  ;(selfUnion.anyOf as unknown[]).push(selfUnion)
+  assert.strictEqual(wrapCerebrasRootUnion(selfUnion), undefined)
+
+  const branch: Record<string, unknown> = { type: "object", properties: {} }
+  const cyclicProperties: Record<string, unknown> = { anyOf: [branch] }
+  ;(branch.properties as Record<string, unknown>).self = cyclicProperties
+  assert.strictEqual(wrapCerebrasRootUnion(cyclicProperties), undefined)
+
+  const shared = { type: "string" }
+  const wrapped = wrapCerebrasRootUnion({
+    anyOf: [{ type: "object", properties: { first: shared, second: shared } }],
+  })
+  assert.notStrictEqual(wrapped, undefined)
+  assert.strictEqual(wrapped?.restoreText(JSON.stringify({ __eliza_response: { first: "a" } })), JSON.stringify({ first: "a" }))
+})
