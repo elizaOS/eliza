@@ -1101,10 +1101,16 @@ export function sandboxOf(stayOn: StayOn): string | undefined {
   if (command && path.basename(command) === "boat" && verb === "extend" && sandbox && sandbox !== "self" && /^\w[\w-]*$/.test(sandbox)) return sandbox;
 }
 /** Processes the kernel has killed for memory in the slice every run's scope sits in; 0 where there is no slice. */
+/** Pure. The oom_kill count a memory.events file reports, if it reports one: a lone count on its line, within safe-integer range. Anything else reports none. */
+export function oomKillsOf(events: string): number {
+  const count = Number(/^oom_kill (\d+)[ \t]*\r?$/m.exec(events)?.[1] ?? 0);
+  return Number.isSafeInteger(count) ? count : 0;
+}
+
 const sliceOomKills = () => {
   const user = os.userInfo();
   const file = path.join("/sys/fs/cgroup/user.slice", `user-${user.uid}.slice`, `user@${user.uid}.service`, ...SLICE_PATH, "memory.events");
-  return Number(readText(file).match(/^oom_kill (\d+)/m)?.[1] ?? 0);
+  return oomKillsOf(readText(file));
 };
 /** Most a single run may use, and all runs together: the rest stays for sshd and the agent. */
 const ceiling = () => Math.floor(capacity() * BOX_SHARE);
