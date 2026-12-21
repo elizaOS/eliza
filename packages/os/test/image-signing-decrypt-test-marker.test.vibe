@@ -1,0 +1,35 @@
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"; spec/os/image/signing.md, "Keys are generated and decrypted only into a new owner-only directory outside every work tree, under an owner-only passphrase of at least 20 characters"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { decrypt, generate } from "../src/image/signing.vibe"
+import { scratch, writeTree } from "./support/scratch.vibe"
+
+it.live("marks a subset decrypted from test keys as test keys (spec/os/image/signing.md, \"Story: Sign a release only with keys I enrolled\")", effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const files = try FileSystem.FileSystem
+      const path = try Path.Path
+      const root = try scratch("signing-decrypt-test-marker")
+      try writeTree(root, {
+        "keys-manifest.json": JSON.stringify({ schemaVersion: 1, keys: [{ name: "device", kind: "ed25519" }] }),
+      })
+      const secretDir = path.join(root, "secret")
+      try files.makeDirectory(secretDir, { mode: 0o700 })
+      const passphraseFile = path.join(secretDir, "passphrase")
+      try files.writeFileString(passphraseFile, "signing-decrypt-test-marker-passphrase\n", { mode: 0o600 })
+      const encryptedDir = path.join(root, "encrypted-keys")
+      const keysDir = path.join(root, "decrypted-keys")
+      try generate({
+        output: encryptedDir,
+        passphraseFile,
+        manifest: path.join(root, "keys-manifest.json"),
+        organization: "Test Keys",
+        testKeys: true,
+      })
+      const decrypted = try decrypt({ input: encryptedDir, output: keysDir, passphraseFile, only: "device" })
+      assert.strictEqual(decrypted.testKeys, true)
+      assert.isTrue(try files.exists(path.join(keysDir, "device.pem")))
+      assert.isTrue(try files.exists(path.join(keysDir, "TEST-KEYS-DO-NOT-SHIP")))
+    })
+  }
+}, 60_000)
