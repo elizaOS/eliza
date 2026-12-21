@@ -1,0 +1,18 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { describeRetryReason, extractErrorBodyMessage } from "../src/errors.vibe"
+
+it("a provider JSON error message is bounded and well-formed like a plain-text body (spec/openai/index.md, \"Story: Use an OpenAI-compatible model for the requested capability\")", () => {
+  const longBody = JSON.stringify({ error: { message: "\ud800" + "x".repeat(1000) } })
+  const extracted = extractErrorBodyMessage(longBody)
+  assert.isDefined(extracted)
+  assert.isAtMost(extracted?.length ?? 0, 303)
+  assert.strictEqual(extracted?.charCodeAt(0), 0xfffd)
+
+  const shortBody = JSON.stringify({ error: { message: "  model overloaded  " } })
+  assert.strictEqual(extractErrorBodyMessage(shortBody), "model overloaded")
+
+  const reason = describeRetryReason({ status: 503, responseBody: longBody })
+  assert.isAtMost(reason.length, 320)
+  assert.isTrue(reason.startsWith("HTTP 503: "))
+})
