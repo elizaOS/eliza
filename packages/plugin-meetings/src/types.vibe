@@ -131,7 +131,7 @@ export class SpecMachineTracker<S, E> {
     this.initialState = initialState
     this.isEnabled = isEnabled
     this.applyStep = applyStep
-    this.maxEntries = Math.max(1, maxEntries)
+    this.maxEntries = Number.isFinite(maxEntries) ? Math.max(1, Math.floor(maxEntries)) : DEFAULT_MAX_TRACKER_ENTRIES
   }
 
   size(): number {
@@ -146,7 +146,13 @@ export class SpecMachineTracker<S, E> {
     const current = this.getState(key)
     const allowed = this.isEnabled(current, event)
     const next = allowed ? this.applyStep(current, event) : current
-    if (!this.states.has(key) && this.states.size >= this.maxEntries) {
+    const known = this.states.has(key)
+    if (!allowed && !known) {
+      return { accepted: allowed, state: next }
+    }
+    if (known) {
+      this.states.delete(key)
+    } else if (this.states.size >= this.maxEntries) {
       const oldest = this.states.keys().next().value
       if (oldest !== undefined) this.states.delete(oldest)
     }
