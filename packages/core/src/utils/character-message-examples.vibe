@@ -89,6 +89,13 @@ function normalizeSpeakerName(
   return fallbackMissingSpeaker ? fallbackAgentName : ""
 }
 
+function firstNonBlankText(...candidates: unknown[]): string | undefined {
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate
+  }
+  return undefined
+}
+
 function normalizeConversation(
   conversation: unknown,
   fallbackAgentName: string,
@@ -115,8 +122,12 @@ function normalizeConversation(
     const contentRecord = record.content && typeof record.content === "object"
       ? (record.content as Content)
       : null
-    const textSource = contentRecord?.text ?? record.text ?? record.message ?? record.content
-    const text = typeof textSource === "string" ? textSource.trim() : ""
+    const text = firstNonBlankText(
+      contentRecord?.text,
+      record.text,
+      record.message,
+      record.content,
+    )?.trim() ?? ""
     if (!text) continue
 
     const actions = Array.isArray(contentRecord?.actions)
@@ -126,7 +137,7 @@ function normalizeConversation(
       : undefined
 
     const name = normalizeSpeakerName(
-      record.name ?? record.user ?? record.speaker ?? record.role,
+      firstNonBlankText(record.name, record.user, record.speaker, record.role),
       fallbackAgentName,
       options,
     )
