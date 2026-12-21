@@ -1,0 +1,55 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+
+// One shared reader for the context-routing word family: primary and
+// secondary routing contexts, delimited context lists, declared and
+// active contexts, the general and page-scoped words, and the routing
+// metadata written back to a message.
+//
+// Context words are descriptive, so the folding the shipped readers
+// already performed is kept and unified: surrounding ASCII space is
+// trimmed, case is folded, and space, tab and hyphen runs fold to the
+// underscore spelling the runtime context reader
+// (runtime/context-normalization) already produces, so a routing word
+// and a declared or registered context id read as the same word. The
+// previous routing reader trimmed and lowercased only, so "screen time"
+// and "screen-time" routed as words that never matched the declared
+// "screen_time", while JavaScript trim also removed NBSP, BOM and other
+// Unicode spaces, silently cleaning a padded word into the shipped one,
+// and an invisible character inside "page\u200b-wallet" kept the word
+// from reading as page-scoped at all. Invisible format and control
+// characters and non-ASCII spaces are now refused rather than removed
+// or carried, a word with no letter or digit is not a context, and
+// non-strings are never coerced. Every shipped spelling, including
+// custom contexts, reads exactly as the runtime reader reads it.
+
+const INVISIBLE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/
+const NON_ASCII_SPACE = /[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u
+
+export function contextWord(word: unknown): string | undefined {
+  if (typeof word !== "string") return undefined
+  if (INVISIBLE.test(word) || NON_ASCII_SPACE.test(word)) return undefined
+  const folded = word
+    .replace(/^ +| +$/g, "")
+    .toLowerCase()
+    .replace(/[ \t-]+/g, "_")
+  if (!LETTER_OR_DIGIT.test(folded)) return undefined
+  return folded
+}
+
+export function contextWords(words: readonly unknown[]): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const word of words) {
+    const read = contextWord(word)
+    if (read === undefined || seen.has(read)) continue
+    seen.add(read)
+    result.push(read)
+  }
+  return result
+}
+
+export function isPageScopedContextWord(word: unknown): boolean {
+  const read = contextWord(word)
+  return read === "page" || (read !== undefined && read.startsWith("page_"))
+}

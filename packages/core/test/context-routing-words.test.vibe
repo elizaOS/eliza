@@ -1,0 +1,116 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  contextWord,
+  contextWords,
+  isPageScopedContextWord,
+} from "../src/utils/context-words.vibe"
+import {
+  getActiveRoutingContexts,
+  getExplicitRoutingContexts,
+  isPageScopedRoutingContext,
+  mergeContextRouting,
+  parseContextList,
+  parseContextRoutingMetadata,
+  routingContextsOverlap,
+  setContextRoutingMetadata,
+  shouldIncludeByContext,
+  shouldSurfaceContextCapabilities,
+} from "../src/utils/context-routing.vibe"
+
+describe("context routing words through one shared reader", () => {
+  it("reads every shipped spelling with the descriptive folding already shipped", () => {
+    for (const word of ["general", "wallet", "finance", "screen_time", "social_posting", "page", "custom-context"]) {
+      assert.strictEqual(contextWord(word), word.replace("-", "_"), word)
+    }
+    assert.strictEqual(contextWord(" Wallet "), "wallet")
+    assert.strictEqual(contextWord("FINANCE"), "finance")
+    assert.strictEqual(contextWord("screen time"), "screen_time")
+    assert.strictEqual(contextWord("screen-time"), "screen_time")
+    assert.strictEqual(contextWord("screen\ttime"), "screen_time")
+    assert.strictEqual(contextWord("my.custom"), "my.custom")
+    assert.deepStrictEqual(contextWords(["Wallet", "wallet", " FINANCE ", "screen-time", "screen_time"]), [
+      "wallet",
+      "finance",
+      "screen_time",
+    ])
+  })
+
+  it("refuses invisible, padded-respelled, separator-only and non-string words instead of cleaning them", () => {
+    for (const word of [
+      "",
+      "   ",
+      "---",
+      "___",
+      "\u00a0wallet\u00a0",
+      "\ufeffwallet",
+      "wal\u200blet",
+      "wallet\u2060",
+      "wal\u00adlet",
+      "wallet\u0000",
+      "screen\u3000time",
+      null,
+      undefined,
+      42,
+      true,
+      { toString: () => "wallet" },
+      ["wallet"],
+    ]) {
+      assert.strictEqual(contextWord(word), undefined, String(word))
+    }
+    assert.deepStrictEqual(contextWords(["wallet", "wal\u200blet", null, "finance"]), ["wallet", "finance"])
+  })
+
+  it("reads the page-scoped word in every shipped spelling and no respelling", () => {
+    for (const word of ["page", "PAGE", " page ", "page-wallet", "page_wallet", "page wallet"]) {
+      assert.isTrue(isPageScopedContextWord(word), word)
+      assert.isTrue(isPageScopedRoutingContext(word), word)
+    }
+    for (const word of ["pages", "pagewallet", "page\u200b-wallet", "page\u00a0-wallet", "", null, 42]) {
+      assert.isFalse(isPageScopedContextWord(word), String(word))
+      assert.isFalse(isPageScopedRoutingContext(word), String(word))
+    }
+  })
+
+  it("wires lists, metadata, merging and inclusion through the same reader", () => {
+    assert.deepStrictEqual(parseContextList("Wallet, screen-time; wal\u200blet\nFINANCE"), [
+      "wallet",
+      "screen_time",
+      "finance",
+    ])
+    assert.deepStrictEqual(parseContextList([null, 42, " Wallet, FINANCE ", "wallet"]), ["wallet", "finance"])
+    assert.deepStrictEqual(
+      parseContextRoutingMetadata({ primaryContext: " Screen Time ", secondaryContexts: ["Wallet", "wallet"] }),
+      { primaryContext: "screen_time", secondaryContexts: ["wallet"] },
+    )
+    assert.deepStrictEqual(
+      getActiveRoutingContexts({ primaryContext: "Wallet", secondaryContexts: ["wallet", "FINANCE, ops"] }),
+      ["wallet", "finance", "ops", "general"],
+    )
+    assert.deepStrictEqual(getExplicitRoutingContexts(["general", "page-wallet", "Wallet"]), ["wallet"])
+    assert.isTrue(routingContextsOverlap(["screen-time"], ["screen_time"]))
+    assert.isFalse(routingContextsOverlap(["wal\u200blet"], ["wallet"]))
+    assert.isTrue(shouldIncludeByContext(["screen time"], ["screen_time"]))
+    assert.isFalse(shouldIncludeByContext(["wallet"], ["finance"]))
+    assert.isFalse(shouldSurfaceContextCapabilities(["wallet"], ["page-wallet", "wallet"]))
+    assert.isTrue(shouldSurfaceContextCapabilities(["wallet"], ["wallet"]))
+
+    const merged = mergeContextRouting(
+      { values: { __contextRouting: { primaryContext: "Wallet", secondaryContexts: ["FINANCE"] } } } as never,
+      { content: { metadata: { __responseContext: { primaryContext: "screen-time", secondaryContexts: ["Wallet"] } } } } as never,
+    )
+    assert.deepStrictEqual(merged, {
+      primaryContext: "screen_time",
+      secondaryContexts: ["screen_time", "wallet", "finance"],
+    })
+
+    const message = { content: { metadata: {} } } as never
+    setContextRoutingMetadata(message, {
+      primaryContext: " Screen Time ",
+      secondaryContexts: ["Wallet", "wallet", "wal\u200blet"],
+    } as never)
+    assert.deepStrictEqual((message as { content: { metadata: unknown } }).content.metadata, {
+      __responseContext: { primaryContext: "screen_time", secondaryContexts: ["wallet"] },
+    })
+  })
+})

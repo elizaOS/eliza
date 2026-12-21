@@ -4,6 +4,7 @@ import type { Memory } from "../types/memory.vibe"
 import type { Content, ContentValue } from "../types/primitives.vibe"
 import type { State } from "../types/state.vibe"
 import { resolveActionContexts, resolveProviderContexts } from "./context-catalog.vibe"
+import { contextWord, contextWords, isPageScopedContextWord } from "./context-words.vibe"
 
 export const AVAILABLE_CONTEXTS_STATE_KEY = "availableContexts"
 export const CONTEXT_CAPABILITIES_STATE_KEY = "__contextCapabilities"
@@ -18,27 +19,11 @@ export interface ContextRoutingDecision {
 }
 
 function normalizeContext(value: unknown): AgentContext | undefined {
-  if (typeof value !== "string") return undefined
-  const trimmed = value.trim().toLowerCase()
-  return trimmed ? (trimmed as AgentContext) : undefined
+  return contextWord(value) as AgentContext | undefined
 }
 
 function dedupeStringValues(values: string[]): string[] {
-  const seen = new Set<string>()
-  const result: string[] = []
-  for (const value of values) {
-    const trimmed = value.trim()
-    if (!trimmed) {
-      continue
-    }
-    const lower = trimmed.toLowerCase()
-    if (seen.has(lower)) {
-      continue
-    }
-    seen.add(lower)
-    result.push(trimmed)
-  }
-  return result
+  return contextWords(values)
 }
 
 function parseDelimitedList(value: unknown): string[] {
@@ -65,9 +50,7 @@ export function parseContextList(value: unknown): AgentContext[] {
 }
 
 export function isPageScopedRoutingContext(context: unknown): boolean {
-  if (typeof context !== "string") return false
-  const normalized = context.trim().toLowerCase()
-  return normalized === "page" || normalized.startsWith("page-")
+  return isPageScopedContextWord(context)
 }
 
 function normalizeRoutingContexts(
@@ -264,11 +247,14 @@ export function setContextRoutingMetadata(
   }
 
   const routingMetadata: Record<string, ContentValue> = {}
-  if (routing.primaryContext) {
-    routingMetadata.primaryContext = routing.primaryContext
+  const primaryContext = normalizeContext(routing.primaryContext)
+  if (primaryContext) {
+    routingMetadata.primaryContext = primaryContext
   }
   if (routing.secondaryContexts) {
-    routingMetadata.secondaryContexts = [...routing.secondaryContexts]
+    routingMetadata.secondaryContexts = dedupeStringValues([
+      ...routing.secondaryContexts,
+    ])
   }
 
   message.content = {
