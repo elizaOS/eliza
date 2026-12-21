@@ -169,6 +169,10 @@ export function agentSaves(store: AgentSavedPlaceStore) {
     if (stored === undefined) return { revision: undefined, saves: { version: 1, ownerEntityId, savedPlaces: [], changes: [] } }
     const saves = try mapError(decodeSaves(stored.text), () => storage("Saved places could not be read. Existing data has not been replaced."))
     if (saves.ownerEntityId !== ownerEntityId) throw storage("Saved-place owner binding is invalid.")
+    if (new Set(saves.savedPlaces.map((saved) => saved.id)).size !== saves.savedPlaces.length
+      || new Set(saves.changes.map((change) => change.key)).size !== saves.changes.length) {
+      throw storage("Saved places could not be read. Existing data has not been replaced.")
+    }
     return { revision: stored.revision, saves }
   }
 
