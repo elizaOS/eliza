@@ -17,7 +17,21 @@ export type ResponseHandlerFieldName = (typeof RESPONSE_HANDLER_FIELD_NAMES)[num
 
 const FIELD_LINE = new RegExp(
   `^\\s{0,3}(${RESPONSE_HANDLER_FIELD_NAMES.join("|")})\\s*:\\s?(.*)$`,
+  "i",
 )
+
+const FIELD_NAME_BY_LOWER: ReadonlyMap<string, ResponseHandlerFieldName> =
+  new Map(
+    RESPONSE_HANDLER_FIELD_NAMES.map((name) => [name.toLowerCase(), name]),
+  )
+
+function canonicalFieldName(
+  raw: string | undefined,
+): ResponseHandlerFieldName | undefined {
+  return raw === undefined
+    ? undefined
+    : FIELD_NAME_BY_LOWER.get(raw.toLowerCase())
+}
 
 const LINE_BREAK = /\r?\n/
 
@@ -76,7 +90,8 @@ export function looksLikeRawFieldTranscript(text: unknown): boolean {
       if (!match) return false
       leadsWithFieldLine = true
     }
-    if (match && (match[1] === "shouldRespond" || match[1] === "replyText")) {
+    const fieldName = canonicalFieldName(match?.[1])
+    if (fieldName === "shouldRespond" || fieldName === "replyText") {
       return true
     }
 
@@ -127,7 +142,7 @@ export function parseFieldTranscript(
     const match = FIELD_LINE.exec(line)
     if (match) {
       flush()
-      currentField = match[1] as ResponseHandlerFieldName
+      currentField = canonicalFieldName(match[1]) ?? null
       foundAny = true
       const inline = match[2] ?? ""
       buffer = inline ? [inline] : []
