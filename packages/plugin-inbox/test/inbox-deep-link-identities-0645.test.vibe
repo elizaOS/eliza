@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { buildDeepLink } from "../src/index.vibe"
+
+it("no deep link is built from an identity the service cannot hold", () => {
+  assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "ab" } }), null)
+  assert.strictEqual(buildDeepLink({ source: "telegram", room: { username: "ana_channel" } }), "https://t.me/ana_channel")
+  assert.strictEqual(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "123" } }), null)
+  assert.strictEqual(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "call 5551234567 now" } }), null)
+  assert.strictEqual(buildDeepLink({ source: "whatsapp", room: { phoneNumber: "+1 (555) 123-4567" } }), "https://wa.me/15551234567")
+})
