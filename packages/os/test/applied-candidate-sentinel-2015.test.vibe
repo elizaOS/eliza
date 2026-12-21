@@ -1,0 +1,18 @@
+// spec/os/update/updater.md, "An owner decision can recover a withdrawn applied candidate or finish a superseded one"
+import { assert, it } from "@effect/vitest"
+import { reviewAppliedCandidateChallenge } from "../src/image/applied-candidate.vibe"
+
+const digest = (digit: string) => digit.repeat(64)
+const transcript = (source: string, target: string, offered: string) => new TextEncoder().encode([
+  "eliza-os-applied-candidate-resolution/v1", "finish-superseded", "eliza", "phone", "0123456789abcdef", "boot-23",
+  source, target, digest("a"), "1000", "UPDATED_NEED_REBOOT", offered, digest("b"), "2000", digest("c"), "4600", "",
+].join("\n"))
+
+it.effect("Refuses the no-successor sentinel in any fingerprint field of a finish request", effect () => {
+  const named = try reviewAppliedCandidateChallenge(transcript("build-1", "build-2", "build-3"), 1000)
+  assert.strictEqual(named.successor?.fingerprint, "build-3")
+  for (const bytes of [transcript("-", "build-2", "build-3"), transcript("build-1", "-", "build-3"), transcript("build-1", "build-2", "-")]) {
+    const refused = try exit(reviewAppliedCandidateChallenge(bytes, 1000))
+    assert.strictEqual(refused._tag, "Failure")
+  }
+})
