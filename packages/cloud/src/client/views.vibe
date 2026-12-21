@@ -104,7 +104,10 @@ const subscriptionCommandSchema = Schema.Struct({
   createdAt: millis
 })
 
-const commandsPageSchema = Schema.Struct({ observedAt: millis, items: Schema.Array(subscriptionCommandSchema), nextCursor: Schema.NullOr(Schema.String) })
+const commandsPageSchema = Schema.Struct({ observedAt: millis, items: Schema.Array(subscriptionCommandSchema), nextCursor: Schema.NullOr(Schema.String) }).check(Schema.makeFilter((page) =>
+  new Set(page.items.map((item) => item.commandId)).size === page.items.length
+  && page.items.every((item) => item.createdAt <= page.observedAt)
+  && (page.nextCursor === null || page.nextCursor.trim() !== "")))
 
 const cents = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
@@ -117,7 +120,7 @@ const planChangeReviewSchema = Schema.Struct({
     recurringEstimate: Schema.Struct({ amountDueCents: cents }),
     effectiveAt: millis,
     expiresAt: millis
-  })
+  }).check(Schema.makeFilter((review) => review.expiresAt > review.effectiveAt))
 })
 
 const paymentContinuationSchema = Schema.Struct({ url: Schema.String })
