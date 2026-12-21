@@ -1,0 +1,95 @@
+// spec/workflow/screen/automations.md, "Story: See my automations"; spec/workflow/screen/automations.md, "Story: Act on an automation"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  AUTOMATION_CLOUD_FAILURE_WORDS,
+  AUTOMATION_FIRE_KIND_WORDS,
+  AUTOMATION_LIVE_STATUS_WORDS,
+  AUTOMATION_ROW_KIND_WORDS,
+  AUTOMATION_TASK_STATUS_WORDS,
+  AUTOMATION_TRIGGER_RUN_WORDS,
+  automationCloudFailureWord,
+  automationFireKindWord,
+  automationLiveStatusWord,
+  automationRowKindWord,
+  automationTaskStatusWord,
+  automationTriggerRunWord,
+} from "../src/screen/automation-words.vibe"
+
+describe("Workflow automation wire words", () => {
+  it("reads the exact shipped literals through frozen tables", () => {
+    assert.equal(Object.isFrozen(AUTOMATION_TASK_STATUS_WORDS), true)
+    assert.equal(Object.isFrozen(AUTOMATION_LIVE_STATUS_WORDS), true)
+    assert.equal(Object.isFrozen(AUTOMATION_FIRE_KIND_WORDS), true)
+    assert.equal(Object.isFrozen(AUTOMATION_TRIGGER_RUN_WORDS), true)
+    assert.equal(Object.isFrozen(AUTOMATION_CLOUD_FAILURE_WORDS), true)
+    assert.equal(Object.isFrozen(AUTOMATION_ROW_KIND_WORDS), true)
+    assert.deepEqual([...AUTOMATION_TASK_STATUS_WORDS], ["scheduled", "fired", "acknowledged", "completed", "dismissed", "skipped", "expired", "failed"])
+    assert.deepEqual([...AUTOMATION_LIVE_STATUS_WORDS], ["scheduled", "fired", "acknowledged"])
+    assert.deepEqual([...AUTOMATION_FIRE_KIND_WORDS], ["fired", "dispatch_deferred", "skipped", "raced", "dispatch_failed"])
+    assert.deepEqual([...AUTOMATION_TRIGGER_RUN_WORDS], ["success", "skipped"])
+    assert.deepEqual([...AUTOMATION_CLOUD_FAILURE_WORDS], ["insufficient_credits", "credential_invalid", "limit_reached", "rate_limited"])
+    assert.deepEqual([...AUTOMATION_ROW_KIND_WORDS], ["Prompt", "Reminder", "Schedule"])
+    assert.equal(automationTaskStatusWord("scheduled"), "Scheduled")
+    assert.equal(automationTaskStatusWord("fired"), "Scheduled")
+    assert.equal(automationTaskStatusWord("acknowledged"), "Scheduled")
+    assert.equal(automationTaskStatusWord("completed"), "Completed")
+    assert.equal(automationTaskStatusWord("dismissed"), "Dismissed")
+    assert.equal(automationTaskStatusWord("skipped"), "Skipped")
+    assert.equal(automationTaskStatusWord("expired"), "Expired")
+    assert.equal(automationTaskStatusWord("failed"), "Failed")
+    assert.equal(automationLiveStatusWord("scheduled"), true)
+    assert.equal(automationLiveStatusWord("fired"), true)
+    assert.equal(automationLiveStatusWord("acknowledged"), true)
+    assert.equal(automationLiveStatusWord("completed"), false)
+    assert.equal(automationLiveStatusWord("failed"), false)
+    assert.equal(automationFireKindWord("fired"), "Dispatched")
+    assert.equal(automationFireKindWord("dispatch_deferred"), "Deferred")
+    assert.equal(automationFireKindWord("skipped"), "SkippedRun")
+    assert.equal(automationFireKindWord("raced"), "Raced")
+    assert.equal(automationFireKindWord("dispatch_failed"), "DispatchFailed")
+    assert.equal(automationTriggerRunWord("success"), "Dispatched")
+    assert.equal(automationTriggerRunWord("skipped"), "SkippedRun")
+    assert.equal(automationCloudFailureWord("insufficient_credits"), "InsufficientCredits")
+    assert.equal(automationCloudFailureWord("credential_invalid"), "CredentialInvalid")
+    assert.equal(automationCloudFailureWord("limit_reached"), "LimitReached")
+    assert.equal(automationCloudFailureWord("rate_limited"), "LimitReached")
+    assert.equal(automationRowKindWord("Prompt"), "PromptTask")
+    assert.equal(automationRowKindWord("Reminder"), "ReminderTask")
+    assert.equal(automationRowKindWord("Schedule"), "WorkflowTask")
+  })
+
+  it("reads respelled, padded or invisible-carrying status words as unknown, never Scheduled", () => {
+    for (const word of ["Failed", "failed ", " failed", "FAILED", "fail", "Completed", "scheduled ", "acknowledgedd", "cancelled", "error", "", "   ", "__proto__", "constructor", "toString", "\ufeffcompleted", "failed\u200b"]) {
+      assert.isUndefined(automationTaskStatusWord(word), word)
+      assert.equal(automationLiveStatusWord(word), false, word)
+    }
+    assert.isUndefined(automationTaskStatusWord(undefined))
+    assert.isUndefined(automationTaskStatusWord(null))
+    assert.isUndefined(automationTaskStatusWord(42))
+    assert.isUndefined(automationTaskStatusWord(["failed"]))
+    assert.isUndefined(automationTaskStatusWord({ status: "failed" }))
+  })
+
+  it("reads respelled or unknown fire, trigger-run, cloud-failure and row-kind words as unknown", () => {
+    for (const word of ["Fired", "fired ", "dispatch-failed", "dispatchDeferred", "success", "", "__proto__", "\ufefffired"]) {
+      assert.isUndefined(automationFireKindWord(word), word)
+    }
+    assert.isUndefined(automationFireKindWord(undefined))
+    assert.isUndefined(automationFireKindWord(null))
+    for (const word of ["Success", "success ", "ok", "failed", "", "constructor"]) {
+      assert.isUndefined(automationTriggerRunWord(word), word)
+    }
+    assert.isUndefined(automationTriggerRunWord(undefined))
+    for (const word of ["rate-limited", "RATE_LIMITED", "insufficient credits", "limitReached", "", "toString"]) {
+      assert.isUndefined(automationCloudFailureWord(word), word)
+    }
+    assert.isUndefined(automationCloudFailureWord(undefined))
+    assert.isUndefined(automationCloudFailureWord(null))
+    for (const word of ["Routine", "prompt", "Prompt ", "reminder", "", "__proto__"]) {
+      assert.isUndefined(automationRowKindWord(word), word)
+    }
+    assert.isUndefined(automationRowKindWord(undefined))
+    assert.isUndefined(automationRowKindWord(null))
+    assert.isUndefined(automationRowKindWord(0))
+  })
+})

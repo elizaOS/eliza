@@ -1,0 +1,95 @@
+// spec/workflow/screen/automations.md, "Story: See my automations"; spec/workflow/screen/automations.md, "Story: Act on an automation"
+
+export const AUTOMATION_TASK_STATUS_WORDS: readonly string[] = Object.freeze(["scheduled", "fired", "acknowledged", "completed", "dismissed", "skipped", "expired", "failed"])
+export const AUTOMATION_LIVE_STATUS_WORDS: readonly string[] = Object.freeze(["scheduled", "fired", "acknowledged"])
+export const AUTOMATION_FIRE_KIND_WORDS: readonly string[] = Object.freeze(["fired", "dispatch_deferred", "skipped", "raced", "dispatch_failed"])
+export const AUTOMATION_TRIGGER_RUN_WORDS: readonly string[] = Object.freeze(["success", "skipped"])
+export const AUTOMATION_CLOUD_FAILURE_WORDS: readonly string[] = Object.freeze(["insufficient_credits", "credential_invalid", "limit_reached", "rate_limited"])
+export const AUTOMATION_ROW_KIND_WORDS: readonly string[] = Object.freeze(["Prompt", "Reminder", "Schedule"])
+
+export type AutomationStatusWord = "Scheduled" | "Completed" | "Dismissed" | "Skipped" | "Expired" | "Failed"
+export type AutomationFiredWord = "Dispatched" | "Deferred" | "SkippedRun" | "Raced" | "DispatchFailed"
+export type AutomationCloudFailureWord = "InsufficientCredits" | "CredentialInvalid" | "LimitReached"
+export type AutomationRowKindWord = "PromptTask" | "ReminderTask" | "WorkflowTask"
+
+// The scheduled-task status arrives as a plain string on the wire; the agent
+// ships only the exact literals above (its wireStatus table, plus the legacy
+// "expired"). The live words scheduled/fired/acknowledged have no separate
+// Status member, so they read as Scheduled exactly as the old fall-through
+// did. A respelled, padded, invisible-carrying or otherwise unknown status
+// word reads as unknown instead of silently presenting as a scheduled, on,
+// issue-free automation, and the caller refuses the read.
+export function automationTaskStatusWord(word: unknown): AutomationStatusWord | undefined {
+  switch (word) {
+    case "scheduled":
+    case "fired":
+    case "acknowledged": return "Scheduled"
+    case "completed": return "Completed"
+    case "dismissed": return "Dismissed"
+    case "skipped": return "Skipped"
+    case "expired": return "Expired"
+    case "failed": return "Failed"
+    default: return undefined
+  }
+}
+
+// Whether the wire status word names a live (not ended) automation, matching
+// the list screen's on-reading. Unknown words are not live.
+export function automationLiveStatusWord(word: unknown): boolean {
+  switch (word) {
+    case "scheduled":
+    case "fired":
+    case "acknowledged": return true
+    default: return false
+  }
+}
+
+// The fire outcome kind is shipped only as the exact literals above (the
+// agent's fireKind table). An unknown kind reads as unknown; the caller keeps
+// its protective DispatchFailed default, so an unrecognised outcome is never
+// reported as dispatched or deferred.
+export function automationFireKindWord(word: unknown): AutomationFiredWord | undefined {
+  switch (word) {
+    case "fired": return "Dispatched"
+    case "dispatch_deferred": return "Deferred"
+    case "skipped": return "SkippedRun"
+    case "raced": return "Raced"
+    case "dispatch_failed": return "DispatchFailed"
+    default: return undefined
+  }
+}
+
+// The trigger execution status is shipped only as the exact literals above.
+// An unknown status reads as unknown and the caller keeps its protective
+// DispatchFailed default.
+export function automationTriggerRunWord(word: unknown): AutomationFiredWord | undefined {
+  switch (word) {
+    case "success": return "Dispatched"
+    case "skipped": return "SkippedRun"
+    default: return undefined
+  }
+}
+
+// The last-cloud-failure kind is shipped only as the exact literals above.
+// An unknown kind reads as unknown; the caller keeps its ModelUnavailable
+// default for a NoModel failure with no recognised cloud cause.
+export function automationCloudFailureWord(word: unknown): AutomationCloudFailureWord | undefined {
+  switch (word) {
+    case "insufficient_credits": return "InsufficientCredits"
+    case "credential_invalid": return "CredentialInvalid"
+    case "limit_reached":
+    case "rate_limited": return "LimitReached"
+    default: return undefined
+  }
+}
+
+// The row-kind words are shipped only as the exact literals above. An unknown
+// kind reads as unknown instead of falling through to WorkflowTask.
+export function automationRowKindWord(word: unknown): AutomationRowKindWord | undefined {
+  switch (word) {
+    case "Prompt": return "PromptTask"
+    case "Reminder": return "ReminderTask"
+    case "Schedule": return "WorkflowTask"
+    default: return undefined
+  }
+}

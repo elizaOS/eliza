@@ -1,11 +1,12 @@
 // spec/workflow/screen/automations.md, "Story: See my automations"; spec/workflow/screen/automations.md, "Story: Act on an automation"; spec/workflow/screen/automations.md, "Story: Create or edit an automation on a schedule"; spec/workflow/screen/automations.md, "Story: Keep automations through a restart and to their owner"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import * as Model from "../../gen/workflow__screen__automations.effect.vibe"
-import { type Change, type Effect as Out, type Event, type Fired, type Kind, type Status, Schemas } from "../../gen/workflow__screen__automations.effect.vibe"
+import { type Change, type Effect as Out, type Event, type Fired, Schemas } from "../../gen/workflow__screen__automations.effect.vibe"
 import * as Listing from "../../gen/workflow__screen__list.effect.vibe"
 import { canFile } from "../../gen/workflow__screen__request.effect.vibe"
 import { daily, same, type Preset, type When } from "../../gen/workflow__screen__schedule.effect.vibe"
 import { WorkflowHttpError } from "../client/workflow-client.vibe"
+import { automationCloudFailureWord, automationFireKindWord, automationLiveStatusWord, automationRowKindWord, automationTaskStatusWord, automationTriggerRunWord } from "./automation-words.vibe"
 import { WorkflowsScreenHost } from "./host.vibe"
 import { type WorkflowsJob, answerJob, declinedStatus } from "./jobs.vibe"
 import { type WorkflowRow, WorkflowRows } from "./list.vibe"
@@ -99,13 +100,7 @@ export const automationWords = Layer.sync(AutomationWords, () => {
 
 function taskFailureReason(log: string | undefined, cloudFailure: string | undefined): TaskFailureReason {
   if (log !== undefined && log.includes("NoModel")) {
-    switch (cloudFailure) {
-      case "insufficient_credits": return "InsufficientCredits"
-      case "credential_invalid": return "CredentialInvalid"
-      case "limit_reached":
-      case "rate_limited": return "LimitReached"
-      default: return "ModelUnavailable"
-    }
+    return automationCloudFailureWord(cloudFailure) ?? "ModelUnavailable"
   }
   if (log !== undefined && ["BlankSummary", "GenerationRefused", "WrongDaySummary", "cannot be presented"].some((word) => log.includes(word))) {
     return "InvalidSummary"
@@ -116,40 +111,19 @@ schema RemovedReply { readonly ok: true }
 schema TriggerExecution { readonly ok: boolean; readonly result: { readonly status: string } }
 schema TaskFire { readonly fire: { readonly kind: string } }
 
-const sourceKind = (row: WorkflowRow): Kind => row.kind === "Prompt" ? "PromptTask" : row.kind === "Reminder" ? "ReminderTask" : "WorkflowTask"
 const post = (path: string, body: unknown) => HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(path), body)
 const put = (path: string, body: unknown) => HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.put(path), body)
 const promptPath = (id: string) => `/api/triggers/${encodeURIComponent(id)}`
 const taskPath = (id: string) => `/api/scheduled-tasks/${encodeURIComponent(id)}`
-
-function taskStatus(raw: string): Status {
-  switch (raw) {
-    case "completed": return "Completed"
-    case "dismissed": return "Dismissed"
-    case "skipped": return "Skipped"
-    case "expired": return "Expired"
-    case "failed": return "Failed"
-    default: return "Scheduled"
-  }
-}
-
-function fired(raw: string): Fired {
-  switch (raw) {
-    case "fired": return "Dispatched"
-    case "dispatch_deferred": return "Deferred"
-    case "skipped": return "SkippedRun"
-    case "raced": return "Raced"
-    default: return "DispatchFailed"
-  }
-}
 
 const verbOf: Partial<Record<Change, string>> = {
   Snooze: "snooze", Complete: "complete", Dismiss: "dismiss", Skip: "skip", Reopen: "reopen",
 }
 
 export function rowOffers(row: WorkflowRow, wanted: Change): boolean {
-  if (row.kind === "Prompt") return ["Enable", "Disable", "Remove", "Fire", "Edit"].includes(wanted)
-  if (row.kind === "Schedule" || row.kind === "Reminder") return wanted === "Fire" || verbOf[wanted] !== undefined
+  const kind = automationRowKindWord(row.kind)
+  if (kind === "PromptTask") return ["Enable", "Disable", "Remove", "Fire", "Edit"].includes(wanted)
+  if (kind === "WorkflowTask" || kind === "ReminderTask") return wanted === "Fire" || verbOf[wanted] !== undefined
   return false
 }
 
@@ -201,12 +175,14 @@ effect function read(ticket: number, owner: number): Event!!AutomationsNeeds {
     }
     const { task } = try agentAsk(HttpClientRequest.get(taskPath(selected.id)), TaskReply)
     if (task.taskId !== selected.id || !task.ownerVisible) return { event: failed }
-    const status = taskStatus(task.state.status)
+    const status = automationTaskStatusWord(task.state.status)
+    const kind = automationRowKindWord(selected.kind)
+    if (status === undefined || kind === undefined) return { event: failed }
     const cloudFailure = status === "Failed" && task.state.lastDecisionLog?.includes("NoModel") ? try readAgentFailure() : undefined
     const failure = status === "Failed" ? taskFailureReason(task.state.lastDecisionLog, cloudFailure) : undefined
     return {
-      event: { ...base, present: true, on: status === "Scheduled" && task.trigger.kind !== "manual",
-        status, issue: status === "Failed", issues: status === "Failed" ? 1 : 0, kind: sourceKind(selected) },
+      event: { ...base, present: true, on: automationLiveStatusWord(task.state.status) && task.trigger.kind !== "manual",
+        status, issue: status === "Failed", issues: status === "Failed" ? 1 : 0, kind },
       ...(failure === undefined ? {} : { taskFailure: failure }),
     }
   } catch (error) => ({ event: error instanceof WorkflowHttpError && error.status === 404 ? base : failed })
@@ -356,7 +332,8 @@ effect function change(id: number, wanted: Change, when: When, minutes: number):
         if (state.change.again) return { type: "changeUnanswered" } as const
         try persistHeld({ id, wanted, targetKind: "Prompt", targetId: selected.id })
         const run = try agentAsk(post(`${path}/execute`, {}), TriggerExecution)
-        const outcome: Fired = run.ok && run.result.status === "success" ? "Dispatched" : run.result.status === "skipped" ? "SkippedRun" : "DispatchFailed"
+        const runWord = automationTriggerRunWord(run.result.status)
+        const outcome: Fired = run.ok && runWord === "Dispatched" ? "Dispatched" : runWord === "SkippedRun" ? "SkippedRun" : "DispatchFailed"
         return { ...failed, fired: outcome, applied: outcome === "Dispatched" }
       }
       return failed
@@ -368,7 +345,7 @@ effect function change(id: number, wanted: Change, when: When, minutes: number):
         ...(selected.record.state.firedAt === undefined ? {} : { previousFiredAt: selected.record.state.firedAt }),
       })
       const result = try agentAsk(post(`${path}/fire`, {}), TaskFire)
-      const outcome = fired(result.fire.kind)
+      const outcome: Fired = automationFireKindWord(result.fire.kind) ?? "DispatchFailed"
       return { ...failed, fired: outcome, applied: outcome === "Dispatched" || outcome === "Deferred" }
     }
     const verb = verbOf[wanted]
