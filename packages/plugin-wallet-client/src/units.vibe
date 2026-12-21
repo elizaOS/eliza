@@ -16,5 +16,5 @@ export function atomicOf(amount: string, decimals: number): string | undefined {
 }
 
 export function boundedWalletDecimals(decimals: number): number | undefined {
-  return Number.isFinite(decimals) ? decimals : undefined
+  return Number.isInteger(decimals) && decimals >= 0 && decimals <= 255 ? decimals : undefined
 }
