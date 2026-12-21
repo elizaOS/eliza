@@ -1,0 +1,20 @@
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+import { assert, it } from "@effect/vitest"
+import { deleteBuiltApp, listBuiltApps, registerBuiltApp } from "../src/verification.vibe"
+
+it("keeps a built app registered as recorded however caller records are edited", () => {
+  const record = { target: "custom" as const, slug: "kept-app-2130", title: "Kept", url: "https://kept.example.com", createdAt: "2026-12-21T00:00:00.000Z" }
+  const registered = registerBuiltApp(record)
+  const editedInput = record as { slug: string; url: string }
+  editedInput.slug = "moved-app"
+  editedInput.url = "https://moved.example.com"
+  const editedRegistered = registered as { slug: string; url: string }
+  editedRegistered.slug = "moved-again"
+  editedRegistered.url = "https://moved-again.example.com"
+  const listed = listBuiltApps().find((app) => app.slug === "kept-app-2130") as { slug: string } | undefined
+  assert.ok(listed !== undefined)
+  if (listed !== undefined) listed.slug = "moved-listed"
+  const relisted = listBuiltApps().find((app) => app.slug === "kept-app-2130")
+  assert.strictEqual(relisted?.url, "https://kept.example.com")
+  assert.strictEqual(deleteBuiltApp("custom", "kept-app-2130"), true)
+})
