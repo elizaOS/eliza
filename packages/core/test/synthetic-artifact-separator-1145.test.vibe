@@ -1,0 +1,13 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { isSyntheticConversationArtifactMemory, isSyntheticConversationArtifactText } from "../src/utils/synthetic-conversation-artifact.vibe"
+
+it("a synthetic artifact counts however its words are separated", () => {
+  assert.strictEqual(isSyntheticConversationArtifactText("[conversation_summary] earlier"), true)
+  assert.strictEqual(isSyntheticConversationArtifactText("conversation-summary of earlier"), true)
+  assert.strictEqual(isSyntheticConversationArtifactText("[conversation summary] earlier"), true)
+  assert.strictEqual(isSyntheticConversationArtifactText("the summary is ready"), false)
+  assert.strictEqual(isSyntheticConversationArtifactMemory({ content: { text: "hello" }, metadata: { source: "conversation_summary" } } as never), true)
+  assert.strictEqual(isSyntheticConversationArtifactMemory({ content: { text: "hello" }, metadata: { tags: ["summary_mode"] } } as never), true)
+  assert.strictEqual(isSyntheticConversationArtifactMemory({ content: { text: "hello" }, metadata: { source: "chat" } } as never), false)
+})
