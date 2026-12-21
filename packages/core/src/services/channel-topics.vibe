@@ -123,7 +123,7 @@ effect function recordTopics(runtime: IAgentRuntime, rooms: TopicRooms, roomId: 
   if (!roomId || !Array.isArray(topics) || topics.length === 0) return
   try enqueueRoomOperation(rooms, roomId, effect {
     try hydrateRoom(runtime, rooms, roomId)
-    const next = topics.reduce((current, raw) => refreshTopic(current, raw.trim()), rooms.topicsByRoom.get(roomId) ?? [])
+    const next = topics.filter((raw) => typeof raw === "string").reduce((current, raw) => refreshTopic(current, raw.trim()), rooms.topicsByRoom.get(roomId) ?? [])
     rooms.topicsByRoom.set(roomId, next)
     try persistRoom(runtime, roomId, next)
   })
