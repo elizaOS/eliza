@@ -369,11 +369,15 @@ module node {
     })
   }
 
+  export function boundedDigestLimit(limit: number): number {
+    return Number.isFinite(limit) ? limit : 50
+  }
+
   export function digestPage(sql: WorkflowSql, owner: string, clientId: string, limit: number): Promise<{ cursor: number; data: unknown }[]> {
     return sql.transaction(async (q) => {
       const client = await q.query<{ cursor: string | number }>("SELECT cursor FROM workflow_digest_clients WHERE owner = $1 AND client_id = $2", [owner, clientId])
       const after = Number(client.rows[0]?.cursor ?? 0)
-      const found = await q.query<{ cursor: string | number; data: unknown }>("SELECT cursor, data FROM workflow_digest_results WHERE owner = $1 AND cursor > $2 ORDER BY cursor LIMIT $3", [owner, after, limit])
+      const found = await q.query<{ cursor: string | number; data: unknown }>("SELECT cursor, data FROM workflow_digest_results WHERE owner = $1 AND cursor > $2 ORDER BY cursor LIMIT $3", [owner, after, boundedDigestLimit(limit)])
       return found.rows.map((row) => ({ cursor: Number(row.cursor), data: parsed<unknown>(row.data) }))
     })
   }
@@ -391,10 +395,11 @@ module node {
 }
 
 import {
-  acknowledgeDigest, admitRun, commitImport, definition, definitionRecords, definitions, digestPage, insertRun, migrate, readImported, readRecoveryRow, receipt, run, runRecords, runs, saveSource, sources, writeDefinition, writeRun,
+  acknowledgeDigest, admitRun, boundedDigestLimit, commitImport, definition, definitionRecords, definitions, digestPage, insertRun, migrate, readImported, readRecoveryRow, receipt, run, runRecords, runs, saveSource, sources, writeDefinition, writeRun,
   type Stored, type WorkflowSql,
 } from node
 export type { Stored, WorkflowQuery, WorkflowSql } from node
+export { boundedDigestLimit }
 
 effect function stored<A>(step: string, call: () => Promise<A>): A!WorkflowStoreUnavailable {
   return try tryPromise({ try: () => call(), catch: (cause) => new WorkflowStoreUnavailable({ step, cause }) })
