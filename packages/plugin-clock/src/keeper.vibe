@@ -179,7 +179,16 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
   }
 
   effect function followOnce() {
-    return try noticeLock.withPermitsIfAvailable(1)(followNotices())
+    // A settle that lands while a changed() callback is running sets
+    // touched again but cannot take the notice lock; the holder re-checks
+    // touched before releasing the lock so that change still notifies
+    // instead of being silently dropped.
+    return try noticeLock.withPermitsIfAvailable(1)(effect {
+      try followNotices()
+      while (try Ref.get(touched)) {
+        try followNotices()
+      }
+    })
   }
 
   effect function snapshotAt(at: Moment) {
