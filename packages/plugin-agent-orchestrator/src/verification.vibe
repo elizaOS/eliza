@@ -335,7 +335,7 @@ schema JudgeVerdict {
 }
 
 export effect function parseJudgeResponse(raw: string): JudgeVerdict!VerificationUnavailable {
-  const cleaned = raw.trim().replace(/^```(?:json)?\s*|\s*```$/gu, "")
+  const cleaned = raw.trim().replace(/^```[ \t]*(?:json)?[ \t]*\r?\n?|\s*```$/giu, "")
   const parsed = try Effect.try({
     try: () => JSON.parse(cleaned) as unknown,
     catch: () => new VerificationUnavailable({ reason: `Verifier returned a non-JSON verdict: ${sanitizeCompletionRelay(cleaned).slice(0, 200)}` }),
