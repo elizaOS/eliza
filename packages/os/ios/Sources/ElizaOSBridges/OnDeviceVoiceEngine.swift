@@ -312,12 +312,15 @@ private enum DirectVoiceKeyBinding: String, Codable {
     init?(preference: VoiceProviderKind, key: String) {
         let cartesiaStyle = key.hasPrefix("sk_car_")
         let openAiStyle = key.hasPrefix("sk-") && !key.hasPrefix("sk-ant-") && !key.hasPrefix("sk-or-")
+        // Keys with another provider's known prefix must never be bound to
+        // Cartesia/OpenAI: they would be sent to that provider's endpoint.
+        let foreignStyle = key.hasPrefix("sk-ant-") || key.hasPrefix("sk-or-")
         switch preference {
         case .cartesia:
-            guard !openAiStyle else { return nil }
+            guard !openAiStyle, !foreignStyle else { return nil }
             self = .cartesia
         case .openai:
-            guard !cartesiaStyle else { return nil }
+            guard !cartesiaStyle, !foreignStyle else { return nil }
             self = .openai
         case .auto, .localNeural, .apple:
             if cartesiaStyle { self = .cartesia }
