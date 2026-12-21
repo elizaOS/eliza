@@ -157,7 +157,7 @@ export effect function openTelegramAgent(account: TelegramAccount, publish: (eve
           message: target !== undefined && !target.canPost ? "The owner cannot post in that chat." : "A Telegram send cannot be proposed now.",
         })
       })
-      try Ref.update(titles, (map) => new Map([...map, [id, target?.title ?? chat]]))
+      try Ref.set(titles, new Map([[id, target?.title ?? chat]]))
       const shown = try proposal()
       if (shown === undefined || acted.state.pending.id !== id) throw new ProposalRefused({ status: 409, code: "TELEGRAM_PROPOSAL_REFUSED", message: "A Telegram send cannot be proposed now." })
       Effect.try(() => publish({ kind: "proposal", pending: shown })) catch () => undefined
@@ -228,7 +228,10 @@ function dayResult(found: DayHistory): Handled<readonly []> {
     const shown = scrubbed(message)
     const text = truncateWellFormed(shown.text, dayReadTextLimit)
     bodiesComplete &&= text.length === shown.text.length
-    const row = { chat: shown.chat, title: truncateWellFormed(title, 120), id: shown.id, from: truncateWellFormed(shown.fromName ?? shown.from ?? "", 120),
+    const shownTitle = truncateWellFormed(title, 120)
+    const shownFrom = truncateWellFormed(shown.fromName ?? shown.from ?? "", 120)
+    bodiesComplete &&= shownTitle.length === title.length && shownFrom.length === (shown.fromName ?? shown.from ?? "").length
+    const row = { chat: shown.chat, title: shownTitle, id: shown.id, from: shownFrom,
       out: shown.out, date: shown.date, text }
     chars += JSON.stringify(row).length + 1
     if (chars > dayReadOutputLimit) break
