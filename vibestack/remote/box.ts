@@ -974,17 +974,28 @@ function processes(): Map<number, ProcessInfo> {
   return out;
 }
 
+/** Pure. Listening socket inodes and their ports from a /proc/net/tcp{,6} table; a row naming neither is skipped. */
+export function parseListeningTable(table: string): Map<string, number> {
+  const inodes = new Map<string, number>();
+  for (const line of table.split("\n").slice(1)) {
+    const cols = line.trim().split(/\s+/);
+    if (cols[3] !== "0A") continue;
+    const hex = cols[1]?.split(":")[1] ?? "";
+    const inode = cols[9] ?? "";
+    if (!/^[0-9A-Fa-f]{1,4}$/.test(hex) || !/^\d+$/.test(inode)) continue;
+    const port = parseInt(hex, 16);
+    if (port > 0) inodes.set(inode, port);
+  }
+  return inodes;
+}
+
 /** TCP ports in LISTEN state owned by processes of the group. */
 function listeningPorts(pids: readonly number[]): Set<number> {
   const inodes = new Map<string, number>();
   for (const file of ["/proc/net/tcp", "/proc/net/tcp6"]) {
     let table: string;
     try { table = fs.readFileSync(file, "utf8"); } catch { continue; }
-    for (const line of table.split("\n").slice(1)) {
-      const cols = line.trim().split(/\s+/);
-      if (cols[3] !== "0A") continue;
-      inodes.set(cols[9]!, parseInt(cols[1]!.split(":")[1]!, 16));
-    }
+    for (const [inode, port] of parseListeningTable(table)) inodes.set(inode, port);
   }
   const ports = new Set<number>();
   for (const pid of pids) {
