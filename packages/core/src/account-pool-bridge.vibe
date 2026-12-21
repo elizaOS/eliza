@@ -1,12 +1,62 @@
 // spec/core/accountBridges.md, "Story: Install and clear shared account-selection contracts"; spec/core/accountBridges.md, "Each bridge slot preserves the last installed object identity"
 import { deleteAmbientSlot, getAmbientSlot, setAmbientSlot } from "./ambient-context.vibe"
 
-function installedBridge<B>(key: symbol): B | null {
-  return (getAmbientSlot(key) as B | undefined) ?? null
+const ANTHROPIC_BRIDGE_METHODS = [
+  "selectAnthropicSubscription",
+  "getAccessToken",
+  "markInvalid",
+  "markRateLimited",
+] as const
+
+const CODING_AGENT_BRIDGE_METHODS = [
+  "describe",
+  "select",
+  "markRateLimited",
+  "markNeedsReauth",
+  "recordUsage",
+] as const
+
+function hasNonProtoDataMethod(candidate: object, key: string): boolean {
+  let current: object | null = candidate
+  while (current !== null && current !== Object.prototype) {
+    const desc = Object.getOwnPropertyDescriptor(current, key)
+    if (desc !== undefined) {
+      return !("get" in desc) && !("set" in desc) && typeof desc.value === "function"
+    }
+    current = Object.getPrototypeOf(current) as object | null
+  }
+  return false
 }
 
-function installBridge<B extends object>(key: symbol, bridge: B | null): void {
-  if (bridge) setAmbientSlot(key, bridge)
+function hasBridgeContract<B extends object>(
+  candidate: unknown,
+  methods: readonly string[],
+): candidate is B {
+  if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) {
+    return false
+  }
+  for (const method of methods) {
+    if (!hasNonProtoDataMethod(candidate, method)) {
+      return false
+    }
+  }
+  return true
+}
+
+function installedBridge<B extends object>(
+  key: symbol,
+  methods: readonly string[],
+): B | null {
+  const slot: unknown = getAmbientSlot(key)
+  return hasBridgeContract<B>(slot, methods) ? slot : null
+}
+
+function installBridge<B extends object>(
+  key: symbol,
+  bridge: B | null,
+  methods: readonly string[],
+): void {
+  if (hasBridgeContract<B>(bridge, methods)) setAmbientSlot(key, bridge)
   else deleteAmbientSlot(key)
 }
 
@@ -35,11 +85,18 @@ export interface AnthropicAccountPoolBridge {
 }
 
 export function getAnthropicAccountPoolBridge(): AnthropicAccountPoolBridge | null {
-  return installedBridge(ANTHROPIC_ACCOUNT_POOL_BRIDGE_SYMBOL)
+  return installedBridge<AnthropicAccountPoolBridge>(
+    ANTHROPIC_ACCOUNT_POOL_BRIDGE_SYMBOL,
+    ANTHROPIC_BRIDGE_METHODS,
+  )
 }
 
 export function setAnthropicAccountPoolBridge(bridge: AnthropicAccountPoolBridge | null): void {
-  installBridge(ANTHROPIC_ACCOUNT_POOL_BRIDGE_SYMBOL, bridge)
+  installBridge(
+    ANTHROPIC_ACCOUNT_POOL_BRIDGE_SYMBOL,
+    bridge,
+    ANTHROPIC_BRIDGE_METHODS,
+  )
 }
 
 export const CODING_AGENT_SELECTOR_BRIDGE_SYMBOL: unique symbol = Symbol.for(
@@ -123,11 +180,18 @@ export interface CodingAgentSelectorBridge {
 }
 
 export function getCodingAgentSelectorBridge(): CodingAgentSelectorBridge | null {
-  return installedBridge(CODING_AGENT_SELECTOR_BRIDGE_SYMBOL)
+  return installedBridge<CodingAgentSelectorBridge>(
+    CODING_AGENT_SELECTOR_BRIDGE_SYMBOL,
+    CODING_AGENT_BRIDGE_METHODS,
+  )
 }
 
 export function setCodingAgentSelectorBridge(bridge: CodingAgentSelectorBridge | null): void {
-  installBridge(CODING_AGENT_SELECTOR_BRIDGE_SYMBOL, bridge)
+  installBridge(
+    CODING_AGENT_SELECTOR_BRIDGE_SYMBOL,
+    bridge,
+    CODING_AGENT_BRIDGE_METHODS,
+  )
 }
 
 export interface AccountPoolBrokerLastLease {
