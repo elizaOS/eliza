@@ -742,5 +742,5 @@ effect function registerProviderModels(
 export const registerProviderModelsOrThrow = thrown(registerProviderModels)
 
 export function boundedSplitChunkSize(size: number | undefined, fallback: number): number {
-  return typeof size === "number" && Number.isFinite(size) ? size : fallback
+  return typeof size === "number" && Number.isInteger(size) && size > 0 ? size : fallback
 }
