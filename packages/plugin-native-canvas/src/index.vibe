@@ -69,6 +69,12 @@ function targetsLayer(command: CanvasDrawBatchCommand, layerId: string): boolean
   return command.type === "clear" ? command.args.layerId?.trim() === layerId : command.args.drawOptions?.layerId?.trim() === layerId
 }
 
+function withTrimmedLayerId(command: CanvasDrawBatchCommand): CanvasDrawBatchCommand {
+  if (command.type === "clear") return { ...command, args: { ...command.args, layerId: command.args.layerId?.trim() } }
+  if (command.args.drawOptions === undefined) return command
+  return { ...command, args: { ...command.args, drawOptions: { ...command.args.drawOptions, layerId: command.args.drawOptions.layerId?.trim() } } }
+}
+
 export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: string; layerId: string; commands: readonly CanvasDrawBatchCommand[] }, port: CanvasPlugin = Canvas) {
   const { canvasId, commands } = input
   const layerId = input.layerId.trim()
@@ -80,7 +86,7 @@ export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: st
   if (!mayUseCanvas(input.frame, canvasId, "DrawCanvas", layerExists) || !commands.every((command) => targetsLayer(command, layerId))) {
     throw new CanvasLayerUnavailable({ canvasId, layerId })
   }
-  try nativeCall("ElizaCanvas", "drawBatch", () => port.drawBatch({ canvasId, commands: [...commands] }))
+  try nativeCall("ElizaCanvas", "drawBatch", () => port.drawBatch({ canvasId, commands: commands.map(withTrimmedLayerId) }))
 }
 
 export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string; rect?: CanvasRect; layerId?: string }, port: CanvasPlugin = Canvas) {

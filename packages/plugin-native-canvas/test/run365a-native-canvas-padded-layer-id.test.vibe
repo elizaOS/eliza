@@ -7,11 +7,11 @@ describe("canvas padded layer id", () => {
     const calls: string[] = []
     const port = {
       getLayers: async () => ({ layers: [{ id: "fg" }] }),
-      drawBatch: async () => { calls.push("drawBatch") },
+      drawBatch: async (input: { commands: readonly { args: { layerId?: string } }[] }) => { calls.push(`drawBatch:${input.commands[0]?.args.layerId}`) },
       clear: async (input: { layerId?: string }) => { calls.push(`clear:${input.layerId}`) },
     }
     try drawCanvasLayer({ frame, canvasId: "drawing", layerId: " fg ", commands: [{ type: "clear", args: { layerId: " fg " } }] }, port as never)
     try clearCanvas({ frame, canvasId: "drawing", layerId: " fg " }, port as never)
-    try Effect.try(() => assert.deepStrictEqual(calls, ["drawBatch", "clear:fg"]))
+    try Effect.try(() => assert.deepStrictEqual(calls, ["drawBatch:fg", "clear:fg"]))
   })
 })
