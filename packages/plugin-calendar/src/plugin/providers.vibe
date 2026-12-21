@@ -276,5 +276,5 @@ export effect function residentCalendar(): CalendarProviderPort!!KeyValueStore.K
 }
 
 export function boundedCalendarReadInstant(instant: number | undefined): number {
-  return typeof instant === "number" && Number.isFinite(instant) ? instant : 0
+  return typeof instant === "number" && Number.isFinite(instant) && Math.abs(instant) <= 8.64e15 ? instant : 0
 }

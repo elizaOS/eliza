@@ -7,4 +7,6 @@ it("NaN calendar read bound falls back to zero", () => {
   assert.strictEqual(boundedCalendarReadInstant(undefined), 0)
   assert.strictEqual(boundedCalendarReadInstant(1700000000000), 1700000000000)
   assert.strictEqual(boundedCalendarReadInstant(0), 0)
+  assert.strictEqual(boundedCalendarReadInstant(1e20), 0)
+  assert.strictEqual(boundedCalendarReadInstant(-1e20), 0)
 })
