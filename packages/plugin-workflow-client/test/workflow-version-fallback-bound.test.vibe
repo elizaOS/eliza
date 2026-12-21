@@ -6,4 +6,7 @@ it("NaN workflow version falls back to the default", () => {
   assert.strictEqual(boundedWorkflowVersion(Number.POSITIVE_INFINITY), 1)
   assert.strictEqual(boundedWorkflowVersion(undefined), 1)
   assert.strictEqual(boundedWorkflowVersion(4), 4)
+  assert.strictEqual(boundedWorkflowVersion(-5), 1)
+  assert.strictEqual(boundedWorkflowVersion(0), 1)
+  assert.strictEqual(boundedWorkflowVersion(2.5), 1)
 })

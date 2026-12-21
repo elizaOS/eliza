@@ -84,7 +84,7 @@ effect function latest(ticket: number, owner: number): Event!!RunsNeeds {
 }
 
 export function boundedWorkflowVersion(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 1
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 ? value : 1
 }
 
 effect function refreshHistory(removed: boolean): void!!Sheet.Machine {
