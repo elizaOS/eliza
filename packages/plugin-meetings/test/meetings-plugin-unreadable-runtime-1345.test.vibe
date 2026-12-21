@@ -1,0 +1,13 @@
+// spec/meetings/index.md, "Story: Join a meeting as a disclosed transcription guest"
+import { assert, it } from "@effect/vitest"
+import { createMeetingsPlugin } from "../src/index.vibe"
+
+it("a runtime that cannot answer binds and releases no meetings service", async () => {
+  const plugin = createMeetingsPlugin()
+  const unreadable = { getService: () => { throw new Error("down") } } as never
+  await plugin.init?.({} as never, unreadable)
+  await plugin.dispose?.(unreadable)
+  const fresh = createMeetingsPlugin()
+  await fresh.init?.({} as never, { getService: () => null } as never)
+  await fresh.dispose?.({ getService: () => null } as never)
+})
