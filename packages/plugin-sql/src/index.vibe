@@ -139,6 +139,7 @@ export effect function prepareSqlClient(
   return try tryPromise({
     try: () =>
       client.transaction(async (tx) => {
+        await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('eliza_plugin_sql_migrations', 0))")
         if (ensureVectorExtension) await tx.exec("CREATE EXTENSION IF NOT EXISTS vector")
         await tx.exec("CREATE TABLE IF NOT EXISTS eliza_plugin_sql_migrations (revision integer PRIMARY KEY, checksum text NOT NULL)")
         const transaction = clientTransaction(tx, tenantTables)
