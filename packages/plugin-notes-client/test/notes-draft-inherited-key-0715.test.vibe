@@ -1,0 +1,17 @@
+import { assert, it } from "@effect/vitest"
+import { mergeDraftChanges } from "../src/draft-recovery.vibe"
+
+it("a draft change keyed by an inherited object name merges as its own change", () => {
+  assert.deepStrictEqual(
+    mergeDraftChanges({}, { constructor: { tag: "AddedDraftNote", authored: "kept" } }),
+    { constructor: { tag: "AddedDraftNote", authored: "kept" } },
+  )
+  assert.deepStrictEqual(
+    mergeDraftChanges({ toString: { tag: "RemovedDraftNote", beforeText: "gone" } }, {}),
+    { toString: { tag: "RemovedDraftNote", beforeText: "gone" } },
+  )
+  assert.deepStrictEqual(
+    mergeDraftChanges({ a: { tag: "AddedDraftNote", authored: "old" } }, { a: { tag: "NoDraftChange" } }),
+    { a: { tag: "AddedDraftNote", authored: "old" } },
+  )
+})
