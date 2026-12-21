@@ -180,7 +180,7 @@ export effect function mergeEntities(tenant: string, rawTargetId: string, rawSou
   // A source that cleans to the target itself, or to nothing, is dropped
   // above; with no real source left (or no target) the merge is refused
   // here rather than depending on mayMergeEntities to reject a self-merge.
-  if (targetId === "" || sources.length === 0 || !mayMergeEntities(graph.entities, tenant, targetId, sources)) throw new InvalidEntityMerge({ tenant, targetId })
+  if (targetId !== rawTargetId.trim() || rawSourceIds.some((id) => id.trim() !== "" && ![...sources, targetId].includes(id.trim())) || targetId === "" || sources.length === 0 || !mayMergeEntities(graph.entities, tenant, targetId, sources)) throw new InvalidEntityMerge({ tenant, targetId })
   const cleaned = cleanMergedEdges(graph.edges, tenant, targetId, sources)
   return try store.merge(tenant, graph.revision, targetId, sources, cleaned)
 }
