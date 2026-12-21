@@ -171,3 +171,54 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
     assert.include(malformedErr.reason, "malformed")
   })
 })
+
+it.effect(`Claim the scheduled task as called, not as the request is later mutated (spec/scheduling/index.md, "An automatic claim must match both revisions and the waiting occurrence")`, effect () => {
+  try TestClock.adjust("1 second")
+  const cache = new Map<string, unknown>([
+    ["sched:mutate:dossier", { anchorTask: "dossier", anchorRevision: 1, anchorOccurrence: 1, eligible: true, consumed: false }],
+  ])
+  const casKeys: string[] = []
+  const request = {
+    task: { ...initialTask },
+    taskId: "dossier",
+    taskRevision: initialTask.revision,
+    anchorRevision: 1,
+    manual: false,
+  }
+  const adapter: ScheduleAnchorCacheAdapter = {
+    async getCaches<T>(keys: string[]) {
+      Object.assign(request, { taskId: "other", taskRevision: initialTask.revision + 99, anchorRevision: 99 })
+      Object.assign(request.task, { revision: initialTask.revision + 99 })
+      const out = new Map<string, T>()
+      for (const k of keys) {
+        if (cache.has(k)) out.set(k, cache.get(k) as T)
+      }
+      return out
+    },
+    async setCaches<T>(entries: Array<{ key: string; value: T }>) {
+      for (const e of entries) cache.set(e.key, e.value)
+      return true
+    },
+    async compareAndSetCache<T>(key: string, expected: unknown, replacement: T) {
+      casKeys.push(key)
+      if (JSON.stringify(cache.get(key)) !== JSON.stringify(expected)) return false
+      cache.set(key, replacement)
+      return true
+    },
+  }
+  provide makeDatabaseScheduleAnchorsLayer(adapter, "sched:mutate:") {
+    const claim = try claimScheduledTask(request)
+    try Effect.try(() => {
+      assert.strictEqual(claim, "ClaimAnchor")
+      assert.deepStrictEqual(casKeys, ["sched:mutate:dossier"])
+      assert.deepStrictEqual(cache.get("sched:mutate:dossier"), {
+        anchorTask: "dossier",
+        anchorRevision: 2,
+        anchorOccurrence: 1,
+        eligible: true,
+        consumed: true,
+      })
+      assert.isFalse(cache.has("sched:mutate:other"))
+    })
+  }
+})

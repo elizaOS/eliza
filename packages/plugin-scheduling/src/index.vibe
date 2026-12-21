@@ -42,14 +42,19 @@ export interface AnchorClaim {
 }
 
 export effect function claimScheduledTask(request: AnchorClaim) {
+  const task = { ...request.task }
+  const taskId = request.taskId
+  const taskRevision = request.taskRevision
+  const anchorRevision = request.anchorRevision
+  const manual = request.manual
   const now = try Clock.currentTimeMillis
-  if (request.manual) return classifyManualRun(request.task, request.taskRevision, now)
+  if (manual) return classifyManualRun(task, taskRevision, now)
   const anchors = try ScheduleAnchors
-  const anchor = try anchors.read(request.taskId)
+  const anchor = try anchors.read(taskId)
   if (anchor === undefined) return "AnchorIneligible" as const
-  const decision = classifyAnchor(request.task, request.taskId, anchor, request.taskRevision, request.anchorRevision, request.manual, now)
+  const decision = classifyAnchor(task, taskId, anchor, taskRevision, anchorRevision, manual, now)
   if (decision !== "ClaimAnchor") return decision
-  const applied = try anchors.compareAndSwap(request.taskId, request.taskRevision, anchor, nextAnchor(anchor, decision))
+  const applied = try anchors.compareAndSwap(taskId, taskRevision, anchor, nextAnchor(anchor, decision))
   return applied ? decision : ("ClaimRaced" as const)
 }
 
