@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCalendarSyncValue } from "../src/linked-sync/sync-host.vibe"
+
+it("NaN sync bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedCalendarSyncValue(Number.NaN, 8), 8)
+  assert.strictEqual(boundedCalendarSyncValue(Number.POSITIVE_INFINITY, 400), 400)
+  assert.strictEqual(boundedCalendarSyncValue(undefined, 400), 400)
+  assert.strictEqual(boundedCalendarSyncValue(0, 8), 0)
+  assert.strictEqual(boundedCalendarSyncValue(3, 8), 3)
+})
