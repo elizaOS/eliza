@@ -1,0 +1,45 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import {
+  appendWorldMetadataRoleAuditOrThrow,
+  WORLD_METADATA_ROLE_AUDIT_KEY,
+} from "../src/database/world-metadata-cas.vibe"
+import { ElizaError } from "../src/errors.vibe"
+import type { Metadata } from "../src/types/primitives.vibe"
+
+it("appending a world role audit refuses a malformed prior history instead of discarding it (spec/core/storage.md, \"Story: Enforce storage contracts without hiding unsupported operations\")", () => {
+  for (const prior of [{ actor: "legacy-owner", role: "OWNER" }, "legacy-owner"]) {
+    let caught: unknown
+    try {
+      appendWorldMetadataRoleAuditOrThrow(
+        { [WORLD_METADATA_ROLE_AUDIT_KEY]: prior } as unknown as Metadata,
+        { actor: "new-admin", role: "ADMIN" },
+      )
+    } catch (error) {
+      caught = error
+    }
+    assert.ok(caught instanceof ElizaError)
+    if (caught instanceof ElizaError) {
+      assert.strictEqual(caught.code, "WORLD_METADATA_ROLE_AUDIT_MALFORMED")
+    }
+  }
+
+  const appended = appendWorldMetadataRoleAuditOrThrow(
+    {
+      [WORLD_METADATA_ROLE_AUDIT_KEY]: [{ actor: "legacy-owner", role: "OWNER" }],
+    } as unknown as Metadata,
+    { actor: "new-admin", role: "ADMIN" },
+  )
+  assert.deepStrictEqual(appended[WORLD_METADATA_ROLE_AUDIT_KEY], [
+    { actor: "legacy-owner", role: "OWNER" },
+    { actor: "new-admin", role: "ADMIN" },
+  ])
+
+  const created = appendWorldMetadataRoleAuditOrThrow(undefined, {
+    actor: "new-admin",
+    role: "ADMIN",
+  })
+  assert.deepStrictEqual(created[WORLD_METADATA_ROLE_AUDIT_KEY], [
+    { actor: "new-admin", role: "ADMIN" },
+  ])
+})
