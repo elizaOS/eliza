@@ -2,6 +2,7 @@
 import { answerOf, queryOf, type CallOptions } from "./answer.vibe"
 import type { CloudTransport } from "./client.vibe"
 import { routesByName } from "./routes.vibe"
+import { googleIdentifierPattern, googleLabelPattern } from "./google-words.vibe"
 
 const googleCapabilitySchema = Schema.Literals([
   "google.basic_identity", "google.gmail.triage", "google.gmail.send", "google.gmail.manage", "google.gmail.drafts",
@@ -9,54 +10,57 @@ const googleCapabilitySchema = Schema.Literals([
 ])
 
 const optionalText = Schema.NullOr(Schema.String)
+const identifier = Schema.String.check(Schema.isPattern(googleIdentifierPattern))
+const label = Schema.String.check(Schema.isPattern(googleLabelPattern))
+const optionalIdentifier = Schema.NullOr(identifier)
 
 const googleStatusSchema = Schema.Struct({
   provider: Schema.Literal("google"),
   side: Schema.Literal("owner"),
-  mode: Schema.String,
+  mode: identifier,
   configured: Schema.Boolean,
   connected: Schema.Boolean,
   reason: Schema.Literals(["connected", "disconnected", "config_missing", "token_missing", "needs_reauth"]),
-  identity: Schema.NullOr(Schema.Struct({ email: Schema.String })),
+  identity: Schema.NullOr(Schema.Struct({ email: identifier })),
   grantedCapabilities: Schema.Array(googleCapabilitySchema),
-  grantedScopes: Schema.Array(Schema.String),
+  grantedScopes: Schema.Array(identifier),
   expiresAt: optionalText,
   hasRefreshToken: Schema.Boolean,
-  connectionId: optionalText,
+  connectionId: optionalIdentifier,
   linkedAt: optionalText,
   lastUsedAt: optionalText
 })
 export type GoogleStatus = typeof googleStatusSchema.Type
 
 export const mailCardSchema = Schema.Struct({
-  id: Schema.String,
-  threadId: Schema.String,
+  id: identifier,
+  threadId: identifier,
   subject: Schema.String,
-  from: Schema.String,
-  replyTo: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  to: Schema.Array(Schema.String),
-  cc: Schema.Array(Schema.String),
+  from: label,
+  replyTo: Schema.optionalKey(Schema.NullOr(label)),
+  to: Schema.Array(label),
+  cc: Schema.Array(label),
   snippet: Schema.String,
   hasAttachments: Schema.optionalKey(Schema.Boolean),
   receivedAt: Schema.String,
-  labels: Schema.Array(Schema.String),
+  labels: Schema.Array(label),
   isUnread: Schema.Boolean,
   isImportant: Schema.Boolean,
   likelyReplyNeeded: Schema.Boolean,
   triageScore: Schema.Number,
-  triageReason: Schema.String,
-  metadata: Schema.Struct({ historyId: optionalText })
+  triageReason: label,
+  metadata: Schema.Struct({ historyId: optionalIdentifier })
 })
 export type MailCard = typeof mailCardSchema.Type
 
-const mailTriageSchema = Schema.Struct({ messages: Schema.Array(mailCardSchema), syncedAt: Schema.String, mailboxHistoryId: Schema.String })
+const mailTriageSchema = Schema.Struct({ messages: Schema.Array(mailCardSchema), syncedAt: Schema.String, mailboxHistoryId: identifier })
 export type MailTriage = typeof mailTriageSchema.Type
 
 const mailSearchSchema = Schema.Struct({
   messages: Schema.Array(mailCardSchema),
-  nextPageToken: optionalText,
+  nextPageToken: optionalIdentifier,
   syncedAt: Schema.String,
-  mailboxHistoryId: Schema.String,
+  mailboxHistoryId: identifier,
   supportsSpamTrash: Schema.Boolean
 })
 export type MailSearch = typeof mailSearchSchema.Type
@@ -67,7 +71,7 @@ const mailMessageSchema = Schema.Struct({
   bodyHtml: optionalText,
   bodyHtmlStatus: Schema.Literals(["available", "none", "too_large"]),
   attachments: Schema.Array(Schema.Struct({
-    partId: Schema.String, name: Schema.String, mimeType: Schema.String, size: Schema.Number, supported: Schema.Boolean
+    partId: identifier, name: Schema.String, mimeType: identifier, size: Schema.Number, supported: Schema.Boolean
   })),
   authenticationResults: Schema.optionalKey(optionalText)
 })
@@ -80,10 +84,10 @@ const mailKindSchema = Schema.Literals([
 // spec/cloud/services/google/mailRead.md, "Capabilities offer exactly the reads and changes the grant allows, and each change comes with the read its review needs"
 const mailCapabilitiesSchema = Schema.Struct({
   version: Schema.Literal(1),
-  from: Schema.String,
+  from: label,
   reads: Schema.optionalKey(Schema.Array(Schema.Literals(["triage", "search", "read", "thread", "attachment", "drafts", "draft", "capabilities"]))),
   kinds: Schema.Array(mailKindSchema),
-  attachmentPolicy: Schema.Struct({ mimeTypes: Schema.Array(Schema.String), maxBytes: Schema.Number }),
+  attachmentPolicy: Schema.Struct({ mimeTypes: Schema.Array(identifier), maxBytes: Schema.Number }),
   providerExactlyOnce: Schema.optionalKey(Schema.Literal(false))
 })
 export type MailCapabilities = typeof mailCapabilitiesSchema.Type
@@ -118,27 +122,27 @@ schema AttachmentReview {
 
 const mailReviewSchema = Schema.Union([
   Schema.Struct({
-    from: Schema.String,
-    to: Schema.Array(Schema.String),
-    cc: Schema.Array(Schema.String),
-    bcc: Schema.Array(Schema.String),
+    from: label,
+    to: Schema.Array(label),
+    cc: Schema.Array(label),
+    bcc: Schema.Array(label),
     subject: Schema.String,
     bodyText: Schema.String,
     attachments: Schema.Array(AttachmentReview),
-    forwardedAttachments: Schema.Array(Schema.Struct({ ...AttachmentReview.fields, partId: Schema.String }))
+    forwardedAttachments: Schema.Array(Schema.Struct({ ...AttachmentReview.fields, partId: identifier }))
   }),
-  Schema.Struct({ kind: mailKindSchema, messageId: Schema.String, expectedHistoryId: Schema.String, from: Schema.String }),
-  Schema.Struct({ kind: Schema.Literal("draft-delete"), draftId: Schema.String, expectedDigest: Schema.String, from: Schema.String, permanent: Schema.Literal(true) })
+  Schema.Struct({ kind: mailKindSchema, messageId: identifier, expectedHistoryId: identifier, from: label }),
+  Schema.Struct({ kind: Schema.Literal("draft-delete"), draftId: identifier, expectedDigest: identifier, from: label, permanent: Schema.Literal(true) })
 ])
 export type MailReview = typeof mailReviewSchema.Type
 
 const mailReceiptSchema = Schema.Struct({
-  requestId: Schema.String,
+  requestId: identifier,
   kind: mailKindSchema,
-  reviewDigest: Schema.String,
+  reviewDigest: identifier,
   state: Schema.Literals(["prepared", "dispatched", "outcome-unknown", "succeeded", "rejected"]),
   providerResult: Schema.NullOr(Schema.Record(Schema.String, Schema.Unknown)),
-  rejectionCode: optionalText,
+  rejectionCode: optionalIdentifier,
   createdAt: Schema.String,
   dispatchedAt: optionalText,
   finishedAt: optionalText
@@ -154,11 +158,11 @@ const mailOperationSchema = Schema.Struct({
 export type MailOperation = typeof mailOperationSchema.Type
 
 const calendarRowSchema = Schema.Struct({
-  calendarId: Schema.String,
-  accountId: Schema.String,
-  accountEmail: Schema.String,
-  label: Schema.String,
-  accessRole: Schema.String,
+  calendarId: identifier,
+  accountId: identifier,
+  accountEmail: identifier,
+  label: label,
+  accessRole: identifier,
   read: Schema.Boolean,
   write: Schema.Boolean,
   recurrenceLines: Schema.optionalKey(Schema.Literal(true)),

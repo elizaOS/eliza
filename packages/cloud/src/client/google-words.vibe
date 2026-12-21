@@ -1,0 +1,14 @@
+// spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; spec/cloud/services/google/calendar.md, "Story: Read my calendar for a window"; spec/cloud/services/google/connection.md, "Story: See my Google connection as the cloud holds it"
+// eslint-disable-next-line no-control-regex -- Google identifier and label words must show something and refuse whitespace (identifiers), control, format, unassigned, private-use and invisible filler characters instead of aliasing a clean word (the joining ZWNJ/ZWJ excepted in labels).
+export const googleIdentifierPattern =
+  /^(?![\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]*$)[^\s\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]+$/u
+export const googleLabelPattern =
+  /^(?![\s\p{M}\p{C}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]*$)(?:[^\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Cs}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\uffa0\ufffc]|[\u200c\u200d])+$/u
+
+export function readGoogleIdentifier(value: unknown): string | undefined {
+  return typeof value === "string" && googleIdentifierPattern.test(value) ? value : undefined
+}
+
+export function readGoogleLabel(value: unknown): string | undefined {
+  return typeof value === "string" && googleLabelPattern.test(value) ? value : undefined
+}
