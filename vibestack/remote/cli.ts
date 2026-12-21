@@ -537,7 +537,14 @@ async function stats(args: string[], cwd: string): Promise<number> {
 export function turboPassesChrome(worktree: string): boolean {
   let config: { envMode?: unknown; globalPassThroughEnv?: unknown };
   try { config = JSON.parse(fs.readFileSync(path.join(worktree, "turbo.json"), "utf8")) as typeof config; } catch { return true; }
-  return config.envMode === "loose" || (Array.isArray(config.globalPassThroughEnv) && config.globalPassThroughEnv.includes("CHROME"));
+  if (config.envMode === "loose") return true;
+  if (!Array.isArray(config.globalPassThroughEnv)) return false;
+  // Turbo env lists are patterns: `*` is a wildcard and a leading `!` negates.
+  const matches = (pattern: unknown): boolean =>
+    typeof pattern === "string" && new RegExp(`^${pattern.replace(/^!/, "").split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test("CHROME");
+  const patterns = config.globalPassThroughEnv as unknown[];
+  return patterns.some((pattern) => typeof pattern === "string" && !pattern.startsWith("!") && matches(pattern))
+    && !patterns.some((pattern) => typeof pattern === "string" && pattern.startsWith("!") && matches(pattern));
 }
 
 async function doctor(cwd: string): Promise<number> {
