@@ -172,7 +172,6 @@ effect function createMemories(
       adapter.createMemories(
         memories.map((entry) => ({
           ...entry,
-          tableName: memoryTableText(entry.tableName),
           memory: {
             ...entry.memory,
             agentId: entry.memory.agentId ?? owner.runtime.agentId,
@@ -445,7 +444,7 @@ effect function createMemory(
 ): UUID!(Foreign | Rejected) {
   if (unique !== undefined) memory.unique = unique
   const stored = redactMemoryText(owner.host, { ...memory, agentId: memory.agentId ?? owner.runtime.agentId })
-  const insert = foreign(() => owner.runtime.adapter.createMemories([{ memory: stored, tableName: memoryTableText(tableName), unique }]))
+  const insert = foreign(() => owner.runtime.adapter.createMemories([{ memory: stored, tableName, unique }]))
   let ids: UUID[]
   if (memoryTableText(tableName) === "facts") {
     const outcome = try writeFact(owner, stored, insert)
