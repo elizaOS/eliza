@@ -18,8 +18,9 @@ export function unreadable(issue: unknown): CloudError {
 // The bound refuses a declared-oversized answer before any read. The
 // CloudAnswer interface exposes no stream, so an undeclared or chunked
 // body is materialised by text()/arrayBuffer() before the size check:
-// that bounds parsing and retention, not peak memory during the read,
-// and text.length counts UTF-16 code units, not bytes. Stream-bounding
+// that bounds parsing and retention, not peak memory during the read.
+// The materialised text is measured in encoded bytes, not UTF-16 code
+// units, so multibyte text cannot slip past the byte bound. Stream-bounding
 // that path needs a streaming CloudAnswer first.
 export const cloudAnswerLimit = 16 * 1024 * 1024
 
@@ -38,7 +39,7 @@ export async function bodyOf(answer: CloudAnswer): Promise<unknown> {
   } catch (cause) {
     throw networkError(cause)
   }
-  if (text.length > cloudAnswerLimit) throw unreadable(new Error("Cloud answer exceeds the size limit"))
+  if (text.length > cloudAnswerLimit || new TextEncoder().encode(text).byteLength > cloudAnswerLimit) throw unreadable(new Error("Cloud answer exceeds the size limit"))
   try {
     const body: unknown = JSON.parse(text)
     return body

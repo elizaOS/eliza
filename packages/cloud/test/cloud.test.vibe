@@ -719,6 +719,7 @@ it.effect("refuses a cloud answer declared or read past the size limit without r
     assert.strictEqual(declaredBytes, "refused")
     assert.strictEqual(reads, 0)
     assert.strictEqual(readBody, "refused")
+    assert.strictEqual(multibyteBody, "refused")
     assert.strictEqual(readBytes, "refused")
     assert.deepStrictEqual(smallBody, { ok: 1 })
     assert.deepStrictEqual([...smallBytes], [1, 2, 3])
