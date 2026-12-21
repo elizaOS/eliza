@@ -220,17 +220,32 @@ function supportedVideoPage(url: URL): boolean {
   return ["www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be", "www.vimeo.com", "vimeo.com"].includes(url.hostname)
 }
 
-function directAudio(raw: unknown): URL | undefined {
+export function directAudio(raw: unknown, maxBytes: number): URL | undefined {
   const offered = Schema.decodeUnknownOption(OfferedFormats)(raw)
   if (Option.isNone(offered)) return undefined
-  for (const candidate of offered.value.formats.toReversed()) {
+  const candidates: { readonly url: URL; readonly size: number | undefined; readonly abr: number }[] = []
+  for (const candidate of offered.value.formats) {
     const format = Schema.decodeUnknownOption(AudioFormat)(candidate)
-    if (Option.isSome(format) && format.value.acodec !== "none" && format.value.acodec !== "") {
-      const url = approvedVideoSource(format.value.url)
-      if (url !== undefined) return url
-    }
+    if (Option.isNone(format) || format.value.acodec === "none" || format.value.acodec === "") continue
+    const url = approvedVideoSource(format.value.url)
+    if (url === undefined) continue
+    const fields = typeof candidate === "object" && candidate !== null ? candidate as Record<string, unknown> : {}
+    const sizeValue = typeof fields.filesize === "number" ? fields.filesize : typeof fields.filesize_approx === "number" ? fields.filesize_approx : undefined
+    const size = sizeValue !== undefined && Number.isFinite(sizeValue) && sizeValue > 0 ? sizeValue : undefined
+    const abr = typeof fields.abr === "number" && Number.isFinite(fields.abr) && fields.abr > 0 ? fields.abr : 0
+    candidates.push({ url, size, abr })
   }
-  return undefined
+  if (candidates.length === 0) return undefined
+  const fitting = candidates.filter((candidate) => candidate.size === undefined || candidate.size <= maxBytes)
+  if (fitting.length === 0) {
+    return candidates.reduce((best, candidate) => (candidate.size ?? Number.POSITIVE_INFINITY) < (best.size ?? Number.POSITIVE_INFINITY) ? candidate : best).url
+  }
+  return fitting.reduce((best, candidate) => {
+    const bestKnown = best.size !== undefined
+    const candidateKnown = candidate.size !== undefined
+    if (candidateKnown !== bestKnown) return candidateKnown ? candidate : best
+    return candidate.abr >= best.abr ? candidate : best
+  }).url
 }
 
 effect function inspectVideoPage(url: URL) {
@@ -239,7 +254,7 @@ effect function inspectVideoPage(url: URL) {
   const date = info.upload_date
   const uploaded = date !== undefined && /^\d{8}$/.test(date) && compactVideoDateValid(Number(date.slice(0, 4)), Number(date.slice(4, 6)), Number(date.slice(6)))
     ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : undefined
-  return { metadata: { ...info, uploaded } as VideoInfo, audio: directAudio(raw) }
+  return { metadata: { ...info, uploaded } as VideoInfo, audio: directAudio(raw, requestedDownloadLimit("VideoPage")) }
 }
 
 export effect function probeVideo(source: string) {
