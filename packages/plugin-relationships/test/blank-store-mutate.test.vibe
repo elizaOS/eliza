@@ -1,6 +1,6 @@
 // spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
 import { assert, it } from "@effect/vitest"
-import { graphStoreMutateId, graphStoreMutateText, graphStoreMutateEvent } from "../src/index.vibe"
+import { graphStoreMutateCleanText, graphStoreMutateId, graphStoreMutateText, graphStoreMutateEvent } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(graphStoreMutateText("\u200b"), undefined)
@@ -52,4 +52,11 @@ it("interior blank-rendering characters do not split a stored text field", () =>
   assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "A\u200bda" })), JSON.stringify({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "Ada" }))
   assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addRelationship", edge: { edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "kno\u2800ws" } })), JSON.stringify({ type: "addRelationship", edge: { edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "knows" } }))
   assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "a\u2764\uFE0Fb" })), JSON.stringify({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "a\u2764\uFE0Fb" }))
+})
+
+it("tag-sequence flags round-trip through interior cleaning unchanged", () => {
+  const england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
+  assert.strictEqual(graphStoreMutateCleanText(england), england)
+  assert.strictEqual(graphStoreMutateCleanText(`Ada ${england}`), `Ada ${england}`)
+  assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: england })), JSON.stringify({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: england }))
 })

@@ -108,11 +108,15 @@ export function graphStoreMutateCleanText(value: string): string | undefined {
   if (cleaned === undefined) return undefined
   const blank = new RegExp(`^(?:${GRAPH_STORE_MUTATE_BLANK_RENDERING.source})$`, "u")
   let out = ""
+  // Track the last visible base, not the previous emitted character: a
+  // tag-sequence flag is a visible base followed by several blank-class
+  // tag characters, so each tag after the first follows a kept extender
+  // and must still be kept, or the flag is truncated to a different value.
+  let lastVisibleBase: string | undefined
   for (const char of cleaned) {
-    if (!blank.test(char)) { out += char; continue }
-    const previous = [...out].at(-1)
+    if (!blank.test(char)) { out += char; lastVisibleBase = char; continue }
     const extender = char === "\u200C" || char === "\u200D" || /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u{E0020}-\u{E007F}]$/u.test(char)
-    if (extender && previous !== undefined && !/\s/u.test(previous) && !blank.test(previous)) out += char
+    if (extender && lastVisibleBase !== undefined && !/\s/u.test(lastVisibleBase)) out += char
   }
   return graphStoreMutateText(out)
 }
