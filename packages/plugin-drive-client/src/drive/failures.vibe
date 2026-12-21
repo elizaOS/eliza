@@ -113,8 +113,17 @@ export function driveBackoffDelayMs(httpStatus: number, attempt: number, idempot
 export function extractCloudRefusalDetails(body: unknown, nowMs = Date.now()): { readonly errorCode: string; readonly reason: string; readonly retryAfterSeconds?: number } {
   if (typeof body !== "object" || body === null) return { errorCode: "", reason: "" }
   const record = body as Readonly<Record<string, unknown>>
-  const rawError = typeof record.error === "string" ? record.error : typeof record.code === "string" ? record.code : ""
-  const rawReason = typeof record.reason === "string" ? record.reason : ""
+  const nested = typeof record.error === "object" && record.error !== null
+    ? record.error as Readonly<Record<string, unknown>>
+    : undefined
+  const nestedCode = typeof nested?.code === "string"
+    ? nested.code
+    : typeof nested?.status === "string" ? nested.status : ""
+  const nestedReason = typeof nested?.message === "string"
+    ? nested.message
+    : typeof nested?.reason === "string" ? nested.reason : ""
+  const rawError = typeof record.error === "string" ? record.error : typeof record.code === "string" ? record.code : nestedCode
+  const rawReason = typeof record.reason === "string" ? record.reason : nestedReason
   let retryAfter: number | undefined
   if (typeof record.retryAfterSeconds === "number" && Number.isFinite(record.retryAfterSeconds) && record.retryAfterSeconds >= 0) {
     retryAfter = record.retryAfterSeconds
