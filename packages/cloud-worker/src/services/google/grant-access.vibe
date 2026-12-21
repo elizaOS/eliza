@@ -479,7 +479,7 @@ effect function settleRefresh(connectionId: string, from: string, answer: Refres
   return try store.transaction(effect (tx: Tx) => {
     const held = (try tx.query("SELECT tokens FROM google_connections WHERE key = $1 FOR UPDATE", [connectionId]))[0]
     if (toText(held?.tokens) !== from) return { kind: "dropped" } satisfies Settled
-    const event: Event = { type: "finishRefresh", answer, lifetime: Math.max(1, expiresAt - time) }
+    const event: Event = { type: "finishRefresh", answer, lifetime: boundedGrantLifetimeMs(expiresAt, time) }
     const stepped = stepRow(tx, connectionRows, connectionId, { at: time, event }, connectionColumns(answer === "Refreshed" ? { ...columns, last_used_at: time } : columns)) catch effect (failure) => {
       if (failure._tag === "Rejected") return undefined
       throw failure
@@ -577,4 +577,8 @@ effect function useSelectedGrant(owner: Owner, target: GrantTarget, holdsScope: 
       }
     }
   }
+}
+
+export function boundedGrantLifetimeMs(expiresAt: number | undefined, time: number | undefined): number {
+  return typeof expiresAt === "number" && Number.isFinite(expiresAt) && typeof time === "number" && Number.isFinite(time) ? Math.max(1, expiresAt - time) : 1
 }
