@@ -23,3 +23,22 @@ it("registers one instance when the same service class is registered twice", asy
   await runtime.registerService(DuplicateRegistrationService);
   expect(runtime.getServiceRegistrationStatus("duplicate_registration_test")).toBe("registered");
 });
+
+it("keeps a registered shared service registered when a second plugin declares it", async () => {
+  const runtime = new AgentRuntime();
+  onTestFinished(() => runtime.stop());
+  await runtime.registerPlugin({
+    name: "duplicate-registration-first",
+    description: "first declarer",
+    services: [DuplicateRegistrationService],
+  });
+  const service = await runtime.getServiceLoadPromise("duplicate_registration_test");
+  expect(runtime.getServiceRegistrationStatus("duplicate_registration_test")).toBe("registered");
+  await runtime.registerPlugin({
+    name: "duplicate-registration-second",
+    description: "second declarer",
+    services: [DuplicateRegistrationService],
+  });
+  expect(runtime.getServicesByType("duplicate_registration_test")).toEqual([service]);
+  expect(runtime.getServiceRegistrationStatus("duplicate_registration_test")).toBe("registered");
+});
