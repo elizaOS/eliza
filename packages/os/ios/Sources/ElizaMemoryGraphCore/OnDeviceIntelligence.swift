@@ -2572,7 +2572,12 @@ public enum OnDeviceIntelligence {
         // Scan every `{` candidate: prose braces before the envelope
         // (e.g. "Sure {draft} {\"tool_calls\":[...]}") must not hide it.
         var searchStart = text.startIndex
+        var candidatesScanned = 0
         while let startIdx = text[searchStart...].firstIndex(of: "{") {
+            // Bound the work on brace-heavy prose: each candidate scan can
+            // run to end-of-text, so cap the number of candidates tried.
+            candidatesScanned += 1
+            if candidatesScanned > 64 { return nil }
             var depth = 0
             var inString = false
             var escaped = false
@@ -2625,9 +2630,19 @@ public enum OnDeviceIntelligence {
                 || lower.contains("tool_call") || lower.contains("\"arguments\"")
                 || lower.contains("\"reply\"") || lower.contains("\"name\"")
             if looksLikeEnvelope {
+                // An unclosed candidate may merely swallow a balanced inner
+                // envelope ("Sure {draft: {...tool_calls...}}"); try the
+                // inner candidate before handing the slice to repair logic.
+                if endIdx == nil,
+                   let innerIdx = text[text.index(after: startIdx)...].firstIndex(of: "{") {
+                    searchStart = innerIdx
+                    continue
+                }
                 return (jsonSlice, outside)
             }
-            searchStart = text.index(after: startIdx)
+            // Balanced non-envelope: no envelope keyword inside, skip past
+            // it instead of rescanning from each nested brace.
+            searchStart = endIdx.map { text.index(after: $0) } ?? text.index(after: startIdx)
         }
         return nil
     }
