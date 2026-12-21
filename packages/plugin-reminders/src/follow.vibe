@@ -69,7 +69,12 @@ effect function makeTask(book: Book, tasks: ReminderTasks, item: ReminderItem, f
     idempotencyKey: `reminders:${item.id}:${item.revision}:${item.updatedAtMs}`,
   })) catch () => undefined
   if (created === undefined || created.task.status !== "Scheduled") return { item, followed: false }
-  return { item: (try patchItem(book, item.id, { agentTaskId: created.task.taskId })) ?? item, followed: true }
+  const patched = try patchItem(book, item.id, { agentTaskId: created.task.taskId })
+  if (patched === undefined) {
+    try answered(tasks, created.task.taskId, dismiss, "Dismissed")
+    return { item: undefined, followed: false }
+  }
+  return { item: patched, followed: true }
 }
 
 effect function retitle(tasks: ReminderTasks, taskId: string, before: ReminderItem | undefined, after: ReminderItem | undefined): void!! {
