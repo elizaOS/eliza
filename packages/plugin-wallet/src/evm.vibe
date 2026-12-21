@@ -65,7 +65,7 @@ module node {
     ])
     const units = quantity(estimate, "gas estimate")
     const priority = quantity(tip, "priority fee")
-    const gasLimit = sent.data === "0x" ? units : (units * 12n) / 10n
+    const gasLimit = units > 21000n ? (units * 12n + 9n) / 10n : units
     const maxFeePerGas = quantity(field(block, "baseFeePerGas"), "base fee") * 2n + priority
     return {
       maximumFee: (gasLimit * maxFeePerGas).toString(),
