@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedWellFormedMaxDepth, MAX_WELL_FORMED_DEPTH } from "../src/utils/unicode.vibe"
+
+it("NaN depth cap falls back to the default", () => {
+  assert.strictEqual(boundedWellFormedMaxDepth(Number.NaN), MAX_WELL_FORMED_DEPTH)
+  assert.strictEqual(boundedWellFormedMaxDepth(Number.POSITIVE_INFINITY), 64)
+  assert.strictEqual(boundedWellFormedMaxDepth(undefined), 64)
+  assert.strictEqual(boundedWellFormedMaxDepth(8), 8)
+})
