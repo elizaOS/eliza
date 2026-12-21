@@ -1,0 +1,38 @@
+// spec/knowledge/index.md, "Knowledge documents are managed by one knowledge service, controlled by KNOWLEDGE, and summarized by KNOWLEDGE_CONTEXT"; spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"
+
+export const KNOWLEDGE_SCOPE_INPUT_WORDS: readonly string[] = Object.freeze(["OwnerScope", "SharedScope", "PublicScope"])
+export const KNOWLEDGE_OPTION_TAG_WORDS: readonly string[] = Object.freeze(["SomeText", "SomeInt", "SomeFlag", "SomeScopeInput", "SomeAudience"])
+
+export type KnowledgeScopeWord = "OwnerDocument" | "SharedDocument" | "PublicDocument"
+export type KnowledgeOptionTagWord = "SomeText" | "SomeInt" | "SomeFlag" | "SomeScopeInput" | "SomeAudience"
+
+// The scope-input word decides who may read a document: owner only, a named
+// audience, or everyone. It is shipped only as the exact literals above (the
+// generated KnowledgeScopeInput union), so a respelled, padded or
+// invisible-carrying word reads as unknown and the caller refuses instead of
+// silently filing the document owner-only (ingest) or forwarding an undefined
+// scope to the sharing machine (share). An absent scope option still defaults
+// to owner-only exactly as before; only a present-but-unknown word refuses.
+export function knowledgeScopeWord(word: unknown): KnowledgeScopeWord | undefined {
+  switch (word) {
+    case "OwnerScope": return "OwnerDocument"
+    case "SharedScope": return "SharedDocument"
+    case "PublicScope": return "PublicDocument"
+    default: return undefined
+  }
+}
+
+// The option-tag words mark which optional action inputs were actually given.
+// They are shipped only as the exact literals above (the generated Maybe*
+// unions), so a respelled or padded tag reads as unknown and the input is
+// treated as not given, exactly as an absent option was before.
+export function knowledgeOptionTagWord(word: unknown): KnowledgeOptionTagWord | undefined {
+  switch (word) {
+    case "SomeText": return "SomeText"
+    case "SomeInt": return "SomeInt"
+    case "SomeFlag": return "SomeFlag"
+    case "SomeScopeInput": return "SomeScopeInput"
+    case "SomeAudience": return "SomeAudience"
+    default: return undefined
+  }
+}
