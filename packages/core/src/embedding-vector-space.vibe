@@ -47,6 +47,24 @@ export effect function identifyEmbeddingVector(
 
 export const identifyEmbeddingVectorOrThrow = thrown(identifyEmbeddingVector)
 
+function sameVectorValues(source: unknown[], target: unknown[]): boolean {
+  if (source.length !== target.length) return false
+  for (let index = 0; index < source.length; index += 1) {
+    const sourceHas = Object.hasOwn(source, index)
+    if (sourceHas !== Object.hasOwn(target, index)) return false
+    if (!sourceHas) continue
+    const value = source[index]
+    if (
+      typeof value !== "number"
+      || !Number.isFinite(value)
+      || !Object.is(value, target[index])
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 export effect function copyEmbeddingVectorSpace(
   source: unknown,
   target: unknown,
@@ -60,13 +78,7 @@ export effect function copyEmbeddingVectorSpace(
   if (
     !Array.isArray(source)
     || !Array.isArray(target)
-    || source.length !== target.length
-    || !source.every(
-      (value, index) =>
-        typeof value === "number"
-        && Number.isFinite(value)
-        && value === target[index],
-    )
+    || !sameVectorValues(source, target)
   ) {
     throw new ElizaError(
       "Embedding post-processing changed a provider-identified vector",
