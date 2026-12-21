@@ -43,12 +43,37 @@ function emptyResult(): ProviderResult {
   }
 }
 
+function jsonSafeContextValue(value: unknown, seen: WeakSet<object>): unknown {
+  if (typeof value === "bigint") return `${value}n`
+  if (value === null || typeof value !== "object" || value instanceof Date) {
+    return value
+  }
+  if (seen.has(value)) return "[Circular]"
+  seen.add(value)
+  try {
+    if (Array.isArray(value)) {
+      return value.map((entry) => jsonSafeContextValue(entry, seen))
+    }
+    const out: Record<string, unknown> = {}
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] = jsonSafeContextValue(entry, seen)
+    }
+    return out
+  } finally {
+    seen.delete(value)
+  }
+}
+
 export function serializeContext(
   context: Record<string, unknown> | undefined,
 ): string | undefined {
   if (!context || Object.keys(context).length === 0) return undefined
   try {
-    return JSON.stringify(deepToWellFormedUnicode(context))
+    const safe = jsonSafeContextValue(context, new WeakSet()) as Record<
+      string,
+      unknown
+    >
+    return JSON.stringify(deepToWellFormedUnicode(safe))
   } catch {
     return undefined
   }
