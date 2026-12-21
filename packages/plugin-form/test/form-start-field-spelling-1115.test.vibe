@@ -1,0 +1,56 @@
+// spec/form/index.md, "Story: Complete a form across several turns"
+import { assert, it } from "@effect/vitest"
+import { FormService } from "../src/service.vibe"
+
+it.effect("starts a form with the fields its visible and required lists name however they are spelled (spec/form/index.md, \"Story: Complete a form across several turns\")", () => effect {
+  const entries = new Map<string, unknown>()
+  const formService = new FormService(undefined, {
+    getCache: async (key: string) => entries.get(key),
+    setCache: async (key: string, value: unknown) => { entries.set(key, value); return true },
+    now: sync(() => 1_000),
+  })
+  try formService.registerDefinitionEffect({
+    formId: "intake",
+    controls: [
+      { name: "name", required: true },
+      { name: "contact.email", required: true, dependsOn: ["name"] },
+    ],
+  })
+  const ownerId = "owner-1"
+  const spelled = try formService.startSessionEffect(
+    { ownerId, sessionId: "s-spelled" },
+    { formId: "intake", visible: [" NAME ", "Contact . Email"], required: [" Name "] },
+  )
+  const ordinary = try formService.startSessionEffect(
+    { ownerId, sessionId: "s-ordinary" },
+    { formId: "intake", visible: ["name"], required: ["name"] },
+  )
+  const unpinned = try formService.startSessionEffect(
+    { ownerId, sessionId: "s-unpinned" },
+    { formId: "intake" },
+  )
+  const unknown = try formService.startSessionEffect(
+    { ownerId, sessionId: "s-unknown" },
+    { formId: "survey", visible: [" q1 ", "   "], required: ["Q1"] },
+  )
+  try formService.registerDefinitionEffect({
+    formId: "ambiguous",
+    controls: [{ name: "name" }, { name: "Name" }],
+  })
+  const ambiguous = try formService.startSessionEffect(
+    { ownerId, sessionId: "s-ambiguous" },
+    { formId: "ambiguous", visible: ["NAME", "name"], required: [] },
+  )
+  try Effect.try(() => {
+    assert.deepStrictEqual(spelled.session.visibleFields, ["name", "contact.email"])
+    assert.deepStrictEqual(spelled.session.requiredFields, ["name"])
+    assert.deepStrictEqual(ordinary.session.visibleFields, ["name"])
+    assert.deepStrictEqual(ordinary.session.requiredFields, ["name"])
+    assert.deepStrictEqual(unpinned.session.visibleFields, ["name"])
+    assert.deepStrictEqual(unpinned.session.requiredFields, ["name"])
+    assert.deepStrictEqual(unknown.session.visibleFields, ["q1"])
+    assert.deepStrictEqual(unknown.session.requiredFields, ["Q1"])
+    assert.deepStrictEqual(ambiguous.session.visibleFields, ["NAME", "name"])
+    assert.deepStrictEqual(ambiguous.session.requiredFields, [])
+  })
+})
