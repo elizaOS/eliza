@@ -1,0 +1,76 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  GUILD_OPERATION_WORDS,
+  readAudioLaneWord,
+  readBoolWord,
+  readDmPolicyWord,
+  readGroupPolicyWord,
+  readGuildOperationWord,
+  readPermissionWord,
+  readSourceWord,
+  readStalenessWord,
+} from "../src/policy-words.vibe"
+
+describe("One exact-literal reader for Discord policy and operation words", () => {
+  it("reads the exact policy, staleness, lane and source words", () => {
+    for (const word of ["open", "disabled", "allowlist", "pairing"] as const) {
+      assert.strictEqual(readDmPolicyWord(word), word)
+      assert.strictEqual(readDmPolicyWord(` ${word} `), word)
+    }
+    for (const word of ["open", "disabled", "allowlist"] as const) {
+      assert.strictEqual(readGroupPolicyWord(word), word)
+    }
+    for (const word of ["tag", "skip", "ignore"] as const) {
+      assert.strictEqual(readStalenessWord(word), word)
+    }
+    for (const word of ["tts", "music", "sfx", "ambient"] as const) {
+      assert.strictEqual(readAudioLaneWord(word), word)
+    }
+    assert.strictEqual(readSourceWord("discord"), "discord")
+    assert.strictEqual(readSourceWord("discord-local"), "discord")
+  })
+
+  it("reads the exact boolean, operation and permission words", () => {
+    for (const word of ["true", "yes", "1", "on"]) assert.strictEqual(readBoolWord(word), true)
+    for (const word of ["false", "no", "0", "off"]) assert.strictEqual(readBoolWord(word), false)
+    for (const word of GUILD_OPERATION_WORDS) {
+      assert.strictEqual(readGuildOperationWord(word), word)
+    }
+    assert.strictEqual(readPermissionWord("ViewChannel"), "ViewChannel")
+    assert.strictEqual(readPermissionWord("ManageRoles"), "ManageRoles")
+    assert.strictEqual(readPermissionWord("Administrator"), "Administrator")
+    assert.strictEqual(readPermissionWord("createthreads"), "CreatePublicThreads")
+    assert.strictEqual(readPermissionWord("CreatePublicThreads"), "CreatePublicThreads")
+  })
+
+  it("names nothing for a respelled, unknown or prototype word", () => {
+    assert.strictEqual(readDmPolicyWord("OPEN"), undefined)
+    assert.strictEqual(readDmPolicyWord("Open"), undefined)
+    assert.strictEqual(readGroupPolicyWord("OPEN"), undefined)
+    assert.strictEqual(readGroupPolicyWord("pairing"), undefined)
+    assert.strictEqual(readStalenessWord("SKIP"), undefined)
+    assert.strictEqual(readStalenessWord("Ignore"), undefined)
+    assert.strictEqual(readAudioLaneWord("MUSIC"), undefined)
+    assert.strictEqual(readBoolWord("TRUE"), undefined)
+    assert.strictEqual(readBoolWord("Yes"), undefined)
+    assert.strictEqual(readBoolWord("ON"), undefined)
+    assert.strictEqual(readBoolWord("FALSE"), undefined)
+    assert.strictEqual(readGuildOperationWord("BAN"), undefined)
+    assert.strictEqual(readGuildOperationWord("delete channel"), undefined)
+    assert.strictEqual(readGuildOperationWord("delete-channel"), undefined)
+    assert.strictEqual(readPermissionWord("manageroles"), undefined)
+    assert.strictEqual(readPermissionWord("MANAGE_ROLES"), undefined)
+    assert.strictEqual(readPermissionWord("manage roles"), undefined)
+    assert.strictEqual(readPermissionWord("ADMINISTRATOR"), undefined)
+    assert.strictEqual(readSourceWord("DISCORD"), undefined)
+    assert.strictEqual(readSourceWord("Discord-Local"), undefined)
+    assert.strictEqual(readDmPolicyWord("constructor"), undefined)
+    assert.strictEqual(readGuildOperationWord("__proto__"), undefined)
+    assert.strictEqual(readPermissionWord("toString"), undefined)
+    assert.strictEqual(readBoolWord(""), undefined)
+    assert.strictEqual(readDmPolicyWord(undefined), undefined)
+    assert.strictEqual(readStalenessWord(null), undefined)
+    assert.strictEqual(readGuildOperationWord(1), undefined)
+  })
+})
