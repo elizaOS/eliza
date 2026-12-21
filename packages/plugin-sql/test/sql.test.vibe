@@ -26,6 +26,7 @@ const ENTITY_2 = "00000000-0000-0000-0000-000000000131" as UUID
 const MEM_1 = "00000000-0000-0000-0000-000000000150" as UUID
 const MEM_2 = "00000000-0000-0000-0000-000000000151" as UUID
 const TASK_1 = "00000000-0000-0000-0000-000000000160" as UUID
+const SEG_1 = "00000000-0000-0000-0000-000000000152" as UUID
 
 it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vector search, and transactions (spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready")`, effect () => {
   const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-1", agentId: AGENT_A } })
