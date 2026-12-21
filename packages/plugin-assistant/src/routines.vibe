@@ -127,8 +127,8 @@ effect function offerTemplate(templateKey: string) {
   }
 }
 
-effect function seedStarter(templateKey: string) {
-  const template = starterRoutines[templateKey]
+export effect function seedStarter(templateKey: string) {
+  const template = Object.hasOwn(starterRoutines, templateKey) ? starterRoutines[templateKey] : undefined
   if (template === undefined) return undefined
   if (!(try offerTemplate(templateKey))) return undefined
   return try createRoutine({ idempotencyKey: `template:${templateKey}`, title: template.title, windows: [...template.windows] })
@@ -356,7 +356,9 @@ export function routineRoutes(agent: () => IAgentRuntime | undefined): LocalRout
     {
       method: "POST", path: "/api/personal-assistant/routines/starters/{template}",
       handler: ({ parameters }) => run(async (runtime) => {
-        const seeded = await onAgent(runtime, seedStarter(parameters.get("template") ?? ""))
+        const templateKey = parameters.get("template") ?? ""
+        if (!Object.hasOwn(starterRoutines, templateKey)) return notFound
+        const seeded = await onAgent(runtime, seedStarter(templateKey))
         return seeded === undefined ? { status: 409, body: { error: "already_offered" } } : { status: 201, body: { routine: seeded.routine } }
       }),
     },
