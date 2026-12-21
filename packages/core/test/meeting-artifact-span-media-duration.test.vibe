@@ -1,0 +1,92 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [
+      { id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav", durationMs: 5000 },
+      { id: "media-2", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav", durationMs: 20000 },
+    ],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1" },
+      { id: "stream-2", kind: "system_audio", mediaRefId: "media-2" },
+    ],
+    platformParticipants: [{ id: "participant-1", joinedAtMs: 0, leftAtMs: 5000 }],
+    diarizedSpeakers: [{
+      id: "speaker-1",
+      sourceStreamIds: ["stream-1"],
+      platformParticipantIds: ["participant-1"],
+      name: { displayName: "Ada", provenance: "self_introduction", confidence: 0.9 },
+    }],
+    entityBindings: [],
+    transcriptSpans: [{
+      id: "span-1",
+      sourceStreamId: "stream-1",
+      speakerId: "speaker-1",
+      platformParticipantId: "participant-1",
+      startMs: 1000,
+      endMs: 2000,
+      text: "hello",
+      words: [{ text: "hello", startMs: 1000, endMs: 2000 }],
+    }],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+it("validateMeetingArtifact keeps a span within the duration of the media behind its stream", () => {
+  const span = (a: Record<string, unknown>) =>
+    (a.transcriptSpans as Record<string, unknown>[])[0]
+  const setEnd = (a: Record<string, unknown>, endMs: number) => {
+    span(a).endMs = endMs
+    span(a).words = [{ text: "hello", startMs: 1000, endMs }]
+  }
+
+  assert.isTrue(validateMeetingArtifact(validArtifact()).valid)
+
+  const beyond = validArtifact()
+  setEnd(beyond, 9000)
+  const beyondResult = validateMeetingArtifact(beyond)
+  assert.isFalse(beyondResult.valid)
+  assert.include(
+    beyondResult.errors.join("; "),
+    "transcriptSpans[0].endMs 9000 exceeds durationMs 5000 of media media-1 behind stream stream-1",
+  )
+
+  const atDuration = validArtifact()
+  setEnd(atDuration, 5000)
+  assert.isTrue(validateMeetingArtifact(atDuration).valid)
+
+  const withinTolerance = validArtifact()
+  setEnd(withinTolerance, 5001)
+  assert.isTrue(validateMeetingArtifact(withinTolerance).valid)
+
+  const noDuration = validArtifact()
+  delete (noDuration.media as Record<string, unknown>[])[0].durationMs
+  setEnd(noDuration, 9000)
+  assert.isTrue(validateMeetingArtifact(noDuration).valid)
+
+  const longerMedia = validArtifact()
+  span(longerMedia).sourceStreamId = "stream-2"
+  setEnd(longerMedia, 9000)
+  assert.isTrue(validateMeetingArtifact(longerMedia).valid)
+
+  const missingStream = validArtifact()
+  span(missingStream).sourceStreamId = "stream-x"
+  setEnd(missingStream, 9000)
+  const missingResult = validateMeetingArtifact(missingStream)
+  assert.isFalse(missingResult.valid)
+  assert.notInclude(missingResult.errors.join("; "), "exceeds durationMs")
+})

@@ -345,6 +345,7 @@ type TranscriptSpanValidation = {
   streamIds: ReadonlySet<string>
   speakerIds: ReadonlySet<string>
   participantIds: ReadonlySet<string>
+  streamMedia: ReadonlyMap<string, { mediaId: string; durationMs: number }>
   errors: string[]
 }
 
@@ -353,6 +354,7 @@ function validateTranscriptSpans({
   streamIds,
   speakerIds,
   participantIds,
+  streamMedia,
   errors,
 }: TranscriptSpanValidation): void {
   rows.forEach((row, index) => {
@@ -382,6 +384,14 @@ function validateTranscriptSpans({
       errors.push(
         `transcriptSpans[${index}].platformParticipantId references missing participant`,
       )
+    }
+    if (isNumber(row.endMs) && isNonEmptyString(row.sourceStreamId)) {
+      const media = streamMedia.get(row.sourceStreamId)
+      if (media !== undefined && row.endMs > media.durationMs + 1) {
+        errors.push(
+          `transcriptSpans[${index}].endMs ${row.endMs} exceeds durationMs ${media.durationMs} of media ${media.mediaId} behind stream ${row.sourceStreamId}`,
+        )
+      }
     }
     const words = Array.isArray(row.words) ? row.words : []
     if (!Array.isArray(row.words)) {
@@ -598,7 +608,31 @@ export function validateMeetingArtifact(
     }
   })
 
-  validateTranscriptSpans({ rows: spans, streamIds, speakerIds, participantIds, errors })
+  const mediaDurationById = new Map<string, number>()
+  media.forEach((row) => {
+    if (!isObjectRecord(row) || !isNonEmptyString(row.id)) return
+    if (!mediaDurationById.has(row.id) && isNumber(row.durationMs) && row.durationMs > 0) {
+      mediaDurationById.set(row.id, row.durationMs)
+    }
+  })
+  const streamMedia = new Map<string, { mediaId: string; durationMs: number }>()
+  streams.forEach((row) => {
+    if (!isObjectRecord(row) || !isNonEmptyString(row.id)) return
+    if (streamMedia.has(row.id) || !isNonEmptyString(row.mediaRefId)) return
+    const durationMs = mediaDurationById.get(row.mediaRefId)
+    if (durationMs !== undefined) {
+      streamMedia.set(row.id, { mediaId: row.mediaRefId, durationMs })
+    }
+  })
+
+  validateTranscriptSpans({
+    rows: spans,
+    streamIds,
+    speakerIds,
+    participantIds,
+    streamMedia,
+    errors,
+  })
 
   for (const key of ["notes", "actionItems", "decisions"] as const) {
     const rows = Array.isArray(value[key]) ? value[key] : []
@@ -649,12 +683,12 @@ export effect function assertValidMeetingArtifact(value: unknown): void!InvalidM
 }
 
 module edge {
-  import { asLegacy, runDetachedSync } from "./edge.vibe"
+  import { toError, runDetachedSync } from "./edge.vibe"
   import { assertValidMeetingArtifact, type MeetingArtifact } from "./meeting-artifacts.vibe"
 
   /** @throws {Error} */
   export function assertValidMeetingArtifactOrThrow(value: unknown): asserts value is MeetingArtifact {
-    runDetachedSync(asLegacy(Error, assertValidMeetingArtifact(value)))
+    runDetachedSync(toError(Error, assertValidMeetingArtifact(value)))
   }
 }
 import { assertValidMeetingArtifactOrThrow } from edge
