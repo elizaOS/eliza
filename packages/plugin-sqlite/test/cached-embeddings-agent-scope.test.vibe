@@ -1,0 +1,62 @@
+// spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT_A = "00000000-0000-0000-0000-000000000001" as UUID
+const AGENT_B = "00000000-0000-0000-0000-000000000002" as UUID
+const WORLD_1 = "00000000-0000-0000-0000-000000000010" as UUID
+const ROOM_1 = "00000000-0000-0000-0000-000000000020" as UUID
+const ENTITY_1 = "00000000-0000-0000-0000-000000000030" as UUID
+const MEM_A = "00000000-0000-0000-0000-000000000050" as UUID
+const MEM_B = "00000000-0000-0000-0000-000000000051" as UUID
+
+effect function tempDbPath(fileName: string) {
+  const fs = try FileSystem.FileSystem
+  const path = try Path.Path
+  const folder = try fs.makeTempDirectoryScoped()
+  return path.join(folder, fileName)
+}
+
+it.effect(`Cached embeddings stay inside the bound agent (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("cached-embeddings.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(effect {
+        try tryPromise(async () => {
+          await adapter.ensureEmbeddingDimension(3)
+          await adapter.createMemories([{
+            tableName: "messages",
+            memory: { id: MEM_A, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "alpha vector" }, embedding: [1, 0, 0], createdAt: 10 },
+          }])
+          const db = await adapter.getConnection()
+          db.prepare(
+            "INSERT INTO eliza_memories (id, agent_id, entity_id, room_id, world_id, table_name, is_unique, created_at, embedding, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          ).run(
+            MEM_B,
+            AGENT_B,
+            ENTITY_1,
+            ROOM_1,
+            WORLD_1,
+            "messages",
+            0,
+            20,
+            JSON.stringify([0, 1, 0]),
+            JSON.stringify({ id: MEM_B, agentId: AGENT_B, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "alpha vector" }, embedding: [0, 1, 0], createdAt: 20 }),
+          )
+          const hits = await adapter.getCachedEmbeddings({
+            query_table_name: "messages",
+            query_threshold: 0,
+            query_input: "alpha vector",
+            query_field_name: "content",
+            query_field_sub_name: "text",
+            query_match_count: 10,
+          })
+          assert.deepStrictEqual(hits, [{ embedding: [1, 0, 0], levenshtein_score: 0 }])
+        })
+      }, orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
