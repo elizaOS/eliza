@@ -4,5 +4,8 @@ import { boundedDecisionCallTimeoutMs } from "../src/conversation/decision-route
 it("NaN decision timeout falls back to 450ms", () => {
   assert.strictEqual(boundedDecisionCallTimeoutMs(Number.NaN), 450)
   assert.strictEqual(boundedDecisionCallTimeoutMs(Number.POSITIVE_INFINITY), 450)
+  assert.strictEqual(boundedDecisionCallTimeoutMs(-1), 450)
+  assert.strictEqual(boundedDecisionCallTimeoutMs(2_147_483_648), 450)
+  assert.strictEqual(boundedDecisionCallTimeoutMs(1.5), 450)
   assert.strictEqual(boundedDecisionCallTimeoutMs(1_000), 1_000)
 })
