@@ -25,6 +25,7 @@ export error MissingFormIdentity { field: "owner" | "session" }
 export error MismatchedFormOwner { sessionId: string }
 export error FormStorageUnavailable { reason: string; cause?: unknown }
 export error FormCallbackInvalid { reason: string }
+export error FormDeadlineElapsed { reason: string }
 
 export interface FormReference {
   readonly ownerId: string
@@ -102,6 +103,10 @@ export effect function startFormSession(ref: FormReference, definition: {
   readonly deadline: number
 }) {
   const key = try sessionKey(ref)
+  const now = try Clock.currentTimeMillis
+  if (definition.deadline <= now) {
+    throw new FormDeadlineElapsed({ reason: "Form deadline must be after the current time." })
+  }
   provide stored(key) {
     return try (try Machine).receive({
       type: "startForm",
@@ -347,6 +352,9 @@ export class FormService extends Service {
       const visible = [...new Set(params.visible ?? initialVisibility?.visible ?? [])]
       const required = [...new Set(params.required ?? initialVisibility?.required ?? [])]
       const deadline = params.deadline ?? (now + (definition?.ttlMs ?? 3_600_000))
+      if (deadline <= now) {
+        throw new FormDeadlineElapsed({ reason: "Form deadline must be after the current time." })
+      }
       const machine = try this.machineFor(ref)
       const accepted = try machine.send({
         type: "startForm",

@@ -1,0 +1,39 @@
+// spec/form/index.md, "The participant can shelve and resume an unexpired form, cancel it, or let it expire"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { FormService, startFormSession } from "../src/index.vibe"
+
+it.effect(`Refuse to start a form whose deadline has already elapsed (spec/form/index.md, "The participant can shelve and resume an unexpired form, cancel it, or let it expire")`, effect () => {
+  const entries = new Map<string, unknown>()
+  const service = new FormService(undefined, {
+    getCache: async (key: string) => entries.get(key),
+    setCache: async (key: string, value: unknown) => { entries.set(key, value); return true },
+    now: sync(() => 1_000),
+  })
+  const ref = { ownerId: "person", sessionId: "s-elapsed" }
+  const atDeadline = try exit(service.startSessionEffect(ref, { formId: "intake", visible: ["name"], required: ["name"], deadline: 1_000 }))
+  const beforeDeadline = try exit(service.startSessionEffect(ref, { formId: "intake", visible: ["name"], required: ["name"], deadline: 999 }))
+  const listed = try service.listSessionsEffect("person")
+  const started = try service.startSessionEffect(ref, { formId: "intake", visible: ["name"], required: ["name"], deadline: 2_000 })
+  try Effect.try(() => {
+    assert.strictEqual(Exit.isFailure(atDeadline), true)
+    assert.strictEqual(Exit.isFailure(beforeDeadline), true)
+    assert.deepStrictEqual(listed, [])
+    assert.strictEqual(started.session.formPhase, "WorkingForm")
+    assert.strictEqual(started.session.expiresAt, 2_000)
+  })
+
+  provide KeyValueStore.layerMemory {
+    try TestClock.adjust("2 seconds")
+    const elapsed = try exit(startFormSession({ ownerId: "person", sessionId: "kv-elapsed" }, {
+      formId: "intake", fields: ["name"], required: ["name"], deadline: 1_000,
+    }))
+    const kvStarted = try startFormSession({ ownerId: "person", sessionId: "kv-elapsed" }, {
+      formId: "intake", fields: ["name"], required: ["name"], deadline: 5_000,
+    })
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(elapsed), true)
+      assert.strictEqual(kvStarted.formPhase, "WorkingForm")
+    })
+  }
+})
