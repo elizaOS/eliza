@@ -259,6 +259,7 @@ export function singleInputCloudEmbedding(
   const [only, ...extra] = data
   if (only === undefined || extra.length > 0 || only.embedding.length === 0) return undefined
   if (only.index !== undefined && only.index !== 0) return undefined
+  if (!only.embedding.every((component) => Number.isFinite(component))) return undefined
   return [...only.embedding]
 }
 
