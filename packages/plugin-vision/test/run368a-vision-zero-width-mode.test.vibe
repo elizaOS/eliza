@@ -6,7 +6,7 @@ describe("VISION_MODE zero-width mode", () => {
   it("reads the vision mode its zero-width characters hide", async () => {
     const runtime = new AgentRuntime({
       enableAutonomy: false, logLevel: "fatal",
-      settings: { VISION_MODE: "cam\u200bera", VISION_CAMERA_INPUT: "0" },
+      settings: { VISION_MODE: "cam\u200cera", VISION_CAMERA_INPUT: "0" },
     })
     runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
     const service = await VisionService.start(runtime, {
