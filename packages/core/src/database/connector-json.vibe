@@ -321,9 +321,7 @@ module bounded {
         if (!descriptor.enumerable) continue
         const keyHit = chargeText(key, state, options, "key")
         if (keyHit !== undefined) {
-          defineOwnValue(output, key, CONNECTOR_JSON_BOUNDED)
-          if (keyHit === BOUNDED_EXHAUSTED) break
-          continue
+          return keyHit
         }
         if (options.redactKey?.(key)) {
           defineOwnValue(output, key, "[REDACTED]")

@@ -1,0 +1,23 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  CONNECTOR_JSON_BOUNDED,
+  MAX_CONNECTOR_JSON_STRING_BYTES,
+  redactConnectorJsonAuditOrThrow,
+} from "../src/database/connector-json.vibe"
+
+describe("connector-json bounded oversized key redaction", () => {
+  it("does not copy keys exceeding MAX_CONNECTOR_JSON_STRING_BYTES into the audit output", () => {
+    const hugeKey = "a".repeat(MAX_CONNECTOR_JSON_STRING_BYTES + 1)
+
+    const rootOut = redactConnectorJsonAuditOrThrow({ [hugeKey]: 1 }, () => false)
+    expect(rootOut).toEqual({ bounded: CONNECTOR_JSON_BOUNDED })
+    expect(Object.keys(rootOut)).not.toContain(hugeKey)
+
+    const nestedOut = redactConnectorJsonAuditOrThrow(
+      { ok: "safe", nested: { [hugeKey]: 1 } },
+      () => false,
+    )
+    expect(nestedOut).toEqual({ ok: "safe", nested: CONNECTOR_JSON_BOUNDED })
+    expect(JSON.stringify(nestedOut).length).toBeLessThan(200)
+  })
+})
