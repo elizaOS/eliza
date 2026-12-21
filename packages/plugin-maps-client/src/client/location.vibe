@@ -154,8 +154,9 @@ export effect function nativeMapsLocation(bridge: LocationBridge, platform: Loca
         if (!active()) return try removeErrors
         current.removals.push(removeErrors)
         const watch = try bridge.watchPosition({ accuracy: "high", minInterval: 1000, minDistance: 0, maxAge: maxFixAgeMs })
-        if (finishWatch(active(), true) === "ClearLateWatch") try bridge.clearWatch(watch.watchId)
-        else current.watchId = watch.watchId
+        if (finishWatch(active(), true) === "ClearLateWatch") {
+          bridge.clearWatch(watch.watchId) catch effect () => sync(() => onError(new MapsFailure({ code: "unavailable", message: "Location cleanup could not be confirmed." })))
+        } else current.watchId = watch.watchId
       } catch effect (failure) => {
         if (!active()) return
         const refused = failure instanceof MapsFailure ? failure : new MapsFailure({ code: "unavailable", message: "Location could not start." })
