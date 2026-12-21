@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedFittedSizeBound } from "../src/documents/images.vibe"
+
+it("NaN fitted size bound falls back to the default", () => {
+  assert.strictEqual(boundedFittedSizeBound(Number.NaN), boundedFittedSizeBound(undefined))
+  assert.strictEqual(boundedFittedSizeBound(Number.POSITIVE_INFINITY), boundedFittedSizeBound(undefined))
+  assert.strictEqual(boundedFittedSizeBound(undefined) > 0, true)
+  assert.strictEqual(boundedFittedSizeBound(800), 800)
+})

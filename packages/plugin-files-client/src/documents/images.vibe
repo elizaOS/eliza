@@ -101,7 +101,12 @@ export effect function decodedImage(image: Blob) {
   return bitmap
 }
 
-export function fittedSize(width: number, height: number, bound: number = maxLongSide, minimum = 1) {
+export function boundedFittedSizeBound(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : maxLongSide
+}
+
+export function fittedSize(width: number, height: number, boundOption: number = maxLongSide, minimum = 1) {
+  const bound = boundedFittedSizeBound(boundOption)
   const long = longSide(width, height)
   const target = bound === maxLongSide ? scaledLongSide(width, height) : Math.min(long, bound)
   const scale = target / long
