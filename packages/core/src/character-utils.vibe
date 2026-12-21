@@ -64,13 +64,14 @@ export function addCharacterPlugin(
   pluginName: string,
 ): Character {
   const plugins = character.plugins ?? []
-  if (plugins.includes(pluginName)) {
+  const name = pluginName.trim()
+  if (name === "" || plugins.some((plugin) => plugin.trim() === name)) {
     return character
   }
 
   return {
     ...character,
-    plugins: [...plugins, pluginName],
+    plugins: [...plugins, name],
   }
 }
 
