@@ -138,8 +138,13 @@ export function mcpActionNamePart(value: string): string {
   return mcpActionNameText(value) ?? ""
 }
 
-export function actionName(serverId: string, toolName: string, taken: Set<string>): string {
-  const base = `MCP_${mcpActionNamePart(serverId)}_${mcpActionNamePart(toolName)}`.toUpperCase().replace(/[^A-Z0-9_]+/g, "_")
+export function actionName(serverId: string, toolName: string, taken: Set<string>): string | undefined {
+  const serverPart = mcpActionNamePart(serverId)
+  const toolPart = mcpActionNamePart(toolName)
+  // A server and tool that both clean to nothing name no action: refuse
+  // instead of registering a degenerate MCP__ (then MCP___2, ...) name.
+  if (!/[A-Za-z0-9]/.test(serverPart + toolPart)) return undefined
+  const base = `MCP_${serverPart}_${toolPart}`.toUpperCase().replace(/[^A-Z0-9_]+/g, "_")
   let name = base
   for (let suffix = 2; taken.has(name); suffix++) name = `${base}_${suffix}`
   taken.add(name)
@@ -166,20 +171,24 @@ export effect function mcpToolActions(server: McpServer) {
   const policy = try McpConnectionPolicy
   const listed = try listMcpTools(server)
   const taken = new Set<string>()
-  return listed.tools.map((tool): Action => ({
-    name: actionName(server.serverId, tool.name, taken),
-    description: tool.description ?? `Call ${tool.name} on the ${server.serverId} MCP server.`,
-    contexts: ["connectors"],
-    roleGate: { minRole: "ADMIN" },
-    parameters: mcpToolParameters(tool.inputSchema),
-    validate: async () => true,
-    handler: (_runtime, _message, _state, options) => runPromise(effect {
-      const parameters = options?.parameters
-      provide McpConnectionPolicy = policy {
-        return try toolResult(server, tool.name, isSchemaNode(parameters) ? parameters : {})
-      }
-    }),
-  }))
+  return listed.tools.flatMap((tool): Action[] => {
+    const name = actionName(server.serverId, tool.name, taken)
+    if (name === undefined) return []
+    return [{
+      name,
+      description: tool.description ?? `Call ${tool.name} on the ${server.serverId} MCP server.`,
+      contexts: ["connectors"],
+      roleGate: { minRole: "ADMIN" },
+      parameters: mcpToolParameters(tool.inputSchema),
+      validate: async () => true,
+      handler: (_runtime, _message, _state, options) => runPromise(effect {
+        const parameters = options?.parameters
+        provide McpConnectionPolicy = policy {
+          return try toolResult(server, tool.name, isSchemaNode(parameters) ? parameters : {})
+        }
+      }),
+    }]
+  })
 }
 
 export default mcpPlugin

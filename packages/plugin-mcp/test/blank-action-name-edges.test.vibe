@@ -36,6 +36,11 @@ it("name no MCP tool action by a server or tool with blank-rendering edges", () 
   assert.strictEqual(actionName("srv", "search", taken), "MCP_SRV_SEARCH")
   assert.strictEqual(actionName("\u200bsrv\u200b", "\u2800search", taken), "MCP_SRV_SEARCH_2")
   assert.strictEqual(actionName("\u200b", "search", new Set()), "MCP__SEARCH")
+  const blankTaken = new Set<string>()
+  assert.isUndefined(actionName("\u200b", "\u2800", blankTaken))
+  assert.isUndefined(actionName("\u2800", "\u200b", blankTaken))
+  assert.isUndefined(actionName("!!!", "???", blankTaken))
+  assert.strictEqual(blankTaken.size, 0)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
