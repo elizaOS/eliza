@@ -1,0 +1,40 @@
+export const DEFAULT_ALLOWED_STDIO_COMMANDS = ["node", "npx", "uvx", "python", "python3", "deno", "bun"] as const
+
+const BLOCKED_FLAGS_BY_COMMAND: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  (
+    [
+      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk"],
+      ["bun", "-e --eval -p --print -r --preload --inspect --inspect-brk"],
+      ["python", "-c --command"],
+      ["python3", "-c --command"],
+      ["npx", "-c --call --shell"],
+      ["uvx", "-c --call --shell"],
+      ["deno", "-A --allow-all"],
+    ] as const
+  ).map(([cmd, flagList]) => [cmd, new Set<string>(flagList.split(" "))] as const),
+)
+
+const BLOCKED_FIRST_POSITIONAL_BY_COMMAND: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["deno", new Set(["eval", "repl"])],
+])
+
+export function normalizeMcpCommand(command: string): string {
+  const trimmed = command.trim()
+  if (trimmed === "" || /[\0\r\n;|&$`<>]/.test(trimmed)) return ""
+  const baseName = trimmed.replace(/\\/g, "/").split("/").pop() ?? ""
+  return baseName.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase()
+}
+
+export function isAllowedStdioCommand(command: string, allowedCommands: readonly string[] = DEFAULT_ALLOWED_STDIO_COMMANDS): boolean {
+  const normalized = normalizeMcpCommand(command)
+  if (normalized === "") return false
+  return allowedCommands.some((allowed) => normalizeMcpCommand(allowed) === normalized)
+}
+
+export function readBlockedStdioFlags(command: string): ReadonlySet<string> | undefined {
+  return BLOCKED_FLAGS_BY_COMMAND.get(normalizeMcpCommand(command))
+}
+
+export function readBlockedStdioFirstPositional(command: string): ReadonlySet<string> | undefined {
+  return BLOCKED_FIRST_POSITIONAL_BY_COMMAND.get(normalizeMcpCommand(command))
+}
