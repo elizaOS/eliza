@@ -646,6 +646,10 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const inbox = try promise(() => adapter.listMessages(runtime, { channelIds: ["888-500"] }))
             const inboxZeroLimit = try promise(() => adapter.listMessages(runtime, { limit: 0 }))
             const inboxNaNLimit = try promise(() => adapter.listMessages(runtime, { limit: Number.NaN }))
+            const inboxNegativeLimit = try promise(() => adapter.listMessages(runtime, { limit: -1 }))
+            const inboxInfinityLimit = try promise(() =>
+              adapter.listMessages(runtime, { limit: Number.POSITIVE_INFINITY }),
+            )
             const draft = try promise(() =>
               adapter.createDraft({ to: [{ identifier: "888" }], body: "Hi from Eliza" }),
             )
@@ -687,6 +691,8 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(inbox.length, 1)
               assert.strictEqual(inboxZeroLimit.length, 0)
               assert.strictEqual(inboxNaNLimit.length, 0)
+              assert.strictEqual(inboxNegativeLimit.length, 0)
+              assert.strictEqual(inboxInfinityLimit.length, inbox.length)
               assert.strictEqual(sentDraft.externalId, "dm-sent-1")
               assert.strictEqual(metrics.umbrellaPrivate, true)
               assert.strictEqual(metrics.publicActionCount, 7)
@@ -935,6 +941,12 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const recentTargetsNaNLimit = try promise(() =>
               service.listRecentConnectorTargets(undefined, Number.NaN),
             )
+            const recentTargetsNegativeLimit = try promise(() =>
+              service.listRecentConnectorTargets(undefined, -1),
+            )
+            const recentTargetsInfinityLimit = try promise(() =>
+              service.listRecentConnectorTargets(undefined, Number.POSITIVE_INFINITY),
+            )
             const userCtx = try promise(() => service.getConnectorUserContext("alice"))
 
             const boundedPost = try promise(() =>
@@ -1033,6 +1045,8 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(recentTargets.length, 1)
               assert.strictEqual(recentTargetsZeroLimit.length, 0)
               assert.strictEqual(recentTargetsNaNLimit.length, 0)
+              assert.strictEqual(recentTargetsNegativeLimit.length, 0)
+              assert.strictEqual(recentTargetsInfinityLimit.length, recentTargets.length)
               assert.strictEqual(userCtx?.profile.username, "alice")
               assert.strictEqual(userCtx?.recentTweets.length, 1)
               assert.strictEqual(boundedPost?.success, true)

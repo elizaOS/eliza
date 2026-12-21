@@ -1132,7 +1132,7 @@ export class XService extends Service {
     accountId?: string,
     limit = 20,
   ): Promise<readonly { readonly id: string; readonly channelId: string; readonly isGroup: boolean }[]> {
-    if (!Number.isFinite(limit) || limit <= 0) return []
+    if (Number.isNaN(limit) || limit <= 0) return []
     const memories = await this.fetchDirectMessagesForAccount(accountId, { limit })
     const seen = new Set<string>()
     const targets: Array<{ readonly id: string; readonly channelId: string; readonly isGroup: boolean }> = []
@@ -1251,7 +1251,7 @@ export class XDmAdapter {
 
   async listMessages(runtime: IAgentRuntime, opts: XListMessagesOptions = {}): Promise<XMessageRef[]> {
     const service = serviceOf(runtime, xServiceKey)
-    if (!service || (opts.limit !== undefined && (!Number.isFinite(opts.limit) || opts.limit <= 0))) return []
+    if (!service || (opts.limit !== undefined && (Number.isNaN(opts.limit) || opts.limit <= 0))) return []
     const channels = opts.channelIds?.length ? new Set(opts.channelIds) : null
     const accountIds: Array<string | undefined> = opts.worldIds?.length
       ? [...new Set(opts.worldIds)]
