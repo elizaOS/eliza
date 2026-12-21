@@ -389,5 +389,5 @@ export effect function driveResumablePut(accessToken: string, sessionUri: string
 }
 
 export function boundedDriveMaxBytes(maxBytes: number | undefined): number {
-  return typeof maxBytes === "number" && Number.isFinite(maxBytes) ? maxBytes : defaultJsonMaxBytes
+  return typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes >= 0 && maxBytes <= 64 * 1024 * 1024 ? maxBytes : defaultJsonMaxBytes
 }
