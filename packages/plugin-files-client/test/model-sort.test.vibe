@@ -1,0 +1,19 @@
+// spec/files/screen/index.md, "Folders come before files in every sort: by name in the phone's order of names, by date the newest first, by size the largest first; choosing the sort again turns the order within the folders and within the files"
+import { assert, it } from "@effect/vitest"
+import { sortEntries, type StorageEntry } from "../src/storage/model.vibe"
+
+const entry = (name: string, directory: boolean, modified: number, size: number): StorageEntry =>
+  ({ path: name, name, directory, mimeType: "", size, modified })
+
+it("folders sort by date and size within the folder group, still before files", () => {
+  const entries = [
+    entry("alpha", true, 100, 10),
+    entry("zeta", true, 999, 999),
+    entry("a.txt", false, 500, 5),
+    entry("z.txt", false, 1, 500),
+  ]
+  assert.deepStrictEqual(sortEntries(entries, "date").map((row) => row.name), ["zeta", "alpha", "a.txt", "z.txt"])
+  assert.deepStrictEqual(sortEntries(entries, "size").map((row) => row.name), ["zeta", "alpha", "z.txt", "a.txt"])
+  assert.deepStrictEqual(sortEntries(entries, "name").map((row) => row.name), ["alpha", "zeta", "a.txt", "z.txt"])
+  assert.deepStrictEqual(sortEntries(entries, "date", true).map((row) => row.name), ["alpha", "zeta", "z.txt", "a.txt"])
+})
