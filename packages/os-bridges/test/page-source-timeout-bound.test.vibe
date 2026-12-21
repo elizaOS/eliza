@@ -10,4 +10,6 @@ it("boundedPageSourceTimeoutMs reads a NaN timeout as the default instead of ref
   assert.strictEqual(boundedPageSourceTimeoutMs(-1), 5_000)
   assert.strictEqual(boundedPageSourceTimeoutMs(4_294_967_296), 5_000)
   assert.strictEqual(boundedPageSourceTimeoutMs(0), 0)
+  assert.strictEqual(boundedPageSourceTimeoutMs(1.5), 5_000)
+  assert.strictEqual(boundedPageSourceTimeoutMs(2_000), 2_000)
 })
