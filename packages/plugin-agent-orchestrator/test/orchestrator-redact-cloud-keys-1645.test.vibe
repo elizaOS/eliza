@@ -1,0 +1,12 @@
+// spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly"
+import { assert, it } from "@effect/vitest"
+import { redactCodingMemoryText } from "../src/verification.vibe"
+
+it('redacts cloud and chat keys from coding memory lessons (spec/agentOrchestrator/verification.md, "Story: Verify subagent deliverables against concrete evidence and route fast evaluations cleanly")', () => {
+  const lesson = "aws AKIAIOSFODNN7EXAMPLE slack xoxb-123456789012-abcdefghijkl google AIzaSyA1234567890abcdefghijklmnopqrstuv kept"
+  const redacted = redactCodingMemoryText(lesson)
+  assert.strictEqual(redacted.includes("AKIAIOSFODNN7EXAMPLE"), false)
+  assert.strictEqual(redacted.includes("xoxb-"), false)
+  assert.strictEqual(redacted.includes("AIza"), false)
+  assert.strictEqual(redacted.endsWith(" kept"), true)
+})
