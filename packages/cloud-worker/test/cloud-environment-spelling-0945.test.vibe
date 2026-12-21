@@ -1,0 +1,19 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"; spec/cloud/deployment.md, "A Worker serves only after the server's own start checks pass and its bindings agree with its profile"
+import { assert, it } from "@effect/vitest"
+import { boundRegistrations } from "../src/native-registry.vibe"
+
+it("the served environment counts however it is spelled", () => {
+  const registry = JSON.stringify([{
+    clientId: "client-a", environment: "production", displayName: "Client A",
+    androidPackage: "ai.eliza.app", certFingerprints: [],
+    signInReturn: "https://example.com/sign-in", billingReturn: "https://example.com/billing",
+    enabled: true,
+  }])
+  const env = (CLOUD_ENVIRONMENT: string) => ({
+    CLOUD_ENVIRONMENT, NATIVE_CLIENT_REGISTRY: registry,
+    PUBLIC_API_ORIGIN: "https://api.example.com", WEB_ORIGIN: "https://example.com",
+  }) as never
+  assert.strictEqual(boundRegistrations(env(" Production "))?.length, 1)
+  assert.strictEqual(boundRegistrations(env("production"))?.length, 1)
+  assert.strictEqual(boundRegistrations(env("staging")), null)
+})
