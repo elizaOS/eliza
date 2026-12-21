@@ -1,6 +1,7 @@
 // spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
 import { isBlockedSpawnEnvKey, isLoopbackHost, isPrivateIpAddress, normalizeHostLike } from "@elizaos/core"
 import { connectionAllowed, type McpServer } from "../gen/mcp.effect.vibe"
+import { readMcpIdentifierWord } from "./identifier-words.vibe"
 
 module node {
   /** @throws {never} */
@@ -163,6 +164,11 @@ export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { re
 }
 
 export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): McpConnectionPolicy.Shape {
+  const configured = new Map<string, McpServerConfig>()
+  for (const [rawServerId, config] of Object.entries(options.servers)) {
+    const serverId = readMcpIdentifierWord(rawServerId)
+    if (serverId !== undefined && !configured.has(serverId)) configured.set(serverId, config)
+  }
   const allowedCommands = options.allowedCommands ?? DEFAULT_ALLOWED_STDIO_COMMANDS
   const approvedFetch = options.approvedFetch ?? defaultHttpFetch()
   const allowLocalHttp = options.allowLocalHttp === true
@@ -171,7 +177,8 @@ export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): 
       if (!connectionAllowed(server, true)) {
         throw new McpRefused({ serverId: server.serverId, reason: "server is disabled or invalid" })
       }
-      const config = Object.hasOwn(options.servers, server.serverId) ? options.servers[server.serverId] : undefined
+      const serverId = readMcpIdentifierWord(server.serverId)
+      const config = serverId === undefined ? undefined : configured.get(serverId)
       if (config === undefined || config.enabled === false) {
         throw new McpRefused({ serverId: server.serverId, reason: "server is not configured or enabled" })
       }

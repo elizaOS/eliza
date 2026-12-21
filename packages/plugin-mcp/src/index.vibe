@@ -2,6 +2,7 @@
 import type { Action, ActionResult } from "@elizaos/core"
 import type { McpServer } from "../gen/mcp.effect.vibe"
 import { callMcpTool, createMcpInvocationSession, listMcpTools, type McpInvocationSession } from "./client.vibe"
+import { readMcpIdentifierWord } from "./identifier-words.vibe"
 import {
   createMcpConnectionPolicy,
   DEFAULT_ALLOWED_STDIO_COMMANDS,
@@ -95,23 +96,27 @@ effect function toolResult(server: McpServer, toolName: string, parameters: Read
 }
 
 export effect function mcpToolActions(server: McpServer) {
+  const serverId = readMcpIdentifierWord(server.serverId)
+  if (serverId === undefined) return []
   const policy = try McpConnectionPolicy
   const listed = try listMcpTools(server)
   const taken = new Set<string>()
-  return listed.tools.map((tool): Action => ({
-    name: actionName(server.serverId, tool.name, taken),
-    description: tool.description ?? `Call ${tool.name} on the ${server.serverId} MCP server.`,
-    contexts: ["connectors"],
-    roleGate: { minRole: "ADMIN" },
-    parameters: mcpToolParameters(tool.inputSchema),
-    validate: async () => true,
-    handler: (_runtime, _message, _state, options) => runPromise(effect {
-      const parameters = options?.parameters
-      provide McpConnectionPolicy = policy {
-        return try toolResult(server, tool.name, isSchemaNode(parameters) ? parameters : {})
-      }
-    }),
-  }))
+  return listed.tools
+    .filter((tool) => readMcpIdentifierWord(tool.name) === tool.name)
+    .map((tool): Action => ({
+      name: actionName(serverId, tool.name, taken),
+      description: tool.description ?? `Call ${tool.name} on the ${serverId} MCP server.`,
+      contexts: ["connectors"],
+      roleGate: { minRole: "ADMIN" },
+      parameters: mcpToolParameters(tool.inputSchema),
+      validate: async () => true,
+      handler: (_runtime, _message, _state, options) => runPromise(effect {
+        const parameters = options?.parameters
+        provide McpConnectionPolicy = policy {
+          return try toolResult(server, tool.name, isSchemaNode(parameters) ? parameters : {})
+        }
+      }),
+    }))
 }
 
 export default mcpPlugin

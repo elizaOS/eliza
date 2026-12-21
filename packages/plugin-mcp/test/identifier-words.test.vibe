@@ -1,0 +1,74 @@
+// spec/mcp/index.md, "Story: Call an explicitly enabled server with valid tool arguments"; spec/mcp/index.md, "Configured MCP servers and discovered tools are exposed through the MCP service and provider"
+import { describe, expect, it } from "@effect/vitest"
+import { readMcpIdentifierWord } from "../src/identifier-words.vibe"
+import { McpRefused } from "../src/policy.vibe"
+import { McpService, parseMcpServersSetting } from "../src/service.vibe"
+
+describe("MCP server and tool identifier words", () => {
+  it("reads shipped identifiers exactly, case preserved, edge padding folded", () => {
+    for (const value of ["peer", "localStdio", "math", "read_file", "push_files", "safeHttps", "FileSystem"]) {
+      expect(readMcpIdentifierWord(value)).toBe(value)
+    }
+    expect(readMcpIdentifierWord("  filesystem  ")).toBe("filesystem")
+    expect(readMcpIdentifierWord("\tread_file\t")).toBe("read_file")
+  })
+
+  it("refuses respelled identifiers instead of aliasing a clean server or tool", () => {
+    for (const value of ["filesystem\u200b", "read\ufeff_file", "file\u00a0system", "read\u202efile", "pee\u0085r", "pee\u0001r", "read\nfile", "", "   ", "\u00a0", "\u200b"]) {
+      expect(readMcpIdentifierWord(value), JSON.stringify(value)).toBeUndefined()
+    }
+    expect(readMcpIdentifierWord(42)).toBeUndefined()
+    expect(readMcpIdentifierWord(null)).toBeUndefined()
+    expect(readMcpIdentifierWord(undefined)).toBeUndefined()
+  })
+
+  it("reads configured server ids through the shared reader, first folded id wins", () => {
+    const parsed = parseMcpServersSetting(JSON.stringify({
+      servers: {
+        " filesystem ": { type: "stdio", command: "node", args: ["server.js"] },
+        filesystem: { type: "stdio", command: "python3", args: ["server.py"] },
+        "filesystem\u200b": { type: "stdio", command: "node", args: ["lookalike.js"] },
+        "   ": { type: "stdio", command: "node", args: ["blank.js"] },
+        peer: { type: "http", url: "https://mcp.example.com/v1" },
+      },
+    }))
+    expect(Object.keys(parsed).sort()).toEqual(["filesystem", "peer"])
+    expect(parsed.filesystem).toMatchObject({ transport: "StdioTransport", command: "node" })
+    expect(parsed.peer).toMatchObject({ transport: "HttpTransport" })
+  })
+
+  it("exposes only clean server ids and resolves padded lookups to them", async () => {
+    const service = McpService.create({
+      servers: {
+        " filesystem ": { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: false },
+        "filesystem\u200b": { transport: "StdioTransport", command: "node", args: ["lookalike.js"], enabled: false },
+      },
+    })
+    expect(service.getServers().map((entry) => entry.server.serverId)).toEqual(["filesystem"])
+    const connected = await service.connect(" filesystem ")
+    expect(connected?.server.serverId).toBe("filesystem")
+    expect(connected?.status).toBe("disconnected")
+    expect(await service.connect("filesystem\u200b")).toBeUndefined()
+    expect(service.getTools(" filesystem ")).toEqual([])
+    expect(service.getTools("filesystem\u200b")).toEqual([])
+  })
+
+  it("refuses respelled server and tool names instead of invoking a lookalike", async () => {
+    const service = McpService.create({
+      servers: {
+        filesystem: { transport: "StdioTransport", command: "node", args: ["server.js"] },
+      },
+    })
+    const refusedReason = async (serverId: string, toolName: string): Promise<string> => {
+      try {
+        await service.callTool(serverId, toolName, [{}])
+      } catch (error) {
+        return error instanceof McpRefused ? error.reason : "unexpected"
+      }
+      return "not refused"
+    }
+    expect(await refusedReason("filesystem\u200b", "read_file")).toBe("server is not configured")
+    expect(await refusedReason("filesystem", "read\u200b_file")).toBe("unknown or ambiguous tool")
+    expect(await refusedReason("filesystem", "   ")).toBe("unknown or ambiguous tool")
+  })
+})
