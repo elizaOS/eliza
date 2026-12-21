@@ -4,5 +4,10 @@ import { awarenessLineWritten } from "../src/awareness.vibe"
 it("No awareness line renders as nothing", () => {
   assert.isFalse(awarenessLineWritten("\u200b"))
   assert.isFalse(awarenessLineWritten("  "))
+  assert.isFalse(awarenessLineWritten("\u2060"))
+  assert.isFalse(awarenessLineWritten("\u2800"))
+  assert.isFalse(awarenessLineWritten("\u0301"))
+  assert.isFalse(awarenessLineWritten("\ufe0f"))
   assert.isTrue(awarenessLineWritten("awake"))
+  assert.isTrue(awarenessLineWritten("e\u0301"))
 })
