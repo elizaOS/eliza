@@ -32,7 +32,7 @@ export function manifestComponents(xmltree) {
   const elements = [];
   for (let index = 0; index < lines.length; index++) {
     const match =
-      /^(\s*)E: (activity|activity-alias|service|intent-filter|action|category) /.exec(
+      /^(\s*)E: (activity|activity-alias|service|intent-filter|action|category|data) /.exec(
         lines[index],
       );
     if (!match) continue;
@@ -70,9 +70,10 @@ export function manifestComponents(xmltree) {
       filter = null;
     } else if (current && element.depth > current.depth) {
       if (element.tag === "intent-filter") {
-        filter = { actions: [], categories: [] };
+        filter = { actions: [], categories: [], hasData: false };
         current.filters.push(filter);
-      } else if (filter && element.tag === "action")
+      } else if (filter && element.tag === "data") filter.hasData = true;
+      else if (filter && element.tag === "action")
         filter.actions.push(element.attrs.name);
       else if (filter && element.tag === "category")
         filter.categories.push(element.attrs.name);
@@ -93,9 +94,12 @@ export function provisioningComponents(
 ) {
   const components = manifestComponents(xmltree);
   const qualify = (name) => (name?.startsWith(".") ? packageName + name : name);
+  // The HOME, ASSIST and autofill intents carry no data, so a filter that
+  // declares a <data> specification can never match them.
   const has = (row, action, categories = []) =>
     row.filters.some(
       (f) =>
+        !f.hasData &&
         f.actions.includes(action) &&
         categories.every((c) => f.categories.includes(c)),
     );
