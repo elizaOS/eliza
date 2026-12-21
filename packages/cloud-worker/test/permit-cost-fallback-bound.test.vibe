@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPermitCost } from "../src/services/public-inference-capacity.vibe"
+
+it("NaN permit cost upper bound falls back to the known cost", () => {
+  assert.strictEqual(boundedPermitCost(Number.NaN, 100, 80), 80)
+  assert.strictEqual(boundedPermitCost(undefined, 100, 80), 80)
+  assert.strictEqual(boundedPermitCost(120, 100, 80), 80)
+  assert.strictEqual(boundedPermitCost(50, 100, 80), 50)
+  assert.strictEqual(boundedPermitCost(90, 100, 80), 80)
+})

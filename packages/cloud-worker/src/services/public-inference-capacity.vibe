@@ -65,7 +65,7 @@ export effect function reconcilePublicPermit(tx: Tx, id: string, captured: numbe
   const maximum = toInt(prior.maximum)
   const known = toInt(prior.cost_upper)
   const paid = toInt(prior.captured) + captured
-  const cost = upper === undefined || upper > maximum ? known : Math.min(upper, known)
+  const cost = boundedPermitCost(upper, maximum, known)
   const released = maximum - Math.max(0, cost - paid)
   const delta = released - toInt(prior.released)
   if (delta > 0) try tx.query("UPDATE public_inference_capacity SET reserved=reserved-$1 WHERE period_end=$2 AND scope=ANY($3::text[])", [delta, prior.period_end, prior.scopes])
@@ -315,4 +315,8 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
       }))
     } }
   } }
+}
+
+export function boundedPermitCost(upper: number | undefined, maximum: number, known: number): number {
+  return typeof upper === "number" && Number.isFinite(upper) && upper <= maximum ? Math.min(upper, known) : known
 }
