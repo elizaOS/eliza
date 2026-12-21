@@ -1,0 +1,28 @@
+// spec/nativeActionJournal/index.md, "Story: Resume an approved operation after the device restarts"; spec/nativeActionJournal/index.md, "Only a reservation starts applying and a terminal receipt cannot change"
+import type { ActionJournalStatus } from "@elizaos/os-bridges"
+
+export const JOURNAL_TERMINAL_WORDS = ["JournalSucceeded", "JournalFailed", "JournalUnknown", "JournalCancelled"] as const
+
+export type JournalTerminalWord = (typeof JOURNAL_TERMINAL_WORDS)[number]
+
+export function readJournalTerminalWord(value: unknown, allowed: readonly string[] = JOURNAL_TERMINAL_WORDS): string | undefined {
+  return typeof value === "string" && allowed.includes(value) ? value : undefined
+}
+
+export function journalTerminalWord(value: unknown): JournalTerminalWord | undefined {
+  const word = readJournalTerminalWord(value)
+  if (word === "JournalSucceeded") return "JournalSucceeded"
+  if (word === "JournalFailed") return "JournalFailed"
+  if (word === "JournalUnknown") return "JournalUnknown"
+  if (word === "JournalCancelled") return "JournalCancelled"
+  return undefined
+}
+
+export function journalTerminalBridgeStatus(value: unknown): ActionJournalStatus | undefined {
+  const word = journalTerminalWord(value)
+  if (word === "JournalSucceeded") return "succeeded"
+  if (word === "JournalFailed") return "failed"
+  if (word === "JournalUnknown") return "unknown"
+  if (word === "JournalCancelled") return "cancelled"
+  return undefined
+}
