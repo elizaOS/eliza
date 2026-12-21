@@ -65,11 +65,16 @@ export type ReplyOutcome =
 
 export schema RefusedRequest { readonly name: "RuntimeRequestError"; readonly status: Schema.Int; readonly message: string; readonly code?: string }
 
-type Read = ReplyOutcome | { readonly kind: "Refused"; readonly refusal: unknown }
+type Read = ReplyOutcome | { readonly kind: "Refused"; readonly refusal: unknown } | { readonly kind: "ClientFailed"; readonly error: Error }
 
 error StreamBroken { cause: unknown }
 
 const isRefusal = Schema.is(RefusedRequest)
+// Runtime-client failures that end a request before any reply can be accepted
+// (spec/agent/client/runtimeClient.md, Failure). A stream broken by one of
+// these is not a dropped stream: it must reach the caller with its identity
+// intact so the turn ends as that failure instead of being resent as a drop.
+const clientFailures: ReadonlySet<string> = new Set(["AccountChanged", "NoRoute", "RefreshFailed", "StartupFailed"])
 const decodeFrame = Schema.decodeUnknownOption(Schema.fromJsonString(ReplyFrame), { onExcessProperty: "error" })
 const knownTypes: ReadonlySet<string> = new Set(["token", "acknowledgment", "status", "tool", "steps", "reply_ready", "done", "error"])
 const typeOf = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ type: Schema.String })))
@@ -147,6 +152,9 @@ effect function read(bytes: AsyncIterable<Uint8Array>, hooks: ReplyStreamHooks):
   }
   const broken = consume catch (error) => error.cause
   if (ending === undefined && refused === undefined && isRefusal(broken)) return { kind: "Refused", refusal: broken }
+  if (ending === undefined && refused === undefined && broken instanceof Error && clientFailures.has(broken.message)) {
+    return { kind: "ClientFailed", error: broken }
+  }
   return refused ?? ending ?? { kind: "Dropped" }
 }
 
@@ -155,5 +163,6 @@ export async function readReplyStream(bytes: AsyncIterable<Uint8Array>, hooks: R
     throw signal?.aborted === true ? signal.reason : error
   })
   if (outcome.kind === "Refused") throw outcome.refusal
+  if (outcome.kind === "ClientFailed") throw outcome.error
   return outcome
 }
