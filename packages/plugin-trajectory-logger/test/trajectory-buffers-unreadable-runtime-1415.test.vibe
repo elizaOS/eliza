@@ -1,0 +1,12 @@
+// spec/trajectoryLogger/index.md, "Captured trajectories flow through bounded active and completed buffers"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it("a runtime that cannot answer sizes the trajectory buffers by their defaults", async () => {
+  const unreadable = await TrajectoryLoggerService.start({ getSetting: () => { throw new Error("down") } } as never)
+  assert.strictEqual(unreadable.getBufferState().maxActive, 16)
+  assert.strictEqual(unreadable.getBufferState().maxCompleted, 64)
+  const unconfigured = await TrajectoryLoggerService.start({ getSetting: () => null } as never)
+  assert.strictEqual(unconfigured.getBufferState().maxActive, 16)
+  assert.strictEqual(unconfigured.getBufferState().maxCompleted, 64)
+})
