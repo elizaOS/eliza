@@ -20,7 +20,7 @@ import {
   type SlackChannelRecord,
   type SlackConnection,
 } from "../src/index.vibe"
-import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
+import { isAllowedSlackUploadUrl, slackForm } from "../src/user/web.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
@@ -68,6 +68,21 @@ module node {
     const address = server.address()
     const port = typeof address === "object" && address !== null ? address.port : 0
     return { apiUrl: `http://127.0.0.1:${port}/api/`, kept, close: () => { server.close() } }
+  }
+
+  export async function slackAnswerApi(status: number, payload: unknown): Promise<{ readonly apiUrl: string; close(): void }> {
+    const server = createServer((request, response) => {
+      request.resume()
+      request.on("end", () => {
+        response.writeHead(status, { "content-type": "application/json" })
+        response.end(JSON.stringify(payload))
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    const address = server.address()
+    const port = typeof address === "object" && address !== null ? address.port : 0
+    return { apiUrl: `http://127.0.0.1:${port}/api/`, close: () => { server.close() } }
   }
 
   export const noteBytes = Buffer.from("local note")
@@ -136,7 +151,7 @@ module node {
     return runtime
   }
 }
-import { makeMockFileFetch, noteBytes, outcome, slackApi, slackRuntime, slackToken, type FirstAnswer } from node
+import { makeMockFileFetch, noteBytes, outcome, slackAnswerApi, slackApi, slackRuntime, slackToken, type FirstAnswer } from node
 
 const typed = "R&D: is a < b && c > d? (&lt; stays)"
 const wire = "R&amp;D: is a &lt; b &amp;&amp; c &gt; d? (&amp;lt; stays)"
@@ -236,6 +251,17 @@ describe("Know how much of a Slack send reached the provider (spec/slack/index.m
     const post = await outcome(() => writer(api.apiUrl, { ...slackWriteRetries, minTimeout: 0, maxTimeout: 0 }).chat.postMessage({ channel: "C1", text: "agent reply" }))
     api.close()
     assert.deepStrictEqual({ post, kept: api.kept }, { post: "accepted", kept: ["agent reply"] })
+  }, 20_000)
+
+  it("A Slack answer is taken only when its HTTP status and ok flag agree (spec/slack/index.md, \"A Slack post is sent again only after a rate limit, never after a lost answer\")", async () => {
+    const forbidden = await slackAnswerApi(403, { ok: true, channel: "C1", ts: "1.000001" })
+    const contradicted = await slackAnswerApi(200, { ok: true, error: "channel_not_found" })
+    const web = (apiUrl: string) => ({ api: apiUrl, authorize: apiUrl, http: FetchHttpClient.layer })
+    const refusedCode = async (apiUrl: string) => (await Effect.runPromise(Effect.flip(slackForm(web(apiUrl), `${apiUrl}chat.postMessage`, { channel: "C1", text: "hi" })))).code
+    const codes = [await refusedCode(forbidden.apiUrl), await refusedCode(contradicted.apiUrl)]
+    forbidden.close()
+    contradicted.close()
+    assert.deepStrictEqual(codes, ["status 403", "channel_not_found"])
   }, 20_000)
 })
 
