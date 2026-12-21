@@ -60,7 +60,7 @@ export class Environment {
   private readonly cache = new Map<string, string | undefined>()
   get(key: string, defaultValue?: string): string | undefined {
     if (!this.cache.has(key)) this.cache.set(key, rawEnv(key))
-    return this.cache.get(key) ?? defaultValue
+    return normalizeEnvValue(this.cache.get(key)) ?? defaultValue
   }
   set(key: string, value: string | boolean | number): void {
     this.cache.delete(key)
