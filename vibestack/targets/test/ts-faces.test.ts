@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 import { ADAPTER, effectAdapterTs, everyKindsTs } from "../../gen/effect-ts.ts";
 import { effectAdapter, effectAdapterVibe } from "../../gen/vibe.ts";
 import { plainStoreTs } from "../../gen/store-ts.ts";
+import { typeWalks } from "../../gen/types.ts";
 import { reactHook } from "../../gen/react.ts";
 import type { Held } from "../../kinds.ts";
 import { generateTests } from "../../testing/generate.ts";
@@ -241,6 +242,14 @@ describe("Wave 1C TypeScript & VibeLang faces", () => {
     writeTsConfig(dir, ["gen/_machine.ts", "gen/_conformance.ts"]);
     const tsc = await execAsync(TSC_BIN, ["--noEmit", "-p", path.join(dir, "tsconfig.json")]);
     expect(tsc.status, `${tsc.stdout}\n${tsc.stderr}`).toBe(0);
+  });
+
+  it.concurrent("bounds the Schema of a wide alias by the kind it aliases, as parseState does", () => {
+    const amount = { name: "Amount", module: "ledger", type: { kind: "const", name: "U256" } };
+    const types = typeWalks([{ name: "U256", module: "num", base: "U256", type: { kind: "int" } }, amount], "ledger");
+    expect(types.declaration(amount, true)).toContain('"ledger.Amount:num.U256"');
+    const adapter = effectAdapterTs("ledger", "spec/ledger.md", LEDGER_TS.replace('"num.U256"', '"ledger.Amount:num.U256"'), "pkg-ts");
+    expect(adapter).toContain("isBetweenBigInt({ minimum: 0n, maximum: 115792089237316195423570985008687907853269984665640564039457584007913129639935n })");
   });
 
   it.concurrent("reserves StandardSchemas and StandardJsonSchemas in ADAPTER", () => {
