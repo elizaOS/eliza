@@ -1,0 +1,33 @@
+// spec/form/index.md, "Only a complete, current form can be submitted, and its result is frozen"
+import { assert, it } from "@effect/vitest"
+import { FormService } from "../src/index.vibe"
+
+it.effect('a returned session cannot forge a stored answer by mutation (spec/form/index.md, "Only a complete, current form can be submitted, and its result is frozen")', () => effect {
+  const entries = new Map<string, unknown>()
+  const formService = new FormService(undefined, {
+    getCache: async <T,>(key: string) => entries.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => { entries.set(key, value); return true },
+    now: sync(() => 1_000),
+  })
+  try formService.registerDefinitionEffect({
+    formId: "intake",
+    ttlMs: 10_000,
+    controls: [{ name: "q1", required: true }],
+  })
+  const ref = { ownerId: "owner-1", sessionId: "s-1" }
+  const started = try formService.startSessionEffect(ref, { formId: "intake" })
+  try Effect.try(() => {
+    const forged = started.session.answers as { question: string; answerText: string; certainty: string }[]
+    forged.push({ question: "q1", answerText: "Forged", certainty: "ConfirmedAnswer" })
+  })
+  const reread = try formService.readSessionEffect(ref)
+  try Effect.try(() => assert.strictEqual(reread.answers.length, 0))
+  const premature = try exit(formService.submitSessionEffect(ref))
+  try Effect.try(() => assert.strictEqual(Exit.isFailure(premature), true))
+  try formService.recordAnswerEffect(ref, { question: "q1", answerText: "Real", confirmed: true })
+  const submitted = try formService.submitSessionEffect(ref)
+  try Effect.try(() => {
+    assert.strictEqual(submitted.session.formPhase, "SubmittedForm")
+    assert.deepStrictEqual(submitted.session.answers.map((a) => a.answerText), ["Real"])
+  })
+})
