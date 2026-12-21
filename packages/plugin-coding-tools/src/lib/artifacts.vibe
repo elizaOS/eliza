@@ -166,7 +166,7 @@ export function resolveFileReadReference(input: {
   if (!/^file:[a-f0-9]{64}$/.test(input.token)) return undefined
   const entry = outputScope(input.runtime).refs.get(input.token)
   if (!entry || entry.conversationId !== input.conversationId) return undefined
-  return entry
+  return { ...entry }
 }
 
 export function invalidateFileReadReferences(conversationId: string, filePath?: string, runtime?: object): void {
@@ -214,6 +214,10 @@ export interface ShellOutputArtifactPage {
 }
 
 const DEFAULT_ARTIFACT_TTL_MS = 30 * 60 * 1000
+
+function boundedArtifactTtlMs(ttlMs: number | undefined): number {
+  return Math.max(60_000, ttlMs !== undefined && Number.isFinite(ttlMs) ? ttlMs : DEFAULT_ARTIFACT_TTL_MS)
+}
 const ARTIFACT_PAGE_DEFAULT_CHARS = 12_000
 const ARTIFACT_PAGE_MAX_CHARS = 20_000
 const ARTIFACT_INDEX_STRIDE = 4096
@@ -232,7 +236,13 @@ export async function persistShellOutputArtifact(options: {
   readonly ttlMs?: number
   readonly now?: number
 }): Promise<ShellOutputArtifact> {
-  const artifactRegistry = outputScope(options.runtime).artifacts
+  const runtime = options.runtime
+  const conversationId = options.conversationId
+  const stdout = options.stdout
+  const stderr = options.stderr
+  const kind = options.kind
+  const ttlMs = options.ttlMs
+  const artifactRegistry = outputScope(runtime).artifacts
   const now = options.now ?? Date.now()
   for (const [handle, item] of artifactRegistry) {
     if (item.expiresAt <= now) {
@@ -240,33 +250,33 @@ export async function persistShellOutputArtifact(options: {
       await removeArtifactDir(item.directory)
     }
   }
-  const handle = `${options.kind ?? "shell"}_${newUuid().replace(/-/g, "").slice(0, 20)}`
+  const handle = `${kind ?? "shell"}_${newUuid().replace(/-/g, "").slice(0, 20)}`
   const directory = `${artifactBaseDir()}/${handle}`
   const [stdoutPath, stderrPath] = await Promise.allSettled([
-    writeArtifactFile(directory, "stdout.txt", options.stdout),
-    writeArtifactFile(directory, "stderr.txt", options.stderr),
+    writeArtifactFile(directory, "stdout.txt", stdout),
+    writeArtifactFile(directory, "stderr.txt", stderr),
   ])
   if (stdoutPath.status === "rejected" || stderrPath.status === "rejected") {
     await removeArtifactDir(directory)
     throw new Error("Could not persist tool output artifact")
   }
-  const contentRevision = sha256Hex(`${options.stdout}\0${options.stderr}`).slice(0, 16)
-  const ttl = Math.max(60_000, options.ttlMs ?? DEFAULT_ARTIFACT_TTL_MS)
-  const index = { stdout: artifactIndex(options.stdout, ARTIFACT_INDEX_STRIDE), stderr: artifactIndex(options.stderr, ARTIFACT_INDEX_STRIDE) }
+  const contentRevision = sha256Hex(`${stdout}\0${stderr}`).slice(0, 16)
+  const ttl = boundedArtifactTtlMs(ttlMs)
+  const index = { stdout: artifactIndex(stdout, ARTIFACT_INDEX_STRIDE), stderr: artifactIndex(stderr, ARTIFACT_INDEX_STRIDE) }
   const artifact: ShellOutputArtifact = {
     handle,
-    conversationId: options.conversationId,
+    conversationId,
     contentRevision,
     expiresAt: now + ttl,
     directory,
     stdoutPath: stdoutPath.value,
     stderrPath: stderrPath.value,
     source: {
-      stdout: measureStream(options.stdout, index.stdout),
-      stderr: measureStream(options.stderr, index.stderr),
+      stdout: measureStream(stdout, index.stdout),
+      stderr: measureStream(stderr, index.stderr),
     },
   }
-  artifactRegistry.set(handle, { ...artifact, index })
+  artifactRegistry.set(handle, { ...artifact, source: { stdout: { ...artifact.source.stdout }, stderr: { ...artifact.source.stderr } }, index })
   return artifact
 }
 
@@ -341,7 +351,7 @@ export function renewShellOutputArtifactLease(options: {
   if (!artifact || artifact.conversationId !== options.conversationId || artifact.expiresAt <= now) {
     return { ok: false, message: `artifact unavailable: ${options.handle}` }
   }
-  const expiresAt = now + Math.max(60_000, options.ttlMs ?? DEFAULT_ARTIFACT_TTL_MS)
+  const expiresAt = now + boundedArtifactTtlMs(options.ttlMs)
   artifactRegistry.set(options.handle, { ...artifact, expiresAt })
   return { ok: true, expiresAt }
 }

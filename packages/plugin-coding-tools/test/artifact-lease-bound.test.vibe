@@ -1,0 +1,63 @@
+// spec/codingTools/shellSession.md, "Leased output artifacts allow bounded paging until lease expiration"; spec/codingTools/fileSession.md, "Reading a file records its current revision and binds a resumable reference"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  deleteShellOutputArtifact,
+  persistShellOutputArtifact,
+  publishFileReadReference,
+  readShellOutputArtifactPage,
+  renewShellOutputArtifactLease,
+  resolveFileReadReference,
+} from "../src/lib/artifacts.vibe"
+
+describe("shell output artifacts and file references stay bound as issued (spec/codingTools/shellSession.md, \"Leased output artifacts allow bounded paging until lease expiration\")", () => {
+  it.effect("a non-finite lease falls back to the default instead of never expiring, and returned records are copies", () => effect {
+    const runtime = {}
+    const token = publishFileReadReference({ runtime, conversationId: "conv-1", filePath: "/work/a.txt", revision: "rev-1", now: 1_000 })
+    const entry = resolveFileReadReference({ runtime, conversationId: "conv-1", token })
+    try Effect.try(() => assert.strictEqual(entry?.filePath, "/work/a.txt"))
+    if (entry !== undefined) {
+      ;(entry as { conversationId: string }).conversationId = "conv-2"
+      ;(entry as { filePath: string }).filePath = "/work/secret.txt"
+    }
+    try Effect.try(() => {
+      assert.strictEqual(resolveFileReadReference({ runtime, conversationId: "conv-2", token }), undefined)
+      assert.strictEqual(resolveFileReadReference({ runtime, conversationId: "conv-1", token })?.filePath, "/work/a.txt")
+    })
+
+    const artifact = try promise(() => persistShellOutputArtifact({
+      runtime,
+      conversationId: "conv-1",
+      stdout: "hello\n",
+      stderr: "",
+      ttlMs: Number.NaN,
+      now: 1_700_000_000_000,
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(artifact.expiresAt, 1_700_000_000_000 + 30 * 60 * 1000)
+      ;(artifact.source.stdout as { chars: number }).chars = 999_999
+    })
+    const page = try promise(() => readShellOutputArtifactPage({
+      runtime,
+      conversationId: "conv-1",
+      handle: artifact.handle,
+      stream: "stdout",
+      now: 1_700_000_000_000,
+    }))
+    const renewed = renewShellOutputArtifactLease({
+      runtime,
+      conversationId: "conv-1",
+      handle: artifact.handle,
+      ttlMs: Number.POSITIVE_INFINITY,
+      now: 1_700_000_060_000,
+    })
+    try Effect.try(() => {
+      assert.strictEqual(page.ok, true)
+      if (page.ok) {
+        assert.strictEqual(page.page.content, "hello\n")
+        assert.strictEqual(page.page.totalChars, 6)
+      }
+      assert.deepStrictEqual(renewed, { ok: true, expiresAt: 1_700_000_060_000 + 30 * 60 * 1000 })
+    })
+    try promise(() => deleteShellOutputArtifact({ runtime, conversationId: "conv-1", handle: artifact.handle }))
+  })
+})
