@@ -767,18 +767,21 @@ public actor ElizaLocalVoiceManager {
         let task = activePackDownloadTask
         let downloadId = activePackDownloadId
         task?.cancel()
-        // Wait for the cancelled download to actually unwind before clearing
-        // state, so a following download/delete cannot race its file writes.
-        _ = try? await task?.value
-        guard activePackDownloadId == downloadId else {
-            // A newer download started while cancelling; leave it alone.
-            return
-        }
-        activePackDownloadTask = nil
-        activePackDownloadId = nil
+        // Cancel the store downloads BEFORE awaiting the manager task: the
+        // store runs unstructured tasks that do not inherit cancellation,
+        // so awaiting first would wait out the whole download.
         for asset in LocalVoiceCatalog.allAssets {
             await store.cancelDownload(assetId: asset.id)
         }
+        _ = try? await task?.value
+        if let currentId = activePackDownloadId, currentId != downloadId {
+            // A newer download started while cancelling; leave it alone.
+            return
+        }
+        // Same generation, or the download already cleaned up after itself:
+        // either way clear the downloading flag exactly here.
+        activePackDownloadTask = nil
+        activePackDownloadId = nil
         isDownloadingPack = false
         isDownloadingVoice = false
         let loaded = await ttsEngine.isLoaded
@@ -956,6 +959,11 @@ public actor ElizaLocalVoiceManager {
         // (and re-register engines) after the delete reported success.
         while let task = activePackDownloadTask {
             task.cancel()
+            // Store tasks are unstructured; cancel them before awaiting the
+            // manager task or the delete waits out the full download.
+            for asset in LocalVoiceCatalog.allAssets {
+                await store.cancelDownload(assetId: asset.id)
+            }
             _ = try? await task.value
             if activePackDownloadTask != nil, activePackDownloadId != nil {
                 // The finishing download clears its own registration via the
@@ -1043,6 +1051,8 @@ public actor ElizaLocalVoiceManager {
 
         // 2. Download & verify Kokoro-82M (155 MiB) + Misaki EN-US lexicon + selected voice (522 KB).
         let bundle = try await store.ensureKokoroBundle(voiceId: preset.id, onProgress: onStoreProgress)
+        // A cancel during the download must not load/register the pack.
+        try Task.checkCancellation()
         packBytesByAsset[LocalVoiceCatalog.misakiGoldJson.id] = LocalVoiceCatalog.misakiGoldJson.sizeBytes
         packBytesByAsset[LocalVoiceCatalog.misakiSilverJson.id] = LocalVoiceCatalog.misakiSilverJson.sizeBytes
         packBytesByAsset[voiceAsset.id] = voiceAsset.sizeBytes
