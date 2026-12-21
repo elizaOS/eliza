@@ -58,7 +58,12 @@ function envValue(key: string): string | undefined {
 }
 
 function getRawSetting(runtime: IAgentRuntime, key: string): string | undefined {
-  const runtimeValue = runtime.getSetting(key)
+  let runtimeValue: unknown
+  try {
+    runtimeValue = runtime.getSetting(key)
+  } catch {
+    return envValue(key)
+  }
   if (typeof runtimeValue === "string" && runtimeValue.trim().length > 0) {
     return runtimeValue.trim()
   }
