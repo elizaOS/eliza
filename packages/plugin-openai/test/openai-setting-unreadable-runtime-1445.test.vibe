@@ -1,0 +1,10 @@
+// spec/openai/index.md, "Confidential and capability requirements are routing constraints"
+import { assert, it } from "@effect/vitest"
+import { getSetting, getTrimmedSetting } from "../src/config.vibe"
+
+it("a runtime that cannot answer falls back like an absent openai setting", () => {
+  const unreadable = { getSetting: () => { throw new Error("down") } } as never
+  assert.strictEqual(getSetting(unreadable, "ELIZA_OPENAI_UNREADABLE_1445", "fallback"), "fallback")
+  assert.strictEqual(getTrimmedSetting(unreadable, "ELIZA_OPENAI_UNREADABLE_1445"), "")
+  assert.strictEqual(getSetting({ getSetting: () => "  value  " } as never, "ELIZA_OPENAI_UNREADABLE_1445"), "  value  ")
+})
