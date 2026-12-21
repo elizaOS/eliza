@@ -256,6 +256,24 @@ describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Contro
           ),
         )
         try Effect.try(() => assert.strictEqual(Exit.isFailure(closedRefused), true))
+
+        currentSession = { ...currentSession, open: true }
+        const landedClick = try useComputer(
+          { callerId: "owner-1", forSession: "desk-1", expectedEpoch: 2, forSurface: "LocalDesktop" },
+          "op-4",
+          { operation: "ClickTarget", x: 10, y: 20 },
+        )
+        try Effect.try(() => assert.deepStrictEqual(landedClick, { ran: "ClickTarget" }))
+
+        currentSession = { ...currentSession, open: true }
+        const staleRead = try exit(
+          useComputer(
+            { callerId: "owner-1", forSession: "desk-1", expectedEpoch: 2, forSurface: "LocalDesktop" },
+            "op-5",
+            { operation: "ReadScreen" },
+          ),
+        )
+        try Effect.try(() => assert.strictEqual(Exit.isFailure(staleRead), true))
       }
 
       const log: string[] = []
