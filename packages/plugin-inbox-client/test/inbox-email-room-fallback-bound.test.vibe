@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedEmailRoom } from "../src/mailbox/use-in-email.vibe"
+
+it("NaN email draft room falls back to zero", () => {
+  assert.strictEqual(boundedEmailRoom(Number.NaN), 0)
+  assert.strictEqual(boundedEmailRoom(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedEmailRoom(120), 120)
+  assert.strictEqual(boundedEmailRoom(0), 0)
+})

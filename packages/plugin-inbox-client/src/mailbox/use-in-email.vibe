@@ -70,7 +70,7 @@ export function describeEmailTarget(target: ReviewedEmailTarget): EmailTargetDes
 
 export function fitEmailTarget(found: ReviewedEmailTarget, text: string): ReviewedEmailTarget {
   if (!found.ready) return found
-  if (insertAnswer({ ready: true, room: found.room }, text.length) === "InsertWhole") return found
+  if (insertAnswer({ ready: true, room: boundedEmailRoom(found.room) }, text.length) === "InsertWhole") return found
   const reason = text.length > insertMaximum
     ? "This reply is longer than an email draft can hold. Copy the part you need instead."
     : "The open draft does not have room for this whole reply. Copy the part you need instead. Nothing was added."
@@ -81,4 +81,8 @@ export function fitEmailTarget(found: ReviewedEmailTarget, text: string): Review
     ...(found.accountId === undefined ? {} : { accountId: found.accountId }),
     ...(found.account === undefined ? {} : { account: found.account }),
   }
+}
+
+export function boundedEmailRoom(room: number): number {
+  return Number.isFinite(room) ? room : 0
 }
