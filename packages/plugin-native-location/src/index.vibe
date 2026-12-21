@@ -134,6 +134,7 @@ export effect function watchDeviceLocation(
     },
   )
   const watchId = started.watchId
+  let lastPublishedMs = -1
   const listener = try acquireRelease(
     Effect.uninterruptible(tryPromise(() => client.onLocation((update) => {
       const current = runSync(watch.get())
@@ -143,6 +144,8 @@ export effect function watchDeviceLocation(
       if (!Number.isSafeInteger(fix.latitudeMillionths) || !Number.isSafeInteger(fix.longitudeMillionths) ||
           !Number.isSafeInteger(fix.accuracyMm) || !Number.isSafeInteger(fix.measuredAtMs) ||
           !Number.isSafeInteger(maxAgeMs) || !mayUseLocation(grant, fix, nowMs, maxAgeMs)) return
+      if (fix.measuredAtMs < lastPublishedMs) return
+      lastPublishedMs = fix.measuredAtMs
       onFix(update, current)
     }))),
     (handle) => effect {
