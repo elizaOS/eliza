@@ -57,7 +57,12 @@ export function signalFailureOf(failure: SignalAccountFailure): Failure {
   }
 }
 
-export effect function signalChatListScreen(client: SignalAccountClient, limit = 25): SignalChatListScreen!! {
+export function boundedSignalChatListLimit(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 25
+}
+
+export effect function signalChatListScreen(client: SignalAccountClient, limitOption = 25): SignalChatListScreen!! {
+  const limit = boundedSignalChatListLimit(limitOption)
   const kept = try Ref.make(initialChatList)
   const machine = try chatListOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
   const rows = try Ref.make<readonly SignalChat[]>([])
