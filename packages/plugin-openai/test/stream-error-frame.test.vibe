@@ -50,21 +50,76 @@ function makeRuntime(settings: Record<string, string>): IAgentRuntime {
   } as unknown as IAgentRuntime
 }
 
-it("a streamed provider error frame keeps the provider message, status, and code (spec/openai/index.md)", async () => {
+async function streamedErrorFrame(error: unknown): Promise<{ error: unknown; requests: number }> {
   const server = await startServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/event-stream" })
-    res.end(`data: ${JSON.stringify({ error: { message: "model not found", code: "model_not_found", status: 404 } })}\n\n`)
+    res.end(`data: ${JSON.stringify({ error })}\n\n`)
   })
   try {
     const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<unknown>
-    const error = await handler(makeRuntime({ OPENAI_BASE_URL: server.endpoint }), { prompt: "hi", stream: true })
+    const failure = await handler(makeRuntime({ OPENAI_BASE_URL: server.endpoint }), { prompt: "hi", stream: true })
       .then(() => undefined, (cause: unknown) => cause)
-    assert.ok(error instanceof OpenAiFailure)
-    assert.strictEqual(error.reason, "OpenAI event stream failed: model not found")
-    assert.strictEqual(error.status, 404)
-    assert.strictEqual(error.code, "model_not_found")
-    assert.strictEqual(error.retryable, false)
+    return { error: failure, requests: server.requests.length }
   } finally {
     await server.stop()
+  }
+}
+
+it("a streamed provider error frame keeps the provider message, status, and code (spec/openai/index.md)", async () => {
+  const { error } = await streamedErrorFrame({ message: "model not found", code: "model_not_found", status: 404 })
+  assert.ok(error instanceof OpenAiFailure)
+  assert.strictEqual(error.reason, "OpenAI event stream failed: model not found")
+  assert.strictEqual(error.status, 404)
+  assert.strictEqual(error.code, "model_not_found")
+  assert.strictEqual(error.retryable, false)
+})
+
+it("a streamed error frame derives status from a numeric or numeric-string code/status (spec/openai/index.md)", async () => {
+  const numericCode = await streamedErrorFrame({ message: "model not found", code: 404 })
+  assert.ok(numericCode.error instanceof OpenAiFailure)
+  assert.strictEqual(numericCode.error.reason, "OpenAI event stream failed: model not found")
+  assert.strictEqual(numericCode.error.status, 404)
+  assert.strictEqual(numericCode.error.code, "404")
+  assert.strictEqual(numericCode.error.retryable, false)
+
+  const stringStatus = await streamedErrorFrame({ message: "model not found", code: "model_not_found", status: "404" })
+  assert.ok(stringStatus.error instanceof OpenAiFailure)
+  assert.strictEqual(stringStatus.error.reason, "OpenAI event stream failed: model not found")
+  assert.strictEqual(stringStatus.error.status, 404)
+  assert.strictEqual(stringStatus.error.code, "model_not_found")
+  assert.strictEqual(stringStatus.error.retryable, false)
+})
+
+it("a streamed transient error frame is retried instead of failing as malformed (spec/openai/index.md)", async () => {
+  const cases: unknown[] = [
+    { message: "Too many requests", code: 429 },
+    { message: "Internal error", code: 500 },
+    { message: "slow down", status: "429" },
+    { message: "unavailable", code: "503" },
+  ]
+  for (const errorFrame of cases) {
+    let calls = 0
+    const server = await startServer((_req, res) => {
+      calls += 1
+      res.writeHead(200, { "content-type": "text/event-stream" })
+      if (calls === 1) {
+        res.end(`data: ${JSON.stringify({ error: errorFrame })}\n\n`)
+        return
+      }
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "recovered" }, finish_reason: null }] })}\n\n`)
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\n`)
+      res.end("data: [DONE]\n\n")
+    })
+    try {
+      const handler = plugin.models?.[ModelType.TEXT_SMALL] as (
+        runtime: IAgentRuntime,
+        params: unknown,
+      ) => Promise<{ text: Promise<string> }>
+      const result = await handler(makeRuntime({ OPENAI_BASE_URL: server.endpoint }), { prompt: "hi", stream: true })
+      assert.strictEqual(await result.text, "recovered")
+      assert.strictEqual(calls, 2)
+    } finally {
+      await server.stop()
+    }
   }
 })
