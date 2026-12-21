@@ -77,11 +77,15 @@ function captureModelLookupCallerFromStack(
   }
 }
 
+export function boundedModelLookupMaxFrames(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 4
+}
+
 export function captureModelLookupCaller(
   maxFrames = 4,
 ): ModelLookupCallerTrace | undefined {
   return captureModelLookupCallerFromStack(
     new Error("model lookup").stack,
-    maxFrames,
+    boundedModelLookupMaxFrames(maxFrames),
   )
 }

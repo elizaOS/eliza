@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedModelLookupMaxFrames } from "../src/utils/model-lookup-caller.vibe"
+
+it("NaN frame cap falls back to the default", () => {
+  assert.strictEqual(boundedModelLookupMaxFrames(Number.NaN), 4)
+  assert.strictEqual(boundedModelLookupMaxFrames(Number.POSITIVE_INFINITY), 4)
+  assert.strictEqual(boundedModelLookupMaxFrames(undefined), 4)
+  assert.strictEqual(boundedModelLookupMaxFrames(2), 2)
+})
