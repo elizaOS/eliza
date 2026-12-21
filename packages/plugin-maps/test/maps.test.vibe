@@ -1625,6 +1625,34 @@ it.live('Cache Cloud Maps capabilities per cloud link for five minutes and retry
   }
 })
 
+it.live('Hand out copies of the cached Maps offer so one caller cannot rewrite later coverage (spec/maps/routing.md, "Asked where Maps works, the reply states only what Cloud Maps reports")', effect () => {
+  const { link, bodies } = linkFake()
+  const service = mapsService(link)
+  const first = try service.offer()
+  if (first === undefined) return try die("Missing Maps offer")
+  try Effect.try(() => {
+    ;(first.modes as string[]).push("transit")
+    ;(first.regions as string[]).push("Moon")
+    ;(first.recipients as Array<{ name: string }>)[0]!.name = "Changed"
+    ;(first.recipients as unknown[]).push({ role: "search", name: "Injected", operator: "Injected" })
+  })
+  const second = try service.offer()
+  try Effect.try(() => assert.deepStrictEqual({
+    modes: second?.modes,
+    regions: second?.regions,
+    recipients: second?.recipients,
+    capabilityCalls: bodies.filter(({ path }) => path === "/api/v1/maps/capabilities").length,
+  }, {
+    modes: ["drive", "walk"],
+    regions: ["World"],
+    recipients: [
+      { role: "gateway", name: "Eliza Cloud", operator: "Eliza Labs" },
+      { role: "search", name: "Google Maps Platform", operator: "Google" },
+    ],
+    capabilityCalls: 1,
+  }))
+})
+
 it.live(`Hear Maps answer in its own words and isolate navigation relays per runtime (spec/maps/routing.md, "Story: Hear Maps answer in its own words"; spec/maps/routing.md, "Owner Maps lookup, coverage, and phone control actions are offered in the Maps and general contexts"; spec/maps/relay.md, "A queued command waits for the phone's current offer and survives a new offer it never reached")`, effect () => {
   const { link } = linkFake()
   const plugin = createMapsPlugin({ cloud: () => link, navigation: () => sync(() => undefined), savedPlaces: () => undefined })

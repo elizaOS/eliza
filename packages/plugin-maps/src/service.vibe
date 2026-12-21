@@ -97,6 +97,15 @@ const unusable = () => new MapsFailure({ code: "invalid-response", message: unus
 const offerCacheTtlMs = 5 * 60_000
 const offerCache = new WeakMap<MapsCloudLink, { readonly offer: MapsOffer; readonly expiresAt: number }>()
 
+function copyOffer(offer: MapsOffer): MapsOffer {
+  return {
+    ...offer,
+    modes: [...offer.modes],
+    regions: [...offer.regions],
+    recipients: offer.recipients.map((recipient) => ({ ...recipient })),
+  }
+}
+
 export function mapsService(link: MapsCloudLink) {
   effect function call<A>(request: Omit<CloudLinkRequest, "signal" | "idempotencyKey">, schema: Schema.Codec<A>, metered: boolean): A!MapsFailure {
     const reply = try tryPromise({
@@ -119,7 +128,7 @@ export function mapsService(link: MapsCloudLink) {
   effect function offer(refresh?: boolean): (MapsOffer | undefined)!MapsFailure {
     const now = try Clock.currentTimeMillis
     const cached = refresh ? undefined : offerCache.get(link)
-    if (cached !== undefined && now < cached.expiresAt) return cached.offer
+    if (cached !== undefined && now < cached.expiresAt) return copyOffer(cached.offer)
     const answer = call({ method: "GET", path: "/api/v1/maps/capabilities" }, Capabilities, false) catch effect (failure) => {
       offerCache.delete(link)
       throw failure
@@ -130,7 +139,7 @@ export function mapsService(link: MapsCloudLink) {
     }
     const { modes, alternatives, traffic, reverseGeocode, distanceRank, transit, offline } = answer.capabilities
     const offered: MapsOffer = {
-      providerId: answer.providerId, attribution: answer.attribution, modes, alternatives,
+      providerId: answer.providerId, attribution: answer.attribution, modes: [...modes], alternatives,
       ...(answer.revision === undefined ? {} : { revision: answer.revision }),
       regions: (answer.regions ?? []).map((region) => region.name),
       liveTraffic: traffic === "live",
@@ -138,10 +147,10 @@ export function mapsService(link: MapsCloudLink) {
       ...(distanceRank === undefined ? {} : { distanceRank }),
       ...(transit === undefined ? {} : { transitSchedules: transit === "scheduled" }),
       ...(offline === undefined ? {} : { offline: offline.map || offline.search || offline.routing }),
-      recipients: answer.disclosure?.recipients ?? [],
+      recipients: (answer.disclosure?.recipients ?? []).map((recipient) => ({ ...recipient })),
     }
     offerCache.set(link, { offer: offered, expiresAt: (try Clock.currentTimeMillis) + offerCacheTtlMs })
-    return offered
+    return copyOffer(offered)
   }
 
   effect function search(query: string, near?: Coordinate, limit?: number, rank?: "distance"): PlaceResults!MapsFailure {
