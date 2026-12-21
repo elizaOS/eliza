@@ -202,16 +202,23 @@ module node {
   function extractCompactSnippet(source: WebSearchSourceEvidence): CompactSearchSnippet {
     try {
       const parsed = JSON.parse(source.text) as Record<string, unknown>
-      const title = typeof parsed.title === "string" ? compactText(parsed.title, 120) : undefined
+      const field = (name: string): unknown =>
+        parsed[name] ?? Object.entries(parsed).find(([key]) => key.trim().toLowerCase() === name)?.[1]
+      const rawTitle = field("title")
+      const rawExcerpts = field("excerpts")
+      const rawText = field("text")
+      const rawDescription = field("description")
+      const rawContent = field("content")
+      const title = typeof rawTitle === "string" ? compactText(rawTitle, 120) : undefined
       const excerpt =
-        Array.isArray(parsed.excerpts) && typeof parsed.excerpts[0] === "string"
-          ? parsed.excerpts.filter((x): x is string => typeof x === "string").join(" ")
-          : typeof parsed.text === "string"
-            ? parsed.text
-            : typeof parsed.description === "string"
-              ? parsed.description
-              : typeof parsed.content === "string"
-                ? parsed.content
+        Array.isArray(rawExcerpts) && typeof rawExcerpts[0] === "string"
+          ? rawExcerpts.filter((x): x is string => typeof x === "string").join(" ")
+          : typeof rawText === "string"
+            ? rawText
+            : typeof rawDescription === "string"
+              ? rawDescription
+              : typeof rawContent === "string"
+                ? rawContent
                 : source.text
       return {
         url: source.url,
