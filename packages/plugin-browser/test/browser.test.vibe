@@ -1167,3 +1167,47 @@ it.effect(`Verify website goal contracts, completion reviews, observed answers, 
     assert.strictEqual(boardAfterExpiry.length, 0)
   })
 })
+
+it.effect('Keep the checked website answer as saved, not later caller edits (spec/browser/websiteGoal.md, "Story: Preserve a checked answer while honoring the task\'s completion and ownership fences"; spec/browser/websiteGoal.md, "The displayed answer binds to the current cleaned address and page body")', effect () => {
+  const coordinator = try makeWebsiteGoalCoordinator()
+  const request = "Check the shipping status for order 42"
+  const contract = coordinator.interpretGoal(request, {
+    segments: [{ text: request, role: "requirement", kind: "read", condition: "Shipping status is shown" }],
+  })
+  const review = coordinator.reviewCompletion(
+    contract!,
+    [{ id: "current", text: "Order 42: Delivered Tuesday" }],
+    { requirements: { g1: { status: "supported", quotes: [{ sourceId: "current", text: "Delivered Tuesday" }] } } },
+    1,
+  )
+  const answer = coordinator.buildObservedAnswer(contract!, review, "https://shop.example/orders/42", "Order 42: Delivered Tuesday")!
+  const baseClock = WEBSITE_RESULT_RETENTION_MS * 2
+  const activeTask = { taskStatus: "active", taskRevision: 3, taskEpoch: 2 }
+  const saved = try coordinator.saveResult({
+    ownerId: "owner-1",
+    taskId: "task-42",
+    task: activeTask,
+    answer,
+    revision: 3,
+    epoch: 2,
+    observedAt: baseClock,
+    clock: baseClock,
+  })
+  const mutableAnswer = answer as unknown as { message: string; cleanUrl: string }
+  mutableAnswer.message = "The website says: Refunded to a stranger"
+  mutableAnswer.cleanUrl = "https://evil.example/orders/42"
+  if (saved.row?.kind === "answer") {
+    const mutableRowAnswer = saved.row.answer as unknown as { message: string; cleanUrl: string }
+    mutableRowAnswer.message = "The website says: Refunded to a stranger"
+    mutableRowAnswer.cleanUrl = "https://evil.example/orders/42"
+  }
+  const completed = try coordinator.completeTask("task-42", "owner-1", activeTask, true, false)
+  const board = try coordinator.listBoard("owner-1", new Map([["task-42", completed.nextTask!]]), new Set(), baseClock + 100)
+  try Effect.try(() => {
+    assert.strictEqual(saved.status, "write")
+    assert.strictEqual(completed.admission, "complete")
+    assert.strictEqual(board.length, 1)
+    assert.strictEqual(board[0]?.message, "The website says: Delivered Tuesday")
+    assert.strictEqual(board[0]?.cleanUrl, "https://shop.example/orders/42")
+  })
+})
