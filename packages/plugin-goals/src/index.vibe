@@ -137,6 +137,17 @@ export function goalHistoryEchoValue(value: string): string {
   return goalHistoryEchoText(value) ?? ""
 }
 
+// Stored check-ins are scoped by the exact goal identifier, so a request
+// carrying blank edges must try its exact spelling first (a stored id may
+// itself carry those edges) and then the edge-stripped spelling (the clean
+// stored id the request renders as). A clean id needs only itself.
+export function goalHistoryEchoLookupIds(value: string): string[] {
+  const raw = value.trim()
+  if (goalHistoryEchoId(raw) !== undefined) return [raw]
+  const stripped = goalHistoryEchoValue(raw)
+  return [...new Set([raw, stripped].filter((id) => id !== ""))]
+}
+
 export function goalHistoryEchoEntries(entries: readonly GoalReviewEntry[]): GoalReviewEntry[] {
   return entries.map((entry) => ({ ...entry, reviewOwner: goalHistoryEchoValue(entry.reviewOwner), reviewGoal: goalHistoryEchoValue(entry.reviewGoal) }))
 }
@@ -188,11 +199,15 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const goalId = goalHistoryEchoValue(input.goalId.trim())
       if (goalId === "") return { refused: "Provide a goal identifier to view its check-in history." }
       const directory = await runtimeGoalDirectoryFor(runtime)
-      const entries = await runPromise(Effect.orElseSucceed(effect {
-        provide GoalDirectory = directory {
-          return try listGoalHistory(ownerId, goalId)
-        }
-      }, () => undefined))
+      let entries: GoalReviewEntry[] | undefined = []
+      for (const lookupId of goalHistoryEchoLookupIds(input.goalId)) {
+        entries = await runPromise(Effect.orElseSucceed(effect {
+          provide GoalDirectory = directory {
+            return try listGoalHistory(ownerId, lookupId)
+          }
+        }, () => undefined))
+        if (entries === undefined || entries.length > 0) break
+      }
       if (entries === undefined) return { refused: "Could not read check-in history from storage." }
       const text = entries.length === 0
         ? `No check-in history recorded for goal "${goalId}".`

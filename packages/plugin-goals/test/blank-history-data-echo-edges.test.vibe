@@ -1,6 +1,23 @@
 // spec/goals/index.md, "Story: Review my goals and check-in history"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"; spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"; spec/goals/index.md, "GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records"; spec/goals/index.md, "The owner's goal overview is offered in the goals and general contexts"
 import { assert, it } from "@effect/vitest"
-import { goalHistoryEchoId, goalHistoryEchoText, goalHistoryEchoValue, goalHistoryEchoEntries } from "../src/index.vibe"
+import type { Memory, UUID } from "@elizaos/core"
+import { goalHistoryEchoId, goalHistoryEchoText, goalHistoryEchoValue, goalHistoryEchoEntries, goalHistoryEchoLookupIds, goalViewsAction, runtimeGoalDirectoryFor } from "../src/index.vibe"
+
+module node {
+  import { AgentRuntime, type UUID } from "@elizaos/core"
+
+  export function makeRuntime(adminOwnerId: UUID): AgentRuntime {
+    const entries = new Map<string, unknown>()
+    const rt = new AgentRuntime({
+      character: { name: "GoalsEchoTestAgent", bio: ["Goals echo test agent"], settings: { ELIZA_ADMIN_ENTITY_ID: adminOwnerId } },
+    })
+    rt.deleteCache = async (key: string) => entries.delete(key)
+    rt.getCache = async <T>(key: string) => entries.get(key) as T | undefined
+    rt.setCache = async <T>(key: string, value: T) => { entries.set(key, value); return true }
+    return rt
+  }
+}
+import { makeRuntime } from node
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(goalHistoryEchoText("\u200b"), undefined)
@@ -49,4 +66,48 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(goalHistoryEchoText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(goalHistoryEchoText("\u180B"), undefined)
   assert.strictEqual(goalHistoryEchoText("\u034F"), undefined)
+})
+
+it("history lookup tries the exact spelling before the edge-stripped one", () => {
+  assert.deepStrictEqual(goalHistoryEchoLookupIds("goal-1"), ["goal-1"])
+  assert.deepStrictEqual(goalHistoryEchoLookupIds("\u200bgoal-1\u2800"), ["\u200bgoal-1\u2800", "goal-1"])
+  assert.deepStrictEqual(goalHistoryEchoLookupIds("\u200b"), ["\u200b"])
+})
+
+it.effect("GoalHistory reaches stored edge-carrying and clean goal ids alike", effect () => {
+  const ownerId = "00000000-0000-4000-8000-0000000000aa" as UUID
+  const runtime = try Effect.try(() => makeRuntime(ownerId))
+  const directory = try tryPromise(() => runtimeGoalDirectoryFor(runtime))
+  try directory.recordCheckin({
+    reviewOwner: ownerId,
+    reviewGoal: "\u200bgoal-edge\u2800",
+    recordedAt: 1000,
+    reviewText: "Stored under an edge-carrying id",
+  })
+  try directory.recordCheckin({
+    reviewOwner: ownerId,
+    reviewGoal: "goal-clean",
+    recordedAt: 2000,
+    reviewText: "Stored under a clean id",
+  })
+  const ownerMsg: Memory = {
+    id: "00000000-0000-4000-8000-000000000099" as UUID,
+    entityId: ownerId,
+    roomId: "00000000-0000-4000-8000-0000000000cc" as UUID,
+    content: { text: "show my goal history", source: "client_chat" },
+  }
+  const edgeStored = try tryPromise(() => goalViewsAction.handler(runtime, ownerMsg, undefined, {
+    parameters: { action: "goal_history", goalId: "\u200bgoal-edge\u2800" },
+  }))
+  const cleanStored = try tryPromise(() => goalViewsAction.handler(runtime, ownerMsg, undefined, {
+    parameters: { action: "goal_history", goalId: "\u200bgoal-clean\u2800" },
+  }))
+  try Effect.try(() => {
+    assert.strictEqual(edgeStored.success, true)
+    assert.ok(edgeStored.text?.includes("Stored under an edge-carrying id"))
+    assert.ok(edgeStored.text?.includes('Check-in history for "goal-edge"'))
+    assert.strictEqual(cleanStored.success, true)
+    assert.ok(cleanStored.text?.includes("Stored under a clean id"))
+    assert.ok(cleanStored.text?.includes('Check-in history for "goal-clean"'))
+  })
 })
