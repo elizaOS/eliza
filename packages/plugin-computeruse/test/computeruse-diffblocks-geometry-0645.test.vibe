@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { diffBlocks } from "../src/index.vibe"
+
+it("every block is dirty when the grid geometry changes", () => {
+  const prev = { cols: 2, rows: 1, blockWidth: 100, blockHeight: 100, hashes: [0n, 0n] }
+  const next = { cols: 1, rows: 2, blockWidth: 100, blockHeight: 100, hashes: [0n, 0n] }
+  assert.deepStrictEqual(diffBlocks(prev, next, 1).map((b) => [b.col, b.row, b.distance]), [[0, 0, 64], [0, 1, 64]])
+  assert.deepStrictEqual(diffBlocks(prev, prev, 1), [])
+  const changed = { ...prev, hashes: [0n, 0xffn] }
+  assert.deepStrictEqual(diffBlocks(prev, changed, 1).map((b) => b.col), [1])
+})
