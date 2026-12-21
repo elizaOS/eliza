@@ -112,12 +112,16 @@ function resolveComponentCollision(runtime: AgentRuntime, kind: ComponentKind, n
   return false
 }
 
+function normalizedComponentName(name: string): string {
+  return typeof name === "string" ? name.trim() : ""
+}
+
 function addComponent<T extends NamedComponent>(runtime: AgentRuntime, kind: ComponentKind, list: T[], component: T): void {
   if (list.includes(component)) {
     runtime.logger.debug({ src: "agent", agentId: runtime.agentId, [kind]: component.name }, `${KIND_LABEL[kind]} instance already registered, skipping`)
     return
   }
-  const existingIndex = list.findIndex((item) => item.name === component.name)
+  const existingIndex = list.findIndex((item) => normalizedComponentName(item.name) === normalizedComponentName(component.name))
   if (existingIndex !== -1) {
     if (resolveComponentCollision(runtime, kind, component.name, component.override)) list[existingIndex] = component
     return
@@ -127,18 +131,19 @@ function addComponent<T extends NamedComponent>(runtime: AgentRuntime, kind: Com
 }
 
 function removeNamed(runtime: AgentRuntime, list: { readonly name: string }[], name: string, field: "action" | "evaluator", label: string, removed?: (name: string) => void): boolean {
-  const normalized = typeof name === "string" ? name.trim() : ""
+  const normalized = normalizedComponentName(name)
   if (!normalized) return false
-  const index = list.findIndex((item) => item.name === normalized)
+  const index = list.findIndex((item) => normalizedComponentName(item.name) === normalized)
   if (index === -1) return false
+  const registeredName = list[index].name
   list.splice(index, 1)
-  removed?.(normalized)
+  removed?.(registeredName)
   runtime.logger.debug({ src: "agent", agentId: runtime.agentId, [field]: normalized }, `${label} unregistered`)
   return true
 }
 
 function hasNamed(runtime: AgentRuntime, list: readonly { readonly name: string }[], name: string, label: string): boolean {
-  if (!list.find((item) => item.name === name)) return false
+  if (!list.find((item) => normalizedComponentName(item.name) === normalizedComponentName(name))) return false
   runtime.logger.debug({ src: "agent", agentId: runtime.agentId, evaluator: name }, `${label} already registered, skipping`)
   return true
 }
@@ -260,14 +265,14 @@ module edge {
   /** @throws {unknown} */
   function registerUnique<T extends { readonly name: string }>(runtime: AgentRuntime, plugin: Plugin, registered: readonly T[], declared: readonly T[] | undefined, skipped: string, register: (item: T) => void): void {
     if (!declared) return
-    const names = new Set(registered.map((item) => item.name))
+    const names = new Set(registered.map((item) => item.name.trim()))
     for (const item of declared) {
-      if (names.has(item.name)) {
+      if (names.has(item.name.trim())) {
         runtime.logger.debug({ src: "agent", agentId: runtime.agentId, evaluator: item.name, plugin: plugin.name }, skipped)
         continue
       }
       register(item)
-      names.add(item.name)
+      names.add(item.name.trim())
     }
   }
 }
