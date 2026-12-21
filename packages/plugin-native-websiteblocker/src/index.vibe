@@ -152,18 +152,19 @@ export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
 
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
   const domains = [...new Set(options.domains.map(normalizeDomain))].filter((domain) => domain !== "")
+  const durationMinutes = options.durationMinutes
   const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions())
   const nowMs = try Clock.currentTimeMillis
-  const delta = (options.durationMinutes ?? 0) * 60000
-  if (options.durationMinutes !== undefined && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
+  const delta = (durationMinutes ?? 0) * 60000
+  if (durationMinutes !== undefined && (!Number.isSafeInteger(delta) || delta <= 0 || !Number.isSafeInteger(nowMs + delta))) {
     throw new WebsiteBlockSelectionRefused()
   }
-  const window: WebsiteWindow = options.durationMinutes === undefined ? { tag: "WebsiteNoExpiry" } : { tag: "WebsiteExpiresAt", deadline: nowMs + delta }
+  const window: WebsiteWindow = durationMinutes === undefined ? { tag: "WebsiteNoExpiry" } : { tag: "WebsiteExpiresAt", deadline: nowMs + delta }
   if (!mayInstallWebsitePolicy(Engines[permission.engine], permission.status === "granted", domains.length, window, nowMs)) {
     throw new WebsiteBlockSelectionRefused()
   }
   return try nativeReply("ElizaWebsiteBlocker", "startBlock", WebBlockResult, () => port.startBlock({
-    websites: domains, durationMinutes: options.durationMinutes ?? null,
+    websites: domains, durationMinutes: durationMinutes ?? null,
   }))
 }
 
