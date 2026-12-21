@@ -10,11 +10,11 @@ import { secrets, testProfile } from "./support/profile.ts"
 const headersOf: Record<string, ReadonlyArray<{ name: string; value: string }>> = {
   "msg-one": [
     { name: "From", value: "\"Doe, Ada\" <ada@example.org>" },
-    { name: "To", value: "me@example.com, Grace <grace@example.org>" },
+    { name: "To", value: "me@example.com, Grace (team, leads) <grace@example.org>" },
     { name: "Cc", value: "lin@example.org" },
     { name: "Subject", value: "Plan" },
     { name: "Message-ID", value: "<p1@example.org>" },
-    { name: "References", value: "<p0@example.org>" }
+    { name: "References", value: "<p0@example.org> <p1@example.org>" }
   ],
   "msg-two": [
     { name: "From", value: "ada@example.org" },
