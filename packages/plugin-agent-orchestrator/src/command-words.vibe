@@ -1,0 +1,137 @@
+// spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists"; spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed"
+//
+// One exact-literal reader for every command word the orchestrator is
+// directed with: the task operation, the lifecycle control word, the
+// issue operation, the history status filter, the coding adapter (and
+// its backend id), the Codex sandbox mode, the approval preset, and
+// the absent-value sentinels a parameter may carry. Previously each
+// site folded case (and, for operations, hyphens) on its own, so a
+// respelled word such as "ARCHIVE", "spawn-agent", "Claude" or
+// "DANGER-FULL-ACCESS" was read as the canonical word and granted that
+// operation, adapter or sandbox mode. Now only the exact literals in
+// the tables below name anything; padding is trimmed as these words
+// already were, but no case, separator, punctuation or fullwidth
+// respelling is folded, and an unknown or prototype name reads as
+// nothing so each caller keeps its existing fallback (no operation,
+// the control/issue error, an invalid-status error, no adapter, the
+// standard approval preset, or no sandbox mode).
+
+export type TaskOpWord =
+  | "create" | "spawn_agent" | "send" | "stop_agent" | "list_agents"
+  | "cancel" | "history" | "control" | "share" | "provision_workspace"
+  | "submit_workspace" | "manage_issues" | "archive" | "reopen"
+export type ControlWord = "pause" | "resume" | "continue" | "stop" | "archive" | "reopen"
+export type IssueWord = "list" | "get" | "create" | "comment" | "add_labels" | "close" | "reopen" | "update"
+export type TaskStatusWord =
+  | "open" | "active" | "waiting_on_user" | "blocked" | "validating"
+  | "done" | "failed" | "archived" | "interrupted"
+export type AdapterWord = "elizaos" | "pi-agent" | "claude" | "codex" | "kimi" | "grok"
+export type BackendWord =
+  | "BackendElizaOs" | "BackendPiAgent" | "BackendClaude"
+  | "BackendCodex" | "BackendKimi" | "BackendGrok"
+export type SandboxWord = "read-only" | "workspace-write" | "danger-full-access"
+export type ApprovalWord = "readonly" | "standard" | "permissive" | "autonomous" | "verifier"
+
+function readExactWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw.trim())
+}
+
+const TASK_OP_WORDS: ReadonlyMap<string, TaskOpWord> = new Map([
+  ["create", "create"], ["spawn_agent", "spawn_agent"], ["send", "send"],
+  ["stop_agent", "stop_agent"], ["list_agents", "list_agents"],
+  ["cancel", "cancel"], ["history", "history"], ["control", "control"],
+  ["share", "share"], ["provision_workspace", "provision_workspace"],
+  ["submit_workspace", "submit_workspace"], ["manage_issues", "manage_issues"],
+  ["archive", "archive"], ["reopen", "reopen"],
+])
+
+export function readTaskOpWord(raw: unknown): TaskOpWord | undefined {
+  return readExactWord(TASK_OP_WORDS, raw)
+}
+
+const CONTROL_WORDS: ReadonlyMap<string, ControlWord> = new Map([
+  ["pause", "pause"], ["resume", "resume"], ["continue", "continue"],
+  ["stop", "stop"], ["archive", "archive"], ["reopen", "reopen"],
+])
+
+export function readControlWord(raw: unknown): ControlWord | undefined {
+  return readExactWord(CONTROL_WORDS, raw)
+}
+
+const ISSUE_WORDS: ReadonlyMap<string, IssueWord> = new Map([
+  ["list", "list"], ["get", "get"], ["create", "create"],
+  ["comment", "comment"], ["add_labels", "add_labels"],
+  ["close", "close"], ["reopen", "reopen"], ["update", "update"],
+])
+
+export function readIssueWord(raw: unknown): IssueWord | undefined {
+  return readExactWord(ISSUE_WORDS, raw)
+}
+
+const TASK_STATUS_WORDS: ReadonlyMap<string, TaskStatusWord> = new Map([
+  ["open", "open"], ["active", "active"], ["waiting_on_user", "waiting_on_user"],
+  ["blocked", "blocked"], ["validating", "validating"], ["done", "done"],
+  ["complete", "done"], ["completed", "done"], ["failed", "failed"],
+  ["error", "failed"], ["errored", "failed"], ["failure", "failed"],
+  ["archived", "archived"], ["interrupted", "interrupted"], ["paused", "interrupted"],
+])
+
+export function readTaskStatusWord(raw: unknown): TaskStatusWord | undefined {
+  return readExactWord(TASK_STATUS_WORDS, raw)
+}
+
+const ADAPTER_WORDS: ReadonlyMap<string, AdapterWord> = new Map([
+  ["eliza", "elizaos"], ["elizaos", "elizaos"], ["eliza-code", "elizaos"],
+  ["eliza-code-acp", "elizaos"], ["pi", "pi-agent"], ["pi-agent", "pi-agent"],
+  ["pi-coding-agent", "pi-agent"], ["claude", "claude"],
+  ["claude-code", "claude"], ["claude-agent", "claude"], ["codex", "codex"],
+  ["codex-acp", "codex"], ["openai-codex", "codex"], ["kimi", "kimi"],
+  ["kimi-code", "kimi"], ["grok", "grok"], ["grok-build", "grok"],
+])
+
+export function readAdapterWord(raw: unknown): AdapterWord | undefined {
+  return readExactWord(ADAPTER_WORDS, raw)
+}
+
+const BACKEND_WORDS: ReadonlyMap<string, BackendWord> = new Map([
+  ["elizaos", "BackendElizaOs"], ["pi-agent", "BackendPiAgent"],
+  ["claude", "BackendClaude"], ["codex", "BackendCodex"],
+  ["kimi", "BackendKimi"], ["grok", "BackendGrok"],
+])
+
+export function readBackendWord(raw: unknown): BackendWord | undefined {
+  return readExactWord(BACKEND_WORDS, raw)
+}
+
+const SANDBOX_WORDS: ReadonlyMap<string, SandboxWord> = new Map([
+  ["read-only", "read-only"], ["workspace-write", "workspace-write"],
+  ["danger-full-access", "danger-full-access"],
+])
+
+export function readSandboxWord(raw: unknown): SandboxWord | undefined {
+  return readExactWord(SANDBOX_WORDS, raw)
+}
+
+const APPROVAL_WORDS: ReadonlyMap<string, ApprovalWord> = new Map([
+  ["readonly", "readonly"], ["standard", "standard"],
+  ["permissive", "permissive"], ["autonomous", "autonomous"],
+  ["verifier", "verifier"],
+])
+
+export function readApprovalWord(raw: unknown): ApprovalWord | undefined {
+  return readExactWord(APPROVAL_WORDS, raw)
+}
+
+const ABSENT_WORDS: ReadonlyMap<string, "absent"> = new Map([
+  ["none", "absent"], ["null", "absent"], ["nil", "absent"],
+  ["undefined", "absent"], ["n/a", "absent"], ["na", "absent"],
+  ["any", "absent"],
+])
+
+export function readAbsentWord(raw: unknown): "absent" | undefined {
+  return readExactWord(ABSENT_WORDS, raw)
+}
