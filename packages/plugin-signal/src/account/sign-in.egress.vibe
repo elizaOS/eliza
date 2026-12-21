@@ -73,13 +73,17 @@ export function verifyLoopbackToken(header: string | undefined, token: Redacted.
   return verifyBearerConstantTime(header, declassifyToSignalBridgeVerify(Redacted.value(token)))
 }
 
+export function boundedSignalTimeoutMs(timeoutMs: number | undefined): number | undefined {
+  return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : undefined
+}
+
 export function androidLoopbackSignalApi(
   baseUrl: string,
   token: Redacted.Redacted<SecretSignalBridgeToken>,
   timeoutMs?: number,
   storage?: SignalBackendStorage,
 ): SignalUserApi {
-  return createAndroidLoopbackSignalApi(baseUrl, declassifyToSignalBridgeHeader(Redacted.value(token)), timeoutMs, storage)
+  return createAndroidLoopbackSignalApi(baseUrl, declassifyToSignalBridgeHeader(Redacted.value(token)), boundedSignalTimeoutMs(timeoutMs), storage)
 }
 
 export function deriveProvisionFingerprint(provisionKey: SecretProvisionKey, identityKey: SecretIdentityKey): string {

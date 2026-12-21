@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSignalTimeoutMs } from "../src/account/sign-in.egress.vibe"
+
+it("NaN loopback timeout drops to the backend default", () => {
+  assert.strictEqual(boundedSignalTimeoutMs(Number.NaN), undefined)
+  assert.strictEqual(boundedSignalTimeoutMs(Number.POSITIVE_INFINITY), undefined)
+  assert.strictEqual(boundedSignalTimeoutMs(undefined), undefined)
+  assert.strictEqual(boundedSignalTimeoutMs(5_000), 5_000)
+})
