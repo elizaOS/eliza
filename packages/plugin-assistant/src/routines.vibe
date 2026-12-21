@@ -215,7 +215,7 @@ export effect function followRoutineClock(zone: string, key: string) {
   for (const record of (try routineIndex()).routines) {
     for (const taskId of taskIdsOf(record)) {
       const row = try scheduler.find(taskId)
-      if (row?.trigger.kind === "cron" && row.trigger.tz !== zone) try scheduler.edit(taskId, { trigger: { ...row.trigger, tz: zone } }, `${key}:${record.routineId}:${taskId}`)
+      if (row?.status !== "Dismissed" && row?.trigger.kind === "cron" && row.trigger.tz !== zone) try scheduler.edit(taskId, { trigger: { ...row.trigger, tz: zone } }, `${key}:${record.routineId}:${taskId}`)
     }
   }
 }
