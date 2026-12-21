@@ -27,12 +27,20 @@ export interface Stepped<S, Out> {
   readonly revision: number
 }
 
+const reservedTableNames = new Set(["select", "table", "where", "from", "insert", "update", "delete", "drop", "create", "alter", "index", "view", "join", "group", "order", "limit", "offset", "union", "primary", "key", "check", "constraint", "references", "user", "current_user", "session_user"])
+function plainTableName(kind: string, table: string): void {
+  // Interpolated unquoted into SQL below, so only a plain, non-reserved
+  // identifier within the 63-byte identifier limit is a name at all;
+  // schema-qualified or generated names are refused here, deliberately.
+  if (table.length > 63 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(table) || reservedTableNames.has(table.toLowerCase())) throw new Error(`${kind} rows table is not a plain name: ${JSON.stringify(table)}`)
+}
+
 export function machineRows<S, Ev, Rejected, Corrupt>(table: string, generated: {
   readonly initial: S
   readonly decodeState: (input: unknown) => S!Corrupt
   readonly apply: (state: S, event: Ev) => S!Rejected
 }): MachineRows<S, Ev, S, Rejected, Corrupt> {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) throw new Error(`Machine rows table is not a plain name: ${JSON.stringify(table)}`)
+  plainTableName("Machine", table)
   return { table, initial: generated.initial, decodeState: generated.decodeState, apply: generated.apply, next: (state) => state }
 }
 
@@ -41,7 +49,7 @@ export function outputRows<S, Ev, Step extends { readonly state: S }, Rejected, 
   readonly decodeState: (input: unknown) => S!Corrupt
   readonly apply: (state: S, event: Ev) => Step!Rejected
 }): MachineRows<S, Ev, Step, Rejected, Corrupt> {
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(table)) throw new Error(`Machine rows table is not a plain name: ${JSON.stringify(table)}`)
+  plainTableName("Output", table)
   return { table, initial: generated.initial, decodeState: generated.decodeState, apply: generated.apply, next: (stepped) => stepped.state }
 }
 
