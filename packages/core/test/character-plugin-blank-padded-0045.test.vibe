@@ -1,0 +1,10 @@
+// spec/core/runtime.md, "Story: Initialize an explicit host composition"
+import { assert, it } from "@effect/vitest"
+import { addCharacterPlugin } from "../src/character-utils.vibe"
+
+it("adds no blank or padded duplicate character plugin", () => {
+  assert.deepStrictEqual(addCharacterPlugin({ plugins: ["foo"] }, "  ").plugins, ["foo"])
+  assert.deepStrictEqual(addCharacterPlugin({ plugins: ["foo"] }, " foo ").plugins, ["foo"])
+  assert.deepStrictEqual(addCharacterPlugin({ plugins: [" foo "] }, "foo").plugins, [" foo "])
+  assert.deepStrictEqual(addCharacterPlugin({ plugins: ["foo"] }, " bar ").plugins, ["foo", "bar"])
+})
