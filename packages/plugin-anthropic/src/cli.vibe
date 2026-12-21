@@ -57,6 +57,10 @@ module node {
     return args
   }
 
+  export function boundedClaudeCliTimeoutMs(timeoutMs: number): number {
+    return Number.isFinite(timeoutMs) ? timeoutMs : 180_000
+  }
+
   /** @throws {unknown} */
   export function runClaudeCliWhole(options: {
     args: string[]
@@ -66,7 +70,7 @@ module node {
     maxBytes: number
   }): Promise<{ stdout: string; stderr: string; exitCode: number }> {
     return new Promise((resolve, reject) => {
-      const combined = AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs)])
+      const combined = AbortSignal.any([options.signal, AbortSignal.timeout(boundedClaudeCliTimeoutMs(options.timeoutMs))])
       const child = spawn("claude", options.args, {
         env: options.env,
         stdio: ["ignore", "pipe", "pipe"],
@@ -197,7 +201,7 @@ module node {
     maxBytes: number
   }): Response {
     const child = spawn("claude", options.args, {
-      signal: AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs)]),
+      signal: AbortSignal.any([options.signal, AbortSignal.timeout(boundedClaudeCliTimeoutMs(options.timeoutMs))]),
       env: options.env,
       stdio: ["ignore", "pipe", "pipe"],
     })
@@ -289,7 +293,8 @@ module node {
     return new Response(stream, { headers: { "Content-Type": "text/event-stream" } })
   }
 }
-import { buildCliArgs, runClaudeCliWhole, spawnClaudeCliSseResponse } from node
+import { boundedClaudeCliTimeoutMs, buildCliArgs, runClaudeCliWhole, spawnClaudeCliSseResponse } from node
+export { boundedClaudeCliTimeoutMs }
 
 function parseCliUsage(
   modelUsage: Record<string, ClaudeCliModelUsage> | undefined,
