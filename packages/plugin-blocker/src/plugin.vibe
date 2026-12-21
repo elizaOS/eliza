@@ -115,10 +115,13 @@ export function createBlockerActions(options?: BlockerPluginOptions): Action[] {
         if ("error" in owner) return Promise.resolve(refused(owner.error))
         return runPromise(effect {
           return (Effect.provide(effect {
+            const reconciled = try reconcileFocus(owner.ownerId, input.blockKind)
             const requestedGeneration = input.generation.tag === "SomeInt"
               ? input.generation.given
-              : (try reconcileFocus(owner.ownerId, input.blockKind)).generation
-            const cleared = try clearFocus(From.owner(owner.ownerId), input.blockKind, requestedGeneration, false)
+              : reconciled.generation
+            const cleared = reconciled.phase === "BlockIdle" && requestedGeneration === reconciled.generation && requestedGeneration > 0
+              ? reconciled
+              : try clearFocus(From.owner(owner.ownerId), input.blockKind, requestedGeneration, false)
             if (cleared.phase !== "BlockIdle") {
               return refused("The device could not clear the active focus block.")
             }

@@ -240,6 +240,60 @@ it.effect('Stale generation expiry callbacks, premature scheduler clears, and no
   }
 })
 
+it.live('CLEAR_FOCUS_BLOCK reconciles a pending block before clearing the generation it was given (spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation")', effect () => {
+  let deviceHoldsBlock = true
+  const backend: FocusBackend.Shape = {
+    effect apply() { return true },
+    effect read() { return deviceHoldsBlock },
+    effect clear() { deviceHoldsBlock = false; return true },
+    effect installedApps() { return [] },
+  }
+  const map = new Map<string, string>()
+  const store = KeyValueStore.makeStringOnly({
+    get: (key) => Effect.sync(() => map.get(key)),
+    set: (key, value) => Effect.sync(() => { map.set(key, value) }),
+    remove: (key) => Effect.sync(() => { map.delete(key) }),
+    clear: Effect.sync(() => { map.clear() }),
+    size: Effect.sync(() => map.size),
+    keys: Effect.sync(() => [...map.keys()]),
+  })
+  const ownerId = try Effect.try(() => stringToUuid("focus-owner-pending"))
+  const roomId = try Effect.try(() => stringToUuid("focus-room-pending"))
+  map.set(`focus:WebsiteBlock:${ownerId}`, JSON.stringify({
+    phase: "ApplyingBlock", ownerId, blockKind: "WebsiteBlock", targets: ["social.example"], generation: 3, expiry: 9999999999999,
+  }))
+  const plugin = createBlockerPlugin({ backend, store })
+  const runtime = try Effect.try(() => new AgentRuntime({
+    character: { name: "Eliza", bio: [] },
+    settings: { OWNER_ENTITY_ID: ownerId },
+    plugins: [plugin],
+  }))
+  const clearAction = plugin.actions?.find((entry) => entry.name === "CLEAR_FOCUS_BLOCK")
+  const statusProvider = plugin.providers?.find((entry) => entry.name === "FOCUS_STATUS")
+  if (clearAction === undefined || statusProvider === undefined) {
+    try Effect.try(() => assert.fail("Expected blockerPlugin clear action and provider"))
+    return
+  }
+  const ownerMessage = { entityId: ownerId, roomId, content: { text: "clear social.example" } }
+  const emptyState = { values: {}, data: {}, text: "" }
+  const clearedPending = try tryPromise(() => clearAction.handler(runtime, ownerMessage, emptyState, {
+    parameters: { blockKind: "website_block", generation: 3 },
+  }))
+  map.set(`focus:WebsiteBlock:${ownerId}`, JSON.stringify({
+    phase: "ClearingBlock", ownerId, blockKind: "WebsiteBlock", targets: ["social.example"], generation: 4, expiry: 9999999999999,
+  }))
+  deviceHoldsBlock = false
+  const clearedAlready = try tryPromise(() => clearAction.handler(runtime, ownerMessage, emptyState, {
+    parameters: { blockKind: "website_block", generation: 4 },
+  }))
+  const statusAfter = try tryPromise(() => statusProvider.get(runtime, ownerMessage, emptyState))
+  try Effect.try(() => {
+    assert.strictEqual(clearedPending?.success, true)
+    assert.strictEqual(clearedAlready?.success, true)
+    assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
+  })
+})
+
 it.live('blockerPlugin exposes owner-gated focus actions and status provider backed by the focus state machine (spec/blocker/index.md, "Focus blocking actions and status are offered only to the owner")', effect () => {
   let activeWebsites: readonly string[] = []
   const backend: FocusBackend.Shape = {
