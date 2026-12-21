@@ -1,0 +1,11 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { filterProvidersByContextGate, resolveProviderContextGate } from "../src/runtime/context-gates.vibe"
+
+it("a provider keeps its declared contexts beside an explicit gate that names none", () => {
+  const provider = { name: "ledger", contexts: ["finance"], contextGate: { noneOf: ["social"] } }
+  assert.deepStrictEqual(resolveProviderContextGate(provider).contexts, ["finance"])
+  assert.deepStrictEqual(filterProvidersByContextGate([provider], ["general"]).map((p) => p.name), [])
+  assert.deepStrictEqual(filterProvidersByContextGate([provider], ["finance"]).map((p) => p.name), ["ledger"])
+  assert.deepStrictEqual(filterProvidersByContextGate([provider], ["finance", "social"]).map((p) => p.name), [])
+})
