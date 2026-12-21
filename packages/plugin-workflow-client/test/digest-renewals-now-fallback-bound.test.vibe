@@ -1,9 +1,12 @@
 import { assert, it } from "@effect/vitest"
-import { boundedDigestNow } from "../src/digests/inbox.vibe"
+import { boundedDigestNow, digestRenewals } from "../src/digests/inbox.vibe"
 
 it("NaN digest renewal instant falls back so expiry surfaces", () => {
   assert.strictEqual(boundedDigestNow(Number.NaN), Number.POSITIVE_INFINITY)
   assert.strictEqual(boundedDigestNow(Number.NEGATIVE_INFINITY), Number.POSITIVE_INFINITY)
   assert.strictEqual(boundedDigestNow(1700000000000), 1700000000000)
   assert.strictEqual(boundedDigestNow(0), 0)
+  const source = { id: "s1", expiresAt: "not-a-date", revoked: false } as never
+  const loop = { removed: false, spec: { enabled: true, sourceId: "s1" } } as never
+  assert.strictEqual(digestRenewals([source], [loop], 1700000000000)[0]?.state, "expired")
 })

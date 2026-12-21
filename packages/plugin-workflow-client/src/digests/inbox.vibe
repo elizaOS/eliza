@@ -147,7 +147,7 @@ export function digestRenewals(sources: readonly DigestSource[], loops: readonly
     const reported = bound.find((loop) => loop.sourceState !== undefined && loop.sourceState !== "current")?.sourceState
     const expiresAt = Date.parse(source.expiresAt)
     const state: DigestRenewal["state"] = source.revoked || reported === "revoked" ? "revoked"
-      : expiresAt <= boundedNow || reported === "expired" ? "expired"
+      : !Number.isFinite(expiresAt) || expiresAt <= boundedNow || reported === "expired" ? "expired"
       : expiresAt - boundedNow <= DIGEST_RENEWAL_WINDOW_MS ? "expiring" : "current"
     return state === "current" ? [] : [{ source, state, loops: bound }]
   })
