@@ -111,22 +111,26 @@ export function createCalendarApi(fetch: CalendarFetch): CalendarApi {
     getCalendarFeed: (options = {}, request) => fetch<CalendarFeed>(`${base}/feed${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
     getCalendars: (options = {}, request) => fetch(`${base}/calendars${query({ ...options })}`, request?.signal ? { signal: request.signal } : undefined),
     getNextCalendarEventContext: (options = {}) => fetch<CalendarNextEventContext>(`${base}/next-context${query({ ...options })}`),
-    createCalendarEvent: async (data) => {
+    createCalendarEvent: async (requested) => {
+      const data = structuredClone(requested)
       await required(data.idempotencyKey, "Calendar event creation requires a stable idempotencyKey.")
       return fetch<CalendarChangeReply>(`${base}/events`, { method: "POST", body: JSON.stringify(data) })
     },
-    updateCalendarEvent: async (eventId, patch) => {
+    updateCalendarEvent: async (eventId, requested) => {
+      const patch = structuredClone(requested)
       await required(patch.expectedProviderVersion, "Calendar event update requires expectedProviderVersion.")
       await required(patch.idempotencyKey, "Calendar event update requires a stable idempotencyKey.")
       return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}`, { method: "PATCH", body: JSON.stringify(patch) })
     },
-    deleteCalendarEvent: async (eventId, options) => {
+    deleteCalendarEvent: async (eventId, requested) => {
+      const options = structuredClone(requested)
       await required(options.expectedProviderVersion, "Calendar event deletion requires expectedProviderVersion.")
       await required(options.idempotencyKey, "Calendar event deletion requires a stable idempotencyKey.")
       const { notifyAttendees, ...rest } = options
       return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}${query({ ...rest, ...(notifyAttendees === undefined ? {} : { notifyAttendees: String(notifyAttendees) }) })}`, { method: "DELETE" })
     },
-    respondToCalendarEvent: async (eventId, answer) => {
+    respondToCalendarEvent: async (eventId, requested) => {
+      const answer = structuredClone(requested)
       await required(answer.expectedProviderVersion, "An invitation answer requires expectedProviderVersion.")
       await required(answer.idempotencyKey, "An invitation answer requires a stable idempotencyKey.")
       return fetch<CalendarChangeReply>(`${base}/events/${encodeURIComponent(eventId)}/response`, { method: "POST", body: JSON.stringify(answer) })
