@@ -718,6 +718,9 @@ function walletOperations(
       if (terms.backend === "RemoteSigner" && host.remoteSigner === undefined) {
         throw new WalletRefused({ reason: "No remote signer backend is configured for this wallet." })
       }
+      if (terms.backend === "RemoteSigner" && !(try remoteAccountMatches(terms))) {
+        throw new WalletRefused({ reason: "The remote signer does not hold the reviewed account." })
+      }
       const now = try Clock.currentTimeMillis
       const service = terms.service ?? defaultService
       try ensureSpendFits(state, net, terms.asset, terms.atomicUnits, service, now)
