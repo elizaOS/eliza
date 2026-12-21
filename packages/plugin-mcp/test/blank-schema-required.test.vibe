@@ -55,3 +55,27 @@ it("a nested property name with blank-rendering edges keeps its required entry",
   const blankEdgedRequired = mcpToolParameters({ type: "object", properties: { config: { type: "object", properties: { "\u200bquery": { type: "string" } }, required: ["\u200bquery"] } }, required: ["config"] })
   assert.strictEqual(JSON.stringify(blankEdgedRequired).includes("\"required\":[\"query\"]"), true)
 })
+
+it("interior blank-rendering characters in property or required names still match as required", () => {
+  const contaminatedProperty = mcpToolParameters({ type: "object", properties: { "qu\u200bery": { type: "string" } }, required: ["query"] })
+  assert.strictEqual(contaminatedProperty[0]?.name, "query")
+  assert.strictEqual(contaminatedProperty[0]?.required, true)
+  const contaminatedRequired = mcpToolParameters({ type: "object", properties: { query: { type: "string" } }, required: ["qu\u200bery"] })
+  assert.strictEqual(contaminatedRequired[0]?.name, "query")
+  assert.strictEqual(contaminatedRequired[0]?.required, true)
+  const nested = mcpToolParameters({ type: "object", properties: { config: { type: "object", properties: { "qu\u200bery": { type: "string" } }, required: ["query"] } }, required: ["config"] })
+  assert.strictEqual(JSON.stringify(nested).includes("\"required\":[\"query\"]"), true)
+})
+
+it("on a clean and blank-edged name collision the exact property survives in either order", () => {
+  const contaminatedFirst = mcpToolParameters({ type: "object", properties: { "\u200bquery": { type: "number" }, query: { type: "string" } }, required: ["query"] })
+  assert.strictEqual(contaminatedFirst.length, 1)
+  assert.strictEqual(JSON.stringify(contaminatedFirst).includes("\"type\":\"string\""), true)
+  assert.strictEqual(JSON.stringify(contaminatedFirst).includes("\"type\":\"number\""), false)
+  const cleanFirst = mcpToolParameters({ type: "object", properties: { query: { type: "string" }, "\u200bquery": { type: "number" } }, required: ["query"] })
+  assert.strictEqual(cleanFirst.length, 1)
+  assert.strictEqual(JSON.stringify(cleanFirst).includes("\"type\":\"string\""), true)
+  const nested = mcpToolParameters({ type: "object", properties: { config: { type: "object", properties: { "\u200bquery": { type: "number" }, query: { type: "string" } }, required: ["query"] } }, required: ["config"] })
+  assert.strictEqual(JSON.stringify(nested).includes("\"query\":{\"type\":\"string\"}"), true)
+  assert.strictEqual(JSON.stringify(nested).includes("\"type\":\"number\""), false)
+})

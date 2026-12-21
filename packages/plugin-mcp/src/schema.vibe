@@ -67,7 +67,11 @@ export function mcpSchemaRequiredId(value: string | undefined): string | undefin
 }
 
 export function mcpSchemaRequiredName(value: unknown): string | undefined {
-  return typeof value === "string" ? mcpSchemaRequiredText(value) : undefined
+  if (typeof value !== "string") return undefined
+  const cleaned = mcpSchemaRequiredText(value)
+  if (cleaned === undefined) return undefined
+  const stripped = cleaned.replace(MCP_SCHEMA_REQUIRED_BLANK_RENDERING, "")
+  return stripped === "" ? undefined : stripped
 }
 
 export function mcpSchemaRequiredNames(required: readonly unknown[], properties: SchemaNode): string[] {
@@ -157,9 +161,11 @@ function parameterShape(node: unknown, depth: number, inUnion = false, unionDept
       const properties = has("NestedProperties") && isSchemaNode(node.properties) ? node.properties : {}
       const required = has("RequiredNames") && Array.isArray(node.required) ? node.required : []
       const seen = new Set<string>()
-      const cleanedProperties = Object.fromEntries(Object.entries(properties).flatMap(([name, child]) => {
-        const cleaned = mcpSchemaRequiredText(name)
-        if (cleaned === undefined || seen.has(cleaned)) return []
+      const propertyEntries = Object.entries(properties)
+      const exactNames = new Set(propertyEntries.flatMap(([name]) => mcpSchemaRequiredName(name) === name ? [name] : []))
+      const cleanedProperties = Object.fromEntries(propertyEntries.flatMap(([name, child]) => {
+        const cleaned = mcpSchemaRequiredName(name)
+        if (cleaned === undefined || seen.has(cleaned) || (name !== cleaned && exactNames.has(cleaned))) return []
         seen.add(cleaned)
         return [[cleaned, parameterShape(child, depth + 1, false, unionDepth)]]
       }))
@@ -209,7 +215,7 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
     if (keyword === "description" || keyword === "title") continue
     if (keyword === "required") {
       all.add("RequiredConstraint")
-      if (Array.isArray(value) && value.some((name) => { const cleaned = mcpSchemaRequiredName(name); return cleaned === undefined || !isSchemaNode(node.properties) || !Object.keys(node.properties).some((key) => mcpSchemaRequiredText(key) === cleaned) })) {
+      if (Array.isArray(value) && value.some((name) => { const cleaned = mcpSchemaRequiredName(name); return cleaned === undefined || !isSchemaNode(node.properties) || !Object.keys(node.properties).some((key) => mcpSchemaRequiredName(key) === cleaned) })) {
         omitted.add("RequiredConstraint")
       }
       continue
@@ -265,9 +271,11 @@ export function mcpToolParameters(inputSchema: SchemaNode): ActionParameter[] {
   const properties = isSchemaNode(inputSchema.properties) ? inputSchema.properties : {}
   const required = Array.isArray(inputSchema.required) ? inputSchema.required : []
   const seen = new Set<string>()
-  return Object.entries(properties).flatMap(([name, node]) => {
-    const cleaned = mcpSchemaRequiredText(name)
-    if (cleaned === undefined || seen.has(cleaned)) return []
+  const propertyEntries = Object.entries(properties)
+  const exactNames = new Set(propertyEntries.flatMap(([name]) => mcpSchemaRequiredName(name) === name ? [name] : []))
+  return propertyEntries.flatMap(([name, node]) => {
+    const cleaned = mcpSchemaRequiredName(name)
+    if (cleaned === undefined || seen.has(cleaned) || (name !== cleaned && exactNames.has(cleaned))) return []
     seen.add(cleaned)
     return [{
       name: cleaned,
