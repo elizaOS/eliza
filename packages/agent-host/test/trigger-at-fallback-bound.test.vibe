@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTriggerAt } from "../src/schedule/triggers.vibe"
+
+it("NaN trigger instant falls back to zero", () => {
+  assert.strictEqual(boundedTriggerAt(Number.NaN), 0)
+  assert.strictEqual(boundedTriggerAt(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedTriggerAt(undefined), 0)
+  assert.strictEqual(boundedTriggerAt(1700000000000), 1700000000000)
+  assert.strictEqual(boundedTriggerAt(0), 0)
+})

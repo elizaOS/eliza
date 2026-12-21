@@ -167,7 +167,7 @@ function detailsOf(draft: TriggerDraft, program: TriggerDraft["program"]): Trigg
   const timing = draft.timing
   const own = { displayName: draft.displayName, instructions: draft.instructions, timezone: draft.timezone }
   switch (timing.kind) {
-    case "once": return { ...own, triggerType: "once", scheduledAtIso: new Date(timing.at).toISOString() }
+    case "once": return { ...own, triggerType: "once", scheduledAtIso: new Date(boundedTriggerAt(timing.at)).toISOString() }
     case "cron": return { ...own, triggerType: "cron", cronExpression: timing.expression, ...(program === undefined ? {} : { program }) }
     case "event": return { ...own, triggerType: "event", eventKind: timing.eventKind }
   }
@@ -493,4 +493,8 @@ export function openPromptTriggers(runtime: AgentRuntime, owner: ConversationOwn
     listen: (target) => startTriggerEvents(runtime, target),
     facts: scheduleFacts,
   })
+}
+
+export function boundedTriggerAt(at: number | undefined): number {
+  return typeof at === "number" && Number.isFinite(at) ? at : 0
 }
