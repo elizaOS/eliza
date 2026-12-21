@@ -1,0 +1,226 @@
+import { assert, it } from "@effect/vitest"
+import {
+  isDocumentVisibleToRequester,
+  queryDocumentsInMemoryOrThrow,
+  readDocumentMutationSnapshot,
+  validateDocumentFragmentQueryParamsOrThrow,
+  validateDocumentListQueryParamsOrThrow,
+  validateDocumentListQueryResult,
+  validateDocumentRevisionReplacementOrThrow,
+} from "../src/database/document-list-query.vibe"
+import { type Memory, MemoryType } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeSparseArray<T>(length: number, fillIndex?: number, value?: T): T[] {
+    const arr = new Array<T>(length)
+    if (fillIndex !== undefined && value !== undefined) {
+      arr[fillIndex] = value
+    }
+    return arr
+  }
+}
+
+import { makeSparseArray } from node
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-000000000002" as UUID
+const OTHER_ROOM_ID = "00000000-0000-4000-8000-000000000003" as UUID
+const ENTITY_UPPER = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE" as UUID
+const ENTITY_LOWER = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" as UUID
+const DOC_ID_LOWER = "11111111-2222-4333-8444-555555555555" as UUID
+const DOC_ID_UPPER = "11111111-2222-4333-8444-555555555555".toUpperCase() as UUID
+
+function makeDoc(overrides: Partial<Memory> = {}, metaOverrides: Record<string, unknown> = {}): Memory {
+  return {
+    id: DOC_ID_LOWER,
+    agentId: AGENT_ID,
+    roomId: ROOM_ID,
+    entityId: ENTITY_LOWER,
+    createdAt: 1_700_000_000_000,
+    content: { text: "hello world" },
+    metadata: {
+      type: MemoryType.DOCUMENT,
+      scope: "user-private",
+      scopedToEntityId: ENTITY_LOWER,
+      documentRevision: 1,
+      ...metaOverrides,
+    },
+    ...overrides,
+  } as Memory
+}
+
+it.live("document-list-query hardening: case-insensitive UUID grants/dedup, finite timestamps, strict revision ranges, and sparse-array rejection", () =>
+  Effect.promise(async () => {
+    // 1. Direct grants work even when requesterEntityId uses uppercase UUIDs
+    const grantedDoc = makeDoc({}, {
+      scope: "owner-private",
+      scopedToEntityId: undefined,
+      directGrantEntityIds: [ENTITY_UPPER],
+    })
+    assert.strictEqual(
+      isDocumentVisibleToRequester(grantedDoc, {
+        agentId: AGENT_ID,
+        requesterEntityId: ENTITY_UPPER,
+        requesterRole: "USER",
+        requesterRoomIds: [OTHER_ROOM_ID],
+      }),
+      true,
+    )
+
+    // 2. Duplicate document UUIDs differing only in letter case are rejected
+    const dupA = makeDoc({ id: DOC_ID_LOWER })
+    const dupB = makeDoc({ id: DOC_ID_UPPER })
+    assert.throws(() =>
+      queryDocumentsInMemoryOrThrow([dupA, dupB], {
+        agentId: AGENT_ID,
+        requesterEntityId: ENTITY_LOWER,
+        requesterRole: "OWNER",
+        requesterRoomIds: [ROOM_ID],
+        limit: 10,
+        offset: 0,
+      }),
+    )
+
+    // 3. Non-finite metadata.timestamp falls back to createdAt instead of bypassing timeRangeStart/timeRangeEnd
+    const nanTsDoc = makeDoc({ createdAt: 1000 }, { timestamp: Number.NaN })
+    const rangeRes = queryDocumentsInMemoryOrThrow([nanTsDoc], {
+      agentId: AGENT_ID,
+      requesterEntityId: ENTITY_LOWER,
+      requesterRole: "OWNER",
+      requesterRoomIds: [ROOM_ID],
+      limit: 10,
+      offset: 0,
+      timeRangeStart: 2000,
+      timeRangeEnd: 3000,
+    })
+    assert.strictEqual(rangeRes.documents.length, 0)
+
+    // 4. Sparse arrays are rejected in requesterRoomIds, tags, embedding, and result rows
+    assert.throws(() =>
+      validateDocumentListQueryParamsOrThrow({
+        agentId: AGENT_ID,
+        requesterEntityId: ENTITY_LOWER,
+        requesterRole: "USER",
+        requesterRoomIds: makeSparseArray<UUID>(2, 0, ROOM_ID),
+        limit: 10,
+        offset: 0,
+      }),
+    )
+    assert.throws(() =>
+      validateDocumentListQueryParamsOrThrow({
+        agentId: AGENT_ID,
+        requesterEntityId: ENTITY_LOWER,
+        requesterRole: "USER",
+        requesterRoomIds: [ROOM_ID],
+        tags: makeSparseArray<string>(2, 0, "valid"),
+        limit: 10,
+        offset: 0,
+      }),
+    )
+    assert.throws(() =>
+      validateDocumentFragmentQueryParamsOrThrow({
+        agentId: AGENT_ID,
+        requesterEntityId: ENTITY_LOWER,
+        requesterRole: "USER",
+        requesterRoomIds: [ROOM_ID],
+        limit: 10,
+        embedding: makeSparseArray<number>(2, 0, 0.5),
+      }),
+    )
+    const sparseResultExit = Effect.runSyncExit(
+      validateDocumentListQueryResult(
+        {
+          documents: makeSparseArray<Memory>(1),
+          availableDocuments: [],
+          totalVisible: 1,
+          totalAvailable: 1,
+          totalMatched: 1,
+          hasMore: false,
+          availableHasMore: false,
+        },
+        {
+          agentId: AGENT_ID,
+          requesterEntityId: ENTITY_LOWER,
+          requesterRole: "OWNER",
+          requesterRoomIds: [ROOM_ID],
+          limit: 10,
+          offset: 0,
+        },
+      ),
+    )
+    assert.strictEqual(sparseResultExit._tag, "Failure")
+
+    // 5. validateDocumentRevisionReplacement rejects inverted/non-integer byte ranges and blank fingerprints
+    const baseDoc = makeDoc()
+    const expected = readDocumentMutationSnapshot(baseDoc)!
+    const replacement = makeDoc(
+      {},
+      {
+        documentId: DOC_ID_LOWER,
+        documentRevision: 2,
+        sourceStorage: "inline",
+        sourceSegmentVersion: 1,
+        sourceSegmentCount: 1,
+        sourceByteLength: 10,
+        sourceFingerprint: "abc123",
+      },
+    )
+    const badRangeFragment = {
+      id: "22222222-3333-4444-8555-666666666666" as UUID,
+      agentId: AGENT_ID,
+      roomId: ROOM_ID,
+      entityId: ENTITY_LOWER,
+      content: { text: "hello" },
+      metadata: {
+        type: MemoryType.FRAGMENT,
+        fragmentRole: "source-segment",
+        documentId: DOC_ID_LOWER,
+        documentRevision: 2,
+        position: 0,
+        sourceSegmentVersion: 1,
+        sourceSegmentSha256: "deadbeef",
+        sourceByteStart: 8,
+        sourceByteEnd: 4,
+      },
+    } as Memory
+    assert.throws(() =>
+      validateDocumentRevisionReplacementOrThrow({
+        agentId: AGENT_ID,
+        requesterEntityId: ENTITY_LOWER,
+        requesterRole: "OWNER",
+        requesterRoomIds: [ROOM_ID],
+        documentId: DOC_ID_LOWER,
+        expected,
+        replacement,
+        fragments: [badRangeFragment],
+      }),
+    )
+
+    const blankFingerprintReplacement = makeDoc(
+      {},
+      {
+        documentId: DOC_ID_LOWER,
+        documentRevision: 2,
+        sourceStorage: "inline",
+        sourceSegmentVersion: 1,
+        sourceSegmentCount: 0,
+        sourceByteLength: 10,
+        sourceFingerprint: "   ",
+      },
+    )
+    assert.throws(() =>
+      validateDocumentRevisionReplacementOrThrow({
+        agentId: AGENT_ID,
+        requesterEntityId: ENTITY_LOWER,
+        requesterRole: "OWNER",
+        requesterRoomIds: [ROOM_ID],
+        documentId: DOC_ID_LOWER,
+        expected,
+        replacement: blankFingerprintReplacement,
+        fragments: [],
+      }),
+    )
+  }),
+)

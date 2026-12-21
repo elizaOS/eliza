@@ -177,6 +177,7 @@ module listing {
     if (params.addedBy && metadata.addedBy !== params.addedBy) return false
 
     const timestamp = typeof metadata.timestamp === "number"
+        && Number.isFinite(metadata.timestamp)
       ? metadata.timestamp
       : storedCreatedAt(memory)
     if (
@@ -220,17 +221,18 @@ module listing {
   }
 
   function assertUniqueDocumentIds(memories: Memory[]): void {
-    const ids = new Set<UUID>()
+    const ids = new Set<string>()
     for (const memory of memories) {
       if (!isUuid(memory.id)) throw missingUuid(memory)
-      if (ids.has(memory.id)) {
+      const normalizedId = memory.id.toLowerCase()
+      if (ids.has(normalizedId)) {
         throw new ElizaError("Document list adapter returned a duplicate UUID", {
           code: "DOCUMENT_LIST_DUPLICATE_MEMORY",
           context: { agentId: memory.agentId, documentId: memory.id },
           severity: "fatal",
         })
       }
-      ids.add(memory.id)
+      ids.add(normalizedId)
     }
   }
 
@@ -558,11 +560,17 @@ export effect function validateDocumentListQueryResult(
   const result = value as Record<string, unknown>
   for (const field of ["documents", "availableDocuments"] as const) {
     const rows = result[field]
-    if (
-      !Array.isArray(rows)
-      || rows.length > params.limit
-      || rows.some((row) => row === null || typeof row !== "object")
-    ) {
+    let hasInvalidRow = !Array.isArray(rows) || rows.length > params.limit
+    if (!hasInvalidRow && Array.isArray(rows)) {
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i]
+        if (row === null || typeof row !== "object" || Array.isArray(row)) {
+          hasInvalidRow = true
+          break
+        }
+      }
+    }
+    if (hasInvalidRow) {
       throw listResultError(
         `Document list adapter returned invalid ${field}`,
         {
@@ -777,8 +785,13 @@ effect function validateDocumentRevisionReplacement(
   const sourceStorage = replacementMetadata?.sourceStorage
   const hasCanonicalSource = replacementMetadata?.sourceSegmentVersion === 1
     && typeof replacementMetadata.sourceSegmentCount === "number"
+    && Number.isSafeInteger(replacementMetadata.sourceSegmentCount)
+    && replacementMetadata.sourceSegmentCount >= 0
     && typeof replacementMetadata.sourceByteLength === "number"
+    && Number.isSafeInteger(replacementMetadata.sourceByteLength)
+    && replacementMetadata.sourceByteLength >= 0
     && typeof replacementMetadata.sourceFingerprint === "string"
+    && replacementMetadata.sourceFingerprint.trim().length > 0
     && ((sourceStorage === "inline"
       && typeof replacement.content.text === "string")
       || (sourceStorage === "segments"
@@ -822,20 +835,51 @@ effect function validateDocumentRevisionReplacement(
     })
   }
   const ids = new Set<string>()
+  const normalizedDocId = params.documentId.toLowerCase()
+  const maxSourceByteLength = typeof replacementMetadata?.sourceByteLength === "number"
+    ? replacementMetadata.sourceByteLength
+    : -1
   let sourcePosition = 0
   let embeddingPosition = 0
   for (let index = 0; index < params.fragments.length; index++) {
     const fragment = params.fragments[index]
     const fragmentId = fragment.id
+    const normalizedFragmentId = typeof fragmentId === "string" ? fragmentId.toLowerCase() : ""
     const metadata = fragment.metadata as Record<string, unknown> | undefined
     const isSourceSegment = metadata?.fragmentRole === "source-segment"
     const expectedPosition = isSourceSegment
       ? sourcePosition++
       : embeddingPosition++
+    let invalidEmbedding = false
+    if (fragment.embedding !== undefined) {
+      if (!Array.isArray(fragment.embedding) || fragment.embedding.length === 0) {
+        invalidEmbedding = true
+      } else {
+        for (let ei = 0; ei < fragment.embedding.length; ei++) {
+          const val = fragment.embedding[ei]
+          if (typeof val !== "number" || !Number.isFinite(val)) {
+            invalidEmbedding = true
+            break
+          }
+        }
+      }
+    }
+    const invalidSourceSegment = isSourceSegment && (
+      metadata.sourceSegmentVersion !== 1
+      || typeof metadata.sourceSegmentSha256 !== "string"
+      || metadata.sourceSegmentSha256.trim().length === 0
+      || typeof metadata.sourceByteStart !== "number"
+      || !Number.isSafeInteger(metadata.sourceByteStart)
+      || metadata.sourceByteStart < 0
+      || typeof metadata.sourceByteEnd !== "number"
+      || !Number.isSafeInteger(metadata.sourceByteEnd)
+      || metadata.sourceByteEnd < metadata.sourceByteStart
+      || metadata.sourceByteEnd > maxSourceByteLength
+    )
     if (
       !isUuid(fragmentId)
-      || fragmentId === params.documentId
-      || (typeof fragmentId === "string" && ids.has(fragmentId))
+      || normalizedFragmentId === normalizedDocId
+      || ids.has(normalizedFragmentId)
       || fragment.agentId !== replacement.agentId
       || fragment.roomId !== replacement.roomId
       || fragment.worldId !== replacement.worldId
@@ -844,23 +888,16 @@ effect function validateDocumentRevisionReplacement(
       || metadata.documentId !== params.documentId
       || metadata.documentRevision !== revision
       || metadata.position !== expectedPosition
-      || (isSourceSegment
-        && (metadata.sourceSegmentVersion !== 1
-          || typeof metadata.sourceSegmentSha256 !== "string"
-          || typeof metadata.sourceByteStart !== "number"
-          || typeof metadata.sourceByteEnd !== "number"))
+      || invalidSourceSegment
       || typeof fragment.content.text !== "string"
-      || (fragment.embedding !== undefined
-        && (!Array.isArray(fragment.embedding)
-          || fragment.embedding.length === 0
-          || fragment.embedding.some((value) => !Number.isFinite(value))))
+      || invalidEmbedding
     ) {
       throw invalid("fragment is not a complete member of the replacement revision", {
         fragmentIndex: index,
         fragmentId,
       })
     }
-    ids.add(fragmentId as UUID)
+    ids.add(normalizedFragmentId)
   }
   if (sourcePosition !== replacementMetadata?.sourceSegmentCount) {
     throw invalid("source segment count does not match the replacement parent", {
@@ -890,23 +927,24 @@ export function isDocumentVisibleToRequester(
   if (documentRoleHasGlobalVisibility(params.requesterRole)) {
     return true
   }
+  const normalizedRequesterEntityId = params.requesterEntityId.toLowerCase() as UUID
   if (
     snapshot.scope !== "agent-private"
-    && snapshot.directGrantEntityIds?.includes(params.requesterEntityId)
+    && snapshot.directGrantEntityIds?.includes(normalizedRequesterEntityId)
   ) {
     return true
   }
+  const hasRoomAccess = params.requesterRoomIds.some(
+    (roomId) => roomId.toLowerCase() === snapshot.roomId.toLowerCase(),
+  )
   if (params.requesterRole === "GUEST") {
-    return (
-      params.requesterRoomIds.includes(snapshot.roomId)
-      && snapshot.scope === "global"
-    )
+    return hasRoomAccess && snapshot.scope === "global"
   }
-  if (!params.requesterRoomIds.includes(snapshot.roomId)) return false
+  if (!hasRoomAccess) return false
   if (snapshot.scope === "global") return true
   if (snapshot.scope !== "user-private") return false
   if (params.requesterRole === "ADMIN") return true
-  return snapshot.scopedToEntityId === params.requesterEntityId
+  return snapshot.scopedToEntityId?.toLowerCase() === normalizedRequesterEntityId
 }
 
 export function canRequesterMutateDocument(
@@ -1022,11 +1060,17 @@ effect function validateDocumentRequesterContext(
   if (
     !Array.isArray(params.requesterRoomIds)
     || params.requesterRoomIds.length > DOCUMENT_LIST_MAX_REQUESTER_ROOMS
-    || params.requesterRoomIds.some((roomId) => !isUuid(roomId))
   ) {
     throw paginationError("Document list requester rooms are invalid", {
       roomCount: params.requesterRoomIds?.length,
     })
+  }
+  for (let i = 0; i < params.requesterRoomIds.length; i++) {
+    if (!isUuid(params.requesterRoomIds[i])) {
+      throw paginationError("Document list requester rooms are invalid", {
+        roomCount: params.requesterRoomIds.length,
+      })
+    }
   }
 }
 export const validateDocumentRequesterContextOrThrow = thrown(validateDocumentRequesterContext)
@@ -1079,13 +1123,20 @@ effect function validateDocumentFragmentQueryParams(
     }
     return
   }
-  if (
-    !Array.isArray(params.embedding)
+  let invalidQueryEmbedding = !Array.isArray(params.embedding)
     || params.embedding.length === 0
-    || params.embedding.some((value) => !Number.isFinite(value))
     || (expectedEmbeddingDimension !== undefined
       && params.embedding.length !== expectedEmbeddingDimension)
-  ) {
+  if (!invalidQueryEmbedding && Array.isArray(params.embedding)) {
+    for (let i = 0; i < params.embedding.length; i++) {
+      const value = params.embedding[i]
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        invalidQueryEmbedding = true
+        break
+      }
+    }
+  }
+  if (invalidQueryEmbedding) {
     throw new ElizaError("Document fragment embedding is invalid", {
       code: "DOCUMENT_FRAGMENT_QUERY_INVALID",
       context: {
@@ -1191,18 +1242,20 @@ effect function validateDocumentListQueryParams(
       timeRangeEnd: params.timeRangeEnd,
     })
   }
-  if (
-    (params.tags?.length ?? 0) > DOCUMENT_LIST_MAX_TAGS
-    || params.tags?.some(
-      (tag) =>
-        typeof tag !== "string"
-        || tag.length === 0
-        || tag.length > DOCUMENT_LIST_MAX_TAG_LENGTH,
-    )
-  ) {
-    throw paginationError("Document list tags exceed the supported bounds", {
-      tagCount: params.tags?.length,
-    })
+  if (params.tags !== undefined) {
+    if (!Array.isArray(params.tags) || params.tags.length > DOCUMENT_LIST_MAX_TAGS) {
+      throw paginationError("Document list tags exceed the supported bounds", {
+        tagCount: params.tags?.length,
+      })
+    }
+    for (let i = 0; i < params.tags.length; i++) {
+      const tag = params.tags[i]
+      if (typeof tag !== "string" || tag.length === 0 || tag.length > DOCUMENT_LIST_MAX_TAG_LENGTH) {
+        throw paginationError("Document list tags exceed the supported bounds", {
+          tagCount: params.tags.length,
+        })
+      }
+    }
   }
 }
 export const validateDocumentListQueryParamsOrThrow = thrown(validateDocumentListQueryParams)
