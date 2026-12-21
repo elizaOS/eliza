@@ -37,11 +37,14 @@ export function literalScreenFill(
   if (wrapped ? !ownerText.includes("\n") || (closing !== '"' && closing !== "”") : !/^fill /iu.test(ownerText)) return undefined
   const opening = closing === "”" ? "“" : '"'
   const words = ownerText.slice(prefix.length)
-  const [field, ...others] = controls.filter(({ role, label }) => {
+  const named = (folded: boolean) => controls.filter(({ role, label }) => {
     const start = label.length + connector.length
-    return role === "field" && words.startsWith(label) && words.slice(label.length, start).toLowerCase() === connector
+    const labelMatches = folded ? words.slice(0, label.length).toLowerCase() === label.toLowerCase() : words.startsWith(label)
+    return role === "field" && labelMatches && words.slice(label.length, start).toLowerCase() === connector
       && (!wrapped || words.startsWith(opening, start))
   })
+  const exact = named(false)
+  const [field, ...others] = exact.length > 0 ? exact : named(true)
   if (field === undefined || others.length > 0) return undefined
   const value = words.slice(field.label.length + connector.length + quoteUnits, words.length - quoteUnits)
   return value.trim() !== "" && Option.isSome(fillValue(value)) ? { label: field.label, value } : undefined
