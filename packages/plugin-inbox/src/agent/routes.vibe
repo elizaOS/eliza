@@ -1,7 +1,7 @@
 // spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"; spec/inbox/triage.md, "Each source message has at most one triage entry and a reply send claims once"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
 import type { IAgentRuntime } from "@elizaos/core"
-import { readClassificationWord, readRouteBooleanWord } from "../inbox/answer-words.vibe"
+import { readClassificationWord, readRouteBooleanWord, readRouteFlagWord } from "../inbox/answer-words.vibe"
 import { InboxService } from "../inbox/service.vibe"
 import type { InboundMessage } from "../inbox/types.vibe"
 import { executeInboxQueueOperation, type InboxActionParameters } from "./inbox-action.vibe"
@@ -50,8 +50,14 @@ function bodyRecord(body: unknown): Record<string, unknown> {
   return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : {}
 }
 
+// `confirmed` authorises a send, so it stays exact-literal and fails closed.
 function queryBool(value: unknown): boolean {
   return readRouteBooleanWord(value) !== undefined
+}
+
+// `includeSnoozed` authorises nothing, so it keeps folding case as before.
+function queryFlagBool(value: unknown): boolean {
+  return readRouteFlagWord(value) !== undefined
 }
 
 function queryInt(value: string | null, fallback: number): number {
@@ -112,7 +118,7 @@ export function inboxRoutes(target: InboxRouteRuntimeTarget): LocalRoute[] {
       const service = new InboxService(runtime)
       const classification = input.query.get("classification")
       const limit = queryInt(input.query.get("limit") ?? null, 50)
-      const includeSnoozed = queryBool(input.query.get("includeSnoozed"))
+      const includeSnoozed = queryFlagBool(input.query.get("includeSnoozed"))
       const trimmed = classification?.trim()
       const classificationWord = readClassificationWord(classification)
       if (trimmed && classificationWord === undefined) {
