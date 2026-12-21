@@ -1,0 +1,96 @@
+// spec/goals/index.md, "A goal's history is scoped to the exact owner and goal identifier"; spec/goals/index.md, "Only the owner's goals are returned in the selected status group"
+import { assert, describe, it } from "@effect/vitest"
+import { readGoalIdentifierWord } from "../src/identifier-words.vibe"
+import { goalRoutes, importGoal, inMemoryGoalDirectory, inMemoryGoalDirectoryLayer, listGoalHistory, listGoals } from "../src/index.vibe"
+
+const ownerId = "00000000-0000-4000-8000-0000000000aa"
+
+describe("goal identifier words", () => {
+  it("reads shipped owner and goal identifiers exactly, case preserved", () => {
+    assert.strictEqual(readGoalIdentifierWord(ownerId), ownerId)
+    assert.strictEqual(readGoalIdentifierWord("goal-piano"), "goal-piano")
+    assert.strictEqual(readGoalIdentifierWord("goal-imported-1"), "goal-imported-1")
+    assert.strictEqual(readGoalIdentifierWord("Goal-Piano"), "Goal-Piano")
+  })
+
+  it("keeps the ASCII space/tab padding the action and route readings already accepted", () => {
+    assert.strictEqual(readGoalIdentifierWord(" goal-piano "), "goal-piano")
+    assert.strictEqual(readGoalIdentifierWord("\tgoal-piano\t"), "goal-piano")
+  })
+
+  it("refuses respelled identifiers instead of cleaning them into another goal", () => {
+    for (const value of ["\u00a0goal-piano", "goal-piano\ufeff", "\u2003goal-piano", "goal-piano\u3000", "goal-piano\u200b", "goal-piano\u202e", "goal\u0085piano", "goal\u0001piano", "goal\tpiano", "", " ", "\t", "\u00a0"]) {
+      assert.strictEqual(readGoalIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readGoalIdentifierWord(42), undefined)
+    assert.strictEqual(readGoalIdentifierWord(null), undefined)
+    assert.strictEqual(readGoalIdentifierWord(undefined), undefined)
+  })
+
+  it.effect("stores padded identifiers under the clean owner and goal, and refuses respelled ones", () => effect {
+    const layer = inMemoryGoalDirectoryLayer({
+      goals: [{ ownerId, goalId: "goal-piano", title: "Practice piano", goalStatus: "GoalActive", goalReview: "OnTrack" }],
+      checkins: [{ reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: 1000, reviewText: "Started chord drills" }],
+    })
+    provide layer {
+      const padded = try listGoals(" " + ownerId + " ", "ActiveGoals")
+      const respelledOwner = try listGoals("\u00a0" + ownerId, "ActiveGoals")
+      const paddedHistory = try listGoalHistory(ownerId, " goal-piano ")
+      const respelledHistory = try listGoalHistory(ownerId, "goal-piano\u200b")
+      const imported = try importGoal(ownerId, {
+        ownerId: " " + ownerId + " ",
+        goalId: " goal-imported-1 ",
+        title: "Write technical book",
+        goalStatus: "GoalActive",
+        goalReview: "OnTrack",
+      })
+      const respelledImport = try importGoal(ownerId, {
+        ownerId,
+        goalId: "goal-lookalike\u200b",
+        title: "Lookalike goal",
+        goalStatus: "GoalActive",
+        goalReview: "ReviewIdle",
+      })
+      const visible = try listGoals(ownerId, "ActiveGoals")
+      try Effect.try(() => {
+        assert.deepStrictEqual(padded.map((row) => row.goalId), ["goal-piano"])
+        assert.deepStrictEqual(respelledOwner, [])
+        assert.deepStrictEqual(paddedHistory.map((entry) => entry.reviewText), ["Started chord drills"])
+        assert.deepStrictEqual(respelledHistory, [])
+        assert.strictEqual(imported, true)
+        assert.strictEqual(respelledImport, false)
+        assert.deepStrictEqual(visible.map((row) => row.goalId), ["goal-piano", "goal-imported-1"])
+      })
+    }
+  })
+
+  it.effect("reads route goal identifiers through the same reader", () => effect {
+    const directory = try inMemoryGoalDirectory({
+      goals: [{ ownerId, goalId: "goal-piano", title: "Practice piano", goalStatus: "GoalActive", goalReview: "OnTrack" }],
+      checkins: [{ reviewOwner: ownerId, reviewGoal: "goal-piano", recordedAt: 1000, reviewText: "Started chord drills" }],
+    })
+    const routes = goalRoutes(async () => ({ ownerId, directory }))
+    const historyRoute = routes.find((route) => route.path === "/api/goals/{goalId}/history")
+    const importRoute = routes.find((route) => route.path === "/api/goals/import")
+    const paddedHistory = try tryPromise(() => historyRoute!.handler({
+      parameters: new Map([["goalId", " goal-piano "]]),
+      query: new Map(),
+      body: undefined,
+    }))
+    const respelledHistory = try tryPromise(() => historyRoute!.handler({
+      parameters: new Map([["goalId", "\u00a0goal-piano"]]),
+      query: new Map(),
+      body: undefined,
+    }))
+    const respelledImport = try tryPromise(() => importRoute!.handler({
+      parameters: new Map(),
+      query: new Map(),
+      body: { goalId: "goal-archive-1\u200b", title: "Finish marathon" },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(paddedHistory.status, 200)
+      assert.strictEqual(respelledHistory.status, 400)
+      assert.strictEqual(respelledImport.status, 409)
+    })
+  })
+})
