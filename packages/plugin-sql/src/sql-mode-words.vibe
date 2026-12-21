@@ -1,0 +1,27 @@
+// spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
+
+export const sqlPublicationModeWords = ["create", "replace"] as const
+export type SqlPublicationModeWord = typeof sqlPublicationModeWords[number]
+
+export const sqlClientKindWords = ["pglite", "postgres"] as const
+export type SqlClientKindWord = typeof sqlClientKindWords[number]
+
+// The publication mode decides whether a parent message is created or an
+// existing one is overwritten, and the client kind decides whether a
+// connection is driven as a query client or handed to the pg Pool/Client
+// path. Both words are shipped only as these exact literals (the core
+// publication params and createPgliteClient/createPostgresClient), so a
+// respelled, padded or invisible-carrying word reads as unknown and the
+// caller fails loudly instead of falling through to the overwrite or
+// Pool/Client branch.
+function readSqlModeWord<W extends string>(value: unknown, words: readonly W[]): W | undefined {
+  return typeof value === "string" && (words as readonly string[]).includes(value) ? value as W : undefined
+}
+
+export function sqlPublicationModeWordOf(value: unknown): SqlPublicationModeWord | undefined {
+  return readSqlModeWord(value, sqlPublicationModeWords)
+}
+
+export function sqlClientKindWordOf(value: unknown): SqlClientKindWord | undefined {
+  return readSqlModeWord(value, sqlClientKindWords)
+}

@@ -1,0 +1,79 @@
+// spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
+import { assert, it } from "@effect/vitest"
+import { ChannelType, type MessageContentPublicationParams, type UUID } from "@elizaos/core"
+import { openEmbeddedPostgresAdapter, openPostgresAdapter, sqlClientKindWordOf, sqlPublicationModeWordOf } from "../src/index.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000301" as UUID
+const WORLD = "00000000-0000-0000-0000-000000000310" as UUID
+const ROOM = "00000000-0000-0000-0000-000000000320" as UUID
+const ENTITY = "00000000-0000-0000-0000-000000000330" as UUID
+const PARENT = "00000000-0000-0000-0000-000000000380" as UUID
+
+it("Exact publication-mode and client-kind literals only, respellings read as unknown (spec/sql/index.md, \"A scoped read or mutation must name the active tenant and agent\")", () => {
+  assert.strictEqual(sqlPublicationModeWordOf("create"), "create")
+  assert.strictEqual(sqlPublicationModeWordOf("replace"), "replace")
+  assert.strictEqual(sqlClientKindWordOf("pglite"), "pglite")
+  assert.strictEqual(sqlClientKindWordOf("postgres"), "postgres")
+  for (const word of ["CREATE", "Replace", " replace", "replace ", "update", "upsert", "delete", "postgres", "", "   ", "__proto__", "constructor", "\ufeffcreate", "create\u200b"]) {
+    assert.isUndefined(sqlPublicationModeWordOf(word), word)
+  }
+  for (const word of ["Postgres", "PGLITE", " postgres", "postgres ", "pg", "sqlite", "create", "", "__proto__", "\ufeffpostgres", "pglite\u200b"]) {
+    assert.isUndefined(sqlClientKindWordOf(word), word)
+  }
+  assert.isUndefined(sqlPublicationModeWordOf(undefined))
+  assert.isUndefined(sqlPublicationModeWordOf(null))
+  assert.isUndefined(sqlClientKindWordOf(503))
+  assert.isUndefined(sqlClientKindWordOf(["postgres"]))
+})
+
+it.effect(`Exact publication modes apply, unknown modes and client kinds fail loudly (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  const refused = try exit(openPostgresAdapter({
+    connection: { kind: "Postgres", query: async () => ({ rows: [] }), exec: async () => undefined, transaction: async (fn: (tx: never) => Promise<never>) => fn(undefined as never), close: async () => undefined } as never,
+    actor: { tenantId: "tenant-mode", agentId: AGENT },
+  }))
+  try Effect.try(() => assert.isTrue(Exit.isFailure(refused)))
+
+  const adapter = try openEmbeddedPostgresAdapter({ actor: { tenantId: "tenant-mode", agentId: AGENT } })
+  try ensuring(tryPromise(async () => {
+    await adapter.createAgents([{ id: AGENT, name: "Mode Eliza" }])
+    await adapter.createWorlds([{ id: WORLD, agentId: AGENT, name: "Workspace" }])
+    await adapter.createRooms([{ id: ROOM, agentId: AGENT, worldId: WORLD, name: "Main", source: "api", type: ChannelType.DM }])
+    await adapter.createEntities([{ id: ENTITY, agentId: AGENT, names: ["Alice"] }])
+
+    const created = await adapter.publishMessageContentSegments({
+      mode: "create",
+      parent: { id: PARENT, agentId: AGENT, entityId: ENTITY, roomId: ROOM, worldId: WORLD, content: { text: "parent" }, createdAt: 30 },
+      segments: [],
+    })
+    assert.strictEqual(created.status, "created")
+    const replaced = await adapter.publishMessageContentSegments({
+      mode: "replace",
+      agentId: AGENT,
+      messageId: PARENT,
+      expectedContent: { text: "parent" },
+      replacementContent: { text: "replaced" },
+      segments: [],
+      removeSegmentIds: [],
+    })
+    assert.strictEqual(replaced.status, "updated")
+    for (const written of ["CREATE", "Replace", " replace ", "upsert", "\ufeffreplace"]) {
+      let modeErr: unknown
+      try {
+        await adapter.publishMessageContentSegments({
+          mode: written,
+          agentId: AGENT,
+          messageId: PARENT,
+          expectedContent: { text: "replaced" },
+          replacementContent: { text: "must not land" },
+          segments: [],
+          removeSegmentIds: [],
+        } as unknown as MessageContentPublicationParams)
+      } catch (err) {
+        modeErr = err
+      }
+      assert.strictEqual((modeErr as { readonly code?: string } | undefined)?.code, "SQL_INVALID_MODE", written)
+    }
+    const [parentAfter] = await adapter.getMemoriesByIds([PARENT], "messages")
+    assert.strictEqual(parentAfter?.content.text, "replaced")
+  }), orDie(tryPromise(() => adapter.close())))
+})
