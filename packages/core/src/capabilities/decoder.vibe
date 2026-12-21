@@ -1493,6 +1493,8 @@ export effect function validateRemotePluginAssetPath(
   const path = value.trim()
   if (
     !path
+    || value !== path
+    || value.includes("\t")
     || !isControlSafeString(value)
     || path.includes("?")
     || path.includes("#")

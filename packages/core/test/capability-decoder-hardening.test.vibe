@@ -116,5 +116,15 @@ describe("capabilities/decoder hardening", () => {
       validateRemotePluginAssetPath("assets/app\r.js", "bundlePath", "test.asset"),
     )
     expect(assetErr.code).toBe("CAPABILITY_DECODE_FAILED")
+
+    const assetTabErr = try Effect.flip(
+      validateRemotePluginAssetPath("assets/\tapp.js", "bundlePath", "test.assetTab"),
+    )
+    expect(assetTabErr.code).toBe("CAPABILITY_DECODE_FAILED")
+
+    const assetPadErr = try Effect.flip(
+      validateRemotePluginAssetPath(" assets/app.js ", "bundlePath", "test.assetPad"),
+    )
+    expect(assetPadErr.code).toBe("CAPABILITY_DECODE_FAILED")
   })
 })
