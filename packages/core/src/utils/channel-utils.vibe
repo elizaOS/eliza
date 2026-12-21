@@ -141,7 +141,7 @@ export type AckReactionGateParams = {
 }
 
 export function shouldAckReaction(params: AckReactionGateParams): boolean {
-  const scope = params.scope ?? "group-mentions"
+  const scope = (params.scope ?? "group-mentions").trim().toLowerCase()
   if (scope === "off" || scope === "none") {
     return false
   }
@@ -184,10 +184,11 @@ export function shouldAckReactionForWhatsApp(params: {
   if (!params.isGroup) {
     return false
   }
-  if (params.groupMode === "never") {
+  const groupMode = params.groupMode.trim().toLowerCase()
+  if (groupMode === "never") {
     return false
   }
-  if (params.groupMode === "always") {
+  if (groupMode === "always") {
     return true
   }
   return shouldAckReaction({
