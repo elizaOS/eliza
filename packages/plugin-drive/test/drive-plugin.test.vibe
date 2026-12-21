@@ -281,7 +281,13 @@ function createFakeDriveServer() {
       return { kind: "answered", status: 200, body: { spreadsheetId: "file_2", updatedRange: "'Bob''s Sheet'!A1:B1", updatedRows: 1, updatedColumns: 2, updatedCells: 2 } }
     }
     if (req.path.startsWith("/api/v1/eliza/google/drive/sheets/file_2/values")) {
-      return { kind: "answered", status: 200, body: { spreadsheetId: "file_2", range: "'Bob''s Sheet'!A1:B2", values: state.sheetValues } }
+      const range = decodeURIComponent(new URLSearchParams(req.path.split("?")[1] ?? "").get("range") ?? "")
+      const match = /!([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(range)
+      const colOf = (letters: string) => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0)
+      const sliced = match === null ? state.sheetValues : state.sheetValues
+        .slice(Number(match[2]) - 1, Number(match[4]))
+        .map((row) => row.slice(colOf(match[1]) - 1, colOf(match[3])))
+      return { kind: "answered", status: 200, body: { spreadsheetId: "file_2", range: "'Bob''s Sheet'!A1:B2", values: sliced } }
     }
     if (req.path.startsWith("/api/v1/eliza/google/drive/sheets/file_2")) {
       return { kind: "answered", status: 200, body: { spreadsheet: { spreadsheetId: "file_2", properties: { title: "Bob's Sheet" }, sheets: [{ properties: { sheetId: 0, title: "Bob's Sheet", index: 0 } }] } } }
@@ -512,8 +518,23 @@ it.effect(`Drive reads Docs/Sheets with escaped apostrophe names/Slides, sanitiz
   assert.notInclude(windowedSheetRead?.text ?? "", "row-51")
   assert.equal(windowedSheetRead?.data?.truncated, true)
   assert.include(windowedSheetRead?.text ?? "", "[truncated: source content beyond the read window was not included]")
-  const valuesCall = server.state.calls.filter((c) => c.path.includes("/sheets/file_2/values")).at(-1)
-  assert.include(decodeURIComponent(valuesCall?.path ?? ""), "A1:AA51")
+  const valuesCalls = server.state.calls.filter((c) => c.path.includes("/sheets/file_2/values"))
+  assert.isTrue(valuesCalls.some((c) => decodeURIComponent(c.path).includes("A1:AA51")))
+  // Blank sentinel row 51 with data resuming at row 52 is still a cut sheet.
+  server.state.sheetValues = [...Array.from({ length: 50 }, (_, i) => [`row-${i + 1}`]), [], ["row-52"]]
+  const gapSheetRead = try promise(() => Promise.resolve(driveReadAction.handler(runtime, plainMsg, {} as State, { parameters: { action: "read_file", fileId: "file_2" } })))
+  assert.isTrue(gapSheetRead?.success)
+  assert.notInclude(gapSheetRead?.text ?? "", "row-52")
+  assert.equal(gapSheetRead?.data?.truncated, true)
+  // Blank sentinel column AA with data in AB is still a cut sheet.
+  const wideRow: Array<string | number> = Array.from({ length: 28 }, () => "")
+  wideRow[0] = "Item"
+  wideRow[27] = "col-AB"
+  server.state.sheetValues = [wideRow]
+  const wideSheetRead = try promise(() => Promise.resolve(driveReadAction.handler(runtime, plainMsg, {} as State, { parameters: { action: "read_file", fileId: "file_2" } })))
+  assert.isTrue(wideSheetRead?.success)
+  assert.notInclude(wideSheetRead?.text ?? "", "col-AB")
+  assert.equal(wideSheetRead?.data?.truncated, true)
   server.state.sheetValues = [["Item", "Cost"], ["Drive", 10]]
 
   const slideRead = try promise(() => Promise.resolve(driveReadAction.handler(runtime, plainMsg, {} as State, { parameters: { action: "read_file", fileId: "file_3" } })))

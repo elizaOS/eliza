@@ -86,11 +86,47 @@ effect function exportWorkspaceTextFallback(
   return { file, bodyText: decodeBase64Utf8(exported.dataBase64), revisionId: file.headRevisionId ?? "", sourceTruncated: false }
 }
 
+const hasSheetCell = (cell: string | number | boolean | null) => cell !== null && cell !== ""
+
 function defaultSheetWindow(values: readonly (readonly (string | number | boolean | null)[])[]): { readonly rows: readonly (readonly (string | number | boolean | null)[])[]; readonly truncated: boolean } {
-  const hasCell = (cell: string | number | boolean | null) => cell !== null && cell !== ""
-  const truncated = (values.length > 50 && (values[50]?.some(hasCell) ?? false))
-    || values.some((row) => row.length > 26 && row.slice(26).some(hasCell))
+  const truncated = (values.length > 50 && (values[50]?.some(hasSheetCell) ?? false))
+    || values.some((row) => row.length > 26 && row.slice(26).some(hasSheetCell))
   return { rows: values.slice(0, 50).map((row) => row.slice(0, 26)), truncated }
+}
+
+function sheetColumnLetters(column: number): string {
+  let letters = ""
+  for (let n = column; n > 0; n = Math.floor((n - 1) / 26)) letters = String.fromCharCode(65 + ((n - 1) % 26)) + letters
+  return letters
+}
+
+// A blank sentinel row/column does not prove the sheet ends at the window:
+// data can resume after a blank gap (row 51 blank, row 52 filled). Probe the
+// grid beyond the window in bounded chunks (200 rows / 50 columns, the sheet
+// read caps) up to the gridProperties extent; grid counts are grid size, not
+// data extent, so they only bound the probe. If the grid extends past the
+// probe budget and no data was found, completeness cannot be proven, so the
+// read is reported truncated rather than complete.
+effect function sheetDataBeyondWindow(
+  client: ManagedDriveClient,
+  file: DriveFile,
+  quotedTitle: string,
+  rowCount: number | null,
+  columnCount: number | null,
+  scope: DriveScopeContext,
+): boolean!DriveFailure {
+  const rowLimit = rowCount ?? 250
+  for (let start = 51; start <= Math.min(rowLimit, 1050); start += 200) {
+    const probe = try client.getSheetValues(file.id, `${quotedTitle}!A${start}:Z${Math.min(start + 199, rowLimit)}`, { valueRenderOption: "FORMATTED_VALUE" }, scope)
+    if (probe.values.some((row) => row.some(hasSheetCell))) return true
+  }
+  if (rowLimit > 1050) return true
+  const columnLimit = columnCount ?? 76
+  for (let start = 27; start <= Math.min(columnLimit, 126); start += 50) {
+    const probe = try client.getSheetValues(file.id, `${quotedTitle}!${sheetColumnLetters(start)}1:${sheetColumnLetters(Math.min(start + 49, columnLimit))}50`, { valueRenderOption: "FORMATTED_VALUE" }, scope)
+    if (probe.values.some((row) => row.some(hasSheetCell))) return true
+  }
+  return columnLimit > 126
 }
 
 effect function readSheetValues(
@@ -111,8 +147,9 @@ effect function readSheetValues(
     return { file, bodyText: formatSheetValuesAsText(values), revisionId: file.headRevisionId ?? "", sourceTruncated: sheet.sheets.length > 1 }
   }
   const window = defaultSheetWindow(values.values)
+  const beyond = window.truncated || (try sheetDataBeyondWindow(client, file, quotedTitle, sheet.sheets[0]?.rowCount ?? null, sheet.sheets[0]?.columnCount ?? null, scope))
   const bodyText = formatSheetValuesAsText({ range: `${quotedTitle}!A1:Z50`, majorDimension: "ROWS", values: window.rows })
-  return { file, bodyText, revisionId: file.headRevisionId ?? "", sourceTruncated: window.truncated || sheet.sheets.length > 1 }
+  return { file, bodyText, revisionId: file.headRevisionId ?? "", sourceTruncated: beyond || sheet.sheets.length > 1 }
 }
 
 function clampLimit(requested: number | undefined, fallback = 25): number {
