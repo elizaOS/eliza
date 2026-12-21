@@ -58,8 +58,11 @@ it("sibling schema keywords are read by their cleaned spelling", () => {
   assert.strictEqual(mcpSchemaKeywordSibling({ type: "object" }, "properties"), undefined)
 })
 
-it("a required name with blank-rendering edges matches its property", () => {
+it("required names are compared to property names exactly, not as keywords", () => {
   const clean = projectMcpSchema({ type: "object", required: ["a"], properties: { a: { type: "string" } } })
-  assert.deepStrictEqual(projectMcpSchema({ type: "object", required: ["a\u200b"], properties: { a: { type: "string" } } }), clean)
-  assert.deepStrictEqual(projectMcpSchema({ type: "object", required: ["\u2800a"], properties: { "a\u200b": { type: "string" } } }), clean)
+  const missing = projectMcpSchema({ type: "object", required: ["a"], properties: { b: { type: "string" } } })
+  assert.notDeepStrictEqual(missing, clean)
+  assert.deepStrictEqual(projectMcpSchema({ type: "object", required: ["a"], properties: { "a\u200b": { type: "string" } } }), missing)
+  assert.deepStrictEqual(projectMcpSchema({ type: "object", required: ["a\u200b"], properties: { a: { type: "string" } } }), missing)
+  assert.deepStrictEqual(projectMcpSchema({ type: "object", required: ["a"], "properties\u200b": { a: { type: "string" } } }), clean)
 })
