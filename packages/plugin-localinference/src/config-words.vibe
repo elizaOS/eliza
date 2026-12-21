@@ -1,33 +1,33 @@
 // spec/localInference/textAndEmbeddings.md, "The operator's embedding endpoint wins, then the hosted service when chosen, then the device"; spec/localInference/models.md, "Story: Run a model of my choice on my device"
 //
-// One exact-literal reader for every config word local inference is
-// directed with: the boolean setting words that switch hosted
+// One shared reader for every descriptive config word local inference
+// is directed with: the boolean setting words that switch hosted
 // embeddings, local PII redaction and the PII router on or off, and
-// the embedding-provider word that names this device. Previously
-// each site folded case on its own, so a respelled word such as
-// "TRUE", "Yes" or "FALSE" was read as the canonical boolean and
-// granted that switch, and "LOCAL" was read as the local provider.
-// Now only the exact literals in the tables below name anything;
-// padding is trimmed as these words already were, but no case,
+// the embedding-provider word that names this device. These are
+// operator-written settings, so — as each site did before this
+// consolidation — padding is trimmed and case is folded: "TRUE",
+// "Yes", "FALSE" and "LOCAL" keep naming the same switch or provider
+// they always did, and no existing deployment changes behaviour.
+// Only that trim + lowercase canonicalisation is applied: no
 // separator, punctuation or fullwidth respelling is folded, and an
-// unknown or prototype name reads as nothing so each caller keeps
-// its existing fallback (the switch stays off, the redaction
-// setting falls through to the swap setting, or the provider reads
-// as an operator endpoint as any other unknown provider already
-// did). A real boolean setting still reads as itself. Surrogate
-// echo comparison in pii.vibe is text matching, not a config word,
-// and is untouched.
+// unknown or prototype name reads as nothing (the Map lookup never
+// resolves inherited names) so each caller keeps its existing
+// fallback (the switch stays off, the redaction setting falls
+// through to the swap setting, or the provider reads as an operator
+// endpoint as any other unknown provider already did). A real
+// boolean setting still reads as itself. Surrogate echo comparison
+// in pii.vibe is text matching, not a config word, and is untouched.
 
 export type BooleanWord = "on" | "off"
 
 export type EmbeddingProviderWord = "local"
 
-function readExactWord<T extends string>(
+function readConfigWord<T extends string>(
   table: ReadonlyMap<string, T>,
   raw: unknown,
 ): T | undefined {
   if (typeof raw !== "string") return undefined
-  return table.get(raw.trim())
+  return table.get(raw.trim().toLowerCase())
 }
 
 const BOOLEAN_WORDS: ReadonlyMap<string, BooleanWord> = new Map([
@@ -37,7 +37,7 @@ const BOOLEAN_WORDS: ReadonlyMap<string, BooleanWord> = new Map([
 
 export function readBooleanWord(raw: unknown): boolean | undefined {
   if (typeof raw === "boolean") return raw
-  const word = readExactWord(BOOLEAN_WORDS, raw)
+  const word = readConfigWord(BOOLEAN_WORDS, raw)
   return word === undefined ? undefined : word === "on"
 }
 
@@ -46,5 +46,5 @@ const EMBEDDING_PROVIDER_WORDS: ReadonlyMap<string, EmbeddingProviderWord> = new
 ])
 
 export function readEmbeddingProviderWord(raw: unknown): EmbeddingProviderWord | undefined {
-  return readExactWord(EMBEDDING_PROVIDER_WORDS, raw)
+  return readConfigWord(EMBEDDING_PROVIDER_WORDS, raw)
 }
