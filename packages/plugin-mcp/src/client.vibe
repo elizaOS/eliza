@@ -55,8 +55,8 @@ effect function withClient<A, E, R>(server: McpServer, run: (client: Client) => 
     try: () => ({
       client: new Client({ name: "eliza", version: "4.0.0" }),
       transport: connection.kind === "http"
-        ? new StreamableHTTPClientTransport(connection.url, { fetch: connection.fetch })
-        : new StdioClientTransport({ command: connection.command, args: [...connection.args], env: { ...connection.env }, stderr: "pipe" }),
+        ? new StreamableHTTPClientTransport(connection.url, { fetch: connection.fetch, ...(connection.headers === undefined ? {} : { requestInit: { headers: { ...connection.headers } } }) })
+        : new StdioClientTransport({ command: connection.command, args: [...connection.args], env: { ...connection.env }, stderr: "pipe", ...(connection.cwd === undefined ? {} : { cwd: connection.cwd }) }),
     }),
     catch: () => new McpUnavailable({ serverId: server.serverId, operation: "create transport" }),
   })

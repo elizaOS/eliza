@@ -14,8 +14,8 @@ export error McpUnavailable { serverId: string; operation: string }
 export error McpRefused { serverId: string; reason: string }
 
 export type McpConnection =
-  | { readonly kind: "http"; readonly url: URL; readonly fetch: typeof fetch }
-  | { readonly kind: "stdio"; readonly command: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>> }
+  | { readonly kind: "http"; readonly url: URL; readonly fetch: typeof fetch; readonly headers?: Readonly<Record<string, string>> }
+  | { readonly kind: "stdio"; readonly command: string; readonly args: readonly string[]; readonly env: Readonly<Record<string, string>>; readonly cwd?: string }
 
 export service McpConnectionPolicy {
   admit(server: McpServer): (McpConnection | undefined)!McpRefused
@@ -26,6 +26,7 @@ export interface McpStdioServerConfig {
   readonly command: string
   readonly args?: readonly string[]
   readonly env?: Readonly<Record<string, string>>
+  readonly cwd?: string
   readonly enabled?: boolean
   readonly serverEpoch?: number
 }
@@ -33,6 +34,7 @@ export interface McpStdioServerConfig {
 export interface McpHttpServerConfig {
   readonly transport: "HttpTransport"
   readonly url: string
+  readonly headers?: Readonly<Record<string, string>>
   readonly fetch?: typeof fetch
   readonly enabled?: boolean
   readonly serverEpoch?: number
@@ -121,6 +123,14 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
   return undefined
 }
 
+export function safeMcpHeaders(declared: Readonly<Record<string, string>> | undefined): Record<string, string> {
+  const headers: Record<string, string> = {}
+  for (const [name, value] of Object.entries(declared ?? {})) {
+    if (/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) && !/[\0\r\n]/.test(value)) headers[name] = value
+  }
+  return headers
+}
+
 export function filterMcpEnv(declared: Readonly<Record<string, string>>): {
   readonly env: Readonly<Record<string, string>>
   readonly blocked: readonly string[]
@@ -188,13 +198,15 @@ export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): 
           throw new McpRefused({ serverId: server.serverId, reason: argRejection })
         }
         const filtered = filterMcpEnv(config.env ?? {})
-        return { kind: "stdio", command: config.command.trim(), args: [...args], env: filtered.env }
+        const cwd = typeof config.cwd === "string" && config.cwd.trim() !== "" ? config.cwd.trim() : undefined
+        return { kind: "stdio", command: config.command.trim(), args: [...args], env: filtered.env, ...(cwd === undefined ? {} : { cwd }) }
       }
       const checked = validateMcpHttpUrl(config.url, allowLocalHttp)
       if ("reason" in checked) {
         throw new McpRefused({ serverId: server.serverId, reason: checked.reason })
       }
-      return { kind: "http", url: checked.url, fetch: config.fetch ?? approvedFetch }
+      const headers = safeMcpHeaders(config.headers)
+      return { kind: "http", url: checked.url, fetch: config.fetch ?? approvedFetch, ...(Object.keys(headers).length === 0 ? {} : { headers }) }
     },
   }
 }
