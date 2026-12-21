@@ -116,7 +116,7 @@ export function mbtEvent<T extends Record<string, unknown>>(event: T): T {
   // payload keys reach the oracle and handlers exactly as supplied.
   const plain: Record<string, unknown> = { ...event }
   if (typeof plain.type === "string") plain.type = mbtText(plain.type)
-  if (typeof plain.by === "string") plain.by = mbtText(plain.by)
+  // Sender identity (by) stays exact: a decorated sender is not the owner.
   return plain as T
 }
 
@@ -217,7 +217,7 @@ export async function runModel<O extends Oracle<any, any>, Ctx>(
           if (!step.allowed && adapter.assertRefusal) {
             await adapter.assertRefusal(step.event as ModelInput<E, By>, step.before, ctx, meta);
           } else {
-            const plainEvents = Object.fromEntries(Object.entries(adapter.events).map(([name, fn]) => [mbtText(name), fn]))
+            const plainEvents: Record<string, unknown> = {}; for (const [name, fn] of Object.entries(adapter.events)) { const cleaned = mbtText(name); if (Object.hasOwn(plainEvents, cleaned)) throw new Error(`model handler name collision after spelling normalisation: ${cleaned}`); plainEvents[cleaned] = fn }
             const handler = plainEvents[mbtText(event.type)] as
               | ((ev: E, c: Ctx, m: ModelStepMeta<S, By>) => void | Promise<void>)
               | undefined;
