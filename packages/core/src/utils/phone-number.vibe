@@ -114,6 +114,7 @@ export function samePhoneNumberValue(a: string, b: string): boolean {
   const x = parsePhoneNumberValue(a)
   const y = parsePhoneNumberValue(b)
   if (!x || !y) return false
+  if (x.extension !== y.extension) return false
   if (x.canonical === y.canonical) return true
   return Boolean(x.e164 && x.e164 === y.e164)
 }
