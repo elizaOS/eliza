@@ -39,6 +39,8 @@ it.effect('Open only a destination the owner wrote in this message, spelled as w
     .map((text) => directBrowserDestination(text))
   const searched = [
     directBrowserSearchQuery("search the web for cheap flights please"),
+    directBrowserSearchQuery("google for cheap flights"),
+    directBrowserSearchQuery("google cheap flights"),
     groundBrowserSearchQuery("find me cheap   flights", "Cheap flights"),
     groundBrowserSearchQuery("find me cheapflights", "cheap"),
     typedBrowserWords("find me cheapflights", "cheap"),
@@ -58,7 +60,7 @@ it.effect('Open only a destination the owner wrote in this message, spelled as w
       [undefined, world], [undefined, world], [undefined, world], [undefined, "https://example.com/path"], [undefined, "https://example.com/"], [undefined, "https://example.com/"],
     ])
     assert.deepStrictEqual(unmarked, [world, "https://example.com/a", "https://reddit.com/", "https://example.com/a", "https://example.com/", "https://example.com/"])
-    assert.deepStrictEqual(searched, ["cheap flights", "cheap flights", "cheap", undefined, undefined])
+    assert.deepStrictEqual(searched, ["cheap flights", "cheap flights", "cheap flights", "cheap flights", "cheap", undefined, undefined])
     assert.isTrue(browserSearchQueryMatches("\"Cheap Flights\"", searched[0]))
     assert.isTrue(browserDestinationMatches({ type: "browser_navigate", url: "example.com" }, direct[0]))
     assert.isFalse(browserDestinationMatches({ type: "browser_search", url: "example.com" }, direct[0]))
