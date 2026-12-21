@@ -160,6 +160,15 @@ module node {
       return (await this.records<A>(collection, filters)).map((row) => row.data)
     }
 
+    private async valuesByIds<A>(collection: Collection, keys: readonly UUID[]): Promise<A[]> {
+      const rows = await this.records<A>(collection, { keys })
+      const byId = new Map(rows.map((row) => [row.key, row.data]))
+      return keys.flatMap((key) => {
+        const value = byId.get(key)
+        return value === undefined ? [] : [value]
+      })
+    }
+
     private async write(collection: Collection, rows: Write[], mode: "create" | "put" | "update"): Promise<UUID[]> {
       if (rows.length === 0) return []
       const sql = mode === "update"
@@ -198,7 +207,7 @@ module node {
     }
 
     getAgents(): Promise<Agent[]> { return this.values("agents") }
-    getAgentsByIds(keys: UUID[]): Promise<Agent[]> { return this.values("agents", { keys }) }
+    getAgentsByIds(keys: UUID[]): Promise<Agent[]> { return this.valuesByIds("agents", keys) }
     async createAgents(agents: Partial<Agent>[]): Promise<UUID[]> { return await this.write("agents", agents.map((agent) => this.keepAgent(agent)), "create") }
     async upsertAgents(agents: Partial<Agent>[]): Promise<void> { await this.write("agents", agents.map((agent) => this.keepAgent(agent)), "put") }
     async countAgents(): Promise<number> { return (await this.getAgents()).length }
@@ -210,7 +219,7 @@ module node {
       return record(id, { ...entity, id })
     }
 
-    getEntitiesByIds(keys: UUID[]): Promise<Entity[]> { return this.values("entities", { keys }) }
+    getEntitiesByIds(keys: UUID[]): Promise<Entity[]> { return this.valuesByIds("entities", keys) }
     async createEntities(entities: Entity[]): Promise<UUID[]> { return await this.write("entities", entities.map((entity) => this.entity(entity)), "create") }
     async upsertEntities(entities: Entity[]): Promise<void> { await this.write("entities", entities.map((entity) => this.entity(entity)), "put") }
     async updateEntities(entities: Entity[]): Promise<void> { await this.write("entities", entities.map((entity) => this.entity(entity)), "update") }
@@ -228,7 +237,7 @@ module node {
     }
 
     getAllWorlds(): Promise<World[]> { return this.values("worlds") }
-    getWorldsByIds(keys: UUID[]): Promise<World[]> { return this.values("worlds", { keys }) }
+    getWorldsByIds(keys: UUID[]): Promise<World[]> { return this.valuesByIds("worlds", keys) }
     async createWorlds(worlds: World[]): Promise<UUID[]> { return await this.write("worlds", worlds.map((world) => this.world(world)), "create") }
     async upsertWorlds(worlds: World[]): Promise<void> { await this.write("worlds", worlds.map((world) => this.world(world)), "put") }
     async updateWorlds(worlds: World[]): Promise<void> { await this.write("worlds", worlds.map((world) => this.world(world)), "update") }
@@ -239,7 +248,7 @@ module node {
       return record(room.id, { ...room, agentId: this.agentId })
     }
 
-    getRoomsByIds(keys: UUID[]): Promise<Room[]> { return this.values("rooms", { keys }) }
+    getRoomsByIds(keys: UUID[]): Promise<Room[]> { return this.valuesByIds("rooms", keys) }
     async createRooms(rooms: Room[]): Promise<UUID[]> { return await this.write("rooms", rooms.map((room) => this.room(room)), "create") }
     async upsertRooms(rooms: Room[]): Promise<void> { await this.write("rooms", rooms.map((room) => this.room(room)), "put") }
     async updateRooms(rooms: Room[]): Promise<void> { await this.write("rooms", rooms.map((room) => this.room(room)), "update") }
@@ -646,7 +655,7 @@ module node {
       return await this.write("tasks", tasks.map((task) => this.task(task)), "create")
     }
 
-    getTasksByIds(keys: UUID[]): Promise<Task[]> { return this.values("tasks", { keys }) }
+    getTasksByIds(keys: UUID[]): Promise<Task[]> { return this.valuesByIds("tasks", keys) }
 
     async getTasksByName(name: string): Promise<Task[]> {
       return (await this.values<Task>("tasks")).filter((task) => task.name === name)
