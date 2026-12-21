@@ -74,6 +74,7 @@ const URI_TO_SCOPES: Readonly<Record<string, readonly GoogleScope[]>> = {
   "https://mail.google.com/": ["GmailRead", "GmailWrite"],
   "https://www.googleapis.com/auth/calendar.readonly": ["CalendarRead"],
   "https://www.googleapis.com/auth/calendar.events": ["CalendarRead", "CalendarWrite"],
+  "https://www.googleapis.com/auth/calendar.events.readonly": ["CalendarRead"],
   "https://www.googleapis.com/auth/calendar": ["CalendarRead", "CalendarWrite"],
   "https://www.googleapis.com/auth/drive.readonly": ["DriveRead"],
   "https://www.googleapis.com/auth/drive.file": ["DriveRead", "DriveWrite"],
