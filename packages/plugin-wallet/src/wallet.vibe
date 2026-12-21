@@ -762,6 +762,9 @@ function walletOperations(
       if (intent.backend === "RemoteSigner") {
         const remote = host.remoteSigner
         if (remote === undefined) throw new WalletRefused({ reason: "No remote signer backend is configured for this wallet." })
+        if (!(try remoteAccountMatches(open.terms))) {
+          throw new WalletRefused({ reason: "The remote signer does not hold the reviewed account." })
+        }
         provide machine(open.run) {
           const operation = try Machine
           const now = try Clock.currentTimeMillis
