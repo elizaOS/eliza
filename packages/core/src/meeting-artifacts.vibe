@@ -604,6 +604,9 @@ export function validateMeetingArtifact(
     const rows = Array.isArray(value[key]) ? value[key] : []
     rows.forEach((row, index) => {
       if (!isObjectRecord(row)) return
+      if (!isNonEmptyString(row.text)) {
+        errors.push(`${key}[${index}].text is required`)
+      }
       requireRefs(
         row.transcriptSpanIds,
         spanIds,
@@ -649,12 +652,12 @@ export effect function assertValidMeetingArtifact(value: unknown): void!InvalidM
 }
 
 module edge {
-  import { toError, runDetachedSync } from "./edge.vibe"
+  import { asLegacy, runDetachedSync } from "./edge.vibe"
   import { assertValidMeetingArtifact, type MeetingArtifact } from "./meeting-artifacts.vibe"
 
   /** @throws {Error} */
   export function assertValidMeetingArtifactOrThrow(value: unknown): asserts value is MeetingArtifact {
-    runDetachedSync(toError(Error, assertValidMeetingArtifact(value)))
+    runDetachedSync(asLegacy(Error, assertValidMeetingArtifact(value)))
   }
 }
 import { assertValidMeetingArtifactOrThrow } from edge
