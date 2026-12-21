@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSlideInsertionIndex } from "../src/drive/workspace.vibe"
+
+it("NaN slide insertion index falls back to the default", () => {
+  assert.strictEqual(boundedSlideInsertionIndex(Number.NaN), 0)
+  assert.strictEqual(boundedSlideInsertionIndex(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedSlideInsertionIndex(undefined), 0)
+  assert.strictEqual(boundedSlideInsertionIndex(4), 4)
+})
