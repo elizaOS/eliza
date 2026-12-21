@@ -1,0 +1,8 @@
+// spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count"
+import { assert, it } from "@effect/vitest"
+import { hasEmbeddingConfig } from "../src/config.vibe"
+
+it("a runtime that cannot answer reads as no embedding config", () => {
+  assert.strictEqual(hasEmbeddingConfig(null as never), false)
+  assert.strictEqual(hasEmbeddingConfig({ getSetting: () => "https://embeddings.example", getSecret: () => { throw new Error("down") } } as never), false)
+})
