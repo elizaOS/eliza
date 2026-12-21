@@ -1,0 +1,115 @@
+import { assert, it } from "@effect/vitest"
+import {
+  compactHistory,
+  type HistorySource,
+  parseCompactionCheckpoint,
+  windowHistory,
+} from "../src/runtime/history-window.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeSparseStrings(len: number): string[] {
+    return new Array<string>(len)
+  }
+
+  /** @throws {never} */
+  export function makeSparseNumbers(len: number): number[] {
+    return new Array<number>(len)
+  }
+
+  /** @throws {never} */
+  export function makeInheritedCheckpoint(): unknown {
+    const proto = {
+      version: 1,
+      boundaryId: "m1",
+      compactedCount: 3,
+      summary: "summary",
+      standingInstructions: ["always be concise"],
+      participants: [],
+      highlights: [],
+    }
+    return Object.create(proto)
+  }
+}
+
+import { makeInheritedCheckpoint, makeSparseNumbers, makeSparseStrings } from node
+
+it.live("history-window hardening: rejects sparse/inherited checkpoints, sparse readPositions/retainedIds, and fractional previousBoundary crashes", () =>
+  Effect.promise(async () => {
+    // 1. parseCompactionCheckpoint rejects sparse arrays, inherited prototype properties, and blank boundaryId/summary
+    assert.strictEqual(
+      parseCompactionCheckpoint({
+        version: 1,
+        boundaryId: "m1",
+        compactedCount: 2,
+        summary: "ok",
+        standingInstructions: makeSparseStrings(2),
+        participants: [],
+        highlights: [],
+      }),
+      undefined,
+    )
+    assert.strictEqual(parseCompactionCheckpoint(makeInheritedCheckpoint()), undefined)
+    assert.strictEqual(
+      parseCompactionCheckpoint({
+        version: 1,
+        boundaryId: "   ",
+        compactedCount: 2,
+        summary: "ok",
+        standingInstructions: [],
+        participants: [],
+        highlights: [],
+      }),
+      undefined,
+    )
+    assert.strictEqual(
+      parseCompactionCheckpoint({
+        version: 1,
+        boundaryId: "m1",
+        compactedCount: 2,
+        summary: "   ",
+        standingInstructions: [],
+        participants: [],
+        highlights: [],
+      }),
+      undefined,
+    )
+
+    // 2. windowHistory rejects sparse positions / retainedIds without producing NaN boundaries
+    const sources: HistorySource[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `m${i}`,
+      fromUser: i % 2 === 0,
+      text: `message number ${i} with enough words to count tokens`,
+    }))
+    const win = windowHistory(sources, "check", {
+      readCount: 10,
+      positions: makeSparseNumbers(sources.length),
+      previous: {
+        reviewedCount: 2,
+        retainedIds: makeSparseStrings(1),
+      },
+    })
+    assert.strictEqual(win.shown.length, sources.length)
+
+    // 3. compactHistory sanitizes fractional / NaN / out-of-range previousBoundary instead of crashing on sources[2.5].fromUser
+    const longSources: HistorySource[] = Array.from({ length: 12 }, (_, i) => ({
+      id: `l${i}`,
+      fromUser: i % 2 === 0,
+      text: `${"x".repeat(400)} turn ${i}`,
+    }))
+    const fractional = compactHistory(longSources, {
+      compactThresholdTokens: 50,
+      keepRecentTokens: 100,
+      previousBoundary: 2.5,
+    })
+    assert.strictEqual(fractional.compacted, true)
+    assert.strictEqual(Number.isSafeInteger(fractional.boundary), true)
+
+    const outOfRange = compactHistory(longSources, {
+      compactThresholdTokens: 50,
+      keepRecentTokens: 100,
+      previousBoundary: 999,
+    })
+    assert.strictEqual(outOfRange.compacted, false)
+  }),
+)
