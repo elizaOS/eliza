@@ -308,7 +308,7 @@ class CameraPlugin : Plugin() {
             if (!frameSeen || !restored || pendingPreviewCall !== call || previewEpoch != epoch) return
             val owner = camera ?: return
             pendingPreviewCall = null
-            call.resolve(cameraReceipt(owner, width, height, if (direction == "front") "front" else "back"))
+            call.resolve(cameraReceipt(owner, width, height))
         }
 
         try {
@@ -446,7 +446,7 @@ class CameraPlugin : Plugin() {
         upright(imageCapture?.resolutionInfo)?.let { result.put("captureSize", it) }
     }
 
-    private fun cameraReceipt(owner: Camera, width: Int, height: Int, deviceId: String): JSObject {
+    private fun cameraReceipt(owner: Camera, width: Int, height: Int): JSObject {
         val info = owner.cameraInfo
         val bounds = info.zoomState.value
         val hasFlash = info.hasFlashUnit()
@@ -454,7 +454,9 @@ class CameraPlugin : Plugin() {
         return JSObject().apply {
             put("width", width)
             put("height", height)
-            put("deviceId", deviceId)
+            // The same id getDevices returns and startPreview accepts, so a
+            // receipt can be fed back as the next deviceId.
+            put("deviceId", cameraIdOf(info))
             putBoundSizes(this)
             put("minZoom", (bounds?.minZoomRatio ?: 1f).toDouble())
             put("maxZoom", (bounds?.maxZoomRatio ?: 1f).toDouble())
@@ -764,7 +766,7 @@ class CameraPlugin : Plugin() {
                 val owner = bindUseCases(provider)
 
                 restoreCameraSettings(owner, {
-                    call.resolve(cameraReceipt(owner, currentPreviewWidth, currentPreviewHeight, direction))
+                    call.resolve(cameraReceipt(owner, currentPreviewWidth, currentPreviewHeight))
                     finishCameraSwitch()
                 }, { error ->
                     call.reject("Failed to restore camera settings", "SWITCH_CAMERA_ERROR", error)
