@@ -71,8 +71,10 @@ export async function boatPlan(): Promise<BoatPlan> {
     const result = await runBoat(["limits", "--json"], { quiet: true });
     const plan = parseBoatLimits(result.code === 0 ? jsonValues(result.stdout)[0] : undefined);
     if (result.code === 0) {
-      ensureDir(cacheDir());
-      writeAtomically(file, JSON.stringify({ at: Date.now(), plan }));
+      try {
+        ensureDir(cacheDir());
+        writeAtomically(file, JSON.stringify({ at: Date.now(), plan }));
+      } catch { /* The cache only saves a round trip; a plan boat answered stands without it. */ }
     } else if (planMemo === entry) {
       planMemo = undefined;
     }
