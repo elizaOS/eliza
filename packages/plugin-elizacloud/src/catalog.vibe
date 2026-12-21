@@ -22,7 +22,12 @@ export interface EffectiveCloudModels {
 }
 
 export function readCloudTextSetting(runtime: IAgentRuntime, key: string): string {
-  const value = runtime.getSetting(key)
+  let value: unknown
+  try {
+    value = runtime.getSetting(key)
+  } catch {
+    return ""
+  }
   return typeof value === "string" ? value.trim() : ""
 }
 
