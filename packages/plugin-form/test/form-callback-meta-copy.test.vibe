@@ -1,0 +1,23 @@
+// spec/form/index.md, "External submission callbacks fire only for active registrations matching a submitted form"
+import { assert, it } from "@effect/vitest"
+import { FormService } from "../src/service.vibe"
+
+it.effect("writing to a returned callback registration does not rewrite the registration the service holds", effect () => {
+  const entries = new Map<string, unknown>()
+  const formService = new FormService(undefined, {
+    getCache: async (key: string) => entries.get(key),
+    setCache: async (key: string, value: unknown) => { entries.set(key, value); return true },
+    now: sync(() => 1_000),
+  })
+  const registered = try formService.registerSubmissionCallbackEffect("cb-copy", "intake", () => {})
+  Object.assign(registered, { formId: "other-form", active: false })
+  const listed = formService.listSubmissionCallbacks("intake")
+  const first = listed[0]
+  if (first !== undefined) Object.assign(first, { callbackId: "cb-renamed", active: false })
+  try Effect.try(() => {
+    assert.deepStrictEqual(formService.listSubmissionCallbacks("intake"), [
+      { callbackId: "cb-copy", formId: "intake", active: true },
+    ])
+    assert.strictEqual(formService.unregisterSubmissionCallback("cb-copy"), true)
+  })
+})
