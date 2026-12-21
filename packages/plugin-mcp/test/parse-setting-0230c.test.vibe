@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { parseMcpServersSetting } from "../src/index.vibe"
+
+describe("parseMcpServersSetting enabled and args", () => {
+  it.effect("does not enable a server marked false or drop its arguments silently", () => effect {
+    const parsed = parseMcpServersSetting({
+      stringFalse: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: "false" },
+      stringTrue: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: " TRUE " },
+      numericEnabled: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: 0 },
+      mixedArgs: { transport: "StdioTransport", command: "node", args: ["server.js", 8080] },
+      plain: { transport: "StdioTransport", command: "node", args: ["server.js"] },
+    })
+    try Effect.try(() => {
+      assert.strictEqual(parsed.stringFalse?.enabled, false)
+      assert.strictEqual(parsed.stringTrue?.enabled, true)
+      assert.strictEqual(parsed.numericEnabled, undefined)
+      assert.strictEqual(parsed.mixedArgs, undefined)
+      assert.strictEqual(parsed.plain?.enabled, true)
+      assert.deepStrictEqual(parsed.plain?.transport === "StdioTransport" ? parsed.plain.args : undefined, ["server.js"])
+    })
+  })
+})
