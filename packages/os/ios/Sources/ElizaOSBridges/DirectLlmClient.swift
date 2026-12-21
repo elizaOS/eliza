@@ -893,7 +893,7 @@ public enum DirectLlmWire {
                 }
             case "assistant":
                 var blocks: [[String: Any]] = []
-                if !message.content.isEmpty {
+                if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     blocks.append([
                         "type": "text",
                         "text": message.content,
@@ -919,7 +919,7 @@ public enum DirectLlmWire {
                 ]
                 appendTurn(role: "user", blocks: [block])
             default:
-                if !message.content.isEmpty {
+                if !message.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     appendTurn(role: "user", blocks: [[
                         "type": "text",
                         "text": message.content,
