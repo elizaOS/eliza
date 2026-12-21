@@ -1,0 +1,22 @@
+// spec/webSearch/edge.md, "Provider outages stay distinct from zero-hit searches and prompt projections stay bounded"
+import { assert, it } from "@effect/vitest"
+import { compactWebSearchDigest } from "../src/index.vibe"
+
+it("a digest lists each source URL once however often it is named", () => {
+  const digest = compactWebSearchDigest(
+    "q",
+    "parallel",
+    "plain",
+    {
+      sources: [],
+      sourceUrls: ["https://example.com/a", "https://example.com/a", "https://example.com/b"],
+    },
+    2,
+  )
+  assert.deepStrictEqual(
+    digest.results.map((entry) => entry.url),
+    ["https://example.com/a", "https://example.com/b"],
+  )
+  assert.strictEqual(digest.count, 2)
+  assert.strictEqual(digest.totalUrls, 2)
+})
