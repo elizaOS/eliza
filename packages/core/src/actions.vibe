@@ -323,7 +323,10 @@ effect function validateActionParams(
           `Required parameter '${paramDef.name}' was not provided for action ${action.name}`,
         )
       } else if (paramDef.schema.default !== undefined) {
-        const defaultError = paramDef.schema.default === null ? undefined : validateParamType(
+        // A null default is validated like any other: it is inserted only
+        // where the schema permits null (type "null", an enum containing
+        // null, or a matching anyOf/oneOf branch), never by exemption.
+        const defaultError = validateParamType(
           paramDef,
           paramDef.schema.default as ValidatableParamValue,
         )

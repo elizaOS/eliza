@@ -62,3 +62,31 @@ it.live("validateActionParams honours declared enum, length, item and object con
     (try check({ level: 2, label: "ok", counts: [0, 3], options: { retries: 5 } })).valid,
   )
 })
+
+it.live("a null schema default is validated, not exempted", () => effect {
+  const withDefault = (schema: Action["parameters"][number]["schema"]): Action => ({
+    name: "CONFIGURE",
+    description: "Configure",
+    validate: () => Promise.resolve(true),
+    handler: () => Promise.resolve({ success: true }),
+    parameters: [{ name: "mode", description: "mode", required: false, schema }],
+  })
+  const check = (schema: Action["parameters"][number]["schema"]) =>
+    Effect.try({
+      try: () => validateActionParams(withDefault(schema), {}),
+      catch: (cause) => new Foreign({ cause }),
+    })
+
+  // A string enum that does not admit null refuses a null default instead
+  // of inserting it as a valid value.
+  const refused = try check({ type: "string", enumValues: ["a"], default: null })
+  assert.isFalse(refused.valid)
+  assert.isUndefined(refused.params?.mode)
+  // Null is inserted where the schema actually permits it.
+  const typedNull = try check({ type: "null", default: null })
+  assert.isTrue(typedNull.valid)
+  assert.strictEqual(typedNull.params?.mode, null)
+  const enumNull = try check({ enumValues: ["a", null], default: null })
+  assert.isTrue(enumNull.valid)
+  assert.strictEqual(enumNull.params?.mode, null)
+})
