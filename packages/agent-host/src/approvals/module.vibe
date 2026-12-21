@@ -14,22 +14,24 @@ export function approvalText(value: string): string {
 }
 
 export function approvalId(value: string): string {
+  if (approvalText(value) !== value.trim()) return value
   const text = approvalText(value)
   const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text
   return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain
 }
 
 export function approvalDecision(value: string): string {
+  if (approvalText(value) !== value.trim()) return ""
   return approvalText(value).toLowerCase().replace(/[\s-]+/g, "_")
 }
 
 export function approvalQuery(query: unknown): unknown {
-  if (typeof query === "string") return approvalText(query)
+  if (typeof query === "string") return approvalText(query) === query.trim() ? approvalText(query) : query
   if (Array.isArray(query)) return query.map(approvalQuery)
   if (!query || typeof query !== "object") return query
   const plain: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(query)) {
-    const name = approvalText(key)
+    const name = approvalText(key) === key.trim() ? approvalText(key) : key
     const entry = approvalQuery(value)
     if (name in plain && plain[name] !== entry) throw new Error(`duplicate approval query field ${name}`)
     plain[name] = entry
