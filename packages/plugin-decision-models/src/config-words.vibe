@@ -1,0 +1,46 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+//
+// One exact-literal reader for every word a decision-model setting or
+// selector is written with: the TypeSafe allowance switches
+// (TYPESAFE_ALLOW_BETA_IMAGES / TYPESAFE_ALLOW_LONG_CONTEXT, written
+// "true") and the Cloudflare Clef model selectors ("clef-2", "clef-flash",
+// "clef-omni", each also with the exact "@cf/cloudflare/" prefix).
+// Previously the allowance switches folded case on their own, so a
+// respelled "TRUE" or "True" granted beta images / long context exactly
+// as the canonical word did. Now only the exact literals in the tables
+// below name anything; padding is trimmed as these settings already
+// were, but no case, separator, punctuation or fullwidth respelling is
+// folded, and an unknown or prototype name reads as nothing so the
+// allowance stays off and an unknown selector keeps its existing
+// validation failure.
+
+export type ClefModelSelectorWord = "clef-2" | "clef-flash" | "clef-omni"
+
+function readExactWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw.trim())
+}
+
+const ALLOWANCE_WORDS: ReadonlyMap<string, "allowed"> = new Map([
+  ["true", "allowed"],
+])
+
+export function readDecisionAllowanceWord(raw: unknown): "allowed" | undefined {
+  return readExactWord(ALLOWANCE_WORDS, raw)
+}
+
+const CLEF_SELECTOR_WORDS: ReadonlyMap<string, ClefModelSelectorWord> = new Map([
+  ["clef-2", "clef-2"],
+  ["clef-flash", "clef-flash"],
+  ["clef-omni", "clef-omni"],
+  ["@cf/cloudflare/clef-2", "clef-2"],
+  ["@cf/cloudflare/clef-flash", "clef-flash"],
+  ["@cf/cloudflare/clef-omni", "clef-omni"],
+])
+
+export function readClefModelSelectorWord(raw: unknown): ClefModelSelectorWord | undefined {
+  return readExactWord(CLEF_SELECTOR_WORDS, raw)
+}
