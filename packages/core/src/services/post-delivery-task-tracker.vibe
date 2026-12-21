@@ -57,6 +57,7 @@ export effect function roomDeliverySettlement(
   roomId: string,
   lease?: RoomHandlerLease,
 ) {
+  if (typeof roomId !== "string" || roomId.trim().length === 0) throw leaseMismatch()
   const boundary = deliveryByRuntimeRoom.get(runtime)?.get(roomId)
   if (!boundary) return succeed(true)
   const owner = lease ?? runtime.roomHandlerQueue?.currentLease(roomId)
@@ -75,7 +76,9 @@ effect function withRoomDeliverySettlement<T>(
   lease: RoomHandlerLease,
   deliver: () => Promise<T>,
 ) {
-  if (!runtime.roomHandlerQueue?.ownsLease(roomId, lease)) throw leaseMismatch()
+  if (typeof roomId !== "string" || roomId.trim().length === 0 || !runtime.roomHandlerQueue?.ownsLease(roomId, lease)) {
+    throw leaseMismatch()
+  }
   const rooms = indexed(deliveryByRuntimeRoom, runtime, () => new Map())
   if (rooms.has(roomId)) {
     throw new ElizaError("A delivery boundary already owns this room", {
@@ -143,6 +146,24 @@ export effect function trackPostDeliveryTask(
       context: { label, quarantineReason: quarantine.reason },
     })
   }
+  if (typeof label !== "string" || label.trim().length === 0) {
+    throw new ElizaError("Post-delivery task requires a non-empty label", {
+      code: "POST_DELIVERY_TASK_LABEL_INVALID",
+      context: { label },
+    })
+  }
+  if (typeof task !== "function") {
+    throw new ElizaError("Post-delivery task requires a callable task function", {
+      code: "POST_DELIVERY_TASK_INVALID",
+      context: { label },
+    })
+  }
+  if (!options || (options.kind !== "room-state" && options.kind !== "diagnostic")) {
+    throw new ElizaError("Post-delivery task kind must be room-state or diagnostic", {
+      code: "POST_DELIVERY_TASK_KIND_INVALID",
+      context: { label, kind: (options as { kind?: unknown } | undefined)?.kind },
+    })
+  }
   const pending = indexed(pendingByRuntime, runtime, () => new Set<TrackedPostDeliveryTask>())
   const explicitRoomId = options.kind === "room-state" ? options.roomId : undefined
   const explicitLease = options.kind === "room-state" ? options.roomHandlerLease : undefined
@@ -152,11 +173,19 @@ export effect function trackPostDeliveryTask(
       context: { label, explicitRoomId },
     })
   }
-  if (explicitRoomId && explicitLease && !runtime.roomHandlerQueue?.ownsLease(explicitRoomId, explicitLease)) {
-    throw new ElizaError("Room-state post-delivery ownership capability is not live", {
-      code: "POST_DELIVERY_ROOM_LEASE_MISMATCH",
-      context: { label, roomId: explicitRoomId },
-    })
+  if (explicitRoomId !== undefined && explicitLease !== undefined) {
+    if (typeof explicitRoomId !== "string" || explicitRoomId.trim().length === 0) {
+      throw new ElizaError("Room-state post-delivery ownership requires a non-empty room id", {
+        code: "POST_DELIVERY_ROOM_OWNERSHIP_INVALID",
+        context: { label, explicitRoomId },
+      })
+    }
+    if (!runtime.roomHandlerQueue?.ownsLease(explicitRoomId, explicitLease)) {
+      throw new ElizaError("Room-state post-delivery ownership capability is not live", {
+        code: "POST_DELIVERY_ROOM_LEASE_MISMATCH",
+        context: { label, roomId: explicitRoomId },
+      })
+    }
   }
   const roomId = options.kind === "room-state"
     ? (explicitRoomId ?? runtime.roomHandlerQueue?.currentOwnership()?.roomId)

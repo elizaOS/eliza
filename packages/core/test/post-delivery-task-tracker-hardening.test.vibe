@@ -1,0 +1,102 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  drainPostDeliveryTasks,
+  roomDeliverySettlement,
+  trackPostDeliveryTask,
+  withRoomDeliverySettlementPromise,
+  type PostDeliveryTaskOptions,
+} from "../src/services/post-delivery-task-tracker.vibe"
+import type { RoomHandlerLease } from "../src/runtime/room-handler-queue.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+function makeRuntime(opts: { owns?: boolean; requireExplicit?: boolean } = {}) {
+  const errors: unknown[] = []
+  return {
+    agentId: "00000000-0000-4000-8000-000000000010" as UUID,
+    reportError(_scope: string, err: unknown) {
+      errors.push(err)
+    },
+    roomHandlerQueue: {
+      ownsLease: () => opts.owns ?? false,
+      currentLease: () => undefined,
+      currentOwnership: () => undefined,
+      requiresExplicitOwnership: () => opts.requireExplicit ?? false,
+    },
+    errors,
+  }
+}
+
+describe("post-delivery-task-tracker hardening", () => {
+  it.effect("rejects unknown task kinds instead of bypassing room-state ownership checks", () =>
+    effect {
+      const runtime = makeRuntime({ requireExplicit: true })
+      const res = try Effect.exit(
+        trackPostDeliveryTask(
+          runtime as never,
+          "bad-kind",
+          async () => {},
+          { kind: "unrecognized" } as unknown as PostDeliveryTaskOptions,
+        ),
+      )
+      expect(Exit.isFailure(res)).toBe(true)
+    })
+
+  it.effect("rejects empty roomId paired with an explicit roomHandlerLease instead of bypassing ownsLease", () =>
+    effect {
+      const runtime = makeRuntime({ owns: false, requireExplicit: false })
+      const fakeLease = { roomId: "" } as unknown as RoomHandlerLease
+      const res = try Effect.exit(
+        trackPostDeliveryTask(runtime as never, "empty-room", async () => {}, {
+          kind: "room-state",
+          roomId: "",
+          roomHandlerLease: fakeLease,
+        }),
+      )
+      expect(Exit.isFailure(res)).toBe(true)
+      try drainPostDeliveryTasks(runtime as never)
+    })
+
+  it.effect("rejects blank label and non-function task synchronously", () =>
+    effect {
+      const runtime = makeRuntime()
+      const blankLabel = try Effect.exit(
+        trackPostDeliveryTask(runtime as never, "   ", async () => {}, {
+          kind: "diagnostic",
+        }),
+      )
+      expect(Exit.isFailure(blankLabel)).toBe(true)
+
+      const nonFnTask = try Effect.exit(
+        trackPostDeliveryTask(
+          runtime as never,
+          "valid-label",
+          "not-a-fn" as unknown as (signal: AbortSignal) => Promise<unknown>,
+          { kind: "diagnostic" },
+        ),
+      )
+      expect(Exit.isFailure(nonFnTask)).toBe(true)
+      try drainPostDeliveryTasks(runtime as never)
+    })
+
+  it.effect("rejects blank roomId in roomDeliverySettlement and withRoomDeliverySettlementPromise", () =>
+    effect {
+      const runtime = makeRuntime({ owns: true })
+      const fakeLease = { roomId: "   " } as unknown as RoomHandlerLease
+      const readExit = try Effect.exit(
+        roomDeliverySettlement(runtime as never, "   ", fakeLease),
+      )
+      expect(Exit.isFailure(readExit)).toBe(true)
+
+      const boundaryExit = try Effect.exit(
+        Effect.tryPromise(() =>
+          withRoomDeliverySettlementPromise(
+            runtime as never,
+            "   ",
+            fakeLease,
+            async () => "ok",
+          ),
+        ),
+      )
+      expect(Exit.isFailure(boundaryExit)).toBe(true)
+    })
+})
