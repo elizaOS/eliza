@@ -1139,7 +1139,32 @@ const parseJsonLoose = (slice) => {
   try {
     return { ok: true, value: JSON.parse(slice) };
   } catch (strictErr) {
-    const cleaned = slice.replace(/,\s*([}\]])/g, "$1");
+    // Remove trailing commas only outside string literals: a fill text such
+    // as "keep,} intact" must survive the repair byte-for-byte.
+    let cleaned = "";
+    let inString = false;
+    let escaped = false;
+    for (let i = 0; i < slice.length; i++) {
+      const ch = slice[i];
+      if (inString) {
+        cleaned += ch;
+        if (escaped) escaped = false;
+        else if (ch === "\\") escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') {
+        inString = true;
+        cleaned += ch;
+        continue;
+      }
+      if (ch === ",") {
+        let j = i + 1;
+        while (j < slice.length && /\s/.test(slice[j])) j++;
+        if (slice[j] === "}" || slice[j] === "]") continue;
+      }
+      cleaned += ch;
+    }
     if (cleaned !== slice) {
       try {
         return { ok: true, value: JSON.parse(cleaned) };
