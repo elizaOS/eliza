@@ -7,7 +7,7 @@ import type { PlannedStep } from "./planning.vibe"
 import { proposeDeviceAction } from "../../gen/agent__plugins__profile.ts"
 import { GET_LIVE_CONTEXT_NAME, RUN_ACTION_NAME, TOOL_SEARCH_NAME } from "./planner-profile.vibe"
 import { maxCueLength } from "./reply-text.vibe"
-import { readExactName, readLiveScopeWord, readPhoneReadWord } from "./operation-words.vibe"
+import { readLiveScopeWord, readPhoneReadWord, readProtectiveName } from "./operation-words.vibe"
 
 type ChatMessage = NonNullable<GenerateTextParams["messages"]>[number]
 type RecordedScalar = string | number | boolean
@@ -381,7 +381,7 @@ function phoneReadCall(call: RecordedToolCall): boolean {
   if (call.name !== proposeDeviceAction.name && call.name !== RUN_ACTION_NAME) return false
   const args = asRecord(typeof call.arguments === "string" ? parseJsonSafe(call.arguments) : call.arguments)
   const deferred = call.name === RUN_ACTION_NAME
-  const action = deferred ? readExactName(args?.action, [proposeDeviceAction.name, ...deviceOperationTypes]) ?? "" : ""
+  const action = deferred ? readProtectiveName(args?.action, [proposeDeviceAction.name, ...deviceOperationTypes]) ?? "" : ""
   if (deferred && action === "") return false
   const input = deferred ? asRecord(args?.args) : args
   const raw = input?.operation

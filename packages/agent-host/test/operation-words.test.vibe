@@ -2,12 +2,14 @@
 import { assert, describe, it } from "@effect/vitest"
 import type { AgentRuntime, Memory, Provider } from "@elizaos/core"
 import { configurePlannerProfile, executeGetLiveContext } from "../src/conversation/planner-profile.vibe"
+import { recordedTurn } from "../src/conversation/tool-record.vibe"
 import {
   isReadOnlyOperationWord,
   readCapabilityReadTag,
   readExactName,
   readLiveScopeWord,
   readPhoneReadWord,
+  readProtectiveName,
   readReadOnlyActionWord,
   scopeNameKey,
   LIVE_SCOPE_WORDS,
@@ -45,6 +47,9 @@ describe("One exact-literal reader for agent-host operation, scope and capabilit
     assert.strictEqual(readExactName(" PROPOSE_DEVICE_ACTION ", ["sms_read", "PROPOSE_DEVICE_ACTION"]), "PROPOSE_DEVICE_ACTION")
     assert.strictEqual(scopeNameKey(" my_scope "), "my_scope")
     assert.strictEqual(scopeNameKey("MyScope"), "MyScope")
+    assert.strictEqual(readProtectiveName("propose_device_action", ["PROPOSE_DEVICE_ACTION"]), "PROPOSE_DEVICE_ACTION")
+    assert.strictEqual(readProtectiveName(" Propose_Device_Action ", ["PROPOSE_DEVICE_ACTION"]), "PROPOSE_DEVICE_ACTION")
+    assert.strictEqual(readProtectiveName("SMS_LATEST_SENDER", ["sms_latest_sender"]), "sms_latest_sender")
   })
 
   it("names nothing for a respelled, unknown or prototype word", () => {
@@ -77,6 +82,9 @@ describe("One exact-literal reader for agent-host operation, scope and capabilit
     assert.strictEqual(readCapabilityReadTag("constructor"), undefined)
     assert.strictEqual(scopeNameKey(""), undefined)
     assert.strictEqual(scopeNameKey("   "), undefined)
+    assert.strictEqual(readProtectiveName("propose-device-action", ["PROPOSE_DEVICE_ACTION"]), undefined)
+    assert.strictEqual(readProtectiveName("constructor", ["PROPOSE_DEVICE_ACTION"]), undefined)
+    assert.strictEqual(readProtectiveName("", ["PROPOSE_DEVICE_ACTION"]), undefined)
   })
 
   it("names nothing for a non-string word", () => {
@@ -87,6 +95,8 @@ describe("One exact-literal reader for agent-host operation, scope and capabilit
     assert.strictEqual(readPhoneReadWord(["sms_latest_sender"]), undefined)
     assert.strictEqual(readExactName(undefined, ["sms_read"]), undefined)
     assert.strictEqual(scopeNameKey(undefined), undefined)
+    assert.strictEqual(readProtectiveName(undefined, ["PROPOSE_DEVICE_ACTION"]), undefined)
+    assert.strictEqual(readProtectiveName(1, ["PROPOSE_DEVICE_ACTION"]), undefined)
     const calendar = READ_ONLY_OPERATIONS.get("CALENDAR")
     assert.isDefined(calendar)
     assert.isFalse(isReadOnlyOperationWord(calendar, 1))
@@ -122,5 +132,36 @@ it.effect("resolves a padded custom scope and a padded provider name in get_live
     padded_provider: { text: "padded provider", data: { ok: true } },
     MY_SCOPE: { available: false, reason: "unknown_scope" },
     PADDED_PROVIDER: { available: false, reason: "unknown_scope" },
+  })
+})
+
+describe("Recorded deferred phone reads", () => {
+  it("omits the private result for every action spelling execution accepts", () => {
+    for (const action of ["PROPOSE_DEVICE_ACTION", "propose_device_action", "Propose_Device_Action", " propose_device_action ", "SMS_LATEST_SENDER"]) {
+      const messages = recordedTurn({
+        steps: [],
+        more: 0,
+        transcript: [{
+          content: null,
+          toolCalls: [{
+            id: "call-1",
+            name: "run_action",
+            arguments: { action, args: { operation: { type: "sms_latest_sender" } } },
+          }],
+          toolResults: [{
+            toolCallId: "call-1",
+            name: "run_action",
+            content: JSON.stringify({
+              success: true,
+              text: "private sender detail",
+              data: { state: "done", result: { status: "read" } },
+            }),
+          }],
+        }],
+      }, false, "reply-1")
+      const replayed = JSON.stringify(messages)
+      assert.notInclude(replayed, "private sender detail")
+      assert.include(replayed, "private result is omitted")
+    }
   })
 })

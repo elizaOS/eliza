@@ -12,15 +12,15 @@
 // each site folded case on its own, so a respelled word such as
 // "SCREEN" read the screen live scope, "Capability:Read" marked a
 // call as only reading so it could run beside its siblings, "LIST"
-// named a read-only calendar operation, a lowercased device-operation
-// type selected that operation, and "propose_device_action" named
-// the proposal action in a recorded call, exactly as the canonical
-// words did. Now only the exact literals below name anything; padding
+// named a read-only calendar operation and a lowercased device-operation
+// type selected that operation, exactly as the canonical words did.
+// Now only the exact literals below select or grant anything; padding
 // is trimmed as these words already were, but no case, separator,
-// punctuation or fullwidth respelling is folded, and an unknown or
-// prototype name reads as nothing so each caller keeps its existing
-// fallback (no operation, an unknown scope, or a call that is not
-// treated as only reading).
+// punctuation or fullwidth respelling is folded for selection, and an
+// unknown or prototype name reads as nothing so each caller keeps its
+// existing fallback. The recorded-call reader alone folds case, only
+// to recognise a deferred call execution already accepts so a private
+// phone-read result is omitted; it never selects or grants anything.
 
 function readExactWord<T extends string>(
   table: ReadonlyMap<string, T>,
@@ -39,6 +39,20 @@ export function readExactName(
     [...names].map((name) => [name.trim(), name.trim()]),
   )
   return readExactWord(table, raw)
+}
+
+export function readProtectiveName(
+  raw: unknown,
+  names: Iterable<string>,
+): string | undefined {
+  if (typeof raw !== "string") return undefined
+  const folded = raw.trim().toUpperCase()
+  if (folded === "") return undefined
+  for (const name of names) {
+    const canonical = name.trim()
+    if (canonical.toUpperCase() === folded) return canonical
+  }
+  return undefined
 }
 
 /** The registry key for a scope name: the name itself, padding trimmed. */

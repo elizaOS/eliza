@@ -13,7 +13,7 @@ export { recordOf as deviceConversation } from "./conversation/conversations.vib
 export { type TurnReply } from "./conversation/turns.vibe"
 export { activityLabel, agentCache, isSafeParallelReadCall, offeredActions, offeredOnlyWhere, showsApp, turnNotes, turnReadsFirst, type PlanTelemetry } from "./conversation/planning.vibe"
 export {
-  isReadOnlyOperationWord, readCapabilityReadTag, readExactName, readLiveScopeWord, readPhoneReadWord, readReadOnlyActionWord, scopeNameKey,
+  isReadOnlyOperationWord, readCapabilityReadTag, readExactName, readLiveScopeWord, readPhoneReadWord, readProtectiveName, readReadOnlyActionWord, scopeNameKey,
   LIVE_SCOPE_WORDS, PHONE_READ_WORDS, READ_ONLY_ACTION_WORDS, READ_ONLY_OPERATIONS,
   type LiveScopeWord, type PhoneReadWord, type ReadOnlyActionWord, type ReadOnlyOperation,
 } from "./conversation/operation-words.vibe"
