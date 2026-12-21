@@ -1,0 +1,39 @@
+// spec/core/environment.md, "Story: Cache environment reads with explicit invalidation"
+import { assert, it } from "@effect/vitest"
+import { resolveSetting } from "../src/utils/environment.vibe"
+
+it('resolveSetting falls through a blank runtime setting to the environment and default (spec/core/environment.md, "Story: Cache environment reads with explicit invalidation")', () => {
+  const blank = { getSetting: () => "" }
+  const whitespace = { getSetting: () => "   " }
+  assert.strictEqual(
+    resolveSetting(blank, "CLOUDFLARE_ACCOUNT_ID", {
+      env: { CLOUDFLARE_ACCOUNT_ID: "acct-123" },
+    }),
+    "acct-123",
+  )
+  assert.strictEqual(
+    resolveSetting(whitespace, "TYPESAFE_JEV_MODEL", {
+      env: {},
+      defaultValue: "default-model",
+    }),
+    "default-model",
+  )
+  assert.strictEqual(
+    resolveSetting({ getSetting: () => "  chosen-model  " }, "MODEL", {
+      env: { MODEL: "env-model" },
+    }),
+    "chosen-model",
+  )
+  assert.strictEqual(
+    resolveSetting({ getSetting: () => false }, "FLAG", {
+      env: { FLAG: "true" },
+    }),
+    "false",
+  )
+  assert.strictEqual(
+    resolveSetting({ getSetting: () => 0 }, "COUNT", {
+      env: { COUNT: "5" },
+    }),
+    "0",
+  )
+})
