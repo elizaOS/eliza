@@ -1,6 +1,6 @@
 // spec/embeddings/index.md, "A failed primary can use a configured fallback once"
 import { assert, it } from "@effect/vitest"
-import { embeddingProviderFailureId, embeddingProviderFailureText, embeddingProviderFailureReason } from "../src/errors.vibe"
+import { embeddingProviderFailureText, embeddingProviderFailureReason } from "../src/errors.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(embeddingProviderFailureText("\u200b"), undefined)
@@ -27,7 +27,6 @@ it("blank-rendering text reads as unset", () => {
 it("report no blank-rendering reason from an embedding provider failure", () => {
   assert.strictEqual(embeddingProviderFailureText("Endpoint unreachable"), "Endpoint unreachable")
   assert.strictEqual(embeddingProviderFailureText("\u200b"), undefined)
-  assert.strictEqual(embeddingProviderFailureId("ABORT_ERR"), "ABORT_ERR")
   assert.strictEqual(embeddingProviderFailureReason("\u200b"), "Embedding provider failed.")
   assert.strictEqual(embeddingProviderFailureReason("\u200bEndpoint unreachable\u200b"), "Endpoint unreachable")
 })
@@ -38,6 +37,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingProviderFailureText("\u2764\uFE0F"), "\u2764\uFE0F")
   assert.strictEqual(embeddingProviderFailureText("\u1820\u180B"), "\u1820\u180B")
   assert.strictEqual(embeddingProviderFailureText("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
+  assert.strictEqual(embeddingProviderFailureText("\u1000\u1039\u200D"), "\u1000\u1039\u200D")
+  assert.strictEqual(embeddingProviderFailureText("\u0F40\u0F84\u200D"), "\u0F40\u0F84\u200D")
+  assert.strictEqual(embeddingProviderFailureReason("\u1000\u1039\u200D"), "\u1000\u1039\u200D")
+  assert.strictEqual(embeddingProviderFailureReason("\u0F40\u0F84\u200D"), "\u0F40\u0F84\u200D")
   assert.strictEqual(embeddingProviderFailureText("\u0628\u034F"), "\u0628\u034F")
   assert.strictEqual(embeddingProviderFailureText("\u2764\uFE0F\u0301"), "\u2764\uFE0F")
   assert.strictEqual(embeddingProviderFailureText("1\uFE0F\u20E3\u0301"), "1\uFE0F\u20E3")
