@@ -28,6 +28,7 @@ import { resolveProviderContexts } from "../utils/context-catalog.vibe"
 import { getActiveRoutingContextsForTurn, shouldIncludeByContext } from "../utils/context-routing.vibe"
 import { sha256HexDigest } from "../utils/crypto-primitives.vibe"
 import { buildDeterministicSeed } from "../utils/deterministic.vibe"
+import { defineOwnValue } from "../utils/type-guards.vibe"
 import { toWellFormedUnicode } from "../utils/unicode.vibe"
 import { resolveActionCallerRoles } from "./action-gate.vibe"
 import { roleRank, satisfiesRoleGate } from "./context-gates.vibe"
@@ -190,7 +191,9 @@ effect function selectProviderNames(
   const providerNames = new Set<string>()
   if (filterList) {
     for (const name of filterList) {
-      providerNames.add(name)
+      if (typeof name === "string" && name.length > 0) {
+        providerNames.add(name)
+      }
     }
   } else {
     for (const p of runtime.providers.filter((p) => !p.private && !p.dynamic)) {
@@ -205,7 +208,9 @@ effect function selectProviderNames(
   }
   if (!filterList && includeList && includeList.length > 0) {
     for (const name of includeList) {
-      providerNames.add(name)
+      if (typeof name === "string" && name.length > 0) {
+        providerNames.add(name)
+      }
     }
   }
 
@@ -290,8 +295,10 @@ effect function admitProviders(
     if (ownerExclusive) containsOwnerExclusiveProvider = true
     providersToGet.push(provider)
   }
+  const providerPosition = (provider: Provider): number =>
+    typeof provider.position === "number" && Number.isFinite(provider.position) ? provider.position : 0
   providersToGet.sort(
-    (a, b) => (a.position || 0) - (b.position || 0) || a.name.localeCompare(b.name),
+    (a, b) => providerPosition(a) - providerPosition(b) || a.name.localeCompare(b.name),
   )
   return { providersToGet, roleGates, containsOwnerExclusiveProvider }
 }
@@ -464,6 +471,13 @@ function cachedProviders(state: State): Record<string, CachedProviderResult> | u
   return state.data.providers as Record<string, CachedProviderResult> | undefined
 }
 
+function ownRecordValue<T>(
+  record: Record<string, T> | undefined,
+  key: string,
+): T | undefined {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined
+}
+
 function mergeProviderResults(
   runtime: IAgentRuntime,
   cachedState: State,
@@ -471,32 +485,36 @@ function mergeProviderResults(
   providerData: ProviderExecutionRecord[],
 ): Record<string, CachedProviderResult> {
   const cached = cachedProviders(cachedState)
-  const currentProviderResults: Record<string, CachedProviderResult> = Object.fromEntries(
-    reusedProviders.flatMap(({ name }) => {
-      const result = cached?.[name]
-      return result ? [[name, result]] : []
-    }),
-  )
+  const currentProviderResults: Record<string, CachedProviderResult> = {}
+  for (const { name } of reusedProviders) {
+    const result = ownRecordValue(cached, name)
+    if (result) {
+      defineOwnValue(currentProviderResults, name, result)
+    }
+  }
   for (const freshResult of providerData) {
     if (freshResult.providerError) continue
 
     const redactedText = freshResult.text
       ? runtime.redactSecrets(freshResult.text)
       : freshResult.text
-    currentProviderResults[freshResult.providerName] = {
+    let filteredValues: Record<string, StateValue> | undefined
+    if (freshResult.values && typeof freshResult.values === "object") {
+      filteredValues = {}
+      for (const [key, value] of Object.entries(freshResult.values)) {
+        if (value !== undefined) {
+          defineOwnValue(filteredValues, key, value)
+        }
+      }
+    }
+    defineOwnValue(currentProviderResults, freshResult.providerName, {
       ...freshResult,
       text: redactedText,
       discoveryText: freshResult.discoveryText
         ? runtime.redactSecrets(freshResult.discoveryText)
         : freshResult.discoveryText,
-      values: freshResult.values && typeof freshResult.values === "object"
-        ? Object.fromEntries(
-          Object.entries(freshResult.values).filter(
-            ([, value]) => value !== undefined,
-          ),
-        )
-        : undefined,
-    }
+      values: filteredValues,
+    })
   }
   return currentProviderResults
 }
@@ -553,7 +571,7 @@ function recordProviderAccesses(log: ProviderAccessLog, includeText: boolean): v
         })
         return
       }
-      const redactedText = log.currentProviderResults[r.providerName]?.text ?? ""
+      const redactedText = ownRecordValue(log.currentProviderResults, r.providerName)?.text ?? ""
       log.logger.logProviderAccess({
         stepId: log.stepId,
         providerName: r.providerName,
@@ -575,7 +593,7 @@ function recordProviderAccesses(log: ProviderAccessLog, includeText: boolean): v
   }
   for (const provider of log.reusedProviders) {
     logProviderAccess(log, "AgentRuntime.composeState.cachedProviderTrajectory", provider.name, () => {
-      const cached = log.currentProviderResults[provider.name]
+      const cached = ownRecordValue(log.currentProviderResults, provider.name)
       log.logger.logProviderAccess({
         stepId: log.stepId,
         providerName: provider.name,
@@ -661,7 +679,15 @@ function aggregateStateValues(
   providerOrderNames: string[],
   currentProviderResults: Record<string, CachedProviderResult>,
 ): Record<string, StateValue> {
-  return Object.fromEntries(providerOrderNames.flatMap((name) => Object.entries(currentProviderResults[name]?.values ?? {})))
+  const aggregated: Record<string, StateValue> = {}
+  for (const name of providerOrderNames) {
+    const values = ownRecordValue(currentProviderResults, name)?.values
+    if (!values || typeof values !== "object") continue
+    for (const [key, value] of Object.entries(values)) {
+      defineOwnValue(aggregated, key, value)
+    }
+  }
+  return aggregated
 }
 
 effect function composeState(
@@ -733,7 +759,7 @@ effect function composeState(
     (record) => record.providerError !== undefined,
   )
   for (const provider of reusedProviders) {
-    const cached = cachedProviders(cachedState)?.[provider.name]
+    const cached = ownRecordValue(cachedProviders(cachedState), provider.name)
     recordInferenceSpan(`provider-cache:${provider.name}`, 0, {
       cacheHit: true,
       ...(typeof cached?.providerDurationMs === "number"
@@ -755,7 +781,7 @@ effect function composeState(
   )
   const orderedTexts: string[] = []
   for (const provider of providersToGet) {
-    const result = currentProviderResults[provider.name]
+    const result = ownRecordValue(currentProviderResults, provider.name)
     if (result?.text && typeof result.text === "string" && result.text.trim() !== "") {
       orderedTexts.push(result.text)
     }
@@ -863,16 +889,17 @@ effect function publishState(
     }
   } else if (message.id) {
     const publicProviders = providersToGet.filter((provider) => !isRestrictedProvider(provider))
-    const publicProviderResults = Object.fromEntries(
-      publicProviders.flatMap((provider) => {
-        const result = currentProviderResults[provider.name]
-        return result ? [[provider.name, result]] : []
-      }),
-    ) as Record<string, CachedProviderResult>
+    const publicProviderResults: Record<string, CachedProviderResult> = {}
+    for (const provider of publicProviders) {
+      const result = ownRecordValue(currentProviderResults, provider.name)
+      if (result) {
+        defineOwnValue(publicProviderResults, provider.name, result)
+      }
+    }
     const providerOrder = publicProviders.map((provider) => provider.name)
     const publicTexts: string[] = []
     for (const provider of publicProviders) {
-      const result = publicProviderResults[provider.name]
+      const result = ownRecordValue(publicProviderResults, provider.name)
       if (typeof result?.text === "string" && result.text.trim() !== "") {
         publicTexts.push(result.text)
       }
