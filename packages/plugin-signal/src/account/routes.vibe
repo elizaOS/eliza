@@ -1,5 +1,6 @@
 // spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/chats.md, "Story: Browse, filter, search and manage my Signal chats and message requests"; spec/signal/conversation.md, "Story: Read and write a Signal conversation safely"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
 import type { LocalRoute, RouteInput } from "@elizaos/agent-host"
+import { truncateWellFormed } from "@elizaos/core"
 import {
   SignalAttachmentMimeWire,
   SignalChatIdWire,
@@ -131,6 +132,10 @@ function queryText(input: RouteInput, key: string): string {
   return input.query.get(key)?.trim() ?? ""
 }
 
+function boundedQueryText(input: RouteInput, key: string, max: number): string {
+  return truncateWellFormed(queryText(input, key), max)
+}
+
 effect function paramOf(input: RouteInput, name: string): string!RouteRefused {
   const raw = input.parameters.get(name)
   if (raw === undefined || raw === "") throw invalid(name)
@@ -220,7 +225,7 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
       handler: (input) => answer(effect {
         const filterText = queryText(input, "filter")
         const filter = filterText === "" ? "all" : (Schema.decodeUnknownEffect(SignalFilterWire)(filterText) catch effect () => { throw invalid("filter") })
-        return try account.chats({ filter, query: queryText(input, "query").slice(0, 128), cursor: queryText(input, "cursor").slice(0, 256), limit: try limitQuery(input) })
+        return try account.chats({ filter, query: boundedQueryText(input, "query", 128), cursor: boundedQueryText(input, "cursor", 256), limit: try limitQuery(input) })
       }),
     },
     { method: "POST", path: `${signalAccountRoot}/chats/new`, maxBodyBytes: 1024, handler: (input) => answer(effect { const b = try bodyOf(CreateChatBody, input, "new chat"); return try account.createChat(b.recipient, b.title) }) },
@@ -239,7 +244,7 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
       query: [{ key: "chat", accepts: { kind: "any" } }, { key: "cursor", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
         const chat = Schema.decodeUnknownEffect(SignalChatIdWire)(queryText(input, "chat")) catch effect () => { throw invalid("chat") }
-        return try account.history(chat, queryText(input, "cursor").slice(0, 256), try limitQuery(input))
+        return try account.history(chat, boundedQueryText(input, "cursor", 256), try limitQuery(input))
       }),
     },
     {
@@ -251,7 +256,7 @@ function messagingRoutes(account: SignalAccount): LocalRoute[] {
         if (q === "") throw invalid("query")
         const rawChat = queryText(input, "chat")
         const chat = rawChat === "" ? "" : (Schema.decodeUnknownEffect(SignalChatIdWire)(rawChat) catch effect () => { throw invalid("chat") })
-        return try account.search(q.slice(0, 128), chat, queryText(input, "cursor").slice(0, 256), try limitQuery(input))
+        return try account.search(truncateWellFormed(q, 128), chat, boundedQueryText(input, "cursor", 256), try limitQuery(input))
       }),
     },
     {

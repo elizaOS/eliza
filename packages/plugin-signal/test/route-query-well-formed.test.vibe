@@ -1,0 +1,42 @@
+import { assert, it } from "@effect/vitest"
+import { signalAccountRoutes } from "../src/account/routes.vibe"
+
+it.effect("Signal route query bounds never split a surrogate pair", () => effect {
+  let seenQuery = ""
+  let seenCursor = ""
+  let seenSearch = ""
+  const account = {
+    chats: (query: { readonly query: string; readonly cursor: string }) => effect {
+      seenQuery = query.query
+      seenCursor = query.cursor
+      return { chats: [], cursor: "", found: 0, unread: 0, requests: 0, now: 0 }
+    },
+    search: (text: string) => effect {
+      seenSearch = text
+      return { messages: [], chats: [], cursor: "" }
+    },
+  }
+  const routes = signalAccountRoutes(account as never, {} as never)
+  const chats = routes.find((candidate) => candidate.method === "GET" && candidate.path.endsWith("/chats"))
+  const search = routes.find((candidate) => candidate.method === "GET" && candidate.path.endsWith("/search"))
+  assert.isDefined(chats)
+  assert.isDefined(search)
+  const input = (query: Map<string, string>) => ({
+    parameters: new Map<string, string>(),
+    query,
+    headers: new Map<string, string>(),
+    body: undefined,
+    signal: new AbortController().signal,
+  })
+  try promise(() => chats!.handler(input(new Map([
+    ["query", "x".repeat(127) + "\u{1F600}" + "y"],
+    ["cursor", "c".repeat(255) + "\u{1F600}" + "y"],
+  ]))))
+  assert.strictEqual(seenQuery, "x".repeat(127))
+  assert.strictEqual(seenQuery, seenQuery.toWellFormed())
+  assert.strictEqual(seenCursor, "c".repeat(255))
+  assert.strictEqual(seenCursor, seenCursor.toWellFormed())
+  try promise(() => search!.handler(input(new Map([["query", "s".repeat(127) + "\u{1F600}" + "y"]]))))
+  assert.strictEqual(seenSearch, "s".repeat(127))
+  assert.strictEqual(seenSearch, seenSearch.toWellFormed())
+})
