@@ -1,0 +1,25 @@
+// spec/os/image/signing.md, "A signed release's SELinux mac_permissions trust exactly the release certificates that signed its packages"
+import { assert, it } from "@effect/vitest"
+import { canonicalDirectives } from "../src/image/signing-mac.vibe"
+
+module node {
+  /** @throws {never} */
+  export function noReplacements(): ReadonlyMap<string, string | undefined> {
+    return new Map()
+  }
+}
+import { noReplacements } from node
+
+it.effect("canonical mac directives grant each scope once and order deterministically", () => effect {
+  const duplicate = try Effect.flip(Effect.try(() => canonicalDirectives([
+    { selectors: ["aa"], assignments: [{ scope: "com.example.app", seinfo: "app" }, { scope: "com.example.app", seinfo: "other" }] },
+  ], noReplacements())))
+  const ordered = try Effect.try(() => canonicalDirectives([
+    { selectors: ["bb"], assignments: [{ scope: "com.example.b", seinfo: "app" }] },
+    { selectors: ["aa"], assignments: [{ scope: "com.example.a", seinfo: "app" }] },
+  ], noReplacements()))
+  try Effect.try(() => {
+    assert.instanceOf(duplicate, Error)
+    assert.deepStrictEqual(ordered.map((directive) => directive.selectors), [["aa"], ["bb"]])
+  })
+})
