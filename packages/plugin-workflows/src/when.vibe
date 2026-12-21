@@ -17,7 +17,7 @@ const keptOccurrences = 12
 
 function formatted(at: number, timeZone: string, options: Intl.DateTimeFormatOptions): string | undefined {
   try {
-    return new Intl.DateTimeFormat("en-US", { ...options, timeZone }).format(at)
+    return new Intl.DateTimeFormat("en-US", { ...options, timeZone: timeZone.replace(/[\u200b\ufeff\u2060]/gu, "") }).format(at)
   } catch {
     return undefined
   }
@@ -42,7 +42,7 @@ export function askedDay(named: string | undefined, now: number, timeZone: strin
 }
 
 export function clockWords(at: number, timeZone: string): string {
-  return formatted(at, timeZone.replace(/[\u200b\ufeff\u2060]/gu, ""), { hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
+  return formatted(at, timeZone, { hour: "numeric", minute: "2-digit" }) ?? new Date(at).toISOString()
 }
 
 export function instantWords(at: number, timeZone: string): string {

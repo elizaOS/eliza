@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { clockWords } from "../src/when.vibe"
+import { clockWords, instantWords } from "../src/when.vibe"
 
 describe("clockWords zero-width timezone", () => {
   it.effect("says a clock time in the timezone its zero-width characters hide", effect () => {
@@ -7,6 +7,8 @@ describe("clockWords zero-width timezone", () => {
     try Effect.try(() => {
       assert.strictEqual(clockWords(at, "Asia/\u200bJakarta"), "12:00 PM")
       assert.strictEqual(clockWords(at, "Asia/Jakarta"), "12:00 PM")
+      assert.strictEqual(instantWords(at, "Asia/\u200bJakarta"), instantWords(at, "Asia/Jakarta"))
+      assert.notStrictEqual(instantWords(at, "Asia/\u200bJakarta"), new Date(at).toISOString())
     })
   })
 })
