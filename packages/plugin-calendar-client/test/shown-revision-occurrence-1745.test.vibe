@@ -1,0 +1,25 @@
+// spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read"
+import { assert, it } from "@effect/vitest"
+import { civilDay, createShownStore, wallDateTime, type ShownRead } from "../src/index.vibe"
+
+const occurrence = (day: number, title: string): ShownRead => ({
+  key: "series1", calendarId: "primary", title, place: "", notes: "",
+  begin: wallDateTime(day, 9, 0), end: wallDateTime(day, 10, 0),
+  allDay: false, recurring: true, repeat: "Repeats daily", link: "", video: "", people: [],
+  answer: "NotInvited", answerable: false, managed: false, series: "series1",
+  editable: true, cancel: "OrganizerCancel", version: "1",
+})
+
+it('occurrences of one phone series keep stable revisions across identical re-reads (spec/calendar/screen/index.md, "Rows shown are for the day the calendar is anchored to, from a source it may read")', () => {
+  const day = civilDay(Date.UTC(2026, 10, 24, 8))
+  const store = createShownStore()
+  const read = [occurrence(day, "Standup"), occurrence(day + 1, "Standup (moved)")]
+  const revisions = () => [...store.all("Phone")].sort((a, b) => a.begin - b.begin).map((row) => row.revision)
+  store.keep("Phone", day, read)
+  assert.deepStrictEqual(revisions(), [0, 0])
+  store.keep("Phone", day, read)
+  assert.deepStrictEqual(revisions(), [0, 0])
+  // Editing one occurrence raises only that occurrence's revision.
+  store.keep("Phone", day, [occurrence(day, "Standup"), occurrence(day + 1, "Standup (moved again)")])
+  assert.deepStrictEqual(revisions(), [0, 1])
+})
