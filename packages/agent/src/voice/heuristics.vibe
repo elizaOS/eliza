@@ -5,6 +5,7 @@ import {
 } from "../../gen/agent__voice__session.effect.vibe"
 import type { ReplyWindow } from "./echo-filter.ts"
 import type { HeardBody } from "./ports.vibe"
+import { voiceIdentifierPattern } from "./voice-words.vibe"
 
 module proved {
   import { heardTurn, type ReplyWindow } from "./echo-filter.ts"
@@ -215,7 +216,7 @@ export function heardBody(heardText: string): HeardBody {
 }
 
 const decodeRecorded = Schema.decodeUnknownOption(Schema.Struct({
-  ok: Schema.Literal(true), messageId: Schema.String, changed: Schema.Boolean,
+  ok: Schema.Literal(true), messageId: Schema.String.check(Schema.isPattern(voiceIdentifierPattern)), changed: Schema.Boolean,
 }))
 
 export function decodeHeardResult(messageId: string, body: unknown): HeardReplyBody {
