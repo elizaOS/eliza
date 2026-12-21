@@ -103,8 +103,8 @@ export effect function requestDecision(input: {
     provider,
     stage: isAbortOrTimeout(cause) ? "timeout" : "network",
     status: 0,
-    detail: isAbortOrTimeout(cause) ? "Decision request aborted or timed out." : "Decision network request failed.",
-    retryable: true,
+    detail: signal?.aborted ? "Decision request was aborted by the caller." : isAbortOrTimeout(cause) ? "Decision request aborted or timed out." : "Decision network request failed.",
+    retryable: signal?.aborted !== true,
   })
   const startedAt = Date.now()
   const response = try Effect.tryPromise({
