@@ -5,5 +5,7 @@ it("NaN recall count falls back to the default", () => {
   assert.strictEqual(boundedRecallSelectionCount(Number.NaN), 200)
   assert.strictEqual(boundedRecallSelectionCount(Number.POSITIVE_INFINITY), 200)
   assert.strictEqual(boundedRecallSelectionCount(0), 0)
+  assert.strictEqual(boundedRecallSelectionCount(-1), 200)
+  assert.strictEqual(boundedRecallSelectionCount(1e308), 200)
   assert.strictEqual(boundedRecallSelectionCount(5), 5)
 })

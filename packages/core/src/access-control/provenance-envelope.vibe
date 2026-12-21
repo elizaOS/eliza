@@ -276,7 +276,7 @@ export interface RecalledItem {
 }
 
 export function boundedRecallSelectionCount(value: number): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 200
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER ? value : 200
 }
 
 export function selectBestRankedRecallItems(
