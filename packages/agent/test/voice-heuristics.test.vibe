@@ -43,6 +43,7 @@ it.effect("Send only what I meant: filler, sound annotations and echo are never 
   try Effect.try(() => {
     assert.deepStrictEqual(got, cases.map(([, , expected]) => expected))
     assert.deepStrictEqual(wordsOf("It's twenty-three, OK?"), ["it's", "twenty-three", "ok"])
+    assert.deepStrictEqual(wordsOf("Cafe\u0301 is open"), wordsOf("Caf\u00e9 is open"))
     assert.deepStrictEqual([isFillerOnly([]), isFillerOnly(["um", "uh"]), isFillerOnly(["um", "yes"])], [false, true, false])
     assert.deepStrictEqual(["(coughs)", "♪ la la ♪", "♫ humming", "*laughs*", "[Music] Wait, what (sighs) time?"].map(spokenWordsOf),
       [[], [], [], [], ["wait", "what", "time"]])
