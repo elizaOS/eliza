@@ -35,11 +35,39 @@ const UNREGISTERED_SOURCE_METADATA = freezeMetadata(
   mergeMetadata(undefined, undefined),
 )
 
+function cloneIdentityMapping(
+  mapping: ConnectorIdentityMetadataMapping | undefined,
+): ConnectorIdentityMetadataMapping | undefined {
+  if (!mapping || typeof mapping !== "object") return undefined
+  return { ...mapping }
+}
+
+function cloneWorldIdKeys(
+  keys: readonly string[] | undefined,
+): readonly string[] | undefined {
+  return Array.isArray(keys) ? [...keys] : undefined
+}
+
 function freezeMetadata(
   metadata: ConnectorSourceMetadata,
 ): ConnectorSourceMetadata {
-  if (metadata.aliases) Object.freeze(metadata.aliases)
-  return Object.freeze(metadata)
+  const frozen: ConnectorSourceMetadata = {
+    ...metadata,
+    ...(metadata.aliases ? { aliases: Object.freeze([...metadata.aliases]) } : {}),
+    ...(metadata.identityMetadataMapping
+      ? {
+        identityMetadataMapping: Object.freeze({
+          ...metadata.identityMetadataMapping,
+        }),
+      }
+      : {}),
+    ...(metadata.worldIdMetadataKeys
+      ? {
+        worldIdMetadataKeys: Object.freeze([...metadata.worldIdMetadataKeys]),
+      }
+      : {}),
+  }
+  return Object.freeze(frozen)
 }
 
 function mergeMetadata(
@@ -105,10 +133,11 @@ export function registerConnectorSourceMetadata(
   metadata: ConnectorSourceMetadata,
   owner = DEFAULT_CONNECTOR_SOURCE_OWNER,
 ): void {
+  if (typeof canonical !== "string") return
   const key = canonical.trim().toLowerCase()
   if (!key) return
 
-  const ownerKey = owner.trim() || DEFAULT_CONNECTOR_SOURCE_OWNER
+  const ownerKey = (typeof owner === "string" ? owner.trim() : "") || DEFAULT_CONNECTOR_SOURCE_OWNER
   let ownerMetadata = registeredMetadataByOwner.get(ownerKey)
   if (!ownerMetadata) {
     ownerMetadata = new Map()
@@ -119,11 +148,28 @@ export function registerConnectorSourceMetadata(
   const mergedAliases = new Set([
     key,
     ...(existing?.aliases ?? []),
-    ...(metadata.aliases ?? []).map((alias) => alias.trim().toLowerCase()),
+    ...(Array.isArray(metadata?.aliases) ? metadata.aliases : [])
+      .filter((alias): alias is string => typeof alias === "string")
+      .map((alias) => alias.trim().toLowerCase()),
   ])
+  const clonedMetadata: ConnectorSourceMetadata = {
+    ...metadata,
+    ...(metadata && "identityMetadataMapping" in metadata
+      ? {
+        identityMetadataMapping: cloneIdentityMapping(
+          metadata.identityMetadataMapping,
+        ),
+      }
+      : {}),
+    ...(metadata && "worldIdMetadataKeys" in metadata
+      ? {
+        worldIdMetadataKeys: cloneWorldIdKeys(metadata.worldIdMetadataKeys),
+      }
+      : {}),
+  }
   ownerMetadata.set(key, {
     ...existing,
-    ...metadata,
+    ...clonedMetadata,
     aliases: Array.from(mergedAliases),
   })
   rebuildRawToCanonical()
@@ -134,12 +180,14 @@ export function registerConnectorSourceDefinitions(
   owner = DEFAULT_CONNECTOR_SOURCE_OWNER,
 ): void {
   for (const definition of definitions ?? []) {
+    if (!definition || typeof definition !== "object") continue
     const { source, ...metadata } = definition
     registerConnectorSourceMetadata(source, metadata, owner)
   }
 }
 
 export function unregisterConnectorSourceMetadataOwner(owner: string): void {
+  if (typeof owner !== "string") return
   const ownerKey = owner.trim()
   if (!ownerKey) return
   registeredMetadataByOwner.delete(ownerKey)
@@ -221,10 +269,14 @@ export function getConnectorWorldIdMetadataKeys(
   if (!Array.isArray(keys)) {
     return []
   }
-  return keys
-    .filter((key): key is string => typeof key === "string")
-    .map((key) => key.trim())
-    .filter((key) => key.length > 0)
+  return Array.from(
+    new Set(
+      keys
+        .filter((key): key is string => typeof key === "string")
+        .map((key) => key.trim())
+        .filter((key) => key.length > 0),
+    ),
+  )
 }
 
 export function expandConnectorSourceFilter(

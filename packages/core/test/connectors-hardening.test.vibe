@@ -1,0 +1,60 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import {
+  getConnectorIdentityMetadataMapping,
+  getConnectorSourceMetadata,
+  getConnectorWorldIdMetadataKeys,
+  registerConnectorSourceMetadata,
+  unregisterConnectorSourceMetadataOwner,
+} from "../src/connectors.vibe"
+
+it.live(
+  "connectors clones and deeply freezes identityMetadataMapping and worldIdMetadataKeys, deduplicates keys, and guards non-string args",
+  () =>
+    Effect.promise(async () => {
+      const owner = `test-owner-${Date.now()}`
+      try {
+        const callerMapping = { userIdField: "uid", nameField: "display" }
+        const callerKeys = ["guildId", " guildId ", "channelId"]
+        registerConnectorSourceMetadata(
+          "custom-chat",
+          {
+            aliases: ["cc"],
+            identityMetadataMapping: callerMapping,
+            worldIdMetadataKeys: callerKeys,
+          },
+          owner,
+        )
+
+        // Mutating caller inputs after registration must not corrupt registry
+        callerMapping.userIdField = "mutated"
+        callerKeys.push("injectedKey")
+
+        assert.deepStrictEqual(getConnectorIdentityMetadataMapping("cc"), {
+          userIdField: "uid",
+          nameField: "display",
+        })
+        assert.deepStrictEqual(getConnectorWorldIdMetadataKeys("cc"), [
+          "guildId",
+          "channelId",
+        ])
+
+        // Returned nested metadata objects must be frozen against consumer mutation
+        const meta = getConnectorSourceMetadata("cc")
+        assert.isNotNull(meta)
+        assert.isTrue(Object.isFrozen(meta))
+        assert.isTrue(Object.isFrozen(meta?.identityMetadataMapping))
+        assert.isTrue(Object.isFrozen(meta?.worldIdMetadataKeys))
+
+        // Non-string canonical / owner inputs fail safely without throwing
+        registerConnectorSourceMetadata(
+          null as unknown as string,
+          { aliases: ["ignored"] },
+          owner,
+        )
+        unregisterConnectorSourceMetadataOwner(null as unknown as string)
+      } finally {
+        unregisterConnectorSourceMetadataOwner(owner)
+      }
+    }),
+)
