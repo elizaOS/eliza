@@ -4,5 +4,8 @@ import { boundedXClientTimeoutMs } from "../src/client.egress.vibe"
 it("NaN client timeout falls back to 30 seconds", () => {
   assert.strictEqual(boundedXClientTimeoutMs(Number.NaN), 30_000)
   assert.strictEqual(boundedXClientTimeoutMs(Number.POSITIVE_INFINITY), 30_000)
+  assert.strictEqual(boundedXClientTimeoutMs(-1), 30_000)
+  assert.strictEqual(boundedXClientTimeoutMs(2_147_483_648), 30_000)
+  assert.strictEqual(boundedXClientTimeoutMs(1.5), 30_000)
   assert.strictEqual(boundedXClientTimeoutMs(5_000), 5_000)
 })
