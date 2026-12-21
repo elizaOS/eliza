@@ -1,0 +1,10 @@
+// spec/core/contexts.md, "The first-party contexts are one closed list"
+import { assert, it } from "@effect/vitest"
+import { normalizeContextId } from "../src/runtime/context-normalization.vibe"
+
+it("reads a camelCase context id as the snake_case context it names", () => {
+  assert.strictEqual(normalizeContextId("webSearch"), "web_search")
+  assert.strictEqual(normalizeContextId("HTTPRequest"), "http_request")
+  assert.strictEqual(normalizeContextId("web-search"), "web_search")
+  assert.strictEqual(normalizeContextId("web_search"), "web_search")
+})
