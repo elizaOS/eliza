@@ -1,0 +1,67 @@
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "../src/runtime.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeProtoSecretMap(secretValue: string): Record<string, string> {
+    const obj: Record<string, string> = {}
+    Object.defineProperty(obj, "__proto__", {
+      value: secretValue,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+    return obj
+  }
+
+  /** @throws {never} */
+  export function hasOwnProp(obj: object, key: string): boolean {
+    return Object.hasOwn(obj, key)
+  }
+}
+
+import { hasOwnProp, makeProtoSecretMap } from node
+
+it.live("agent-settings hardening: own-property setting lookup ignores Object.prototype shadowing and array secrets/extra", () =>
+  Effect.promise(async () => {
+    // 1. Prototype properties on empty character.secrets do NOT shadow own values in runtimeSettings
+    const runtime = new AgentRuntime({
+      character: {
+        name: "Alpha",
+        bio: ["test"],
+        secrets: {},
+        settings: {
+          extra: ["not-a-record"] as unknown as Record<string, string>,
+          secrets: ["also-not-a-record"] as unknown as Record<string, string>,
+        },
+      },
+      settings: {
+        toString: "custom-toString-setting",
+        constructor: "custom-constructor-setting",
+      },
+    })
+
+    assert.strictEqual(runtime.getSetting("toString"), "custom-toString-setting")
+    assert.strictEqual(runtime.getSetting("constructor"), "custom-constructor-setting")
+    // Array indices from settings.extra / settings.secrets are NOT read as settings
+    assert.strictEqual(runtime.getSetting("0"), null)
+
+    // 2. Redaction ignores array-valued secrets and preserves __proto__ secret keys as own properties
+    const protoSecret = "sk-live-proto-secret-9999"
+    const protoRuntime = new AgentRuntime({
+      character: {
+        name: "Beta",
+        bio: ["test"],
+        secrets: makeProtoSecretMap(protoSecret),
+        settings: {
+          secrets: ["array-element-not-secret"] as unknown as Record<string, string>,
+        },
+      },
+    })
+
+    const redacted = protoRuntime.redactSecrets(`token=${protoSecret} array=array-element-not-secret`)
+    assert.strictEqual(redacted.includes(protoSecret), false)
+    assert.strictEqual(redacted.includes("array-element-not-secret"), true)
+    assert.strictEqual(hasOwnProp(protoRuntime.character.secrets as object, "__proto__"), true)
+  }),
+)
