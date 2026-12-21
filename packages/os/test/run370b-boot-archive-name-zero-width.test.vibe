@@ -5,4 +5,8 @@ it("No boot archive segment renders as nothing", () => {
   assert.isFalse(archiveNameWritten("\u200b"))
   assert.isFalse(archiveNameWritten("  "))
   assert.isTrue(archiveNameWritten("desc.txt"))
+  assert.isFalse(archiveNameWritten("\u2060"))
+  assert.isFalse(archiveNameWritten("\u00ad"))
+  assert.isFalse(archiveNameWritten("\u2800"))
+  assert.isFalse(archiveNameWritten("\u0301"))
 })
