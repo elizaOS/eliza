@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedButtonsPerRow } from "../src/messaging/interaction-profiles.vibe"
+
+it("NaN buttons-per-row falls back to the default", () => {
+  assert.strictEqual(boundedButtonsPerRow(Number.NaN), 1)
+  assert.strictEqual(boundedButtonsPerRow(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedButtonsPerRow(undefined), 1)
+  assert.strictEqual(boundedButtonsPerRow(4), 4)
+})
