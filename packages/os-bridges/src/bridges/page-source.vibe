@@ -140,12 +140,16 @@ async function publicSource(url: string, request: AbortSignal, ports: PageSource
   return body.source.length > MAX_PLAIN_SOURCE_CHARS || sensitiveReadingText(body.source) ? BLOCKED : pageSourceExcerpt(body.source)
 }
 
+export function boundedPageSourceTimeoutMs(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : PAGE_SOURCE_TIMEOUT_MS
+}
+
 export async function readPublicPageSource(address: string, signal: AbortSignal, ports: PageSourcePorts = {}): Promise<PageSource | undefined> {
   if (sensitiveReadingUrl(address)) return BLOCKED
   if (!isWebAddress(address)) return undefined
   let source: PageSource | undefined
   try {
-    const request = requestSignal(signal, ports.timeoutMs ?? PAGE_SOURCE_TIMEOUT_MS)
+    const request = requestSignal(signal, boundedPageSourceTimeoutMs(ports.timeoutMs))
     source = await publicSource(address, request, ports)
     request.throwIfAborted()
   } catch (failure) {
