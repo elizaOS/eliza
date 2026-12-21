@@ -646,9 +646,10 @@ export function detectOrchestratorTerminalSupport(
   env: Readonly<Record<string, string | undefined>> = readHostEnv(),
 ): OrchestratorTerminalSupport {
   const platform = hostPlatformName()
-  if (platform === "android" || env.ELIZA_MOBILE_RUNTIME === "1") {
-    if (env.ELIZA_AOSP_LOCAL_YOLO !== "1") {
-      return { supported: false, platform, reason: env.ELIZA_AOSP_RUNTIME === "1" ? "not_local_yolo" : "vanilla_mobile" }
+  const flag = (value: string | undefined) => value?.trim() === "1"
+  if (platform === "android" || flag(env.ELIZA_MOBILE_RUNTIME)) {
+    if (!flag(env.ELIZA_AOSP_LOCAL_YOLO)) {
+      return { supported: false, platform, reason: flag(env.ELIZA_AOSP_RUNTIME) ? "not_local_yolo" : "vanilla_mobile" }
     }
   }
   const shell = env.SHELL?.trim() || (platform === "win32" ? "cmd.exe" : "/bin/sh")
