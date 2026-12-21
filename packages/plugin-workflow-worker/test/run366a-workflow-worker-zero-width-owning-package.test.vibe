@@ -36,4 +36,19 @@ describe("workerArtifactClosure zero-width owning package", () => {
       assert.isTrue(closure.entries.some((entry) => entry.path === "node_modules/zw-dep/index.js"))
     })
   })
+
+  it.live("stages no dependency under an empty key for a blank-rendering package name", effect () => {
+    const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+    try promise(() => writeFiles(dir.path, {
+      "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
+      "dist/src/worker/main.js": 'import "blank-dep"\n',
+      "node_modules/blank-dep/package.json": JSON.stringify({ name: "\u200b\ufeff", version: "1.0.0", main: "./index.js" }),
+      "node_modules/blank-dep/index.js": "export const value = 1\n",
+    }))
+    const closure = try workerArtifactClosure(dir.path)
+    try Effect.try(() => {
+      assert.deepStrictEqual(Object.keys(closure.dependencies), ["fake-worker"])
+      assert.isFalse(closure.entries.some((entry) => entry.path.startsWith("node_modules//")))
+    })
+  })
 })
