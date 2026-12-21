@@ -1,0 +1,57 @@
+// spec/nativeNotifications/index.md, "Story: View and act on permitted notifications while the screen is current"; spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner's display is unavailable"
+import { assert, it } from "@effect/vitest"
+import {
+  MIRROR_ACTION_WORDS,
+  MIRROR_OUTCOME_WORDS,
+  NOTICE_SOURCE_WORDS,
+  mirrorActionWord,
+  mirrorRowsOutcome,
+  readNoticeWord,
+  sourcePreviewPermitted,
+} from "../src/index.vibe"
+
+it("Exact mirror action, notice source and mirror outcome literals only, respellings act on nothing (spec/nativeNotifications/index.md, \"Story: View and act on permitted notifications while the screen is current\")", () => {
+  const families = [MIRROR_ACTION_WORDS, NOTICE_SOURCE_WORDS, MIRROR_OUTCOME_WORDS]
+  for (const family of families) {
+    for (const word of family) assert.strictEqual(readNoticeWord(word, family), word, word)
+  }
+  for (const word of ["Open", "OPEN", " open ", "Dismiss", "DISMISS", "dismiss ", "close", "own", "MirrorRows", "", "__proto__", "constructor"]) {
+    assert.isUndefined(readNoticeWord(word, MIRROR_ACTION_WORDS), word)
+  }
+  for (const word of ["Own", "OWN", " own", "External", "EXTERNAL", "external ", "open", "unknown"]) {
+    assert.isUndefined(readNoticeWord(word, NOTICE_SOURCE_WORDS), word)
+  }
+  for (const word of ["mirrorrows", "Mirrorrows", " MirrorRows", "MirrorWithheld ", "MirrorOverlimit", "open"]) {
+    assert.isUndefined(readNoticeWord(word, MIRROR_OUTCOME_WORDS), word)
+  }
+  assert.isUndefined(readNoticeWord(undefined, MIRROR_ACTION_WORDS))
+  assert.isUndefined(readNoticeWord(null, NOTICE_SOURCE_WORDS))
+  assert.isUndefined(readNoticeWord(1, MIRROR_OUTCOME_WORDS))
+  assert.isUndefined(readNoticeWord(true, MIRROR_ACTION_WORDS))
+
+  // Canonical actions dispatch as themselves; a respelled or unknown
+  // action is unknown, never folded into dismiss.
+  assert.strictEqual(mirrorActionWord("open"), "open")
+  assert.strictEqual(mirrorActionWord("dismiss"), "dismiss")
+  for (const word of ["Open", "OPEN", " open", "Dismiss", "close", "", undefined, null, 0]) {
+    assert.isUndefined(mirrorActionWord(word), String(word))
+  }
+
+  // Canonical sources keep their preview rule; unknown sources preview
+  // nothing even when a same-label app opted in.
+  assert.isTrue(sourcePreviewPermitted("own", false))
+  assert.isTrue(sourcePreviewPermitted("own", true))
+  assert.isTrue(sourcePreviewPermitted("external", true))
+  assert.isFalse(sourcePreviewPermitted("external", false))
+  for (const word of ["Own", "OWN", " own ", "External", "unknown", undefined, null]) {
+    assert.isFalse(sourcePreviewPermitted(word, true), String(word))
+    assert.isFalse(sourcePreviewPermitted(word, false), String(word))
+  }
+
+  assert.isTrue(mirrorRowsOutcome("MirrorRows"))
+  assert.isFalse(mirrorRowsOutcome("MirrorWithheld"))
+  assert.isFalse(mirrorRowsOutcome("MirrorOverLimit"))
+  for (const word of ["mirrorrows", " MirrorRows", "unknown", undefined, null]) {
+    assert.isFalse(mirrorRowsOutcome(word), String(word))
+  }
+})
