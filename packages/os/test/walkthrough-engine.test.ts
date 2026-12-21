@@ -844,6 +844,15 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(compoundSecretUrl).not.toContain("shh-value");
     expect(compoundSecretUrl).not.toContain("tok-value");
     expect(compoundSecretUrl).toContain("page=2");
+    const benignAndPrefixedUrl = redactSensitiveText(
+      "https://a.test/cb?zip_code=02148&country_code=US&sort_key=name&boarding_pass=BP-1&my_session_id=sess-value&user_password_hash=hash-value",
+    );
+    expect(benignAndPrefixedUrl).toContain("zip_code=02148");
+    expect(benignAndPrefixedUrl).toContain("country_code=US");
+    expect(benignAndPrefixedUrl).toContain("sort_key=name");
+    expect(benignAndPrefixedUrl).toContain("boarding_pass=BP-1");
+    expect(benignAndPrefixedUrl).not.toContain("sess-value");
+    expect(benignAndPrefixedUrl).not.toContain("hash-value");
     expect(redacted).toContain("[redacted-ssn]");
     expect(redacted).toContain("[redacted-card]");
     expect(redacted).toContain("[redacted-secret]");
