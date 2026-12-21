@@ -1,0 +1,33 @@
+import { describe, expect, it } from "@effect/vitest"
+import { searchKeylessWeb } from "../src/index.vibe"
+
+describe("keyless SSE event types", () => {
+  it("ignores named events and reads the message event (spec/webSearch/edge.md, \"Provider outages stay distinct from zero-hit searches and prompt projections stay bounded\")", async () => {
+    const ping = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "ping-payload" }] } })
+    const hit = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "sse-ok" }] } })
+    const mixed = await searchKeylessWeb("mixed", {
+      fetchImpl: async () =>
+        new Response(`event: ping\ndata: ${ping}\n\ndata: ${hit}\n\n`, {
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    })
+    expect(mixed?.text).toBe("sse-ok")
+
+    const explicit = await searchKeylessWeb("explicit", {
+      fetchImpl: async () =>
+        new Response(`event: message\ndata: ${hit}\n\n`, {
+          headers: { "Content-Type": "text/event-stream" },
+        }),
+    })
+    expect(explicit?.text).toBe("sse-ok")
+
+    await expect(
+      searchKeylessWeb("named-only", {
+        fetchImpl: async () =>
+          new Response(`data: ${ping}\nevent: error\n\n`, {
+            headers: { "Content-Type": "text/event-stream" },
+          }),
+      }),
+    ).rejects.toMatchObject({ reason: "malformed_response" })
+  })
+})
