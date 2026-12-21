@@ -1011,6 +1011,7 @@ export function parsePnpmWorkspacePackages(yamlText: string): string[] | undefin
   const lines = yamlText.split(/\r?\n/);
   const patterns: string[] = [];
   let inPackages = false;
+  let pendingBareDash = false;
   let inFlow = false;
   let flowBuffer = "";
 
@@ -1038,14 +1039,27 @@ export function parsePnpmWorkspacePackages(yamlText: string): string[] | undefin
     }
 
     if (!line.trim()) continue;
-    // A block sequence may sit at the same indentation as its key (indentless sequence).
-    if (/^\S/.test(line) && !/^-\s/.test(line)) break;
     const trimmed = line.trim();
+    if (pendingBareDash) {
+      pendingBareDash = false;
+      // A bare "-" item takes its scalar from the next indented line.
+      if (/^\s/.test(line) && trimmed !== "-" && !/^-\s/.test(trimmed)) {
+        const scalar = unquoteYamlScalar(trimmed);
+        if (scalar) patterns.push(scalar);
+        continue;
+      }
+    }
+    // A block sequence may sit at the same indentation as its key (indentless sequence).
+    if (/^\S/.test(line) && !/^-($|\s)/.test(line)) break;
     if (trimmed.startsWith("[")) {
       inFlow = true;
       flowBuffer = trimmed;
       const endIdx = findFlowClose(flowBuffer);
       if (endIdx >= 0) return splitYamlFlowItems(flowBuffer.slice(1, endIdx));
+      continue;
+    }
+    if (trimmed === "-") {
+      pendingBareDash = true;
       continue;
     }
     const itemMatch = /^-\s*(.+)$/.exec(trimmed);
