@@ -107,4 +107,10 @@ export {
   type DecodedSignalReaction,
   type ParsedLinkDeviceUri,
 } from "./account/wire.ts"
+export {
+  isSignalServerCodeWord,
+  readSignalErrorCodeWord,
+  readSignalPhoneSharingWord,
+  type SignalPhoneSharingWord,
+} from "./account/signal-words.ts"
 export { signalBridgeAdmits, validDisappearingSeconds, validSignalReadLimit }
