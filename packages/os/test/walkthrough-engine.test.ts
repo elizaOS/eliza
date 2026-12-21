@@ -908,6 +908,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     });
     expect(quoteHallucinated.verified).toBe(false);
     expect(quoteHallucinated.missing).toEqual(["FAKE-00000"]);
+    const quotePunctuationOnly = verifyCompletionQuotes([","], {
+      title: "Done",
+      text: "Payment complete, thank you",
+    });
+    expect(quotePunctuationOnly.verified).toBe(false);
+    expect(quotePunctuationOnly.missing).toEqual([","]);
   });
 
   it("dismissBlockerCommand chooses rejectRef on cookie banners and safe decline on upsell modals", () => {
