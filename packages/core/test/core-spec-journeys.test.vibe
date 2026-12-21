@@ -1,5 +1,6 @@
 // spec/core/actionInput.md, "Story: Leave out what an action does not need"; spec/core/canonicalJson.md, "Story: Hash the same snapshot safely and deterministically"; spec/core/capabilityAuthority.md, "Story: Reject copied authority while checking an exact effect receipt"; spec/core/packageExports.md, "Story: Declare and pack every browser-safe leaf a consumer imports"; spec/core/protocols.md, "Story: Select localized examples from the owner's locale and recent message"; spec/core/registries.md, "Story: Supply a runtime's own localized examples"; spec/core/registries.md, "Story: Replace runtime extensions without inventing providers"; spec/core/valueGuards.md, "Story: Narrow untrusted values without changing their meaning"; spec/core/viewNavigation.md, "Story: Hand a navigate-view request to one mounted listener"; spec/core/views.md, "Story: Offer a caller only the actions its view allows"
 import { assert, it } from "@effect/vitest"
+import { createVoiceCancellationToken } from "../src/voice-cancellation-token.vibe"
 import {
   AgentRuntime,
   attestDeliveryAudienceFromCanonicalRoom,
@@ -653,3 +654,24 @@ it.live(
     })
   },
 )
+
+it.effect("VoiceCancellationToken skips listeners unsubscribed by an earlier abort callback (spec/core/voice.md, \"Reason ownership precedes unlinking and signal abortion follows callbacks\")", effect () => {
+  const token = createVoiceCancellationToken({ runId: "run-1" })
+  const called: string[] = []
+  let unsubSecond: () => void = () => undefined
+  token.onAbort((reason) => {
+    called.push(`first:${reason}`)
+    unsubSecond()
+  })
+  unsubSecond = token.onAbort((reason) => {
+    called.push(`second:${reason}`)
+  })
+  token.onAbort((reason) => {
+    called.push(`third:${reason}`)
+  })
+  token.abort("user-cancel")
+  assert.deepStrictEqual(called, ["first:user-cancel", "third:user-cancel"])
+  assert.strictEqual(token.aborted, true)
+  assert.strictEqual(token.reason, "user-cancel")
+  assert.strictEqual(token.signal.aborted, true)
+})
