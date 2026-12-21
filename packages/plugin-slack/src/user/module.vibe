@@ -147,11 +147,16 @@ export function slackModuleWith(options: SlackModuleOptions = {}): ModuleFactory
       resolveTargets: (query) => runPromise(effect {
         const wanted = query.trim().replace(/^[#@]/, "").toLowerCase()
         const all = try workspaces.allConversations(account.accountId)
-        const rooms = all.filter((conversation) => conversation.name.toLowerCase().includes(wanted)).slice(0, 10)
+        const matched = all.filter((conversation) => conversation.kind !== "direct" && conversation.name.toLowerCase().includes(wanted)).slice(0, 10)
+        const rooms: MessageConnectorTarget[] = []
+        for (const conversation of matched) {
+          const shown = conversation.kind === "group" ? workspaces.info(account.accountId, conversation.id) catch () => undefined : undefined
+          rooms.push({ target: { source: "slack", accountId: account.accountId, channelId: conversation.id }, label: shown?.title ?? conversation.name, kind: conversation.kind === "group" ? "user" : "channel" })
+        }
         const people = try workspaces.users(account.accountId, wanted)
         const directs = all.filter((conversation) => conversation.kind === "direct")
         return [
-          ...rooms.map((conversation): MessageConnectorTarget => ({ target: { source: "slack", accountId: account.accountId, channelId: conversation.id }, label: conversation.name, kind: "channel" })),
+          ...rooms,
           ...people.slice(0, 10).flatMap((user): MessageConnectorTarget[] => {
             const direct = directs.find((conversation) => conversation.peer === user.id)
             return direct === undefined ? [] : [{ target: { source: "slack", accountId: account.accountId, channelId: direct.id }, label: user.realName || user.name, kind: "user", metadata: { slackUserId: user.id } }]
