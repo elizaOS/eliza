@@ -16,7 +16,7 @@ const rangeCap = 2000
 const rules: Record<CalendarRepeat, RepeatRule> = { none: "Once", daily: "Daily", weekdays: "Weekdays", weekly: "Weekly" }
 
 export function boundedCalendarRecurrenceMaximum(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : rangeCap
+  return typeof value === "number" && value >= 1 && value <= 10000 ? value : rangeCap
 }
 
 export function occurrenceId(seriesId: string, begin: number): string {
