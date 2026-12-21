@@ -68,7 +68,7 @@ module node {
       },
       ...(body !== undefined ? { body } : {}),
       redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(boundedXTimeoutMs(timeoutMs)),
     })
   }
 
@@ -86,8 +86,12 @@ module node {
         Accept: "application/json",
       },
       redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(boundedXTimeoutMs(timeoutMs)),
     })
+  }
+
+  export function boundedXTimeoutMs(timeoutMs: number): number {
+    return Number.isFinite(timeoutMs) ? timeoutMs : 20_000
   }
 
   /** @throws {never} */
@@ -103,4 +107,4 @@ module node {
   }
 }
 
-export { fetchXApi, fetchXBroker, sameXCredentials, xClient } from node
+export { boundedXTimeoutMs, fetchXApi, fetchXBroker, sameXCredentials, xClient } from node

@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedXTimeoutMs } from "../src/client.egress.vibe"
+
+it("NaN egress timeout falls back to the client default", () => {
+  assert.strictEqual(boundedXTimeoutMs(Number.NaN), 20_000)
+  assert.strictEqual(boundedXTimeoutMs(Number.POSITIVE_INFINITY), 20_000)
+  assert.strictEqual(boundedXTimeoutMs(15_000), 15_000)
+  assert.strictEqual(boundedXTimeoutMs(0), 0)
+})
