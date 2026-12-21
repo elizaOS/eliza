@@ -1,0 +1,43 @@
+// spec/core/services.md, "Story: Acquire a declared service"
+import { assert, it } from "@effect/vitest"
+import { sanitizeTrajectoryJsonValue } from "../src/services/trajectory-json.vibe"
+
+it.effect('sanitizeTrajectoryJsonValue records unreadable entries instead of throwing (spec/core/services.md, "Story: Acquire a declared service")', effect () => {
+  const withGetter: Record<string, unknown> = { ok: 1 }
+  Object.defineProperty(withGetter, "boom", {
+    enumerable: true,
+    get() {
+      throw new Error("getter boom")
+    },
+  })
+  assert.deepStrictEqual(sanitizeTrajectoryJsonValue(withGetter), {
+    ok: 1,
+    boom: "[Unreadable]",
+  })
+
+  const badKey = {
+    toString() {
+      throw new Error("key boom")
+    },
+  }
+  assert.deepStrictEqual(
+    sanitizeTrajectoryJsonValue(new Map<unknown, unknown>([[badKey, 1], ["ok", 2]])),
+    { "[Unreadable]": "[Unreadable]", ok: 2 },
+  )
+
+  const withElementGetter: unknown[] = [1, 2]
+  Object.defineProperty(withElementGetter, "1", {
+    enumerable: true,
+    get() {
+      throw new Error("element boom")
+    },
+  })
+  assert.deepStrictEqual(sanitizeTrajectoryJsonValue(withElementGetter), [
+    1,
+    "[Unreadable]",
+  ])
+
+  const revocable = Proxy.revocable({}, {})
+  revocable.revoke()
+  assert.strictEqual(sanitizeTrajectoryJsonValue(revocable.proxy), "[Unreadable]")
+})

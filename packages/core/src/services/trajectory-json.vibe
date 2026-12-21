@@ -58,9 +58,13 @@ function sanitizeTrajectoryJsonValueInternal(
     state.seen.add(value)
     const output: Record<string, JsonValue> = {}
     for (const [keyValue, entry] of value.entries()) {
-      const key = String(keyValue)
-      const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
-      if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
+      try {
+        const key = String(keyValue)
+        const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
+        if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
+      } catch {
+        defineOwnValue(output, "[Unreadable]", "[Unreadable]")
+      }
     }
     state.seen.delete(value)
     return output
@@ -82,8 +86,12 @@ function sanitizeTrajectoryJsonValueInternal(
     const output: JsonValue[] = []
     const length = value.length
     for (let i = 0; i < length; i += 1) {
-      const sanitized = sanitizeTrajectoryJsonValueInternal(value[i], state)
-      output.push(sanitized ?? null)
+      try {
+        const sanitized = sanitizeTrajectoryJsonValueInternal(value[i], state)
+        output.push(sanitized ?? null)
+      } catch {
+        output.push("[Unreadable]")
+      }
     }
     state.seen.delete(value)
     return output
@@ -91,8 +99,8 @@ function sanitizeTrajectoryJsonValueInternal(
   if (typeof value === "object") {
     if (state.seen.has(value)) return "[Circular]"
     state.seen.add(value)
-    const entries = Object.entries(value as Record<string, unknown>)
-    if (entries.length === 0) {
+    const keys = Object.keys(value as Record<string, unknown>)
+    if (keys.length === 0) {
       state.seen.delete(value)
       const proto = Object.getPrototypeOf(value)
       return proto === Object.prototype || proto === null
@@ -100,9 +108,16 @@ function sanitizeTrajectoryJsonValueInternal(
         : toWellFormedUnicode(String(value))
     }
     const output: Record<string, JsonValue> = {}
-    for (const [key, entry] of entries) {
-      const sanitized = sanitizeTrajectoryJsonValueInternal(entry, state)
-      if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
+    for (const key of keys) {
+      try {
+        const sanitized = sanitizeTrajectoryJsonValueInternal(
+          (value as Record<string, unknown>)[key],
+          state,
+        )
+        if (sanitized !== undefined) defineOwnValue(output, key, sanitized)
+      } catch {
+        defineOwnValue(output, key, "[Unreadable]")
+      }
     }
     state.seen.delete(value)
     return output
@@ -113,9 +128,13 @@ function sanitizeTrajectoryJsonValueInternal(
 export function sanitizeTrajectoryJsonValue(
   value: unknown,
 ): JsonValue | undefined {
-  return sanitizeTrajectoryJsonValueInternal(value, {
-    seen: new WeakSet<object>(),
-  })
+  try {
+    return sanitizeTrajectoryJsonValueInternal(value, {
+      seen: new WeakSet<object>(),
+    })
+  } catch {
+    return "[Unreadable]"
+  }
 }
 
 export interface TrajectoryJsonBudget {
@@ -132,7 +151,11 @@ export function sanitizeTrajectoryJsonValueInBudget(
   value: unknown,
   budget: TrajectoryJsonBudget,
 ): JsonValue | undefined {
-  return sanitizeTrajectoryJsonValueInternal(value, budget.state)
+  try {
+    return sanitizeTrajectoryJsonValueInternal(value, budget.state)
+  } catch {
+    return "[Unreadable]"
+  }
 }
 
 export function sanitizeTrajectoryJsonObject(
