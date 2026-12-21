@@ -1,0 +1,58 @@
+// spec/nativePasswords/index.md, "Story: Manage saved passwords without revealing them to the application renderer"; spec/nativePasswords/index.md, "The renderer can observe only public vault status and owner-authorized metadata"
+import { assert, it } from "@effect/vitest"
+import {
+  PUBLIC_VAULT_PAYLOAD_WORDS,
+  VAULT_ACTION_WORDS,
+  VAULT_PAYLOAD_WORDS,
+  VaultOperationRefused,
+  guardPublicVaultPayload,
+  publicVaultPayloadWord,
+  readVaultWord,
+  vaultActionWord,
+  vaultPayloadWord,
+} from "../src/index.vibe"
+
+it("Exact vault action and payload literals only, respellings name no vault word (spec/nativePasswords/index.md, \"The renderer can observe only public vault status and owner-authorized metadata\")", () => {
+  for (const word of VAULT_ACTION_WORDS) {
+    assert.strictEqual(readVaultWord(word, VAULT_ACTION_WORDS), word, word)
+    assert.strictEqual(vaultActionWord(word), word, word)
+  }
+  for (const word of VAULT_PAYLOAD_WORDS) {
+    assert.strictEqual(vaultPayloadWord(word), word, word)
+  }
+  for (const word of PUBLIC_VAULT_PAYLOAD_WORDS) {
+    assert.strictEqual(publicVaultPayloadWord(word), word, word)
+  }
+  assert.isUndefined(publicVaultPayloadWord("PlaintextPassword"))
+  for (const word of ["vaultstatus", "Vault Status", " VaultStatus", "listvaultmetadata", "openvaulteditor", "removevaultentry", "resetvault", "opennativereveal", "opennativecopy", "openautofillsettings", "publicvaultstatus", "publicvaultmetadata", "vaultreceipt", "plaintextpassword", "Plaintext Password", "PlaintextPassword ", "password", "public", "", "__proto__", "constructor", "toString"]) {
+    assert.isUndefined(vaultActionWord(word), word)
+    assert.isUndefined(vaultPayloadWord(word), word)
+    assert.isUndefined(publicVaultPayloadWord(word), word)
+  }
+  for (const value of [undefined, null, 1, true, {}, []]) {
+    assert.isUndefined(vaultActionWord(value), String(value))
+    assert.isUndefined(vaultPayloadWord(value), String(value))
+    assert.isUndefined(publicVaultPayloadWord(value), String(value))
+  }
+})
+
+it.effect('A respelled or unknown payload kind is refused instead of returning the value, canonical public payloads still return (spec/nativePasswords/index.md, "The renderer can observe only public vault status and owner-authorized metadata")', effect () => {
+  const status = { available: true, locked: false }
+  const ok = try guardPublicVaultPayload("VaultStatus", "PublicVaultStatus", status)
+  const respelled = guardPublicVaultPayload("ListVaultMetadata", "plaintextpassword" as never, "secret-value") catch (error) =>
+    error instanceof VaultOperationRefused ? error.reason : "unexpected"
+  const unknown = guardPublicVaultPayload("ListVaultMetadata", "constructor" as never, "secret-value") catch (error) =>
+    error instanceof VaultOperationRefused ? error.reason : "unexpected"
+  const plaintext = guardPublicVaultPayload("ListVaultMetadata", "PlaintextPassword" as never, "secret-value") catch (error) =>
+    error instanceof VaultOperationRefused ? error.reason : "unexpected"
+  const secretField = guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", { id: "entry-1", password: "secret-value" }) catch (error) =>
+    error instanceof VaultOperationRefused ? error.reason : "unexpected"
+  const unknownOperation = guardPublicVaultPayload("listvaultmetadata" as never, "PublicVaultMetadata", status) catch (error) =>
+    error instanceof VaultOperationRefused ? error.reason : "unexpected"
+  assert.deepStrictEqual(ok, status)
+  assert.strictEqual(respelled, "plaintext-payload")
+  assert.strictEqual(unknown, "plaintext-payload")
+  assert.strictEqual(plaintext, "plaintext-payload")
+  assert.strictEqual(secretField, "plaintext-payload")
+  assert.strictEqual(unknownOperation, "authority")
+})
