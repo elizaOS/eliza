@@ -188,8 +188,7 @@ export function parseCompletionReview(
   attempt: number,
 ): ParsedCompletionReview {
   const requirements = contract.segments.filter((segment): segment is CanonicalGoalSegment & { readonly role: "requirement"; readonly kind: GoalRequirementKind } => segment.role === "requirement")
-  // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-  const sourceMap = new Map<string, string>(); const seenSourceIds = new Map<string, string>(); for (const source of sources) { const cleaned = source.id.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(); if (seenSourceIds.has(cleaned) && seenSourceIds.get(cleaned) !== source.id) sourceMap.delete(cleaned); else { seenSourceIds.set(cleaned, source.id); sourceMap.set(cleaned, source.text) } }
+  const sourceMap = new Map<string, string>(); const seenCleaned = new Map<string, string>(); for (const source of sources) { const cleaned = source.id.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim(); if (seenCleaned.has(cleaned) && seenCleaned.get(cleaned) !== source.id) { sourceMap.delete(seenCleaned.get(cleaned) as string) } else { seenCleaned.set(cleaned, source.id); sourceMap.set(source.id, source.text) } }
   const top = record(rawModelOutput)
   const reqObj = top === undefined ? undefined : record(field(top, "requirements"))
   const exactTopKeys = top !== undefined && hasExactKeys(top, REVIEW_TOP_KEYS) && reqObj !== undefined
@@ -213,10 +212,9 @@ export function parseCompletionReview(
           const qExact = qObj !== undefined && hasExactKeys(qObj, QUOTE_KEYS)
           const sourceIdRaw = qObj === undefined ? undefined : field(qObj, "sourceId")
           const textRaw = qObj === undefined ? undefined : field(qObj, "text")
-          // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-          const sourceId = typeof sourceIdRaw === "string" ? sourceIdRaw.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() : ""
+          const sourceId = typeof sourceIdRaw === "string" ? sourceIdRaw : ""
           const text = typeof textRaw === "string" ? textRaw : ""
-          const sourceText = sourceMap.get(sourceId)
+          const sourceText = sourceId.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim() === sourceId ? sourceMap.get(sourceId) : undefined
           specQuotes.push({
             exactKeys: qExact,
             sourceKnown: sourceText !== undefined,
