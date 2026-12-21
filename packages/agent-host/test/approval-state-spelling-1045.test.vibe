@@ -1,0 +1,29 @@
+// spec/agent/approvals.md, "Story: See the requests waiting for me"
+import { assert, it } from "@effect/vitest"
+import { approvalRoutes } from "../src/approvals/routes.vibe"
+
+it("an approval state counts however it is spelled", async () => {
+  const asked: unknown[] = []
+  const port = {
+    list: async (query: unknown) => { asked.push(query); return [] },
+    resolve: async () => { throw new Error("unused") },
+  }
+  const route = approvalRoutes(port as never, "owner-1")[0]
+  const ask = async (state: string) => await route.handler({
+    parameters: new Map(), query: new Map([["state", state]]), headers: new Map(),
+    body: undefined, signal: new AbortController().signal,
+  }) as { readonly status: number; readonly body: object }
+  assert.strictEqual((await ask(" Pending ")).status, 200)
+  assert.strictEqual((await ask("ALL")).status, 200)
+  assert.strictEqual((await ask(" Executing ")).status, 200)
+  assert.strictEqual((await ask("Reconciliation_Required")).status, 200)
+  assert.strictEqual((await ask("done")).status, 200)
+  assert.deepStrictEqual(asked, [
+    { phases: { tag: "OnlyPhase", phase: "Pending" }, limit: 50 },
+    { phases: { tag: "AllPhases" }, limit: 50 },
+    { phases: { tag: "OnlyPhase", phase: "ReconciliationRequired" }, limit: 50 },
+    { phases: { tag: "OnlyPhase", phase: "Done" }, limit: 50 },
+  ])
+  assert.deepStrictEqual(await ask("open"), { status: 400, body: { error: "invalid_state" } })
+  assert.deepStrictEqual(await ask("   "), { status: 400, body: { error: "invalid_state" } })
+})
