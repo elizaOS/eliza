@@ -706,6 +706,13 @@ it.effect("refuses a cloud answer declared or read past the size limit without r
     arrayBuffer: async () => new ArrayBuffer(cloudAnswerLimit + 1),
   }
   const readBody = tryPromise(() => bodyOf(undeclared)) catch () => "refused"
+  const multibyte: CloudAnswer = {
+    headers: { get: () => null },
+    // 6M CJK chars: under the limit in UTF-16 units, ~18 MB encoded.
+    text: async () => "\u6f22".repeat(6_000_000),
+    arrayBuffer: async () => new ArrayBuffer(0),
+  }
+  const multibyteBody = tryPromise(() => bodyOf(multibyte)) catch () => "refused"
   const readBytes = tryPromise(() => bytesOf(undeclared)) catch () => "refused"
   const small: CloudAnswer = {
     headers: { get: () => "7" },
