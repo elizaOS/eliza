@@ -96,12 +96,22 @@ describe("Deterministic chunking and BM25 + cosine retrieval (spec/knowledge/ind
     const russianChunks = chunkText("doc-russian", "Распределённый консенсус координирует состояние.")
     const chineseChunks = chunkText("doc-chinese", "分布式共识协议协调状态转换。")
     const japaneseChunks = chunkText("doc-japanese", "分散型合意プロトコルは状態遷移を調整します。")
+    const staleChineseChunks = [{ chunkId: "doc-stale#0", docId: "doc-stale", index: 0, text: "分布式共识协议协调状态转换。", tokens: ["分布式共识协议协调状态转换"] }]
+    const thaiChunks = chunkText("doc-thai", "โปรโตคอลฉันทามติแบบกระจายประสานงานการเปลี่ยนสถานะ")
+    const laoChunks = chunkText("doc-lao", "ໂປຣໂຕຄອນຄວາມເຫັນດີແບບກະຈາຍປະສານງານການປ່ຽນສະຖານະ")
+    const khmerChunks = chunkText("doc-khmer", "ពិធីការឯកភាពចែកចាយសម្របសម្រួលការផ្លាស់ប្តូរស្ថានភាព")
+    const myanmarChunks = chunkText("doc-myanmar", "ဖြန့်ဝေသဘောတူညီမှုပရိုတိုကောသည်အခြေအနေပြောင်းလဲမှုကိုညှိနှိုင်းသည်")
     try Effect.try(() => {
       assert.strictEqual(scoreChunksBm25AndCosine("консенсус", russianChunks).length, 1)
       assert.strictEqual(tokenizeText("分布式共识协议").includes("共识"), true)
       assert.strictEqual(scoreChunksBm25AndCosine("共识", chineseChunks).length, 1)
       assert.strictEqual(scoreChunksBm25AndCosine("合意", japaneseChunks).length, 1)
       assert.strictEqual(scoreChunksBm25AndCosine("不存在的词", chineseChunks).length, 0)
+      assert.strictEqual(scoreChunksBm25AndCosine("共识", staleChineseChunks).length, 1)
+      assert.strictEqual(scoreChunksBm25AndCosine("ฉันทามติ", thaiChunks).length, 1)
+      assert.strictEqual(scoreChunksBm25AndCosine("ຄວາມເຫັນດີ", laoChunks).length, 1)
+      assert.strictEqual(scoreChunksBm25AndCosine("ឯកភាព", khmerChunks).length, 1)
+      assert.strictEqual(scoreChunksBm25AndCosine("သဘောတူညီမှု", myanmarChunks).length, 1)
     })
 
     const hybrid = scoreChunksBm25AndCosine("programming", hybridChunks, { queryEmbedding: [1, 0, 0] })

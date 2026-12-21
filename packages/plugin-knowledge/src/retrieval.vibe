@@ -121,6 +121,14 @@ export function cosineSimilarity(a: readonly number[], b: readonly number[]): nu
   return Number.isFinite(cosine) ? cosine : 0
 }
 
+function effectiveTokens(chunk: KnowledgeChunk): readonly string[] {
+  // Chunks indexed before unspaced-script segmentation stored whole-sentence
+  // tokens; re-tokenize their stored text so the existing corpus heals.
+  return chunk.tokens.some((token) => unspacedScriptPattern.test(token))
+    ? tokenizeText(chunk.text)
+    : chunk.tokens
+}
+
 export function scoreChunksBm25AndCosine(
   query: string,
   chunks: readonly KnowledgeChunk[],
@@ -132,11 +140,12 @@ export function scoreChunksBm25AndCosine(
   const k1 = options?.k1 ?? 1.5
   const b = options?.b ?? 0.75
   const totalDocs = chunks.length
-  const totalLength = chunks.reduce((sum, chunk) => sum + chunk.tokens.length, 0)
+  const chunkTokens = chunks.map(effectiveTokens)
+  const totalLength = chunkTokens.reduce((sum, tokens) => sum + tokens.length, 0)
   const avgDocLength = totalLength === 0 ? 1 : totalLength / totalDocs
   const docFreq = new Map<string, number>()
-  for (const chunk of chunks) {
-    const seen = new Set(chunk.tokens)
+  for (const tokens of chunkTokens) {
+    const seen = new Set(tokens)
     for (const term of seen) {
       docFreq.set(term, (docFreq.get(term) ?? 0) + 1)
     }
@@ -146,13 +155,14 @@ export function scoreChunksBm25AndCosine(
   const lexicalWeight = options?.lexicalWeight ?? (hasEmbedding ? 0.65 : 1.0)
   const semanticWeight = options?.semanticWeight ?? (hasEmbedding ? 0.35 : 0.0)
   const scored: ScoredChunk[] = []
-  for (const chunk of chunks) {
+  chunks.forEach((chunk, chunkIndex) => {
+    const tokens = chunkTokens[chunkIndex]
     const termCounts = new Map<string, number>()
-    for (const token of chunk.tokens) {
+    for (const token of tokens) {
       termCounts.set(token, (termCounts.get(token) ?? 0) + 1)
     }
     let bm25Score = 0
-    const dl = chunk.tokens.length
+    const dl = tokens.length
     for (const term of uniqueQueryTerms) {
       const tf = termCounts.get(term) ?? 0
       if (tf === 0) continue
@@ -168,7 +178,7 @@ export function scoreChunksBm25AndCosine(
     if (score > 0) {
       scored.push({ chunk, score, bm25Score, cosineScore })
     }
-  }
+  })
   return scored.sort((left, right) => {
     if (right.score !== left.score) return right.score - left.score
     if (left.chunk.docId !== right.chunk.docId) return left.chunk.docId.localeCompare(right.chunk.docId)
