@@ -18,10 +18,10 @@ export class SingleFlightMemo<V, Meta = undefined> {
     private readonly maxEntries: number,
   ) {}
 
-  peek(key: string): { meta: Meta; promise: Promise<V> } | null {
+  peek(key: string): { readonly meta: Meta; readonly promise: Promise<V> } | null {
     const entry = this.entries.get(key)
     if (!entry || monotonicNow() - entry.at >= this.ttlMs) return null
-    return entry
+    return Object.freeze({ meta: entry.meta, promise: entry.promise })
   }
 
   put(key: string, meta: Meta, promise: Promise<V>): Promise<V> {

@@ -1,0 +1,25 @@
+import { describe, expect, it } from "@effect/vitest"
+import { SingleFlightMemo } from "../src/runtime/single-flight-memo.vibe"
+
+describe("SingleFlightMemo immutable peek snapshot", () => {
+  it("returns a frozen snapshot without internal timestamp so callers cannot replace cached promises or bypass TTL", async () => {
+    const memo = new SingleFlightMemo<number, string>(10_000, 4)
+    const original = Promise.resolve(1)
+    memo.put("k", "m1", original)
+
+    const peeked = memo.peek("k")
+    expect(peeked).not.toBeNull()
+    expect(Object.isFrozen(peeked)).toBe(true)
+    expect("at" in (peeked as Record<string, unknown>)).toBe(false)
+    expect(peeked?.meta).toBe("m1")
+    expect(peeked?.promise).toBe(original)
+
+    expect(() => {
+      ;(peeked as { promise: Promise<number> }).promise = Promise.resolve(2)
+    }).toThrow(TypeError)
+
+    const second = memo.peek("k")
+    expect(second?.promise).toBe(original)
+    expect(await second?.promise).toBe(1)
+  })
+})
