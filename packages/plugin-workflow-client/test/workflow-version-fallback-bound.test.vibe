@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedWorkflowVersion } from "../src/screen/runs.vibe"
+
+it("NaN workflow version falls back to the default", () => {
+  assert.strictEqual(boundedWorkflowVersion(Number.NaN), 1)
+  assert.strictEqual(boundedWorkflowVersion(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedWorkflowVersion(undefined), 1)
+  assert.strictEqual(boundedWorkflowVersion(4), 4)
+})

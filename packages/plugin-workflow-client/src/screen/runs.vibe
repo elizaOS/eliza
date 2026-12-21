@@ -79,8 +79,12 @@ effect function latest(ticket: number, owner: number): Event!!RunsNeeds {
   const run = older ?? all.find((one) => statusOf(one) === "Running") ?? all[0]
   if (run === undefined) return { ...failed, ok: true }
   const definition = try (try WorkflowDefinitions).read(state.workflow)
-  const version = definition?.workflow.versionId === run.versionId ? definition.version : Math.max(1, (definition?.version ?? 1) - 1)
+  const version = definition?.workflow.versionId === run.versionId ? boundedWorkflowVersion(definition.version) : Math.max(1, boundedWorkflowVersion(definition?.version) - 1)
   return { type: "latestRead", ticket, ok: true, runId: try refs.number(scope, run), status: statusOf(run), version }
+}
+
+export function boundedWorkflowVersion(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 1
 }
 
 effect function refreshHistory(removed: boolean): void!!Sheet.Machine {
