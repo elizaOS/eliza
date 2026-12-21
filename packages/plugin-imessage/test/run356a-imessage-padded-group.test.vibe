@@ -17,6 +17,7 @@ describe("iMessage padded group identifier", () => {
         getSetting: () => undefined,
       } as unknown as IAgentRuntime
       assert.strictEqual(resolveIMessageGroupConfig(colliding, "default", "family")?.requireMention, false)
+      assert.strictEqual(resolveIMessageGroupConfig(colliding, "default", "  family  ")?.requireMention, false)
       assert.strictEqual(resolveIMessageGroupConfig(runtime, "default", "  "), undefined)
     })
   })
