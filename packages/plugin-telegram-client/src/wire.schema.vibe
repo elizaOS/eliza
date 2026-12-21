@@ -220,7 +220,18 @@ export const MessageWire = Schema.Struct({
   entities: Schema.optionalKey(Schema.Array(MessageEntityWire)),
   webPage: Schema.optionalKey(WebPageWire),
   replyMarkup: Schema.optionalKey(ReplyMarkupWire),
-})
+}).check(Schema.makeFilter((message) =>
+  message.replyTo !== message.id
+  && (message.editDate === undefined || message.editDate >= message.date)
+  && new Set(message.reactions.map((reaction) => reaction.emoji)).size === message.reactions.length
+  && (message.entities ?? []).every((entity) => {
+    const end = entity.offset + entity.length
+    if (end > message.text.length) return false
+    const first = message.text.charCodeAt(entity.offset)
+    const last = message.text.charCodeAt(end - 1)
+    return !(first >= 0xdc00 && first <= 0xdfff) && !(last >= 0xd800 && last <= 0xdbff)
+  }),
+))
 
 export const ChatWire = Schema.Struct({
   chat: PeerKeyWire, title: Text, kind: ConversationSchemas.ChatKind, username: Schema.optionalKey(Text),
