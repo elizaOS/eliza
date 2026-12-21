@@ -290,11 +290,15 @@ export function normalizeCaptionText(text: string): string {
   for (let index = 0; index < blocks.length; index += 1) {
     const entry = blocks[index]!
     const first = entry[0]!.trim()
-    if (isWebVtt && /^(?:NOTE|STYLE|REGION)(?:\s|$)/.test(first)) continue
     const timingAt = entry.findIndex((line) => /^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->/.test(line))
+    if (isWebVtt && timingAt === -1 && /^(?:NOTE|STYLE|REGION)(?:\s|$)/.test(first)) continue
     if (timingAt === -1 && index === 0 && /^WEBVTT(?:\s|$)/.test(first)) continue
     const payload = timingAt === -1 ? entry : entry.slice(timingAt + 1)
-    for (const line of payload) {
+    for (let payloadIndex = 0; payloadIndex < payload.length; payloadIndex += 1) {
+      const line = payload[payloadIndex]!
+      const nextLine = payload[payloadIndex + 1]
+      if (/^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->/.test(line)) continue
+      if (/^\d+$/.test(line.trim()) && nextLine !== undefined && /^\s*(?:\d+:)?\d{2}:\d{2}[.,]\d{3}\s+-->/.test(nextLine)) continue
       const clean = line
         .replace(/<\/?[A-Za-z][^>]*>/g, "")
         .replace(/<\d{2}:\d{2}:\d{2}\.\d{3}>/g, "")
