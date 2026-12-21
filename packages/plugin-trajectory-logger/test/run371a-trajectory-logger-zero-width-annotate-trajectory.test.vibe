@@ -9,5 +9,15 @@ describe("TrajectoryLoggerService zero-width annotate trajectory id", () => {
     service.annotateStep({ trajectoryId: "turn\u200b-1", stepId, evaluatorName: "quality" })
     const records = service.getTrajectory(runId)?.records ?? []
     try Effect.try(() => assert.isTrue(records.some((record) => record.label === "quality")))
+    // Mirror case: contaminated at creation, annotated clean and dirty.
+    const runId2 = service.startTrajectory("agent-1", { trajectoryId: "turn\u200b-2", source: "chat" })
+    const stepId2 = service.startStep(runId2)
+    service.annotateStep({ trajectoryId: "turn-2", stepId: stepId2, evaluatorName: "clean" })
+    service.annotateStep({ trajectoryId: "turn\u200b-2", stepId: stepId2, evaluatorName: "dirty" })
+    const records2 = service.getTrajectory(runId2)?.records ?? []
+    try Effect.try(() => {
+      assert.isTrue(records2.some((record) => record.label === "clean"))
+      assert.isTrue(records2.some((record) => record.label === "dirty"))
+    })
   })
 })
