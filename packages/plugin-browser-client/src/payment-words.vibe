@@ -1,0 +1,33 @@
+// spec/browser/paymentControl.md, "Story: Distinguish a control that may pay from entry, navigation and other sends"; spec/browser/paymentControl.md, "Opt-in boxes that are ticked or unclear are named, never called clear"
+
+export const paymentControlWords = [
+  "a", "button", "input", "select", "textarea",
+  "submit", "image", "reset", "radio", "checkbox",
+  "link", "switch",
+] as const
+export type PaymentControlWord = typeof paymentControlWords[number]
+
+const namedWords: Readonly<Record<string, PaymentControlWord>> = {
+  a: "a",
+  button: "button",
+  input: "input",
+  select: "select",
+  textarea: "textarea",
+  submit: "submit",
+  image: "image",
+  reset: "reset",
+  radio: "radio",
+  checkbox: "checkbox",
+  link: "link",
+  switch: "switch",
+}
+
+const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+
+export function readPaymentControlWord(value: unknown): PaymentControlWord | "" | undefined {
+  if (typeof value !== "string") return undefined
+  if (invisible.test(value)) return undefined
+  const word = value.trim().toLowerCase()
+  if (word === "") return ""
+  return Object.hasOwn(namedWords, word) ? namedWords[word] : undefined
+}
