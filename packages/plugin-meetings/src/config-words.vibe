@@ -1,0 +1,92 @@
+// spec/meetings/index.md, "Meetings actions and providers serve owner-only meeting capture and bounded transcripts"; spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+//
+// One exact-literal reader for every word a meetings caller option or
+// setting is written with: the meeting operations, the capture policy,
+// the cloud-enabled switch, the mobile platform and mobile switch, and
+// the headless switch. Previously each site folded case on its own, so a
+// respelled word such as "LEAVE", "ALLOW", "TRUE", "IOS", "YES" or "ON"
+// was read as the canonical word and selected that operation, granted
+// that capture policy, marked the host mobile or forced headless mode.
+// Now only the exact literals in the tables below name anything; padding
+// is trimmed as these settings already were, but no case, separator,
+// punctuation or fullwidth respelling is folded, and an unknown or
+// prototype name reads as nothing so each caller keeps its existing
+// fallback (message-text inference, an invalid/unset capture policy, a
+// non-mobile host, or display-based headless detection).
+
+export type MeetingOpWord = "import_zoom" | "join" | "leave" | "status" | "transcript"
+export type CapturePolicyWord = "allow" | "deny"
+export type MobilePlatformWord = "ios" | "android" | "capacitor"
+
+function readExactWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw.trim())
+}
+
+const MEETING_OP_WORDS: ReadonlyMap<string, MeetingOpWord> = new Map([
+  ["import_zoom", "import_zoom"],
+  ["join", "join"],
+  ["leave", "leave"],
+  ["status", "status"],
+  ["transcript", "transcript"],
+])
+
+export function readMeetingOpWord(raw: unknown): MeetingOpWord | undefined {
+  return readExactWord(MEETING_OP_WORDS, raw)
+}
+
+const CAPTURE_POLICY_WORDS: ReadonlyMap<string, CapturePolicyWord> = new Map([
+  ["allow", "allow"],
+  ["deny", "deny"],
+])
+
+export function readCapturePolicyWord(raw: unknown): CapturePolicyWord | undefined {
+  return readExactWord(CAPTURE_POLICY_WORDS, raw)
+}
+
+const CLOUD_ENABLED_WORDS: ReadonlyMap<string, "enabled"> = new Map([
+  ["true", "enabled"],
+  ["1", "enabled"],
+])
+
+export function readCloudEnabledWord(raw: unknown): "enabled" | undefined {
+  return readExactWord(CLOUD_ENABLED_WORDS, raw)
+}
+
+const MOBILE_PLATFORM_WORDS: ReadonlyMap<string, MobilePlatformWord> = new Map([
+  ["ios", "ios"],
+  ["android", "android"],
+  ["capacitor", "capacitor"],
+])
+
+export function readMobilePlatformWord(raw: unknown): MobilePlatformWord | undefined {
+  return readExactWord(MOBILE_PLATFORM_WORDS, raw)
+}
+
+const MOBILE_SWITCH_WORDS: ReadonlyMap<string, "mobile"> = new Map([
+  ["1", "mobile"],
+  ["true", "mobile"],
+  ["yes", "mobile"],
+])
+
+export function readMobileSwitchWord(raw: unknown): "mobile" | undefined {
+  return readExactWord(MOBILE_SWITCH_WORDS, raw)
+}
+
+const HEADLESS_SWITCH_WORDS: ReadonlyMap<string, "headless" | "headed"> = new Map([
+  ["true", "headless"],
+  ["1", "headless"],
+  ["yes", "headless"],
+  ["on", "headless"],
+  ["false", "headed"],
+  ["0", "headed"],
+  ["no", "headed"],
+  ["off", "headed"],
+])
+
+export function readHeadlessSwitchWord(raw: unknown): "headless" | "headed" | undefined {
+  return readExactWord(HEADLESS_SWITCH_WORDS, raw)
+}
