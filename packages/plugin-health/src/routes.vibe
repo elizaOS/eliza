@@ -38,13 +38,13 @@ const decodeIngestBody = Schema.decodeUnknownOption(IngestBody, { onExcessProper
 const kindAliases: Readonly<Record<string, ObservationKind>> = {
   sleep: "SleepInterval",
   sleep_interval: "SleepInterval",
-  SleepInterval: "SleepInterval",
+  sleepinterval: "SleepInterval",
   screen: "ScreenInterval",
   screen_interval: "ScreenInterval",
-  ScreenInterval: "ScreenInterval",
+  screeninterval: "ScreenInterval",
   activity: "ActivityInterval",
   activity_interval: "ActivityInterval",
-  ActivityInterval: "ActivityInterval",
+  activityinterval: "ActivityInterval",
 }
 
 const allKinds: readonly ObservationKind[] = ["SleepInterval", "ScreenInterval", "ActivityInterval"]
@@ -69,9 +69,10 @@ function windowFromQuery(query: ReadonlyMap<string, string>): HealthWindow | und
   return validHealthWindow(window) ? window : undefined
 }
 
-function parseKinds(raw: string | undefined): readonly ObservationKind[] | undefined {
+export function parseKinds(raw: string | undefined): readonly ObservationKind[] | undefined {
   if (raw === undefined || raw.trim() === "" || raw.trim().toLowerCase() === "all") return allKinds
-  const matched = Object.hasOwn(kindAliases, raw.trim()) ? kindAliases[raw.trim()] : undefined
+  const name = raw.trim().toLowerCase()
+  const matched = Object.hasOwn(kindAliases, name) ? kindAliases[name] : undefined
   return matched === undefined ? undefined : [matched]
 }
 
