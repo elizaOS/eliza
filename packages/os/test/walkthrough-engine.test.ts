@@ -872,6 +872,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       action: { kind: "click", ref: "e2", reason: "Normalized bracket ref" },
     });
     expect(parsePlannerAction('{"kind":"eval_js","code":"alert(1)"}').ok).toBe(false);
+    // Trailing-comma repair must not rewrite commas inside string values.
+    expect(
+      parsePlannerAction('{"kind":"fill","ref":"e1","text":"keep,} and ,] intact",}'),
+    ).toEqual({
+      ok: true,
+      action: { kind: "fill", ref: "e1", text: "keep,} and ,] intact", reason: "Planner step" },
+    });
 
     expect(
       classifyElementConsequence({ tag: "input", type: "password", sensitive: "password" }),
