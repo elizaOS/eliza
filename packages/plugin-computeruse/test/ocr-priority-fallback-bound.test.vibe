@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOcrPriority } from "../src/mobile.vibe"
+
+it("NaN OCR priority falls back to zero", () => {
+  assert.strictEqual(boundedOcrPriority(Number.NaN), 0)
+  assert.strictEqual(boundedOcrPriority(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedOcrPriority(undefined), 0)
+  assert.strictEqual(boundedOcrPriority(100), 100)
+})

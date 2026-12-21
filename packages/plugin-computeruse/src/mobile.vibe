@@ -234,7 +234,7 @@ export function unregisterOcrProvider(name: string, scope?: object): void {
 export function listOcrProviders(scope?: object): OcrProvider[] {
   const providers = scope ? mobileStateByScope.get(scope)?.ocrProviders : undefined
   if (!providers) return []
-  return [...providers.values()].sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name))
+  return [...providers.values()].sort((a, b) => boundedOcrPriority(b.priority) - boundedOcrPriority(a.priority) || a.name.localeCompare(b.name))
 }
 
 export function selectOcrProvider(scope?: object): OcrProvider | undefined {
@@ -262,4 +262,8 @@ export function createIosVisionOcrProvider(bridge?: IosComputerUseBridge | null,
 
 export function _resetOcrProvidersForTests(scope?: object): void {
   if (scope) mobileStateByScope.get(scope)?.ocrProviders.clear()
+}
+
+export function boundedOcrPriority(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
