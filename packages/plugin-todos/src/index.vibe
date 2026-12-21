@@ -82,7 +82,8 @@ export function todoStoreMutateText(value: string | undefined): string | undefin
   }
   // Other trailing grapheme extenders are visible too: Mongolian free
   // variation selectors, the combining grapheme joiner, and a ZWJ/ZWNJ
-  // directly after an Indic virama select the rendered form, so restore
+  // directly after a combining mark (including every Indic virama)
+  // select the rendered form, so restore
   // them like the selector when they directly follow a visible base; a
   // lone or whitespace-dangling extender still reads as unset/stripped.
   const extender = new RegExp(`([\\u180B-\\u180D\\u180F\\u034F]|\\p{M}[\\u200C\\u200D])(?:\\s|\\p{M}|${TODO_STORE_MUTATE_BLANK_RENDERING.source})*$`, "u").exec(trimmed)
