@@ -62,7 +62,9 @@ function toCurationCandidate(message: InboundMessage): EmailCurationCandidate {
     from: message.senderName,
     ...(message.senderEmail ? { fromEmail: message.senderEmail } : {}),
     bodyText: message.text,
-    receivedAt: new Date(message.timestamp).toISOString(),
+    receivedAt: Number.isFinite(message.timestamp) && Math.abs(message.timestamp) <= 8_640_000_000_000_000
+      ? new Date(message.timestamp).toISOString()
+      : new Date(0).toISOString(),
   }
 }
 
