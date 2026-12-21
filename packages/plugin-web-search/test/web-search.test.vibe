@@ -365,6 +365,12 @@ describe("Keyless search and public article fetch transport", () => {
       searchKeylessWeb("oversized", { fetchImpl: async () => mcpResponse("x".repeat(2000)), maxResponseBytes: 100 }),
     ).rejects.toMatchObject({ reason: "response_too_large" })
 
+    const longQueryFetch = vi.fn(async () => mcpResponse("unused"))
+    await expect(searchKeylessWeb("x".repeat(2049), { fetchImpl: longQueryFetch })).rejects.toThrow(
+      "Web search queries cannot exceed 2048 characters.",
+    )
+    expect(longQueryFetch).not.toHaveBeenCalled()
+
     const unicode = await searchKeylessWeb("unicode", {
       fetchImpl: async () => mcpResponse(`${"x".repeat(19)}🤖${"y".repeat(20)}`),
       maxResultChars: 5,
