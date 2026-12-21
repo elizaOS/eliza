@@ -19,6 +19,7 @@ import {
   type UUID,
 } from "@elizaos/core"
 import {
+  embeddingBatchChunks,
   embeddingsPlugin,
   getBooleanSetting,
   getEmbeddingDimensions,
@@ -751,5 +752,19 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
     } finally {
       await server.close()
     }
+  })
+})
+
+describe('Batch request limits (spec/embeddings/index.md, "Embed every input in the configured vector space")', () => {
+  it('chunks a batch past the provider per-request input and byte limits, in order', () => {
+    const many = Array.from({ length: 2049 }, (_, index) => `doc ${index}`)
+    const byCount = embeddingBatchChunks(many)
+    assert.deepStrictEqual(byCount.map((chunk) => chunk.length), [2048, 1])
+    assert.deepStrictEqual(byCount.flat(), many)
+    const long = ["a".repeat(200_000), "b".repeat(200_000), "c"]
+    const byBytes = embeddingBatchChunks(long)
+    assert.deepStrictEqual(byBytes.map((chunk) => chunk.length), [1, 2])
+    assert.deepStrictEqual(byBytes.flat(), long)
+    assert.deepStrictEqual(embeddingBatchChunks([]), [])
   })
 })
