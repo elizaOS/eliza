@@ -287,6 +287,27 @@ describe("lock", () => {
     await Promise.all([rotation, appendJsonlRotated(file, { run: "new" }, lock, 1, 10)]);
     expect(fs.readFileSync(file, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line).run)).toEqual(["old", "old", "new"]);
   });
+
+  it("still appends the entry exactly once, unlocked, when the lock can never be taken", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-runs-log-"));
+    dirs.push(dir);
+    const file = path.join(dir, "runs.jsonl"), lock = path.join(dir, "runs-log.lock");
+    fs.writeFileSync(lock, "not a lock");
+    await appendJsonlRotated(file, { run: "new" }, lock);
+    expect(fs.readFileSync(file, "utf8").trimEnd().split("\n").map((line) => JSON.parse(line).run)).toEqual(["new"]);
+  }, 60_000);
+
+  it("propagates an append failure inside the lock instead of retrying unlocked", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vsr-runs-log-"));
+    dirs.push(dir);
+    const file = path.join(dir, "runs.jsonl"), lock = path.join(dir, "runs-log.lock");
+    // Serializing throws on the first attempt only: an unlocked retry would succeed and land the entry.
+    let attempts = 0;
+    const entry = { toJSON: () => { if (++attempts === 1) throw new Error("cannot serialize"); return { run: "new" }; } };
+    await expect(appendJsonlRotated(file, entry, lock)).rejects.toThrow("cannot serialize");
+    expect(attempts).toBe(1);
+    expect(fs.existsSync(file)).toBe(false);
+  });
 });
 
 describe("providers", () => {
