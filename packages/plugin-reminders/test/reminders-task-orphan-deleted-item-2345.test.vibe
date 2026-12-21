@@ -1,0 +1,41 @@
+// spec/reminders/lists.md, "A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder"
+import { assert, it } from "@effect/vitest"
+import type { ReminderItem } from "@elizaos/plugin-reminders-client"
+import { emptyReminders } from "../src/document.vibe"
+import { followTask, remindersBook, type ReminderTasks } from "../src/follow.vibe"
+import type { RemindersStore } from "../src/store.vibe"
+
+it.effect("dismisses a task created for a reminder that is gone", () => effect {
+  const start = Date.parse("2026-11-30T14:00:00.000Z")
+  const dismissed: string[] = []
+  const store = {
+    now: () => Effect.sync(() => start),
+    read: () => Effect.sync(() => emptyReminders(start)),
+    change: (work: (document: ReturnType<typeof emptyReminders>, now: number) => { value: unknown }) =>
+      Effect.sync(() => work(emptyReminders(start), start).value),
+    stash: () => Effect.sync(() => undefined),
+    stashed: () => Effect.sync(() => undefined),
+  } as unknown as RemindersStore
+  const tasks = {
+    create: async () => ({ kind: "created", task: { taskId: "task-1", status: "Scheduled" } }),
+    get: async () => undefined,
+    list: async () => [],
+    applyVerb: async (taskId: string) => {
+      dismissed.push(taskId)
+      return { kind: "applied", task: { taskId, status: "Dismissed" } }
+    },
+  } as unknown as ReminderTasks
+  const book = remindersBook({ store, tasks: () => tasks, timeZone: "UTC" })
+  const item: ReminderItem = {
+    id: "rem-gone", listId: "default", title: "Take pills", notes: "", dueDate: "2026-12-02", dueMinute: 600,
+    alertMinutes: 0, recurrence: "none", priority: "none", flagged: false, subtasks: [], completed: false,
+    completedAtMs: null, snoozedUntilMs: null, notifiedAtMs: null, agentTaskId: null, revision: 1,
+    createdAtMs: start, updatedAtMs: start,
+  }
+  const outcome = try followTask(book, undefined, item)
+  try Effect.try(() => {
+    assert.strictEqual(outcome.followed, false)
+    assert.strictEqual(outcome.item, undefined)
+    assert.deepStrictEqual(dismissed, ["task-1"])
+  })
+})
