@@ -146,6 +146,11 @@ function positiveIntOf(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
 
+function dimensionOf(value: unknown): number | undefined {
+  const dimension = positiveIntOf(value)
+  return dimension !== undefined && dimension > 0 ? dimension : undefined
+}
+
 function confirmOf(value: unknown): SlackBlockConfirmView | undefined {
   const obj = recordOf(value)
   if (obj === undefined) return undefined
@@ -368,18 +373,20 @@ export function normalizeSlackAttachments(
 export function normalizeSlackFiles(rawFiles: readonly SlackRawFileRecord[] | null | undefined): readonly SlackFileView[] {
   if (!Array.isArray(rawFiles) || rawFiles.length === 0) return []
   const out: SlackFileView[] = []
+  const seenIds = new Set<string>()
   for (const [index, file] of rawFiles.entries()) {
     const name = cleanText(file.name) ?? cleanText(file.title)
     const id = cleanText(file.id) ?? (name === undefined ? undefined : `file_${index}`)
-    if (id === undefined || name === undefined) continue
+    if (id === undefined || name === undefined || seenIds.has(id)) continue
+    seenIds.add(id)
     const title = cleanText(file.title)
     const mimeType = cleanText(file.mimetype)
     const fileType = cleanText(file.filetype)
     const size = positiveIntOf(file.size)
     const permalink = safeSlackHttpsUrl(file.permalink)
     const thumbUrl = safeSlackHttpsUrl(file.thumb_480) ?? safeSlackHttpsUrl(file.thumb_360) ?? safeSlackHttpsUrl(file.thumb_160)
-    const width = positiveIntOf(file.original_w)
-    const height = positiveIntOf(file.original_h)
+    const width = dimensionOf(file.original_w)
+    const height = dimensionOf(file.original_h)
     out.push({
       id,
       name,
