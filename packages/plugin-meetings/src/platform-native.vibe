@@ -893,7 +893,7 @@ module node {
       sourceStreams: [{ id: streamId, kind: "recording", mediaRefId: input.audio.id, label: "mixed_audio_only; per_participant_audio_unavailable" }],
       platformParticipants: input.participants.map((p) => ({
         id: p.id,
-        displayName: p.displayName,
+        ...(p.displayName.trim() ? { displayName: p.displayName } : {}),
         joinedAtMs: p.joinedAtMs,
         leftAtMs: p.leftAtMs,
       })),
