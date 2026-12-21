@@ -32,6 +32,7 @@ module node {
     seenPaths: string[]
     embeddingDimensions: Array<number | undefined>
     chatBodies: string[]
+    ttsBodies: string[]
   }
 
   export interface LoopbackCloudServer {
@@ -64,6 +65,7 @@ module node {
       seenPaths: [],
       embeddingDimensions: [],
       chatBodies: [],
+      ttsBodies: [],
     }
     const server = createServer((req, res) => {
       void (async () => {
@@ -156,6 +158,7 @@ module node {
         }
         if (req.method === "POST" && path === "/api/v1/voice/tts") {
           const raw = await readBody(req)
+          state.ttsBodies.push(raw)
           const parsed = JSON.parse(raw) as Record<string, unknown>
           const synthesisFields = ["text", "previousText", "nextText", "voiceId", "modelId", "format", "speed", "applyTextNormalization", "withTimestamps"]
           if (Object.keys(parsed).some((field) => !synthesisFields.includes(field))) {
@@ -399,6 +402,7 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.deepStrictEqual(server.state.embeddingDimensions, [512])
         assert.deepStrictEqual(images, [{ url: "https://cdn.elizaos.cloud/img/sunrise.png" }])
         assert.strictEqual(new TextDecoder().decode(speech), "AUDIO:nova:good morning")
+        assert.isTrue(server.state.ttsBodies.some((body) => body.includes('"modelId":"gpt-4o-mini-tts"')))
         assert.strictEqual(transcript, "transcript:spoken-words")
         assert.isTrue(plugin.models !== undefined && ModelType.TEXT_SMALL in plugin.models && ModelType.TRANSCRIPTION in plugin.models)
         assert.isTrue(server.state.seenAuthHeaders.every((h) => h === "Bearer eliza_secret_models_key"))
