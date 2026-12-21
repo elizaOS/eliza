@@ -96,14 +96,17 @@ export interface JsonRpcResponse {
 export interface ComputerUseMcpServer {
   readonly name: string
   readonly version: string
-  handleJsonRpc(request: JsonRpcRequest): Promise<JsonRpcResponse>
+  handleJsonRpc(request: JsonRpcRequest): Promise<JsonRpcResponse | null>
 }
 
 export function createComputerUseMcpServer(runner: ComputerUseCommandRunner): ComputerUseMcpServer {
   return {
     name: "@elizaos/plugin-computeruse",
     version: "4.0.0",
-    async handleJsonRpc(request: JsonRpcRequest): Promise<JsonRpcResponse> {
+    async handleJsonRpc(request: JsonRpcRequest): Promise<JsonRpcResponse | null> {
+      if (request.id === undefined && request.method.startsWith("notifications/")) {
+        return null
+      }
       const id = request.id ?? null
       if (request.method === "initialize") {
         return {
