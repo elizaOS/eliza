@@ -4,6 +4,7 @@ import { canAutoSilence, canCommitDelete, canReschedule, canRezone, canTrigger, 
 import { canFinish, decodeState as decodeTimers, machineOver as timersOver, nextTimerWake, type Event as TimerEvent, type Timers } from "../gen/clock__timers.effect.vibe"
 import { decodeState as decodeWorld, machineOver as worldOver, type Event as WorldEvent } from "../gen/clock__world.effect.vibe"
 import { importClockSnapshot, emptyClock } from "./import.vibe"
+import { readClockLabelWord } from "./label-words.vibe"
 
 export error ClockChangeRefused { kind: "alarm" | "timer" | "world"; event: string }
 
@@ -199,12 +200,24 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
     moment,
     snapshot: () => settled(snapshotAt),
     alarm: (intent) => changing(effect (at) => {
-      const event = alarmEvent(intent, try alarms.get(), at)
+      let read: AlarmIntent = intent
+      if (intent.type === "create" || intent.type === "update") {
+        const word = readClockLabelWord(intent.label)
+        if (word === undefined) throw new ClockChangeRefused({ kind: "alarm", event: intent.type })
+        read = { ...intent, label: word }
+      }
+      const event = alarmEvent(read, try alarms.get(), at)
       alarms.send(event) catch effect () => { throw new ClockChangeRefused({ kind: "alarm", event: event.type }) }
       return try snapshotAt(at)
     }),
     timer: (intent) => changing(effect (at) => {
-      const event = timerEvent(intent, at)
+      let read: TimerIntent = intent
+      if (intent.type === "create") {
+        const word = readClockLabelWord(intent.label)
+        if (word === undefined) throw new ClockChangeRefused({ kind: "timer", event: intent.type })
+        read = { ...intent, label: word }
+      }
+      const event = timerEvent(read, at)
       timers.send(event) catch effect () => { throw new ClockChangeRefused({ kind: "timer", event: event.type }) }
       return try snapshotAt(at)
     }),

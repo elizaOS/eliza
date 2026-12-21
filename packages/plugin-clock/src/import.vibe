@@ -3,6 +3,7 @@ import { cityForZone, nextAlarmAt, type Moment } from "@elizaos/plugin-clock-cli
 import { decodeState as decodeAlarms, initial as noAlarms, maxAlarms, noAlarm, type Alarm, type Alarms, type Sound } from "../gen/clock__alarms.effect.vibe"
 import { decodeState as decodeTimers, initial as noTimers, maxDurationMs, maxTimers, type Timer, type Timers } from "../gen/clock__timers.effect.vibe"
 import { decodeState as decodeWorld, initial as noCities, maxCities, type WorldClock } from "../gen/clock__world.effect.vibe"
+import { readClockLabelWord } from "./label-words.vibe"
 
 export interface KeptClock {
   readonly alarms: Alarms
@@ -44,7 +45,7 @@ const whole = (value: number | null | undefined, low: number, high: number, fall
   value === undefined || value === null ? fallback : Math.max(low, Math.min(high, Math.trunc(value)))
 const sounds: readonly Sound[] = ["Radar", "Chime", "Pulse", "Gentle", "Classic"]
 const soundOf = (name = "") => sounds.find((sound) => sound.toLowerCase() === name.toLowerCase()) ?? "Radar"
-const labelOf = (text = "") => [...text.trim()].filter((character) => { const code = character.charCodeAt(0); return code >= 32 && code !== 127 }).slice(0, 200).join("")
+const labelOf = (text = "") => { const word = readClockLabelWord(text); return word === undefined ? "" : [...word].slice(0, 200).join("") }
 
 function present<A>(rows: readonly unknown[] | undefined, read: (row: unknown) => Option.Option<A>): A[] {
   return (rows ?? []).flatMap((row) => Option.toArray(read(row)))

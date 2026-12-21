@@ -7,6 +7,7 @@ import { clockTimer, remainingAt, type Timer } from "../gen/clock__timers.effect
 import { clockWorld } from "../gen/clock__world.effect.vibe"
 import type { MaybeFlag, MaybeInt, MaybeText, MaybeTexts } from "../gen/core__actionInput.effect.vibe"
 import type { ClockKeeper } from "./keeper.vibe"
+import { readClockLabelWord, readClockLookupWord } from "./label-words.vibe"
 
 export const clockAlarmActionName = "CLOCK_ALARM"
 export const clockTimerActionName = "CLOCK_TIMER"
@@ -40,6 +41,8 @@ const changed = <R>(text: string, data: Data, resourceId: number, receipt: R) =>
 
 const givenInt = (value: MaybeInt) => (value.tag === "SomeInt" ? value.given : undefined)
 const givenText = (value: MaybeText) => (value.tag === "SomeText" && value.given.trim() !== "" ? value.given.trim() : undefined)
+const givenLabel = (value: MaybeText) => (value.tag === "SomeText" ? readClockLookupWord(value.given) : undefined)
+const labelRefused = (value: MaybeText) => value.tag === "SomeText" && value.given.trim() !== "" && readClockLookupWord(value.given) === undefined
 const givenFlag = (value: MaybeFlag) => (value.tag === "SomeFlag" ? value.given : undefined)
 
 const pad = (value: number) => String(value).padStart(2, "0")
@@ -70,7 +73,8 @@ const unknownDays = (unknown: readonly string[]) =>
 
 function labelOf(label: MaybeText, fallback: string): string | undefined {
   if (label.tag === "NoText") return fallback
-  return Option.isSome(Schema.decodeUnknownOption(ClockLabel)(label.given.trim())) ? label.given.trim() : undefined
+  const word = readClockLabelWord(label.given)
+  return word !== undefined && Option.isSome(Schema.decodeUnknownOption(ClockLabel)(word)) ? word : undefined
 }
 
 const alarmLine = (alarm: Alarm) => `${hourMinute(alarm.hour, alarm.minute)}${alarm.label ? ` "${alarm.label}"` : ""} ${alarm.enabled ? alarm.phase.toLowerCase() : "off"}${alarm.missed ? ", missed" : ""} [${alarm.id}]`
@@ -89,7 +93,8 @@ function alarmTarget(alarms: readonly Alarm[], target: AlarmTarget, op: AlarmOp)
   const id = givenInt(target.id)
   if (id !== undefined) return alarms.find((alarm) => alarm.id === id)
   if (op === "update") return alarms.length === 1 ? alarms[0] : undefined
-  const label = givenText(target.label)?.toLowerCase()
+  if (labelRefused(target.label)) return undefined
+  const label = givenLabel(target.label)?.toLowerCase()
   const hour = givenInt(target.hour)
   const minute = givenInt(target.minute)
   if (hour === undefined && minute !== undefined) return undefined
@@ -115,7 +120,8 @@ type TimerOp = "pause" | "resume" | "add_time" | "reset" | "cancel" | "dismiss"
 function timerTarget(timers: readonly Timer[], target: TimerTarget, op: TimerOp): Timer | undefined {
   const id = givenInt(target.id)
   if (id !== undefined) return timers.find((timer) => timer.id === id)
-  const label = givenText(target.label)?.toLowerCase()
+  if (labelRefused(target.label)) return undefined
+  const label = givenLabel(target.label)?.toLowerCase()
   if (label !== undefined) {
     const named = timers.filter((timer) => live(timer) && timer.label.toLowerCase() === label)
     return named.length === 1 ? named[0] : undefined
@@ -139,7 +145,7 @@ effect function createAlarm<R>(keeper: ClockKeeper, asked: Omit<AlarmCreate, "id
   const days = daysMaskOf(asked.days.tag === "SomeTexts" ? asked.days.given : [])
   if ("unknown" in days) return unknownDays(days.unknown)
   const label = labelOf(asked.label, "")
-  if (label === undefined) return refused("An alarm's label is at most 200 characters, with no control characters.")
+  if (label === undefined) return refused("An alarm's label is at most 200 characters, with no control or invisible characters.")
   const minute = givenInt(asked.minute) ?? 0
   const intent: AlarmIntent = { type: "create", hour, minute, daysMask: days.mask, snoozeMinutes: givenInt(asked.snoozeMinutes) ?? defaultSnooze, vibrate: true, label, sound: "Radar" }
   const after = keeper.alarm(intent) catch () => undefined
@@ -154,7 +160,7 @@ effect function updateAlarm<R>(keeper: ClockKeeper, asked: AlarmCreate, receipt:
   const days = asked.days.tag === "SomeTexts" ? daysMaskOf(asked.days.given) : { mask: alarm.daysMask }
   if ("unknown" in days) return unknownDays(days.unknown)
   const label = labelOf(asked.label, alarm.label)
-  if (label === undefined) return refused("An alarm's label is at most 200 characters, with no control characters.")
+  if (label === undefined) return refused("An alarm's label is at most 200 characters, with no control or invisible characters.")
   const hour = givenInt(asked.hour) ?? alarm.hour
   const minute = givenInt(asked.minute) ?? (givenInt(asked.hour) === undefined ? alarm.minute : 0)
   const update: AlarmIntent = {
@@ -192,7 +198,7 @@ effect function startTimer<R>(keeper: ClockKeeper, asked: { readonly durationSec
   const durationMs = secondsOf(asked.durationSeconds)
   if (durationMs === undefined) return refused("A new timer needs its durationSeconds; to run a paused timer again, resume it.")
   const label = labelOf(asked.label, "")
-  if (label === undefined) return refused("A timer's label is at most 200 characters, with no control characters.")
+  if (label === undefined) return refused("A timer's label is at most 200 characters, with no control or invisible characters.")
   const after = keeper.timer({ type: "create", durationMs, autoStart: true, label }) catch () => undefined
   const started = after?.timers.items.at(-1)
   if (started === undefined) return refused("Clock could not start that timer: a timer runs at most a day, and Clock holds at most 16.")
