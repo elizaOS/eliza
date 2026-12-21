@@ -75,6 +75,35 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
     }
   })
 
+  it.effect("retries a transient identity lookup failure instead of discarding the redeemed token (spec/github/deviceFlow.md, "Story: Sign in to GitHub from the account setup screen")", () => effect {
+    const stored: string[] = []
+    const runtime = recordingRuntime(stored)
+    let userCalls = 0
+    const layer = try Effect.try(() => deviceFlowApi((method, url) => {
+      if (method === "POST" && url === "https://github.com/login/device/code") {
+        return { json: challengeJson("dev-code-5", "QRST-6789") }
+      }
+      if (method === "POST" && url === "https://github.com/login/oauth/access_token") {
+        return { json: { access_token: "gho_fixture_token" } }
+      }
+      if (method === "GET" && url === "https://api.github.com/user") {
+        userCalls += 1
+        return userCalls === 1 ? { status: 500, json: { error: "unavailable" } } : { json: { login: "octocat" } }
+      }
+      return { status: 404, json: { error: "unexpected" } }
+    }))
+
+    provide layer {
+      const started = try startGitHubDeviceConnection(runtime, "agent-1")
+      const result = try started.poll(started.flowId, "agent-1")
+      try Effect.try(() => {
+        assert.deepStrictEqual(result, { status: "complete", login: "octocat" })
+        assert.deepStrictEqual(stored, ["GITHUB_USER_PAT"])
+        assert.strictEqual(userCalls, 2)
+      })
+    }
+  })
+
   it.effect("consumes the device flow into failed state instead of wedging in polling when setSetting throws (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
     const stored: Array<[string, string | boolean | null, boolean | undefined]> = []
     const runtime = try Effect.try(() => failingSetSettingRuntime(stored))
