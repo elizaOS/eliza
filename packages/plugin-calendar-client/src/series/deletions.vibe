@@ -201,5 +201,8 @@ export function deletionReceipt(document: CalendarDocument, id: string): Calenda
 }
 
 export function boundedDeletionCreatedElapsed(value: number | undefined): number {
+  // Infinities keep their ordering (newest/oldest); only NaN/absent falls back.
+  if (value === Number.POSITIVE_INFINITY) return Number.MAX_SAFE_INTEGER
+  if (value === Number.NEGATIVE_INFINITY) return -Number.MAX_SAFE_INTEGER
   return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
