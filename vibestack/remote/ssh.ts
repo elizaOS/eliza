@@ -82,15 +82,30 @@ export function sshOptions(target: SshTarget): string[] {
   return options;
 }
 
-export const destination = (target: SshTarget) => (target.user ? `${target.user}@${target.host}` : target.host);
+// The destination is the first non-option argument to ssh; a host or user spelled
+// like `-oProxyCommand=...` would be read as another option, not as an address.
+const validateDestination = (target: SshTarget) => {
+  const part = (value: string | null) => !!value && !value.startsWith("-") && !/[\s@]/.test(value);
+  if (!part(target.host) || (target.user !== null && target.user !== "" && !part(target.user)))
+    throw new Error("Invalid SSH destination");
+};
+
+export const destination = (target: SshTarget) => {
+  validateDestination(target);
+  return target.user ? `${target.user}@${target.host}` : target.host;
+};
 
 const quote = (arg: string) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", `'\\''`)}'`);
 export const shellQuote = (args: readonly string[]) => args.map(quote).join(" ");
 
 /** For GIT_SSH_COMMAND: git appends the destination and the remote command. */
-export const gitSshCommand = (target: SshTarget) => shellQuote(["ssh", ...sshOptions(target)]);
+export const gitSshCommand = (target: SshTarget) => {
+  validateDestination(target);
+  return shellQuote(["ssh", ...sshOptions(target)]);
+};
 
 export function repoUrl(target: SshTarget, repoKey: string): string {
+  validateDestination(target);
   const host = target.host.includes(":") ? `[${target.host}]` : target.host;
   return `ssh://${target.user ? `${target.user}@` : ""}${host}${target.port ? `:${target.port}` : ""}/~/.vibestack/repos/${repoKey}.git`;
 }
