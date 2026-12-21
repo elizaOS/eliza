@@ -194,11 +194,21 @@ export function redactSensitiveText(input, extraSecrets = []) {
     /\b(?:Bearer\s+[A-Za-z0-9._~+/-]{12,}|(?:sk|pk|csk|ghp|gho|xox[baprs])[-_][A-Za-z0-9_-]{12,})\b/gi,
     "[redacted-secret]",
   );
-  // Secret URL query parameters
+  // Secret URL query parameters, including percent-encoded keys
+  // (?client%5Fsecret=...) and OAuth implicit-flow fragment parameters
+  // (#access_token=...). The key is decoded only for classification; the
+  // original spelling is preserved in the output.
   out = out.replace(
-    /([?&])([A-Za-z0-9_.-]+)=([^&#\s]+)/g,
-    (match, sep, key) =>
-      isSecretQueryKey(key) ? `${sep}${key}=[redacted]` : match,
+    /([?&#])([A-Za-z0-9_.%-]+)=([^&#\s]+)/g,
+    (match, sep, key) => {
+      let decoded = key;
+      try {
+        decoded = decodeURIComponent(key);
+      } catch {
+        decoded = key;
+      }
+      return isSecretQueryKey(decoded) ? `${sep}${key}=[redacted]` : match;
+    },
   );
   // Inline key:value credential assignments (e.g. password: foo, otp=123456, cvv: 999)
   out = out.replace(
