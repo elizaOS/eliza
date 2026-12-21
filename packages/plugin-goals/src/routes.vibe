@@ -101,13 +101,13 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
       method: "POST",
       path: "/api/goals/import",
       maxBodyBytes: 16_384,
-      handler: (input) => withContext(async ({ ownerId, configuredOwnerId, directory }) => {
+      handler: (input) => withContext(async ({ ownerId: canonicalOwnerId, configuredOwnerId: ownerId, directory }) => {
         const decoded = decodeImportBody(input.body)
         if (Option.isNone(decoded)) {
           return refused(400, "GOALS_IMPORT_INVALID", "Goal import requires goalId and title, with optional goalStatus and goalReview.")
         }
         const row: GoalViewRow = {
-          ownerId,
+          ownerId: canonicalOwnerId,
           goalId: decoded.value.goalId.trim(),
           title: decoded.value.title.trim(),
           goalStatus: decoded.value.goalStatus ?? "GoalActive",
@@ -115,7 +115,7 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
         }
         const imported = await runPromise(Effect.orElseSucceed(effect {
           provide GoalDirectory = directory {
-            return try importGoal(configuredOwnerId, row)
+            return try importGoal(ownerId, row)
           }
         }, () => undefined))
         if (imported === undefined) return refused(503, "GOALS_IMPORT_FAILED", "Could not persist the imported goal.")

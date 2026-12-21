@@ -130,10 +130,11 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       return { text, data: { ownerId, goalId, entries }, filed: [] } satisfies Handled<readonly []>
     },
     ImportGoal: async (input, { runtime, message }) => {
-      const ownerId = isOwnerMessage(runtime, message)
-      if (ownerId === undefined) return ownerRefused
+      const canonicalOwnerId = isOwnerMessage(runtime, message)
+      if (canonicalOwnerId === undefined) return ownerRefused
+      const ownerId = configuredOwnerIdOf(runtime) ?? canonicalOwnerId
       const row: GoalViewRow = {
-        ownerId,
+        ownerId: canonicalOwnerId,
         goalId: input.goalId.trim(),
         title: input.title.trim(),
         goalStatus: input.status.tag === "SomeGoalStatus" ? input.status.given : "GoalActive",
@@ -142,14 +143,14 @@ export const goalViewsAction: Action = defineAction(goalViewsActionInstance, {
       const directory = await runtimeGoalDirectoryFor(runtime)
       const imported = await runPromise(Effect.orElseSucceed(effect {
         provide GoalDirectory = directory {
-          return try importGoal(configuredOwnerIdOf(runtime) ?? ownerId, row)
+          return try importGoal(ownerId, row)
         }
       }, () => undefined))
       if (imported === undefined) return { refused: "Could not persist the imported goal record." }
       if (!imported) return { refused: `Goal "${row.goalId || "(blank)"}" cannot be imported because it is invalid or already exists.` }
       return {
         text: `Imported goal "${row.title}" [${row.goalId}] (${formatStatus(row.goalStatus)}).`,
-        data: { ownerId, goal: row },
+        data: { ownerId: canonicalOwnerId, goal: row },
         resourceId: row.goalId,
         filed: [goalViewsActionInstance.debt("goals.import")] as const,
       }

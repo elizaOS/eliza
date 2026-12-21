@@ -224,13 +224,14 @@ export effect function listGoalHistory(inputOwnerId: string, goalId: string) {
   return checkinsFor(try directory.checkinsForOwner(inputOwnerId, goalId), ownerId, goalId)
 }
 
-export effect function importGoal(inputOwnerId: string, inputRow: GoalViewRow) {
-  if (inputOwnerId === "") return false
-  const ownerId = canonicalOwnerId(inputOwnerId)
-  const row = canonicalRow(inputRow)
+export effect function importGoal(ownerId: string, row: GoalViewRow) {
+  if (ownerId === "") return false
+  const inputOwnerId = ownerId
+  const canonicalId = canonicalOwnerId(inputOwnerId)
+  const canonicalGoalRow = canonicalRow(row)
   const directory = try GoalDirectory
   const existing = try directory.listForOwner(inputOwnerId)
   const known = [...new Set(existing.map((goal) => goal.goalId))]
-  if (!mayImportGoal(row, ownerId, known)) return false
-  return try directory.insertMissing({ ...row, ownerId: inputOwnerId })
+  if (!mayImportGoal(canonicalGoalRow, canonicalId, known)) return false
+  return try directory.insertMissing({ ...canonicalGoalRow, ownerId: inputOwnerId })
 }
