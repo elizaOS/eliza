@@ -8,7 +8,7 @@ final class SpeechStreamValidation {
   if(complete)throw new IllegalStateException("Speech chunk after completion");
   if(chunk==null||chunk.length>24000)throw new IllegalStateException("Invalid speech output");
   if(samples+chunk.length>MAX_SAMPLES)throw new IllegalStateException("Generated audio exceeds playback bound");
-  for(float sample:chunk){if(!Float.isFinite(sample))throw new IllegalStateException("Invalid speech output");energy+=(double)sample*sample;}
+  for(float sample:chunk){if(!Float.isFinite(sample)||sample<-1f||sample>1f)throw new IllegalStateException("Invalid speech output");energy+=(double)sample*sample;}
   samples+=chunk.length;
   if(last){
    if(samples<2400)throw new IllegalStateException("Invalid speech output");
