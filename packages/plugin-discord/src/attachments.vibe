@@ -28,6 +28,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS_PER_MESSAGE,
 } from "./types.vibe"
+import { readSourceWord } from "./policy-words.vibe"
 
 export const DISCORD_ATTACHMENT_CACHE_MAX_ENTRIES = 64
 export const DISCORD_ATTACHMENT_CACHE_TTL_MS = 2 * 60 * 1000
@@ -284,8 +285,7 @@ export async function prepareDiscordOutboundAttachments(
 }
 
 export function isDiscordSource(source?: string | null): boolean {
-  const norm = (source ?? "").trim().toLowerCase()
-  return norm === "discord" || norm === "discord-local"
+  return readSourceWord(source) !== undefined
 }
 
 export function resolveDiscordMessageAuthorProfile(author: {
