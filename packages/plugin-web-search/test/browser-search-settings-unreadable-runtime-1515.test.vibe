@@ -1,0 +1,29 @@
+// spec/webSearch/index.md, "Selection binds the destination before issuing the query"
+import { assert, it } from "@effect/vitest"
+import { searchAuthorizedBrowser } from "../src/browser-search.vibe"
+
+module node {
+  import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function unreadableBrowserRuntime(): IAgentRuntime {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.getCache = async <T,>() => undefined as T
+    runtime.getSetting = () => { throw new Error("down") }
+    return runtime
+  }
+
+  /** @throws {never} */
+  export function absentBrowserRuntime(): IAgentRuntime {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.getCache = async <T,>() => undefined as T
+    runtime.getSetting = () => null
+    return runtime
+  }
+}
+import { absentBrowserRuntime, unreadableBrowserRuntime } from node
+
+it("a runtime that cannot answer selects no browser profile, like an absent setting", async () => {
+  assert.strictEqual(await searchAuthorizedBrowser(unreadableBrowserRuntime(), "trains"), null)
+  assert.strictEqual(await searchAuthorizedBrowser(absentBrowserRuntime(), "trains"), null)
+})
