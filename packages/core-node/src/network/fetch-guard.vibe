@@ -167,11 +167,12 @@ effect function abortAfter(controller: AbortController, timeoutMs: number) {
 }
 
 effect function guardSignal(timeoutMs: number | undefined, signal: AbortSignal | undefined) {
-  if (!timeoutMs) {
+  const bounded = boundedFetchGuardTimeoutMs(timeoutMs)
+  if (!bounded) {
     return { signal, release: Effect.void }
   }
   const controller = new AbortController()
-  const timer = fork.detached abortAfter(controller, timeoutMs)
+  const timer = fork.detached abortAfter(controller, bounded)
   const onAbort = () => controller.abort(signal?.reason)
   if (signal?.aborted) {
     controller.abort(signal.reason)
@@ -341,3 +342,7 @@ export effect function fetchWithSsrfGuard(params: GuardedFetchOptions) {
 }
 
 export const fetchWithSsrfGuardPromise = promised(failingAs(Error, fetchWithSsrfGuard, SsrfBlockedError))
+
+export function boundedFetchGuardTimeoutMs(timeoutMs: number | undefined): number | undefined {
+  return timeoutMs === undefined || Number.isFinite(timeoutMs) ? timeoutMs : 10_000
+}
