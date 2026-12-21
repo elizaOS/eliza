@@ -12,9 +12,29 @@ module node {
     body: string | FormData,
     signal: AbortSignal,
     timeoutMs?: number,
+    headerTimeoutMs?: number,
   ): Promise<Response> {
     if (credential !== undefined && !credentialMayAuthorizeOrigin(credential.origin, credentialOrigin(url))) {
       throw new Error("The OpenAI API key is not configured for the selected endpoint.")
+    }
+    if (headerTimeoutMs !== undefined) {
+      const headerController = new AbortController()
+      const headerTimer = setTimeout(() => headerController.abort(), headerTimeoutMs)
+      try {
+        return await fetchWithConfidentialInference(
+          url,
+          {
+            method: "POST",
+            redirect: "error",
+            signal: AbortSignal.any([signal, headerController.signal]),
+            headers: { ...(credential === undefined ? {} : { Authorization: `Bearer ${declassifyToOpenAiAuthorization(Redacted.value(credential.key))}` }), ...headers },
+            body,
+          },
+          globalThis.fetch,
+        )
+      } finally {
+        clearTimeout(headerTimer)
+      }
     }
     const combinedSignal = timeoutMs === undefined ? signal : AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
     return fetchWithConfidentialInference(

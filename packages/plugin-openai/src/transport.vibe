@@ -49,6 +49,7 @@ export interface PostOptions {
   readonly apiKey: OpenAiCredential | undefined
   readonly body: object | FormData | string
   readonly timeoutMs?: number
+  readonly headerTimeoutMs?: number
   readonly extraHeaders?: Record<string, string>
   readonly allowKeyless?: boolean
 }
@@ -80,7 +81,7 @@ export effect function openAiPost(options: PostOptions) {
       }),
     })
   const response = try tryPromise({
-    try: (signal) => postConfidential(url, options.apiKey, headers, serialized, signal, options.timeoutMs),
+    try: (signal) => postConfidential(url, options.apiKey, headers, serialized, signal, options.timeoutMs, options.headerTimeoutMs),
     catch: (cause) => {
       const code = readErrorCode(cause)
       const detail = cause instanceof Error && cause.message ? cause.message : "The OpenAI endpoint could not be reached."

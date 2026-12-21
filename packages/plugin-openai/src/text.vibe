@@ -593,7 +593,7 @@ effect function openStreamingAttempt(args: AttemptExecutionBase & { readonly cer
     path: "/chat/completions",
     apiKey: target.apiKey,
     body: wireBody,
-    timeoutMs: target.idleTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
+    headerTimeoutMs: target.idleTimeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
     allowKeyless: target.allowKeyless,
   })
   const response = target.idleTimeoutMs !== undefined
