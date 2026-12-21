@@ -1,0 +1,35 @@
+// spec/trajectoryLogger/index.md, "Story: Inspect the phases of an agent turn"; spec/trajectoryLogger/index.md, "Known calls and events are assigned to their canonical phase"
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect(`Keep the kind and evaluator name a step starts with (spec/trajectoryLogger/index.md, "Known calls and events are assigned to their canonical phase")`, effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-step-kind", source: "chat" })
+
+  // The shape core uses when starting child steps inside a turn.
+  const planStepId = service.startStep(runId, { timestamp: 1000, kind: "llm" })
+  const evalStepId = service.startStep(runId, {
+    timestamp: 1100,
+    parentStepId: planStepId,
+    kind: "evaluator",
+    evaluatorName: "reflection",
+  })
+  service.startStep(runId, { timestamp: 1200, parentStepId: planStepId, kind: "action" })
+
+  try Effect.try(() => {
+    const steps = service.getTrajectory(runId)?.steps ?? []
+    assert.strictEqual(steps.length, 3)
+    assert.strictEqual(steps[0]?.stepId, planStepId)
+    assert.strictEqual(steps[0]?.kind, "llm")
+    assert.strictEqual(steps[0]?.evaluatorName, undefined)
+    assert.strictEqual(steps[1]?.stepId, evalStepId)
+    assert.strictEqual(steps[1]?.parentStepId, planStepId)
+    assert.strictEqual(steps[1]?.kind, "evaluator")
+    assert.strictEqual(steps[1]?.evaluatorName, "reflection")
+    assert.strictEqual(steps[2]?.kind, "action")
+    assert.strictEqual(steps[2]?.evaluatorName, undefined)
+    // The detail view carries the same labelled steps.
+    assert.strictEqual(service.getDetail(runId)?.steps[1]?.kind, "evaluator")
+    assert.strictEqual(service.getDetail(runId)?.steps[1]?.evaluatorName, "reflection")
+  })
+})
