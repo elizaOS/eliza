@@ -1,0 +1,61 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { sanitizeSpeechText } from "../src/spoken-text.vibe"
+import {
+  REASONING_TAG_ALTERNATION,
+  stripPairedTagBlocks,
+  stripReasoningPrefixes,
+  stripSelfClosingTags,
+} from "../src/utils/reasoning-tags.vibe"
+
+it.effect("reasoning tag parsing keeps quoted <, >, and closing tags inside open-tag attributes", effect () => {
+  assert.deepStrictEqual({
+    gtAndCloseInAttr: stripPairedTagBlocks(
+      "<think title=\"a > </think>\">secret</think>Visible",
+      REASONING_TAG_ALTERNATION,
+    ),
+    ltAndGtInAttr: stripPairedTagBlocks(
+      "<think note=\"a < b > c\">secret</think>Visible",
+      REASONING_TAG_ALTERNATION,
+    ),
+    closeInSingleQuotes: stripPairedTagBlocks(
+      "<think note='use </think> carefully'>secret</think>Visible",
+      REASONING_TAG_ALTERNATION,
+    ),
+    selfClosingWithLt: stripSelfClosingTags(
+      "<think note=\"a < b\"/>Visible",
+      REASONING_TAG_ALTERNATION,
+    ),
+    selfClosingWithClose: stripSelfClosingTags(
+      "<think title=\"a > </think>\"/>Visible",
+      REASONING_TAG_ALTERNATION,
+    ),
+    selfClosingNotPaired: stripPairedTagBlocks(
+      "<think title=\"a > </think>\"/>Visible",
+      REASONING_TAG_ALTERNATION,
+    ),
+    prefixIgnoresQuotedClose: stripReasoningPrefixes(
+      "<think title=\"a > </think>\"/>Visible",
+    ),
+    speechWithAttrClose: sanitizeSpeechText(
+      "<think title=\"a > </think>\">secret</think>Hello world.",
+    ),
+    speechWithAttrLt: sanitizeSpeechText(
+      "<think note=\"a < b > c\">secret</think>Hello world.",
+    ),
+    speechWithSelfClosingLt: sanitizeSpeechText(
+      "<think note=\"a < b\"/>Hello world.",
+    ),
+  }, {
+    gtAndCloseInAttr: "Visible",
+    ltAndGtInAttr: "Visible",
+    closeInSingleQuotes: "Visible",
+    selfClosingWithLt: "Visible",
+    selfClosingWithClose: "Visible",
+    selfClosingNotPaired: "<think title=\"a > </think>\"/>Visible",
+    prefixIgnoresQuotedClose: "<think title=\"a > </think>\"/>Visible",
+    speechWithAttrClose: "Hello world.",
+    speechWithAttrLt: "Hello world.",
+    speechWithSelfClosingLt: "Hello world.",
+  })
+})
