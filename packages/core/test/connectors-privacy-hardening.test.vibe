@@ -1,0 +1,38 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  DEFAULT_PRIVACY_LEVEL,
+  getAccountPrivacy,
+  isPrivacyLevel,
+  PRIVACY_LEVELS,
+} from "../src/connectors/privacy.vibe"
+
+describe("connectors/privacy hardening", () => {
+  it("freezes PRIVACY_LEVELS and validates canonical levels", () => {
+    expect(Object.isFrozen(PRIVACY_LEVELS)).toBe(true)
+    expect(isPrivacyLevel("owner_only")).toBe(true)
+    expect(isPrivacyLevel("public")).toBe(true)
+    expect(isPrivacyLevel("invalid")).toBe(false)
+  })
+
+  it("fails closed on null/non-object accounts, inherited privacy, and getter accessors", () => {
+    expect(getAccountPrivacy(null as never)).toBe(DEFAULT_PRIVACY_LEVEL)
+    expect(getAccountPrivacy(undefined as never)).toBe(DEFAULT_PRIVACY_LEVEL)
+    expect(getAccountPrivacy({ metadata: { privacy: "team_visible" } } as never)).toBe("team_visible")
+
+    const inheritedMeta = Object.create({ privacy: "public" })
+    expect(getAccountPrivacy({ metadata: inheritedMeta } as never)).toBe(DEFAULT_PRIVACY_LEVEL)
+
+    const inheritedAccount = Object.create({ metadata: { privacy: "public" } })
+    expect(getAccountPrivacy(inheritedAccount)).toBe(DEFAULT_PRIVACY_LEVEL)
+
+    let getterCalls = 0
+    const getterMeta = {
+      get privacy() {
+        getterCalls += 1
+        return "public"
+      },
+    }
+    expect(getAccountPrivacy({ metadata: getterMeta } as never)).toBe(DEFAULT_PRIVACY_LEVEL)
+    expect(getterCalls).toBe(0)
+  })
+})
