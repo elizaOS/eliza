@@ -301,9 +301,11 @@ export function handleCloudImageGeneration(runtime: IAgentRuntime, params: Image
     }
     const images: ImageGenerationResult[] = []
     for (const item of decoded.data) {
-      if (item.url !== undefined && item.url !== "") {
-        images.push({ url: item.url })
-      } else if (item.b64_json !== undefined && item.b64_json !== "") {
+      const url = item.url?.trim() ?? ""
+      const parsedUrl = url === "" ? null : URL.parse(url)
+      if (parsedUrl !== null && (parsedUrl.protocol === "https:" || parsedUrl.protocol === "http:")) {
+        images.push({ url })
+      } else if (item.b64_json !== undefined && item.b64_json.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(item.b64_json)) {
         images.push({ url: `data:image/png;base64,${item.b64_json}` })
       }
     }
