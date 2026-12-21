@@ -15,11 +15,13 @@ export function protectionText(value) {
 }
 
 export function protectionPage(value) {
-  return protectionText(value).replace(/^\.?\//, "");
+  const text = protectionText(value);
+  return text === String(value).trim() ? text.replace(/^\.?\//, "") : "";
 }
 
 export function protectionAlarm(value) {
-  return protectionText(value);
+  const text = protectionText(value);
+  return text === String(value).trim() ? text : "";
 }
 
 /** Install one shared protection engine inside a host-owned extension worker.
@@ -152,8 +154,8 @@ export function installBrowserProtection({
   chrome.runtime.onStartup.addListener(() => void refresh());
   chrome.alarms.create(refreshAlarm, { periodInMinutes: 60 });
   chrome.alarms.onAlarm.addListener((alarm) => {
-    if (protectionAlarm(alarm.name ?? "") === refreshAlarm) void refresh();
-    if (protectionAlarm(alarm.name ?? "") === exceptionAlarm)
+    if (alarm.name === refreshAlarm) void refresh();
+    if (alarm.name === exceptionAlarm)
       void chrome.declarativeNetRequest.updateSessionRules({
         removeRuleIds: [1],
       });
@@ -163,15 +165,14 @@ export function installBrowserProtection({
   // content script or embedded warning frame cannot grant itself permission.
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (
-      protectionText(sender.id ?? "") !== protectionText(chrome.runtime.id) ||
+      sender.id !== chrome.runtime.id ||
       sender.frameId !== 0 ||
-      !protectionText(sender.url ?? "").startsWith(`${chrome.runtime.getURL(warningPage)}#`) ||
+      !sender.url?.startsWith(`${chrome.runtime.getURL(warningPage)}#`) ||
       !Number.isInteger(sender.tab?.id)
     )
       return;
-    if (protectionText(message?.type ?? "").toLowerCase() !== "open-temporarily") return;
-    const senderUrl = protectionText(sender.url);
-    const address = senderUrl.slice(senderUrl.indexOf("#") + 1);
+    if (message?.type !== "open-temporarily") return;
+    const address = sender.url.slice(sender.url.indexOf("#") + 1);
     (async () => {
       const rule = exceptionRule(address, sender.tab.id);
       await chrome.declarativeNetRequest.updateSessionRules({
