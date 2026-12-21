@@ -9,21 +9,36 @@ type MessageLike = {
   content?: unknown
 }
 
+const SINGLE_LINE_CONTROL_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]+/g
+
+function sanitizeSingleLine(value: string): string {
+  return value.replace(SINGLE_LINE_CONTROL_RE, " ").trim()
+}
+
 function trimmedStrings(value: unknown): string[] {
   if (!Array.isArray(value)) {
     return []
   }
-  return value
-    .map((entry) => (typeof entry === "string" ? entry.trim() : ""))
-    .filter(Boolean)
+  const out: string[] = []
+  for (let i = 0; i < value.length; i++) {
+    if (!Object.hasOwn(value, i)) continue
+    const entry = value[i]
+    if (typeof entry === "string") {
+      const trimmed = entry.trim()
+      if (trimmed) out.push(trimmed)
+    }
+  }
+  return out
 }
 
 function characterName(
   character: { name?: unknown } | null | undefined,
 ): string {
-  return typeof character?.name === "string" && character.name.trim()
-    ? character.name.trim()
-    : "the agent"
+  if (!character || typeof character !== "object" || typeof character.name !== "string") {
+    return "the agent"
+  }
+  const cleaned = sanitizeSingleLine(character.name)
+  return cleaned || "the agent"
 }
 
 export function renderSystemPromptBio(value: unknown): string {
@@ -35,7 +50,7 @@ export function renderSystemPromptBio(value: unknown): string {
 export function normalizeSystemPromptRole(
   role: RoleGateRole | string | null | undefined,
 ): string | undefined {
-  const normalized = typeof role === "string" ? role.trim().toUpperCase() : ""
+  const normalized = typeof role === "string" ? sanitizeSingleLine(role).toUpperCase() : ""
   return normalized || undefined
 }
 
@@ -102,27 +117,30 @@ export function textFromChatMessageContent(content: unknown): string {
   if (!Array.isArray(content)) {
     return ""
   }
-  return content
-    .map((part) => {
-      if (!part || typeof part !== "object" || Array.isArray(part)) {
-        return ""
-      }
-      const text = (part as { text?: unknown }).text
-      return typeof text === "string" ? text.trim() : ""
-    })
-    .filter(Boolean)
-    .join("\n")
-    .trim()
+  const parts: string[] = []
+  for (let i = 0; i < content.length; i++) {
+    if (!Object.hasOwn(content, i)) continue
+    const part = content[i]
+    if (!part || typeof part !== "object" || Array.isArray(part) || !Object.hasOwn(part, "text")) {
+      continue
+    }
+    const text = (part as { text?: unknown }).text
+    if (typeof text === "string") {
+      const trimmed = text.trim()
+      if (trimmed) parts.push(trimmed)
+    }
+  }
+  return parts.join("\n").trim()
 }
 
 export function extractLeadingSystemPrompt(
   messages: unknown,
 ): string | undefined {
-  if (!Array.isArray(messages) || messages.length === 0) {
+  if (!Array.isArray(messages) || messages.length === 0 || !Object.hasOwn(messages, 0)) {
     return undefined
   }
   const first = messages[0] as MessageLike | undefined
-  if (first?.role !== "system") {
+  if (!first || typeof first !== "object" || Array.isArray(first) || first.role !== "system") {
     return undefined
   }
   const content = textFromChatMessageContent(first.content)
@@ -133,21 +151,21 @@ export function resolveEffectiveSystemPrompt(args: {
   params?: unknown
   fallback?: string | null
 }): string | undefined {
-  const params = args.params
+  const params = args?.params
       && typeof args.params === "object"
       && !Array.isArray(args.params)
     ? (args.params as Record<string, unknown>)
     : null
-  if (params && Object.hasOwn(params, "system")) {
+  if (params && Object.hasOwn(params, "system") && params.system !== undefined) {
     return typeof params.system === "string" ? params.system.trim() : undefined
   }
-  const fromMessages = params
+  const fromMessages = params && Object.hasOwn(params, "messages")
     ? extractLeadingSystemPrompt(params.messages)
     : undefined
   if (fromMessages) {
     return fromMessages
   }
-  const fallback = typeof args.fallback === "string" ? args.fallback.trim() : ""
+  const fallback = typeof args?.fallback === "string" ? args.fallback.trim() : ""
   return fallback || undefined
 }
 
@@ -155,13 +173,19 @@ export function dropDuplicateLeadingSystemMessage<T extends MessageLike>(
   messages: readonly T[] | undefined,
   systemPrompt: string | undefined,
 ): T[] | undefined {
-  if (!messages || messages.length === 0 || !systemPrompt) {
+  if (!Array.isArray(messages) || messages.length === 0 || typeof systemPrompt !== "string") {
+    return messages as T[] | undefined
+  }
+  const trimmedSystem = systemPrompt.trim()
+  if (!trimmedSystem || !Object.hasOwn(messages, 0)) {
     return messages as T[] | undefined
   }
   const first = messages[0]
   if (
-    first?.role === "system"
-    && textFromChatMessageContent(first.content) === systemPrompt.trim()
+    first
+    && typeof first === "object"
+    && first.role === "system"
+    && textFromChatMessageContent(first.content) === trimmedSystem
   ) {
     return messages.slice(1)
   }
@@ -172,25 +196,36 @@ export function renderChatMessagesForPrompt(
   messages: readonly ChatMessage[] | undefined,
   options: { omitDuplicateSystem?: string } = {},
 ): string | undefined {
-  if (!messages?.length) {
+  if (!Array.isArray(messages) || messages.length === 0) {
     return undefined
   }
-  const omitSystem = options.omitDuplicateSystem?.trim()
+  const omitSystem = typeof options?.omitDuplicateSystem === "string"
+    ? options.omitDuplicateSystem.trim()
+    : ""
   const blocks: string[] = []
-  for (const [index, message] of messages.entries()) {
+  for (let index = 0; index < messages.length; index++) {
+    if (!Object.hasOwn(messages, index)) continue
+    const message = messages[index]
+    if (!message || typeof message !== "object" || Array.isArray(message)) {
+      continue
+    }
+    const role = typeof message.role === "string" ? sanitizeSingleLine(message.role) : ""
+    if (!role) {
+      continue
+    }
     const content = textFromChatMessageContent(message.content)
     if (!content) {
       continue
     }
     if (
       index === 0
-      && message.role === "system"
+      && role === "system"
       && omitSystem
       && content === omitSystem
     ) {
       continue
     }
-    blocks.push(`${message.role}:\n${content}`)
+    blocks.push(`${role}:\n${content}`)
   }
   return blocks.length > 0 ? blocks.join("\n\n") : undefined
 }
