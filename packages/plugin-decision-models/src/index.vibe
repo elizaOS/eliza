@@ -15,8 +15,10 @@ import {
   createCloudflareClefAdapter,
   resolveCloudflareClefOptions,
   type CloudflareClefAdapterOptions,
+  type ClefModelSelectorWord,
   type CloudflareClefModelSelector,
 } from "./cloudflare.vibe"
+import { readClefModelSelectorWord, readDecisionAllowanceWord, type ClefModelSelectorWord } from "./config-words.vibe"
 import { cloudflareToken, typeSafeKey } from "./http.egress.vibe"
 import {
   DEFAULT_MOCK_DECISION_MODEL,
@@ -77,6 +79,8 @@ export {
   createTypeSafeJevAdapter,
   encodeDecisionImages,
   parseSystemOneResult,
+  readClefModelSelectorWord,
+  readDecisionAllowanceWord,
   resolveCloudflareClefOptions,
   resolveTypeSafeJevOptions,
   validateDecisionParams,
