@@ -77,7 +77,7 @@ function defaultNamesPackage(held: LauncherHeld, value: string, packageName: str
   if (held === "ListenerAccessHeld" || held === "DndAccessHeld") return value.split(":").includes(packageName)
   if (held === "AutofillHeld") {
     const [owner, component, ...extra] = value.split("/")
-    return owner === packageName && component !== undefined && /^[\w.$]+$/.test(component) && extra.length === 0
+    return owner === packageName && component !== undefined && /^\.?[A-Za-z_$][A-Za-z0-9_$]*(?:\.[A-Za-z_$][A-Za-z0-9_$]*)*$/.test(component) && extra.length === 0
   }
   return value === packageName
 }

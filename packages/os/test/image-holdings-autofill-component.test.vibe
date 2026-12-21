@@ -1,0 +1,35 @@
+// spec/os/image/provisioning.md, "Story: Check that my launcher holds everything it asks for"; spec/os/image/provisioning.md, "First-boot defaults name only components the APK declares once and exports, the assistant only when the product takes it, and only once the product's requirements hold"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { stagedHoldings } from "../src/image/holdings.vibe"
+
+it.layer(NodeServices.layer)("holdings Autofill default component parsing", (it) => {
+  it.effect('Count AutofillHeld only for a default that names a component class Android can resolve (spec/os/image/provisioning.md, "First-boot defaults name only components the APK declares once and exports, the assistant only when the product takes it, and only once the product\'s requirements hold")', () => effect {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const root = try files.makeTempDirectoryScoped({ prefix: "eliza-holdings-autofill-" })
+    const apk = path.join(root, "Launcher.apk")
+    try files.writeFile(apk, new Uint8Array([0x50, 0x4b, 0x05, 0x06]))
+    const policy = path.join(root, "policy.xml")
+    const accessFor = (value: string) => effect {
+      try files.writeFileString(policy, `<resources><string name="config_defaultAutofillService">${value}</string></resources>`)
+      return (try stagedHoldings(root, apk, "example.launcher")).access
+    }
+    const invalid = ["example.launcher/..", "example.launcher/.", "example.launcher/9Bad", "example.launcher/a..b", "example.launcher/a.", "example.launcher/.9x", "example.launcher/..AutofillService", "example.launcher/1"]
+    const valid = ["example.launcher/.AutofillService", "example.launcher/AutofillService", "example.launcher/com.example.AutofillService", "example.launcher/Outer$Inner"]
+    const rejected: string[] = []
+    for (const value of invalid) {
+      if ((try accessFor(value)).includes("AutofillHeld")) rejected.push(value)
+    }
+    const accepted: string[] = []
+    for (const value of valid) {
+      if ((try accessFor(value)).includes("AutofillHeld")) accepted.push(value)
+    }
+    const foreign = try accessFor("other.pkg/.AutofillService")
+    try Effect.try(() => {
+      assert.deepStrictEqual(rejected, [], "a default naming no resolvable component class must not count as AutofillHeld")
+      assert.deepStrictEqual(accepted, valid, "a default naming a resolvable component class must count as AutofillHeld")
+      assert.deepStrictEqual(foreign, [], "a default naming another package's component must not count as AutofillHeld")
+    })
+  })
+})
