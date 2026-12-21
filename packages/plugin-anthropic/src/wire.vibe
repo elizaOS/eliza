@@ -27,7 +27,8 @@ export interface AnthropicWireMessage {
 
 const DATA_IMAGE_RE = /^data:(image\/(?:png|jpeg|jpg|gif|webp))(?:;[^;,]+)*;base64,([\s\S]+)$/i
 const DATA_PDF_RE = /^data:(application\/pdf)(?:;[^;,]+)*;base64,([\s\S]+)$/i
-const DATA_TEXT_RE = /^data:(text\/[a-z0-9][a-z0-9!#$&^_.+-]*)(?:;[^;,]+)*;base64,([\s\S]+)$/i
+const DATA_TEXT_RE = /^data:(text\/[a-z0-9][a-z0-9!#$&^_.+-]*)((?:;[^;,]+)*);base64,([\s\S]+)$/i
+const DATA_TEXT_CHARSET_RE = /(?:^|;)\s*charset\s*=\s*"?([^";\s]+)"?/i
 const TRAJECTORY_CACHEABLE_TYPES = new Set(["text", "tool_use", "tool_result"])
 
 function normalizeImageMediaType(mediaType: string | undefined): string {
@@ -153,10 +154,11 @@ function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWir
   }
   const str = attachment.data instanceof URL ? attachment.data.toString() : attachment.data
   const textMatch = DATA_TEXT_RE.exec(str)
-  if (textMatch) {
+  const charset = textMatch ? DATA_TEXT_CHARSET_RE.exec(textMatch[2])?.[1]?.toLowerCase() : undefined
+  if (textMatch && (!charset || charset === "utf-8" || charset === "utf8" || charset === "us-ascii" || charset === "ascii")) {
     return {
       type: "document",
-      source: { type: "text", media_type: "text/plain", data: toWellFormedUnicode(decodeBase64Utf8(textMatch[2])) },
+      source: { type: "text", media_type: "text/plain", data: toWellFormedUnicode(decodeBase64Utf8(textMatch[3])) },
       ...(attachment.filename ? { title: toWellFormedUnicode(attachment.filename) } : {}),
     }
   }

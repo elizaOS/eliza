@@ -975,6 +975,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
           { mediaType: "image/jpeg", data: "data:IMAGE/JPG;name=photo.jpg;base64,AQID\r\nBAUG" },
           { mediaType: "application/pdf", data: "data:application/pdf;name=doc.pdf;base64,JVBERi0x\nLjQ=" },
           { mediaType: "text/markdown", data: `data:text/markdown;charset=utf-8;base64,${Buffer.from("# Title\nbody", "utf8").toString("base64")}`, filename: "note.md" },
+          { mediaType: "text/csv", data: `data:text/csv;charset=windows-1252;base64,${Buffer.from([0x93, 0x68, 0x69, 0x94]).toString("base64")}`, filename: "data.csv" },
         ],
       })
       assert.strictEqual(attachReply, "attachment-ok")
@@ -987,6 +988,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
         { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AQIDBAUG" } },
         { type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0xLjQ=" } },
         { type: "document", source: { type: "text", media_type: "text/plain", data: "# Title\nbody" }, title: "note.md" },
+        { type: "document", source: { type: "text", media_type: "text/plain", data: `data:text/csv;charset=windows-1252;base64,${Buffer.from([0x93, 0x68, 0x69, 0x94]).toString("base64")}` }, title: "data.csv" },
       ])
 
       const attachmentOnlyReply = await handleTextSmall(rt, {
