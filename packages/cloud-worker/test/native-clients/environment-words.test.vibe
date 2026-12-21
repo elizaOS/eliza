@@ -1,0 +1,33 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"; spec/cloud/nativeClients/registry.md, "Story: Tell a client exactly why it was refused"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  ENVIRONMENT_WORDS,
+  WIRE_ENVIRONMENT_WORDS,
+  environmentWord,
+  wireEnvironmentWord,
+} from "../../src/native-clients/environment-words.vibe"
+
+describe("Native-client environment words", () => {
+  it("reads the exact shipped literals through frozen tables", () => {
+    assert.equal(Object.isFrozen(WIRE_ENVIRONMENT_WORDS), true)
+    assert.equal(Object.isFrozen(ENVIRONMENT_WORDS), true)
+    assert.deepEqual([...WIRE_ENVIRONMENT_WORDS], ["production", "staging"])
+    assert.deepEqual([...ENVIRONMENT_WORDS], ["Production", "Staging"])
+    assert.equal(environmentWord("production"), "Production")
+    assert.equal(environmentWord("staging"), "Staging")
+    assert.equal(wireEnvironmentWord("Production"), "production")
+    assert.equal(wireEnvironmentWord("Staging"), "staging")
+  })
+
+  it("reads no respelled, padded or unknown wire word as staging", () => {
+    for (const word of ["Production", "Staging", "PRODUCTION", "STAGING", " production", "production ", " staging", "staging ", "prod", "stage", "production\u200b", "staging\u200b", "constructor", "toString", "__proto__", "", undefined, null, 0, 1, true, ["production"], { environment: "production" }]) {
+      assert.equal(environmentWord(word), undefined, String(word))
+    }
+  })
+
+  it("reads no respelled, padded or unknown environment word as staging on the wire", () => {
+    for (const word of ["production", "staging", "PRODUCTION", "STAGING", " Production", "Production ", " Staging", "Staging ", "prod", "stage", "Production\u200b", "Staging\u200b", "constructor", "toString", "__proto__", "", undefined, null, 0, 1, false, ["Production"], { environment: "Production" }]) {
+      assert.equal(wireEnvironmentWord(word), undefined, String(word))
+    }
+  })
+})

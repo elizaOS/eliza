@@ -5,6 +5,7 @@ import {
 } from "../gen/cloud__nativeClients__registry.effect.vibe"
 import { WorkerResponse } from "./worker-platform.vibe"
 import { googleServerClientId } from "./native-google.vibe"
+import { environmentWord } from "./native-clients/environment-words.vibe"
 
 export type NativeRegistryEnv = {
   CLOUD_ENVIRONMENT?: "production" | "staging"
@@ -58,14 +59,17 @@ function registry(env: NativeRegistryEnv) {
     const billingReturn = returnUrl(item.billingReturn)
     const optionalConnect = item.connectReturn === undefined ? null : returnUrl(item.connectReturn)
     if (!signInReturn || !billingReturn || (item.connectReturn !== undefined && !optionalConnect)) return null
+    const environment = environmentWord(item.environment)
+    if (environment === undefined) return null
     entries.push({
-      clientId: item.clientId, environment: item.environment === "production" ? "Production" : "Staging",
+      clientId: item.clientId, environment,
       displayName: item.displayName, androidPackage: item.androidPackage, certFingerprints: [...item.certFingerprints],
       signInReturn, billingReturn, connectReturn: optionalConnect ? { tag: "ConnectsTo", url: optionalConnect } : { tag: "NoConnectReturn" },
       credentialTtl: item.credentialTtlMs ?? defaultCredentialTtl, nativeGoogle: item.nativeGoogle === true, enabled: item.enabled
     })
   }
-  const served: Registration["environment"] = env.CLOUD_ENVIRONMENT === "production" ? "Production" : "Staging"
+  const served = environmentWord(env.CLOUD_ENVIRONMENT)
+  if (served === undefined) return null
   if (!registryValid(entries, served)) return null
   return { entries, served, backupRegistrations: new Map(parsed.value.map((item) => [item.clientId, {
     approval: item.passwordBackupApproval ?? "browser", presenters: item.androidGoogleAuthorizedParties ?? []
@@ -89,10 +93,11 @@ const invalidClient = { kind: "refused", status: 400, error: "invalid_client" } 
 
 export function mobileRegistration(env: NativeRegistryEnv, clientId: string | null, environment: string | null, redirect: string | null) {
   const directory = registry(env)
-  if (!directory || !clientId || (environment !== "production" && environment !== "staging")) return invalidClient
+  const requested = environmentWord(environment)
+  if (!directory || !clientId || requested === undefined) return invalidClient
   const callback = redirect ? returnUrl(redirect) : null
   const matched = clientCheck(directory.entries, directory.served, {
-    clientId, environment: environment === "production" ? "Production" : "Staging",
+    clientId, environment: requested,
     redirect: { tag: "ClaimsReturn", purpose: "SignInPurpose", url: callback ?? { origin: "", path: "" } }
   })
   if (matched.tag !== "ClientAdmitted") {

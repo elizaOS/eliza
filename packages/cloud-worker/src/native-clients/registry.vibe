@@ -5,6 +5,7 @@ import {
   type ClientRequest, type Registration, type ReturnUrl
 } from "../../gen/cloud__nativeClients__registry.effect.vibe"
 import { Refused, refused } from "../http/refusal.vibe"
+import { environmentWord, wireEnvironmentWord } from "./environment-words.vibe"
 import { json, type Route, type RouteContext } from "../http/routes.vibe"
 import { Deployment, rowOf } from "@elizaos/cloud"
 import { Store, toInt, toText, type Row, type Tx } from "../store/connection.vibe"
@@ -31,8 +32,6 @@ const RegistrationFieldsSchema = Schema.Struct({
   enabled: Schema.Boolean
 })
 
-const environments: Readonly<Record<string, Environment | undefined>> = { production: "Production", staging: "Staging" }
-const wireEnvironment: Readonly<Record<Environment, "production" | "staging">> = { Production: "production", Staging: "staging" }
 const columns = "client_id, environment, display_name, android_package, cert_fingerprints, sign_in_return, billing_return, connect_return, credential_ttl_ms, native_google, enabled"
 
 export function parseReturn(raw: string): ReturnUrl | undefined {
@@ -47,7 +46,9 @@ export function returnText(url: ReturnUrl): string {
 }
 
 export effect function servedEnvironment() {
-  return (try Deployment).environment === "production" ? "Production" as const : "Staging" as const
+  const served = environmentWord((try Deployment).environment)
+  if (served === undefined) throw refused("ServiceUnavailable")
+  return served
 }
 
 export effect function decodeRegistration(input: unknown): Registration!RegistrationInvalid {
@@ -60,9 +61,13 @@ export effect function decodeRegistration(input: unknown): Registration!Registra
   if (signInReturn === undefined || billingReturn === undefined || (fields.connectReturn !== undefined && connectReturn === undefined)) {
     throw new RegistrationInvalid({ problem: "a return is an https origin and path with no credentials, port, query, fragment or wildcard" })
   }
+  const environment = environmentWord(fields.environment)
+  if (environment === undefined) {
+    throw new RegistrationInvalid({ problem: "environment must be production or staging" })
+  }
   return {
     clientId: fields.clientId,
-    environment: fields.environment === "production" ? "Production" : "Staging",
+    environment,
     displayName: fields.displayName,
     androidPackage: fields.androidPackage,
     certFingerprints: [...fields.certFingerprints],
@@ -119,6 +124,8 @@ effect function keep(tx: Tx, registration: Registration, now: number, replacing:
   if (!registrationAccepted(registry, rowOf(deployment.profile.name, deployment.settings), served, registration)) {
     throw new RegistrationRefused({ clientId: registration.clientId })
   }
+  const wireEnvironment = wireEnvironmentWord(registration.environment)
+  if (wireEnvironment === undefined) throw refused("ServiceUnavailable")
   try tx.query(
     `INSERT INTO native_clients (${columns}, created_at, updated_at) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $12)
      ON CONFLICT (client_id) DO UPDATE SET environment = EXCLUDED.environment, display_name = EXCLUDED.display_name,
@@ -126,7 +133,7 @@ effect function keep(tx: Tx, registration: Registration, now: number, replacing:
        billing_return = EXCLUDED.billing_return, connect_return = EXCLUDED.connect_return, credential_ttl_ms = EXCLUDED.credential_ttl_ms,
        native_google = EXCLUDED.native_google, enabled = EXCLUDED.enabled, updated_at = EXCLUDED.updated_at`,
     [
-      registration.clientId, wireEnvironment[registration.environment], registration.displayName, registration.androidPackage,
+      registration.clientId, wireEnvironment, registration.displayName, registration.androidPackage,
       JSON.stringify(registration.certFingerprints), returnText(registration.signInReturn), returnText(registration.billingReturn),
       registration.connectReturn.tag === "ConnectsTo" ? returnText(registration.connectReturn.url) : null,
       registration.credentialTtl, registration.nativeGoogle, registration.enabled, now
@@ -150,7 +157,7 @@ export effect function disableClient(tx: Tx, clientId: string, now: number) {
 
 effect function readConfig(context: RouteContext) {
   const clientId = context.query.get("clientId")
-  const environment = environments[context.query.get("environment") ?? ""]
+  const environment = environmentWord(context.query.get("environment") ?? "")
   const redirectUri = context.query.get("redirectUri")
   if (clientId === null || environment === undefined || redirectUri === null) throw refused("InvalidRequest")
   const url = parseReturn(redirectUri)
@@ -163,9 +170,11 @@ effect function readConfig(context: RouteContext) {
   const nativeClientId = deployment.secret("NATIVE_CLIENT_ID") catch () => undefined
   const sealKey = deployment.secret("DEVICE_LEASE_SEAL_KEY") catch () => undefined
   const mailLease = nativeClientId === answer.clientId && sealKey !== undefined && /^[A-Za-z0-9+/]{43}=$/.test(sealKey)
+  const answerEnvironment = wireEnvironmentWord(answer.environment)
+  if (answerEnvironment === undefined) throw refused("ServiceUnavailable")
   return json({
     clientId: answer.clientId,
-    environment: wireEnvironment[answer.environment],
+    environment: answerEnvironment,
     redirectUri: returnText(answer.redirectUri),
     codeChallengeMethod: answer.codeChallengeMethod,
     credentialTtlMs: answer.credentialTtlMs,

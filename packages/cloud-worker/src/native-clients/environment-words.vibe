@@ -1,0 +1,23 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"; spec/cloud/nativeClients/registry.md, "Story: Tell a client exactly why it was refused"
+
+export const WIRE_ENVIRONMENT_WORDS: readonly string[] = Object.freeze(["production", "staging"])
+export const ENVIRONMENT_WORDS: readonly string[] = Object.freeze(["Production", "Staging"])
+
+export type WireEnvironmentWord = "production" | "staging"
+export type EnvironmentWord = "Production" | "Staging"
+
+export function environmentWord(word: unknown): EnvironmentWord | undefined {
+  switch (word) {
+    case "production": return "Production"
+    case "staging": return "Staging"
+    default: return undefined
+  }
+}
+
+export function wireEnvironmentWord(word: unknown): WireEnvironmentWord | undefined {
+  switch (word) {
+    case "Production": return "production"
+    case "Staging": return "staging"
+    default: return undefined
+  }
+}
