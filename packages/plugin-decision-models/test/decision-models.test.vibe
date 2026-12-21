@@ -772,3 +772,30 @@ describe("AgentRuntime ModelType.DECISION end-to-end SecretSwap and PII boundary
     assert.strictEqual(TYPESAFE_DECISION_PROVIDER, "typesafe-ai")
   })
 })
+
+describe("Decision questions as called", () => {
+  it.live("validates the response against the questions as called, not as later mutated (spec/core/models.md, \"Dispatch a complete admitted request\")", () => effect {
+    const params: DecisionParams = {
+      state: { message: "hello" },
+      questions: { q1: { type: "noul", instructions: "Ok?" } },
+    }
+    const { fetchFn } = captureFetch(() => {
+      Object.assign(params, { questions: { other: { type: "noul", instructions: "Different?" } } })
+      return makeJsonResponse({
+        success: true,
+        errors: [],
+        messages: [],
+        result: {
+          model: "clef-2",
+          answers: { q1: { type: "noul", noul: 0.75 } },
+          usage: { input_tokens: 10, output_tokens: 2 },
+        },
+      })
+    })
+    const adapter = createCloudflareClefAdapter({ accountId: "acct_123", apiToken: "cf-secret-token", fetchFn })
+    const result = try runAsync(() => adapter.decide(params))
+    assert.strictEqual(result.answers.q1?.type, "noul")
+    if (result.answers.q1?.type === "noul") assert.strictEqual(result.answers.q1.noul, 0.75)
+    assert.isUndefined(result.answers.other)
+  })
+})

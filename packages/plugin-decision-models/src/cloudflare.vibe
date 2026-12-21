@@ -113,6 +113,7 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
     const baseUrl = try validateOriginUrl(rawBaseUrl, CLOUDFLARE_DECISION_PROVIDER)
     const defaultModel = try normalizeClefModelSelector(rawDefaultModel)
     try validateDecisionParams(params, CLOUDFLARE_DECISION_PROVIDER)
+    const questions = JSON.parse(JSON.stringify(params.questions)) as typeof params.questions
     const selector = try normalizeClefModelSelector(params.model ?? defaultModel)
     const maxImages = selector === "clef-2" ? MAX_CLEF2_IMAGES : MAX_CLEF_SMALL_IMAGES
     const maxBytes = selector === "clef-2" ? MAX_CLEF2_IMAGE_BYTES : MAX_CLEF_SMALL_IMAGE_BYTES
@@ -121,7 +122,7 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
     const payload: Record<string, unknown> = {
       model: selector,
       state: params.state,
-      questions: params.questions,
+      questions,
     }
     if (encodedImages.length > 0) {
       payload.images = encodedImages.map((img) => ({
@@ -139,7 +140,7 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
     const unwrapped = try unwrapCloudflareEnvelope(parsed)
     return try parseSystemOneResult(
       unwrapped,
-      params.questions,
+      questions,
       CLOUDFLARE_DECISION_PROVIDER,
       `@cf/cloudflare/${selector}`,
       latencyMs,
