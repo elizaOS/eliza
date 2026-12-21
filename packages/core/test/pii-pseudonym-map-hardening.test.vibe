@@ -64,7 +64,14 @@ it.live("assertValidSnapshot rejects non-finite firstSeen, sparse arrays, blank 
     clusters: [{ ...baseCluster, identities: [{ platform: "   ", handle: "ada" }] }],
   })
 
-  // Pseudonym colliding with an alias (violates uniqueAndDisjoint)
+  // Blank (whitespace-only) pseudonym
+  try expectRejected({
+    version: 1,
+    salt: "s",
+    clusters: [{ ...baseCluster, pseudonym: "   " }],
+  })
+
+  // Pseudonym colliding with an alias (violates uniqueAndDisjoint), including with surrounding whitespace
   const collidingSnapshot: PseudonymMapSnapshot = {
     version: 1,
     salt: "s",
@@ -80,4 +87,20 @@ it.live("assertValidSnapshot rejects non-finite firstSeen, sparse arrays, blank 
     ],
   }
   try expectRejected(collidingSnapshot)
+
+  const paddedCollidingSnapshot: PseudonymMapSnapshot = {
+    version: 1,
+    salt: "s",
+    clusters: [
+      { ...baseCluster, pseudonym: " Jordan Vance " },
+      {
+        ...baseCluster,
+        clusterId: "c2",
+        pseudonym: "Morgan Reed",
+        aliases: ["jordan vance"],
+        identities: [{ platform: "slack", handle: "other" }],
+      },
+    ],
+  }
+  try expectRejected(paddedCollidingSnapshot)
 })

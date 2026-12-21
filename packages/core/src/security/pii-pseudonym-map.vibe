@@ -152,13 +152,13 @@ export effect function assertValidSnapshot(
     }
     if (
       typeof cluster.pseudonym !== "string"
-      || cluster.pseudonym.length === 0
+      || cluster.pseudonym.trim().length === 0
     ) {
       throw new PseudonymMapIntegrityError(
         `cluster ${JSON.stringify(cluster.clusterId)} has no pseudonym`,
       )
     }
-    const pseudonymLower = cluster.pseudonym.toLowerCase()
+    const pseudonymLower = cluster.pseudonym.trim().toLowerCase()
     if (pseudonymsLower.has(pseudonymLower)) {
       throw new PseudonymMapIntegrityError(
         `pseudonym ${JSON.stringify(cluster.pseudonym)} is shared by two clusters (mapping is no longer bijective)`,
