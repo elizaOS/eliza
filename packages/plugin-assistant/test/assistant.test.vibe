@@ -1941,3 +1941,24 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
 })
+
+it.effect('A hidden brief section is not read at all (spec/assistant/checkin.md, "Story: Brief me on my morning, evening or week when I ask")', effect () => {
+  const seen = ports()
+  let eventReads = 0
+  const rows = [{ title: "Dentist", startAt: Date.UTC(2026, 10, 22, 19, 0), endAt: Date.UTC(2026, 10, 22, 20, 0), synced: false, metadataValid: true, providerEditedAt: undefined, providerCreatedAt: undefined, copyUpdatedAt: seen.now }]
+  Object.defineProperty(seen, "events", { get: () => { eventReads += 1; return rows } })
+  provide portsLayer(seen) {
+    try recalibrateBrief("recalibrate", "calendar")
+    seen.answers.push("Your brief")
+    const hiddenBrief: ActionResult = try composeBrief("compose_morning", "today")
+    const hiddenPrompt = seen.prompts.at(-1) ?? ""
+    const readsWhileHidden = eventReads
+    try recalibrateBrief("reset_recalibration", undefined)
+    seen.answers.push("Your brief again")
+    const shownBrief: ActionResult = try composeBrief("compose_morning", "today")
+    try equal([
+      hiddenBrief.success, readsWhileHidden > 0, hiddenPrompt.includes("# Calendar"), hiddenPrompt.includes("Dentist"),
+      shownBrief.success, (seen.prompts.at(-1) ?? "").includes("Dentist"),
+    ], [true, false, false, false, true, true])
+  }
+})
