@@ -49,6 +49,23 @@ module node {
     }
     const followupLayout = toNeutralLayoutOrThrow(followupBlock, { resolveNavigateUrl: () => "   " })
     const firstBtn = followupLayout.rows[0]?.buttons?.[0]
+
+    const secretBlankBlock: InteractionBlock = {
+      kind: "secret",
+      reason: "Connect key",
+      url: "   ",
+    } as unknown as InteractionBlock
+    const secretBlankLayout = toNeutralLayoutOrThrow(secretBlankBlock, { resolveUrl: () => "  \t " })
+    const secretBlankFallback = toPlainTextFallback(secretBlankBlock, { resolveUrl: () => "  \t " })
+
+    const secretFallbackBlock: InteractionBlock = {
+      kind: "secret",
+      reason: "Connect key",
+      url: "  https://vault.example.com/s1  ",
+    } as unknown as InteractionBlock
+    const secretFallbackLayout = toNeutralLayoutOrThrow(secretFallbackBlock, { resolveUrl: () => "   " })
+    const secretFallbackPlain = toPlainTextFallback(secretFallbackBlock, { resolveUrl: () => "   " })
+
     return {
       formRows: formLayout.rows.length,
       formFallback: formLayout.needsFallback,
@@ -56,6 +73,12 @@ module node {
       taskFallback,
       followupUrl: firstBtn?.url,
       followupCallback: firstBtn?.callbackData,
+      secretBlankRows: secretBlankLayout.rows.length,
+      secretBlankNeedsFallback: secretBlankLayout.needsFallback,
+      secretBlankFallback,
+      secretFallbackUrl: secretFallbackLayout.rows[0]?.buttons?.[0]?.url,
+      secretFallbackNeedsFallback: secretFallbackLayout.needsFallback,
+      secretFallbackPlain,
     }
   }
 
@@ -102,6 +125,12 @@ it.live("toNeutralLayout and toPlainTextFallback treat whitespace-only resolved 
   assert.strictEqual(r.taskFallback, undefined)
   assert.strictEqual(r.followupUrl, undefined)
   assert.isDefined(r.followupCallback)
+  assert.strictEqual(r.secretBlankRows, 0)
+  assert.strictEqual(r.secretBlankNeedsFallback, true)
+  assert.include(r.secretBlankFallback ?? "", "not available")
+  assert.strictEqual(r.secretFallbackUrl, "https://vault.example.com/s1")
+  assert.strictEqual(r.secretFallbackNeedsFallback, false)
+  assert.include(r.secretFallbackPlain ?? "", "https://vault.example.com/s1")
 })
 
 it.live("renderContentInteractionsAsPlainText skips sparse holes instead of throwing TypeError", () => effect {
