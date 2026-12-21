@@ -1,0 +1,41 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  inMemoryHealthConnectorLayer,
+  screenBreakdown,
+  summarizeIntervals,
+} from "../src/index.vibe"
+
+describe("Health interval ordering (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => {
+  it.effect("Returns summary and screen breakdown intervals in chronological order regardless of ingest order", () => effect {
+    const ownerId = "owner-1"
+    const hour = 3_600_000
+    const layer = inMemoryHealthConnectorLayer([
+      { subjectId: ownerId, sourceId: "apple-health:watch", kind: "ActivityInterval", span: { fromMs: 2 * hour, untilMs: 3 * hour } },
+      { subjectId: ownerId, sourceId: "apple-health:phone", kind: "ActivityInterval", span: { fromMs: 0, untilMs: hour } },
+      { subjectId: ownerId, sourceId: "apple-health:watch", kind: "ActivityInterval", span: { fromMs: hour, untilMs: 2 * hour } },
+    ])
+    provide layer {
+      const summary = try summarizeIntervals(ownerId, { fromMs: 0, untilMs: 3 * hour }, "ActivityInterval")
+      try Effect.try(() => {
+        assert.deepStrictEqual(
+          summary.observations.map((item) => item.span.fromMs),
+          [0, hour, 2 * hour],
+        )
+        assert.strictEqual(summary.coveredMs, 3 * hour)
+      })
+    }
+    const breakdown = screenBreakdown(ownerId, { fromMs: 0, untilMs: 3 * hour }, [
+      { subjectId: ownerId, sourceId: "ios", fromMs: 2 * hour, untilMs: 3 * hour, appId: "com.example.notes", foreground: true },
+      { subjectId: ownerId, sourceId: "ios", fromMs: 0, untilMs: hour, appId: "com.example.notes", foreground: true },
+      { subjectId: ownerId, sourceId: "ios", fromMs: hour, untilMs: 2 * hour, appId: "com.example.notes", foreground: true },
+    ])
+    try Effect.try(() => {
+      assert.deepStrictEqual(
+        breakdown.activeObservations.map((item) => item.span.fromMs),
+        [0, hour, 2 * hour],
+      )
+      assert.strictEqual(breakdown.activeMs, 3 * hour)
+    })
+  })
+})
