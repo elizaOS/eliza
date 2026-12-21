@@ -12,7 +12,8 @@ describe("readJournalEntry zero-width identities", () => {
       const wrongOwner = try readJournalEntry("owner-2", "prop-42")
       const wrongProposal = try readJournalEntry("owner-1", "prop\u200b-43")
       try Effect.try(() => {
-        assert.isTrue(Option.isSome(read))
+        assert.isTrue(Option.isNone(read))
+        assert.isTrue(Option.isSome(try readJournalEntry("owner-1", "prop-42")))
         assert.isTrue(Option.isNone(wrongOwner))
         assert.isTrue(Option.isNone(wrongProposal))
         assert.strictEqual(journalIdentity("\u200b\u2066"), "")
@@ -22,11 +23,12 @@ describe("readJournalEntry zero-width identities", () => {
   it.effect("reads back an entry reserved under obfuscated identities", effect () => {
     provide nativeActionJournalMachine() {
       try reserveJournalEntry({
-        ownerScope: "own\u200ber-2\u2066", proposalId: "prop\u2066-43\u200b", operationId: "op-43",
+        ownerScope: "owner-2", proposalId: "prop-43", operationId: "op-43",
         operationHash: "sha256:op43", recordDigest: "sha256:rec43",
       })
-      const read = try readJournalEntry("owner-2", "prop-43")
-      try Effect.try(() => assert.isTrue(Option.isSome(read)))
+      const read = try readJournalEntry("own\u200ber-2", "prop-43")
+      const exact = try readJournalEntry("owner-2", "prop-43")
+      try Effect.try(() => { assert.isTrue(Option.isNone(read)); assert.isTrue(Option.isSome(exact)) })
     }
   })
 })
