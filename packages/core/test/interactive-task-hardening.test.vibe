@@ -1,0 +1,115 @@
+// spec/core/interactiveTask.md, "An empty task takes an explicit owner and authorized scope"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "../src/index.vibe"
+import {
+  createInteractiveTaskOrThrow,
+  type InteractiveTask,
+  transitionInteractiveTaskOrThrow,
+  validateInteractiveTaskOrThrow,
+} from "../src/messaging/interactive-task.vibe"
+
+function baseInput() {
+  return {
+    id: "task-1",
+    owner: {
+      actorId: "actor-1",
+      agentId: "agent-1",
+      connector: { source: "browser", accountId: "acct-1" },
+    },
+    goalRef: "goal-1",
+    now: 1_700_000_000_000,
+    authorization: {
+      decisionId: "decision-1",
+      policyRevision: "policy-1",
+      decidedAt: "2023-11-14T22:13:20.000Z",
+      state: "active" as const,
+      revokedAt: null,
+    },
+    allowedCapabilities: ["read"],
+    allowedOrigins: ["https://example.com"],
+  }
+}
+
+it.live("createInteractiveTask rejects empty allowedOrigins and validateInteractiveTask rejects sparse arrays and bad timestamps", () => effect {
+  const emptyOriginErr = try Effect.flip(Effect.try({
+    try: () => createInteractiveTaskOrThrow({ ...baseInput(), allowedOrigins: [] }),
+    catch: (cause) => new Foreign({ cause }),
+  }))
+  assert.instanceOf(emptyOriginErr.cause, Error)
+
+  const task = try Effect.try({
+    try: () => createInteractiveTaskOrThrow(baseInput()),
+    catch: (cause) => new Foreign({ cause }),
+  })
+
+  const sparseOrigins = new Array<string>(2)
+  sparseOrigins[0] = "https://example.com"
+  const sparseOriginsErr = try Effect.flip(Effect.try({
+    try: () => validateInteractiveTaskOrThrow({ ...task, allowedOrigins: sparseOrigins }),
+    catch: (cause) => new Foreign({ cause }),
+  }))
+  assert.instanceOf(sparseOriginsErr.cause, Error)
+
+  const sparseCaps = new Array<string>(2)
+  sparseCaps[0] = "read"
+  const sparseCapsErr = try Effect.flip(Effect.try({
+    try: () => validateInteractiveTaskOrThrow({ ...task, allowedCapabilities: sparseCaps }),
+    catch: (cause) => new Foreign({ cause }),
+  }))
+  assert.instanceOf(sparseCapsErr.cause, Error)
+
+  const nonStringTimeErr = try Effect.flip(Effect.try({
+    try: () =>
+      validateInteractiveTaskOrThrow({
+        ...task,
+        authorization: { ...task.authorization, decidedAt: 2026 as unknown as string },
+      }),
+    catch: (cause) => new Foreign({ cause }),
+  }))
+  assert.instanceOf(nonStringTimeErr.cause, Error)
+
+  const revokedBeforeDecided: InteractiveTask = {
+    ...task,
+    status: "paused",
+    authorization: {
+      ...task.authorization,
+      state: "revoked",
+      revokedAt: "2020-01-01T00:00:00.000Z",
+    },
+  }
+  const revokedOrderErr = try Effect.flip(Effect.try({
+    try: () => validateInteractiveTaskOrThrow(revokedBeforeDecided),
+    catch: (cause) => new Foreign({ cause }),
+  }))
+  assert.instanceOf(revokedOrderErr.cause, Error)
+})
+
+it.live("repeated revoke preserves the original revokedAt timestamp", () => effect {
+  const created = try Effect.try({
+    try: () => createInteractiveTaskOrThrow(baseInput()),
+    catch: (cause) => new Foreign({ cause }),
+  })
+  const first = try Effect.try({
+    try: () =>
+      transitionInteractiveTaskOrThrow(
+        created,
+        { owner: created.owner, expectedRevision: created.revision, now: 1_700_000_010_000 },
+        { type: "revoke" },
+      ),
+    catch: (cause) => new Foreign({ cause }),
+  })
+  const originalRevokedAt = first.task.authorization.revokedAt
+  assert.strictEqual(originalRevokedAt, new Date(1_700_000_010_000).toISOString())
+
+  const second = try Effect.try({
+    try: () =>
+      transitionInteractiveTaskOrThrow(
+        first.task,
+        { owner: created.owner, expectedRevision: first.task.revision, now: 1_700_000_090_000 },
+        { type: "revoke" },
+      ),
+    catch: (cause) => new Foreign({ cause }),
+  })
+  assert.strictEqual(second.task.authorization.state, "revoked")
+  assert.strictEqual(second.task.authorization.revokedAt, originalRevokedAt)
+})
