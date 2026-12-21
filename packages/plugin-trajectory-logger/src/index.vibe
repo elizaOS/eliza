@@ -439,8 +439,11 @@ export class TrajectoryLoggerService extends Service {
 
   endTrajectory(trajectoryId: string, status: TrajectoryFinalStatus = "completed", finalMetrics?: Record<string, unknown>): Promise<void> {
     const target = this.activeMap.get(trajectoryId)
-    if (target && finalMetrics) {
-      target.metadata = { ...target.metadata, finalMetrics }
+    if (finalMetrics) {
+      const destination = target ?? this.completedList.findLast((item) => item.trajectoryId === trajectoryId)
+      if (destination) {
+        destination.metadata = { ...destination.metadata, finalMetrics }
+      }
     }
     this.finishInternal(trajectoryId, status)
     return Promise.resolve()
