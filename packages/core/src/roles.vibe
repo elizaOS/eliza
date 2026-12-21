@@ -30,7 +30,7 @@ import type { IAgentRuntime } from "./types/runtime.vibe"
 import { ServiceType } from "./types/service.vibe"
 import { formatError } from "./utils/errors.vibe"
 import { stringToUuid } from "./utils/string-to-uuid.vibe"
-import { asRecordOrUndefined as asRecord } from "./utils/type-guards.vibe"
+import { asRecordOrUndefined as asRecord, defineOwnValue } from "./utils/type-guards.vibe"
 import { type InvalidUuidSource, validateUuid } from "./utils/uuid.vibe"
 
 export type { RoleName } from "./access-control/role-primitives.vibe"
@@ -1091,14 +1091,15 @@ effect function isCanonicalOwner(
 }
 
 effect function senderMeetsRole(context: AccessContext, requiredRole: RoleName, deps: RoleAccessDeps) {
+  if (!Object.hasOwn(ROLE_RANK, requiredRole)) return false
   const checkRoleFn = deps.checkSenderRole
   const result = try (checkRoleFn
     ? foreign(() => checkRoleFn(context.runtime, context.message))
     : checkSenderRole(context.runtime, context.message))
   const senderRank = result
-    ? ROLE_RANK[result.role] ?? 0
+    ? (Object.hasOwn(ROLE_RANK, result.role) ? ROLE_RANK[result.role] : 0)
     : ROLE_RANK[getUnresolvedSenderRoleFloor(context.message)]
-  return senderRank >= (ROLE_RANK[requiredRole] ?? 0)
+  return senderRank >= ROLE_RANK[requiredRole]
 }
 
 effect function hasRoleAccess(
@@ -1109,6 +1110,7 @@ effect function hasRoleAccess(
 ) {
   const context = getAccessContext(runtime, message)
   if (!context) return false
+  if (!Object.hasOwn(ROLE_RANK, requiredRole)) return false
   if (requiredRole === "GUEST") return true
   if (context.message.entityId === context.runtime.agentId) {
     return true
@@ -1135,12 +1137,12 @@ export function recordOwnerGrant(
   metadata.roles ??= {}
   metadata.roleSources ??= {}
   let changed = false
-  if (metadata.roles[ownerId] !== "OWNER") {
-    metadata.roles[ownerId] = "OWNER"
+  if (!Object.hasOwn(metadata.roles, ownerId) || metadata.roles[ownerId] !== "OWNER") {
+    defineOwnValue(metadata.roles, ownerId, "OWNER")
     changed = true
   }
-  if (metadata.roleSources[ownerId] !== "owner") {
-    metadata.roleSources[ownerId] = "owner"
+  if (!Object.hasOwn(metadata.roleSources, ownerId) || metadata.roleSources[ownerId] !== "owner") {
+    defineOwnValue(metadata.roleSources, ownerId, "owner")
     changed = true
   }
   return changed
@@ -1155,17 +1157,17 @@ export function recordRoleGrant(
   metadata.roles ??= {}
   metadata.roleSources ??= {}
   let changed = false
-  if (metadata.roles[entityId] !== role) {
-    metadata.roles[entityId] = role
+  if (!Object.hasOwn(metadata.roles, entityId) || metadata.roles[entityId] !== role) {
+    defineOwnValue(metadata.roles, entityId, role)
     changed = true
   }
   if (role === "GUEST") {
-    if (metadata.roleSources[entityId] !== undefined) {
+    if (Object.hasOwn(metadata.roleSources, entityId) && metadata.roleSources[entityId] !== undefined) {
       delete metadata.roleSources[entityId]
       changed = true
     }
-  } else if (metadata.roleSources[entityId] !== source) {
-    metadata.roleSources[entityId] = source
+  } else if (!Object.hasOwn(metadata.roleSources, entityId) || metadata.roleSources[entityId] !== source) {
+    defineOwnValue(metadata.roleSources, entityId, source)
     changed = true
   }
   return changed
@@ -1217,7 +1219,8 @@ type CasCapableAdapter = IAgentRuntime["adapter"] & {
 
 effect function requireWorldMetadataCasCapability(adapter: IAgentRuntime["adapter"]): CasCapableAdapter!ElizaError {
   if (
-    typeof (
+    adapter != null
+    && typeof (
       adapter as Partial<IDatabaseAdapter> & {
         compareAndSwapWorldMetadata?: unknown
       }
@@ -1276,6 +1279,12 @@ effect function setEntityRoleCas(
       context: { targetEntityId },
     })
   }
+  if (!Object.hasOwn(ROLE_RANK, newRole)) {
+    throw new ElizaError("Role write target role is invalid", {
+      code: "INVALID_ROLE_NAME",
+      context: { newRole },
+    })
+  }
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const resolved = options.worldId
@@ -1297,10 +1306,14 @@ effect function setEntityRoleCas(
     }
 
     const previousRole = normalizeRole(
-      expectedSnapshot.roles?.[targetEntityId],
+      expectedSnapshot.roles && Object.hasOwn(expectedSnapshot.roles, targetUuid)
+        ? expectedSnapshot.roles[targetUuid]
+        : expectedSnapshot.roles && Object.hasOwn(expectedSnapshot.roles, targetEntityId)
+        ? expectedSnapshot.roles[targetEntityId]
+        : undefined,
     )
     const replacement: RolesWorldMetadata = structuredClone(expectedSnapshot)
-    recordRoleGrant(replacement, targetEntityId, newRole, source)
+    recordRoleGrant(replacement, targetUuid, newRole, source)
     try foreignSync(() => options.mutateMetadata?.(replacement))
 
     if (worldMetadataValueEquals(expectedSnapshot, replacement)) {

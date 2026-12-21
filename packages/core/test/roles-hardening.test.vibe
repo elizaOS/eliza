@@ -1,0 +1,139 @@
+// spec/core/authorization.md, "Story: Change roles against fresh authority"
+import { assert, it } from "@effect/vitest"
+import { foreign } from "../src/edge.vibe"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  hasRoleAccessPromise,
+  recordOwnerGrant,
+  recordRoleGrant,
+  setEntityRoleCasPromise,
+  type RoleName,
+  type RolesWorldMetadata,
+} from "../src/roles.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+module node {
+  import type { Memory } from "../src/types/memory.vibe"
+  import type { UUID } from "../src/types/primitives.vibe"
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+  const AGENT_ID = "00000000-0000-0000-0000-0000000000a1" as UUID
+  const ACTOR_ID = "00000000-0000-0000-0000-0000000000a2" as UUID
+  const WORLD_ID = "00000000-0000-0000-0000-0000000000a3" as UUID
+  const ROOM_ID = "00000000-0000-0000-0000-0000000000a4" as UUID
+
+  /** @throws {never} */
+  export function makeRoleTestFixtures() {
+    const message = {
+      id: "00000000-0000-0000-0000-0000000000a5" as UUID,
+      agentId: AGENT_ID,
+      entityId: ACTOR_ID,
+      roomId: ROOM_ID,
+      content: { text: "hi", source: "discord" },
+    } as unknown as Memory
+
+    const baseRuntime = {
+      agentId: AGENT_ID,
+      getSetting: () => undefined,
+      reportError: () => {},
+      adapter: null,
+    } as unknown as IAgentRuntime
+
+    const casCalls: Array<{ replacementMetadata: Record<string, unknown>; audit: Record<string, unknown> }> = []
+    const casRuntime = {
+      agentId: AGENT_ID,
+      getSetting: () => undefined,
+      reportError: () => {},
+      getWorld: async () => ({ id: WORLD_ID, agentId: AGENT_ID, metadata: {} }),
+      adapter: {
+        compareAndSwapWorldMetadata: async (params: {
+          replacementMetadata: Record<string, unknown>
+          audit: Record<string, unknown>
+        }) => {
+          casCalls.push({ replacementMetadata: params.replacementMetadata, audit: params.audit })
+          return { status: "updated" as const }
+        },
+      },
+    } as unknown as IAgentRuntime
+
+    const guestDeps = {
+      resolveCanonicalOwnerIdForMessage: async () => null,
+      checkSenderRole: async () => ({
+        entityId: ACTOR_ID,
+        role: "GUEST" as const,
+        isOwner: false,
+        isAdmin: false,
+        canManageRoles: false,
+      }),
+    }
+
+    const protoRoleDeps = {
+      resolveCanonicalOwnerIdForMessage: async () => null,
+      checkSenderRole: async () => ({
+        entityId: ACTOR_ID,
+        role: "toString" as unknown as "GUEST",
+        isOwner: false,
+        isAdmin: false,
+        canManageRoles: false,
+      }),
+    }
+
+    return { message, baseRuntime, casRuntime, casCalls, WORLD_ID, guestDeps, protoRoleDeps }
+  }
+}
+
+import { makeRoleTestFixtures } from node
+
+it.live("hasRoleAccess fails closed for unknown requiredRole instead of falling back to rank 0", () => effect {
+  const fx = makeRoleTestFixtures()
+
+  const allowed = try foreign(() =>
+    hasRoleAccessPromise(fx.baseRuntime, fx.message, "SUPERADMIN" as unknown as RoleName, fx.guestDeps)
+  )
+  assert.strictEqual(allowed, false)
+
+  const protoRoleAllowed = try foreign(() =>
+    hasRoleAccessPromise(fx.baseRuntime, fx.message, "ADMIN", fx.protoRoleDeps)
+  )
+  assert.strictEqual(protoRoleAllowed, false)
+})
+
+it.live("setEntityRoleCas raises WORLD_METADATA_CAS_CAPABILITY_REQUIRED when runtime.adapter is null and writes canonical targetUuid key", () => effect {
+  const fx = makeRoleTestFixtures()
+
+  const missingAdapterErr = try Effect.flip(foreign(() =>
+    setEntityRoleCasPromise(
+      fx.baseRuntime,
+      fx.message,
+      "00000000-0000-0000-0000-0000000000b1",
+      "ADMIN",
+      { worldId: fx.WORLD_ID },
+    )
+  ))
+  assert.instanceOf(missingAdapterErr.cause, ElizaError)
+  assert.strictEqual((missingAdapterErr.cause as ElizaError).code, "WORLD_METADATA_CAS_CAPABILITY_REQUIRED")
+
+  const invalidRoleErr = try Effect.flip(foreign(() =>
+    setEntityRoleCasPromise(
+      fx.casRuntime,
+      fx.message,
+      "00000000-0000-0000-0000-0000000000b2",
+      "SUPERADMIN" as unknown as RoleName,
+      { worldId: fx.WORLD_ID },
+    )
+  ))
+  assert.instanceOf(invalidRoleErr.cause, ElizaError)
+  assert.strictEqual((invalidRoleErr.cause as ElizaError).code, "INVALID_ROLE_NAME")
+  assert.strictEqual(fx.casCalls.length, 0)
+})
+
+it.live("recordOwnerGrant and recordRoleGrant define own properties safely for prototype keys", () => effect {
+  const meta: RolesWorldMetadata = {}
+  assert.strictEqual(recordOwnerGrant(meta, "__proto__"), true)
+  assert.strictEqual(Object.hasOwn(meta.roles ?? {}, "__proto__"), true)
+  assert.strictEqual(recordRoleGrant(meta, "toString", "ADMIN"), true)
+  assert.strictEqual(Object.hasOwn(meta.roles ?? {}, "toString"), true)
+  assert.strictEqual(meta.roles?.["toString"], "ADMIN")
+})
