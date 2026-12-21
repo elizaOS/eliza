@@ -132,6 +132,9 @@ function toSecretDiscordToken(raw: string): Redacted.Redacted<SecretDiscordToken
   return Redacted.make(Schema.decodeUnknownSync(Schemas.SecretDiscordToken)(raw))
 }
 
+// Precedence when several configured keys normalize to the same id: the
+// exact normalized key wins; otherwise the first configured key (in
+// Object.entries order) whose normalized form matches wins.
 function accountConfigFor(
   multi: DiscordMultiAccountConfig,
   normalizedId: string,

@@ -24,3 +24,24 @@ it.effect("resolves a Discord account configured under a padded, cased key by it
     assert.deepStrictEqual(listEnabledDiscordAccounts(runtime).map((entry) => entry.accountId), ["work"])
   })
 })
+
+it.effect("defines precedence when Discord account keys normalize to the same id", () => effect {
+  const runtimeWith = (accounts: Record<string, { token: string; name: string; enabled: boolean }>) => ({
+    character: { settings: { discord: { accounts } } },
+    getSetting: () => undefined,
+  }) as never
+  try Effect.try(() => {
+    const exactWins = runtimeWith({
+      " Work ": { token: "tok-padded", name: "Padded", enabled: true },
+      work: { token: "tok-exact", name: "Exact", enabled: true },
+    })
+    assert.strictEqual(resolveDiscordToken(exactWins, "work").token, "tok-exact")
+    assert.strictEqual(resolveDiscordAccount(exactWins, "work").name, "Exact")
+    const firstConfiguredWins = runtimeWith({
+      Work: { token: "tok-first", name: "First", enabled: true },
+      " work ": { token: "tok-second", name: "Second", enabled: true },
+    })
+    assert.strictEqual(resolveDiscordToken(firstConfiguredWins, "work").token, "tok-first")
+    assert.strictEqual(resolveDiscordAccount(firstConfiguredWins, "work").name, "First")
+  })
+})
