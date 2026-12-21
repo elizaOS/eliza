@@ -1,0 +1,74 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { handleTextEmbedding } from "../src/index.vibe"
+
+module node {
+  import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+
+  export interface CapturedRequest {
+    readonly url: string
+    readonly headers: Record<string, string | string[] | undefined>
+    readonly rawBody: string
+    readonly json: Record<string, unknown> | undefined
+  }
+
+  export async function startServer(
+    onRequest: (req: CapturedRequest, res: ServerResponse, rawReq: IncomingMessage) => void,
+  ): Promise<{ endpoint: string; requests: CapturedRequest[]; stop(): Promise<void> }> {
+    const requests: CapturedRequest[] = []
+    const server = createServer((incoming, outgoing) => {
+      const parts: Buffer[] = []
+      incoming.on("data", (buf: Buffer) => { parts.push(buf) })
+      incoming.on("end", () => {
+        const rawBody = Buffer.concat(parts).toString("utf8")
+        let json: Record<string, unknown> | undefined
+        try {
+          const parsed: unknown = JSON.parse(rawBody)
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) json = parsed as Record<string, unknown>
+        } catch { json = undefined }
+        const captured: CapturedRequest = { url: incoming.url ?? "", headers: incoming.headers, rawBody, json }
+        requests.push(captured)
+        onRequest(captured, outgoing, incoming)
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await new Promise<void>((ready) => { server.once("listening", ready) })
+    const addr = server.address()
+    const port = addr && typeof addr === "object" ? addr.port : 0
+    return { endpoint: `http://127.0.0.1:${port}/v1`, requests, stop: async () => { await new Promise<void>((closed) => { server.close(() => closed()) }) } }
+  }
+}
+import { startServer } from node
+
+function makeRuntime(settings: Record<string, string>): IAgentRuntime {
+  return {
+    getSetting: (key: string) => settings[key] ?? null,
+    getSecret: () => undefined,
+    emitEvent: async () => undefined,
+    reportError: () => undefined,
+  } as unknown as IAgentRuntime
+}
+
+it("an embedding reply must name the single requested input (spec/openai/index.md)", async () => {
+  const vector = Array.from({ length: 384 }, (_x, i) => i === 0 ? 0.5 : 0)
+  let mode = "wrong-index"
+  const server = await startServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    if (mode === "wrong-index") res.end(JSON.stringify({ data: [{ index: 1, embedding: vector }] }))
+    else if (mode === "extra") res.end(JSON.stringify({ data: [{ index: 0, embedding: vector }, { index: 0, embedding: vector }] }))
+    else res.end(JSON.stringify({ data: [{ index: 0, embedding: vector }] }))
+  })
+  try {
+    const runtime = makeRuntime({ OPENAI_BASE_URL: server.endpoint, OPENAI_EMBEDDING_DIMENSIONS: "384" })
+    const wrongIndex = await handleTextEmbedding(runtime, "hello").then(() => undefined, (cause: unknown) => cause)
+    assert.ok(wrongIndex instanceof Error && wrongIndex.message.includes("does not name the single requested input"))
+    mode = "extra"
+    const extra = await handleTextEmbedding(runtime, "hello").then(() => undefined, (cause: unknown) => cause)
+    assert.ok(extra instanceof Error && extra.message.includes("does not name the single requested input"))
+    mode = "ok"
+    assert.deepStrictEqual(await handleTextEmbedding(runtime, "hello"), vector)
+  } finally {
+    await server.stop()
+  }
+})
