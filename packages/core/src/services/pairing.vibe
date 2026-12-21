@@ -258,6 +258,10 @@ effect function removeFromAllowlist(runtime: IAgentRuntime, channel: PairingChan
   return true
 }
 
+export function boundedPairingCodeLength(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : DEFAULT_PAIRING_CONFIG.codeLength
+}
+
 export class PairingService extends Service {
   static serviceType = ServiceType.PAIRING
   capabilityDescription = "Manages secure DM access via pairing codes for messaging channels"
@@ -268,7 +272,7 @@ export class PairingService extends Service {
 
   constructor(runtime?: IAgentRuntime, config?: PairingConfig) {
     super(runtime)
-    this.pairing = { config: { ...DEFAULT_PAIRING_CONFIG, ...config }, admission: Semaphore.makeUnsafe(1) }
+    this.pairing = { config: { ...DEFAULT_PAIRING_CONFIG, ...config, codeLength: boundedPairingCodeLength(config?.codeLength) }, admission: Semaphore.makeUnsafe(1) }
   }
 
   static async start(runtime: IAgentRuntime): Promise<Service> {
