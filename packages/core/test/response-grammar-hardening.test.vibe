@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest"
 import {
+  buildObjectSchemaGrammar,
   buildPlannerActionGrammarStrictOrThrow,
   buildPlannerParamsSkeletonOrThrow,
   buildResponseGrammarOrThrow,
@@ -14,8 +15,15 @@ module node {
     values[1] = "only"
     return { type: "string", enum: values }
   }
+
+  /** @throws {never} */
+  export function makeProtoKeyObjectSchema(): Record<string, unknown> {
+    return JSON.parse(
+      '{"type":"object","required":["__proto__"],"properties":{"__proto__":{"type":"string"},"ok":{"type":"boolean"}}}',
+    ) as Record<string, unknown>
+  }
 }
-import { makeSparseStringEnum } from node
+import { makeProtoKeyObjectSchema, makeSparseStringEnum } from node
 
 describe("response-grammar hardening", () => {
   it.live("applies regex quantifiers only to the final character of a multi-char literal", () => effect {
@@ -137,5 +145,13 @@ describe("response-grammar hardening", () => {
     expect(rg.grammar).toContain("bad\\\\\\\"key\\\\n")
     expect(skel.spans[0]?.kind === "literal" ? skel.spans[0].value : "").toBe("{\"k\\\"1\\n\":")
     expect(sparseSpan?.kind).toBe("free-string")
+  })
+
+  it.live("handles own __proto__ property keys in object schemas without prototype pollution", () => effect {
+    const grammar = buildObjectSchemaGrammar(makeProtoKeyObjectSchema() as JSONSchema)
+    expect(grammar).toContain("\\\"__proto__\\\":")
+    expect(grammar).toContain("\\\"ok\\\":")
+    expect(grammar).toContain("root-p-r--proto-")
+    expect(grammar).not.toContain("[object Object]")
   })
 })

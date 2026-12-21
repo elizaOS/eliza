@@ -1193,6 +1193,13 @@ function emitActionParamsRule(
   emitObjectRule(builder, ruleName, schema, 0)
 }
 
+/** @internal Compile a standalone JSON object schema into GBNF rules. */
+export function buildObjectSchemaGrammar(schema: JSONSchema): string {
+  const builder = new GbnfBuilder()
+  emitObjectRule(builder, "root", schema, 0)
+  return builder.build()
+}
+
 function emitObjectRule(
   builder: GbnfBuilder,
   ruleName: string,
@@ -1211,7 +1218,7 @@ function emitObjectRule(
   const requiredKeys = propertyNames.filter((k) => required.has(k))
   const optionalKeys = propertyNames.filter((k) => !required.has(k))
 
-  const propertyTokens: Record<string, string> = {}
+  const propertyTokens = new Map<string, string>()
   for (const key of propertyNames) {
     const sanitizedKey = sanitizeGbnfRuleName(key)
     const propertyRuleName = builder.allocateRuleName(`${ruleName}-p-${sanitizedKey}`)
@@ -1226,19 +1233,19 @@ function emitObjectRule(
       propertyRuleName,
       [gbnfLiteral(`${JSON.stringify(key)}:`), valueExpr].join(" "),
     )
-    propertyTokens[key] = propertyRuleName
+    propertyTokens.set(key, propertyRuleName)
   }
 
   const parts: string[] = [gbnfLiteral("{")]
   if (requiredKeys.length > 0) {
-    parts.push(propertyTokens[requiredKeys[0]])
+    parts.push(propertyTokens.get(requiredKeys[0])!)
     for (let i = 1; i < requiredKeys.length; i++) {
       parts.push(gbnfLiteral(","))
-      parts.push(propertyTokens[requiredKeys[i]])
+      parts.push(propertyTokens.get(requiredKeys[i])!)
     }
   }
   if (optionalKeys.length > 0) {
-    const optionalAlt = optionalKeys.map((k) => propertyTokens[k]).join(" | ")
+    const optionalAlt = optionalKeys.map((k) => propertyTokens.get(k)!).join(" | ")
     const leadingComma = requiredKeys.length > 0
     const optionalGroup = leadingComma
       ? `( ${gbnfLiteral(",")} ( ${optionalAlt} ) )*`
