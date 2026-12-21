@@ -1,0 +1,174 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import {
+  SHARED_TODO_MUTATION_WIRE_VERSION,
+  TodoSnapshotContractError,
+  createSharedTodoSnapshotPromise,
+  parseSharedTodoSnapshotPromise,
+} from "../src/todo-snapshot.vibe"
+
+const TODO_ID = "00000000-0000-4000-8000-000000000010"
+const MUT_ID = "00000000-0000-4000-8000-000000000020"
+const DIGEST = "a".repeat(64)
+
+function validInput() {
+  return {
+    sourceAgentId: "agent-1",
+    todos: [
+      {
+        sourceId: TODO_ID,
+        roomId: null,
+        worldId: null,
+        content: "Ship feature",
+        activeForm: "Shipping feature",
+        status: "pending" as const,
+        parentSourceId: null,
+        parentTrajectoryStepId: null,
+        metadata: { priority: 1 },
+        createdAt: "2026-12-20T00:00:00Z",
+        updatedAt: "2026-12-20T01:00:00Z",
+        completedAt: null,
+      },
+    ],
+    mutations: [
+      {
+        version: SHARED_TODO_MUTATION_WIRE_VERSION,
+        mutationId: MUT_ID,
+        idempotencyKey: "idem-1",
+        requestDigest: DIGEST,
+        operation: "create" as const,
+        applied: true,
+        resultJson: { ok: true } as unknown,
+        committedAt: "2026-12-20T00:00:00Z",
+      },
+    ],
+  }
+}
+
+async function expectContractError(
+  promise: Promise<unknown>,
+  expectedCode: string,
+  label: string,
+) {
+  let caught: unknown
+  try {
+    await promise
+  } catch (error) {
+    caught = error
+  }
+  assert.ok(
+    caught instanceof TodoSnapshotContractError,
+    `${label}: expected TodoSnapshotContractError, got ${String(caught)}`,
+  )
+  assert.strictEqual(caught.code, expectedCode, `${label}: unexpected code`)
+}
+
+it("rejects non-plain objects (Date, Map, Set, RegExp) in metadata and resultJson instead of collapsing them to {}", async () => {
+  const baseline = await createSharedTodoSnapshotPromise(validInput())
+  assert.strictEqual((await parseSharedTodoSnapshotPromise(baseline)).digest, baseline.digest)
+
+  for (const nonPlain of [new Date("2026-12-20T00:00:00Z"), new Map([["a", 1]]), new Set([1]), /abc/]) {
+    const badMeta = validInput()
+    ;(badMeta.todos[0]!.metadata as Record<string, unknown>).bad = nonPlain
+    await expectContractError(
+      createSharedTodoSnapshotPromise(badMeta),
+      "TODO_SNAPSHOT_INVALID_METADATA",
+      `metadata ${Object.prototype.toString.call(nonPlain)}`,
+    )
+
+    const badResult = validInput()
+    badResult.mutations[0]!.resultJson = nonPlain
+    await expectContractError(
+      createSharedTodoSnapshotPromise(badResult),
+      "TODO_SNAPSHOT_INVALID_METADATA",
+      `resultJson ${Object.prototype.toString.call(nonPlain)}`,
+    )
+  }
+})
+
+it("rejects whitespace-only sourceAgentId, content, activeForm, and parentTrajectoryStepId", async () => {
+  const blankAgent = validInput()
+  blankAgent.sourceAgentId = "   \t"
+  await expectContractError(
+    createSharedTodoSnapshotPromise(blankAgent),
+    "TODO_SNAPSHOT_INVALID_FIELD",
+    "blank sourceAgentId",
+  )
+
+  const blankContent = validInput()
+  blankContent.todos[0]!.content = "   "
+  await expectContractError(
+    createSharedTodoSnapshotPromise(blankContent),
+    "TODO_SNAPSHOT_INVALID_FIELD",
+    "blank content",
+  )
+
+  const blankActiveForm = validInput()
+  blankActiveForm.todos[0]!.activeForm = "\n\t "
+  await expectContractError(
+    createSharedTodoSnapshotPromise(blankActiveForm),
+    "TODO_SNAPSHOT_INVALID_FIELD",
+    "blank activeForm",
+  )
+
+  const blankStep = validInput()
+  blankStep.todos[0]!.parentTrajectoryStepId = "   " as unknown as null
+  await expectContractError(
+    createSharedTodoSnapshotPromise(blankStep),
+    "TODO_SNAPSHOT_INVALID_FIELD",
+    "blank parentTrajectoryStepId",
+  )
+})
+
+it("rejects prototype-pollution keys (__proto__, constructor, prototype) and circular objects in metadata/resultJson", async () => {
+  const pollutedMeta = JSON.parse('{"__proto__":{"polluted":true}}') as Record<string, unknown>
+  const withProto = validInput()
+  withProto.todos[0]!.metadata = pollutedMeta as never
+  await expectContractError(
+    createSharedTodoSnapshotPromise(withProto),
+    "TODO_SNAPSHOT_RESERVED_METADATA",
+    "__proto__ metadata key",
+  )
+
+  const withCtor = validInput()
+  ;(withCtor.mutations[0]!.resultJson as Record<string, unknown>) = { nested: { constructor: "x" } }
+  await expectContractError(
+    createSharedTodoSnapshotPromise(withCtor),
+    "TODO_SNAPSHOT_RESERVED_METADATA",
+    "constructor nested key",
+  )
+
+  const cyclic: Record<string, unknown> = { ok: true }
+  cyclic.self = cyclic
+  const withCycle = validInput()
+  withCycle.todos[0]!.metadata = cyclic as never
+  await expectContractError(
+    createSharedTodoSnapshotPromise(withCycle),
+    "TODO_SNAPSHOT_INVALID_METADATA",
+    "circular metadata",
+  )
+})
+
+it("fails with TodoSnapshotContractError instead of Foreign TypeError on non-array todos/mutations or non-object input", async () => {
+  await expectContractError(
+    createSharedTodoSnapshotPromise(null as never),
+    "TODO_SNAPSHOT_INVALID_FIELD",
+    "null input",
+  )
+  await expectContractError(
+    createSharedTodoSnapshotPromise({
+      ...validInput(),
+      todos: "not-an-array" as never,
+    }),
+    "TODO_SNAPSHOT_INVALID_RECORDS",
+    "non-array todos",
+  )
+  await expectContractError(
+    createSharedTodoSnapshotPromise({
+      ...validInput(),
+      mutations: null as never,
+    }),
+    "TODO_SNAPSHOT_INVALID_MUTATIONS",
+    "non-array mutations",
+  )
+})

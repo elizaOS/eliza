@@ -109,14 +109,20 @@ module contract {
     throw new TodoSnapshotContractError(code, message)
   }
 
+  const FORBIDDEN_JSON_KEYS = new Set(["__proto__", "constructor", "prototype"])
+
   /** @throws {never} */
   export function isRecord(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === "object" && !Array.isArray(value)
+    if (value === null || typeof value !== "object" || Array.isArray(value)) {
+      return false
+    }
+    const proto = Object.getPrototypeOf(value)
+    return proto === Object.prototype || proto === null
   }
 
   /** @throws {TodoSnapshotContractError} */
   function requiredString(value: unknown, field: string, maxLength: number): string {
-    if (typeof value !== "string" || value.length === 0) {
+    if (typeof value !== "string" || value.trim().length === 0) {
       return invalid("TODO_SNAPSHOT_INVALID_FIELD", `${field} must be a non-empty string`)
     }
     if (value.length > maxLength) {
@@ -176,7 +182,12 @@ module contract {
   }
 
   /** @throws {TodoSnapshotContractError} */
-  function canonicalJsonValue(value: unknown, path: string, depth = 0): TodoSnapshotJsonValue {
+  function canonicalJsonValue(
+    value: unknown,
+    path: string,
+    depth = 0,
+    seen: Set<object> = new Set(),
+  ): TodoSnapshotJsonValue {
     if (depth > MAX_METADATA_DEPTH) {
       return invalid("TODO_SNAPSHOT_METADATA_TOO_DEEP", `${path} exceeds ${MAX_METADATA_DEPTH} nested levels`)
     }
@@ -190,16 +201,35 @@ module contract {
       return value
     }
     if (Array.isArray(value)) {
-      return value.map((entry, index) => canonicalJsonValue(entry, `${path}[${index}]`, depth + 1))
+      if (seen.has(value)) {
+        return invalid("TODO_SNAPSHOT_INVALID_METADATA", `${path} contains a circular reference`)
+      }
+      seen.add(value)
+      try {
+        return value.map((entry, index) => canonicalJsonValue(entry, `${path}[${index}]`, depth + 1, seen))
+      } finally {
+        seen.delete(value)
+      }
     }
     if (!isRecord(value)) {
       return invalid("TODO_SNAPSHOT_INVALID_METADATA", `${path} must contain JSON values only`)
     }
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, canonicalJsonValue(value[key], `${path}.${key}`, depth + 1)]),
-    )
+    if (seen.has(value)) {
+      return invalid("TODO_SNAPSHOT_INVALID_METADATA", `${path} contains a circular reference`)
+    }
+    seen.add(value)
+    try {
+      const entries: Array<[string, TodoSnapshotJsonValue]> = []
+      for (const key of Object.keys(value).sort()) {
+        if (FORBIDDEN_JSON_KEYS.has(key)) {
+          return invalid("TODO_SNAPSHOT_RESERVED_METADATA", `${path}.${key} uses a reserved object key`)
+        }
+        entries.push([key, canonicalJsonValue(value[key], `${path}.${key}`, depth + 1, seen)])
+      }
+      return Object.fromEntries(entries)
+    } finally {
+      seen.delete(value)
+    }
   }
 
   /** @throws {TodoSnapshotContractError} */
@@ -328,7 +358,16 @@ module contract {
     todos: readonly unknown[]
     mutations: readonly unknown[]
   }) {
+    if (!isRecord(input)) {
+      invalid("TODO_SNAPSHOT_INVALID_FIELD", "Todo snapshot input must be an object")
+    }
     const sourceAgentId = requiredString(input.sourceAgentId, "sourceAgentId", MAX_ID_LENGTH)
+    if (!Array.isArray(input.todos)) {
+      invalid("TODO_SNAPSHOT_INVALID_RECORDS", "Todo snapshot must include a todos array")
+    }
+    if (!Array.isArray(input.mutations)) {
+      invalid("TODO_SNAPSHOT_INVALID_MUTATIONS", "Todo snapshot must include a mutations array")
+    }
     if (input.todos.length > MAX_SHARED_TODO_SNAPSHOT_COUNT) {
       invalid("TODO_SNAPSHOT_TOO_MANY_RECORDS", `Todo snapshot exceeds ${MAX_SHARED_TODO_SNAPSHOT_COUNT} records`)
     }
