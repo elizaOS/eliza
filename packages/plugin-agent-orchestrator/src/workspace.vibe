@@ -134,14 +134,18 @@ export interface WorkspaceRecord {
   readonly label?: string
 }
 
+export function boundedWorkspaceDiskBudgetValue(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
 export class WorkspaceRegistry {
   readonly records = new Map<string, WorkspaceRecord>()
   readonly config: DiskBudgetConfig
 
   constructor(config?: Partial<DiskBudgetConfig>) {
     this.config = {
-      capBytes: config?.capBytes ?? DEFAULT_WORKSPACE_DISK_CAP_BYTES,
-      minFreeBytes: config?.minFreeBytes ?? DEFAULT_WORKSPACE_MIN_FREE_BYTES,
+      capBytes: boundedWorkspaceDiskBudgetValue(config?.capBytes, DEFAULT_WORKSPACE_DISK_CAP_BYTES),
+      minFreeBytes: boundedWorkspaceDiskBudgetValue(config?.minFreeBytes, DEFAULT_WORKSPACE_MIN_FREE_BYTES),
     }
   }
 
