@@ -418,13 +418,15 @@ module edge {
       }
       marks.sort((a, b) => a.tMs - b.tMs)
 
-      const byName: Record<string, { totalMs: number; count: number }> = {}
+      const byNameEntries = new Map<string, { totalMs: number; count: number }>()
       for (const s of this.spans) {
-        const entry = byName[s.name] ?? { totalMs: 0, count: 0 }
+        const entry = byNameEntries.get(s.name) ?? { totalMs: 0, count: 0 }
         entry.totalMs += s.durationMs
         entry.count += 1
-        byName[s.name] = entry
+        byNameEntries.set(s.name, entry)
       }
+      const byName: Record<string, { totalMs: number; count: number }> =
+        Object.fromEntries(byNameEntries)
 
       const markRel = (name: string): number | null => {
         const at = this.marks.get(name)
@@ -611,9 +613,9 @@ class InferenceTimingRegistry {
   }
 
   spanSummaries(): Record<string, InferenceHistogramSummary> {
-    const out: Record<string, InferenceHistogramSummary> = {}
-    for (const [name, h] of this.spanHistograms) out[name] = h.summary()
-    return out
+    return Object.fromEntries(
+      [...this.spanHistograms].map(([name, h]) => [name, h.summary()]),
+    )
   }
 
   derivedSummaries(): Record<string, InferenceHistogramSummary> {
