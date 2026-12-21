@@ -343,8 +343,8 @@ export class DiscordUserAccountScraperImpl extends Service {
   }
 
   getDesktopCdpStatus(): DiscordDesktopCdpStatus {
-    const optedIn = this.runtime?.getSetting("DISCORD_DESKTOP_CDP_ENABLED") === "true"
-      || readEnvValue("DISCORD_DESKTOP_CDP_ENABLED") === "true"
+    const optedIn = [this.runtime?.getSetting("DISCORD_DESKTOP_CDP_ENABLED"), readEnvValue("DISCORD_DESKTOP_CDP_ENABLED")]
+      .some((value) => typeof value === "string" && value.trim().toLowerCase() === "true")
     if (!optedIn) {
       return { enabled: false, reachable: false, reason: "Desktop CDP scraping is disabled by default (fail-closed)." }
     }
