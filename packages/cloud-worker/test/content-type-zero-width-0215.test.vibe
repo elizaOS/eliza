@@ -1,0 +1,10 @@
+// spec/cloud/deployment.md, "Story: Answer only the deployment's own callers"
+import { assert, it } from "@effect/vitest"
+import { baseType } from "../src/http/routes.vibe"
+
+it("reads a content type past characters that render as nothing", () => {
+  assert.strictEqual(baseType("application/json\u200b; charset=utf-8"), "application/json")
+  assert.strictEqual(baseType("\ufeffapplication/json"), "application/json")
+  assert.strictEqual(baseType("application/json; charset=utf-8"), "application/json")
+  assert.strictEqual(baseType("text/plain"), "text/plain")
+})
