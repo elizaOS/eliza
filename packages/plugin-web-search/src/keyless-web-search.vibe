@@ -368,17 +368,32 @@ module node {
     if (options.fullContent !== undefined && typeof options.fullContent !== "boolean") {
       throw new Error("Boolean full content policy required")
     }
-    const distinctCount = new Set(urls).size
-    if (urls.length < 1 || urls.length > 2 || distinctCount !== urls.length) {
+    if (urls.length < 1 || urls.length > 2) {
       throw new Error("One or two distinct public article URLs are required")
     }
     let allCanonicalPublic = true
+    const articleKeys = new Set<string>()
     for (const value of urls) {
       const url = new URL(value)
       if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.href !== value) {
         throw new Error("Canonical public article URL is required")
       }
       if (isBlockedHostname(url.hostname) || isPrivateIpAddress(url.hostname)) allCanonicalPublic = false
+      const identity = new URL(url.href)
+      identity.hash = ""
+      identity.hostname = identity.hostname.replace(/\.$/, "")
+      const decodeUnreserved = (part: string): string =>
+        part.replace(/%[0-9A-Fa-f]{2}/g, (encoded) => {
+          const char = String.fromCharCode(Number.parseInt(encoded.slice(1), 16))
+          return /[A-Za-z0-9\-._~]/.test(char) ? char : encoded.toUpperCase()
+        })
+      identity.pathname = decodeUnreserved(identity.pathname)
+      identity.search = decodeUnreserved(identity.search)
+      articleKeys.add(identity.href)
+    }
+    const distinctCount = articleKeys.size
+    if (distinctCount !== urls.length) {
+      throw new Error("One or two distinct public article URLs are required")
     }
     const objective = options.objective ?? DEFAULT_FETCH_OBJECTIVE
     if (
