@@ -264,6 +264,37 @@ describe("Solana Codama IDL parity and TargetBackend", () => {
     expect(validateCodamaParity(model.ir, anchorIdl)).toEqual([]);
   });
 
+  it.concurrent("normalizes Anchor alias and inline struct/enum defined types", () => {
+    const normalized = normalizeToCodama({
+      address: "Vault1111111111111111111111111111111111111",
+      metadata: { name: "vault" },
+      instructions: [
+        {
+          name: "deposit",
+          accounts: [],
+          args: [
+            { name: "amount", type: { defined: { name: "Lamports" } } },
+            { name: "config", type: { kind: "struct", fields: [{ name: "feeBps", type: "u16" }] } },
+            { name: "mode", type: { kind: "enum", variants: [{ name: "Active" }, { name: "Paused" }] } },
+          ],
+        },
+      ],
+      accounts: [],
+      types: [{ name: "Lamports", type: { kind: "type", alias: "u64" } }],
+      errors: [],
+    });
+    expect(normalized.program.definedTypes[0]?.type).toEqual({ kind: "numberTypeNode", format: "u64" });
+    const args = normalized.program.instructions[0]?.arguments ?? [];
+    expect(args[1]?.type).toEqual({
+      kind: "structTypeNode",
+      fields: [{ kind: "structFieldTypeNode", name: "feeBps", type: { kind: "numberTypeNode", format: "u16" } }],
+    });
+    expect(args[2]?.type).toEqual({
+      kind: "enumTypeNode",
+      variants: [{ name: "Active" }, { name: "Paused" }],
+    });
+  });
+
   it.concurrent("enforces all 6 failure modes: instruction, width/unbounded int, P0 signer, account fields, errors, SDK hash", async () => {
     const { model } = await compileSpecMd("vault", SOLANA_VAULT_SPEC);
 
