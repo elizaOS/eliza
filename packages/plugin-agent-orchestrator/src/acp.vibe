@@ -29,6 +29,7 @@ module node {
   }
 
   const STDERR_TAIL_CHARS = 4_096
+  const MAX_STDOUT_LINE_CHARS = 16 * 1024 * 1024
   const EXIT_WAIT_MS = 2_000
   const ownProcessGroup = process.platform !== "win32"
 
@@ -115,11 +116,13 @@ module node {
       this.buffer += chunk
       let newline = this.buffer.indexOf("\n")
       while (newline >= 0 && this.exitReason === undefined) {
+        if (newline > MAX_STDOUT_LINE_CHARS) return this.fail(`agent wrote a JSON-RPC line longer than ${MAX_STDOUT_LINE_CHARS} chars`)
         const line = this.buffer.slice(0, newline).trim()
         this.buffer = this.buffer.slice(newline + 1)
         if (line !== "") this.dispatch(line)
         newline = this.buffer.indexOf("\n")
       }
+      if (this.buffer.length > MAX_STDOUT_LINE_CHARS) this.fail(`agent wrote a JSON-RPC line longer than ${MAX_STDOUT_LINE_CHARS} chars`)
     }
 
     dispatch(line: string): void {
