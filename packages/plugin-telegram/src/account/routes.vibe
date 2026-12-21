@@ -94,6 +94,12 @@ function queryText(input: RouteInput, key: string): string {
   return input.query.get(key)?.trim() ?? ""
 }
 
+effect function queryBounded(input: RouteInput, key: string, maxLength: number, what: string): string!RouteRefused {
+  const text = queryText(input, key)
+  if (text.length > maxLength) throw invalid(what)
+  return text
+}
+
 effect function chatQuery(input: RouteInput, key: string, required: boolean): string!RouteRefused {
   const chat = queryText(input, key)
   if (chat === "" && !required) return ""
@@ -185,8 +191,9 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
         const filter = filterText === "" ? "all" : (Schema.decodeUnknownEffect(FilterWire)(filterText) catch effect () => { throw invalid("filter") })
         const folderText = queryText(input, "folder")
         const folderId = folderText === "" ? 0 : Number(folderText)
-        if (filter === "folder" && (!Number.isSafeInteger(folderId) || folderId <= 0)) throw invalid("folder")
-        return try account.chats({ filter, folderId, query: queryText(input, "query").slice(0, 128), cursor: queryText(input, "cursor").slice(0, 256), limit: try limitQuery(input) })
+        if (folderText !== "" && (!/^[1-9][0-9]{0,9}$/.test(folderText) || !Number.isSafeInteger(folderId))) throw invalid("folder")
+        if (filter === "folder" && folderId <= 0) throw invalid("folder")
+        return try account.chats({ filter, folderId, query: try queryBounded(input, "query", 128, "query"), cursor: try queryBounded(input, "cursor", 256, "cursor"), limit: try limitQuery(input) })
       }),
     },
     {
@@ -223,15 +230,15 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
     {
       method: "GET", path: `${telegramAccountRoot}/history`,
       query: [{ key: "chat", accepts: { kind: "any" } }, { key: "cursor", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }],
-      handler: (input) => answer(effect { return try account.history(try chatQuery(input, "chat", true), queryText(input, "cursor").slice(0, 256), try limitQuery(input)) }),
+      handler: (input) => answer(effect { return try account.history(try chatQuery(input, "chat", true), try queryBounded(input, "cursor", 256, "cursor"), try limitQuery(input)) }),
     },
     {
       method: "GET", path: `${telegramAccountRoot}/search`,
       query: [{ key: "query", accepts: { kind: "any" } }, { key: "chat", accepts: { kind: "any" } }, { key: "cursor", accepts: { kind: "any" } }, { key: "limit", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
-        const text = queryText(input, "query").slice(0, 256)
+        const text = try queryBounded(input, "query", 256, "search")
         if (text === "") throw invalid("search")
-        return try account.search(text, try chatQuery(input, "chat", false), queryText(input, "cursor").slice(0, 256), try limitQuery(input))
+        return try account.search(text, try chatQuery(input, "chat", false), try queryBounded(input, "cursor", 256, "cursor"), try limitQuery(input))
       }),
     },
     {
@@ -273,7 +280,7 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       method: "POST", path: `${telegramAccountRoot}/delete`, maxBodyBytes: 4096,
       handler: (input) => answer(effect {
         const body = try bodyOf(DeleteBody, input, "delete")
-        return try account.remove(body.chat, body.messages)
+        return try account.remove(body.chat, [...new Set(body.messages)])
       }),
     },
     {
@@ -290,7 +297,7 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
         return try account.forward({
           fromChat: body.fromChat,
           toChat: body.toChat,
-          messages: body.messages,
+          messages: [...new Set(body.messages)],
           dropAuthor: body.dropAuthor === true,
           silent: body.silent === true,
         })
@@ -359,7 +366,7 @@ export function telegramAccountRoutes(account: TelegramAccount, agent: TelegramA
       method: "GET", path: `${telegramAccountRoot}/resolve`,
       query: [{ key: "name", accepts: { kind: "any" } }],
       handler: (input) => answer(effect {
-        const name = queryText(input, "name").slice(0, 64)
+        const name = try queryBounded(input, "name", 64, "resolve")
         if (name === "") throw invalid("resolve")
         const found = try account.resolve(name)
         if (found === undefined) throw new RouteRefused({ status: 404, code: "TELEGRAM_NOT_FOUND", message: "No Telegram user has that name." })
