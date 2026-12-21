@@ -1,0 +1,30 @@
+// spec/calendar/actions.md, "An event is shown only from a listed calendar of the active account"
+import { assert, it } from "@effect/vitest"
+import { calendarHost, type CalendarCache } from "../src/index.vibe"
+
+function memoryCache(): CalendarCache {
+  const rows = new Map<string, unknown>()
+  return {
+    async getCache<T>(key: string) { return rows.get(key) as T | undefined },
+    async setCache<T>(key: string, value: T) { rows.set(key, value); return true },
+    async deleteCache(key: string) { return rows.delete(key) },
+  }
+}
+
+it.effect("Finds only the event that was asked for, on the calendar that listed it", effect () => {
+  const owner = { agentId: "agent", ownerId: "owner", accountId: "owner@example.com" }
+  const row = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: owner.accountId, calendarId: "work", accountEmail: owner.accountId, summary: "Work", description: null, primary: false, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true } as const
+  const other = { id: "evt-2", externalId: "evt-2", agentId: "agent", provider: "google", side: "owner", calendarId: "other", title: "Secret", description: "", location: "", status: "confirmed", startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z", isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { etag: "v1" }, syncedAt: "", updatedAt: "", grantId: "grant", connectorAccountId: owner.accountId } as const
+  const port = {
+    provider: "google", recurrenceLines: false, notifies: false,
+    effect sources() { return [row] },
+    effect read() { return { events: [], complete: true } },
+    effect get() { return other },
+    effect create() { return other },
+    effect update() { return other },
+  }
+  const host = try calendarHost({ cache: memoryCache(), agentId: "agent", approvals: () => undefined })
+  try host.register(port as never)
+  try host.bindAccount(owner)
+  assert.strictEqual(try host.find("evt-1"), undefined)
+})
