@@ -437,6 +437,16 @@ export const todosAction = defineAction(todoActionInstance, {
     Clear: (input, tools) =>
       withOwnerTodos(tools.runtime, async (service, ownerId) => {
         const before = await runPromise(service.getState(ownerId))
+        const recordedConfirm = tools.message.id === undefined
+          ? undefined
+          : before.mutations.find((mutation) => mutation.key === `${tools.message.id}:clear:confirm`)
+        if (recordedConfirm !== undefined) {
+          return {
+            filed: [] as const,
+            text: recordedConfirm.request.affirmed ? "Cleared your to-do list." : "Kept your to-do list as it was.",
+            data: { outcome: recordedConfirm.request.affirmed ? "cleared" : "cancelled", remaining: before.todos.length },
+          }
+        }
         const key = `${tools.message.id ?? "msg"}:clear:${before.clearPreviewed ? "confirm" : "preview"}`
         if (!before.clearPreviewed) {
           const previewed = await service.previewClear(ownerId, key)
