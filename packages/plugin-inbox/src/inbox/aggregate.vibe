@@ -125,8 +125,11 @@ export function compareInboxItemsByReceivedAt(a: InboxItem, b: InboxItem): numbe
   return a.id.localeCompare(b.id)
 }
 
-function dedupeKey(item: InboxItem): string {
-  return item.threadKey ? `thread:${item.platform}::${item.threadKey}` : `id:${item.platform}::${item.id}`
+function dedupeKey(item: InboxItem): string | null {
+  const threadKey = item.threadKey?.trim() ?? ""
+  if (threadKey !== "") return `thread:${item.platform}::${threadKey}`
+  const id = item.id.trim()
+  return id === "" ? null : `id:${item.platform}::${id}`
 }
 
 export function dedupeInboxItems(items: readonly InboxItem[]): readonly InboxItem[] {
@@ -135,8 +138,8 @@ export function dedupeInboxItems(items: readonly InboxItem[]): readonly InboxIte
   const out: InboxItem[] = []
   for (const item of ordered) {
     const key = dedupeKey(item)
-    if (seen.has(key)) continue
-    seen.add(key)
+    if (key !== null && seen.has(key)) continue
+    if (key !== null) seen.add(key)
     out.push(item)
   }
   return out
@@ -243,6 +246,6 @@ export function buildGmailReplyPreviewLines(bodyText: string): string[] {
 }
 
 export effect function createGmailMessageId(agentId: string, side: string, grantId: string, externalMessageId: string): string!! {
-  const digest = try sha256Hex(`${agentId}:google:${side}:gmail:${grantId}:${externalMessageId}`)
+  const digest = try sha256Hex(JSON.stringify([agentId, "google", side, "gmail", grantId, externalMessageId]))
   return `life-gmail-${digest.slice(0, 32)}`
 }
