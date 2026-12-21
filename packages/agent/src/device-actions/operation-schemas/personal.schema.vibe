@@ -56,7 +56,8 @@ function interval(start: string, end: string, longest: number) {
   return from >= 0 && to > from && to - from <= longest
 }
 
-export function zonedWall(instant: number, timeZone: string) {
+export function zonedWall(givenInstant: number, timeZone: string) {
+  const instant = boundedZonedWallInstant(givenInstant)
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
     timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit",
   }).formatToParts(instant).map((part) => [part.type, part.value]))
@@ -716,3 +717,7 @@ export const personalFamilies = {
     evidence: clockShows,
   } satisfies OperationSchema<ClockHandoff, ClockHandoffResult>,
 } satisfies FamilySchemas
+
+export function boundedZonedWallInstant(instant: number | undefined): number {
+  return typeof instant === "number" && Number.isFinite(instant) ? instant : 0
+}

@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedZonedWallInstant } from "../src/device-actions/operation-schemas/personal.schema.vibe"
+
+it("NaN zoned wall instant falls back to zero", () => {
+  assert.strictEqual(boundedZonedWallInstant(Number.NaN), 0)
+  assert.strictEqual(boundedZonedWallInstant(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedZonedWallInstant(undefined), 0)
+  assert.strictEqual(boundedZonedWallInstant(1700000000000), 1700000000000)
+  assert.strictEqual(boundedZonedWallInstant(0), 0)
+})
