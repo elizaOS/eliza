@@ -315,6 +315,12 @@ function validateMeetingMetadata(meeting: unknown, errors: string[]): void {
     if (!isNonEmptyString(meeting.platform)) {
       errors.push("meeting.platform is required")
     }
+    if (
+      meeting.title !== undefined
+      && !isNonEmptyString(meeting.title)
+    ) {
+      errors.push("meeting.title must be a non-empty string")
+    }
     const consent = meeting.consent
     if (!isObjectRecord(consent)) {
       errors.push("meeting.consent must be an object")

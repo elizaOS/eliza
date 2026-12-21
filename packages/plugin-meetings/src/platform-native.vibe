@@ -883,7 +883,7 @@ module node {
         nativeMeetingId: input.meetingId,
         platform: "zoom",
         captureMode: "platform_bot",
-        title: input.title,
+        title: input.title.trim() ? input.title : undefined,
         startedAt: input.startedAt,
         endedAt: input.endedAt,
         consent: { state: "unknown" },
