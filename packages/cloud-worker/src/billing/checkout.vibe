@@ -454,5 +454,5 @@ export const routes: ReadonlyArray<Route> = [
 ]
 
 export function boundedCheckoutTimeoutMs(cap: number | undefined, deadline: number | undefined, now: number | undefined): number {
-  return typeof cap === "number" && Number.isFinite(cap) && typeof deadline === "number" && Number.isFinite(deadline) && typeof now === "number" && Number.isFinite(now) ? Math.max(1, Math.min(cap, deadline - now)) : 1
+  return typeof cap === "number" && !Number.isNaN(cap) && typeof deadline === "number" && !Number.isNaN(deadline) && typeof now === "number" && !Number.isNaN(now) ? Math.max(1, Math.min(cap, deadline - now)) : 1
 }

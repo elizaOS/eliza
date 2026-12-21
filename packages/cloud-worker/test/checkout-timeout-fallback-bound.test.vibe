@@ -8,4 +8,6 @@ it("NaN checkout deadline falls back to the minimum", () => {
   assert.strictEqual(boundedCheckoutTimeoutMs(30000, 1000, 2000), 1)
   assert.strictEqual(boundedCheckoutTimeoutMs(30000, 1123, 1000), 123)
   assert.strictEqual(boundedCheckoutTimeoutMs(30000, 999999, 1000), 30000)
+  assert.strictEqual(boundedCheckoutTimeoutMs(30000, Number.POSITIVE_INFINITY, 1000), 30000)
+  assert.strictEqual(boundedCheckoutTimeoutMs(Number.POSITIVE_INFINITY, 1123, 1000), 123)
 })
