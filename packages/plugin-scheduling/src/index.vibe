@@ -345,7 +345,16 @@ export class SchedulingService extends Service {
 
   consolidateTaskIds(policyId: string, taskIds: readonly string[]): readonly string[] {
     const policy = this.consolidationPolicies.get(policyId)
-    return policy ? policy.consolidate(taskIds) : [...taskIds]
+    const consolidated = policy ? policy.consolidate(taskIds) : taskIds
+    const due = new Set(taskIds)
+    const seen = new Set<string>()
+    const result: string[] = []
+    for (const taskId of consolidated) {
+      if (!due.has(taskId) || seen.has(taskId)) continue
+      seen.add(taskId)
+      result.push(taskId)
+    }
+    return result
   }
 
   async claim(request: AnchorClaim): Promise<ClaimDecision> {

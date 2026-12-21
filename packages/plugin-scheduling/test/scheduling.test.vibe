@@ -171,3 +171,16 @@ it.effect(`Persist, compare-and-swap, and validate anchors via makeDatabaseSched
     assert.include(malformedErr.reason, "malformed")
   })
 })
+
+it.effect(`Consolidation returns each due task once and no task that was not due (spec/scheduling/index.md, "The scheduling spine enforces exclusive ticks, CAS anchor claims, and typed port registries")`, effect () => {
+  const service = new SchedulingService()
+  service.registerConsolidationPolicy({
+    id: "chatty",
+    consolidate: (ids) => [...ids, "a", "ghost"],
+  })
+
+  try Effect.try(() => {
+    assert.deepStrictEqual(service.consolidateTaskIds("chatty", ["a", "b"]), ["a", "b"])
+    assert.deepStrictEqual(service.consolidateTaskIds("missing", ["a", "a", "b"]), ["a", "b"])
+  })
+})
