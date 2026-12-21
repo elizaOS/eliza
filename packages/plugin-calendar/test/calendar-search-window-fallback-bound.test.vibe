@@ -8,4 +8,7 @@ it("NaN event span falls back to a bounded search window", () => {
   assert.strictEqual(boundedCalendarSearchWindow(172800000, 259200000, 86400000).timeMin, 86400000)
   assert.strictEqual(boundedCalendarSearchWindow(172800000, 259200000, 86400000).timeMax, 345600000)
   assert.strictEqual(boundedCalendarSearchWindow(1000, 2000, 86400000).timeMin, 0)
+  assert.deepStrictEqual(boundedCalendarSearchWindow(Number.NaN, 259200000, 86400000), { timeMin: 172800000, timeMax: 345600000 })
+  assert.deepStrictEqual(boundedCalendarSearchWindow(259200000, 172800000, 86400000), { timeMin: 86400000, timeMax: 345600000 })
+  assert.deepStrictEqual(boundedCalendarSearchWindow(172800000, 259200000, Number.NaN), { timeMin: 86400000, timeMax: 345600000 })
 })
