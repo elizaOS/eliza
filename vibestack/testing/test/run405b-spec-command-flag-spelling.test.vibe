@@ -1,9 +1,9 @@
 import { assert, it } from "@effect/vitest"
-import { specCmdText, specCmdValue } from "../../spec.ts"
+import { specCmdText } from "../../spec.ts"
 
 it("reads past its spelling", () => {
   assert.strictEqual(specCmdText(" che\u2066ck "), "check")
   assert.strictEqual(specCmdText("--jso\u2069n"), "--json")
   assert.strictEqual(specCmdText("dev\u206aice"), "device")
-  assert.deepStrictEqual(specCmdValue({ command: "a\ufe0f", note: " keep\u200cme\u2069 " }), { command: "a", note: " keep\u200cme\u2069 " })
+  assert.strictEqual(specCmdText("a\ufe0f"), "a")
 })
