@@ -339,10 +339,12 @@ module node {
       const descriptor = JSON.parse(await readFile(join(root, "compiler/compiler.json"), "utf8")) as Partial<CompilerDescriptor>
       const libraries = [...seen].filter((path) => /^node_modules\/typescript\/lib\/lib\..*\.d\.ts$|^node_modules\/typescript\/lib\/lib\.d\.ts$/.test(path))
       const bound = JSON.stringify(manifest.compiler) === JSON.stringify(descriptor)
-      let stagedPackage: { main?: unknown; version?: unknown } = {}
-      try { stagedPackage = JSON.parse(await readFile(join(root, "node_modules/typescript/package.json"), "utf8")) as { main?: unknown; version?: unknown } } catch { stagedPackage = {} }
-      const expectedModule = `node_modules/typescript/${(typeof stagedPackage.main === "string" ? stagedPackage.main : "./lib/typescript.js").replace(/^\.\//, "")}`
-      const moduleStaged = descriptor.compilerModule === expectedModule && validRelativePath(expectedModule)
+      let stagedPackage: { name?: unknown; main?: unknown; version?: unknown } = {}
+      try { stagedPackage = JSON.parse(await readFile(join(root, "node_modules/typescript/package.json"), "utf8")) as { name?: unknown; main?: unknown; version?: unknown } } catch { stagedPackage = {} }
+      const normalizedMain = typeof stagedPackage.main === "string" ? stagedPackage.main.replace(/^\.\//, "") : undefined
+      const expectedModule = "node_modules/typescript/lib/typescript.js"
+      const moduleStaged = stagedPackage.name === "typescript" && normalizedMain === "lib/typescript.js"
+        && descriptor.compilerModule === expectedModule && validRelativePath(expectedModule)
         && seen.has(expectedModule) && seen.has("node_modules/typescript/package.json")
       const declarationStaged = descriptor.engineDeclaration === "compiler/eliza-workflow.d.ts" && seen.has(descriptor.engineDeclaration)
       const packagesStaged = typeof stagedPackage.version === "string" && stagedPackage.version !== ""
