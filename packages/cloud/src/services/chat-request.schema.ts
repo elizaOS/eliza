@@ -80,7 +80,7 @@ export const ChatRequest = Schema.Struct({
   max_completion_tokens: Schema.optionalKey(tokens),
   reasoning_effort: Schema.optionalKey(Schema.Literals(["none", "minimal", "low", "medium", "high"])),
   response_format: Schema.optionalKey(ResponseFormat),
-  tools: Schema.optionalKey(Schema.NonEmptyArray(Tool)),
+  tools: Schema.optionalKey(Schema.NonEmptyArray(Tool).check(Schema.makeFilter((tools: ReadonlyArray<typeof Tool.Type>) => new Set(tools.map((tool) => tool.function.name)).size === tools.length))),
   tool_choice: Schema.optionalKey(ToolChoice),
   top_p: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
   stop: Schema.optionalKey(Schema.Union([Schema.String, Schema.NonEmptyArray(Schema.String).check(Schema.isMaxLength(4))])),

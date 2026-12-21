@@ -1,0 +1,15 @@
+import { assert, it } from "@effect/vitest"
+import { Schema } from "effect"
+import { ChatRequest } from "../src/services/chat-request.schema.ts"
+
+const decode = Schema.decodeUnknownOption(ChatRequest)
+const request = (names: string[]) => ({
+  model: "m1",
+  messages: [{ role: "user", content: "hi" }],
+  tools: names.map((name) => ({ type: "function", function: { name } })),
+})
+
+it("A chat request names each tool once", () => {
+  assert.strictEqual(decode(request(["lookup", "lookup"]))._tag, "None")
+  assert.strictEqual(decode(request(["lookup", "send"]))._tag, "Some")
+})
