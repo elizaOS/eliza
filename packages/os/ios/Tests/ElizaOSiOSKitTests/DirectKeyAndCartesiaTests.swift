@@ -1413,9 +1413,16 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
     }
 
 
-    func testValidateBaseUrlRejectsQueryFragmentAndUserinfo() {
+    func testValidateBaseUrlRejectsFragmentAndUserinfoPreservesQuery() {
         XCTAssertNotNil(DirectLlmWire.validateBaseUrl("https://api.example.com/v1"))
-        XCTAssertNil(DirectLlmWire.validateBaseUrl("https://api.example.com/v1?api-version=1"))
+        // Query-bearing bases (Azure api-version) stay valid and the query
+        // is re-attached after the appended endpoint path.
+        XCTAssertNotNil(DirectLlmWire.validateBaseUrl("https://api.example.com/v1?api-version=1"))
+        XCTAssertEqual(
+            DirectLlmWire.endpointUrl(baseUrl: "https://api.example.com/v1?api-version=1", path: "/chat/completions")?.absoluteString,
+            "https://api.example.com/v1/chat/completions?api-version=1"
+        )
+        XCTAssertNotNil(DirectLlmWire.validateBaseUrl("https://api.example.com/v1?"))
         XCTAssertNil(DirectLlmWire.validateBaseUrl("https://api.example.com/v1#frag"))
         XCTAssertNil(DirectLlmWire.validateBaseUrl("https://user:pass@api.example.com/v1"))
     }
