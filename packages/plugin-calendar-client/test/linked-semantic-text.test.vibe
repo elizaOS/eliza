@@ -1,0 +1,21 @@
+// spec/calendar/linkedReconcile.md, "The current checkpoint distinguishes clean, changed, missing and conflicting readings"
+import { assert, it } from "@effect/vitest"
+import { linkedCalendarSemanticText } from "../src/index.vibe"
+
+it.effect('The same event text composed or decomposed is one semantic reading (spec/calendar/linkedReconcile.md, "The current checkpoint distinguishes clean, changed, missing and conflicting readings")', () => effect {
+  try Effect.try(() => {
+    const event = (title: string, location: string, email: string) => ({
+      title, description: "", location,
+      startAt: "2026-11-23T09:00:00.000Z", endAt: "2026-11-23T10:00:00.000Z",
+      timeZone: "Europe/Paris", isAllDay: false,
+      attendees: [{ email, optional: false }],
+    })
+    const composed = event("Caf\u00e9 planning", "Caf\u00e9", "ren\u00e9e@example.com")
+    const decomposed = event("Cafe\u0301 planning", "Cafe\u0301", "rene\u0301e@example.com")
+    assert.strictEqual(linkedCalendarSemanticText(composed), linkedCalendarSemanticText(decomposed))
+    assert.notStrictEqual(
+      linkedCalendarSemanticText(composed),
+      linkedCalendarSemanticText(event("Caf\u00e9 review", "Caf\u00e9", "ren\u00e9e@example.com")),
+    )
+  })
+})
