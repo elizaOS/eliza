@@ -1,0 +1,23 @@
+// spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked"
+import { assert, it } from "@effect/vitest"
+import type { StickyNote } from "@elizaos/plugin-notes-client"
+import { lookupMatches, sameTitle } from "../src/lookup.vibe"
+
+const note = (id: string, title: string, body: string): StickyNote => ({
+  id,
+  title,
+  body,
+  color: "yellow",
+  createdAt: "2026-12-21T00:00:00.000Z",
+  updatedAt: "2026-12-21T00:00:00.000Z",
+})
+
+it.effect('A note lookup finds a title typed with a straight apostrophe when the saved title carries a curly one (spec/notes/records.md, "The agent reads and changes Notes only for the owner, and changes the note the model picked")', effect () => {
+  const notes = [note("1", "Mom’s recipes", "Soup"), note("2", "Travel", "Pack")]
+  assert.deepEqual([
+    sameTitle("Mom’s recipes", "Mom's recipes"),
+    lookupMatches(notes, "title", "Mom's recipes").map(({ note: found }) => found.id),
+    lookupMatches(notes, "query", "mom's recipes").map(({ note: found }) => found.id),
+    lookupMatches(notes, "title", "Mom's shopping").map(({ note: found }) => found.id),
+  ], [true, ["1"], ["1"], []])
+})
