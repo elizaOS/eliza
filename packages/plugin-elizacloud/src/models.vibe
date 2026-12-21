@@ -140,9 +140,12 @@ function buildChatMessages(params: GenerateTextParams): CloudChatMessage[] {
 }
 
 function cloudResponseFormat(params: GenerateTextParams): ChatRequest["response_format"] {
-  if (params.responseSchema !== undefined) {
-    const raw = params.responseSchema as Record<string, unknown>
+  const candidate: unknown = params.responseSchema
+  if (typeof candidate === "object" && candidate !== null && !Array.isArray(candidate)) {
+    const raw = candidate as Record<string, unknown>
+    const wrapperKeys = new Set(["name", "description", "schema", "strict"])
     const wrapped = "schema" in raw && typeof raw.schema === "object" && raw.schema !== null && !Array.isArray(raw.schema)
+      && Object.keys(raw).every((key) => wrapperKeys.has(key))
     const schema = wrapped ? raw.schema as Record<string, unknown> : raw
     const suppliedName = wrapped && typeof raw.name === "string" ? raw.name : ""
     const name = /^[A-Za-z0-9_-]{1,64}$/u.test(suppliedName) ? suppliedName : "response"
@@ -159,8 +162,9 @@ function cloudResponseFormat(params: GenerateTextParams): ChatRequest["response_
       const description = typeof inner.description === "string" && inner.description !== "" ? inner.description : undefined
       const schema = typeof inner.schema === "object" && inner.schema !== null && !Array.isArray(inner.schema)
         ? inner.schema as Record<string, unknown> : undefined
+      if (schema === undefined) return undefined
       const strict = typeof inner.strict === "boolean" ? inner.strict : false
-      return { type: "json_schema", json_schema: { name, ...(description === undefined ? {} : { description }), ...(schema === undefined ? {} : { schema }), strict } }
+      return { type: "json_schema", json_schema: { name, ...(description === undefined ? {} : { description }), schema, strict } }
     }
     return undefined
   }
