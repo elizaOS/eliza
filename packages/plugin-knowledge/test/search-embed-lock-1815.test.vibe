@@ -1,0 +1,45 @@
+// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { KnowledgeService } from "../src/index.vibe"
+
+it.effect('a pending query embedding does not block listing documents (spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use")', () => effect {
+  const cache = new Map<string, unknown>()
+  const runtimeStub = {
+    agentId: "00000000-0000-4000-8000-000000000001",
+    getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => { cache.set(key, value); return true },
+    getService: () => null,
+    getServiceLoadPromise: async () => null,
+  }
+  const knowledgeService = new KnowledgeService(runtimeStub as IAgentRuntime)
+  try knowledgeService.ingestDocumentEffect({
+    docId: "doc-consensus",
+    ownerId: "owner-1",
+    title: "Consensus",
+    content: "Distributed consensus protocols coordinate state transitions.",
+  })
+  let embedCalled = false
+  const searching = knowledgeService.searchDocuments("owner-1", "consensus", {
+    embed: () => {
+      embedCalled = true
+      return new Promise<readonly number[]>(() => {})
+    },
+  })
+  void searching
+  try promise(async () => {
+    while (!embedCalled) await new Promise((resolve) => setTimeout(resolve, 5))
+  })
+  const listed = try promise(() => Promise.race([
+    knowledgeService.listDocuments("owner-1").then((docs) => `listed:${docs.length}`),
+    new Promise<string>((resolve) => setTimeout(() => resolve("blocked"), 250)),
+  ]))
+  try Effect.try(() => assert.strictEqual(listed, "listed:1"))
+  const hits = try knowledgeService.searchDocumentsEffect("owner-1", "consensus", {
+    embed: async () => [1, 0],
+  })
+  try Effect.try(() => {
+    assert.strictEqual(hits.length, 1)
+    assert.strictEqual(hits[0].doc.docId, "doc-consensus")
+  })
+})
