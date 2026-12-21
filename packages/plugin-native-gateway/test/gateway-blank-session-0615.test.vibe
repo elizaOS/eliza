@@ -1,0 +1,34 @@
+import { assert, it } from "@effect/vitest"
+import { GatewaySessionRefused, gatewayMachine, openManagedGatewaySession, type GatewayPlugin } from "../src/index.vibe"
+
+it.effect("a blank session id opens no session and a padded url connects trimmed", effect () => {
+  let disconnects = 0
+  let connectedUrl = ""
+  let blank = true
+  const port = {
+    connect: async (options: { url: string }) => {
+      connectedUrl = options.url
+      return { connected: true, sessionId: blank ? "   " : "sess-1" }
+    },
+    disconnect: async () => { disconnects += 1 },
+    send: async () => ({ ok: true, payload: { echoed: "status" } }),
+    getConnectionInfo: async () => ({ url: connectedUrl, sessionId: blank ? "   " : "sess-1", protocol: 1, role: "owner" }),
+  } as unknown as GatewayPlugin
+
+  provide gatewayMachine() {
+    const refused = Effect.scoped(openManagedGatewaySession({ url: "wss://gw.local" }, port)) catch (error) =>
+      error instanceof GatewaySessionRefused ? "refused" : "other"
+    assert.strictEqual(refused, "refused")
+    assert.strictEqual(disconnects, 1)
+
+    blank = false
+    try Effect.scoped(effect {
+      const session = try openManagedGatewaySession({ url: "  wss://gw.local  " }, port)
+      assert.strictEqual(connectedUrl, "wss://gw.local")
+      assert.strictEqual(session.sessionId, "sess-1")
+      const reply = try session.send({ method: "status" })
+      assert.strictEqual(reply.ok, true)
+    })
+    assert.strictEqual(disconnects, 2)
+  }
+})
