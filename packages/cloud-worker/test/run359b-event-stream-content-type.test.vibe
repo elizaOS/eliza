@@ -6,4 +6,8 @@ it("A streamed answer reads however its content type is padded", () => {
   assert.isTrue(isEventStream("Text/Event-Stream"))
   assert.isFalse(isEventStream("text/event-streamx"))
   assert.isFalse(isEventStream("application/json"))
+  assert.isFalse(isEventStream("text/event-stream-foo"))
+  assert.isTrue(isEventStream("text/event-stream ; charset=utf-8"))
+  assert.isTrue(isEventStream("text/event-stream;"))
+  assert.isTrue(isEventStream("\ttext/event-stream\t"))
 })
