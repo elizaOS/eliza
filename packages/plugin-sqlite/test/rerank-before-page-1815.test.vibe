@@ -1,0 +1,48 @@
+// spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime"; spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import type { UUID } from "@elizaos/core"
+import { openSqliteAdapter } from "../src/index.vibe"
+
+const AGENT_A = "00000000-0000-0000-0000-000000000001" as UUID
+const WORLD_1 = "00000000-0000-0000-0000-000000000010" as UUID
+const ROOM_1 = "00000000-0000-0000-0000-000000000020" as UUID
+const ENTITY_1 = "00000000-0000-0000-0000-000000000030" as UUID
+const ENTITY_2 = "00000000-0000-0000-0000-000000000031" as UUID
+const MEM_1 = "00000000-0000-0000-0000-000000000050" as UUID
+const MEM_2 = "00000000-0000-0000-0000-000000000051" as UUID
+
+effect function tempDbPath(fileName: string) {
+  const fs = try FileSystem.FileSystem
+  const path = try Path.Path
+  const folder = try fs.makeTempDirectoryScoped()
+  return path.join(folder, fileName)
+}
+
+it.effect(`searchMemories reranks by query before paging (spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("rerank.sqlite")
+      const adapter = try openSqliteAdapter({ path: databasePath, agentId: AGENT_A })
+      try ensuring(effect {
+        try tryPromise(async () => {
+          await adapter.ensureEmbeddingDimension(3)
+          const seededMemories = [
+            { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "alpha vector" }, embedding: [1, 0, 0], createdAt: 10 },
+            { id: MEM_2, agentId: AGENT_A, entityId: ENTITY_2, roomId: ROOM_1, worldId: WORLD_1, content: { text: "beta vector" }, embedding: [0, 1, 0], createdAt: 20 },
+          ]
+          await adapter.createMemories(seededMemories.map((memory) => ({ tableName: "messages", memory })))
+
+          const byVector = await adapter.searchMemories({ tableName: "messages", embedding: [0.95, 0.05, 0], match_threshold: 0, count: 1 })
+          assert.deepStrictEqual(byVector.map((memory) => memory.id), [MEM_1])
+
+          const byQuery = await adapter.searchMemories({ tableName: "messages", embedding: [0.95, 0.05, 0], match_threshold: 0, count: 1, query: "beta" })
+          assert.deepStrictEqual(byQuery.map((memory) => memory.id), [MEM_2])
+
+          const secondPage = await adapter.searchMemories({ tableName: "messages", embedding: [0.95, 0.05, 0], match_threshold: 0, count: 1, offset: 1, query: "beta" })
+          assert.deepStrictEqual(secondPage.map((memory) => memory.id), [MEM_1])
+        })
+      }, orDie(tryPromise(() => adapter.close())))
+    })
+  }
+})
