@@ -1,0 +1,19 @@
+// spec/discord/index.md, "Account DM and guild rules decide admission before an agent turn"
+import { assert, it } from "@effect/vitest"
+import { normalizeDiscordAllowList, resolveDiscordGuildEntry, resolveDiscordUserAllowed } from "../src/index.vibe"
+
+it.effect("admits by the Discord rules as configured, not by blank entries or an empty slug", () => effect {
+  try Effect.try(() => {
+    assert.isNull(normalizeDiscordAllowList(["", "  "]))
+    assert.isTrue(resolveDiscordUserAllowed({ allowList: ["", "  "], userId: "123456789012345678" }))
+    assert.isFalse(resolveDiscordUserAllowed({ allowList: ["999999999999999999"], userId: "123456789012345678" }))
+    assert.isNull(resolveDiscordGuildEntry(
+      { other: { slug: "!!!", requireMention: false } },
+      { id: "222222222222222222", name: "\u{1F3AE}\u{1F3AE}" },
+    ))
+    assert.deepStrictEqual(
+      resolveDiscordGuildEntry({ other: { slug: "my-guild", requireMention: false } }, { id: "222222222222222222", name: "My Guild" }),
+      { slug: "my-guild", requireMention: false },
+    )
+  })
+})
