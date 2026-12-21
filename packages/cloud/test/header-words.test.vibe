@@ -1,0 +1,68 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { assert, describe, it } from "@effect/vitest"
+import { readCloudError } from "../src/client/errors.vibe"
+import { readCacheDirectives, readDeltaSeconds, readRetryAfterMillis } from "../src/client/header-words.vibe"
+import { cacheDirectivesOf, deltaSecondsOf } from "../src/client/maps.vibe"
+
+const none = { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false }
+
+describe("cloud header words", () => {
+  it("reads shipped cache and retry spellings with ASCII padding", () => {
+    assert.strictEqual(readDeltaSeconds("300"), 300)
+    assert.strictEqual(readDeltaSeconds("\"120\""), 120)
+    assert.strictEqual(readDeltaSeconds(" \t60\t "), 60)
+    assert.strictEqual(deltaSecondsOf("300"), 300)
+    assert.deepStrictEqual(readCacheDirectives("public, max-age=3600, stale-while-revalidate=60, must-revalidate"), { maxAge: 3600, staleWhileRevalidate: 60, mustRevalidate: true })
+    assert.deepStrictEqual(cacheDirectivesOf(" MAX-AGE = \"60\" , Must-Revalidate"), { maxAge: 60, staleWhileRevalidate: 0, mustRevalidate: true })
+    assert.deepStrictEqual(readCacheDirectives("no-store, max-age=3600"), none)
+    assert.deepStrictEqual(readCacheDirectives("private=\"x, max-age=60, y\""), none)
+    const now = Date.UTC(2026, 2, 1)
+    assert.strictEqual(readRetryAfterMillis("120", now), now + 120_000)
+    assert.strictEqual(readRetryAfterMillis(" \t120\t ", now), now + 120_000)
+    assert.strictEqual(readRetryAfterMillis("Fri Nov  6 08:49:37 2026", now), Date.UTC(2026, 10, 6, 8, 49, 37))
+    assert.strictEqual(readRetryAfterMillis("Saturday, 29-Feb-76 23:59:59 GMT", now), Date.UTC(2076, 1, 29, 23, 59, 59))
+  })
+
+  it("refuses respelled header words instead of cleaning them", () => {
+    for (const value of ["\u00a060", "60\u00a0", "\ufeff60", "\u200360", "\"60", "60\"", "\"\"60\"\"", "+60", "6.0", "\uff16\uff10", "60\u200b", ""]) {
+      assert.strictEqual(readDeltaSeconds(value), 0, value)
+    }
+    assert.strictEqual(readDeltaSeconds(60), 0)
+    assert.strictEqual(readDeltaSeconds(null), 0)
+    assert.strictEqual(readDeltaSeconds(undefined), 0)
+    for (const header of [
+      "\u00a0max-age=60",
+      "max-age=\ufeff60",
+      "max-age=60=evil",
+      "max-age=\"60=evil\"",
+      "max-age=\"60",
+      "ｍａｘ-age=60",
+      "max-age\u200b=60",
+      "max-age=60, max-age=30",
+      "private=\"x, max-age=60",
+    ]) {
+      assert.deepStrictEqual(readCacheDirectives(header), none, header)
+    }
+    assert.deepStrictEqual(readCacheDirectives(60), none)
+    assert.deepStrictEqual(readCacheDirectives(null), none)
+    const now = Date.UTC(2026, 2, 1)
+    for (const header of ["\u00a0120", "120\ufeff", "\u2003120", "\uff11\uff12\uff10", "+120", "1.5", "\u00a0Fri Nov  6 08:49:37 2026", "Fri Nov  6 08:49:37 2026\u00a0"]) {
+      assert.strictEqual(readRetryAfterMillis(header, now), 0, header)
+    }
+    assert.strictEqual(readRetryAfterMillis(120, now), 0)
+    assert.strictEqual(readRetryAfterMillis(null, now), 0)
+  })
+
+  it.effect("wires the reader into cloud refusal retry advice", effect () => {
+    const now = Date.UTC(2026, 2, 1)
+    const response = (header: string) => ({
+      status: 429,
+      headers: { get: (name: string) => name === "retry-after" ? header : null },
+      text: () => Promise.resolve(JSON.stringify({ error: "rate_limited" })),
+    })
+    const accepted = try Effect.promise(() => readCloudError(response("120"), now))
+    const respelled = try Effect.promise(() => readCloudError(response("\u00a0120"), now))
+    assert.deepStrictEqual(accepted.failure, { tag: "CloudRateLimited", retryAt: now + 120_000 })
+    assert.deepStrictEqual(respelled.failure, { tag: "CloudRateLimited", retryAt: 0 })
+  })
+})

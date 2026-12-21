@@ -7,6 +7,7 @@ import {
 import { answerOf, bytesOf, type CallOptions } from "./answer.vibe"
 import type { CloudTransport } from "./client.vibe"
 import type { CloudError } from "./errors.vibe"
+import { readCacheDirectives, readDeltaSeconds } from "./header-words.vibe"
 import { idempotencyKey, routesByName, type DeviceRoute } from "./routes.vibe"
 
 module browser {
@@ -33,24 +34,12 @@ export interface CacheDirectives {
   readonly mustRevalidate: boolean
 }
 
-const deltaSecondsCap = 2 ** 31
-
 export function deltaSecondsOf(value: string | null | undefined): number {
-  const match = /^"?(\d+)"?$/.exec(value?.trim() ?? "")
-  return match === null ? 0 : Math.min(Number(match[1]), deltaSecondsCap)
+  return readDeltaSeconds(value)
 }
 
 export function cacheDirectivesOf(header: string | null | undefined): CacheDirectives {
-  const directives = (header ?? "").split(",").map((part) => {
-    const [name, value] = part.split("=", 2)
-    return { name: name.trim().toLowerCase(), value }
-  })
-  const seconds = (name: string) => {
-    const given = directives.filter((directive) => directive.name === name)
-    return given.length === 1 ? deltaSecondsOf(given[0].value) : 0
-  }
-  if (directives.some(({ name }) => name === "no-store" || name === "no-cache")) return { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false }
-  return { maxAge: seconds("max-age"), staleWhileRevalidate: seconds("stale-while-revalidate"), mustRevalidate: directives.some(({ name }) => name === "must-revalidate") }
+  return readCacheDirectives(header)
 }
 
 function isMapsRefusal(code: RefusalCode): code is Exclude<MapsRefusal, "ProviderInvalidResponse"> {

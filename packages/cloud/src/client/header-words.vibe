@@ -1,0 +1,138 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"; spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"
+import { millisPerSecond, type Millis } from "../../gen/cloud__shared__types.effect.vibe"
+
+export interface HeaderCacheDirectives {
+  readonly maxAge: number
+  readonly staleWhileRevalidate: number
+  readonly mustRevalidate: boolean
+}
+
+const deltaSecondsCap = 2 ** 31
+const tokenWord = /^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$/
+const quotedWord = /^"(?:[^"\\\r\n]|\\.)*"$/
+
+function owsEdges(text: string): string {
+  return text.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "")
+}
+
+function asciiFolded(name: string): string {
+  return name.replace(/[A-Z]/g, (letter) => letter.toLowerCase())
+}
+
+export function readDeltaSeconds(value: unknown): number {
+  if (typeof value !== "string") return 0
+  const word = owsEdges(value)
+  const match = /^(?:(\d+)|"(\d+)")$/.exec(word)
+  if (match === null) return 0
+  return Math.min(Number(match[1] ?? match[2]), deltaSecondsCap)
+}
+
+interface Directive {
+  readonly name: string
+  readonly value: string | undefined
+}
+
+function directiveParts(header: string): string[] | undefined {
+  const parts: string[] = []
+  let part = ""
+  let quoted = false
+  let escaped = false
+  for (const char of header) {
+    if (escaped) {
+      part += char
+      escaped = false
+    } else if (quoted && char === "\\") {
+      part += char
+      escaped = true
+    } else if (char === "\"") {
+      part += char
+      quoted = !quoted
+    } else if (char === "," && !quoted) {
+      parts.push(part)
+      part = ""
+    } else {
+      part += char
+    }
+  }
+  if (quoted) return undefined
+  parts.push(part)
+  return parts
+}
+
+function directiveOf(part: string): Directive | undefined {
+  const word = owsEdges(part)
+  if (word === "") return undefined
+  const match = /^([A-Za-z0-9!#$%&'*+\-.^_`|~]+)(?:[ \t]*=[ \t]*([\s\S]+))?$/.exec(word)
+  if (match === null) return undefined
+  const value = match[2] === undefined ? undefined : owsEdges(match[2])
+  if (value !== undefined && !tokenWord.test(value) && !quotedWord.test(value)) return undefined
+  return { name: asciiFolded(match[1]), value }
+}
+
+export function readCacheDirectives(header: unknown): HeaderCacheDirectives {
+  const none: HeaderCacheDirectives = { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false }
+  if (typeof header !== "string") return none
+  const parts = directiveParts(header)
+  if (parts === undefined) return none
+  const directives = parts.flatMap((part) => {
+    const directive = directiveOf(part)
+    return directive === undefined ? [] : [directive]
+  })
+  if (directives.some(({ name }) => name === "no-store" || name === "no-cache")) return none
+  const seconds = (name: string) => {
+    const given = directives.filter((directive) => directive.name === name)
+    return given.length === 1 ? readDeltaSeconds(given[0].value) : 0
+  }
+  return {
+    maxAge: seconds("max-age"),
+    staleWhileRevalidate: seconds("stale-while-revalidate"),
+    mustRevalidate: directives.some(({ name }) => name === "must-revalidate"),
+  }
+}
+
+const HTTP_MONTHS: Readonly<Record<string, number>> = Object.freeze({
+  Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11,
+})
+const HTTP_WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+const IMF_FIXDATE = /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?<day>\d{2}) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<year>\d{4}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
+const RFC850_DATE = /^(?<weekday>Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), (?<day>\d{2})-(?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(?<year>\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) GMT$/
+const ASCTIME_DATE = /^(?<weekday>Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?<month>Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (?<day> \d|\d{2}) (?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2}) (?<year>\d{4})$/
+
+function parseHttpDate(value: string, now: Millis): Millis {
+  const fields = IMF_FIXDATE.exec(value)?.groups ?? RFC850_DATE.exec(value)?.groups ?? ASCTIME_DATE.exec(value)?.groups
+  if (fields === undefined) return 0
+  const month = HTTP_MONTHS[fields.month]
+  const day = Number(fields.day)
+  const hour = Number(fields.hour)
+  const minute = Number(fields.minute)
+  const second = Number(fields.second)
+  const leapSecond = second === 60 && hour === 23 && minute === 59
+  if (day < 1 || hour > 23 || minute > 59 || (second > 59 && !leapSecond)) return 0
+  const carry = leapSecond ? millisPerSecond : 0
+  const atYear = (year: number) => Date.UTC(year, month, day, hour, minute, Math.min(second, 59))
+  let year = Number(fields.year)
+  if (fields.year.length === 2) {
+    const cutoff = new Date(now)
+    cutoff.setUTCFullYear(cutoff.getUTCFullYear() + 50)
+    year += Math.floor(cutoff.getUTCFullYear() / 100) * 100
+    if (atYear(year) + carry > cutoff.getTime()) year -= 100
+  }
+  const at = atYear(year)
+  const retryAt = at + carry
+  if (year < 1970 || !Number.isSafeInteger(retryAt) || retryAt <= 0) return 0
+  const check = new Date(at)
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month || check.getUTCDate() !== day ||
+      HTTP_WEEKDAYS[check.getUTCDay()] !== fields.weekday.slice(0, 3)) return 0
+  return leapSecond && retryAt !== Date.UTC(year, month + 1, 1) ? 0 : retryAt
+}
+
+export function readRetryAfterMillis(header: unknown, now: Millis): Millis {
+  if (typeof header !== "string") return 0
+  const value = owsEdges(header)
+  if (/^\d+$/.test(value)) {
+    const seconds = Number(value)
+    const at = now + seconds * millisPerSecond
+    return Number.isSafeInteger(seconds) && Number.isSafeInteger(at) && at > 0 ? at : 0
+  }
+  return parseHttpDate(value, now)
+}
