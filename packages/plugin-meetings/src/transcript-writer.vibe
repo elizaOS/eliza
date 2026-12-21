@@ -132,6 +132,10 @@ export async function persistMeetingAudioWav(wav: Uint8Array, stateDirOverride?:
   return stored.url
 }
 
+function foldTranscriptText(value: string): string {
+  return value.normalize("NFKC").normalize("NFD").replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, "$1").normalize("NFKC").toLowerCase()
+}
+
 export function formatBoundedTranscriptWindow(
   segments: readonly TranscriptSegment[],
   options: {
@@ -141,13 +145,12 @@ export function formatBoundedTranscriptWindow(
     readonly query?: string
   } = {},
 ): BoundedTranscriptWindowResult {
-  const query = options.query?.trim().toLowerCase() ?? ""
-  const filtered = query
-    ? segments.filter(
-        (seg) =>
-          seg.text.toLowerCase().includes(query) ||
-          (seg.speakerLabel ?? "").toLowerCase().includes(query),
-      )
+  const queryTerms = foldTranscriptText(options.query?.trim() ?? "").split(/\s+/u).filter((term) => term !== "")
+  const filtered = queryTerms.length > 0
+    ? segments.filter((seg) => {
+        const haystack = foldTranscriptText(`${seg.speakerLabel ?? ""} ${seg.text}`)
+        return queryTerms.every((term) => haystack.includes(term))
+      })
     : [...segments]
   const reqOffset = typeof options.offset === "number" && Number.isSafeInteger(options.offset) ? options.offset : 0
   const reqLimit = typeof options.limit === "number" && Number.isSafeInteger(options.limit)
@@ -421,7 +424,7 @@ export class MeetingTranscriptWriter {
     if (!documents || !this.input) return undefined
     const content = transcriptPlainText(transcript.segments)
     if (!content) return undefined
-    const slug = transcript.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "transcript"
+    const slug = foldTranscriptText(transcript.title).replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/g, "") || "transcript"
     try {
       const res = await documents.addDocument({
         worldId: this.input.worldId,
