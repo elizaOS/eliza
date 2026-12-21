@@ -1,6 +1,6 @@
 // spec/embeddings/index.md, "Vectors cover every index exactly once and share one width"
 import { assert, it } from "@effect/vitest"
-import { embeddingUsageErrorId, embeddingUsageErrorText, embeddingUsageErrorModelType } from "../src/events.vibe"
+import { embeddingUsageErrorId, embeddingUsageErrorText, embeddingUsageErrorModelType, emitModelUsageEvent } from "../src/events.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(embeddingUsageErrorText("\u200b"), undefined)
@@ -32,8 +32,8 @@ it("report no blank-rendering model type for a failed embedding usage event", ()
   assert.strictEqual(embeddingUsageErrorModelType("⠀"), "unknown")
   assert.strictEqual(embeddingUsageErrorModelType(undefined), "unknown")
   assert.strictEqual(embeddingUsageErrorModelType(null), "unknown")
-  assert.strictEqual(embeddingUsageErrorModelType("TEXT\u200BEMBEDDING"), "TEXTEMBEDDING")
-  assert.strictEqual(embeddingUsageErrorModelType("TEXT\u2800EMBEDDING"), "TEXTEMBEDDING")
+  assert.strictEqual(embeddingUsageErrorModelType("TEXT\u200BEMBEDDING"), "unknown")
+  assert.strictEqual(embeddingUsageErrorModelType("TEXT\u2800EMBEDDING"), "unknown")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
@@ -48,4 +48,23 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(embeddingUsageErrorText("Buy milk \uFE0F\u0301"), "Buy milk")
   assert.strictEqual(embeddingUsageErrorText("\u180B"), undefined)
   assert.strictEqual(embeddingUsageErrorText("\u034F"), undefined)
+})
+
+it("a failed usage event reports unknown for a contaminated model type and preserves the error", async () => {
+  const reported: Array<{ source: string; error: unknown; modelType: unknown }> = []
+  const failure = new Error("emit failed")
+  const runtime = {
+    emitEvent: async () => { throw failure },
+    reportError: (source: string, error: unknown, meta: { modelType: unknown }) => {
+      reported.push({ source, error, modelType: meta.modelType })
+    },
+  }
+  emitModelUsageEvent(runtime as never, "TEXT\u200BEMBEDDING" as never, "prompt", {})
+  emitModelUsageEvent(runtime as never, "TEXT_EMBEDDING" as never, "prompt", {})
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.strictEqual(reported.length, 2)
+  assert.strictEqual(reported[0]?.source, "EmbeddingsModelUsage.emitEvent")
+  assert.strictEqual(reported[0]?.error, failure)
+  assert.strictEqual(reported[0]?.modelType, "unknown")
+  assert.strictEqual(reported[1]?.modelType, "TEXT_EMBEDDING")
 })
