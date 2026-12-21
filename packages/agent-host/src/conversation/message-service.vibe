@@ -849,7 +849,7 @@ async function loadTurnHistory(runtime: AgentRuntime, message: Memory, group: bo
   if (cachedHistory === undefined || (recent.length >= historyReadCount && cachedHistory.totalCount === undefined && totalMessages !== undefined)) {
     historyCache?.put(message.roomId, historyReadCount, recent, totalMessages)
   }
-  const earlier = recent.length < historyReadCount ? 0 : Math.max(0, (totalMessages ?? recent.length) - recent.length)
+  const earlier = recent.length < historyReadCount ? 0 : boundedEarlierMessages(totalMessages, recent.length)
   return { recent, memoryById, records, sources, phoneAnswers, earlier }
 }
 
@@ -1109,4 +1109,8 @@ async function respond(
         runtime.endRun()
       }
     }))), { signal: options?.abortSignal, lease: options?.roomHandlerLease })
+}
+
+export function boundedEarlierMessages(totalMessages: number | undefined, recentLength: number): number {
+  return totalMessages !== undefined && Number.isFinite(totalMessages) ? Math.max(0, totalMessages - recentLength) : 0
 }

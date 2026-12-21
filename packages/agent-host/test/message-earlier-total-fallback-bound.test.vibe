@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedEarlierMessages } from "../src/conversation/message-service.vibe"
+
+it("NaN message total falls back to zero earlier", () => {
+  assert.strictEqual(boundedEarlierMessages(Number.NaN, 20), 0)
+  assert.strictEqual(boundedEarlierMessages(Number.POSITIVE_INFINITY, 20), 0)
+  assert.strictEqual(boundedEarlierMessages(undefined, 20), 0)
+  assert.strictEqual(boundedEarlierMessages(50, 20), 30)
+  assert.strictEqual(boundedEarlierMessages(10, 20), 0)
+})
