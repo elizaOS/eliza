@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRateLimitMaximum, boundedRateLimitSeconds } from "../src/identity-store.vibe"
+
+it("NaN rate limit fails closed", () => {
+  assert.strictEqual(boundedRateLimitMaximum(Number.NaN), 1)
+  assert.strictEqual(boundedRateLimitMaximum(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedRateLimitMaximum(10), 10)
+  assert.strictEqual(boundedRateLimitSeconds(Number.NaN), 60)
+  assert.strictEqual(boundedRateLimitSeconds(600), 600)
+})

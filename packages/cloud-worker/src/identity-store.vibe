@@ -45,6 +45,14 @@ interface AuthLimit {
   readonly seconds: number
 }
 
+export function boundedRateLimitMaximum(maximum: number): number {
+  return Number.isFinite(maximum) ? maximum : 1
+}
+
+export function boundedRateLimitSeconds(seconds: number): number {
+  return Number.isFinite(seconds) ? seconds : 60
+}
+
 effect function countAuthLimit(tx: Tx, limit: AuthLimit, now?: number) {
   const hash = try digestCredential(limit.subject)
   const rows = try tx.query(`
@@ -55,7 +63,7 @@ effect function countAuthLimit(tx: Tx, limit: AuthLimit, now?: number) {
         expires_at = CASE WHEN cloud_auth_limits.expires_at <= COALESCE(to_timestamp($5::double precision / 1000), now()) THEN EXCLUDED.expires_at ELSE cloud_auth_limits.expires_at END
     WHERE cloud_auth_limits.expires_at <= COALESCE(to_timestamp($5::double precision / 1000), now()) OR cloud_auth_limits.hits < $4
     RETURNING hits
-  `, [limit.scope, hash, limit.seconds, limit.maximum, now ?? null])
+  `, [limit.scope, hash, boundedRateLimitSeconds(limit.seconds), boundedRateLimitMaximum(limit.maximum), now ?? null])
   return { admitted: rows.length > 0, hash }
 }
 
