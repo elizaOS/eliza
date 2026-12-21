@@ -1,5 +1,5 @@
 // spec/core/execution.md, "Story: Settle an action before publishing its callback"
-import { parseLanguageValue } from "../i18n/language.vibe"
+import { isNoLanguageValue, parseLanguageValue } from "../i18n/language.vibe"
 export type SupportedLocale = "en" | "es" | "fr" | "ja" | "zh-Hans"
 
 const ZH_HANS_RANGE = /[一-鿿]/
@@ -132,6 +132,7 @@ function canonicalLocale(value: string | null | undefined): string | undefined {
   if (!trimmed) return undefined
   const reading = parseLanguageValue(trimmed)
   if (!reading) {
+    if (isNoLanguageValue(trimmed)) return undefined
     // A value that renders as nothing names no locale; any other
     // unread value is kept as given, as before.
     return /[\p{L}\p{N}]/u.test(trimmed) ? trimmed : undefined
