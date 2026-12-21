@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { boundedTokenEstimateChars } from "../src/runtime/model-input-budget.vibe"
+import { boundedTokenEstimateChars, estimateTokensFromChars } from "../src/runtime/model-input-budget.vibe"
 
 it("NaN character count falls back to zero", () => {
   assert.strictEqual(boundedTokenEstimateChars(Number.NaN), 0)
@@ -7,4 +7,8 @@ it("NaN character count falls back to zero", () => {
   assert.strictEqual(boundedTokenEstimateChars(undefined), 0)
   assert.strictEqual(boundedTokenEstimateChars(35), 35)
   assert.strictEqual(boundedTokenEstimateChars(0), 0)
+  assert.strictEqual(boundedTokenEstimateChars(-35), 0)
+  assert.strictEqual(estimateTokensFromChars(-35), 0)
+  assert.strictEqual(estimateTokensFromChars(Number.NaN), 0)
+  assert.strictEqual(estimateTokensFromChars(35), 10)
 })

@@ -149,5 +149,5 @@ export function withModelInputBudgetProviderOptions<
 }
 
 export function boundedTokenEstimateChars(chars: number | undefined): number {
-  return typeof chars === "number" && Number.isFinite(chars) ? chars : 0
+  return typeof chars === "number" && Number.isFinite(chars) ? Math.max(0, chars) : 0
 }
