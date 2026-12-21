@@ -383,7 +383,9 @@ function keptDestination(params: Params, place: Place, given: boolean, words: st
 
 function settledRoute(choice: PlaceChoice): Params | undefined {
   if (choice.options.length === 0) return choice.params
-  return choice.field === "destinationPlaceId" ? pickDefined(choice.params, ["origin", "originPlaceId", "travelMode"]) : undefined
+  return choice.field === "destinationPlaceId"
+    ? pickDefined(choice.params, ["origin", "originPlaceId", "travelMode"])
+    : pickDefined(choice.params, ["destination", routeKeys.id, routeKeys.saved, routeKeys.latitude, routeKeys.longitude, "travelMode"])
 }
 
 function continuedRoute(kept: Params, asked: Params): Params {
