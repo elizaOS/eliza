@@ -2,6 +2,8 @@
 module node {
   import { connect } from "node:net"
 
+  const maxAnswerFrameBytes = 24 * 1024 * 1024
+
   export interface Answer {
     readonly status: number
     readonly headers: Record<string, string>
@@ -12,24 +14,44 @@ module node {
     return new Promise((done, fail) => {
       const connection = connect(socket)
       let pending = ""
+      let pendingBytes = 0
+      let settled = false
+      const finish = (answer: Answer) => {
+        if (!settled) {
+          settled = true
+          done(answer)
+        }
+      }
       connection.setEncoding("utf8")
       connection.once("connect", () => connection.write(`${JSON.stringify(line)}\n`))
       connection.on("data", (data: string) => {
+        if (settled) return
         pending += data
+        pendingBytes += Buffer.byteLength(data)
         const end = pending.indexOf("\n")
-        if (end < 0) return
+        if (end < 0) {
+          if (pendingBytes > maxAnswerFrameBytes) {
+            connection.destroy()
+            finish({ status: 502, headers: {}, body: "" })
+          }
+          return
+        }
+        if (Buffer.byteLength(pending.slice(0, end)) > maxAnswerFrameBytes) {
+          connection.destroy()
+          return finish({ status: 502, headers: {}, body: "" })
+        }
         connection.end()
         let frame: { ok?: unknown; result?: { status?: unknown; headers?: Record<string, unknown>; body?: unknown; bodyBase64?: unknown } }
         try {
           frame = JSON.parse(pending.slice(0, end))
         } catch {
-          return done({ status: 502, headers: {}, body: "" })
+          return finish({ status: 502, headers: {}, body: "" })
         }
         const result = frame.ok === true ? frame.result : undefined
-        if (result === undefined) return done({ status: 502, headers: {}, body: "" })
+        if (result === undefined) return finish({ status: 502, headers: {}, body: "" })
         const body = typeof result.bodyBase64 === "string" ? Buffer.from(result.bodyBase64, "base64").toString("utf8") : typeof result.body === "string" ? result.body : ""
         const headers = Object.fromEntries(Object.entries(result.headers ?? {}).filter(([name]) => name.toLowerCase() === "content-type").map(([name, value]) => [name, String(value)]))
-        done({ status: Number(result.status), headers, body })
+        finish({ status: Number(result.status), headers, body })
       })
       connection.once("error", fail)
     })
