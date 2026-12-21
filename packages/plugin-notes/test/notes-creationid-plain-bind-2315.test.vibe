@@ -1,0 +1,16 @@
+// spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"
+import { assert, it } from "@effect/vitest"
+import { createIn, emptyNotesDocument } from "../src/collection.vibe"
+
+it.effect("Bind a creationId first answered by an identical plain note", effect () => {
+  const at = { ms: 1_700_000_000_000, iso: "2023-11-14T22:13:20.000Z" }
+  const first = try createIn(emptyNotesDocument, { content: "Groceries\n- milk" }, "note-1", at)
+  assert.ok(first.next)
+  const replayed = try createIn(first.next, { content: "Groceries\n- milk", creationId: "step-x" }, "note-2", at)
+  assert.strictEqual(replayed.value.replayed, true)
+  assert.strictEqual(replayed.value.note.id, "note-1")
+  assert.ok(replayed.next)
+  const reused = try createIn(replayed.next, { content: "Other\n- eggs", creationId: "step-x" }, "note-3", at)
+  assert.strictEqual(reused.value.replayed, true)
+  assert.strictEqual(reused.value.note.id, "note-1")
+})
