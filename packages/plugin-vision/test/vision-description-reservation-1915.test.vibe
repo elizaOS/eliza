@@ -1,0 +1,53 @@
+// spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, ModelType } from "@elizaos/core"
+import { VisionRefused, VisionService } from "../src/index.vibe"
+
+const SAMPLE_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+describe("scene description concurrency", () => {
+  it("reserves the only description slot before capture finishes", async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "both", VISION_CAMERA_INPUT: "0" },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => ({ title: "Desk", description: "A tidy workbench." }),
+      "vision-concurrency-test",
+    )
+    let captureCalls = 0
+    let releaseCapture: (() => void) | undefined
+    const service = await VisionService.start(runtime, {
+      screenAvailable: true,
+      concurrencyLimit: 1,
+      captureProvider: async () => {
+        captureCalls += 1
+        if (captureCalls === 1) {
+          await new Promise<void>((resolve) => {
+            releaseCapture = resolve
+          })
+        }
+        return { dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }
+      },
+    })
+
+    const first = service.observe("CameraSource", "DescribeScene", false)
+    for (let attempt = 0; attempt < 100 && captureCalls === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    assert.strictEqual(captureCalls, 1)
+
+    const secondError = await service.observe("CameraSource", "DescribeScene", false).catch((error: unknown) => error)
+    assert.ok(secondError instanceof VisionRefused)
+    assert.ok(secondError.reason.includes("concurrency limits"))
+    assert.strictEqual(captureCalls, 1)
+
+    releaseCapture?.()
+    assert.strictEqual((await first).text, "A tidy workbench.")
+    assert.strictEqual((await service.observe("CameraSource", "DescribeScene", false)).text, "A tidy workbench.")
+    assert.strictEqual(captureCalls, 2)
+  })
+})
