@@ -3315,7 +3315,11 @@ public enum OnDeviceIntelligence {
     /// plural), so "barcode" is not a bar, "workshop" is not a shop, and
     /// symbolic/multi-word keywords do not match inside longer words
     /// ("amazon.commercial" is not amazon.com, "recheck-in" is not check-in).
-    private static func containsClassifyKeyword(_ text: String, _ keyword: String) -> Bool {
+    private static func containsClassifyKeyword(_ text: String, _ rawKeyword: String) -> Bool {
+        // Trailing-space keywords ("gate ") are word keywords: trimming lets
+        // "Gate A12" match on the word boundary instead of requiring a
+        // non-letter after the space.
+        let keyword = rawKeyword.trimmingCharacters(in: .whitespaces)
         let escaped = NSRegularExpression.escapedPattern(for: keyword)
         let pattern: String
         if keyword.allSatisfy({ $0.isLetter }) {
