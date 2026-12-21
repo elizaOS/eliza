@@ -1,0 +1,22 @@
+import { assert, describe, it } from "@effect/vitest"
+import { singleInputCloudEmbedding } from "../src/models.vibe"
+
+describe("Cloud embedding for one input", () => {
+  it("returns the one vector that names the requested input", () => {
+    assert.deepStrictEqual(singleInputCloudEmbedding([{ index: 0, embedding: [0.1, 0.2] }]), [0.1, 0.2])
+    assert.deepStrictEqual(singleInputCloudEmbedding([{ embedding: [0.1, 0.2] }]), [0.1, 0.2])
+  })
+
+  it("refuses a vector naming another input or extra vectors beside it", () => {
+    assert.strictEqual(singleInputCloudEmbedding([{ index: 1, embedding: [0.1, 0.2] }]), undefined)
+    assert.strictEqual(
+      singleInputCloudEmbedding([
+        { index: 0, embedding: [0.1, 0.2] },
+        { index: 1, embedding: [0.3, 0.4] },
+      ]),
+      undefined,
+    )
+    assert.strictEqual(singleInputCloudEmbedding([]), undefined)
+    assert.strictEqual(singleInputCloudEmbedding([{ index: 0, embedding: [] }]), undefined)
+  })
+})
