@@ -238,9 +238,13 @@ effect function openAndDispatch(tx: Tx, context: RouteContext, entered: Entered,
 effect function settleAndRecord(holdKey: string, settlement: Settlement, status: string, answer: KeptAnswer | undefined, now: number, lockOrganization: boolean) {
   const store = try Store
   try store.transaction(effect (tx: Tx) => {
+    // Idempotent per ticket: settleIn returns the already-settled hold
+    // unchanged, and the status guard below keeps a second settle (the
+    // onInterrupt lost-reply path racing a committed real settle) from
+    // overwriting an answered/refused row as lost with a null result.
     try settleIn(tx, holdKey, settlement, now, lockOrganization)
     try tx.query(
-      "UPDATE maps_requests SET status = $2, result = $3::jsonb, kept_at = $4 WHERE hold_key = $1",
+      "UPDATE maps_requests SET status = $2, result = $3::jsonb, kept_at = $4 WHERE hold_key = $1 AND status = 'running'",
       [holdKey, status, answer === undefined ? null : JSON.stringify(answer), answer === undefined ? null : now]
     )
   })
