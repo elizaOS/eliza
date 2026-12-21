@@ -153,8 +153,8 @@ export function parseListUnsubscribeTargets(value: string | null): { readonly ht
   for (const entry of entries) {
     const parsed = URL.parse(entry)
     const usableHttp = parsed !== null && parsed.hostname !== "" && parsed.username === "" && parsed.password === ""
-    if (httpsUrl === null && usableHttp && parsed.protocol === "https:") httpsUrl = entry
-    else if (httpUrl === null && usableHttp && parsed.protocol === "http:") httpUrl = entry
+    if (httpsUrl === null && usableHttp && parsed.protocol === "https:") httpsUrl = parsed.href
+    else if (httpUrl === null && usableHttp && parsed.protocol === "http:") httpUrl = parsed.href
     else if (mailto === null && /^mailto:/i.test(entry) && parseMailtoUnsubscribe(entry) !== null) mailto = entry
   }
   return { httpUrl: httpsUrl ?? httpUrl, mailto }
