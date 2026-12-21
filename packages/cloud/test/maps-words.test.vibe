@@ -1,0 +1,22 @@
+// spec/cloud/services/maps.md, "Story: Answer a maps request once and pay for it once"
+import { assert, describe, it } from "@effect/vitest"
+import { labelWordPattern, readLabelWord } from "../src/services/maps-words.ts"
+
+describe("maps words", () => {
+  it("reads shipped queries, names, addresses and attributions exactly, spaces and line breaks kept", () => {
+    for (const value of ["coffee near Central Park", "Café Münchner Freiheit", "© OpenStreetMap contributors", "Turn left onto 5th Ave\nthen continue", "Mon–Fri 09:00–17:00", "place:ChIJ_123-abc", "می‌خواهم", "family 👩‍💻 café"]) {
+      assert.strictEqual(readLabelWord(value), value)
+      assert.isTrue(labelWordPattern.test(value), value)
+    }
+  })
+
+  it("refuses labels that render as nothing or carry invisible or control characters", () => {
+    for (const value of ["\u200b", "\ufeff", "\u200d", " ", "\u00a0", "\t\n", "Café\u200b Central", "a\ufeffb", "Café \u202eCentral", "a\u0085b", "a\u0001b", "a\u007fb", ""]) {
+      assert.strictEqual(readLabelWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(labelWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readLabelWord(42), undefined)
+    assert.strictEqual(readLabelWord(null), undefined)
+    assert.strictEqual(readLabelWord(undefined), undefined)
+  })
+})
