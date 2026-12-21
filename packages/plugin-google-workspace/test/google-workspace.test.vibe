@@ -358,3 +358,20 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       })
   }))
 })
+
+it.live('builds the authorize URL from the connect options as called, not later caller edits (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation")', () => withLoopbackWorkspace(({ svc }) => effect {
+  const scopes = ["GmailRead"] as unknown as Array<"GmailRead" | "DriveWrite">
+  const options = { redirectUri: "http://127.0.0.1/callback", scopes }
+  const started = try tryPromise(async () => {
+    const pending = svc.beginConnect(OWNER_ID, "work", options)
+    scopes.push("DriveWrite")
+    options.redirectUri = "http://evil.example/callback"
+    return pending
+  })
+  try Effect.try(() => {
+    assert.include(started.authorizeUrl, "redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback")
+    assert.include(started.authorizeUrl, "gmail.readonly")
+    assert.notInclude(started.authorizeUrl, "drive.file")
+    assert.notInclude(started.authorizeUrl, "evil.example")
+  })
+}))
