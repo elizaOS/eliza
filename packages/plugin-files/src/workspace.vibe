@@ -1,7 +1,8 @@
 // spec/files/workspace.md, "Story: Keep the agent's working files inside its workspace"; spec/files/workspace.md, "A workspace path is relative, has no parent segment or NUL, and names the root only where a folder is asked for"; spec/files/workspace.md, "A call touches a file only when its real location is inside the workspace, and a write never follows a link"
 module node {
   import { constants } from "node:fs"
-  import { lstat, mkdir, open, readdir, readFile, realpath, stat } from "node:fs/promises"
+  import { randomUUID } from "node:crypto"
+  import { access, chmod, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises"
   import * as path from "node:path"
   import type { Resolved } from "../gen/files__workspace.ts"
 
@@ -45,15 +46,32 @@ module node {
   }
 
   export async function writeTarget(target: string, content: string, encoding: "utf8" | "base64"): Promise<void> {
-    const flags = constants.O_WRONLY | constants.O_NOFOLLOW
-    const handle = await open(target, flags).catch((error: unknown) => code(error) === "ENOENT"
-      ? open(target, flags | constants.O_CREAT | constants.O_EXCL).catch((raced: unknown) => code(raced) === "EEXIST" ? open(target, flags) : Promise.reject(raced))
-      : Promise.reject(error))
+    const existing = await lstat(target).catch((error: unknown) => code(error) === "ENOENT" ? undefined : Promise.reject(error))
+    if (existing !== undefined && existing.isFile() && existing.nlink > 1) {
+      const handle = await open(target, constants.O_WRONLY | constants.O_NOFOLLOW)
+      try {
+        await handle.truncate(0)
+        await handle.writeFile(content, encoding)
+      } finally {
+        await handle.close()
+      }
+      return
+    }
+    if (existing !== undefined && existing.isFile()) await access(target, constants.W_OK)
+    const temporary = path.join(path.dirname(target), `.${path.basename(target)}.tmp-${randomUUID()}`)
     try {
-      await handle.truncate(0)
-      await handle.writeFile(content, encoding)
-    } finally {
-      await handle.close()
+      const handle = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW)
+      try {
+        await handle.writeFile(content, encoding)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+      if (existing !== undefined && existing.isFile()) await chmod(temporary, existing.mode & 0o7777)
+      await rename(temporary, target)
+    } catch (error) {
+      await rm(temporary, { force: true }).catch(() => undefined)
+      throw error
     }
   }
 
