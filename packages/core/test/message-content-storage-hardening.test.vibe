@@ -1,0 +1,126 @@
+import { assert, it } from "@effect/vitest"
+import {
+  bindIncomingMessagePersistenceOrThrow,
+  deepEqual,
+  persistIncomingMessageMemoryPromise,
+  replaceStoredMessageContentPromise,
+} from "../src/runtime/message-content-storage.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { Content, UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+it("deepEqual distinguishes different ArrayBuffers and boxed Number/Boolean primitives", () => {
+  const bufA = new Uint8Array([1, 2, 3]).buffer
+  const bufB = new Uint8Array([1, 2, 4]).buffer
+  const bufC = new Uint8Array([1, 2]).buffer
+  assert.strictEqual(deepEqual(bufA, bufB), false)
+  assert.strictEqual(deepEqual(bufA, bufC), false)
+  assert.strictEqual(deepEqual(bufA, new Uint8Array([1, 2, 3]).buffer), true)
+
+  assert.strictEqual(deepEqual(new Number(1), new Number(2)), false)
+  assert.strictEqual(deepEqual(new Number(Number.NaN), new Number(Number.NaN)), true)
+  assert.strictEqual(deepEqual(new Boolean(true), new Boolean(false)), false)
+  assert.strictEqual(deepEqual(new Boolean(true), new Boolean(true)), true)
+})
+
+it.effect("bindIncomingMessagePersistence rejects blank/missing id, agentId, roomId, entityId, or null persisted", () =>
+  effect {
+    const blankAgentMsg = {
+      id: "00000000-0000-4000-8000-000000000001" as UUID,
+      agentId: "" as UUID,
+      roomId: "00000000-0000-4000-8000-000000000002" as UUID,
+      entityId: "00000000-0000-4000-8000-000000000003" as UUID,
+      content: { text: "hi" },
+    } as Memory
+    const blankIdMsg = {
+      id: "   " as UUID,
+      agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+      roomId: "00000000-0000-4000-8000-000000000002" as UUID,
+      entityId: "00000000-0000-4000-8000-000000000003" as UUID,
+      content: { text: "hi" },
+    } as Memory
+    const validMsg = {
+      id: "00000000-0000-4000-8000-000000000001" as UUID,
+      agentId: "00000000-0000-4000-8000-000000000002" as UUID,
+      roomId: "00000000-0000-4000-8000-000000000003" as UUID,
+      entityId: "00000000-0000-4000-8000-000000000004" as UUID,
+      content: { text: "hi" },
+    } as Memory
+
+    const e1 = try Effect.exit(Effect.try(() => bindIncomingMessagePersistenceOrThrow(blankAgentMsg, { ...blankAgentMsg })))
+    const e2 = try Effect.exit(Effect.try(() => bindIncomingMessagePersistenceOrThrow(blankIdMsg, { ...blankIdMsg })))
+    const e3 = try Effect.exit(
+      Effect.try(() => bindIncomingMessagePersistenceOrThrow(validMsg, null as unknown as Memory)),
+    )
+    assert.strictEqual(Exit.isFailure(e1), true)
+    assert.strictEqual(Exit.isFailure(e2), true)
+    assert.strictEqual(Exit.isFailure(e3), true)
+  },
+)
+
+it.effect("persistIncomingMessageMemory rejects blank message id, non-object content, and handles non-array getMemoriesByIds", () =>
+  effect {
+    let created = 0
+    const runtime = {
+      agentId: "00000000-0000-4000-8000-000000000010" as UUID,
+      redactSecrets: (t: string) => t,
+      getMemoriesByIds: async () => null as unknown as Memory[],
+      createMemory: async () => {
+        created += 1
+        return "00000000-0000-4000-8000-000000000099" as UUID
+      },
+    } as unknown as IAgentRuntime
+
+    const blankIdExit = try Effect.exit(
+      Effect.tryPromise(() =>
+        persistIncomingMessageMemoryPromise(runtime, {
+          id: "   " as UUID,
+          roomId: "00000000-0000-4000-8000-000000000011" as UUID,
+          entityId: "00000000-0000-4000-8000-000000000012" as UUID,
+          content: { text: "hello" },
+        } as Memory),
+      ),
+    )
+    assert.strictEqual(Exit.isFailure(blankIdExit), true)
+
+    const validId = "00000000-0000-4000-8000-000000000015" as UUID
+    const okId = try Effect.tryPromise(() =>
+      persistIncomingMessageMemoryPromise(runtime, {
+        id: validId,
+        roomId: "00000000-0000-4000-8000-000000000011" as UUID,
+        entityId: "00000000-0000-4000-8000-000000000012" as UUID,
+        content: { text: "hello" },
+      } as Memory),
+    )
+    assert.strictEqual(created, 1)
+    assert.strictEqual(okId, "00000000-0000-4000-8000-000000000099")
+  },
+)
+
+it.effect("replaceStoredMessageContent rejects blank messageId and non-object content", () =>
+  effect {
+    let updated = 0
+    const runtime = {
+      updateMemory: async () => {
+        updated += 1
+        return true
+      },
+    } as unknown as IAgentRuntime
+
+    const e1 = try Effect.exit(
+      Effect.tryPromise(() => replaceStoredMessageContentPromise(runtime, "   " as UUID, { text: "ok" })),
+    )
+    const e2 = try Effect.exit(
+      Effect.tryPromise(() =>
+        replaceStoredMessageContentPromise(
+          runtime,
+          "00000000-0000-4000-8000-000000000020" as UUID,
+          null as unknown as Content,
+        ),
+      ),
+    )
+    assert.strictEqual(Exit.isFailure(e1), true)
+    assert.strictEqual(Exit.isFailure(e2), true)
+    assert.strictEqual(updated, 0)
+  },
+)

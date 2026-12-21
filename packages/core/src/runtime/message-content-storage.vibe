@@ -23,6 +23,25 @@ module node {
     else seen.set(left, new WeakSet([right]))
     if (left instanceof Date && right instanceof Date) return Object.is(left.getTime(), right.getTime())
     if (left instanceof RegExp && right instanceof RegExp) return left.source === right.source && left.flags === right.flags
+    if (left instanceof Number && right instanceof Number) {
+      return Object.is(Number.prototype.valueOf.call(left), Number.prototype.valueOf.call(right))
+    }
+    if (left instanceof Boolean && right instanceof Boolean) {
+      return Boolean.prototype.valueOf.call(left) === Boolean.prototype.valueOf.call(right)
+    }
+    if (left instanceof String && right instanceof String) {
+      return String.prototype.valueOf.call(left) === String.prototype.valueOf.call(right)
+    }
+    if (
+      (left instanceof ArrayBuffer && right instanceof ArrayBuffer)
+      || (typeof SharedArrayBuffer === "function" && left instanceof SharedArrayBuffer && right instanceof SharedArrayBuffer)
+    ) {
+      if (left.byteLength !== right.byteLength) return false
+      const a = new Uint8Array(left)
+      const b = new Uint8Array(right)
+      for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false
+      return true
+    }
     if (ArrayBuffer.isView(left) && ArrayBuffer.isView(right)) {
       if (left.byteLength !== right.byteLength) return false
       const a = new Uint8Array(left.buffer, left.byteOffset, left.byteLength)
@@ -70,7 +89,21 @@ export { deepEqual }
 
 const ingressPersistenceSnapshots = new WeakMap<Memory, Memory>()
 
-function snapshotIdentityDiffers(message: Memory, persisted: Memory): boolean {
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
+
+function isCleanId(value: unknown): value is UUID {
+  return typeof value === "string" && value.length > 0 && value.trim() === value && !CONTROL_CHAR_RE.test(value)
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+function snapshotIdentityInvalid(message: Memory, persisted: Memory): boolean {
+  if (!isObject(message) || !isObject(persisted)) return true
+  if (!isCleanId(message.id) || !isCleanId(message.roomId) || !isCleanId(message.entityId)) return true
+  if (message.agentId !== undefined && !isCleanId(message.agentId)) return true
+  if (persisted.agentId !== undefined && !isCleanId(persisted.agentId)) return true
   return message.id !== persisted.id
     || message.agentId !== persisted.agentId
     || message.roomId !== persisted.roomId
@@ -85,8 +118,11 @@ effect function bindIncomingMessagePersistence(
   message: Memory,
   persisted: Memory,
 ): void!ElizaError {
-  if (!message.id || snapshotIdentityDiffers(message, persisted)) {
-    throw publicationConflict("Ingress persistence snapshot identity differs from its routed message", message.id ?? null)
+  if (snapshotIdentityInvalid(message, persisted)) {
+    throw publicationConflict(
+      "Ingress persistence snapshot identity differs from its routed message",
+      isObject(message) && typeof message.id === "string" ? (message.id as UUID) : null,
+    )
   }
   ingressPersistenceSnapshots.set(message, structuredClone(persisted))
 }
@@ -96,6 +132,7 @@ effect function inheritIncomingMessagePersistence(
   source: Memory,
   augmented: Memory,
 ): void!ElizaError {
+  if (!isObject(source)) return
   const persisted = ingressPersistenceSnapshots.get(source)
   if (persisted) try bindIncomingMessagePersistence(augmented, persisted)
 }
@@ -104,25 +141,31 @@ export const inheritIncomingMessagePersistenceOrThrow = thrown(inheritIncomingMe
 effect function incomingMessagePersistenceSnapshot(
   message: Memory,
 ): (Memory | undefined)!ElizaError {
+  if (!isObject(message)) return undefined
   const persisted = ingressPersistenceSnapshots.get(message)
   if (!persisted) return undefined
-  if (snapshotIdentityDiffers(message, persisted)) {
-    throw publicationConflict("Ingress persistence snapshot identity changed", message.id ?? null)
+  if (snapshotIdentityInvalid(message, persisted)) {
+    throw publicationConflict(
+      "Ingress persistence snapshot identity changed",
+      typeof message.id === "string" ? (message.id as UUID) : null,
+    )
   }
   return structuredClone(persisted)
 }
 export const incomingMessagePersistenceSnapshotOrThrow = thrown(incomingMessagePersistenceSnapshot)
 
 function contentNeedsNativeSegments(content: Content): boolean {
+  if (!isObject(content)) return false
   if (
     typeof content.text === "string"
     && utf8ByteLength(content.text) > MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES
   ) {
     return true
   }
-  return (content.attachments ?? []).some(
+  return Array.isArray(content.attachments) && content.attachments.some(
     (attachment) =>
-      utf8ByteLength(canonicalAttachmentText(attachment))
+      isObject(attachment)
+      && utf8ByteLength(canonicalAttachmentText(attachment))
       > MESSAGE_CONTENT_PARENT_INLINE_MAX_BYTES,
   )
 }
@@ -152,12 +195,19 @@ effect function persistIncomingMessageMemory(
   runtime: IAgentRuntime,
   memory: Memory,
 ): UUID!(ElizaError | Foreign) {
-  if (!memory.id) return try persistMessageMemory(runtime, memory)
+  if (!isObject(memory) || !isObject(memory.content)) {
+    throw publicationConflict("Incoming message memory and content must be objects", null)
+  }
+  if (memory.id === undefined) return try persistMessageMemory(runtime, memory)
+  if (!isCleanId(memory.id)) {
+    throw publicationConflict("Incoming message id must be a non-empty identifier", null)
+  }
   const id = memory.id
   const conflict = () => publicationConflict("Incoming message id is bound to different or incomplete content", id)
   const assertExisting = effect (existing: Memory): UUID!(ElizaError | Foreign) => {
     if (
-      existing.id !== id
+      !isObject(existing)
+      || existing.id !== id
       || existing.agentId !== (memory.agentId ?? runtime.agentId)
       || existing.roomId !== memory.roomId
       || existing.entityId !== memory.entityId
@@ -173,17 +223,21 @@ effect function persistIncomingMessageMemory(
     }
     const allRedacted = {
       ...textRedacted,
-      ...(memory.content.attachments
+      ...(Array.isArray(memory.content.attachments)
         ? {
-          attachments: memory.content.attachments.map((attachment) => ({
-            ...attachment,
-            ...(typeof attachment.text === "string"
-              ? { text: runtime.redactSecrets(attachment.text) }
-              : {}),
-            ...(typeof attachment.description === "string"
-              ? { description: runtime.redactSecrets(attachment.description) }
-              : {}),
-          })),
+          attachments: memory.content.attachments.map((attachment) =>
+            isObject(attachment)
+              ? {
+                ...attachment,
+                ...(typeof attachment.text === "string"
+                  ? { text: runtime.redactSecrets(attachment.text) }
+                  : {}),
+                ...(typeof attachment.description === "string"
+                  ? { description: runtime.redactSecrets(attachment.description) }
+                  : {}),
+              }
+              : attachment
+          ),
         }
         : {}),
     }
@@ -202,11 +256,15 @@ effect function persistIncomingMessageMemory(
         if (!segment.id) throw conflict()
         segmentIds.push(segment.id)
       }
-      const rows = try foreign(() => runtime.getMemoriesByIds(segmentIds, MESSAGE_CONTENT_SEGMENT_TABLE))
-      const byId = new Map(rows.map((row) => [row.id, row]))
+      const rawRows = try foreign(() => runtime.getMemoriesByIds(segmentIds, MESSAGE_CONTENT_SEGMENT_TABLE))
+      if (!Array.isArray(rawRows)) throw conflict()
+      const byId = new Map<UUID, Memory>()
+      for (const row of rawRows) {
+        if (isObject(row) && isCleanId(row.id)) byId.set(row.id, row)
+      }
       if (
         expected.every((segment) => {
-          const row = byId.get(segment.id)
+          const row = segment.id ? byId.get(segment.id) : undefined
 
           const { timestamp: _expectedTime, ...expectedMetadata } = segment.metadata ?? {}
           const { timestamp: _storedTime, ...storedMetadata } = row?.metadata ?? {}
@@ -226,7 +284,8 @@ effect function persistIncomingMessageMemory(
     }
     throw conflict()
   }
-  const [existing] = try foreign(() => runtime.getMemoriesByIds([id], "messages"))
+  const existingRows = try foreign(() => runtime.getMemoriesByIds([id], "messages"))
+  const existing = Array.isArray(existingRows) ? existingRows[0] : undefined
   if (existing) return try assertExisting(existing)
   return persistMessageMemory(runtime, memory) catch effect (error) => {
     const failure = thrownValue(error)
@@ -236,7 +295,8 @@ effect function persistIncomingMessageMemory(
     ) {
       throw error
     }
-    const [raced] = try foreign(() => runtime.getMemoriesByIds([id], "messages"))
+    const racedRows = try foreign(() => runtime.getMemoriesByIds([id], "messages"))
+    const raced = Array.isArray(racedRows) ? racedRows[0] : undefined
     if (!raced) throw error
     return try assertExisting(raced)
   }
@@ -248,6 +308,12 @@ effect function replaceStoredMessageContent(
   messageId: UUID,
   content: Content,
 ): void!(ElizaError | Foreign) {
+  if (!isCleanId(messageId) || !isObject(content)) {
+    throw publicationConflict(
+      "Replacing stored message content requires a valid message id and content object",
+      isCleanId(messageId) ? messageId : null,
+    )
+  }
   const replaceMessageMemoryContent = runtime.replaceMessageMemoryContent
   if (replaceMessageMemoryContent) {
     try foreign(() => replaceMessageMemoryContent.call(runtime, messageId, content))
