@@ -12,6 +12,7 @@ import {
 import { deletionReply, type LookupIntent, type LookupOutcome } from "../gen/notes__trash.effect.vibe"
 import { folderGrounded } from "../gen/notes__organize.effect.vibe"
 import { applyPatch } from "./collection.vibe"
+import { readNotesRecordEntry } from "./exact-records.vibe"
 import {
   json, notesListShown, findNoteFolder, isNotesOrganizeType, notesOrganizeContextAllowed, notesOrganizeRunsDirectly, readNoteFolders, type NotesOrganizeType, UpdateRequest, NotesTargetSchema, type NotesTarget, notesContext, projectNoteForModel, type StickyNote,
 } from "@elizaos/plugin-notes-client"
@@ -243,12 +244,12 @@ effect function keptIntent(runtime: IAgentRuntime, messageId: string, read: Devi
 
 function askedIntent(asked: unknown): LookupIntent {
   const said = typeof asked === "object" && asked !== null && "intent" in asked && typeof asked.intent === "string" ? asked.intent : undefined
-  return (said === undefined ? undefined : intentOfCall[said]) ?? "ReadIntent"
+  return (said === undefined ? undefined : readNotesRecordEntry(intentOfCall, said)) ?? "ReadIntent"
 }
 
 function prepared(asked: unknown): unknown {
   if (typeof asked !== "object" || asked === null || !("type" in asked) || asked.type !== "notes_query" || !("intent" in asked)) return asked
-  if (typeof asked.intent !== "string" || intentOfCall[asked.intent] === undefined) return asked
+  if (typeof asked.intent !== "string" || readNotesRecordEntry(intentOfCall, asked.intent) === undefined) return asked
   return Object.fromEntries(Object.entries(asked).filter(([key]) => key !== "intent"))
 }
 
