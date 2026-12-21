@@ -35,4 +35,3 @@ describe("phone blank-rendering number", () => {
     try Effect.try(() => assert.deepStrictEqual(dialled, ["+15551234567", "+15551234567"]))
     })
   })
-})
