@@ -243,9 +243,6 @@ export class GoogleWorkspaceService extends Service {
   ): Promise<BeginOAuthResult> {
     const entry = this.entryFor(ownerId, accountId)
     const state = options.state !== undefined && options.state.trim() !== "" ? options.state.trim() : generateOAuthStateToken()
-    const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
-    entry.sealedAccess = undefined
-    entry.sealedRefresh = undefined
     const authorize = new URL(this.endpoints.oauthAuthorizeUrl)
     authorize.searchParams.set("client_id", this.clientId())
     authorize.searchParams.set("redirect_uri", options.redirectUri)
@@ -254,6 +251,9 @@ export class GoogleWorkspaceService extends Service {
     authorize.searchParams.set("prompt", "consent")
     authorize.searchParams.set("scope", formatGoogleScopes(options.scopes))
     authorize.searchParams.set("state", state)
+    const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
+    entry.sealedAccess = undefined
+    entry.sealedRefresh = undefined
     return { authorizeUrl: authorize.toString(), state, connection }
   }
 
