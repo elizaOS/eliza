@@ -154,7 +154,7 @@ export function troubleOf(cause: unknown): SignalTrouble {
     if (code !== undefined) {
       return {
         code,
-        seconds: retryAfter,
+        seconds: boundedSignalRetryAfter(retryAfter),
         ...(status === undefined ? {} : { status }),
         ...(message === undefined ? {} : { message }),
       }
@@ -172,4 +172,8 @@ export const revokedCodes: ReadonlySet<string> = new Set([
 
 export function modeOf(raw: string | undefined): AccountMode {
   return raw === "PrimaryDevice" ? "PrimaryDevice" : raw === "LinkedDevice" ? "LinkedDevice" : "NoMode"
+}
+
+export function boundedSignalRetryAfter(retryAfter: number): number {
+  return Number.isFinite(retryAfter) ? retryAfter : 0
 }
