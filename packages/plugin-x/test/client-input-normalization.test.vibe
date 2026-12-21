@@ -1,0 +1,89 @@
+// spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once"; spec/x/index.md, "Story: Read recent X direct messages without replaying old messages on first connection"
+import { assert, it } from "@effect/vitest"
+import { sealXCredential } from "../src/auth.vibe"
+import { XApiClient } from "../src/client.vibe"
+import { startLoopbackXServer, type RecordedXRequest } from "./support/x-loopback.ts"
+
+function mustSeal(raw: string) {
+  const sealed = sealXCredential(raw)
+  if (!sealed) {
+    return sealXCredential("fallback")!
+  }
+  return sealed
+}
+
+it.live(
+  'Normalize the profile handle and group DM inputs before requesting (spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once")',
+  () =>
+    effect {
+      const server = try promise(() =>
+        startLoopbackXServer((req: RecordedXRequest) => {
+          if (req.method === "GET" && req.path === "/2/users/by/username/alice") {
+            return { body: { data: { id: "700", username: "alice", name: "Alice" } } }
+          }
+          if (req.method === "POST" && req.path === "/2/dm_conversations") {
+            return { body: { data: { dm_conversation_id: "conv-1", dm_event_id: "evt-1" } } }
+          }
+          return { status: 404, body: {} }
+        }),
+      )
+      try ensuring(
+        effect {
+          const api = new XApiClient({
+            credentials: { kind: "oauth2", accessToken: mustSeal("tok") },
+            apiBaseUrl: server.baseUrl,
+            allowLoopback: true,
+          })
+          const padded = try promise(() => api.getProfile(" @alice "))
+          const doubled = try promise(() => api.getProfile("@@alice"))
+          const requestsBeforeInvalid = server.requests.length
+          const tooFew = try promise(() =>
+            api.createGroupDm(["700"], "hello group").catch((e: unknown) => e),
+          )
+          const duplicated = try promise(() =>
+            api.createGroupDm(["700", "700"], "hello group").catch((e: unknown) => e),
+          )
+          const blankText = try promise(() =>
+            api.createGroupDm(["700", "701"], "   ").catch((e: unknown) => e),
+          )
+          const tooMany = try promise(() =>
+            api
+              .createGroupDm(
+                Array.from({ length: 50 }, (_, i) => String(1000 + i)),
+                "hello group",
+              )
+              .catch((e: unknown) => e),
+          )
+          const requestsAfterInvalid = server.requests.length
+          const created = try promise(() =>
+            api.createGroupDm([" 700 ", "701", "700"], " hello group "),
+          )
+          const groupRequest = server.requests.find(
+            (req) => req.method === "POST" && req.path === "/2/dm_conversations",
+          )
+          try Effect.try(() => {
+            assert.strictEqual(padded?.id, "700")
+            assert.strictEqual(doubled?.id, "700")
+            assert.ok(
+              server.requests
+                .filter((req) => req.method === "GET")
+                .every((req) => req.path === "/2/users/by/username/alice"),
+            )
+            assert.ok(tooFew instanceof Error)
+            assert.ok(duplicated instanceof Error)
+            assert.ok(blankText instanceof Error)
+            assert.ok(tooMany instanceof Error)
+            assert.strictEqual(requestsAfterInvalid, requestsBeforeInvalid)
+            assert.strictEqual(created.dm_conversation_id, "conv-1")
+            assert.strictEqual(created.dm_event_id, "evt-1")
+            assert.deepStrictEqual(groupRequest?.body, {
+              conversation_type: "Group",
+              participant_ids: ["700", "701"],
+              message: { text: "hello group" },
+            })
+          })
+        },
+        promise(() => server.close()),
+      )
+    },
+)
