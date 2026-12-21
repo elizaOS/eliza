@@ -56,14 +56,22 @@ effect function withClient<A, E, R>(server: McpServer, run: (client: Client) => 
       client: new Client({ name: "eliza", version: "4.0.0" }),
       transport: connection.kind === "http"
         ? new StreamableHTTPClientTransport(connection.url, { fetch: connection.fetch })
-        : new StdioClientTransport({ command: connection.command, args: [...connection.args], env: { ...connection.env }, stderr: "ignore" }),
+        : new StdioClientTransport({ command: connection.command, args: [...connection.args], env: { ...connection.env }, stderr: "pipe" }),
     }),
     catch: () => new McpUnavailable({ serverId: server.serverId, operation: "create transport" }),
   })
+  // Drain a stdio server's stderr so a chatty server cannot block on an
+  // unread pipe, keeping only a bounded tail for connect diagnostics.
+  let stderrTail = ""
+  if (session.transport instanceof StdioClientTransport) {
+    session.transport.stderr?.on("data", (chunk: unknown) => {
+      stderrTail = (stderrTail + String(chunk)).slice(-4096)
+    })
+  }
   return try ensuring(effect {
     try tryPromise({
       try: () => session.client.connect(session.transport),
-      catch: () => new McpUnavailable({ serverId: server.serverId, operation: "connect" }),
+      catch: () => new McpUnavailable({ serverId: server.serverId, operation: stderrTail.trim() === "" ? "connect" : `connect: ${stderrTail.trim().slice(-512)}` }),
     })
     return try run(session.client)
   }, effect {

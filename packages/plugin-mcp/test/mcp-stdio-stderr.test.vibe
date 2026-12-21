@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { createMcpConnectionPolicy, listMcpTools, McpConnectionPolicy } from "../src/index.vibe"
+import { createMcpConnectionPolicy, listMcpTools, McpConnectionPolicy, McpUnavailable } from "../src/index.vibe"
 
 module node {
   import { mkdtemp, rm, writeFile } from "node:fs/promises"
@@ -41,8 +41,33 @@ module node {
       cleanup: () => rm(dir, { recursive: true, force: true }),
     }
   }
+
+  export async function writeFailingStdioFixture(): Promise<{ readonly scriptPath: string; readonly cleanup: () => Promise<void> }> {
+    const dir = await mkdtemp(join(tmpdir(), "eliza-mcp-failing-stdio-"))
+    const scriptPath = join(dir, "failing-stdio-mcp-server.mjs")
+    const source = [
+      'import readline from "node:readline"',
+      'const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity })',
+      'rl.on("line", (line) => {',
+      '  const trimmed = line.trim()',
+      '  if (!trimmed) return',
+      '  const msg = JSON.parse(trimmed)',
+      '  if (msg.id === undefined) return',
+      '  if (msg.method === "initialize") {',
+      '    process.stderr.write("fixture diagnostic: bad server config\\n", () => {',
+      '      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, error: { code: -32000, message: "cannot start" } }) + "\\n")',
+      '    })',
+      '  }',
+      '})',
+    ].join("\n")
+    await writeFile(scriptPath, source, "utf8")
+    return {
+      scriptPath,
+      cleanup: () => rm(dir, { recursive: true, force: true }),
+    }
+  }
 }
-import { nodeExecPath, writeChattyStdioFixture } from node
+import { nodeExecPath, writeChattyStdioFixture, writeFailingStdioFixture } from node
 
 it.live('A stdio server that logs heavily to stderr still connects and lists tools (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', () => scoped(effect {
   const fixture = try acquireRelease(tryPromise(() => writeChattyStdioFixture()), (entry) => promise(() => entry.cleanup()))
@@ -60,6 +85,27 @@ it.live('A stdio server that logs heavily to stderr still connects and lists too
     const listed = try listMcpTools(chattyServer)
     try Effect.try(() => {
       assert.deepStrictEqual(listed.tools.map((tool) => tool.name), ["chatty"])
+    })
+  }
+}), 30_000)
+
+it.live('A stdio server that fails to connect surfaces its stderr diagnostic instead of discarding it (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', () => scoped(effect {
+  const fixture = try acquireRelease(tryPromise(() => writeFailingStdioFixture()), (entry) => promise(() => entry.cleanup()))
+  const policy = createMcpConnectionPolicy({
+    servers: {
+      failing: {
+        transport: "StdioTransport",
+        command: nodeExecPath,
+        args: [fixture.scriptPath],
+      },
+    },
+  })
+  const failingServer = { serverId: "failing", serverEpoch: 1, transport: "StdioTransport" as const, enabled: true }
+  provide McpConnectionPolicy = policy {
+    const failure = try flip(listMcpTools(failingServer))
+    try Effect.try(() => {
+      assert.instanceOf(failure, McpUnavailable)
+      assert.include(failure.operation, "fixture diagnostic: bad server config")
     })
   }
 }), 30_000)
