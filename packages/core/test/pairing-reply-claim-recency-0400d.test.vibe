@@ -1,0 +1,24 @@
+// spec/core/pairing/replies.md, "A live retained claim suppresses a reply and expired claims can rearm it"
+import { assert, it } from "@effect/vitest"
+import { PairingService } from "../src/services/pairing.vibe"
+
+it("A renewed pairing reply claim is not the first evicted at capacity", () => {
+  const realNow = Date.now
+  let now = 1_000_000
+  Date.now = () => now
+  try {
+    const service = new PairingService(undefined, { requestTtlMs: 1000 })
+    assert.isTrue(service.claimPairingReply("telegram", "sender-0"))
+    now += 500
+    for (let index = 1; index < 4095; index += 1) {
+      assert.isTrue(service.claimPairingReply("telegram", `sender-${index}`))
+    }
+    now += 500
+    assert.isTrue(service.claimPairingReply("telegram", "sender-0"))
+    assert.isTrue(service.claimPairingReply("telegram", "new-a"))
+    assert.isTrue(service.claimPairingReply("telegram", "new-b"))
+    assert.isFalse(service.claimPairingReply("telegram", "sender-0"))
+  } finally {
+    Date.now = realNow
+  }
+})

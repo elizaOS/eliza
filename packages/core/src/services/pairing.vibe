@@ -308,6 +308,7 @@ export class PairingService extends Service {
         claims.delete(oldest)
       }
     }
+    claims.delete(key)
     claims.set(key, now)
     return true
   }
