@@ -260,6 +260,7 @@ function realBinary(tool: string): string | null {
     const candidate = path.join(dir, tool);
     try {
       fs.accessSync(candidate, fs.constants.X_OK);
+      if (!fs.statSync(candidate).isFile()) continue;
       const real = fs.realpathSync(candidate);
       if (realShimDir && (real === realShimDir || real.startsWith(realShimDir + path.sep))) continue;
       return candidate;
