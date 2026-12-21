@@ -1,0 +1,27 @@
+// spec/computerUse/sessions.md, "Story: Manage leased computer-use sessions with fresh observations"
+import { assert, describe, it } from "@effect/vitest"
+import { ComputerUseSessionManager } from "../src/sessions.vibe"
+
+describe("computer-use session snapshots are copies (spec/computerUse/sessions.md, \"Story: Manage leased computer-use sessions with fresh observations\")", () => {
+  it.effect("mutating the create input, returned snapshot, or listed event cannot retarget the session", () => effect {
+    try Effect.try(() => {
+      const manager = new ComputerUseSessionManager({ now: () => 1_700_000_000_000 })
+      const target = { kind: "sandbox" as const, targetId: "box-1" }
+      const created = manager.create({ ownerId: "owner-1", target, leaseTtlMs: Number.NaN })
+      ;(target as { kind: string }).kind = "host"
+      ;(created.target as { kind: string }).kind = "host"
+      ;(created as { ownerId: string }).ownerId = "someone-else"
+      const events = manager.getEvents(created.id)
+      const first = events[0]
+      if (first !== undefined) {
+        ;(first.snapshot.target as { kind: string }).kind = "host"
+      }
+      const reread = manager.get(created.id)
+      assert.strictEqual(reread?.target.kind, "sandbox")
+      assert.strictEqual(reread?.target.targetId, "box-1")
+      assert.strictEqual(reread?.ownerId, "owner-1")
+      assert.strictEqual(manager.getEvents(created.id)[0]?.snapshot.target.kind, "sandbox")
+      assert.strictEqual(reread?.leaseExpiresAt, new Date(1_700_000_000_000 + 300_000).toISOString())
+    })
+  })
+})
