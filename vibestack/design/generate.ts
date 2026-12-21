@@ -5,18 +5,17 @@ export function designText(value: string): string {
 }
 
 export function designTokens<T>(value: T): T {
-  if (typeof value === "string") return designText(value) as T
+  // Only identifier keys are spelling-normalised; string values (CSS
+  // content, font names) keep their exact bytes. Duplicate canonical
+  // keys fail loudly instead of silently dropping a token.
+  if (typeof value === "string") return value.trim() as T
   if (Array.isArray(value)) return value.map((entry) => designTokens(entry)) as T
   if (value !== null && typeof value === "object") {
     const plain: Record<string, unknown> = {}
-    const rawOf = new Map<string, string>()
     for (const [key, entry] of Object.entries(value)) {
       const canonical = designText(key)
-      const existing = rawOf.get(canonical)
-      if (existing === undefined || (existing !== canonical && (key === canonical || key < existing))) {
-        plain[canonical] = designTokens(entry)
-        rawOf.set(canonical, key)
-      }
+      if (Object.prototype.hasOwnProperty.call(plain, canonical)) throw new Error(`duplicate design token key: ${canonical}`)
+      plain[canonical] = designTokens(entry)
     }
     return plain as T
   }
