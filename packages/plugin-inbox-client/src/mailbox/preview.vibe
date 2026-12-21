@@ -79,7 +79,7 @@ export function sanitizeHeaderValue(value: string): string | null {
 }
 
 export function boundedMailSnippetCap(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 180 : value
+  return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : 180
 }
 
 export function compactMailSnippet(text: string, maxChars?: number): string {
