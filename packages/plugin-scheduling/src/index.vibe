@@ -349,7 +349,12 @@ export class SchedulingService extends Service {
   }
 
   async claim(request: AnchorClaim): Promise<ClaimDecision> {
-    return runPromise(Effect.provideService(claimScheduledTask(request), ScheduleAnchors, this.anchors))
+    const decision = await runPromise(Effect.provideService(claimScheduledTask(request), ScheduleAnchors, this.anchors))
+    if (decision === "ClaimAnchor" && request.taskId === this.spine.anchor.anchorTask) {
+      const stored = await runPromise(this.anchors.read(request.taskId)).catch(() => undefined)
+      if (stored !== undefined) this.spine = { ...this.spine, anchor: stored }
+    }
+    return decision
   }
 
   async runTick(nowMs = Date.now()): Promise<TickSummary | null> {

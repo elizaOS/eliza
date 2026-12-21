@@ -1,0 +1,34 @@
+// spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence"
+import { assert, it } from "@effect/vitest"
+import { initial as initialTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
+import { SchedulingService } from "../src/index.vibe"
+
+it.effect(`Keep the spine anchor in step with a claimed anchor (spec/scheduling/index.md, "A claimed anchor advances its revision without changing task or occurrence")`, effect () => {
+  try TestClock.adjust("1 second")
+  const service = new SchedulingService()
+  let decision: string | undefined
+  service.registerTickHook({
+    id: "claim",
+    onTick: async () => {
+      decision = await service.claim({
+        task: initialTask,
+        taskId: "dossier",
+        taskRevision: initialTask.revision,
+        anchorRevision: 1,
+        manual: false,
+      })
+    },
+  })
+  try tryPromise(async () => {
+    const summary = await service.runTick(15_000)
+    assert.deepStrictEqual(summary, { epoch: 1, hooksExecuted: 1 })
+    assert.strictEqual(decision, "ClaimAnchor")
+    assert.deepStrictEqual(service.getSpineState().anchor, {
+      anchorTask: "dossier",
+      anchorRevision: 2,
+      anchorOccurrence: 1,
+      eligible: true,
+      consumed: true,
+    })
+  })
+})
