@@ -29,8 +29,10 @@ export function pythonSource(value: string): string {
 }
 
 export function hasPythonDirective(bytes: Buffer): boolean {
-  const source = pythonSource(bytes.toString("utf8"));
-  return source.includes("#@") || source.includes("# @");
+  return pythonSource(bytes.toString("utf8")).split("\n").some((line) => {
+    const trimmed = line.trimStart();
+    return trimmed.startsWith("#@") || trimmed.startsWith("# @");
+  });
 }
 
 const lower = String.raw`
