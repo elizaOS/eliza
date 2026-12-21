@@ -1,0 +1,27 @@
+// spec/os/image/signing.md, "Verified boot signs the enrolled device's complete chain with SHA256_RSA4096"
+import { assert, it } from "@effect/vitest"
+import { encodeAvbPublicKey } from "../src/image/signing-keys.vibe"
+
+module node {
+  import { Buffer } from "node:buffer"
+  import { createPublicKey, type KeyObject } from "node:crypto"
+
+  /** @throws {Error} */
+  export function rsaPublicKey(modulusBytes: number, topByte: number): KeyObject {
+    const modulus = Buffer.alloc(modulusBytes, 0xff)
+    modulus[0] = topByte
+    return createPublicKey({ key: { kty: "RSA", n: modulus.toString("base64url"), e: "AQAB" }, format: "jwk" })
+  }
+}
+import { rsaPublicKey } from node
+
+it("encodes an RSA key whose modulus bit length sits one below its key size (spec/os/image/signing.md, \"Verified boot signs the enrolled device's complete chain with SHA256_RSA4096\")", () => {
+  const encoded = encodeAvbPublicKey(rsaPublicKey(256, 0x7f))
+  assert.strictEqual(encoded.length, 8 + 256 + 256)
+  assert.strictEqual(encoded.readUInt32BE(0), 2048)
+  assert.strictEqual(encoded[8], 0x7f)
+})
+
+it("still refuses an RSA key size AVB does not carry (spec/os/image/signing.md, \"Verified boot signs the enrolled device's complete chain with SHA256_RSA4096\")", () => {
+  assert.throws(() => encodeAvbPublicKey(rsaPublicKey(128, 0xff)), /Unsupported AVB key size 1024/)
+})
