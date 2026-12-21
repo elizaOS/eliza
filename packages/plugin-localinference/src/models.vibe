@@ -304,9 +304,14 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
   }
   const models = try machineOf(try orDie(decodeState(start)))
 
-  const keptSlots = (state: LocalModels): Recorded => Object.fromEntries(Object.entries(recorded ?? {}).filter(([, name]) => {
+  // Recorded slots the current state cannot represent are retained across
+  // persists: a model that is unreadable, and a model name this catalog no
+  // longer lists (a later catalog may list it again). Explicit assignment
+  // changes and uninstalls delete their retained entries below.
+  const retained: Record<string, string | undefined> = { ...(recorded ?? {}) }
+  const keptSlots = (state: LocalModels): Recorded => Object.fromEntries(Object.entries(retained).filter(([, name]) => {
     const model = typeof name === "string" ? modelNamed(name, catalog) : undefined
-    return model !== undefined && modelOf(state, model.id).install === "Unreadable"
+    return model === undefined ? typeof name === "string" : modelOf(state, model.id).install === "Unreadable"
   }))
 
   effect function persist() {
@@ -446,6 +451,7 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       const previous = assignedTo(before, slot)
       const piiChanged = (slot === "PiiDetectorSlot" || slot === "PiiRouterSlot") && previous !== event.modelId
       if (piiChanged && previous !== "") try engine.unloadPii()
+      delete retained[slotNames[slot]]
       const assigned = try changed(event)
       if (piiChanged) notifyPiiChange()
       return assigned
@@ -472,6 +478,9 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       if (before.active === id) { try stopLoading(); try engine.unload() }
       const piiChanged = isPiiSlotModel(before, id)
       if (piiChanged) try engine.unloadPii()
+      for (const [slotName, name] of Object.entries(retained)) {
+        if (name === catalog[id].name) delete retained[slotName]
+      }
       const removed = try changed(event)
       if (piiChanged) notifyPiiChange()
       const directory = directoryOf(catalog[id])
@@ -500,6 +509,8 @@ export effect function openLocalModels(stateDirectory: string, catalog: Catalog 
       const text = try readText(assignmentsFile)
       const repaired = text.kind === "absent" ? {} : text.kind === "read" ? Option.getOrUndefined(Option.map(decodeAssignments(text.value), (record) => record.assignments)) : undefined
       if (repaired === undefined) throw new AssignmentsUnreadable({ path: assignmentsFile })
+      for (const slotName of Object.keys(retained)) delete retained[slotName]
+      Object.assign(retained, repaired)
       const readable = try models.send({ type: "assignmentsRepaired" })
       let state: LocalModels = readable
       for (const slot of allSlots) {

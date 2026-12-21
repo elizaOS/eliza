@@ -291,6 +291,28 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
   }
 })
 
+it.effect('Keep a recorded slot whose model this catalog no longer lists across persists (spec/localInference/models.md, "Story: Run a model of my choice on my device"; spec/localInference/models.md, "An unreadable assignment record is reported, never rewritten from empty")', effect () => {
+  const published = hub()
+  const { engine } = fakeEngine()
+  provide NodeServices.layer, Layer.succeed(HttpClient.HttpClient, published.client), InferenceEngine = engine {
+    const { fs, path, state } = try modelState("local-inference-retired-catalog-")
+    const recordDirectory = path.join(state, "local-inference")
+    try fs.makeDirectory(recordDirectory, { recursive: true })
+    const assignmentsFile = path.join(recordDirectory, "assignments.json")
+    try fs.writeFileString(assignmentsFile, JSON.stringify({
+      version: 1,
+      assignments: { TEXT_EMBEDDING: "retired-model-9", TEXT_LARGE: "eliza-1-2b" },
+    }, null, 2) + "\n")
+    const models = try openLocalModels(state, testCatalog)
+    published.serve("https://hub.test/bge-small-en-v1.5-f16.gguf", embeddingWeights)
+    try models.download("model2")
+    try settled(models, "model2")
+    const kept = JSON.parse(try fs.readFileString(assignmentsFile)) as { readonly assignments: Record<string, string> }
+    assert.deepStrictEqual(kept.assignments, { TEXT_EMBEDDING: "retired-model-9" })
+    try models.close()
+  }
+})
+
 it.effect(`Embed with the assigned model in its vector space and serve speech on the device (spec/localInference/textAndEmbeddings.md, "Story: Answer from the model I chose"; spec/localInference/textAndEmbeddings.md, "An embedding is computed only by the model assigned to embeddings"; spec/localInference/textAndEmbeddings.md, "Vectors are compared only within one vector space"; spec/localInference/textAndEmbeddings.md, "The operator's embedding endpoint wins, then the hosted service when chosen, then the device")`, effect () => {
   const published = hub()
   const { engine, calls, controls } = fakeEngine()
