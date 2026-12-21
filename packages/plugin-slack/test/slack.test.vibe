@@ -21,6 +21,7 @@ import {
   type SlackConnection,
 } from "../src/index.vibe"
 import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
+import { blockFallbackText } from "../src/user/rich.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
@@ -1694,5 +1695,30 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "redirect-login"), "SLACK_FILE_HOST_UNTRUSTED")
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "forbidden"), "SLACK_FILE_DOWNLOAD_FAILED")
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "oversized", 16), "SLACK_FILE_TOO_LARGE")
+  })
+})
+
+describe("Slack rich text fallback (spec/slack/index.md, \"Story: Answer one Slack message through its proper installation and thread\")", () => {
+  it.effect("keeps broadcast, emoji, user group and date leaves in the fallback text", effect () => {
+    const text = blockFallbackText([
+      {
+        type: "rich_text",
+        elements: [
+          {
+            type: "rich_text_section",
+            elements: [
+              { type: "broadcast", range: "channel" },
+              { type: "text", text: " deploy " },
+              { type: "emoji", name: "rocket", unicode: "1f680" },
+              { type: "text", text: " ping " },
+              { type: "usergroup", usergroup_id: "S123" },
+              { type: "text", text: " by " },
+              { type: "date", timestamp: 1700000000, format: "{date}", fallback: "Nov 14" },
+            ],
+          },
+        ],
+      },
+    ])
+    assert.strictEqual(text, "<!channel> deploy :rocket: ping <!subteam^S123> by Nov 14")
   })
 })
