@@ -7,4 +7,7 @@ it("NaN trigger instant falls back to zero", () => {
   assert.strictEqual(boundedTriggerAt(undefined), 0)
   assert.strictEqual(boundedTriggerAt(1700000000000), 1700000000000)
   assert.strictEqual(boundedTriggerAt(0), 0)
+  assert.strictEqual(boundedTriggerAt(1e20), 0)
+  assert.strictEqual(boundedTriggerAt(-1e20), 0)
+  assert.strictEqual(boundedTriggerAt(8.64e15), 8.64e15)
 })

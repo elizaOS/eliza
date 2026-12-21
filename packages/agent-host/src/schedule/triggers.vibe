@@ -496,5 +496,5 @@ export function openPromptTriggers(runtime: AgentRuntime, owner: ConversationOwn
 }
 
 export function boundedTriggerAt(at: number | undefined): number {
-  return typeof at === "number" && Number.isFinite(at) ? at : 0
+  return typeof at === "number" && Number.isFinite(at) && Math.abs(at) <= 8.64e15 ? at : 0
 }
