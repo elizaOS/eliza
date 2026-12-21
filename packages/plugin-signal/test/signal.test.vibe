@@ -613,6 +613,7 @@ it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, cle
   const gCreated = try account.createGroup("Team", ["aci:c1"], 0, false)
   const linkRes = try tryPromise(() => call("POST", "/api/signal/account/groups/{id}/invite-link", { parameters: [["id", gCreated.chat]], body: { enabled: true, requiresApproval: true } }))
   const joinedRes = try tryPromise(() => call("POST", "/api/signal/account/groups/join", { body: { inviteLink: "https://signal.group/#abc12345" } }))
+  const joinedUpperRes = try tryPromise(() => call("POST", "/api/signal/account/groups/join", { body: { inviteLink: "HTTPS://SIGNAL" + ".GROUP/#AbC12345" } }))
 
   const page1 = try tryPromise(() => call("GET", "/api/signal/account/chats", { query: [["limit", "2"]] }))
   const cursor1 = (page1.body as { cursor: string }).cursor
@@ -640,6 +641,7 @@ it.live("P1 routes cover profile, privacy, PIN, forward, pin-message, block, cle
     assert.strictEqual(linkRes.status, 200)
     assert.strictEqual((linkRes.body as { enabled: boolean }).enabled, true)
     assert.strictEqual(joinedRes.status, 200)
+    assert.strictEqual(joinedUpperRes.status, 200)
     assert.ok(cursor1.startsWith("p:"))
     assert.ok(((page2.body as { chats: unknown[] }).chats).length > 0)
   })
