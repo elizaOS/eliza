@@ -114,7 +114,8 @@ export effect function getStatus(port: AppBlockerPlugin = AppBlocker) {
   return { ...raw, active: false, status: raw.status === "active" ? "inactive" : raw.status }
 }
 
-export effect function applyAppBlock(options: Parameters<AppBlockerPlugin["blockApps"]>[0], port: AppBlockerPlugin = AppBlocker) {
+export effect function applyAppBlock(requested: Parameters<AppBlockerPlugin["blockApps"]>[0], port: AppBlockerPlugin = AppBlocker) {
+  const options = structuredClone(requested)
   const status = try getStatus(port)
   const engine = toAppBlockEngine(status.engine)
   const grant = toBlockGrant(status)
