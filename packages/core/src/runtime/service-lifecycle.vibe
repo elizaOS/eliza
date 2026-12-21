@@ -312,12 +312,18 @@ export effect function registerPluginServices(pluginName: string, services: read
       { src: "agent", agentId: runtime.agentId, plugin: pluginName, serviceType },
       "Registering service",
     )
+    const classes = runtime.serviceTypes.get(serviceType) ?? []
+    if (classes.length === 0) runtime.serviceTypes.set(serviceType, classes)
+    if (
+      classes.includes(service)
+      && runtime.serviceRegistrationStatus.get(serviceType) === "registered"
+    ) {
+      continue
+    }
     if (!runtime.servicePromises.has(serviceType)) {
       createServiceResolver(runtime, serviceType)
     }
     runtime.serviceRegistrationStatus.set(serviceType, "pending")
-    const classes = runtime.serviceTypes.get(serviceType) ?? []
-    if (classes.length === 0) runtime.serviceTypes.set(serviceType, classes)
     if (!classes.includes(service)) {
       warnOnDuplicateServiceTypeRegistration(runtime, serviceType, service, classes, pluginName)
       classes.push(service)
