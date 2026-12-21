@@ -1,0 +1,56 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import type { Content } from "../src/types/primitives.vibe"
+import {
+  extractUserText,
+  getUserMessageText,
+  stripAugmentationForPersistence,
+  userRequestFromAugmentedText,
+} from "../src/utils/message-text.vibe"
+
+it.live(
+  "message-text strips repeated language suffixes, ignores inherited/array content fields, and tolerates non-string text",
+  () =>
+    Effect.promise(async () => {
+      // 1. Repeated trailing language instruction suffixes are all stripped
+      assert.strictEqual(
+        extractUserText("hello world [language instruction: fr] [language instruction: en]"),
+        "hello world",
+      )
+      assert.strictEqual(
+        extractUserText(null as unknown as string),
+        "",
+      )
+      assert.strictEqual(
+        userRequestFromAugmentedText(undefined as unknown as string),
+        "",
+      )
+
+      // 2. getUserMessageText ignores inherited prototype properties and arrays
+      const inheritedContent = Object.create({ text: "proto text" }) as Content
+      assert.strictEqual(getUserMessageText({ content: inheritedContent }), "")
+      assert.strictEqual(
+        getUserMessageText({ content: Object.assign(["a"], { text: "arr" }) as unknown as Content }),
+        "",
+      )
+
+      // 3. stripAugmentationForPersistence leaves array content untouched and ignores prototype viewClientId/text
+      const arrContent = Object.assign(["x"], { text: "hi [language instruction: es]" }) as unknown as Content
+      const arrMsg = { content: arrContent }
+      assert.strictEqual(stripAugmentationForPersistence(arrMsg), arrMsg)
+
+      const inheritedMeta = Object.create({ viewClientId: "proto-view" })
+      const protoMsg = { content: { metadata: inheritedMeta } as unknown as Content }
+      assert.strictEqual(stripAugmentationForPersistence(protoMsg), protoMsg)
+
+      const ownMetaMsg = {
+        content: {
+          text: "bonjour [language instruction: fr] [language instruction: de]",
+          metadata: { viewClientId: "v1", keep: true },
+        } as unknown as Content,
+      }
+      const stripped = stripAugmentationForPersistence(ownMetaMsg)
+      assert.strictEqual(stripped.content.text, "bonjour")
+      assert.deepStrictEqual(stripped.content.metadata, { keep: true })
+    }),
+)
