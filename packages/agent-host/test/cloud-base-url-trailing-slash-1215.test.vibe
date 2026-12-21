@@ -1,0 +1,10 @@
+// spec/agent/models/binding.md, "No text handler is ever served by a model on the device"
+import { assert, it } from "@effect/vitest"
+import { cloudChatCompletionsUrl } from "../src/models/cloud-provider.vibe"
+
+it("a cloud base url counts past its trailing slash", () => {
+  assert.strictEqual(cloudChatCompletionsUrl("https://cloud.example/"), "https://cloud.example/api/v1/chat/completions")
+  assert.strictEqual(cloudChatCompletionsUrl("https://cloud.example///"), "https://cloud.example/api/v1/chat/completions")
+  assert.strictEqual(cloudChatCompletionsUrl(" https://cloud.example/root/ "), "https://cloud.example/root/api/v1/chat/completions")
+  assert.strictEqual(cloudChatCompletionsUrl("https://cloud.example"), "https://cloud.example/api/v1/chat/completions")
+})
