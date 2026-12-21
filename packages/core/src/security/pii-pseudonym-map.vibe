@@ -77,6 +77,32 @@ export function identityKey(identity: PseudonymClusterIdentity): string {
   return `${identity.platform.trim().toLowerCase()}\0${identity.handle.trim().toLowerCase()}`
 }
 
+function isDenseArrayOf<T>(
+  value: unknown,
+  predicate: (item: unknown) => item is T,
+): value is readonly T[] {
+  if (!Array.isArray(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    if (!Object.hasOwn(value, i) || !predicate(value[i])) return false
+  }
+  return true
+}
+
+function isString(value: unknown): value is string {
+  return typeof value === "string"
+}
+
+function isNonBlankIdentity(value: unknown): value is PseudonymClusterIdentity {
+  return (
+    value !== null
+    && typeof value === "object"
+    && typeof (value as PseudonymClusterIdentity).platform === "string"
+    && typeof (value as PseudonymClusterIdentity).handle === "string"
+    && (value as PseudonymClusterIdentity).platform.trim().length > 0
+    && (value as PseudonymClusterIdentity).handle.trim().length > 0
+  )
+}
+
 export effect function assertValidSnapshot(
   snapshot: unknown,
 ): void!PseudonymMapIntegrityError {
@@ -97,8 +123,13 @@ export effect function assertValidSnapshot(
   }
   const clusterIds = new Set<string>()
   const pseudonymsLower = new Set<string>()
+  const aliasesLower = new Set<string>()
   const identityKeys = new Set<string>()
-  for (const cluster of s.clusters as readonly Partial<PseudonymClusterRecord>[]) {
+  for (let idx = 0; idx < s.clusters.length; idx += 1) {
+    if (!Object.hasOwn(s.clusters, idx)) {
+      throw new PseudonymMapIntegrityError("cluster is not an object")
+    }
+    const cluster = s.clusters[idx] as Partial<PseudonymClusterRecord> | undefined
     if (cluster === null || typeof cluster !== "object") {
       throw new PseudonymMapIntegrityError("cluster is not an object")
     }
@@ -134,29 +165,21 @@ export effect function assertValidSnapshot(
       )
     }
     pseudonymsLower.add(pseudonymLower)
-    if (
-      !Array.isArray(cluster.aliases)
-      || cluster.aliases.some((a) => typeof a !== "string")
-    ) {
+    if (!isDenseArrayOf(cluster.aliases, isString)) {
       throw new PseudonymMapIntegrityError(
         `cluster ${JSON.stringify(cluster.clusterId)} has malformed aliases`,
       )
     }
-    if (
-      !Array.isArray(cluster.identities)
-      || cluster.identities.some(
-        (i) =>
-          i === null
-          || typeof i !== "object"
-          || typeof (i as PseudonymClusterIdentity).platform !== "string"
-          || typeof (i as PseudonymClusterIdentity).handle !== "string",
-      )
-    ) {
+    for (const alias of cluster.aliases) {
+      const trimmed = alias.trim().toLowerCase()
+      if (trimmed.length > 0) aliasesLower.add(trimmed)
+    }
+    if (!isDenseArrayOf(cluster.identities, isNonBlankIdentity)) {
       throw new PseudonymMapIntegrityError(
         `cluster ${JSON.stringify(cluster.clusterId)} has malformed identities`,
       )
     }
-    for (const identity of cluster.identities as readonly PseudonymClusterIdentity[]) {
+    for (const identity of cluster.identities) {
       const key = identityKey(identity)
       if (identityKeys.has(key)) {
         throw new PseudonymMapIntegrityError(
@@ -165,15 +188,12 @@ export effect function assertValidSnapshot(
       }
       identityKeys.add(key)
     }
-    if (
-      !Array.isArray(cluster.evidence)
-      || cluster.evidence.some((e) => typeof e !== "string")
-    ) {
+    if (!isDenseArrayOf(cluster.evidence, isString)) {
       throw new PseudonymMapIntegrityError(
         `cluster ${JSON.stringify(cluster.clusterId)} has malformed evidence`,
       )
     }
-    if (typeof cluster.firstSeen !== "number") {
+    if (typeof cluster.firstSeen !== "number" || !Number.isFinite(cluster.firstSeen)) {
       throw new PseudonymMapIntegrityError(
         `cluster ${JSON.stringify(cluster.clusterId)} has no firstSeen`,
       )
@@ -186,12 +206,16 @@ export effect function assertValidSnapshot(
         `cluster ${JSON.stringify(cluster.clusterId)} has no rulesetVersion`,
       )
     }
-    if (
-      !Array.isArray(cluster.supersededPseudonyms)
-      || cluster.supersededPseudonyms.some((p) => typeof p !== "string")
-    ) {
+    if (!isDenseArrayOf(cluster.supersededPseudonyms, isString)) {
       throw new PseudonymMapIntegrityError(
         `cluster ${JSON.stringify(cluster.clusterId)} has malformed supersededPseudonyms`,
+      )
+    }
+  }
+  for (const pseudonymLower of pseudonymsLower) {
+    if (aliasesLower.has(pseudonymLower)) {
+      throw new PseudonymMapIntegrityError(
+        `pseudonym ${JSON.stringify(pseudonymLower)} collides with a real alias in the snapshot`,
       )
     }
   }
@@ -487,31 +511,16 @@ module edge {
         result = text.replace(replacer.regex, (match) => {
           const to = replacer.map.get(match)
           if (to === undefined) return match
+          const owners = this.aliasOwners.get(match.toLowerCase())
           if (to !== match) {
-            const owners = this.aliasOwners.get(match.toLowerCase())
             if (owners) {
               for (const clusterId of owners) appliedClusters.add(clusterId)
             }
+          } else if (owners && owners.size > 1) {
+            ambiguous.add(match)
           }
           return to
         })
-      }
-
-      const ambiguousAliases = [...this.aliasOwners.entries()]
-        .filter(([, owners]) => owners.size > 1)
-        .map(([lower]) => lower)
-      if (ambiguousAliases.length > 0) {
-        for (const state of this.clusters.values()) {
-          for (const alias of state.aliases) {
-            const owners = this.aliasOwners.get(alias.toLowerCase())
-            if (!owners || owners.size <= 1) continue
-            const probe = compileReplacer([{ from: alias, to: alias }])
-            if (probe) {
-              probe.regex.lastIndex = 0
-              if (probe.regex.test(text)) ambiguous.add(alias)
-            }
-          }
-        }
       }
 
       const applied: PiiPseudonymAssignment[] = []

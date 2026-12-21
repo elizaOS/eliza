@@ -1,0 +1,83 @@
+// spec/core/corpusPseudonyms.md, "Assignment keeps platform identity ownership unique and aliases explicitly ambiguous"
+import { assert, it } from "@effect/vitest"
+import { Foreign } from "../src/index.vibe"
+import {
+  assertValidSnapshot,
+  CorpusPseudonymMap,
+  PseudonymMapIntegrityError,
+  type PseudonymMapSnapshot,
+} from "../src/security/pii-pseudonym-map.vibe"
+
+it.live("substituteAliases does not falsely report an ambiguous short alias when a longer unambiguous alias matched", () => effect {
+  const map = new CorpusPseudonymMap({ salt: "ambig-salt" })
+  const c1 = try Effect.try({
+    try: () => map.assign({ clusterId: "c1", kind: "person", aliases: ["Alex", "Alex Alpha"], rulesetVersion: "v1" }),
+    catch: (cause) => new Foreign({ cause }),
+  })
+  try Effect.try({
+    try: () => map.assign({ clusterId: "c2", kind: "person", aliases: ["Alex", "Alex Beta"], rulesetVersion: "v1" }),
+    catch: (cause) => new Foreign({ cause }),
+  })
+
+  // "Alex Alpha" is unambiguous and must be substituted without reporting "Alex" as ambiguous
+  const resolved = map.substituteAliases("Met Alex Alpha yesterday")
+  assert.strictEqual(resolved.text, `Met ${c1.pseudonym} yesterday`)
+  assert.deepStrictEqual(resolved.ambiguous, [])
+
+  // Standalone ambiguous "Alex" is still left untouched and reported once
+  const standalone = map.substituteAliases("Met Alex yesterday")
+  assert.strictEqual(standalone.text, "Met Alex yesterday")
+  assert.deepStrictEqual(standalone.ambiguous, ["Alex"])
+})
+
+it.live("assertValidSnapshot rejects non-finite firstSeen, sparse arrays, blank identities, and pseudonym-alias collisions", () => effect {
+  const baseCluster = {
+    clusterId: "c1",
+    kind: "person",
+    pseudonym: "Jordan Vance",
+    aliases: ["Ada Lovelace"],
+    identities: [{ platform: "slack", handle: "ada" }],
+    evidence: ["ev1"],
+    firstSeen: 1_700_000_000_000,
+    rulesetVersion: "v1",
+    supersededPseudonyms: [],
+  }
+
+  const expectRejected = (snapshot: unknown) => effect {
+    const err = try Effect.flip(assertValidSnapshot(snapshot))
+    assert.instanceOf(err, PseudonymMapIntegrityError)
+  }
+
+  // Non-finite firstSeen
+  try expectRejected({ version: 1, salt: "s", clusters: [{ ...baseCluster, firstSeen: Number.NaN }] })
+  try expectRejected({ version: 1, salt: "s", clusters: [{ ...baseCluster, firstSeen: Number.POSITIVE_INFINITY }] })
+
+  // Sparse aliases array
+  const sparseAliases = new Array<string>(2)
+  sparseAliases[0] = "Ada Lovelace"
+  try expectRejected({ version: 1, salt: "s", clusters: [{ ...baseCluster, aliases: sparseAliases }] })
+
+  // Blank identity platform/handle
+  try expectRejected({
+    version: 1,
+    salt: "s",
+    clusters: [{ ...baseCluster, identities: [{ platform: "   ", handle: "ada" }] }],
+  })
+
+  // Pseudonym colliding with an alias (violates uniqueAndDisjoint)
+  const collidingSnapshot: PseudonymMapSnapshot = {
+    version: 1,
+    salt: "s",
+    clusters: [
+      baseCluster,
+      {
+        ...baseCluster,
+        clusterId: "c2",
+        pseudonym: "Morgan Reed",
+        aliases: ["jordan vance"],
+        identities: [{ platform: "slack", handle: "other" }],
+      },
+    ],
+  }
+  try expectRejected(collidingSnapshot)
+})
