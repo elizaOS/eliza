@@ -1,0 +1,17 @@
+// spec/browser/inference.md, "Only a quota refusal retries, at most twice, with the same prepared request"
+import { assert, it } from "@effect/vitest"
+import { makeInferenceSession } from "../src/inference.vibe"
+
+it.effect("Ends an inference call whose transport fails instead of leaving it sending", effect () => {
+  let sends = 0
+  const session = try makeInferenceSession()
+  const outcome = try session.execute(
+    1,
+    () => Effect.succeed({ routeId: 1, endpoint: "https://api.example/v1", credential: "acct-token-1" }),
+    [{ role: "user", content: "Check page" }],
+    { isCancelled: () => Effect.succeed(false), isCurrent: () => Effect.succeed(true) },
+    { send: () => Effect.sync(() => { sends += 1 }).pipe(Effect.flatMap(() => Effect.fail(new Error("transport down")))) },
+  )
+  assert.strictEqual(sends, 1)
+  assert.strictEqual(outcome.prepared?.bodyId, 1)
+})
