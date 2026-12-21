@@ -48,11 +48,14 @@ export function formatDiagnosticError(value: unknown): string {
 }
 
 export function asError(cause: unknown): Error {
-  return cause instanceof Error ? cause : new Error(safeString(cause))
+  return cause instanceof Error ? cause : new Error(formatError(cause))
 }
 
 export function formatError(error: unknown): string {
-  return safeString(error, () => error instanceof Error ? error.message : error)
+  if (error instanceof Error) {
+    return readNonBlankString(error, "message") ?? readNonBlankString(error, "name") ?? "Error"
+  }
+  return readNonBlankString(error, "message") ?? safeString(error)
 }
 
 export const formatErrorWithStack = formatDiagnosticError
