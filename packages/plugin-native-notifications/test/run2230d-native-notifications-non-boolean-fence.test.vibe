@@ -1,0 +1,67 @@
+import { assert, describe, it } from "@effect/vitest"
+import { MirrorActionRefused, actOnMirroredNotification, listMirroredNotifications } from "../src/index.vibe"
+
+describe("listMirroredNotifications non-boolean fence", () => {
+  it.effect("withholds mirrored rows and refuses actions on fence flags that are not booleans", effect () => {
+    const calls = { list: 0, open: 0, dismiss: 0 }
+    const row = {
+      id: "notice-1", revision: "rev-1", source: "own", appLabel: "ChatApp",
+      title: "Message", text: "See you at 5", at: 1700000000000, clearable: true, canOpen: true,
+    }
+    const makeDevice = (mirror: Record<string, unknown>) => ({
+      mirrorStatus: async () => ({
+        revision: "mirror-rev-1", enabled: true, accessGranted: true, connected: true,
+        paused: false, history: true, historyUnavailable: false, apps: [], ...mirror,
+      }),
+      list: async () => {
+        calls.list += 1
+        return { items: [row], scope: "owner" }
+      },
+      open: async () => {
+        calls.open += 1
+        return {}
+      },
+      dismiss: async () => {
+        calls.dismiss += 1
+        return {}
+      },
+    })
+    const stringFalseStatus = try listMirroredNotifications(
+      { unlocked: true, foreground: true } as never,
+      makeDevice({ enabled: "false", accessGranted: "false", connected: "false" }) as never,
+    )
+    const stringFalseContext = try listMirroredNotifications(
+      { unlocked: "false", foreground: "false" } as never,
+      makeDevice({}) as never,
+    )
+    const nonBooleanPaused = try listMirroredNotifications(
+      { unlocked: true, foreground: true } as never,
+      makeDevice({ paused: 0 }) as never,
+    )
+    const refusedAction = actOnMirroredNotification(
+      { row, action: "open", context: { unlocked: "false", foreground: true } } as never,
+      makeDevice({}) as never,
+    ) catch (error) => error instanceof MirrorActionRefused ? error.action : "unexpected"
+    const exactBooleans = try listMirroredNotifications(
+      { unlocked: true, foreground: true } as never,
+      makeDevice({}) as never,
+    )
+    try Effect.try(() => assert.deepStrictEqual({
+      stringFalseStatus: stringFalseStatus.outcome,
+      stringFalseContext: stringFalseContext.outcome,
+      nonBooleanPaused: nonBooleanPaused.outcome,
+      refusedAction,
+      exactOutcome: exactBooleans.outcome,
+      exactTitles: exactBooleans.items.map((item) => item.title),
+      calls,
+    }, {
+      stringFalseStatus: "MirrorWithheld",
+      stringFalseContext: "MirrorWithheld",
+      nonBooleanPaused: "MirrorWithheld",
+      refusedAction: "open",
+      exactOutcome: "MirrorRows",
+      exactTitles: ["Message"],
+      calls: { list: 1, open: 0, dismiss: 0 },
+    }))
+  })
+})
