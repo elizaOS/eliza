@@ -531,6 +531,8 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
         Effect.flip(files.read("escape/secret.txt")),
         Effect.flip(files.write("escape/planted.txt", "x")),
         Effect.flip(files.write("", "x")),
+        Effect.flip(files.write("notes/today.md:hidden", "x")),
+        Effect.flip(files.read("notes/C:/secret.txt")),
       ]
       const read = try files.read("./notes//today.md")
       const binary = try files.read("notes/img.png", "base64")
@@ -538,7 +540,7 @@ it.effect(`Keep the agent's working files inside its workspace (spec/files/works
       try check(() => {
         assert.equal(read, "# Today")
         assert.equal(binary, "iVBORw0KGgoAAAANSUhEUg==")
-        assert.deepEqual(refusals.map((refusal) => refusal.reason), ["invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "outside_workspace", "outside_workspace", "invalid_path"])
+        assert.deepEqual(refusals.map((refusal) => refusal.reason), ["invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "invalid_path", "outside_workspace", "outside_workspace", "invalid_path", "invalid_path", "invalid_path"])
         assert.deepEqual([...listed].sort((a, b) => a.name.localeCompare(b.name)), [{ name: "escape", type: "directory" }, { name: "notes", type: "directory" }])
       })
       assert.equal(try fs.exists(path.join(outside, "planted.txt")), false)
