@@ -49,9 +49,13 @@ module node {
       void complete.promise.then(() => pending.delete(reply), () => pending.delete(reply))
 
       function wait(since: number): void {
-        const waitedMs = clock.now() - since
-        if (waitedMs >= heardRetryMs) post(waitedMs)
-        else clock.after(heardRetryMs - waitedMs, () => wait(since))
+        try {
+          const waitedMs = clock.now() - since
+          if (waitedMs >= heardRetryMs) post(waitedMs)
+          else clock.after(heardRetryMs - waitedMs, () => wait(since))
+        } catch (cause) {
+          complete.reject(cause)
+        }
       }
 
       function post(waitedMs: number): void {
