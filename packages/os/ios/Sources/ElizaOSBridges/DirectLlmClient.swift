@@ -536,17 +536,32 @@ public enum DirectLlmWire {
               scheme == "https" || scheme == "http",
               let host = components.host,
               !host.isEmpty,
-              // Endpoint paths are appended to the raw base string, so a query,
-              // fragment, or userinfo component would corrupt the request URL
-              // (and persist embedded credentials in defaults). Reject them.
+              // Userinfo would persist embedded credentials in defaults, and
+              // a fragment is never sent to a server: reject both (an empty
+              // trailing "#" is harmless). A query is legitimate (e.g. Azure
+              // api-version) and is preserved by endpointUrl below.
               components.user == nil,
               components.password == nil,
-              components.query == nil,
-              components.fragment == nil,
+              (components.fragment ?? "").isEmpty,
               let url = components.url else {
             return nil
         }
         return url
+    }
+
+    /// Appends an endpoint path to the base URL's path component and
+    /// re-attaches any query, so query-bearing bases (Azure api-version)
+    /// keep working instead of corrupting the appended path.
+    public static func endpointUrl(baseUrl: String, path: String) -> URL? {
+        guard var components = URLComponents(string: normalizeBaseUrl(baseUrl)) else {
+            return nil
+        }
+        var basePath = components.path
+        while basePath.hasSuffix("/") { basePath.removeLast() }
+        components.path = basePath + path
+        if (components.query ?? "").isEmpty { components.query = nil }
+        components.fragment = nil
+        return components.url
     }
 
     public static func isCerebrasEndpoint(provider: DirectLlmProvider, baseUrl: String) -> Bool {
@@ -1024,7 +1039,7 @@ public enum DirectLlmWire {
         }
         let normalizedBase = normalizeBaseUrl(baseUrl)
         let endpointPath = provider == .anthropic ? "/messages" : "/chat/completions"
-        guard let url = URL(string: normalizedBase + endpointPath) else {
+        guard let url = endpointUrl(baseUrl: baseUrl, path: endpointPath) else {
             throw DirectLlmError.invalidBaseUrl(baseUrl)
         }
 
@@ -1078,8 +1093,7 @@ public enum DirectLlmWire {
         guard validateBaseUrl(baseUrl) != nil else {
             throw DirectLlmError.invalidBaseUrl(baseUrl)
         }
-        let normalizedBase = normalizeBaseUrl(baseUrl)
-        guard let url = URL(string: normalizedBase + "/models") else {
+        guard let url = endpointUrl(baseUrl: baseUrl, path: "/models") else {
             throw DirectLlmError.invalidBaseUrl(baseUrl)
         }
         var request = URLRequest(url: url)
