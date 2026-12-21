@@ -1,0 +1,50 @@
+// spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"
+import { assert, it } from "@effect/vitest"
+import { getGitHubDeviceFlowStatus, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+
+module node {
+  import { Effect, Layer } from "effect"
+  import { HttpClient, HttpClientResponse } from "effect/http"
+  import { AgentRuntime, type IAgentRuntime } from "@elizaos/core"
+
+  export function deviceFlowApi(
+    handler: (method: string, url: string) => { status?: number; json: unknown },
+  ) {
+    const client = HttpClient.make((request, url) => {
+      const reply = handler(request.method, url.href)
+      return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(JSON.stringify(reply.json), {
+        status: reply.status ?? 200,
+        headers: { "content-type": "application/json" },
+      })))
+    })
+    return Layer.succeed(HttpClient.HttpClient, client)
+  }
+
+  /** @throws {never} */
+  export function recordingRuntime(): IAgentRuntime {
+    return new AgentRuntime({ character: { name: "GitHubRecorder", bio: [] }, logLevel: "fatal", settings: { GITHUB_OAUTH_CLIENT_ID: "client-id-123" } })
+  }
+}
+import { deviceFlowApi, recordingRuntime } from node
+
+it.effect("keeps the newest device flow as the public status when a superseded flow polls", () => effect {
+  const runtime = recordingRuntime()
+  let challenges = 0
+  const layer = try Effect.try(() => deviceFlowApi((method, url) => {
+    if (method === "POST" && url === "https://github.com/login/device/code") {
+      challenges += 1
+      return { json: { device_code: `dev-code-${challenges}`, user_code: challenges === 1 ? "AAAA-1111" : "BBBB-2222", verification_uri: "https://github.com/login/device", expires_in: 900, interval: 5 } }
+    }
+    return { json: { error: "authorization_pending" } }
+  }))
+  provide layer {
+    const first = try startGitHubDeviceConnection(runtime, "agent-superseded")
+    const second = try startGitHubDeviceConnection(runtime, "agent-superseded")
+    const polled = try first.poll(first.flowId, "agent-superseded")
+    try Effect.try(() => {
+      assert.strictEqual(polled.status, "pending")
+      assert.strictEqual(getGitHubDeviceFlowStatus("agent-superseded")?.flowId, second.flowId)
+      assert.strictEqual(getGitHubDeviceFlowStatus("agent-superseded")?.userCode, "BBBB-2222")
+    })
+  }
+})
