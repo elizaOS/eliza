@@ -65,6 +65,7 @@ export {
   readConfirmationWord,
   readPriorityCategoryWord,
   readRouteBooleanWord,
+  readRouteFlagWord,
   readUrgencyWord,
   type PriorityCategoryWord,
 } from "./inbox/answer-words.vibe"
