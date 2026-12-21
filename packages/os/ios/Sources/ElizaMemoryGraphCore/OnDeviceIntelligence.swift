@@ -3301,14 +3301,26 @@ public enum OnDeviceIntelligence {
         let ticketKeywords = ["boarding pass", "flight", "confirmation code", "gate ", "departure", "check-in", "itinerary"]
         let productKeywords = ["add to cart", "buy now", "in stock", "free shipping", "reviews", "amazon.com", "shop"]
 
-        if strongReceiptKeywords.contains(where: { lower.contains($0) }) { return .receipt }
-        if ticketKeywords.contains(where: { lower.contains($0) }) { return .ticket }
-        if recipeKeywords.contains(where: { lower.contains($0) }) { return .recipe }
-        if placeKeywords.contains(where: { combined.contains($0) }) || hasAddress { return .place }
-        if productKeywords.contains(where: { combined.contains($0) }) || (hasPrice && url != nil) { return .product }
-        if softReceiptKeywords.contains(where: { lower.contains($0) }) { return .receipt }
+        if strongReceiptKeywords.contains(where: { containsClassifyKeyword(lower, $0) }) { return .receipt }
+        if ticketKeywords.contains(where: { containsClassifyKeyword(lower, $0) }) { return .ticket }
+        if recipeKeywords.contains(where: { containsClassifyKeyword(lower, $0) }) { return .recipe }
+        if placeKeywords.contains(where: { containsClassifyKeyword(combined, $0) }) || hasAddress { return .place }
+        if productKeywords.contains(where: { containsClassifyKeyword(combined, $0) }) || (hasPrice && url != nil) { return .product }
+        if softReceiptKeywords.contains(where: { containsClassifyKeyword(lower, $0) }) { return .receipt }
         if let url, !url.isEmpty { return .article }
         return .note
+    }
+
+    /// Single-word keywords match on word boundaries (allowing a plural), so
+    /// "barcode" is not a bar and "workshop" is not a shop. Multi-word or
+    /// symbolic keywords ("order #", "/night", "amazon.com") keep substring
+    /// matching.
+    private static func containsClassifyKeyword(_ text: String, _ keyword: String) -> Bool {
+        guard keyword.allSatisfy({ $0.isLetter }) else {
+            return text.contains(keyword)
+        }
+        let pattern = "\\b" + NSRegularExpression.escapedPattern(for: keyword) + "(?:e?s)?\\b"
+        return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private static func inferMerchant(lines: [String], url: String?) -> String? {

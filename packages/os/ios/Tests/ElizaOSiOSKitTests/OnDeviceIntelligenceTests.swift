@@ -314,4 +314,23 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         XCTAssertEqual(sMid.delta, "")
         XCTAssertEqual(sMid.nextEmitted, "The slow brown fox jumps")
     }
+
+    func testExtractHeuristicallyKeywordSubstringsDoNotClassify() {
+        let barcode = OnDeviceIntelligence.extractHeuristically(
+            text: "Barcode scanner setup guide for inventory labels",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(barcode.kind, .note)
+        let workshop = OnDeviceIntelligence.extractHeuristically(
+            text: "Workshop safety checklist for the garage",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(workshop.kind, .note)
+        // The keywords themselves still classify.
+        let bar = OnDeviceIntelligence.extractHeuristically(
+            text: "Ramen bar downtown, must try the broth",
+            titleHint: nil, urlHint: nil, capturedAt: Date()
+        )
+        XCTAssertEqual(bar.kind, .place)
+    }
 }
