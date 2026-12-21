@@ -295,11 +295,25 @@ export function blockFallbackText(rawBlocks: readonly unknown[] | null | undefin
         const fieldText = textObjectOf(field)
         if (fieldText !== undefined) lines.push(fieldText)
       }
+      const accessory = accessoryOf(obj["accessory"])
+      if (accessory?.type === "button") lines.push(accessory.text)
+      else if (accessory?.type === "image") lines.push(accessory.altText)
     } else if (type === "context") {
       const rawElements = Array.isArray(obj["elements"]) ? obj["elements"] : []
       for (const item of rawElements) {
-        const itemText = textObjectOf(item)
+        const itemText = textObjectOf(item) ?? imageElementOf(item)?.altText
         if (itemText !== undefined) lines.push(itemText)
+      }
+    } else if (type === "image" && safeSlackHttpsUrl(typeof obj["image_url"] === "string" ? obj["image_url"] : undefined) !== undefined) {
+      const title = textObjectOf(obj["title"])
+      const altText = cleanText(obj["alt_text"])
+      if (title !== undefined) lines.push(title)
+      if (altText !== undefined && altText !== title) lines.push(altText)
+    } else if (type === "actions") {
+      const rawElements = Array.isArray(obj["elements"]) ? obj["elements"] : []
+      for (const [index, item] of rawElements.entries()) {
+        const button = buttonOf(item, index)
+        if (button !== undefined) lines.push(button.text)
       }
     } else if (type === "rich_text") {
       const text = richTextLeafText(obj).trim()

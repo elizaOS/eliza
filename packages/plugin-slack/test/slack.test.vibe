@@ -1466,6 +1466,10 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
         assert.include(richMessage?.text ?? "", "Release 1.4 ready")
         assert.include(richMessage?.text ?? "", "<@UPRO|Priya Dev>")
         assert.include(richMessage?.text ?? "", "<#CRELEASE|release-ops>")
+        assert.include(richMessage?.text ?? "", "Build badge")
+        assert.include(richMessage?.text ?? "", "Release chart")
+        assert.include(richMessage?.text ?? "", "Approve")
+        assert.include(richMessage?.text ?? "", "View logs")
         assert.equal(richMessage?.blocks?.length, 6)
         assert.deepEqual(richMessage?.blocks?.[0], { type: "header", blockId: "h1", text: "Release 1.4 ready" })
         assert.deepEqual(richMessage?.blocks?.[3], {
