@@ -87,7 +87,8 @@ export function debt(image: ImageFacts | null, box: BoxFacts, now: number): Imag
 export function saveDue(image: ImageFacts | null, box: BoxFacts, now: number, home: string): Stale | null {
   const due = debt(image, box, now);
   if (due.kind === "fresh") return null;
-  const shared = (depot: string) => depot.startsWith(`${home}${path.sep}`);
+  const root = home.replace(/\/+$/, "");
+  const shared = (depot: string) => root === "" ? depot.startsWith(path.sep) : depot.startsWith(`${root}${path.sep}`);
   if (image && now - (Date.parse(image.savedAt) || 0) < SAVE_EVERY_MS) return null;
   return image && shared(image.depot) && !shared(box.depot) ? null : due.why;
 }
