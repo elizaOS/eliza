@@ -1,10 +1,15 @@
 // spec/agent/host/launch.md, "Story: Start the agent from one launch document"; spec/agent/views.md, "Views are declared once at boot with distinct ids, paths and names, and never change after"; spec/agent/host/launch.md, "The launch frame is one stdin line with the token, the epoch, and the optional credential and storage key"; spec/agent/models/binding.md, "A key is held only in the slot of the backend it was given for, and only as a bearer credential that slot accepts"
 import { Redacted } from "effect"
+import { identifierOrEmptyWordPattern, identifierWordPattern, labelWordPattern } from "./launch-words.vibe"
 
-const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(50), Schema.isTrimmed())
+const IdentifierWord = Schema.String.check(Schema.isPattern(identifierWordPattern))
+const IdentifierOrEmptyWord = Schema.String.check(Schema.isPattern(identifierOrEmptyWordPattern))
+const LabelWord = Schema.String.check(Schema.isPattern(labelWordPattern))
+
+const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(50), Schema.isTrimmed(), Schema.isPattern(labelWordPattern))
 const Nonblank = Schema.String.check(Schema.isPattern(/\S/))
 const PositiveInteger = Schema.Int.check(Schema.isGreaterThan(0))
-const UniqueNames = Schema.Array(Nonblank).check(Schema.makeFilter((names) => new Set(names).size === names.length))
+const UniqueNames = Schema.Array(IdentifierWord).check(Schema.makeFilter((names) => new Set(names).size === names.length))
 const Origin = Schema.String.check(Schema.isPattern(/^https:\/\/([a-zA-Z0-9-]+\.)*[a-zA-Z0-9-]+(:[0-9]{1,5})?$/), Schema.makeFilter((url) => URL.canParse(url)))
 const HttpsUrl = Schema.String.check(Schema.isPattern(/^https:\/\/[^\s?#@]+$/), Schema.makeFilter((url) => URL.canParse(url)))
 const EnvironmentName = Schema.String.check(Schema.isPattern(/^[A-Z][A-Z0-9_]*$/), Schema.makeFilter((name) =>
@@ -26,8 +31,8 @@ export const LaunchViewSchema = Schema.Struct({
 const Views = Schema.Array(LaunchViewSchema).check(Schema.isMaxLength(48), Schema.makeFilter((views) => new TextEncoder().encode(JSON.stringify(views)).byteLength <= 16384))
 
 const Examples = Schema.Array(Schema.Struct({
-  name: Nonblank,
-  content: Schema.Struct({ text: Schema.optionalKey(Schema.String), actions: Schema.optionalKey(Schema.Array(Nonblank)) }),
+  name: LabelWord,
+  content: Schema.Struct({ text: Schema.optionalKey(Schema.String), actions: Schema.optionalKey(Schema.Array(IdentifierWord)) }),
 }))
 
 export const LaunchCharacterExtraFields = {
@@ -49,16 +54,16 @@ const Character = Schema.Struct({
 
 const Sampling = Schema.Literals(["takes-temperature", "default-temperature-only"])
 const Model = Schema.Union([
-  Schema.Struct({ backend: Schema.Literal("cloud"), cloudBaseUrl: Origin, smallModel: Schema.String, largeModel: Schema.String, imageModel: Schema.String }),
+  Schema.Struct({ backend: Schema.Literal("cloud"), cloudBaseUrl: Origin, smallModel: IdentifierOrEmptyWord, largeModel: IdentifierOrEmptyWord, imageModel: IdentifierOrEmptyWord }),
   Schema.Struct({
-    backend: Schema.Literal("own-key"), ownKeyBaseUrl: HttpsUrl, ownKeySmall: Nonblank, ownKeyLarge: Nonblank,
+    backend: Schema.Literal("own-key"), ownKeyBaseUrl: HttpsUrl, ownKeySmall: IdentifierWord, ownKeyLarge: IdentifierWord,
     ownKeySampling: Schema.optionalKey(Schema.Struct({ small: Schema.optionalKey(Sampling), large: Schema.optionalKey(Sampling) })),
   }),
   Schema.Struct({ backend: Schema.Literal("none") }),
 ])
 const Policy = Schema.Struct({
   actions: Schema.Struct({ allowed: UniqueNames.check(Schema.isMinLength(1)) }),
-  plugins: Schema.Struct({ load: UniqueNames, product: Schema.optionalKey(Nonblank) }),
+  plugins: Schema.Struct({ load: UniqueNames, product: Schema.optionalKey(IdentifierWord) }),
 }).check(Schema.makeFilter(({ plugins }) => plugins.product === undefined || !plugins.load.includes(plugins.product)))
 
 export const LaunchDocument = Schema.Struct({
@@ -66,7 +71,7 @@ export const LaunchDocument = Schema.Struct({
   character: Character,
   policy: Policy,
   model: Model,
-  account: Schema.optionalKey(Schema.Struct({ userId: Nonblank, organizationId: Nonblank })),
+  account: Schema.optionalKey(Schema.Struct({ userId: IdentifierWord, organizationId: IdentifierWord })),
   embeddings: Schema.Literals(["local", "none"]),
   embeddingDimensions: Schema.optionalKey(PositiveInteger),
   persistMemory: Schema.optionalKey(Schema.Boolean),
@@ -78,7 +83,7 @@ export const LaunchDocument = Schema.Struct({
     gmailChanges: Schema.Boolean, calendarEdits: Schema.Boolean, driveChanges: Schema.optionalKey(Schema.Boolean),
   })),
   workflowWorker: Schema.optionalKey(Schema.Struct({
-    runtimeDir: Nonblank, executable: Nonblank, sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+    runtimeDir: LabelWord, executable: LabelWord, sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
   })),
   retention: Schema.optionalKey(Schema.Struct({
     days: Schema.Number.check(Schema.isGreaterThan(0)), maxRowsPerRoom: PositiveInteger, intervalMinutes: PositiveInteger,
