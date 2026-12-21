@@ -64,13 +64,14 @@ const visibility = effect {
   const voice = try Voice.Machine
   try Stream.runForEach(device.visible, effect (shown) => {
     if (shown) {
-      try device.invalidateCache()
-      if (try device.inCall()) try sent({ type: "callInterrupted", session: (try voice.get()).session, foreground: true })
+      try device.invalidateCache() catch () => undefined
+      const inCall = try device.inCall() catch () => false
+      if (inCall) try sent({ type: "callInterrupted", session: (try voice.get()).session, foreground: true })
       try sent({ type: "returned" })
       return
     }
-    const current = try voice.get()
-    if (current.recorder.field === "MessagesBar" && Voice.canCloseRecorder(current)) try sent({ type: "closeRecorder" })
+    const current = try voice.get() catch () => undefined
+    if (current !== undefined && current.recorder.field === "MessagesBar" && Voice.canCloseRecorder(current)) try sent({ type: "closeRecorder" })
     try sent({ type: "pageHidden" })
   })
 }
@@ -79,11 +80,11 @@ const permission = effect {
   const device = try VoiceDevice
   const voice = try Voice.Machine
   const synced = effect {
-    const raw = try device.checkPermission()
+    const raw = try device.checkPermission() catch () => "unknown"
     if (raw === "unknown") return
     const grant = raw === "granted" ? "Granted" : raw === "denied" ? "Denied" : "Unasked"
-    const current = try voice.get()
-    if (current.permission.grant !== grant && Voice.canPermissionChanged(current, grant)) try sent({ type: "permissionChanged", grant })
+    const current = try voice.get() catch () => undefined
+    if (current !== undefined && current.permission.grant !== grant && Voice.canPermissionChanged(current, grant)) try sent({ type: "permissionChanged", grant })
   }
   try synced
   try Stream.runForEach(Stream.filter(device.visible, (shown) => shown), () => synced)
@@ -93,9 +94,12 @@ const account = effect {
   const device = try VoiceDevice
   const voice = try Voice.Machine
   const read = effect {
-    const event = accountEvent(try voice.get(), try device.account())
+    const current = try voice.get() catch () => undefined
+    if (current === undefined) return
+    const signIn = try device.account() catch () => ({ kind: "unknown" } as const)
+    const event = accountEvent(current, signIn)
     if (event === undefined) return
-    try device.forgetAccount()
+    try device.forgetAccount() catch () => undefined
     try sent(event)
   }
   try read
