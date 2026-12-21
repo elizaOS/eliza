@@ -20,17 +20,37 @@ describe('Shared base-URL reader (spec/core/protocols.md, "Story: Share canonica
     }
   })
 
-  it("reads past characters that render as nothing and fullwidth spellings", () => {
+  it("refuses invisible, fullwidth and backslash spellings of the scheme and authority", () => {
+    // The scheme and authority decide which host receives credentials, so a
+    // disguised spelling is refused rather than cleaned into a different
+    // host than the one written.
     for (const base of [
       "https://api.exam\u200bple.com/v1",
+      "https://api.anthropic\u200b.com/v1",
       "\ufeffhttps://api.example.com/v1",
       "\u200bhttps://api.example.com/v1",
+      "\u200b//api.example.com/v1",
       "ｈｔｔｐｓ：／／ａｐｉ．ｅｘａｍｐｌｅ．ｃｏｍ/v1",
+      "https://ＡＰＩ．ＥＸＡＭＰＬＥ．ＣＯＭ/v1",
+      "https://api.example.com：８４４３/v1",
       "https://api.exam\tple.com/v1",
+      "ht\u200btps://api.example.com/v1",
+      "https：//api.example.com/v1",
+      "https:\\\\api.example.com\\v1",
+      "https://api.example.com\\v1",
+      "https:api.example.com/v1",
+      "https:/api.example.com/v1",
+      "https:///api.example.com/v1",
+      "／／api.example.com/v1",
+      "\\\\api.example.com/v1",
+      "/\\api.example.com/v1",
+      "https://%61pi.example.com/v1",
+      "https://api.example.com:abc/v1",
+      "https://user@/v1",
     ]) {
-      assert.strictEqual(
-        joinBaseUrlPath(base, "/chat/completions"),
-        "https://api.example.com/v1/chat/completions",
+      assert.throws(
+        () => joinBaseUrlPath(base, "/chat/completions"),
+        /Refusing a base URL/u,
         JSON.stringify(base),
       )
     }
@@ -54,14 +74,6 @@ describe('Shared base-URL reader (spec/core/protocols.md, "Story: Share canonica
     assert.strictEqual(
       joinBaseUrlPath("http://api.example.com:80/v1", "/chat/completions"),
       "http://api.example.com/v1/chat/completions",
-    )
-    assert.strictEqual(
-      joinBaseUrlPath("https:\\\\api.example.com\\v1", "/chat/completions"),
-      "https://api.example.com/v1/chat/completions",
-    )
-    assert.strictEqual(
-      joinBaseUrlPath("https:api.example.com/v1", "/chat/completions"),
-      "https://api.example.com/v1/chat/completions",
     )
   })
 
@@ -122,39 +134,38 @@ describe('Shared base-URL reader (spec/core/protocols.md, "Story: Share canonica
     }
   })
 
-  it("cleans scheme and authority only, preserving userinfo exactly", () => {
+  it("preserves exact userinfo and refuses disguised userinfo or host spellings", () => {
     assert.strictEqual(
-      joinBaseUrlPath(
-        "https://ｕｓｅｒ：ｐａｓｓ\u200b\ue000@ＡＰＩ．ＥＸＡＭＰＬＥ．ＣＯＭ：８４４３/v1",
-        "/chat/completions",
-      ),
-      "https://ｕｓｅｒ：ｐａｓｓ\u200b\ue000@api.example.com:8443/v1/chat/completions",
+      joinBaseUrlPath("https://üser:p%40ss@API.EXAMPLE.COM:8443/v1", "/chat/completions"),
+      "https://üser:p%40ss@api.example.com:8443/v1/chat/completions",
     )
     assert.strictEqual(
-      normalizeBaseUrlValue("https://user：pass＠API.EXAMPLE.COM/v1"),
-      "https://user：pass＠api.example.com/v1",
+      joinBaseUrlPath("https://münchen.de/v1", "/chat/completions"),
+      "https://münchen.de/v1/chat/completions",
     )
     assert.strictEqual(
-      normalizeBaseUrlValue("https://user:pa\tss\u0378@api.example.com/v1"),
-      "https://user:pa\tss\u0378@api.example.com/v1",
-    )
-    assert.strictEqual(
-      joinBaseUrlPath("http://［：：１］：８０８０/v1", "/chat/completions"),
+      joinBaseUrlPath("http://[::1]:8080/v1", "/chat/completions"),
       "http://[::1]:8080/v1/chat/completions",
     )
-    assert.strictEqual(
-      joinBaseUrlPath("https://api.example.com：４４３/v1", "/chat/completions"),
-      "https://api.example.com/v1/chat/completions",
-    )
-    assert.strictEqual(
-      joinBaseUrlPath("／／ＡＰＩ．ＥＸＡＭＰＬＥ．ＣＯＭ/v1", "/chat/completions"),
-      "//api.example.com/v1/chat/completions",
-    )
+    for (const base of [
+      "https://ｕｓｅｒ：ｐａｓｓ@api.example.com/v1",
+      "https://user：pass＠api.example.com/v1",
+      "https://user:pa\u200bss@api.example.com/v1",
+      "https://user:pa\tss@api.example.com/v1",
+      "http://［：：１］：８０８０/v1",
+      "／／api.example.com/v1",
+    ]) {
+      assert.throws(
+        () => joinBaseUrlPath(base, "/chat/completions"),
+        /Refusing a base URL/u,
+        JSON.stringify(base),
+      )
+    }
   })
 
   it("preserves the path exactly instead of folding or stripping it", () => {
     assert.strictEqual(
-      joinBaseUrlPath("ｈｔｔｐｓ：／／ａｐｉ．ｅｘａｍｐｌｅ．ｃｏｍ／ｖ１", "/chat/completions"),
+      joinBaseUrlPath("https://api.example.com/ｖ１", "/chat/completions"),
       "https://api.example.com/ｖ１/chat/completions",
     )
     assert.strictEqual(
