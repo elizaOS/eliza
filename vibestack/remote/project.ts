@@ -96,7 +96,7 @@ export const DEFAULTS = {
 export const BOX_NODE = "26.13.1";
 const NODE_VERSION = /^\d+\.\d+\.\d+$/;
 
-const WATCHED = /(?:^|:)(?:dev|start|serve|preview|studio|storybook|watch)(?::|$)/;
+const WATCHED = /(?:^|[-:])(?:dev|start|serve|preview|studio|storybook|watch)(?:[-:]|$)/;
 const GB = 1024 ** 3;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
