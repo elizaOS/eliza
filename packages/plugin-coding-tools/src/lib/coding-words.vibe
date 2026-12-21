@@ -7,6 +7,7 @@ export const codingPlatformWords = ["android", "ios"] as const
 export type CodingPlatformWord = typeof codingPlatformWords[number]
 
 const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+const invisibleGlobal = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu
 
 // The file-operation word only names what a finished action did in its
 // summary line, so this descriptive word is read trimmed and case-folded and
@@ -20,18 +21,21 @@ export function fileOperationWordOf(value: unknown): CodingFileOperationWord | u
 }
 
 // A store build disables the terminal, so this protective word keeps
-// folding case and padding: reading it more often only ever refuses a
-// terminal.
+// folding case and padding and also strips invisible characters before
+// matching: reading it more often only ever refuses a terminal, so a
+// spelling such as "store\u200b" must not fail open into a supported one.
 export function isStoreBuildVariant(raw: unknown): boolean {
-  return typeof raw === "string" && raw.trim().toLowerCase() === "store"
+  return typeof raw === "string" && raw.replace(invisibleGlobal, "").trim().toLowerCase() === "store"
 }
 
 // Naming a mobile platform restricts the terminal, so this protective word
-// also keeps folding case and padding: reading it more often only ever
-// refuses a terminal outside the local runtime mode below.
+// also keeps folding case and padding and strips invisible characters
+// before matching: reading it more often only ever refuses a terminal
+// outside the local runtime mode below, so "android\u200b" still names a
+// mobile platform instead of reading as a desktop host.
 export function platformWordOf(raw: unknown): CodingPlatformWord | undefined {
   if (typeof raw !== "string") return undefined
-  const word = raw.trim().toLowerCase()
+  const word = raw.replace(invisibleGlobal, "").trim().toLowerCase()
   return (codingPlatformWords as readonly string[]).includes(word) ? word as CodingPlatformWord : undefined
 }
 
