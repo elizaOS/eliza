@@ -14,7 +14,7 @@ import {
   verifyDeploymentEndpoints,
 } from "../../alchemy.ts";
 import { chromiumVerificationFiles } from "../../chromium.ts";
-import { loadConfig, parsePnpmWorkspacePackages, workspaceGlobs, workspaceMemberDirs } from "../../config.ts";
+import { cargoWorkspaceMemberDirs, loadConfig, parsePnpmWorkspacePackages, workspaceGlobs, workspaceMemberDirs } from "../../config.ts";
 import { shelled } from "../../conform.ts";
 import { canonical } from "../../conformance.ts";
 import { appDirAt, APP_DIR_PATH } from "../../device.ts";
@@ -260,6 +260,21 @@ describe("config.ts, chromium.ts, doctor.ts, upgrade.ts, and worktrees.ts fixes"
     const root = makeTempDir("vibestack-cfg-");
     writeTree(root, { "vibestack.json": JSON.stringify({ cacheDir: "." }) });
     expect(() => loadConfig(root)).toThrow();
+  });
+
+  it("decodes quoted workspace entries in pnpm YAML and Cargo TOML manifests", () => {
+    expect(parsePnpmWorkspacePackages('packages: ["packages\\\\foo", "a\\u002fb"]\n')).toEqual([
+      "packages\\foo",
+      "a/b",
+    ]);
+    const root = makeTempDir("vibestack-cargo-");
+    writeTree(root, {
+      "Cargo.toml": '[workspace] # ws\nmembers = [\n  "crates/foo#bar", # hash\n  "crates/a]b",\n  "crates/plain",\n]\nexclude = ["crates/plain"]\n',
+      "crates/foo#bar/Cargo.toml": "",
+      "crates/a]b/Cargo.toml": "",
+      "crates/plain/Cargo.toml": "",
+    });
+    expect([...cargoWorkspaceMemberDirs(root)].sort()).toEqual(["crates/a]b", "crates/foo#bar"]);
   });
 
   it("resolves macOS Chromium.app verification paths outside the app bundle", () => {
