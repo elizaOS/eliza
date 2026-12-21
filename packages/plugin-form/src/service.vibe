@@ -16,10 +16,12 @@ import {
 } from "../gen/form.effect.vibe"
 import {
   evaluateFormVisibility,
+  InvalidFormDefinition,
   resolveFormDefinition,
   type FormDefinitionInput,
   type ResolvedFormDefinition,
 } from "./definition.vibe"
+import { readFormIdentifierWord } from "./identifier-words.vibe"
 
 export error MissingFormIdentity { field: "owner" | "session" }
 export error MismatchedFormOwner { sessionId: string }
@@ -101,12 +103,14 @@ export effect function startFormSession(ref: FormReference, definition: {
   readonly required: readonly string[]
   readonly deadline: number
 }) {
+  const formId = readFormIdentifierWord(definition.formId)
+  if (formId === undefined) throw new InvalidFormDefinition({ reason: "Form identifier must not be empty." })
   const key = try sessionKey(ref)
   provide stored(key) {
     return try (try Machine).receive({
       type: "startForm",
       ownerId: ref.ownerId,
-      formId: definition.formId,
+      formId,
       visible: [...new Set(definition.fields)],
       required: [...new Set(definition.required)],
       deadline: definition.deadline,
@@ -257,7 +261,8 @@ export class FormService extends Service {
   }
 
   getDefinition(formId: string): ResolvedFormDefinition | undefined {
-    return this.definitions.get(formId)
+    const cleanFormId = readFormIdentifierWord(formId)
+    return cleanFormId === undefined ? undefined : this.definitions.get(cleanFormId)
   }
 
   effect registerSubmissionCallbackEffect(
@@ -265,10 +270,10 @@ export class FormService extends Service {
     formId: string,
     handler: SubmissionCallbackHandler,
   ): SubmissionCallback!FormCallbackInvalid {
-    const cleanId = callbackId.trim()
-    const cleanForm = formId.trim()
-    if (cleanId === "") throw new FormCallbackInvalid({ reason: "Callback identifier must not be empty." })
-    if (cleanForm === "") throw new FormCallbackInvalid({ reason: "Form identifier must not be empty." })
+    const cleanId = readFormIdentifierWord(callbackId)
+    const cleanForm = readFormIdentifierWord(formId)
+    if (cleanId === undefined) throw new FormCallbackInvalid({ reason: "Callback identifier must not be empty." })
+    if (cleanForm === undefined) throw new FormCallbackInvalid({ reason: "Form identifier must not be empty." })
     const meta: SubmissionCallback = { callbackId: cleanId, formId: cleanForm, active: true }
     this.callbacks.set(cleanId, { meta, handler })
     return meta
@@ -283,7 +288,8 @@ export class FormService extends Service {
   }
 
   unregisterSubmissionCallback(callbackId: string): boolean {
-    const cleanId = callbackId.trim()
+    const cleanId = readFormIdentifierWord(callbackId)
+    if (cleanId === undefined) return false
     const existing = this.callbacks.get(cleanId)
     if (existing === undefined) return false
     this.callbacks.set(cleanId, { ...existing, meta: { ...existing.meta, active: false } })
@@ -292,7 +298,9 @@ export class FormService extends Service {
 
   listSubmissionCallbacks(formId?: string): readonly SubmissionCallback[] {
     const all = [...this.callbacks.values()].map((entry) => entry.meta)
-    return formId === undefined ? all : all.filter((entry) => entry.formId === formId.trim())
+    if (formId === undefined) return all
+    const cleanFormId = readFormIdentifierWord(formId)
+    return cleanFormId === undefined ? [] : all.filter((entry) => entry.formId === cleanFormId)
   }
 
   effect readSessionEffect(ref: FormReference) {
@@ -341,7 +349,9 @@ export class FormService extends Service {
     },
   ) {
     return try this.serial(effect {
-      const definition = this.definitions.get(params.formId)
+      const formId = readFormIdentifierWord(params.formId)
+      if (formId === undefined) throw new InvalidFormDefinition({ reason: "Form identifier must not be empty." })
+      const definition = this.definitions.get(formId)
       const now = try this.host.now
       const initialVisibility = definition !== undefined ? evaluateFormVisibility(definition, []) : undefined
       const visible = [...new Set(params.visible ?? initialVisibility?.visible ?? [])]
@@ -351,7 +361,7 @@ export class FormService extends Service {
       const accepted = try machine.send({
         type: "startForm",
         ownerId: ref.ownerId,
-        formId: params.formId,
+        formId,
         visible,
         required,
         deadline,
@@ -377,7 +387,8 @@ export class FormService extends Service {
       const current = try this.readStoredSession(ref)
       const at = params.at ?? (try this.host.now)
       const version = params.version ?? current.revision
-      const definition = this.definitions.get(current.formId)
+      const currentFormId = readFormIdentifierWord(current.formId)
+      const definition = currentFormId === undefined ? undefined : this.definitions.get(currentFormId)
       const fieldMeta = definition?.fieldMap.get(params.question)
       const confirmed = params.confirmed ?? !(fieldMeta?.requiresConfirmation ?? false)
       let visible: string[]

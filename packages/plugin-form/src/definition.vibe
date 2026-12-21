@@ -7,6 +7,7 @@ import {
   type DependencyEdge,
   type FormAnswer,
 } from "../gen/form.effect.vibe"
+import { readFormIdentifierWord } from "./identifier-words.vibe"
 
 export error InvalidFormDefinition { reason: string; fieldPath?: string }
 export error CyclicFormDependency { cycle: readonly string[] }
@@ -149,8 +150,8 @@ function findCycle(nodes: readonly string[], depsByNode: ReadonlyMap<string, rea
 }
 
 export effect function resolveFormDefinition(input: FormDefinitionInput): ResolvedFormDefinition!(InvalidFormDefinition | CyclicFormDependency) {
-  const formId = input.formId.trim()
-  if (formId === "") throw new InvalidFormDefinition({ reason: "Form identifier must not be empty." })
+  const formId = readFormIdentifierWord(input.formId)
+  if (formId === undefined) throw new InvalidFormDefinition({ reason: "Form identifier must not be empty." })
   const ttlMs = input.ttlMs ?? 3_600_000
   if (!Number.isInteger(ttlMs) || ttlMs <= 0) {
     throw new InvalidFormDefinition({ reason: "Form ttlMs must be a positive integer." })
