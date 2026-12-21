@@ -49,7 +49,7 @@ export class MeetingEventEmitter {
       }
       return
     }
-    const delay = Math.max(TRANSCRIPT_EVENT_MIN_INTERVAL_MS - elapsed, 0)
+    const delay = boundedTranscriptDelay(elapsed)
     const handle = scheduleOnce(delay, () => {
       const entry = this.pendingTranscript.get(key)
       this.pendingTranscript.delete(key)
@@ -88,4 +88,8 @@ export class MeetingEventEmitter {
     }
     setup.broadcastWs(event)
   }
+}
+
+export function boundedTranscriptDelay(elapsed: number | undefined): number {
+  return typeof elapsed === "number" && Number.isFinite(elapsed) ? Math.max(TRANSCRIPT_EVENT_MIN_INTERVAL_MS - elapsed, 0) : TRANSCRIPT_EVENT_MIN_INTERVAL_MS
 }

@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTranscriptDelay } from "../src/events.vibe"
+
+it("NaN transcript elapsed falls back to the minimum interval", () => {
+  assert.strictEqual(boundedTranscriptDelay(Number.NaN), 500)
+  assert.strictEqual(boundedTranscriptDelay(Number.POSITIVE_INFINITY), 500)
+  assert.strictEqual(boundedTranscriptDelay(undefined), 500)
+  assert.strictEqual(boundedTranscriptDelay(125), 375)
+  assert.strictEqual(boundedTranscriptDelay(900), 0)
+})
