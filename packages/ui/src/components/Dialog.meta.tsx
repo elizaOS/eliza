@@ -38,6 +38,13 @@ export const meta: ComponentMeta<DialogProps> = {
     },
   },
   play: {
+    Tall: async () => {
+      const dialog = await screen.findByRole("dialog", { name: "Long terms" });
+      await expect(dialog.scrollHeight).toBeGreaterThan(dialog.clientHeight);
+      await expect(getComputedStyle(dialog).overflowY).toBe("auto");
+      dialog.scrollTop = dialog.scrollHeight;
+      await expect(dialog.scrollTop).toBeGreaterThan(0);
+    },
     Default: async () => {
       const trigger = screen.getByRole("button", { name: "Delete" });
       trigger.focus();
