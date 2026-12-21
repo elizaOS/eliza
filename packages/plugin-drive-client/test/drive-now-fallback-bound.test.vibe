@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDriveNowMs } from "../src/drive/failures.vibe"
+
+it("NaN refusal clock falls back to the supplied time", () => {
+  assert.strictEqual(boundedDriveNowMs(Number.NaN, 1000), 1000)
+  assert.strictEqual(boundedDriveNowMs(Number.POSITIVE_INFINITY, 1000), 1000)
+  assert.strictEqual(boundedDriveNowMs(undefined, 1000), 1000)
+  assert.strictEqual(boundedDriveNowMs(123, 1000), 123)
+})

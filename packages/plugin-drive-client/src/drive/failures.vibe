@@ -119,11 +119,15 @@ export function extractCloudRefusalDetails(body: unknown, nowMs = Date.now()): {
   if (typeof record.retryAfterSeconds === "number" && Number.isFinite(record.retryAfterSeconds) && record.retryAfterSeconds >= 0) {
     retryAfter = record.retryAfterSeconds
   } else if (typeof record.retryAt === "number" && Number.isFinite(record.retryAt)) {
-    retryAfter = Math.max(0, Math.ceil((record.retryAt - nowMs) / 1000))
+    retryAfter = Math.max(0, Math.ceil((record.retryAt - boundedDriveNowMs(nowMs)) / 1000))
   }
   return {
     errorCode: rawError,
     reason: rawReason,
     ...(retryAfter === undefined ? {} : { retryAfterSeconds: retryAfter }),
   }
+}
+
+export function boundedDriveNowMs(value: number | undefined, fallback: number = Date.now()): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
 }
