@@ -106,7 +106,12 @@ function preparedJsonGraphViolation(value: unknown): ElizaError | undefined {
       })
     }
     const toJsonDescriptor = Object.getOwnPropertyDescriptor(candidate, "toJSON")
-    if (toJsonDescriptor) {
+    if (
+      toJsonDescriptor
+      && (toJsonDescriptor.get
+        || toJsonDescriptor.set
+        || typeof toJsonDescriptor.value === "function")
+    ) {
       return new ElizaError(
         "Prepared model request contains a custom toJSON property",
         {
@@ -118,6 +123,23 @@ function preparedJsonGraphViolation(value: unknown): ElizaError | undefined {
     active.add(candidate)
     try {
       if (Array.isArray(candidate)) {
+        for (const key of Object.keys(candidate)) {
+          const parsed = Number(key)
+          if (
+            !Number.isInteger(parsed)
+            || parsed < 0
+            || parsed >= candidate.length
+            || String(parsed) !== key
+          ) {
+            return new ElizaError(
+              "Prepared model request contains a non-index array property",
+              {
+                code: "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED",
+                context: { location: `${location}.${key}` },
+              },
+            )
+          }
+        }
         for (let index = 0; index < candidate.length; index += 1) {
           const descriptor = Object.getOwnPropertyDescriptor(candidate, index)
           if (!descriptor) {

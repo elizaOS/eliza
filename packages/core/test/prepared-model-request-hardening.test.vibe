@@ -59,23 +59,50 @@ module node {
   }
 
   /** @throws {never} */
+  export function checkAccessorToJson() {
+    return runGuard(() => {
+      const req: Record<string, unknown> = { prompt: "hello" }
+      Object.defineProperty(req, "toJSON", {
+        enumerable: false,
+        get() {
+          return "not-a-fn-until-invoked"
+        },
+      })
+      return req
+    })
+  }
+
+  /** @throws {never} */
+  export function checkNonIndexArrayProperty() {
+    return runGuard(() => {
+      const arr = ["ok"] as unknown[] & { extra?: string }
+      arr.extra = "silently-dropped-by-json"
+      return { messages: arr }
+    })
+  }
+
+  /** @throws {never} */
   export function checkValidDenseRequest() {
     return runGuard(() => ({
       messages: [{ role: "user", content: "hi" }],
       optional: undefined,
+      toJSON: null,
+      meta: { toJSON: "literal-string" },
     }))
   }
 }
 
 import {
   checkAccessorArrayElement,
+  checkAccessorToJson,
   checkHiddenToJson,
+  checkNonIndexArrayProperty,
   checkSparseArray,
   checkUndefinedArrayElement,
   checkValidDenseRequest,
 } from node
 
-it.live("createPreparedModelRequestGuard rejects sparse array holes, undefined array elements, and array accessors", () => effect {
+it.live("createPreparedModelRequestGuard rejects sparse array holes, undefined array elements, array accessors, and non-index array properties", () => effect {
   const sparseRes = checkSparseArray()
   assert.strictEqual(sparseRes.ok, false)
   assert.strictEqual(sparseRes.code, "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED")
@@ -87,15 +114,23 @@ it.live("createPreparedModelRequestGuard rejects sparse array holes, undefined a
   const accessorRes = checkAccessorArrayElement()
   assert.strictEqual(accessorRes.ok, false)
   assert.strictEqual(accessorRes.code, "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED")
+
+  const nonIndexRes = checkNonIndexArrayProperty()
+  assert.strictEqual(nonIndexRes.ok, false)
+  assert.strictEqual(nonIndexRes.code, "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED")
 })
 
-it.live("createPreparedModelRequestGuard rejects non-enumerable custom toJSON hooks on plain objects", () => effect {
+it.live("createPreparedModelRequestGuard rejects callable and accessor custom toJSON hooks on plain objects", () => effect {
   const hiddenRes = checkHiddenToJson()
   assert.strictEqual(hiddenRes.ok, false)
   assert.strictEqual(hiddenRes.code, "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED")
+
+  const accessorToJsonRes = checkAccessorToJson()
+  assert.strictEqual(accessorToJsonRes.ok, false)
+  assert.strictEqual(accessorToJsonRes.code, "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED")
 })
 
-it.live("createPreparedModelRequestGuard still admits dense JSON-safe request objects", () => effect {
+it.live("createPreparedModelRequestGuard still admits dense JSON-safe request objects including non-callable toJSON data fields", () => effect {
   const okRes = checkValidDenseRequest()
   assert.strictEqual(okRes.ok, true)
 })
