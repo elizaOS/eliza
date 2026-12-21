@@ -395,7 +395,9 @@ module pinning {
     const normalizedHost = normalizeHostLike(params.hostname)
     const fallback = params.fallback
     const records = params.addresses
-      .filter((address): address is string => typeof address === "string" && address.length > 0)
+      .filter((address): address is string => typeof address === "string")
+      .map((address) => address.trim())
+      .filter((address) => address.length > 0)
       .map((address) => ({ address, family: address.includes(":") ? 6 : 4 }))
     let index = 0
 
@@ -418,8 +420,12 @@ module pinning {
         ? records.filter((entry) => entry.family === requestedFamily)
         : records
       const usable = candidates.length > 0 ? candidates : records
+      if (usable.length === 0) {
+        cb(new Error(`No pinned addresses available for ${normalizedHost}`), "")
+        return
+      }
       if (opts.all) {
-        cb(null, usable)
+        cb(null, usable.map((entry) => ({ ...entry })))
         return
       }
       const chosen = usable[index % usable.length]
@@ -455,9 +461,9 @@ export effect function resolvePinnedHostnameWithPolicy(
   const results = try foreign(() => lookupFn(normalized, { all: true }))
   const addresses = Array.from(
     new Set(
-      results
-        .map((entry) => entry.address)
-        .filter((address): address is string => typeof address === "string" && address.length > 0),
+      (Array.isArray(results) ? results : [])
+        .map((entry) => (entry && typeof entry === "object" && typeof entry.address === "string" ? entry.address.trim() : ""))
+        .filter((address) => address.length > 0),
     ),
   )
   if (addresses.length === 0) throw new UnresolvedHostname({ message: `Unable to resolve hostname: ${hostname}` })
