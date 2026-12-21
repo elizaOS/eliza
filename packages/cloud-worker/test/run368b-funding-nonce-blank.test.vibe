@@ -7,5 +7,7 @@ it("No inference funding nonce renders as nothing", () => {
   assert.isFalse(fundingNonceWritten("\u00ad"))
   assert.isFalse(fundingNonceWritten("\u0600"))
   assert.isFalse(fundingNonceWritten("  "))
+  assert.isFalse(fundingNonceWritten("\u0007"))
+  assert.isFalse(fundingNonceWritten("\u0301"))
   assert.isTrue(fundingNonceWritten("nonce-1"))
 })
