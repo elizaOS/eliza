@@ -633,6 +633,10 @@ export class NativeStdioAcpTransport implements AcpTransportAdapter {
   }
 }
 
+export function boundedSessionOutputMaxLines(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 200
+}
+
 export class AcpService extends Service {
   static override serviceType = ACP_SUBPROCESS_SERVICE_TYPE
   override capabilityDescription = "Spawns and manages coding agent ACP sessions with verified admission and isolation."
@@ -1301,7 +1305,7 @@ export class AcpService extends Service {
 
   getSessionOutput(sessionId: string, maxLines = 200): string {
     const joined = (this.outputBuffers.get(sessionId) ?? []).join("\n")
-    return truncateTail(joined, maxLines).text
+    return truncateTail(joined, boundedSessionOutputMaxLines(maxLines)).text
   }
 
   async stopSessions(scope: "all" | { readonly taskId: string }): Promise<boolean> {
