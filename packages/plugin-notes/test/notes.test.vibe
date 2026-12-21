@@ -6,6 +6,7 @@ import { turnReadsFirst, type DeviceTurn, type EarlierRequest } from "@elizaos/a
 import { ChannelType, satisfiesContextGate, stringToUuid, validateToolArgs, type Content, type IAgentRuntime, type Memory } from "@elizaos/core"
 import { noteChangeResult, notesInteract, notesPlugin, notesRefusalResult, notesRoutes } from "../src/agent.vibe"
 import { notesDeviceFamily } from "../src/device-proposals.vibe"
+import { readNotesRecordEntry } from "../src/exact-records.vibe"
 import {
   createNotesClient, noteScheduleText, recordNoteOriginFor, authoredNoteText, noteShareText, parseNoteFormat, decodeNotesOrganizeOperation, findNoteFolder, isNotesOrganizeType, notesOrganizeContextAllowed, notesOrganizeOffered, notesOrganizeRunsDirectly, readNoteFolders, noteLimits, type NotesOrganizeType, NotesReadRefused, selectedNotes, StoredDocument, type NotesAuthority, type NotesClaim, type NotesOwner, type NotesReadOperation, type NotesReadPorts, type NotesTarget, type StickyNote,
 } from "@elizaos/plugin-notes-client"
@@ -1248,4 +1249,37 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter" }),
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
+})
+
+it.effect(`Read a named creation and a lookup intent only as exact literals (spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"; spec/notes/read.md, "A phone note is edited only from the note the owner shared, in a review of its own"; spec/notes/trash.md, "A phone note a lookup found is offered for deletion only when the model read the request as a deletion")`, effect () => {
+  const intents: Readonly<Record<string, string>> = { read: "ReadIntent", edit: "EditIntent", delete: "DeleteIntent" }
+  assert.deepEqual(
+    ["read", "edit", "delete", "constructor", "toString", "__proto__", "hasOwnProperty", "erase", "Read", " read", ""].map((name) => readNotesRecordEntry(intents, name)),
+    ["ReadIntent", "EditIntent", "DeleteIntent", undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined],
+  )
+  assert.isUndefined(readNotesRecordEntry(undefined, "read"))
+  const own = JSON.parse('{"__proto__":"note-9","constructor":"note-8"}') as Record<string, string>
+  assert.deepEqual([readNotesRecordEntry(own, "__proto__"), readNotesRecordEntry(own, "constructor"), readNotesRecordEntry(own, "toString")], ["note-9", "note-8", undefined])
+
+  const notes = notesOver(fixture())
+  const made: string[] = []
+  for (const creationId of ["step-1", "constructor", "toString", "__proto__"]) {
+    const first = try notes.create({ content: `Named ${creationId}\nbody`, creationId })
+    const replayed = try notes.create({ content: `Named ${creationId}\nbody`, creationId })
+    assert.deepEqual([first.value.replayed, replayed.value.replayed, replayed.value.note.id], [false, true, first.value.note.id])
+    made.push(first.value.note.id)
+  }
+  assert.equal(new Set(made).size, made.length)
+  assert.equal((try notes.snapshot()).notes.length, made.length)
+
+  const { runtime } = phoneModel([])
+  const family = notesDeviceFamily(runtime)
+  const home = { view: "home", revision: 1, sensitive: false }
+  for (const intent of ["constructor", "toString", "__proto__", "hasOwnProperty", "erase"]) {
+    const call = { type: "notes_query", query: { kind: "title", text: "groceries" }, intent }
+    assert.deepEqual([family.prepare?.(call), phoneTurn(runtime, "groceries note", home).admit(family.prepare?.(call) ?? call)], [call, undefined])
+  }
+  const read = { type: "notes_query", query: { kind: "title", text: "groceries" }, intent: "read" }
+  assert.deepEqual(family.prepare?.(read), { type: "notes_query", query: { kind: "title", text: "groceries" } })
+  assert.isDefined(phoneTurn(runtime, "groceries note", home).admit(family.prepare?.(read) ?? read))
 })
