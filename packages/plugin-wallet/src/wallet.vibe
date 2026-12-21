@@ -676,7 +676,8 @@ function walletOperations(
     return policyAllows(net, { asset, recipient: terms.recipient, atomicUnits: terms.atomicUnits }, quoted)
   }
 
-  effect function previewOperation(terms: WalletOperationTerms): WalletOperationPreview!(WalletRefused | WalletUnreachable) {
+  effect function previewOperation(termsInput: WalletOperationTerms): WalletOperationPreview!(WalletRefused | WalletUnreachable) {
+    const terms = { ...termsInput }
     const state = try serving()
     const net = try planOf(terms.family)
     if (terms.chainId !== net.chainId) throw new WalletRefused({ reason: "The operation chain does not match the configured wallet network." })
@@ -699,8 +700,9 @@ function walletOperations(
     return { run: prepared.run, terms, quote: marketQuote, maximumFee: venueQuoted.maximumFee, simulationOk: venueQuoted.simulationOk, requiresReview: prepared.requiresReview }
   }
 
-  effect function openOperationReview(terms: WalletOperationTerms): WalletOperationPreview!(WalletRefused | WalletUnreachable) {
+  effect function openOperationReview(termsInput: WalletOperationTerms): WalletOperationPreview!(WalletRefused | WalletUnreachable) {
     return try turn(effect {
+      const terms = { ...termsInput }
       try present()
       const state = try serving()
       const net = try planOf(terms.family)
