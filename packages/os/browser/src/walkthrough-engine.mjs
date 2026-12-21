@@ -200,6 +200,10 @@ export function stripUrlQuery(rawUrl) {
   if (typeof rawUrl !== "string" || !rawUrl) return "";
   try {
     const parsed = new URL(rawUrl);
+    // Non-web URLs have no meaningful origin: `data:` carries its payload in
+    // the pathname and `file:` carries a local path, neither of which may
+    // leak into observations or zero-PII telemetry.
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
     return `${parsed.origin}${parsed.pathname}`;
   } catch {
     return redactSensitiveText(rawUrl).split(/[?#]/)[0] ?? "";
