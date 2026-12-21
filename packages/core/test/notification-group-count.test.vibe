@@ -1,0 +1,31 @@
+// spec/core/notifications/index.md, "Group count and expiry use the current row and commit time"
+import { assert, it } from "@effect/vitest"
+import { NotificationService } from "../src/services/notification.vibe"
+
+it("a grouped notification count stays a positive integer when the producer count is invalid (spec/core/notifications/index.md, \"Group count and expiry use the current row and commit time\")", async () => {
+  const runtime = {
+    agentId: "22222222-2222-4222-8222-222222222222",
+    getCache: async () => null,
+    setCache: async () => true,
+    getService: () => null,
+    reportError: () => {},
+  }
+  const service = (await NotificationService.start(
+    runtime as never,
+  )) as NotificationService
+  const first = await service.notify({
+    title: "One",
+    groupKey: "group",
+    data: { count: Number.NaN },
+  })
+  assert.deepStrictEqual(first.data, {})
+  const second = await service.notify({ title: "Two", groupKey: "group" })
+  assert.deepStrictEqual(second.data, { count: 2 })
+  const third = await service.notify({
+    title: "Three",
+    groupKey: "group",
+    data: { count: -4, other: "x" },
+  })
+  assert.deepStrictEqual(third.data, { other: "x", count: 3 })
+  await service.stop()
+})
