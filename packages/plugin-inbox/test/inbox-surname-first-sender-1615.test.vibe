@@ -7,5 +7,5 @@ it('matches a sender named surname-first in triage lookup (spec/inbox/triage.md,
   assert.strictEqual(namesShareWholeTokens("Smith, Mary Ann", "Mary Ann Smith"), true)
   assert.strictEqual(namesShareWholeTokens("John Smith", "John Doe"), false)
   assert.strictEqual(namesShareWholeTokens("Smith", "John Smith"), true)
-  assert.strictEqual(namesShareWholeTokens("John Smith", "Smith John Doe"), false)
+  assert.strictEqual(namesShareWholeTokens("John Smith", "Doe Smith John"), false)
 })
