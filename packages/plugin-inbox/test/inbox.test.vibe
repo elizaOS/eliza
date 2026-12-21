@@ -1246,6 +1246,10 @@ it.effect(`Triage cross-channel messages once, prevent double-send, and expose b
   assert.equal(multiThinkOk[0]?.classification, "info")
   const badProse = Effect.as(parseTriageResults("Sure! Here is JSON: [{\"classification\":\"info\",\"urgency\":\"low\",\"confidence\":0.5}]", 1), "ok") catch () => "rejected"
   assert.equal(badProse, "rejected")
+  const placeholderSuggested = try parseTriageResults("[{\"classification\":\"info\",\"urgency\":\"low\",\"confidence\":0.5,\"suggestedResponse\":\"None\"},{\"classification\":\"info\",\"urgency\":\"low\",\"confidence\":0.5,\"suggestedResponse\":\"N/A.\"},{\"classification\":\"needs_reply\",\"urgency\":\"medium\",\"confidence\":0.8,\"suggestedResponse\":\"None of those work for me\"}]", 3)
+  assert.isUndefined(placeholderSuggested[0]?.suggestedResponse)
+  assert.isUndefined(placeholderSuggested[1]?.suggestedResponse)
+  assert.equal(placeholderSuggested[2]?.suggestedResponse, "None of those work for me")
 
   const scores = try scoreInboxMessages(runtime, [{ id: "m1", senderName: "Alice", channel: "gmail", snippet: "Urgent invoice" }])
   assert.equal(scores.get("m1")?.score, 92)
