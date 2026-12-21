@@ -53,6 +53,19 @@ module node {
     return row[b.length]
   }
 
+  // Record entries are keyed by a path segment, filter key or field name
+  // stated outside this package, so only an own entry under the exact name
+  // counts: an inherited name ("__proto__", "constructor", "toString", ...)
+  // is not a stored entry, must not be traversed or matched as one, and a
+  // write under such a name lands as a plain own entry.
+  function readOwnEntry(table: Record<string, unknown>, key: string): unknown {
+    return Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined
+  }
+
+  function writeOwnEntry(table: Record<string, unknown>, key: string, value: unknown): void {
+    Object.defineProperty(table, key, { value, writable: true, enumerable: true, configurable: true })
+  }
+
   function patchRecord(source: Record<string, unknown>, patches: readonly Core.PatchOp[]): Record<string, unknown> {
     const draft = structuredClone(source)
     for (const patch of patches) {
@@ -60,24 +73,28 @@ module node {
       if (parts.length === 0) continue
       let cursor = draft
       for (const part of parts.slice(0, -1)) {
-        const branch = cursor[part]
-        if (!branch || typeof branch !== "object" || Array.isArray(branch)) cursor[part] = {}
-        cursor = cursor[part] as Record<string, unknown>
+        const branch = readOwnEntry(cursor, part)
+        if (!branch || typeof branch !== "object" || Array.isArray(branch)) writeOwnEntry(cursor, part, {})
+        cursor = readOwnEntry(cursor, part) as Record<string, unknown>
       }
       const field = parts[parts.length - 1]
       switch (patch.op) {
         case "set":
-          cursor[field] = patch.value
+          writeOwnEntry(cursor, field, patch.value)
           break
         case "remove":
           delete cursor[field]
           break
-        case "increment":
-          cursor[field] = (typeof cursor[field] === "number" ? cursor[field] : 0) + (typeof patch.value === "number" ? patch.value : 1)
+        case "increment": {
+          const current = readOwnEntry(cursor, field)
+          writeOwnEntry(cursor, field, (typeof current === "number" ? current : 0) + (typeof patch.value === "number" ? patch.value : 1))
           break
-        case "push":
-          cursor[field] = Array.isArray(cursor[field]) ? [...cursor[field], patch.value] : [patch.value]
+        }
+        case "push": {
+          const current = readOwnEntry(cursor, field)
+          writeOwnEntry(cursor, field, Array.isArray(current) ? [...current, patch.value] : [patch.value])
           break
+        }
       }
     }
     return draft
@@ -86,7 +103,7 @@ module node {
   function objectMatches(value: Record<string, unknown> | undefined, criteria: Record<string, unknown> | undefined): boolean {
     if (!criteria) return true
     if (!value) return false
-    return Object.entries(criteria).every(([k, expected]) => JSON.stringify(value[k]) === JSON.stringify(expected))
+    return Object.entries(criteria).every(([k, expected]) => JSON.stringify(readOwnEntry(value, k)) === JSON.stringify(expected))
   }
 
   function decodeJson<T>(raw: unknown): T {
@@ -859,8 +876,8 @@ module node {
       const hits: Array<{ embedding: number[]; levenshtein_score: number }> = []
       for (const row of rows) {
         const mem = decodeJson<Record<string, unknown>>(row.data)
-        const nested = mem[params.query_field_name]
-        const candidate = nested && typeof nested === "object" ? (nested as Record<string, unknown>)[params.query_field_sub_name] : undefined
+        const nested = readOwnEntry(mem, params.query_field_name)
+        const candidate = nested && typeof nested === "object" ? readOwnEntry(nested as Record<string, unknown>, params.query_field_sub_name) : undefined
         if (typeof candidate !== "string") continue
         const score = textDistance(params.query_input, candidate)
         if (score <= params.query_threshold) hits.push({ embedding: decodeJson<number[]>(row.embedding), levenshtein_score: score })
