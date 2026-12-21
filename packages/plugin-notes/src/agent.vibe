@@ -8,6 +8,7 @@ import { notesDeviceFamily } from "./device-proposals.vibe"
 import {
   json, findNoteFolder, noteFolderId, readNoteFolders, noteIdPattern, noteLimits, notesContext, projectNoteForModel, reconstructNoteContent, type NotesSnapshot, type StickyNote,
 } from "@elizaos/plugin-notes-client"
+import { notesIdentifierRefused, readNotesIdentifierWord } from "./identifier-words.vibe"
 import { lookupMatches, titleAppearsAsNamedPhrase } from "./lookup.vibe"
 import {
   notesCollection, notesServiceClass, notesStateUpdatedEvent, runtimeNotesHost,
@@ -45,8 +46,16 @@ function text(params: Params, key: string): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value : undefined
 }
 
+// An identifier parameter folds edge padding; a respelled one stays
+// present and raw, so resolution refuses it instead of falling
+// through to a title or content lookup it never named.
+function identifierOf(params: Params, key: string): string | undefined {
+  const value = params[key]
+  return readNotesIdentifierWord(value) ?? (notesIdentifierRefused(value) && typeof value === "string" ? value : undefined)
+}
+
 function targetOf(params: Params, idKey: string, lookupKey: string): NoteTarget | "missing" | "both" {
-  const id = text(params, idKey)
+  const id = identifierOf(params, idKey)
   const lookup = text(params, lookupKey)
   if (id !== undefined && lookup !== undefined) return "both"
   if (id !== undefined) return { id }
@@ -269,7 +278,7 @@ function readAction(notes: NotesCollection): Action[] {
         const range = params.dateRange
         const latestBy = params.latestBy
         const content = text(params, "content")
-        const noteId = text(params, "noteId")
+        const noteId = identifierOf(params, "noteId")
         const query: NotesQuery = {
           ...(content === undefined ? {} : { content }),
           ...(noteId === undefined ? {} : { noteId }),
@@ -319,7 +328,7 @@ function readAction(notes: NotesCollection): Action[] {
       run: effect (params, message) => {
         const title = text(params, "title")
         const target = title === undefined ? targetOf(params, "noteId", "content")
-          : text(params, "noteId") !== undefined || text(params, "content") !== undefined ? "both"
+          : identifierOf(params, "noteId") !== undefined || text(params, "content") !== undefined ? "both"
           : { selector: "title" as const, value: title }
         if (typeof target === "string") return target === "both" ? { success: false, text: "Identify the note by exactly one of noteId, title or content." } : missingTarget(target)
         const { notes: saved, revision } = try notes.snapshot()
@@ -559,7 +568,7 @@ export type NotesInteraction =
   | { readonly success: false; readonly text: string; readonly code: string }
 
 function interactTarget(params: Params): NoteTarget | undefined {
-  const id = text(params, "id")
+  const id = identifierOf(params, "id")
   if (id !== undefined) return { id }
   const title = text(params, "title")
   if (title !== undefined) return { selector: "title", value: title }
@@ -723,7 +732,7 @@ export function notesPlugin(notes: NotesCollection, ownerId?: Memory["entityId"]
     return [{
       requiresSuccess: true,
       unverifiedClaim: () => true,
-      reads: (params) => text(params, "content") === undefined && text(params, "noteId") === undefined &&
+      reads: (params) => text(params, "content") === undefined && identifierOf(params, "noteId") === undefined &&
         params.latestBy === undefined && params.dateRange === undefined,
       note: "The owner asked which notes are saved now. Call NOTES_LIST without filters. Use only this turn's list, even if empty. Do not change any notes or open a view.",
       notRead: "I couldn't verify your current list of notes.",
