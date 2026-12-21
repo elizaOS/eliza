@@ -1443,6 +1443,12 @@ export function verifyCompletionQuotes(quotes, snapshotOrCorpus) {
   const matched = [];
   const missing = [];
   for (const quote of list) {
+    // A punctuation/symbol-only quote (",", "—", "✓") appears on almost any
+    // page and proves nothing about completion.
+    if (!/[\p{L}\p{N}]/u.test(quote)) {
+      missing.push(quote);
+      continue;
+    }
     const norm = normalizeWhitespace(quote).toLowerCase();
     const soft = stripOptionalPunctuation(quote);
     if (
