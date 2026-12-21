@@ -1,0 +1,132 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [{ id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" }],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1", platformParticipantId: "participant-1" },
+      { id: "stream-2", kind: "system_audio", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [
+      { id: "participant-1", joinedAtMs: 0, leftAtMs: 10000 },
+      { id: "participant-2", joinedAtMs: 0, leftAtMs: 10000 },
+    ],
+    diarizedSpeakers: [{
+      id: "speaker-1",
+      sourceStreamIds: ["stream-1", "stream-2"],
+      platformParticipantIds: ["participant-1", "participant-2"],
+      entityBindingId: "binding-1",
+      name: { displayName: "Ada", provenance: "self_introduction", confidence: 0.9 },
+    }],
+    entityBindings: [{
+      id: "binding-1",
+      diarizedSpeakerId: "speaker-1",
+      entityId: "entity-1",
+      status: "active",
+      provenance: "self_introduction",
+      confidence: 0.9,
+    }],
+    transcriptSpans: [
+      {
+        id: "span-1",
+        sourceStreamId: "stream-1",
+        speakerId: "speaker-1",
+        platformParticipantId: "participant-1",
+        startMs: 0,
+        endMs: 2000,
+        text: "hello world",
+        words: [
+          { text: "hello", startMs: 0, endMs: 500 },
+          { text: "world", startMs: 500, endMs: 900 },
+        ],
+      },
+      {
+        id: "span-2",
+        sourceStreamId: "stream-2",
+        speakerId: "speaker-1",
+        platformParticipantId: "participant-2",
+        startMs: 2000,
+        endMs: 3000,
+        text: "again",
+        words: [{ text: "again", startMs: 2000, endMs: 2400 }],
+      },
+    ],
+    notes: [{ id: "note-1", text: "n", transcriptSpanIds: ["span-1", "span-2"] }],
+    actionItems: [{ id: "action-1", text: "do it", transcriptSpanIds: ["span-1"] }],
+    decisions: [{ id: "decision-1", text: "decided", transcriptSpanIds: ["span-2"] }],
+    evidenceArtifacts: [{ id: "evidence-1", kind: "media", mediaRefId: "media-1", transcriptSpanIds: ["span-1"] }],
+  }
+}
+
+it("validateMeetingArtifact rejects a reference list that names the same id twice", () => {
+  const speaker = (a: Record<string, unknown>) =>
+    (a.diarizedSpeakers as Record<string, unknown>[])[0]
+  const note = (a: Record<string, unknown>) =>
+    (a.notes as Record<string, unknown>[])[0]
+
+  assert.isTrue(validateMeetingArtifact(validArtifact()).valid)
+
+  const defectCases: Array<[string, (a: Record<string, unknown>) => void, string]> = [
+    ["duplicated speaker stream", (a) => { speaker(a).sourceStreamIds = ["stream-1", "stream-1"] }, "duplicate id in diarizedSpeakers[0].sourceStreamIds: stream-1"],
+    ["duplicated speaker participant", (a) => { speaker(a).platformParticipantIds = ["participant-1", "participant-2", "participant-1"] }, "duplicate id in diarizedSpeakers[0].platformParticipantIds: participant-1"],
+    ["duplicated note span", (a) => { note(a).transcriptSpanIds = ["span-1", "span-2", "span-1"] }, "duplicate id in notes[0].transcriptSpanIds: span-1"],
+    ["duplicated action span", (a) => { (a.actionItems as Record<string, unknown>[])[0].transcriptSpanIds = ["span-1", "span-1"] }, "duplicate id in actionItems[0].transcriptSpanIds: span-1"],
+    ["duplicated decision span", (a) => { (a.decisions as Record<string, unknown>[])[0].transcriptSpanIds = ["span-2", "span-2"] }, "duplicate id in decisions[0].transcriptSpanIds: span-2"],
+    ["duplicated evidence span", (a) => { (a.evidenceArtifacts as Record<string, unknown>[])[0].transcriptSpanIds = ["span-1", "span-1"] }, "duplicate id in evidenceArtifacts[0].transcriptSpanIds: span-1"],
+    ["duplicate alongside a missing id", (a) => { note(a).transcriptSpanIds = ["span-1", "span-1", "span-404"] }, "duplicate id in notes[0].transcriptSpanIds: span-1"],
+  ]
+  for (const [name, mutate, error] of defectCases) {
+    const artifact = validArtifact()
+    mutate(artifact)
+    const result = validateMeetingArtifact(artifact)
+    assert.isFalse(result.valid, name)
+    assert.include(result.errors, error, name)
+  }
+
+  const controls: Array<[string, (a: Record<string, unknown>) => void]> = [
+    ["distinct refs in any order", (a) => { note(a).transcriptSpanIds = ["span-2", "span-1"] }],
+    ["single ref", (a) => { speaker(a).sourceStreamIds = ["stream-2"] }],
+    ["same id in different lists", (a) => { (a.actionItems as Record<string, unknown>[])[0].transcriptSpanIds = ["span-1", "span-2"] }],
+  ]
+  for (const [name, mutate] of controls) {
+    const artifact = validArtifact()
+    mutate(artifact)
+    assert.isTrue(validateMeetingArtifact(artifact).valid, name)
+  }
+
+  const missing = validArtifact()
+  note(missing).transcriptSpanIds = ["span-404"]
+  const missingResult = validateMeetingArtifact(missing)
+  assert.isFalse(missingResult.valid)
+  assert.include(
+    missingResult.errors,
+    "notes[0].transcriptSpanIds[0] references missing id: span-404",
+  )
+  assert.notInclude(missingResult.errors.join("; "), "duplicate id")
+
+  const duplicatedMissing = validArtifact()
+  note(duplicatedMissing).transcriptSpanIds = ["span-404", "span-404"]
+  const duplicatedMissingResult = validateMeetingArtifact(duplicatedMissing)
+  assert.isFalse(duplicatedMissingResult.valid)
+  assert.include(
+    duplicatedMissingResult.errors,
+    "duplicate id in notes[0].transcriptSpanIds: span-404",
+  )
+  assert.strictEqual(
+    duplicatedMissingResult.errors.filter((error) =>
+      error.includes("references missing id: span-404"),
+    ).length,
+    1,
+  )
+})
