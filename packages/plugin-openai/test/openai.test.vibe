@@ -517,6 +517,23 @@ it('Cerebras routing, base URL isolation, capability gating, reasoning replay, s
   const defaultGemma = resolveWireProviderExtraFields({}, cerebrasRt, "gemma-4-31b")
   assert.strictEqual(defaultGemma.reasoning_effort, undefined)
 
+  const invalidExtra = resolveWireProviderExtraFields(
+    { providerOptions: { openai: { reasoningEffort: "banana", promptCacheKey: "   ", promptCacheRetention: "forever" } } },
+    makeRuntime({ OPENAI_REASONING_EFFORT: "" }),
+    "gpt-5.6-sol",
+  )
+  assert.strictEqual(invalidExtra.reasoning_effort, undefined)
+  assert.strictEqual(invalidExtra.prompt_cache_key, undefined)
+  assert.strictEqual(invalidExtra.prompt_cache_retention, undefined)
+  const normalizedExtra = resolveWireProviderExtraFields(
+    { providerOptions: { openai: { reasoningEffort: " High ", promptCacheKey: " ck-2 ", promptCacheRetention: "24H" } } },
+    makeRuntime({ OPENAI_REASONING_EFFORT: "" }),
+    "gpt-5.6-sol",
+  )
+  assert.strictEqual(normalizedExtra.reasoning_effort, "high")
+  assert.strictEqual(normalizedExtra.prompt_cache_key, "ck-2")
+  assert.strictEqual(normalizedExtra.prompt_cache_retention, "24h")
+
   const cyclic: Record<string, unknown> = { type: "object" }
   cyclic.not = cyclic
   let cycleErr: unknown
