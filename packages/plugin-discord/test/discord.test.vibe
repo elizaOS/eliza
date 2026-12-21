@@ -1247,4 +1247,22 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
     })
   })
+
+  it.effect("Reuses a cached attachment only when the attachment itself is unchanged (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const runtime = try makeRuntime({ DISCORD_APPLICATION_ID: "123456789012345678" })
+    const mgr = new AttachmentManager(runtime)
+    const first = try promise(() => mgr.processAttachment({ id: "att-cache", url: "https://example.com/a.bin", size: 10, contentType: "application/octet-stream", name: "a.bin" } as never))
+    const repeat = try promise(() => mgr.processAttachment({ id: "att-cache", url: "https://example.com/a.bin", size: 10, contentType: "application/octet-stream", name: "a.bin" } as never))
+    const changed = try promise(() => mgr.processAttachment({ id: "att-cache", url: "https://example.com/b.bin", size: 12, contentType: "application/octet-stream", name: "b.bin" } as never))
+    const oversized = try promise(() => mgr.processAttachment({ id: "att-cache", url: "https://example.com/b.bin", size: 99999999, contentType: "application/octet-stream", name: "b.bin" } as never))
+    const unsafe = try promise(() => mgr.processAttachment({ id: "att-cache", url: "http://127.0.0.1/secret.bin", size: 12, contentType: "application/octet-stream", name: "b.bin" } as never))
+    try Effect.try(() => {
+      assert.strictEqual(first?.title, "a.bin")
+      assert.strictEqual(repeat, first)
+      assert.strictEqual(changed?.title, "b.bin")
+      assert.strictEqual(changed?.url, "https://example.com/b.bin")
+      assert.isNull(oversized)
+      assert.isNull(unsafe)
+    })
+  })
 })
