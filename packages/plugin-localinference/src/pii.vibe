@@ -27,6 +27,7 @@ import {
   type EngineUnavailable,
   type InstalledModel,
   type PiiBatchScanResult,
+  type PiiDetectedSpan,
   type PiiScanMode,
   type PiiScanResult,
 } from "./engine.vibe"
@@ -130,6 +131,21 @@ function hasAnyOverlap(ranges: readonly TextRange[], merged: readonly TextRange[
   return ranges.some((range) => merged.some((cover) => range.start < cover.end && cover.start < range.end))
 }
 
+function validPiiSpans(text: string, spans: readonly PiiDetectedSpan[]): PiiDetectedSpan[] {
+  return spans.filter((span) =>
+    Number.isSafeInteger(span.start) && Number.isSafeInteger(span.end) &&
+    span.start >= 0 && span.end > span.start && span.end <= text.length &&
+    text.slice(span.start, span.end) === span.value &&
+    Number.isFinite(span.score) && span.score >= 0 && span.score <= 1)
+}
+
+function validPiiResult(text: string, result: PiiScanResult): PiiScanResult {
+  const routeScores = result.routeScores?.every((score) => Number.isFinite(score) && score >= 0 && score <= 1)
+    ? result.routeScores
+    : undefined
+  return { routed: result.routed, ...(routeScores === undefined ? {} : { routeScores }), spans: validPiiSpans(text, result.spans) }
+}
+
 export effect function scanPiiLocally(
   models: LocalModelsApi,
   text: string,
@@ -151,7 +167,7 @@ export effect function scanPiiLocally(
       nerThreshold: options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
       mode: options.mode ?? DEFAULT_SCAN_MODE,
     })
-    return { detector, result }
+    return { detector, result: validPiiResult(text, result) }
   })
 }
 
@@ -179,18 +195,18 @@ export effect function scanPiiBatchLocally(
         nerThreshold: options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
         mode: options.mode ?? DEFAULT_SCAN_MODE,
       })
-      return { detector, result }
+      return { detector, result: { results: result.results.map((item, index) => validPiiResult(texts[index] ?? "", item)) } }
     }
     const results: PiiScanResult[] = []
     for (const text of texts) {
-      results.push(try engine.scanPii({
+      results.push(validPiiResult(text, try engine.scanPii({
         ...(router !== undefined ? { router } : {}),
         detector,
         text,
         ...(options.routeThreshold !== undefined ? { routeThreshold: options.routeThreshold } : {}),
         nerThreshold: options.nerThreshold ?? DEFAULT_NER_THRESHOLD,
         mode: options.mode ?? DEFAULT_SCAN_MODE,
-      }))
+      })))
     }
     return { detector, result: { results } }
   })
