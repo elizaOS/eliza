@@ -5,9 +5,9 @@ import {
   WORKFLOW_ENGINE, WORKFLOW_OPERATION_LABELS, compactStepOutput, digestInbox, digestZoneNote, estimateWorkflowCostMicros, estimateWorkflowTokens,
   hostedDigestProtocol, keyValueIntentBackend, nextParallelWaveIndices, openWorkflowNotice, parseWorkflowRunDeepLink, revalidateWorkflowApprovalNotice,
   revalidateWorkflowResultNotice, selectWorkflowModelTier, workflowApprovalNoticeIdentity, workflowApprovalProposalId, workflowClient, workflowHttpError,
-  workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, workflowNoticeOffers, workflowNoticeReads, workflowOccurrenceNotRun,
+  workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, workflowNoticeOffers, workflowNoticeReads, workflowOccurrenceNotRun, workflowOperationAdmitted,
   workflowRecovery, workflowResultNoticeIdentity, workflowRunDeepLink, workflowSpecDigest,
-  type DigestResult, type PhoneStep, type PhoneWorkflowSpec, type WorkflowNoticeRoute, type WorkflowRequest,
+  type DigestResult, type PhoneStep, type PhoneWorkflowSpec, type WorkflowDeviceBinding, type WorkflowNoticeRoute, type WorkflowPhoneReview, type WorkflowRequest,
   WorkflowIntentConflict, WorkflowIntentUnreadable,
 } from "../src/index.vibe"
 
@@ -372,4 +372,26 @@ it.effect('Exercise workflow-client HTTP protocol, intent store custody, and ope
       helpers: ["missed", "Workflow needs clarification: add a step", true],
     }))
   }
+})
+
+it.effect('Admit a device note only with a bounded body its reviewed step names (spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device")', effect () => {
+  const digest = "a".repeat(64)
+  const review: WorkflowPhoneReview = {
+    runId: "run-1", workflowId: "wf-1", versionId: "v1", specDigest: digest, status: "running", finished: false, cancellationRequestedAt: null,
+    spec: {
+      version: 1, name: "Note", description: "Save a note", trigger: { kind: "manual" },
+      device: { installationId: "install-1", enrollmentId: "enroll-1" },
+      steps: [{ id: "save", kind: "Write", operation: "save_note", source: "draft", title: "Daily note" }],
+    },
+  }
+  const binding: WorkflowDeviceBinding = { workflowId: "wf-1", versionId: "v1", runId: "run-1", stepId: "save", specDigest: digest }
+  const target = { installationId: "install-1", enrollmentId: "enroll-1" }
+  const admitted = [
+    try workflowOperationAdmitted(review, binding, target, { type: "create_note", title: "Daily note", body: "Buy milk" }, 1000),
+    try workflowOperationAdmitted(review, binding, target, { type: "create_note", title: "Daily note", body: "x".repeat(32_000) }, 1000),
+    try workflowOperationAdmitted(review, binding, target, { type: "create_note", title: "Daily note", body: "" }, 1000),
+    try workflowOperationAdmitted(review, binding, target, { type: "create_note", title: "Daily note", body: "a\0b" }, 1000),
+    try workflowOperationAdmitted(review, binding, target, { type: "create_note", title: "Daily note", body: "x".repeat(32_001) }, 1000),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(admitted, [true, true, false, false, false]))
 })
