@@ -134,7 +134,7 @@ export const SlackUsersWire = Schema.Struct({ users: Schema.Array(SlackUserWire)
 export const SlackSearchWire = Schema.Struct({
   matches: Schema.Array(Schema.Struct({ channel: Text, channelName: Text, ts: Text, user: Text, userName: Text, text: Text, threadTs: Schema.optionalKey(Text), permalink: Text })),
   total: Count,
-})
+}).check(Schema.makeFilter((page) => page.total >= page.matches.length && new Set(page.matches.map((match) => JSON.stringify([match.channel, match.ts]))).size === page.matches.length))
 
 export const SlackSendWire = Schema.Struct({ channel: Text, text: Text, threadTs: Schema.optionalKey(Text), broadcast: Schema.optionalKey(Schema.Boolean) })
 export const SlackUploadFileWire = Schema.Struct({
@@ -184,7 +184,7 @@ export const SlackActivityWire = Schema.Struct({
   sequence: Count, kind: Schema.Literals(["message", "accounts", "counts", "draft"]), accountId: Text,
   channel: Schema.optionalKey(Text), ts: Schema.optionalKey(Text), notice: Schema.optionalKey(Schema.Literals(["direct", "mention", "thread"])),
 })
-export const SlackActivityPageWire = Schema.Struct({ events: Schema.Array(SlackActivityWire), sequence: Count })
+export const SlackActivityPageWire = Schema.Struct({ events: Schema.Array(SlackActivityWire), sequence: Count }).check(Schema.makeFilter((page) => page.events.every((event, index) => event.sequence <= page.sequence && (index === 0 || (page.events[index - 1]?.sequence ?? -1) < event.sequence))))
 
 export const SlackCommandName = Schema.Literals(["me", "shrug", "topic", "leave", "mute", "unmute"])
 export const SlackCommandCatalogEntryWire = Schema.Struct({ name: SlackCommandName, usage: Text, description: Text })
