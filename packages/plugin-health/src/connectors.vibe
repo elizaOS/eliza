@@ -213,11 +213,29 @@ const healthConnectSleepStageNames = new Set([
   "stagetyperem",
 ])
 
-function isHealthConnectSleepStage(raw: string | number | undefined): boolean {
-  if (typeof raw === "number") return healthConnectSleepStageCodes.has(raw)
-  if (typeof raw !== "string") return false
+const healthConnectAwakeStageNames = new Set([
+  "awake",
+  "outofbed",
+  "awakeinbed",
+  "stagetypeawake",
+  "stagetypeoutofbed",
+  "stagetypeawakeinbed",
+])
+
+// undefined means "unrecognized" (including code 0 / unknown), so the
+// caller can fall back from stage to stageType; a recognized awake stage
+// returns false and does not fall back.
+function classifyHealthConnectSleepStage(raw: string | number | undefined): boolean | undefined {
+  if (typeof raw === "number") {
+    if (healthConnectSleepStageCodes.has(raw)) return true
+    return raw === 1 || raw === 3 || raw === 7 ? false : undefined
+  }
+  if (typeof raw !== "string") return undefined
   const normalized = raw.trim().toLowerCase().replace(/[^a-z0-9]+/g, "")
-  return healthConnectSleepStageNames.has(normalized)
+  if (/^\d+$/.test(normalized)) return classifyHealthConnectSleepStage(Number(normalized))
+  if (healthConnectSleepStageNames.has(normalized)) return true
+  if (healthConnectAwakeStageNames.has(normalized)) return false
+  return undefined
 }
 
 function normalizeSourceSegment(raw: string | undefined, fallback: string): string {
@@ -372,7 +390,7 @@ export effect function decodeHealthConnectPayload(ownerId: string, payload: unkn
     // asleep; awake and out-of-bed stages inside the session bounds are
     // not sleep, matching the Apple Health and Google Fit stage handling.
     for (const stage of stages) {
-      if (!isHealthConnectSleepStage(stage.stage ?? stage.stageType)) continue
+      if (!(classifyHealthConnectSleepStage(stage.stage) ?? classifyHealthConnectSleepStage(stage.stageType) ?? false)) continue
       const stageSpan = makeSpan(parseTimestampMs(stage.startTime), parseTimestampMs(stage.endTime))
       if (stageSpan === undefined) continue
       const span = sessionSpan === undefined
