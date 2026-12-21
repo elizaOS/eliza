@@ -1,0 +1,56 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { validateCompactionContentManifestOrThrow } from "../src/types/content-manifest.vibe"
+
+it.live(
+  "validateCompactionContentManifest rejects sparse arrays, duplicate pending process IDs, and inherited prototype fields",
+  () =>
+    Effect.promise(async () => {
+      // 1. Sparse pendingProcesses array must be rejected instead of silently skipping holes in mapPresent
+      const sparsePending = new Array<{ id: string }>(2)
+      sparsePending[0] = { id: "proc-1" }
+      assert.throws(
+        () =>
+          validateCompactionContentManifestOrThrow({
+            schemaVersion: 1,
+            contentRefs: [],
+            modifiedFiles: [],
+            pendingProcesses: sparsePending,
+          }),
+        /sparse holes/,
+      )
+
+      // 2. Duplicate pendingProcesses IDs must be rejected
+      assert.throws(
+        () =>
+          validateCompactionContentManifestOrThrow({
+            schemaVersion: 1,
+            contentRefs: [],
+            modifiedFiles: [],
+            pendingProcesses: [{ id: "proc-1" }, { id: "proc-1" }],
+          }),
+        /duplicate id/,
+      )
+
+      // 3. Inherited schemaVersion / arrays on prototype must not satisfy manifest validation
+      const inherited = Object.create({
+        schemaVersion: 1,
+        contentRefs: [],
+        modifiedFiles: [],
+        pendingProcesses: [],
+      })
+      assert.throws(
+        () => validateCompactionContentManifestOrThrow(inherited),
+        /schemaVersion is unsupported/,
+      )
+
+      // 4. Valid manifest with unique pending processes succeeds
+      const ok = validateCompactionContentManifestOrThrow({
+        schemaVersion: 1,
+        contentRefs: [],
+        modifiedFiles: [],
+        pendingProcesses: [{ id: "proc-1" }, { id: "proc-2" }],
+      })
+      assert.strictEqual(ok.pendingProcesses.length, 2)
+    }),
+)
