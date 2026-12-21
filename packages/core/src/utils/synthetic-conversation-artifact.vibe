@@ -1,14 +1,14 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import type { Memory } from "../types/memory.vibe"
 
-const SYNTHETIC_SOURCE_RE = /\b(?:compaction|compactor|synthetic|summary)\b/i
-const SYNTHETIC_MARKER_RE = /^\[(?:conversation|system)\s+(?:summary|hybrid-ledger|state)(?:\s+\[[^\]]+\])?\]/i
+const SYNTHETIC_SOURCE_RE = /(?<![A-Za-z])(?:compaction|compactor|synthetic|summary)(?![A-Za-z])/i
+const SYNTHETIC_MARKER_RE = /^\[(?:conversation|system)[\s_-]+(?:summary|hybrid[-_]ledger|state)(?:\s+\[[^\]]+\])?\]/i
 
 export function isSyntheticConversationArtifactText(text: string): boolean {
   const trimmed = text.trim()
   return (
     SYNTHETIC_MARKER_RE.test(trimmed)
-    || /\b(?:conversation summary|compacted prior planner|compactor|summary mode)\b/i.test(trimmed)
+    || /(?<![A-Za-z])(?:conversation[\s_-]+summary|compacted[\s_-]+prior[\s_-]+planner|compactor|summary[\s_-]+mode)(?![A-Za-z])/i.test(trimmed)
   )
 }
 
