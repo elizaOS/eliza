@@ -3194,7 +3194,7 @@ public enum OnDeviceIntelligence {
             return true
         }
 
-        let amountText = firstRegexMatch(in: cleaned, pattern: #"(?:USD\s*)?\$\s?[0-9]{1,5}(?:,[0-9]{3})*(?:\.[0-9]{2})?"#)
+        let amountText = firstRegexMatch(in: cleaned, pattern: #"(?:USD\s*)?\$\s?[0-9]+(?:,[0-9]{3})*(?:\.[0-9]{1,2})?(?![0-9])(?!\.[0-9])(!,[0-9])"#)
         if let amountText {
             entities.append(MemoryEntity(kind: "price", value: amountText))
         }
