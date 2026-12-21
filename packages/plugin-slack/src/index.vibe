@@ -6,6 +6,7 @@ import { decodeSlackText } from "./text.vibe"
 import { slackApp, slackWriter } from "./clients.egress.vibe"
 
 export { decodeSlackText } from "./text.vibe"
+export { slackButtonStyleWordOf, slackButtonStyleWords, slackNamedColourWordOf, slackNamedColourWords, slackRichTypeWordOf, slackRichTypeWords, slackSlashCommandWordOf, slackSlashCommandWords, type SlackButtonStyleWord, type SlackNamedColourWord, type SlackRichTypeWord, type SlackSlashCommandWord } from "./user/rich-words.vibe"
 export { slackActivityStream, slackModuleWith, type SlackModuleOptions } from "./user/module.vibe"
 export { slackUserScopes } from "./user/accounts.vibe"
 export { slackContext, slackAccessProviderName } from "./user/agent.vibe"
