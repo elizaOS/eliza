@@ -149,6 +149,20 @@ describe('validateMcpServerConfig flag, deno data-URI, and env/arg hardening (sp
     assert.isNotNull(bunRegistryErr)
   })
 
+  it("rejects remote server URLs that carry credentials", async () => {
+    const httpErr = await validateMcpServerConfigPromise({
+      type: "http",
+      url: "https://user:secret@mcp.example.com/mcp",
+    })
+    assert.isNotNull(httpErr)
+
+    const sseErr = await validateMcpServerConfigPromise({
+      type: "sse",
+      url: "https://token@mcp.example.com/sse",
+    })
+    assert.isNotNull(sseErr)
+  })
+
   it("rejects malformed env keys (empty, whitespace-padded, NUL, =) and NUL bytes in args or cwd", async () => {
     const paddedKey = await validateMcpServerConfigPromise({
       type: "stdio",
@@ -182,3 +196,4 @@ describe('validateMcpServerConfig flag, deno data-URI, and env/arg hardening (sp
     assert.isNotNull(nulCwd)
   })
 })
+

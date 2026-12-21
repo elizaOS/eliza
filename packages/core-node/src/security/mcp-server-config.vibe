@@ -293,6 +293,10 @@ effect function resolveMcpRemoteUrlRejection(rawUrl: string) {
     return "URL must use http:// or https://"
   }
 
+  if (parsed.username || parsed.password) {
+    return "URL must not carry credentials"
+  }
+
   const hostname = normalizeHostLike(parsed.hostname)
   if (!hostname) return "URL hostname is required"
 
@@ -461,3 +465,4 @@ effect function validateMcpServerConfig(
 }
 
 export const validateMcpServerConfigPromise = promised(validateMcpServerConfig)
+
