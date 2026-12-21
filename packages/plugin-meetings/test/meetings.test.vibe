@@ -419,6 +419,19 @@ describe('plugin-meetings journeys (spec/meetings/index.md, "Story: Join a meeti
       try Effect.try(() => assert.strictEqual(pulseCapture.start(), false))
       const mocap = new MocapEngine()
       try Effect.try(() => assert.ok(mocap.size > 100))
+      const seamMocap = new MocapEngine({
+        meta: { generator: "test", license: "Apache-2.0", seed: "0x0", count: 1 },
+        sequences: [{
+          movements: [{ dx: -98, dy: 17, dt: 0.01 }],
+          total_dx: -98,
+          total_dy: 17,
+          click_down_dt: 0.06,
+          click_up_dt: 0.05,
+        }],
+      })
+      try Effect.try(() =>
+        assert.ok(seamMocap.findSequenceWithStretchAndRotation(0, 0, { left: -103, top: -22, right: -93, bottom: -12 }) !== null),
+      )
     },
   )
 
