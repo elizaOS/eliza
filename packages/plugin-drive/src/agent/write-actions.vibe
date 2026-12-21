@@ -6,11 +6,15 @@ import {
 import {
   DRIVE_MIME_TYPES, buildDocInsertText, buildSheetAddTab, chooseDriveUploadMode, classifyDriveError, driveAccountIsWritable, driveGrantScope,
   isPermissionTargetValid, isValidDriveId, parseBoundedSheetRange, workspaceBatchIssue,
-  type DriveFailure, type DrivePermissionRole, type DrivePermissionType, type DriveScopeContext, type ManagedDriveClient,
+  type DriveFailure, type DriveScopeContext, type ManagedDriveClient,
 } from "@elizaos/plugin-drive-client"
 import type { MaybeFlag, MaybeText, MaybeTexts } from "../../gen/core__actionInput.effect.vibe"
 import { driveEdit, driveOrganize, driveShare, driveWriteStatus, failedDriveWriteNeedsCheck, type DriveOpClass } from "../../gen/drive.effect.vibe"
 import { agentDriveClient, driveChangesAdmitted, matchDriveAccount, observeDriveGrants, withVerifiedDriveGrant, type ReadableDriveAccount } from "./cloud.vibe"
+import {
+  readDrivePermissionRoleWord, readDrivePermissionTypeWord, readDriveProposalRoleWord,
+  readDriveValueInputOptionWord,
+} from "./drive-words.vibe"
 import {
   DRIVE_MAX_LIST_ITEMS, buildDriveApprovalCard, evaluateDrivePolicy, isOwnerAloneTurn,
   refusedFromFailure, refusedFromGrantReason, sanitizeDriveLabel, toldOwner,
@@ -30,10 +34,6 @@ const changesOffText = "Google Drive edits and changes are turned off in Agent A
 const workspaceEdits = Schema.Array(Schema.Record(Schema.String, Schema.Unknown))
 const decodeEdits = Schema.decodeUnknownOption(Schema.fromJsonString(workspaceEdits))
 const decodeSheetValues = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.Array(Schema.NullOr(Schema.Union([Schema.String, Schema.Number, Schema.Boolean]))))))
-
-const validPermTypes = new Set<DrivePermissionType>(["user", "group", "domain", "anyone"])
-const validPermRoles = new Set<DrivePermissionRole>(["organizer", "fileOrganizer", "writer", "commenter", "reader"])
-const validProposalRoles = new Set(["reader", "commenter", "writer"])
 
 function base64ByteLength(base64: string): number {
   const cleaned = base64.trim()
@@ -318,8 +318,7 @@ export const driveEditAction = defineAction(driveEdit, {
       if (parseBoundedSheetRange(asked.range) === null) return { refused: `Range "${asked.range}" exceeds 200x50 A1 bounds or is invalid.` }
       const decoded = decodeSheetValues(asked.valuesJson)
       if (decoded._tag === "None") return { refused: "valuesJson must be a JSON 2D array of string, number, boolean, or null cell values." }
-      const rawOption = givenText(asked.valueInputOption)
-      const valueInputOption = rawOption === "RAW" ? "RAW" : "USER_ENTERED"
+      const valueInputOption = readDriveValueInputOptionWord(givenText(asked.valueInputOption))
       const gate = await gateDriveWrite(tools, "OpChange", asked, {
         operation: "edit_sheet", highRisk: false, fileId: asked.fileId, range: asked.range,
         summary: `Update Google Sheet ${asked.fileId} range ${asked.range} (${decoded.value.length} row(s), ${valueInputOption})`,
@@ -588,10 +587,10 @@ export const driveShareAction = defineAction(driveShare, {
   handle: {
     ShareFile: async (asked, tools): Promise<DriveOutcome> => {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
-      if (!validPermTypes.has(asked.permType as DrivePermissionType)) return { refused: "permType must be user, group, domain, or anyone." }
-      if (!validPermRoles.has(asked.role as DrivePermissionRole)) return { refused: "role must be reader, commenter, writer, fileOrganizer, or organizer." }
-      const permType = asked.permType as DrivePermissionType
-      const role = asked.role as DrivePermissionRole
+      const permType = readDrivePermissionTypeWord(asked.permType)
+      if (permType === undefined) return { refused: "permType must be user, group, domain, or anyone." }
+      const role = readDrivePermissionRoleWord(asked.role)
+      if (role === undefined) return { refused: "role must be reader, commenter, writer, fileOrganizer, or organizer." }
       const emailAddress = givenText(asked.emailAddress)
       const domain = givenText(asked.domain)
       if (!isPermissionTargetValid({ type: permType, role, ...(emailAddress ? { emailAddress } : {}), ...(domain ? { domain } : {}) })) {
@@ -630,8 +629,8 @@ export const driveShareAction = defineAction(driveShare, {
     UpdatePermission: async (asked, tools): Promise<DriveOutcome> => {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
       if (!isValidDriveId(asked.permissionId)) return invalidIdRefusal("permissionId")
-      if (!validPermRoles.has(asked.role as DrivePermissionRole)) return { refused: "role must be reader, commenter, writer, fileOrganizer, or organizer." }
-      const role = asked.role as DrivePermissionRole
+      const role = readDrivePermissionRoleWord(asked.role)
+      if (role === undefined) return { refused: "role must be reader, commenter, writer, fileOrganizer, or organizer." }
       const gate = await gateDriveWrite(tools, "OpHighRisk", asked, {
         operation: "update_permission",
         highRisk: true,
@@ -668,13 +667,13 @@ export const driveShareAction = defineAction(driveShare, {
       if (!isValidDriveId(asked.fileId)) return invalidIdRefusal("fileId")
       if (!isValidDriveId(asked.proposalId)) return invalidIdRefusal("proposalId")
       const rawRole = givenText(asked.role)
-      if (asked.accept && (rawRole === undefined || !validProposalRoles.has(rawRole))) {
+      const role = readDriveProposalRoleWord(rawRole)
+      if (asked.accept && role === undefined) {
         return { refused: "Accepting an access request requires role to be reader, commenter, or writer." }
       }
-      if (rawRole !== undefined && !validProposalRoles.has(rawRole)) {
+      if (rawRole !== undefined && role === undefined) {
         return { refused: "role must be reader, commenter, or writer." }
       }
-      const role = rawRole as DrivePermissionRole | undefined
       const action = asked.accept ? "ACCEPT" : "DENY"
       const gate = await gateDriveWrite(tools, "OpHighRisk", asked, {
         operation: "resolve_access_proposal",
