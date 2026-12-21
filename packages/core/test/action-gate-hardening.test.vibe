@@ -1,0 +1,142 @@
+import { assert, it } from "@effect/vitest"
+import {
+  actionGateFailureOrThrow as actionGateFailure,
+  resolveActionCallerRolesPromise as resolveActionCallerRoles,
+  resolveActionGateFailurePromise as resolveActionGateFailure,
+  withActionGatePolicy,
+} from "../src/runtime/action-gate.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000001" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-000000000002" as UUID
+const MSG_ID = "00000000-0000-4000-8000-000000000003" as UUID
+
+function makeRuntime(agentId: unknown): IAgentRuntime {
+  return {
+    agentId,
+    getSetting: () => null,
+    getRoom: async () => null,
+    getWorld: async () => null,
+    getComponent: async () => null,
+    getEntityById: async () => null,
+  } as unknown as IAgentRuntime
+}
+
+it.live("resolveActionCallerRoles does not grant OWNER when entityId and agentId are missing or non-UUID", () =>
+  Effect.promise(async () => {
+    const missingRuntime = makeRuntime(undefined)
+    const missingMsg = {
+      id: MSG_ID,
+      roomId: ROOM_ID,
+      content: { text: "hello" },
+    } as unknown as Memory
+    const rolesMissing = await resolveActionCallerRoles(missingRuntime, missingMsg)
+    assert.deepStrictEqual(rolesMissing, ["GUEST"])
+
+    const nonUuidRuntime = makeRuntime("not-a-uuid")
+    const nonUuidMsg = {
+      id: MSG_ID,
+      entityId: "not-a-uuid" as UUID,
+      roomId: ROOM_ID,
+      content: { text: "hello" },
+    } as unknown as Memory
+    const rolesNonUuid = await resolveActionCallerRoles(nonUuidRuntime, nonUuidMsg)
+    assert.deepStrictEqual(rolesNonUuid, ["GUEST"])
+
+    const validRuntime = makeRuntime(AGENT_ID)
+    const selfMsg = {
+      id: MSG_ID,
+      entityId: AGENT_ID,
+      roomId: ROOM_ID,
+      content: { text: "self" },
+    } as unknown as Memory
+    const rolesSelf = await resolveActionCallerRoles(validRuntime, selfMsg)
+    assert.deepStrictEqual(rolesSelf, ["OWNER"])
+  }))
+
+it.live("resolveActionGateFailure blocks smuggled skipPrivateGate and honors explicit empty userRoles", () =>
+  Effect.promise(async () => {
+    const runtime = makeRuntime(AGENT_ID)
+    const selfMsg = {
+      id: MSG_ID,
+      entityId: AGENT_ID,
+      roomId: ROOM_ID,
+      content: { text: "run private" },
+    } as unknown as Memory
+
+    const smuggledCtx = {
+      message: selfMsg,
+      skipPrivateGate: true,
+    } as unknown as Parameters<typeof resolveActionGateFailure>[2]
+    const privateFailure = await resolveActionGateFailure(
+      runtime,
+      { name: "PRIVATE_ACT", private: true },
+      smuggledCtx,
+    )
+    assert.isDefined(privateFailure)
+    assert.include(privateFailure!, "private")
+
+    const roleFailure = await resolveActionGateFailure(
+      runtime,
+      { name: "OWNER_ACT", roleGate: { minRole: "OWNER" } },
+      { message: selfMsg, userRoles: [] },
+    )
+    assert.isDefined(roleFailure)
+    assert.include(roleFailure!, "role")
+  }))
+
+it("actionGateFailure preserves action.contexts when action.contextGate omits contexts", () => {
+  const action = {
+    name: "PAY_INVOICE",
+    contexts: ["payments" as const],
+    contextGate: { roleGate: { minRole: "MEMBER" as const } },
+  }
+  const wrongContext = actionGateFailure(action, {
+    userRoles: ["MEMBER"],
+    activeContexts: ["general"],
+  })
+  assert.isDefined(wrongContext)
+  assert.include(wrongContext!, "context")
+
+  const rightContext = actionGateFailure(action, {
+    userRoles: ["MEMBER"],
+    activeContexts: ["payments"],
+  })
+  assert.isUndefined(rightContext)
+})
+
+it.live("withActionGatePolicy does not let an empty-string outer policy silence an inner denial", () =>
+  Effect.promise(async () => {
+    const failure = await withActionGatePolicy(
+      () => "",
+      async () =>
+        withActionGatePolicy(
+          () => "inner tenant denial",
+          async () => actionGateFailure({ name: "SHELL" }, {}),
+        ),
+    )
+    assert.strictEqual(failure, "inner tenant denial")
+  }))
+
+it("privateActionAllowedOnTurn ignores prototype-inherited isAutonomous", () => {
+  const inheritedMeta = Object.create({ isAutonomous: true }) as Record<string, unknown>
+  const msg = {
+    id: MSG_ID,
+    entityId: AGENT_ID,
+    roomId: ROOM_ID,
+    content: { text: "hi", metadata: inheritedMeta },
+  } as unknown as Memory
+  const failure = actionGateFailure({ name: "PRIVATE_ACT", private: true }, { message: msg })
+  assert.isDefined(failure)
+  assert.include(failure!, "private")
+
+  const ownMsg = {
+    id: MSG_ID,
+    entityId: AGENT_ID,
+    roomId: ROOM_ID,
+    content: { text: "hi", metadata: { isAutonomous: true } },
+  } as unknown as Memory
+  assert.isUndefined(actionGateFailure({ name: "PRIVATE_ACT", private: true }, { message: ownMsg }))
+})
