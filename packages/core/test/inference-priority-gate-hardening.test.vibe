@@ -1,0 +1,73 @@
+// spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"
+import { assert, it } from "@effect/vitest"
+import { foreign } from "../src/edge.vibe"
+
+module node {
+  import {
+    InferenceBackgroundWaitTimeoutError,
+    InferencePriorityGate,
+  } from "../src/utils/inference-priority-gate.vibe"
+
+  /** @throws {never} */
+  export async function runThrowingLoggerTimeoutScenario() {
+    const gate = new InferencePriorityGate({
+      logger: {
+        info: () => {},
+        warn: () => {
+          throw new Error("logger transport down")
+        },
+      },
+    })
+    let releaseHolder!: () => void
+    const holderDone = new Promise<void>((resolve) => { releaseHolder = resolve })
+
+    const first = gate.runExclusive({ priority: "background", label: "bg-holder" }, async () => {
+      await holderDone
+      return "holder-ok"
+    })
+
+    // Background waiter with short timeout must still reject cleanly even though logger.warn throws
+    let timedOutCorrectly = false
+    try {
+      await gate.runExclusive({ priority: "background", waitMs: 25, label: "bg-waiter" }, async () => "never")
+    } catch (err) {
+      timedOutCorrectly = err instanceof InferenceBackgroundWaitTimeoutError
+    }
+
+    // Interactive waiter waiting on background holder must still acquire and run even though logger.warn throws
+    const interactive = gate.runExclusive({ priority: "interactive", label: "chat" }, async () => "chat-ok")
+    releaseHolder()
+    const [firstRes, interactiveRes] = await Promise.all([first, interactive])
+    return { timedOutCorrectly, firstRes, interactiveRes, finalHeld: gate.snapshot().held }
+  }
+
+  /** @throws {never} */
+  export async function runClockSkewSnapshotScenario() {
+    let clock = 5000
+    const gate = new InferencePriorityGate({ now: () => clock })
+    let heldMsDuringSkew = -1
+    await gate.runExclusive({ priority: "interactive", label: "skew" }, async () => {
+      clock = 4000
+      heldMsDuringSkew = gate.snapshot().holderHeldMs
+    })
+    return { heldMsDuringSkew }
+  }
+}
+
+import {
+  runClockSkewSnapshotScenario,
+  runThrowingLoggerTimeoutScenario,
+} from node
+
+it.live("throwing logger.warn does not hang background timeout or break interactive acquisition", () => effect {
+  const res = try foreign(() => runThrowingLoggerTimeoutScenario())
+  assert.strictEqual(res.timedOutCorrectly, true)
+  assert.strictEqual(res.firstRes, "holder-ok")
+  assert.strictEqual(res.interactiveRes, "chat-ok")
+  assert.strictEqual(res.finalHeld, false)
+})
+
+it.live("snapshot clamps holderHeldMs to non-negative finite values under backwards clock skew", () => effect {
+  const res = try foreign(() => runClockSkewSnapshotScenario())
+  assert.strictEqual(res.heldMsDuringSkew, 0)
+})

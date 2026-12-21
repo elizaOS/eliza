@@ -73,6 +73,14 @@ function dequeue(lane: Lane, waiter: GateWaiter): boolean {
   return true
 }
 
+function safeWarn(lane: Lane, msg: string): void {
+  try {
+    lane.logger?.warn?.(msg)
+  } catch {
+    // Telemetry logging must never abort lane acquisition or timeout rejection.
+  }
+}
+
 effect function reject(lane: Lane, waiter: GateWaiter, failure: () => GateFailure) {
   if (dequeue(lane, waiter)) try Deferred.fail(waiter.turn, failure())
 }
@@ -80,7 +88,8 @@ effect function reject(lane: Lane, waiter: GateWaiter, failure: () => GateFailur
 effect function expireAfter(lane: Lane, waiter: GateWaiter, waitMs: number) {
   try unrefSleep(waitMs)
   if (!queueOf(lane, waiter.priority).includes(waiter)) return
-  lane.logger?.warn(
+  safeWarn(
+    lane,
     `[InferencePriorityGate] background ${waiter.label} gave up after ${lane.now() - waiter.enqueuedAtMs}ms waiting for the local model lane (holder=${lane.holder?.label ?? "none"}, interactiveWaiting=${lane.interactive.length})`,
   )
   try reject(lane, waiter, () => new InferenceBackgroundWaitTimeoutError(lane.now() - waiter.enqueuedAtMs, lane.holder?.label ?? null))
@@ -104,7 +113,8 @@ effect function acquire(lane: Lane, opts: RunExclusiveOptions) {
     return
   }
   if (priority === "interactive" && lane.holder?.priority === "background") {
-    lane.logger?.warn(
+    safeWarn(
+      lane,
       `[InferencePriorityGate] interactive ${label} waiting on a background job (${lane.holder.label}) that has held the local model lane for ${lane.now() - lane.holder.acquiredAtMs}ms; it will run next — ahead of ${lane.background.length} queued background job(s)`,
     )
   }
@@ -122,7 +132,10 @@ effect function acquire(lane: Lane, opts: RunExclusiveOptions) {
     queueOf(lane, priority).push(waiter)
     if (waitMs !== undefined) fork.scoped expireAfter(lane, waiter, waitMs)
     if (signal) fork.scoped abortOn(lane, waiter, signal)
-    try Deferred.await(waiter.turn)
+    try Effect.onInterrupt(
+      Deferred.await(waiter.turn),
+      () => Effect.sync(() => { dequeue(lane, waiter) }),
+    )
   })
 }
 
@@ -158,11 +171,12 @@ export class InferencePriorityGate {
 
   snapshot(): InferencePriorityGateSnapshot {
     const { holder, now, interactive, background } = this.lane
+    const rawHeldMs = holder ? now() - holder.acquiredAtMs : 0
     return {
       held: holder !== null,
       holderPriority: holder?.priority ?? null,
       holderLabel: holder?.label ?? null,
-      holderHeldMs: holder ? now() - holder.acquiredAtMs : 0,
+      holderHeldMs: Number.isFinite(rawHeldMs) && rawHeldMs > 0 ? rawHeldMs : 0,
       interactiveWaiting: interactive.length,
       backgroundWaiting: background.length,
     }
