@@ -15,9 +15,9 @@ export function vaultAuthorityFromStatus(
   status: PasswordsStatus,
   options: { readonly appOwner: boolean; readonly nativeAffordance?: boolean; readonly expectedRevisionMatches?: boolean },
 ): VaultAuthority {
-  const freshUnlock = status.available && !status.locked && (status.custody === "device-unlocked" || (status.unlockRemainingMs !== null && status.unlockRemainingMs > 0))
+  const freshUnlock = status.available === true && status.locked === false && (status.custody === "device-unlocked" || (status.unlockRemainingMs !== null && status.unlockRemainingMs > 0))
   return {
-    appOwner: options.appOwner,
+    appOwner: options.appOwner === true,
     freshUnlock,
     nativeAffordance: options.nativeAffordance === true,
     expectedRevisionMatches: options.expectedRevisionMatches === true,
@@ -46,7 +46,7 @@ export effect function readVaultStatus(
   options: { readonly appOwner: boolean },
   device: PasswordsClient = createPasswordsClient(),
 ): PasswordsStatus!(VaultOperationRefused | Cause.UnknownError) {
-  try requireVaultAuthority({ appOwner: options.appOwner, freshUnlock: false, nativeAffordance: false, expectedRevisionMatches: false }, "VaultStatus")
+  try requireVaultAuthority({ appOwner: options.appOwner === true, freshUnlock: false, nativeAffordance: false, expectedRevisionMatches: false }, "VaultStatus")
   const status = try tryPromise(() => device.status())
   return try guardPublicVaultPayload("VaultStatus", "PublicVaultStatus", status)
 }
@@ -133,7 +133,7 @@ export effect function openVaultAutofillSettings(
   options: { readonly appOwner: boolean },
   device: PasswordsClient = createPasswordsClient(),
 ) {
-  try requireVaultAuthority({ appOwner: options.appOwner, freshUnlock: false, nativeAffordance: false, expectedRevisionMatches: false }, "OpenAutofillSettings")
+  try requireVaultAuthority({ appOwner: options.appOwner === true, freshUnlock: false, nativeAffordance: false, expectedRevisionMatches: false }, "OpenAutofillSettings")
   const receipt = try tryPromise(() => device.openAutofillSettings())
   return try guardPublicVaultPayload("OpenAutofillSettings", "VaultReceipt", receipt)
 }
