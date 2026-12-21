@@ -249,6 +249,13 @@ function extractMediaUrls(
     .filter((url) => isValidMediaUrl(url));
 }
 
+/** Canonical v4 Blooio chat identifier shared between typing feedback and reply threading. */
+export const BLOOIO_V4_CHAT_ID_PATTERN = /^chat_[A-Za-z0-9_-]{1,128}$/;
+
+export function isBlooioV4ChatId(chatId: string): boolean {
+  return BLOOIO_V4_CHAT_ID_PATTERN.test(chatId);
+}
+
 /** Blooio inbound IDs are opaque. Some versions use short IDs without a msg_ prefix. */
 function isPrivateImessage(event: ChatEvent): boolean {
   return (
@@ -256,7 +263,7 @@ function isPrivateImessage(event: ChatEvent): boolean {
     event.chatType === "private" &&
     event.protocol === "imessage" &&
     !event.membershipChange &&
-    /^chat_[A-Za-z0-9_-]{1,128}$/.test(event.chatId) &&
+    isBlooioV4ChatId(event.chatId) &&
     /^[A-Za-z0-9_-]{1,128}$/.test(event.messageId)
   );
 }

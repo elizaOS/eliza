@@ -166,16 +166,36 @@ beforeEach(() => {
 });
 
 describe("Network keyword detection", () => {
-  test("matches exact carrier keywords only", () => {
+  test("matches exact English, polite, and Spanish carrier keywords only", () => {
     expect(detectNetworkKeyword("STOP")).toBe("opt_out");
     expect(detectNetworkKeyword(" stop. ")).toBe("opt_out");
     expect(detectNetworkKeyword("Unsubscribe!")).toBe("opt_out");
     expect(detectNetworkKeyword("opt out")).toBe("opt_out");
+    expect(detectNetworkKeyword("stop please")).toBe("opt_out");
+    expect(detectNetworkKeyword("Please stop!")).toBe("opt_out");
+    expect(detectNetworkKeyword("unsubscribe please")).toBe("opt_out");
+    expect(detectNetworkKeyword("opt out now")).toBe("opt_out");
+    expect(detectNetworkKeyword("stop thanks")).toBe("opt_out");
+    expect(detectNetworkKeyword("PARA")).toBe("opt_out");
+    expect(detectNetworkKeyword("parar")).toBe("opt_out");
+    expect(detectNetworkKeyword("ALTO")).toBe("opt_out");
+    expect(detectNetworkKeyword("basta")).toBe("opt_out");
+    expect(detectNetworkKeyword("basta ya")).toBe("opt_out");
+    expect(detectNetworkKeyword("baja")).toBe("opt_out");
+    expect(detectNetworkKeyword("cancelar")).toBe("opt_out");
+    expect(detectNetworkKeyword("detener")).toBe("opt_out");
+    expect(detectNetworkKeyword("no más")).toBe("opt_out");
+    expect(detectNetworkKeyword("NO MÁS MENSAJES")).toBe("opt_out");
+    expect(detectNetworkKeyword("para por favor")).toBe("opt_out");
     expect(detectNetworkKeyword("start")).toBe("opt_in");
     expect(detectNetworkKeyword("Help?")).toBe("help");
     expect(detectNetworkKeyword("stop by later")).toBeNull();
+    expect(detectNetworkKeyword("cancel the date")).toBeNull();
+    expect(detectNetworkKeyword("para ti")).toBeNull();
     expect(detectNetworkKeyword("yes")).toBeNull();
     expect(detectNetworkKeyword("")).toBeNull();
+    expect(NETWORK_KEYWORD_COPY.help).toContain("help@ntwrk.party");
+    expect(NETWORK_KEYWORD_COPY.help).not.toContain("help@ntwrk.love");
   });
 });
 

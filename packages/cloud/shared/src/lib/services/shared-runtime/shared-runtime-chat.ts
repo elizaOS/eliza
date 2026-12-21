@@ -104,6 +104,7 @@ import {
   appendSharedTurn,
   type RunSharedAgentTurnInput,
   type RunSharedAgentTurnResult,
+  resolveNetworkOpenTurnModel,
   resolveSharedAgentTurnModel,
   runSharedAgentTurn,
   runSharedAgentTurnStream,
@@ -1031,23 +1032,33 @@ async function characterFor(
   return projectSharedAgentCharacter(agent, linked);
 }
 
-/** Adds the complete approved self-context only to its account/app/room character. */
+/** Adds the complete approved self-context and fast Cerebras Qwen model preference for Network open turns. */
 function networkContextCharacter(
   agent: SharedRuntimeAgent,
   params: Record<string, unknown>,
   character: SharedAgentCharacter,
   network: SharedRuntimeChatOptions["trustedNetworkContext"],
+  isNetworkOpenTurn = false,
 ): SharedAgentCharacter {
-  if (!network) return character;
-  if (!networkSharedTurnMatches(agent, params.roomId, network)) {
-    throw new ElizaError("Network self-context does not match this Shared turn scope", {
-      code: "NETWORK_SHARED_CONTEXT_SCOPE_INVALID",
-    });
+  let resolved = character;
+  if (network) {
+    if (!networkSharedTurnMatches(agent, params.roomId, network)) {
+      throw new ElizaError("Network self-context does not match this Shared turn scope", {
+        code: "NETWORK_SHARED_CONTEXT_SCOPE_INVALID",
+      });
+    }
+    resolved = {
+      ...resolved,
+      system: [resolved.system, formatNetworkSharedTurnForModel(network)].join("\n\n"),
+    };
   }
-  return {
-    ...character,
-    system: [character.system, formatNetworkSharedTurnForModel(network)].join("\n\n"),
-  };
+  if (isNetworkOpenTurn) {
+    const networkModel = resolveNetworkOpenTurnModel(resolved.model);
+    if (networkModel && networkModel !== resolved.model) {
+      resolved = { ...resolved, model: networkModel };
+    }
+  }
+  return resolved;
 }
 
 function billingPrompt(
@@ -1478,11 +1489,16 @@ export class SharedRuntimeChatService {
       }),
       loadHistory(agent.id, roomId, options.historyStore, text),
     ]);
+    const isNetworkOpenTurn =
+      options.trustedNetworkTurn !== undefined ||
+      options.trustedNetworkAdmission !== undefined ||
+      (options.trustedNetworkContext !== undefined && !("status" in options.trustedNetworkContext));
     const character = networkContextCharacter(
       agent,
       params,
       loadedCharacter,
       options.trustedNetworkContext,
+      isNetworkOpenTurn,
     );
     const history = constrainTrustedLifecycleHistory(loadedHistory, options);
     let billing: BillingTurn | null;
@@ -1519,7 +1535,7 @@ export class SharedRuntimeChatService {
       options.funding === "platform" &&
       messageRole === "user" &&
       options.channel?.type === ChannelType.DM &&
-      options.channel.source === "blooio" &&
+      (options.channel.source === "blooio" || options.channel.source === "imessage") &&
       !options.transientInput &&
       !options.trustedAccountState &&
       !options.trustedNetworkAdmission &&
@@ -1529,16 +1545,6 @@ export class SharedRuntimeChatService {
       roomId === sharedRuntimeRoomKey(agent.id, agent.id)
         ? unverifiedNetworkReply(options.trustedUserUtterance ?? text, history)
         : undefined;
-    const memoryStore = options.transientInput ? null : sharedTurnMemoryStore(agent, roomId);
-    const [factsContext, recallBlock] = await Promise.all([
-      sharedTurnFactsContext(memoryStore, options.trustedAccountState),
-      sharedTurnRecallContext(memoryStore, text, history),
-    ]);
-    const recallContext = combinedTurnContext(
-      factsContext,
-      recallBlock,
-      options.trustedAccountState,
-    );
     const turnStartedAtEpochMs = Date.now();
     let terminalTiming: SharedRuntimeTimingReceipt | undefined;
     let turn: RunSharedAgentTurnResult;
@@ -1552,6 +1558,16 @@ export class SharedRuntimeChatService {
           degraded: false,
         };
       } else {
+        const memoryStore = options.transientInput ? null : sharedTurnMemoryStore(agent, roomId);
+        const [factsContext, recallBlock] = await Promise.all([
+          sharedTurnFactsContext(memoryStore, options.trustedAccountState),
+          sharedTurnRecallContext(memoryStore, text, history),
+        ]);
+        const recallContext = combinedTurnContext(
+          factsContext,
+          recallBlock,
+          options.trustedAccountState,
+        );
         turn = await runSharedAgentTurn({
           ownerCapture: options.ownerCapture,
           abortSignal: options.abortSignal,
@@ -1783,11 +1799,16 @@ export class SharedRuntimeChatService {
       }),
       loadHistory(agent.id, roomId, options.historyStore, text),
     ]);
+    const isNetworkOpenTurn =
+      options.trustedNetworkTurn !== undefined ||
+      options.trustedNetworkAdmission !== undefined ||
+      (options.trustedNetworkContext !== undefined && !("status" in options.trustedNetworkContext));
     const character = networkContextCharacter(
       agent,
       params,
       loadedCharacter,
       options.trustedNetworkContext,
+      isNetworkOpenTurn,
     );
     const history = constrainTrustedLifecycleHistory(loadedHistory, options);
     timings.turn_hydrate = elapsedTurnMs(hydrateStartedAt);

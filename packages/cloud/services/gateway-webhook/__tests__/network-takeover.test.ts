@@ -1054,6 +1054,92 @@ describe("Shared Network admission and consent boundaries", () => {
     ).toBe("delivered");
     expect(sent).toHaveLength(0);
   });
+
+  test("sanitizes replyToMessageId so oversized, blank, or control-char values are omitted instead of 400ing", async () => {
+    const { sanitizeReplyToMessageId, turnRequestFor } = await import(
+      "../src/network-service"
+    );
+    expect(sanitizeReplyToMessageId("  msg_ok_123  ")).toBe("msg_ok_123");
+    expect(sanitizeReplyToMessageId("")).toBeUndefined();
+    expect(sanitizeReplyToMessageId("   ")).toBeUndefined();
+    expect(sanitizeReplyToMessageId("x".repeat(513))).toBeUndefined();
+    expect(sanitizeReplyToMessageId("x".repeat(512))).toBe("x".repeat(512));
+    expect(sanitizeReplyToMessageId("msg_1\r\nforged")).toBeUndefined();
+    expect(sanitizeReplyToMessageId("msg_1\u0000bad")).toBeUndefined();
+    expect(sanitizeReplyToMessageId("msg_1\tbad")).toBeUndefined();
+
+    const baseEvent: ChatEvent = {
+      platform: "blooio",
+      messageId: "msg_clean_1",
+      chatId: "chat_clean_1",
+      chatType: "private",
+      senderId: phone,
+      text: "hello",
+      protocol: "imessage",
+      gatewayReceivedAtMs: Date.now(),
+      rawPayload: {},
+    };
+    expect(
+      turnRequestFor({ ...baseEvent, replyToMessageId: "  msg_parent  " })
+        .replyToMessageId,
+    ).toBe("msg_parent");
+    expect(
+      turnRequestFor({ ...baseEvent, replyToMessageId: "bad\nparent" })
+        .replyToMessageId,
+    ).toBeUndefined();
+    expect(
+      turnRequestFor({ ...baseEvent, replyToMessageId: "a".repeat(513) })
+        .replyToMessageId,
+    ).toBeUndefined();
+  });
+
+  test("outage STOP fence falls back to Date.now() when ingress timestamps are missing or invalid", async () => {
+    respond = () => Response.json({ error: "unavailable" }, { status: 503 });
+    const before = Date.now();
+    const missingTsEvent: ChatEvent = {
+      platform: "blooio",
+      messageId: "shared-stop-outage-no-ts",
+      chatId: "chat_stop_no_ts",
+      chatType: "private",
+      senderId: phone,
+      receivingNumber: "+14155550040",
+      text: "STOP",
+      protocol: "imessage",
+      gatewayReceivedAtMs: Number.NaN,
+      providerSentAtMs: undefined,
+      rawPayload: {},
+    };
+    const noTsAdapter: PlatformAdapter = {
+      platform: "blooio",
+      verifyWebhook: async () => true,
+      extractEvent: async () => missingTsEvent,
+      sendReply: async () => undefined,
+      sendReplyWithReceipt: async () => ({ providerMessageIds: ["never"] }),
+      sendTypingIndicator: async () => undefined,
+    };
+    await handleWebhook(
+      new Request("https://gateway.test/webhook/eliza-app/blooio", {
+        method: "POST",
+        body: JSON.stringify(missingTsEvent),
+      }),
+      noTsAdapter,
+      deps(),
+      "eliza-app",
+    );
+    await Bun.sleep(150);
+    const after = Date.now();
+    const stopped = await redisNetworkConsentLedger(redis).current(
+      "eliza-app",
+      phone,
+    );
+    expect(stopped).toMatchObject({
+      state: "opted_out",
+      providerMessageId: "shared-stop-outage-no-ts",
+    });
+    const stoppedAt = Date.parse(stopped?.at ?? "");
+    expect(stoppedAt).toBeGreaterThanOrEqual(before - 1000);
+    expect(stoppedAt).toBeLessThanOrEqual(after + 1000);
+  });
 });
 
 describe("identity-link codes on per-agent routes", () => {

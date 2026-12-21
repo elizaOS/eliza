@@ -1826,6 +1826,34 @@ export class SharedRuntimeConversation {
       // This argument comes only from the room's private alarm queue. A caller
       // cannot choose it in the request. Never grant initial dispatch here.
       if (
+        payload.reconcileOnly &&
+        alarmKey === key &&
+        intent &&
+        intent.hash === hash &&
+        JSON.stringify(d) === JSON.stringify(intent.delivery) &&
+        (intent.state === "rejected" ||
+          (intent.state === "prepared" &&
+            intent.dispatchedAt === undefined &&
+            !intent.receipt &&
+            !intent.serviceReceiptPending &&
+            !("serviceReceiptExhaustedAt" in intent)))
+      ) {
+        // Release the active lock for a never-dispatched ("prepared") or
+        // already-rejected intent so a mid-prepare eviction cannot wedge the
+        // room forever while keeping alarm recovery strictly non-dispatching.
+        if (
+          (await this.state.storage.get<string>(
+            NETWORK_DELIVERY_ACTIVE_KEY,
+          )) === key
+        ) {
+          await this.state.storage.delete(NETWORK_DELIVERY_ACTIVE_KEY);
+          await this.updateAlarmDeadlines(
+            ({ networkDeliveryRetryAt: _due, ...rest }) => rest,
+          );
+        }
+        return failure("invalid_recovery", 403);
+      }
+      if (
         !payload.reconcileOnly ||
         alarmKey !== key ||
         !intent ||
@@ -1917,7 +1945,8 @@ export class SharedRuntimeConversation {
         handled.response.replyKind === "reply" &&
         handled.response.replyIds.length > 0 &&
         /^[a-zA-Z0-9_-]{1,128}$/.test(handled.request.messageId) &&
-        isImessageQuestion(handled.request.text)
+        (isImessageQuestion(handled.request.text) ||
+          handled.response.reason === "profile_read")
       )
         networkReplyTo = handled.request.messageId;
       if (
@@ -3618,6 +3647,8 @@ export class SharedRuntimeConversation {
             ...current,
             networkDeliveryRetryAt: Date.now() + RETRY_DELAY_MS,
           }));
+      } else if (key) {
+        await this.state.storage.delete(NETWORK_DELIVERY_ACTIVE_KEY);
       }
     }
     if (

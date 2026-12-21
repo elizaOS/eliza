@@ -54,21 +54,69 @@ describe("Network membership Cloud boundary", () => {
     const closer = { role: "user", content: "Ok thanks" } as const;
     const history = [profile, unsupported, closer];
     expect(unverifiedNetworkReply(profile.content, [])).toContain("can’t read");
-    expect(unverifiedNetworkReply("join network", history)).toContain("can’t confirm");
+    for (const doorProfile of [
+      "show my ntwrk profile",
+      "check my friends profile",
+      "read my saved slop profile",
+      "show my peon.biz profile",
+    ]) {
+      expect(unverifiedNetworkReply(doorProfile, [])).toContain("can’t read");
+    }
+    for (const joinText of [
+      "join network",
+      "join ntwrk",
+      "join ntwrk.party",
+      "join friends",
+      "join friends.help",
+      "join slop",
+      "join slop.date",
+      "join peon",
+      "join peon.biz",
+    ]) {
+      expect(unverifiedNetworkReply(joinText, history)).toContain("can’t confirm");
+    }
     expect(unverifiedNetworkReply("Any matches?", history)).toContain("can’t check");
     expect(unverifiedNetworkReply("Will you let me know when I have a match?", history)).toContain(
       "can’t promise",
     );
-    expect(unverifiedNetworkReply("Who else has joined the network?", history)).toContain(
-      "private",
-    );
-    expect(unverifiedNetworkReply("What is the network?", history)).toContain("people to meet");
-    for (const text of ["Who is in The Network?", "Who joined ntwrk.party?"]) {
-      expect(unverifiedNetworkReply(text, [])).toContain("private");
+    for (const whoText of [
+      "Who else has joined the network?",
+      "Who is in The Network?",
+      "Who joined ntwrk.party?",
+      "Who is on friends.help?",
+      "Who joined slop.date?",
+      "Who is in peon.biz?",
+    ]) {
+      expect(unverifiedNetworkReply(whoText, [])).toContain("private");
     }
-    for (const text of ["Any matches ?", "Is matching paused?", "Is matching on The Network?"]) {
+    for (const domainQuestion of [
+      "What is ntwrk.party?",
+      "What's friends.help?",
+      "What is slop.date?",
+      "What's peon.biz?",
+    ]) {
+      expect(unverifiedNetworkReply(domainQuestion, [])).toContain("people to meet");
+    }
+    // Generic English "what is the network?" / bare "the network" must NOT false-positive.
+    expect(unverifiedNetworkReply("What is the network?", [])).toBeUndefined();
+    expect(unverifiedNetworkReply("What is the network?", history)).toBeUndefined();
+    expect(unverifiedNetworkReply("the network", [])).toBeUndefined();
+    for (const text of [
+      "Any matches ?",
+      "Is matching paused?",
+      "Is matching on The Network?",
+      "Is matching on friends.help?",
+      "Any matches on slop.date?",
+      "Is matching on peon.biz?",
+    ]) {
       expect(unverifiedNetworkReply(text, history)).toContain("can’t check");
     }
+    expect(
+      unverifiedNetworkReply("Any matches?", [{ role: "user", content: "join slop" }]),
+    ).toContain("can’t check");
+    expect(
+      unverifiedNetworkReply("Any matches?", [{ role: "user", content: "What is friends.help?" }]),
+    ).toContain("can’t check");
     expect(unverifiedNetworkReply("Any matches?", [unsupported])).toBeUndefined();
     expect(
       unverifiedNetworkReply("Any matches?", [

@@ -70,7 +70,7 @@ const RUNTIME_STUBS = {
       return await response.json();
     }
   `,
-  usersRepository: `export const usersRepository = { async findByPhoneNumberWithOrganization(phone) { const owner = { "+14155550805": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"], "+14155550802": ["handled-user", "handled-org"], "+14155550803": ["legacy-intent-user", "legacy-intent-org"], "+14155550804": ["retryable-refusal-user", "retryable-refusal-org"] }[phone] ?? ["continuity-user", "continuity-org"]; return { id: owner[0], organization_id: owner[1], phone_number: phone, phone_verified: true, is_active: true, deleted_at: null, organization: { is_active: true } }; } };`,
+  usersRepository: `export const usersRepository = { async findByPhoneNumberWithOrganization(phone) { const owner = { "+14155550805": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"], "+14155550802": ["handled-user", "handled-org"], "+14155550803": ["legacy-intent-user", "legacy-intent-org"], "+14155550804": ["retryable-refusal-user", "retryable-refusal-org"], "+14155550844": ["00000000-0000-4000-8000-000000000044", "00000000-0000-4000-8000-000000000045"] }[phone] ?? ["continuity-user", "continuity-org"]; return { id: owner[0], organization_id: owner[1], phone_number: phone, phone_verified: true, is_active: true, deleted_at: null, organization: { is_active: true } }; } };`,
 
   apiErrors: `
     export class InsufficientCreditsError extends Error {}
@@ -404,6 +404,18 @@ describe("Personal Shared cutover reminder containment in Workerd", () => {
               return Response.json(body.messages
                 ? await store.merge(body.agentId, body.channelId, body.messages)
                 : await store.load(body.agentId, body.channelId));
+            }
+            if (new URL(request.url).pathname === "/__test/seed-prepared-intent") {
+              const body = await request.json();
+              const storage = this.testState.storage;
+              await storage.put(body.key, body.intent);
+              await storage.put("network-delivery-active", body.key);
+              const existing = await storage.get("alarm-deadlines") ?? {};
+              await storage.put("alarm-deadlines", {
+                ...existing,
+                networkDeliveryRetryAt: 1,
+              });
+              return Response.json({ seeded: true });
             }
             if (new URL(request.url).pathname === "/__test/network-alarm") {
               await request.json();
@@ -2538,5 +2550,106 @@ describe("Personal Shared cutover reminder containment in Workerd", () => {
     expect(retry.status).toBe(200);
     expect(await retry.json()).toMatchObject({ ok: true });
     expect(gatewayRequests.length - before).toBe(1);
+  }, 120000);
+  test("personal alarm on an evicted prepared intent releases NETWORK_DELIVERY_ACTIVE_KEY without dispatching", async () => {
+    const account = {
+      userId: "00000000-0000-4000-8000-000000000044",
+      organizationId: "00000000-0000-4000-8000-000000000045",
+    };
+    const agentId = personalSharedAgentId(account);
+    const name = `${agentId}:${agentId}`;
+    await post(name, "/__test/seed", {
+      conversation: {
+        agentId,
+        channelId: agentId,
+        history: [],
+        dirty: false,
+        version: 1,
+      },
+    });
+    const delivery = {
+      project: "eliza-app",
+      connectorAccountId: "+14155550009",
+      app: "ntwrk",
+      ...account,
+      phoneNumber: "+14155550844",
+      platform: "blooio",
+      idempotencyKey: "network:handled:blooio:evicted-prepared-msg",
+      text: "Prepared before eviction.",
+      inbound: {
+        id: "blooio:eliza-app:evicted-prepared-msg",
+        text: "hello",
+        createdAt: 1_700_000_000_000,
+        transport: "imessage",
+      },
+      handled: {
+        messageId: "evicted-prepared-msg",
+        replyIds: ["reply-evicted-1"],
+      },
+    };
+    const digest = async (value: string) =>
+      [
+        ...new Uint8Array(
+          await crypto.subtle.digest(
+            "SHA-256",
+            new TextEncoder().encode(value),
+          ),
+        ),
+      ]
+        .map((x) => x.toString(16).padStart(2, "0"))
+        .join("");
+    const key = `network-delivery:${await digest(delivery.idempotencyKey)}`;
+    const hash = await digest(
+      JSON.stringify([
+        agentId,
+        delivery.project,
+        delivery.app,
+        delivery.userId,
+        delivery.organizationId,
+        delivery.phoneNumber,
+        delivery.platform,
+        delivery.idempotencyKey,
+        delivery.text,
+        [delivery.inbound.id, delivery.inbound.text],
+        [delivery.handled.messageId, delivery.handled.replyIds],
+        null,
+        delivery.connectorAccountId,
+        delivery.inbound.transport,
+      ]),
+    );
+    await post(name, "/__test/seed-prepared-intent", {
+      key,
+      intent: {
+        hash,
+        providerKey: `network:personal:${agentId.slice(9)}:${await digest(delivery.idempotencyKey)}`,
+        state: "prepared",
+        delivery,
+        inbound: delivery.inbound,
+      },
+    });
+    const beforeGateway = gatewayRequests.length;
+    const alarmResult = (await (
+      await post(name, "/__test/network-alarm", {})
+    ).json()) as { active: boolean; acks: number };
+    expect(alarmResult.active).toBe(false);
+    expect(gatewayRequests).toHaveLength(beforeGateway);
+
+    // Room is no longer wedged: a subsequent delivery succeeds instead of 423 delivery_pending.
+    const nextDelivery = await post(name, "/network-delivery", {
+      operation: "network-delivery",
+      agentId,
+      roomId: agentId,
+      delivery: {
+        project: "network",
+        app: "ntwrk",
+        ...account,
+        phoneNumber: "+14155550844",
+        platform: "blooio",
+        idempotencyKey: "network:after-evicted-prepared",
+        text: "Room unwedged cleanly.",
+      },
+    });
+    expect(nextDelivery.status).toBe(200);
+    expect(await nextDelivery.json()).toMatchObject({ ok: true });
   }, 120000);
 });

@@ -46,28 +46,44 @@ export function unverifiedNetworkReply(
       .trim()
       .replace(/\s+/g, " ");
   const text = normalize(message);
-  const topic =
-    /^(?:the network|ntwrk\.party|join (?:the )?network|(?:show|check|read) my (?:saved )?network profile|(?:what is|what's) (?:the network|ntwrk\.party)|who (?:else )?(?:has joined|joined|is (?:in|on)) (?:the network|ntwrk\.party))$/;
-  if (topic.test(text)) {
-    if (text.startsWith("join "))
-      return "I can’t confirm a Network signup from this chat right now.";
-    if (text.endsWith(" profile"))
-      return "I can’t read your saved Network profile here right now. Details from our chat may be out of date.";
-    if (text.startsWith("who "))
-      return "The Network keeps its member list private. Everyone decides whether to accept an introduction.";
+  // Explicit 4-door brand/domain references (ntwrk, friends, slop, peon).
+  // Generic "what is the network?" / bare "the network" is intentionally excluded
+  // so unrelated Wi-Fi / LAN / blockchain questions never false-positive.
+  const joinTopic =
+    /^join (?:(?:the )?network|ntwrk(?:\.party)?|friends(?:\.help)?|slop(?:\.date)?|peon(?:\.biz)?)$/;
+  const profileTopic =
+    /^(?:show|check|read) my (?:saved )?(?:network|ntwrk(?:\.party)?|friends(?:\.help)?|slop(?:\.date)?|peon(?:\.biz)?) profile$/;
+  const memberListTopic =
+    /^who (?:else )?(?:has joined|joined|is (?:in|on)) (?:the network|ntwrk(?:\.party)?|friends\.help|slop\.date|peon\.biz)$/;
+  const explicitDomainTopic =
+    /^(?:(?:what is|what's) )?(?:ntwrk\.party|friends\.help|slop\.date|peon\.biz)$/;
+  const isNetworkTopic = (candidate: string) =>
+    joinTopic.test(candidate) ||
+    profileTopic.test(candidate) ||
+    memberListTopic.test(candidate) ||
+    explicitDomainTopic.test(candidate);
+
+  if (joinTopic.test(text)) return "I can’t confirm a Network signup from this chat right now.";
+  if (profileTopic.test(text))
+    return "I can’t read your saved Network profile here right now. Details from our chat may be out of date.";
+  if (memberListTopic.test(text))
+    return "The Network keeps its member list private. Everyone decides whether to accept an introduction.";
+  if (explicitDomainTopic.test(text))
     return "The Network helps you find things to do and people to meet. Everyone chooses whether to accept an introduction.";
-  }
+
+  const explicitDoorSuffix =
+    / (?:the network|ntwrk(?:\.party)?|friends\.help|slop\.date|peon\.biz)$/;
   const followUp =
-    /^(?:any (?:new )?matches(?: for me)?|do i have (?:any )?(?:new )?matches|is matching (?:on|off|paused|active|live)|is matching on (?:the network|ntwrk\.party)|are (?:new )?introductions (?:on|off|paused)|will you (?:let me know|notify me|text me) (?:when|if) i (?:have|get) a match)(?: (?:on|in) (?:the network|ntwrk\.party))?$/;
+    /^(?:any (?:new )?matches(?: for me)?|do i have (?:any )?(?:new )?matches|is matching (?:on|off|paused|active|live)|is matching on (?:the network|ntwrk(?:\.party)?|friends\.help|slop\.date|peon\.biz)|are (?:new )?introductions (?:on|off|paused)|will you (?:let me know|notify me|text me) (?:when|if) i (?:have|get) a match)(?: (?:on|in) (?:the network|ntwrk(?:\.party)?|friends\.help|slop\.date|peon\.biz))?$/;
   if (!followUp.test(text)) return undefined;
-  let explicit = / (?:the network|ntwrk\.party)$/.test(text);
+  let explicit = explicitDoorSuffix.test(text);
   for (let i = history.length - 1; !explicit && i >= 0; i--) {
     const prior = history[i];
     if (prior.role !== "user") continue;
     const previous = normalize(prior.content);
     if (/^(?:(?:ok|okay)(?: thanks)?|thanks|thank you)?$/.test(previous)) continue;
-    if (followUp.test(previous) && !/ (?:the network|ntwrk\.party)$/.test(previous)) continue;
-    explicit = topic.test(previous) || followUp.test(previous);
+    if (followUp.test(previous) && !explicitDoorSuffix.test(previous)) continue;
+    explicit = isNetworkTopic(previous) || followUp.test(previous);
     break;
   }
   if (!explicit) return undefined;

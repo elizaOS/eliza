@@ -136,19 +136,35 @@ export function networkServiceFromEnv(
 }
 
 const TRANSPORTS = new Set(["imessage", "sms", "rcs"]);
+const MAX_REPLY_TO_MESSAGE_ID_LENGTH = 512;
+const CONTROL_CHAR_PATTERN = /\p{Cc}/u;
+
+/** Enforce Network's strict replyToMessageId boundary so malformed provider values never 400. */
+export function sanitizeReplyToMessageId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (
+    !trimmed ||
+    trimmed.length > MAX_REPLY_TO_MESSAGE_ID_LENGTH ||
+    CONTROL_CHAR_PATTERN.test(trimmed)
+  ) {
+    return undefined;
+  }
+  return trimmed;
+}
 
 export function turnRequestFor(event: ChatEvent): TurnRequest {
   const protocol = event.protocol?.toLowerCase();
   const receivedAt = event.gatewayReceivedAtMs ?? event.providerSentAtMs;
   if (!Number.isSafeInteger(receivedAt) || !receivedAt || receivedAt <= 0)
     throw new Error("Network turn requires a durable ingress timestamp");
+  const replyToMessageId =
+    event.platform === "blooio" && !detectNetworkKeyword(event.text)
+      ? sanitizeReplyToMessageId(event.replyToMessageId)
+      : undefined;
   return {
     messageId: event.messageId,
-    ...(event.platform === "blooio" &&
-    event.replyToMessageId !== undefined &&
-    !detectNetworkKeyword(event.text)
-      ? { replyToMessageId: event.replyToMessageId }
-      : {}),
+    ...(replyToMessageId !== undefined ? { replyToMessageId } : {}),
     channel: event.platform === "twilio" ? "twilio" : "blooio",
     from: event.senderId,
     to: event.receivingNumber ?? event.channelId ?? null,

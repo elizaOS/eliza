@@ -536,3 +536,117 @@ for (const state of ["opted_out", "unavailable"] as const) {
     expect(adapter.sendReplyWithReceipt).not.toHaveBeenCalled();
   });
 }
+
+test("activeTyping enforces canonical v4 chat_ id and expires stale entries after TTL", async () => {
+  const { isBlooioV4ChatId } = await import("../src/adapters/blooio");
+  expect(isBlooioV4ChatId("chat_valid_123-ABC")).toBe(true);
+  expect(isBlooioV4ChatId("chat_")).toBe(false);
+  expect(isBlooioV4ChatId("chat_bad id with spaces")).toBe(false);
+  expect(isBlooioV4ChatId("+15551234567")).toBe(false);
+
+  process.env.ELIZA_APP_BLOOIO_PHONE_NUMBER = "+15550000001";
+  const redis = new MemoryRedis();
+  let now = 1_700_000_000_000;
+  const realDateNow = Date.now;
+  Date.now = () => now;
+  let stopCount = 0;
+  const neverSettles = new Promise<Response>(() => {});
+  let reqIndex = 0;
+  const adapter: PlatformAdapter = {
+    platform: "blooio",
+    verifyWebhook: mock(async () => true),
+    extractEvent: mock(async (rawBody) => JSON.parse(rawBody) as ChatEvent),
+    sendReadReceipt: mock(async () => undefined),
+    sendTypingIndicator: mock(async () => undefined),
+    stopTypingIndicator: mock(async () => {
+      stopCount += 1;
+    }),
+    sendReply: mock(async () => undefined),
+    sendReplyWithReceipt: mock(async () => ({
+      providerMessageIds: ["ttl-reply"],
+    })),
+  };
+  globalThis.fetch = mock(async (input, init) => {
+    const req = new Request(input, init);
+    if (req.url.endsWith("/api/internal/identity/resolve")) {
+      return Response.json({ success: false }, { status: 404 });
+    }
+    if (req.url.endsWith("/api/internal/eliza-app/personal-shared/messages")) {
+      reqIndex += 1;
+      // First turn hangs (simulating leaked/wedged typing); second turn completes after TTL.
+      if (reqIndex === 1) return await neverSettles;
+      return Response.json({ success: true, data: { reply: "second answer" } });
+    }
+    throw new Error(`Unexpected fetch: ${req.url}`);
+  }) as typeof fetch;
+
+  const mkEvent = (messageId: string): ChatEvent => ({
+    platform: "blooio",
+    messageId,
+    chatId: "chat_ttl_expiry_1",
+    chatType: "private",
+    channelType: "blooio",
+    protocol: "imessage",
+    senderId: "+15551234567",
+    text: "Are you there?",
+    rawPayload: {
+      id: `evt_${messageId}`,
+      type: "message.received",
+      created_at: now,
+      data: {
+        message_id: messageId,
+        chat_id: "chat_ttl_expiry_1",
+        sender: "+15551234567",
+        recipient: "+15550000001",
+        channel_type: "blooio",
+        protocol: "imessage",
+        is_group: false,
+        text: "Are you there?",
+      },
+    },
+  });
+
+  try {
+    await handleWebhook(
+      new Request("https://gateway.example/webhook/eliza-app/blooio", {
+        method: "POST",
+        body: JSON.stringify(mkEvent("msg_ttl_1")),
+      }),
+      adapter,
+      {
+        redis,
+        cloudBaseUrl: "https://api.elizacloud.ai",
+        getAuthHeader: () => ({ Authorization: "Bearer internal-test" }),
+      },
+      "eliza-app",
+    );
+    await waitFor(
+      () =>
+        (adapter.sendTypingIndicator as ReturnType<typeof mock>).mock.calls
+          .length === 1,
+      "first typing started",
+    );
+    // Advance past 90s activeTyping TTL so leaked first turn expires.
+    now += 100_000;
+    await handleWebhook(
+      new Request("https://gateway.example/webhook/eliza-app/blooio", {
+        method: "POST",
+        body: JSON.stringify(mkEvent("msg_ttl_2")),
+      }),
+      adapter,
+      {
+        redis,
+        cloudBaseUrl: "https://api.elizacloud.ai",
+        getAuthHeader: () => ({ Authorization: "Bearer internal-test" }),
+      },
+      "eliza-app",
+    );
+    await waitFor(
+      () => stopCount === 1,
+      "second turn cleanup stops typing after first token TTL expired",
+    );
+    expect(stopCount).toBe(1);
+  } finally {
+    Date.now = realDateNow;
+  }
+});

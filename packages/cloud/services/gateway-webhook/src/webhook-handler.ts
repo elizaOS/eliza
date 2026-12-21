@@ -24,7 +24,7 @@ import {
 } from "@elizaos/cloud-services-common/transport";
 import type { NetworkServiceClient } from "@elizaos/plugin-network/client";
 import { SVC_MIN_SECRET, svcSign } from "@elizaos/plugin-network/svc-auth";
-import { isPrivateImessageQuestion } from "./adapters/blooio";
+import { isBlooioV4ChatId, isPrivateImessageQuestion } from "./adapters/blooio";
 import type {
   ChatEvent,
   Platform,
@@ -1434,15 +1434,19 @@ async function processMessage(
       // Keep the event replayable with its original time. Only the service
       // can confirm the change or authorize a later START.
       if (detectNetworkKeyword(event.text) === "opt_out") {
-        const receivedAt = event.gatewayReceivedAtMs ?? event.providerSentAtMs;
-        if (receivedAt && Number.isSafeInteger(receivedAt)) {
-          await handleNetworkInboundCompliance(
-            networkConsentLedger(deps),
-            project,
-            event,
-            () => new Date(receivedAt),
-          );
-        }
+        const candidate = event.gatewayReceivedAtMs ?? event.providerSentAtMs;
+        const effectiveAt =
+          typeof candidate === "number" &&
+          Number.isSafeInteger(candidate) &&
+          candidate > 0
+            ? candidate
+            : Date.now();
+        await handleNetworkInboundCompliance(
+          networkConsentLedger(deps),
+          project,
+          event,
+          () => new Date(effectiveAt),
+        );
         throw new NetworkIngressRejectedError(
           "Network STOP awaits service confirmation",
           { cause: error },
@@ -2030,9 +2034,26 @@ function groupInvocationForEvent(
   return "ambient";
 }
 
-// Typing belongs to the chat, not a single request. Keep only a count for
-// active private chats in this adapter and discard it at the last cleanup.
-const activeTyping = new WeakMap<PlatformAdapter, Map<string, number>>();
+// Typing belongs to the chat, not a single request. Keep TTL-bounded active
+// tokens per private v4 Blooio chat so crashed turns expire instead of
+// suppressing stopTypingIndicator forever.
+const ACTIVE_TYPING_TTL_MS = 90_000;
+const activeTyping = new WeakMap<
+  PlatformAdapter,
+  Map<string, Map<symbol, number>>
+>();
+
+function pruneExpiredTypingTokens(
+  pending: Map<string, Map<symbol, number>>,
+  nowMs: number,
+): void {
+  for (const [chatId, tokens] of pending) {
+    for (const [token, expiresAt] of tokens) {
+      if (expiresAt <= nowMs) tokens.delete(token);
+    }
+    if (tokens.size === 0) pending.delete(chatId);
+  }
+}
 
 function beginTypingFeedback(
   adapter: PlatformAdapter,
@@ -2047,12 +2068,18 @@ function beginTypingFeedback(
     adapter.platform === "blooio" &&
     event.chatType === "private" &&
     event.protocol === "imessage" &&
-    event.chatId.startsWith("chat_")
+    isBlooioV4ChatId(event.chatId)
       ? event.chatId
       : undefined;
-  if (chat) {
-    const pending = activeTyping.get(adapter) ?? new Map<string, number>();
-    pending.set(chat, (pending.get(chat) ?? 0) + 1);
+  const token = chat ? Symbol(event.messageId) : undefined;
+  if (chat && token) {
+    const nowMs = Date.now();
+    const pending =
+      activeTyping.get(adapter) ?? new Map<string, Map<symbol, number>>();
+    pruneExpiredTypingTokens(pending, nowMs);
+    const tokens = pending.get(chat) ?? new Map<symbol, number>();
+    tokens.set(token, nowMs + ACTIVE_TYPING_TTL_MS);
+    pending.set(chat, tokens);
     activeTyping.set(adapter, pending);
   }
   const startTyping = adapter
@@ -2071,13 +2098,17 @@ function beginTypingFeedback(
     startTyping
       .then(() => {
         const pending = activeTyping.get(adapter);
-        if (chat && pending) {
-          const left = (pending.get(chat) ?? 1) - 1;
-          if (left > 0) {
-            pending.set(chat, left);
-            return;
+        if (chat && token && pending) {
+          const nowMs = Date.now();
+          const tokens = pending.get(chat);
+          if (tokens) {
+            tokens.delete(token);
+            for (const [id, expiresAt] of tokens) {
+              if (expiresAt <= nowMs) tokens.delete(id);
+            }
+            if (tokens.size > 0) return;
+            pending.delete(chat);
           }
-          pending.delete(chat);
         }
         return adapter.stopTypingIndicator?.(config, event);
       })

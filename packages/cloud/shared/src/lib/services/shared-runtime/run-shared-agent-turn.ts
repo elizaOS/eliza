@@ -48,8 +48,13 @@ import type {
 } from "../../../db/schemas/shared-runtime-history";
 import { getDefaultModels } from "../../eliza/config";
 import type { MobilePushMessage } from "../../mobile-push/types";
-import { CEREBRAS_DEFAULT_TEXT_SMALL_MODEL } from "../../models/catalog";
+import {
+  CEREBRAS_DEFAULT_TEXT_MODEL,
+  CEREBRAS_DEFAULT_TEXT_SMALL_MODEL,
+} from "../../models/catalog";
 import { hasLanguageModelProviderConfigured } from "../../providers/language-model";
+import { getProviderKey } from "../../providers/provider-env";
+import { getCloudAwareEnv } from "../../runtime/cloud-bindings";
 import { logger } from "../../utils/logger";
 import {
   buildSharedCapabilityCatalog,
@@ -374,6 +379,34 @@ export function resolveSharedAgentTurnModel(preferred?: string): string | null {
   }
   const defaultModel = getDefaultModels().small.trim() || DEFAULT_SHARED_MODEL;
   return hasLanguageModelProviderConfigured(defaultModel) ? defaultModel : null;
+}
+
+/**
+ * Resolves the model id for a Network open turn.
+ *
+ * Precedence:
+ * 1. Explicit `NETWORK_OPEN_TURN_MODEL` env var (when its provider is configured)
+ * 2. Fast Cerebras Qwen 3.8 27B (`qwen-3.8-27b`) when `CEREBRAS_API_KEY` is configured
+ *    and the character does not pin a different explicit model
+ * 3. Standard shared-runtime resolution (`character.model` -> `ELIZAOS_CLOUD_SMALL_MODEL`
+ *    -> `CEREBRAS_DEFAULT_TEXT_SMALL_MODEL`).
+ */
+export function resolveNetworkOpenTurnModel(
+  preferred?: string,
+  env: Record<string, string | undefined> = getCloudAwareEnv(),
+): string | null {
+  const explicitOverride = env.NETWORK_OPEN_TURN_MODEL?.trim();
+  if (explicitOverride && hasLanguageModelProviderConfigured(explicitOverride)) {
+    return explicitOverride;
+  }
+  if (
+    !preferred?.trim() &&
+    getProviderKey("CEREBRAS_API_KEY") !== null &&
+    hasLanguageModelProviderConfigured(CEREBRAS_DEFAULT_TEXT_MODEL)
+  ) {
+    return CEREBRAS_DEFAULT_TEXT_MODEL;
+  }
+  return resolveSharedAgentTurnModel(preferred);
 }
 
 /**

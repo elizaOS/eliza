@@ -258,6 +258,8 @@ export const OAUTH_PROVIDERS: Record<string, OAuthProviderConfig> = {
     defaultScopes: GOOGLE_DEFAULT_SCOPES,
     allowedScopes: [
       ...GOOGLE_DEFAULT_SCOPES,
+      "https://www.googleapis.com/auth/calendar.freebusy",
+      "https://www.googleapis.com/auth/gmail.metadata",
       "https://www.googleapis.com/auth/gmail.compose",
       "https://www.googleapis.com/auth/gmail.modify",
     ],
