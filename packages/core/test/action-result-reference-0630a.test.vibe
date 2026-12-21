@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { trimActionResultForPromptState } from "../src/utils/action-results.vibe"
+
+it("trimming an action result for prompt state twice adds the reference once", () => {
+  const once = trimActionResultForPromptState({
+    success: true,
+    text: "done",
+    error: "failed",
+    data: { fullOutputPath: "/tmp/out.txt", fullErrorPath: "/tmp/err.txt" },
+  })
+  const twice = trimActionResultForPromptState(once)
+  assert.strictEqual(once.text, "done\n\nFull output: /tmp/out.txt")
+  assert.strictEqual(twice.text, once.text)
+  assert.strictEqual(twice.error, once.error)
+})
+
+it("an empty text carrying only its reference stays that reference", () => {
+  const once = trimActionResultForPromptState({
+    success: true,
+    text: "  ",
+    data: { fullOutputPath: "/tmp/out.txt" },
+  })
+  assert.strictEqual(once.text, "Full output: /tmp/out.txt")
+  assert.strictEqual(trimActionResultForPromptState(once).text, once.text)
+})
