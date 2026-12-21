@@ -1,3 +1,4 @@
+// spec/core/trajectories.md, "Story: Record a turn's trajectory"
 import { assert, it } from "@effect/vitest"
 import { stageIdWritten } from "../src/services/trajectory-semantic-stage.vibe"
 
@@ -10,4 +11,5 @@ it("No trajectory stage id renders as nothing", () => {
   assert.isFalse(stageIdWritten("\u0301"))
   assert.isFalse(stageIdWritten("  "))
   assert.isTrue(stageIdWritten("stage-1"))
+  assert.isFalse(stageIdWritten("sta\u200bge"))
 })
