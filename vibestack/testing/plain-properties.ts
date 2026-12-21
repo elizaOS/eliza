@@ -165,11 +165,19 @@ function generateMalformedPayloads(rng: SeededRng, template: unknown, count: num
   return out;
 }
 
-function collectParsedUnique(candidates: readonly unknown[], parse: (input: unknown) => unknown): unknown[] {
+export function collectParsedUnique(candidates: readonly unknown[], parse: (input: unknown) => unknown): unknown[] {
   const found: unknown[] = [];
   const seen = new Set<string>();
   for (const candidate of candidates) {
-    const parsed = parse(candidate);
+    // Discovery probes guessed candidates; a parser that throws on an
+    // invalid guess instead of returning undefined must not abort the
+    // whole discovery and hide every later valid candidate.
+    let parsed: unknown;
+    try {
+      parsed = parse(candidate);
+    } catch {
+      continue;
+    }
     if (parsed === undefined) continue;
     const key = JSON.stringify(wireValue(parsed));
     if (seen.has(key)) continue;
