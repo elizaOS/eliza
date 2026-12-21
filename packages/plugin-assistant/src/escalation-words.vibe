@@ -1,0 +1,25 @@
+// spec/assistant/reminderEscalation.md, "Story: Nudge me again about a reminder I did not answer, never in my quiet hours"; spec/assistant/reminderEscalation.md, "Story: Chase me about my reminders only as hard as I asked"
+
+export const escalationChannelNames = ["in_app", "push"] as const
+export type EscalationChannelName = typeof escalationChannelNames[number]
+
+export const intensityNames = ["minimal", "normal", "persistent", "high_priority_only"] as const
+export type IntensityName = typeof intensityNames[number]
+
+const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+
+function readWord<const Names extends readonly string[]>(names: Names, value: unknown): Names[number] | undefined {
+  if (typeof value !== "string") return undefined
+  if (invisible.test(value)) return undefined
+  const word = value.trim().toLowerCase()
+  if (word === "") return undefined
+  return (names as readonly string[]).includes(word) ? word as Names[number] : undefined
+}
+
+export function readEscalationChannelName(value: unknown): EscalationChannelName | undefined {
+  return readWord(escalationChannelNames, value)
+}
+
+export function readIntensityName(value: unknown): IntensityName | undefined {
+  return readWord(intensityNames, value)
+}
