@@ -10,6 +10,7 @@ import {
   filedRequests, localWallTime, matchesSearch, minutesOf, monthStart, newEventForm, numbersStartAt, numbersUnreadAt, phoneRow, pickOf, readHolds, readWindow, reminderSpan, repeatText, reviewedReadsMachine,
   sameSubject, scopeOf, searchWords, shiftDays, subjectAdmitted, subjectDay, wallDateTime, wallSpan, weekStart, writeSeen,
 } from "../src/index.vibe"
+import { createCalendarApi } from "../src/client/calendar-api.vibe"
 
 module node {
   import { readFileSync } from "node:fs"
@@ -742,5 +743,27 @@ describe("Agent calendar reads, readbacks, request status, Google link and delet
       CalendarSharing.deleteConfirmed(true, "Question", true),
       CalendarSharing.deleteConfirmed(false, "Yes", true),
     ]).toEqual(["Delete “Dentist”", true, true, false, false, false])
+  })
+})
+
+describe("Calendar changes are sent as called", () => {
+  it("sends the create and update bodies as called, however the request is edited while its keys are checked (spec/calendar/actions.md, \"Story: Change my calendar only as I asked and know it happened\")", async () => {
+    const sent: { path: string; body?: string }[] = []
+    const api = createCalendarApi(async (path: string, init?: RequestInit) => {
+      sent.push({ path, body: typeof init?.body === "string" ? init.body : undefined })
+      return { confirmed: true }
+    })
+    const data = { title: "Dentist", startAt: "2026-12-22T09:00:00Z", endAt: "2026-12-22T10:00:00Z", idempotencyKey: "key-1" }
+    const creating = api.createCalendarEvent(data)
+    Object.assign(data, { title: "Edited", idempotencyKey: "" })
+    await creating
+    const patch = { title: "Dentist moved", expectedProviderVersion: "v1", idempotencyKey: "key-2" }
+    const updating = api.updateCalendarEvent("event-1", patch)
+    Object.assign(patch, { title: "Edited again", expectedProviderVersion: "v9", idempotencyKey: "" })
+    await updating
+    expect(sent.map((entry) => entry.body === undefined ? undefined : JSON.parse(entry.body))).toEqual([
+      { title: "Dentist", startAt: "2026-12-22T09:00:00Z", endAt: "2026-12-22T10:00:00Z", idempotencyKey: "key-1" },
+      { title: "Dentist moved", expectedProviderVersion: "v1", idempotencyKey: "key-2" },
+    ])
   })
 })
