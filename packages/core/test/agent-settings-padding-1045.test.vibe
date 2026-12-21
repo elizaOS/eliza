@@ -1,0 +1,35 @@
+// spec/core/settings.md, "Resolution preserves precedence and valid false zero and empty values"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "../src/index.vibe"
+
+it.effect("padded agent settings are read as written", () => effect {
+  const runtime = new AgentRuntime({
+    character: {
+      name: "Padded",
+      bio: ["test"],
+      settings: {
+        ACTION_PLANNING: " true ",
+        LLM_MODE: " small ",
+        CHECK_SHOULD_RESPOND: " false ",
+      },
+    },
+  })
+  assert.strictEqual(runtime.isActionPlanningEnabled(), true)
+  assert.strictEqual(runtime.getLLMMode(), "SMALL")
+  assert.strictEqual(runtime.isCheckShouldRespondEnabled(), false)
+
+  const plain = new AgentRuntime({
+    character: {
+      name: "Plain",
+      bio: ["test"],
+      settings: {
+        ACTION_PLANNING: "false",
+        LLM_MODE: "LARGE",
+        CHECK_SHOULD_RESPOND: "true",
+      },
+    },
+  })
+  assert.strictEqual(plain.isActionPlanningEnabled(), false)
+  assert.strictEqual(plain.getLLMMode(), "LARGE")
+  assert.strictEqual(plain.isCheckShouldRespondEnabled(), true)
+})
