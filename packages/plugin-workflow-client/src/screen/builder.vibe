@@ -129,10 +129,14 @@ function shapes(steps: readonly PhoneStep[]): Step[] {
   return steps.map((step, index) => projected(step, index + 1, "source" in step ? numbers.get(step.source) ?? 0 : 0))
 }
 
+export function boundedRequiredDeviceProtocol(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 1
+}
+
 function onDevice(catalog: PhoneWorkflowCatalog, operation: (typeof phone)[number], device: DraftDevice | undefined): boolean {
   const item = catalog.palette.flatMap((group) => group.operations).find((one) => one.id === operation && one.available)
   const minimum = operation === "selected_reminders" ? 3 : operation === "app_notification" || operation === "read_aloud" ? 2 : 1
-  return item !== undefined && device !== undefined && device.protocol >= Math.max(minimum, item.requiredDeviceProtocol ?? 1)
+  return item !== undefined && device !== undefined && device.protocol >= Math.max(minimum, boundedRequiredDeviceProtocol(item.requiredDeviceProtocol))
 }
 
 export function available(catalog: PhoneWorkflowCatalog, device?: DraftDevice): DraftOperation[] {
