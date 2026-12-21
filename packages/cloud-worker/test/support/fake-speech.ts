@@ -14,7 +14,8 @@ export type BatchScript =
   | { readonly kind: "answer" }
   | { readonly kind: "refuse"; readonly status: number; readonly retryAfterSeconds?: number }
   | { readonly kind: "hang" }
-  | { readonly kind: "garbled" };
+  | { readonly kind: "garbled" }
+  | { readonly kind: "bad-spans" };
 
 export type RealtimeScript =
   | { readonly kind: "accept" }
@@ -80,6 +81,8 @@ function refusal(script: BatchScript): FakeAnswer | undefined {
       return { status: 200, chunks: [], hangAfter: 0, headers: { "content-type": "audio/mpeg" } };
     case "garbled":
       return { status: 200, body: "<html>gateway</html>", headers: { "content-type": "text/html" } };
+    case "bad-spans":
+      return { status: 200, body: { text: spokenTranscript, duration: transcriptDurationSeconds, words: [{ word: "late", start: 2, end: 9 }, { word: "early", start: 0, end: 0.5 }] } };
   }
 }
 
