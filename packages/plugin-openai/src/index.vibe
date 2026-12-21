@@ -24,6 +24,7 @@ import {
   type TranscriptionInput,
   type TTSOutputFormat,
 } from "./audio.vibe"
+import { readBooleanWord, readProviderWord, readReasoningEffortWord, type ProviderWord, type ReasoningEffortWord } from "./config-words.vibe"
 import {
   buildPluginConfig,
   openAiSettings,
@@ -69,6 +70,8 @@ import {
   warnWhenApiKeyIsMissing,
   type EndpointSettingReader,
   type OpenAiUsageProvider,
+  type ProviderWord,
+  type ReasoningEffortWord,
 } from "./config.vibe"
 import {
   emitModelUsageEvent,
@@ -462,6 +465,9 @@ export {
   getTTSModel,
   getTTSVoice,
   getUsageProvider,
+  readBooleanWord,
+  readProviderWord,
+  readReasoningEffortWord,
   handleActionPlanner,
   handleImageDescription,
   handleImageGeneration,
