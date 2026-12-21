@@ -1,0 +1,34 @@
+// spec/calendar/actions.md, "A create is reported only after it reads back from the same calendar"
+import { assert, it } from "@effect/vitest"
+import {
+  CalendarWriteUnconfirmed, providerMutationPort, reviewDigest,
+  type CalendarEvent, type CalendarMutationRequest, type CalendarSourceKey,
+} from "../src/index.vibe"
+
+const source: CalendarSourceKey = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: "owner@example.com", calendarId: "primary" }
+const fields = { title: "Dentist", description: "", location: "Main St", startAt: "2030-03-04T17:00:00.000Z", endAt: "2030-03-04T18:00:00.000Z", isAllDay: false, timeZone: "America/Los_Angeles" }
+const payload = { action: "schedule_event", account: "owner@example.com", source, fields, recurrence: null } as const
+const request: CalendarMutationRequest = { id: "approval-2015", digest: reviewDigest(payload), payload }
+const event: CalendarEvent = {
+  id: "evt-1", externalId: "evt-1", agentId: "agent", provider: "google", side: "owner", calendarId: "primary", title: fields.title,
+  description: fields.description, location: fields.location, startAt: fields.startAt, endAt: fields.endAt, status: "confirmed", isAllDay: false, timezone: fields.timeZone, htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { etag: "e1" },
+  syncedAt: "2030-01-01T00:00:00.000Z", updatedAt: "2030-01-01T00:00:00.000Z", connectorAccountId: "owner@example.com", grantId: "grant",
+}
+
+it.effect("Does not confirm a create whose readback names a different event", effect () => {
+  const port = {
+    provider: "google", recurrenceLines: true, notifies: false,
+    effect sources() { return [] },
+    effect read() { return { events: [], complete: true } },
+    effect get() { return { ...event, id: "evt-2", externalId: "evt-2" } },
+    effect create() { return event },
+    effect update() { return event },
+  }
+  const providers = {
+    effect active() { return { agentId: "agent", ownerId: "owner", accountId: "owner@example.com" } },
+    effect port() { return port },
+  }
+  const refused = providerMutationPort(providers as never).execute(request, { target: null })
+    catch (error) => error instanceof CalendarWriteUnconfirmed ? error.failure.code : "other"
+  assert.strictEqual(refused, "CALENDAR_CREATE_UNCONFIRMED")
+})
