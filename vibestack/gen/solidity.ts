@@ -918,14 +918,12 @@ function buildReplayDecoders(
         const elemFn = ensureDecoder(elemType);
         const qualifiedElem = qualifySolType(elemType, interfaceName);
         helpers.set(fn, [
-          `    function ${fn}(string memory raw, string memory key, string memory lenKey) internal pure returns (${qualifiedElem}[] memory out) {`,
-          "        uint256 len = VM.parseJsonUint(raw, lenKey);",
+          `    function ${fn}(string memory raw, string memory key) internal pure returns (${qualifiedElem}[] memory out) {`,
+          "        uint256 len = VM.parseJsonArrayLength(raw, key);",
           `        out = new ${qualifiedElem}[](len);`,
           "        for (uint256 j = 0; j < len; j++) {",
           '            string memory itemKey = string.concat(key, "[", _uintToString(j), "]");',
-          elemType.endsWith("[]")
-            ? `            out[j] = ${elemFn}(raw, itemKey, string.concat(itemKey, "__len"));`
-            : `            out[j] = ${elemFn}(raw, itemKey);`,
+          `            out[j] = ${elemFn}(raw, itemKey);`,
           "        }",
           "    }",
         ]);
@@ -973,13 +971,7 @@ function buildReplayDecoders(
         }
         for (const f of fields) {
           const fFn = ensureDecoder(f.solType);
-          if (f.solType.endsWith("[]")) {
-            body.push(
-              `        out.${f.solName} = ${fFn}(raw, string.concat(key, ${JSON.stringify(`.${f.name}`)}), string.concat(key, ${JSON.stringify(`.${f.name}__len`)}));`,
-            );
-          } else {
-            body.push(`        out.${f.solName} = ${fFn}(raw, string.concat(key, ${JSON.stringify(`.${f.name}`)}));`);
-          }
+          body.push(`        out.${f.solName} = ${fFn}(raw, string.concat(key, ${JSON.stringify(`.${f.name}`)}));`);
         }
         body.push("    }");
         helpers.set(fn, body);
@@ -1051,15 +1043,9 @@ function emitReplayContract(ctx: TypeEmitContext, pascalName: string, interfaceN
       const argVar = `arg_${solIdent(p.name)}`;
       const decFn = decoderFor(p.solType);
       const retType = replayReturnType(p.solType, interfaceName, ctx.plainEnums);
-      if (p.solType.endsWith("[]")) {
-        dispatchBranches.push(
-          `            ${retType} ${argVar} = ${decFn}(raw, string.concat(argsPrefix, ${JSON.stringify(`.${p.name}`)}), string.concat(argsPrefix, ${JSON.stringify(`.${p.name}__len`)}));`,
-        );
-      } else {
-        dispatchBranches.push(
-          `            ${retType} ${argVar} = ${decFn}(raw, string.concat(argsPrefix, ${JSON.stringify(`.${p.name}`)}));`,
-        );
-      }
+      dispatchBranches.push(
+        `            ${retType} ${argVar} = ${decFn}(raw, string.concat(argsPrefix, ${JSON.stringify(`.${p.name}`)}));`,
+      );
       callArgs.push(argVar);
     }
     dispatchBranches.push(`            target.${tp.fnName}(${callArgs.join(", ")});`);
@@ -1086,6 +1072,7 @@ function emitReplayContract(ctx: TypeEmitContext, pascalName: string, interfaceN
     "    function getCode(string calldata artifactPath) external view returns (bytes memory);",
     "    function prank(address msgSender) external;",
     "    function parseJsonUint(string calldata json, string calldata key) external pure returns (uint256);",
+    "    function parseJsonArrayLength(string calldata json, string calldata key) external pure returns (uint256);",
     "    function parseJsonInt(string calldata json, string calldata key) external pure returns (int256);",
     "    function parseJsonBool(string calldata json, string calldata key) external pure returns (bool);",
     "    function parseJsonString(string calldata json, string calldata key) external pure returns (string memory);",
