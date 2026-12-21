@@ -177,7 +177,7 @@ effect function toNeutralLayout(
       }
     }
     case "secret": {
-      const url = (try foreignSync(() => resolveUrl?.(block))) ?? block.url
+      const url = firstNonBlankText(try foreignSync(() => resolveUrl?.(block)), block.url)
       const label = block.secretKind === "oauth"
         ? `Connect ${block.provider ?? "account"}`
         : (block.submitLabel ?? "Provide securely")
@@ -238,7 +238,7 @@ export function toPlainTextFallback(
       return [...prose, FORM_FREE_TEXT_INVITE].join("\n\n")
     }
     case "secret": {
-      const url = opts.resolveUrl?.(block) ?? block.url
+      const url = firstNonBlankText(opts.resolveUrl?.(block), block.url)
       const reason = firstNonBlankText(block.reason)
       return url
         ? [reason, url].filter(Boolean).join("\n")
