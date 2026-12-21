@@ -20,6 +20,7 @@ module node {
     resolveElizaCodeCloudTuple,
   } from "./eliza-code-spec.vibe"
   import { routeOperator } from "./senders.auth.vibe"
+  import { flagStateOf, isStoreBuildVariant, modelTierOf, spawnKindOf, spawnKindTagOf } from "./spawn-words.vibe"
   import { ptyServiceKey, type PtyService } from "./service.vibe"
   import type { PtyLocalRoute, PtyRoute, PtyRouteContext, PtyRouteInput, PtyRouteResult, PtySpawnSpec } from "./types.vibe"
   import {
@@ -135,26 +136,16 @@ module node {
     return json(401, { error: "Invalid terminal token." })
   }
 
-  function flagOf(raw: unknown): FlagState {
-    const value = typeof raw === "string" ? raw.trim().toLowerCase() : ""
-    if (value === "") return "FlagUnset"
-    if (value === "true" || value === "1" || value === "on" || value === "yes") return "FlagTrue"
-    return "FlagOther"
-  }
-
   function readFlagState(runtime: IAgentRuntime, key: string): FlagState {
-    return narrowFlag(flagOf(process.env[key]), flagOf(runtime.getSetting?.(key)))
+    return narrowFlag(flagStateOf(process.env[key]), flagStateOf(runtime.getSetting?.(key)))
   }
 
   function isStoreBuild(): boolean {
-    return (process.env.ELIZA_BUILD_VARIANT ?? "").trim().toLowerCase() === "store"
+    return isStoreBuildVariant(process.env.ELIZA_BUILD_VARIANT)
   }
 
   function toModelKind(kind: string): SpawnKind {
-    if (kind === "eliza-code") return "KindElizaCode"
-    if (kind === "claude") return "KindClaude"
-    if (kind === "codex") return "KindCodex"
-    return "KindUnsupported"
+    return spawnKindTagOf(kind)
   }
 
   function resolveRequestCloudTuple(runtime: IAgentRuntime, body: Record<string, unknown>): ElizaCodeCloudTuple {
@@ -183,7 +174,7 @@ module node {
       cwd,
       apiKey: cloud.apiKey,
       binPath: resolveElizaCodeBin(),
-      tier: str(body.tier) === "smart" ? "smart" : "fast",
+      tier: modelTierOf(body.tier) ?? "fast",
       baseUrl: cloud.baseUrl,
       fastModel: str(body.fastModel) ?? getStr(runtime, "PTY_ELIZA_CLOUD_FAST_MODEL"),
       smartModel: str(body.smartModel) ?? getStr(runtime, "PTY_ELIZA_CLOUD_SMART_MODEL"),
@@ -239,7 +230,7 @@ module node {
     const cwd = str(body.cwd) ?? defaultCwd(runtime)
     try {
       let spec: PtySpawnSpec
-      if (kind === "eliza-code") {
+      if (spawnKindOf(kind) === "eliza-code") {
         const cloud = resolveRequestCloudTuple(runtime, body)
         if (!cloud.enabled) {
           return json(403, {
