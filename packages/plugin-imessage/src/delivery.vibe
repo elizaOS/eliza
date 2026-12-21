@@ -20,6 +20,7 @@ import {
   type DeliveryJob,
   type Event as DeliveryEvent,
 } from "../gen/imessage__delivery.effect.vibe"
+import { readAttachmentKind, readAttachmentMime } from "./attachment-words.vibe"
 import { newIMessageEffectId, sendBlooioMessageEffect } from "./blooio.vibe"
 import type { ChatDbAttachment } from "./chatdb.vibe"
 import {
@@ -509,28 +510,19 @@ export async function resolveOutboundMedia(
 }
 
 export function mimeToContentType(mimeType: string | null, uti: string | null): ContentType {
-  const m = (mimeType ?? "").toLowerCase()
-  const u = (uti ?? "").toLowerCase()
-  if (m.startsWith("image/") || u.includes("image")) return ContentType.IMAGE
-  if (m.startsWith("video/") || u.includes("movie") || u.includes("video")) return ContentType.VIDEO
-  if (m.startsWith("audio/") || u.includes("audio")) return ContentType.AUDIO
-  return ContentType.DOCUMENT
+  switch (readAttachmentKind(mimeType, uti)) {
+    case "image": return ContentType.IMAGE
+    case "video": return ContentType.VIDEO
+    case "audio": return ContentType.AUDIO
+    default: return ContentType.DOCUMENT
+  }
 }
 
 function attachmentMimeType(attachment: ChatDbAttachment): string {
-  const explicit = attachment.mimeType?.trim()
-  if (explicit) return explicit
-  const uti = attachment.uti?.toLowerCase() ?? ""
-  if (uti.includes("jpeg") || uti.includes("jpg")) return "image/jpeg"
-  if (uti.includes("png")) return "image/png"
-  if (uti.includes("gif")) return "image/gif"
-  if (uti.includes("heic")) return "image/heic"
-  if (uti.includes("quicktime")) return "video/quicktime"
-  if (uti.includes("mpeg-4") || uti.includes("mp4")) return "video/mp4"
-  if (uti.includes("audio")) return "audio/mpeg"
-  if (uti.includes("pdf")) return "application/pdf"
-  return "application/octet-stream"
+  return readAttachmentMime(attachment.mimeType, attachment.uti)
 }
+
+export { attachmentUtiNames, readAttachmentKind, readAttachmentMime, type AttachmentKind, type AttachmentWord } from "./attachment-words.vibe"
 
 export async function rehostInboundAttachments(
   runtime: IAgentRuntime,

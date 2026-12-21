@@ -117,15 +117,20 @@ export {
 } from "./contacts.vibe"
 
 export {
+  attachmentUtiNames,
   createDefaultNativeExecutor,
   DeliveryJobTracker,
   executeOutboundDelivery,
   mimeToContentType,
   normalizeOutboundMediaMaxBytes,
+  readAttachmentKind,
+  readAttachmentMime,
   rehostInboundAttachments,
   renderIMessageInteractionText,
   resolveOutboundMedia,
   trustedLocalMediaPath,
+  type AttachmentKind,
+  type AttachmentWord,
   type NativeMessagesExecutor,
   type OutboundDeliveryContext,
   type OutboundMediaDnsLookup,

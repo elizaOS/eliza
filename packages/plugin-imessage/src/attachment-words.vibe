@@ -1,0 +1,105 @@
+// spec/imessage/delivery.md, "Every attachment must be validated and bounded before the first chunk is sent"
+export type AttachmentKind = "image" | "video" | "audio" | "document"
+
+export interface AttachmentWord {
+  readonly mime: string
+  readonly kind: AttachmentKind
+}
+
+const namedUtis: Readonly<Record<string, AttachmentWord>> = {
+  "public.jpeg": { mime: "image/jpeg", kind: "image" },
+  "public.png": { mime: "image/png", kind: "image" },
+  "com.compuserve.gif": { mime: "image/gif", kind: "image" },
+  "public.heic": { mime: "image/heic", kind: "image" },
+  "public.heif": { mime: "image/heif", kind: "image" },
+  "public.tiff": { mime: "image/tiff", kind: "image" },
+  "com.microsoft.bmp": { mime: "image/bmp", kind: "image" },
+  "org.webmproject.webp": { mime: "image/webp", kind: "image" },
+  "public.svg-image": { mime: "image/svg+xml", kind: "image" },
+  "com.apple.quicktime-movie": { mime: "video/quicktime", kind: "video" },
+  "public.mpeg-4": { mime: "video/mp4", kind: "video" },
+  "public.3gpp": { mime: "video/3gpp", kind: "video" },
+  "public.3gpp2": { mime: "video/3gpp2", kind: "video" },
+  "org.webmproject.webm": { mime: "video/webm", kind: "video" },
+  "com.microsoft.avi": { mime: "video/x-msvideo", kind: "video" },
+  "public.mp3": { mime: "audio/mpeg", kind: "audio" },
+  "com.apple.m4a-audio": { mime: "audio/x-m4a", kind: "audio" },
+  "public.aac-audio": { mime: "audio/aac", kind: "audio" },
+  "com.microsoft.waveform-audio": { mime: "audio/wav", kind: "audio" },
+  "public.aiff-audio": { mime: "audio/aiff", kind: "audio" },
+  "org.xiph.flac": { mime: "audio/flac", kind: "audio" },
+  "org.xiph.ogg-audio": { mime: "audio/ogg", kind: "audio" },
+  "com.adobe.pdf": { mime: "application/pdf", kind: "document" },
+  "public.plain-text": { mime: "text/plain", kind: "document" },
+  "public.html": { mime: "text/html", kind: "document" },
+  "public.rtf": { mime: "application/rtf", kind: "document" },
+  "public.zip-archive": { mime: "application/zip", kind: "document" },
+  "public.json": { mime: "application/json", kind: "document" },
+}
+
+export const attachmentUtiNames = Object.keys(namedUtis)
+
+const utiTokens: readonly (readonly [string, { readonly mime?: string; readonly kind: AttachmentKind }])[] = [
+  ["jpeg", { mime: "image/jpeg", kind: "image" }],
+  ["jpg", { mime: "image/jpeg", kind: "image" }],
+  ["png", { mime: "image/png", kind: "image" }],
+  ["gif", { mime: "image/gif", kind: "image" }],
+  ["heic", { mime: "image/heic", kind: "image" }],
+  ["heif", { mime: "image/heif", kind: "image" }],
+  ["tiff", { mime: "image/tiff", kind: "image" }],
+  ["bmp", { mime: "image/bmp", kind: "image" }],
+  ["webp", { mime: "image/webp", kind: "image" }],
+  ["svg", { mime: "image/svg+xml", kind: "image" }],
+  ["quicktime", { mime: "video/quicktime", kind: "video" }],
+  ["mpeg-4", { mime: "video/mp4", kind: "video" }],
+  ["mp4", { mime: "video/mp4", kind: "video" }],
+  ["3gpp2", { mime: "video/3gpp2", kind: "video" }],
+  ["3gpp", { mime: "video/3gpp", kind: "video" }],
+  ["webm", { mime: "video/webm", kind: "video" }],
+  ["avi", { mime: "video/x-msvideo", kind: "video" }],
+  ["mp3", { mime: "audio/mpeg", kind: "audio" }],
+  ["m4a", { mime: "audio/x-m4a", kind: "audio" }],
+  ["aac", { mime: "audio/aac", kind: "audio" }],
+  ["waveform", { mime: "audio/wav", kind: "audio" }],
+  ["aiff", { mime: "audio/aiff", kind: "audio" }],
+  ["flac", { mime: "audio/flac", kind: "audio" }],
+  ["ogg", { mime: "audio/ogg", kind: "audio" }],
+  ["pdf", { mime: "application/pdf", kind: "document" }],
+  ["plain-text", { mime: "text/plain", kind: "document" }],
+  ["html", { mime: "text/html", kind: "document" }],
+  ["rtf", { mime: "application/rtf", kind: "document" }],
+  ["zip", { mime: "application/zip", kind: "document" }],
+  ["json", { mime: "application/json", kind: "document" }],
+  ["audio", { mime: "audio/mpeg", kind: "audio" }],
+  ["movie", { kind: "video" }],
+  ["video", { kind: "video" }],
+  ["image", { kind: "image" }],
+]
+
+const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+
+function readUtiWord(uti: unknown): { readonly mime?: string; readonly kind: AttachmentKind } | undefined {
+  if (typeof uti !== "string" || invisible.test(uti)) return undefined
+  const word = uti.trim().toLowerCase()
+  if (word === "") return undefined
+  if (Object.hasOwn(namedUtis, word)) return namedUtis[word]
+  return utiTokens.find(([token]) => word.includes(token))?.[1]
+}
+
+function readMimeWord(mimeType: unknown): string | undefined {
+  if (typeof mimeType !== "string" || invisible.test(mimeType)) return undefined
+  const word = mimeType.trim()
+  return word === "" ? undefined : word
+}
+
+export function readAttachmentMime(mimeType: unknown, uti: unknown): string {
+  return readMimeWord(mimeType) ?? readUtiWord(uti)?.mime ?? "application/octet-stream"
+}
+
+export function readAttachmentKind(mimeType: unknown, uti: unknown): AttachmentKind {
+  const mime = readMimeWord(mimeType)?.toLowerCase() ?? ""
+  if (mime.startsWith("image/")) return "image"
+  if (mime.startsWith("video/")) return "video"
+  if (mime.startsWith("audio/")) return "audio"
+  return readUtiWord(uti)?.kind ?? "document"
+}
