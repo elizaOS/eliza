@@ -1,0 +1,37 @@
+// spec/reminders/lists.md, "Story: Keep my reminder lists on the agent"; spec/reminders/recurrence.md, "Story: Repeat reminders cleanly across months and leap years"
+import { assert, it } from "@effect/vitest"
+import { listColorOf, listIconOf, priorityOf, readListRemovalMode, recurrenceOf } from "../src/reminder-words.vibe"
+
+it.effect(`Read reminder colour, icon, recurrence and priority words through one shared reader (spec/reminders/lists.md, "Story: Keep my reminder lists on the agent")`, effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(listColorOf("accent"), "accent")
+    assert.strictEqual(listColorOf(" Blue "), "blue")
+    assert.strictEqual(listColorOf("VIOLET"), "violet")
+    assert.isUndefined(listColorOf("red"))
+    assert.isUndefined(listColorOf("blue\u200b"))
+    assert.isUndefined(listColorOf(undefined))
+    assert.strictEqual(listIconOf("list"), "list")
+    assert.strictEqual(listIconOf(" Star "), "star")
+    assert.strictEqual(listIconOf("BOOKMARK"), "bookmark")
+    assert.isUndefined(listIconOf("rocket"))
+    assert.isUndefined(listIconOf("constructor"))
+    assert.strictEqual(recurrenceOf("none"), "none")
+    assert.strictEqual(recurrenceOf(" Weekly "), "weekly")
+    assert.strictEqual(recurrenceOf("WEEKDAYS"), "weekdays")
+    assert.isUndefined(recurrenceOf("fortnightly"))
+    assert.isUndefined(recurrenceOf("week days"))
+    assert.strictEqual(priorityOf("none"), "none")
+    assert.strictEqual(priorityOf(" High "), "high")
+    assert.strictEqual(priorityOf("MEDIUM"), "medium")
+    assert.isUndefined(priorityOf("urgent"))
+    assert.isUndefined(priorityOf("high\ufeff"))
+    assert.isUndefined(priorityOf(null))
+    assert.isUndefined(priorityOf(["high"]))
+    assert.strictEqual(readListRemovalMode("cascade"), "cascade")
+    assert.strictEqual(readListRemovalMode(undefined, "cascade"), "cascade")
+    assert.strictEqual(readListRemovalMode("reassign"), "reassign")
+    assert.strictEqual(readListRemovalMode(" Cascade "), "reassign")
+    assert.strictEqual(readListRemovalMode("CASCADE"), "reassign")
+    assert.strictEqual(readListRemovalMode(undefined), "reassign")
+  })
+})
