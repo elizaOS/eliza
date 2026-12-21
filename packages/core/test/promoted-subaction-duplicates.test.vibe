@@ -1,0 +1,31 @@
+// spec/core/actionPlanning.md, "A subaction stays within its parent's authority"
+import { assert, it } from "@effect/vitest"
+import { promoteSubactionsToActions } from "../src/actions/promote-subactions.vibe"
+import type { Action } from "../src/types/components.vibe"
+
+it("promotes each normalized subaction once and reads its override however it is spelled", () => {
+  const parent: Action = {
+    name: "PARENT",
+    description: "Parent action",
+    handler: async () => ({ success: true }),
+    validate: async () => true,
+    parameters: [
+      {
+        name: "action",
+        description: "Subaction",
+        schema: {
+          type: "string",
+          enum: ["send-message", "send_message", "SEND MESSAGE", "  ", "archive"],
+        },
+      },
+    ],
+  }
+  const actions = promoteSubactionsToActions(parent, {
+    overrides: { "Send-Message": { description: "Send one message" } },
+  })
+  assert.deepStrictEqual(
+    actions.map((action) => action.name),
+    ["PARENT", "PARENT_SEND_MESSAGE", "PARENT_ARCHIVE"],
+  )
+  assert.include(actions[1].description, "Send one message")
+})
