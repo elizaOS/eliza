@@ -440,6 +440,13 @@ it.effect(`Drive writes block pre-gate metadata leaks, reject unscoped or mismat
   assert.isFalse(invalidIdAsk?.success)
   assert.equal(server.state.calls.length, 0)
 
+  const sameFolderMove = try promise(() => Promise.resolve(driveOrganizeAction.handler(runtime, unconfirmedMsg, {} as State, {
+    parameters: { action: "move_file", fileId: "file_1", addParentId: "folder_1", removeParentId: "folder_1" },
+  })))
+  assert.isFalse(sameFolderMove?.success)
+  assert.isUndefined(sameFolderMove?.data?.approvalRequired)
+  assert.equal(server.state.calls.length, 0)
+
   const badRangeEdit = try promise(() => Promise.resolve(driveEditAction.handler(runtime, unconfirmedMsg, {} as State, {
     parameters: { action: "edit_sheet", fileId: "file_2", range: "Sheet1!A1:A999", valuesJson: "[[\"x\"]]" },
   })))
