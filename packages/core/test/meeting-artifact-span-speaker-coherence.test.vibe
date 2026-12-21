@@ -1,0 +1,101 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [
+      { id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" },
+      { id: "media-2", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" },
+    ],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1", platformParticipantId: "participant-1" },
+      { id: "stream-2", kind: "system_audio", mediaRefId: "media-2", platformParticipantId: "participant-2" },
+    ],
+    platformParticipants: [
+      { id: "participant-1", joinedAtMs: 0, leftAtMs: 5000 },
+      { id: "participant-2", joinedAtMs: 0, leftAtMs: 5000 },
+    ],
+    diarizedSpeakers: [{
+      id: "speaker-1",
+      sourceStreamIds: ["stream-1"],
+      platformParticipantIds: ["participant-1"],
+      name: { displayName: "Ada", provenance: "self_introduction", confidence: 0.9 },
+    }],
+    entityBindings: [],
+    transcriptSpans: [{
+      id: "span-1",
+      sourceStreamId: "stream-1",
+      speakerId: "speaker-1",
+      platformParticipantId: "participant-1",
+      startMs: 1000,
+      endMs: 2000,
+      text: "hello",
+      words: [{ text: "hello", startMs: 1000, endMs: 2000 }],
+    }],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+it("validateMeetingArtifact keeps a span's stream and participant among its speaker's declared streams and participants", () => {
+  const span = (a: Record<string, unknown>) =>
+    (a.transcriptSpans as Record<string, unknown>[])[0]
+  const speaker = (a: Record<string, unknown>) =>
+    (a.diarizedSpeakers as Record<string, unknown>[])[0]
+
+  assert.isTrue(validateMeetingArtifact(validArtifact()).valid)
+
+  const wrongStream = validArtifact()
+  span(wrongStream).sourceStreamId = "stream-2"
+  const wrongStreamResult = validateMeetingArtifact(wrongStream)
+  assert.isFalse(wrongStreamResult.valid)
+  assert.include(
+    wrongStreamResult.errors.join("; "),
+    "transcriptSpans[0].sourceStreamId is not among the source streams of speaker speaker-1",
+  )
+
+  const wrongParticipant = validArtifact()
+  span(wrongParticipant).platformParticipantId = "participant-2"
+  const wrongParticipantResult = validateMeetingArtifact(wrongParticipant)
+  assert.isFalse(wrongParticipantResult.valid)
+  assert.include(
+    wrongParticipantResult.errors.join("; "),
+    "transcriptSpans[0].platformParticipantId is not among the platform participants of speaker speaker-1",
+  )
+
+  const noSpeaker = validArtifact()
+  delete span(noSpeaker).speakerId
+  span(noSpeaker).sourceStreamId = "stream-2"
+  assert.isTrue(validateMeetingArtifact(noSpeaker).valid)
+
+  const speakerWithoutParticipants = validArtifact()
+  delete speaker(speakerWithoutParticipants).platformParticipantIds
+  span(speakerWithoutParticipants).platformParticipantId = "participant-2"
+  assert.isTrue(validateMeetingArtifact(speakerWithoutParticipants).valid)
+
+  const speakerCoversBothStreams = validArtifact()
+  speaker(speakerCoversBothStreams).sourceStreamIds = ["stream-1", "stream-2"]
+  span(speakerCoversBothStreams).sourceStreamId = "stream-2"
+  assert.isTrue(validateMeetingArtifact(speakerCoversBothStreams).valid)
+
+  const speakerStreamRefMissing = validArtifact()
+  speaker(speakerStreamRefMissing).sourceStreamIds = ["stream-9"]
+  const missingResult = validateMeetingArtifact(speakerStreamRefMissing)
+  assert.isFalse(missingResult.valid)
+  assert.notInclude(
+    missingResult.errors.join("; "),
+    "is not among the source streams of speaker",
+  )
+})
