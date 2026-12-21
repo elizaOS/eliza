@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCheckoutTimeoutMs } from "../src/billing/checkout.vibe"
+
+it("NaN checkout deadline falls back to the minimum", () => {
+  assert.strictEqual(boundedCheckoutTimeoutMs(30000, Number.NaN, 1000), 1)
+  assert.strictEqual(boundedCheckoutTimeoutMs(30000, 2000, Number.NaN), 1)
+  assert.strictEqual(boundedCheckoutTimeoutMs(Number.NaN, 2000, 1000), 1)
+  assert.strictEqual(boundedCheckoutTimeoutMs(30000, 1000, 2000), 1)
+  assert.strictEqual(boundedCheckoutTimeoutMs(30000, 1123, 1000), 123)
+  assert.strictEqual(boundedCheckoutTimeoutMs(30000, 999999, 1000), 30000)
+})

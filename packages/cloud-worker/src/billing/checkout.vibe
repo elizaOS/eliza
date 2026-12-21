@@ -402,7 +402,7 @@ effect function startCheckout(caller: Signed, request: StartRequest) {
   const terms = { organizationId, commandId, customerId, priceId, expiresAt: state.sessionExpiresAt, returns: providerReturns(state.returns, deployment.settings.api) }
   const reply = try dispatchOnce<StripeCheckoutSession, StoreFailure | Effect.Error<ReturnType<typeof recordReply>>, Store | StripeContext>({
     claim: Effect.void,
-    send: providerReply(createCheckoutSession(terms, { idempotencyKey: renderProviderKey(state.receipt.providerKey), timeout: Math.max(1, Math.min(providerTimeout, deadline - now)) })),
+    send: providerReply(createCheckoutSession(terms, { idempotencyKey: renderProviderKey(state.receipt.providerKey), timeout: boundedCheckoutTimeoutMs(providerTimeout, deadline, now) })),
     record: effect (seen: ProviderReply<StripeCheckoutSession>, at: number) => {
       state = try store.transaction((tx) => recordReply(tx, organizationId, commandId, seen, at))
     }
@@ -452,3 +452,7 @@ export const routes: ReadonlyArray<Route> = [
     }
   }
 ]
+
+export function boundedCheckoutTimeoutMs(cap: number | undefined, deadline: number | undefined, now: number | undefined): number {
+  return typeof cap === "number" && Number.isFinite(cap) && typeof deadline === "number" && Number.isFinite(deadline) && typeof now === "number" && Number.isFinite(now) ? Math.max(1, Math.min(cap, deadline - now)) : 1
+}
