@@ -888,6 +888,22 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
             const realState = String(startedOauth.body.state ?? "")
             const validCb = try postCallback({ code: "real-code", state: realState })
             const replayCb = try postCallback({ code: "real-code", state: realState })
+            const ambiguousDm = try promise(() =>
+              service.sendDirectMessageForAccount(undefined, {
+                participantId: "700",
+                conversationId: "700-600",
+                text: "ambiguous target",
+              }),
+            )
+            const ambiguousPostErr = try promise(() =>
+              service
+                .createPostForAccount(undefined, {
+                  text: "ambiguous target",
+                  inReplyTo: "111",
+                  quotedPostId: "222",
+                })
+                .catch((e: unknown) => e),
+            )
 
             const prodService = new XService(runtime)
             const ssrfProdErr = try promise(() =>
@@ -1015,6 +1031,10 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(startedOauth.status, 200)
               assert.strictEqual(validCb.status, 200)
               assert.strictEqual(replayCb.status, 400)
+              assert.strictEqual(ambiguousDm.ok, false)
+              assert.ok((ambiguousDm.reason ?? "").includes("only one target"))
+              assert.ok(ambiguousPostErr instanceof Error)
+              assert.ok((ambiguousPostErr as Error).message.includes("only one target"))
               assert.ok(ssrfProdErr instanceof Error)
               assert.strictEqual((ssrfProdErr as { code?: string }).code, "X_ENDPOINT_UNSAFE")
               assert.strictEqual(engageA.ok, true)
