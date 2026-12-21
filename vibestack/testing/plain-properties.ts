@@ -81,7 +81,7 @@ function wireValue(value: unknown): unknown {
   return out;
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b || a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -96,8 +96,14 @@ function deepEqual(a: unknown, b: unknown): boolean {
   }
   if (a instanceof Map || b instanceof Map) {
     if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false;
+    // Map.has matches keys by identity, so a parsed copy of a Map keyed by an
+    // object/array never matched the original. Match entries structurally,
+    // consuming each matched entry so duplicate-shaped keys pair off.
+    const unmatched = [...b.entries()];
     for (const [k, v] of a.entries()) {
-      if (!b.has(k) || !deepEqual(v, b.get(k))) return false;
+      const idx = unmatched.findIndex(([bk, bv]) => deepEqual(k, bk) && deepEqual(v, bv));
+      if (idx === -1) return false;
+      unmatched.splice(idx, 1);
     }
     return true;
   }
