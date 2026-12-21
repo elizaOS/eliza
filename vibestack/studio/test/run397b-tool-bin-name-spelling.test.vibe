@@ -1,9 +1,9 @@
 import { assert, it } from "@effect/vitest"
-import { onPath, toolBinText, toolBinValue } from "../../run.ts"
+import { onPath, toolBinText } from "../../run.ts"
 
 it("A tool name reads past its spelling", () => {
   assert.strictEqual(toolBinText(" no\u2066de "), "node")
   assert.strictEqual(onPath("no\u2069de"), onPath("node"))
   assert.strictEqual(onPath("definitely-not-a-tool\u206a-397"), undefined)
-  assert.deepStrictEqual(toolBinValue({ name: "a\ufe0f", note: " keep\u200cme\u2066 " }), { name: "a", note: " keep\u200cme\u2066 " })
+  assert.strictEqual(toolBinText("\u200b\u2066"), "")
 })
