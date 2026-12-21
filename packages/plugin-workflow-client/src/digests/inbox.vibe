@@ -146,8 +146,8 @@ export function digestRenewals(sources: readonly DigestSource[], loops: readonly
     const reported = bound.find((loop) => loop.sourceState !== undefined && loop.sourceState !== "current")?.sourceState
     const expiresAt = Date.parse(source.expiresAt)
     const state: DigestRenewal["state"] = source.revoked || reported === "revoked" ? "revoked"
-      : expiresAt <= now || reported === "expired" ? "expired"
-      : expiresAt - now <= DIGEST_RENEWAL_WINDOW_MS ? "expiring" : "current"
+      : expiresAt <= boundedDigestNow(now) || reported === "expired" ? "expired"
+      : expiresAt - boundedDigestNow(now) <= DIGEST_RENEWAL_WINDOW_MS ? "expiring" : "current"
     return state === "current" ? [] : [{ source, state, loops: bound }]
   })
 }
@@ -158,7 +158,7 @@ export function digestLoopState(loop: DigestLoop, sources: readonly DigestSource
   const source = sources.find((candidate) => candidate.id === loop.spec.sourceId)
   const suffix = pauses ? " — paused" : " — renew to resume"
   if (loop.sourceState === "revoked" || source?.revoked === true) return `Source revoked${suffix}`
-  if (loop.sourceState === "expired" || source === undefined || digestSourceState(source, now) === "expired") return `Source expired${suffix}`
+  if (loop.sourceState === "expired" || source === undefined || digestSourceState(source, boundedDigestNow(now)) === "expired") return `Source expired${suffix}`
   return "On"
 }
 
@@ -511,3 +511,7 @@ export function digestTemplateName(template: DigestTemplate): string {
 }
 
 export const DIGEST_INBOX_LIMITS = { page: DIGEST_PAGE_LIMIT, retained: DIGEST_RETAINED_RESULTS } as const
+
+export function boundedDigestNow(now: number): number {
+  return Number.isFinite(now) ? now : Number.POSITIVE_INFINITY
+}
