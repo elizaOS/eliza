@@ -1,0 +1,62 @@
+// spec/vision/index.md, "Returning a grounded screen description excludes unrequested images"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, Service, type UUID } from "@elizaos/core"
+import { VisionService } from "../src/index.vibe"
+
+const OWNER_ID = "11111111-1111-4111-8111-111111111111" as UUID
+const SAMPLE_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+const CONTROL_TABLE = [
+  "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext",
+  "5\t1\t1\t1\t1\t1\t3000\t1000\t400\t100\t95\tSubmit",
+].join("\n")
+
+class ProtectionStub extends Service {
+  static override serviceType = "screen-capture-protection"
+  override capabilityDescription = "Test screen protection stub."
+
+  isScreenProtected(): Promise<boolean> {
+    return Promise.resolve(false)
+  }
+
+  override stop(): Promise<void> {
+    return Promise.resolve()
+  }
+}
+
+it('scales OCR coordinates on both axes when only one source size is reported (spec/vision/index.md, "Returning a grounded screen description excludes unrequested images")', async () => {
+  const runtime = new AgentRuntime({
+    enableAutonomy: false,
+    logLevel: "fatal",
+    settings: {
+      ELIZA_ADMIN_ENTITY_ID: OWNER_ID,
+      VISION_MODE: "screen",
+    },
+  })
+  runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+  const protection = new ProtectionStub()
+  const originalGetService = runtime.getService.bind(runtime)
+  runtime.getService = (<T extends Service>(name: string): T | null =>
+    name === "screen-capture-protection" ? (protection as unknown as T) : originalGetService<T>(name)) as typeof runtime.getService
+  let reportWidth = true
+  const service = await VisionService.start(runtime, {
+    screenAvailable: true,
+    captureProvider: async () => ({
+      dataUrl: SAMPLE_DATA_URL,
+      width: 2048,
+      height: 1152,
+      ...(reportWidth ? { sourceWidth: 4096 } : { sourceHeight: 2304 }),
+      controlTable: CONTROL_TABLE,
+    }),
+  })
+  try {
+    const expected = [{ left: 1500, top: 500, width: 200, height: 50, text: "Submit" }]
+    const widthOnly = await service.observe("ScreenSource", "ReadControls", false)
+    assert.deepStrictEqual(widthOnly.elements, expected)
+    reportWidth = false
+    const heightOnly = await service.observe("ScreenSource", "ReadControls", false)
+    assert.deepStrictEqual(heightOnly.elements, expected)
+  } finally {
+    await service.stop()
+    await runtime.stop()
+  }
+})
