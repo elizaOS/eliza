@@ -259,6 +259,16 @@ describe(`Review the exact GitHub operation before it changes a repository (spec
       applied: undefined,
       sends: 1,
     }))
+    const retryApi = try Effect.try(() => githubApi({
+      "POST /repos/octo/projects/issues/42/assignees": { id: 9002, number: 42, assignees: [{ login: "alice" }, { login: "bob" }] },
+    }, 201))
+    try run(runtime, next, assignment, retryApi.layer)
+    const retried = try run(runtime, turn("00000000-0000-4000-8000-000000000033", "yes"), assignment, retryApi.layer)
+    try Effect.try(() => assert.deepStrictEqual({ result: outcome(retried), receipt: retried.data?.receiptId, sends: retryApi.sent.length }, {
+      result: { success: true, text: "GitHub confirmed the operation for #42." },
+      receipt: 9002,
+      sends: 1,
+    }))
   })
 
   it.effect(`Labeling and issue creation report only labels and assignees omitted from GitHub's case-normalized receipt (spec/github/index.md, "A GitHub completion applies only to the dispatched request and uses the provider's receipt")`, () => effect {
