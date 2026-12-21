@@ -78,7 +78,7 @@ function captureModelLookupCallerFromStack(
 }
 
 export function boundedModelLookupMaxFrames(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 4
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 4
 }
 
 export function captureModelLookupCaller(
