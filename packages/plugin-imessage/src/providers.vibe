@@ -75,11 +75,12 @@ export const imessageContextProvider: Provider = defineProvider(imessageContext,
       readonly label: string
     }> = []
     for (const chat of chats) {
-      if (!chat.chatId || seenChats.has(chat.chatId)) continue
-      seenChats.add(chat.chatId)
-      const primary = chat.participants[0]?.handle ?? chat.chatId
-      const label = chat.displayName ?? contacts.get(normalizeContactHandle(primary))?.name ?? primary
-      boundedChats.push({ chatId: chat.chatId, chatType: chat.chatType, label })
+      const chatId = chat.chatId.trim()
+      if (chatId === "" || seenChats.has(chatId)) continue
+      seenChats.add(chatId)
+      const primary = chat.participants[0]?.handle.trim() ?? ""
+      const label = chat.displayName?.trim() || contacts.get(normalizeContactHandle(primary))?.name.trim() || primary || chatId
+      boundedChats.push({ chatId, chatType: chat.chatType, label })
       if (boundedChats.length >= MAX_CONTEXT_CHATS) break
     }
     const recentRaw = status.chatDbAvailable ? await service.getRecentMessages(MAX_CONTEXT_MESSAGES * 2) : []
@@ -94,17 +95,20 @@ export const imessageContextProvider: Provider = defineProvider(imessageContext,
     }> = []
     for (let i = recentRaw.length - 1; i >= 0; i -= 1) {
       const msg = recentRaw[i]
-      if (!msg.id || seenMessages.has(msg.id)) continue
-      seenMessages.add(msg.id)
+      const messageId = msg.id.trim()
+      const messageChatId = msg.chatId.trim()
+      if (messageId === "" || messageChatId === "" || !Number.isFinite(msg.timestamp) || seenMessages.has(messageId)) continue
+      seenMessages.add(messageId)
+      const handle = msg.handle.trim()
       const from = msg.isFromMe
         ? "me"
-        : contacts.get(normalizeContactHandle(msg.handle))?.name ?? msg.handle
+        : contacts.get(normalizeContactHandle(handle))?.name.trim() || handle || "unknown"
       const snippet = msg.text.length > MAX_MESSAGE_PREVIEW_CHARS
         ? `${truncateWellFormed(msg.text, MAX_MESSAGE_PREVIEW_CHARS - 1).trimEnd()}…`
         : msg.text
       boundedMessages.push({
-        id: msg.id,
-        chatId: msg.chatId,
+        id: messageId,
+        chatId: messageChatId,
         from,
         isFromMe: msg.isFromMe,
         text: snippet,
