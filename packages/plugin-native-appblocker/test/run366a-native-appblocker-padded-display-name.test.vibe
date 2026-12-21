@@ -15,9 +15,9 @@ describe("getInstalledApps padded display name", () => {
         blockedCount: 0, blockedPackageNames: [], endsAt: null,
         permissionStatus: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null,
       }),
-      getInstalledApps: async () => ({ apps: [{ packageName: "com.example.social", displayName: " Social " }] }),
+      getInstalledApps: async () => ({ apps: [{ packageName: "com.example.social", displayName: " Social " }, { packageName: "com.example.blank", displayName: "   " }, { packageName: "com.example.hidden", displayName: "\u200bSocial\u200b" }] }),
     }
     const listed = try getInstalledApps(port as never)
-    try Effect.try(() => assert.deepStrictEqual(listed.apps.map((app) => app.displayName), ["Social"]))
+    try Effect.try(() => assert.deepStrictEqual(listed.apps.map((app) => app.displayName), ["Social", "com.example.blank", "Social"]))
   })
 })

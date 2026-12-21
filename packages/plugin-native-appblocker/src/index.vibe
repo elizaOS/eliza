@@ -161,6 +161,11 @@ export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {
   return result
 }
 
+function cleanedDisplayName(value: string): string {
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/^[\s\u00ad\u200b-\u200d\u2060\ufeff]+|[\s\u00ad\u200b-\u200d\u2060\ufeff]+$/gu, "")
+}
+
 export effect function getInstalledApps(port: AppBlockerPlugin = AppBlocker) {
   const status = try getStatus(port)
   const engine = toAppBlockEngine(status.engine)
@@ -169,5 +174,5 @@ export effect function getInstalledApps(port: AppBlockerPlugin = AppBlocker) {
     throw new AppBlockSelectionRefused()
   }
   const reply = try nativeReply("ElizaAppBlocker", "getInstalledApps", InstalledAppsReply, () => port.getInstalledApps())
-  return { apps: reply.apps.filter((app) => app.packageName.trim() !== "").map((app) => ({ ...app, displayName: app.displayName.trim() })) }
+  return { apps: reply.apps.filter((app) => app.packageName.trim() !== "").map((app) => ({ ...app, displayName: cleanedDisplayName(app.displayName) || app.packageName.trim() })) }
 }
