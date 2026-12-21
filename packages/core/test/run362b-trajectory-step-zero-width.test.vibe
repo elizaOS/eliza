@@ -4,4 +4,10 @@ import { writtenStepId } from "../src/trajectory-utils.vibe"
 it("No trajectory step id is admitted that renders as nothing", () => {
   assert.strictEqual(writtenStepId("\u200b"), null)
   assert.strictEqual(writtenStepId(" step-1 "), "step-1")
+  assert.strictEqual(writtenStepId("\u202e"), null)
+  assert.strictEqual(writtenStepId("\u2060"), null)
+  assert.strictEqual(writtenStepId("\u{e0041}"), null)
+  assert.strictEqual(writtenStepId("\ud800"), null)
+  assert.strictEqual(writtenStepId("\ufe0f"), null)
+  assert.strictEqual(writtenStepId("a\u200bb"), null)
 })
