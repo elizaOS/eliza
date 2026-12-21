@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { restoreNativeBrowsing } from "../src/bridges/browsing-session.vibe"
+
+it("A native tab marked private however its true is spaced stays out of the restored session", () => {
+  const restored = restoreNativeBrowsing(
+    {
+      history: [],
+      cur: "tab7",
+      tabs: [
+        { id: "tab3", url: "https://private.example.test/", title: "Private", private: " true " },
+        { id: "tab7", url: "https://news.example.test/", title: "News" },
+      ],
+      normalTabs: { members: [3, 7], chosen: 7, issued: 9 },
+    },
+    { visits: [] },
+    true,
+  )
+  assert.deepStrictEqual(restored?.restored, [{ id: "tab7", url: "https://news.example.test/", title: "News" }])
+})
