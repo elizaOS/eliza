@@ -14,6 +14,15 @@ export const FFI_EXPORTS_VERSION_SCRIPT =
  * @param {string[]} argv
  * @returns {{abi: string, out: string, espeakDir: string, ffiExportsOnly: boolean}}
  */
+const ABI = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function checkedAbi(abi) {
+  if (typeof abi !== "string" || !ABI.test(abi) || abi.includes("..")) {
+    throw new Error(`invalid --abi ${abi}`);
+  }
+  return abi;
+}
+
 export function parseStageElizaVoiceArgs(argv) {
   const out = {
     abi: "arm64-v8a",
@@ -22,7 +31,7 @@ export function parseStageElizaVoiceArgs(argv) {
     ffiExportsOnly: false,
   };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--abi") out.abi = argv[++i];
+    if (argv[i] === "--abi") out.abi = checkedAbi(argv[++i]);
     else if (argv[i] === "--out") out.out = path.resolve(argv[++i]);
     else if (argv[i] === "--espeak-dir")
       out.espeakDir = path.resolve(argv[++i]);
@@ -48,7 +57,7 @@ export function elizaVoiceBuildFlags({
 }) {
   const buildDir = path.join(
     cacheRoot,
-    ffiExportsOnly ? `${abi}-ffi-exports` : abi,
+    ffiExportsOnly ? `${checkedAbi(abi)}-ffi-exports` : checkedAbi(abi),
   );
   const linker = ["-Wl,-z,max-page-size=16384"];
   const configureFlags = [];
