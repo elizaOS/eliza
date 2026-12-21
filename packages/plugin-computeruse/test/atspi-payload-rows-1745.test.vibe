@@ -1,0 +1,21 @@
+// spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded"
+import { assert, it } from "@effect/vitest"
+import { parseLinuxAtspiPayload } from "../src/scene.vibe"
+
+it('a malformed AT-SPI payload row is skipped instead of crashing the scene scan (spec/computerUse/observation.md, "Story: Minimize vision tokens while keeping coordinates and history strictly bounded")', () => {
+  const payload = JSON.stringify([
+    null,
+    "not a row",
+    { id: "ok-1", role: "button", label: "Save", bbox: [10, 20, 30, 40], actions: ["click", 7], displayId: 1 },
+    { role: "label", label: "Broken geometry", bbox: ["x", null, {}, 12], displayId: -2 },
+  ])
+  const nodes = parseLinuxAtspiPayload(payload)
+  assert.strictEqual(nodes.length, 2)
+  assert.deepStrictEqual(nodes[0], {
+    id: "ok-1", role: "button", label: "Save", bbox: [10, 20, 30, 40], actions: ["click"], displayId: 1,
+  })
+  assert.deepStrictEqual(nodes[1]?.bbox, [0, 0, 0, 12])
+  assert.strictEqual(nodes[1]?.displayId, 0)
+  assert.deepStrictEqual(parseLinuxAtspiPayload("[null]"), [])
+  assert.deepStrictEqual(parseLinuxAtspiPayload("not json"), [])
+})
