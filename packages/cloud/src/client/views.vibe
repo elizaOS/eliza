@@ -48,7 +48,7 @@ const snapshotSubscriptionSchema = Schema.Struct({
   dunningEndsAt: Schema.NullOr(millis),
   revision,
   control: Schema.Struct({ action: wireControlActionSchema, eligible: Schema.Boolean, expectedSubscriptionRevision: revision })
-})
+}).check(Schema.makeFilter((subscription: { readonly periodStart: number; readonly periodEnd: number }) => subscription.periodEnd > subscription.periodStart))
 
 const snapshotGrantSchema = Schema.Struct({
   id,
