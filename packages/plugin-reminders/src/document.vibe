@@ -4,6 +4,9 @@ import { nextOccurrence, validDate, type CivilDate, type Repeat } from "../gen/r
 import type {
   ReminderItem, ReminderList, ReminderListColor, ReminderListIcon, ReminderPriority, ReminderRecurrence, ReminderSubtask, RemindersSnapshot,
 } from "@elizaos/plugin-reminders-client"
+import { priorityOf } from "./reminder-words.vibe"
+
+export { listColorOf, listIconOf, priorityOf, readListRemovalMode, recurrenceOf } from "./reminder-words.vibe"
 
 module edge {
   /** @throws {never} */
@@ -36,20 +39,9 @@ import { isoOf, utcOffsetAt, zoneParts } from edge
 
 export { isoOf }
 
-const listColors: readonly ReminderListColor[] = ["accent", "blue", "green", "amber", "rose", "violet"]
-const listIcons: readonly ReminderListIcon[] = ["list", "home", "work", "shopping", "heart", "star", "bookmark", "bolt"]
-const recurrences: readonly ReminderRecurrence[] = ["none", "daily", "weekdays", "weekly", "monthly", "yearly"]
-const priorities: readonly ReminderPriority[] = ["none", "low", "medium", "high"]
 const repeatOf: Readonly<Record<ReminderRecurrence, Repeat>> = {
   none: "NoRepeat", daily: "Daily", weekdays: "Weekdays", weekly: "Weekly", monthly: "Monthly", yearly: "Yearly",
 }
-
-const oneOf = <T extends string>(choices: readonly T[]) => (value: unknown): T | undefined => choices.find((choice) => choice === value)
-
-export const listColorOf = oneOf(listColors)
-export const listIconOf = oneOf(listIcons)
-export const recurrenceOf = oneOf(recurrences)
-export const priorityOf = oneOf(priorities)
 
 const tombstoneLimit = 128
 const historyLimit = 32
