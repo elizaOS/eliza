@@ -42,12 +42,14 @@ import {
   isEmail,
   isPhoneNumber,
   isValidIMessageContactId,
+  isValidIMessageTarget,
   listAllContacts,
   listEnabledIMessageAccounts,
   MAX_CONTEXT_CHATS,
   MAX_CONTEXT_MESSAGES,
   MAX_MESSAGE_PREVIEW_CHARS,
   normalizeContactHandle,
+  normalizeIMessageTarget,
   openChatDb,
   parseChatsFromAppleScript,
   parseContactsOutput,
@@ -676,6 +678,12 @@ async function runDeliverySecurityJourney(): Promise<void> {
     assert.isTrue(isEmail("Alice@Example.com"))
     assert.isTrue(isAllowlistedHandle(["1 (555) 123-4567"], "+15551234567"))
     assert.strictEqual(normalizeContactHandle("Alice@Example.com"), "alice@example.com")
+    assert.isNull(normalizeIMessageTarget("chat_id:   "))
+    assert.strictEqual(normalizeIMessageTarget("CHAT_ID: 123 "), "chat_id:123")
+    assert.strictEqual(normalizeIMessageTarget("imessage:chat_id:123"), "chat_id:123")
+    assert.isNull(normalizeIMessageTarget("imessage:chat_id:"))
+    assert.isTrue(isValidIMessageTarget("imessage:chat_id:123"))
+    assert.isFalse(isValidIMessageTarget("chat_id:"))
     assert.strictEqual(resolveHeartbeatIntervalMs(undefined), 60_000)
     assert.strictEqual(resolveBackfillRows("10"), 10)
     assert.strictEqual(parseMessagesFromAppleScript("1\tHi\t1700000000000\t0\t+1555\t+1555").length, 1)
