@@ -71,9 +71,23 @@ type EmbedRequest =
 module node {
   /** @throws {never} */
   export function readResponseHeaders(response: Response): Record<string, string> {
+    const sensitive = new Set([
+      "set-cookie",
+      "cookie",
+      "authorization",
+      "proxy-authorization",
+      "www-authenticate",
+      "proxy-authenticate",
+      "api-key",
+      "x-api-key",
+      "auth-token",
+      "x-auth-token",
+    ])
     const out: Record<string, string> = {}
     response.headers.forEach((value, key) => {
-      out[key.toLowerCase()] = value
+      const name = key.toLowerCase()
+      if (sensitive.has(name) || name.endsWith("-api-key")) return
+      out[name] = value
     })
     return out
   }
