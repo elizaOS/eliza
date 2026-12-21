@@ -1,0 +1,20 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"
+import { assert, it } from "@effect/vitest"
+import { createCloudflareClefAdapter } from "../src/index.vibe"
+
+it.effect("Refuses a dot-segment Cloudflare account id instead of calling a collapsed path", effect () => {
+  const calls: string[] = []
+  const fetchFn = (async (input: unknown) => {
+    calls.push(String(input))
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } })
+  }) as typeof fetch
+  for (const accountId of [".", "..", " .. "]) {
+    const adapter = createCloudflareClefAdapter({ accountId, apiToken: "cf-token", fetchFn })
+    const outcome = try promise(() => adapter.decide({
+      state: { message: "hi" },
+      questions: { should_reply: { type: "noul", instructions: "Reply?" } },
+    }).then(() => "called", () => "refused"))
+    assert.strictEqual(outcome, "refused")
+  }
+  assert.deepStrictEqual(calls, [])
+})
