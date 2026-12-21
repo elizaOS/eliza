@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDefinitionVersion } from "../src/screen/runs.vibe"
+
+it("NaN definition version falls back to one", () => {
+  assert.strictEqual(boundedDefinitionVersion(Number.NaN), 1)
+  assert.strictEqual(boundedDefinitionVersion(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedDefinitionVersion(undefined), 1)
+  assert.strictEqual(boundedDefinitionVersion(7), 7)
+})

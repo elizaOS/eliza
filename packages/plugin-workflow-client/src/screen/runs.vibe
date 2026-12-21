@@ -79,7 +79,7 @@ effect function latest(ticket: number, owner: number): Event!!RunsNeeds {
   const run = older ?? all.find((one) => statusOf(one) === "Running") ?? all[0]
   if (run === undefined) return { ...failed, ok: true }
   const definition = try (try WorkflowDefinitions).read(state.workflow)
-  const version = definition?.workflow.versionId === run.versionId ? definition.version : Math.max(1, (definition?.version ?? 1) - 1)
+  const version = definition?.workflow.versionId === run.versionId ? boundedDefinitionVersion(definition.version) : Math.max(1, boundedDefinitionVersion(definition?.version) - 1)
   return { type: "latestRead", ticket, ok: true, runId: try refs.number(scope, run), status: statusOf(run), version }
 }
 
@@ -219,4 +219,8 @@ export effect function releaseSettledRun(state: SettledRun): void!!RunsNeeds {
   const store = try KeyValueStore.KeyValueStore
   const kept = try retained(store, key)
   if (kept?.id === id) try ignore(store.remove(key))
+}
+
+export function boundedDefinitionVersion(version: number | undefined): number {
+  return version !== undefined && Number.isFinite(version) ? version : 1
 }
