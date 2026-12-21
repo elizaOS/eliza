@@ -13,5 +13,20 @@ describe("readCurrentDeviceLocation non-boolean precise flag", () => {
     }
     const reading = try readCurrentDeviceLocation(client as never)
     try Effect.try(() => assert.strictEqual(reading.kind === "fix" ? reading.precise : "not-a-fix", false))
+    const preciseClient = { ...client, getCurrentPosition: async () => ({
+      kind: "fix", source: "fresh", precise: true,
+      coords: { latitude: 1, longitude: 2, accuracy: 8, timestamp: nowMs },
+    }) }
+    const preciseReading = try readCurrentDeviceLocation(preciseClient as never)
+    try Effect.try(() => assert.strictEqual(preciseReading.kind === "fix" ? preciseReading.precise : "not-a-fix", true))
+    const approximateClient = { ...preciseClient, checkPermissions: async () => ({ location: "granted", accuracy: "approximate" }) }
+    const approximateReading = try readCurrentDeviceLocation(approximateClient as never)
+    try Effect.try(() => assert.strictEqual(approximateReading.kind === "fix" ? approximateReading.precise : "not-a-fix", false))
+    const numericClient = { ...client, getCurrentPosition: async () => ({
+      kind: "fix", source: "fresh", precise: 1,
+      coords: { latitude: 1, longitude: 2, accuracy: 8, timestamp: nowMs },
+    }) }
+    const numericReading = try readCurrentDeviceLocation(numericClient as never)
+    try Effect.try(() => assert.strictEqual(numericReading.kind === "fix" ? numericReading.precise : "not-a-fix", false))
   })
 })
