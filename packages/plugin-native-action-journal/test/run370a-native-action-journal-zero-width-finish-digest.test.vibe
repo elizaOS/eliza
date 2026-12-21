@@ -16,14 +16,6 @@ describe("finishJournalEntry zero-width finish digest", () => {
     provide nativeActionJournalMachine() {
       try reserveJournalEntry(held, client as never)
       try markJournalEntryApplying("attempt-1", client as never)
-      const next = try finishJournalEntry({
-        reserved: held, terminal: "JournalSucceeded",
-        summaryDigest: "sha256:su\u200bm", resultDigest: "sha256:re\u200bs",
-      } as never, client as never)
-      try Effect.try(() => {
-        assert.strictEqual(next.tag, "Terminal")
-        assert.deepStrictEqual(summaries, ["sha256:sum"])
-      })
       let refused = false
       try {
         try finishJournalEntry({
@@ -33,6 +25,17 @@ describe("finishJournalEntry zero-width finish digest", () => {
       } catch { refused = true }
       try Effect.try(() => {
         assert.isTrue(refused)
+        assert.deepStrictEqual(summaries, [])
+      })
+      const next = try finishJournalEntry({
+        reserved: held, terminal: "JournalSucceeded",
+        summaryDigest: "sha256:su\u200bm", resultDigest: "sha256:re\u200bs",
+      } as never, client as never)
+      try Effect.try(() => {
+        assert.strictEqual(next.tag, "Terminal")
+        const stored = next as never as { summaryDigest: string; resultDigest: string }
+        assert.strictEqual(stored.summaryDigest, "sha256:sum")
+        assert.strictEqual(stored.resultDigest, "sha256:res")
         assert.deepStrictEqual(summaries, ["sha256:sum"])
       })
     }
