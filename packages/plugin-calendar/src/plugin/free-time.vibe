@@ -32,11 +32,18 @@ export function allDayDates(event: CalendarEvent, start: number, end: number): {
   const localEnd = sourceZone === null ? undefined : getZonedDateParts(new Date(end), sourceZone)
   const localMidnights = sourceZone !== null && localStart !== undefined && localEnd !== undefined
     && start === startOfCivilDay(localStart, sourceZone) && end === startOfCivilDay(localEnd, sourceZone)
-  const first = localMidnights ? localStart : civilDate(event.startAt)
-  const last = localMidnights ? localEnd : civilDate(event.endAt)
+  // The event's own zone names its all-day dates even when an end is not a
+  // local midnight; falling back to UTC dates there shifts the first day
+  // for zones east of UTC. UTC dates are only for events with no zone.
+  const first = localStart ?? civilDate(event.startAt)
+  const last = localEnd ?? civilDate(event.endAt)
   if (first === undefined || last === undefined) return undefined
+  const endIsLocalMidnight = sourceZone !== null && localEnd !== undefined
+    && end === startOfCivilDay(localEnd, sourceZone)
   const until = end <= start ? addDaysToLocalDate(first, 1)
-    : localMidnights || end % dayMs === 0 ? last : addDaysToLocalDate(last, 1)
+    : localMidnights || endIsLocalMidnight ? last
+    : localEnd !== undefined ? addDaysToLocalDate(last, 1)
+    : end % dayMs === 0 ? last : addDaysToLocalDate(last, 1)
   return { first, until }
 }
 
