@@ -1,0 +1,279 @@
+// spec/core/plugins.md, "Story: Load and roll back a plugin"
+import { assert, it } from "@effect/vitest"
+import { foreign } from "../src/edge.vibe"
+import { installRuntimePluginLifecycle } from "../src/plugin-lifecycle.vibe"
+import type { IDatabaseAdapter } from "../src/types/database.vibe"
+import type { Plugin } from "../src/types/plugin.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { Service, ServiceTypeName } from "../src/types/service.vibe"
+
+module node {
+  import type { IDatabaseAdapter } from "../src/types/database.vibe"
+  import type { Plugin } from "../src/types/plugin.vibe"
+  import type { IAgentRuntime } from "../src/types/runtime.vibe"
+  import type { Service, ServiceTypeName } from "../src/types/service.vibe"
+
+  type RuntimeServiceClass = NonNullable<Plugin["services"]>[number]
+  type TestRuntime = IAgentRuntime & {
+    serviceTypes: Map<ServiceTypeName, RuntimeServiceClass[]>
+    servicePromises: Map<ServiceTypeName, Promise<Service>>
+    servicePromiseHandlers: Map<ServiceTypeName, { resolve: (s: Service) => void; reject: (e: Error) => void }>
+    startingServices: Map<ServiceTypeName, Promise<Service | null>>
+    startingServiceClasses: Map<RuntimeServiceClass, Promise<Service>>
+    serviceInstancesByClass: Map<RuntimeServiceClass, Service>
+    failedServiceClasses: Set<RuntimeServiceClass>
+    serviceRegistrationStatus: Map<ServiceTypeName, string>
+    models: Map<string, Array<{ handler: unknown; provider: string }>>
+    _stopServiceOnce: (serviceType: string, service: Service) => Promise<void>
+    registerDatabaseAdapter: (adapter: IDatabaseAdapter) => void
+    unloadPlugin?: (name: string) => Promise<unknown>
+  }
+
+  /** @throws {never} */
+  export function makeTestRuntime(initialAdapter?: IDatabaseAdapter) {
+    const reported: Array<{ source: string; error: unknown }> = []
+    const runtime = {
+      agentId: "00000000-0000-0000-0000-000000000010",
+      logger: { warn: () => {}, debug: () => {}, info: () => {}, error: () => {} },
+      plugins: [] as Plugin[],
+      actions: [] as unknown[],
+      providers: [] as unknown[],
+      evaluators: [] as unknown[],
+      events: {} as Record<string, Array<(...args: unknown[]) => Promise<void>>>,
+      services: new Map<ServiceTypeName, Service[]>(),
+      serviceTypes: new Map<ServiceTypeName, Array<typeof Service>>(),
+      servicePromises: new Map<ServiceTypeName, Promise<Service>>(),
+      servicePromiseHandlers: new Map(),
+      startingServices: new Map<ServiceTypeName, Promise<Service | null>>(),
+      startingServiceClasses: new Map<typeof Service, Promise<Service>>(),
+      serviceInstancesByClass: new Map<typeof Service, Service>(),
+      failedServiceClasses: new Set<typeof Service>(),
+      serviceRegistrationStatus: new Map<ServiceTypeName, string>(),
+      models: new Map(),
+      contexts: { get: () => undefined },
+      responseHandlerEvaluators: [] as Array<{ name: string }>,
+      responseHandlerFieldEvaluators: [] as Array<{ name: string }>,
+      adapter: (initialAdapter ?? null) as unknown as IDatabaseAdapter,
+      registerPlugin: async (plugin: Plugin) => {
+        if (plugin.init) {
+          await plugin.init({}, runtime as unknown as IAgentRuntime)
+        }
+        runtime.plugins.push(plugin)
+      },
+      registerAction: (action: unknown) => {
+        runtime.actions.push(action as never)
+      },
+      registerProvider: (provider: unknown) => {
+        runtime.providers.push(provider as never)
+      },
+      registerEvaluator: (evaluator: unknown) => {
+        runtime.evaluators.push(evaluator as never)
+      },
+      registerModel: () => {},
+      registerEvent: (event: string, handler: (...args: unknown[]) => Promise<void>) => {
+        if (!Object.hasOwn(runtime.events, event)) {
+          runtime.events[event] = []
+        }
+        runtime.events[event]!.push(handler)
+      },
+      registerService: async (serviceClass: RuntimeServiceClass) => {
+        const key = serviceClass.serviceType as ServiceTypeName
+        const list = runtime.serviceTypes.get(key) ?? []
+        list.push(serviceClass)
+        runtime.serviceTypes.set(key, list)
+      },
+      registerDatabaseAdapter: (adapter: IDatabaseAdapter) => {
+        runtime.adapter = adapter
+      },
+      registerChatPreHandler: () => {},
+      unregisterChatPreHandler: () => {},
+      registerResponseHandlerEvaluator: () => {},
+      unregisterResponseHandlerEvaluator: () => {},
+      registerResponseHandlerFieldEvaluator: () => {},
+      unregisterResponseHandlerFieldEvaluator: () => {},
+      registerMessageConnector: () => {},
+      unregisterMessageConnector: () => {},
+      registerPostConnector: () => {},
+      unregisterPostConnector: () => {},
+      _stopServiceOnce: async (_serviceType: string, service: Service) => {
+        if (typeof service.stop === "function") {
+          await service.stop()
+        }
+      },
+      reportError: (source: string, error: unknown) => {
+        reported.push({ source, error })
+      },
+    } as unknown as TestRuntime
+    return { runtime, reported }
+  }
+
+  /** @throws {never} */
+  export function makeStopRuntimePlugin(runtime: TestRuntime) {
+    const calls: string[] = []
+    class FirstService {
+      static serviceType = "svc_first"
+      static async stopRuntime() {
+        calls.push("first_stopRuntime")
+        throw new Error("first stopRuntime boom")
+      }
+      async stop() {
+        calls.push("first_stop")
+      }
+    }
+    class SecondService {
+      static serviceType = "svc_second"
+      static async stopRuntime() {
+        calls.push("second_stopRuntime")
+      }
+      async stop() {
+        calls.push("second_stop")
+      }
+    }
+    const First = FirstService as unknown as RuntimeServiceClass
+    const Second = SecondService as unknown as RuntimeServiceClass
+    const plugin: Plugin = {
+      name: "multi-svc-plugin",
+      description: "test",
+      init: async () => {
+        await runtime.registerService(First)
+        await runtime.registerService(Second)
+        const inst2 = { stop: async () => { calls.push("second_stop") } } as unknown as Service
+        runtime.serviceInstancesByClass.set(Second, inst2)
+        runtime.services.set("svc_second" as ServiceTypeName, [inst2])
+      },
+    }
+    return { plugin, calls }
+  }
+
+  /** @throws {never} */
+  export function makeProtoEventPlugin(runtime: TestRuntime) {
+    const handler = async () => {}
+    const plugin: Plugin = {
+      name: "proto-event-plugin",
+      description: "test",
+      init: async () => {
+        runtime.registerEvent("constructor" as never, handler as never)
+      },
+    }
+    return { plugin }
+  }
+
+  /** @throws {never} */
+  export function makeFailingAdapterPlugin(runtime: TestRuntime) {
+    const prevAdapter = { id: "prev" } as unknown as IDatabaseAdapter
+    const brokenAdapter = {
+      id: "broken",
+      close: async () => {
+        throw new Error("close failed")
+      },
+    } as unknown as IDatabaseAdapter
+    runtime.adapter = prevAdapter
+    const plugin: Plugin = {
+      name: "broken-adapter-plugin",
+      description: "test",
+      init: async () => {
+        runtime.registerDatabaseAdapter(brokenAdapter)
+        throw new Error("init failed after adapter registration")
+      },
+    }
+    return { prevAdapter, plugin }
+  }
+
+  /** @throws {never} */
+  export function makeLateStartServiceFixture(runtime: TestRuntime) {
+    const calls: string[] = []
+    class LateService {
+      static serviceType = "svc_late"
+      async stop() {
+        calls.push("late_stop")
+      }
+    }
+    const lateInstance = new LateService() as unknown as Service
+    const LateServiceClass = LateService as unknown as RuntimeServiceClass
+    const plugin: Plugin = {
+      name: "late-start-plugin",
+      description: "test",
+      init: async () => {
+        await runtime.registerService(LateServiceClass)
+        const inFlight = new Promise<Service>((resolve) => {
+          setTimeout(() => {
+            runtime.serviceInstancesByClass.set(LateServiceClass, lateInstance)
+            runtime.services.set("svc_late" as ServiceTypeName, [lateInstance])
+            resolve(lateInstance)
+          }, 15)
+        })
+        runtime.startingServiceClasses.set(LateServiceClass, inFlight)
+      },
+    }
+    return { LateService: LateServiceClass, calls, plugin }
+  }
+  /** @throws {never} */
+  export function removeEventKey(events: Record<string, unknown>, key: string): void {
+    Reflect.deleteProperty(events, key)
+  }
+}
+
+import {
+  makeFailingAdapterPlugin,
+  makeLateStartServiceFixture,
+  makeProtoEventPlugin,
+  makeStopRuntimePlugin,
+  makeTestRuntime,
+  removeEventKey,
+} from node
+
+it.live("stopOwnedServices continues stopping remaining services when an earlier stopRuntime throws", () => effect {
+  const h = makeTestRuntime()
+  installRuntimePluginLifecycle(h.runtime)
+  const fx = makeStopRuntimePlugin(h.runtime)
+
+  try foreign(() => h.runtime.registerPlugin(fx.plugin))
+
+  const err = try Effect.flip(foreign(() => h.runtime.unloadPlugin!("multi-svc-plugin")))
+  assert.match(String(err.cause), /stopRuntime boom|Failed to fully tear down/)
+  assert.include(fx.calls, "first_stopRuntime")
+  assert.include(fx.calls, "second_stop")
+  assert.include(fx.calls, "second_stopRuntime")
+})
+
+it.live("registerEvent and removeOwnedEvents handle prototype-named events like constructor without losing or crashing", () => effect {
+  const h = makeTestRuntime()
+  installRuntimePluginLifecycle(h.runtime)
+  const fx = makeProtoEventPlugin(h.runtime)
+
+  try foreign(() => h.runtime.registerPlugin(fx.plugin))
+  assert.strictEqual(Object.hasOwn(h.runtime.events, "constructor"), true)
+
+  // First unload removes the owned constructor handler cleanly
+  try foreign(() => h.runtime.unloadPlugin!("proto-event-plugin"))
+  assert.strictEqual(Object.hasOwn(h.runtime.events, "constructor"), false)
+
+  // Re-register, externally delete the key so runtime.events["constructor"] falls back to Object.prototype.constructor, then unload without TypeError
+  try foreign(() => h.runtime.registerPlugin(fx.plugin))
+  removeEventKey(h.runtime.events, "constructor")
+  try foreign(() => h.runtime.unloadPlugin!("proto-event-plugin"))
+  assert.strictEqual(h.runtime.plugins.length, 0)
+})
+
+it.live("restoreAdapterIfNeeded restores adapterBefore even when the rolled-back adapter close() throws", () => effect {
+  const h = makeTestRuntime()
+  const fx = makeFailingAdapterPlugin(h.runtime)
+  installRuntimePluginLifecycle(h.runtime)
+
+  const err = try Effect.flip(foreign(() => h.runtime.registerPlugin(fx.plugin)))
+  assert.match(String(err.cause), /init failed/)
+  assert.strictEqual(h.runtime.adapter, fx.prevAdapter)
+})
+
+it.live("stopOwnedServices stops and removes a service instance that finishes starting during teardown", () => effect {
+  const h = makeTestRuntime()
+  installRuntimePluginLifecycle(h.runtime)
+  const fx = makeLateStartServiceFixture(h.runtime)
+
+  try foreign(() => h.runtime.registerPlugin(fx.plugin))
+  try foreign(() => h.runtime.unloadPlugin!("late-start-plugin"))
+
+  assert.include(fx.calls, "late_stop")
+  assert.strictEqual(h.runtime.services.has("svc_late" as ServiceTypeName), false)
+  assert.strictEqual(h.runtime.serviceInstancesByClass.has(fx.LateService), false)
+})

@@ -560,19 +560,27 @@ effect function stopOwnedServices(
       runtime.serviceTypes.delete(key)
     }
 
-    const ownedInstances = ownedClasses.flatMap((ownedClass) => {
-      const instance = runtime.serviceInstancesByClass.get(ownedClass)
-      runtime.serviceInstancesByClass.delete(ownedClass)
-      return instance ? [instance] : []
-    })
-    const instances = (runtime.services.get(key) ?? []).filter(
-      (instance) => !ownedInstances.includes(instance),
-    )
-    if (instances.length > 0) {
-      runtime.services.set(key, instances)
-    } else {
-      runtime.services.delete(key)
+    const collectOwnedInstances = () => {
+      const found: Service[] = []
+      for (const ownedClass of ownedClasses) {
+        const instance = runtime.serviceInstancesByClass.get(ownedClass)
+        runtime.serviceInstancesByClass.delete(ownedClass)
+        if (instance) found.push(instance)
+      }
+      if (found.length > 0) {
+        const instances = (runtime.services.get(key) ?? []).filter(
+          (instance) => !found.includes(instance),
+        )
+        if (instances.length > 0) {
+          runtime.services.set(key, instances)
+        } else {
+          runtime.services.delete(key)
+        }
+      }
+      return found
     }
+
+    const ownedInstances = collectOwnedInstances()
 
     const startFailures = try forEach(
       inFlightServiceStarts(runtime, key, ownedClasses),
@@ -584,6 +592,12 @@ effect function stopOwnedServices(
           { src: "plugin-lifecycle", serviceType, error: failure.value.cause },
           "Service startup failed before plugin teardown",
         )
+      }
+    }
+
+    for (const lateInstance of collectOwnedInstances()) {
+      if (!ownedInstances.includes(lateInstance)) {
+        ownedInstances.push(lateInstance)
       }
     }
 
@@ -608,7 +622,9 @@ effect function stopOwnedServices(
     for (const ownedClass of ownedClasses) {
       runtime.failedServiceClasses.delete(ownedClass)
       if (typeof ownedClass.stopRuntime === "function") {
-        try foreign(() => ownedClass.stopRuntime!(runtime))
+        foreign(() => ownedClass.stopRuntime!(runtime)) catch (error) => {
+          stopErrors.push(error.cause)
+        }
       }
       if (classOwners.get(ownedClass) === ownership) {
         classOwners.delete(ownedClass)
@@ -671,8 +687,9 @@ function removeOwnedEvents(
   }
 
   for (const [eventName, ownedHandlers] of eventGroups) {
+    if (!Object.hasOwn(runtime.events, eventName)) continue
     const currentHandlers = runtime.events[eventName]
-    if (!currentHandlers || currentHandlers.length === 0) continue
+    if (!Array.isArray(currentHandlers) || currentHandlers.length === 0) continue
     const ownedSet = new Set(ownedHandlers)
     const remainingHandlers = currentHandlers.filter(
       (handler) => !ownedSet.has(handler),
@@ -746,19 +763,24 @@ effect function restoreAdapterIfNeeded(
   adapterBefore: IAgentRuntime["adapter"] | null | undefined,
 ): void!Foreign {
   if (!ownership.hasAdapter) return
-  if (runtime.adapter && runtime.adapter !== adapterBefore) {
-    const currentAdapter = runtime.adapter as {
-      close?: () => Promise<void>
-      stop?: () => Promise<void>
-    }
-    if (typeof currentAdapter.close === "function") {
-      try foreign(() => currentAdapter.close!())
-    } else if (typeof currentAdapter.stop === "function") {
-      try foreign(() => currentAdapter.stop!())
-    }
-  }
-
-  runtime.adapter = (adapterBefore ?? null) as IAgentRuntime["adapter"]
+  try ensuring(
+    effect {
+      if (runtime.adapter && runtime.adapter !== adapterBefore) {
+        const currentAdapter = runtime.adapter as {
+          close?: () => Promise<void>
+          stop?: () => Promise<void>
+        }
+        if (typeof currentAdapter.close === "function") {
+          try foreign(() => currentAdapter.close!())
+        } else if (typeof currentAdapter.stop === "function") {
+          try foreign(() => currentAdapter.stop!())
+        }
+      }
+    },
+    sync(() => {
+      runtime.adapter = (adapterBefore ?? null) as IAgentRuntime["adapter"]
+    }),
+  )
 }
 
 effect function teardownPluginOwnership(
@@ -1105,10 +1127,15 @@ function wrapComponentRegistration(runtime: RuntimeWithPluginLifecycle): void {
     handler: RuntimeEventHandler,
   ) => {
     const capture = getRegistrationCapture(runtime)
-    const handlersBefore = runtime.events[event]?.length ?? 0
+    const existingHandlers = Object.hasOwn(runtime.events, event) && Array.isArray(runtime.events[event])
+      ? runtime.events[event]
+      : undefined
+    const handlersBefore = existingHandlers?.length ?? 0
     originalRegisterEvent(event as never, handler as never)
     if (!capture) return
-    const nextHandlers = runtime.events[event] ?? []
+    const nextHandlers = Object.hasOwn(runtime.events, event) && Array.isArray(runtime.events[event])
+      ? runtime.events[event]
+      : []
     for (const registeredHandler of nextHandlers.slice(handlersBefore)) {
       pushUniqueEvent(capture.ownership.events, {
         eventName: event,
