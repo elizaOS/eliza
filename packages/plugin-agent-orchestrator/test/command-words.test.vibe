@@ -1,0 +1,86 @@
+// spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"; spec/agentOrchestrator/lanesAndRouting.md, "Backend routing follows strict precedence while honoring operator allow-lists"; spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readAbsentWord,
+  readAdapterWord,
+  readApprovalWord,
+  readBackendWord,
+  readControlWord,
+  readIssueWord,
+  readSandboxWord,
+  readTaskOpWord,
+  readTaskStatusWord,
+} from "../src/command-words.vibe"
+
+describe("One exact-literal reader for orchestrator command words", () => {
+  it("reads every exact task operation, control and issue word", () => {
+    for (const op of ["create", "spawn_agent", "send", "stop_agent", "list_agents", "cancel", "history", "control", "share", "provision_workspace", "submit_workspace", "manage_issues", "archive", "reopen"] as const) {
+      assert.strictEqual(readTaskOpWord(op), op)
+      assert.strictEqual(readTaskOpWord(` ${op} `), op)
+    }
+    for (const word of ["pause", "resume", "continue", "stop", "archive", "reopen"] as const) {
+      assert.strictEqual(readControlWord(word), word)
+    }
+    for (const word of ["list", "get", "create", "comment", "add_labels", "close", "reopen", "update"] as const) {
+      assert.strictEqual(readIssueWord(word), word)
+    }
+  })
+
+  it("reads every exact status, adapter, backend, sandbox, approval and absent word", () => {
+    assert.strictEqual(readTaskStatusWord("open"), "open")
+    assert.strictEqual(readTaskStatusWord("waiting_on_user"), "waiting_on_user")
+    assert.strictEqual(readTaskStatusWord("complete"), "done")
+    assert.strictEqual(readTaskStatusWord("completed"), "done")
+    assert.strictEqual(readTaskStatusWord("error"), "failed")
+    assert.strictEqual(readTaskStatusWord("failure"), "failed")
+    assert.strictEqual(readTaskStatusWord("paused"), "interrupted")
+    assert.strictEqual(readTaskStatusWord("archived"), "archived")
+    assert.strictEqual(readAdapterWord("eliza"), "elizaos")
+    assert.strictEqual(readAdapterWord("eliza-code-acp"), "elizaos")
+    assert.strictEqual(readAdapterWord("pi"), "pi-agent")
+    assert.strictEqual(readAdapterWord("claude-code"), "claude")
+    assert.strictEqual(readAdapterWord("openai-codex"), "codex")
+    assert.strictEqual(readAdapterWord("kimi-code"), "kimi")
+    assert.strictEqual(readAdapterWord("grok-build"), "grok")
+    assert.strictEqual(readBackendWord("elizaos"), "BackendElizaOs")
+    assert.strictEqual(readBackendWord("pi-agent"), "BackendPiAgent")
+    assert.strictEqual(readBackendWord("grok"), "BackendGrok")
+    assert.strictEqual(readSandboxWord("read-only"), "read-only")
+    assert.strictEqual(readSandboxWord("workspace-write"), "workspace-write")
+    assert.strictEqual(readSandboxWord("danger-full-access"), "danger-full-access")
+    assert.strictEqual(readApprovalWord("readonly"), "readonly")
+    assert.strictEqual(readApprovalWord("autonomous"), "autonomous")
+    assert.strictEqual(readAbsentWord("none"), "absent")
+    assert.strictEqual(readAbsentWord("n/a"), "absent")
+    assert.strictEqual(readAbsentWord("any"), "absent")
+  })
+
+  it("names nothing for a respelled, unknown or prototype word", () => {
+    assert.strictEqual(readTaskOpWord("ARCHIVE"), undefined)
+    assert.strictEqual(readTaskOpWord("spawn-agent"), undefined)
+    assert.strictEqual(readTaskOpWord("Spawn_Agent"), undefined)
+    assert.strictEqual(readControlWord("STOP"), undefined)
+    assert.strictEqual(readControlWord("Resume"), undefined)
+    assert.strictEqual(readIssueWord("CLOSE"), undefined)
+    assert.strictEqual(readIssueWord("add-labels"), undefined)
+    assert.strictEqual(readTaskStatusWord("COMPLETE"), undefined)
+    assert.strictEqual(readTaskStatusWord("waiting-on-user"), undefined)
+    assert.strictEqual(readAdapterWord("Claude"), undefined)
+    assert.strictEqual(readAdapterWord("CODEX"), undefined)
+    assert.strictEqual(readAdapterWord("claude_code"), undefined)
+    assert.strictEqual(readBackendWord("CLAUDE"), undefined)
+    assert.strictEqual(readSandboxWord("DANGER-FULL-ACCESS"), undefined)
+    assert.strictEqual(readSandboxWord("danger_full_access"), undefined)
+    assert.strictEqual(readApprovalWord("AUTONOMOUS"), undefined)
+    assert.strictEqual(readAbsentWord("NONE"), undefined)
+    assert.strictEqual(readAbsentWord("Null"), undefined)
+    assert.strictEqual(readTaskOpWord("constructor"), undefined)
+    assert.strictEqual(readAdapterWord("__proto__"), undefined)
+    assert.strictEqual(readSandboxWord("toString"), undefined)
+    assert.strictEqual(readTaskOpWord(""), undefined)
+    assert.strictEqual(readControlWord(undefined), undefined)
+    assert.strictEqual(readIssueWord(null), undefined)
+    assert.strictEqual(readAdapterWord(1), undefined)
+    assert.strictEqual(readSandboxWord(true), undefined)
+  })
+})
