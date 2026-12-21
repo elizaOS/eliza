@@ -197,10 +197,12 @@ export interface SensitiveRequestDeliveryPlan {
 }
 
 const SENSITIVE_REQUEST_METADATA_KEY_RE =
-  /(^|[_-])(authorization|bearer|credential|jwt|password|private|secret|signature|token)([_-]|$)|api[_-]?key/i
+  /(^|[_.\-:/\s])(authorization|bearer|cookie|cookies|credential|credentials|jwt|passcode|passphrase|password|passwords|private|secret|secrets|signature|signatures|token|tokens)([_.\-:/\s]|$)|api[_.\-:/\s]?keys?/i
 
 const CAMEL_CASE_BOUNDARY_RE = /([a-z])([A-Z])/g
 const ACRONYM_BOUNDARY_RE = /([A-Z]+)([A-Z][a-z])/g
+const DELIVERY_URL_CONTROL_RE = /[\u0000-\u001f\u007f]/
+const DELIVERY_URL_WHITESPACE_RE = /\s/
 
 function isSensitiveRequestMetadataKey(key: string): boolean {
   return SENSITIVE_REQUEST_METADATA_KEY_RE.test(
@@ -208,22 +210,58 @@ function isSensitiveRequestMetadataKey(key: string): boolean {
   )
 }
 
-export function redactSensitiveRequestMetadata(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => redactSensitiveRequestMetadata(item))
+function parseSafeDeliveryUrl(value: unknown): string | undefined {
+  if (typeof value !== "string" || DELIVERY_URL_CONTROL_RE.test(value)) {
+    return undefined
   }
+  const trimmed = value.trim()
+  if (!trimmed || DELIVERY_URL_WHITESPACE_RE.test(trimmed)) {
+    return undefined
+  }
+  try {
+    const parsed = new URL(trimmed)
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return undefined
+    }
+    if (parsed.username !== "" || parsed.password !== "") {
+      return undefined
+    }
+    return trimmed
+  } catch {
+    return undefined
+  }
+}
 
+function redactSensitiveRequestMetadataInner(
+  value: unknown,
+  seen: Set<object>,
+): unknown {
   if (!value || typeof value !== "object") {
     return value
   }
-
-  const redacted: Record<string, unknown> = {}
-  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    redacted[key] = isSensitiveRequestMetadataKey(key)
-      ? "[redacted]"
-      : redactSensitiveRequestMetadata(item)
+  if (seen.has(value)) {
+    return "[circular]"
   }
-  return redacted
+  seen.add(value)
+  try {
+    if (Array.isArray(value)) {
+      return value.map((item) => redactSensitiveRequestMetadataInner(item, seen))
+    }
+
+    const redacted: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+      redacted[key] = isSensitiveRequestMetadataKey(key)
+        ? "[redacted]"
+        : redactSensitiveRequestMetadataInner(item, seen)
+    }
+    return redacted
+  } finally {
+    seen.delete(value)
+  }
+}
+
+export function redactSensitiveRequestMetadata(value: unknown): unknown {
+  return redactSensitiveRequestMetadataInner(value, new Set<object>())
 }
 
 function isTruthy(value: unknown): boolean {
@@ -356,8 +394,8 @@ export function resolveSensitiveRequestDelivery(
     input.paymentContext,
   )
 
-  const cloudBaseUrl = asNonEmptyString(env.cloud?.baseUrl)
-  const tunnelUrl = asNonEmptyString(env.tunnel?.url)
+  const cloudBaseUrl = parseSafeDeliveryUrl(env.cloud?.baseUrl)
+  const tunnelUrl = parseSafeDeliveryUrl(env.tunnel?.url)
   const cloudAvailable = Boolean(env.cloud?.available)
   const tunnelAvailable = Boolean(env.tunnel?.available && tunnelUrl)
   const tunnelAuthenticated = Boolean(
@@ -378,11 +416,13 @@ export function resolveSensitiveRequestDelivery(
   } else if (input.kind === "payment" && input.paymentContext === "any_payer") {
     if (cloudAvailable && cloudBaseUrl) {
       mode = source === "public" ? "public_link" : "cloud_authenticated_link"
+      authenticated = mode === "cloud_authenticated_link"
       publicLinkAllowed = true
       linkBaseUrl = cloudBaseUrl
       reason = "payment context allows any payer and cloud is available"
     } else if (tunnelAvailable && tunnelUrl) {
-      mode = source === "public" ? "public_link" : "tunnel_authenticated_link"
+      mode = source === "public" || !tunnelAuthenticated ? "public_link" : "tunnel_authenticated_link"
+      authenticated = mode === "tunnel_authenticated_link"
       publicLinkAllowed = true
       linkBaseUrl = tunnelUrl
       reason = "payment context allows any payer and tunnel is available"
@@ -444,8 +484,8 @@ export function sensitiveRequestEnvironmentFromSettings(settings: {
   ownerAppPrivateChat?: unknown
 }): SensitiveRequestEnvironment {
   const cloudApiKey = asNonEmptyString(settings.cloudApiKey)
-  const cloudBaseUrl = asNonEmptyString(settings.cloudBaseUrl)
-  const tunnelUrl = asNonEmptyString(settings.tunnelUrl)
+  const cloudBaseUrl = parseSafeDeliveryUrl(settings.cloudBaseUrl)
+  const tunnelUrl = parseSafeDeliveryUrl(settings.tunnelUrl)
 
   return {
     cloud: {

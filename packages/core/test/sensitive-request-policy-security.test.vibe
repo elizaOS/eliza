@@ -1,0 +1,161 @@
+// spec/core/authorization.md, "Story: Read only the authorized records"
+import { assert, it } from "@effect/vitest"
+import {
+  redactSensitiveRequestMetadata,
+  resolveSensitiveRequestDelivery,
+  sensitiveRequestEnvironmentFromSettings,
+} from "../src/sensitive-request-policy.vibe"
+
+it("masks plural, cookie, passphrase, and punctuated sensitive metadata keys without masking benign keys", () => {
+  const sensitiveKeys = [
+    "secrets",
+    "tokens",
+    "passwords",
+    "credentials",
+    "signatures",
+    "cookie",
+    "cookies",
+    "set-cookie",
+    "setCookie",
+    "passphrase",
+    "apiKeys",
+    "accessTokens",
+    "clientSecrets",
+    "auth.token",
+    "x.api.key",
+    "oauth:secret",
+    "client secret",
+    "headers/authorization",
+  ]
+  for (const key of sensitiveKeys) {
+    assert.deepStrictEqual(
+      redactSensitiveRequestMetadata({ [key]: "live-sensitive-value" }),
+      { [key]: "[redacted]" },
+      key,
+    )
+  }
+
+  for (const benign of ["username", "userId", "tokenizer", "secretary", "label", "count"]) {
+    assert.deepStrictEqual(
+      redactSensitiveRequestMetadata({ [benign]: "visible-value" }),
+      { [benign]: "visible-value" },
+      benign,
+    )
+  }
+})
+
+it("handles circular object and array references without stack overflow while preserving shared non-circular DAG nodes", () => {
+  const shared = { label: "ok", accessToken: "sk-shared" }
+  const cyclic: Record<string, unknown> = {
+    first: shared,
+    second: shared,
+    secret: "top-secret",
+  }
+  cyclic.self = cyclic
+
+  const cyclicList: unknown[] = [{ token: "t-1" }]
+  cyclicList.push(cyclicList)
+  cyclic.items = cyclicList
+
+  const result = redactSensitiveRequestMetadata(cyclic) as Record<string, unknown>
+  assert.strictEqual(result.secret, "[redacted]")
+  assert.strictEqual(result.self, "[circular]")
+  assert.deepStrictEqual(result.first, { label: "ok", accessToken: "[redacted]" })
+  assert.deepStrictEqual(result.second, { label: "ok", accessToken: "[redacted]" })
+  assert.deepStrictEqual(result.items, [{ token: "[redacted]" }, "[circular]"])
+})
+
+it("never labels an unauthenticated tunnel as tunnel_authenticated_link and aligns authenticated flag in any_payer payment flows", () => {
+  const unauthTunnel = resolveSensitiveRequestDelivery({
+    kind: "payment",
+    paymentContext: "any_payer",
+    source: "dm",
+    environment: {
+      tunnel: {
+        available: true,
+        url: "https://tunnel.example.com",
+        authenticated: false,
+      },
+    },
+  })
+  assert.strictEqual(unauthTunnel.mode, "public_link")
+  assert.strictEqual(unauthTunnel.authenticated, false)
+  assert.strictEqual(unauthTunnel.publicLinkAllowed, true)
+  assert.strictEqual(unauthTunnel.linkBaseUrl, "https://tunnel.example.com")
+
+  const authTunnel = resolveSensitiveRequestDelivery({
+    kind: "payment",
+    paymentContext: "any_payer",
+    source: "dm",
+    environment: {
+      tunnel: {
+        available: true,
+        url: "https://tunnel.example.com",
+        authenticated: true,
+      },
+    },
+  })
+  assert.strictEqual(authTunnel.mode, "tunnel_authenticated_link")
+  assert.strictEqual(authTunnel.authenticated, true)
+
+  const cloudDm = resolveSensitiveRequestDelivery({
+    kind: "payment",
+    paymentContext: "any_payer",
+    source: "dm",
+    environment: {
+      cloud: {
+        available: true,
+        baseUrl: "https://cloud.example.com",
+      },
+    },
+  })
+  assert.strictEqual(cloudDm.mode, "cloud_authenticated_link")
+  assert.strictEqual(cloudDm.authenticated, true)
+})
+
+it("rejects non-http(s), credential-bearing, and control-character delivery URLs fail-closed", () => {
+  const unsafeUrls = [
+    "javascript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "file:///etc/passwd",
+    "https://user:pass@cloud.example.com",
+    "https://cloud.example.com\r\nX-Injected: 1",
+    "https://cloud.example.com/path with spaces",
+  ]
+
+  for (const badUrl of unsafeUrls) {
+    const plan = resolveSensitiveRequestDelivery({
+      kind: "secret",
+      source: "public",
+      environment: {
+        cloud: { available: true, baseUrl: badUrl },
+        tunnel: { available: true, url: badUrl, authenticated: true },
+      },
+    })
+    assert.strictEqual(plan.mode, "dm_or_owner_app_instruction", badUrl)
+    assert.strictEqual(plan.linkBaseUrl, undefined, badUrl)
+
+    const env = sensitiveRequestEnvironmentFromSettings({
+      cloudApiKey: "k-live",
+      cloudEnabled: true,
+      cloudBaseUrl: badUrl,
+      tunnelActive: true,
+      tunnelUrl: badUrl,
+      tunnelAuthenticated: true,
+    })
+    assert.strictEqual(env.cloud?.baseUrl, undefined, badUrl)
+    assert.strictEqual(env.tunnel?.available, false, badUrl)
+    assert.strictEqual(env.tunnel?.url, undefined, badUrl)
+  }
+
+  const validEnv = sensitiveRequestEnvironmentFromSettings({
+    cloudApiKey: "k-live",
+    cloudBaseUrl: "https://cloud.example.com",
+    tunnelActive: true,
+    tunnelUrl: "http://127.0.0.1:8787",
+    tunnelAuthenticated: true,
+  })
+  assert.strictEqual(validEnv.cloud?.baseUrl, "https://cloud.example.com")
+  assert.strictEqual(validEnv.tunnel?.available, true)
+  assert.strictEqual(validEnv.tunnel?.url, "http://127.0.0.1:8787")
+})
