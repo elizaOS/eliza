@@ -154,19 +154,23 @@ it.effect('Dialer handoff works without Telecom or call grant, while placing cal
 it.effect('Phone authority and call-history bounds are as called, however the options and ask are edited while the device answers (spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority")', effect () => {
   const callOptions: { callGrant: boolean } = { callGrant: true }
   const ask: { limit: number } = { limit: 10 }
-  const bridge = createFakePhoneBridge(makePhoneStatus(), () => {
+  const callBridge = createFakePhoneBridge(makePhoneStatus(), () => {
     Object.assign(callOptions, { callGrant: false })
+  })
+  const historyBridge = createFakePhoneBridge(makePhoneStatus(), () => {
     Object.assign(ask, { limit: TELEPHONY_CALL_LOG_MAX + 1 })
   })
-  const placed = try placeNativePhoneCall("+14155550199", bridge.client, callOptions)
-  const history = try readNativeCallHistory(ask, bridge.client)
+  const placed = try placeNativePhoneCall("+14155550199", callBridge.client, callOptions)
+  const history = try readNativeCallHistory(ask, historyBridge.client)
   try equal({
     placeStatus: placed.placeStatus,
     historyCount: history.calls.length,
-    calls: bridge.calls,
+    callCalls: callBridge.calls,
+    historyCalls: historyBridge.calls,
   }, {
     placeStatus: "CallPlaced",
     historyCount: 1,
-    calls: { dial: 0, placeCall: 1, listRecentCalls: 1 },
+    callCalls: { dial: 0, placeCall: 1, listRecentCalls: 0 },
+    historyCalls: { dial: 0, placeCall: 0, listRecentCalls: 1 },
   })
 })
