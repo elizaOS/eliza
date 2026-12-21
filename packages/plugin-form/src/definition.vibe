@@ -87,6 +87,8 @@ effect function collectControls(
   parentDeps: readonly string[],
   out: NormalizedFormField[],
   seen: Set<string>,
+  parentRequired = false,
+  parentRequiresConfirmation = false,
 ): void!InvalidFormDefinition {
   for (const control of controls) {
     const rawParts = splitPathParts(control.name)
@@ -102,15 +104,24 @@ effect function collectControls(
       if (!normalizedDeps.includes(depPath)) normalizedDeps.push(depPath)
     }
     if (control.children !== undefined && control.children.length > 0) {
-      try collectControls(control.children, segments, path, normalizedDeps, out, seen)
+      try collectControls(
+        control.children,
+        segments,
+        path,
+        normalizedDeps,
+        out,
+        seen,
+        parentRequired || (control.required ?? false),
+        parentRequiresConfirmation || (control.requiresConfirmation ?? false),
+      )
     } else {
       out.push({
         path,
         segments,
         parentPath,
         label: control.label?.trim() || path,
-        required: control.required ?? false,
-        requiresConfirmation: control.requiresConfirmation ?? false,
+        required: parentRequired || (control.required ?? false),
+        requiresConfirmation: parentRequiresConfirmation || (control.requiresConfirmation ?? false),
         dependsOn: normalizedDeps,
       })
     }
