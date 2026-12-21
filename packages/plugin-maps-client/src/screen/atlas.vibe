@@ -65,6 +65,7 @@ export interface Seen {
 
 const maxCached = 12
 const maxCachedTiles = 4
+const maxCachedSpots = 96
 
 const empty = (): Seen => ({
   spots: new Map(), results: [], origins: [], ways: new Map(), here: undefined, coverages: new Map(), view: undefined, credited: undefined, showings: 0, insufficientCredits: false,
@@ -150,6 +151,20 @@ export function createAtlas(): AtlasStore {
     byProvider.set(key, known)
     return known
   }
+  const pruneSpots = (current: Seen): Seen => {
+    if (current.spots.size <= maxCachedSpots) return current
+    const referenced = new Set([...current.results, ...current.origins])
+    const spots = new Map(current.spots)
+    for (const place of spots.keys()) {
+      if (spots.size <= maxCachedSpots) break
+      if (referenced.has(place)) continue
+      const spot = spots.get(place)
+      spots.delete(place)
+      handles.delete(place)
+      if (spot !== undefined && byProvider.get(keyOf(spot)) === place) byProvider.delete(keyOf(spot))
+    }
+    return { ...current, spots }
+  }
 
   return {
     snapshot: () => seen,
@@ -159,7 +174,13 @@ export function createAtlas(): AtlasStore {
     },
     numberOf: (spot) => {
       const place = number(spot)
-      update((current) => ({ ...current, spots: new Map(current.spots).set(place, mergeSpot(current.spots.get(place), spot)) }))
+      update((current) => {
+        const spots = new Map(current.spots)
+        const merged = mergeSpot(spots.get(place), spot)
+        spots.delete(place)
+        spots.set(place, merged)
+        return pruneSpots({ ...current, spots })
+      })
       return place
     },
     numberAll: (spots) => {
@@ -169,9 +190,13 @@ export function createAtlas(): AtlasStore {
         const nextSpots = new Map(current.spots)
         spots.forEach((spot, index) => {
           const place = numbers[index]
-          if (place !== undefined) nextSpots.set(place, mergeSpot(nextSpots.get(place), spot))
+          if (place !== undefined) {
+            const merged = mergeSpot(nextSpots.get(place), spot)
+            nextSpots.delete(place)
+            nextSpots.set(place, merged)
+          }
         })
-        return { ...current, spots: nextSpots }
+        return pruneSpots({ ...current, spots: nextSpots })
       })
       return numbers
     },
