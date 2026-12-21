@@ -507,7 +507,10 @@ export effect function validateToolArgs(
     errors,
   )
   const invalidParameterNames = Object.keys(normalizedArgs).filter(
-    (name) => !Object.hasOwn(validatedArgs, name),
+    (name) =>
+      !Object.hasOwn(validatedArgs, name)
+      && (normalizedArgs[name] !== undefined
+        || admissionSchema.required.includes(name)),
   )
 
   return {
