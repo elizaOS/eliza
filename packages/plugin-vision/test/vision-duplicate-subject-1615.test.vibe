@@ -1,0 +1,34 @@
+// spec/vision/index.md, "Story: Name and track an observed subject with current evidence"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "@elizaos/core"
+import { VisionService } from "../src/index.vibe"
+
+const SAMPLE_DATA_URL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+
+it('returns each detected subject once per tracked scene (spec/vision/index.md, "Story: Name and track an observed subject with current evidence")', async () => {
+  const runtime = new AgentRuntime({
+    enableAutonomy: false,
+    logLevel: "fatal",
+    settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: "0" },
+  })
+  const service = await VisionService.start(runtime, {
+    captureProvider: async () => ({ dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }),
+    subjectDetector: async ({ frameRef, revision }) => [
+      { subjectId: "person-1", frameRef, revision, visible: false },
+      { subjectId: "person-1", frameRef, revision, visible: true },
+      { subjectId: "person-1", frameRef, revision, visible: true },
+      { subjectId: "person-2", frameRef, revision, visible: true },
+      { subjectId: "person-2", frameRef, revision, visible: true },
+    ],
+  })
+  try {
+    const tracked = await service.trackScene("CameraSource")
+    assert.deepStrictEqual(
+      tracked.subjects.map((subject) => subject.subjectId),
+      ["person-1", "person-2"],
+    )
+  } finally {
+    await service.stop()
+    await runtime.stop()
+  }
+})
