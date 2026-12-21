@@ -1,0 +1,36 @@
+// spec/goals/index.md, "Only the owner's goals are returned in the selected status group"
+import { assert, it } from "@effect/vitest"
+import { goalFilterNames, readGoalFilterName } from "../src/filter-words.vibe"
+
+it("reads every shipped filter spelling however it is cased or padded", () => {
+  assert.deepStrictEqual(goalFilterNames, ["active", "archived", "all"])
+  for (const [word, filter] of [
+    ["active", "ActiveGoals"],
+    ["active_goals", "ActiveGoals"],
+    ["ActiveGoals", "ActiveGoals"],
+    ["archived", "ArchivedGoals"],
+    ["archived_goals", "ArchivedGoals"],
+    ["ArchivedGoals", "ArchivedGoals"],
+    ["all", "AllGoals"],
+    ["all_goals", "AllGoals"],
+    ["AllGoals", "AllGoals"],
+  ] as const) {
+    assert.strictEqual(readGoalFilterName(word), filter)
+    assert.strictEqual(readGoalFilterName(` ${word} `), filter)
+  }
+})
+
+it("reads the filter words the refusal offers back however they are cased", () => {
+  assert.strictEqual(readGoalFilterName("Active"), "ActiveGoals")
+  assert.strictEqual(readGoalFilterName(" ARCHIVED "), "ArchivedGoals")
+  assert.strictEqual(readGoalFilterName("All"), "AllGoals")
+  assert.strictEqual(readGoalFilterName("ACTIVE_GOALS"), "ActiveGoals")
+  assert.strictEqual(readGoalFilterName("Archived_Goals"), "ArchivedGoals")
+  assert.strictEqual(readGoalFilterName("ALLGOALS"), "AllGoals")
+})
+
+it("names nothing for unknown, prototype, blank, non-string or invisible-char words", () => {
+  for (const value of ["invalid", "paused", "deleted", "active-goals", "goal", "", "  ", "constructor", "toString", "__proto__", "active\u200b", "\ufeffactive", undefined, null, 42, true, ["active"]]) {
+    assert.strictEqual(readGoalFilterName(value), undefined)
+  }
+})
