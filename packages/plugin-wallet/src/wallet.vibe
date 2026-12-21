@@ -790,10 +790,15 @@ function walletOperations(
       const chain = try signer(open.net, intent.account)
       return try ensuring(effect {
         const asset: WalletAsset = open.terms.asset === "native" ? { kind: "native" } : { kind: "token", address: open.terms.asset }
+        let facts: AssetFacts = { asset, symbol: open.net.nativeSymbol, decimals: open.net.nativeDecimals }
+        if (asset.kind === "token") {
+          const token = try reach(() => chain.tokenFacts(asset.address))
+          facts = { asset: { kind: "token", address: token.address }, symbol: token.symbol, decimals: token.decimals }
+        }
         const terms: Terms = {
-          facts: { asset, symbol: open.net.nativeSymbol, decimals: open.net.nativeDecimals },
-          transfer: { asset, recipient: open.terms.recipient, atomicUnits: open.terms.atomicUnits },
-          amount: shownUnits(open.terms.atomicUnits, open.net.nativeDecimals),
+          facts,
+          transfer: { asset: facts.asset, recipient: open.terms.recipient, atomicUnits: open.terms.atomicUnits },
+          amount: shownUnits(open.terms.atomicUnits, facts.decimals),
         }
         return try submit({ net: open.net, terms, quoted: open.quoted, run: open.run, service: open.service }, chain)
       }, sync(() => chain.close()))
