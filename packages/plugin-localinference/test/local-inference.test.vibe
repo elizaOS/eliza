@@ -310,6 +310,17 @@ it.effect('Keep a recorded slot whose model this catalog no longer lists across 
     const kept = JSON.parse(try fs.readFileString(assignmentsFile)) as { readonly assignments: Record<string, string> }
     assert.deepStrictEqual(kept.assignments, { TEXT_EMBEDDING: "retired-model-9" })
     try models.close()
+    // A staged default adopted at startup supersedes the retired slot:
+    // uninstalling that default must not resurrect the retired name.
+    const modelsDirectory = path.join(state, "local-inference", "models")
+    try fs.makeDirectory(modelsDirectory, { recursive: true })
+    try fs.writeFileString(path.join(modelsDirectory, "bge-small-en-v1.5-f16.gguf"), embeddingWeights)
+    const adopted = try openLocalModels(state, testCatalog)
+    assert.notStrictEqual(try adopted.embeddingModel(), undefined)
+    try adopted.uninstall("model2")
+    const afterUninstall = JSON.parse(try fs.readFileString(assignmentsFile)) as { readonly assignments: Record<string, string> }
+    assert.deepStrictEqual(afterUninstall.assignments, {})
+    try adopted.close()
   }
 })
 
