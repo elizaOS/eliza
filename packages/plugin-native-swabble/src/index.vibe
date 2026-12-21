@@ -118,7 +118,9 @@ export function forwardBrowserWakeSpeech(
   return delivered
 }
 
-export effect function startWakeListening(lease: WakeLease, options: SwabbleStartOptions, port: SwabblePlugin = Swabble) {
+export effect function startWakeListening(requestedLease: WakeLease, requested: SwabbleStartOptions, port: SwabblePlugin = Swabble) {
+  const lease: WakeLease = { ...requestedLease }
+  const options = structuredClone(requested)
   const triggers = options.config.triggers.map((trigger) => trigger.trim()).filter((trigger) => trigger !== "")
   if (triggers.length === 0 || !mayReportWakeObservation(lease, lease.leaseId, "WakePhrase")) {
     throw new SwabbleLeaseRefused()
@@ -132,7 +134,8 @@ export effect function startWakeListening(lease: WakeLease, options: SwabbleStar
   }))
 }
 
-export effect function stopWakeListening(lease: WakeLease, port: SwabblePlugin = Swabble): WakeLease!SwabbleBridgeError {
+export effect function stopWakeListening(requestedLease: WakeLease, port: SwabblePlugin = Swabble): WakeLease!SwabbleBridgeError {
+  const lease: WakeLease = { ...requestedLease }
   try tryPromise({
     try: () => port.stop(),
     catch: (cause) => new SwabbleBridgeError({ method: "stop", cause }),
@@ -140,7 +143,8 @@ export effect function stopWakeListening(lease: WakeLease, port: SwabblePlugin =
   return { ...lease, enabled: false }
 }
 
-export effect function setWakeAudioDevice(lease: WakeLease, deviceId: string, nextLeaseId: string, port: SwabblePlugin = Swabble): WakeLease!(SwabbleLeaseRefused | SwabbleBridgeError) {
+export effect function setWakeAudioDevice(requestedLease: WakeLease, deviceId: string, nextLeaseId: string, port: SwabblePlugin = Swabble): WakeLease!(SwabbleLeaseRefused | SwabbleBridgeError) {
+  const lease: WakeLease = { ...requestedLease }
   const trimmedDevice = deviceId.trim()
   const trimmedNext = nextLeaseId.trim()
   if (trimmedDevice === "" || trimmedNext === "" || trimmedNext === lease.leaseId || !mayReportWakeObservation(lease, lease.leaseId, "WakeMicState")) {
