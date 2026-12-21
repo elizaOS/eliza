@@ -1,0 +1,128 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function span(
+  id: string,
+  sourceStreamId: string,
+  startMs: number,
+  endMs: number,
+): Record<string, unknown> {
+  return {
+    id,
+    sourceStreamId,
+    speakerId: "speaker-1",
+    startMs,
+    endMs,
+    text: "hello",
+    words: [{ text: "hello", startMs, endMs }],
+  }
+}
+
+function validArtifact(
+  transcriptSpans: Record<string, unknown>[],
+): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [{ id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" }],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1" },
+      { id: "stream-2", kind: "recording", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [{ id: "participant-1" }],
+    diarizedSpeakers: [{
+      id: "speaker-1",
+      sourceStreamIds: ["stream-1", "stream-2"],
+      entityBindingId: "binding-1",
+      name: { displayName: "Ada", provenance: "self_introduction", confidence: 0.9 },
+    }],
+    entityBindings: [{
+      id: "binding-1",
+      diarizedSpeakerId: "speaker-1",
+      entityId: "entity-1",
+      status: "active",
+      provenance: "self_introduction",
+      confidence: 0.9,
+    }],
+    transcriptSpans,
+    notes: transcriptSpans.length > 0
+      ? [{ id: "note-1", text: "n", transcriptSpanIds: [transcriptSpans[0]?.id] }]
+      : [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+it("validateMeetingArtifact keeps each stream's transcript spans in chronological order", () => {
+  const defectCases: Array<[string, Record<string, unknown>[], string]> = [
+    [
+      "second span starts earlier on the same stream",
+      [span("span-1", "stream-1", 2000, 3000), span("span-2", "stream-1", 1000, 1500)],
+      "transcriptSpans[1].startMs is earlier than the previous span on its stream",
+    ],
+    [
+      "third span steps back",
+      [
+        span("span-1", "stream-1", 0, 1000),
+        span("span-2", "stream-1", 2000, 3000),
+        span("span-3", "stream-1", 1500, 2500),
+      ],
+      "transcriptSpans[2].startMs is earlier than the previous span on its stream",
+    ],
+    [
+      "step back across an interleaved span on another stream",
+      [
+        span("span-1", "stream-1", 2000, 3000),
+        span("span-2", "stream-2", 500, 900),
+        span("span-3", "stream-1", 1000, 1500),
+      ],
+      "transcriptSpans[2].startMs is earlier than the previous span on its stream",
+    ],
+    [
+      "step back by one millisecond",
+      [span("span-1", "stream-1", 1000, 2000), span("span-2", "stream-1", 999, 1500)],
+      "transcriptSpans[1].startMs is earlier than the previous span on its stream",
+    ],
+  ]
+  for (const [name, spans, error] of defectCases) {
+    const result = validateMeetingArtifact(validArtifact(spans))
+    assert.strictEqual(result.valid, false, name)
+    assert.include(result.errors, error, name)
+  }
+
+  const controls: Array<[string, Record<string, unknown>[]]> = [
+    ["chronological", [
+      span("span-1", "stream-1", 0, 1000),
+      span("span-2", "stream-1", 1000, 2000),
+      span("span-3", "stream-1", 2500, 3000),
+    ]],
+    ["equal starts on the same stream", [
+      span("span-1", "stream-1", 1000, 2000),
+      span("span-2", "stream-1", 1000, 1500),
+    ]],
+    ["overlapping spans with decreasing endMs", [
+      span("span-1", "stream-1", 1000, 3000),
+      span("span-2", "stream-1", 2000, 2500),
+    ]],
+    ["streams interleaved out of global order but ordered per stream", [
+      span("span-1", "stream-1", 2000, 3000),
+      span("span-2", "stream-2", 500, 900),
+      span("span-3", "stream-1", 3000, 4000),
+      span("span-4", "stream-2", 900, 1200),
+    ]],
+    ["single span", [span("span-1", "stream-1", 5000, 6000)]],
+    ["no spans", []],
+  ]
+  for (const [name, spans] of controls) {
+    assert.strictEqual(validateMeetingArtifact(validArtifact(spans)).valid, true, name)
+  }
+})
