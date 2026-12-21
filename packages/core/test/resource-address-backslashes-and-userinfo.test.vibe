@@ -1,0 +1,21 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { parseWebResourceAddress } from "../src/utils/resource-address.vibe"
+
+describe("parseWebResourceAddress rejects backslashes and empty userinfo delimiters", () => {
+  it("rejects backslashes in bare paths and explicit URLs", () => {
+    assert.strictEqual(parseWebResourceAddress("report.txt\\backup"), undefined)
+    assert.strictEqual(parseWebResourceAddress("https://evil.com\\@trusted.com"), undefined)
+    assert.strictEqual(parseWebResourceAddress("https://example.com\\path"), undefined)
+  })
+
+  it("rejects empty userinfo delimiters in authority while allowing @ in path or query", () => {
+    assert.strictEqual(parseWebResourceAddress("https://@example.com"), undefined)
+    assert.strictEqual(parseWebResourceAddress("http://:@example.com/path"), undefined)
+    assert.strictEqual(parseWebResourceAddress("@example.com"), undefined)
+
+    const profileUrl = parseWebResourceAddress("https://example.com/@alice?mention=@bob#@top")
+    assert.isDefined(profileUrl)
+    assert.strictEqual(profileUrl?.href, "https://example.com/@alice?mention=@bob#@top")
+  })
+})
