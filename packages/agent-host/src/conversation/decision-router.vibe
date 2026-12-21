@@ -496,7 +496,7 @@ export async function classifyPreTurn(input: {
   if (userText === "") return undefined
 
   const timeoutMs = decisionTimeout(config)
-  const shortlistLimit = Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, config.shortlistLimit ?? DEFAULT_SHORTLIST_LIMIT))
+  const shortlistLimit = boundedShortlistLimit(config.shortlistLimit)
   const domainThreshold = config.domainThreshold ?? DEFAULT_DOMAIN_THRESHOLD
   const sourceThreshold = config.sourceThreshold ?? DEFAULT_SOURCE_THRESHOLD
   const controlConfidenceThreshold = config.controlConfidence ?? DEFAULT_CONTROL_CONFIDENCE
@@ -861,4 +861,9 @@ export function shouldSuppressPhoneReadNudge(
   if (decision === undefined || !decision.usedDecisionModel) return false
   if (actionName !== "PROPOSE_DEVICE_ACTION") return false
   return decision.requestedSources.length > 0 && !decision.requestedSources.includes("sms")
+}
+
+export function boundedShortlistLimit(limit: number | undefined): number {
+  const bounded = limit !== undefined && Number.isFinite(limit) ? limit : DEFAULT_SHORTLIST_LIMIT
+  return Math.max(1, Math.min(MAX_SHORTLIST_LIMIT, bounded))
 }
