@@ -982,7 +982,7 @@ export async function reconcileStrandedStatusReactions(params: {
   let scannedMessages = 0
   let reconciledReactions = 0
 
-  for (const channelId of params.channelIds.slice(0, STARTUP_SCAN_MAX_CHANNELS)) {
+  for (const channelId of [...new Set(params.channelIds)].slice(0, STARTUP_SCAN_MAX_CHANNELS)) {
     scannedChannels += 1
     const messages = await params.fetchRecent(channelId, STARTUP_SCAN_MESSAGES_PER_CHANNEL).catch(() => [])
     for (const msg of messages) {
@@ -991,8 +991,8 @@ export async function reconcileStrandedStatusReactions(params: {
       if (now - msg.createdTimestamp > STARTUP_SCAN_MAX_AGE_MS) continue
       for (const emoji of IN_PROGRESS_STATUS_EMOJIS) {
         if (msg.hasBotReaction(emoji)) {
-          await msg.removeBotReaction(emoji).catch(() => undefined)
-          reconciledReactions += 1
+          const removed = await msg.removeBotReaction(emoji).then(() => true, () => false)
+          if (removed) reconciledReactions += 1
         }
       }
     }
