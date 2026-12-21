@@ -357,3 +357,35 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     })
   })
 })
+
+describe("Form session helpers act on the reference as called (spec/form/index.md, \"Story: Complete a form across several turns\")", () => {
+  it.effect("keys, verifies, and edits under the owner named at call time, not a later-edited reference", () => effect {
+    provide KeyValueStore.layerMemory {
+      const started = try startFormSession({ ownerId: "person", sessionId: "kv-as-called" }, { formId: "intake", fields: ["name"], required: ["name"], deadline: 5_000 })
+      try Effect.try(() => assert.strictEqual(started.ownerId, "person"))
+      let ownerReads = 0
+      const ref = {
+        get ownerId() {
+          ownerReads += 1
+          return ownerReads <= 1 ? "person" : "someone-else"
+        },
+        sessionId: "kv-as-called",
+      }
+      const recorded = try editForm(ref, 1, {
+        type: "recordAnswer",
+        question: "name",
+        answerText: "Ada",
+        confirmed: true,
+        visible: ["name"],
+        required: ["name"],
+      })
+      try Effect.try(() => {
+        assert.strictEqual(recorded.ownerId, "person")
+        assert.strictEqual(recorded.answers.length, 1)
+        assert.strictEqual(recorded.answers[0]?.answerText, "Ada")
+      })
+      const read = try readForm({ ownerId: "person", sessionId: "kv-as-called" })
+      try Effect.try(() => assert.strictEqual(read.answers.length, 1))
+    }
+  })
+})
