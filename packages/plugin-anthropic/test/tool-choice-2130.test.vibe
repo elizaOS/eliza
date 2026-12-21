@@ -1,0 +1,16 @@
+// spec/anthropic/index.md, "Prompt caching and strict tool budgets stay within Anthropic wire limits"
+import { assert, it } from "@effect/vitest"
+import { readToolChoice } from "../src/tools.vibe"
+
+const choice = (value: unknown) => readToolChoice(value as Parameters<typeof readToolChoice>[0])
+
+it("sends no tool_choice for a blank tool name and reads string choices however they are cased or padded", () => {
+  assert.strictEqual(choice({ type: "tool", name: "" }), undefined)
+  assert.strictEqual(choice({ type: "tool", name: "  " }), undefined)
+  assert.strictEqual(choice({ type: "function", function: { name: "" } }), undefined)
+  assert.deepStrictEqual(choice({ type: "tool", name: " lookup " }), { type: "tool", name: "lookup" })
+  assert.deepStrictEqual(choice(" auto "), { type: "auto" })
+  assert.deepStrictEqual(choice("AUTO"), { type: "auto" })
+  assert.deepStrictEqual(choice("Required"), { type: "any" })
+  assert.deepStrictEqual(choice("none"), { type: "none" })
+})
