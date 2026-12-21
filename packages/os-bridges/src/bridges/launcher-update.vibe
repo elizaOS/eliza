@@ -384,7 +384,7 @@ export effect function carryLauncherUpdate(format: ManifestFormat, out: Launcher
 export function nextLauncherWake(state: Updates, now: number): Option.Option<number> {
   if (!state.visible || !LauncherUpdate.free(state)) return Option.none()
   const check = state.checked === "Never" ? 0 : state.checkedAt + (state.checked === "Missed" ? LauncherUpdate.backoff(state.misses) : LauncherUpdate.interval)
-  const candidates = [check, ...(state.deferrals > 0 ? [state.retryAt] : [])].filter((at) => at > now)
+  const candidates = [check, ...(state.deferrals > 0 ? [state.retryAt] : [])].filter((at) => at > boundedLauncherWakeNow(now))
   return candidates.length > 0 ? Option.some(Math.min(...candidates)) : Option.none()
 }
 
@@ -510,4 +510,8 @@ export effect function followLauncherPage(returned: Stream.Stream<unknown>): voi
     if (LauncherUpdatePage.following(try page.get()) || (try Ref.get(deaf))) try race(next, clock.until((try clock.now()) + LauncherUpdatePage.readEvery))
     else try next
   }
+}
+
+export function boundedLauncherWakeNow(now: number): number {
+  return Number.isFinite(now) ? now : 0
 }

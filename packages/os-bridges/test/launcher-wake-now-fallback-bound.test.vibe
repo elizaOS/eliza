@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedLauncherWakeNow } from "../src/bridges/launcher-update.vibe"
+
+it("NaN launcher wake instant falls back to zero", () => {
+  assert.strictEqual(boundedLauncherWakeNow(Number.NaN), 0)
+  assert.strictEqual(boundedLauncherWakeNow(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedLauncherWakeNow(1700000000000), 1700000000000)
+  assert.strictEqual(boundedLauncherWakeNow(0), 0)
+})
