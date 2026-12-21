@@ -9,6 +9,7 @@ import {
   fetchKeylessWeb,
   fetchKeylessWebTransport,
   runWebSearchEdge,
+  runWebSearchWith,
   searchAuthorizedBrowser,
   searchBrowserFirstWeb,
   searchKeylessWeb,
@@ -290,6 +291,13 @@ describe("webSearchEdgePlugin and edge evidence", () => {
       success: true,
       text: "No results.",
       data: { actionName: "WEB_SEARCH", query: "empty", resultCount: 0, sources: [] },
+      promptData: { count: 0, results: [] },
+    })
+
+    expect(await runWebSearchWith("blank", async () => ({ provider: "custom", text: "   ", truncated: false }))).toMatchObject({
+      success: true,
+      text: "No results.",
+      data: { actionName: "WEB_SEARCH", query: "blank", resultCount: 0, sources: [] },
       promptData: { count: 0, results: [] },
     })
 
