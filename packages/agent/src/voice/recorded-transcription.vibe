@@ -140,7 +140,7 @@ function fail<S extends RecordingStream, C extends RecordingChunk>(core: Core<S,
 function finish<S extends RecordingStream, C extends RecordingChunk>(core: Core<S, C>): void {
   const s = core.current
   const recorder = s?.recorder
-  if (s === undefined || recorder === undefined || recorder.state() !== "recording") return
+  if (s === undefined || recorder === undefined || recorder.state() === "inactive") return
   if (core.options.finalTranscript === undefined) s.previews = false
   try {
     recorder.stop()
