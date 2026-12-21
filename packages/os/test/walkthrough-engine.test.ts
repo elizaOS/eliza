@@ -868,6 +868,13 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(spellingVariantUrl).not.toContain("cred-value");
     expect(spellingVariantUrl).toContain("monkey=banana");
     expect(spellingVariantUrl).toContain("author=ada");
+    const encodedAndFragmentUrl = redactSensitiveText(
+      "https://a.test/cb?client%5Fsecret=encoded-secret-value&page=2#access_token=fragment-token-value&state=ok",
+    );
+    expect(encodedAndFragmentUrl).not.toContain("encoded-secret-value");
+    expect(encodedAndFragmentUrl).not.toContain("fragment-token-value");
+    expect(encodedAndFragmentUrl).toContain("page=2");
+    expect(encodedAndFragmentUrl).toContain("state=ok");
     expect(redacted).toContain("[redacted-ssn]");
     expect(redacted).toContain("[redacted-card]");
     expect(redacted).toContain("[redacted-secret]");
