@@ -1,0 +1,86 @@
+// spec/meetings/index.md, "Capture begins only after disclosure and admission for the same session"; spec/meetings/sessions.md, "Each active meeting slot progresses monotonically and terminal states never reopen"
+
+export const ADMISSION_OUTCOME_WORDS: readonly string[] = Object.freeze(["admitted", "rejected", "timeout"])
+export const MEETING_SESSION_STATUS_WORDS: readonly string[] = Object.freeze([
+  "requested",
+  "joining",
+  "awaiting_admission",
+  "active",
+  "leaving",
+  "ended",
+  "failed",
+])
+export const MEETING_END_REASON_WORDS: readonly string[] = Object.freeze([
+  "normal_completion",
+  "requested_stop",
+  "duration_cap_reached",
+  "ended_due_to_spend_cap",
+  "removed_by_admin",
+  "left_alone_timeout",
+  "startup_alone_timeout",
+  "admission_timeout",
+  "admission_rejected",
+  "join_failed",
+  "error",
+])
+
+export type AdmissionOutcomeWord = "admitted" | "rejected" | "timeout"
+export type MeetingSessionStatusWord =
+  | "requested"
+  | "joining"
+  | "awaiting_admission"
+  | "active"
+  | "leaving"
+  | "ended"
+  | "failed"
+export type MeetingEndReasonWord =
+  | "normal_completion"
+  | "requested_stop"
+  | "duration_cap_reached"
+  | "ended_due_to_spend_cap"
+  | "removed_by_admin"
+  | "left_alone_timeout"
+  | "startup_alone_timeout"
+  | "admission_timeout"
+  | "admission_rejected"
+  | "join_failed"
+  | "error"
+
+export function admissionOutcomeWord(word: unknown): AdmissionOutcomeWord | undefined {
+  switch (word) {
+    case "admitted": return "admitted"
+    case "rejected": return "rejected"
+    case "timeout": return "timeout"
+    default: return undefined
+  }
+}
+
+export function meetingSessionStatusWord(word: unknown): MeetingSessionStatusWord | undefined {
+  switch (word) {
+    case "requested": return "requested"
+    case "joining": return "joining"
+    case "awaiting_admission": return "awaiting_admission"
+    case "active": return "active"
+    case "leaving": return "leaving"
+    case "ended": return "ended"
+    case "failed": return "failed"
+    default: return undefined
+  }
+}
+
+export function meetingEndReasonWord(word: unknown): MeetingEndReasonWord | undefined {
+  switch (word) {
+    case "normal_completion": return "normal_completion"
+    case "requested_stop": return "requested_stop"
+    case "duration_cap_reached": return "duration_cap_reached"
+    case "ended_due_to_spend_cap": return "ended_due_to_spend_cap"
+    case "removed_by_admin": return "removed_by_admin"
+    case "left_alone_timeout": return "left_alone_timeout"
+    case "startup_alone_timeout": return "startup_alone_timeout"
+    case "admission_timeout": return "admission_timeout"
+    case "admission_rejected": return "admission_rejected"
+    case "join_failed": return "join_failed"
+    case "error": return "error"
+    default: return undefined
+  }
+}

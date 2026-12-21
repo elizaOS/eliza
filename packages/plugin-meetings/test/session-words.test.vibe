@@ -1,0 +1,42 @@
+// spec/meetings/index.md, "Capture begins only after disclosure and admission for the same session"; spec/meetings/sessions.md, "Each active meeting slot progresses monotonically and terminal states never reopen"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  ADMISSION_OUTCOME_WORDS,
+  MEETING_END_REASON_WORDS,
+  MEETING_SESSION_STATUS_WORDS,
+  admissionOutcomeWord,
+  meetingEndReasonWord,
+  meetingSessionStatusWord,
+} from "../src/session-words.vibe"
+
+describe("Meeting session words", () => {
+  it("reads the exact shipped literals through frozen tables", () => {
+    for (const table of [ADMISSION_OUTCOME_WORDS, MEETING_SESSION_STATUS_WORDS, MEETING_END_REASON_WORDS]) {
+      assert.equal(Object.isFrozen(table), true)
+    }
+    assert.deepEqual([...ADMISSION_OUTCOME_WORDS], ["admitted", "rejected", "timeout"])
+    assert.deepEqual([...MEETING_SESSION_STATUS_WORDS], ["requested", "joining", "awaiting_admission", "active", "leaving", "ended", "failed"])
+    assert.deepEqual([...MEETING_END_REASON_WORDS], ["normal_completion", "requested_stop", "duration_cap_reached", "ended_due_to_spend_cap", "removed_by_admin", "left_alone_timeout", "startup_alone_timeout", "admission_timeout", "admission_rejected", "join_failed", "error"])
+    for (const word of ADMISSION_OUTCOME_WORDS) assert.equal(admissionOutcomeWord(word), word)
+    for (const word of MEETING_SESSION_STATUS_WORDS) assert.equal(meetingSessionStatusWord(word), word)
+    for (const word of MEETING_END_REASON_WORDS) assert.equal(meetingEndReasonWord(word), word)
+  })
+
+  it("reads no respelled, padded or unknown admission outcome as admitted", () => {
+    for (const word of ["Admitted", "ADMITTED", " admitted", "admitted ", "admitted\u200b", "in_meeting", "joined", "constructor", "toString", "__proto__", "", undefined, null, 0, true, ["admitted"], { outcome: "admitted" }]) {
+      assert.equal(admissionOutcomeWord(word), undefined, String(word))
+    }
+  })
+
+  it("reads no respelled, padded or unknown session status as a lifecycle step", () => {
+    for (const word of ["Active", "ENDED", " active", "ended ", "awaiting-admission", "awaitingAdmission", "active\u200b", "constructor", "toString", "__proto__", "", undefined, null, 0, ["active"], { status: "active" }]) {
+      assert.equal(meetingSessionStatusWord(word), undefined, String(word))
+    }
+  })
+
+  it("reads no respelled, padded or unknown end reason as a clean ending", () => {
+    for (const word of ["Normal_completion", "ERROR", " error", "normal_completion ", "normal-completion", "normalCompletion", "error\u200b", "ended", "failed", "constructor", "toString", "__proto__", "", undefined, null, true, ["error"], { reason: "error" }]) {
+      assert.equal(meetingEndReasonWord(word), undefined, String(word))
+    }
+  })
+})

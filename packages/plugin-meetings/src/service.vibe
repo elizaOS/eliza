@@ -43,6 +43,7 @@ import {
   type SessionSlot,
 } from "../gen/meetings__sessions.effect.vibe"
 import { MeetingEventEmitter } from "./events.vibe"
+import { meetingEndReasonWord, meetingSessionStatusWord } from "./session-words.vibe"
 import {
   buildZoomBotMeetingArtifact,
   MeetingJoinError,
@@ -614,14 +615,16 @@ export class MeetingService extends Service {
   }
 
   private applyStatus(session: InternalSession, status: MeetingSessionStatus): void {
-    if (TERMINAL_STATUSES.has(session.status) || session.status === status) return
-    const specNext = toSpecLifecycle(status)
-    const stepped = status === "leaving"
+    const statusWord = meetingSessionStatusWord(status)
+    if (statusWord === undefined) return
+    if (TERMINAL_STATUSES.has(session.status) || session.status === statusWord) return
+    const specNext = toSpecLifecycle(statusWord)
+    const stepped = statusWord === "leaving"
       ? this.slotTracker.stepMachine(session.slotKey, { type: "requestStop" })
       : this.slotTracker.stepMachine(session.slotKey, { type: "advanceStatus", nextStatus: specNext })
     if (!stepped.accepted) return
-    session.status = status
-    if (status === "active" && session.activeAt === undefined) {
+    session.status = statusWord
+    if (statusWord === "active" && session.activeAt === undefined) {
       session.activeAt = Date.now()
     }
     this.emitter.emitStatus(this.toDto(session))
@@ -669,7 +672,7 @@ export class MeetingService extends Service {
     initialEndReason: MeetingEndReason,
     initialErrorMessage: string | undefined,
   ): Promise<void> {
-    let endReason = initialEndReason
+    let endReason: MeetingEndReason = meetingEndReasonWord(initialEndReason) ?? "error"
     let errorMessage = initialErrorMessage
     let segments: TranscriptSegment[]
     let finalizedTranscript: Transcript | null = null

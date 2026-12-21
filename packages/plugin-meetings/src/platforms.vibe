@@ -29,6 +29,7 @@ import {
   type PlaywrightPage,
   type SpawnFn,
 } from "./platform-native.vibe"
+import { admissionOutcomeWord, meetingEndReasonWord, type AdmissionOutcomeWord } from "./session-words.vibe"
 import { delayMs, schedulePeriodic, type CancelableHandle } from "./timing.vibe"
 import {
   MEETING_AUDIO_SAMPLE_RATE,
@@ -455,7 +456,7 @@ export async function anySelectorPresent(page: PlaywrightPage, selectors: readon
   return false
 }
 
-export type AdmissionOutcome = "admitted" | "rejected" | "timeout"
+export type AdmissionOutcome = AdmissionOutcomeWord
 
 export interface PlatformStrategies {
   join(page: PlaywrightPage, session: MeetingBotSession): Promise<void>
@@ -510,8 +511,8 @@ async function pollAdmission(
   const start = Date.now()
   while (Date.now() - start < timeoutMs) {
     if (signal.aborted) return "timeout"
-    const result = await check()
-    if (result !== null) return result
+    const result = admissionOutcomeWord(await check())
+    if (result !== undefined) return result
     await delayMs(2000, signal)
   }
   return "timeout"
@@ -543,10 +544,15 @@ export async function runMeetingFlow(args: RunMeetingFlowArgs): Promise<MeetingE
     await strategies.leave(page)
     return "requested_stop"
   }
-  if (admission === "rejected") return "admission_rejected"
-  if (admission === "timeout") {
+  const admissionWord = admissionOutcomeWord(admission)
+  if (admissionWord === "rejected") return "admission_rejected"
+  if (admissionWord === "timeout") {
     await strategies.leave(page)
     return "admission_timeout"
+  }
+  if (admissionWord !== "admitted") {
+    await strategies.leave(page)
+    return "join_failed"
   }
   const prepared = await Promise.race([
     strategies.prepare(page, session).then(() => "prepared" as const),
@@ -583,7 +589,7 @@ export async function runMeetingFlow(args: RunMeetingFlowArgs): Promise<MeetingE
   raceController.abort()
   session.reportStatus("leaving")
   await strategies.leave(page)
-  return reason
+  return meetingEndReasonWord(reason) ?? "error"
 }
 
 const AUDIO_BINDING = "__elizaMeetSpeakerAudio"
