@@ -396,14 +396,6 @@ export function todoCreateEchoText(value: string | undefined): string | undefine
   return cleaned.replace(TODO_CREATE_ECHO_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
-export function todoCreateEchoId(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (todoCreateEchoText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(TODO_CREATE_ECHO_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
-}
-
 export const todosAction = defineAction(todoActionInstance, {
   description: "Owner's persistent to-do list. Supports create, start, complete, cancel, reopen, rename, delete, list_todos, and two-step clear.",
   similes: ["TODOS", "CREATE_TODO", "COMPLETE_TODO", "CANCEL_TODO", "RENAME_TODO", "DELETE_TODO", "LIST_TODOS", "CLEAR_TODOS"],
@@ -422,11 +414,16 @@ export const todosAction = defineAction(todoActionInstance, {
         const key = `${tools.message.id ?? "msg"}:create:${content}`
         const affirmed = isAffirmativeConfirmationReply(tools.message)
         const after = await service.create(ownerId, key, content, affirmed)
+        // Only the edges are cleaned: an interior blank-rendering character
+        // stays in both the stored to-do and this echo, so the reply quotes
+        // the same text a later list shows. Quotes and backslashes in the
+        // content are escaped so the quoted echo stays one quoted string.
         const shownContent = todoCreateEchoText(content)
+        const quotedContent = shownContent?.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
         if (after.lastOutcome === "Duplicate") {
-          return { asked: shownContent === undefined ? "That to-do is already on your list. Reply yes to add another copy." : `"${shownContent}" is already on your list. Reply yes to add another copy.`, data: { outcome: "duplicate" } }
+          return { asked: quotedContent === undefined ? "That to-do is already on your list. Reply yes to add another copy." : `"${quotedContent}" is already on your list. Reply yes to add another copy.`, data: { outcome: "duplicate" } }
         }
-        return { filed: [] as const, text: shownContent === undefined ? "Added that to-do." : `Added "${shownContent}".`, data: { outcome: "applied", count: after.todos.length } }
+        return { filed: [] as const, text: quotedContent === undefined ? "Added that to-do." : `Added "${quotedContent}".`, data: { outcome: "applied", count: after.todos.length } }
       }),
     Start: (input, tools) =>
       runTodoTargetMutation(

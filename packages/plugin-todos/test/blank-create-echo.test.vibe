@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { todoCreateEchoId, todoCreateEchoText } from "../src/index.vibe"
+import { todoCreateEchoText } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoCreateEchoText("\u200b"), undefined)
@@ -28,7 +28,9 @@ it("echo no blank-rendering to-do in a create reply", () => {
   assert.strictEqual(todoCreateEchoText("Buy milk"), "Buy milk")
   assert.strictEqual(todoCreateEchoText("\u200bBuy milk"), "Buy milk")
   assert.strictEqual(todoCreateEchoText("\u200b"), undefined)
-  assert.strictEqual(todoCreateEchoId("t-3"), "t-3")
+  // Interior blank-rendering characters are preserved, matching the stored
+  // to-do a later list shows; only blank edges are cleaned.
+  assert.strictEqual(todoCreateEchoText("buy\u200bmilk"), "buy\u200bmilk")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
