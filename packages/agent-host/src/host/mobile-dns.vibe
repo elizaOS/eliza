@@ -45,7 +45,6 @@ module node {
     const listed = process.env.ELIZA_MOBILE_DNS_SERVERS
     const servers = listed === undefined ? publicResolvers : listed.split(",").map((server) => server.trim())
     if (!resolverListAdmitted(servers.length, servers.every((server) => isIP(server) !== 0))) return listed ?? ""
-    configured = true
     const unique = [...new Set(servers)]
     try {
       dns.setServers(unique)
@@ -54,7 +53,7 @@ module node {
     try {
       resolver.setServers(unique)
     } catch {
-      return undefined
+      return listed ?? ""
     }
     const lookup = explicitLookup(resolver)
     dns.lookup = lookup
@@ -64,6 +63,7 @@ module node {
         else resolve((options?.all ? address : { address, family }) as LookupAddress[] | LookupAddress)
       }) as Answer)
     })) as typeof dns.promises.lookup
+    configured = true
     return undefined
   }
 }
