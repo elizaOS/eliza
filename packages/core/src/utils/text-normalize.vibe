@@ -113,6 +113,18 @@ module walk {
           ? [Date.prototype.toString.call(value)]
           : [Date.prototype.toISOString.call(value)]
       }
+      const regExpText = getRegExpText(value)
+      if (regExpText !== undefined) {
+        return [regExpText]
+      }
+      const urlText = getUrlText(value)
+      if (urlText !== undefined) {
+        return urlText ? [urlText] : []
+      }
+      const searchParamsText = getUrlSearchParamsText(value)
+      if (searchParamsText !== undefined) {
+        return searchParamsText ? [searchParamsText] : []
+      }
       if (ctx.ancestors.has(value)) {
         return []
       }
@@ -120,9 +132,8 @@ module walk {
       try {
         const fragments: string[] = value instanceof Error ? [formatErrorFragment(value)] : []
         const record = value as Record<string, unknown>
-        for (const key in record) {
+        for (const key of Object.keys(record)) {
           reserveEdge(ctx)
-          if (!Object.hasOwn(record, key)) continue
           const innerText = flattenTextValuesWithAncestors(
             record[key],
             depth + 1,
@@ -140,9 +151,46 @@ module walk {
   }
 
   function formatErrorFragment(error: Error): string {
-    const name = error.name || "Error"
+    const rawName = typeof error.name === "string" ? error.name.trim() : ""
+    const name = rawName || "Error"
     const message = typeof error.message === "string" ? error.message.trim() : ""
     return message ? `${name}: ${message}` : name
+  }
+
+  function getRegExpText(value: object): string | undefined {
+    try {
+      if (
+        !(value instanceof RegExp)
+        && Object.prototype.toString.call(value) !== "[object RegExp]"
+      ) {
+        return undefined
+      }
+      return RegExp.prototype.toString.call(value)
+    } catch {
+      return undefined
+    }
+  }
+
+  function getUrlText(value: object): string | undefined {
+    try {
+      if (!(value instanceof URL)) {
+        return undefined
+      }
+      return value.href.trim()
+    } catch {
+      return undefined
+    }
+  }
+
+  function getUrlSearchParamsText(value: object): string | undefined {
+    try {
+      if (!(value instanceof URLSearchParams)) {
+        return undefined
+      }
+      return value.toString().trim()
+    } catch {
+      return undefined
+    }
   }
 
   function getDateTimestamp(value: object): number | undefined {

@@ -1,0 +1,46 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { MAX_TEXT_NORMALIZE_EDGES, toMultilineTextOrThrow } from "../src/utils/text-normalize.vibe"
+
+describe("toMultilineTextOrThrow built-in objects, cross-realm errors, and own-property edge budget", () => {
+  it("preserves RegExp, URL, and URLSearchParams instead of dropping them as empty", () => {
+    assert.strictEqual(toMultilineTextOrThrow(/abc+/gi), "/abc+/gi")
+    assert.strictEqual(
+      toMultilineTextOrThrow(new URL("https://example.com/a?x=1")),
+      "https://example.com/a?x=1",
+    )
+    assert.strictEqual(
+      toMultilineTextOrThrow(new URLSearchParams({ a: "1", b: "two" })),
+      "a=1&b=two",
+    )
+    assert.strictEqual(toMultilineTextOrThrow(new URLSearchParams()), "")
+    assert.strictEqual(
+      toMultilineTextOrThrow({ pattern: /^ok$/i, link: new URL("https://example.com/") }),
+      "pattern: /^ok$/i\nlink: https://example.com/",
+    )
+  })
+
+  it("formats errors with blank or non-string names safely", () => {
+    const blankNameError = new Error("something broke")
+    blankNameError.name = "   "
+    assert.strictEqual(toMultilineTextOrThrow(blankNameError), "Error: something broke")
+
+    const taggedError = Object.assign(Object.create(null) as Record<string, unknown>, {
+      [Symbol.toStringTag]: "Error",
+      name: "CustomError",
+      message: "bad input",
+    })
+    assert.strictEqual(toMultilineTextOrThrow(taggedError), "name: CustomError\nmessage: bad input")
+  })
+
+  it("does not charge inherited prototype keys against the own-property edge budget", () => {
+    const proto: Record<string, number> = {}
+    for (let i = 0; i < MAX_TEXT_NORMALIZE_EDGES + 50; i += 1) {
+      proto[`inherited_${i}`] = i
+    }
+    const obj = Object.assign(Object.create(proto) as Record<string, unknown>, {
+      label: "hello",
+    })
+    assert.strictEqual(toMultilineTextOrThrow(obj), "label: hello")
+  })
+})
