@@ -12,10 +12,14 @@ describe("makeDeviceDirectory trailing-dot name", () => {
       },
     }
     const made = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "Notes." }, device as never)
+    const dotSpace = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "Notes. " }, device as never)
+    const spaceDot = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "My Notes ." }, device as never)
     const refused = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "..." }, device as never)
     try Effect.try(() => {
-      assert.deepStrictEqual(sent, ["Notes"])
+      assert.deepStrictEqual(sent, ["Notes", "Notes", "My Notes"])
       assert.strictEqual(made.path, "/Documents/Notes")
+      assert.strictEqual(dotSpace.path, "/Documents/Notes")
+      assert.strictEqual(spaceDot.path, "/Documents/My Notes")
       assert.strictEqual(refused.path, undefined)
     })
   })
