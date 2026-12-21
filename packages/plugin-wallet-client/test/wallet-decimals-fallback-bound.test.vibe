@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { atomicOf, boundedWalletDecimals, shownUnits } from "../src/units.vibe"
+
+it("NaN wallet decimals fall back instead of mis-scaling", () => {
+  assert.strictEqual(boundedWalletDecimals(Number.NaN), undefined)
+  assert.strictEqual(boundedWalletDecimals(Number.POSITIVE_INFINITY), undefined)
+  assert.strictEqual(boundedWalletDecimals(6), 6)
+  assert.strictEqual(atomicOf("1.5", Number.NaN), undefined)
+  assert.strictEqual(atomicOf("1.5", 6), "1500000")
+  assert.strictEqual(shownUnits("15", Number.NaN), "15")
+  assert.strictEqual(shownUnits("1500000", 6), "1.5")
+})

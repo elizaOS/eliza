@@ -1,14 +1,20 @@
 // spec/wallet/index.md, "A chain amount compares exactly at every digit"
 export function shownUnits(atomicUnits: string, decimals: number): string {
-  const digits = atomicUnits.padStart(decimals + 1, "0")
-  const whole = digits.slice(0, digits.length - decimals)
-  const fraction = digits.slice(digits.length - decimals).replace(/0+$/, "")
+  const bounded = boundedWalletDecimals(decimals) ?? 0
+  const digits = atomicUnits.padStart(bounded + 1, "0")
+  const whole = digits.slice(0, digits.length - bounded)
+  const fraction = digits.slice(digits.length - bounded).replace(/0+$/, "")
   return fraction === "" ? whole : `${whole}.${fraction}`
 }
 
 export function atomicOf(amount: string, decimals: number): string | undefined {
   const written = /^([0-9]+)(?:\.([0-9]+))?$/.exec(amount)
   const fraction = (written?.[2] ?? "").replace(/0+$/, "")
-  if (written === null || fraction.length > decimals) return undefined
-  return `${written[1] ?? ""}${fraction.padEnd(decimals, "0")}`.replace(/^0+(?=[0-9])/, "")
+  const bounded = boundedWalletDecimals(decimals)
+  if (written === null || bounded === undefined || fraction.length > bounded) return undefined
+  return `${written[1] ?? ""}${fraction.padEnd(bounded, "0")}`.replace(/^0+(?=[0-9])/, "")
+}
+
+export function boundedWalletDecimals(decimals: number): number | undefined {
+  return Number.isFinite(decimals) ? decimals : undefined
 }
