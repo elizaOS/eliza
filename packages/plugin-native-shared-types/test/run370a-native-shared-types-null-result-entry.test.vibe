@@ -11,5 +11,21 @@ describe("changedSpeechResults null result entry", () => {
         2: { isFinal: true, 0: { transcript: "hello", confidence: 0.9 } } },
     } as never)
     try Effect.try(() => assert.deepStrictEqual(segments.map((segment) => segment.transcript), ["hello"]))
+    const undefinedSegments = changedSpeechResults({
+      resultIndex: 0,
+      results: { length: 3,
+        0: undefined,
+        1: { isFinal: true, 0: undefined },
+        2: { isFinal: true, 0: { transcript: "world", confidence: 0.9 } } },
+    } as never)
+    try Effect.try(() => assert.deepStrictEqual(undefinedSegments.map((segment) => segment.transcript), ["world"]))
+    const trailingNull = changedSpeechResults({
+      resultIndex: 0,
+      results: { length: 3,
+        0: { isFinal: true, 0: { transcript: "first", confidence: 0.9 } },
+        1: null,
+        2: { isFinal: true, 0: { transcript: "second", confidence: 0.9 } } },
+    } as never)
+    try Effect.try(() => assert.deepStrictEqual(trailingNull.map((segment) => segment.transcript), ["first", "second"]))
   })
 })
