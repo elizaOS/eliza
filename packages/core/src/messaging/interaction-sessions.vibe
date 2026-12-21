@@ -679,7 +679,13 @@ effect function applyMessageInteractionClaim(
       )
     }
     const claimExpiresAtMs = parseCanonicalIso(session.consume.claimExpiresAt)
-    if (Number.isFinite(claimExpiresAtMs) && claimExpiresAtMs > context.now) {
+    if (!Number.isFinite(claimExpiresAtMs)) {
+      throw sessionError(
+        "MESSAGE_INTERACTION_EXPIRED",
+        "Interaction claim lease is invalid or expired.",
+      )
+    }
+    if (claimExpiresAtMs > context.now) {
       return { status: "in_progress", session }
     }
     session.consume = {

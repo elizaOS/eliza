@@ -125,18 +125,38 @@ describe("interaction-sessions hardening", () => {
     )
     expect(String(claimErr.cause)).toContain("expired")
 
-    const badLeaseSession = makeSession({
-      consume: {
-        state: "claimed",
-        claimId: "claim-1",
+    const acquired = try Effect.try(() =>
+      applyMessageInteractionClaimOrThrow(makeSession(), {
+        ...badExpirySession.bindings,
+        reference: badExpirySession.reference,
         replayKey: "rk-1",
-        responseDigest: "digest",
         response: { value: "yes" },
-        claimedAt: "2026-12-21T00:05:00.000Z",
-        claimExpiresAt: "corrupted-date",
-        attempt: 1,
-      },
-    })
+        claimId: "claim-1",
+        now,
+        claimTtlMs: 30_000,
+      })
+    )
+    const badLeaseSession: MessageInteractionSession = {
+      ...acquired.session,
+      consume: acquired.session.consume.state === "claimed"
+        ? { ...acquired.session.consume, claimExpiresAt: "corrupted-date" }
+        : acquired.session.consume,
+    }
+    const claimLeaseErr = try Effect.flip(
+      Effect.try(() =>
+        applyMessageInteractionClaimOrThrow(badLeaseSession, {
+          ...badLeaseSession.bindings,
+          reference: badLeaseSession.reference,
+          replayKey: "rk-1",
+          response: { value: "yes" },
+          claimId: "claim-2",
+          now: now + 60_000,
+          claimTtlMs: 30_000,
+        })
+      ),
+    )
+    expect(String(claimLeaseErr.cause)).toContain("expired")
+
     const commitErr = try Effect.flip(
       Effect.try(() =>
         applyMessageInteractionCommitOrThrow(badLeaseSession, {
