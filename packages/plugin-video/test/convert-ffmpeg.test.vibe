@@ -1,0 +1,89 @@
+// spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
+import { assert, describe, it } from "@effect/vitest"
+import { VideoService } from "../src/index.vibe"
+
+module node {
+  import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+  import { tmpdir } from "node:os"
+  import { delimiter, join } from "node:path"
+
+  export interface FfmpegEnv {
+    readonly cacheDir: string
+    readonly root: string
+    readonly clip: string
+    readonly calls: () => Promise<readonly (readonly string[])[]>
+  }
+
+  export async function withChattyFfmpeg(runTest: (env: FfmpegEnv) => Promise<void>): Promise<void> {
+    const dir = await mkdtemp(join(tmpdir(), "eliza-video-ffmpeg-"))
+    const root = join(dir, "root")
+    const cacheDir = join(dir, "cache")
+    const clip = join(root, "sample.mp4")
+    const argvFile = join(dir, "ffmpeg-argv.jsonl")
+    const { PATH: previousPath } = process.env
+    const fakeFfmpeg = [
+      "#!/usr/bin/env node",
+      'const fs = require("node:fs");',
+      `const argvPath = ${JSON.stringify(argvFile)};`,
+      'fs.appendFileSync(argvPath, JSON.stringify(process.argv.slice(2)) + "\\n");',
+      'if (!process.argv.includes("-loglevel")) {',
+      '  const noise = Buffer.from("frame warning\\n".repeat(150000));',
+      "  let offset = 0;",
+      "  while (offset < noise.length) {",
+      "    try { offset += fs.writeSync(2, noise, offset); }",
+      '    catch (error) { if (error.code !== "EAGAIN") throw error; }',
+      "  }",
+      "}",
+      "const out = process.argv[process.argv.length - 1];",
+      'const inputIndex = process.argv.indexOf("-i");',
+      'const src = inputIndex >= 0 ? fs.readFileSync(process.argv[inputIndex + 1]) : Buffer.from("raw");',
+      'fs.writeFileSync(out, Buffer.concat([Buffer.from("converted:"), src]));',
+    ].join("\n")
+    try {
+      await mkdir(root, { recursive: true })
+      await writeFile(clip, Buffer.from("fake-mp4-payload-bytes"))
+      await writeFile(join(dir, "ffmpeg"), fakeFfmpeg, { mode: 0o700 })
+      process.env.PATH = `${dir}${delimiter}${previousPath ?? ""}`
+      await runTest({
+        cacheDir,
+        root,
+        clip,
+        calls: async () => {
+          const text = await readFile(argvFile, "utf8")
+          return text.trim().split("\n").map((line) => JSON.parse(line) as string[])
+        },
+      })
+    } finally {
+      if (previousPath === undefined) delete process.env.PATH
+      else process.env.PATH = previousPath
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+}
+import { withChattyFfmpeg } from node
+
+describe("Transcribe a video and reuse only completed work (spec/video/index.md, \"Story: Transcribe a video and reuse only completed work\")", () => {
+  it("converts only the streams the target names and keeps ffmpeg diagnostics from failing the conversion", async () => {
+    await withChattyFfmpeg(async (env) => {
+      const service = new VideoService(undefined, { cacheDir: env.cacheDir, allowedLocalRoot: env.root })
+      try {
+        const mp4 = await service.convertMedia(env.clip, "mp4")
+        assert.strictEqual(new TextDecoder().decode(mp4), "converted:fake-mp4-payload-bytes")
+        const wav = await service.convertMedia(env.clip, "wav")
+        assert.strictEqual(new TextDecoder().decode(wav), "converted:fake-mp4-payload-bytes")
+        const calls = await env.calls()
+        assert.strictEqual(calls.length, 2)
+        for (const argv of calls) {
+          assert.ok(argv.includes("-nostats"), argv.join(" "))
+          assert.strictEqual(argv[argv.indexOf("-loglevel") + 1], "error", argv.join(" "))
+          assert.ok(argv.includes("-sn"), argv.join(" "))
+          assert.ok(argv.includes("-dn"), argv.join(" "))
+        }
+        assert.strictEqual(calls[0]![calls[0]!.indexOf("-movflags") + 1], "+faststart")
+        assert.ok(calls[1]!.includes("-vn"))
+      } finally {
+        await service.stop()
+      }
+    })
+  })
+})
