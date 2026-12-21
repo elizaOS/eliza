@@ -67,7 +67,11 @@ export function writeSeen(found: ReadonlyArray<ReadBackEvent> | undefined, row: 
   return readbackSeen(kind, readback)
 }
 
+const MAX_DATE_MS = 8_640_000_000_000_000
+
 export function boundedEventFormTimes(begin: number | undefined, end: number | undefined): { readonly begin: number; readonly end: number } {
-  const start = typeof begin === "number" && Number.isFinite(begin) ? begin : 0
-  return { begin: start, end: typeof end === "number" && Number.isFinite(end) ? end : start + 3_600_000 }
+  const representable = (value: number | undefined): value is number =>
+    typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= MAX_DATE_MS
+  const start = representable(begin) ? begin : 0
+  return { begin: start, end: representable(end) ? end : Math.min(start + 3_600_000, MAX_DATE_MS) }
 }
