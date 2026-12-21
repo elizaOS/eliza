@@ -801,10 +801,12 @@ function runShell(session: Session, command: string, cwd: string, env: NodeJS.Pr
 
 // ------------------------------------------------------------- memory
 
-function readNumber(file: string): number | null {
+export function readNumber(file: string): number | null {
   try {
     const value = fs.readFileSync(file, "utf8").trim();
-    return value === "max" ? null : Number(value);
+    if (value === "max" || !/^\d+$/.test(value)) return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
   } catch { return null; }
 }
 
