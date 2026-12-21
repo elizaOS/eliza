@@ -114,8 +114,9 @@ export const resolveActionRolePolicyRoleOrThrow = thrown(resolveActionRolePolicy
 function declaredMinimumRole(
   action: PolicyAddressableAction,
 ): RoleGateRole | undefined {
-  const contextRole = action.contextGate?.roleGate?.minRole ? parseActionRolePolicyRole(action.contextGate.roleGate.minRole) : undefined
-  const topLevelRole = action.roleGate?.minRole ? parseActionRolePolicyRole(action.roleGate.minRole) : undefined
+  const declared = (value: unknown): RoleGateRole | undefined => value ? parseActionRolePolicyRole(value) ?? "OWNER" : undefined
+  const contextRole = declared(action.contextGate?.roleGate?.minRole)
+  const topLevelRole = declared(action.roleGate?.minRole)
   if (!contextRole) return topLevelRole
   if (!topLevelRole) return contextRole
   return roleRank(topLevelRole) > roleRank(contextRole)
