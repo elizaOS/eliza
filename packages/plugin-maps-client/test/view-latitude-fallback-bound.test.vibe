@@ -3,7 +3,8 @@ import { boundedViewLatitude } from "../src/screen/geometry.vibe"
 
 it("NaN view latitude falls back to zero", () => {
   assert.strictEqual(boundedViewLatitude(Number.NaN), 0)
-  assert.strictEqual(boundedViewLatitude(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedViewLatitude(Number.POSITIVE_INFINITY), 90)
+  assert.strictEqual(boundedViewLatitude(Number.NEGATIVE_INFINITY), -90)
   assert.strictEqual(boundedViewLatitude(undefined), 0)
   assert.strictEqual(boundedViewLatitude(45), 45)
 })

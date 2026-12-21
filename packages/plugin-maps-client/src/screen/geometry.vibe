@@ -131,5 +131,9 @@ export function viewWithin(rawView: MapView, area: MapView): boolean {
 }
 
 export function boundedViewLatitude(value: number | undefined): number {
+  // NaN/absent falls back to 0; infinities keep saturating through the
+  // clamp as before (Infinity -> 90, -Infinity -> -90).
+  if (value === Number.POSITIVE_INFINITY) return 90
+  if (value === Number.NEGATIVE_INFINITY) return -90
   return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
