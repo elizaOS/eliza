@@ -319,7 +319,7 @@ module node {
       }
     }
     options.signal?.throwIfAborted()
-    if (!result) {
+    if (!result || result.text.trim() === "") {
       return {
         success: true,
         text: "No results.",
