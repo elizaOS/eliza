@@ -144,8 +144,21 @@ function readTag(tag: string): LanguageValue | undefined {
 
   let script: string | undefined
   let region: string | undefined
-  for (const subtag of subtags.slice(1)) {
-    if (/^[a-z]{4}$/iu.test(subtag) && script === undefined) {
+  let extlang: string | undefined
+  const rest = subtags.slice(1)
+  for (let index = 0; index < rest.length; index += 1) {
+    const subtag = rest[index] ?? ""
+    if (/^[a-z0-9]$/iu.test(subtag)) {
+      break
+    } else if (
+      /^[a-z]{3}$/iu.test(subtag)
+      && index < 3
+      && script === undefined
+      && region === undefined
+      && rest.slice(0, index).every((prior) => /^[a-z]{3}$/iu.test(prior))
+    ) {
+      extlang ??= subtag.toLowerCase()
+    } else if (/^[a-z]{4}$/iu.test(subtag) && script === undefined) {
       script = subtag[0].toUpperCase() + subtag.slice(1).toLowerCase()
     } else if (/^(?:[a-z]{2}|\d{3})$/iu.test(subtag) && region === undefined) {
       region = subtag.toUpperCase()
@@ -160,8 +173,10 @@ function readTag(tag: string): LanguageValue | undefined {
 
   const traditionalChinese = primary === "zh"
     && (script === "Hant"
-      || (script === undefined && region !== undefined && TRADITIONAL_REGIONS.has(region))
-      || first === "yue")
+      || (script === undefined
+        && ((region !== undefined && TRADITIONAL_REGIONS.has(region))
+          || first === "yue"
+          || extlang === "yue")))
   const simplifiedChinese = primary === "zh" && !traditionalChinese
     && (script === "Hans"
       || script === undefined)
@@ -182,6 +197,15 @@ function readOne(value: string): LanguageValue | undefined {
   return readTag(folded)
 }
 
+export function isNoLanguageValue(input: unknown): boolean {
+  if (typeof input !== "string") return false
+  const folded = fold(input).toLowerCase()
+  if (!folded) return true
+  if (NO_LANGUAGE.has(folded)) return true
+  const first = folded.split(/[-_\s/.@;]+/u).filter(Boolean)[0]
+  return first !== undefined && NO_LANGUAGE.has(first)
+}
+
 /**
  * Read a language value however it is spelled: a BCP 47 tag in any
  * case with hyphen, underscore, space or slash separators, a POSIX
@@ -196,12 +220,23 @@ export function parseLanguageValue(input: unknown): LanguageValue | undefined {
   if (!folded) return undefined
   if (!folded.includes(",")) return readOne(folded)
 
+  const ranked = folded
+    .split(",")
+    .map((entry, index) => {
+      const [tag, ...params] = entry.split(";")
+      let quality = 1
+      for (const param of params) {
+        const match = /^\s*q\s*=\s*(\d+(?:\.\d+)?)\s*$/u.exec(param)
+        if (match) quality = Math.min(1, Number(match[1]))
+      }
+      return { tag: tag ?? "", quality, index }
+    })
+    .sort((a, b) => b.quality - a.quality || a.index - b.index)
+
   let firstRead: LanguageValue | undefined
-  for (const entry of folded.split(",")) {
-    const [tag, ...params] = entry.split(";")
-    const refused = params.some((param) => /^\s*q\s*=\s*0(?:\.0+)?\s*$/u.test(param))
-    if (refused) continue
-    const reading = readOne(tag ?? "")
+  for (const { tag, quality } of ranked) {
+    if (quality === 0) continue
+    const reading = readOne(tag)
     if (!reading) continue
     if (reading.supported !== undefined) return reading
     firstRead ??= reading
