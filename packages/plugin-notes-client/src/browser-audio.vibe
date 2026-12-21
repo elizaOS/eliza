@@ -155,7 +155,7 @@ module indexed {
         : new Blob([row.bytes], { type: row.mimeType || "application/octet-stream" })
       if (blob === undefined || (blob.size === 0 && !row.expired))
         throw refused("needsRecovery")
-      if (row.recordingSave && row.recordingSave.phase !== "committed" && (row.noteId !== row.audioId || row.deletedAt))
+      if (row.recordingSave && row.recordingSave.phase !== "committed" && (row.noteId !== row.audioId || row.deletedAt !== undefined))
         throw refused("needsRecovery")
       return {
         ...row,
@@ -281,7 +281,7 @@ module indexed {
         transcriptFits(transcript);
         return withRow(audioId, "readwrite", (row, store) => {
           const { row: saved, save } = ownSave(row, ownerDigest);
-          if (saved.deletedAt) throw refused("unavailable");
+          if (saved.deletedAt !== undefined) throw refused("unavailable");
           switch (commitAnswer(pendingOf(save.phase), true, true, saved.noteId === noteId)) {
             case "CommitAlreadyApplied":
               return notesAudioMetadata(saved);
@@ -328,7 +328,7 @@ module indexed {
       },
       audioRecord(audioId, connection) {
         return withRow(audioId, "readonly", (row) => {
-          if (row === undefined || row.expired || row.deletedAt) throw refused("unavailable")
+          if (row === undefined || row.expired || row.deletedAt !== undefined) throw refused("unavailable")
           if (row.recordingSave === undefined) return row
           if (!recordingOwner(row.recordingSave.ownerDigest, connection)) throw refused("anotherConnection")
           if (row.recordingSave.phase !== "committed") throw refused("unavailable")
