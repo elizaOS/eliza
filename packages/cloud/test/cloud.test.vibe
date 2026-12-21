@@ -45,6 +45,7 @@ import {
   renewedCredential,
   reviewFromResponse,
   routesByName,
+  RoutesRequest,
   segmenter,
   subscriptionView,
   unlistedRoutes,
@@ -558,6 +559,19 @@ it.effect('Google mail, calendar and maps client calls encode routes, idempotenc
   const routes = try Effect.promise(() => client.mapsRoutes({ from: { latitude: 37.77, longitude: -122.41 }, to: { latitude: 37.78, longitude: -122.42 }, mode: "drive" }))
   const viewport = try Effect.promise(() => client.mapsViewport({ zoom: 12, south: 37.7, west: -122.5, north: 37.8, east: -122.3 }))
   const tile = try Effect.promise(() => client.mapsTile({ z: 12, x: 655, y: 1583 }))
+
+  const departAt = (value: string) => Schema.decodeUnknownOption(RoutesRequest)({
+    from: { latitude: 37.77, longitude: -122.41 }, to: { latitude: 37.78, longitude: -122.42 }, mode: "drive", departAt: value,
+  })._tag
+  assert.deepStrictEqual([
+    departAt("2026-02-30T10:00Z"),
+    departAt("2026-04-31T10:00Z"),
+    departAt("2026-01-01T24:00Z"),
+    departAt("2026-01-01T10:00+14:01"),
+    departAt("2024-02-29T10:00Z"),
+    departAt("2026-01-01T10:00+14:00"),
+    departAt("2026-01-01T10:00-12:00"),
+  ], ["None", "None", "None", "None", "Some", "Some", "Some"])
 
   const meteredKeys = recorded
     .filter((req) => req.path.startsWith("/api/v1/maps/") && req.path !== "/api/v1/maps/capabilities" && req.path !== "/api/v1/maps/tiles/viewport")
