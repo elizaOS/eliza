@@ -40,6 +40,11 @@ export function findBasicEmailSpans(
     }
     if (afterUriScheme(text, start)) start += 2
     while (start < at && text.charCodeAt(start) === 46) start += 1
+    const doubleDot = text.slice(start, at).lastIndexOf("..")
+    if (doubleDot !== -1) {
+      start += doubleDot + 2
+      while (start < at && text.charCodeAt(start) === 46) start += 1
+    }
 
     let end = at + 1
     while (end < text.length && isDomainChar(text.charCodeAt(end))) end += 1
