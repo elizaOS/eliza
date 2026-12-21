@@ -1,5 +1,6 @@
 // spec/nativeMessages/index.md, "Story: Read my inbox and see the evidence for the message I reviewed"; spec/nativeMessages/index.md, "Sending requires a current review and its provider-specific authority"
 import { assert, it } from "@effect/vitest"
+import { operationIdOf, type TelephonyStatus } from "@elizaos/os-bridges"
 import {
   MESSAGE_PERMISSION_GRANTED_WORDS,
   MMS_APPLIED_WORDS,
@@ -9,8 +10,17 @@ import {
   SEND_PART_REJECTED_WORDS,
   SMS_NOT_DISPATCHED_WORDS,
   SMS_PROVIDER_ACCEPTED_WORDS,
+  classifyNativeSendParts,
   messageAuthorityFromStatus,
+  mmsPartsSummary,
   readMessageWord,
+  smsPartsSummary,
+  type MmsSendResult,
+  type MmsSendStatus,
+  type SendPartState,
+  type SmsSendPart,
+  type SmsSendResult,
+  type SmsSendStatus,
 } from "../src/index.vibe"
 
 it("Exact send, part and permission literals only, respellings read as unknown (spec/nativeMessages/index.md, \\"Sending requires a current review and its provider-specific authority\\")", () => {
@@ -55,15 +65,87 @@ it("Exact send, part and permission literals only, respellings read as unknown (
   assert.isUndefined(readMessageWord(null, SEND_PART_APPLIED_WORDS))
   assert.isUndefined(readMessageWord(1, MESSAGE_PERMISSION_GRANTED_WORDS))
   assert.isUndefined(readMessageWord(true, MMS_REJECTED_WORDS))
-  const status = (sms: string, sendSms: string, phoneState: string) => ({
+  // Typed against the real bridge TelephonyStatus (no cast): only the exact
+  // "granted" state grants authority; "denied"/"prompt" states grant neither.
+  // Respelled permissions cannot be constructed as a TelephonyStatus at all —
+  // the bridge parser admits only the canonical permission states — and the
+  // reader controls above pin respellings reading as unknown.
+  const status = (sms: TelephonyStatus["permissions"]["sms"], sendSms: TelephonyStatus["permissions"]["sendSms"], phoneState: TelephonyStatus["permissions"]["phoneState"]): TelephonyStatus => ({
+    version: 2,
+    voiceCapable: true,
     smsCapable: true,
-    permissions: { sms, sendSms, phoneState },
-    roles: { sms: { held: true } },
-  }) as never
+    permissions: { contacts: "granted", phoneState, sms, sendSms, callLog: "granted" },
+    sendMode: sendSms === "granted" && phoneState === "granted" ? "direct" : "handoff",
+    mmsSend: sendSms === "granted" && phoneState === "granted",
+    roles: {
+      dialer: { available: true, held: false, eligible: true },
+      sms: { available: true, held: true, eligible: true },
+    },
+    defaultDialer: "com.android.dialer",
+    defaultSms: "ai.eliza.app",
+    subscriptions: [{ id: 1, slot: 0, displayName: "SIM 1", carrierName: "Carrier", defaultSms: true, defaultVoice: true }],
+    defaultSmsSubscriptionId: 1,
+  })
   assert.deepStrictEqual(messageAuthorityFromStatus(status("granted", "granted", "granted"), true), {
     canRead: true, canSend: true, ownsSmsRole: true, confirmedExactContent: true,
   })
-  assert.deepStrictEqual(messageAuthorityFromStatus(status("GRANTED", " granted ", "denied"), true), {
+  assert.deepStrictEqual(messageAuthorityFromStatus(status("denied", "prompt", "granted"), true), {
     canRead: false, canSend: false, ownsSmsRole: true, confirmedExactContent: true,
   })
+  assert.deepStrictEqual(messageAuthorityFromStatus(status("granted", "granted", "prompt-with-rationale"), true), {
+    canRead: true, canSend: false, ownsSmsRole: true, confirmedExactContent: true,
+  })
 })
+
+it("SMS and MMS part summaries pin every status word to its own family (spec/nativeMessages/index.md, \"Story: Read my inbox and see the evidence for the message I reviewed\")", () => {
+  const part = (sent: SendPartState, index: number): SmsSendPart => ({ index, recipientIndex: 0, partIndex: index, sent, delivery: "unknown" })
+  const sms = (status: SmsSendStatus, sent: readonly SendPartState[]): SmsSendResult => ({
+    kind: "sms-send",
+    operationId: operationIdOf("op-send-words-sms")!,
+    subscriptionId: 1,
+    bindingHash: "binding",
+    status,
+    parts: sent.map(part),
+    createdAt: 1700000000000,
+  })
+  const mms = (status: MmsSendStatus): MmsSendResult => ({
+    kind: "mms-send",
+    operationId: operationIdOf("op-send-words-mms")!,
+    subscriptionId: 1,
+    bindingHash: "binding",
+    status,
+    createdAt: 1700000000000,
+  })
+  // Provider-accepted SMS words: submitted/sent/delivered. Part words are
+  // success (applied) and failed (rejected); unknown counts as neither.
+  assert.deepStrictEqual(smsPartsSummary(sms("sent", ["success", "success"])), { expectedParts: 2, appliedParts: 2, rejectedParts: 0, providerAccepted: true })
+  assert.deepStrictEqual(smsPartsSummary(sms("delivered", ["success", "failed"])), { expectedParts: 2, appliedParts: 1, rejectedParts: 1, providerAccepted: true })
+  assert.deepStrictEqual(smsPartsSummary(sms("submitted", ["unknown", "unknown"])), { expectedParts: 2, appliedParts: 0, rejectedParts: 0, providerAccepted: true })
+  assert.deepStrictEqual(smsPartsSummary(sms("sent", [])), { expectedParts: 0, appliedParts: 0, rejectedParts: 0, providerAccepted: true })
+  // "failed"/"unknown" SMS statuses are neither not-dispatched nor accepted:
+  // rejected comes from the parts alone (wiring MMS rejected words in here
+  // would wrongly reject every part).
+  assert.deepStrictEqual(smsPartsSummary(sms("failed", ["failed", "unknown"])), { expectedParts: 2, appliedParts: 0, rejectedParts: 1, providerAccepted: false })
+  assert.deepStrictEqual(smsPartsSummary(sms("unknown", ["success", "failed"])), { expectedParts: 2, appliedParts: 1, rejectedParts: 1, providerAccepted: false })
+  // Not-dispatched SMS words: cancelled/denied reject every expected part,
+  // with at least one expected part even when the bridge reports none.
+  assert.deepStrictEqual(smsPartsSummary(sms("cancelled", [])), { expectedParts: 1, appliedParts: 0, rejectedParts: 1, providerAccepted: false })
+  assert.deepStrictEqual(smsPartsSummary(sms("denied", ["unknown", "unknown"])), { expectedParts: 2, appliedParts: 0, rejectedParts: 2, providerAccepted: false })
+  // MMS: only "sent" is applied, submitted/sent are provider-accepted
+  // (submitted alone applies nothing), failed/denied/cancelled reject the
+  // single part, unknown is neither applied, rejected, nor accepted.
+  assert.deepStrictEqual(mmsPartsSummary(mms("sent")), { expectedParts: 1, appliedParts: 1, rejectedParts: 0, providerAccepted: true })
+  assert.deepStrictEqual(mmsPartsSummary(mms("submitted")), { expectedParts: 1, appliedParts: 0, rejectedParts: 0, providerAccepted: true })
+  assert.deepStrictEqual(mmsPartsSummary(mms("failed")), { expectedParts: 1, appliedParts: 0, rejectedParts: 1, providerAccepted: false })
+  assert.deepStrictEqual(mmsPartsSummary(mms("denied")), { expectedParts: 1, appliedParts: 0, rejectedParts: 1, providerAccepted: false })
+  assert.deepStrictEqual(mmsPartsSummary(mms("cancelled")), { expectedParts: 1, appliedParts: 0, rejectedParts: 1, providerAccepted: false })
+  assert.deepStrictEqual(mmsPartsSummary(mms("unknown")), { expectedParts: 1, appliedParts: 0, rejectedParts: 0, providerAccepted: false })
+  // The summaries feed the send-status classification the spec requires to
+  // reflect all provider parts, with uncertain results staying visible.
+  assert.strictEqual(classifyNativeSendParts(smsPartsSummary(sms("sent", ["success", "success"]))), "MessageSent")
+  assert.strictEqual(classifyNativeSendParts(smsPartsSummary(sms("delivered", ["success", "failed"]))), "MessagePartiallySent")
+  assert.strictEqual(classifyNativeSendParts(smsPartsSummary(sms("cancelled", []))), "MessageNotSent")
+  assert.strictEqual(classifyNativeSendParts(mmsPartsSummary(mms("submitted"))), "MessageSending")
+  assert.strictEqual(classifyNativeSendParts(mmsPartsSummary(mms("unknown"))), "MessageUnknown")
+})
+
