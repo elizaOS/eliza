@@ -2,12 +2,14 @@
 import { assert, it } from "@effect/vitest"
 import { foreign } from "../src/edge.vibe"
 import { installRuntimePluginLifecycle } from "../src/plugin-lifecycle.vibe"
+import { AgentRuntime } from "../src/runtime.vibe"
 import type { IDatabaseAdapter } from "../src/types/database.vibe"
 import type { Plugin } from "../src/types/plugin.vibe"
 import type { IAgentRuntime } from "../src/types/runtime.vibe"
 import type { Service, ServiceTypeName } from "../src/types/service.vibe"
 
 module node {
+  import { AgentRuntime } from "../src/runtime.vibe"
   import type { IDatabaseAdapter } from "../src/types/database.vibe"
   import type { Plugin } from "../src/types/plugin.vibe"
   import type { IAgentRuntime } from "../src/types/runtime.vibe"
@@ -208,18 +210,51 @@ module node {
     return { LateService: LateServiceClass, calls, plugin }
   }
   /** @throws {never} */
+  export function makeRealProtoEventScenario() {
+    const runtime = new AgentRuntime({ character: { name: "ProtoEventAgent", bio: ["test"] } })
+    const ctorHandler = async () => {}
+    const protoHandler = async () => {}
+    const plugin: Plugin = {
+      name: "real-proto-event-plugin",
+      description: "test",
+      events: {
+        constructor: [ctorHandler as never],
+      } as never,
+      init: async (_cfg, rt) => {
+        rt.registerEvent("__proto__" as never, protoHandler as never)
+      },
+    }
+    return { runtime, plugin, handlerRef: protoHandler as unknown }
+  }
+  /** @throws {never} */
+  export function isEventsProtoIntact(runtime: AgentRuntime): boolean {
+    return Object.getPrototypeOf(runtime.events) === Object.prototype
+  }
+  /** @throws {never} */
+  export function registerRealEvent(runtime: AgentRuntime, event: string, handler: unknown): void {
+    runtime.registerEvent(event as never, handler as never)
+  }
+  /** @throws {never} */
+  export function unregisterRealEvent(runtime: AgentRuntime, event: string, handler: unknown): void {
+    runtime.unregisterEvent(event as never, handler as never)
+  }
+  /** @throws {never} */
   export function removeEventKey(events: Record<string, unknown>, key: string): void {
     Reflect.deleteProperty(events, key)
   }
 }
 
 import {
+  isEventsProtoIntact,
   makeFailingAdapterPlugin,
   makeLateStartServiceFixture,
   makeProtoEventPlugin,
+  makeRealProtoEventScenario,
   makeStopRuntimePlugin,
   makeTestRuntime,
+  registerRealEvent,
   removeEventKey,
+  unregisterRealEvent,
 } from node
 
 it.live("stopOwnedServices continues stopping remaining services when an earlier stopRuntime throws", () => effect {
@@ -253,6 +288,33 @@ it.live("registerEvent and removeOwnedEvents handle prototype-named events like 
   removeEventKey(h.runtime.events, "constructor")
   try foreign(() => h.runtime.unloadPlugin!("proto-event-plugin"))
   assert.strictEqual(h.runtime.plugins.length, 0)
+})
+
+it.live("real AgentRuntime registerEvent, getEvent, unregisterEvent, and unloadPlugin handle constructor and __proto__ events safely", () => effect {
+  const s = makeRealProtoEventScenario()
+  assert.strictEqual(s.runtime.getEvent("constructor"), undefined)
+  assert.strictEqual(s.runtime.getEvent("__proto__"), undefined)
+
+  try foreign(() => s.runtime.registerPlugin(s.plugin))
+  assert.strictEqual(Object.hasOwn(s.runtime.events, "constructor"), true)
+  assert.strictEqual(Object.hasOwn(s.runtime.events, "__proto__"), true)
+  assert.strictEqual(isEventsProtoIntact(s.runtime), true)
+  assert.strictEqual(s.runtime.getEvent("constructor")?.length, 1)
+  assert.strictEqual(s.runtime.getEvent("__proto__")?.length, 1)
+
+  // Unload removes both owned prototype-named handlers cleanly
+  try foreign(() => s.runtime.unloadPlugin("real-proto-event-plugin"))
+  assert.strictEqual(s.runtime.getEvent("constructor"), undefined)
+  assert.strictEqual(s.runtime.getEvent("__proto__"), undefined)
+  assert.strictEqual(Object.hasOwn(s.runtime.events, "constructor"), false)
+  assert.strictEqual(Object.hasOwn(s.runtime.events, "__proto__"), false)
+
+  // Direct registerEvent + unregisterEvent on real runtime
+  registerRealEvent(s.runtime, "__proto__", s.handlerRef)
+  assert.strictEqual(s.runtime.getEvent("__proto__")?.length, 1)
+  unregisterRealEvent(s.runtime, "__proto__", s.handlerRef)
+  assert.strictEqual(s.runtime.getEvent("__proto__"), undefined)
+  assert.strictEqual(isEventsProtoIntact(s.runtime), true)
 })
 
 it.live("restoreAdapterIfNeeded restores adapterBefore even when the rolled-back adapter close() throws", () => effect {

@@ -695,7 +695,12 @@ function removeOwnedEvents(
       (handler) => !ownedSet.has(handler),
     )
     if (remainingHandlers.length > 0) {
-      runtime.events[eventName] = remainingHandlers
+      Object.defineProperty(runtime.events, eventName, {
+        value: remainingHandlers,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
     } else {
       delete runtime.events[eventName]
     }
