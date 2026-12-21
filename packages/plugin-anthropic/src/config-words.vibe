@@ -1,27 +1,30 @@
 // spec/anthropic/index.md, "Transport must support the request and keeps the requested output budget"
 //
-// One exact-literal reader for every word an Anthropic setting or caller
-// option is written with: the effort levels, the auth modes, the prompt
-// cache TTLs and the stream-disable switch. Previously each site folded
-// case on its own (effort in config and again for caller options, auth
-// mode, cache TTL, stream switch), so a respelled word such as "HIGH",
-// "CLI", "OAuth", "1H" or "TRUE" was read as the canonical word and
-// selected that effort, auth path, cache TTL or stream behaviour. Now
-// only the exact literals in the tables below name anything; padding is
-// trimmed as settings already were, but no case, separator, punctuation
-// or fullwidth respelling is folded, and an unknown or prototype name
-// reads as nothing so each caller keeps its existing fallback.
+// One shared reader for every word an Anthropic setting or caller option
+// is written with: the effort levels, the auth modes, the prompt cache
+// TTLs and the stream-disable switch. These are configuration words, so
+// the reader keeps the trim and case canonicalisation each site already
+// had: "HIGH", "CLI", "OAuth", "1H" and "TRUE" still select the same
+// effort, auth path, cache TTL and stream behaviour as their canonical
+// spellings, and an auth mode is never silently downgraded to apikey for
+// its capitalisation. What it does not fold is a separator, punctuation,
+// fullwidth or invisible-character respelling, and an unknown or
+// prototype name reads as nothing so each caller keeps its existing
+// fallback.
 
 export type AnthropicEffortWord = "low" | "medium" | "high" | "xhigh" | "max"
 export type AnthropicAuthModeWord = "cli" | "oauth" | "apikey"
 export type AnthropicCacheTtlWord = "5m" | "1h"
 
-function readExactWord<T extends string>(
+const invisible = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/u
+
+function readConfigWord<T extends string>(
   table: ReadonlyMap<string, T>,
   raw: unknown,
 ): T | undefined {
   if (typeof raw !== "string") return undefined
-  return table.get(raw.trim())
+  if (invisible.test(raw)) return undefined
+  return table.get(raw.trim().toLowerCase())
 }
 
 const EFFORT_WORDS: ReadonlyMap<string, AnthropicEffortWord> = new Map([
@@ -33,7 +36,7 @@ const EFFORT_WORDS: ReadonlyMap<string, AnthropicEffortWord> = new Map([
 ])
 
 export function readAnthropicEffortWord(raw: unknown): AnthropicEffortWord | undefined {
-  return readExactWord(EFFORT_WORDS, raw)
+  return readConfigWord(EFFORT_WORDS, raw)
 }
 
 const AUTH_MODE_WORDS: ReadonlyMap<string, AnthropicAuthModeWord> = new Map([
@@ -44,7 +47,7 @@ const AUTH_MODE_WORDS: ReadonlyMap<string, AnthropicAuthModeWord> = new Map([
 ])
 
 export function readAnthropicAuthModeWord(raw: unknown): AnthropicAuthModeWord | undefined {
-  return readExactWord(AUTH_MODE_WORDS, raw)
+  return readConfigWord(AUTH_MODE_WORDS, raw)
 }
 
 const CACHE_TTL_WORDS: ReadonlyMap<string, AnthropicCacheTtlWord> = new Map([
@@ -53,7 +56,7 @@ const CACHE_TTL_WORDS: ReadonlyMap<string, AnthropicCacheTtlWord> = new Map([
 ])
 
 export function readAnthropicCacheTtlWord(raw: unknown): AnthropicCacheTtlWord | undefined {
-  return readExactWord(CACHE_TTL_WORDS, raw)
+  return readConfigWord(CACHE_TTL_WORDS, raw)
 }
 
 const DISABLE_STREAM_WORDS: ReadonlyMap<string, "disabled"> = new Map([
@@ -62,5 +65,5 @@ const DISABLE_STREAM_WORDS: ReadonlyMap<string, "disabled"> = new Map([
 ])
 
 export function readAnthropicDisableStreamWord(raw: unknown): "disabled" | undefined {
-  return readExactWord(DISABLE_STREAM_WORDS, raw)
+  return readConfigWord(DISABLE_STREAM_WORDS, raw)
 }
