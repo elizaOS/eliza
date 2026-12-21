@@ -1,0 +1,32 @@
+import { describe, expect, it } from "@effect/vitest"
+import { UnionFind } from "../src/utils/union-find.vibe"
+
+describe("UnionFind nullish root lookup", () => {
+  it("preserves connectivity and path compression when null is the canonical root", () => {
+    const uf = new UnionFind<string | null>([null, "a", "b"])
+    uf.union(null, "a")
+    uf.union("a", "b")
+
+    expect(uf.find("a")).toBe(null)
+    expect(uf.find("b")).toBe(null)
+    expect(uf.connected(null, "a")).toBe(true)
+    expect(uf.connected(null, "b")).toBe(true)
+    expect(uf.connected("a", "b")).toBe(true)
+    expect(uf.componentOf("b")).toEqual([null, "a", "b"])
+    expect(uf.groups().get(null)).toEqual([null, "a", "b"])
+  })
+
+  it("preserves connectivity and path compression when undefined is the canonical root", () => {
+    const uf = new UnionFind<string | undefined>([undefined, "x", "y"])
+    uf.union(undefined, "x")
+    uf.union("x", "y")
+
+    expect(uf.find("x")).toBe(undefined)
+    expect(uf.find("y")).toBe(undefined)
+    expect(uf.connected(undefined, "x")).toBe(true)
+    expect(uf.connected(undefined, "y")).toBe(true)
+    expect(uf.connected("x", "y")).toBe(true)
+    expect(uf.componentOf("y")).toEqual([undefined, "x", "y"])
+    expect(uf.groups().get(undefined)).toEqual([undefined, "x", "y"])
+  })
+})
