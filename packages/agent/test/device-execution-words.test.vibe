@@ -1,0 +1,22 @@
+// spec/agent/deviceActions/execution.md, "Dispatch needs an exact reservation and the agent's claim"; spec/agent/deviceActions/execution.md, "An unknown result is resolved only by exact readback"
+import { assert, describe, it } from "@effect/vitest"
+import { deviceExecutionIdentifierPattern, readDeviceExecutionIdentifier } from "../src/client/device-execution-words.vibe"
+
+describe("device execution words", () => {
+  it("reads shipped journal and refusal identifiers exactly, case preserved", () => {
+    for (const value of ["proposal-1", "owner-1", "agent-1", "http://127.0.0.1", "enrollment-1", "digest-1", "op1", "DEVICE_NOT_DISPATCHED", "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a", "café-1"]) {
+      assert.strictEqual(readDeviceExecutionIdentifier(value), value)
+      assert.isTrue(deviceExecutionIdentifierPattern.test(value), value)
+    }
+  })
+
+  it("refuses identifier words that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "proposal\u28001", "DEVICE_NOT_DISPATCHED\ue000", "a\u202eb", "a\u0001b", "", " proposal-1", "proposal-1 ", "owner 1", "op1\u00a0", " ", "\u00a0"]) {
+      assert.strictEqual(readDeviceExecutionIdentifier(value), undefined, JSON.stringify(value))
+      assert.isFalse(deviceExecutionIdentifierPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readDeviceExecutionIdentifier(42), undefined)
+    assert.strictEqual(readDeviceExecutionIdentifier(null), undefined)
+    assert.strictEqual(readDeviceExecutionIdentifier(undefined), undefined)
+  })
+})
