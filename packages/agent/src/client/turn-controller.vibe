@@ -9,7 +9,7 @@ import { fileReceipt, type Proven } from "../../gen/_machine.ts"
 import type { RuntimeRequestHeaders, RuntimeStream } from "./index.vibe"
 import type { Presentation } from "../../gen/agent__tasks.ts"
 // eslint-disable-next-line @typescript-eslint/consistent-type-imports -- the schema declarations below read these schemas as values
-import { ActionResultFrame, CloudFundsCode, PlanAction, ProviderWait } from "./reply-frame.schema.vibe"
+import { ActionResultFrame, CloudFundsCode, PlanAction, ProviderWait, VoiceActionLabel } from "./reply-frame.schema.vibe"
 import { asksForQuietActions } from "../conversation/action-receipt.vibe"
 import type { ShownStep } from "./reply-frame.schema.vibe"
 import { actionIntent, readReplyStream, RefusedRequest, type ReplyOutcome, type ReplyStreamHooks, type StreamedReply } from "./stream-reader.vibe"
@@ -31,6 +31,7 @@ schema BufferedReply {
   readonly planAction?: PlanAction
   readonly retryAfterMs?: ProviderWait
   readonly cutOffEffect?: "applied"
+  readonly action?: VoiceActionLabel
 }
 schema StopAnswer { readonly aborted: boolean; readonly roomId: string; readonly reason: string; readonly outcome: "stopped" | "nothingRunning" | "uncertain" }
 
