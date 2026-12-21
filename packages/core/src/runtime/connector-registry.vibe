@@ -89,11 +89,14 @@ effect function registrationRoute(
   kind: string,
 ) {
   const source = asTrimmedString(registration.source)
-  if (!source) {
-    throw new MissingConnectorSource({ message: `${kind} registration requires a source` })
+  if (!source || source.includes("\u0000")) {
+    throw new MissingConnectorSource({ message: `${kind} registration requires a valid source` })
   }
   const accountId = normalizeConnectorAccountId(registration.accountId)
     ?? normalizeConnectorAccountId(registration.account?.accountId)
+  if (accountId?.includes("\u0000")) {
+    throw new MissingConnectorSource({ message: `${kind} registration accountId must not contain NUL` })
+  }
   return { source, accountId, routeKey: connectorRouteKey(source, accountId) }
 }
 
@@ -104,8 +107,8 @@ export effect function setSendHandler(
   kind: SendHandlerKind,
 ) {
   const normalized = asTrimmedString(source)
-  if (!normalized) {
-    throw new MissingConnectorSource({ message: `${kind} registration requires a source` })
+  if (!normalized || normalized.includes("\u0000")) {
+    throw new MissingConnectorSource({ message: `${kind} registration requires a valid source` })
   }
   const routeKey = connectorRouteKey(normalized)
   if (tables.sendHandlers.has(routeKey)) {
@@ -169,8 +172,9 @@ function unregisterRoutes(
   message: string,
 ): boolean {
   const normalized = asTrimmedString(source)
-  if (!normalized) return false
+  if (!normalized || normalized.includes("\u0000")) return false
   const normalizedAccountId = normalizeConnectorAccountId(accountId)
+  if (normalizedAccountId?.includes("\u0000")) return false
   const exactRoute = normalizedAccountId || options?.exactAccount
     ? connectorRouteKey(normalized, normalizedAccountId)
     : undefined
@@ -226,6 +230,29 @@ export function getPostConnectors(tables: ConnectorTables): PostConnector[] {
     .sort(compareConnectors)
 }
 
+effect function prepareOutboundContent(
+  tables: ConnectorTables,
+  source: string,
+  content: Content,
+  operation: string,
+) {
+  const voicedContent = try ensureAgentVoice(tables.runtime, content, { source })
+  try foreign(() => Promise.resolve())
+  const turn = getTrajectoryContext()
+  return typeof voicedContent.text === "string"
+    ? {
+      ...voicedContent,
+      text: guardOutboundEnvelopeText(
+        tables.runtime,
+        try sanitizeOutboundText(
+          restoreOwnerReplyText(turn?.piiSwapSession, turn?.secretSwapSession, voicedContent.text),
+        ),
+        operation,
+      ),
+    }
+    : voicedContent
+}
+
 export effect function sendMessageToTarget(
   tables: ConnectorTables,
   target: TargetInfo,
@@ -233,8 +260,11 @@ export effect function sendMessageToTarget(
 ) {
   const source = asTrimmedString(target.source)
   const accountId = normalizeConnectorAccountId(target.accountId)
-  const handler = tables.sendHandlers.get(connectorRouteKey(source, accountId))
-    ?? tables.sendHandlers.get(connectorRouteKey(source))
+  const invalidRoute = !source || source.includes("\u0000") || Boolean(accountId?.includes("\u0000"))
+  const handler = invalidRoute
+    ? undefined
+    : (tables.sendHandlers.get(connectorRouteKey(source, accountId))
+      ?? tables.sendHandlers.get(connectorRouteKey(source)))
   if (!handler) {
     tables.runtime.logger.error(
       {
@@ -251,21 +281,7 @@ export effect function sendMessageToTarget(
     })
   }
 
-  const voicedContent = try ensureAgentVoice(tables.runtime, content, { source })
-  try foreign(() => Promise.resolve())
-  const turn = getTrajectoryContext()
-  const outboundContent = typeof voicedContent.text === "string"
-    ? {
-      ...voicedContent,
-      text: guardOutboundEnvelopeText(
-        tables.runtime,
-        try sanitizeOutboundText(
-          restoreOwnerReplyText(turn?.piiSwapSession, turn?.secretSwapSession, voicedContent.text),
-        ),
-        "sendMessageToTarget",
-      ),
-    }
-    : voicedContent
+  const outboundContent = try prepareOutboundContent(tables, source, content, "sendMessageToTarget")
   return try foreign(() => handler(tables.runtime, target, outboundContent))
 }
 
@@ -277,8 +293,11 @@ effect function requireConnectorHook<K extends keyof MessageConnector>(
 ) {
   const source = asTrimmedString(target.source)
   const accountId = normalizeConnectorAccountId(target.accountId)
-  const connector = tables.messageConnectors.get(connectorRouteKey(source, accountId))
-    ?? tables.messageConnectors.get(connectorRouteKey(source))
+  const invalidRoute = !source || source.includes("\u0000") || Boolean(accountId?.includes("\u0000"))
+  const connector = invalidRoute
+    ? undefined
+    : (tables.messageConnectors.get(connectorRouteKey(source, accountId))
+      ?? tables.messageConnectors.get(connectorRouteKey(source)))
   if (!connector) {
     throw new ConnectorNotRegistered({ message: `No message connector registered for ${routeDetail(source, accountId)}` })
   }
@@ -296,8 +315,10 @@ export effect function editMessageOnTarget(
   messageId: string,
   content: Content,
 ) {
-  const handler = (try requireConnectorHook(tables, target, "editHandler", "edit_message")).editHandler
-  return (try foreign<Memory | void>(() => handler(tables.runtime, { target, messageId, content }))) ?? undefined
+  const connector = try requireConnectorHook(tables, target, "editHandler", "edit_message")
+  const handler = connector.editHandler
+  const outboundContent = try prepareOutboundContent(tables, connector.source, content, "editMessageOnTarget")
+  return (try foreign<Memory | void>(() => handler(tables.runtime, { target, messageId, content: outboundContent }))) ?? undefined
 }
 
 export effect function sendTypingOnTarget(tables: ConnectorTables, target: TargetInfo) {
@@ -327,7 +348,9 @@ export effect function postToThreadOnTarget(
   identity: ConnectorPostIdentity | undefined,
 ) {
   const connector = try requireConnectorHook(tables, target, "postToThreadHandler", "post_to_thread")
-  return try foreign(() => connector.postToThreadHandler(tables.runtime, { target, thread, content, identity }))
+  const handler = connector.postToThreadHandler
+  const outboundContent = try prepareOutboundContent(tables, connector.source, content, "postToThreadOnTarget")
+  return try foreign(() => handler(tables.runtime, { target, thread, content: outboundContent, identity }))
 }
 
 export effect function addReactionOnTarget(
