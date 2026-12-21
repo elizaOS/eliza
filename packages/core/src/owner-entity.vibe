@@ -6,8 +6,21 @@ import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { validateUuid } from "./utils/uuid.vibe"
 
-type WorldMetadataShape = {
-  ownership?: { ownerId?: string }
+function isPlainObjectRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false
+  }
+  const proto = Object.getPrototypeOf(value)
+  return proto === null || proto === Object.prototype
+}
+
+function readOwnDataProperty(target: unknown, key: string): unknown {
+  if (!isPlainObjectRecord(target)) return undefined
+  const desc = Object.getOwnPropertyDescriptor(target, key)
+  if (!desc || typeof desc.get === "function" || typeof desc.set === "function") {
+    return undefined
+  }
+  return desc.value
 }
 
 effect function resolveFallbackOwnerEntityId(runtime: Pick<IAgentRuntime, "agentId">) {
@@ -26,17 +39,24 @@ effect function resolveOwnerEntityId(runtime: IAgentRuntime) {
   let worldId: string | undefined
   const scan = effect {
     const roomIds = try foreign(() => runtime.getRoomsForParticipant(runtime.agentId))
+    if (!Array.isArray(roomIds)) return null
     for (const candidateRoomId of roomIds) {
+      if (typeof candidateRoomId !== "string" || candidateRoomId.trim().length === 0) {
+        continue
+      }
       phase = "room"
       roomId = candidateRoomId
       worldId = undefined
-      const room = try foreign(() => runtime.getRoom(candidateRoomId))
+      const room = try foreign(() => runtime.getRoom(candidateRoomId as UUID))
       if (!room?.worldId) continue
       phase = "world"
       worldId = room.worldId
       const world = try foreign(() => runtime.getWorld(room.worldId as UUID))
-      const metadata = (world?.metadata ?? {}) as WorldMetadataShape
-      const candidateOwnerId = validateUuid(metadata.ownership?.ownerId)
+      const ownership = readOwnDataProperty(world?.metadata, "ownership")
+      const rawOwnerId = readOwnDataProperty(ownership, "ownerId")
+      const candidateOwnerId = typeof rawOwnerId === "string"
+        ? validateUuid(rawOwnerId)
+        : null
       if (candidateOwnerId) return candidateOwnerId
     }
     return null
