@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRestoreBytes } from "../src/evaluators/pages.vibe"
+
+it("NaN restoration byte budget falls back to zero", () => {
+  assert.strictEqual(boundedRestoreBytes(Number.NaN), 0)
+  assert.strictEqual(boundedRestoreBytes(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedRestoreBytes(4096), 4096)
+  assert.strictEqual(boundedRestoreBytes(0), 0)
+})
