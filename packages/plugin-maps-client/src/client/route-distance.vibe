@@ -128,5 +128,5 @@ export function routeProgress(point: Coordinate, route: RouteGeometry): RoutePro
 }
 
 export function boundedRouteDurationSeconds(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0
 }

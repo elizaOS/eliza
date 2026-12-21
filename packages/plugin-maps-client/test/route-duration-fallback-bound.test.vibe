@@ -6,4 +6,5 @@ it("NaN route duration falls back to zero", () => {
   assert.strictEqual(boundedRouteDurationSeconds(Number.POSITIVE_INFINITY), 0)
   assert.strictEqual(boundedRouteDurationSeconds(undefined), 0)
   assert.strictEqual(boundedRouteDurationSeconds(123), 123)
+  assert.strictEqual(boundedRouteDurationSeconds(-120), 0)
 })
