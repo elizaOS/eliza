@@ -67,6 +67,7 @@ export function looksLikeRawFieldTranscript(text: unknown): boolean {
     }
     const opened = openFenceFromLine(line)
     if (opened) {
+      if (!leadsWithFieldLine) return false
       fence = opened
       continue
     }

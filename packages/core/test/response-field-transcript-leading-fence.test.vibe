@@ -1,0 +1,42 @@
+import { assert, describe, it } from "@effect/vitest"
+import { looksLikeRawFieldTranscript } from "../src/runtime/response-field-transcript.vibe"
+
+describe("looksLikeRawFieldTranscript leading code fence guard", () => {
+  it("returns false when normal markdown starts with a fenced code block followed by a field-like line", () => {
+    const backtickPrefixed = [
+      "```ts",
+      "const payload = { replyText: 'hi' }",
+      "```",
+      "replyText: this is prose explaining the snippet above",
+    ].join("\n")
+    assert.strictEqual(looksLikeRawFieldTranscript(backtickPrefixed), false)
+
+    const tildePrefixed = [
+      "~~~yaml",
+      "example: true",
+      "~~~",
+      "shouldRespond: false",
+    ].join("\n")
+    assert.strictEqual(looksLikeRawFieldTranscript(tildePrefixed), false)
+  })
+
+  it("still detects genuine transcripts that lead with a field line and contain fenced blocks inside values", () => {
+    const genuine = [
+      "facts:",
+      "```yaml",
+      "replyText: inside fence",
+      "```",
+      "shouldRespond: true",
+    ].join("\n")
+    assert.strictEqual(looksLikeRawFieldTranscript(genuine), true)
+
+    const fencedOnlyTrigger = [
+      "facts:",
+      "```yaml",
+      "replyText: inside fence",
+      "```",
+      "topics: coding",
+    ].join("\n")
+    assert.strictEqual(looksLikeRawFieldTranscript(fencedOnlyTrigger), false)
+  })
+})
