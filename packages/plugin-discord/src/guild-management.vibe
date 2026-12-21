@@ -492,11 +492,11 @@ export async function executeGuildManagement(
     : input.name
   if (nameOps.includes(input.operation) && dispatchedName !== undefined) {
     const name = dispatchedName
-    if (name.length === 0 || name.length > 100) {
+    if (name.length === 0 || [...name].length > 100) {
       return { ok: false, operation: input.operation, guildId: input.guildId, summary: "Guild channel, category and role names must be 1 to 100 characters.", error: "DISCORD_INVALID_NAME" }
     }
   }
-  if ((input.operation === "create_channel" || input.operation === "edit_channel") && input.topic !== undefined && input.topic.length > 1024) {
+  if ((input.operation === "create_channel" || input.operation === "edit_channel") && input.topic !== undefined && [...input.topic].length > 1024) {
     return { ok: false, operation: input.operation, guildId: input.guildId, summary: "Discord channel topics cannot exceed 1024 characters.", error: "DISCORD_INVALID_TOPIC" }
   }
   if ((input.operation === "create_role" || input.operation === "edit_role") && input.color !== undefined && (!Number.isSafeInteger(input.color) || input.color < 0 || input.color > 0xffffff)) {

@@ -71,4 +71,13 @@ it.effect("guild management refuses names, topics and role colors outside Discor
   assert.isTrue(padded.ok)
   assert.strictEqual(padded.data?.name, "x".repeat(100))
   assert.strictEqual(calls, 2)
+
+  // Discord's limits are in characters, so a 100-emoji role name (200 UTF-16
+  // code units) is within the limit and must not be refused.
+  const emojiName = try promise(() => executeGuildManagement(backend, {
+    ...base, grant: roleGrant, gates: resolveGuildManagementGates({ roles: true }),
+    operation: "create_role", name: "\u{1F600}".repeat(100),
+  }))
+  assert.isTrue(emojiName.ok)
+  assert.strictEqual(calls, 3)
 })
