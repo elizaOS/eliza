@@ -798,4 +798,23 @@ describe("Decision questions as called", () => {
     if (result.answers.q1?.type === "noul") assert.strictEqual(result.answers.q1.noul, 0.75)
     assert.isUndefined(result.answers.other)
   })
+
+  it.live("rejects non-JSON criteria values as a typed decision failure, not a raw TypeError (spec/core/models.md, \"Dispatch a complete admitted request\")", () => effect {
+    const { fetchFn } = captureFetch(() =>
+      makeJsonResponse({
+        success: true,
+        errors: [],
+        messages: [],
+        result: { model: "clef-2", answers: {}, usage: { input_tokens: 1, output_tokens: 1 } },
+      }),
+    )
+    const adapter = createCloudflareClefAdapter({ accountId: "acct_123", apiToken: "cf-secret-token", fetchFn })
+    const params = {
+      state: { message: "hello" },
+      questions: { q1: { type: "choice", instructions: "Pick?", criteria: { yes: 10n, no: "no" } } },
+    } as never
+    const message = try runAsync(() => expectRejects(() => adapter.decide(params)))
+    assert.isTrue(message.includes("JSON-serializable"))
+    assert.isFalse(message.includes("BigInt"))
+  })
 })

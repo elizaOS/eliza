@@ -113,7 +113,18 @@ export function createCloudflareClefAdapter(options: CloudflareClefAdapterOption
     const baseUrl = try validateOriginUrl(rawBaseUrl, CLOUDFLARE_DECISION_PROVIDER)
     const defaultModel = try normalizeClefModelSelector(rawDefaultModel)
     try validateDecisionParams(params, CLOUDFLARE_DECISION_PROVIDER)
-    const questions = JSON.parse(JSON.stringify(params.questions)) as typeof params.questions
+    let questions: typeof params.questions
+    try {
+      questions = JSON.parse(JSON.stringify(params.questions)) as typeof params.questions
+    } catch {
+      throw new DecisionModelFailed({
+        provider: CLOUDFLARE_DECISION_PROVIDER,
+        stage: "validation",
+        status: 400,
+        detail: "Decision questions must be JSON-serializable.",
+        retryable: false,
+      })
+    }
     const selector = try normalizeClefModelSelector(params.model ?? defaultModel)
     const maxImages = selector === "clef-2" ? MAX_CLEF2_IMAGES : MAX_CLEF_SMALL_IMAGES
     const maxBytes = selector === "clef-2" ? MAX_CLEF2_IMAGE_BYTES : MAX_CLEF_SMALL_IMAGE_BYTES

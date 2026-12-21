@@ -84,7 +84,18 @@ export function createTypeSafeJevAdapter(options: TypeSafeJevAdapterOptions): De
     }
     const baseUrl = try validateOriginUrl(rawBaseUrl, TYPESAFE_DECISION_PROVIDER)
     try validateDecisionParams(params, TYPESAFE_DECISION_PROVIDER)
-    const questions = JSON.parse(JSON.stringify(params.questions)) as typeof params.questions
+    let questions: typeof params.questions
+    try {
+      questions = JSON.parse(JSON.stringify(params.questions)) as typeof params.questions
+    } catch {
+      throw new DecisionModelFailed({
+        provider: TYPESAFE_DECISION_PROVIDER,
+        stage: "validation",
+        status: 400,
+        detail: "Decision questions must be JSON-serializable.",
+        retryable: false,
+      })
+    }
     const modelName = (params.model ?? defaultModel).trim() || defaultModel
     const encodedImages = try encodeDecisionImages(params.images, TYPESAFE_DECISION_PROVIDER, MAX_CLEF2_IMAGES, MAX_CLEF2_IMAGE_BYTES)
 
