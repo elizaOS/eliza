@@ -201,8 +201,11 @@ export function resolveDiscordGuildEntry(
     const bySlug = ownEntry(guilds, slug)
     if (bySlug) return bySlug
   }
-  for (const entry of Object.values(guilds)) {
-    if (entry.slug && normalizeDiscordSlug(entry.slug) === slug) return entry
+  if (slug) {
+    for (const entry of Object.values(guilds)) {
+      const entrySlug = entry.slug ? normalizeDiscordSlug(entry.slug) : ""
+      if (entrySlug && entrySlug === slug) return entry
+    }
   }
   const wildcard = ownEntry(guilds, "*")
   if (wildcard) return wildcard
@@ -536,8 +539,10 @@ export function generateInviteUrl(
   scopes: readonly string[] = ["bot", "applications.commands"],
 ): string {
   const safeAppId = encodeURIComponent(applicationId.trim())
-  const scopeStr = encodeURIComponent(scopes.join(" "))
-  return `https://discord.com/oauth2/authorize?client_id=${safeAppId}&permissions=${permissions.toString()}&scope=${scopeStr}`
+  const cleanScopes = Array.from(new Set(scopes.map((scope) => scope.trim()).filter((scope) => scope.length > 0)))
+  const scopeStr = encodeURIComponent((cleanScopes.length > 0 ? cleanScopes : ["bot", "applications.commands"]).join(" "))
+  const safePermissions = permissions > 0n ? permissions : 0n
+  return `https://discord.com/oauth2/authorize?client_id=${safeAppId}&permissions=${safePermissions.toString()}&scope=${scopeStr}`
 }
 
 export function getPermissionValues(): Record<DiscordPermissionTier, string> {
@@ -586,11 +591,13 @@ export function diffOverwrites(before: PermissionState, after: PermissionState):
   const aAllow = new Set(after.allow)
   const bDeny = new Set(before.deny)
   const aDeny = new Set(after.deny)
+  const fresh = (values: readonly string[], known: ReadonlySet<string>): string[] =>
+    Array.from(new Set(values.filter((p) => !known.has(p))))
   return {
-    addedAllow: after.allow.filter((p) => !bAllow.has(p)),
-    removedAllow: before.allow.filter((p) => !aAllow.has(p)),
-    addedDeny: after.deny.filter((p) => !bDeny.has(p)),
-    removedDeny: before.deny.filter((p) => !aDeny.has(p)),
+    addedAllow: fresh(after.allow, bAllow),
+    removedAllow: fresh(before.allow, aAllow),
+    addedDeny: fresh(after.deny, bDeny),
+    removedDeny: fresh(before.deny, aDeny),
   }
 }
 
@@ -601,8 +608,8 @@ export function diffRolePermissions(before: readonly string[], after: readonly s
   const bSet = new Set(before)
   const aSet = new Set(after)
   return {
-    added: after.filter((p) => !bSet.has(p)),
-    removed: before.filter((p) => !aSet.has(p)),
+    added: Array.from(new Set(after.filter((p) => !bSet.has(p)))),
+    removed: Array.from(new Set(before.filter((p) => !aSet.has(p)))),
   }
 }
 
