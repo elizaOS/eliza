@@ -1,0 +1,67 @@
+// spec/agent/deviceActions/capabilities.md, "The enabled-view profile changes only against the revision the device read"; spec/agent/deviceActions/capabilities.md, "Phone, Messages and Contacts are offered and enabled only on a request that negotiated the telephony views"; spec/agent/deviceActions/capabilities.md, "An open-view proposal runs only on the profile revision it bound and a view the profile enables"
+//
+// One canonicalising reader for the supported view words a device or the
+// model names: the views a profile change enables, the view an open-view
+// proposal names, and the view whose telephony classification and profile
+// admission are checked. These are descriptive words, not confirmation or
+// authorisation words: what may happen is decided downstream by the
+// negotiated telephony capability, the offered views and the enabled-view
+// profile at its bound revision, never by spelling. Previously each site
+// matched the word exactly, so "Notes", "NOTES" or " notes " named no view
+// at all: a profile change naming them was refused whole, an open-view
+// proposal naming them was not a valid operation, and "Phone" was not
+// classified as a telephony view. The app-open receipt already folds view
+// names the same way. Now padding is trimmed and case is folded through
+// the one table below, and a word outside it -- unknown, separator- or
+// punctuation-respelled, or a prototype name -- reads as nothing, so each
+// caller keeps its existing refusal. Capability wire names are untouched:
+// they stay exact, as the closed capability vocabulary requires.
+import type { DeviceView } from "../../gen/agent__deviceActions__capabilities.effect.vibe"
+
+export const VIEW_WORDS = [
+  "home", "notes", "reminders", "browser", "calendar", "files", "photos", "camera", "maps", "inbox", "settings", "workflows",
+  "phone", "messages", "contacts",
+] as const
+
+export type ViewWord = (typeof VIEW_WORDS)[number]
+
+export const supportedViews: readonly ViewWord[] = VIEW_WORDS
+
+const VIEW_BY_WORD: ReadonlyMap<string, DeviceView> = new Map([
+  ["home", "HomeView"], ["notes", "NotesView"], ["reminders", "RemindersView"], ["browser", "BrowserView"],
+  ["calendar", "CalendarView"], ["files", "FilesView"], ["photos", "PhotosView"], ["camera", "CameraView"],
+  ["maps", "MapsView"], ["inbox", "InboxView"], ["settings", "SettingsView"], ["workflows", "WorkflowsView"],
+  ["phone", "PhoneView"], ["messages", "MessagesView"], ["contacts", "ContactsView"],
+])
+
+const WORD_BY_VIEW: ReadonlyMap<DeviceView, ViewWord> = new Map(
+  [...VIEW_BY_WORD].map(([word, view]) => [view, word as ViewWord]),
+)
+
+/** The canonical supported view word `raw` names, or nothing outside the table. */
+export function readViewWord(raw: unknown): ViewWord | undefined {
+  if (typeof raw !== "string") return undefined
+  const word = raw.trim().toLowerCase()
+  return VIEW_BY_WORD.has(word) ? word as ViewWord : undefined
+}
+
+/** The device view `raw` names, or nothing outside the table. */
+export function readDeviceView(raw: unknown): DeviceView | undefined {
+  if (typeof raw !== "string") return undefined
+  return VIEW_BY_WORD.get(raw.trim().toLowerCase())
+}
+
+/** The canonical word naming `view`, for offered and profile wire lists. */
+export function viewWordOf(view: DeviceView): ViewWord {
+  return WORD_BY_VIEW.get(view) as ViewWord
+}
+
+/**
+ * A supported view word on the wire, canonicalised as it is read: padding
+ * trimmed and case folded, with a word outside the table left as written
+ * so the literal check refuses it.
+ */
+export const ViewWordSchema = Schema.String.pipe(Schema.decodeTo(
+  Schema.Literals(VIEW_WORDS),
+  SchemaTransformation.transform({ decode: (value) => readViewWord(value) ?? value as ViewWord, encode: (value) => value }),
+))
