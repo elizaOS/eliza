@@ -162,6 +162,9 @@ module node {
 
     private async write(collection: Collection, rows: Write[], mode: "create" | "put" | "update"): Promise<UUID[]> {
       if (rows.length === 0) return []
+      const byKey = new Map<string, Write>()
+      for (const row of rows) if (mode !== "create" || !byKey.has(row.key)) byKey.set(row.key, row)
+      rows = [...byKey.values()]
       const sql = mode === "update"
         ? `UPDATE device_records d SET data = item.data
            FROM jsonb_to_recordset($2::jsonb) AS item(key text, data jsonb)
@@ -560,7 +563,8 @@ module node {
     }
 
     async setCaches<A>(entries: Array<{ key: string; value: A }>): Promise<boolean> {
-      return (await this.write("cache", entries.map(({ key, value }) => record(key, { value })), "put")).length === entries.length
+      return (await this.write("cache", entries.map(({ key, value }) => record(key, { value })), "put")).length
+        === new Set(entries.map(({ key }) => key)).size
     }
 
     deleteCaches(keys: string[]): Promise<boolean> { return this.remove("cache", keys) }
