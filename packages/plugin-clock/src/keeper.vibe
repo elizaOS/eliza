@@ -133,6 +133,7 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
   const touched = try Ref.make(false)
   const { alarms, timers, world, notified } = try machinesAt(options.directory, options.importSnapshot, touched, opened)
   const turn = (try Semaphore.make(1)).withPermits(1)
+  const noticeLock = try Semaphore.make(1)
   const poke = try Queue.unbounded<void>()
   const shown = try Ref.make(notified)
 
@@ -177,16 +178,20 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
     if ((try Ref.getAndSet(touched, false)) && options.changed !== undefined) try options.changed()
   }
 
+  effect function followOnce() {
+    return try noticeLock.withPermitsIfAvailable(1)(followNotices())
+  }
+
   effect function snapshotAt(at: Moment) {
     return { now: at.now, zone: at.zone, alarms: try alarms.get(), timers: try timers.get(), world: try world.get() } satisfies ClockSnapshot
   }
 
   effect function settled<A, E>(change: (at: Moment) => A!E) {
-    return try turn(Effect.ensuring(effect {
+    return try ensuring(turn(effect {
       const at = try moment()
       try settleAt(at)
       return try change(at)
-    }, followNotices()))
+    }), followOnce())
   }
 
   effect function changing<E>(change: (at: Moment) => ClockSnapshot!E) {
@@ -221,8 +226,8 @@ export effect function openClockKeeper(options: ClockKeeperOptions) {
     try sendAlarm({ type: "reopen", now: opened.now })
     try sendTimer({ type: "reopen", now: opened.now })
     try settleAt(opened)
-    try followNotices()
   })
+  try followOnce()
 
   effect function waking() {
     while (true) {
