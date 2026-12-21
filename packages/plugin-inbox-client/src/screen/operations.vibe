@@ -34,7 +34,8 @@ export interface DraftFiles {
 }
 
 export function draftFilesOf(files: readonly Attached[]): DraftFiles | undefined {
-  const picked = files.flatMap((file) => file.data === undefined ? [] : [{ name: file.name, mimeType: file.mimeType, dataBase64: file.data }])
+  const pickedFiles = files.flatMap((file) => file.data === undefined ? [] : [file])
+  const picked = pickedFiles.map((file) => ({ name: file.name, mimeType: file.mimeType, dataBase64: file.data }))
   const carried = files.flatMap((file) => file.original === undefined ? [] : [{ file, source: file.original }])
   const source = carried[0]?.source
   if (source !== undefined && carried.some((part) => part.source.messageId !== source.messageId || part.source.historyId !== source.historyId)) return undefined
@@ -43,10 +44,16 @@ export function draftFilesOf(files: readonly Attached[]): DraftFiles | undefined
       ...(picked.length === 0 ? {} : { attachments: picked }),
       ...(source === undefined ? {} : { forwardAttachments: { messageId: source.messageId, historyId: source.historyId, partIds: carried.map((part) => part.source.partId) } }),
     },
-    matches: (review) => carried.length === 0 || (review !== undefined && "forwardedAttachments" in review
-      && carried.length === review.forwardedAttachments.length && carried.every(({ file, source: part }, index) => {
-        const checked = review.forwardedAttachments[index]
+    matches: (review) => {
+      const reviewedPicked = review !== undefined && "attachments" in review ? review.attachments : []
+      const reviewedCarried = review !== undefined && "forwardedAttachments" in review ? review.forwardedAttachments : []
+      return pickedFiles.length === reviewedPicked.length && pickedFiles.every((file, index) => {
+        const checked = reviewedPicked[index]
+        return checked?.name === file.name && checked.mimeType === file.mimeType && checked.size === file.size
+      }) && carried.length === reviewedCarried.length && carried.every(({ file, source: part }, index) => {
+        const checked = reviewedCarried[index]
         return checked?.partId === part.partId && checked.name === file.name && checked.mimeType === file.mimeType && checked.size === file.size
-      })),
+      })
+    },
   }
 }
