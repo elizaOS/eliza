@@ -4,5 +4,10 @@ import { snapshotTextWritten } from "../src/runtime/trajectory-provider-attribut
 it("No provider snapshot text renders as nothing", () => {
   assert.isFalse(snapshotTextWritten("\u200b"))
   assert.isFalse(snapshotTextWritten("  "))
+  assert.isFalse(snapshotTextWritten("\u2060"))
+  assert.isFalse(snapshotTextWritten("\u2800"))
+  assert.isFalse(snapshotTextWritten("\u0301"))
+  assert.isFalse(snapshotTextWritten("\ufe0f"))
   assert.isTrue(snapshotTextWritten("weather"))
+  assert.isTrue(snapshotTextWritten("e\u0301"))
 })
