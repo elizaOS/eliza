@@ -97,7 +97,9 @@ module node {
   }
 
   export function boundedDiscordProbeTimeoutMs(timeoutMs: number): number {
-    return Number.isFinite(timeoutMs) ? timeoutMs : 15_000
+    // AbortSignal.timeout throws outside integer 0..4294967295, and Node
+    // timers overflow-collapse above 2^31-1; anything else falls back.
+    return Number.isInteger(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 2_147_483_647 ? timeoutMs : 15_000
   }
 
   export async function boundedJsonProbe(opts: BoundedJsonProbeOptions): Promise<BoundedJsonProbeResult> {
