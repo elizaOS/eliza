@@ -838,6 +838,12 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(redacted).toContain("Order #123456");
     expect(redacted).toContain("CHS-20261003-831633");
     expect(redacted).toContain("ZIP 02148");
+    const compoundSecretUrl = redactSensitiveText(
+      "https://a.test/callback?client_secret=shh-value&access-token=tok-value&page=2",
+    );
+    expect(compoundSecretUrl).not.toContain("shh-value");
+    expect(compoundSecretUrl).not.toContain("tok-value");
+    expect(compoundSecretUrl).toContain("page=2");
     expect(redacted).toContain("[redacted-ssn]");
     expect(redacted).toContain("[redacted-card]");
     expect(redacted).toContain("[redacted-secret]");
