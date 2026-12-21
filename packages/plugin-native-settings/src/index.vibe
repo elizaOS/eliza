@@ -15,6 +15,17 @@ function observedLevel(reading: ControlReading, requestedLevel: number): boolean
   return reading.kind === "reported" && reading.level === requestedLevel
 }
 
+export function volumeControlLimit(entry: { current: number; max: number } | undefined): ControlLimit {
+  // A stream entry whose reported level sits outside its own maximum (or is
+  // not a whole level at all) contradicts itself, so its maximum alone is no
+  // capability evidence for admitting a write.
+  const coherent = entry !== undefined
+    && Number.isInteger(entry.current)
+    && entry.current >= 0
+    && entry.current <= entry.max
+  return { maxLevel: entry?.max ?? 0, canWrite: coherent }
+}
+
 effect function handoffSettingsTarget(target: ProtectedSettingsTarget, device: SystemClient): SettingsHandoff!Cause.UnknownError {
   return match (target) {
     when "write-settings": try tryPromise(() => device.openWriteSettings());
@@ -50,7 +61,7 @@ export effect function applyBrightness(requestedLevel: number, device: SystemCli
 export effect function applyVolume(stream: SystemVolumeStream, requestedLevel: number, device: SystemClient = System) {
   const settings = try tryPromise(() => device.getDeviceSettings())
   const selected = settings.volumes.find((entry) => entry.stream === stream)
-  const limits: ControlLimit = { maxLevel: selected?.max ?? 0, canWrite: selected !== undefined }
+  const limits: ControlLimit = volumeControlLimit(selected)
   if (!Number.isSafeInteger(requestedLevel) || !settingsLevelAllowed(limits, requestedLevel)) {
     throw new DeviceSettingRefused({ requestedLevel })
   }
