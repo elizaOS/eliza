@@ -38,7 +38,7 @@ export type SecretsRedactOptions = {
 }
 
 function normalizeMode(value?: string): RedactSensitiveMode {
-  return value === "off" ? "off" : DEFAULT_REDACT_MODE
+  return value?.trim().toLowerCase() === "off" ? "off" : DEFAULT_REDACT_MODE
 }
 
 function resolvePatterns(value?: string[]): readonly RegExp[] {
