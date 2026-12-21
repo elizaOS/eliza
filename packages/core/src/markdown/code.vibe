@@ -109,11 +109,11 @@ export function findFenceSpanAt(
   spans: readonly FenceSpan[],
   index: number,
 ): FenceSpan | undefined {
-  const span = spans[lastSpanStartingBefore(spans, index)]
+  const span = spans[lastSpanStartingAtOrBefore(spans, index)]
   return span && index < span.end ? span : undefined
 }
 
-function lastSpanStartingBefore(
+function lastSpanStartingAtOrBefore(
   spans: readonly FenceSpan[],
   index: number,
 ): number {
@@ -122,7 +122,7 @@ function lastSpanStartingBefore(
   let found = -1
   while (lo <= hi) {
     const mid = (lo + hi) >>> 1
-    if (spans[mid].start < index) {
+    if (spans[mid].start <= index) {
       found = mid
       lo = mid + 1
     } else {
@@ -136,7 +136,8 @@ export function isSafeFenceBreak(
   spans: readonly FenceSpan[],
   index: number,
 ): boolean {
-  return !findFenceSpanAt(spans, index)
+  const span = findFenceSpanAt(spans, index)
+  return !span || index === span.start
 }
 
 export type CompactCodeFenceBody = { body: string; openingPayload: string }
