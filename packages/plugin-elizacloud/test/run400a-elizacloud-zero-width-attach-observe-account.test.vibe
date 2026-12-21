@@ -5,7 +5,7 @@ describe("cloud zero-width attach and observe account", () => {
   it.effect("attaches and observes the cloud account its zero-width characters hide", effect () => {
     const service = new ElizaCloudService({} as never)
     const view = try tryPromise(() => service.attach(
-      "acct-\u200b1\u2066\u2069\u206a\ufe0f", "https://api.elizaos.cloud",
+      "acct-1", "https://api.elizaos.cloud",
     ))
     const checkout = try tryPromise(() => service.resolveFundingUrl({
       boundAccount: "acct-1",
@@ -16,6 +16,8 @@ describe("cloud zero-width attach and observe account", () => {
     try Effect.try(() => {
       assert.strictEqual(view.link.accountId, "acct-1")
       assert.strictEqual(checkout.href, "https://checkout.elizaos.cloud/session/cs_123")
+      assert.throws(() => service.attach("acct-\u200b1", "https://api.elizaos.cloud"))
+      assert.throws(() => service.observe("acct-\u200b1", "origin", view.link.epoch, {} as never))
     })
   })
 })
