@@ -185,6 +185,13 @@ describe(`List pull requests and triage notifications under the selected account
         { url: "https://api.github.com/repos/octo/projects/pulls?state=closed&per_page=100&page=1", authorization: "Bearer github-local-agent-token" },
       ],
     }))
+
+    const sshApi = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /repos/octo/projects/pulls": [{ number: 7, title: "Fix the build", html_url: "https://github.com/octo/projects/pull/7", state: "closed" }],
+    }))
+    const sshShared = try run(runtime, member, { parameters: { action: "PR_List", repo: "git@github.com:octo/projects.git", state: "Closed" } }, sshApi.layer)
+    try Effect.try(() => assert.deepStrictEqual(outcome(sshShared), { success: true, text: "- #7 Fix the build (closed) https://github.com/octo/projects/pull/7" }))
   })
 })
 
