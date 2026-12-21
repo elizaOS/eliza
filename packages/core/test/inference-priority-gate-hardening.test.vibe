@@ -1,6 +1,7 @@
 // spec/core/inferenceGate.md, "Story: Prioritize interactive inference without changing requests"
 import { assert, it } from "@effect/vitest"
 import { foreign } from "../src/edge.vibe"
+import { InferencePriorityGate } from "../src/utils/inference-priority-gate.vibe"
 
 module node {
   import {
@@ -52,9 +53,24 @@ module node {
     })
     return { heldMsDuringSkew }
   }
+  /** @throws {never} */
+  export function makeManualGate() {
+    let release!: () => void
+    const promise = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return { promise, release }
+  }
+
+  /** @throws {never} */
+  export function releaseManualGate(release: () => void): void {
+    release()
+  }
 }
 
 import {
+  makeManualGate,
+  releaseManualGate,
   runClockSkewSnapshotScenario,
   runThrowingLoggerTimeoutScenario,
 } from node
@@ -70,4 +86,106 @@ it.live("throwing logger.warn does not hang background timeout or break interact
 it.live("snapshot clamps holderHeldMs to non-negative finite values under backwards clock skew", () => effect {
   const res = try foreign(() => runClockSkewSnapshotScenario())
   assert.strictEqual(res.heldMsDuringSkew, 0)
+})
+
+it.live("interrupting a queued waiter dequeues it and never deadlocks subsequent callers", () => effect {
+  const gate = new InferencePriorityGate()
+  const holderControl = makeManualGate()
+  let interruptedRan = false
+
+  const holderFiber = try Effect.forkChild(gate.runExclusiveEffect(
+    { priority: "background", label: "holder" },
+    async () => {
+      await holderControl.promise
+      return "holder-done"
+    },
+  ))
+  try Effect.yieldNow
+
+  const queuedFiber = try Effect.forkChild(gate.runExclusiveEffect(
+    { priority: "interactive", label: "queued-victim" },
+    async () => {
+      interruptedRan = true
+      return "should-not-run"
+    },
+  ))
+  try Effect.yieldNow
+  assert.strictEqual(gate.snapshot().interactiveWaiting, 1)
+
+  try Fiber.interrupt(queuedFiber)
+  assert.strictEqual(gate.snapshot().interactiveWaiting, 0)
+
+  const nextFiber = try Effect.forkChild(gate.runExclusiveEffect(
+    { priority: "interactive", label: "survivor" },
+    async () => "survivor-done",
+  ))
+  try Effect.yieldNow
+
+  releaseManualGate(holderControl.release)
+  const holderOut = try Fiber.join(holderFiber)
+  const nextOut = try Fiber.join(nextFiber)
+  assert.strictEqual(holderOut, "holder-done")
+  assert.strictEqual(nextOut, "survivor-done")
+  assert.strictEqual(interruptedRan, false)
+  assert.strictEqual(gate.snapshot().held, false)
+})
+
+it.live("interrupting an already-granted waiter before it resumes releases the lane to the next waiter", () => effect {
+  const holderControl = makeManualGate()
+  let onGrant: (() => void) | null = null
+  let armGrantHook = false
+  let grantedVictimRan = false
+
+  const gate = new InferencePriorityGate({
+    now: () => {
+      // release() calls now() while handing lane.holder to the next waiter right before Deferred.succeed
+      if (armGrantHook && onGrant) {
+        armGrantHook = false
+        const hook = onGrant
+        onGrant = null
+        hook()
+      }
+      return 1000
+    },
+  })
+
+  const holderFiber = try Effect.forkChild(gate.runExclusiveEffect(
+    { priority: "background", label: "holder" },
+    async () => {
+      await holderControl.promise
+      return "holder-done"
+    },
+  ))
+  try Effect.yieldNow
+
+  const victimFiber = try Effect.forkChild(gate.runExclusiveEffect(
+    { priority: "interactive", label: "granted-victim" },
+    async () => {
+      grantedVictimRan = true
+      return "victim-ran"
+    },
+  ))
+  try Effect.yieldNow
+
+  const nextFiber = try Effect.forkChild(gate.runExclusiveEffect(
+    { priority: "interactive", label: "next-caller" },
+    async () => "next-done",
+  ))
+  try Effect.yieldNow
+  assert.strictEqual(gate.snapshot().interactiveWaiting, 2)
+
+  // Interrupt victimFiber right during release()'s handoff before it can resume and run fn
+  onGrant = () => {
+    Effect.runFork(Fiber.interrupt(victimFiber))
+  }
+  armGrantHook = true
+
+  releaseManualGate(holderControl.release)
+  const holderOut = try Fiber.join(holderFiber)
+  const nextOut = try Fiber.join(nextFiber)
+  assert.strictEqual(holderOut, "holder-done")
+  assert.strictEqual(nextOut, "next-done")
+  assert.strictEqual(grantedVictimRan, false)
+  assert.strictEqual(gate.snapshot().held, false)
+  assert.strictEqual(gate.snapshot().interactiveWaiting, 0)
 })

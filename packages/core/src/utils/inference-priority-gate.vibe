@@ -23,6 +23,7 @@ interface GateWaiter {
   label: string
   enqueuedAtMs: number
   expiresAtMs?: number
+  cancelled?: boolean
   turn: Deferred.Deferred<void, GateFailure>
 }
 
@@ -56,7 +57,7 @@ export interface RunExclusiveOptions {
 interface Lane {
   readonly now: () => number
   readonly logger: InferencePriorityGateOptions["logger"]
-  holder: { priority: LocalInferencePriority; label: string; acquiredAtMs: number } | null
+  holder: { priority: LocalInferencePriority; label: string; acquiredAtMs: number; waiter?: GateWaiter } | null
   readonly interactive: GateWaiter[]
   readonly background: GateWaiter[]
 }
@@ -128,15 +129,20 @@ effect function acquire(lane: Lane, opts: RunExclusiveOptions) {
     turn: try Deferred.make<void, GateFailure>(),
   }
   const signal = opts.signal
-  try scoped(effect {
-    queueOf(lane, priority).push(waiter)
-    if (waitMs !== undefined) fork.scoped expireAfter(lane, waiter, waitMs)
-    if (signal) fork.scoped abortOn(lane, waiter, signal)
-    try Effect.onInterrupt(
-      Deferred.await(waiter.turn),
-      () => Effect.sync(() => { dequeue(lane, waiter) }),
-    )
-  })
+  try Effect.onInterrupt(
+    scoped(effect {
+      queueOf(lane, priority).push(waiter)
+      if (waitMs !== undefined) fork.scoped expireAfter(lane, waiter, waitMs)
+      if (signal) fork.scoped abortOn(lane, waiter, signal)
+      try Deferred.await(waiter.turn)
+    }),
+    () => effect {
+      waiter.cancelled = true
+      if (!dequeue(lane, waiter) && lane.holder?.waiter === waiter) {
+        try release(lane)
+      }
+    },
+  )
 }
 
 function nextWaiter(lane: Lane): GateWaiter | undefined {
@@ -147,19 +153,26 @@ effect function release(lane: Lane) {
   const holderLabel = lane.holder?.label ?? null
   lane.holder = null
   for (let next = nextWaiter(lane); next; next = nextWaiter(lane)) {
+    if (next.cancelled) continue
     if (next.expiresAtMs !== undefined && lane.now() >= next.expiresAtMs) {
       try Deferred.fail(next.turn, new InferenceBackgroundWaitTimeoutError(lane.now() - next.enqueuedAtMs, holderLabel))
       continue
     }
-    lane.holder = { priority: next.priority, label: next.label, acquiredAtMs: lane.now() }
+    const acquiredAtMs = lane.now()
+    if (next.cancelled) continue
+    lane.holder = { priority: next.priority, label: next.label, acquiredAtMs, waiter: next }
     try Deferred.succeed(next.turn, undefined)
     return
   }
 }
 
 effect function runExclusive<T>(lane: Lane, opts: RunExclusiveOptions, fn: () => Promise<T>) {
-  try acquire(lane, opts)
-  return try ensuring(foreign(() => Promise.resolve().then(fn)), release(lane))
+  return try Effect.uninterruptibleMask((restore) =>
+    effect {
+      try restore(acquire(lane, opts))
+      return try ensuring(restore(foreign(() => Promise.resolve().then(fn))), release(lane))
+    },
+  )
 }
 
 export class InferencePriorityGate {
@@ -182,8 +195,12 @@ export class InferencePriorityGate {
     }
   }
 
+  runExclusiveEffect<T>(opts: RunExclusiveOptions, fn: () => Promise<T>) {
+    return runExclusive(this.lane, opts, fn)
+  }
+
   async runExclusive<T>(opts: RunExclusiveOptions, fn: () => Promise<T>): Promise<T> {
-    return runDetached(toError(Error, runExclusive(this.lane, opts, fn), InferenceBackgroundWaitTimeoutError))
+    return runDetached(toError(Error, this.runExclusiveEffect(opts, fn), InferenceBackgroundWaitTimeoutError))
   }
 }
 
