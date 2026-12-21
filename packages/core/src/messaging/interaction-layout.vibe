@@ -247,8 +247,9 @@ export function toPlainTextFallback(
     }
     case "secret": {
       const offered = opts.resolveUrl?.(block) ?? block.url
-      const cleaned = offered === undefined ? undefined : interactionTextClean(offered)
-      const url = cleaned !== undefined && cleaned.length > 0 ? cleaned : undefined
+      // A secret URL carrying invisible characters is refused, never
+      // cleaned into a different host.
+      const url = offered !== undefined && interactionTextClean(offered) === offered.trim() && offered.trim().length > 0 ? offered.trim() : undefined
       const reason = firstNonBlankText(block.reason)
       return url
         ? [reason, url].filter(Boolean).join("\n")
