@@ -1,0 +1,39 @@
+// spec/localInference/textAndEmbeddings.md, "The operator's embedding endpoint wins, then the hosted service when chosen, then the device"; spec/localInference/models.md, "Story: Run a model of my choice on my device"
+import { assert, describe, it } from "@effect/vitest"
+import { readBooleanWord, readEmbeddingProviderWord } from "../src/config-words.vibe"
+
+describe("One exact-literal reader for local-inference config words", () => {
+  it("reads every exact boolean word and a real boolean", () => {
+    for (const word of ["1", "true", "yes"]) {
+      assert.strictEqual(readBooleanWord(word), true)
+      assert.strictEqual(readBooleanWord(` ${word} `), true)
+    }
+    for (const word of ["0", "false", "no"]) {
+      assert.strictEqual(readBooleanWord(word), false)
+      assert.strictEqual(readBooleanWord(` ${word} `), false)
+    }
+    assert.strictEqual(readBooleanWord(true), true)
+    assert.strictEqual(readBooleanWord(false), false)
+  })
+
+  it("reads the exact local embedding-provider word", () => {
+    assert.strictEqual(readEmbeddingProviderWord("local"), "local")
+    assert.strictEqual(readEmbeddingProviderWord(" local "), "local")
+  })
+
+  it("names nothing for a respelled, unknown or prototype word", () => {
+    for (const word of ["TRUE", "True", "YES", "Yes", "FALSE", "False", "NO", "No", "on", "off", "enabled", "disabled", "2", "", "constructor", "__proto__", "toString", "\u{FF54}rue"]) {
+      assert.strictEqual(readBooleanWord(word), undefined)
+    }
+    for (const word of ["LOCAL", "Local", "local-embedding", "device", "", "constructor", "__proto__", "\u{FF4C}ocal"]) {
+      assert.strictEqual(readEmbeddingProviderWord(word), undefined)
+    }
+  })
+
+  it("names nothing for a non-string word", () => {
+    for (const value of [undefined, null, 1, 0, {}, []]) {
+      assert.strictEqual(readBooleanWord(value), undefined)
+      assert.strictEqual(readEmbeddingProviderWord(value), undefined)
+    }
+  })
+})
