@@ -76,12 +76,16 @@ export interface EncodeReplyCallbackOptions {
   maxBytes?: number
 }
 
+export function boundedReplyCallbackMaxBytes(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : MAX_CALLBACK_BYTES
+}
+
 export function encodeReplyCallback(
   value: string,
   options: EncodeReplyCallbackOptions = {},
 ): string | null {
   const data = `${PREFIX}${value}`
-  const maxBytes = options.maxBytes ?? MAX_CALLBACK_BYTES
+  const maxBytes = boundedReplyCallbackMaxBytes(options.maxBytes)
   return utf8ByteLength(data) <= maxBytes ? data : null
 }
 
