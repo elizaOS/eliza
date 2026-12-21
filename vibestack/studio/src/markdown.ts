@@ -108,7 +108,7 @@ export function itemsOf(body: string): Item[] {
       items[items.length - 1].text += text + "\n";
     }
   }
-  return items.map((i) => ({ quint: i.quint, text: i.quint ? i.text.replace(/\s+$/, "") : i.text.trim() })).filter((i) => i.text);
+  return items.map((i) => ({ quint: i.quint, text: i.quint ? i.text.replace(/^(?:[^\S\n]*\n)+/, "").replace(/\s+$/, "") : i.text.trim() })).filter((i) => i.text);
 }
 
 const fenceFor = (code: string) => "`".repeat(Math.max(3, ...(code.match(/`{3,}/g) ?? []).map((m) => m.length + 1)));
