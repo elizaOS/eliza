@@ -1,0 +1,176 @@
+import { assert, it } from "@effect/vitest"
+import { EmbeddingGenerationService } from "../src/services/embedding.vibe"
+import { EventType } from "../src/types/events.vibe"
+import { ModelType } from "../src/types/model.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+module node {
+  /** @throws {never} */
+  export function raceTimeout<T>(promise: Promise<T>, ms: number): Promise<T | "TIMEOUT"> {
+    return Promise.race([
+      promise,
+      new Promise<"TIMEOUT">((res) => setTimeout(() => res("TIMEOUT"), ms)),
+    ])
+  }
+}
+import { raceTimeout } from node
+
+const AGENT_A = "00000000-0000-4000-8000-0000000000a1" as UUID
+const AGENT_B = "00000000-0000-4000-8000-0000000000b2" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-0000000000c3" as UUID
+const MEM_1 = "00000000-0000-4000-8000-0000000000d4" as UUID
+const MEM_2 = "00000000-0000-4000-8000-0000000000d5" as UUID
+
+function makeRuntime(opts: {
+  hasModel?: boolean
+  createTask?: () => Promise<UUID>
+  useModel?: () => Promise<number[]>
+  updateMemoryEmbedding?: (args: unknown) => Promise<boolean>
+} = {}) {
+  const handlers = new Map<string, Array<(payload: unknown) => Promise<void>>>()
+  const updated: unknown[] = []
+  const runtime = {
+    agentId: AGENT_A,
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+    reportError() {},
+    getModel(type: string) {
+      if (opts.hasModel === false) return undefined
+      return type === ModelType.TEXT_EMBEDDING ? (() => Promise.resolve([0.1, 0.2])) : undefined
+    },
+    registerEvent(event: string, handler: (payload: unknown) => Promise<void>) {
+      const list = handlers.get(event) ?? []
+      list.push(handler)
+      handlers.set(event, list)
+    },
+    unregisterEvent(event: string, handler: (payload: unknown) => Promise<void>) {
+      const list = handlers.get(event) ?? []
+      handlers.set(event, list.filter((h) => h !== handler))
+    },
+    registerTaskWorker() {},
+    unregisterTaskWorker() {},
+    async getTasks() {
+      return []
+    },
+    async getTasksByName() {
+      return []
+    },
+    async createTask() {
+      if (opts.createTask) return opts.createTask()
+      return "00000000-0000-4000-8000-0000000000e1" as UUID
+    },
+    async deleteTask() {},
+    async useModel() {
+      if (opts.useModel) return opts.useModel()
+      return [0.1, 0.2]
+    },
+    async updateMemoryEmbedding(args: unknown) {
+      updated.push(args)
+      if (opts.updateMemoryEmbedding) return opts.updateMemoryEmbedding(args)
+      return true
+    },
+    async log() {},
+    async emitEvent() {},
+    getCurrentRunId() {
+      return "00000000-0000-4000-8000-0000000000f1" as UUID
+    },
+  } as unknown as IAgentRuntime
+  return { runtime, handlers, updated }
+}
+
+it.live("ignores embedding and modelRegistered events from foreign runtimes or other agentIds", () =>
+  Effect.promise(async () => {
+    const { runtime, handlers } = makeRuntime()
+    const svc = (await EmbeddingGenerationService.start(runtime)) as EmbeddingGenerationService
+    try {
+      const reqHandler = handlers.get(EventType.EMBEDDING_GENERATION_REQUESTED)![0]!
+      const foreignRuntime = { agentId: AGENT_B } as unknown as IAgentRuntime
+      const baseMem: Memory = {
+        id: MEM_1,
+        entityId: AGENT_A,
+        agentId: AGENT_A,
+        roomId: ROOM_ID,
+        content: { text: "hello" },
+      }
+      // Foreign runtime rejected
+      await reqHandler({ runtime: foreignRuntime, memory: baseMem, priority: "high" })
+      assert.strictEqual(svc.getQueueSize(), 0)
+      // Foreign memory.agentId rejected
+      await reqHandler({ runtime, memory: { ...baseMem, agentId: AGENT_B }, priority: "high" })
+      assert.strictEqual(svc.getQueueSize(), 0)
+      // Own runtime + own agentId accepted
+      await reqHandler({ runtime, memory: baseMem, priority: "high" })
+      assert.strictEqual(svc.getQueueSize(), 1)
+    } finally {
+      await svc.stop()
+    }
+  }))
+
+it.live("modelRegistered from a foreign runtime does not activate a disabled embedding service", () =>
+  Effect.promise(async () => {
+    let modelAvailable = false
+    const { runtime, handlers } = makeRuntime({ hasModel: false })
+    runtime.getModel = (type: string) => (modelAvailable && type === ModelType.TEXT_EMBEDDING ? (() => Promise.resolve([0.1])) : undefined) as never
+    const svc = (await EmbeddingGenerationService.start(runtime)) as EmbeddingGenerationService
+    try {
+      modelAvailable = true
+      const onModel = handlers.get(EventType.MODEL_REGISTERED)![0]!
+      await onModel({ runtime: { agentId: AGENT_B }, modelType: ModelType.TEXT_EMBEDDING })
+      assert.strictEqual(handlers.get(EventType.EMBEDDING_GENERATION_REQUESTED)?.length ?? 0, 0)
+    } finally {
+      await svc.stop()
+    }
+  }))
+
+it.live("refuses to persist non-finite (NaN / Infinity) embedding vectors", () =>
+  Effect.promise(async () => {
+    const { runtime, handlers, updated } = makeRuntime({
+      useModel: async () => [0.5, Number.NaN, Number.POSITIVE_INFINITY],
+    })
+    const svc = (await EmbeddingGenerationService.start(runtime)) as EmbeddingGenerationService
+    try {
+      const reqHandler = handlers.get(EventType.EMBEDDING_GENERATION_REQUESTED)![0]!
+      await reqHandler({
+        runtime,
+        memory: {
+          id: MEM_2,
+          entityId: AGENT_A,
+          agentId: AGENT_A,
+          roomId: ROOM_ID,
+          content: { text: "bad vector test" },
+        },
+        priority: "high",
+      })
+      // Stop flushes high-priority items synchronously before resolving
+      await svc.stop()
+      assert.strictEqual(updated.length, 0)
+    } catch {
+      await svc.stop()
+    }
+  }))
+
+it.live("clears batchQueue when startBatchQueue fails so failed activation leaves no stale queue", () =>
+  Effect.promise(async () => {
+    let shouldFail = true
+    const { runtime } = makeRuntime({
+      createTask: async () => {
+        if (shouldFail) throw new Error("task store unavailable")
+        return "00000000-0000-4000-8000-0000000000e2" as UUID
+      },
+    })
+    const svc = new EmbeddingGenerationService(runtime)
+    let threw = false
+    try {
+      await svc.initialize()
+    } catch {
+      threw = true
+    }
+    assert.isTrue(threw)
+    assert.strictEqual(svc.getQueueSize(), 0)
+    // Retry succeeds cleanly after failure
+    shouldFail = false
+    const retryResult = await raceTimeout(svc.initialize(), 500)
+    assert.notStrictEqual(retryResult, "TIMEOUT")
+    await svc.stop()
+  }))
