@@ -15,6 +15,7 @@ import {
 } from "@elizaos/core"
 import {
   BrokerAuthProvider,
+  MessageType,
   NO_REQUEST_RETRY,
   OAuth2PKCEAuthProvider,
   RETRY_TRANSIENT_X_READ,
@@ -659,6 +660,19 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               adapter.createDraft({ to: [{ identifier: "888" }], body: "Hi from Eliza" }),
             )
             const sentDraft = try promise(() => adapter.sendDraft(runtime, draft.draftId))
+            const messageService = try promise(() => service.getMessageService())
+            const longDm = try promise(() =>
+              messageService.sendMessage({
+                agentId: AGENT_ID,
+                roomId: ROOM_ID,
+                text: "x".repeat(10_001),
+                type: MessageType.DIRECT_MESSAGE,
+                metadata: { participantId: "888" },
+              }),
+            )
+            const dmRequests = receivedQueries.filter(
+              (r) => r.method === "POST" && r.path.includes("/2/dm_conversations/"),
+            )
 
             const promoted = buildPromotedXActions()
             const metrics = measureXActionSchemaOptimization()
@@ -695,6 +709,12 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
               assert.strictEqual(like2.alreadyEngaged, true)
               assert.strictEqual(inbox.length, 1)
               assert.strictEqual(sentDraft.externalId, "dm-sent-1")
+              assert.strictEqual(longDm.id, "dm-sent-1")
+              assert.strictEqual(dmRequests.length, 3)
+              assert.deepStrictEqual(
+                dmRequests.map((r) => (r.body as { text?: string }).text?.length),
+                [13, 10_000, 1],
+              )
               assert.strictEqual(metrics.umbrellaPrivate, true)
               assert.strictEqual(metrics.publicActionCount, 7)
               assert.strictEqual(metrics.textSmallCount, 3)
