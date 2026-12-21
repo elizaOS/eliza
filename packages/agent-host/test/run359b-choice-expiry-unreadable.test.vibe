@@ -5,4 +5,7 @@ it("No task choice offers whose expiry cannot be read", () => {
   assert.isTrue(widgetExpired("not-a-date", 1000))
   assert.isTrue(widgetExpired("1970-01-01T00:00:00.000Z", 1000))
   assert.isFalse(widgetExpired("2999-01-01T00:00:00.000Z", 1000))
+  assert.isTrue(widgetExpired("1970-01-01T00:00:01.000Z", 1000))
+  assert.isTrue(widgetExpired("", 1000))
+  assert.isTrue(widgetExpired("2999-01-01T00:00:00.000Z", Number.NaN))
 })
