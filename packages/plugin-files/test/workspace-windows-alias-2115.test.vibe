@@ -1,0 +1,12 @@
+// spec/files/workspace.md, "A workspace path is relative, has no parent segment or NUL, and names the root only where a folder is asked for"
+import { assert, it } from "@effect/vitest"
+import { normalizeWorkspacePath } from "../src/workspace.vibe"
+
+it.effect("Refuses workspace paths that name a Windows stream, device, or alias", effect () => {
+  assert.strictEqual(normalizeWorkspacePath("notes/file.txt:stream"), undefined)
+  assert.strictEqual(normalizeWorkspacePath("CON.txt"), undefined)
+  assert.strictEqual(normalizeWorkspacePath("notes/com1"), undefined)
+  assert.strictEqual(normalizeWorkspacePath("notes/file."), undefined)
+  assert.strictEqual(normalizeWorkspacePath("notes/file "), undefined)
+  assert.strictEqual(normalizeWorkspacePath("notes/today.md"), "notes/today.md")
+})
