@@ -23,7 +23,20 @@ const children = (
 
 export const meta: ComponentMeta<DialogProps> = {
   args: { children },
-  examples: { Open: { defaultOpen: true } },
+  examples: {
+    Open: { defaultOpen: true },
+    Tall: {
+      defaultOpen: true,
+      children: (
+        <DialogContent>
+          <DialogTitle>Long terms</DialogTitle>
+          {Array.from({ length: 60 }, (_, index) => (
+            <p key={index}>Line {index + 1} of the terms.</p>
+          ))}
+        </DialogContent>
+      ),
+    },
+  },
   play: {
     Default: async () => {
       const trigger = screen.getByRole("button", { name: "Delete" });
