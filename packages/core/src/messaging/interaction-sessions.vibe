@@ -454,9 +454,13 @@ effect function validateAttachment(
   if (
     typeof value !== "object"
     || value === null
-    || !("mediaUrl" in value)
-    || !("mimeType" in value)
-    || !("bytes" in value)
+    || Array.isArray(value)
+    || !Object.hasOwn(value, "mediaUrl")
+    || !Object.hasOwn(value, "mimeType")
+    || !Object.hasOwn(value, "bytes")
+    || typeof value.mediaUrl !== "string"
+    || typeof value.mimeType !== "string"
+    || typeof value.bytes !== "number"
   ) {
     throw sessionError(
       "INVALID_MESSAGE_INTERACTION_RESPONSE",
@@ -472,7 +476,7 @@ effect function validateAttachment(
   if (
     !Number.isSafeInteger(value.bytes)
     || value.bytes < 0
-    || (field.maxBytes !== undefined && value.bytes > field.maxBytes)
+    || (field.maxBytes !== undefined && (!Number.isFinite(field.maxBytes) || field.maxBytes < 0 || value.bytes > field.maxBytes))
   ) {
     throw sessionError(
       "INVALID_MESSAGE_INTERACTION_RESPONSE",
@@ -507,7 +511,7 @@ effect function validateMessageInteractionResponse(
     }
   }
   for (const field of schema.fields) {
-    const responseValue = value[field.name]
+    const responseValue = Object.hasOwn(value, field.name) ? value[field.name] : undefined
     if (responseValue === undefined) {
       if (field.required) {
         throw sessionError(
@@ -544,7 +548,7 @@ effect function validateMessageInteractionResponse(
     if (
       typeof responseValue === "string"
       && field.maxBytes !== undefined
-      && utf8ByteLength(responseValue) > field.maxBytes
+      && (!Number.isFinite(field.maxBytes) || field.maxBytes < 0 || utf8ByteLength(responseValue) > field.maxBytes)
     ) {
       throw sessionError(
         "INVALID_MESSAGE_INTERACTION_RESPONSE",
@@ -589,7 +593,8 @@ effect function assertCurrentContext(
       "Interaction authorization was revoked after render.",
     )
   }
-  if (options.requireActive && Date.parse(session.expiresAt) <= context.now) {
+  const expiresAtMs = parseCanonicalIso(session.expiresAt)
+  if (options.requireActive && (!Number.isFinite(expiresAtMs) || expiresAtMs <= context.now)) {
     throw sessionError("MESSAGE_INTERACTION_EXPIRED", "Interaction session expired.")
   }
   const response = session.presetResponse ?? context.response
@@ -673,7 +678,8 @@ effect function applyMessageInteractionClaim(
         "Interaction is claimed by another response.",
       )
     }
-    if (Date.parse(session.consume.claimExpiresAt) > context.now) {
+    const claimExpiresAtMs = parseCanonicalIso(session.consume.claimExpiresAt)
+    if (Number.isFinite(claimExpiresAtMs) && claimExpiresAtMs > context.now) {
       return { status: "in_progress", session }
     }
     session.consume = {
@@ -826,9 +832,13 @@ effect function applyMessageInteractionCommit(
     )
   }
 
+  const claimExpiresAtMs = parseCanonicalIso(session.consume.claimExpiresAt)
+  const sessionExpiresAtMs = parseCanonicalIso(session.expiresAt)
   if (
-    Date.parse(session.consume.claimExpiresAt) <= context.now
-    || Date.parse(session.expiresAt) <= context.now
+    !Number.isFinite(claimExpiresAtMs)
+    || claimExpiresAtMs <= context.now
+    || !Number.isFinite(sessionExpiresAtMs)
+    || sessionExpiresAtMs <= context.now
   ) {
     throw sessionError(
       "MESSAGE_INTERACTION_EXPIRED",
@@ -857,6 +867,7 @@ effect function applyMessageInteractionRevocation(
   now: number,
 ): MessageInteractionSession!ElizaError {
   const session = structuredClone(sessionValue)
+  const trustedRevokeAt = try validClock(now)
   if (session.authorization.decisionId !== decisionId) {
     throw sessionError(
       "MESSAGE_INTERACTION_AUTHORIZATION_MISMATCH",
@@ -873,7 +884,7 @@ effect function applyMessageInteractionRevocation(
   session.authorization = {
     ...session.authorization,
     state: "revoked",
-    revokedAt: new Date(try validClock(now)).toISOString(),
+    revokedAt: new Date(trustedRevokeAt).toISOString(),
   }
   session.revision += 1
   return session

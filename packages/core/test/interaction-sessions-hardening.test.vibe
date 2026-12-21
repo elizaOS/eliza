@@ -1,0 +1,168 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  applyMessageInteractionClaimOrThrow,
+  applyMessageInteractionCommitOrThrow,
+  applyMessageInteractionRevocationOrThrow,
+  type MessageInteractionResponse,
+  type MessageInteractionResponseSchema,
+  type MessageInteractionSession,
+  validateMessageInteractionResponseOrThrow,
+} from "../src/messaging/interaction-sessions.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeSpoofedAttachmentResponse(): Record<string, unknown> {
+    const hash = "a".repeat(64)
+    return {
+      doc: {
+        mediaUrl: {
+          toString() {
+            return `/api/media/${hash}.png`
+          },
+        },
+        mimeType: "image/png",
+        bytes: 12,
+      },
+    }
+  }
+}
+import { makeSpoofedAttachmentResponse } from node
+
+function makeSession(overrides: Partial<MessageInteractionSession> = {}): MessageInteractionSession {
+  return {
+    sessionVersion: 1,
+    reference: "0123456789abcdef0123456789abcdef",
+    purpose: "choice",
+    blockKind: "choice",
+    flow: "native",
+    profileId: "profile-1",
+    bindings: {
+      actorId: "actor-1",
+      audience: { kind: "room", id: "room-1" },
+      agentId: "agent-1",
+      connector: { source: "telegram", accountId: "acc-1" },
+      roomId: "room-1",
+      sourceMessageId: "msg-1",
+    },
+    responseSchema: {
+      fields: [{ name: "value", type: "text", required: true }],
+      additionalFields: false,
+    },
+    presetResponse: null,
+    authorization: {
+      decisionId: "dec-1",
+      policyRevision: "rev-1",
+      decidedAt: "2026-12-21T00:00:00.000Z",
+      state: "active",
+      revokedAt: null,
+    },
+    effect: { kind: "test-effect" },
+    createdAt: "2026-12-21T00:00:00.000Z",
+    expiresAt: "2026-12-21T01:00:00.000Z",
+    consume: { state: "pending" },
+    revision: 0,
+    ...overrides,
+  }
+}
+
+describe("interaction-sessions hardening", () => {
+  it.live("ignores inherited Object.prototype keys when checking optional response fields", () => effect {
+    const schema: MessageInteractionResponseSchema = {
+      fields: [
+        { name: "toString", type: "text", required: false },
+        { name: "note", type: "text", required: true },
+      ],
+      additionalFields: false,
+    }
+    const res = try Effect.try(() =>
+      validateMessageInteractionResponseOrThrow({ note: "ok" }, schema)
+    )
+    expect(res).toEqual({ note: "ok" })
+  })
+
+  it.live("rejects spoofed non-string attachment mediaUrl objects and non-finite maxBytes", () => effect {
+    const schema: MessageInteractionResponseSchema = {
+      fields: [
+        { name: "doc", type: "file", required: true, maxBytes: 1024, mimeTypes: ["image/png"] },
+      ],
+      additionalFields: false,
+    }
+    const spoofErr = try Effect.flip(
+      Effect.try(() =>
+        validateMessageInteractionResponseOrThrow(
+          makeSpoofedAttachmentResponse() as unknown as MessageInteractionResponse,
+          schema,
+        )
+      ),
+    )
+    expect(String(spoofErr.cause)).toContain("media reference")
+
+    const nanSchema: MessageInteractionResponseSchema = {
+      fields: [{ name: "note", type: "text", required: true, maxBytes: Number.NaN }],
+      additionalFields: false,
+    }
+    const nanErr = try Effect.flip(
+      Effect.try(() => validateMessageInteractionResponseOrThrow({ note: "hi" }, nanSchema)),
+    )
+    expect(String(nanErr.cause)).toContain("UTF-8 byte limit")
+  })
+
+  it.live("fails closed on malformed expiresAt or claimExpiresAt during claim and commit", () => effect {
+    const now = Date.parse("2026-12-21T00:10:00.000Z")
+    const badExpirySession = makeSession({ expiresAt: "not-an-iso-date" })
+    const claimErr = try Effect.flip(
+      Effect.try(() =>
+        applyMessageInteractionClaimOrThrow(badExpirySession, {
+          ...badExpirySession.bindings,
+          reference: badExpirySession.reference,
+          replayKey: "rk-1",
+          response: { value: "yes" },
+          claimId: "claim-1",
+          now,
+          claimTtlMs: 30_000,
+        })
+      ),
+    )
+    expect(String(claimErr.cause)).toContain("expired")
+
+    const badLeaseSession = makeSession({
+      consume: {
+        state: "claimed",
+        claimId: "claim-1",
+        replayKey: "rk-1",
+        responseDigest: "digest",
+        response: { value: "yes" },
+        claimedAt: "2026-12-21T00:05:00.000Z",
+        claimExpiresAt: "corrupted-date",
+        attempt: 1,
+      },
+    })
+    const commitErr = try Effect.flip(
+      Effect.try(() =>
+        applyMessageInteractionCommitOrThrow(badLeaseSession, {
+          reference: badLeaseSession.reference,
+          claimId: "claim-1",
+          replayKey: "rk-1",
+          now,
+        })
+      ),
+    )
+    expect(String(commitErr.cause)).toContain("expired")
+  })
+
+  it.live("validates trusted clock even when revoking an already-revoked session", () => effect {
+    const revoked = makeSession({
+      authorization: {
+        decisionId: "dec-1",
+        policyRevision: "rev-1",
+        decidedAt: "2026-12-21T00:00:00.000Z",
+        state: "revoked",
+        revokedAt: "2026-12-21T00:01:00.000Z",
+      },
+    })
+    const err = try Effect.flip(
+      Effect.try(() => applyMessageInteractionRevocationOrThrow(revoked, "dec-1", Number.NaN)),
+    )
+    expect(String(err.cause)).toContain("clock")
+  })
+})
