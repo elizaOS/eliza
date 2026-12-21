@@ -1,0 +1,34 @@
+// spec/maps/routing.md, "Only the owner's next turn answers an open question, with a listed place's id the model passes, within ten minutes"
+import { assert, it } from "@effect/vitest"
+import { keptRequest, openChoice, type PlaceChoice } from "../src/routing.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const choice: PlaceChoice = {
+  operation: "route",
+  field: "destinationPlaceId",
+  options: [],
+  params: {},
+  askedAt: 1000,
+}
+
+const message = (roomId: string, id: string) => ({ roomId, entityId: "owner", id }) as never
+
+it.effect('Open place questions stay bounded and the newest question is still answerable (spec/maps/routing.md, "Only the owner\'s next turn answers an open question, with a listed place\'s id the model passes, within ten minutes")', effect () => {
+  const runtime = {} as never
+  for (let index = 0; index < 505; index += 1) {
+    openChoice(runtime, message(`room-${index}`, `ask-${index}`), choice)
+  }
+  const evicted = keptRequest(runtime, message("room-4", "next-4"), 1000)
+  const oldestKept = keptRequest(runtime, message("room-5", "next-5"), 1000)
+  const newest = keptRequest(runtime, message("room-504", "next-504"), 1000)
+  try equal({
+    evicted,
+    oldestKeptOperation: oldestKept?.operation,
+    newestOperation: newest?.operation,
+  }, {
+    evicted: undefined,
+    oldestKeptOperation: "route",
+    newestOperation: "route",
+  })
+})
