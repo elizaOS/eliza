@@ -1,0 +1,40 @@
+// spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle"
+import { assert, it } from "@effect/vitest"
+import type { MeetingSession, Service, ServiceTypeName } from "@elizaos/core"
+import { MeetingEventEmitter } from "../src/events.vibe"
+
+it.effect('A failing connector-setup broadcast drops the event instead of breaking status, transcript, and dispose (spec/meetings/sessions.md, "Story: Enforce single-bot attendance, capture policy, and monotonic session lifecycle")', effect () => {
+  let attempts = 0
+  const setup = {
+    broadcastWs: () => {
+      attempts += 1
+      throw new Error("ws closed")
+    },
+  }
+  const runtime = {
+    services: new Map<ServiceTypeName, Service[]>([
+      ["connector-setup" as ServiceTypeName, [setup as unknown as Service]],
+    ]),
+  }
+  let now = 10000
+  const emitter = new MeetingEventEmitter(runtime, () => now)
+  emitter.emitStatus({ id: "session-1" } as unknown as MeetingSession)
+  emitter.emitTranscript({
+    type: "meeting-transcript",
+    sessionId: "session-1",
+    transcriptId: "transcript-1",
+    confirmed: [],
+    pending: [],
+  })
+  now += 100
+  emitter.emitTranscript({
+    type: "meeting-transcript",
+    sessionId: "session-1",
+    transcriptId: "transcript-1",
+    confirmed: [],
+    pending: [],
+  })
+  emitter.dispose("session-1")
+  emitter.disposeAll()
+  try Effect.try(() => assert.strictEqual(attempts, 3))
+})
