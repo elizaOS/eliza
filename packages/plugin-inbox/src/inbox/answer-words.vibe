@@ -1,0 +1,83 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+//
+// One exact-literal reader for every word an inbox triage answer, a safety
+// reflection, or a triage route is written with: the classification and
+// urgency words a classifier returns, the priority category a scorer
+// returns, the confirmation word a send/auto-reply reflection returns, and
+// the boolean words a route caller writes for `confirmed`/`includeSnoozed`.
+// The prompts and callers that produce these words write them exactly as
+// listed below. Previously each site folded case on its own, so a respelled
+// word such as "URGENT", "HIGH", "IMPORTANT", "TRUE", "YES" or "ON" was
+// read as the canonical word and classified, prioritised, confirmed a
+// send, approved an auto-reply, or authorised a route send exactly as the
+// canonical word did. Now only the exact literals in the tables below name
+// anything; padding is trimmed as these answers already were, but no case,
+// separator, punctuation or fullwidth respelling is folded, and an unknown
+// or prototype name reads as nothing so each caller keeps its existing
+// fallback (an invalid-fields error, a skipped score row, not confirmed,
+// not approved, or no route authorisation).
+
+import type { TriageClassification, TriageUrgency } from "./types.vibe"
+
+export type PriorityCategoryWord = "important" | "planning" | "casual"
+
+function readExactWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw.trim())
+}
+
+const CLASSIFICATION_WORDS: ReadonlyMap<string, TriageClassification> = new Map([
+  ["ignore", "ignore"],
+  ["info", "info"],
+  ["notify", "notify"],
+  ["needs_reply", "needs_reply"],
+  ["urgent", "urgent"],
+])
+
+export function readClassificationWord(raw: unknown): TriageClassification | undefined {
+  return readExactWord(CLASSIFICATION_WORDS, raw)
+}
+
+const URGENCY_WORDS: ReadonlyMap<string, TriageUrgency> = new Map([
+  ["low", "low"],
+  ["medium", "medium"],
+  ["high", "high"],
+])
+
+export function readUrgencyWord(raw: unknown): TriageUrgency | undefined {
+  return readExactWord(URGENCY_WORDS, raw)
+}
+
+const PRIORITY_CATEGORY_WORDS: ReadonlyMap<string, PriorityCategoryWord> = new Map([
+  ["important", "important"],
+  ["planning", "planning"],
+  ["casual", "casual"],
+])
+
+export function readPriorityCategoryWord(raw: unknown): PriorityCategoryWord | undefined {
+  return readExactWord(PRIORITY_CATEGORY_WORDS, raw)
+}
+
+const CONFIRMATION_WORDS: ReadonlyMap<string, "confirmed"> = new Map([
+  ["true", "confirmed"],
+])
+
+export function readConfirmationWord(raw: unknown): "confirmed" | undefined {
+  if (raw === true) return "confirmed"
+  return readExactWord(CONFIRMATION_WORDS, raw)
+}
+
+const ROUTE_BOOLEAN_WORDS: ReadonlyMap<string, "yes"> = new Map([
+  ["1", "yes"],
+  ["true", "yes"],
+  ["yes", "yes"],
+  ["on", "yes"],
+])
+
+export function readRouteBooleanWord(raw: unknown): "yes" | undefined {
+  if (raw === true) return "yes"
+  return readExactWord(ROUTE_BOOLEAN_WORDS, raw)
+}
