@@ -24,8 +24,11 @@ function coerceTopicList(value: unknown): string[] {
     if (typeof item !== "string") continue
     const normalized = item.trim()
     if (!normalized) continue
-    if (seen.has(normalized)) continue
-    seen.add(normalized)
+    if (seen.has(normalized)) {
+      result.splice(result.indexOf(normalized), 1)
+    } else {
+      seen.add(normalized)
+    }
     result.push(normalized)
   }
 
