@@ -1,0 +1,58 @@
+// spec/core/roles.md, "Resolved roles rank from guest to owner"; spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
+
+import {
+  MESSAGE_SOURCE_AGENT_GREETING,
+  MESSAGE_SOURCE_CLIENT_CHAT,
+  MESSAGE_SOURCE_CODING_AGENT,
+  MESSAGE_SOURCE_SUB_AGENT,
+} from "./types/message-source.vibe"
+
+export const roleNameWords = Object.freeze(["OWNER", "ADMIN", "USER", "GUEST"] as const)
+export type RoleNameWord = typeof roleNameWords[number]
+
+export const roleGrantSourceWords = Object.freeze(["owner", "manual", "connector_admin", "session"] as const)
+export type RoleGrantSourceWord = typeof roleGrantSourceWords[number]
+
+export const localRoleSourceWords = Object.freeze([
+  MESSAGE_SOURCE_CLIENT_CHAT,
+  MESSAGE_SOURCE_SUB_AGENT,
+  MESSAGE_SOURCE_CODING_AGENT,
+  MESSAGE_SOURCE_AGENT_GREETING,
+  "api",
+  "benchmark",
+  "dashboard",
+  "deep-link",
+  "event",
+  "ios-local",
+  "local-voice",
+  "owner_app",
+  "test",
+] as const)
+export type LocalRoleSourceWord = typeof localRoleSourceWords[number]
+
+// Stored role names are the one descriptive family here: the shipped reader
+// has always folded their case and mapped the legacy "MEMBER" alias to
+// "USER", so that acceptance is preserved exactly -- case folds, padding
+// never has and still reads as unknown. Grant-source and local-source words
+// decide whether a grant or a USER floor is handed out and are shipped only
+// as the exact literals above (the message-source constants and the grant
+// writers), so a respelled, padded or invisible-carrying word reads as
+// unknown instead of folding into a grant or a raised floor.
+export function roleNameWordOf(value: unknown): RoleNameWord | undefined {
+  if (typeof value !== "string") return undefined
+  const upper = value.toUpperCase()
+  if (upper === "MEMBER") return "USER"
+  return (roleNameWords as readonly string[]).includes(upper) ? upper as RoleNameWord : undefined
+}
+
+function readExactRoleWord<W extends string>(value: unknown, words: readonly W[]): W | undefined {
+  return typeof value === "string" && (words as readonly string[]).includes(value) ? value as W : undefined
+}
+
+export function roleGrantSourceWordOf(value: unknown): RoleGrantSourceWord | undefined {
+  return readExactRoleWord(value, roleGrantSourceWords)
+}
+
+export function localRoleSourceWordOf(value: unknown): LocalRoleSourceWord | undefined {
+  return readExactRoleWord(value, localRoleSourceWords)
+}

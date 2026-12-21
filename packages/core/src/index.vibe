@@ -749,6 +749,17 @@ export {
   setEntityRoleCasPromise as setEntityRoleCas,
 } from "./roles.vibe"
 export {
+  localRoleSourceWordOf,
+  localRoleSourceWords,
+  roleGrantSourceWordOf,
+  roleGrantSourceWords,
+  roleNameWordOf,
+  roleNameWords,
+  type LocalRoleSourceWord,
+  type RoleGrantSourceWord,
+  type RoleNameWord,
+} from "./role-words.vibe"
+export {
   EMBEDDING_STORE_ACCEPT_MODEL_SETTING,
   EMBEDDING_STORE_IDENTITY_CACHE_KEY,
   EmbeddingDimensionProbeError,

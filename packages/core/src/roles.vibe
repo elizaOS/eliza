@@ -19,12 +19,7 @@ import type {
 import type { Relationship, World } from "./types/environment.vibe"
 import type { PrincipalService } from "./types/identity.vibe"
 import type { Memory } from "./types/memory.vibe"
-import {
-  MESSAGE_SOURCE_AGENT_GREETING,
-  MESSAGE_SOURCE_CLIENT_CHAT,
-  MESSAGE_SOURCE_CODING_AGENT,
-  MESSAGE_SOURCE_SUB_AGENT,
-} from "./types/message-source.vibe"
+import { localRoleSourceWordOf, roleGrantSourceWordOf, roleNameWordOf, type RoleGrantSourceWord } from "./role-words.vibe"
 import type { UUID } from "./types/primitives.vibe"
 import type { IAgentRuntime } from "./types/runtime.vibe"
 import { ServiceType } from "./types/service.vibe"
@@ -35,11 +30,7 @@ import { type InvalidUuidSource, validateUuid } from "./utils/uuid.vibe"
 
 export type { RoleName } from "./access-control/role-primitives.vibe"
 
-export type RoleGrantSource =
-  | "owner"
-  | "manual"
-  | "connector_admin"
-  | "session"
+export type RoleGrantSource = RoleGrantSourceWord
 
 export { hasAtLeastRole } from "./access-control/role-primitives.vibe"
 export type RolesWorldMetadata = {
@@ -105,15 +96,7 @@ function normalizeConnectorAdminWhitelist(
 function normalizeRoleGrantSource(
   raw: string | undefined | null,
 ): RoleGrantSource | null {
-  if (
-    raw === "owner"
-    || raw === "manual"
-    || raw === "connector_admin"
-    || raw === "session"
-  ) {
-    return raw
-  }
-  return null
+  return roleGrantSourceWordOf(raw) ?? null
 }
 
 function getRuntimeSettingString(
@@ -169,25 +152,9 @@ function getMessageSource(message: Memory): string | undefined {
     : undefined
 }
 
-const LOCAL_UNRESOLVED_ROLE_SOURCES = new Set([
-  MESSAGE_SOURCE_CLIENT_CHAT,
-  MESSAGE_SOURCE_SUB_AGENT,
-  MESSAGE_SOURCE_CODING_AGENT,
-  MESSAGE_SOURCE_AGENT_GREETING,
-  "api",
-  "benchmark",
-  "dashboard",
-  "deep-link",
-  "event",
-  "ios-local",
-  "local-voice",
-  "owner_app",
-  "test",
-])
-
 export function getUnresolvedSenderRoleFloor(message: Memory): RoleName {
-  const source = getMessageSource(message)?.trim().toLowerCase()
-  if (!source || LOCAL_UNRESOLVED_ROLE_SOURCES.has(source)) {
+  const source = getMessageSource(message)
+  if (source === undefined || source === "" || localRoleSourceWordOf(source) !== undefined) {
     return "USER"
   }
   return "GUEST"
@@ -639,11 +606,7 @@ export function matchEntityToConnectorAdminWhitelist(
 }
 
 export function normalizeRole(raw: string | undefined | null): RoleName {
-  const upper = (raw ?? "").toUpperCase()
-  if (upper === "OWNER" || upper === "ADMIN" || upper === "USER") return upper
-
-  if (upper === "MEMBER") return "USER"
-  return "GUEST"
+  return roleNameWordOf(raw) ?? "GUEST"
 }
 
 export function getEntityRole(

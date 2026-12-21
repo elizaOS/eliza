@@ -1,0 +1,62 @@
+// spec/core/roles.md, "Resolved roles rank from guest to owner"; spec/core/authorization.md, "Trusted ownership and deliberate grants determine resolved roles"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  getUnresolvedSenderRoleFloor,
+  localRoleSourceWordOf,
+  localRoleSourceWords,
+  normalizeRole,
+  roleGrantSourceWordOf,
+  roleGrantSourceWords,
+  roleNameWordOf,
+  roleNameWords,
+} from "../src/index.vibe"
+
+describe("Role, grant-source and local-source words through one shared reader (spec/core/roles.md, \"Resolved roles rank from guest to owner\")", () => {
+  it("freezes the exported word tables", () => {
+    assert.isTrue(Object.isFrozen(roleNameWords))
+    assert.isTrue(Object.isFrozen(roleGrantSourceWords))
+    assert.isTrue(Object.isFrozen(localRoleSourceWords))
+  })
+
+  it("keeps the shipped stored-role acceptance: case folds, MEMBER aliases, padding stays unknown", () => {
+    assert.strictEqual(roleNameWordOf("OWNER"), "OWNER")
+    assert.strictEqual(roleNameWordOf("admin"), "ADMIN")
+    assert.strictEqual(roleNameWordOf("User"), "USER")
+    assert.strictEqual(roleNameWordOf("GUEST"), "GUEST")
+    assert.strictEqual(roleNameWordOf("MEMBER"), "USER")
+    assert.strictEqual(roleNameWordOf("member"), "USER")
+    for (const word of [" owner", "OWNER ", "superuser", "", "   ", "__proto__", "constructor", "\ufeffOWNER", "ADMIN\u200b"]) {
+      assert.isUndefined(roleNameWordOf(word), word)
+    }
+    assert.isUndefined(roleNameWordOf(undefined))
+    assert.isUndefined(roleNameWordOf(null))
+    assert.isUndefined(roleNameWordOf(42))
+    assert.strictEqual(normalizeRole("owner"), "OWNER")
+    assert.strictEqual(normalizeRole(" owner"), "GUEST")
+    assert.strictEqual(normalizeRole(undefined), "GUEST")
+  })
+
+  it("reads grant-source words as exact literals only", () => {
+    for (const word of ["owner", "manual", "connector_admin", "session"]) {
+      assert.strictEqual(roleGrantSourceWordOf(word), word)
+    }
+    for (const word of ["Owner", "MANUAL", " manual", "session ", "linked_manual", "", "__proto__", "\ufeffowner", "manual\u200b"]) {
+      assert.isUndefined(roleGrantSourceWordOf(word), word)
+    }
+    assert.isUndefined(roleGrantSourceWordOf(undefined))
+    assert.isUndefined(roleGrantSourceWordOf(null))
+  })
+
+  it("reads local-source words as exact literals only and floors respelled sources to GUEST", () => {
+    for (const word of ["client_chat", "sub_agent", "coding-agent", "agent_greeting", "api", "benchmark", "dashboard", "deep-link", "event", "ios-local", "local-voice", "owner_app", "test"]) {
+      assert.strictEqual(localRoleSourceWordOf(word), word)
+      assert.strictEqual(getUnresolvedSenderRoleFloor({ content: { source: word } } as never), "USER", word)
+    }
+    for (const word of [" API ", "Owner_App", "CLIENT_CHAT", " Test", "dashboard ", "   ", "discord", "telegram", "__proto__", "\ufeffapi", "api\u200b"]) {
+      assert.isUndefined(localRoleSourceWordOf(word), word)
+      assert.strictEqual(getUnresolvedSenderRoleFloor({ content: { source: word } } as never), "GUEST", word)
+    }
+    assert.strictEqual(getUnresolvedSenderRoleFloor({ content: {} } as never), "USER")
+    assert.strictEqual(getUnresolvedSenderRoleFloor({ content: { source: "" } } as never), "USER")
+  })
+})
