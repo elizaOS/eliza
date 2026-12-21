@@ -46,7 +46,7 @@ effect function providerReviewSources(context: ContextObject) {
         || !REVIEW_SOURCE_ID.test(source.id)
         || ids.has(source.id)
         || typeof source.text !== "string"
-        || !source.text
+        || !source.text.trim()
         || !source.metadata
         || !(
           provider.text.includes(`[${source.id}]`)
@@ -95,7 +95,7 @@ effect function withProviderReviewSchema(
           "Review every recalledN source in provider context. Keep IDs needed for later planning/completion: applicable constraints, permissions, corrections, referents, pending work and original-source evidence. Keep uncertain sources. complete=true certifies review of all supplied sources, not unseen originals. Empty keep means all are irrelevant. Repeated sources retain their full original bodies when selected. These IDs are not history hN IDs. Missing evidence remains retrievable.",
       },
     },
-    required: [...(schema.required ?? []), "providerReview"],
+    required: [...new Set([...(schema.required ?? []), "providerReview"])],
   } satisfies JSONSchema
 }
 
@@ -135,7 +135,7 @@ effect function projectProviderEvent(projection: DeferralReview, event: ContextE
       "Other recalled sources omitted after handler review; restore provider context if needed.",
     ].join("\n")
     if (text.length >= (provider.text?.length ?? 0)) return event
-    available.push(provider.name)
+    if (!available.includes(provider.name)) available.push(provider.name)
     return { ...provider, text }
   }
   if (
@@ -155,7 +155,7 @@ effect function projectProviderEvent(projection: DeferralReview, event: ContextE
   ) {
     return event
   }
-  available.push(event.name)
+  if (!available.includes(event.name)) available.push(event.name)
   return { ...event, text: event.discoveryText }
 }
 
