@@ -1,5 +1,8 @@
 // spec/core/catalog.md, "Story: Discover and register first-party capabilities"
 import { z } from "zod"
+import { catalogWordPattern } from "./catalog-words.vibe"
+
+const catalogWord = z.string().regex(catalogWordPattern)
 
 const configFieldType = z.enum([
   "string",
@@ -15,7 +18,7 @@ const configFieldType = z.enum([
 ])
 
 const configFieldOption = z.object({
-  value: z.string(),
+  value: catalogWord,
   label: z.string(),
   description: z.string().optional(),
   icon: z.string().optional(),
@@ -28,7 +31,7 @@ const visibilityCondition: z.ZodType<{
   in?: unknown[]
   notEquals?: unknown
 }> = z.object({
-  key: z.string(),
+  key: catalogWord,
   equals: z.unknown().optional(),
   in: z.array(z.unknown()).optional(),
   notEquals: z.unknown().optional(),
@@ -86,7 +89,7 @@ export const renderSchema = z.object({
   style: z.enum(["card", "setup-panel", "hero-card"]).default("card"),
   icon: z.string().optional(),
   heroImage: z.string().optional(),
-  group: z.string(),
+  group: catalogWord,
   groupOrder: z.number().int().optional(),
   actions: z.array(renderActionSchema).default([]),
 })
@@ -109,17 +112,17 @@ const commonFields = {
     .regex(/^[a-z0-9][a-z0-9-]*$/, "id must be kebab-case ascii"),
   name: z.string().min(1),
   description: z.string().optional(),
-  npmName: z.string().optional(),
+  npmName: catalogWord.optional(),
   version: z.string().optional(),
   releaseStream: z.enum(["latest", "beta"]).optional(),
   source: z.enum(["bundled", "store"]).default("bundled"),
-  tags: z.array(z.string()).default([]),
-  config: z.record(z.string(), configFieldSchema).default({}),
+  tags: z.array(catalogWord).default([]),
+  config: z.record(catalogWord, configFieldSchema).default({}),
   render: renderSchema,
   resources: resourcesSchema.default({}),
-  dependsOn: z.array(z.string()).default([]),
-  channels: z.array(z.string()).default([]),
-  shortIds: z.array(z.string()).default([]),
+  dependsOn: z.array(catalogWord).default([]),
+  channels: z.array(catalogWord).default([]),
+  shortIds: z.array(catalogWord).default([]),
 } as const
 
 const pluginSubtype = z.enum([
@@ -168,7 +171,7 @@ const accountOsSupport = z.enum(["darwin", "win32", "linux"])
 export const accountConfigSchema = z.object({
   supported: z.boolean().default(true),
   authKind: accountAuthKind,
-  credentialKeys: z.array(z.string()).default([]),
+  credentialKeys: z.array(catalogWord).default([]),
   osSupport: z.array(accountOsSupport).optional(),
   notes: z.string().optional(),
 })
@@ -183,7 +186,7 @@ export const connectorEntrySchema = z.object({
   auth: z
     .object({
       kind: z.enum(["token", "oauth", "credentials", "none"]),
-      credentialKeys: z.array(z.string()).default([]),
+      credentialKeys: z.array(catalogWord).default([]),
     })
     .optional(),
   accounts: z
@@ -209,7 +212,7 @@ export type RegistryEntry = z.infer<typeof registryEntrySchema>
 export type RegistryKind = RegistryEntry["kind"]
 
 export const registryRuntimeOverlaySchema = z.object({
-  id: z.string(),
+  id: catalogWord,
   enabled: z.boolean(),
   configured: z.boolean(),
   isActive: z.boolean(),
