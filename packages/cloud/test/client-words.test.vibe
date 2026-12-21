@@ -1,0 +1,35 @@
+// spec/cloud/client.md, "Story: Use the cloud from the device as configured"; spec/cloud/client.md, "Story: Tell an account that needs attention from a failing service"; spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read"
+import { assert, describe, it } from "@effect/vitest"
+import { clientIdentifierPattern, clientLabelPattern, readClientIdentifier, readClientLabel } from "../src/client/client-words.vibe"
+
+describe("client words", () => {
+  it("reads shipped cloud client identifiers exactly, case preserved", () => {
+    for (const value of ["u1", "ada@example.com", "org1", "ABCDE12345", "15.000000", "m1", "eliza", "c1", "test-chat", "assistant", "stop", "sess_1", "2026-06-01T12:01:00.000Z", "wss://api.example.com/api/v1/voice/speech/ws?sessionId=sess_1", "café-1"]) {
+      assert.strictEqual(readClientIdentifier(value), value)
+      assert.isTrue(clientIdentifierPattern.test(value), value)
+    }
+  })
+
+  it("reads shipped cloud client labels exactly", () => {
+    for (const value of ["Personal", "Plus", "Pro", "Ada Lovelace", "+1 (555) 010-2030", "می‌خواهم", "family 👩‍💻 café"]) {
+      assert.strictEqual(readClientLabel(value), value)
+      assert.isTrue(clientLabelPattern.test(value), value)
+    }
+  })
+
+  it("refuses identifier and label words that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "org\u28001", "ABCDE12345\ue000", "a\u202eb", "a\u0001b", ""]) {
+      assert.strictEqual(readClientIdentifier(value), undefined, JSON.stringify(value))
+      assert.isFalse(clientIdentifierPattern.test(value), JSON.stringify(value))
+      assert.strictEqual(readClientLabel(value), undefined, JSON.stringify(value))
+      assert.isFalse(clientLabelPattern.test(value), JSON.stringify(value))
+    }
+    for (const value of [" org1", "org1 ", "test chat", "ada@example.com\u00a0", " ", "\u00a0"]) {
+      assert.strictEqual(readClientIdentifier(value), undefined, JSON.stringify(value))
+      assert.isFalse(clientIdentifierPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readClientIdentifier(42), undefined)
+    assert.strictEqual(readClientLabel(null), undefined)
+    assert.strictEqual(readClientLabel(undefined), undefined)
+  })
+})
