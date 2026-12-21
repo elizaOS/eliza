@@ -3,6 +3,7 @@ import { boundedSessionOutputMaxLines } from "../src/acp.vibe"
 
 it("NaN session output cap falls back to the default", () => {
   assert.strictEqual(boundedSessionOutputMaxLines(Number.NaN), 200)
+  assert.strictEqual(boundedSessionOutputMaxLines(-5), 200)
   assert.strictEqual(boundedSessionOutputMaxLines(Number.POSITIVE_INFINITY), 200)
   assert.strictEqual(boundedSessionOutputMaxLines(undefined), 200)
   assert.strictEqual(boundedSessionOutputMaxLines(20), 20)

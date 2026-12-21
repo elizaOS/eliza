@@ -634,7 +634,7 @@ export class NativeStdioAcpTransport implements AcpTransportAdapter {
 }
 
 export function boundedSessionOutputMaxLines(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 200
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 200
 }
 
 export class AcpService extends Service {
