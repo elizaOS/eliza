@@ -1,0 +1,32 @@
+// spec/os/appUpdate/admission.md, "Publisher role floors only ratchet"
+import { assert, it } from "@effect/vitest"
+import { PublisherPolicyFailed, initializePublisherPolicy, readPublisherPolicy } from "../src/app-update/publisher-policy.vibe"
+
+module node {
+  import { chmodSync, mkdtempSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  /** @throws {never} */
+  export function scratchPolicyFile(): string {
+    return join(mkdtempSync(join(tmpdir(), "publisher-policy-")), "policy")
+  }
+
+  /** @throws {never} */
+  export function makeWritable(file: string): void {
+    chmodSync(file, 0o666)
+  }
+}
+import { makeWritable, scratchPolicyFile } from node
+
+const versions = { root: 1, timestamp: 1, snapshot: 1, targets: 1, stable: 1, beta: 1 }
+
+it.effect("a publisher policy file other users can write is refused", () => effect {
+  const file = scratchPolicyFile()
+  try initializePublisherPolicy(file, versions)
+  const read = try readPublisherPolicy(file, 1000)
+  assert.strictEqual(read.minimumVersions.root, 1)
+  makeWritable(file)
+  const refused = try Effect.flip(readPublisherPolicy(file, 1000))
+  try Effect.try(() => assert.instanceOf(refused, PublisherPolicyFailed))
+})
