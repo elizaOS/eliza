@@ -226,7 +226,7 @@ function releaseConnectorKey(
   accountId: string | undefined,
 ): void {
   const sameKey = (connector: { source: string; accountId?: string }) =>
-    pluginSourceText(connector.source) === pluginSourceText(source) && pluginSourceText(connector.accountId ?? "") === pluginSourceText(accountId ?? "")
+    pluginSourceText(connector.source) === pluginSourceText(source) && (connector.accountId ?? "") === (accountId ?? "")
   const defaultMessageKey = kind === "messageConnectors" && !accountId
   const owners = [
     ...getPluginOwnershipStore(runtime).values(),
@@ -253,7 +253,7 @@ function claimConnector(
   const accountId = normalizeConnectorAccountId(registration.accountId)
     ?? normalizeConnectorAccountId(registration.account?.accountId)
   const sameKey = (connector: { source: string; accountId?: string }) =>
-    pluginSourceText(connector.source) === source && pluginSourceText(connector.accountId ?? "") === pluginSourceText(accountId ?? "")
+    pluginSourceText(connector.source) === source && (connector.accountId ?? "") === (accountId ?? "")
   releaseConnectorKey(runtime, ownership, kind, source, accountId)
   if (!ownership || ownership[kind].some(sameKey)) return
   ownership[kind].push(accountId ? { source, accountId } : { source })

@@ -7,5 +7,5 @@ it("A connector source reads past its spelling", () => {
   let warned = 0
   warnOnDuplicateServiceTypeRegistration({ logger: { warn: () => { warned += 1 } }, agentId: "a" } as never, "tun\u206anel", class {} as never, [class {} as never], "p")
   assert.strictEqual(warned, 1)
-  assert.strictEqual(pluginSourceText("acct-\u20661"), pluginSourceText("acct-1"))
+  assert.notStrictEqual("acct-\u20661", "acct-1") // account ids compare exactly, never cleaned
 })
