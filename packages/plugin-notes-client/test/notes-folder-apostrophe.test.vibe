@@ -1,0 +1,17 @@
+// spec/notes/organize.md, "A folder is named by a bounded name that is unique in the device's list"
+import { assert, it } from "@effect/vitest"
+import { findNoteFolder, readNoteFolders } from "../src/organize.vibe"
+
+it("a folder named with a curly apostrophe is found by its straight-apostrophe name, and both spellings are not two folders (spec/notes/organize.md, \"A folder is named by a bounded name that is unique in the device's list\")", () => {
+  const folders = [{ id: "mom", name: "Mom\u2019s recipes" }]
+  assert.deepStrictEqual(findNoteFolder(folders, "Mom's recipes"), folders[0])
+  assert.deepStrictEqual(findNoteFolder(folders, "Dad's recipes"), undefined)
+  assert.deepStrictEqual(
+    readNoteFolders({ notesFolders: [{ id: "a", name: "Mom\u2019s recipes" }, { id: "b", name: "Mom's recipes" }] }),
+    undefined,
+  )
+  assert.deepStrictEqual(
+    readNoteFolders({ notesFolders: [{ id: "a", name: "Mom\u2019s recipes" }] }),
+    [{ id: "a", name: "Mom\u2019s recipes" }],
+  )
+})
