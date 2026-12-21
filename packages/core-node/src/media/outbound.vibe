@@ -225,5 +225,5 @@ effect function resolveOutboundAttachmentBytes(
 export const resolveOutboundAttachmentBytesPromise = promised(resolveOutboundAttachmentBytes)
 
 export function boundedOutboundMaxBytes(maxBytes: number | undefined): number {
-  return maxBytes !== undefined && Number.isFinite(maxBytes) ? maxBytes : DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
+  return maxBytes !== undefined && Number.isInteger(maxBytes) && maxBytes > 0 ? maxBytes : DEFAULT_CONNECTOR_ATTACHMENT_MAX_BYTES
 }
