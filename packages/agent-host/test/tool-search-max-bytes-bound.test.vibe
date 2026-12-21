@@ -5,4 +5,7 @@ it("a NaN tool-search byte cap reads as the default instead of compacting fittin
   assert.strictEqual(boundedToolSearchMaxBytes(Number.NaN), maxToolSearchRecordBytes)
   assert.strictEqual(boundedToolSearchMaxBytes(undefined), maxToolSearchRecordBytes)
   assert.strictEqual(boundedToolSearchMaxBytes(512), 512)
+  assert.strictEqual(boundedToolSearchMaxBytes(Number.POSITIVE_INFINITY), maxToolSearchRecordBytes)
+  assert.strictEqual(boundedToolSearchMaxBytes(-1), maxToolSearchRecordBytes)
+  assert.strictEqual(boundedToolSearchMaxBytes(2.5), maxToolSearchRecordBytes)
 })
