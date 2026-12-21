@@ -19,6 +19,7 @@ import {
   type SignalSafetyNumber,
 } from "@elizaos/plugin-signal-client"
 import type { SignalAccountUpdate, SignalAuthResult, SignalUserApi } from "./api.vibe"
+import { readSignalErrorCodeWord, readSignalPhoneSharingWord } from "./signal-words.ts"
 import {
   BARE_UUID_RE,
   CACHED_ATTACHMENT_TTL_MS,
@@ -554,8 +555,7 @@ function makeLoopbackBridgeRequester(baseUrl: string, bearerToken: string, defau
               return
             }
             if (status < 200 || status >= 300 || parsed.ok === false) {
-              const rawCode = readStr(parsed, "code")
-              const code = status === 401 ? "UNAUTHORIZED" : (rawCode ?? "UPSTREAM_ERROR")
+              const code = status === 401 ? "UNAUTHORIZED" : readSignalErrorCodeWord(readStr(parsed, "code"), "UPSTREAM_ERROR")
               settle(() => reject(new SignalWireError(
                 status >= 400 ? status : 502,
                 code,
@@ -770,7 +770,7 @@ function loopbackAccountMethods(ctx: LoopbackCtx): Pick<
           linkPreviews: readBool(body, "linkPreviews") ?? state.privacy.linkPreviews,
           sealedSender: readBool(body, "sealedSender") ?? state.privacy.sealedSender,
           defaultDisappearingSeconds: asDisappearingTimer(readNum(body, "defaultDisappearingSeconds") ?? state.privacy.defaultDisappearingSeconds),
-          phoneNumberSharing: share === "everybody" || share === "contacts" || share === "nobody" ? share : state.privacy.phoneNumberSharing,
+          phoneNumberSharing: readSignalPhoneSharingWord(share, state.privacy.phoneNumberSharing),
         }
       } catch (err) {
         if (!isBridgeNotFound(err)) throw err
