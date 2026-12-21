@@ -1429,6 +1429,7 @@ function httpSyncMethods(ctx: HttpServiceCtx): Pick<SignalUserApi, "catchUp" | "
         const url = wsUrlOf(origin, `/v1/websocket/?${params.toString()}`)
         const closedCode = await new Promise<number>((resolve) => {
           let settled = false
+          let openedAt = 0
           let ws: WebSocket
           try {
             ws = new WebSocket(url)
@@ -1441,6 +1442,7 @@ function httpSyncMethods(ctx: HttpServiceCtx): Pick<SignalUserApi, "catchUp" | "
           const finish = (code: number) => {
             if (settled) return
             settled = true
+            if (openedAt > 0 && Date.now() - openedAt >= WS_MAX_BACKOFF_MS) backoffMs = WS_INITIAL_BACKOFF_MS
             abort.signal.removeEventListener("abort", onAbort)
             if (state.activeWs === ws) state.activeWs = undefined
             resolve(code)
@@ -1450,7 +1452,7 @@ function httpSyncMethods(ctx: HttpServiceCtx): Pick<SignalUserApi, "catchUp" | "
             finish(1000)
           }
           abort.signal.addEventListener("abort", onAbort, { once: true })
-          ws.addEventListener("open", () => { backoffMs = WS_INITIAL_BACKOFF_MS })
+          ws.addEventListener("open", () => { openedAt = Date.now() })
           ws.addEventListener("message", (event) => handleInboundWsMessage(ctx, event.data))
           ws.addEventListener("close", (event) => finish(event.code))
           ws.addEventListener("error", () => finish(1006))
@@ -1464,6 +1466,7 @@ function httpSyncMethods(ctx: HttpServiceCtx): Pick<SignalUserApi, "catchUp" | "
         backoffMs = Math.min(WS_MAX_BACKOFF_MS, backoffMs * 2)
       }
       if (state.wsAbort === abort) state.wsAbort = undefined
+      if (abort.signal.aborted && state.listeners.size > 0) startWebsocketLoop()
     })()
   }
 
