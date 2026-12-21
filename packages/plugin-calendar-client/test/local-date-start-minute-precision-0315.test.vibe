@@ -1,0 +1,16 @@
+// spec/calendar/screen/presentation.md, "A read for a day covers the month before it through the month after next"
+import { assert, it } from "@effect/vitest"
+import { localDateStart } from "../src/screen/time.vibe"
+
+it("reads a local date start from a minute-precision instant", () => {
+  assert.strictEqual(
+    localDateStart("2026-01-02T03:04Z"),
+    localDateStart("2026-01-02"),
+  )
+  assert.strictEqual(
+    localDateStart("2026-01-02T03:04:05Z"),
+    localDateStart("2026-01-02"),
+  )
+  assert.strictEqual(Number.isNaN(localDateStart("2026-02-30T03:04Z")), true)
+  assert.strictEqual(Number.isNaN(localDateStart("2026-01-02T03:04")), true)
+})
