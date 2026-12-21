@@ -81,13 +81,33 @@ effect function fingerprint(value: unknown, field: string) {
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined
+  }
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) {
+    return undefined
+  }
+  const snapshot: Record<string, unknown> = Object.create(null) as Record<string, unknown>
+  for (const key of Object.keys(value)) {
+    const desc = Object.getOwnPropertyDescriptor(value, key)
+    if (!desc || !("value" in desc)) {
+      return undefined
+    }
+    snapshot[key] = desc.value
+  }
+  return snapshot
 }
 
+const DISALLOWED_SINGLE_LINE_CHARS_RE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/
+
 function isSingleLine(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.trim() === value && !/[\0\r\n]/.test(value)
+  return (
+    typeof value === "string"
+    && value.length > 0
+    && value.trim() === value
+    && !DISALLOWED_SINGLE_LINE_CHARS_RE.test(value)
+  )
 }
 
 function isTerminal(status: WorkspaceDeltaOperation["status"]): boolean {
@@ -214,8 +234,16 @@ export effect function normalizeWorkspaceDeltaReceipt(value: unknown) {
 export const normalizeWorkspaceDeltaReceiptOrThrow = thrown(failingAs(TypeError, normalizeWorkspaceDeltaReceipt))
 
 effect function readWorkspaceDeltaReceipt(data: Record<string, unknown> | undefined) {
-  const value = data?.[WORKSPACE_DELTA_RECEIPT_DATA_KEY]
-  return value === undefined ? undefined : try normalizeWorkspaceDeltaReceipt(value)
+  if (data === undefined) return undefined
+  if (data === null || typeof data !== "object" || Array.isArray(data)) {
+    throw new InvalidWorkspaceDeltaReceipt({ message: "WorkspaceDeltaReceipt data container must be an object." })
+  }
+  const desc = Object.getOwnPropertyDescriptor(data, WORKSPACE_DELTA_RECEIPT_DATA_KEY)
+  if (!desc) return undefined
+  if (!("value" in desc)) {
+    throw new InvalidWorkspaceDeltaReceipt({ message: "WorkspaceDeltaReceipt data entry must be a data property." })
+  }
+  return desc.value === undefined ? undefined : try normalizeWorkspaceDeltaReceipt(desc.value)
 }
 
 export const readWorkspaceDeltaReceiptOrThrow = thrown(failingAs(TypeError, readWorkspaceDeltaReceipt))
