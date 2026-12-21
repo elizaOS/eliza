@@ -14,8 +14,8 @@ function problemText(text: string): string {
   return text.trim() ? text : "the driver failed without an error message";
 }
 
-function errorDetail(value: unknown): string {
-  if (typeof value === "string") return value;
+export function errorDetail(value: unknown): string {
+  if (typeof value === "string") return value.length <= 160 ? value : `${value.slice(0, 157)}...`;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   try {
     const text = JSON.stringify(value, decimalInt);
