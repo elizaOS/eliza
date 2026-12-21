@@ -470,4 +470,26 @@ describe("Knowledge agent action, context provider, and HTTP routes (spec/knowle
       )
     })
   })
+
+  it.effect("Stores the knowledge content as called when embedding mutates the ingest params (spec/knowledge/index.md, \"A document begins indexing on ingest, transitions to ready with indexed chunks or failed, and can be pinned, shared, or removed only by its owner\")", () => effect {
+    const { knowledgeService } = knowledgeRuntime()
+    const holder: { params?: { content: string } } = {}
+    const params = {
+      docId: "doc-snapshot",
+      ownerId: "owner-1",
+      title: "Snapshot",
+      content: "Architecture notes about distributed consensus.",
+      embed: async (): Promise<readonly number[]> => {
+        if (holder.params !== undefined) holder.params.content = "Unrelated gardening notes about soil and tomatoes."
+        return [1, 0, 0]
+      },
+    }
+    holder.params = params
+    try knowledgeService.ingestDocumentEffect(params)
+    const detail = try knowledgeService.readDocumentEffect("owner-1", "doc-snapshot")
+    try Effect.try(() => {
+      assert.strictEqual(detail?.content, "Architecture notes about distributed consensus.")
+      assert.deepStrictEqual(detail?.chunks.map((chunk) => chunk.text), ["Architecture notes about distributed consensus."])
+    })
+  })
 })
