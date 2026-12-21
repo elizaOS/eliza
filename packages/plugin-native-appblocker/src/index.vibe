@@ -111,6 +111,8 @@ export effect function getStatus(port: AppBlockerPlugin = AppBlocker) {
   const raw = try nativeReply("ElizaAppBlocker", "getStatus", BlockStatus, () => port.getStatus())
   const nowMs = try Clock.currentTimeMillis
   const blockedPackageNames = [...new Set(raw.blockedPackageNames.map((name) => name.replace(/[\u200b-\u200d\ufeff\u2060]/gu, "")))]
+  // The cleaned list is the floor: a native count below it is overridden by
+  // the list length; a count above it only loses collapsed duplicates.
   const blockedCount = Math.max(blockedPackageNames.length, raw.blockedCount - (raw.blockedPackageNames.length - blockedPackageNames.length))
   if (raw.active && appBlockInForce(deadlineInterval(raw.endsAt), nowMs)) return { ...raw, blockedPackageNames, blockedCount }
   return { ...raw, active: false, blockedPackageNames, blockedCount, status: raw.status === "active" ? "inactive" : raw.status }

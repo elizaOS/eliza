@@ -25,5 +25,7 @@ describe("getStatus zero-width blocked package name", () => {
     })
     const truncated = try getStatus({ getStatus: async () => ({ ...(await port.getStatus()), blockedCount: 5 }) } as never)
     try Effect.try(() => assert.strictEqual(truncated.blockedCount, 4))
+    const underCounted = try getStatus({ getStatus: async () => ({ ...(await port.getStatus()), blockedCount: 0, blockedPackageNames: ["com.example.social", "com.example.chat"] }) } as never)
+    try Effect.try(() => assert.strictEqual(underCounted.blockedCount, 2))
   })
 })
