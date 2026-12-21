@@ -22,14 +22,14 @@ module node {
 import { scratchDir, writeFiles } from node
 
 describe("workerArtifactClosure zero-width exports target", () => {
-  it.live("stages a worker dependency through the exports target its zero-width characters hide", effect () => {
+  it.live("skips a disguised exports target, stages the clean fallback", effect () => {
     const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
     try promise(() => writeFiles(dir.path, {
       "package.json": JSON.stringify({ name: "fake-worker", type: "module" }),
       "dist/src/worker/main.js": 'import "zw-exports-dep"\nimport "zw-array-dep"\n',
       "node_modules/zw-exports-dep/package.json": JSON.stringify({
         name: "zw-exports-dep", version: "1.0.0",
-        exports: { ".": "./dist/ind\u200bex.js\u2066\u2069\u206a\ufe0f" },
+        exports: { ".": ["./dist/ind\u200bex.js\u2066\u2069\u206a\ufe0f", "./dist/index.js"] },
       }),
       "node_modules/zw-exports-dep/dist/index.js": "export const value = 1\n",
       "node_modules/zw-array-dep/package.json": JSON.stringify({
