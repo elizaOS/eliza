@@ -1,0 +1,120 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  projectDeferredProvidersOrThrow,
+  providerReviewSourcesOrThrow,
+  withProviderReviewSchemaOrThrow,
+} from "../src/runtime/provider-context.vibe"
+import type { ContextObject, ContextProviderEvent } from "../src/runtime/context-object.vibe"
+import type { JSONSchema } from "../src/types/model.vibe"
+
+function makeReviewableContext(extraEvents: ContextProviderEvent[] = []): ContextObject {
+  const longIrrelevant = "Old unrelated chat note about weekend weather, traffic, and movie plans that takes substantial prompt space."
+  const recalledText = [
+    "Recalled facts header",
+    "[recalled1]\nUser prefers morning meetings.",
+    `[recalled2]\n${longIrrelevant}`,
+  ].join("\n")
+  const providerEvent: ContextProviderEvent = {
+    id: "ev-1",
+    type: "provider",
+    name: "RECALL",
+    text: recalledText,
+    reviewableSources: {
+      notice: "Recalled:",
+      sources: [
+        {
+          id: "recalled1",
+          text: "User prefers morning meetings.",
+          metadata: { source: "memory" },
+        },
+        {
+          id: "recalled2",
+          text: longIrrelevant,
+          metadata: { source: "memory" },
+        },
+      ],
+    },
+  }
+  return {
+    id: "ctx-1",
+    metadata: {
+      roomId: "room-1",
+      messageId: "msg-1",
+      providerDiscoveryEnabled: true,
+    },
+    events: [providerEvent, ...extraEvents],
+  }
+}
+
+describe("provider-context review schema and deferred projection hardening", () => {
+  it("withProviderReviewSchema does not duplicate providerReview in required when called repeatedly", () => {
+    const context = makeReviewableContext()
+    const baseSchema: JSONSchema = {
+      type: "object",
+      properties: { reply: { type: "string" } },
+      required: ["reply"],
+    }
+    const once = withProviderReviewSchemaOrThrow(baseSchema, context)
+    const twice = withProviderReviewSchemaOrThrow(once, context)
+
+    assert.deepStrictEqual(once.required, ["reply", "providerReview"])
+    assert.deepStrictEqual(twice.required, ["reply", "providerReview"])
+  })
+
+  it("projectDeferredProviders rejects sparse selection.keep arrays instead of accepting holes via Array.every", () => {
+    const context = makeReviewableContext()
+    const review = providerReviewSourcesOrThrow(context)
+    assert.isDefined(review)
+
+    const sparseKeep = new Array<string>(2)
+    sparseKeep[1] = "recalled1"
+    const withSparseReview: ContextObject = {
+      ...context,
+      metadata: {
+        ...context.metadata,
+        providerReview: {
+          sourceSetId: review!.sourceSetId,
+          complete: true,
+          keep: sparseKeep as unknown as string[],
+        },
+      },
+    }
+
+    const projected = projectDeferredProvidersOrThrow(withSparseReview)
+    assert.deepStrictEqual(projected.available, [])
+    assert.strictEqual(
+      (projected.context.events[0] as ContextProviderEvent).text,
+      (context.events[0] as ContextProviderEvent).text,
+    )
+  })
+
+  it("projectDeferredProviders deduplicates provider names in available", () => {
+    const dupA: ContextProviderEvent = {
+      id: "ev-a",
+      type: "provider",
+      name: "DOCS",
+      text: "Very long documentation text that definitely exceeds the compact discovery summary text.",
+      discoveryText: "DOCS summary",
+    }
+    const dupB: ContextProviderEvent = {
+      id: "ev-b",
+      type: "provider",
+      name: "DOCS",
+      text: "Another very long documentation block that also exceeds the compact discovery summary text.",
+      discoveryText: "DOCS summary 2",
+    }
+    const context: ContextObject = {
+      id: "ctx-dup",
+      metadata: {
+        roomId: "room-1",
+        messageId: "msg-1",
+        providerDiscoveryEnabled: true,
+      },
+      events: [dupA, dupB],
+    }
+
+    const projected = projectDeferredProvidersOrThrow(context)
+    assert.deepStrictEqual(projected.available, ["DOCS"])
+  })
+})
