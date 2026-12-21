@@ -1,0 +1,14 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { shouldAckReaction, shouldAckReactionForWhatsApp } from "../src/utils/channel-utils.vibe"
+
+it("an ack reaction scope counts however it is spelled", () => {
+  const base = { isDirect: false, isGroup: true, isMentionableGroup: true, requireMention: true, canDetectMention: true, effectiveWasMentioned: true }
+  assert.strictEqual(shouldAckReaction({ ...base, scope: " Off " as never }), false)
+  assert.strictEqual(shouldAckReaction({ ...base, scope: "ALL" as never }), true)
+  assert.strictEqual(shouldAckReaction({ ...base, scope: "all" }), true)
+  assert.strictEqual(shouldAckReaction({ ...base, scope: undefined }), true)
+  const whatsapp = { emoji: "eyes", isDirect: false, isGroup: true, directEnabled: true, wasMentioned: false, groupActivated: false }
+  assert.strictEqual(shouldAckReactionForWhatsApp({ ...whatsapp, groupMode: " Never " as never }), false)
+  assert.strictEqual(shouldAckReactionForWhatsApp({ ...whatsapp, groupMode: "always" }), true)
+})
