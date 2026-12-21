@@ -71,6 +71,7 @@ module node {
     await turn()
     return {
       segments: speechSegmentsWithSource("Bring fruit e.g. apples and pears. It is ready i.e. done now. Go.").map(({ text }) => text),
+      firstThen: speechSegmentsWithSource("That was the first. Then we left.").map(({ text }) => text),
       capture: { offered, previews, aliveWhileOpen, alive: microphone.processorAlive(), metered: metered.at(-1), contextClosed: audio.opened.map(({ closed }) => closed) },
       playback: {
         attached, readyAtFirstFrame, played, paused: players.map(({ paused }) => paused), last: phases.at(-1), pending: playback.pending,
@@ -85,6 +86,7 @@ import { recordThenSpeak } from node
 it.live('Record and play speech in the screen without losing a segment (spec/agent/voice/clientAudio.md, "Story: Record and play speech in the screen without losing a segment"; spec/agent/voice/clientAudio.md, "The capture keeps a bounded prefix in arrival order while the meter keeps counting"; spec/agent/voice/clientAudio.md, "Segments play in order once each, and Stop silences the reply at once"; spec/agent/voice/clientAudio.md, "The progressive attachment is ready at its first appended frame, or at the end without streaming")', () => effect {
   assert.deepStrictEqual(try host("record a turn, then speak a reply and stop it", () => recordThenSpeak()), {
     segments: ["Bring fruit e.g. apples and pears.", "It is ready i.e. done now.", "Go."],
+    firstThen: ["That was the first.", "Then we left."],
     capture: { offered: true, previews: [16_000], aliveWhileOpen: true, alive: false, metered: 20_480, contextClosed: [true] },
     playback: {
       attached: ["One.", "Two."], readyAtFirstFrame: true, played: 1, paused: [2, 2], last: "idle", pending: false,

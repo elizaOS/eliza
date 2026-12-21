@@ -130,7 +130,7 @@ module browser {
 }
 import { audioClip, browserSpeechMedia } from browser
 
-const abbreviation = /(?:Mr|Mrs|Ms|Dr|Jr|Sr|St|vs|etc|approx|Prof|Rev|Gen|Sgt|Lt|Col|Maj|Capt|Corp|Pvt|Ave|Blvd|dept|est|govt|assn|e\.g|i\.e)$/i
+const abbreviation = /\b(?:Mr|Mrs|Ms|Dr|Jr|Sr|St|vs|etc|approx|Prof|Rev|Gen|Sgt|Lt|Col|Maj|Capt|Corp|Pvt|Ave|Blvd|dept|est|govt|assn|e\.g|i\.e)$/i
 const boundary = /([.!?;:,]+(?:["')\]]+)?)(?:\s|$)/g
 const longSegmentUnits = 180
 const shortestCutUnits = 100
