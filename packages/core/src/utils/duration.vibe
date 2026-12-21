@@ -1,13 +1,13 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { failingAs, thrown } from "../edge.vibe"
 
-const DURATION_UNIT_MS = {
+const DURATION_UNIT_MS = Object.freeze({
   ms: 1,
   s: 1000,
   m: 60_000,
   h: 3_600_000,
   d: 86_400_000,
-} as const
+} as const)
 
 type DurationUnit = keyof typeof DURATION_UNIT_MS
 
@@ -17,12 +17,32 @@ export type DurationMsParseOptions = {
 
 error InvalidDuration { message: string }
 
+effect function resolveDefaultUnit(opts?: DurationMsParseOptions): DurationUnit!InvalidDuration {
+  if (opts === undefined) return "ms"
+  if (opts === null || typeof opts !== "object") {
+    throw new InvalidDuration({ message: "invalid duration options" })
+  }
+  const desc = Object.getOwnPropertyDescriptor(opts, "defaultUnit")
+  if (!desc) return "ms"
+  if (!("value" in desc)) {
+    throw new InvalidDuration({ message: "invalid duration defaultUnit" })
+  }
+  const value = desc.value
+  if (value === undefined) return "ms"
+  if (typeof value !== "string" || !Object.hasOwn(DURATION_UNIT_MS, value)) {
+    throw new InvalidDuration({ message: "invalid duration defaultUnit" })
+  }
+  return value as DurationUnit
+}
+
 effect function parseDurationMs(raw: string, opts?: DurationMsParseOptions) {
+  const defaultUnit = try resolveDefaultUnit(opts)
   const trimmed = typeof raw === "string" ? raw.trim().toLowerCase() : ""
   if (!trimmed) throw new InvalidDuration({ message: "invalid duration (empty)" })
   const m = /^(\d+(?:\.\d+)?)(ms|s|m|h|d)?$/.exec(trimmed)
-  const unit = (m?.[2] as DurationUnit | undefined) ?? opts?.defaultUnit ?? "ms"
-  const milliseconds = Number(m?.[1]) * DURATION_UNIT_MS[unit]
+  const unit = (m?.[2] as DurationUnit | undefined) ?? defaultUnit
+  const factor = Object.hasOwn(DURATION_UNIT_MS, unit) ? DURATION_UNIT_MS[unit] : Number.NaN
+  const milliseconds = Number(m?.[1]) * factor
   if (!m || !Number.isFinite(milliseconds) || !Number.isSafeInteger(Math.round(milliseconds))) {
     throw new InvalidDuration({ message: `invalid duration: ${raw}` })
   }
