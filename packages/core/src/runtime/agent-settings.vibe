@@ -65,8 +65,11 @@ function isCredentialKey(key: string): boolean {
 }
 
 export function writtenConversationLength(value: unknown): number {
+  // Only a written string/number spelling counts; the 10000 cap bounds a
+  // malformed huge setting, anything else falls back to 100.
+  if (typeof value !== "string" && typeof value !== "number") return 100
   const text = String(value).trim()
-  return /^[1-9]\d*$/.test(text) && Number(text) <= 10000 ? Number(text) : 100
+  return /^\d+$/.test(text) && Number(text) > 0 && Number(text) <= 10000 ? Number(text) : 100
 }
 
 function conversationLengthOf(options: AgentRuntimeOptions): number {
