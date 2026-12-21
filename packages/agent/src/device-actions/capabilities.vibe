@@ -40,7 +40,7 @@ export function opensTelephonyView(name: string): boolean {
 
 const ViewProfileChange = Schema.Struct({
   version: Schema.Literal(1),
-  expectedRevision: Schema.NullOr(Schema.String),
+  expectedRevision: Schema.NullOr(Schema.String.check(Schema.makeFilter((revision) => revision.trim().length > 0))),
   views: Schema.Array(Schema.Literals(supportedViews)).check(Schema.makeFilter((views) => new Set(views).size === views.length)),
 })
 const decodeChange = Schema.decodeUnknownOption(ViewProfileChange, { onExcessProperty: "error" })
