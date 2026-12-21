@@ -113,7 +113,8 @@ export effect function speakOnRoute<A, R>(attempt: SpeechAttempt<A, R>) {
     }
     const silent: SpeechFailure = { tag: "NoSpeech" }
     if (route === "DeviceRoute") return try ended(route, silent, fellBackFrom)
-    try orDie(routing.send({ type: "networkFailed", failure: silent, nowMs: try Clock.currentTimeMillis }))
+    const next = try orDie(routing.send({ type: "networkFailed", failure: silent, nowMs: try Clock.currentTimeMillis }))
+    if (fellBackOf(next.turn)) return try onRoute("DeviceRoute", silent)
     throw new SpeechUnavailable({ route, failure: silent, fellBackFrom })
   }
 
