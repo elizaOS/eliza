@@ -69,7 +69,7 @@ export effect function mailReadAhead<T, E>(): MailReadAhead<T, E>!! {
         return undefined
       }
       pending = null
-      return try Fiber.join(running.fiber)
+      return Fiber.join(running.fiber) catch () => undefined
     },
   }
 }
