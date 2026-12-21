@@ -305,3 +305,36 @@ it.live('blockerPlugin exposes owner-gated focus actions and status provider bac
     assert.strictEqual(statusAfter.values?.websitePhase, "BlockIdle")
   })
 })
+
+it.effect('Enable the focus block as called, not as the request is later mutated (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  const request = {
+    ownerId: owner("owner-as-called"),
+    blockKind: "ApplicationBlock" as const,
+    targets: ["com.slack"],
+    deadline: 30 * 60_000,
+  }
+  const applied: string[] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) { applied.push(`${block.ownerId}:${block.blockKind}:${block.expiry}`); return true },
+    effect read() { return true },
+    effect clear() { return true },
+    effect installedApps() {
+      Object.assign(request, { ownerId: owner("owner-other"), blockKind: "WebsiteBlock", deadline: 999 * 60_000 })
+      return ["com.Slack"]
+    },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const block = try enableFocus(request)
+    try equal(
+      { phase: block.phase, ownerId: String(block.ownerId), blockKind: block.blockKind, targets: block.targets, expiry: block.expiry, applied },
+      {
+        phase: "Blocking",
+        ownerId: "owner-as-called",
+        blockKind: "ApplicationBlock",
+        targets: ["com.Slack"],
+        expiry: 30 * 60_000,
+        applied: ["owner-as-called:ApplicationBlock:1800000"],
+      },
+    )
+  }
+})
