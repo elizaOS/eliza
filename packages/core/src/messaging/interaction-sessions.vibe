@@ -1274,5 +1274,5 @@ export class MessageInteractionSessionAuthority {
 }
 
 export function boundedTextResponseBytes(maxTextResponseBytes: number | undefined): number | undefined {
-  return maxTextResponseBytes === undefined || Number.isFinite(maxTextResponseBytes) ? maxTextResponseBytes : 4_000
+  return maxTextResponseBytes === undefined || (Number.isFinite(maxTextResponseBytes) && maxTextResponseBytes > 0 && maxTextResponseBytes <= 1_000_000) ? maxTextResponseBytes : 4_000
 }

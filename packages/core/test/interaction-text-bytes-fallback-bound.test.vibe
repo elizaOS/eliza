@@ -6,5 +6,7 @@ it("NaN text response byte cap falls back to the profile cap", () => {
   assert.strictEqual(boundedTextResponseBytes(Number.POSITIVE_INFINITY), 4_000)
   assert.strictEqual(boundedTextResponseBytes(undefined), undefined)
   assert.strictEqual(boundedTextResponseBytes(2_000), 2_000)
-  assert.strictEqual(boundedTextResponseBytes(0), 0)
+  assert.strictEqual(boundedTextResponseBytes(0), 4_000)
+  assert.strictEqual(boundedTextResponseBytes(-5), 4_000)
+  assert.strictEqual(boundedTextResponseBytes(1e18), 4_000)
 })
