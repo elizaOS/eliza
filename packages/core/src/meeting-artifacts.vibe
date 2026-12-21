@@ -35,6 +35,13 @@ export const MEETING_SPEAKER_NAME_PROVENANCE = [
   "unknown",
 ] as const
 
+export const MEETING_ARTIFACT_RETENTION_SCOPES = [
+  "owner-private",
+  "user-private",
+  "agent-private",
+  "global",
+] as const
+
 export type MeetingArtifactCaptureMode = (typeof MEETING_ARTIFACT_CAPTURE_MODES)[number]
 
 export type MeetingArtifactSourceStreamKind = (typeof MEETING_ARTIFACT_SOURCE_STREAM_KINDS)[number]
@@ -336,6 +343,12 @@ function validateMeetingMetadata(meeting: unknown, errors: string[]): void {
       if (typeof retentionPolicy.retainTranscript !== "boolean") {
         errors.push("meeting.retentionPolicy.retainTranscript must be boolean")
       }
+      requireEnum(
+        retentionPolicy.scope,
+        MEETING_ARTIFACT_RETENTION_SCOPES,
+        "meeting.retentionPolicy.scope",
+        errors,
+      )
     }
   }
 }
@@ -358,6 +371,9 @@ function validateTranscriptSpans({
   rows.forEach((row, index) => {
     if (!isObjectRecord(row)) return
     requireTimeRange(row, `transcriptSpans[${index}]`, errors)
+    if (typeof row.text !== "string") {
+      errors.push(`transcriptSpans[${index}].text must be a string`)
+    }
     if (
       !isNonEmptyString(row.sourceStreamId)
       || !streamIds.has(row.sourceStreamId)
@@ -404,6 +420,22 @@ function validateTranscriptSpans({
         `transcriptSpans[${index}].words[${wordIndex}]`,
         errors,
       )
+      if (
+        word.speakerId !== undefined
+        && (!isNonEmptyString(word.speakerId) || !speakerIds.has(word.speakerId))
+      ) {
+        errors.push(
+          `transcriptSpans[${index}].words[${wordIndex}].speakerId references missing speaker`,
+        )
+      }
+      if (
+        word.sourceStreamId !== undefined
+        && (!isNonEmptyString(word.sourceStreamId) || !streamIds.has(word.sourceStreamId))
+      ) {
+        errors.push(
+          `transcriptSpans[${index}].words[${wordIndex}].sourceStreamId references missing stream`,
+        )
+      }
     })
   })
 }
@@ -522,6 +554,18 @@ export function validateMeetingArtifact(
     }
   })
 
+  const bindingSpeakerById = new Map<string, string>()
+  bindings.forEach((row) => {
+    if (
+      isObjectRecord(row)
+      && isNonEmptyString(row.id)
+      && !bindingSpeakerById.has(row.id)
+      && isNonEmptyString(row.diarizedSpeakerId)
+    ) {
+      bindingSpeakerById.set(row.id, row.diarizedSpeakerId)
+    }
+  })
+
   speakers.forEach((row, index) => {
     if (!isObjectRecord(row)) return
     requireRefs(
@@ -538,20 +582,30 @@ export function validateMeetingArtifact(
         errors,
       )
     }
-    if (
-      row.entityBindingId !== undefined
-      && (!isNonEmptyString(row.entityBindingId)
-        || !bindingIds.has(row.entityBindingId))
-    ) {
-      errors.push(
-        `diarizedSpeakers[${index}].entityBindingId references missing binding`,
-      )
+    if (row.entityBindingId !== undefined) {
+      if (!isNonEmptyString(row.entityBindingId) || !bindingIds.has(row.entityBindingId)) {
+        errors.push(
+          `diarizedSpeakers[${index}].entityBindingId references missing binding`,
+        )
+      } else if (
+        isNonEmptyString(row.id)
+        && bindingSpeakerById.get(row.entityBindingId) !== row.id
+      ) {
+        errors.push(
+          `diarizedSpeakers[${index}].entityBindingId references binding for a different speaker`,
+        )
+      }
     }
     const name = row.name
     if (name !== undefined) {
       if (!isObjectRecord(name)) {
         errors.push(`diarizedSpeakers[${index}].name must be an object`)
       } else {
+        if (!isNonEmptyString(name.displayName)) {
+          errors.push(
+            `diarizedSpeakers[${index}].name.displayName is required`,
+          )
+        }
         requireEnum(
           name.provenance,
           MEETING_SPEAKER_NAME_PROVENANCE,
@@ -565,6 +619,14 @@ export function validateMeetingArtifact(
         ) {
           errors.push(
             `diarizedSpeakers[${index}].name.confidence must be in [0,1]`,
+          )
+        }
+        if (name.evidenceSpanIds !== undefined) {
+          requireRefs(
+            name.evidenceSpanIds,
+            spanIds,
+            `diarizedSpeakers[${index}].name.evidenceSpanIds`,
+            errors,
           )
         }
       }
@@ -587,6 +649,23 @@ export function validateMeetingArtifact(
       `entityBindings[${index}].status`,
       errors,
     )
+    if (row.status === "active" && !isNonEmptyString(row.entityId)) {
+      errors.push(
+        `entityBindings[${index}].entityId is required when status is active`,
+      )
+    }
+    if (row.status === "merged") {
+      if (row.mergedIntoEntityId !== undefined && !isNonEmptyString(row.mergedIntoEntityId)) {
+        errors.push(
+          `entityBindings[${index}].mergedIntoEntityId must be a non-empty string`,
+        )
+      }
+      if (!isNonEmptyString(row.mergedIntoEntityId) && !isNonEmptyString(row.entityId)) {
+        errors.push(
+          `entityBindings[${index}] requires mergedIntoEntityId or entityId when status is merged`,
+        )
+      }
+    }
     requireEnum(
       row.provenance,
       MEETING_SPEAKER_NAME_PROVENANCE,
@@ -668,12 +747,21 @@ function firstById<T extends { id: string }>(
   return byId
 }
 
-function boundEntityId(binding: MeetingArtifactEntityBinding | undefined): string | undefined {
-  switch (binding?.status) {
+function boundEntityId(
+  binding: MeetingArtifactEntityBinding | undefined,
+  speakerId: string,
+): string | undefined {
+  if (!binding || binding.diarizedSpeakerId !== speakerId) {
+    return undefined
+  }
+  switch (binding.status) {
     case "active":
-      return binding.entityId ?? undefined
+      return isNonEmptyString(binding.entityId) ? binding.entityId : undefined
     case "merged":
-      return binding.mergedIntoEntityId ?? binding.entityId ?? undefined
+      if (isNonEmptyString(binding.mergedIntoEntityId)) {
+        return binding.mergedIntoEntityId
+      }
+      return isNonEmptyString(binding.entityId) ? binding.entityId : undefined
     default:
       return undefined
   }
@@ -692,7 +780,7 @@ export function meetingArtifactToTranscriptSegments(
       id: span.id,
       speakerLabel: speaker?.name?.displayName ?? span.speakerId,
       speakerEntityId: speaker?.entityBindingId
-        ? boundEntityId(bindingsById.get(speaker.entityBindingId))
+        ? boundEntityId(bindingsById.get(speaker.entityBindingId), speaker.id)
         : undefined,
       startMs: span.startMs,
       endMs: span.endMs,
