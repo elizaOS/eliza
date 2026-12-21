@@ -1,0 +1,43 @@
+// spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { openClockKeeper } from "../src/keeper.vibe"
+
+it.effect('a ringing notice that fails to post is retried, not marked shown (spec/clock/alarms.md, "Story: Ring, snooze, dismiss, and recover alarms")', effect () => {
+  provide NodeServices.layer {
+    const fs = try FileSystem.FileSystem
+    try scoped(effect {
+      const directory = try fs.makeTempDirectoryScoped({ prefix: "clock-keeper-" })
+      let current = Date.UTC(2026, 11, 1, 6, 0)
+      let attempts = 0
+      const posted: string[] = []
+      const keeper = try openClockKeeper({
+        directory,
+        now: sync(() => current),
+        zone: () => "UTC",
+        notices: {
+          post: (key) => effect {
+            attempts += 1
+            if (attempts === 1) throw new Error("notice service unavailable")
+            posted.push(key)
+          },
+          withdraw: () => Effect.void,
+        },
+      })
+      try keeper.timer({ type: "create", durationMs: 60_000, autoStart: true, label: "Tea" })
+      current += 61_000
+      try keeper.wake()
+      try Effect.try(() => {
+        assert.equal(attempts, 1)
+        assert.deepEqual(posted, [])
+      })
+      try keeper.wake()
+      try keeper.wake()
+      try Effect.try(() => {
+        assert.equal(attempts, 2)
+        assert.deepEqual(posted, ["clock:timer:1"])
+      })
+      try keeper.close()
+    })
+  }
+})
