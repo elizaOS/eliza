@@ -190,7 +190,7 @@ function encodeStringField(fieldNumber: number, value: string): number[] {
   return encodeBytesField(fieldNumber, new TextEncoder().encode(value))
 }
 
-const utf8Decoder = new TextDecoder("utf-8", { fatal: false })
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true })
 
 function bytesOf(field: ProtoField): Uint8Array | undefined {
   return field.value instanceof Uint8Array ? field.value : undefined
@@ -198,7 +198,12 @@ function bytesOf(field: ProtoField): Uint8Array | undefined {
 
 function stringOf(field: ProtoField): string | undefined {
   const raw = bytesOf(field)
-  return raw === undefined ? undefined : utf8Decoder.decode(raw)
+  if (raw === undefined) return undefined
+  try {
+    return utf8Decoder.decode(raw)
+  } catch {
+    return undefined
+  }
 }
 
 function numberOf(field: ProtoField): number | undefined {
