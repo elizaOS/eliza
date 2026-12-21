@@ -96,7 +96,7 @@ export function localInferenceRoutes(models: LocalModelsApi, engine: InferenceEn
       handler: ({ body, signal }) => {
         const transcript = Option.getOrUndefined(Option.map(decodeTranscript(body), (input) => input.transcript.trim()))
         if (transcript === undefined || transcript === "") return refused(400, "transcript must be a non-empty string")
-        if ([...transcript].length > maxTranscriptCharacters) return refused(400, `transcript must be at most ${maxTranscriptCharacters} characters`)
+        if (transcript.length > maxTranscriptCharacters * 2 || [...transcript].length > maxTranscriptCharacters) return refused(400, `transcript must be at most ${maxTranscriptCharacters} characters`)
         return runPromise(map(engine.scoreEndOfTurn(transcript), (score): Answer => ({ status: 200, body: score })), { signal })
       },
     },
