@@ -74,6 +74,17 @@ export type DirectoryEntry = { readonly name: string; readonly type: "file" | "d
 
 export error WorkspaceRefused { path: string; reason: "invalid_path" | "outside_workspace" | "not_found" | "failed" }
 
+const WINDOWS_RESERVED_SEGMENTS = new Set([
+  "CON", "PRN", "AUX", "NUL",
+  "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+  "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+])
+
+function namesWindowsAlias(segment: string): boolean {
+  const base = segment.split(".")[0]?.toUpperCase() ?? ""
+  return segment.includes(":") || segment.endsWith(".") || segment.endsWith(" ") || WINDOWS_RESERVED_SEGMENTS.has(base)
+}
+
 export function normalizeWorkspacePath(input: string, folderCall = false): string | undefined {
   const unified = input.replace(/\\/g, "/")
   const segments = unified.split("/").filter((segment) => segment !== "" && segment !== ".")
@@ -83,7 +94,7 @@ export function normalizeWorkspacePath(input: string, folderCall = false): strin
     nul: input.includes("\0"),
     namesRoot: segments.length === 0,
   }, folderCall)
-  return admitted ? segments.join("/") : undefined
+  return admitted && !segments.some(namesWindowsAlias) ? segments.join("/") : undefined
 }
 
 effect function admitted(input: string, call: WorkspaceCall): string!WorkspaceRefused {
