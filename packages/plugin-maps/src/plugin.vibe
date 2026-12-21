@@ -9,7 +9,7 @@ import {
 import { destinationSource, mapsSavedRemove, removeCourse, type MapsSavedRemoveInput } from "../gen/maps__savedPlaces.effect.vibe"
 import { appendInteractionBlock, ChannelType, defineAction, defineProvider, requireConfirmation, unwrapUserMessageText, type Action, type ActionResult, type ContextDefinition, type Handled, type IAgentRuntime, type Memory, type Refused } from "@elizaos/core"
 import {
-  appendMapsCard, recognizedMapsCards, serializeMapsCard, type MapsCard, type MapsCardPlace, type MapsCardRouteOption, MapsFailure, TravelMode, travelModes, type Coordinate, type Place, type AgentPlaceRef, type DeviceNavigationFailure, type MapsDeviceNavigationStatus,
+  appendMapsCard, recognizedMapsCards, serializeMapsCard, type MapsCard, type MapsCardPlace, type MapsCardRouteOption, MapsFailure, type TravelMode, travelModes, type Coordinate, type Place, type AgentPlaceRef, type DeviceNavigationFailure, type MapsDeviceNavigationStatus,
 } from "@elizaos/plugin-maps-client"
 import type { MapsDeviceNavigation } from "./relay.vibe"
 import {
@@ -17,6 +17,7 @@ import {
   type ChoiceOperation, type PlaceChoice,
 } from "./routing.vibe"
 import { agentSaves, type AgentSavedPlaceStore } from "./saves.vibe"
+import { readTravelModeName, travelModeDisplayName, travelModeDisplayNames } from "./travel-mode-words.vibe"
 import { agentPlace, mapsService, placeOf, pointRef, type MapsCloudLink, type MapsOffer, type MapsService, type PlaceResults } from "./service.vibe"
 
 export const mapsPluginName = "@elizaos/plugin-maps"
@@ -88,12 +89,12 @@ function preparePlaces(operation: PlaceOperation, params: Params): PreparedPlace
 
 function travelModeOf(value: unknown): TravelMode | "invalid" | undefined {
   if (value === undefined) return undefined
-  const normalized = typeof value === "string" ? value.trim().toLowerCase() : undefined
-  return Schema.is(TravelMode)(normalized) ? normalized : "invalid"
+  return readTravelModeName(value) ?? "invalid"
 }
 
 function refuseTravelMode(): ActionResult {
-  return reply(false, "Maps can use driving, walking, cycling, or transit. Which travel mode do you want?", { code: "unsupported" })
+  const names = travelModeDisplayNames
+  return reply(false, `Maps can use ${names.slice(0, -1).join(", ")}, or ${names[names.length - 1]}. Which travel mode do you want?`, { code: "unsupported" })
 }
 
 function cardPlace(found: Place | AgentPlaceRef): MapsCardPlace {
@@ -628,8 +629,6 @@ effect function sharePlace(service: MapsService, runtime: IAgentRuntime, message
   return reply(true, said, { state: "shared", place: target, sharedAt }, card)
 }
 
-const modeNames: Readonly<Record<TravelMode, string>> = { drive: "driving", walk: "walking", bicycle: "cycling", transit: "transit" }
-
 function listed(items: readonly string[], conjunction: "and" | "or"): string {
   return items.length <= 1 ? items[0] ?? "" : `${items.slice(0, -1).join(", ")} ${conjunction} ${items.at(-1) ?? ""}`
 }
@@ -639,7 +638,7 @@ function coverageText(offer: MapsOffer): string {
   const recipients = offer.recipients.map((recipient) => recipient.role === "gateway" ? recipient.name : `${recipient.name} for ${recipient.role}, operated by ${recipient.operator}`)
   return [
     offer.regions.length === 0 ? "Maps does not report which regions it covers." : `Maps covers ${listed(offer.regions, "and")}${offer.revision === undefined ? "" : ` (dataset ${offer.revision})`}.`,
-    offer.modes.length === 0 ? "Maps plans no routes." : `Routes: ${listed(offer.modes.map((mode) => modeNames[mode]), "and")}${offer.alternatives ? ", with alternatives" : ""}.`,
+    offer.modes.length === 0 ? "Maps plans no routes." : `Routes: ${listed(offer.modes.map((mode) => travelModeDisplayName(mode)), "and")}${offer.alternatives ? ", with alternatives" : ""}.`,
     ...(offer.reverseGeocode === false ? ["It does not look up places from coordinates."] : []),
     ...(lacks.length === 0 ? [] : [`No ${listed(lacks, "or")}.`]),
     ...(recipients.length === 0 ? [] : [`Searches, search areas and route points are sent to ${listed(recipients, "and")}.`]),
