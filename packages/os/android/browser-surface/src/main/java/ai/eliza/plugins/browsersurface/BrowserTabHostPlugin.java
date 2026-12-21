@@ -1483,8 +1483,10 @@ public abstract class BrowserTabHostPlugin extends Plugin {
  }
  @Override protected void handleOnResume() {
   paused=false;
-  for(Tab t:tabs.values()) if(!t.dead){
-   t.web.onResume();
+  for(Tab t:tabs.values()){
+   // A dead tab's status frame is still presented after resume; only the
+   // WebView itself must not be resumed.
+   if(!t.dead)t.web.onResume();
    // Android can deliver the authentication result before the renderer responds
    // to surfaceResumed. Restore only the still-selected native surface now so
    // the same-document Autofill result passes its visibility check.
