@@ -264,9 +264,15 @@ function findExistingEntities(
   candidate: SpeakerNameCandidate,
   existingEntities: readonly ExistingSpeakerEntity[],
 ): ExistingSpeakerEntity[] {
-  return existingEntities.filter(
-    (entity) => normalizeName(entity.displayName) === candidate.normalizedName,
-  )
+  const seenIds = new Set<string>()
+  const matched: ExistingSpeakerEntity[] = []
+  for (const entity of existingEntities) {
+    if (normalizeName(entity.displayName) !== candidate.normalizedName) continue
+    if (seenIds.has(entity.entityId)) continue
+    seenIds.add(entity.entityId)
+    matched.push(entity)
+  }
+  return matched
 }
 
 function detectBorrowedDeviceConflict(
@@ -276,7 +282,8 @@ function detectBorrowedDeviceConflict(
   const platformNames = new Set(
     evidence
       .filter((item) => item.source === "platform_roster" && item.name)
-      .map((item) => normalizeName(item.name ?? "")),
+      .map((item) => normalizeName(item.name ?? ""))
+      .filter(Boolean),
   )
   if (platformNames.size === 0) return false
   return candidates.some(
@@ -312,15 +319,16 @@ function detectSameFirstNameAmbiguity(
 }
 
 function detectUnresolvedConflict(
+  chosen: SpeakerNameCandidate | null,
   candidates: readonly SpeakerNameCandidate[],
 ): boolean {
-  const [first, second] = candidates
-  if (!first || !second) return false
-  return (
-    first.normalizedName !== second.normalizedName
-    && first.confidence >= 0.7
-    && second.confidence >= 0.7
-    && Math.abs(first.confidence - second.confidence) < 0.18
+  if (!chosen || chosen.confidence < 0.7) return false
+  return candidates.some(
+    (other) =>
+      other.normalizedName !== chosen.normalizedName
+      && other.confidence >= 0.7
+      && (other.confidence >= chosen.confidence
+        || chosen.confidence - other.confidence < 0.18),
   )
 }
 
@@ -412,7 +420,7 @@ effect function inferSpeakerName(
   const sameFirstNameAmbiguity = correction === undefined && detectSameFirstNameAmbiguity(candidates)
   const unresolvedConflict = correction === undefined
     && !borrowedDeviceConflict
-    && detectUnresolvedConflict(candidates)
+    && detectUnresolvedConflict(chosen, candidates)
   if (sameFirstNameAmbiguity) reasonCodes.push("same_first_name_ambiguity")
   if (unresolvedConflict) reasonCodes.push("conflicting_name_evidence")
   if (input.sensitiveAttributeGuardrail) {
