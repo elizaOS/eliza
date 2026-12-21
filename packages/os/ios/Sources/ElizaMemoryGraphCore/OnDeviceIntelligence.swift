@@ -2038,12 +2038,16 @@ public enum OnDeviceIntelligence {
 
         let mapped = aliasMap[cleaned] ?? cleaned
         if !allowedViews.isEmpty {
-            if let exact = allowedViews.first(where: { $0.lowercased() == mapped }) {
+            // An explicit allowlist is a boundary, not a hint: a view outside it
+            // normalizes to "" so the caller rejects instead of recording a
+            // call for a view the host never declared.
+            if let exact = allowedViews.first(where: {
+                $0.lowercased() == mapped
+                    || $0.lowercased().replacingOccurrences(of: "_", with: " ") == cleaned
+            }) {
                 return exact
             }
-            if let exactRaw = allowedViews.first(where: { $0.lowercased() == cleaned }) {
-                return exactRaw
-            }
+            return ""
         }
         return mapped
     }

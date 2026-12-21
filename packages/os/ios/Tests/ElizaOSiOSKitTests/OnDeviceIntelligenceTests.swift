@@ -314,4 +314,16 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         XCTAssertEqual(sMid.delta, "")
         XCTAssertEqual(sMid.nextEmitted, "The slow brown fox jumps")
     }
+
+    func testNormalizeViewIdentifierRejectsViewsOutsideAllowlist() {
+        let allowed = ["home", "notes", "photo_graph"]
+        XCTAssertEqual(OnDeviceIntelligence.normalizeViewIdentifier("note", allowedViews: allowed), "notes")
+        XCTAssertEqual(OnDeviceIntelligence.normalizeViewIdentifier("home", allowedViews: allowed), "home")
+        XCTAssertEqual(OnDeviceIntelligence.normalizeViewIdentifier("photo_graph", allowedViews: allowed), "photo_graph")
+        // Declared views only: anything else must normalize to "" for rejection.
+        XCTAssertEqual(OnDeviceIntelligence.normalizeViewIdentifier("settings", allowedViews: allowed), "")
+        XCTAssertEqual(OnDeviceIntelligence.normalizeViewIdentifier("banking_admin", allowedViews: allowed), "")
+        // Without an allowlist the alias table still applies.
+        XCTAssertEqual(OnDeviceIntelligence.normalizeViewIdentifier("settings"), "settings")
+    }
 }
