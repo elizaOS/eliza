@@ -1019,6 +1019,51 @@ describe("Optimized PTY incremental reads, send_wait batching, and real OS PTY",
     expect(spanning?.exited).toBe(true)
     expect(spanning?.matched).toBe(true)
 
+    const sixth = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty6 = fake.ptys[5]
+    pty6.onWrite = () => {
+      for (let chunk = 0; chunk < 20; chunk += 1) pty6.emitData("x".repeat(10_000))
+      pty6.emitData("CHATTY_TOKEN\n")
+      pty6.emitExit(0)
+    }
+    const chatty = await store.sendAndWait(sixth.sessionId, "exit\r", routeOperator, {
+      pattern: "CHATTY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(chatty?.exited).toBe(true)
+    expect(chatty?.matched).toBe(true)
+
+    const seventh = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty7 = fake.ptys[6]
+    pty7.onWrite = () => {
+      pty7.emitData("z".repeat(40_000) + "EARLY_TOKEN")
+      pty7.emitData("x".repeat(250_000))
+      pty7.emitExit(0)
+    }
+    const anchoredAfterTrim = await store.sendAndWait(seventh.sessionId, "exit\r", routeOperator, {
+      pattern: "^EARLY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(anchoredAfterTrim?.exited).toBe(true)
+    expect(anchoredAfterTrim?.matched).toBe(false)
+
+    const eighth = await store.start(makeSpec({ cwd: fsTools.cwd() }))
+    const pty8 = fake.ptys[7]
+    pty8.onWrite = () => {
+      pty8.emitData("z".repeat(40_000) + "EARLY_TOKEN")
+      pty8.emitData("x".repeat(250_000))
+      pty8.emitExit(0)
+    }
+    const boundaryAfterTrim = await store.sendAndWait(eighth.sessionId, "exit\r", routeOperator, {
+      pattern: "\\bEARLY_TOKEN",
+      maxChars: 64,
+      waitMs: 1_000,
+    })
+    expect(boundaryAfterTrim?.exited).toBe(true)
+    expect(boundaryAfterTrim?.matched).toBe(false)
+
     await store.stopAll()
   })
 

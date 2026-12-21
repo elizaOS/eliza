@@ -577,14 +577,44 @@ module node {
         }
       }
       const startCursor = session.totalOutputChars
+      // Bounded incremental scan: retain only a tail of the delta (plus the
+      // one character before it, so ^ and \b at the tail start keep their
+      // meaning) instead of accumulating and rescanning the whole delta.
+      // A match longer than the retained tail that starts before it can be
+      // missed; that is the bound that keeps a chatty never-matching
+      // session from growing memory or rescanning quadratically.
+      const SCAN_TAIL_CHARS = 32_768
+      const scanMatcher = matcher ? new RegExp(matcher.source, "gu") : undefined
       let patternSeen = false
-      let scanDelta = ""
+      let scanTail = ""
+      let scanContext = ""
+      let scanTrimmed = false
       const scanOutput = (evt: unknown) => {
         const payload = evt as SessionOutputEvent
-        if (!matcher || patternSeen || payload.sessionId !== sessionId) return
-        scanDelta += payload.data
-        patternSeen = matcher.test(scanDelta)
-        if (patternSeen) scanDelta = ""
+        if (!scanMatcher || patternSeen || payload.sessionId !== sessionId) return
+        const window = (scanTrimmed ? scanContext : "") + scanTail + payload.data
+        scanMatcher.lastIndex = 0
+        let match = scanMatcher.exec(window)
+        while (match !== null) {
+          if (!scanTrimmed || match.index > 0) {
+            patternSeen = true
+            break
+          }
+          scanMatcher.lastIndex = match.index + Math.max(match[0].length, 1)
+          match = scanMatcher.exec(window)
+        }
+        if (patternSeen) {
+          scanTail = ""
+          return
+        }
+        const combined = scanTail + payload.data
+        if (combined.length > SCAN_TAIL_CHARS) {
+          scanContext = combined.charAt(combined.length - SCAN_TAIL_CHARS - 1)
+          scanTail = combined.slice(combined.length - SCAN_TAIL_CHARS)
+          scanTrimmed = true
+        } else {
+          scanTail = combined
+        }
       }
       if (matcher) this.bridge.on("session_output", scanOutput)
       const stopScanning = () => {
@@ -597,73 +627,75 @@ module node {
         stopScanning()
         throw cause
       }
-      const waitMs = clampWaitMs(Math.floor(opts.waitMs ?? 1_500))
-      const idleMs = Math.max(10, Math.min(waitMs, opts.idleMs ?? 200))
-      const readDelta = () => {
-        const live = this.sessions.get(sessionId)
-        if (!live) return ""
-        const sliceIndex = Math.max(0, startCursor - live.bufferStartOffset)
-        return live.outputBuffer.slice(sliceIndex)
-      }
-      const patternMatched = () => patternSeen || (matcher ? matcher.test(readDelta()) : false)
-      if (session.info.exited) {
-        stopScanning()
-        const current = this.readBoundedOutput(sessionId, { cursor: startCursor, maxChars: opts.maxChars, maxLines: opts.maxLines })
-        if (!current) return undefined
-        return { ...current, matched: matcher ? patternMatched() : true, timedOut: false, written }
-      }
-      const outcome = matcher && patternMatched()
-        ? { matched: true, timedOut: false }
-        : await new Promise<{ matched: boolean; timedOut: boolean }>((resolve) => {
-        let settled = false
-        let idleTimer: PtyTimerHandle | undefined
-        let deadlineTimer: PtyTimerHandle | undefined
-        const finish = (matched: boolean, timedOut: boolean) => {
-          if (settled) return
-          settled = true
-          idleTimer?.cancel()
-          deadlineTimer?.cancel()
-          this.bridge.off("session_output", onOutput)
-          this.bridge.off("session_exit", onExit)
-          resolve({ matched, timedOut })
+      try {
+        const waitMs = clampWaitMs(Math.floor(opts.waitMs ?? 1_500))
+        const idleMs = Math.max(10, Math.min(waitMs, opts.idleMs ?? 200))
+        const readDelta = () => {
+          const live = this.sessions.get(sessionId)
+          if (!live) return ""
+          const sliceIndex = Math.max(0, startCursor - live.bufferStartOffset)
+          return live.outputBuffer.slice(sliceIndex)
         }
-        const resetIdle = () => {
-          idleTimer?.cancel()
-          idleTimer = this.scheduleTimer(idleMs, () => {
-            finish(matcher ? patternMatched() : true, false)
-          })
+        const patternMatched = () => patternSeen || (matcher && !scanTrimmed ? matcher.test(readDelta()) : false)
+        if (session.info.exited) {
+          const current = this.readBoundedOutput(sessionId, { cursor: startCursor, maxChars: opts.maxChars, maxLines: opts.maxLines })
+          if (!current) return undefined
+          return { ...current, matched: matcher ? patternMatched() : true, timedOut: false, written }
         }
-        const onOutput = (evt: unknown) => {
-          const payload = evt as SessionOutputEvent
-          if (payload.sessionId !== sessionId) return
-          if (matcher && patternMatched()) {
-            finish(true, false)
-            return
+        const outcome = matcher && patternMatched()
+          ? { matched: true, timedOut: false }
+          : await new Promise<{ matched: boolean; timedOut: boolean }>((resolve) => {
+          let settled = false
+          let idleTimer: PtyTimerHandle | undefined
+          let deadlineTimer: PtyTimerHandle | undefined
+          const finish = (matched: boolean, timedOut: boolean) => {
+            if (settled) return
+            settled = true
+            idleTimer?.cancel()
+            deadlineTimer?.cancel()
+            this.bridge.off("session_output", onOutput)
+            this.bridge.off("session_exit", onExit)
+            resolve({ matched, timedOut })
           }
-          if (!matcher) resetIdle()
-        }
-        const onExit = (evt: unknown) => {
-          const payload = evt as SessionExitEvent
-          if (payload.sessionId !== sessionId) return
-          finish(matcher ? patternMatched() : true, false)
-        }
-        this.bridge.on("session_output", onOutput)
-        this.bridge.on("session_exit", onExit)
-        deadlineTimer = this.scheduleTimer(waitMs, () => {
-          finish(matcher ? patternMatched() : false, true)
+          const resetIdle = () => {
+            idleTimer?.cancel()
+            idleTimer = this.scheduleTimer(idleMs, () => {
+              finish(matcher ? patternMatched() : true, false)
+            })
+          }
+          const onOutput = (evt: unknown) => {
+            const payload = evt as SessionOutputEvent
+            if (payload.sessionId !== sessionId) return
+            if (matcher && patternMatched()) {
+              finish(true, false)
+              return
+            }
+            if (!matcher) resetIdle()
+          }
+          const onExit = (evt: unknown) => {
+            const payload = evt as SessionExitEvent
+            if (payload.sessionId !== sessionId) return
+            finish(matcher ? patternMatched() : true, false)
+          }
+          this.bridge.on("session_output", onOutput)
+          this.bridge.on("session_exit", onExit)
+          deadlineTimer = this.scheduleTimer(waitMs, () => {
+            finish(matcher ? patternMatched() : false, true)
+          })
+          if (!matcher && session.totalOutputChars > startCursor) {
+            resetIdle()
+          }
         })
-        if (!matcher && session.totalOutputChars > startCursor) {
-          resetIdle()
-        }
-      })
-      stopScanning()
-      const snapshot = this.readBoundedOutput(sessionId, {
-        cursor: startCursor,
-        maxChars: opts.maxChars,
-        maxLines: opts.maxLines,
-      })
-      if (!snapshot) return undefined
-      return { ...snapshot, ...outcome, written }
+        const snapshot = this.readBoundedOutput(sessionId, {
+          cursor: startCursor,
+          maxChars: opts.maxChars,
+          maxLines: opts.maxLines,
+        })
+        if (!snapshot) return undefined
+        return { ...snapshot, ...outcome, written }
+      } finally {
+        stopScanning()
+      }
     }
 
     private appendBufferedOutput(sessionId: string, data: string): void {
