@@ -13,6 +13,8 @@ import {
   openEmbeddedPostgresAdapter,
   openPostgresAdapter,
   prepareEmbeddedPostgres,
+  prepareSqlClient,
+  type SqlQueryClient,
   sqlPlugin,
   sqlRecordVisible,
 } from "../src/index.vibe"
