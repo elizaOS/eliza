@@ -539,7 +539,7 @@ export class XApiClient {
   }
 
   async getProfile(username: string): Promise<TwitterProfile | null> {
-    const handle = username.replace(/^@/u, "").trim()
+    const handle = username.trim().replace(/^@+/u, "").trim()
     if (!handle) return null
     try {
       const raw: RawUserV2 | undefined = this.apiBaseUrl
@@ -997,11 +997,21 @@ export class XApiClient {
     readonly dm_conversation_id: string
     readonly dm_event_id: string
   }> {
+    const participants = [
+      ...new Set(participantIds.map((id) => id.trim()).filter((id) => id.length > 0)),
+    ]
+    const messageText = text.trim()
+    if (participants.length < 2 || participants.length > 49 || messageText.length === 0) {
+      throw new ElizaError(
+        "X group DM requires 2 to 49 distinct participants and non-empty text",
+        { code: "X_DM_GROUP_INVALID" },
+      )
+    }
     if (this.apiBaseUrl) {
       const json = await this.httpCall("POST", "/2/dm_conversations", {
         conversation_type: "Group",
-        participant_ids: [...participantIds],
-        message: { text },
+        participant_ids: participants,
+        message: { text: messageText },
       })
       const data = (json.data ?? json) as Record<string, unknown>
       return {
@@ -1012,8 +1022,8 @@ export class XApiClient {
     const res = await this.runSdk((sdk) =>
       sdk.v2.createDmConversation({
         conversation_type: "Group",
-        participant_ids: [...participantIds],
-        message: { text },
+        participant_ids: participants,
+        message: { text: messageText },
       }),
     )
     return {
