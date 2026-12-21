@@ -293,6 +293,9 @@ export function settlementOf(
     | { readonly tag: "ReleaseUncharged" },
 ): Settlement {
   switch (settlement.tag) {
+    // A negative or non-finite amount is never a credit here: no caller
+    // settles a refund through this path, so it reads as unknown (which
+    // settles unknown downstream) rather than as a known negative charge.
     case "ChargeObserved":
     case "ChargeMeasured": return Number.isFinite(settlement.actual) && settlement.actual >= 0 ? { kind: "known", actual: settlement.actual } : { kind: "unknown" }
     case "ChargeQuote": return { kind: "unknown" }
