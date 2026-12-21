@@ -1,8 +1,8 @@
 // spec/agentOrchestrator/sessionAdmission.md, "Disk budget and subscription attendance fail closed"; spec/agentOrchestrator/verification.md, "Diff secrets, critical findings and oversized diffs block a commit, and refined criteria keep a floor"
 module node {
   import { execFile } from "node:child_process"
-  import { randomUUID } from "node:crypto"
-  import { mkdir, readdir, rm, stat, statfs } from "node:fs/promises"
+  import { createHash, randomUUID } from "node:crypto"
+  import { lstat, mkdir, readFile, readdir, readlink, rm, stat, statfs } from "node:fs/promises"
   import * as os from "node:os"
   import * as path from "node:path"
   import { promisify } from "node:util"
@@ -55,6 +55,25 @@ module node {
     return execGit(args, cwd)
   }
 
+  export async function worktreeDigests(workdir: string, files: readonly string[]): Promise<Record<string, string>> {
+    const digests: Record<string, string> = {}
+    for (const file of files) {
+      try {
+        const info = await lstat(path.join(workdir, file))
+        if (info.isSymbolicLink()) {
+          digests[file] = `link:${await readlink(path.join(workdir, file))}`
+        } else if (info.isFile()) {
+          digests[file] = createHash("sha256").update(await readFile(path.join(workdir, file))).digest("hex")
+        } else {
+          digests[file] = "other"
+        }
+      } catch {
+        digests[file] = "missing"
+      }
+    }
+    return digests
+  }
+
   export async function measureDirBytesNode(dir: string): Promise<number> {
     let total = 0
     const walk = async (current: string): Promise<void> => {
@@ -98,6 +117,7 @@ import {
   patchArgs,
   removeDirNode,
   untrackedDiff,
+  worktreeDigests,
 } from node
 import { Service, type IAgentRuntime } from "@elizaos/core"
 import { evaluateDiskBudget } from "../gen/agentOrchestrator__sessionAdmission.effect.vibe"
@@ -177,6 +197,7 @@ export interface GitBaselineSnapshot {
   readonly sha: string | null
   readonly dirtyFiles: readonly string[]
   readonly untrackedFiles: readonly string[]
+  readonly fileDigests?: Readonly<Record<string, string>>
 }
 
 export effect function captureGitBaseline(workdir: string): GitBaselineSnapshot!! {
@@ -194,15 +215,27 @@ export effect function captureGitBaseline(workdir: string): GitBaselineSnapshot!
     catch: () => null,
   }) catch () => null
   if (!dirty || !untracked) return { sha: null, dirtyFiles: [], untrackedFiles: [] }
-  return { sha, dirtyFiles: dirty.sort(), untrackedFiles: untracked.sort() }
+  const dirtyFiles = dirty.sort()
+  const untrackedFiles = untracked.sort()
+  const fileDigests = tryPromise({
+    try: () => worktreeDigests(workdir, [...new Set([...dirtyFiles, ...untrackedFiles])]),
+    catch: () => ({} as Record<string, string>),
+  }) catch () => ({} as Record<string, string>)
+  return { sha, dirtyFiles, untrackedFiles, fileDigests }
 }
 
 export function subtractChangeSetBaseline(
   currentFiles: readonly string[],
   baseline: GitBaselineSnapshot,
+  currentDigests?: Readonly<Record<string, string>>,
 ): readonly string[] {
   const baselineSet = new Set([...baseline.dirtyFiles, ...baseline.untrackedFiles])
-  return [...new Set(currentFiles)].filter((file) => !baselineSet.has(file)).sort()
+  return [...new Set(currentFiles)].filter((file) => {
+    if (!baselineSet.has(file)) return true
+    const before = baseline.fileDigests?.[file]
+    const now = currentDigests?.[file]
+    return before !== undefined && now !== undefined && before !== now
+  }).sort()
 }
 
 export effect function captureWorkspaceChangeSet(
@@ -226,7 +259,13 @@ export effect function captureWorkspaceChangeSet(
     catch: (cause) => new WorkspaceOperationError({ workspaceId: workdir, code: "GIT_LS_FILES_FAILED", reason: cause instanceof Error ? cause.message : "git ls-files failed" }),
   })
   const allChanged = [...new Set([...tracked, ...untracked])].sort()
-  const changedFiles = baseline ? subtractChangeSetBaseline(allChanged, baseline) : allChanged
+  const currentDigests = baseline?.fileDigests === undefined
+    ? undefined
+    : (tryPromise({
+        try: () => worktreeDigests(workdir, allChanged.filter((file) => baseline.fileDigests?.[file] !== undefined)),
+        catch: () => ({} as Record<string, string>),
+      }) catch () => ({} as Record<string, string>))
+  const changedFiles = baseline ? subtractChangeSetBaseline(allChanged, baseline, currentDigests) : allChanged
   const trackedSet = new Set(tracked)
   const paths = changedFiles.filter((file) => trackedSet.has(file))
   const diffStat = paths.length === 0 ? "" : try tryPromise({
