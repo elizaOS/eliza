@@ -63,16 +63,27 @@ function sameAnchor(left: AnchorState, right: AnchorState): boolean {
   )
 }
 
+function requireAnchorTask(taskId: string, anchor: AnchorState): void {
+  if (anchor.anchorTask !== taskId) {
+    throw new AnchorStoreUnavailable({ reason: "Anchor belongs to another task" })
+  }
+}
+
 export function makeMemoryScheduleAnchors(seed: Readonly<Record<string, AnchorState>> = {}): ScheduleAnchors.Shape {
   const table = new Map<string, AnchorState>(Object.entries(seed))
   return {
     effect read(taskId: string) {
-      return table.get(taskId)
+      const anchor = table.get(taskId)
+      if (anchor !== undefined) requireAnchorTask(taskId, anchor)
+      return anchor
     },
     effect write(taskId: string, anchor: AnchorState) {
+      requireAnchorTask(taskId, anchor)
       table.set(taskId, anchor)
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
+      requireAnchorTask(taskId, current)
+      requireAnchorTask(taskId, replacement)
       const existing = table.get(taskId)
       if (!existing || !sameAnchor(existing, current)) return false
       table.set(taskId, replacement)
@@ -101,9 +112,11 @@ export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter,
       if (raw === undefined) return undefined
       const decoded = decodeAnchor(raw)
       if (Option.isNone(decoded)) throw new AnchorStoreUnavailable({ reason: "Stored anchor is malformed" })
+      requireAnchorTask(taskId, decoded.value)
       return decoded.value
     },
     effect write(taskId: string, anchor: AnchorState) {
+      requireAnchorTask(taskId, anchor)
       const key = `${keyPrefix}${taskId}`
       try tryPromise({
         try: () => adapter.setCaches([{ key, value: anchor }]),
@@ -111,6 +124,8 @@ export function makeDatabaseScheduleAnchors(adapter: ScheduleAnchorCacheAdapter,
       })
     },
     effect compareAndSwap(taskId: string, _seenTaskRevision: number, current: AnchorState, replacement: AnchorState) {
+      requireAnchorTask(taskId, current)
+      requireAnchorTask(taskId, replacement)
       const key = `${keyPrefix}${taskId}`
       return try tryPromise({
         try: () => adapter.compareAndSetCache(key, current, replacement),
