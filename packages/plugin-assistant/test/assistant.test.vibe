@@ -1941,3 +1941,13 @@ it.effect('Stale evaluator evidence prepares an audit and retires affected reduc
       ["kept", "kept", "kept", [turn.id], "Reminder", "Check passport — reply done", undefined, undefined])
   }
 })
+
+it.effect('A routine is named however its title spacing is written (spec/assistant/routines.md, "A request from the conversation changes the one routine it names, and none when it names none or several")', effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    const made = try changeRoutine({ op: "create", title: "Brush  teeth", windows: ["morning"] }, "r-spacing-1")
+    const paused = try changeRoutine({ op: "pause", target: "brush teeth" }, "r-spacing-2")
+    const resumed = try changeRoutine({ op: "resume", target: "Ｂｒｕｓｈ　ｔｅｅｔｈ" }, "r-spacing-3")
+    try equal([made.success, paused.success, resumed.success, (try listRoutines()).map((routine) => routine.status)], [true, true, true, ["active"]])
+  }
+})
