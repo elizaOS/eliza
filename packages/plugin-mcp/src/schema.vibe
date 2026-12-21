@@ -208,7 +208,7 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
     if (name === "required") {
       all.add("RequiredConstraint")
       const properties = mcpSchemaKeywordSibling(node, "properties")
-      if (Array.isArray(value) && value.some((requiredName) => typeof requiredName !== "string" || !isSchemaNode(properties) || !Object.keys(properties).some((propertyName) => mcpSchemaKeywordValue(propertyName) === mcpSchemaKeywordValue(requiredName)))) {
+      if (Array.isArray(value) && value.some((requiredName) => typeof requiredName !== "string" || !isSchemaNode(properties) || !Object.hasOwn(properties, requiredName))) {
         omitted.add("RequiredConstraint")
       }
       continue
