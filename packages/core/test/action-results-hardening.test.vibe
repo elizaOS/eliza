@@ -1,0 +1,58 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import type { ActionResult, ProviderDataRecord } from "../src/types/components.vibe"
+import {
+  getActionResultActionName,
+  trimActionResultForPromptState,
+} from "../src/utils/action-results.vibe"
+
+it.live(
+  "action-results ignores inherited/array fields and whitespace-only reference overrides",
+  () =>
+    Effect.promise(async () => {
+      // 1. Inherited prototype actionName/action/fullOutputPath must not leak into action name or reference
+      const inheritedData = Object.create({
+        actionName: "PROTO_ACTION",
+        fullOutputPath: "/tmp/proto.txt",
+      }) as ProviderDataRecord
+      const resultWithProto: ActionResult = {
+        success: true,
+        text: "done",
+        data: inheritedData,
+      }
+      assert.strictEqual(getActionResultActionName(resultWithProto), "Unknown Action")
+      const trimmedProto = trimActionResultForPromptState(resultWithProto)
+      assert.strictEqual(trimmedProto.text, "done")
+      assert.strictEqual(trimmedProto.data?.fullOutputPath, undefined)
+
+      // 2. Whitespace-only references.text / references.error must fall back to data references instead of shadowing them
+      const resultWithDataRef: ActionResult = {
+        success: false,
+        text: "output body",
+        error: "boom",
+        data: {
+          fullOutputPath: "/tmp/out.log",
+          fullErrorPath: "/tmp/err.log",
+        },
+      }
+      const trimmed = trimActionResultForPromptState(resultWithDataRef, {
+        text: "   ",
+        error: "\t\n",
+      })
+      assert.strictEqual(trimmed.data?.fullOutputPath, "/tmp/out.log")
+      assert.strictEqual(trimmed.data?.fullErrorPath, "/tmp/err.log")
+      assert.strictEqual(trimmed.text, "output body\n\nFull output: /tmp/out.log")
+      assert.strictEqual(trimmed.error, "boom\n\nFull output: /tmp/err.log")
+
+      // 3. Array result.data is not spread into numeric keys
+      const arrayDataResult: ActionResult = {
+        success: true,
+        text: "ok",
+        data: ["x", "y"] as unknown as ProviderDataRecord,
+      }
+      const trimmedArr = trimActionResultForPromptState(arrayDataResult, {
+        text: " /tmp/saved.txt ",
+      })
+      assert.deepStrictEqual(trimmedArr.data, { fullOutputPath: "/tmp/saved.txt" })
+    }),
+)
