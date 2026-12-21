@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedMailPartSize } from "../src/services/google/mail-read.vibe"
+
+it("NaN mail part size exceeds the cap", () => {
+  assert.strictEqual(boundedMailPartSize(Number.NaN), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedMailPartSize(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedMailPartSize(undefined), 0)
+  assert.strictEqual(boundedMailPartSize(42), 42)
+})
