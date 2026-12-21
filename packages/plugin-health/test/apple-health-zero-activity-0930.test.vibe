@@ -1,0 +1,57 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, describe, it } from "@effect/vitest"
+import { decodeAppleHealthPayload } from "../src/index.vibe"
+
+describe("Apple Health activity samples (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => {
+  it.effect("Counts no activity interval for a sample whose value is zero or negative", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const decoded = try decodeAppleHealthPayload("owner-1", {
+      samples: [
+        {
+          type: "HKQuantityTypeIdentifierStepCount",
+          value: 0,
+          startDate: t0,
+          endDate: t0 + hour,
+          sourceName: "iPhone",
+        },
+        {
+          type: "HKQuantityTypeIdentifierActiveEnergyBurned",
+          value: "0",
+          startDate: t0 + hour,
+          endDate: t0 + 2 * hour,
+          sourceName: "Apple Watch",
+        },
+        {
+          type: "HKQuantityTypeIdentifierDistanceWalkingRunning",
+          value: -1,
+          startDate: t0 + 2 * hour,
+          endDate: t0 + 3 * hour,
+          sourceName: "iPhone",
+        },
+        {
+          type: "HKQuantityTypeIdentifierStepCount",
+          value: 750,
+          startDate: t0 + 3 * hour,
+          endDate: t0 + 4 * hour,
+          sourceName: "iPhone",
+        },
+        {
+          type: "HKQuantityTypeIdentifierStepCount",
+          startDate: t0 + 4 * hour,
+          endDate: t0 + 5 * hour,
+          sourceName: "iPhone",
+        },
+      ],
+    })
+
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 2)
+      assert.ok(decoded.observations.every((item) => item.kind === "ActivityInterval"))
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => item.span.fromMs),
+        [t0 + 3 * hour, t0 + 4 * hour],
+      )
+    })
+  })
+})
