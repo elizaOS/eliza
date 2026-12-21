@@ -49,11 +49,17 @@ module node {
   }
 
   /** @throws {never} */
+  export function boundedOutboundTimeoutMs(timeoutMs: number): number {
+    return Number.isFinite(timeoutMs) ? timeoutMs : 30_000
+  }
+
+  /** @throws {never} */
   export async function fetchWithTimeout(fetcher: FetchLike, href: string, timeoutMs: number): Promise<Response> {
-    return await fetcher(href, { redirect: "manual", signal: AbortSignal.timeout(timeoutMs) })
+    return await fetcher(href, { redirect: "manual", signal: AbortSignal.timeout(boundedOutboundTimeoutMs(timeoutMs)) })
   }
 }
-import { DataUrlMaxBytesError, dataUrlBytes, fetchWithTimeout, platformFetch } from node
+import { boundedOutboundTimeoutMs, DataUrlMaxBytesError, dataUrlBytes, fetchWithTimeout, platformFetch } from node
+export { boundedOutboundTimeoutMs }
 
 function isDataUrl(url: string): boolean {
   return url.trim().slice(0, 5).toLowerCase() === "data:"
