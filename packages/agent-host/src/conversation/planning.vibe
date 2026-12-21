@@ -26,6 +26,7 @@ import { codingContextTool, executeGetLiveContext, findDeviceOpType, GET_LIVE_CO
 import { executeToolSearchWithDecision, selectPlannerModel, type PreTurnDecisionResult } from "./decision-router.vibe"
 import { actionNameKey, asksSomething, composeReply, cueOf, declaredOf, draftOf, holdsHostText, hostObjects, shownUpTo, streamable, withCue, withoutOfferedCalls, withoutWrittenCalls, writtenCallFree, writtenCallOf } from "./reply-text.vibe"
 import { estimateChatMessagesTokens, type RecordedExchange, type RecordedToolResult, unshownResult } from "./tool-record.vibe"
+import { isReadOnlyOperationWord, readCapabilityReadTag, readReadOnlyActionWord, READ_ONLY_OPERATIONS } from "./operation-words.vibe"
 
 module node {
   import { randomUUID } from "node:crypto"
@@ -620,7 +621,7 @@ function toolSettlement(result: ActionResult, action: Action | undefined): ToolS
     const observation = receipts.length > 0
       ? receipts.every((receipt) => receipt.outcome === "preview" || (receipt.outcome === "noop" && !receipt.idempotency.replayed))
       : !tagsMayProduceEffects(tags) && (result.data?.readOnlyOperation === true
-        || tags?.some((tag) => tag.trim().toLowerCase() === "capability:read") === true)
+        || tags?.some((tag) => readCapabilityReadTag(tag) !== undefined) === true)
     return observation ? "ToolOpen" : "ToolSucceeded"
   }
   return result.failureProvenance?.retryable === false || result.data?.retryable === false ? "ToolNonretryable" : "ToolOpen"
@@ -757,24 +758,6 @@ export function plannerTools(runtime: AgentRuntime, message: Memory, actions: re
   return tools
 }
 
-const readOnlyActionNames = new Set([
-  "NOTES_LIST", "NOTES_GET", "INBOX_READ",
-  "MAPS_WHERE_AM_I", "MAPS_PLACE", "MAPS_ROUTE", "MAPS_COVERAGE", "MAPS_SAVED",
-])
-
-const readOnlyOpsByAction: Readonly<Record<string, { readonly field: string; readonly values: ReadonlySet<string | undefined> }>> = {
-  BRIEF: { field: "action", values: new Set([undefined, "compose_morning", "compose_evening", "compose_weekly"]) },
-  CLOCK_ALARM: { field: "action", values: new Set(["list_alarms"]) },
-  CLOCK_TIMER: { field: "action", values: new Set(["list_timers"]) },
-  CLOCK_WORLD: { field: "action", values: new Set(["list_cities", "time_in"]) },
-  REMINDERS_MANAGE: { field: "action", values: new Set(["list_reminders", "query"]) },
-  CALENDAR: { field: "action", values: new Set(["list", "get", "free_time", "list_calendars"]) },
-  OWNER_REMINDERS: { field: "action", values: new Set(["list"]) },
-  OWNER_GOALS: { field: "action", values: new Set(["list"]) },
-  OWNER_TODOS: { field: "action", values: new Set(["list"]) },
-  OWNER_ROUTINES: { field: "action", values: new Set(["list"]) },
-}
-
 interface ActionCatalog {
   readonly named: ReadonlyMap<string, Action>
   readonly runtime: IAgentRuntime
@@ -810,12 +793,9 @@ function unwrapCallTarget(call: ToolCall, params: Record<string, unknown>, { nam
 export function isSafeParallelReadCall(action: Action | undefined, params: Record<string, unknown>, callName?: string): boolean {
   if (callName === TOOL_SEARCH_NAME || callName === GET_LIVE_CONTEXT_NAME) return true
   if (action === undefined || tagsMayProduceEffects(action.tags)) return false
-  const spec = Object.hasOwn(readOnlyOpsByAction, action.name) ? readOnlyOpsByAction[action.name] : undefined
-  if (spec !== undefined) {
-    const value = params[spec.field]
-    return value === undefined ? spec.values.has(undefined) : typeof value === "string" && spec.values.has(value.trim().toLowerCase())
-  }
-  return readOnlyActionNames.has(action.name) || action.tags?.some((tag) => tag.trim().toLowerCase() === "capability:read") === true
+  const spec = READ_ONLY_OPERATIONS.get(action.name)
+  if (spec !== undefined) return isReadOnlyOperationWord(spec, params[spec.field])
+  return readReadOnlyActionWord(action.name) !== undefined || action.tags?.some((tag) => readCapabilityReadTag(tag) !== undefined) === true
 }
 
 function operationIdentity(call: ToolCall, params: Record<string, unknown>, target: CallTarget): string {
