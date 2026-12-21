@@ -466,20 +466,34 @@ export function wrapCerebrasRootUnion(schema: unknown): WrappedRootUnion | undef
   if (root.$schema !== undefined && root.$schema !== "https://json-schema.org/draft/2020-12/schema") {
     return undefined
   }
-  const queue: unknown[] = [root]
-  while (queue.length > 0) {
-    const node = queue.pop()
+  const visiting = new Set<object>()
+  const done = new Set<object>()
+  const stack: Array<{ readonly node: unknown; readonly exiting: boolean }> = [{ node: root, exiting: false }]
+  while (stack.length > 0) {
+    const frame = stack.pop() as { readonly node: unknown; readonly exiting: boolean }
+    const node = frame.node
     if (typeof node === "boolean") continue
     if (!node || typeof node !== "object" || Array.isArray(node)) return undefined
+    if (frame.exiting) {
+      visiting.delete(node)
+      done.add(node)
+      continue
+    }
+    if (done.has(node)) continue
+    if (visiting.has(node)) return undefined
     const record = node as Record<string, unknown>
     if (record !== root && Object.hasOwn(record, "$schema")) return undefined
     if (Object.keys(record).some((key) => !ROOT_UNION_ALLOWED_KEYS.has(key))) return undefined
+    visiting.add(node)
+    stack.push({ node, exiting: true })
     if (record.properties && typeof record.properties === "object") {
-      queue.push(...Object.values(record.properties as Record<string, unknown>))
+      for (const child of Object.values(record.properties as Record<string, unknown>)) stack.push({ node: child, exiting: false })
     }
-    if (record.items !== undefined) queue.push(record.items)
-    if (record.additionalProperties !== undefined) queue.push(record.additionalProperties)
-    if (Array.isArray(record.anyOf)) queue.push(...record.anyOf)
+    if (record.items !== undefined) stack.push({ node: record.items, exiting: false })
+    if (record.additionalProperties !== undefined) stack.push({ node: record.additionalProperties, exiting: false })
+    if (Array.isArray(record.anyOf)) {
+      for (const child of record.anyOf) stack.push({ node: child, exiting: false })
+    }
   }
   const envelopeKey = "__eliza_response"
   const { $schema, ...valueSchema } = root
