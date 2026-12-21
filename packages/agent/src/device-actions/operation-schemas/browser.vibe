@@ -6,7 +6,7 @@ import type { FamilySchemas } from "./family.vibe"
 const noControl = (value: string) => !/[\u0000-\u001f\u007f]/.test(value)
 const words = (maximum: number) => Schema.String.check(Schema.makeFilter(noControl)).pipe(Schema.decodeTo(
   Schema.Trimmed.check(Schema.isMinLength(1), Schema.isMaxLength(maximum)),
-  SchemaTransformation.transform({ decode: (value) => value.replace(/[\u200b-\u200d\ufeff]/g, "").trim().replace(/\s+/g, " "), encode: (value) => value })
+  SchemaTransformation.transform({ decode: (value) => value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}]/gu, "").trim().replace(/\s+/g, " "), encode: (value) => value })
 ))
 
 const BrowserSearch = Schema.Struct({ type: Schema.Literal("browser_search"), query: words(512), site: Schema.optionalKey(words(512)) })

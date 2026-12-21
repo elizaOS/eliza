@@ -8,5 +8,7 @@ it("The browser searches by no query that renders as nothing", () => {
   assert.isTrue(found._tag === "Some" && found.value.query === "ab")
   const plain = decode({ type: "browser_search", query: "Hello search 123" })
   assert.isTrue(plain._tag === "Some" && plain.value.query === "Hello search 123")
+  assert.strictEqual(decode({ type: "browser_search", query: "\u2060" })._tag, "None")
+  assert.strictEqual(decode({ type: "browser_search", query: "\ufe0f" })._tag, "None")
   assert.strictEqual(decode({ type: "browser_search", query: "a\u0001b" })._tag, "None")
 })
