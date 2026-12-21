@@ -1,5 +1,7 @@
 // spec/agent/conversation/planning.md, "Calls of one response run together only when each one only reads, and otherwise one at a time in the model's order"; spec/agent/conversation/planning.md, "A turn offers the model only registered actions the launch allows, and plans at most eight steps"
 import { assert, describe, it } from "@effect/vitest"
+import type { AgentRuntime, Memory, Provider } from "@elizaos/core"
+import { configurePlannerProfile, executeGetLiveContext } from "../src/conversation/planner-profile.vibe"
 import {
   isReadOnlyOperationWord,
   readCapabilityReadTag,
@@ -89,5 +91,36 @@ describe("One exact-literal reader for agent-host operation, scope and capabilit
     assert.isDefined(calendar)
     assert.isFalse(isReadOnlyOperationWord(calendar, 1))
     assert.isFalse(isReadOnlyOperationWord(calendar, null))
+  })
+})
+
+it.effect("resolves a padded custom scope and a padded provider name in get_live_context, but not a respelling", effect () => {
+  const provider = {
+    name: " padded_provider ",
+    get: async () => ({ text: "padded provider", data: { ok: true } }),
+  } as unknown as Provider
+  const runtime = {
+    providers: [provider],
+    getSetting: () => undefined,
+  } as unknown as AgentRuntime
+  configurePlannerProfile(runtime, {
+    liveContextScopes: [{ name: " my_scope ", ownerExclusive: false, read: () => "custom scope value" }],
+  })
+  const message = { content: { text: "read scopes", source: "device" } } as unknown as Memory
+  const result = try Effect.promise(() => executeGetLiveContext(
+    runtime,
+    message,
+    {} as never,
+    { scopes: [" my_scope ", " padded_provider ", "MY_SCOPE", "PADDED_PROVIDER"] },
+    ["OWNER"],
+    false,
+  ))
+  assert.strictEqual(result.success, true)
+  const collected = try Effect.try(() => JSON.parse(String(result.text)) as Record<string, unknown>)
+  assert.deepStrictEqual(collected, {
+    my_scope: "custom scope value",
+    padded_provider: { text: "padded provider", data: { ok: true } },
+    MY_SCOPE: { available: false, reason: "unknown_scope" },
+    PADDED_PROVIDER: { available: false, reason: "unknown_scope" },
   })
 })

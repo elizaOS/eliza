@@ -832,13 +832,23 @@ export async function executeGetLiveContext(
   const deniedResult = { available: false, reason: "denied_for_role_or_audience" }
   const checkOwnerExclusive = ownerDisclosureCheck(runtime, message, callerRoles, group)
 
-  const reserved = new Set(Array.from(codeProviders?.keys() ?? [], (name) => name.trim().toLowerCase()))
-  for (const rawScope of scopes) {
+  // Normalize every registered and requested name the same way: padding
+  // trimmed via scopeNameKey, case preserved, so a padded exact name
+  // resolves while a respelled or case-variant name still names nothing.
+  // The collected result stays keyed by that normalized requested name,
+  // as it already was (scopes were trimmed on entry above).
+  const grantedByName = new Map(Array.from(codeProviders ?? [], ([name, provider]) => [scopeNameKey(name) ?? name, provider]))
+  // Protective only: a lowercased reserved key marks a coding name so a
+  // respelled request is treated as coding and denied by admitsLiveScope
+  // unless the exact granted provider is current; it never grants access.
+  const reserved = new Set(Array.from(grantedByName.keys(), (name) => name.toLowerCase()))
+  for (const requestedScope of scopes) {
+    const rawScope = scopeNameKey(requestedScope) ?? requestedScope
     const key = rawScope.toLowerCase()
-    const granted = codeProviders?.get(rawScope)
+    const granted = grantedByName.get(rawScope)
     const matches = runtime.providers.filter((item) => scopeNameKey(item.name) === rawScope)
     const codingName = reserved.has(key) || matches.some((item) => resolveProviderContexts(item).includes("code"))
-    const current = granted !== undefined && granted.name === rawScope && matches.includes(granted)
+    const current = granted !== undefined && scopeNameKey(granted.name) === rawScope && matches.includes(granted)
     if (!admitsLiveScope(deferred, codingName, granted !== undefined, current)) {
       collected[rawScope] = deniedResult
       continue
