@@ -1,0 +1,67 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  assertModelOutputCompleteOrThrow,
+  isModelOutputLimitFinishReason,
+  modelOutputIncompleteEvidence,
+} from "../src/utils/model-errors.vibe"
+
+describe("model-errors finish reason spelling", () => {
+  it("recognizes camelCase and punctuation-padded output-limit finish reasons", () => {
+    for (const reason of [
+      "maxTokens",
+      "maxOutputTokens",
+      "maxCompletionTokens",
+      "stopLength",
+      "stoppedLimit",
+      "tokenLimit",
+      "outputLimit",
+      "length.",
+      "-max_tokens-",
+      "(length)",
+    ]) {
+      assert.isTrue(isModelOutputLimitFinishReason(reason), reason)
+    }
+  })
+
+  it("treats camelCase incomplete finish reasons as incomplete output", () => {
+    const evidence = modelOutputIncompleteEvidence({
+      code: "MODEL_OUTPUT_INCOMPLETE",
+      context: { finishReason: "contentFilter" },
+    })
+    assert.strictEqual(evidence?.finishReason, "contentFilter")
+
+    assert.throws(() =>
+      assertModelOutputCompleteOrThrow({
+        finishReason: "maxTokens",
+        provider: "test-provider",
+      })
+    )
+  })
+
+  it("keeps complete and near-miss finish reasons complete", () => {
+    for (const reason of [
+      "stop",
+      "end_turn",
+      "tool_calls",
+      "toolCalls",
+      "lengthy",
+      "max_tokens2",
+      "safety",
+      "",
+      "...",
+    ]) {
+      assert.isFalse(isModelOutputLimitFinishReason(reason), reason)
+      assert.doesNotThrow(() =>
+        assertModelOutputCompleteOrThrow({
+          finishReason: reason,
+          provider: "test-provider",
+        })
+      )
+    }
+
+    for (const reason of ["length", "MAX_TOKENS", "max-tokens", "max tokens"]) {
+      assert.isTrue(isModelOutputLimitFinishReason(reason), reason)
+    }
+  })
+})
