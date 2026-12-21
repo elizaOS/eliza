@@ -2052,13 +2052,31 @@ public enum OnDeviceIntelligence {
         let h = max(0, hours ?? 0)
         let m = max(0, minutes ?? 0)
         let s = max(0, seconds ?? 0)
-        if h == 0 && m > 0 && s == m * 60 {
-            return s
+        // Model-supplied components are unbounded Ints; saturate instead of
+        // trapping on overflow in the de-duplication checks or the total.
+        if h == 0 && m > 0 {
+            let (minuteSeconds, overflow) = m.multipliedReportingOverflow(by: 60)
+            if !overflow && s == minuteSeconds {
+                return s
+            }
         }
-        if h > 0 && m == 0 && s == h * 3600 {
-            return s
+        if h > 0 && m == 0 {
+            let (hourSeconds, overflow) = h.multipliedReportingOverflow(by: 3600)
+            if !overflow && s == hourSeconds {
+                return s
+            }
         }
-        return h * 3600 + m * 60 + s
+        let (hourSeconds, hourOverflow) = h.multipliedReportingOverflow(by: 3600)
+        let (minuteSeconds, minuteOverflow) = m.multipliedReportingOverflow(by: 60)
+        if hourOverflow || minuteOverflow {
+            return Int.max
+        }
+        let (partial, partialOverflow) = hourSeconds.addingReportingOverflow(minuteSeconds)
+        if partialOverflow {
+            return Int.max
+        }
+        let (total, totalOverflow) = partial.addingReportingOverflow(s)
+        return totalOverflow ? Int.max : total
     }
 
     private static func filterMap(_ map: [String: String], keys: [String]) -> [String: String] {

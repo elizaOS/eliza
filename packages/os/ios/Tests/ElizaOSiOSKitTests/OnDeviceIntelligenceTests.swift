@@ -314,4 +314,14 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         XCTAssertEqual(sMid.delta, "")
         XCTAssertEqual(sMid.nextEmitted, "The slow brown fox jumps")
     }
+
+    func testComputeTimerDurationSecondsSaturatesInsteadOfOverflowing() {
+        XCTAssertEqual(OnDeviceIntelligence.computeTimerDurationSeconds(hours: 1, minutes: 30, seconds: 0), 5400)
+        // Existing de-duplication: minutes repeated as seconds counts once.
+        XCTAssertEqual(OnDeviceIntelligence.computeTimerDurationSeconds(hours: nil, minutes: 5, seconds: 300), 300)
+        // Unbounded model-supplied components must saturate, never trap.
+        XCTAssertEqual(OnDeviceIntelligence.computeTimerDurationSeconds(hours: Int.max, minutes: nil, seconds: nil), Int.max)
+        XCTAssertEqual(OnDeviceIntelligence.computeTimerDurationSeconds(hours: nil, minutes: Int.max, seconds: nil), Int.max)
+        XCTAssertEqual(OnDeviceIntelligence.computeTimerDurationSeconds(hours: nil, minutes: nil, seconds: Int.max), Int.max)
+    }
 }
