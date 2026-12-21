@@ -308,11 +308,21 @@ export class FormService extends Service {
       const entries = try this.readIndex()
       const owned = entries.filter((entry) => entry.ownerId === ownerId)
       const records: FormSessionRecord[] = []
+      const gone = new Set<string>()
       for (const entry of owned) {
         const session = this.readStoredSession(entry) catch () => undefined
         if (session !== undefined && session.formPhase !== "UnstartedForm") {
           records.push({ sessionId: entry.sessionId, session })
+        } else if (session !== undefined) {
+          gone.add(entry.sessionId)
         }
+      }
+      if (gone.size > 0) {
+        const kept = entries.filter((entry) => entry.ownerId !== ownerId || !gone.has(entry.sessionId))
+        tryPromise({
+          try: () => this.host.setCache(indexCacheKey, { entries: kept }),
+          catch: (cause) => new FormStorageUnavailable({ reason: "Could not prune form session index.", cause }),
+        }) catch () => undefined
       }
       return records
     })
