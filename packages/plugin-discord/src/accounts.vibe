@@ -314,11 +314,12 @@ export function shouldEnable(
   env: Record<string, string | undefined>,
   config: Record<string, unknown>,
 ): boolean {
+  const connectors = asRecord(config.connectors)
+  const discordConnector = asRecord(connectors?.discord)
+  if (discordConnector?.enabled === false) return false
   if (normalizeDiscordToken(env.DISCORD_API_TOKEN)) return true
   if (typeof env.DISCORD_BOT_TOKENS === "string" && env.DISCORD_BOT_TOKENS.trim().length > 0) return true
   if (typeof env.DISCORD_LOCAL_CLIENT_ID === "string" && env.DISCORD_LOCAL_CLIENT_ID.trim().length > 0) return true
-  const connectors = asRecord(config.connectors)
-  const discordConnector = asRecord(connectors?.discord)
   if (discordConnector?.enabled === true) return true
   return normalizeDiscordToken(typeof discordConnector?.token === "string" ? discordConnector.token : undefined) !== undefined
 }
