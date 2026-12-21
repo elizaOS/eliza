@@ -9,9 +9,12 @@ describe("calendar zero-width ask identity", () => {
       content: { text: "delete this" },
     } as never, "UTC")
     try Effect.try(() => {
-      assert.strictEqual(ask.by, "owner-1")
-      assert.strictEqual(ask.id, "msg-1")
-      assert.strictEqual(ask.conversation, "room-1:owner-1")
+      assert.strictEqual(ask.by, "")
+      assert.strictEqual(ask.id, "")
+      assert.strictEqual(ask.conversation, ":")
+      const exact = calendarAsk({ id: "msg-1", entityId: "owner-1", roomId: "room-1", content: { text: "delete this" } } as never, "UTC")
+      assert.strictEqual(exact.by, "owner-1")
+      assert.strictEqual(exact.conversation, "room-1:owner-1")
       assert.strictEqual(ask.text, "delete this")
     })
   })
