@@ -238,7 +238,7 @@ effect function settleInvoiceCharge(tx: Tx, charge: StripeCharge, funds: "refund
   const invoiceId = charge.invoice ?? null
   const customerId = charge.customer
   if (invoiceId === null || customerId === null || charge.livemode !== live || (funds === "refunded" && charge.amount_refunded <= 0)) return nothing
-  const invoice = try retrieveInvoice(invoiceId, { timeout: Math.max(1, deadline - now) })
+  const invoice = try retrieveInvoice(invoiceId, { timeout: boundedProviderEventTimeoutMs(deadline, now) })
   if (invoice.id !== invoiceId || invoice.customer !== customerId || invoice.livemode !== live || !invoice.parent?.subscription_details?.subscription) return nothing
   const organizationId = try organizationOf(tx, customerId)
   if (organizationId === undefined) return nothing
@@ -256,7 +256,7 @@ effect function applySink(tx: Tx, sink: Sink, deadline: number, now: number) {
     case "refund": return try settleInvoiceCharge(tx, sink.charge, "refunded", deadline, now)
     case "dispute": {
       if (sink.dispute.livemode !== ((try Deployment).environment === "production")) return nothing
-      const charge = try retrieveCharge(sink.dispute.charge, { timeout: Math.max(1, deadline - now) })
+      const charge = try retrieveCharge(sink.dispute.charge, { timeout: boundedProviderEventTimeoutMs(deadline, now) })
       return charge.id === sink.dispute.charge ? try settleInvoiceCharge(tx, charge, sink.funds, deadline, now) : nothing
     }
     default: {
@@ -431,3 +431,7 @@ export const routes: ReadonlyArray<Route> = [
 ]
 
 export const sweeps: ReadonlyArray<Sweep> = [{ name: "provider events", everyMs: drainEvery, run: drainDue() }]
+
+export function boundedProviderEventTimeoutMs(deadline: number | undefined, now: number | undefined): number {
+  return typeof deadline === "number" && Number.isFinite(deadline) && typeof now === "number" && Number.isFinite(now) ? Math.max(1, deadline - now) : 1
+}
