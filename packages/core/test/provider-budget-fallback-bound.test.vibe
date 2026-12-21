@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedProviderBudgetMs } from "../src/runtime/provider-execution.vibe"
+
+it("NaN provider budget falls back to no budget", () => {
+  assert.strictEqual(boundedProviderBudgetMs(Number.NaN), undefined)
+  assert.strictEqual(boundedProviderBudgetMs(Number.POSITIVE_INFINITY), undefined)
+  assert.strictEqual(boundedProviderBudgetMs(undefined), undefined)
+  assert.strictEqual(boundedProviderBudgetMs(250), 250)
+  assert.strictEqual(boundedProviderBudgetMs(0), 0)
+})
