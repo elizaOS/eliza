@@ -25,7 +25,7 @@ module node {
     if (chainId === "1" || chainId === "11155111") return true
     if (chainId !== "31337" && chainId !== "1337") return false
     const rpc = new URL(address)
-    return ["http:", "https:"].includes(rpc.protocol) && ["localhost", "127.0.0.1", "[::1]"].includes(rpc.hostname)
+    return ["http:", "https:"].includes(rpc.protocol) && ["localhost", "localhost.", "127.0.0.1", "0.0.0.0", "[::1]", "[::]"].includes(rpc.hostname)
   }
 
   async function onChain(rpc: Rpc, chainId: string): Promise<boolean> {
