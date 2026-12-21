@@ -127,7 +127,8 @@ export function createNotesClient(api: NotesTransport) {
     async readState(signal?: AbortSignal): Promise<NotesSnapshot> {
       return snapshot(await run(snapshotOf(await data("/api/notes/state", undefined, signal))))
     },
-    async interact(capability: string, params?: Record<string, unknown>, signal?: AbortSignal): Promise<NotesInteractResult> {
+    async interact(capability: string, requested?: Record<string, unknown>, signal?: AbortSignal): Promise<NotesInteractResult> {
+      const params = requested === undefined ? undefined : structuredClone(requested)
       signal?.throwIfAborted()
       if (!NOTES_CAPABILITY_IDS.has(capability)) throw new NotesClientRefused({ message: `Notes does not support capability "${capability}".` })
       const value = await request("/api/notes/interact", { capability, ...(params === undefined ? {} : { params }) }, signal, { skipResume: true })
