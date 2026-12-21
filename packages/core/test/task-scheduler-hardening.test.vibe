@@ -1,0 +1,153 @@
+import { assert, it } from "@effect/vitest"
+import { vi } from "vitest"
+import {
+  getTaskSchedulerAdapter,
+  handoffTaskSchedulerAdapter,
+  markTaskSchedulerDirty,
+  registerScheduledProcessTaskOrThrow,
+  registerTaskSchedulerRuntime,
+  startTaskScheduler,
+  stopTaskScheduler,
+  unregisterTaskSchedulerRuntime,
+} from "../src/services/task-scheduler.vibe"
+import type { IDatabaseAdapter } from "../src/types/database.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { Task } from "../src/types/task.vibe"
+
+it.effect("rejects blank, padded, or control-char process task names and non-function runners", () =>
+  effect {
+    try Effect.promise(() => stopTaskScheduler())
+    const e1 = try Effect.exit(Effect.try(() => registerScheduledProcessTaskOrThrow("", async () => {})))
+    const e2 = try Effect.exit(Effect.try(() => registerScheduledProcessTaskOrThrow("   \t", async () => {})))
+    const e3 = try Effect.exit(Effect.try(() => registerScheduledProcessTaskOrThrow(" job ", async () => {})))
+    const e4 = try Effect.exit(Effect.try(() => registerScheduledProcessTaskOrThrow("job\nname", async () => {})))
+    const e5 = try Effect.exit(
+      Effect.try(() =>
+        registerScheduledProcessTaskOrThrow("valid-job", null as unknown as (s: AbortSignal) => Promise<void>),
+      ),
+    )
+    try Effect.promise(() => stopTaskScheduler())
+    assert.strictEqual(Exit.isFailure(e1), true)
+    assert.strictEqual(Exit.isFailure(e2), true)
+    assert.strictEqual(Exit.isFailure(e3), true)
+    assert.strictEqual(Exit.isFailure(e4), true)
+    assert.strictEqual(Exit.isFailure(e5), true)
+  },
+)
+
+it.effect("ignores invalid database adapters in startTaskScheduler and rejects invalid handoffTaskSchedulerAdapter", () =>
+  effect {
+    try Effect.promise(() => stopTaskScheduler())
+    const validAdapter = {
+      getTasks: async () => [] as Task[],
+    } as unknown as IDatabaseAdapter
+
+    startTaskScheduler(null as unknown as IDatabaseAdapter)
+    startTaskScheduler({} as unknown as IDatabaseAdapter)
+    assert.strictEqual(getTaskSchedulerAdapter(), null)
+
+    startTaskScheduler(validAdapter)
+    assert.strictEqual(getTaskSchedulerAdapter(), validAdapter)
+    const handoffExit = try Effect.exit(
+      Effect.tryPromise(() => handoffTaskSchedulerAdapter(validAdapter, {} as unknown as IDatabaseAdapter)),
+    )
+    assert.strictEqual(Exit.isFailure(handoffExit), true)
+    assert.strictEqual(getTaskSchedulerAdapter(), validAdapter)
+    try Effect.promise(() => stopTaskScheduler())
+  },
+)
+
+it.effect("ignores invalid runtime/service registrations and unregistered dirty marks during ticks", () =>
+  effect {
+    try Effect.promise(() => stopTaskScheduler())
+    const queriedAgentSets: UUID[][] = []
+    const validId = "00000000-0000-4000-8000-000000000001" as UUID
+    const validRuntime = {
+      agentId: validId,
+      reportError: () => {},
+    } as unknown as IAgentRuntime
+    const validService = { runTick: async () => {} }
+    const adapter = {
+      getTasks: async (params: { agentIds?: UUID[] }) => {
+        queriedAgentSets.push(params.agentIds ?? [])
+        return [] as Task[]
+      },
+    } as unknown as IDatabaseAdapter
+
+    try Effect.try(() => vi.useFakeTimers())
+    try ensuring(
+      effect {
+        registerTaskSchedulerRuntime(
+          { agentId: "" as UUID, reportError: () => {} } as unknown as IAgentRuntime,
+          validService,
+        )
+        registerTaskSchedulerRuntime(
+          { agentId: " padded " as UUID, reportError: () => {} } as unknown as IAgentRuntime,
+          validService,
+        )
+        registerTaskSchedulerRuntime(validRuntime, {} as unknown as { runTick(tasks: Task[]): Promise<void> })
+        markTaskSchedulerDirty("" as UUID)
+        markTaskSchedulerDirty("00000000-0000-4000-8000-000000000099" as UUID)
+
+        registerTaskSchedulerRuntime(validRuntime, validService)
+        startTaskScheduler(adapter)
+        try Effect.promise(() => vi.advanceTimersByTimeAsync(1100))
+        assert.strictEqual(queriedAgentSets.length, 1)
+        assert.deepStrictEqual(queriedAgentSets[0], [validId])
+        try Effect.promise(() => unregisterTaskSchedulerRuntime(validId, validService))
+      },
+      Effect.promise(async () => {
+        vi.useRealTimers()
+        await stopTaskScheduler()
+      }),
+    )
+  },
+)
+
+it.effect("handles malformed non-array or null task entries from adapter without crashing dispatch for valid agents", () =>
+  effect {
+    try Effect.promise(() => stopTaskScheduler())
+    const agentId = "00000000-0000-4000-8000-000000000002" as UUID
+    let errorCount = 0
+    const dispatched: Task[][] = []
+    const runtime = {
+      agentId,
+      reportError: () => {
+        errorCount += 1
+      },
+    } as unknown as IAgentRuntime
+    const validTask = { id: "t-valid", name: "t", agentId } as unknown as Task
+    let calls = 0
+    const adapter = {
+      getTasks: async () => {
+        calls += 1
+        if (calls === 1) return null as unknown as Task[]
+        return [null as unknown as Task, validTask]
+      },
+    } as unknown as IDatabaseAdapter
+
+    try Effect.try(() => vi.useFakeTimers())
+    try ensuring(
+      effect {
+        registerTaskSchedulerRuntime(runtime, {
+          runTick: async (tasks: Task[]) => {
+            dispatched.push(tasks)
+          },
+        })
+        startTaskScheduler(adapter)
+        try Effect.promise(() => vi.advanceTimersByTimeAsync(1100))
+        assert.strictEqual(errorCount > 0, true)
+        assert.strictEqual(dispatched.length, 0)
+
+        try Effect.promise(() => vi.advanceTimersByTimeAsync(1100))
+        assert.strictEqual(dispatched.length, 1)
+        assert.deepStrictEqual(dispatched[0], [validTask])
+      },
+      Effect.promise(async () => {
+        vi.useRealTimers()
+        await stopTaskScheduler()
+      }),
+    )
+  },
+)
