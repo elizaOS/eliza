@@ -1,0 +1,32 @@
+// spec/anthropic/index.md, "Story: Ask an Anthropic model for a complete response"
+import { assert, describe, it } from "@effect/vitest"
+import { imageSourceForWire } from "../src/wire.vibe"
+
+describe("Anthropic image sources with surrounding padding", () => {
+  it("reads a padded https URL as a URL source, not base64 data", () => {
+    assert.deepStrictEqual(imageSourceForWire("  https://example.com/cat.png\n"), {
+      type: "url",
+      url: "https://example.com/cat.png",
+    })
+  })
+
+  it("reads a padded data URI under its declared media type", () => {
+    assert.deepStrictEqual(imageSourceForWire("\tdata:image/jpeg;base64,/9j/2Q==  "), {
+      type: "base64",
+      media_type: "image/jpeg",
+      data: "/9j/2Q==",
+    })
+  })
+
+  it("keeps unpadded base64 and URL sources unchanged", () => {
+    assert.deepStrictEqual(imageSourceForWire("iVBORw0KGgo=", "image/png"), {
+      type: "base64",
+      media_type: "image/png",
+      data: "iVBORw0KGgo=",
+    })
+    assert.deepStrictEqual(imageSourceForWire("https://example.com/cat.png"), {
+      type: "url",
+      url: "https://example.com/cat.png",
+    })
+  })
+})
