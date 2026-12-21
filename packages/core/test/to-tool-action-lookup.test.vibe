@@ -1,0 +1,106 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, describe, it } from "@effect/vitest"
+import { buildPlannerToolsFromTieredActionsOrThrow } from "../src/actions/to-tool.vibe"
+
+describe("buildPlannerToolsFromTieredActions ActionLookup loose-key resolution", () => {
+  it("resolves loose sub-action references when multiple aliases in actionLookup point to the same action", () => {
+    const childAction = {
+      name: "SEND_EMAIL",
+      description: "Send an email message",
+      parameters: [],
+    }
+    const parentAction = {
+      name: "COMMUNICATE",
+      description: "Communicate with a contact",
+      parameters: [],
+      subActions: ["send-email"],
+    }
+    const unresolved: Array<{ parentName: string; subActionName: string }> = []
+
+    const tools = buildPlannerToolsFromTieredActionsOrThrow(
+      [parentAction, childAction],
+      {
+        actionLookup: {
+          send_email: childAction,
+        },
+        onUnresolvedSubAction: (info) => {
+          unresolved.push(info)
+        },
+      },
+    )
+
+    assert.deepStrictEqual(unresolved, [])
+    assert.deepStrictEqual(
+      tools.map((t) => t.name),
+      ["COMMUNICATE", "SEND_EMAIL"],
+    )
+  })
+
+  it("resolves loose sub-action references when actionLookup holds two spelling aliases for the same action name", () => {
+    const childAction = {
+      name: "FETCH_WEATHER",
+      description: "Fetch weather forecast",
+      parameters: [],
+    }
+    const parentAction = {
+      name: "PLAN_TRIP",
+      description: "Plan a trip",
+      parameters: [],
+      subActions: ["FetchWeather"],
+    }
+    const unresolved: Array<{ parentName: string; subActionName: string }> = []
+
+    const tools = buildPlannerToolsFromTieredActionsOrThrow([parentAction], {
+      actionLookup: {
+        fetch_weather: childAction,
+        FETCH_WEATHER: { ...childAction },
+      },
+      onUnresolvedSubAction: (info) => {
+        unresolved.push(info)
+      },
+    })
+
+    assert.deepStrictEqual(unresolved, [])
+    assert.deepStrictEqual(
+      tools.map((t) => t.name),
+      ["PLAN_TRIP", "FETCH_WEATHER"],
+    )
+  })
+
+  it("still treats colliding loose keys for two distinct actions as ambiguous", () => {
+    const actionOne = {
+      name: "SEND_EMAIL",
+      description: "Send email v1",
+      parameters: [],
+    }
+    const actionTwo = {
+      name: "SENDEMAIL",
+      description: "Send email v2",
+      parameters: [],
+    }
+    const parentAction = {
+      name: "COMMUNICATE",
+      description: "Communicate",
+      parameters: [],
+      subActions: ["send-email"],
+    }
+    const unresolved: Array<{ parentName: string; subActionName: string }> = []
+
+    const tools = buildPlannerToolsFromTieredActionsOrThrow([parentAction], {
+      actionLookup: {
+        SEND_EMAIL: actionOne,
+        SENDEMAIL: actionTwo,
+      },
+      onUnresolvedSubAction: (info) => {
+        unresolved.push(info)
+      },
+    })
+
+    assert.strictEqual(unresolved.length, 1)
+    assert.strictEqual(unresolved[0]?.subActionName, "send-email")
+    assert.deepStrictEqual(
+      tools.map((t) => t.name),
+      ["COMMUNICATE"],
+    )
+  })
+})
