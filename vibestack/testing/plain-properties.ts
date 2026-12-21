@@ -42,7 +42,7 @@ export interface StorePropertyOptions {
   readonly maxTraceLength?: number;
 }
 
-class SeededRng {
+export class SeededRng {
   private state: number;
 
   constructor(seed: number) {
@@ -113,7 +113,7 @@ function isStandardValid(schema: StandardSchemaLike, input: unknown): { ok: true
   return { ok: true, value: res.value };
 }
 
-function generateMalformedPayloads(rng: SeededRng, template: unknown, count: number): unknown[] {
+export function generateMalformedPayloads(rng: SeededRng, template: unknown, count: number): unknown[] {
   const base: unknown[] = [
     undefined,
     null,
@@ -135,7 +135,8 @@ function generateMalformedPayloads(rng: SeededRng, template: unknown, count: num
   const wrongValues: unknown[] = [null, undefined, true, "bad", -1, 3.14159, {}, [null, "bad"]];
   const wired = wireValue(template);
 
-  for (let i = 0; i < count; i += 1) {
+  const total = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+  for (let i = 0; i < total; i += 1) {
     if (wired && typeof wired === "object" && !Array.isArray(wired)) {
       const obj = wired as Record<string, unknown>;
       const keys = Object.keys(obj);
