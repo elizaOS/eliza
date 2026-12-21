@@ -1227,11 +1227,12 @@ function emitRecordCodec(ctx: PyModuleContext, fnSuffix: string, clsName: string
   ctx.usedRuntime.add("_as_dict");
   const fs = ctx.types.fields(rec);
   const expectedKeys = fs.map((f) => pyStr(f.fieldName)).join(", ");
+  const expectedSet = fs.length ? `{${expectedKeys}}` : "set()";
   const lines: string[] = [
     `def _decode_${fnSuffix}(raw: object, *, exact: bool = True) -> ${clsName}:`,
     `    raw_dict = _as_dict(raw, ${pyStr(clsName)})`,
     "    if exact:",
-    `        if set(raw_dict.keys()) != {${expectedKeys}}:` ,
+    `        if set(raw_dict.keys()) != ${expectedSet}:` ,
     `            raise ValueError(${pyStr(`unexpected or missing fields for ${clsName}`)})`,
   ];
   const args: string[] = [];
