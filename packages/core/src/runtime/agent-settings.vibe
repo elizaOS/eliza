@@ -15,6 +15,7 @@ import { readSecretSetting, SecretSettingRefused, sealedBy, settingNames, type S
 import { decryptStringValue, envelopeKind, getSalt, type UnsafeProductionSalt } from "../settings.vibe"
 import type { Agent, Character } from "../types/agent.vibe"
 import type { LLMModeType } from "../types/model.vibe"
+import { llmModeWord } from "../types/model-words.vibe"
 import type { Service } from "../types/service.vibe"
 import type { RuntimeSettings } from "../types/settings.vibe"
 import { parseBooleanValue } from "../utils/boolean.vibe"
@@ -240,11 +241,7 @@ export effect function getLLMMode(): LLMModeType!SettingsFailure!RuntimeKernel {
   const { llmMode } = try payload()
   if (llmMode !== undefined) return llmMode
   const setting = try instanceSetting("LLM_MODE")
-  if (typeof setting === "string") {
-    const upper = setting.toUpperCase()
-    if (upper === "SMALL" || upper === "LARGE" || upper === "DEFAULT") return upper
-  }
-  return "DEFAULT"
+  return llmModeWord(setting) ?? "DEFAULT"
 }
 
 export effect function isCheckShouldRespondEnabled(): boolean!SettingsFailure!RuntimeKernel {
