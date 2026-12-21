@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { cacheDirectivesOf } from "../src/client/maps.vibe"
+
+it("a cache lifetime is read only from the whole value its directive states", () => {
+  assert.deepStrictEqual(cacheDirectivesOf("max-age=60=0"), { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false })
+  assert.deepStrictEqual(cacheDirectivesOf("stale-while-revalidate=30=5"), { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false })
+  assert.deepStrictEqual(cacheDirectivesOf("max-age=60, stale-while-revalidate=30, must-revalidate"), { maxAge: 60, staleWhileRevalidate: 30, mustRevalidate: true })
+  assert.deepStrictEqual(cacheDirectivesOf("no-store, max-age=60"), { maxAge: 0, staleWhileRevalidate: 0, mustRevalidate: false })
+})
