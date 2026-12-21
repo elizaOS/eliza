@@ -5,38 +5,18 @@ import { readKnowledgeFlag, readKnowledgeWord } from "../src/knowledge-words.vib
 
 it.effect('One reader for the scope and indexedOnly words knowledge is driven by (spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document\'s removal state")', effect () => {
   for (const [written, word] of [
-    ["OWNER", "OwnerDocument"],
-    ["OWNER-DOCUMENT", "OwnerDocument"],
-    ["OWNER_SCOPE", "OwnerDocument"],
-    ["OwnerScope", "OwnerDocument"],
-    ["ownerDocument", "OwnerDocument"],
-    ["ownerscope", "OwnerDocument"],
-    ["SHARED", "SharedDocument"],
-    ["SHARED-DOCUMENT", "SharedDocument"],
+    ["OwnerDocument", "OwnerDocument"],
+    ["SharedDocument", "SharedDocument"],
+    ["PublicDocument", "PublicDocument"],
+    ["owner_scope", "OwnerDocument"],
     ["shared_scope", "SharedDocument"],
-    ["SharedScope", "SharedDocument"],
-    ["sharedDocument", "SharedDocument"],
-    ["PUBLIC", "PublicDocument"],
-    ["PUBLIC_DOCUMENT", "PublicDocument"],
-    ["public-scope", "PublicDocument"],
-    ["Public Scope", "PublicDocument"],
-    ["publicscope", "PublicDocument"],
-    ["TRUE", "true"],
-    ["Yes", "true"],
-    ["on", "true"],
-    ["1", "true"],
-    ["FALSE", "false"],
-    ["No", "false"],
-    ["off", "false"],
-    ["0", "false"],
+    ["public_scope", "PublicDocument"],
+    ["true", "true"],
+    ["false", "false"],
   ] as const) assert.strictEqual(readKnowledgeWord(written), word)
-  for (const word of ["OwnerDocument", "SharedDocument", "PublicDocument", "true", "false"]) assert.strictEqual(readKnowledgeWord(word), word)
-  assert.strictEqual(readKnowledgeWord("  OwnerDocument  "), "OwnerDocument")
-  assert.strictEqual(readKnowledgeWord("  everyone  "), "everyone")
-  assert.strictEqual(readKnowledgeWord(""), "")
-  assert.strictEqual(readKnowledgeFlag("TRUE"), true)
-  assert.strictEqual(readKnowledgeFlag(" true "), true)
-  assert.strictEqual(readKnowledgeFlag("maybe"), false)
+  for (const word of ["owner", "shared", "public", "OWNER", "SHARED", "PUBLIC", "OWNER_SCOPE", "OwnerScope", "SharedScope", "PublicScope", "ownerDocument", "ownerscope", "public-scope", "Public Scope", "PUBLIC_DOCUMENT", "  OwnerDocument  ", "  owner_scope  ", "everyone", ""]) assert.strictEqual(readKnowledgeWord(word), word)
+  assert.strictEqual(readKnowledgeFlag("true"), true)
+  for (const word of ["yes", "on", "1", "TRUE", "True", " true ", "false", "no", "off", "0", "maybe"]) assert.strictEqual(readKnowledgeFlag(word), false)
   assert.strictEqual(readKnowledgeFlag(undefined), false)
 
   const seen: { scope?: string; indexedOnly?: boolean } = {}
@@ -66,7 +46,8 @@ it.effect('One reader for the scope and indexedOnly words knowledge is driven by
   assert.notStrictEqual(ingestRoute, undefined)
   assert.notStrictEqual(shareRoute, undefined)
 
-  const listed = try promise(() => listRoute!.handler({ principalId: "owner-1", parameters: new Map(), query: new Map([["indexedOnly", "TRUE"]]), body: undefined }))
+  const listed = try promise(() => listRoute!.handler({ principalId: "owner-1", parameters: new Map(), query: new Map([["indexedOnly", "true"]]), body: undefined }))
+  const listedIndexedOnly = seen.indexedOnly
   const ingested = try promise(() => ingestRoute!.handler({
     principalId: "owner-1",
     parameters: new Map(),
@@ -78,7 +59,7 @@ it.effect('One reader for the scope and indexedOnly words knowledge is driven by
     principalId: "owner-1",
     parameters: new Map([["docId", "doc-1"]]),
     query: new Map(),
-    body: { scope: "public-scope", audience: [] },
+    body: { scope: "public_scope", audience: [] },
   }))
   const sharedScope = seen.scope
   const refused = try promise(() => ingestRoute!.handler({
@@ -87,13 +68,31 @@ it.effect('One reader for the scope and indexedOnly words knowledge is driven by
     query: new Map(),
     body: { docId: "doc-2", title: "Guide", content: "Indexed words.", scope: "everyone" },
   }))
+  const listedYes = try promise(() => listRoute!.handler({ principalId: "owner-1", parameters: new Map(), query: new Map([["indexedOnly", "yes"]]), body: undefined }))
+  const listedYesIndexedOnly = seen.indexedOnly
+  const refusedPublic = try promise(() => ingestRoute!.handler({
+    principalId: "owner-1",
+    parameters: new Map(),
+    query: new Map(),
+    body: { docId: "doc-3", title: "Guide", content: "Indexed words.", scope: "public" },
+  }))
+  const refusedShared = try promise(() => shareRoute!.handler({
+    principalId: "owner-1",
+    parameters: new Map([["docId", "doc-1"]]),
+    query: new Map(),
+    body: { scope: "shared", audience: [] },
+  }))
   try Effect.try(() => {
     assert.strictEqual(listed.status, 200)
-    assert.strictEqual(seen.indexedOnly, true)
+    assert.strictEqual(listedIndexedOnly, true)
+    assert.strictEqual(listedYes.status, 200)
+    assert.strictEqual(listedYesIndexedOnly, false)
     assert.strictEqual(ingested.status, 201)
     assert.strictEqual(ingestedScope, "OwnerDocument")
     assert.strictEqual(shared.status, 200)
     assert.strictEqual(sharedScope, "PublicDocument")
     assert.strictEqual(refused.status, 400)
+    assert.strictEqual(refusedPublic.status, 400)
+    assert.strictEqual(refusedShared.status, 400)
   })
 })

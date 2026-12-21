@@ -1,41 +1,18 @@
 // spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"; spec/knowledge/index.md, "Ownership is required for changes to a document or its audience"
 
 const knowledgeWords: ReadonlyMap<string, string> = new Map([
-  ["0", "false"],
-  ["1", "true"],
+  ["OwnerDocument", "OwnerDocument"],
+  ["PublicDocument", "PublicDocument"],
+  ["SharedDocument", "SharedDocument"],
   ["false", "false"],
-  ["no", "false"],
-  ["off", "false"],
-  ["on", "true"],
-  ["owner", "OwnerDocument"],
-  ["owner_document", "OwnerDocument"],
   ["owner_scope", "OwnerDocument"],
-  ["ownerdocument", "OwnerDocument"],
-  ["ownerscope", "OwnerDocument"],
-  ["public", "PublicDocument"],
-  ["public_document", "PublicDocument"],
   ["public_scope", "PublicDocument"],
-  ["publicdocument", "PublicDocument"],
-  ["publicscope", "PublicDocument"],
-  ["shared", "SharedDocument"],
-  ["shared_document", "SharedDocument"],
   ["shared_scope", "SharedDocument"],
-  ["shareddocument", "SharedDocument"],
-  ["sharedscope", "SharedDocument"],
   ["true", "true"],
-  ["yes", "true"],
 ])
 
 export function readKnowledgeWord(value: string): string {
-  const trimmed = value.normalize("NFKC").replace(/\p{Cf}/gu, "").trim()
-  const folded = trimmed
-    .replace(/([a-z0-9])([A-Z])/gu, "$1_$2")
-    .replace(/([A-Z]+)([A-Z][a-z])/gu, "$1_$2")
-    .toLowerCase()
-    .replace(/[\s\-./,+]+/gu, "_")
-    .replace(/_+/gu, "_")
-    .replace(/^_+|_+$/gu, "")
-  return knowledgeWords.get(folded) ?? trimmed
+  return knowledgeWords.get(value) ?? value
 }
 
 export function readKnowledgeFlag(value: string | undefined): boolean {

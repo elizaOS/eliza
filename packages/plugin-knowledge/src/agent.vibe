@@ -17,11 +17,17 @@ import {
   type MaybeAudience,
   type MaybeScopeInput,
 } from "../gen/knowledge.effect.vibe"
-import { readKnowledgeWord } from "./knowledge-words.vibe"
 import { knowledgeServiceKey } from "./service.vibe"
 
 function scopeFromInput(input: KnowledgeScopeInput): DocumentScope {
-  return readKnowledgeWord(input) as DocumentScope
+  switch (input) {
+    case "OwnerScope":
+      return "OwnerDocument"
+    case "SharedScope":
+      return "SharedDocument"
+    case "PublicScope":
+      return "PublicDocument"
+  }
 }
 
 function maybeText(value: MaybeText): string | undefined {
@@ -207,3 +213,4 @@ export const knowledgeContextProvider: Provider = defineProvider(knowledgeContex
     }
   },
 })
+
