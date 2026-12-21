@@ -968,6 +968,11 @@ function stripYamlComment(line: string): string {
   return line.slice(0, cut);
 }
 
+const YAML_ESCAPES: Record<string, string> = {
+  "0": "\0", a: "\x07", b: "\b", t: "\t", "\t": "\t", n: "\n", v: "\x0b", f: "\f", r: "\r",
+  e: "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", N: "\u0085", _: "\u00a0", L: "\u2028", P: "\u2029",
+};
+
 function unquoteYamlScalar(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length >= 2) {
@@ -975,7 +980,12 @@ function unquoteYamlScalar(raw: string): string {
       return trimmed.slice(1, -1).replace(/''/g, "'");
     }
     if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-      return trimmed.slice(1, -1);
+      return trimmed.slice(1, -1).replace(/\\(x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|.)/g, (whole, esc: string) => {
+        if (esc.startsWith("x") || esc.startsWith("u") || esc.startsWith("U")) {
+          return String.fromCodePoint(Number.parseInt(esc.slice(1), 16));
+        }
+        return YAML_ESCAPES[esc] ?? whole;
+      });
     }
   }
   return trimmed;
@@ -1144,6 +1154,59 @@ export function workspaceMemberDirs(root: string): string[] {
   return [...new Set(found)].sort((a, b) => a.localeCompare(b));
 }
 
+function tomlArrayStrings(buf: string): string[] | undefined {
+  const out: string[] = [];
+  let i = buf.indexOf("[");
+  if (i < 0) return undefined;
+  i += 1;
+  while (i < buf.length) {
+    const ch = buf[i]!;
+    if (ch === "]") return out;
+    if (ch === "#") {
+      const eol = buf.indexOf("\n", i);
+      if (eol < 0) return undefined;
+      i = eol + 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      let value = "";
+      i += 1;
+      let closed = false;
+      while (i < buf.length) {
+        const c = buf[i]!;
+        if (c === ch) {
+          closed = true;
+          i += 1;
+          break;
+        }
+        if (ch === '"' && c === "\\" && i + 1 < buf.length) {
+          const esc = buf[i + 1]!;
+          const simple: Record<string, string> = { b: "\b", t: "\t", n: "\n", f: "\f", r: "\r", '"': '"', "\\": "\\" };
+          if (esc === "u" || esc === "U") {
+            const width = esc === "u" ? 4 : 8;
+            const hex = buf.slice(i + 2, i + 2 + width);
+            if (new RegExp(`^[0-9a-fA-F]{${width}}$`).test(hex)) {
+              value += String.fromCodePoint(Number.parseInt(hex, 16));
+              i += 2 + width;
+              continue;
+            }
+          }
+          value += simple[esc] ?? esc;
+          i += 2;
+          continue;
+        }
+        value += c;
+        i += 1;
+      }
+      if (!closed) return undefined;
+      if (value) out.push(value);
+      continue;
+    }
+    i += 1;
+  }
+  return undefined;
+}
+
 function parseTomlSectionStringArray(text: string, sectionRe: RegExp, key: string): string[] {
   const lines = text.split(/\r?\n/);
   let inSection = false;
@@ -1151,30 +1214,22 @@ function parseTomlSectionStringArray(text: string, sectionRe: RegExp, key: strin
   let buf = "";
   const keyRe = new RegExp(`^\\s*${key}\\s*=\\s*(.*)$`);
   for (const rawLine of lines) {
-    const line = rawLine.replace(/#.*$/, "");
-    const trimmed = line.trim();
-    if (!collecting && /^\[[^\]]+\]$/.test(trimmed)) {
-      inSection = sectionRe.test(trimmed);
-      continue;
-    }
-    if (!inSection) continue;
     if (!collecting) {
-      const m = keyRe.exec(line);
+      const header = /^\s*\[([^\]]+)\]\s*(?:#.*)?$/.exec(rawLine);
+      if (header) {
+        inSection = sectionRe.test(`[${header[1]!.trim()}]`);
+        continue;
+      }
+      if (!inSection) continue;
+      const m = keyRe.exec(rawLine);
       if (!m) continue;
-      buf = m[1];
+      buf = m[1]!;
       collecting = true;
     } else {
-      buf += ` ${line}`;
+      buf += `\n${rawLine}`;
     }
-    if (collecting && buf.includes("]")) {
-      const closeIdx = buf.indexOf("]");
-      const slice = buf.slice(0, closeIdx + 1);
-      const out: string[] = [];
-      for (const match of slice.matchAll(/["']([^"']+)["']/g)) {
-        if (match[1]) out.push(match[1]);
-      }
-      return out;
-    }
+    const parsed = tomlArrayStrings(buf);
+    if (parsed !== undefined) return parsed;
   }
   return [];
 }
