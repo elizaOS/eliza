@@ -135,7 +135,7 @@ async function boat(args: readonly string[], options: { quiet?: boolean } = {}):
 }
 
 /** What boat or ssh says when this machine has no network, or not yet: after a wake from sleep, Wi-Fi takes a while. */
-const UNREACHABLE = /could not reach the Boat API|Could not resolve hostname|Network is unreachable|No route to host|Connection timed out|Operation timed out/i;
+const UNREACHABLE = /could not reach the Boat API|Could not resolve hostname|Network is unreachable|No route to host|Connection timed out|Operation timed out|ENOTFOUND|Temporary failure in name resolution|Connection refused|connection reset|ETIMEDOUT|i\/o timeout/i;
 /** How long a box is asked for while the network is away, and how long between tries at most. */
 const UNREACHABLE_MS = 60_000;
 const UNREACHABLE_POLL_MS = 8000;
