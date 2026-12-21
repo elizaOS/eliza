@@ -1,0 +1,22 @@
+// spec/assistant/routines.md, "Story: Keep my habits from the conversation"
+import { assert, it } from "@effect/vitest"
+import { followOwnerClock } from "../src/checkin.vibe"
+import { createRoutine, routineKind } from "../src/routines.vibe"
+import { stateOwnerZone } from "../src/timezone.vibe"
+import { ports, portsLayer, rowsOf } from "./support/ports.vibe"
+
+it.effect("Following the owner clock leaves a dismissed routine task where it was", effect () => {
+  const seen = ports()
+  provide portsLayer(seen) {
+    try createRoutine({ idempotencyKey: "template:stretch", title: "Stretch", windows: ["afternoon"] })
+    const [row] = rowsOf(seen, routineKind)
+    assert.ok(row)
+    seen.tasks.set(row.taskId, { ...row, status: "Dismissed" })
+    try stateOwnerZone("pacific time")
+    try followOwnerClock("r2")
+    const after = seen.tasks.get(row.taskId)
+    assert.strictEqual(after?.status, "Dismissed")
+    assert.strictEqual(after?.revision, row.revision)
+    assert.deepStrictEqual(after?.trigger, row.trigger)
+  }
+})
