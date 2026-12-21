@@ -11,4 +11,18 @@ it("a title with an empty description label does not yield an empty description"
     parseImageDescriptionResponse("Title: Harbor\nDescription: Boats."),
     { title: "Harbor", description: "Boats." },
   )
+  // An empty title with an empty description label must not yield an
+  // empty description either.
+  assert.deepStrictEqual(
+    parseImageDescriptionResponse("Title:\nDescription:"),
+    { title: "Image Analysis", description: "No description available." },
+  )
+  assert.deepStrictEqual(
+    parseImageDescriptionResponse("Title:"),
+    { title: "Image Analysis", description: "No description available." },
+  )
+  assert.deepStrictEqual(
+    parseImageDescriptionResponse("   "),
+    { title: "Image Analysis", description: "No description available." },
+  )
 })
