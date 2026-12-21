@@ -357,4 +357,43 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badRes.status, 403)
       })
   }))
+
+  it.live('runs OAuth and an authorized read as called, however the options and principal are edited in flight (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation"; spec/googleWorkspace/index.md, "A user-account request must match the owner, the explicit account, the current credential generation and all required scopes")', () => withLoopbackWorkspace(({ server, svc }) => effect {
+      const beginOptions = { redirectUri: "http://127.0.0.1/callback", scopes: ["GmailRead"] as const }
+      const beginPromise = svc.beginConnect(OWNER_ID, "work", beginOptions)
+      beginOptions.redirectUri = "http://127.0.0.1/evil"
+      beginOptions.scopes = ["DriveWrite"] as const
+      const started = try tryPromise(() => beginPromise)
+      const completeOptions = { state: started.state, code: "auth-code-123", redirectUri: "http://127.0.0.1/callback" }
+      const completePromise = svc.completeConnect(OWNER_ID, "work", completeOptions)
+      completeOptions.state = "wrong-state"
+      const connected = try tryPromise(() => completePromise)
+      const principal = { ownerId: OWNER_ID, accountId: "work", seenEpoch: connected.credentialEpoch }
+      const read = Effect.provide(
+        gmailReadMessage(principal, "msg-101", loopbackEndpoints(server.origin)),
+        Layer.merge(
+          FetchHttpClient.layer,
+          Layer.succeed(WorkspaceCredentials, {
+            account: (ownerId, accountId) => {
+              principal.seenEpoch = 0
+              return succeed(svc.resolveAuthorizedToken(ownerId, accountId, connected.credentialEpoch, ["GmailRead"]))
+            },
+          }),
+        ),
+      ) catch (err) => err._tag
+      const revokeOptions = { notifyProvider: false }
+      const revokePromise = svc.revokeConnection(OWNER_ID, "work", revokeOptions)
+      revokeOptions.notifyProvider = true
+      const revoked = try tryPromise(() => revokePromise)
+      try Effect.try(() => {
+        assert.include(started.authorizeUrl, "redirect_uri=http%3A%2F%2F127.0.0.1%2Fcallback")
+        assert.include(started.authorizeUrl, "gmail.readonly")
+        assert.notInclude(started.authorizeUrl, "evil")
+        assert.notInclude(started.authorizeUrl, "drive.file")
+        assert.strictEqual(connected.phase, "Connected")
+        assert.deepStrictEqual(read, { id: "msg-101", snippet: "Hello from Gmail" })
+        assert.strictEqual(revoked.phase, "Revoked")
+        assert.strictEqual(server.state.revokedTokens.length, 0)
+      })
+  }))
 })
