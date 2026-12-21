@@ -1,0 +1,47 @@
+// spec/openai/index.md, "Confidential and capability requirements are routing constraints"; spec/openai/index.md, "An API key leaves only in the Authorization header of the endpoint it was configured for"
+import { assert, describe, it } from "@effect/vitest"
+import { readBooleanWord, readProviderWord, readReasoningEffortWord } from "../src/config-words.vibe"
+
+describe("One exact-literal reader for OpenAI config words", () => {
+  it("reads the exact boolean, provider and reasoning-effort words", () => {
+    assert.strictEqual(readBooleanWord("true"), "enabled")
+    assert.strictEqual(readBooleanWord("1"), "enabled")
+    assert.strictEqual(readBooleanWord("yes"), "enabled")
+    assert.strictEqual(readBooleanWord(" true "), "enabled")
+    assert.strictEqual(readProviderWord("openai"), "openai")
+    assert.strictEqual(readProviderWord("cerebras"), "cerebras")
+    assert.strictEqual(readProviderWord("evolink"), "evolink")
+    assert.strictEqual(readProviderWord(" cerebras "), "cerebras")
+    assert.strictEqual(readReasoningEffortWord("minimal"), "minimal")
+    assert.strictEqual(readReasoningEffortWord("low"), "low")
+    assert.strictEqual(readReasoningEffortWord("medium"), "medium")
+    assert.strictEqual(readReasoningEffortWord("high"), "high")
+    assert.strictEqual(readReasoningEffortWord("xhigh"), "xhigh")
+    assert.strictEqual(readReasoningEffortWord("none"), "none")
+    assert.strictEqual(readReasoningEffortWord(" high "), "high")
+  })
+
+  it("names nothing for a respelled, unknown or prototype word", () => {
+    assert.strictEqual(readBooleanWord("TRUE"), undefined)
+    assert.strictEqual(readBooleanWord("True"), undefined)
+    assert.strictEqual(readBooleanWord("YES"), undefined)
+    assert.strictEqual(readBooleanWord("on"), undefined)
+    assert.strictEqual(readBooleanWord("false"), undefined)
+    assert.strictEqual(readProviderWord("CEREBRAS"), undefined)
+    assert.strictEqual(readProviderWord("OpenAI"), undefined)
+    assert.strictEqual(readProviderWord("EVOLINK"), undefined)
+    assert.strictEqual(readProviderWord("open-router"), undefined)
+    assert.strictEqual(readReasoningEffortWord("HIGH"), undefined)
+    assert.strictEqual(readReasoningEffortWord("None"), undefined)
+    assert.strictEqual(readReasoningEffortWord("x-high"), undefined)
+    assert.strictEqual(readReasoningEffortWord("max"), undefined)
+    assert.strictEqual(readBooleanWord("constructor"), undefined)
+    assert.strictEqual(readProviderWord("__proto__"), undefined)
+    assert.strictEqual(readReasoningEffortWord("toString"), undefined)
+    assert.strictEqual(readBooleanWord(""), undefined)
+    assert.strictEqual(readProviderWord(undefined), undefined)
+    assert.strictEqual(readReasoningEffortWord(null), undefined)
+    assert.strictEqual(readBooleanWord(1), undefined)
+    assert.strictEqual(readProviderWord(true), undefined)
+  })
+})
