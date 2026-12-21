@@ -4,5 +4,8 @@ import { boundedEmbeddingTimeoutMs } from "../src/request.egress.vibe"
 it("NaN embedding timeout falls back to 30 seconds", () => {
   assert.strictEqual(boundedEmbeddingTimeoutMs(Number.NaN), 30_000)
   assert.strictEqual(boundedEmbeddingTimeoutMs(Number.POSITIVE_INFINITY), 30_000)
+  assert.strictEqual(boundedEmbeddingTimeoutMs(-1), 30_000)
+  assert.strictEqual(boundedEmbeddingTimeoutMs(2_147_483_648), 30_000)
+  assert.strictEqual(boundedEmbeddingTimeoutMs(1.5), 30_000)
   assert.strictEqual(boundedEmbeddingTimeoutMs(5_000), 5_000)
 })
