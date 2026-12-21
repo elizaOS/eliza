@@ -46,6 +46,10 @@ module node {
     return input
   }
 
+  export function canonicalSolanaAddress(input: string): string {
+    return addressOf(input)
+  }
+
   function atomic(units: string): bigint {
     if (!canonicalUnits.test(units) || BigInt(units) > largestUnits) throw new Error("A Solana amount is a canonical decimal count of at most 64 bits")
     return BigInt(units)
@@ -225,4 +229,4 @@ module node {
     }
   }
 }
-export { importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from node
+export { canonicalSolanaAddress, importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from node
