@@ -1,5 +1,5 @@
 // spec/knowledge/index.md, "Access follows the document owner, the resolved sharing audience, and the document's removal state"; spec/knowledge/index.md, "Ownership is required for changes to a document or its audience"
-import type { DocumentScope } from "../gen/knowledge.effect.vibe"
+import type { DocumentScope, KnowledgeDocument } from "../gen/knowledge.effect.vibe"
 import type { KnowledgeService } from "./service.vibe"
 
 export type KnowledgeRouteService = Pick<
@@ -63,6 +63,9 @@ const refused = (status: number, code: string, error: string): KnowledgeRouteRep
   body: { code, error },
 })
 
+const documentForViewer = (doc: KnowledgeDocument, viewer: string): KnowledgeDocument =>
+  doc.documentOwner === viewer ? doc : { ...doc, audience: [] }
+
 export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteService | undefined>): readonly KnowledgeRoute[] {
   async function withService(
     principalId: string,
@@ -90,7 +93,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
       handler: (input) => withService(input.principalId, async (service, viewer) => {
         const indexedOnly = input.query.get("indexedOnly") === "true"
         const documents = await service.listDocuments(viewer, indexedOnly)
-        return { status: 200, body: { documents } }
+        return { status: 200, body: { documents: documents.map((doc) => documentForViewer(doc, viewer)) } }
       }),
     },
     {
@@ -102,7 +105,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
         return {
           status: 200,
           body: {
-            document: detail.doc,
+            document: documentForViewer(detail.doc, viewer),
             pinned: detail.lifecycle.pinned,
             revision: detail.lifecycle.revision,
             chunkCount: detail.chunks.length,
@@ -151,7 +154,7 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
           limit: parsed.value.limit,
           queryEmbedding: parsed.value.queryEmbedding,
         })
-        return { status: 200, body: { hits } }
+        return { status: 200, body: { hits: hits.map((hit) => ({ ...hit, doc: documentForViewer(hit.doc, viewer) })) } }
       }),
     },
     {
