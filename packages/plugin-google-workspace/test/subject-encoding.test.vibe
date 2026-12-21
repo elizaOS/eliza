@@ -1,0 +1,28 @@
+// spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"
+import { assert, it } from "@effect/vitest"
+import { buildRfc2822Raw } from "../src/api.vibe"
+
+module node {
+  /** @throws {never} */
+  export function decodeRaw(raw: string): string {
+    return Buffer.from(raw, "base64url").toString("utf8")
+  }
+}
+import { decodeRaw } from node
+
+it("encodes a non-ASCII Gmail subject as RFC 2047 encoded-words (spec/googleWorkspace/index.md, \"Story: Send Gmail to the confirmed recipient\")", () => {
+  const accented = decodeRaw(buildRfc2822Raw("ada@example.com", "Réunion — café ☕", "Body"))
+  const japanese = decodeRaw(buildRfc2822Raw("ada@example.com", "会議のメモ", "Body"))
+  const lookalike = decodeRaw(buildRfc2822Raw("ada@example.com", "=?UTF-8?B?SGVsbG8=?=", "Body"))
+  const plain = decodeRaw(buildRfc2822Raw("ada@example.com", "Plain subject", "Body"))
+  const injected = decodeRaw(buildRfc2822Raw("ada@example.com", "Hello\r\nBcc: spoof@evil.test", "Body"))
+
+  assert.include(accented, "Subject: =?UTF-8?B?UsOpdW5pb24g4oCUIGNhZsOpIOKYlQ==?=\r\n")
+  assert.include(japanese, "Subject: =?UTF-8?B?5Lya6K2w44Gu44Oh44Oi?=\r\n")
+  assert.include(lookalike, "Subject: =?UTF-8?B?PT9VVEYtOD9CP1NHVnNiRzg9Pz0=?=\r\n")
+  assert.include(plain, "Subject: Plain subject\r\n")
+  assert.notInclude(injected, "\r\nBcc:")
+  for (const message of [accented, japanese, lookalike]) {
+    assert.match(message.split("\r\n\r\n")[0] ?? "", /^[\x00-\x7f]*$/u)
+  }
+})
