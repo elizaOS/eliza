@@ -146,15 +146,16 @@ module node {
             }
             continue
           }
-          if (
-            SOURCE_TEXT_ARRAY_KEYS.has(key) &&
-            Array.isArray(item) &&
-            item.length > 0 &&
-            item.every((entry) => typeof entry === "string")
-          ) {
-            scalarRecord[key] = item
-            if (item.some((entry) => containsUnsafeHttpUrl(entry))) {
-              recordContainsUnsafeUrl = true
+          if (SOURCE_TEXT_ARRAY_KEYS.has(key) && Array.isArray(item)) {
+            const excerpts = item.filter((entry): entry is string => typeof entry === "string")
+            if (excerpts.length > 0) {
+              scalarRecord[key] = excerpts
+              if (excerpts.some((entry) => containsUnsafeHttpUrl(entry))) {
+                recordContainsUnsafeUrl = true
+              }
+            }
+            for (const entry of item) {
+              if (entry && typeof entry === "object") pending.push(entry)
             }
           } else if (item && typeof item === "object") {
             pending.push(item)
