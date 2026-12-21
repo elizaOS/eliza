@@ -406,8 +406,9 @@ export function solverCandidates(knownDafny?: string | null): string[] {
   try { real = fs.realpathSync(dafny); } catch { return fromPath ? [fromPath] : []; }
   const preferred = (name: string) => name === "z3-4.12.1" || name === "z3-4.12.1.exe" ? 0 : name === "z3-4.8.5" || name === "z3-4.8.5.exe" ? 1 : 2;
   const bundled = [path.dirname(real), path.join(path.dirname(real), "..", "libexec")].map((dir) => path.join(dir, "z3", "bin")).filter((dir) => fs.existsSync(dir))
-    .flatMap((dir) => fs.readdirSync(dir).filter((name) => /^z3(-\d+(\.\d+)*)?(\.exe)?$/.test(name))
-      .sort((a, b) => preferred(a) - preferred(b) || a.localeCompare(b)).map((name) => path.join(dir, name)));
+    .flatMap((dir, dirIndex) => fs.readdirSync(dir).filter((name) => /^z3(-\d+(\.\d+)*)?(\.exe)?$/.test(name)).map((name) => ({ dir, dirIndex, name })))
+    .sort((a, b) => preferred(a.name) - preferred(b.name) || a.dirIndex - b.dirIndex || a.name.localeCompare(b.name))
+    .map(({ dir, name }) => path.join(dir, name));
   const beside = path.join(path.dirname(dafny), process.platform === "win32" ? "z3.exe" : "z3");
   const besideOk = (() => {
     if (!fs.statSync(beside, { throwIfNoEntry: false })?.isFile()) return false;

@@ -26,4 +26,28 @@ describe("the bundled solver a proof runs", () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("holds the tested-version preference across both bundled directories", () => {
+    const root = fs.mkdtempSync(path.join(fs.realpathSync(tmpdir()), "vibestack-solver-"));
+    try {
+      const dafny = path.join(root, "dafny");
+      fs.writeFileSync(dafny, "");
+      const bin = path.join(root, "z3", "bin");
+      const libexecBin = path.join(root, "libexec", "z3", "bin");
+      fs.mkdirSync(bin, { recursive: true });
+      fs.mkdirSync(libexecBin, { recursive: true });
+      for (const name of ["z3-14.12.10", "z3-4.8.5"]) {
+        fs.writeFileSync(path.join(bin, name), "");
+      }
+      fs.writeFileSync(path.join(libexecBin, "z3-4.12.1"), "");
+      const bundled = solverCandidates(dafny).filter((file) => file.startsWith(root));
+      expect(bundled).toEqual([
+        path.join(libexecBin, "z3-4.12.1"),
+        path.join(bin, "z3-4.8.5"),
+        path.join(bin, "z3-14.12.10"),
+      ]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
