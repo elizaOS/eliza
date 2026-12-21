@@ -304,7 +304,7 @@ export effect function createNotificationSummaryCoordinator(options: Notificatio
 
   effect function readFreeRamMb() {
     const value = try orDie(Effect.try(() => freeRamMb()))
-    return Math.max(0, Math.floor(value))
+    return Math.max(0, boundedFreeRamMb(value))
   }
 
   effect function readNow() {
@@ -473,4 +473,8 @@ export effect function createNotificationSummaryCoordinator(options: Notificatio
       }
     },
   } satisfies NotificationSummaryCoordinator
+}
+
+export function boundedFreeRamMb(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.floor(value) : 0
 }

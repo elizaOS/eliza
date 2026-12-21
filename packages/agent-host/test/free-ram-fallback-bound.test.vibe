@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedFreeRamMb } from "../src/notifications/summaries.vibe"
+
+it("NaN free RAM reading falls back to zero", () => {
+  assert.strictEqual(boundedFreeRamMb(Number.NaN), 0)
+  assert.strictEqual(boundedFreeRamMb(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedFreeRamMb(undefined), 0)
+  assert.strictEqual(boundedFreeRamMb(123.9), 123)
+})
