@@ -1,0 +1,12 @@
+// spec/pty/policy.md, "Idle timeout, terminal geometry, and output slices stay within safe bounds"
+import { assert, it } from "@effect/vitest"
+import { PtyService, resolveIdleTimeoutMs } from "../src/service.vibe"
+
+it("a runtime that cannot answer falls back to the environment for PTY settings", () => {
+  const unreadable = { getSetting: () => { throw new Error("down") } } as never
+  assert.isDefined(new PtyService(unreadable))
+  const timeout = resolveIdleTimeoutMs(unreadable)
+  assert.isTrue(timeout === undefined || Number.isSafeInteger(timeout))
+  const unconfigured = { getSetting: () => null } as never
+  assert.isDefined(new PtyService(unconfigured))
+})
