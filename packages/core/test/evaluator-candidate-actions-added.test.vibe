@@ -1,0 +1,37 @@
+// spec/core/responseEvaluation.md, "Story: Apply response evaluator decisions in priority order"
+import { assert, it } from "@effect/vitest"
+import { runResponseHandlerEvaluators } from "../src/runtime/response-handler-evaluators.vibe"
+import type { MessageHandlerResult } from "../src/types/components.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { State } from "../src/types/state.vibe"
+
+it.effect("reports only candidate actions an evaluator actually added", effect () => {
+  const messageHandler: MessageHandlerResult = {
+    processMessage: "RESPOND",
+    thought: "",
+    plan: { contexts: [], candidateActions: ["SEARCH"] },
+  }
+  const result = try runResponseHandlerEvaluators({
+    runtime: {
+      logger: { warn: () => {} },
+      reportError: () => {},
+    } as unknown as IAgentRuntime,
+    message: { content: { text: "hi" } } as unknown as Memory,
+    state: {} as State,
+    messageHandler,
+    availableContexts: [],
+    evaluators: [
+      {
+        name: "adder",
+        shouldRun: () => true,
+        evaluate: () => ({ addCandidateActions: ["search", "FETCH"] }),
+      },
+    ],
+  })
+  assert.deepStrictEqual(messageHandler.plan.candidateActions, [
+    "SEARCH",
+    "FETCH",
+  ])
+  assert.deepStrictEqual(result.candidateActionsAddedByEvaluators, ["FETCH"])
+})
