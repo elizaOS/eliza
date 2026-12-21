@@ -432,7 +432,7 @@ export function reviewMms(
     if (!oneOf(MMS_ATTACHMENT_TYPES, one.contentType)) return { problem: "attachment-type" };
     if (!MMS_NAME.test(one.name) || attachments.some((other) => other.name === one.name)) return { problem: "attachment-name" };
     if (!(one.bytes instanceof Uint8Array) || one.bytes.length === 0) return { problem: "attachment-empty" };
-    attachments.push({ contentType: one.contentType, name: one.name, bytes: one.bytes.slice() });
+    attachments.push({ contentType: one.contentType, name: one.name, bytes: new Uint8Array(one.bytes) });
   }
   if (attachments.reduce((total, one) => total + one.bytes.length, 0) > MMS_MAX_TOTAL_BYTES) return { problem: "too-large" };
   if (body.trim() === "" && attachments.length === 0) return { problem: "empty-message" };
