@@ -81,7 +81,11 @@ export class SlackWebhookReplayGuard {
     }
     const headerSec = Number.parseInt(rawTs, 10)
     const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000)
-    const replayKey = input.eventId?.trim() || `${rawTs}:${rawSig}`
+    if (!Number.isSafeInteger(headerSec) || !Number.isFinite(nowSec)) {
+      return { verified: false, reason: "invalid_timestamp" }
+    }
+    const eventId = input.eventId?.trim()
+    const replayKey = eventId ? `event:${eventId}` : `signed:${rawTs}:${rawSig}`
     const expected = computeSlackV0Signature(input.signingSecret, rawTs, input.rawBody)
     const sigValid = rawSig.startsWith("v0=") && timingSafeSignatureEqual(expected, rawSig)
 
