@@ -182,3 +182,38 @@ it.effect('A watch the machine refuses is cleared natively instead of leaking (s
     })
   }
 })
+
+it.effect('A watch or read with an unusable maxAge is refused before any native call instead of silently dropping every fix (spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age")', effect () => {
+  const nowMs = try Clock.currentTimeMillis
+  const granted = makeFakeLocationClient({
+    permission: { location: "granted", accuracy: "precise" },
+    reading: { kind: "fix", source: "fresh", coords: { latitude: 37.7749, longitude: -122.4194, accuracy: 8, timestamp: nowMs }, precise: true },
+    watchId: "watch-maxage",
+  })
+
+  provide locationWatchMachine() {
+    const fractionalWatch = Effect.scoped(watchDeviceLocation(granted.client, () => undefined, { maxAge: 0.5 })) catch (error) =>
+      error instanceof LocationWatchRefused ? "refused" : "other"
+    const negativeWatch = Effect.scoped(watchDeviceLocation(granted.client, () => undefined, { maxAge: -1 })) catch (error) =>
+      error instanceof LocationWatchRefused ? "refused" : "other"
+    const current = try currentLocationWatch()
+    const negativeRead = readCurrentDeviceLocation(granted.client, { maxAge: -1 }) catch (error) =>
+      error instanceof NativeLocationRejected ? "rejected" : "other"
+    const fractionalRead = readCurrentDeviceLocation(granted.client, { maxAge: 0.5 }) catch (error) =>
+      error instanceof NativeLocationRejected ? "rejected" : "other"
+
+    try equal({
+      fractionalWatch,
+      negativeWatch,
+      watching: current.watching,
+      negativeRead,
+      fractionalRead,
+    }, {
+      fractionalWatch: "refused",
+      negativeWatch: "refused",
+      watching: false,
+      negativeRead: "rejected",
+      fractionalRead: "rejected",
+    })
+  }
+})
