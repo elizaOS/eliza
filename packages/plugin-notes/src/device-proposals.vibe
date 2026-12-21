@@ -339,7 +339,9 @@ function reviewSentence(operation: DeviceOperation): string | undefined {
     case "notes_read_selected": return `Share this note on your phone to continue. ${sharingChangesNothing}`
     case "notes_query": return `Choose the note on your phone to share it. ${sharingChangesNothing}`
     case "notes_search": return operation.query.kind === "content" ? "Choose the matching note on your phone to share it." : "Review the note titles on your phone before they are shared."
-    case "notes_named": return `Choose the note named “${operation.name}” on your phone to review deleting it. Nothing has been deleted yet.`
+    case "notes_named": return operation.action === "update"
+      ? `Choose the note named “${operation.name}” on your phone to share it for the change you asked for. ${sharingChangesNothing}`
+      : `Choose the note named “${operation.name}” on your phone to review deleting it. Nothing has been deleted yet.`
     case "notes_delete": return "Review deleting this note on your phone. Nothing has been deleted yet."
     case "notes_update": return "Review the change to this note on your phone. Nothing has changed yet."
     case "notes_move": return operation.folder === null ? "Review taking this note out of its folder on your phone." : `Review moving this note to ${operation.folder} on your phone.`
@@ -361,7 +363,11 @@ function settledSentence(operation: DeviceOperation, result: unknown): string | 
     case "notes_move": return "Your phone moved that note."
     case "notes_folder_create": return "Your phone created that folder."
     case "notes_restore": return "Your phone restored that note."
-    case "notes_named": return readResult<"notes_named">(operation, result)?.basis === "no-match" ? "Your phone found no note with that name, so nothing was deleted." : "Your phone moved that note to Recently deleted."
+    case "notes_named": {
+      const basis = readResult<"notes_named">(operation, result)?.basis
+      if (operation.action === "update") return basis === "no-match" ? "Your phone found no note with that name, so nothing was changed." : "Your phone shared that note for the change you asked for."
+      return basis === "no-match" ? "Your phone found no note with that name, so nothing was deleted." : "Your phone moved that note to Recently deleted."
+    }
     default: return undefined
   }
 }
