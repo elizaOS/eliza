@@ -1105,6 +1105,13 @@ it.effect(`Ask about, delete or change a phone note only as the owner said it (s
   const handedOff = (operation: DeviceOperation) => pending(operation, true) !== pending(operation, false)
   const waiting: DeviceOperation[] = [{ type: "notes_record", action: "start" }, { type: "notes_filter", kind: "list" }, { type: "notes_delete", target: phoneNote }]
   assert.deepEqual(waiting.map(handedOff), [true, true, false])
+  const namedUpdate: DeviceOperation = { type: "notes_named", action: "update", name: "Shopping", fields: { title: "", body: "" } }
+  assert.strictEqual(pending(namedUpdate, false),
+    "Choose the note named “Shopping” on your phone to share it for the change you asked for. Sharing it changes nothing; any change you asked for gets its own review.")
+  assert.strictEqual(family.settledText?.(namedUpdate, { basis: "owner-chosen" })?.forOwner,
+    "Your phone shared that note for the change you asked for.")
+  assert.strictEqual(pending({ type: "notes_named", action: "delete", name: "Shopping" }, false),
+    "Choose the note named “Shopping” on your phone to review deleting it. Nothing has been deleted yet.")
 
   const negotiated = negotiation(true, phoneCapabilities)
   const continued = (words: string, operation: DeviceOperation, result: unknown) => {
