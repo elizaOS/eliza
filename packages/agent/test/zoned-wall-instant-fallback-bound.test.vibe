@@ -7,4 +7,6 @@ it("NaN zoned wall instant falls back to zero", () => {
   assert.strictEqual(boundedZonedWallInstant(undefined), 0)
   assert.strictEqual(boundedZonedWallInstant(1700000000000), 1700000000000)
   assert.strictEqual(boundedZonedWallInstant(0), 0)
+  assert.strictEqual(boundedZonedWallInstant(1e20), 8.64e15)
+  assert.strictEqual(boundedZonedWallInstant(-1e20), -8.64e15)
 })

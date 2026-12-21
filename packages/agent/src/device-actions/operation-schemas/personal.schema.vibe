@@ -719,5 +719,5 @@ export const personalFamilies = {
 } satisfies FamilySchemas
 
 export function boundedZonedWallInstant(instant: number | undefined): number {
-  return typeof instant === "number" && Number.isFinite(instant) ? instant : 0
+  return typeof instant === "number" && Number.isFinite(instant) ? Math.min(8.64e15, Math.max(-8.64e15, instant)) : 0
 }
