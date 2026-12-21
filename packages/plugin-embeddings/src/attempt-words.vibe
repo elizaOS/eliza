@@ -1,0 +1,35 @@
+// spec/embeddings/index.md, "Story: Embed every input in the configured vector space"; spec/embeddings/index.md, "An endpoint's API key leaves only as the bearer of that endpoint's request"
+
+export const ATTEMPT_WORDS: readonly string[] = Object.freeze(["PrimaryAttempt", "FallbackAttempt"])
+export const REQUEST_KIND_WORDS: readonly string[] = Object.freeze(["EmbedOne", "EmbedBatch"])
+export const RUN_EVENT_WORDS: readonly string[] = Object.freeze(["beginEmbedding", "finishEmbedding", "failEmbedding", "cancelEmbedding"])
+
+export type AttemptWord = "PrimaryAttempt" | "FallbackAttempt"
+export type RequestKindWord = "EmbedOne" | "EmbedBatch"
+export type RunEventWord = "beginEmbedding" | "finishEmbedding" | "failEmbedding" | "cancelEmbedding"
+
+export function attemptWord(word: unknown): AttemptWord | undefined {
+  switch (word) {
+    case "PrimaryAttempt": return "PrimaryAttempt"
+    case "FallbackAttempt": return "FallbackAttempt"
+    default: return undefined
+  }
+}
+
+export function requestKindWord(word: unknown): RequestKindWord | undefined {
+  switch (word) {
+    case "EmbedOne": return "EmbedOne"
+    case "EmbedBatch": return "EmbedBatch"
+    default: return undefined
+  }
+}
+
+export function runEventWord(word: unknown): RunEventWord | undefined {
+  switch (word) {
+    case "beginEmbedding": return "beginEmbedding"
+    case "finishEmbedding": return "finishEmbedding"
+    case "failEmbedding": return "failEmbedding"
+    case "cancelEmbedding": return "cancelEmbedding"
+    default: return undefined
+  }
+}
