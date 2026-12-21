@@ -704,7 +704,7 @@ effect function coalesceRoomMessagesScan(params: GetMemoriesParams, requested: n
   const unbounded = requested === Number.POSITIVE_INFINITY
   const supersetLimit = unbounded
     ? Number.POSITIVE_INFINITY
-    : Math.max(requested, try foreignSync(() => runtime.getConversationLength()), ROOM_MESSAGES_MEMO_MIN_WINDOW)
+    : boundedRoomMessagesSupersetLimit(requested, try foreignSync(() => runtime.getConversationLength()), ROOM_MESSAGES_MEMO_MIN_WINDOW)
   const cached = roomMessagesMemo.peek(roomId)
   const rows = try foreign(() =>
     cached && cached.meta >= requested
@@ -1113,4 +1113,10 @@ export effect function deleteConnectorAccount(params: DeleteConnectorAccountPara
   return try foreign(() =>
     runtime.adapter.deleteConnectorAccount({ ...params, agentId: params.id ? params.agentId : (params.agentId ?? runtime.agentId) })
   )
+}
+
+export function boundedRoomMessagesSupersetLimit(requested: number, conversationLength: number | undefined, minimumWindow: number): number {
+  return typeof conversationLength === "number" && Number.isFinite(conversationLength)
+    ? Math.max(requested, conversationLength, minimumWindow)
+    : Math.max(requested, minimumWindow)
 }
