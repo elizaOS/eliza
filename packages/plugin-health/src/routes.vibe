@@ -29,8 +29,22 @@ export interface HealthRouteContext {
 }
 
 schema IngestBody {
-  readonly provider: "apple_health" | "health_connect" | "google_fit" | "raw"
+  readonly provider: string
   readonly payload: Schema.Unknown
+}
+
+type IngestProvider = "apple_health" | "health_connect" | "google_fit" | "raw"
+
+const ingestProviders: Readonly<Record<string, IngestProvider>> = {
+  apple_health: "apple_health",
+  health_connect: "health_connect",
+  google_fit: "google_fit",
+  raw: "raw",
+}
+
+function parseIngestProvider(raw: string): IngestProvider | undefined {
+  const normalized = raw.trim().toLowerCase().replace(/[-\s]+/gu, "_")
+  return Object.hasOwn(ingestProviders, normalized) ? ingestProviders[normalized] : undefined
 }
 
 const decodeIngestBody = Schema.decodeUnknownOption(IngestBody, { onExcessProperty: "error" })
@@ -94,7 +108,7 @@ export function summarizeHealthKinds(
 
 export function healthRoutes(resolveContext: () => Promise<HealthRouteContext | undefined>): readonly HealthRoute[] {
   async function withReadyContext(run: (context: HealthRouteContext) => Promise<HealthRouteReply>): Promise<HealthRouteReply> {
-    const context = await resolveContext()
+    const context = await resolveContext().catch(() => undefined)
     if (context === undefined || context.ownerId === "") {
       return refused(503, "HEALTH_UNAVAILABLE", "The owner's health store is not ready.")
     }
@@ -131,10 +145,11 @@ export function healthRoutes(resolveContext: () => Promise<HealthRouteContext | 
       maxBodyBytes: 262_144,
       handler: (input) => withReadyContext(async ({ ownerId, store }) => {
         const decoded = decodeIngestBody(input.body)
-        if (Option.isNone(decoded)) {
+        const provider = Option.isSome(decoded) ? parseIngestProvider(decoded.value.provider) : undefined
+        if (Option.isNone(decoded) || provider === undefined) {
           return refused(400, "HEALTH_INGEST_INVALID", "Provide provider (apple_health, health_connect, google_fit, or raw) and payload.")
         }
-        const result = await runPromise(Effect.catch(store.ingest(ownerId, decoded.value.provider, decoded.value.payload), (failure) => succeed(failure)))
+        const result = await runPromise(Effect.catch(store.ingest(ownerId, provider, decoded.value.payload), (failure) => succeed(failure)))
         if ("_tag" in result) {
           return result._tag === "HealthPayloadInvalid"
             ? refused(400, "HEALTH_PAYLOAD_INVALID", result.reason)
