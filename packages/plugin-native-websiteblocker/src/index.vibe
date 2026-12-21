@@ -158,8 +158,9 @@ function wwwCounterpart(domain: string): readonly string[] {
     return apex.includes(".") ? [apex] : []
   }
   const labels = domain.split(".")
+  const isPlainApex = labels.length === 2
   const isCountryApex = labels.length === 3 && labels[2].length === 2 && countrySecondLevelLabels.has(labels[1])
-  return isCountryApex ? [`www.${domain}`] : []
+  return isPlainApex || isCountryApex ? [`www.${domain}`] : []
 }
 
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
