@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDiscordProbeTimeoutMs } from "../src/native.vibe"
+
+it("NaN probe timeout falls back to 15 seconds", () => {
+  assert.strictEqual(boundedDiscordProbeTimeoutMs(Number.NaN), 15_000)
+  assert.strictEqual(boundedDiscordProbeTimeoutMs(Number.POSITIVE_INFINITY), 15_000)
+  assert.strictEqual(boundedDiscordProbeTimeoutMs(5_000), 5_000)
+})
