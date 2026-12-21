@@ -197,7 +197,7 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
     const route = routeCurrentPageRead({
       embeddedProfile,
       ownedProfile,
-      gotPage: embeddedRead.ok && typeof embeddedRead.page === "string" && embeddedRead.page.length > 0,
+      gotPage: embeddedRead.ok && typeof embeddedRead.page === "string" && embeddedRead.page.trim().length > 0,
       failed: embeddedProfile && !embeddedRead.ok,
       errorKind: embeddedRead.errorKind ?? "",
       errorCode: embeddedRead.errorCode ?? "",
@@ -226,7 +226,7 @@ export effect function makeBrowserArbitrator(config: ArbitratorConfig): BrowserA
           message: ownedRead.message ?? "Owned browser read failed",
         }
       }
-      if (typeof ownedRead.page === "string" && ownedRead.page.length > 0) {
+      if (typeof ownedRead.page === "string" && ownedRead.page.trim().length > 0) {
         lastPeer = "OwnedPeer"
         return { kind: "page", peer: "OwnedPeer", page: ownedRead.page }
       }
