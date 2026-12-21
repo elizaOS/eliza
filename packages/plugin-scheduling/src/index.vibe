@@ -44,6 +44,7 @@ export interface AnchorClaim {
 export effect function claimScheduledTask(request: AnchorClaim) {
   const now = try Clock.currentTimeMillis
   if (request.manual) return classifyManualRun(request.task, request.taskRevision, now)
+  if (request.taskRevision !== request.task.revision) return "ClaimRaced" as const
   const anchors = try ScheduleAnchors
   const anchor = try anchors.read(request.taskId)
   if (anchor === undefined) return "AnchorIneligible" as const
