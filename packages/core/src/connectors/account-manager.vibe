@@ -554,6 +554,13 @@ export function isConnectorAccountStorage(
   )
 }
 
+function isExpiredTimestamp(
+  expiresAt: number | undefined,
+  now: number,
+): boolean {
+  return expiresAt !== undefined && (!Number.isFinite(expiresAt) || expiresAt <= now)
+}
+
 export class InMemoryConnectorAccountStorage implements ConnectorAccountStorage {
   private accounts = new Map<string, ConnectorAccount>()
   private flows = new Map<string, ConnectorOAuthFlow>()
@@ -654,8 +661,8 @@ export class InMemoryConnectorAccountStorage implements ConnectorAccountStorage 
     const key = flowKey(provider, state)
     if (this.consumedFlows.has(key)) return null
     const flow = this.flows.get(key)
-    if (flow?.status !== "pending") return null
-    if (flow.expiresAt && flow.expiresAt <= Date.now()) return null
+    if (flow?.status !== "pending" || flow.state !== state) return null
+    if (isExpiredTimestamp(flow.expiresAt, Date.now())) return null
     this.consumedFlows.add(flowKey(flow.provider, flow.id))
     this.consumedFlows.add(flowKey(flow.provider, flow.state))
     return cloneFlow(flow)
@@ -688,7 +695,7 @@ export class InMemoryConnectorAccountStorage implements ConnectorAccountStorage 
 
   deleteExpiredOAuthFlows(now: number): void {
     for (const [key, flow] of this.flows) {
-      if (!flow.expiresAt || flow.expiresAt > now) continue
+      if (!isExpiredTimestamp(flow.expiresAt, now)) continue
       if (this.consumedFlows.has(flowKey(flow.provider, flow.id))) continue
       this.flows.delete(key)
     }
@@ -712,7 +719,7 @@ export class InMemoryConnectorAccountStorage implements ConnectorAccountStorage 
       if (seen.has(key)) continue
       seen.add(key)
       if (flow.status !== "pending") continue
-      if (flow.expiresAt && flow.expiresAt <= Date.now()) continue
+      if (isExpiredTimestamp(flow.expiresAt, Date.now())) continue
       if (this.consumedFlows.has(key)) {
         consumedPendingFlows.push(cloneFlow(flow))
       } else {
@@ -870,9 +877,9 @@ function persistsOAuthFlows(adapter: ConnectorAccountDatabaseAdapter): boolean {
 
 effect function createDatabaseOAuthFlow(storage: DatabaseConnectorAccountStorage, flow: ConnectorOAuthFlow) {
   const { adapter, oauthFallback } = storage
-  try foreign(() => oauthFallback.createOAuthFlow(flow))
   const createState = supportedMethod(adapter, "createOAuthFlowState")
   if (typeof createState !== "function") {
+    try foreign(() => oauthFallback.createOAuthFlow(flow))
     return cloneFlow(flow)
   }
   const record = try foreign(() =>
@@ -886,10 +893,11 @@ effect function createDatabaseOAuthFlow(storage: DatabaseConnectorAccountStorage
       expiresAt: flow.expiresAt,
     })
   )
-  if (record.expiresAt !== flow.expiresAt) {
-    try foreign(() => oauthFallback.updateOAuthFlow(flow.provider, flow.id, { expiresAt: record.expiresAt }))
-  }
-  return databaseRecordToOAuthFlow(record, flow.state, flow)
+  const storedFlow = record.expiresAt !== flow.expiresAt
+    ? { ...flow, expiresAt: record.expiresAt }
+    : flow
+  try foreign(() => oauthFallback.createOAuthFlow(storedFlow))
+  return databaseRecordToOAuthFlow(record, flow.state, storedFlow)
 }
 
 effect function getDatabaseOAuthFlow(storage: DatabaseConnectorAccountStorage, provider: string, flowIdOrState: string) {
@@ -1070,11 +1078,15 @@ function storeOAuthCodeVerifier(
 
   const now = Date.now()
   for (const [ref, secret] of oauthCodeVerifierSecrets) {
-    if (secret.expiresAt && secret.expiresAt <= now) {
+    if (isExpiredTimestamp(secret.expiresAt, now)) {
       oauthCodeVerifierSecrets.delete(ref)
     }
   }
   const ref = oauthCodeVerifierRef(provider, flowId)
+  if (isExpiredTimestamp(expiresAt, now)) {
+    oauthCodeVerifierSecrets.delete(ref)
+    return undefined
+  }
   oauthCodeVerifierSecrets.set(ref, { codeVerifier, expiresAt })
   return ref
 }
@@ -1083,7 +1095,13 @@ function readOAuthCodeVerifier(
   ref: string | null | undefined,
 ): string | undefined {
   if (!ref) return undefined
-  return oauthCodeVerifierSecrets.get(ref)?.codeVerifier
+  const secret = oauthCodeVerifierSecrets.get(ref)
+  if (!secret) return undefined
+  if (isExpiredTimestamp(secret.expiresAt, Date.now())) {
+    oauthCodeVerifierSecrets.delete(ref)
+    return undefined
+  }
+  return secret.codeVerifier
 }
 
 function setOAuthCodeVerifierExpiry(
