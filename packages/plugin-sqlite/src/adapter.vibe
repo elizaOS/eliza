@@ -900,8 +900,8 @@ module node {
       if (!Number.isSafeInteger(dimension) || dimension <= 0) {
         throw new Core.ElizaError("Embedding dimension must be a positive integer", { code: "SQLITE_INVALID_DIMENSION" })
       }
-      this.embeddingDimension = dimension
       db.prepare("INSERT INTO eliza_meta (key, value) VALUES ('embedding_dimension', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(String(dimension))
+      this.embeddingDimension = dimension
     }
 
     async clearEmbeddingsOutsideActiveDimension(): Promise<Core.UUID[]> {
