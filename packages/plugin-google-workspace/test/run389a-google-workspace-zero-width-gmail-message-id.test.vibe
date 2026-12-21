@@ -3,7 +3,7 @@ import { HttpClient } from "effect/http"
 import { gmailReadMessage, WorkspaceCredentials } from "../src/index.vibe"
 
 describe("gmailReadMessage zero-width id", () => {
-  it.effect("reads the Gmail message its zero-width characters hide", effect () => {
+  it.effect("refuses a decorated Gmail message id, reads the clean id", effect () => {
     const urls: string[] = []
     const endpoints = {
       oauthAuthorizeUrl: "https://example.test/auth",
@@ -35,7 +35,11 @@ describe("gmailReadMessage zero-width id", () => {
       Layer.succeed(HttpClient.HttpClient, http as never),
       Layer.succeed(WorkspaceCredentials, credentials as never),
     ) {
-      try gmailReadMessage({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, "msg\u200b-1\u2066\u2069\u206a\ufe0f", endpoints as never)
+      let refused = false
+      try { try gmailReadMessage({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, "msg\u200b-1\u2066\u2069\u206a\ufe0f", endpoints as never) } catch { refused = true }
+      try Effect.try(() => assert.isTrue(refused))
+      try Effect.try(() => assert.deepStrictEqual(urls, []))
+      try gmailReadMessage({ ownerId: "owner-1", accountId: "work", seenEpoch: 1 }, "msg-1", endpoints as never)
     }
     try Effect.try(() => assert.isTrue(urls[0]?.startsWith("https://example.test/gmail/v1/users/me/messages/msg-1")))
   })
