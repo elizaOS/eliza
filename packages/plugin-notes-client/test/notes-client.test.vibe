@@ -4,6 +4,7 @@ import {
   NOTES_LIST_FILTER_CAPABILITY,
   clipLongTranscript,
   createNotesClient,
+  decodeStoredDocument,
   draftRecoveryMode,
   evaluateTranscriptionWindow,
   mayPublishSilence,
@@ -248,5 +249,31 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isTrue(mayUploadWindow(win.result, true, true, false))
     assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
+  })
+})
+
+it.effect('Stored notes document refuses a repeated recording cleanup operation (spec/notes/trash.md, "Fresh Notes references and the exact audio operation receipt govern cleanup")', () => effect {
+  const receipt = {
+    operationId: "123e4567-e89b-42d3-a456-426614174000",
+    noteId: "note-1",
+    audioId: "audio-1",
+    deletedAt: "2026-12-01T00:00:00.000Z",
+  }
+  const document = {
+    schemaVersion: 1,
+    revision: 0,
+    notes: [],
+    trash: [],
+    creations: {},
+    recordingCleanup: [receipt, { ...receipt, operationId: "123e4567-e89b-42d3-a456-426614174001", noteId: "note-2", audioId: "audio-2" }],
+  }
+  const decoded = try decodeStoredDocument(document)
+  const repeated = try Effect.flip(decodeStoredDocument({
+    ...document,
+    recordingCleanup: [receipt, { ...receipt, noteId: "note-2", audioId: "audio-2" }],
+  }))
+  try Effect.try(() => {
+    assert.strictEqual(decoded.recordingCleanup.length, 2)
+    assert.isDefined(repeated)
   })
 })
