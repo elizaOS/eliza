@@ -23,8 +23,16 @@ module node {
   const MAX_TIMER_DELAY_MS = 2_147_483_647
   const PTY_IDLE_TIMEOUT_SETTING = "PTY_IDLE_TIMEOUT_MS"
 
+  function settingOf(runtime: IAgentRuntime | undefined, key: string): unknown {
+    try {
+      return runtime?.getSetting?.(key)
+    } catch {
+      return undefined
+    }
+  }
+
   function resolveAllowedRoot(runtime?: IAgentRuntime): string {
-    const fromSetting = runtime?.getSetting?.("PTY_ALLOWED_DIRECTORY")
+    const fromSetting = settingOf(runtime, "PTY_ALLOWED_DIRECTORY")
     return (
       (typeof fromSetting === "string" && fromSetting.trim()) ||
       process.env.PTY_ALLOWED_DIRECTORY?.trim() ||
@@ -34,7 +42,7 @@ module node {
 
   /** @throws {ElizaError} */
   export function resolveIdleTimeoutMs(runtime?: IAgentRuntime): number | undefined {
-    const fromSetting = runtime?.getSetting?.(PTY_IDLE_TIMEOUT_SETTING)
+    const fromSetting = settingOf(runtime, PTY_IDLE_TIMEOUT_SETTING)
     const normalizedSetting = typeof fromSetting === "string" ? fromSetting.trim() : fromSetting
     const usesRuntimeSetting = normalizedSetting != null && normalizedSetting !== ""
     const configured = usesRuntimeSetting ? normalizedSetting : process.env[PTY_IDLE_TIMEOUT_SETTING]?.trim()
