@@ -451,6 +451,15 @@ it.effect('READ, WRITE, EDIT, FILE grep/glob/ls, batch reads, multi-hunk edits, 
         path: root,
         output_mode: "content",
       }))
+      const dupGrep = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
+        action: "grep",
+        patterns: ["gamma", "gamma"],
+        path: root,
+        output_mode: "content",
+      }))
+      assert.equal(dupGrep.success, true)
+      assert.notMatch(dupGrep.text ?? "", /=== \/gamma\//)
+      assert.equal((dupGrep.text ?? "").split("gamma = 43").length - 1, 1)
       const lookaround = try tryPromise(() => fileAction.handler(env.runtime, msg, emptyState, {
         action: "grep",
         pattern: "gamma(?= = 43)",

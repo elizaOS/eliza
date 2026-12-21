@@ -921,7 +921,7 @@ async function editFile(runtime: IAgentRuntime, message: Memory, edit: EditReque
 async function grepFiles(runtime: IAgentRuntime, message: Memory, grep: FileRequest<"Grep">): Promise<ActionResult> {
   const patterns = given(grep.patterns)
   const singlePattern = given(grep.pattern)
-  const searchPatterns = patterns && patterns.length > 0 ? patterns : (singlePattern ? [singlePattern] : [])
+  const searchPatterns = [...new Set(patterns && patterns.length > 0 ? patterns : (singlePattern ? [singlePattern] : []))]
   if (searchPatterns.length === 0) return failureToActionResult({ reason: "missing_param", message: "pattern is required" })
 
   const rg = serviceOf(runtime, ripgrepServiceKey)
