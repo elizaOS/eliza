@@ -14,6 +14,7 @@ import {
   notesViewController,
   openSavedNotes,
   planAudioRetention,
+  recordNoteRevision,
   resetFixtureDraft,
   retainFailedSaveDraft,
   settleAudioRetention,
@@ -249,4 +250,27 @@ it.effect('Notes audio custody governs retention plans, operation receipts, tran
     assert.isFalse(mayUploadWindow(emptyWin.result, true, true, false))
     assert.isTrue(mayPublishSilence(emptyWin.result, true, true, false))
   })
+})
+
+it('Record note revision is the same however the format keys are ordered (spec/notes/client.md, "Story: Read and save a note under the current connection")', async () => {
+  const first = await recordNoteRevision({
+    id: "n1",
+    title: "Groceries",
+    body: "",
+    format: { kind: "list", data: { items: [{ t: "milk", done: false }], folderId: "f1" } },
+  })
+  const reordered = await recordNoteRevision({
+    id: "n1",
+    title: "Groceries",
+    body: "",
+    format: { data: { folderId: "f1", items: [{ done: false, t: "milk" }] }, kind: "list" },
+  })
+  const changed = await recordNoteRevision({
+    id: "n1",
+    title: "Groceries",
+    body: "",
+    format: { kind: "list", data: { items: [{ t: "eggs", done: false }], folderId: "f1" } },
+  })
+  assert.strictEqual(reordered, first)
+  assert.notStrictEqual(changed, first)
 })
