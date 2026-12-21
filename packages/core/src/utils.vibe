@@ -547,7 +547,9 @@ export function truncateToCompleteSentence(
   return `${hardTruncated}...`
 }
 
-effect function splitChunks(content: string, chunkSize = 512, bleed = 20) {
+effect function splitChunks(content: string, givenChunkSize = 512, givenBleed = 20) {
+  const chunkSize = boundedSplitChunkSize(givenChunkSize, 512)
+  const bleed = boundedSplitChunkSize(givenBleed, 20)
   const charactersPerToken = 3.5
   const settings = try splitterSettings({
     chunkSize: Math.floor(chunkSize * charactersPerToken),
@@ -738,3 +740,7 @@ effect function registerProviderModels(
 }
 
 export const registerProviderModelsOrThrow = thrown(registerProviderModels)
+
+export function boundedSplitChunkSize(size: number | undefined, fallback: number): number {
+  return typeof size === "number" && Number.isFinite(size) ? size : fallback
+}

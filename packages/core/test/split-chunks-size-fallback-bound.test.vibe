@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSplitChunkSize } from "../src/utils.vibe"
+
+it("NaN chunk size falls back to the default", () => {
+  assert.strictEqual(boundedSplitChunkSize(Number.NaN, 512), 512)
+  assert.strictEqual(boundedSplitChunkSize(Number.POSITIVE_INFINITY, 20), 20)
+  assert.strictEqual(boundedSplitChunkSize(undefined, 512), 512)
+  assert.strictEqual(boundedSplitChunkSize(256, 512), 256)
+  assert.strictEqual(boundedSplitChunkSize(0, 512), 0)
+})
