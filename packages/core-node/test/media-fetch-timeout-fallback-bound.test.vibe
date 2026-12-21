@@ -4,5 +4,8 @@ import { boundedMediaFetchTimeoutMs } from "../src/media/fetch.vibe"
 it("NaN media fetch timeout falls back to 10 seconds", () => {
   assert.strictEqual(boundedMediaFetchTimeoutMs(Number.NaN), 10_000)
   assert.strictEqual(boundedMediaFetchTimeoutMs(Number.POSITIVE_INFINITY), 10_000)
+  assert.strictEqual(boundedMediaFetchTimeoutMs(-1), 10_000)
+  assert.strictEqual(boundedMediaFetchTimeoutMs(2_147_483_648), 10_000)
+  assert.strictEqual(boundedMediaFetchTimeoutMs(1.5), 10_000)
   assert.strictEqual(boundedMediaFetchTimeoutMs(5_000), 5_000)
 })
