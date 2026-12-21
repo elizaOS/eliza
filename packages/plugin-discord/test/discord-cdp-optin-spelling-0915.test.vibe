@@ -1,0 +1,11 @@
+// spec/discord/index.md, "Story: Keep Discord replies useful as the conversation moves on"
+import { assert, it } from "@effect/vitest"
+import { DiscordUserAccountScraperImpl } from "../src/adapters.vibe"
+
+it("a padded or cased desktop CDP opt-in still opts in", () => {
+  const status = (value: string) =>
+    new DiscordUserAccountScraperImpl({ getSetting: () => value } as never).getDesktopCdpStatus()
+  assert.strictEqual(status(" True ").enabled, true)
+  assert.strictEqual(status("true").enabled, true)
+  assert.strictEqual(status(" false ").enabled, false)
+})
