@@ -1,5 +1,6 @@
+// spec/core/consumerContracts.md, "Story: Replace an imported Eliza contract from a reviewed consumer trace"
 import { assert, it } from "@effect/vitest"
-import { consumerNameWritten } from "../consumer-contracts.ts"
+import { consumerContractName, consumerNameWritten } from "../consumer-contracts.ts"
 
 it("No consumer contract name renders as nothing", () => {
   assert.isFalse(consumerNameWritten("\u200b"))
@@ -10,4 +11,6 @@ it("No consumer contract name renders as nothing", () => {
   assert.isFalse(consumerNameWritten("\u0301"))
   assert.isFalse(consumerNameWritten("  "))
   assert.isTrue(consumerNameWritten("core"))
+  assert.throws(() => consumerContractName.parse("\u200b"))
+  assert.strictEqual(consumerContractName.parse("core"), "core")
 })

@@ -10,6 +10,7 @@ export function consumerNameWritten(value: string): boolean {
 }
 
 const name = z.string().min(1).refine(consumerNameWritten);
+export { name as consumerContractName };
 const pinned = z.object({ sourceCommit: name });
 const site = z.object({ file: name, line: z.number().int(), module: name });
 const retired = z.object({ imports: z.array(site.extend({ names: z.array(name), reason: name })) });
