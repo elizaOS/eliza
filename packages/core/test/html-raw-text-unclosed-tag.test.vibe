@@ -1,0 +1,27 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, describe, it } from "@effect/vitest"
+import { stripHtmlRawTextElements } from "../src/utils/html-raw-text.vibe"
+
+describe("stripHtmlRawTextElements EOF-in-tag handling", () => {
+  it("drops an unclosed tag whose attribute quote extends to EOF instead of leaking raw markup and nested script text", () => {
+    const html = '<p>Before</p><div title="unclosed><script>alert(1)</script><p>Tail</p>'
+    assert.strictEqual(stripHtmlRawTextElements(html), "<p>Before</p>")
+    assert.strictEqual(stripHtmlRawTextElements(html, { readableText: true }), "<p>Before</p>")
+  })
+
+  it("drops a truncated tag at EOF in both raw and readableText modes", () => {
+    const html = '<p>Hello</p><a href="https://example.com/?token=secret'
+    assert.strictEqual(stripHtmlRawTextElements(html), "<p>Hello</p>")
+    assert.strictEqual(stripHtmlRawTextElements(html, { readableText: true }), "<p>Hello</p>")
+
+    const unclosedEndTag = "<p>Hello</p></div"
+    assert.strictEqual(stripHtmlRawTextElements(unclosedEndTag), "<p>Hello</p>")
+    assert.strictEqual(stripHtmlRawTextElements(unclosedEndTag, { readableText: true }), "<p>Hello</p>")
+  })
+
+  it("preserves non-tag less-than text and valid tags around raw-text elements", () => {
+    const html = "<p>1 < 2 &amp; 3 > 2</p><script>secret()</script><p>After</p>"
+    assert.strictEqual(stripHtmlRawTextElements(html), "<p>1 < 2 &amp; 3 > 2</p> <p>After</p>")
+    assert.strictEqual(stripHtmlRawTextElements(html, { readableText: true }), "<p>1 < 2 &amp; 3 > 2</p> <p>After</p>")
+  })
+})
