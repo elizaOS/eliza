@@ -9,8 +9,15 @@ const safeLinkProtocols: ReadonlySet<string> = new Set(["https:", "http:", "tg:"
 const httpProtocols: ReadonlySet<string> = new Set(["https:", "http:"])
 const maxCallbackBytes = 64
 
-function validEntitySpan(textLength: number, offset: number, spanLength: number): boolean {
-  return textLength >= 0 && offset >= 0 && spanLength > 0 && offset + spanLength <= textLength
+function splitsSurrogatePair(text: string, at: number): boolean {
+  if (at <= 0 || at >= text.length) return false
+  const before = text.charCodeAt(at - 1)
+  const after = text.charCodeAt(at)
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff
+}
+
+function validEntitySpan(text: string, offset: number, spanLength: number): boolean {
+  return offset >= 0 && spanLength > 0 && offset + spanLength <= text.length && !splitsSurrogatePair(text, offset) && !splitsSurrogatePair(text, offset + spanLength)
 }
 
 function validateUrlWith(raw: string | undefined, protocols: ReadonlySet<string>): string | undefined {
@@ -48,10 +55,9 @@ export function decodeBotCallbackData(encoded: string): Uint8Array | undefined {
 export function extractEntities(raw: tl.RawMessage): readonly TelegramMessageEntity[] | undefined {
   const list = raw.entities
   if (list === undefined || list.length === 0) return undefined
-  const textLength = raw.message.length
   const out: TelegramMessageEntity[] = []
   for (const entity of list) {
-    if (!validEntitySpan(textLength, entity.offset, entity.length)) continue
+    if (!validEntitySpan(raw.message, entity.offset, entity.length)) continue
     const span = { offset: entity.offset, length: entity.length }
     switch (entity._) {
       case "messageEntityBold": out.push({ type: "bold", ...span }); break
