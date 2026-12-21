@@ -179,11 +179,33 @@ const clockZoneChanged = (observed: string) => refused("CLOCK_OBSERVATION_CHANGE
 function relativeAfter(text: string): number | undefined {
   const found = [...text.matchAll(relativeWords)]
   if (found.length !== 1) return undefined
-  const [, amount = "", unit = ""] = found[0] ?? []
-  const word = amount.toLowerCase().replace(/\s+/g, " ")
-  const size = /^half/.test(word) ? 0.5 : /^\d/.test(word) ? Number(word) : counts[word]
-  const ms = size === undefined ? undefined : Math.round(size * unitMs(unit))
-  return ms !== undefined && Number.isSafeInteger(ms) && ms > 0 ? ms : undefined
+  const componentMs = (amount: string, unit: string): number | undefined => {
+    const word = amount.toLowerCase().replace(/\s+/g, " ")
+    const size = /^half/.test(word) ? 0.5 : /^\d/.test(word) ? Number(word) : counts[word]
+    return size === undefined ? undefined : Math.round(size * unitMs(unit))
+  }
+  const first = found[0]
+  if (first === undefined) return undefined
+  let ms = componentMs(first[1] ?? "", first[2] ?? "")
+  if (ms === undefined) return undefined
+  let lastUnit = unitMs(first[2] ?? "")
+  let rest = text.slice((first.index ?? 0) + first[0].length)
+  for (;;) {
+    const half = /^\s*,?\s*(?:and\s+)?a\s+half\b/iu.exec(rest)
+    if (half !== null) {
+      ms += Math.round(lastUnit / 2)
+      rest = rest.slice(half[0].length)
+      continue
+    }
+    const next = /^\s*,?\s*(?:and\s+)?(half\s+an?|\d+(?:\.\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty-five|forty|fifty|ninety)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)\b/iu.exec(rest)
+    if (next === null) break
+    const part = componentMs(next[1] ?? "", next[2] ?? "")
+    if (part === undefined) return undefined
+    ms += part
+    lastUnit = unitMs(next[2] ?? "")
+    rest = rest.slice(next[0].length)
+  }
+  return Number.isSafeInteger(ms) && ms > 0 ? ms : undefined
 }
 
 const pad = (value: number) => String(value).padStart(2, "0")
