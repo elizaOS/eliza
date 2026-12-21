@@ -671,6 +671,15 @@ function walletOperations(
 ) {
   const { host, journal, turn, operationReviews, present, serving, planOf, signer, keystore } = base
 
+  effect function remoteAccountMatches(terms: WalletOperationTerms) {
+    const remote = host.remoteSigner
+    if (remote === undefined) return false
+    const account = try reach(() => remote.account(terms.family, terms.chainId))
+    return account !== undefined && (terms.family === "EvmWallet"
+      ? account.toLowerCase() === terms.account.toLowerCase()
+      : account === terms.account)
+  }
+
   function operationPolicyAllows(net: NetworkPlan, terms: WalletOperationTerms, quoted: TransferQuote): boolean {
     const asset: WalletAsset = terms.asset === "native" ? { kind: "native" } : { kind: "token", address: terms.asset }
     return policyAllows(net, { asset, recipient: terms.recipient, atomicUnits: terms.atomicUnits }, quoted)
