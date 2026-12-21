@@ -257,7 +257,7 @@ export function schemaLines(
   };
   const bigintCodec = (flavor?: string): string => {
     usesBigInt = true;
-    const bounds = flavor ? WIDE_BOUNDS[flavor] : undefined;
+    const bounds = flavor ? WIDE_BOUNDS[flavor] ?? WIDE_BOUNDS[flavor.split(":").pop()!] : undefined;
     if (!bounds) return BIGINT;
     return `${CODEC}.String.check(${CODEC}.isPattern(/^(?:0|-?[1-9][0-9]*)$/)).pipe(${CODEC}.decodeTo(${CODEC}.BigInt.check(${CODEC}.isBetweenBigInt({ minimum: ${bounds.min}, maximum: ${bounds.max} })), ${TRANSFORM}.transform({ decode: (s) => BigInt(s), encode: (n) => n.toString() })))`;
   };
