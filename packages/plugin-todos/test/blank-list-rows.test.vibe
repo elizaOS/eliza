@@ -1,6 +1,6 @@
 // spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent"; spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"; spec/todos/index.md, "A lookup uses the owner and the item identifier together"; spec/todos/index.md, "The to-do umbrella action exposes owner-scoped CRUD operations through the assistant to-do policy"; spec/assistant/todos.md, "Story: Keep my to-do list as I asked, once"; spec/assistant/todos.md, "The owner's open to-dos are offered to a turn that asks for them"
 import { assert, it } from "@effect/vitest"
-import { normalizeTodoText, todoListRowId, todoListRowText, todoListRows } from "../src/index.vibe"
+import { createTodoItem, listTodos, makeMemoryTodoStoreLayer, normalizeTodoText, renameTodoItem, todoListRowText, todoListRows } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(todoListRowText("\u200b"), undefined)
@@ -27,7 +27,6 @@ it("blank-rendering text reads as unset", () => {
 it("return no to-do with blank-rendering content from a list or lookup", () => {
   assert.strictEqual(todoListRowText("Buy milk"), "Buy milk")
   assert.strictEqual(todoListRowText("\u200b"), undefined)
-  assert.strictEqual(todoListRowId("owner-1"), "owner-1")
   assert.strictEqual(JSON.stringify(todoListRows([{ listOwner: "owner-1", value: { todoId: 1, content: "\u200bBuy milk\u200b", todoStatus: "TodoPending" } }, { listOwner: "owner-1", value: { todoId: 2, content: "\u2800", todoStatus: "TodoPending" } }])), JSON.stringify([{ listOwner: "owner-1", value: { todoId: 1, content: "Buy milk", todoStatus: "TodoPending" } }]))
 })
 
@@ -50,4 +49,19 @@ it("displayed content matches stored content with blank-rendering edges", () => 
   assert.strictEqual(normalizeTodoText("Buy milk"), "buy milk")
   assert.strictEqual(normalizeTodoText("buy\u200bmilk"), "buymilk")
   assert.strictEqual(normalizeTodoText("\u2800"), "")
+})
+
+it.effect("create and rename refuse blank-only content and store visible content edge-stripped", effect () => {
+  provide makeMemoryTodoStoreLayer() {
+    const createError = try Effect.flip(createTodoItem("owner-1", "blank-create", "\u200b"))
+    try createTodoItem("owner-1", "visible-create", "\u200bBuy milk\u200b")
+    const renameError = try Effect.flip(renameTodoItem("owner-1", "blank-rename", "Buy milk", 0, "\u2800"))
+    const rows = try listTodos("owner-1", { tag: "EveryTodo" })
+    try Effect.try(() => {
+      assert.strictEqual(createError._tag, "TodoMutationRejected")
+      assert.strictEqual(renameError._tag, "TodoMutationRejected")
+      assert.strictEqual(rows.length, 1)
+      assert.strictEqual(rows[0]?.value.content, "Buy milk")
+    })
+  }
 })

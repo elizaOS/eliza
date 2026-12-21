@@ -93,14 +93,6 @@ export function todoListRowText(value: string | undefined): string | undefined {
   return cleaned.replace(TODO_LIST_ROW_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
-export function todoListRowId(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (todoListRowText(trimmed) !== trimmed) return undefined
-  return trimmed.replace(TODO_LIST_ROW_BLANK_RENDERING, "") === trimmed ? trimmed : undefined
-}
-
 export function todoListRows(rows: readonly TodoViewRow[]): TodoViewRow[] {
   return rows.flatMap((row) => {
     const content = todoListRowText(row.value.content)
@@ -237,8 +229,10 @@ export effect function findTodo(ownerId: string, todoId: number) {
 }
 
 export effect function createTodoItem(ownerId: string, key: string, content: string, affirmed = false) {
+  const cleaned = todoListRowText(content)
+  if (cleaned === undefined) throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: blank-rendering content" })
   const store = try TodoStore
-  return try store.mutate(ownerId, { type: "createTodo", key, content: content.trim(), affirmed })
+  return try store.mutate(ownerId, { type: "createTodo", key, content: cleaned, affirmed })
 }
 
 export effect function setTodoItemStatus(ownerId: string, key: string, target: string, todoId: number, status: TodoStatus, at = Date.now()) {
@@ -247,8 +241,10 @@ export effect function setTodoItemStatus(ownerId: string, key: string, target: s
 }
 
 export effect function renameTodoItem(ownerId: string, key: string, target: string, todoId: number, renamed: string) {
+  const cleaned = todoListRowText(renamed)
+  if (cleaned === undefined) throw new TodoMutationRejected({ ownerId, reason: "Todo mutation refused: blank-rendering renamed content" })
   const store = try TodoStore
-  return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: renamed.trim() })
+  return try store.mutate(ownerId, { type: "renameTodo", key, content: target, todoId, renamed: cleaned })
 }
 
 export effect function deleteTodoItem(ownerId: string, key: string, target: string, todoId: number) {
