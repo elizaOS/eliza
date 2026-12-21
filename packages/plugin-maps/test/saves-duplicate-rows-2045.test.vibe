@@ -1,0 +1,14 @@
+// spec/maps/savedPlaces.md, "A save under a known key repeats its first outcome, and only a new change writes"
+import { assert, it } from "@effect/vitest"
+import { agentSaves, type AgentSavedPlaceStore } from "../src/saves.vibe"
+
+it.effect("Refuses saved places that list one place twice", effect () => {
+  const place = { id: "maps-place:1", ownerEntityId: "owner", place: { provider: "eliza-cloud", providerPlaceId: "p1", name: "Ferry Building", coordinates: { latitude: 37.7955, longitude: -122.3937 }, categories: [] }, label: "Ferry", createdAt: "2030-01-01T00:00:00.000Z", updatedAt: "2030-01-01T00:00:00.000Z" }
+  const text = JSON.stringify({ version: 1, ownerEntityId: "owner", savedPlaces: [place, { ...place, label: "Ferry again" }], changes: [] })
+  const store: AgentSavedPlaceStore = {
+    read: () => sync(() => ({ revision: 1, text })),
+    write: () => sync(() => true),
+  }
+  const refused = agentSaves(store).list("owner") catch (error) => JSON.stringify(error).includes("storage") ? "storage" : "other"
+  assert.strictEqual(refused, "storage")
+})
