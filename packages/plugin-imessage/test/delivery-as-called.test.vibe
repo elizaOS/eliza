@@ -1,0 +1,38 @@
+// spec/imessage/delivery.md, "Every attachment must be validated and bounded before the first chunk is sent"
+import { assert, it } from "@effect/vitest"
+import {
+  DeliveryJobTracker,
+  executeOutboundDelivery,
+  type NativeMessagesExecutor,
+} from "../src/index.vibe"
+
+it.live("delivers on the transport and executor as called, however the context is edited while a chunk sends", () => tryPromise(async () => {
+  const sent: string[] = []
+  const executor: NativeMessagesExecutor = {
+    sendText: async (_to, text) => {
+      sent.push(text)
+      ctx.transport = "blooio"
+      ctx.nativeExecutor = {
+        sendText: async () => { throw new Error("edited executor must not run") },
+        sendAttachment: async () => { throw new Error("edited executor must not run") },
+      }
+      return `imessage-effect:text-${sent.length}`
+    },
+    sendAttachment: async () => "imessage-effect:att-1",
+  }
+  const ctx: {
+    runtime: never
+    transport: "native" | "blooio"
+    nativeExecutor: NativeMessagesExecutor
+    tracker: DeliveryJobTracker
+  } = {
+    runtime: {} as never,
+    transport: "native",
+    nativeExecutor: executor,
+    tracker: new DeliveryJobTracker(),
+  }
+  const result = await executeOutboundDelivery(ctx, "+15551234567", "a".repeat(4001))
+  assert.strictEqual(result.success, true)
+  assert.strictEqual(sent.length, 2)
+  assert.strictEqual(result.localEffectIds?.length, 2)
+}))
