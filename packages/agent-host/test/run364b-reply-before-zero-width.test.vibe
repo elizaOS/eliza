@@ -3,5 +3,8 @@ import { replyTextWritten } from "../src/device-actions/proposal/turn.vibe"
 
 it("No reply that renders as nothing counts as read", () => {
   assert.isFalse(replyTextWritten("\u200b"))
+  assert.isFalse(replyTextWritten("\u2060"))
+  assert.isFalse(replyTextWritten("\u034f"))
+  assert.isFalse(replyTextWritten("\u00ad\u061c"))
   assert.isTrue(replyTextWritten("Done"))
 })
