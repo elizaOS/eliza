@@ -62,6 +62,7 @@ import {
   normalizePermissionList,
   operationToManagementKind,
   persistDiscordAccountDisabled,
+  prepareDiscordOutboundAttachments,
   postDiscordPart,
   readDiscordAccountPolicy,
   readDiscordConnection,
@@ -291,6 +292,23 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
       assert.strictEqual(staleTag.content.text, "(catching up:) hello")
       assert.strictEqual(staleSkip.decision, "DiscordSuppressReply")
       assert.strictEqual(staleIgnore.decision, "DiscordSendFresh")
+    })
+  })
+
+  it.effect("Prepares only the outbound attachments as called, however the list is edited while bytes resolve (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
+    const attachments = [
+      { url: "data:text/plain;base64,QQ==", title: "first.txt" },
+      { url: "data:text/plain;base64,Qg==", title: "second.txt" },
+    ]
+    const work = prepareDiscordOutboundAttachments(attachments as never, true)
+    attachments[1]!.url = "data:text/plain;base64,Qw=="
+    for (let index = 0; index < 10; index += 1) {
+      attachments.push({ url: "data:text/plain;base64,RA==", title: `extra-${index}.txt` })
+    }
+    const payloads = try promise(() => work)
+    try Effect.try(() => {
+      assert.strictEqual(payloads.length, 2)
+      assert.deepStrictEqual(payloads.map((payload) => String(payload.attachment)), ["A", "B"])
     })
   })
 
