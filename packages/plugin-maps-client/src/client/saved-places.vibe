@@ -58,8 +58,19 @@ function samePlace(saved: SavedPlace, input: SavedPlaceInput, at: Coordinate): b
     : saved.providerId === undefined && saved.coordinate.latitude === at.latitude && saved.coordinate.longitude === at.longitude
 }
 
+const savedPlacesLocks = new Map<string, ReturnType<typeof Semaphore.makeUnsafe>>()
+
+function savedPlacesLock(key: string) {
+  const known = savedPlacesLocks.get(key)
+  if (known !== undefined) return known
+  const made = Semaphore.makeUnsafe(1)
+  savedPlacesLocks.set(key, made)
+  return made
+}
+
 export effect function savedPlaces(key: string) {
   const store = try KeyValueStore.KeyValueStore
+  const lock = savedPlacesLock(key)
 
   effect function read(): (readonly SavedPlace[])!MapsFailure {
     const raw = try mapError(store.get(key), unreadable)
@@ -121,7 +132,7 @@ export effect function savedPlaces(key: string) {
     }))
   }
 
-  return { namespace: key, read, save, rename, remove, host: { namespace: key, list } }
+  return { namespace: key, read, save: (input: SavedPlaceInput) => lock.withPermits(1)(save(input)), rename: (id: string, label: string) => lock.withPermits(1)(rename(id, label)), remove: (id: string) => lock.withPermits(1)(remove(id)), host: { namespace: key, list } }
 }
 
 export type SavedPlaces = Effect.Success<ReturnType<typeof savedPlaces>>
