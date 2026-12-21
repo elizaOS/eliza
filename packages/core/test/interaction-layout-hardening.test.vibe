@@ -1,0 +1,112 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"
+import { assert, it } from "@effect/vitest"
+import type { InteractionBlock } from "../src/types/interactions.vibe"
+
+module node {
+  import {
+    buildInteractionUrlResolver,
+    renderContentInteractionsAsPlainText,
+    toNeutralLayoutOrThrow,
+    toPlainTextFallback,
+  } from "../src/messaging/interaction-layout.vibe"
+  import type { InteractionBlock } from "../src/types/interactions.vibe"
+
+  /** @throws {never} */
+  export function runResolverChecks() {
+    const emptyBlank = buildInteractionUrlResolver("   ")
+    const emptyJs = buildInteractionUrlResolver("javascript:alert(1)")
+    const emptyNoHost = buildInteractionUrlResolver("https://")
+    const resolver = buildInteractionUrlResolver("  https://app.example.com///  ")
+    const blankTask: InteractionBlock = { kind: "task", title: "Run", threadId: "   " }
+    const validTask: InteractionBlock = { kind: "task", title: "Run", threadId: "  t-123  " }
+    return {
+      emptyBlankKeys: Object.keys(emptyBlank),
+      emptyJsKeys: Object.keys(emptyJs),
+      emptyNoHostKeys: Object.keys(emptyNoHost),
+      navBlank: resolver.resolveNavigateUrl?.("   "),
+      navProtoRel: resolver.resolveNavigateUrl?.("//evil.example/phish"),
+      navBackslash: resolver.resolveNavigateUrl?.("/\\evil.example"),
+      navPath: resolver.resolveNavigateUrl?.("/settings"),
+      navView: resolver.resolveNavigateUrl?.("wallet"),
+      taskBlank: resolver.resolveUrl?.(blankTask),
+      taskValid: resolver.resolveUrl?.(validTask),
+    }
+  }
+
+  /** @throws {never} */
+  export function runBlankResolvedUrlChecks() {
+    const formBlock: InteractionBlock = { kind: "form", title: "Details", fields: [] } as unknown as InteractionBlock
+    const formLayout = toNeutralLayoutOrThrow(formBlock, { resolveUrl: () => "   " })
+
+    const taskBlock: InteractionBlock = { kind: "task", title: "Build", threadId: "t1" }
+    const taskLayout = toNeutralLayoutOrThrow(taskBlock, { resolveUrl: () => "  \t " })
+    const taskFallback = toPlainTextFallback(taskBlock, { resolveUrl: () => "  " })
+
+    const followupBlock: InteractionBlock = {
+      id: "f1",
+      kind: "followups",
+      options: [{ kind: "navigate", label: "Open", payload: "settings" }],
+    }
+    const followupLayout = toNeutralLayoutOrThrow(followupBlock, { resolveNavigateUrl: () => "   " })
+    const firstBtn = followupLayout.rows[0]?.buttons?.[0]
+    return {
+      formRows: formLayout.rows.length,
+      formFallback: formLayout.needsFallback,
+      taskRows: taskLayout.rows.length,
+      taskFallback,
+      followupUrl: firstBtn?.url,
+      followupCallback: firstBtn?.callbackData,
+    }
+  }
+
+  /** @throws {never} */
+  export function renderSparseInteractions() {
+    const sparse = new Array<InteractionBlock>(2)
+    sparse[1] = {
+      id: "f2",
+      kind: "followups",
+      options: [{ kind: "reply", label: "Next", payload: "next" }],
+    }
+    return renderContentInteractionsAsPlainText({
+      text: "Hello",
+      interactions: sparse,
+    })
+  }
+}
+
+import {
+  renderSparseInteractions,
+  runBlankResolvedUrlChecks,
+  runResolverChecks,
+} from node
+
+it.live("buildInteractionUrlResolver rejects non-http/blank base URLs, protocol-relative payloads, and blank threadId", () => effect {
+  const r = runResolverChecks()
+  assert.deepStrictEqual(r.emptyBlankKeys, [])
+  assert.deepStrictEqual(r.emptyJsKeys, [])
+  assert.deepStrictEqual(r.emptyNoHostKeys, [])
+  assert.strictEqual(r.navBlank, undefined)
+  assert.strictEqual(r.navProtoRel, undefined)
+  assert.strictEqual(r.navBackslash, undefined)
+  assert.strictEqual(r.navPath, "https://app.example.com/settings")
+  assert.strictEqual(r.navView, "https://app.example.com/?view=wallet")
+  assert.strictEqual(r.taskBlank, undefined)
+  assert.strictEqual(r.taskValid, "https://app.example.com/orchestrator?taskId=t-123")
+})
+
+it.live("toNeutralLayout and toPlainTextFallback treat whitespace-only resolved URLs as absent", () => effect {
+  const r = runBlankResolvedUrlChecks()
+  assert.strictEqual(r.formRows, 0)
+  assert.strictEqual(r.formFallback, true)
+  assert.strictEqual(r.taskRows, 0)
+  assert.strictEqual(r.taskFallback, undefined)
+  assert.strictEqual(r.followupUrl, undefined)
+  assert.isDefined(r.followupCallback)
+})
+
+it.live("renderContentInteractionsAsPlainText skips sparse holes instead of throwing TypeError", () => effect {
+  const res = renderSparseInteractions()
+  assert.strictEqual(res.hadBlocks, true)
+  assert.include(res.text, "Hello")
+  assert.include(res.text, "Suggestions: Next")
+})
