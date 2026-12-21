@@ -19,6 +19,7 @@ type ToolCallArgsObject = Exclude<ToolCall["arguments"], string>
 import { openAiBatchToolsStrict } from "../gen/openai.effect.vibe"
 import { OpenAiFailure } from "./errors.vibe"
 import { getSetting, isCerebrasMode, isOpenCodeGoMode } from "./config.vibe"
+import { REASONING_EFFORT_WORDS, readReasoningEffortWord } from "./config-words.vibe"
 
 export const MAX_CEREBRAS_SCHEMA_WALK_DEPTH = 64
 export const MAX_CEREBRAS_SCHEMA_WALK_NODES = 100000
@@ -26,7 +27,7 @@ export const CEREBRAS_SCHEMA_UNBOUNDED = "CEREBRAS_SCHEMA_UNBOUNDED"
 
 const MAX_CONSECUTIVE_JSON_WHITESPACE = 4096
 const FUNCTION_NAME_PATTERN = /[^a-zA-Z0-9_-]/g
-const VALID_REASONING_EFFORTS = ["minimal", "low", "medium", "high", "xhigh"] as const
+const VALID_REASONING_EFFORTS = REASONING_EFFORT_WORDS
 type ReasoningEffort = (typeof VALID_REASONING_EFFORTS)[number]
 
 const FACTOR_SCALAR_KEYS = new Set([
@@ -596,15 +597,14 @@ function resolveCerebrasDefaultReasoningEffort(modelName: string | undefined): R
 
 function resolveReasoningEffort(runtime: IAgentRuntime, modelName?: string): ReasoningEffort | "none" | undefined {
   const raw = getSetting(runtime, "OPENAI_REASONING_EFFORT")
-  const normalized = typeof raw === "string" ? raw.trim().toLowerCase() : ""
-  if (normalized === "none") {
+  const word = readReasoningEffortWord(raw)
+  if (word === "none") {
     if (isCerebrasMode(runtime) && modelName && normalizeCerebrasModelId(modelName) === "qwen-3.8-27b") {
       return "none"
     }
-  } else if (normalized) {
-    if ((VALID_REASONING_EFFORTS as readonly string[]).includes(normalized)) {
-      return normalized as ReasoningEffort
-    }
+  } else if (word !== undefined) {
+    return word
+  } else if (typeof raw === "string" && raw.trim() !== "") {
     logger.warn(
       `[OpenAI] OPENAI_REASONING_EFFORT=${raw} is not a valid reasoning effort; ignoring. Expected one of: ${VALID_REASONING_EFFORTS.join(", ")}.`,
     )
@@ -650,12 +650,12 @@ export function resolveWireProviderExtraFields(
   const explicitReasoning = typeof openaiOpts?.reasoningEffort === "string" ? openaiOpts.reasoningEffort : undefined
   const envEffort = resolveReasoningEffort(runtime, modelName)
   const rawConfigured = getSetting(runtime, "OPENAI_REASONING_EFFORT")
-  const normalizedConfigured = typeof rawConfigured === "string" ? rawConfigured.trim().toLowerCase() : ""
-  const hostPinnedEffort = (VALID_REASONING_EFFORTS as readonly string[]).includes(normalizedConfigured)
-    || (normalizedConfigured === "none" && envEffort === "none")
+  const configuredWord = readReasoningEffortWord(rawConfigured)
+  const hostPinnedEffort = (configuredWord !== undefined && configuredWord !== "none")
+    || (configuredWord === "none" && envEffort === "none")
 
   const thinkingHint = elizaOpts?.thinking ?? params.reasoning
-  const preferToolReasoning = elizaOpts?.preferToolReasoning === true && normalizedConfigured !== "none"
+  const preferToolReasoning = elizaOpts?.preferToolReasoning === true && configuredWord !== "none"
   const thinkingOffEffort = thinkingHint === "off" ? resolveThinkingOffReasoningEffort(runtime, modelName) : undefined
   const thinkingLowEffort = thinkingHint === "low" && !hostPinnedEffort
     ? resolveThinkingLowReasoningEffort(runtime, modelName)
