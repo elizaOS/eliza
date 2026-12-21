@@ -118,7 +118,7 @@ module node {
     }
   }
 
-  export async function stoppedBy(trigger: "finish" | "pause" | "time" | "bytes") {
+  export async function stoppedBy(trigger: "finish" | "pause" | "time" | "bytes" | "paused") {
     const { seen, options, observePause, deliver } = rig({ maximumBytes: 4, maximumMs: trigger === "time" ? 20 : 60000 }, { "a+b": "Two chunks." })
     const controller = await open(options)
     await controller.start(deliver, observePause)
@@ -126,7 +126,8 @@ module node {
     seen.events?.data({ size: 2, type: recorderMime, label: "a" })
     seen.events?.data({ size: trigger === "bytes" ? 3 : 2, type: recorderMime, label: "b" })
     const atLimit = [seen.state, seen.recorderStops]
-    if (trigger === "finish" || trigger === "bytes") controller.finish()
+    if (trigger === "paused") seen.state = "paused"
+    if (trigger === "finish" || trigger === "bytes" || trigger === "paused") controller.finish()
     if (trigger === "pause") seen.pause?.()
     await settled(controller)
     controller.finish()
@@ -227,13 +228,13 @@ it.effect("Dictate into my draft: a second Start while one is pending does nothi
 })
 
 it.effect("Dictate into my draft: finish, the pause observer, the time limit and the byte limit stop the same recorder and release the tracks", () => effect {
-  const runs = try tryPromise(() => Promise.all((["finish", "pause", "time", "bytes"] as const).map((trigger) => stoppedBy(trigger))))
+  const runs = try tryPromise(() => Promise.all((["finish", "pause", "time", "bytes", "paused"] as const).map((trigger) => stoppedBy(trigger))))
   const kept: unknown = { atLimit: ["recording", 0], transcripts: [["Two chunks.", true]], errors: [], encoded: [["a+b", "audio/webm;codecs=opus"]] }
   try Effect.try(() => {
     for (const run of runs) {
       assert.deepStrictEqual([run.before, run.after, run.recorders, run.phases, run.unobserved], [[0, 0], [1, 1], 1, recorded, 1])
     }
-    assert.deepStrictEqual(runs.slice(0, 3).map(({ atLimit, transcripts, errors, encoded }) => ({ atLimit, transcripts, errors, encoded })), [kept, kept, kept])
+    assert.deepStrictEqual([runs[0], runs[1], runs[2], runs[4]].map((run) => ({ atLimit: run?.atLimit, transcripts: run?.transcripts, errors: run?.errors, encoded: run?.encoded })), [kept, kept, kept, kept])
     assert.deepStrictEqual([runs[3]?.atLimit, runs[3]?.transcripts, runs[3]?.errors, runs[3]?.encoded], [["inactive", 1], [], ["too-large"], []])
   })
 })
