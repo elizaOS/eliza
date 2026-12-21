@@ -1,0 +1,65 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import {
+  projectRecordedStageToolDiagnosticsOrThrow,
+  type RecordedStage,
+} from "../src/runtime/trajectory-recorder.vibe"
+
+const SECRET = "sk-live-secret-token-987654321"
+const redact = (text: string) => text.replaceAll(SECRET, "[REDACTED]")
+
+it.effect("redacts responseContent, tool.description, toolSearch, and factsAndRelationships in projectRecordedStageToolDiagnostics", effect () => {
+  const stage: RecordedStage = {
+    stageId: "stage-1",
+    kind: "planner",
+    startedAt: 1000,
+    endedAt: 1050,
+    latencyMs: 50,
+    tool: {
+      name: "fetch_secret",
+      description: `Fetch credential ${SECRET}`,
+      args: { query: SECRET },
+      result: { ok: true, token: SECRET },
+      success: true,
+      durationMs: 10,
+    },
+    model: {
+      modelType: "TEXT_LARGE",
+      prompt: `Prompt with ${SECRET}`,
+      response: `Response with ${SECRET}`,
+      responseContent: [
+        { type: "text", text: `Structured output with ${SECRET}` },
+        { type: "reasoning", text: `Thought mentioning ${SECRET}` },
+      ],
+    },
+    toolSearch: {
+      query: { text: `search ${SECRET}`, tokens: [SECRET, "safe"] },
+      results: [{ name: "tool_a", score: 1, rank: 1 }],
+      tier: { tierA: ["tool_a"], tierB: [], omitted: 0 },
+      durationMs: 5,
+      fallback: `fallback ${SECRET}`,
+    },
+    factsAndRelationships: {
+      candidates: {
+        facts: [`User secret is ${SECRET}`],
+        relationships: [{ subject: "user", predicate: "owns", object: SECRET }],
+      },
+      kept: {
+        facts: [`Kept secret ${SECRET}`],
+        relationships: [{ subject: "user", predicate: "uses", object: SECRET }],
+      },
+      written: { facts: 1, relationships: 1 },
+      thought: `Reasoning about ${SECRET}`,
+      reason: `Skipped because ${SECRET}`,
+    },
+  }
+
+  projectRecordedStageToolDiagnosticsOrThrow(stage, redact)
+
+  const serialized = JSON.stringify(stage)
+  assert.strictEqual(serialized.includes(SECRET), false)
+  assert.strictEqual(stage.tool?.description, "Fetch credential [REDACTED]")
+  assert.strictEqual(stage.toolSearch?.query.text, "search [REDACTED]")
+  assert.strictEqual(stage.toolSearch?.fallback, "fallback [REDACTED]")
+  assert.strictEqual(stage.factsAndRelationships?.thought, "Reasoning about [REDACTED]")
+})

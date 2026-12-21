@@ -442,6 +442,9 @@ effect function projectRecordedStageToolDiagnostics(
       stage.tool.result,
       redactText,
     )
+    if (typeof stage.tool.description === "string") {
+      stage.tool.description = try redact(stage.tool.description)
+    }
     if (typeof stage.tool.error === "string") {
       stage.tool.error = try redact(stage.tool.error)
     }
@@ -473,6 +476,12 @@ effect function projectRecordedStageToolDiagnostics(
       stage.model.prompt = try redact(stage.model.prompt)
     }
     stage.model.response = try redact(stage.model.response)
+    if (stage.model.responseContent !== undefined) {
+      stage.model.responseContent = (try projectCompleteToolValueForModel(
+        stage.model.responseContent,
+        redactText,
+      )) as RecordedModelCall["responseContent"]
+    }
     if (Array.isArray(stage.model.messages)) {
       stage.model.messages = (try projectCompleteToolValueForModel(
         stage.model.messages,
@@ -491,6 +500,18 @@ effect function projectRecordedStageToolDiagnostics(
         stage.model.providerAttributions,
       )
     }
+  }
+  if (stage.toolSearch) {
+    stage.toolSearch = (try projectCompleteToolValueForModel(
+      stage.toolSearch,
+      redactText,
+    )) as RecordedToolSearchStage
+  }
+  if (stage.factsAndRelationships) {
+    stage.factsAndRelationships = (try projectCompleteToolValueForModel(
+      stage.factsAndRelationships,
+      redactText,
+    )) as RecordedFactsAndRelationshipsStage
   }
   if (stage.evaluation) {
     stage.evaluation = (try projectCompleteToolValueForModel(
