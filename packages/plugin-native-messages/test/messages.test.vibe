@@ -172,6 +172,26 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
   })
   const deniedStatus = try inspectSmsSendStatus({ review: smsReview, operationId: operationIdOf("op-sms-denied")! }, deniedBridge.client)
 
+  const cancelledPartBridge = createFakeMessagesBridge({
+    status: makeTelephonyStatus({ ownsSmsRole: true }),
+    smsStatus: "cancelled",
+    smsParts: [
+      { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" },
+      { index: 1, recipientIndex: 0, partIndex: 1, sent: "unknown", delivery: "unknown" },
+    ],
+  })
+  const cancelledPartStatus = try inspectSmsSendStatus({ review: smsReview, operationId: operationIdOf("op-sms-cancelled-part")! }, cancelledPartBridge.client)
+
+  const sentFailedBridge = createFakeMessagesBridge({
+    status: makeTelephonyStatus({ ownsSmsRole: true }),
+    smsStatus: "sent",
+    smsParts: [
+      { index: 0, recipientIndex: 0, partIndex: 0, sent: "success", delivery: "unknown" },
+      { index: 1, recipientIndex: 0, partIndex: 1, sent: "failed", delivery: "unknown" },
+    ],
+  })
+  const sentFailedStatus = try inspectSmsSendStatus({ review: smsReview, operationId: operationIdOf("op-sms-sent-failed")! }, sentFailedBridge.client)
+
   const sending = classifyNativeSendParts({ expectedParts: 2, appliedParts: 1, rejectedParts: 0, providerAccepted: true })
   const unknown = classifyNativeSendParts({ expectedParts: 2, appliedParts: 0, rejectedParts: 0, providerAccepted: false })
   const notSent = classifyNativeSendParts({ expectedParts: 2, appliedParts: 0, rejectedParts: 2, providerAccepted: false })
@@ -183,6 +203,10 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
     partialStatus: partialStatus.sendStatus,
     cancelledStatus: cancelledStatus.sendStatus,
     deniedStatus: deniedStatus.sendStatus,
+    cancelledPartStatus: cancelledPartStatus.sendStatus,
+    cancelledPartParts: cancelledPartStatus.parts,
+    sentFailedStatus: sentFailedStatus.sendStatus,
+    sentFailedProviderAccepted: sentFailedStatus.parts.providerAccepted,
     sending,
     unknown,
     notSent,
@@ -194,6 +218,10 @@ it.effect('Confirmed SMS and MMS sends succeed only with provider authority and 
     partialStatus: "MessagePartiallySent",
     cancelledStatus: "MessageNotSent",
     deniedStatus: "MessageNotSent",
+    cancelledPartStatus: "MessagePartiallySent",
+    cancelledPartParts: { expectedParts: 2, appliedParts: 1, rejectedParts: 1, providerAccepted: false },
+    sentFailedStatus: "MessagePartiallySent",
+    sentFailedProviderAccepted: false,
     sending: "MessageSending",
     unknown: "MessageUnknown",
     notSent: "MessageNotSent",
