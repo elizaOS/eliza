@@ -151,6 +151,15 @@ module node {
         if (req.method === "POST" && path === "/api/v1/images/generations") {
           const raw = await readBody(req)
           const parsed = JSON.parse(raw) as { prompt?: string }
+          if (parsed.prompt === "broken-images") {
+            sendJson(res, 200, { data: [
+              { url: "   ", b64_json: "QUJD" },
+              { url: "not a url", b64_json: "REVG" },
+              { b64_json: "!!!not-base64!!!" },
+              { url: " https://cdn.elizaos.cloud/img/ok.png " },
+            ] })
+            return
+          }
           sendJson(res, 200, { data: [{ url: `https://cdn.elizaos.cloud/img/${encodeURIComponent(parsed.prompt ?? "art")}.png` }] })
           return
         }
@@ -372,6 +381,7 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       }))
       const vector = try tryPromise(() => handleCloudTextEmbedding(runtime, { text: "embed me" }))
       const images = try tryPromise(() => handleCloudImageGeneration(runtime, { prompt: "sunrise" }))
+      const mixedImages = try tryPromise(() => handleCloudImageGeneration(runtime, { prompt: "broken-images" }))
       const speech = try tryPromise(() => handleCloudTextToSpeech(runtime, { text: "good morning", voice: "nova" }))
       const transcript = try tryPromise(() => handleCloudTranscription(runtime, {
         audioUrl: "",
@@ -398,6 +408,11 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
         assert.deepStrictEqual(vector, [0.25, 0.5, 0.08])
         assert.deepStrictEqual(server.state.embeddingDimensions, [512])
         assert.deepStrictEqual(images, [{ url: "https://cdn.elizaos.cloud/img/sunrise.png" }])
+        assert.deepStrictEqual(mixedImages, [
+          { url: "data:image/png;base64,QUJD" },
+          { url: "data:image/png;base64,REVG" },
+          { url: "https://cdn.elizaos.cloud/img/ok.png" },
+        ])
         assert.strictEqual(new TextDecoder().decode(speech), "AUDIO:nova:good morning")
         assert.strictEqual(transcript, "transcript:spoken-words")
         assert.isTrue(plugin.models !== undefined && ModelType.TEXT_SMALL in plugin.models && ModelType.TRANSCRIPTION in plugin.models)
