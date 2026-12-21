@@ -130,7 +130,11 @@ function shapes(steps: readonly PhoneStep[]): Step[] {
 }
 
 export function boundedRequiredDeviceProtocol(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 1
+  // Infinity is a requirement no device satisfies, so it stays
+  // unsatisfiable (fail closed) instead of falling back to protocol 1;
+  // only a missing/NaN/negative/fractional requirement reads as 1.
+  if (value === Number.POSITIVE_INFINITY) return Number.MAX_SAFE_INTEGER
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 ? value : 1
 }
 
 function onDevice(catalog: PhoneWorkflowCatalog, operation: (typeof phone)[number], device: DraftDevice | undefined): boolean {
