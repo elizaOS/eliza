@@ -106,6 +106,12 @@ export function graphStoreMutateId(value: string | undefined): string | undefine
 export function graphStoreMutateCleanText(value: string): string | undefined {
   const cleaned = graphStoreMutateText(value)
   if (cleaned === undefined) return undefined
+  // Edge-stripping a visible value is fine, but an interior blank-rendering
+  // character makes the value contaminated: rewriting it would collapse two
+  // distinct identity/relation values onto one ("ada\u200b@example.com"
+  // onto "ada@example.com"), so refuse it like a contaminated id instead.
+  // Grapheme extenders after a visible base (variation selectors, tag
+  // sequences, joiners) are part of the rendered value and stay.
   const blank = new RegExp(`^(?:${GRAPH_STORE_MUTATE_BLANK_RENDERING.source})$`, "u")
   let out = ""
   // Track the last visible base, not the previous emitted character: a
@@ -115,8 +121,9 @@ export function graphStoreMutateCleanText(value: string): string | undefined {
   let lastVisibleBase: string | undefined
   for (const char of cleaned) {
     if (!blank.test(char)) { out += char; lastVisibleBase = char; continue }
-    const extender = char === "\u200C" || char === "\u200D" || /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u{E0020}-\u{E007F}]$/u.test(char)
-    if (extender && lastVisibleBase !== undefined && !/\s/u.test(lastVisibleBase)) out += char
+    const extender = char === "\u200C" || char === "\u200D" || /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u{E0020}-\u{E007F}\u180B-\u180D\u180F\u034F]$/u.test(char)
+    if (!extender || lastVisibleBase === undefined || /\s/u.test(lastVisibleBase)) return undefined
+    out += char
   }
   return graphStoreMutateText(out)
 }

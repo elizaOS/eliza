@@ -1,6 +1,6 @@
 // spec/relationships/index.md, "Story: Resolve people and manage the graph inside my agent"; spec/relationships/index.md, "Identity evidence is scoped by tenant and namespace before it can resolve a person"; spec/relationships/index.md, "The two endpoints of a relationship must belong to the requested tenant"; spec/relationships/index.md, "Merging duplicates retargets the edges of that tenant and preserves other tenants"; spec/relationships/index.md, "Graph mutations preserve tenant isolation and atomic merges eliminate self-edges and duplicate edges"; spec/relationships/index.md, "RELATIONSHIPS manages non-identity graph nodes and edges and RELATIONSHIPS_CONTEXT summarizes them"
 import { assert, it } from "@effect/vitest"
-import { graphStoreMutateCleanText, graphStoreMutateId, graphStoreMutateText, graphStoreMutateEvent } from "../src/index.vibe"
+import { graphStoreMutateCleanText, graphStoreMutateId, graphStoreMutateText, graphStoreMutateEvent, makeDatabaseGraphStore, makeMemoryGraphStore, type GraphCacheAdapter } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(graphStoreMutateText("\u200b"), undefined)
@@ -47,10 +47,10 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphStoreMutateText("\u034F"), undefined)
 })
 
-it("interior blank-rendering characters do not split a stored text field", () => {
-  assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "recordIdentity", claim: { tenant: "tenant-1", entity: "entity-1", identitySource: "email", identityValue: "ada\u200b@example.com" } })), JSON.stringify({ type: "recordIdentity", claim: { tenant: "tenant-1", entity: "entity-1", identitySource: "email", identityValue: "ada@example.com" } }))
-  assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "A\u200bda" })), JSON.stringify({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "Ada" }))
-  assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addRelationship", edge: { edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "kno\u2800ws" } })), JSON.stringify({ type: "addRelationship", edge: { edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "knows" } }))
+it("interior blank-rendering characters refuse instead of rewriting a stored text field", () => {
+  assert.strictEqual(graphStoreMutateEvent({ type: "recordIdentity", claim: { tenant: "tenant-1", entity: "entity-1", identitySource: "email", identityValue: "ada\u200b@example.com" } }), undefined)
+  assert.strictEqual(graphStoreMutateEvent({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "A\u200bda" }), undefined)
+  assert.strictEqual(graphStoreMutateEvent({ type: "addRelationship", edge: { edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "kno\u2800ws" } }), undefined)
   assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "a\u2764\uFE0Fb" })), JSON.stringify({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: "a\u2764\uFE0Fb" }))
 })
 
@@ -59,4 +59,36 @@ it("tag-sequence flags round-trip through interior cleaning unchanged", () => {
   assert.strictEqual(graphStoreMutateCleanText(england), england)
   assert.strictEqual(graphStoreMutateCleanText(`Ada ${england}`), `Ada ${england}`)
   assert.strictEqual(JSON.stringify(graphStoreMutateEvent({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: england })), JSON.stringify({ type: "addEntity", space: "tenant-1", entityId: "entity-1", entityName: england }))
+})
+
+it.effect("both graph stores refuse a blank or contaminated event field without mutating", effect () => {
+  const memory = makeMemoryGraphStore()
+  const memoryErr = try Effect.flip(memory.mutate({ type: "recordIdentity", claim: { tenant: "tenant-1", entity: "entity-1", identitySource: "email", identityValue: "ada\u200b@example.com" } }))
+  const memorySnap = try memory.snapshot("tenant-1")
+  try Effect.try(() => {
+    assert.strictEqual(memoryErr._tag, "RelationshipStoreFailure")
+    assert.strictEqual(memorySnap.identities.length, 0)
+    assert.strictEqual(memorySnap.entities.length, 0)
+  })
+
+  const backing = new Map<string, unknown>()
+  const adapter: GraphCacheAdapter = {
+    getCaches: <T,>(keys: string[]) =>
+      Promise.resolve(new Map(keys.filter((k) => backing.has(k)).map((k) => [k, backing.get(k) as T]))),
+    setCaches: <T,>(entries: Array<{ key: string; value: T }>) => {
+      entries.forEach(({ key, value }) => backing.set(key, value))
+      return Promise.resolve(true)
+    },
+  }
+  const database = makeDatabaseGraphStore(adapter)
+  const databaseErr = try Effect.flip(database.mutate({ type: "addRelationship", edge: { edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "kno\u2800ws" } }))
+  const databaseBlankErr = try Effect.flip(database.mutate({ type: "addEntity", space: "\u200b", entityId: "entity-1", entityName: "Ada" }))
+  const databaseSnap = try database.snapshot("tenant-1")
+  try Effect.try(() => {
+    assert.strictEqual(databaseErr._tag, "RelationshipStoreFailure")
+    assert.strictEqual(databaseBlankErr._tag, "RelationshipStoreFailure")
+    assert.strictEqual(databaseSnap.edges.length, 0)
+    assert.strictEqual(databaseSnap.entities.length, 0)
+    assert.strictEqual(backing.size, 0)
+  })
 })
