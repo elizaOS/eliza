@@ -497,7 +497,11 @@ export async function executeGuildManagement(
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Created category ${created.name} (${created.id}).`, data: { ...created } }
     }
     case "create_channel": {
-      const created = await backend.createChannel({ name: input.name ?? "channel", type: input.channelType ?? "text", parentId: input.parentId, topic: input.topic, reason })
+      const channelType = (input.channelType ?? "text").trim().toLowerCase()
+      if (!["text", "voice", "announcement", "forum", "stage"].includes(channelType)) {
+        return { ok: false, operation: input.operation, guildId: input.guildId, summary: `Unknown channel type: ${input.channelType}`, error: "DISCORD_UNKNOWN_CHANNEL_TYPE" }
+      }
+      const created = await backend.createChannel({ name: input.name ?? "channel", type: channelType, parentId: input.parentId, topic: input.topic, reason })
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Created channel #${created.name} (${created.id}).`, data: { ...created } }
     }
     case "edit_channel": {
