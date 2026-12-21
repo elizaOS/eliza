@@ -56,6 +56,7 @@ import {
   type SubscriptionExecutionMode,
 } from "./types.vibe"
 import { launchSetting, subscriptionExecutionAuthorizationFromMetadata } from "./security.vibe"
+import { readAdapterWord } from "./command-words.vibe"
 
 export const KNOWN_ADAPTER_TYPES: ReadonlySet<KnownAdapterId> = new Set([
   "elizaos",
@@ -324,15 +325,7 @@ export function preparePiProviderRoute(
 }
 
 export function normalizeTaskAgentAdapter(raw: string | undefined): KnownAdapterId | undefined {
-  const value = raw?.trim().toLowerCase()
-  if (!value) return undefined
-  if (value === "eliza" || value === "elizaos" || value === "eliza-code" || value === "eliza-code-acp") return "elizaos"
-  if (value === "pi" || value === "pi-agent" || value === "pi-coding-agent") return "pi-agent"
-  if (value === "claude" || value === "claude-code" || value === "claude-agent") return "claude"
-  if (value === "codex" || value === "codex-acp" || value === "openai-codex") return "codex"
-  if (value === "kimi" || value === "kimi-code") return "kimi"
-  if (value === "grok" || value === "grok-build") return "grok"
-  return undefined
+  return readAdapterWord(raw)
 }
 
 export interface BackendAxisRouting {
