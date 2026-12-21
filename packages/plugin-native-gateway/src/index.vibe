@@ -8,6 +8,13 @@ import {
   mayRouteGatewayRpc,
   type GatewayConnection,
 } from "../gen/nativeGateway.effect.vibe"
+import {
+  readGatewayConnected,
+  readGatewayConnectionInfo,
+  readGatewayDiscovery,
+  readGatewayEvent,
+  readGatewayReply,
+} from "./gateway-words.vibe"
 import type {
   GatewayConnectOptions,
   GatewayDiscoveryOptions,
@@ -70,12 +77,6 @@ schema DiscoveryResultSchema {
   readonly status: string
 }
 
-schema GatewayEventSchema {
-  readonly event: string
-  payload?: Schema.Json
-  readonly seq?: number
-}
-
 const sessions = new WeakMap<GatewayPlugin, Semaphore.Semaphore>()
 
 function sessionPermit(port: GatewayPlugin): Semaphore.Semaphore {
@@ -131,7 +132,10 @@ export effect function receiveGatewayEvent(input: unknown) {
 }
 
 export effect function discoverGateways(options?: GatewayDiscoveryOptions, port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  const raw = try nativeReply("Gateway", "startDiscovery", DiscoveryResultSchema, () => port.startDiscovery(options))
+  const read = readGatewayDiscovery(raw)
+  if (read === undefined) throw new GatewaySessionRefused()
+  return read
 }
 
 export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
@@ -139,7 +143,10 @@ export effect function stopGatewayDiscovery(port: GatewayPlugin = Gateway) {
 }
 
 export effect function listDiscoveredGateways(port: GatewayPlugin = Gateway) {
-  return try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  const raw = try nativeReply("Gateway", "getDiscoveredGateways", DiscoveryResultSchema, () => port.getDiscoveredGateways())
+  const read = readGatewayDiscovery(raw)
+  if (read === undefined) throw new GatewaySessionRefused()
+  return read
 }
 
 export effect function observeGatewayEvents(
@@ -151,11 +158,11 @@ export effect function observeGatewayEvents(
   const gateway = try Machine
   return try acquireRelease(
     tryPromise(() => port.addListener("gatewayEvent", (raw) => {
-      const decoded = Schema.decodeUnknownOption(GatewayEventSchema)(raw)
-      if (Option.isNone(decoded)) return
+      const decoded = readGatewayEvent(raw)
+      if (decoded === undefined) return
       const current = runSync(gateway.get())
       if (mayRouteGatewayRpc(current, endpointId, generation)) {
-        onEvent(decoded.value)
+        onEvent(decoded)
       }
     })),
     (listener) => effect {
@@ -184,21 +191,26 @@ export effect function openManagedGatewaySession(options: GatewayConnectOptions,
       gateway.send({ type: "disconnectGateway" }) catch () => undefined
     },
   )
-  const connection = connected.sessionId
-  if (!connected.connected || connection === undefined || connection === "") throw new GatewaySessionRefused()
+  const readConnected = readGatewayConnected(connected)
+  const connection = readConnected?.sessionId
+  if (readConnected === undefined || !readConnected.connected || connection === undefined) throw new GatewaySessionRefused()
   const active: GatewayConnection = try confirmGatewayHandshake(endpointId, pending.connectionGeneration, true)
   return {
     sessionId: connection,
     generation: active.connectionGeneration,
     effect send(request: GatewaySendOptions) {
       const state = try gateway.get()
-      const current = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
-      if (current.sessionId !== connection || current.url === null ||
+      const currentRaw = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
+      const current = readGatewayConnectionInfo(currentRaw)
+      if (current === undefined || current.sessionId !== connection || current.url === null ||
           !mayRouteGatewayRpc(state, current.url.trim(), active.connectionGeneration)) throw new GatewaySessionRefused()
-      const reply = try nativeReply("Gateway", "send", ReplySchema, () => port.send(request))
-      const after = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
+      const replyRaw = try nativeReply("Gateway", "send", ReplySchema, () => port.send(request))
+      const reply = readGatewayReply(replyRaw)
+      if (reply === undefined) throw new GatewaySessionRefused()
+      const afterRaw = try nativeReply("Gateway", "getConnectionInfo", ConnectionInfoSchema, () => port.getConnectionInfo())
+      const after = readGatewayConnectionInfo(afterRaw)
       const afterState = try gateway.get()
-      if (after.sessionId !== connection || after.url !== current.url ||
+      if (after === undefined || after.sessionId !== connection || after.url !== current.url ||
           !mayRouteGatewayRpc(afterState, current.url.trim(), active.connectionGeneration)) throw new GatewaySessionRefused()
       return reply
     },
