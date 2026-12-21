@@ -53,6 +53,7 @@ export function capErrValue(value: unknown, depth = 0, seen: WeakMap<object, unk
     return value
   }
   if (Array.isArray(value)) {
+    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const items: unknown[] = []
     seen.set(value, items)
@@ -62,6 +63,7 @@ export function capErrValue(value: unknown, depth = 0, seen: WeakMap<object, unk
   if (typeof value === "object" && value !== null) {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return value
+    if (depth >= 32) return value
     if (seen.has(value)) return seen.get(value)
     const plain: Record<string, unknown> = {}
     seen.set(value, plain)
