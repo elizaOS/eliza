@@ -274,8 +274,14 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
     history: (chat, cursor, limit) => call(SignalMessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
     search: (text, chat, cursor, limit) => call(SignalSearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
     send: (chat, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/send", { chat, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
-    reply: (chat, replyTo, text, key, attachmentIds) => call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) }),
-    forward: (fromChat, toChat, message) => call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message }),
+    effect reply(chat, replyTo, text, key, attachmentIds) {
+      if (!Number.isSafeInteger(replyTo) || replyTo < 0) throw new SignalAccountInvalid({ path: "/reply" })
+      return try call(SignalChangeWire, "POST", "/reply", { chat, replyTo, text, ...(key === undefined ? {} : { key }), ...(attachmentIds === undefined ? {} : { attachmentIds }) })
+    },
+    effect forward(fromChat, toChat, message) {
+      if (!Number.isSafeInteger(message) || message < 0) throw new SignalAccountInvalid({ path: "/forward" })
+      return try call(SignalChangeWire, "POST", "/forward", { fromChat, toChat, message })
+    },
     effect react(chat, message, emoji) {
       if (!Number.isSafeInteger(message) || message < 0) throw new SignalAccountInvalid({ path: "/react" })
       return try call(SignalChangeWire, "POST", "/react", { chat, message, emoji })
@@ -288,7 +294,10 @@ export function signalAccountClient(transport: SignalAccountTransport): SignalAc
       if (!Number.isSafeInteger(message) || message < 0) throw new SignalAccountInvalid({ path: "/delete" })
       return try call(SignalChangeWire, "POST", "/delete", { chat, message, forEveryone })
     },
-    markRead: (chat, upTo) => call(SignalReadWire, "POST", "/read", { chat, upTo }),
+    effect markRead(chat, upTo) {
+      if (!Number.isSafeInteger(upTo) || upTo < 0) throw new SignalAccountInvalid({ path: "/read" })
+      return try call(SignalReadWire, "POST", "/read", { chat, upTo })
+    },
     effect sendTyping(chat, typing) { try call(Schema.Struct({ ok: Schema.Boolean }), "POST", "/typing", { chat, typing }) },
     uploadAttachment: (input) => call(SignalAttachmentDataWire, "POST", "/attachments", input),
     getAttachment: (id) => call(SignalAttachmentDataWire, "GET", `/attachments/${encoded(id)}`),

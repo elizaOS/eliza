@@ -13,8 +13,18 @@ describe("signalAccountClient negative message id", () => {
     const client = signalAccountClient(transport as never)
     const refused = client.react("chat-1", -5, "thumbsup") catch (error) =>
       error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const editRefused = client.edit("chat-1", -5, "hi") catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const removeRefused = client.remove("chat-1", 1.5, true) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const replyRefused = client.reply("chat-1", -5, "hi") catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const forwardRefused = client.forward("chat-1", "chat-2", -5) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
+    const readRefused = client.markRead("chat-1", -5) catch (error) =>
+      error instanceof SignalAccountInvalid ? "refused" : "unexpected"
     try Effect.try(() => {
-      assert.strictEqual(refused, "refused")
+      assert.deepStrictEqual([refused, editRefused, removeRefused, replyRefused, forwardRefused, readRefused], ["refused", "refused", "refused", "refused", "refused", "refused"])
       assert.deepStrictEqual(calls, [])
     })
   })
