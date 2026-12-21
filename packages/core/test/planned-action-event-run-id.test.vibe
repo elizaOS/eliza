@@ -1,0 +1,80 @@
+import { assert, describe, it } from "@effect/vitest"
+import { executePlannedToolCallPromise } from "../src/runtime/execute-planned-tool-call.vibe"
+import {
+  bridgeActionCompletedToStreams,
+  bridgeActionStartedToStreams,
+} from "../src/services/agent-event-bridge.vibe"
+import { AgentEventService } from "../src/services/agent-event.vibe"
+import type { Action } from "../src/types/components.vibe"
+import { EventType, type ActionEventPayload } from "../src/types/events.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+describe("executePlannedToolCall action event runId binding", () => {
+  it("keeps the originating runId on ACTION_COMPLETED when another room starts a run mid-action", async () => {
+    const runA = "11111111-1111-4111-8111-111111111111" as UUID
+    const runB = "22222222-2222-4222-8222-222222222222" as UUID
+    let currentRunId: UUID = runA
+
+    const events = new AgentEventService()
+    const observed: Array<{ type?: string; runId: string }> = []
+    events.subscribe((event) => {
+      if (event.stream === "action") {
+        observed.push({ type: event.data.type as string | undefined, runId: event.runId })
+      }
+    })
+
+    const action: Action = {
+      name: "SLOW_ACTION",
+      description: "Slow test action",
+      validate: async () => true,
+      handler: async () => {
+        currentRunId = runB
+        return { success: true, text: "done" }
+      },
+    }
+
+    const runtime = {
+      agentId: "33333333-3333-4333-8333-333333333333" as UUID,
+      actions: [action],
+      character: { name: "TestAgent" },
+      getCurrentRunId: () => currentRunId,
+      getService: (type: string) => (type === AgentEventService.serviceType ? events : null),
+      getServicesByType: () => [],
+      getRoom: async () => null,
+      emitEvent: async (eventType: string, payload: unknown) => {
+        if (eventType === EventType.ACTION_STARTED) {
+          bridgeActionStartedToStreams(payload as ActionEventPayload)
+        } else if (eventType === EventType.ACTION_COMPLETED) {
+          bridgeActionCompletedToStreams(payload as ActionEventPayload)
+        }
+      },
+      reportError: () => {},
+      logger: {
+        debug: () => {},
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+      },
+    }
+
+    const message: Memory = {
+      id: "44444444-4444-4444-8444-444444444444" as UUID,
+      entityId: "55555555-5555-4555-8555-555555555555" as UUID,
+      roomId: "66666666-6666-4666-8666-666666666666" as UUID,
+      content: { text: "run slow action", source: "chat" },
+    }
+
+    const result = await executePlannedToolCallPromise(
+      runtime as never,
+      { message, activeContexts: ["general"] },
+      { name: "SLOW_ACTION", params: {} },
+    )
+
+    assert.isTrue(result.success)
+    assert.deepStrictEqual(observed, [
+      { type: "start", runId: runA },
+      { type: "complete", runId: runA },
+    ])
+  })
+})
