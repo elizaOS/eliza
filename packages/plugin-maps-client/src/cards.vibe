@@ -1,5 +1,6 @@
 // spec/maps/attribution.md, "Only the reply to the latest request, for the current view, is shown"; spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"
 import { boundedText, TravelMode } from "./client/contracts.vibe"
+import { asciiTrimmed, asciiTrimmedEnd, fenceRestIsBlank, isAsciiBlank, mapsCardLine } from "./card-lines.vibe"
 
 module browser {
   /** @throws {never} */
@@ -58,8 +59,6 @@ export type MapsCard = typeof MapsCard.Type
 
 const decodeCard = Schema.decodeUnknownOption(Schema.fromJsonString(MapsCard))
 
-const opening = /^\s*\[[ \t]*MAPSCARD[ \t]*\][ \t]*$/
-const closing = /^\s*\[[ \t]*\/[ \t]*MAPSCARD[ \t]*\][ \t]*$/
 const fenceLine = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/
 
 interface Fence {
@@ -71,10 +70,10 @@ function fenceAfter(open: Fence | undefined, line: string): Fence | undefined {
   const found = fenceLine.exec(line)
   if (found === null) return open
   const run = found[1] ?? ""
-  const rest = (found[2] ?? "").trim()
+  const rest = found[2] ?? ""
   const character = run.charAt(0)
   if (open === undefined) return character === "`" && rest.includes("`") ? undefined : { character, length: run.length }
-  return character === open.character && run.length >= open.length && rest === "" ? undefined : open
+  return character === open.character && run.length >= open.length && fenceRestIsBlank(rest) ? undefined : open
 }
 
 export interface RecognizedMapsCard {
@@ -89,7 +88,7 @@ export function recognizedMapsCards(text: string): readonly RecognizedMapsCard[]
   let fence: Fence | undefined
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index] ?? ""
-    if (fence === undefined && opening.test(line) && closing.test(lines[index + 2] ?? "")) {
+    if (fence === undefined && mapsCardLine(line) === "opening" && mapsCardLine(lines[index + 2] ?? "") === "closing") {
       const card = decodeCard(lines[index + 1] ?? "")
       if (card._tag === "Some") {
         found.push({ card: card.value, start: index, end: index + 2 })
@@ -107,7 +106,7 @@ export function withoutMapsCards(text: string): string {
   if (cards.length === 0) return text
   const lines = text.split(/\r?\n/)
   const hidden = new Set(cards.flatMap(({ start, end }) => [start, start + 1, end]))
-  return lines.filter((_, index) => !hidden.has(index)).join("\n").replace(/\n{3,}/g, "\n\n").trim()
+  return asciiTrimmed(lines.filter((_, index) => !hidden.has(index)).join("\n").replace(/\n{3,}/g, "\n\n"))
 }
 
 export function serializeMapsCard(card: MapsCard): string {
@@ -116,8 +115,8 @@ export function serializeMapsCard(card: MapsCard): string {
 
 export function appendMapsCard(text: string, card: MapsCard): string {
   const marker = serializeMapsCard(card)
-  const body = text.replace(/\s+$/, "")
-  if (body.trim() === "") return marker
+  const body = asciiTrimmedEnd(text)
+  if (isAsciiBlank(body)) return marker
   const open = body.split(/\r?\n/).reduce<Fence | undefined>(fenceAfter, undefined)
   const closed = open === undefined ? body : `${body}\n${open.character.repeat(open.length)}`
   return `${closed}\n\n${marker}`
