@@ -212,7 +212,7 @@ export function createChangeRequestsStore(): ChangeRequestsStore {
       const revision = text(wire.revision)
       if (kind === undefined || id === "" || revision.trim() === "" || text(wire.state) !== "pending") return undefined
       const before = numbers.get(id)
-      next = Math.max(next, floor)
+      next = boundedChangeRequestFloor(next, floor)
       const counted = before === undefined
         ? { filing: ++next, revision, changes: 0 }
         : before.revision === revision ? before : { ...before, revision, changes: before.changes + 1 }
@@ -264,4 +264,8 @@ export function createChangeRequestsStore(): ChangeRequestsStore {
       version.reset()
     },
   }
+}
+
+export function boundedChangeRequestFloor(next: number, floor: number | undefined): number {
+  return typeof floor === "number" && Number.isFinite(floor) ? Math.max(next, floor) : next
 }
