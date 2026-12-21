@@ -6,6 +6,10 @@ describe("adoptEarlierClock zero-width label", () => {
     const kept = try adoptEarlierClock(JSON.stringify({
       alarms: [{ hour: 7, minute: 30, enabled: true, label: "Wake\u2060 up" }],
     }), { now: 1700000000000, zone: "UTC" })
-    try Effect.try(() => assert.strictEqual(kept.alarms.items[0]?.label, "Wake up"))
+    try Effect.try(() => assert.strictEqual(kept.alarms.items[0]?.label, "Wake up")
+    const family = try adoptEarlierClock(JSON.stringify({
+      alarms: [{ hour: 8, minute: 0, enabled: true, label: "\u{1f468}\u200d\u{1f469}\u200d\u{1f467} family" }],
+    }), { now: 1700000000000, zone: "UTC" })
+    try Effect.try(() => assert.strictEqual(family.alarms.items[0]?.label, "\u{1f468}\u200d\u{1f469}\u200d\u{1f467} family"))
   })
 })
