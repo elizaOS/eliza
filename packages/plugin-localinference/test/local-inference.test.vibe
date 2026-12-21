@@ -316,6 +316,7 @@ it.effect(`Embed with the assigned model in its vector space and serve speech on
     const plugin = try localInferencePlugin(engine, { launch, stateDirectory: state }, testCatalog)
     const runtime = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
     try promise(() => Promise.resolve(plugin.init?.({}, runtime)))
+    try promise(() => Promise.resolve(plugin.init?.({}, runtime)))
     assert.deepStrictEqual(runtime.getModelRegistrations().map((entry) => [entry.modelType, entry.provider, entry.metadata?.displayModel]), [
       [ModelType.TEXT_EMBEDDING, localInferenceProvider, "bge-small-en-v1.5"], [ModelType.TEXT_TO_SPEECH, localInferenceProvider, undefined], [ModelType.TRANSCRIPTION, localInferenceProvider, undefined],
     ])
@@ -328,6 +329,7 @@ it.effect(`Embed with the assigned model in its vector space and serve speech on
     assert.strictEqual(heard, "heard 8 samples at 16000")
     assert.includeMembers(calls, ["warm bge-small-en-v1.5", "speak Your keys are on the hook."])
     try promise(() => Promise.resolve(plugin.dispose?.()))
+    assert.strictEqual(try promise(() => runtime.getModel(ModelType.TEXT_TO_SPEECH)!(runtime, { text: "after dispose" }).then(() => "spoke", (err: { readonly _tag?: string }) => err._tag)), "EngineUnavailable")
 
     const withoutEmbeddings = try localInferencePlugin(engine, { launch: { ...launch, embeddings: "none" }, stateDirectory: state }, testCatalog)
     const plain = try Effect.try(() => new AgentRuntime({ character: { name: "Eliza", bio: [] } }))
