@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSpeechEndMs } from "../src/voice/live-asr.vibe"
+
+it("NaN live ASR clock falls back to zero speech-end latency", () => {
+  assert.strictEqual(boundedSpeechEndMs(Number.NaN, 1000), 0)
+  assert.strictEqual(boundedSpeechEndMs(2000, Number.NaN), 0)
+  assert.strictEqual(boundedSpeechEndMs(undefined, 1000), 0)
+  assert.strictEqual(boundedSpeechEndMs(1123, 1000), 123)
+  assert.strictEqual(boundedSpeechEndMs(1000, 2000), 0)
+})
