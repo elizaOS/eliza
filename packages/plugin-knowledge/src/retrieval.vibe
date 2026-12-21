@@ -166,7 +166,7 @@ export function scoreChunksBm25AndCosine(
   }
   return scored.sort((left, right) => {
     if (right.score !== left.score) return right.score - left.score
-    if (left.chunk.docId !== right.chunk.docId) return left.chunk.docId.localeCompare(right.chunk.docId)
+    if (left.chunk.docId !== right.chunk.docId) return left.chunk.docId < right.chunk.docId ? -1 : 1
     return left.chunk.index - right.chunk.index
   })
 }
