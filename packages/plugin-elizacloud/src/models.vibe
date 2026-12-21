@@ -319,12 +319,12 @@ export function handleCloudTextToSpeech(runtime: IAgentRuntime, params: TextToSp
     const access = try requireCloudAccess(runtime)
     const text = typeof params === "string" ? params : params.text
     const voice = (typeof params === "string" ? "" : params.voice?.trim() ?? "") || readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_VOICE")
-    const model = readCloudTextSetting(runtime, "ELIZAOS_CLOUD_TTS_MODEL") || readCloudTextSetting(runtime, "TTS_MODEL")
+    const model = resolveEffectiveCloudModels(runtime).tts.modelId
     const speed = typeof params === "string" ? undefined : params.speed
     const payload = {
       text,
       ...(voice === "" ? {} : { voiceId: voice }),
-      ...(model === "" ? {} : { modelId: model }),
+      modelId: model,
       ...(speed === undefined || !Number.isFinite(speed) ? {} : { speed: Math.min(1.2, Math.max(0.7, speed)) }),
     }
     return try executeAuthorizedBinary(`${access.origin}/api/v1/voice/tts`, access.key, payload, "tts", access.fetchFn)
