@@ -1,0 +1,27 @@
+// spec/files/pdfInterpretation.md, "The PDF service reads a copied byte array and checks every rendered page"
+const mediaTypePattern = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/u
+
+export function canonicalMediaType(raw: string): string {
+  const mediaType = (raw.split(";", 1)[0] ?? "").trim().toLowerCase()
+  return mediaTypePattern.test(mediaType) ? mediaType : ""
+}
+
+export function isPdfMediaType(raw: string): boolean {
+  return canonicalMediaType(raw) === "application/pdf"
+}
+
+export function renderedPageImageBase64(url: string): string | undefined {
+  const commaAt = url.indexOf(",")
+  if (commaAt < 0) return undefined
+  const header = url.slice(0, commaAt).trim().toLowerCase()
+  const payload = url.slice(commaAt + 1)
+  if (!header.startsWith("data:")) return undefined
+  const parts = header.slice("data:".length).split(";").map((part) => part.trim())
+  const mediaType = canonicalMediaType(parts[0] ?? "")
+  if (!mediaType.startsWith("image/") || !parts.slice(1).includes("base64")) return undefined
+  return /^[A-Za-z0-9+/]*={0,2}$/u.test(payload) ? payload : undefined
+}
+
+export function isBlankPageMarker(text: string): boolean {
+  return text.trim().toLowerCase().replace(/\s+/gu, " ") === "[blank page]"
+}
