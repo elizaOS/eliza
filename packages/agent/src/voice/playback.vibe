@@ -508,7 +508,7 @@ export class SegmentedSpeechPlayback {
   }
 
   speakSegments(segments: readonly string[], segmentPlayed: () => void = nothing): Promise<void> {
-    return startReply(this.#core, segments, segmentPlayed)
+    return startReply(this.#core, segments.filter((segment) => segment.trim() !== ""), segmentPlayed)
   }
 
   stop(): void {
