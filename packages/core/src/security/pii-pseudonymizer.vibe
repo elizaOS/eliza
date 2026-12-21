@@ -848,7 +848,7 @@ module edge {
   const MAX_CORPUS_TOKENS = 16_384
 
   export function boundedPseudonymMinValueLength(value: number | undefined): number {
-    return typeof value === "number" && Number.isFinite(value) ? value : 2
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 2
   }
 
   export class PseudonymSession {

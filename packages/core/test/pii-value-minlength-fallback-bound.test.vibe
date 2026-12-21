@@ -3,6 +3,7 @@ import { boundedPseudonymMinValueLength } from "../src/security/pii-pseudonymize
 
 it("NaN minimum value length falls back to the default", () => {
   assert.strictEqual(boundedPseudonymMinValueLength(Number.NaN), 2)
+  assert.strictEqual(boundedPseudonymMinValueLength(-1), 2)
   assert.strictEqual(boundedPseudonymMinValueLength(Number.POSITIVE_INFINITY), 2)
   assert.strictEqual(boundedPseudonymMinValueLength(undefined), 2)
   assert.strictEqual(boundedPseudonymMinValueLength(4), 4)
