@@ -37,8 +37,9 @@ effect function authorizePhoneOperation(
   options: PhoneAuthorityOptions,
   operation: PhoneOperation,
 ) {
+  const requested: PhoneAuthorityOptions = { ...options }
   const status = try tryPromise(() => device.status())
-  const authority = phoneAuthorityFromStatus(status, options)
+  const authority = phoneAuthorityFromStatus(status, requested)
   try requirePhoneAuthority(authority, operation)
   return { status, authority }
 }
@@ -69,10 +70,11 @@ export effect function placeNativePhoneCall(
 }
 
 export effect function readNativeCallHistory(
-  ask: RecentCallsAsk = {},
+  requested: RecentCallsAsk = {},
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
+  const ask: RecentCallsAsk = { ...requested }
   const { authority } = try authorizePhoneOperation(device, options, "ReadCallHistory")
   if (ask.limit !== undefined && (!Number.isSafeInteger(ask.limit) || ask.limit < 1 || ask.limit > TELEPHONY_CALL_LOG_MAX)) {
     throw new NativePhoneRefused({ operation: "ReadCallHistory", authority })

@@ -47,12 +47,15 @@ function makePhoneStatus(options: {
   }
 }
 
-function createFakePhoneBridge(status: TelephonyStatus) {
+function createFakePhoneBridge(status: TelephonyStatus, onStatus?: () => void) {
   const calls = { dial: 0, placeCall: 0, listRecentCalls: 0 }
 
   const plugin: PhoneNativePlugin = {
     imageCapability: async () => ({ version: 1, image: true, feature: "phone" }),
-    status: async () => status,
+    status: async () => {
+      onStatus?.()
+      return status
+    },
     requestAccess: async () => status,
     requestRole: async () => status,
     listRecentCalls: async () => {
@@ -145,5 +148,25 @@ it.effect('Dialer handoff works without Telecom or call grant, while placing cal
     historyRefusedBadLimit: "ReadCallHistory",
     dialOnlyCalls: { dial: 1, placeCall: 0, listRecentCalls: 0 },
     fullCalls: { dial: 0, placeCall: 0, listRecentCalls: 0 },
+  })
+})
+
+it.effect('Phone authority and call-history bounds are as called, however the options and ask are edited while the device answers (spec/nativePhone/index.md, "Opening the dialer and placing a call require different authority")', effect () => {
+  const callOptions: { callGrant: boolean } = { callGrant: true }
+  const ask: { limit: number } = { limit: 10 }
+  const bridge = createFakePhoneBridge(makePhoneStatus(), () => {
+    Object.assign(callOptions, { callGrant: false })
+    Object.assign(ask, { limit: TELEPHONY_CALL_LOG_MAX + 1 })
+  })
+  const placed = try placeNativePhoneCall("+14155550199", bridge.client, callOptions)
+  const history = try readNativeCallHistory(ask, bridge.client)
+  try equal({
+    placeStatus: placed.placeStatus,
+    historyCount: history.calls.length,
+    calls: bridge.calls,
+  }, {
+    placeStatus: "CallPlaced",
+    historyCount: 1,
+    calls: { dial: 0, placeCall: 1, listRecentCalls: 1 },
   })
 })
