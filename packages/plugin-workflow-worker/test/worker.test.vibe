@@ -254,15 +254,28 @@ it.live('Reject corrupt manifests, symlink escapes, missing closure dependencies
   const fakeCompilerProv = try workerProvenance()
   try fakeCompilerProv.build({ packageDir: dir.path, outputDir: fakeCompilerOut, identity, observeIdentity: () => succeed(identity) })
   const descriptor = try Effect.try(() => JSON.parse(goodManifestRaw) as { compiler: Record<string, unknown> })
-  const fakeDescriptor = { ...descriptor.compiler, compilerModule: "src/worker/main.js", engineDeclaration: "src/worker/main.js" }
+  const fakeDescriptor = { ...descriptor.compiler, compilerModule: "node_modules/typescript/lib/not-the-compiler.js" }
+  const fakeCompilerText = "export const notTheCompiler = true\n"
   const fakeDescriptorText = JSON.stringify(fakeDescriptor, null, 2) + "\n"
   const filesWithoutCompiler = Object.fromEntries(Object.entries(parsedManifest.files).filter(([key]) => key !== "node_modules/typescript/lib/typescript.js"))
   try promise(() => writeFiles(fakeCompilerOut, {
     "compiler/compiler.json": fakeDescriptorText,
-    "manifest.json": JSON.stringify({ ...parsedManifest, compiler: fakeDescriptor, files: { ...filesWithoutCompiler, "compiler/compiler.json": sha256Text(fakeDescriptorText) } }, null, 2) + "\n",
+    "node_modules/typescript/lib/not-the-compiler.js": fakeCompilerText,
+    "manifest.json": JSON.stringify({ ...parsedManifest, compiler: fakeDescriptor, files: { ...filesWithoutCompiler, "compiler/compiler.json": sha256Text(fakeDescriptorText), "node_modules/typescript/lib/not-the-compiler.js": sha256Text(fakeCompilerText) } }, null, 2) + "\n",
   }))
   try promise(() => removePath(childPath(fakeCompilerOut, "node_modules/typescript/lib/typescript.js")))
   const fakeCompilerRefused = try Effect.flip(verifyWorkerArtifact(fakeCompilerOut, identity))
+
+  const fakeVersionOut = try Effect.try(() => childPath(dir.path, "out-fake-version"))
+  const fakeVersionProv = try workerProvenance()
+  try fakeVersionProv.build({ packageDir: dir.path, outputDir: fakeVersionOut, identity, observeIdentity: () => succeed(identity) })
+  const fakeVersionDescriptor = { ...descriptor.compiler, packages: { typescript: "0.0.0-fake" } }
+  const fakeVersionText = JSON.stringify(fakeVersionDescriptor, null, 2) + "\n"
+  try promise(() => writeFiles(fakeVersionOut, {
+    "compiler/compiler.json": fakeVersionText,
+    "manifest.json": JSON.stringify({ ...parsedManifest, compiler: fakeVersionDescriptor, files: { ...parsedManifest.files, "compiler/compiler.json": sha256Text(fakeVersionText) } }, null, 2) + "\n",
+  }))
+  const fakeVersionRefused = try Effect.flip(verifyWorkerArtifact(fakeVersionOut, identity))
 
   const symlinkInstalledStage = try Effect.try(() => childPath(dir.path, "stage-install-symlink"))
   const symlinkInstallProv = try workerProvenance()
@@ -300,6 +313,7 @@ it.live('Reject corrupt manifests, symlink escapes, missing closure dependencies
         wrongPkgRefused instanceof WorkerArtifactRefused,
         missingLibRefused instanceof WorkerArtifactRefused,
         fakeCompilerRefused instanceof WorkerArtifactRefused,
+        fakeVersionRefused instanceof WorkerArtifactRefused,
       ],
     },
     {
@@ -307,7 +321,7 @@ it.live('Reject corrupt manifests, symlink escapes, missing closure dependencies
       stamps: [true, true, true, "WorkerRefused", false, "WorkerRefused"],
       symlinks: [true, true, "WorkerRefused", false],
       corruptManifest: [true, true, true, true],
-      missingAndWrongPkg: [true, true, true, true],
+      missingAndWrongPkg: [true, true, true, true, true],
     },
   ))
 })
