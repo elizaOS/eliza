@@ -1411,4 +1411,21 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
 
         print("[LIVE_CEREBRAS_METRICS] model=\(activeModel) probeLatencyMs=\(probe.latencyMs) modelsCount=\(probe.models.count) homeLatencyMs=\(homeLatencyMs) timerLatencyMs=\(timerLatencyMs) homeCall=\(viewsCall?.name ?? "")(\(viewsCall?.argumentsJSON ?? "")) timerCall=\(timerCall?.name ?? "")(\(timerCall?.argumentsJSON ?? ""))")
     }
+
+
+    func testAnthropicOrphanToolResultDowngradesToUserText() {
+        let conversation = DirectLlmWire.buildAnthropicConversation(
+            messages: [
+                DirectLlmMessage(role: "user", content: "hi"),
+                DirectLlmMessage(role: "tool", content: "orphan payload", toolCallId: "missing_1"),
+                DirectLlmMessage(role: "tool", content: "no id payload"),
+            ],
+            systemPrompt: nil
+        )
+        let blocks = conversation.messages.flatMap { ($0["content"] as? [[String: Any]]) ?? [] }
+        XCTAssertFalse(blocks.contains { ($0["type"] as? String) == "tool_result" })
+        let texts = blocks.compactMap { $0["text"] as? String }
+        XCTAssertTrue(texts.contains("[tool result]\norphan payload"))
+        XCTAssertTrue(texts.contains("[tool result]\nno id payload"))
+    }
 }
