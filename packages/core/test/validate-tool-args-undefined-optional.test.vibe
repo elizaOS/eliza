@@ -1,0 +1,39 @@
+// spec/core/actionPlanning.md, "Only a registered action with valid arguments and a permitted role is invoked"
+import { assert, it } from "@effect/vitest"
+import { validateToolArgs } from "../src/actions/validate-tool-args.vibe"
+import type { Action } from "../src/types/components.vibe"
+
+const action = {
+  name: "SEARCH",
+  description: "Search",
+  parameters: [
+    {
+      name: "query",
+      description: "Query",
+      required: true,
+      schema: { type: "string" },
+    },
+    {
+      name: "limit",
+      description: "Limit",
+      required: false,
+      schema: { type: "integer" },
+    },
+  ],
+} as unknown as Action
+
+it.effect("does not report an explicitly undefined optional parameter as invalid", effect () => {
+  const result = try validateToolArgs(action, {
+    query: "x",
+    limit: undefined,
+  })
+  assert.isTrue(result.valid)
+  assert.deepStrictEqual(result.args, { query: "x" })
+  assert.strictEqual(result.invalidParameterNames, undefined)
+})
+
+it.effect("still reports a required parameter supplied as undefined", effect () => {
+  const result = try validateToolArgs(action, { query: undefined })
+  assert.isFalse(result.valid)
+  assert.deepStrictEqual(result.invalidParameterNames, ["query"])
+})
