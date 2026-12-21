@@ -75,7 +75,8 @@ export function namedCalendarReadTarget(context: Pick<NamedCalendarReadContext, 
 }
 
 export function namedReadWindow(startMs: number): { readonly startMs: number; readonly endMs: number } {
-  return { startMs: wholeSecond(startMs - 1000), endMs: wholeSecond(startMs + 1000) }
+  const bounded = boundedNamedReadStart(startMs)
+  return { startMs: wholeSecond(bounded - 1000), endMs: wholeSecond(bounded + 1000) }
 }
 
 const numbers = new Map<string, number>()
@@ -148,4 +149,8 @@ export effect function executeNamedCalendarRead(provider: NamedCalendarReadProvi
     summary: "Shared the matching event you chose. Its requested update still requires a separate review.",
     foregroundResult: { version: 1, kind: "calendar_named", action: "read", name: requested.name, basis: "owner-chosen", operation: exact, record: fresh },
   } satisfies NamedReadOutcome
+}
+
+export function boundedNamedReadStart(startMs: number): number {
+  return Number.isFinite(startMs) ? startMs : 0
 }
