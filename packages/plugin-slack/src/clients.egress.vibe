@@ -3,7 +3,7 @@ import { App, webApi } from "@slack/bolt"
 import { declassifyToSlackClient, type SecretSlackToken } from "../gen/slack.effect.vibe"
 
 export function slackApp(botToken: Redacted.Redacted<SecretSlackToken>, appToken: Redacted.Redacted<SecretSlackToken>): App {
-  return new App({ token: declassifyToSlackClient(Redacted.value(botToken)), appToken: declassifyToSlackClient(Redacted.value(appToken)), socketMode: true })
+  return new App({ token: declassifyToSlackClient(Redacted.value(botToken)).trim(), appToken: declassifyToSlackClient(Redacted.value(appToken)).trim(), socketMode: true })
 }
 
 export function slackWriter(botToken: Redacted.Redacted<SecretSlackToken>, options: webApi.WebClientOptions): webApi.WebClient {
