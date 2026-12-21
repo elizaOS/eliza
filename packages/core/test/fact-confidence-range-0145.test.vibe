@@ -1,0 +1,11 @@
+// spec/core/factWrites.md, "Story: Merge every contribution once into its canonical fact"
+import { assert, it } from "@effect/vitest"
+import { mergeStrongerFactMetadata } from "../src/runtime/fact-write-dedupe.vibe"
+
+const fact = (confidence: number) => ({ metadata: { confidence } }) as never
+
+it("merges no fact confidence outside the range a confidence can hold", () => {
+  assert.strictEqual(mergeStrongerFactMetadata(fact(0.5), fact(1.5)), null)
+  assert.deepStrictEqual(mergeStrongerFactMetadata(fact(1.5), fact(0.9)), { confidence: 0.9 })
+  assert.deepStrictEqual(mergeStrongerFactMetadata(fact(0.5), fact(0.8)), { confidence: 0.8 })
+})
