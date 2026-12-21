@@ -1,5 +1,6 @@
 // spec/codingTools/index.md, "Story: Read and edit my authorized project files"; spec/codingTools/index.md, "Story: Enforce sandbox confinement and bounded tool outputs"; spec/codingTools/fileSession.md, "WEB_FETCH, PUBLIC_WEB_FETCH and CODING_WEB_SEARCH read the public web"
 import { turnNotes } from "@elizaos/agent-host"
+import { codingFileOperationWords, codingPlatformWords, fileOperationWordOf, isLocalYoloRuntime, isStoreBuildVariant, platformWordOf, type CodingFileOperationWord, type CodingPlatformWord } from "./lib/coding-words.vibe"
 import { serviceOf, type IAgentRuntime, type Plugin } from "@elizaos/core"
 import type { WorkspaceAccess } from "../gen/codingTools.effect.vibe"
 import {
@@ -264,6 +265,12 @@ export {
   splitShellArgs,
   success,
   successActionResult,
+  codingFileOperationWords,
+  codingPlatformWords,
+  fileOperationWordOf,
+  isLocalYoloRuntime,
+  isStoreBuildVariant,
+  platformWordOf,
   summarizeFileOperation,
   summarizeShellCommand,
   traversesBlockedPath,
@@ -284,6 +291,8 @@ export type {
   CodingCapturedError,
   CodingCommandResult,
   CodingFileOperation,
+  CodingFileOperationWord,
+  CodingPlatformWord,
   CodingHumanFeedback,
   CodingIteration,
   CodingToolsContext,
