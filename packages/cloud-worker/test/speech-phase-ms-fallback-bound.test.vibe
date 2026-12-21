@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedPhaseMs } from "../src/services/speech-session.vibe"
+
+it("NaN speech phase clock falls back to zero ms", () => {
+  assert.strictEqual(boundedPhaseMs(2000, Number.NaN), 0)
+  assert.strictEqual(boundedPhaseMs(Number.NaN, 1000), 0)
+  assert.strictEqual(boundedPhaseMs(undefined, 1000), 0)
+  assert.strictEqual(boundedPhaseMs(1123, 1000), 123)
+  assert.strictEqual(boundedPhaseMs(1000, 2000), 0)
+})
