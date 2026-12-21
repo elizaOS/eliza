@@ -1,0 +1,117 @@
+// spec/drive/index.md, "Story: Let the assistant browse, edit and organize Drive only under owner consent and approval"
+//
+// One reader for the whole Drive word family. Descriptive model-output and
+// server words (corpus scope, destination tab, Sheets value-input option and
+// MIME types) are read with the trim and case folding their producers already
+// allow, so a respelled descriptive word still names the same thing.
+// Permission type and role words are authorisation words: they are read as
+// exact literals only and never folded, so a respelled grant names nothing.
+
+export type DriveCorporaWord = "user" | "drive" | "allDrives"
+export type DriveValueInputOptionWord = "RAW" | "USER_ENTERED"
+export type DrivePermissionTypeWord = "user" | "group" | "domain" | "anyone"
+export type DrivePermissionRoleWord =
+  | "organizer"
+  | "fileOrganizer"
+  | "writer"
+  | "commenter"
+  | "reader"
+export type DriveProposalRoleWord = "reader" | "commenter" | "writer"
+
+const corporaWords = new Map<string, DriveCorporaWord>([
+  ["user", "user"],
+  ["drive", "drive"],
+  ["alldrives", "allDrives"],
+])
+
+const tabWords = new Map<string, string>([
+  ["home", "home"],
+  ["starred", "starred"],
+  ["shared", "shared"],
+  ["files", "files"],
+  ["recent", "recent"],
+  ["trash", "trash"],
+  ["storage", "storage"],
+])
+
+const valueInputOptionWords = new Map<string, DriveValueInputOptionWord>([
+  ["raw", "RAW"],
+  ["user_entered", "USER_ENTERED"],
+])
+
+const readableTextMimeTypes = new Set([
+  "application/json",
+  "application/xml",
+  "application/javascript",
+  "application/typescript",
+])
+
+const permissionTypeWords = new Set<string>(["user", "group", "domain", "anyone"])
+const permissionRoleWords = new Set<string>([
+  "organizer",
+  "fileOrganizer",
+  "writer",
+  "commenter",
+  "reader",
+])
+const proposalRoleWords = new Set<string>(["reader", "commenter", "writer"])
+
+function descriptiveWord(value: string | undefined): string {
+  return value === undefined ? "" : value.trim().toLowerCase()
+}
+
+export function readDriveCorporaWord(
+  value: string | undefined,
+): DriveCorporaWord | undefined {
+  return corporaWords.get(descriptiveWord(value))
+}
+
+export function readDriveTabWord(value: string | undefined): string {
+  const trimmed = value === undefined ? "" : value.trim()
+  if (trimmed === "") return "home"
+  return tabWords.get(trimmed.toLowerCase()) ?? trimmed
+}
+
+export function readDriveValueInputOptionWord(
+  value: string | undefined,
+): DriveValueInputOptionWord {
+  return valueInputOptionWords.get(descriptiveWord(value)) ?? "USER_ENTERED"
+}
+
+export function readDriveMimeTypeWord(
+  value: string | undefined,
+): string | undefined {
+  if (value === undefined) return undefined
+  const essence = (value.split(";", 1)[0] ?? "").trim().toLowerCase()
+  return essence === "" ? undefined : essence
+}
+
+export function isReadableDriveTextMime(mimeType: string): boolean {
+  const essence = readDriveMimeTypeWord(mimeType)
+  return essence !== undefined
+    && (essence.startsWith("text/") || readableTextMimeTypes.has(essence))
+}
+
+export function readDrivePermissionTypeWord(
+  value: string,
+): DrivePermissionTypeWord | undefined {
+  return permissionTypeWords.has(value)
+    ? (value as DrivePermissionTypeWord)
+    : undefined
+}
+
+export function readDrivePermissionRoleWord(
+  value: string,
+): DrivePermissionRoleWord | undefined {
+  return permissionRoleWords.has(value)
+    ? (value as DrivePermissionRoleWord)
+    : undefined
+}
+
+export function readDriveProposalRoleWord(
+  value: string | undefined,
+): DriveProposalRoleWord | undefined {
+  return value !== undefined && proposalRoleWords.has(value)
+    ? (value as DriveProposalRoleWord)
+    : undefined
+}
