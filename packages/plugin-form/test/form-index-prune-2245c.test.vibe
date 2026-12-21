@@ -1,0 +1,22 @@
+// spec/form/index.md, "Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions"
+import { assert, it } from "@effect/vitest"
+import { FormService } from "../src/index.vibe"
+
+it.effect("Listing sessions prunes index entries whose session is gone, keeping other owners", effect () => {
+  const bucket = new Map<string, unknown>([
+    ["form:sessions:index", { entries: [
+      { ownerId: "owner-a", sessionId: "gone" },
+      { ownerId: "owner-b", sessionId: "kept" },
+    ] }],
+  ])
+  const service = new FormService(undefined, {
+    getCache: async <T,>(key: string) => bucket.get(key) as T | undefined,
+    setCache: async <T,>(key: string, value: T) => { bucket.set(key, value); return true },
+    now: sync(() => 1_700_000_000_000),
+  })
+  const listed = try promise(() => service.listSessions("owner-a"))
+  assert.deepStrictEqual(listed, [])
+  assert.deepStrictEqual(bucket.get("form:sessions:index"), {
+    entries: [{ ownerId: "owner-b", sessionId: "kept" }],
+  })
+})
