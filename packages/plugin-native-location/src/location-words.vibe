@@ -1,0 +1,93 @@
+// spec/nativeLocation/index.md, "Story: Use a fresh device location and stop updates when I close the view"; spec/nativeLocation/index.md, "A fix is usable only with permission, valid coordinates, and allowed cache age"
+//
+// One shared reader for every word native location is directed with,
+// split by what each word does. The access and grant words authorise
+// how precise a fix may be, so they are exact-literal and fail
+// closed: only "PreciseAccess" names a precise grant, only
+// "PreciseLocation" is a precise grant, and a respelled, unknown or
+// prototype name reads as nothing, so the caller keeps its existing
+// fallback (no location, a refused watch, or a fix that is not
+// reported precise). The reading-kind and source words are
+// descriptive reply words, so padding is trimmed and case is folded:
+// "FIX" still names a fix and "Cached" still names a cached fix, and
+// both then pass through the same permission and cache-age gates an
+// exact spelling does, instead of a respelled kind returning its
+// reading unchecked or a respelled cached source being read as fresh
+// and skipping the cache-age allowance. No separator, punctuation or
+// fullwidth respelling is folded for any word, and lookup is through
+// a Map, so inherited names never resolve.
+
+export type LocationAccessWord = "PreciseAccess" | "ApproximateAccess" | "NoAccess"
+
+export type LocationGrantWord = "PreciseLocation" | "ApproximateLocation" | "NoLocation"
+
+export type LocationKindWord = "fix" | "permission-denied" | "timeout" | "unavailable"
+
+export type LocationSourceWord = "fresh" | "cached"
+
+function readExactWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw)
+}
+
+function readDescriptiveWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw.trim().toLowerCase())
+}
+
+const ACCESS_WORDS: ReadonlyMap<string, LocationAccessWord> = new Map([
+  ["PreciseAccess", "PreciseAccess"],
+  ["ApproximateAccess", "ApproximateAccess"],
+  ["NoAccess", "NoAccess"],
+])
+
+export function readLocationAccessWord(raw: unknown): LocationAccessWord | undefined {
+  return readExactWord(ACCESS_WORDS, raw)
+}
+
+const GRANT_WORDS: ReadonlyMap<string, LocationGrantWord> = new Map([
+  ["PreciseLocation", "PreciseLocation"],
+  ["ApproximateLocation", "ApproximateLocation"],
+  ["NoLocation", "NoLocation"],
+])
+
+export function readLocationGrantWord(raw: unknown): LocationGrantWord | undefined {
+  return readExactWord(GRANT_WORDS, raw)
+}
+
+const GRANT_FOR_ACCESS: ReadonlyMap<LocationAccessWord, LocationGrantWord> = new Map([
+  ["PreciseAccess", "PreciseLocation"],
+  ["ApproximateAccess", "ApproximateLocation"],
+  ["NoAccess", "NoLocation"],
+])
+
+export function locationGrantForAccess(raw: unknown): LocationGrantWord {
+  const access = readLocationAccessWord(raw)
+  return (access === undefined ? undefined : GRANT_FOR_ACCESS.get(access)) ?? "NoLocation"
+}
+
+const KIND_WORDS: ReadonlyMap<string, LocationKindWord> = new Map([
+  ["fix", "fix"],
+  ["permission-denied", "permission-denied"],
+  ["timeout", "timeout"],
+  ["unavailable", "unavailable"],
+])
+
+export function readLocationKindWord(raw: unknown): LocationKindWord | undefined {
+  return readDescriptiveWord(KIND_WORDS, raw)
+}
+
+const SOURCE_WORDS: ReadonlyMap<string, LocationSourceWord> = new Map([
+  ["fresh", "fresh"],
+  ["cached", "cached"],
+])
+
+export function readLocationSourceWord(raw: unknown): LocationSourceWord | undefined {
+  return readDescriptiveWord(SOURCE_WORDS, raw)
+}
