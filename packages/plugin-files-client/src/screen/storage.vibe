@@ -137,7 +137,7 @@ effect function measured(ticket: number): Event!!(FilesScreenHost | FileHandles)
     for (const volume of [...(state.volumes ?? [])].sort((a, b) => Number(b.primary) - Number(a.primary))) {
       const id = try numbered.of({ volume: volume.id, path: "" })
       try numbered.name(id, volume.name)
-      volumes.push({ id, used: Math.max(0, Math.trunc(volume.total - volume.free)), total: Math.max(0, Math.trunc(volume.total)) })
+      volumes.push({ id, used: boundedStorageBytes(volume.total - volume.free), total: boundedStorageBytes(volume.total) })
     }
     return { type: "storageRead", ticket, ok: true, volumes, tally: try tallied((state.volumes ?? []).map((volume) => volume.id)) }
   } catch () => ({ type: "storageRead", ticket, ok: false, volumes: [], tally: Browser.untallied })
@@ -731,4 +731,8 @@ export effect function downloadsTrail(): ReadonlyArray<number>!!(FilesScreenHost
   if (folder === undefined) return []
   const numbered = try FileHandles
   return [try numbered.of({ volume: main, path: "" }), try numbered.of({ volume: main, path: folder.path })]
+}
+
+export function boundedStorageBytes(bytes: number): number {
+  return Number.isFinite(bytes) ? Math.max(0, Math.trunc(bytes)) : 0
 }
