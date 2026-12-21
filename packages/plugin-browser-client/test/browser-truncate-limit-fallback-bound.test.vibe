@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { boundedTruncateCodePointsLimit } from "../src/screen/reading.vibe"
+import { boundedTruncateCodePointsLimit, truncateCodePoints } from "../src/screen/reading.vibe"
 
 it("NaN truncate limit falls back to the full length", () => {
   assert.strictEqual(boundedTruncateCodePointsLimit(Number.NaN, 42), 42)
@@ -7,4 +7,6 @@ it("NaN truncate limit falls back to the full length", () => {
   assert.strictEqual(boundedTruncateCodePointsLimit(undefined, 42), 42)
   assert.strictEqual(boundedTruncateCodePointsLimit(5, 42), 5)
   assert.strictEqual(boundedTruncateCodePointsLimit(0, 42), 0)
+  assert.strictEqual(boundedTruncateCodePointsLimit(-1, 42), 42)
+  assert.strictEqual(truncateCodePoints("hello", -1), "hello")
 })
