@@ -675,6 +675,28 @@ describe("Solana Codama IDL parity and TargetBackend", () => {
     expect(parsedAudit.ok).toBe(false);
     expect(parsedAudit.advisories[0]).toContain("RUSTSEC-2025-0001");
 
+    const countedAudit = parseCargoAuditJson(JSON.stringify({
+      vulnerabilities: { found: true, count: 2 },
+    }));
+    expect(countedAudit.ok).toBe(false);
+    expect(countedAudit.advisories[0]).toContain("reported 2 vulnerabilities but listed 0");
+
+    const shortListAudit = parseCargoAuditJson(JSON.stringify({
+      vulnerabilities: {
+        found: true,
+        count: 2,
+        list: [{ advisory: { id: "RUSTSEC-2025-0002", title: "Second bug" }, package: { name: "bar", version: "0.2.0" } }],
+      },
+    }));
+    expect(shortListAudit.ok).toBe(false);
+    expect(shortListAudit.advisories).toHaveLength(2);
+
+    const cleanAudit = parseCargoAuditJson(JSON.stringify({
+      vulnerabilities: { found: false, count: 0, list: [] },
+    }));
+    expect(cleanAudit.ok).toBe(true);
+    expect(cleanAudit.advisories).toHaveLength(0);
+
     const prevPath = process.env.PATH ?? "";
     try {
       process.env.PATH = `${fakeBin}${path.delimiter}${prevPath}`;
