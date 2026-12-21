@@ -228,7 +228,9 @@ export effect function retire(): void!!RuntimeKernel {
 export effect function getActionResults(messageId: UUID): ActionResult[]!!RuntimeKernel {
   const { runtime } = try Host
   const cachedState = runtime.stateCache.get(`${messageId}_action_results`)
-  return (cachedState?.data && (cachedState.data.actionResults as ActionResult[])) || []
+  const data = cachedState?.data
+  if (typeof data !== "object" || data === null || !Object.hasOwn(data, "actionResults")) return []
+  return Array.isArray(data.actionResults) ? data.actionResults as ActionResult[] : []
 }
 
 interface ModeOptions {
@@ -420,7 +422,10 @@ export effect function runActionsByMode(mode: ActionMode, message: Memory, state
   const isContextMode = mode === "CONTEXT_BEFORE" || mode === "CONTEXT_DURING" || mode === "CONTEXT_AFTER"
   const selected = isContextMode ? new Set(options?.selectedContexts ?? []) : undefined
   const candidates = runtime.actions
-    .filter((action) => action.mode === mode && (!selected || (action.contexts ?? []).some((tag) => selected.has(tag))))
+    .filter((action) =>
+      action.mode === mode
+      && (!selected || Boolean(action.contextGate) || (action.contexts ?? []).some((tag) => selected.has(tag)))
+    )
     .sort(compareModeActions)
   if (candidates.length === 0) return []
 
@@ -526,20 +531,25 @@ effect function awaitAllHandlers(started: readonly Started[]): void!Foreign {
 export effect function emitEvent(event: string | string[], params: JsonValue | object): void!DispatchFailure!RuntimeKernel {
   const { runtime } = try Host
   const events = Array.isArray(event) ? event : [event]
-  const paramsObj = typeof params === "object" && params !== null ? params as Record<string, JsonValue | object> : undefined
+  const paramsObj = typeof params === "object" && params !== null && !Array.isArray(params)
+    ? params as Record<string, JsonValue | object>
+    : undefined
   for (const eventName of events) {
+    if (!Object.hasOwn(runtime.events, eventName)) continue
     const eventHandlers = runtime.events[eventName]
-    if (!eventHandlers) continue
+    if (!Array.isArray(eventHandlers) || eventHandlers.length === 0) continue
+    const rawSource = paramsObj && Object.hasOwn(paramsObj, "source") ? paramsObj.source : undefined
     const payload = {
       ...paramsObj,
       runtime,
-      source: typeof paramsObj?.source === "string" ? paramsObj.source : "runtime",
+      source: typeof rawSource === "string" ? rawSource : "runtime",
     } as EventPayload
     const started: Started[] = []
-    const count = eventHandlers.length
+    const snapshot = eventHandlers.slice()
+    const count = snapshot.length
     for (let index = 0; index < count; index++) {
-      if (!(index in eventHandlers)) continue
-      const handler = eventHandlers[index]
+      if (!Object.hasOwn(snapshot, index)) continue
+      const handler = snapshot[index]
       started.push(try result(foreignSync(() => handler(payload))))
     }
     try awaitAllHandlers(started)
@@ -735,7 +745,7 @@ export effect function emit(event: string, data: EventPayload): void!DispatchFai
   const { listeners } = try Dispatch
   const handlers = listeners.get(event)
   if (!handlers) return
-  for (const handler of handlers) {
+  for (const handler of [...handlers]) {
     try foreignSync(() => handler(data))
   }
 }
