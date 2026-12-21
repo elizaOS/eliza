@@ -185,13 +185,18 @@ function redactDeep(value, extraSecrets = [], seen = new WeakSet()) {
   if (!value || typeof value !== "object") return value;
   if (seen.has(value)) return null;
   seen.add(value);
+  // `seen` tracks the current path only (for cycles): the same object
+  // referenced from two sibling fields must be redacted twice, not nulled.
   if (Array.isArray(value)) {
-    return value.map((item) => redactDeep(item, extraSecrets, seen));
+    const out = value.map((item) => redactDeep(item, extraSecrets, seen));
+    seen.delete(value);
+    return out;
   }
   const out = {};
   for (const [k, v] of Object.entries(value)) {
     out[k] = redactDeep(v, extraSecrets, seen);
   }
+  seen.delete(value);
   return out;
 }
 
@@ -1472,7 +1477,7 @@ export function formatTelemetryJsonl(events, extraSecrets = []) {
           ? { detail: redactSensitiveText(event.detail, extraSecrets) }
           : {}),
       };
-      return JSON.stringify(sanitized);
+      return JSON.stringify(redactDeep(sanitized, extraSecrets));
     })
     .join("\n");
 }
