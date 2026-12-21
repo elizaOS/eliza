@@ -7,7 +7,7 @@ import {
   readBlockedStdioFirstPositional,
   readBlockedStdioFlags,
 } from "../src/command-words.vibe"
-import { validateStdioArgs } from "../src/policy.vibe"
+import { filterMcpEnv, validateStdioArgs } from "../src/policy.vibe"
 
 describe("One reader for MCP stdio command words", () => {
   it("reads every default allowed command and its shipped spellings", () => {
@@ -57,5 +57,18 @@ describe("One reader for MCP stdio command words", () => {
       assert.isUndefined(readBlockedStdioFirstPositional(command))
       assert.isUndefined(validateStdioArgs(command, ["-e", "eval"]))
     }
+  })
+
+  it("blocks prototype-shaped environment keys", () => {
+    const declared = Object.fromEntries([
+      ["__proto__", "polluted"],
+      ["constructor", "polluted"],
+      ["prototype", "polluted"],
+      ["$include", "polluted"],
+      ["SAFE_FLAG", "1"],
+    ])
+    const filtered = filterMcpEnv(declared)
+    assert.deepStrictEqual([...filtered.blocked].sort(), ["$include", "__proto__", "constructor", "prototype"])
+    assert.deepStrictEqual(filtered.env, { SAFE_FLAG: "1" })
   })
 })
