@@ -147,7 +147,7 @@ function scoreRubric(stateTokens: ReadonlySet<string>, question: DecisionScoreQu
 }
 
 export function boundedMockDecisionTemperature(value: number | undefined): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0.5
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0.5
 }
 
 export function createCalibratedMockDecisionModel(options: CalibratedMockOptions = {}): DecisionModel {
