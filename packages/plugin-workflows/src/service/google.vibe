@@ -59,6 +59,12 @@ export effect function assertHostedGoogleSource(google: ManagedGoogleReads, sele
   return selection
 }
 
+function wholeCalendarLabel(label: string): string {
+  const sliced = label.slice(0, 256)
+  const last = sliced.charCodeAt(sliced.length - 1)
+  return (last >= 0xd800 && last <= 0xdbff ? sliced.slice(0, -1) : sliced) || "Calendar"
+}
+
 export effect function liveGoogleCalendars(google: ManagedGoogleReads, input: unknown) {
   if (typeof input !== "object" || input === null || Array.isArray(input) || Object.keys(input).some((key) => key !== "accountId" && key !== "accountRevision")) return try unavailable()
   const v = input as Bag
@@ -66,7 +72,13 @@ export effect function liveGoogleCalendars(google: ManagedGoogleReads, input: un
   try assertHostedGoogleSource(google, selection)
   const rows = (try call(() => google.calendarCalendars())).filter((row) => row.read && identity(row.calendarId) && row.calendarId !== "primary")
   try assertHostedGoogleSource(google, selection)
-  return { truncated: rows.length > 50, calendars: rows.slice(0, 50).map((row) => ({ calendarId: row.calendarId, label: row.label.slice(0, 256) || "Calendar", timeZone: "" })) }
+  const seen = new Set<string>()
+  const unique = rows.filter((row) => {
+    if (seen.has(row.calendarId)) return false
+    seen.add(row.calendarId)
+    return true
+  })
+  return { truncated: unique.length > 50, calendars: unique.slice(0, 50).map((row) => ({ calendarId: row.calendarId, label: wholeCalendarLabel(row.label), timeZone: "" })) }
 }
 
 effect function field(value: unknown, maximum: number): string!WorkflowRefused {
