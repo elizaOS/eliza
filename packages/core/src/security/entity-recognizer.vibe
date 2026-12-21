@@ -1,5 +1,6 @@
 // spec/core/privacy.md, "Story: Publish scrub completion only after durable privacy work"; spec/core/secretSession.md, "A map coordinate never becomes a contact reference"
 import { foreign, runDetached } from "../edge.vibe"
+import { ElizaError } from "../errors.vibe"
 import { sha256Hex } from "../runtime/trajectory-provider-attribution.vibe"
 import { findBasicEmailSpans } from "./basic-email.vibe"
 import { findPhoneSpans } from "./phone-spans.vibe"
@@ -639,8 +640,30 @@ export class CachingEntityRecognizer implements PiiEntityRecognizer {
       ? await this.inner.recognizeBatch(missTexts)
       : await Promise.all(missTexts.map((text) => this.inner.recognize(text)))
 
+    if (!Array.isArray(batchSpans) || batchSpans.length !== missTexts.length) {
+      return Promise.reject(
+        new ElizaError("PII recognizer batch length mismatch", {
+          code: "INVALID_PII_RECOGNITION_BATCH",
+          context: {
+            expected: missTexts.length,
+            received: Array.isArray(batchSpans) ? batchSpans.length : -1,
+          },
+        }),
+      )
+    }
     for (let slot = 0; slot < missTexts.length; slot += 1) {
-      const spans = batchSpans[slot] ?? []
+      if (!Object.hasOwn(batchSpans, slot) || !Array.isArray(batchSpans[slot])) {
+        return Promise.reject(
+          new ElizaError("PII recognizer batch slot missing or invalid", {
+            code: "INVALID_PII_RECOGNITION_BATCH",
+            context: { slot },
+          }),
+        )
+      }
+    }
+
+    for (let slot = 0; slot < missTexts.length; slot += 1) {
+      const spans = batchSpans[slot]
       const key = missKeys[slot]
       const targets = missTargets[slot]
       if (key !== null) {

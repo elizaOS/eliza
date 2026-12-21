@@ -1,0 +1,89 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  CachingEntityRecognizer,
+  type EntitySpan,
+  type PiiEntityRecognizer,
+} from "../src/security/entity-recognizer.vibe"
+import {
+  learnPseudonymsFromLeaves,
+  PseudonymSession,
+} from "../src/security/pii-pseudonymizer.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeSparseBatch<T>(first: T): T[] {
+    const out = new Array<T>(2)
+    out[0] = first
+    return out
+  }
+}
+import { makeSparseBatch } from node
+
+describe("PII batch recognition fail-closed validation", () => {
+  it.live("rejects short and sparse recognizeBatch results in learnPseudonymsFromLeaves without partial learning", () =>
+    effect {
+      const aliceSpan: EntitySpan = {
+        start: 0,
+        end: 5,
+        value: "Alice",
+        kind: "person",
+      }
+      const shortRecognizer: PiiEntityRecognizer = {
+        name: "short-batch",
+        recognize: async () => [aliceSpan],
+        recognizeBatch: async () => [[aliceSpan]],
+      }
+      const session = new PseudonymSession({ recognizer: shortRecognizer })
+      const shortExit = try Effect.exit(
+        learnPseudonymsFromLeaves(session, ["Alice", "Brenda"]),
+      )
+      expect(Exit.isFailure(shortExit)).toBe(true)
+      expect(session.substituteText("Alice")).toBe("Alice")
+
+      const sparseRecognizer: PiiEntityRecognizer = {
+        name: "sparse-batch",
+        recognize: async () => [aliceSpan],
+        recognizeBatch: async () => makeSparseBatch([aliceSpan]),
+      }
+      const session2 = new PseudonymSession({ recognizer: sparseRecognizer })
+      const sparseExit = try Effect.exit(
+        learnPseudonymsFromLeaves(session2, ["Alice", "Brenda"]),
+      )
+      expect(Exit.isFailure(sparseExit)).toBe(true)
+      expect(session2.substituteText("Alice")).toBe("Alice")
+    },
+  )
+
+  it.live("rejects incomplete inner batch in CachingEntityRecognizer without poisoning cache for missing slots", () =>
+    effect {
+      const aliceSpan: EntitySpan = {
+        start: 0,
+        end: 5,
+        value: "Alice",
+        kind: "person",
+      }
+      const brendaSpan: EntitySpan = {
+        start: 0,
+        end: 6,
+        value: "Brenda",
+        kind: "person",
+      }
+      const inner: PiiEntityRecognizer = {
+        name: "flaky-batch",
+        recognize: async (text) => (text === "Brenda" ? [brendaSpan] : [aliceSpan]),
+        recognizeBatch: async () => [[aliceSpan]],
+      }
+      const cached = new CachingEntityRecognizer(inner, { cacheKeyPrefix: "v1" })
+      const exit = try Effect.exit(
+        Effect.tryPromise(() => cached.recognizeBatch(["Alice", "Brenda"])),
+      )
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(cached.cacheSize).toBe(0)
+
+      // Subsequent single recognition for Brenda must not hit a poisoned empty cache entry
+      const brenda = try Effect.tryPromise(() => cached.recognize("Brenda"))
+      expect(brenda).toHaveLength(1)
+      expect(brenda[0]?.value).toBe("Brenda")
+    },
+  )
+})

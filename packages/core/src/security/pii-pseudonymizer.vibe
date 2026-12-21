@@ -656,10 +656,28 @@ export effect function learnPseudonymsFromLeaves(
     ? try foreign(() => batchRecognizer.call(recognizer, uniqueMasked))
     : try forEach(uniqueMasked, (masked) => foreign(() => recognizer.recognize(masked)), { concurrency: 1 })
 
+  if (!Array.isArray(spansList) || spansList.length !== uniqueMasked.length) {
+    throw new ElizaError("PII recognizer batch length mismatch", {
+      code: "INVALID_PII_RECOGNITION_BATCH",
+      context: {
+        expected: uniqueMasked.length,
+        received: Array.isArray(spansList) ? spansList.length : -1,
+      },
+    })
+  }
+  for (let i = 0; i < uniqueMasked.length; i += 1) {
+    if (!Object.hasOwn(spansList, i) || !Array.isArray(spansList[i])) {
+      throw new ElizaError("PII recognizer batch slot missing or invalid", {
+        code: "INVALID_PII_RECOGNITION_BATCH",
+        context: { index: i },
+      })
+    }
+  }
+
   let routedSecrets = false
   for (let i = 0; i < uniqueMasked.length; i += 1) {
     const masked = uniqueMasked[i]
-    const spans = spansList[i] ?? []
+    const spans = spansList[i]
     if (secretSession) {
       const personal = []
       for (const span of spans) {
