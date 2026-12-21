@@ -51,6 +51,9 @@ public final class PhotoCropTest {
     check(!chosen.rectKey().equals(PhotoCrop.rect(0.25, 0.1, 0.5, 0.41).rectKey()),
         "different rectangle");
     check(!chosen.rectKey().isEmpty(), "a rectangle is stored");
+    check(PhotoCrop.rect(-0.0, -0.0, 0.5, 0.5).rectKey()
+            .equals(PhotoCrop.rect(0, 0, 0.5, 0.5).rectKey()),
+        "a negative-zero origin is the same rectangle");
 
     refused(-0.01, 0, 0.5, 0.5);
     refused(0, 0, 0, 0.5);
