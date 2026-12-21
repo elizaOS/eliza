@@ -276,17 +276,19 @@ export effect function getCoTBudgetEffect(
 
 export const getCoTBudget = thrown(getCoTBudgetEffect)
 
+const modelFamily = (modelName: string, family: string): boolean =>
+  new RegExp(`(?:^|[-./:])${family}(?=$|[-.:@])`, "u").test(modelName.trim().toLowerCase())
+
 export function isOpus4Model(modelName: string): boolean {
-  return modelName.toLowerCase().includes("opus-4")
+  return modelFamily(modelName, "opus-4")
 }
 
 export function isAlwaysAdaptiveModel(modelName: string): boolean {
-  return modelName.toLowerCase().includes("fable-5")
+  return modelFamily(modelName, "fable-5")
 }
 
 export function supportsEffortParameter(modelName: string): boolean {
-  const name = modelName.toLowerCase()
-  return !name.includes("haiku") && !name.includes("claude-3")
+  return !modelFamily(modelName, "haiku") && !modelFamily(modelName, "claude-3")
 }
 
 export function supportsExtendedEffort(modelName: string): boolean {
