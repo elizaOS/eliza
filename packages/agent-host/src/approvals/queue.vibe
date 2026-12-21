@@ -187,7 +187,7 @@ effect function write(host: ApprovalsHost, next: Queue, adding: Details | undefi
     const held = before.details.get(id) ?? (adding?.id === id ? adding : undefined)
     if (held === undefined) throw new ApprovalsUnavailable({ reason: `the approval ${id} has no details` })
     const moved = rowAt(next, id).revision !== rowAt(before.queue, id).revision
-    rows.push(moved ? { ...held, updatedAt: try stamp(Math.max(now, Date.parse(held.updatedAt) + 1)) } : held)
+    rows.push(moved ? { ...held, updatedAt: try stamp(boundedApprovalStampMs(now, Date.parse(held.updatedAt) + 1)) } : held)
   }
   const kept = try foreign("keep the approval queue", () => host.setCache(cacheKey, { queue: next, details: rows }))
   if (!kept) throw new ApprovalsUnavailable({ reason: "the store did not keep the approval queue" })
@@ -352,3 +352,9 @@ export class OwnerApprovalsService extends Service implements OwnerApprovals {
 }
 
 export const ownerApprovals = serviceKey(ownerApprovalQueue.instance, OwnerApprovalsService)
+
+export function boundedApprovalStampMs(now: number | undefined, held: number | undefined): number {
+  const left = typeof now === "number" && Number.isFinite(now) ? now : undefined
+  const right = typeof held === "number" && Number.isFinite(held) ? held : undefined
+  return left === undefined ? (right ?? 0) : right === undefined ? left : Math.max(left, right)
+}
