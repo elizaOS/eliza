@@ -7,4 +7,6 @@ it("NaN tile min zoom falls back to zero", () => {
   assert.strictEqual(boundedMapsMinZoom(undefined), 0)
   assert.strictEqual(boundedMapsMinZoom(-3), 0)
   assert.strictEqual(boundedMapsMinZoom(12), 12)
+  assert.strictEqual(boundedMapsMinZoom(12.5), 12)
+  assert.strictEqual(boundedMapsMinZoom(1e9), 22)
 })

@@ -844,5 +844,5 @@ export effect function openedFromChat(card: PlaceRef): boolean!!(MapsScreenHost 
 }
 
 export function boundedMapsMinZoom(minZoom: number | undefined): number {
-  return typeof minZoom === "number" && Number.isFinite(minZoom) ? Math.max(0, minZoom) : 0
+  return typeof minZoom === "number" && Number.isFinite(minZoom) ? Math.min(22, Math.max(0, Math.floor(minZoom))) : 0
 }
