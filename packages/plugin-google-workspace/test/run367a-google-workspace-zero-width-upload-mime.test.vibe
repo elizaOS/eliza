@@ -38,10 +38,18 @@ describe("driveUploadFile zero-width mime type", () => {
       try driveUploadFile(
         { ownerId: "owner-1", accountId: "work", seenEpoch: 1 },
         { name: "report.pdf", mimeType: "application/p\u200bdf", content: "bytes" },
+        endpoints as never,
+      )
+      try driveUploadFile(
+        { ownerId: "owner-1", accountId: "work", seenEpoch: 1 },
         { name: "report2.pdf", mimeType: "application/p\u200cdf", content: "bytes" },
         endpoints as never,
       )
     }
-    try Effect.try(() => assert.isTrue(sent[0]?.includes("application/pdf") && !sent[0]?.includes("\u200b")))
+    try Effect.try(() => {
+      assert.strictEqual(sent.length, 2)
+      assert.isTrue(sent[0]?.includes("application/pdf") && !sent[0]?.includes("\u200b"))
+      assert.isTrue(sent[1]?.includes("application/pdf") && !sent[1]?.includes("\u200c"))
+    })
   })
 })
