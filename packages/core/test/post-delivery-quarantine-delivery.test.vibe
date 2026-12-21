@@ -1,0 +1,61 @@
+import { assert, describe, it } from "@effect/vitest"
+import { RoomHandlerQueue } from "../src/runtime/room-handler-queue.vibe"
+import {
+  quarantinePostDeliveryTasks,
+  withRoomDeliverySettlementPromise,
+} from "../src/services/post-delivery-task-tracker.vibe"
+
+describe("post-delivery quarantine delivery admission", () => {
+  it("closes room queue admissions on quarantine so new leases cannot deliver replies", async () => {
+    const queue = new RoomHandlerQueue()
+    const runtime = {
+      agentId: "agent-quarantine-1",
+      reportError: () => {},
+      roomHandlerQueue: queue,
+    }
+
+    quarantinePostDeliveryTasks(runtime, new Error("drain timed out"))
+
+    let delivered = 0
+    let caught: unknown
+    try {
+      await queue.withLease("room-a", async (lease) =>
+        withRoomDeliverySettlementPromise(runtime, "room-a", lease, async () => {
+          delivered += 1
+        }),
+      )
+    } catch (error) {
+      caught = error
+    }
+
+    assert.strictEqual(delivered, 0)
+    assert.isDefined(caught)
+    assert.isFalse(queue.isAcceptingAdmissions())
+  })
+
+  it("refuses delivery settlement before running deliver when quarantine begins after lease acquisition", async () => {
+    const queue = new RoomHandlerQueue()
+    const runtime = {
+      agentId: "agent-quarantine-2",
+      reportError: () => {},
+      roomHandlerQueue: queue,
+    }
+
+    let delivered = 0
+    let caught: unknown
+    await queue.withLease("room-b", async (lease) => {
+      quarantinePostDeliveryTasks(runtime, new Error("cancelled"))
+      try {
+        await withRoomDeliverySettlementPromise(runtime, "room-b", lease, async () => {
+          delivered += 1
+        })
+      } catch (error) {
+        caught = error
+      }
+    })
+
+    assert.strictEqual(delivered, 0)
+    assert.isDefined(caught)
+    assert.strictEqual((caught as { code?: string }).code, "POST_DELIVERY_DRAIN_CANCELLED")
+  })
+})
