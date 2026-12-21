@@ -1,0 +1,25 @@
+import { assert, describe, it } from "@effect/vitest"
+import {
+  normalizeContextId,
+  normalizeContextList,
+} from "../src/runtime/context-normalization.vibe"
+
+describe("context id camelCase normalization", () => {
+  it("reads a camelCase or PascalCase context as its snake_case wire id", () => {
+    assert.strictEqual(normalizeContextId("ScreenTime"), "screen_time")
+    assert.strictEqual(normalizeContextId("socialPosting"), "social_posting")
+    assert.strictEqual(normalizeContextId("agentInternal"), "agent_internal")
+  })
+
+  it("keeps the spellings that already normalized", () => {
+    assert.strictEqual(normalizeContextId("Screen Time"), "screen_time")
+    assert.strictEqual(normalizeContextId("screen-time"), "screen_time")
+    assert.strictEqual(normalizeContextId(" finance "), "finance")
+    assert.deepStrictEqual(normalizeContextList(["money", "ScreenTime"]), [
+      "finance",
+      "wallet",
+      "crypto",
+      "screen_time",
+    ])
+  })
+})
