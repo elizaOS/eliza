@@ -60,4 +60,15 @@ it.effect("guild management refuses names, topics and role colors outside Discor
   }))
   assert.isTrue(allowed.ok)
   assert.strictEqual(calls, 1)
+
+  // A padded name at the limit is dispatched trimmed, so the string Discord
+  // receives is the 100-character one that was validated, not the padded
+  // 104-character original.
+  const padded = try promise(() => executeGuildManagement(backend, {
+    ...base, grant: channelGrant, gates: resolveGuildManagementGates({ channels: true }),
+    operation: "create_channel", name: `  ${"x".repeat(100)}  `,
+  }))
+  assert.isTrue(padded.ok)
+  assert.strictEqual(padded.data?.name, "x".repeat(100))
+  assert.strictEqual(calls, 2)
 })

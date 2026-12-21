@@ -484,8 +484,14 @@ export async function executeGuildManagement(
   }
 
   const nameOps = ["create_category", "create_channel", "edit_channel", "create_role", "edit_role"]
-  if (nameOps.includes(input.operation) && input.name !== undefined) {
-    const name = input.name.trim()
+  // Validate and dispatch the same string: the trimmed name. Measuring the
+  // trimmed name while dispatching the padded original would let a name
+  // over Discord's 100-character limit through to the backend.
+  const dispatchedName = nameOps.includes(input.operation) && input.name !== undefined
+    ? input.name.trim()
+    : input.name
+  if (nameOps.includes(input.operation) && dispatchedName !== undefined) {
+    const name = dispatchedName
     if (name.length === 0 || name.length > 100) {
       return { ok: false, operation: input.operation, guildId: input.guildId, summary: "Guild channel, category and role names must be 1 to 100 characters.", error: "DISCORD_INVALID_NAME" }
     }
@@ -507,16 +513,16 @@ export async function executeGuildManagement(
         data: { templates: BUILT_IN_GUILD_TEMPLATES.map((t) => ({ id: t.id, name: t.name, description: t.description })) },
       }
     case "create_category": {
-      const created = await backend.createCategory(input.name ?? "Category", reason)
+      const created = await backend.createCategory(dispatchedName ?? "Category", reason)
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Created category ${created.name} (${created.id}).`, data: { ...created } }
     }
     case "create_channel": {
-      const created = await backend.createChannel({ name: input.name ?? "channel", type: input.channelType ?? "text", parentId: input.parentId, topic: input.topic, reason })
+      const created = await backend.createChannel({ name: dispatchedName ?? "channel", type: input.channelType ?? "text", parentId: input.parentId, topic: input.topic, reason })
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Created channel #${created.name} (${created.id}).`, data: { ...created } }
     }
     case "edit_channel": {
       if (!input.channelId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "channelId is required.", error: "DISCORD_MISSING_CHANNEL_ID" }
-      const updated = await backend.editChannel(input.channelId, { name: input.name, topic: input.topic, parentId: input.parentId, reason })
+      const updated = await backend.editChannel(input.channelId, { name: dispatchedName, topic: input.topic, parentId: input.parentId, reason })
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Updated channel #${updated.name} (${updated.id}).`, data: { ...updated } }
     }
     case "delete_channel": {
@@ -525,12 +531,12 @@ export async function executeGuildManagement(
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Deleted channel ${input.channelId}.` }
     }
     case "create_role": {
-      const created = await backend.createRole({ name: input.name ?? "Role", permissions: permChecks[0].permissions, color: input.color, hoist: input.hoist, mentionable: input.mentionable, reason })
+      const created = await backend.createRole({ name: dispatchedName ?? "Role", permissions: permChecks[0].permissions, color: input.color, hoist: input.hoist, mentionable: input.mentionable, reason })
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Created role ${created.name} (${created.id}).`, data: { ...created } }
     }
     case "edit_role": {
       if (!input.roleId) return { ok: false, operation: input.operation, guildId: input.guildId, summary: "roleId is required.", error: "DISCORD_MISSING_ROLE_ID" }
-      const updated = await backend.editRole(input.roleId, { name: input.name, permissions: input.permissions ? permChecks[0].permissions : undefined, color: input.color, reason })
+      const updated = await backend.editRole(input.roleId, { name: dispatchedName, permissions: input.permissions ? permChecks[0].permissions : undefined, color: input.color, reason })
       return { ok: true, operation: input.operation, guildId: input.guildId, summary: `Updated role ${updated.name} (${updated.id}).`, data: { ...updated } }
     }
     case "delete_role": {
