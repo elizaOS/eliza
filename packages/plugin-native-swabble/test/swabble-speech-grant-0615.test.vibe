@@ -1,0 +1,25 @@
+import { assert, it } from "@effect/vitest"
+import { SwabbleLeaseRefused, startWakeListening, type SwabblePlugin, type WakeLease } from "../src/index.vibe"
+
+it.effect("wake listening needs both the microphone and speech recognition grants", effect () => {
+  const lease: WakeLease = { leaseId: "listener-1", enabled: true, microphoneGranted: true, ownerEnabled: true }
+  let starts = 0
+  let speech: "granted" | "denied" | "prompt" | "not_supported" = "denied"
+  const port = {
+    checkPermissions: async () => ({ microphone: "granted" as const, speechRecognition: speech }),
+    start: async () => { starts += 1; return { started: true } },
+  } as unknown as SwabblePlugin
+
+  for (const status of ["denied", "prompt", "not_supported"] as const) {
+    speech = status
+    const refused = startWakeListening(lease, { config: { triggers: ["hey eliza"] } }, port) catch (error) =>
+      error instanceof SwabbleLeaseRefused ? "refused" : "other"
+    assert.strictEqual(refused, "refused")
+  }
+  assert.strictEqual(starts, 0)
+
+  speech = "granted"
+  const started = try startWakeListening(lease, { config: { triggers: ["hey eliza"] } }, port)
+  assert.strictEqual(started.started, true)
+  assert.strictEqual(starts, 1)
+})
