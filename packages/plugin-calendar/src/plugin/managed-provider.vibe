@@ -113,7 +113,9 @@ export effect function managedGoogleCalendar(options: ManagedCalendarOptions): C
       const row = try brokerRow(source)
       if (row === undefined) throw unavailable("That managed Google calendar is no longer listed")
       const event = try mapError(broker.event(row, externalId, account.agentId), () => unavailable("The managed Google event could not be read"))
-      return event === undefined ? undefined : owned(account, event, row)
+      if (event === undefined || event.calendarId !== row.calendarId
+        || (event.id !== externalId && event.externalId !== externalId && event.id !== eventId)) return undefined
+      return owned(account, event, row)
     },
     effect create(account, source, fields, recurrence, idempotencyKey) {
       if (!mine(account) || source.connectorAccountId !== owner.accountId) {
