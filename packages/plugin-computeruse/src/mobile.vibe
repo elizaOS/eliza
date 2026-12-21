@@ -238,7 +238,13 @@ export function listOcrProviders(scope?: object): OcrProvider[] {
 }
 
 export function selectOcrProvider(scope?: object): OcrProvider | undefined {
-  return listOcrProviders(scope).find((p) => p.isAvailable())
+  return listOcrProviders(scope).find((provider) => {
+    try {
+      return provider.isAvailable()
+    } catch {
+      return false
+    }
+  })
 }
 
 export function createIosVisionOcrProvider(bridge?: IosComputerUseBridge | null, scope?: object): OcrProvider {
