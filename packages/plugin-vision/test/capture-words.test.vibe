@@ -1,6 +1,6 @@
 // spec/vision/index.md, "Story: Control which of my visual sources the assistant can use"; spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene"
 import { assert, describe, it } from "@effect/vitest"
-import { capturePlatformWordOf, captureSourceWordOf, resolveCaptureCommand } from "../src/index.vibe"
+import { capturePlatformWordOf, capturePlatformWords, captureSourceWordOf, captureSourceWords, resolveCaptureCommand } from "../src/index.vibe"
 
 describe("Exact capture-source and capture-platform literals only (spec/vision/index.md, \"VISION captures a still, reads the screen or describes a scene\")", () => {
   it("reads the shipped source and platform words exactly", () => {
@@ -19,6 +19,21 @@ describe("Exact capture-source and capture-platform literals only (spec/vision/i
     assert.isUndefined(captureSourceWordOf(null))
     assert.isUndefined(capturePlatformWordOf(42))
     assert.isUndefined(capturePlatformWordOf(["linux"]))
+  })
+
+  it("keeps the exported word tables frozen so they cannot widen the reader", () => {
+    assert.isTrue(Object.isFrozen(captureSourceWords))
+    assert.isTrue(Object.isFrozen(capturePlatformWords))
+    try {
+      ;(captureSourceWords as unknown as string[]).push("webcam")
+    } catch {}
+    try {
+      ;(capturePlatformWords as unknown as string[]).push("freebsd")
+    } catch {}
+    assert.deepStrictEqual([...captureSourceWords], ["ScreenSource", "CameraSource"])
+    assert.deepStrictEqual([...capturePlatformWords], ["darwin", "linux", "win32"])
+    assert.isUndefined(captureSourceWordOf("webcam"))
+    assert.isUndefined(capturePlatformWordOf("freebsd"))
   })
 
   it("resolves exact screen and camera commands and refuses unknown sources", () => {
