@@ -1,0 +1,10 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, it } from "@effect/vitest"
+import { portableDocumentSearchTokens } from "../src/database/document-list-query.vibe"
+
+it("strips edge punctuation from document search tokens so a plain query matches punctuated text", () => {
+  assert.deepStrictEqual(portableDocumentSearchTokens("Deploy, checklist."), ["deploy", "checklist"])
+  assert.deepStrictEqual(portableDocumentSearchTokens("(deploy) \"checklist\"!"), ["deploy", "checklist"])
+  assert.deepStrictEqual(portableDocumentSearchTokens("report.pdf, c++ c#"), ["report.pdf", "c++", "c#"])
+  assert.deepStrictEqual(portableDocumentSearchTokens("deploy checklist"), ["deploy", "checklist"])
+})

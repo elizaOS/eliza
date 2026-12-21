@@ -989,6 +989,7 @@ function asciiLower(value: string): string {
 export function portableDocumentSearchTokens(value: string): string[] {
   return asciiLower(value)
     .split(DOCUMENT_SEARCH_SEPARATOR)
+    .map((token) => token.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+#]+$/gu, ""))
     .filter((token) => token.length > 0)
 }
 
