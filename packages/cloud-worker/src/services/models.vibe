@@ -84,7 +84,8 @@ export effect function pricesFromSeed(tx: Tx, settings: InferenceSettings, input
 }
 
 export function boundedModelTokenCount(tokens: number): number {
-  return Number.isFinite(tokens) ? Math.min(Math.max(tokens, 0), maxTokensPerSide) : maxTokensPerSide
+  if (tokens < 0) return 0
+  return Number.isFinite(tokens) ? Math.min(tokens, maxTokensPerSide) : maxTokensPerSide
 }
 
 export effect function callCostFor(model: Model, counts: TokenCounts): number!! {
