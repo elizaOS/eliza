@@ -48,6 +48,20 @@ function subscribeListener<Listener>(
   return unsubscribe
 }
 
+function observeAsyncRejection(
+  value: unknown,
+  onReject: (error: unknown) => void,
+): void {
+  if (
+    (typeof value === "object" || typeof value === "function")
+    && value !== null
+    && "then" in value
+    && typeof (value as PromiseLike<unknown>).then === "function"
+  ) {
+    Promise.resolve(value).then(undefined, onReject)
+  }
+}
+
 export type AgentEventObserver = (coordinates: Readonly<Pick<AgentEventPayload, "runId" | "seq">>) => void
 
 export class AgentEventService extends Service {
@@ -124,16 +138,21 @@ export class AgentEventService extends Service {
   }
 
   emit(event: AgentEventInput, observed?: AgentEventObserver): void {
-    const nextSeq = (this.seqByRun.get(event.runId) ?? 0) + 1
-    this.seqByRun.set(event.runId, nextSeq)
+    const runId = event.runId
+    const stream = event.stream
+    const requestedSessionKey = event.sessionKey
+    const nextSeq = (this.seqByRun.get(runId) ?? 0) + 1
+    this.seqByRun.set(runId, nextSeq)
 
-    const context = this.runContextById.get(event.runId)
-    const sessionKey = typeof event.sessionKey === "string" && event.sessionKey.trim()
-      ? event.sessionKey
+    const context = this.runContextById.get(runId)
+    const sessionKey = typeof requestedSessionKey === "string" && requestedSessionKey.trim()
+      ? requestedSessionKey
       : context?.sessionKey
 
     const enriched: AgentEventPayload = {
       ...event,
+      runId,
+      stream,
       sessionKey,
       seq: nextSeq,
       ts: Date.now(),
@@ -141,11 +160,26 @@ export class AgentEventService extends Service {
 
     const errors: unknown[] = []
     if (observed !== undefined) {
-      try { observed({ runId: event.runId, seq: nextSeq }) } catch (error) { errors.push(error) }
+      try { observed({ runId, seq: nextSeq }) } catch (error) { errors.push(error) }
     }
     for (const listener of this.eventListeners.keys()) {
       try {
-        listener(enriched)
+        const result: unknown = listener(enriched)
+        observeAsyncRejection(result, (error) => {
+          this.runtime.reportError("AgentEventService.listener", error, {
+            stream,
+            runId,
+          })
+          logger.error(
+            {
+              src: "service:agent_event",
+              error,
+              stream,
+              runId,
+            },
+            "Error in event listener - listener rejected promise",
+          )
+        })
       } catch (error) {
         errors.push(error)
       }
@@ -153,23 +187,23 @@ export class AgentEventService extends Service {
 
     for (const error of errors) {
       this.runtime.reportError("AgentEventService.listener", error, {
-        stream: enriched.stream,
-        runId: enriched.runId,
+        stream,
+        runId,
       })
       logger.error(
         {
           src: "service:agent_event",
           error,
-          stream: enriched.stream,
-          runId: enriched.runId,
+          stream,
+          runId,
         },
         "Error in event listener - listener threw exception",
       )
     }
 
-    if (errors.length > 0 && event.stream !== "error") {
+    if (errors.length > 0 && stream !== "error") {
       this.emit({
-        runId: event.runId,
+        runId,
         stream: "error",
         data: {
           type: "warning",
@@ -177,7 +211,7 @@ export class AgentEventService extends Service {
           code: "LISTENER_ERROR",
           recoverable: true,
         },
-        sessionKey: event.sessionKey,
+        sessionKey: requestedSessionKey,
       })
     }
   }
@@ -192,20 +226,30 @@ export class AgentEventService extends Service {
       ...event,
       indicatorType: event.indicatorType ?? resolveHeartbeatIndicator(event.status),
     }
+    const status = enriched.status
 
     this.lastHeartbeat = enriched
 
     let heartbeatErrors = 0
     for (const listener of this.heartbeatListeners.keys()) {
       try {
-        listener(enriched)
+        const result: unknown = listener(enriched)
+        observeAsyncRejection(result, (error) => {
+          this.runtime.reportError("AgentEventService.heartbeatListener", error, {
+            status,
+          })
+          logger.error(
+            { src: "service:agent_event", error, status },
+            "Error in heartbeat listener - listener rejected promise",
+          )
+        })
       } catch (error) {
         heartbeatErrors++
         this.runtime.reportError("AgentEventService.heartbeatListener", error, {
-          status: enriched.status,
+          status,
         })
         logger.error(
-          { src: "service:agent_event", error, status: enriched.status },
+          { src: "service:agent_event", error, status },
           "Error in heartbeat listener - listener threw exception",
         )
       }
