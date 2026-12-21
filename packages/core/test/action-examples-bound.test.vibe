@@ -5,5 +5,7 @@ it("a NaN example cap composes no examples instead of every example", () => {
   assert.strictEqual(boundedExamplesBound(Number.NaN), 0)
   assert.strictEqual(boundedExamplesBound(Number.POSITIVE_INFINITY), 0)
   assert.strictEqual(boundedExamplesBound(5), 5)
+  assert.strictEqual(boundedExamplesBound(2.5), 2)
+  assert.strictEqual(boundedExamplesBound(0.5), 0)
   assert.strictEqual(composeActionCallExamples([], Number.NaN), "")
 })
