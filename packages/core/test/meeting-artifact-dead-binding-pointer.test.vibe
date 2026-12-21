@@ -1,0 +1,186 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, describe, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function binding(
+  id: string,
+  diarizedSpeakerId: string,
+  status: string,
+  entityId: string | null,
+): Record<string, unknown> {
+  return {
+    id,
+    diarizedSpeakerId,
+    entityId,
+    status,
+    provenance: "platform",
+    confidence: 0.9,
+  }
+}
+
+function baseArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      platform: "local",
+      captureMode: "local_capture",
+      consent: { state: "granted" },
+      retentionPolicy: {
+        retainAudio: false,
+        retainTranscript: true,
+        scope: "owner-private",
+      },
+    },
+    media: [
+      {
+        id: "media-1",
+        url: "/api/media/0123456789abcdef.mp3",
+        mimeType: "audio/mpeg",
+      },
+    ],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [],
+    diarizedSpeakers: [
+      {
+        id: "speaker-1",
+        sourceStreamIds: ["stream-1"],
+        entityBindingId: "binding-1",
+      },
+      { id: "speaker-2", sourceStreamIds: ["stream-1"] },
+    ],
+    entityBindings: [binding("binding-1", "speaker-1", "active", "entity-1")],
+    transcriptSpans: [
+      {
+        id: "span-1",
+        startMs: 0,
+        endMs: 1000,
+        text: "hello",
+        sourceStreamId: "stream-1",
+        speakerId: "speaker-1",
+        words: [{ text: "hello", startMs: 0, endMs: 1000 }],
+      },
+    ],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+function speakersOf(
+  artifact: Record<string, unknown>,
+): Record<string, unknown>[] {
+  return artifact.diarizedSpeakers as Record<string, unknown>[]
+}
+
+function bindingsOf(
+  artifact: Record<string, unknown>,
+): Record<string, unknown>[] {
+  return artifact.entityBindings as Record<string, unknown>[]
+}
+
+describe("meeting artifact dead binding pointer validation", () => {
+  it("accepts a speaker pointing at an active or merged binding", () => {
+    const active = baseArtifact()
+    const activeResult = validateMeetingArtifact(active)
+    assert.isTrue(activeResult.valid)
+    assert.deepStrictEqual(activeResult.errors, [])
+
+    const merged = baseArtifact()
+    bindingsOf(merged)[0] = {
+      ...binding("binding-1", "speaker-1", "merged", "entity-1"),
+      mergedIntoEntityId: "entity-9",
+    }
+    const mergedResult = validateMeetingArtifact(merged)
+    assert.isTrue(mergedResult.valid)
+    assert.deepStrictEqual(mergedResult.errors, [])
+  })
+
+  it("rejects a speaker pointing at a revoked binding", () => {
+    const artifact = baseArtifact()
+    bindingsOf(artifact)[0] = binding(
+      "binding-1",
+      "speaker-1",
+      "revoked",
+      "entity-1",
+    )
+    const result = validateMeetingArtifact(artifact)
+    assert.isFalse(result.valid)
+    assert.include(
+      result.errors.join("\n"),
+      "diarizedSpeakers[0].entityBindingId references a binding with status revoked",
+    )
+  })
+
+  it("rejects a speaker pointing at a deleted, split, or unknown binding", () => {
+    for (const status of ["deleted", "split", "unknown"]) {
+      const artifact = baseArtifact()
+      bindingsOf(artifact)[0] = binding(
+        "binding-1",
+        "speaker-1",
+        status,
+        status === "unknown" ? null : "entity-1",
+      )
+      const result = validateMeetingArtifact(artifact)
+      assert.isFalse(result.valid)
+      assert.include(
+        result.errors.join("\n"),
+        `diarizedSpeakers[0].entityBindingId references a binding with status ${status}`,
+      )
+    }
+  })
+
+  it("accepts retired bindings that no speaker points at", () => {
+    const artifact = baseArtifact()
+    bindingsOf(artifact).push(
+      binding("binding-2", "speaker-1", "revoked", "entity-2"),
+      binding("binding-3", "speaker-2", "deleted", "entity-3"),
+    )
+    const result = validateMeetingArtifact(artifact)
+    assert.isTrue(result.valid)
+    assert.deepStrictEqual(result.errors, [])
+  })
+
+  it("flags each speaker pointing at a dead binding", () => {
+    const artifact = baseArtifact()
+    bindingsOf(artifact)[0] = binding(
+      "binding-1",
+      "speaker-1",
+      "revoked",
+      "entity-1",
+    )
+    bindingsOf(artifact).push(
+      binding("binding-2", "speaker-2", "unknown", null),
+    )
+    speakersOf(artifact)[1]!.entityBindingId = "binding-2"
+    const result = validateMeetingArtifact(artifact)
+    assert.isFalse(result.valid)
+    assert.include(
+      result.errors.join("\n"),
+      "diarizedSpeakers[0].entityBindingId references a binding with status revoked",
+    )
+    assert.include(
+      result.errors.join("\n"),
+      "diarizedSpeakers[1].entityBindingId references a binding with status unknown",
+    )
+  })
+
+  it("does not pile a dead-binding error onto a missing binding", () => {
+    const artifact = baseArtifact()
+    speakersOf(artifact)[0]!.entityBindingId = "ghost-binding"
+    const result = validateMeetingArtifact(artifact)
+    assert.isFalse(result.valid)
+    assert.include(
+      result.errors.join("\n"),
+      "diarizedSpeakers[0].entityBindingId references missing binding",
+    )
+    assert.notInclude(
+      result.errors.join("\n"),
+      "references a binding with status",
+    )
+  })
+})
