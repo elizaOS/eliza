@@ -68,7 +68,10 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
               timestamp: 1000,
               text: "Hello from Signal",
               out: false,
-              reactions: [],
+              replyTo: 41,
+              quote: { id: 41, author: "aci:alice", text: "quoted secret" },
+              reactions: [{ emoji: "fire", count: 1, chosen: true }],
+              attachments: [{ id: "att-0", mime: "image/png", size: 64, caption: "secret caption" }],
             }],
             cursor: "",
             unread: 1,
@@ -147,6 +150,9 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
   })
   const sent = try thread.send({ type: "send", text: "", attachmentIds: ["att-1"] })
   const afterSend = try thread.view()
+  try thread.send({ type: "askDeleteForEveryone", msg: 42 })
+  try thread.send({ type: "confirmDeleteForEveryone" })
+  const afterDeleteEveryone = try thread.view()
   try thread.send({ type: "deleteForMe", msg: 43 })
   const afterDelete = try thread.view()
 
@@ -172,6 +178,13 @@ it.effect("Signal client decodes routes and drives chat list and conversation sc
     assert.strictEqual(sent, true)
     assert.strictEqual(afterSend.messages.length, 2)
     assert.strictEqual(afterSend.messages[0]?.attachments?.[0]?.id, "att-1")
+    const tombstone = afterDeleteEveryone.messages.find((message) => message.id === 42)
+    assert.strictEqual(tombstone?.text, "")
+    assert.strictEqual(tombstone?.deletedForEveryone, true)
+    assert.strictEqual(tombstone?.attachments, undefined)
+    assert.strictEqual(tombstone?.quote, undefined)
+    assert.strictEqual(tombstone?.replyTo, undefined)
+    assert.deepStrictEqual(tombstone?.reactions, [])
     assert.strictEqual(afterDelete.messages.length, 1)
     assert.strictEqual(afterFailedVerify.state.safetyState, "Changed")
     assert.strictEqual(blockedSend, false)
