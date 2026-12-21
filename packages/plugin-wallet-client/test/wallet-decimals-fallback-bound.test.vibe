@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedWalletDecimals } from "../src/units.vibe"
+
+it("NaN wallet decimals fall back to zero", () => {
+  assert.strictEqual(boundedWalletDecimals(Number.NaN), 0)
+  assert.strictEqual(boundedWalletDecimals(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedWalletDecimals(undefined), 0)
+  assert.strictEqual(boundedWalletDecimals(6), 6)
+  assert.strictEqual(boundedWalletDecimals(0), 0)
+})
