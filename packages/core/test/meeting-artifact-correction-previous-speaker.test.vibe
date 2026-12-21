@@ -1,0 +1,113 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, describe, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function baseArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      platform: "local",
+      captureMode: "local_capture",
+      consent: { state: "granted" },
+      retentionPolicy: {
+        retainAudio: false,
+        retainTranscript: true,
+        scope: "owner-private",
+      },
+    },
+    media: [
+      {
+        id: "media-1",
+        url: "/api/media/0123456789abcdef.mp3",
+        mimeType: "audio/mpeg",
+      },
+    ],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [],
+    diarizedSpeakers: [
+      { id: "speaker-1", sourceStreamIds: ["stream-1"] },
+      { id: "speaker-2", sourceStreamIds: ["stream-1"] },
+    ],
+    entityBindings: [],
+    transcriptSpans: [
+      {
+        id: "span-1",
+        startMs: 0,
+        endMs: 1000,
+        text: "hello",
+        sourceStreamId: "stream-1",
+        speakerId: "speaker-1",
+        words: [{ text: "hello", startMs: 0, endMs: 1000 }],
+        correctionHistory: [
+          { atMs: 5000, reason: "rename", previousSpeakerId: "speaker-2" },
+        ],
+      },
+    ],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+function spanOf(artifact: Record<string, unknown>): Record<string, unknown> {
+  return (artifact.transcriptSpans as Record<string, unknown>[])[0]!
+}
+
+describe("meeting artifact correction previous speaker validation", () => {
+  it("accepts a correction whose previous speaker exists", () => {
+    const result = validateMeetingArtifact(baseArtifact())
+    assert.isTrue(result.valid)
+    assert.deepStrictEqual(result.errors, [])
+  })
+
+  it("rejects a correction whose previous speaker does not exist", () => {
+    const artifact = baseArtifact()
+    const history = spanOf(artifact).correctionHistory as Record<string, unknown>[]
+    history[0]!.previousSpeakerId = "ghost-speaker"
+    const result = validateMeetingArtifact(artifact)
+    assert.isFalse(result.valid)
+    assert.include(
+      result.errors.join("\n"),
+      "transcriptSpans[0].correctionHistory[0].previousSpeakerId references missing speaker",
+    )
+  })
+
+  it("rejects a blank or non-string previous speaker", () => {
+    for (const bad of ["  ", 42]) {
+      const artifact = baseArtifact()
+      const history = spanOf(artifact).correctionHistory as Record<string, unknown>[]
+      history[0]!.previousSpeakerId = bad
+      const result = validateMeetingArtifact(artifact)
+      assert.isFalse(result.valid)
+    }
+  })
+
+  it("checks every correction entry, not just the first", () => {
+    const artifact = baseArtifact()
+    const history = spanOf(artifact).correctionHistory as Record<string, unknown>[]
+    history.push({ atMs: 6000, reason: "merge", previousSpeakerId: "ghost-2" })
+    const result = validateMeetingArtifact(artifact)
+    assert.isFalse(result.valid)
+    assert.include(
+      result.errors.join("\n"),
+      "transcriptSpans[0].correctionHistory[1].previousSpeakerId references missing speaker",
+    )
+  })
+
+  it("accepts corrections without a previous speaker and spans without history", () => {
+    const noPrevious = baseArtifact()
+    const history = spanOf(noPrevious).correctionHistory as Record<string, unknown>[]
+    delete history[0]!.previousSpeakerId
+    history[0]!.reason = "text_edit"
+    assert.isTrue(validateMeetingArtifact(noPrevious).valid)
+
+    const noHistory = baseArtifact()
+    delete spanOf(noHistory).correctionHistory
+    assert.isTrue(validateMeetingArtifact(noHistory).valid)
+  })
+})
