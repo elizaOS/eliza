@@ -82,9 +82,9 @@ export const discordChannelStateProvider: Provider = defineProvider(discordChann
     for (const msg of recent) {
       if (seenIds.has(msg.id)) continue
       seenIds.add(msg.id)
-      participants.add(msg.authorName)
       const line = `${msg.authorName}: ${truncateWellFormed(msg.content.replace(/\s+/g, " ").trim(), 240)}`
       if (chars + line.length + 1 > MAX_CONTEXT_CHARS) break
+      participants.add(msg.authorName)
       lines.push(line)
       chars += line.length + 1
     }
