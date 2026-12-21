@@ -3547,6 +3547,49 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
       ],
     });
 
+    // If the model chooses the select action but returns no (or an
+    // out-of-range) option answer, the planner must not silently pick the
+    // first unselected option on its own.
+    const noOptionPlanner = createClefWalkthroughPlanner({
+      modelId: "@cf/cloudflare/clef-omni",
+      runModel: () => Promise.resolve({
+        model: "@cf/cloudflare/clef-omni",
+        answers: {
+          goal_completed: { type: "noul", noul: 0.05 },
+          next_action: { type: "choice", choice: "select_e0", confidence: 0.9, probabilities: { select_e0: 0.9 } },
+        },
+        usage: { input_tokens: 150, output_tokens: 0 },
+      }),
+    });
+    const noOptionOut = await noOptionPlanner.plan({
+      goal: { instruction: "Choose a facility", constraints: [] },
+      stepIndex: 0,
+      maxSteps: 10,
+      observation: {
+        urlOriginPath: "https://clinic.example/appointment",
+        title: "Appointment",
+        pageHeading: "Make Appointment",
+        blockers: [],
+        darkPatterns: [],
+        controls: [
+          {
+            ref: "e0",
+            tag: "select",
+            label: "Facility",
+            selectedLabel: "Tokyo",
+            options: [{ label: "Tokyo", selected: true }, { label: "Hongkong" }, { label: "Osaka" }],
+            consequence: "stage",
+          },
+        ],
+        textExcerpt: "Make Appointment",
+      },
+      history: [],
+      warnings: [],
+      userAnswers: [],
+    });
+    expect(noOptionOut.action).toBeNull();
+    expect(noOptionOut.parseError).toContain("No selectable option");
+
     let roTurn = 0;
     const factsClefPlanner = createClefWalkthroughPlanner({
       modelId: "@cf/cloudflare/clef",
