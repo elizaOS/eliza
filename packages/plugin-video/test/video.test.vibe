@@ -212,6 +212,23 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
 })
 
 describe('Transcribe a video and reuse only completed work (spec/video/index.md, "Story: Transcribe a video and reuse only completed work")', () => {
+  it('refuses with VideoFailure when the configured cache directory cannot be prepared (spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
+    await withFakeFfmpegAndLocalClip(async (env) => {
+      const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+      const service = await VideoService.start(runtime, { cacheDir: env.localClip, allowedLocalRoot: env.dir })
+      try {
+        const refused = await service.downloadVideo(env.localClip).catch((err: unknown) => err)
+        assert.ok(refused instanceof VideoFailure)
+        assert.strictEqual(refused.reason, "Video cache directory could not be prepared.")
+      } finally {
+        await service.stop()
+        await runtime.stop()
+      }
+    })
+  })
+})
+
+describe('Transcribe a video and reuse only completed work (spec/video/index.md, "Story: Transcribe a video and reuse only completed work")', () => {
   it('supports LocalVideo download, ConvertMedia, single-flight deduplication, content-addressed cache hits, and failure cleanup (spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
     await withFakeFfmpegAndLocalClip(async (env) => {
       const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
