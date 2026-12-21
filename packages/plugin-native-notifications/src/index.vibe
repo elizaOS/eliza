@@ -25,12 +25,12 @@ export interface MirroredNotificationsResult {
 
 function noticeFenceFromStatus(status: MirrorStatus, context: MirrorDisplayContext): NativeNoticeFence {
   return {
-    optedIn: status.enabled,
-    listenerGranted: status.accessGranted,
-    listenerConnected: status.connected,
-    paused: status.paused,
-    unlocked: context.unlocked,
-    foreground: context.foreground,
+    optedIn: status.enabled === true,
+    listenerGranted: status.accessGranted === true,
+    listenerConnected: status.connected === true,
+    paused: status.paused !== false,
+    unlocked: context.unlocked === true,
+    foreground: context.foreground === true,
   }
 }
 
