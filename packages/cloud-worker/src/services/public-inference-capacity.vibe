@@ -318,5 +318,5 @@ export function publicInferenceCapacity(env: ScopeConfig, deployment: string, ru
 }
 
 export function boundedPermitCost(upper: number | undefined, maximum: number, known: number): number {
-  return typeof upper === "number" && Number.isFinite(upper) && upper <= maximum ? Math.min(upper, known) : known
+  return typeof upper === "number" && Number.isFinite(upper) && upper >= 0 && upper <= maximum ? Math.min(upper, known) : known
 }
