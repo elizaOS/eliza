@@ -58,8 +58,8 @@ schema Join { status: "connected" | "captivePortal" | "declined" | "unverified" 
 function offers(found: readonly (WiFiNetwork & { security: WiFiSecurity })[], options: ListNetworksOptions | undefined): ListNetworksResult {
   const byRow = new Map(found.map((network): [ScanRow, WiFiNetwork] => [{ network: network.ssid, strength: network.rssi, security: SECURITY[network.security] }, network]))
   const strongest = offeredRows([...byRow.keys()], options?.joinable === true).flatMap((row) => byRow.get(row) ?? []).sort((a, b) => b.rssi - a.rssi)
-  const limit = options?.limit
-  return { networks: limit !== undefined && limit > 0 ? strongest.slice(0, limit) : strongest }
+  const limit = boundedWifiNetworksLimit(options?.limit)
+  return { networks: limit !== undefined ? strongest.slice(0, limit) : strongest }
 }
 
 function reported(read: ConnectivityResult): ConnectivityResult {
@@ -96,4 +96,8 @@ export function wifiClient(plugin: WiFiPlugin = wifiPlugin(), name = "ElizaWiFi"
     getConnectivity: async () => reported(await settled(nativeReply(name, "getConnectivity", Connectivity, () => plugin.getConnectivity()))),
     addNetworkWithApproval: (options) => settled(nativeReply(name, "addNetworkWithApproval", Join, () => plugin.addNetworkWithApproval(options))),
   }
+}
+
+export function boundedWifiNetworksLimit(limit: number | undefined): number | undefined {
+  return limit === undefined || Number.isFinite(limit) ? limit : 0
 }
