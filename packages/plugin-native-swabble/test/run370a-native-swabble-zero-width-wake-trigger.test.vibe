@@ -12,7 +12,7 @@ describe("startWakeListening zero-width wake trigger", () => {
         return { started: true }
       },
     }
-    try startWakeListening(lease, { config: { triggers: ["hey\u200b eliza"] } } as never, port as never)
-    try Effect.try(() => assert.deepStrictEqual(started, [["hey eliza"]]))
+    try startWakeListening(lease, { config: { triggers: ["hey\u200b eliza", "hey\u200f eliza", "a\u200cb", "a\u200db", "hey eliza"] } } as never, port as never)
+    try Effect.try(() => assert.deepStrictEqual(started, [["hey eliza", "a\u200cb", "a\u200db"]]))
   })
 })
