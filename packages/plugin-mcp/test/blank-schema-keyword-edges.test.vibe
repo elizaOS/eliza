@@ -34,6 +34,9 @@ it("classify no MCP schema constraint by a keyword with blank-rendering edges", 
   assert.strictEqual(classifyKeyword("\u2800format\u2800"), "FormatConstraint")
   assert.strictEqual(classifyKeyword("\u200brequired\u200b"), "RequiredConstraint")
   assert.strictEqual(classifyKeyword("pat\u200btern"), "BoundsConstraint")
+  assert.strictEqual(mcpSchemaKeywordValue(" pattern "), " pattern ")
+  assert.strictEqual(classifyKeyword(" pattern "), "BoundsConstraint")
+  assert.strictEqual(classifyKeyword("\tpattern\n"), "BoundsConstraint")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
@@ -65,4 +68,22 @@ it("required names are compared to property names exactly, not as keywords", () 
   assert.deepStrictEqual(projectMcpSchema({ type: "object", required: ["a"], properties: { "a\u200b": { type: "string" } } }), missing)
   assert.deepStrictEqual(projectMcpSchema({ type: "object", required: ["a\u200b"], properties: { a: { type: "string" } } }), missing)
   assert.deepStrictEqual(projectMcpSchema({ type: "object", required: ["a"], "properties\u200b": { a: { type: "string" } } }), clean)
+})
+
+it("an exact keyword shadows its blank-edged duplicate", () => {
+  const clean = projectMcpSchema({ type: "object", properties: { a: { type: "string" } } })
+  const shadowed = { b: { type: "string", pattern: "x" } }
+  assert.deepStrictEqual(
+    projectMcpSchema({ type: "object", properties: { a: { type: "string" } }, "properties\u200b": shadowed }),
+    clean,
+  )
+  assert.deepStrictEqual(
+    projectMcpSchema({ type: "object", "properties\u200b": shadowed, properties: { a: { type: "string" } } }),
+    clean,
+  )
+  const required = projectMcpSchema({ type: "object", required: ["a"], properties: { a: { type: "string" } } })
+  assert.deepStrictEqual(
+    projectMcpSchema({ type: "object", required: ["a"], "required\u200b": ["missing"], properties: { a: { type: "string" } } }),
+    required,
+  )
 })

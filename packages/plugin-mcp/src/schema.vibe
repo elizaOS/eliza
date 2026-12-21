@@ -68,6 +68,9 @@ export function mcpSchemaKeywordId(value: string | undefined): string | undefine
 }
 
 export function mcpSchemaKeywordValue(keyword: string): string {
+  // Only blank-rendering edges are stripped: ordinary whitespace is part of
+  // the spelling, so " pattern " stays an unknown keyword, not `pattern`.
+  if (/^[ \t\n\v\f\r\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]|[ \t\n\v\f\r\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]$/u.test(keyword)) return keyword
   const cleaned = mcpSchemaKeywordText(keyword)
   return cleaned !== undefined && mcpSchemaKeywordId(cleaned) === cleaned ? cleaned : keyword
 }
@@ -184,6 +187,21 @@ export function mcpSchemaKeywordSibling(node: SchemaNode, name: string): unknown
   return undefined
 }
 
+// One entry per cleaned keyword name: when an exact spelling and a
+// blank-edged duplicate coexist, the exact spelling is the keyword and the
+// shadowed duplicate contributes nothing (matching mcpSchemaKeywordSibling).
+function mcpSchemaKeywordEntries(node: SchemaNode): Array<readonly [string, unknown, string]> {
+  const selected = new Map<string, readonly [string, unknown, string]>()
+  for (const [keyword, value] of Object.entries(node)) {
+    const name = mcpSchemaKeywordValue(keyword)
+    const existing = selected.get(name)
+    if (existing === undefined || (existing[0] !== name && keyword === name)) {
+      selected.set(name, [keyword, value, name] as const)
+    }
+  }
+  return [...selected.values()]
+}
+
 function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstraint>, omitted: Set<SchemaConstraint>, unionDepth = 0): void {
   if (node === false) {
     all.add("BoundsConstraint")
@@ -193,8 +211,8 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
   if (!isSchemaNode(node)) return
   const shape = projectShape(declaredFacets(node), isTypedSchema(node, unionDepth), depth)
   if (shape.anyValue) {
-    for (const keyword of Object.keys(node)) {
-      if (mcpSchemaKeywordValue(keyword) === "description" || mcpSchemaKeywordValue(keyword) === "title") continue
+    for (const [keyword, , name] of mcpSchemaKeywordEntries(node)) {
+      if (name === "description" || name === "title") continue
       const kind = classifyKeyword(keyword)
       all.add(kind)
       omitted.add(kind)
@@ -202,8 +220,7 @@ function collectConstraints(node: unknown, depth: number, all: Set<SchemaConstra
     return
   }
   const union = unionBranches(node)
-  for (const [keyword, value] of Object.entries(node)) {
-    const name = mcpSchemaKeywordValue(keyword)
+  for (const [keyword, value, name] of mcpSchemaKeywordEntries(node)) {
     if (name === "description" || name === "title") continue
     if (name === "required") {
       all.add("RequiredConstraint")
