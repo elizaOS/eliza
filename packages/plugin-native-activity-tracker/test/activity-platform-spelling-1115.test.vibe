@@ -1,0 +1,41 @@
+// spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running"
+import { assert, makeMethods } from "@effect/vitest"
+import { test } from "vitest"
+import {
+  CollectorRefused,
+  activityCollectorMachine,
+  startActivityCollector,
+  stopActivityCollector,
+} from "../src/index.vibe"
+
+const it = makeMethods(test)
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+it.effect('The collector platform counts however it is spelled (spec/nativeActivityTracker/index.md, "Story: Observe my desktop activity while my collector is running")', effect () => {
+  provide activityCollectorMachine() {
+    const paddedMac = try startActivityCollector(" maccollector " as never, true)
+    const stopped = try stopActivityCollector()
+    const paddedOther = startActivityCollector(" OtherCollector " as never, true) catch (error) =>
+      error instanceof CollectorRefused ? "refused" : "other"
+    const unknown = startActivityCollector(" WindowsCollector " as never, true) catch (error) =>
+      error instanceof CollectorRefused ? "refused" : "other"
+    const exactMac = try startActivityCollector("MacCollector", true)
+    const stoppedAgain = try stopActivityCollector()
+
+    try equal({
+      paddedMac,
+      stopped,
+      paddedOther,
+      unknown,
+      exactMac,
+      stoppedAgain,
+    }, {
+      paddedMac: { generation: 1, running: true },
+      stopped: { generation: 1, running: false },
+      paddedOther: "refused",
+      unknown: "refused",
+      exactMac: { generation: 2, running: true },
+      stoppedAgain: { generation: 2, running: false },
+    })
+  }
+})
