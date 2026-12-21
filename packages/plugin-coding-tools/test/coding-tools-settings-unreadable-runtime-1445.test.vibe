@@ -1,0 +1,11 @@
+// spec/codingTools/index.md, "Bounded output projection never exceeds line or byte ceilings and spills to an artifact when truncated"
+import { assert, it } from "@effect/vitest"
+import { readPositiveIntSetting, readStringSetting } from "../src/lib/format.vibe"
+
+it("a runtime that cannot answer reads as no coding-tools setting", () => {
+  const unreadable = { getSetting: () => { throw new Error("down") } } as never
+  assert.strictEqual(readPositiveIntSetting(unreadable, "MAX_LINES"), undefined)
+  assert.strictEqual(readStringSetting(unreadable, "WORKDIR"), undefined)
+  assert.strictEqual(readPositiveIntSetting({ getSetting: () => " 42 " } as never, "MAX_LINES"), 42)
+  assert.strictEqual(readStringSetting({ getSetting: () => "  /tmp  " } as never, "WORKDIR"), "/tmp")
+})
