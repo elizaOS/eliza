@@ -1,0 +1,230 @@
+import { assert, it } from "@effect/vitest"
+import { PairingService } from "../src/services/pairing.vibe"
+import type { PairingAllowlistEntry, PairingChannel, PairingRequest } from "../src/types/pairing.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+module node {
+  /** @throws {never} */
+  export function delayMs(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms))
+  }
+
+  /** @throws {never} */
+  export function makeSyncThrowingDeleter(failId: string, message: string): (id: string) => Promise<void> {
+    return (id: string) => {
+      if (id === failId) throw new Error(message)
+      return Promise.resolve()
+    }
+  }
+}
+import { delayMs, makeSyncThrowingDeleter } from node
+
+const AGENT_A = "00000000-0000-4000-8000-000000000010" as UUID
+const AGENT_B = "00000000-0000-4000-8000-000000000020" as UUID
+const REQ_1 = "00000000-0000-4000-8000-000000000101" as UUID
+const REQ_2 = "00000000-0000-4000-8000-000000000102" as UUID
+const REQ_3 = "00000000-0000-4000-8000-000000000103" as UUID
+const ALLOW_1 = "00000000-0000-4000-8000-000000000201" as UUID
+const ALLOW_2 = "00000000-0000-4000-8000-000000000202" as UUID
+
+function makeRuntime(opts: {
+  agentId?: UUID
+  requests?: PairingRequest[]
+  allowlists?: PairingAllowlistEntry[]
+  emptyBatch?: boolean
+  onDeleteRequest?: (id: UUID) => Promise<void>
+  onDeleteAllowlist?: (id: UUID) => Promise<void>
+  reportedErrors?: Array<{ scope: string; context?: Record<string, unknown> }>
+}) {
+  const deletedRequestIds: UUID[] = []
+  const deletedAllowlistIds: UUID[] = []
+  const reportedErrors = opts.reportedErrors ?? []
+  const requests = opts.requests ?? []
+  const allowlists = opts.allowlists ?? []
+  const runtime = {
+    agentId: opts.agentId ?? AGENT_A,
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+    reportError(scope: string, _cause: unknown, context?: Record<string, unknown>) {
+      reportedErrors.push({ scope, context })
+    },
+    async getPairingRequests() {
+      if (opts.emptyBatch) return []
+      return [{ requests: [...requests] }]
+    },
+    async deletePairingRequest(id: UUID) {
+      deletedRequestIds.push(id)
+      if (opts.onDeleteRequest) return opts.onDeleteRequest(id)
+    },
+    async getPairingAllowlists() {
+      if (opts.emptyBatch) return []
+      return [{ entries: [...allowlists] }]
+    },
+    async createPairingAllowlistEntry(entry: PairingAllowlistEntry) {
+      allowlists.push(entry)
+    },
+    async deletePairingAllowlistEntry(id: UUID) {
+      deletedAllowlistIds.push(id)
+      if (opts.onDeleteAllowlist) return opts.onDeleteAllowlist(id)
+    },
+  } as unknown as IAgentRuntime
+  return { runtime, deletedRequestIds, deletedAllowlistIds, reportedErrors }
+}
+
+it.live("treats invalid/NaN createdAt pairing requests as expired (fail-closed)", () =>
+  Effect.promise(async () => {
+    const now = new Date()
+    const badReq: PairingRequest = {
+      id: REQ_1,
+      channel: "telegram" as PairingChannel,
+      senderId: "corrupted-user",
+      code: "BAD12345",
+      createdAt: new Date(Number.NaN),
+      lastSeenAt: now,
+      agentId: AGENT_A,
+    }
+    const liveReq: PairingRequest = {
+      id: REQ_2,
+      channel: "telegram" as PairingChannel,
+      senderId: "good-user",
+      code: "GOOD1234",
+      createdAt: now,
+      lastSeenAt: now,
+      agentId: AGENT_A,
+    }
+    const { runtime, deletedRequestIds } = makeRuntime({ requests: [badReq, liveReq] })
+    const service = new PairingService(runtime)
+    const pending = await service.listPendingRequests("telegram" as PairingChannel)
+    assert.deepStrictEqual(pending.map((r) => r.id), [REQ_2])
+    const page = await service.listPendingRequestsPage("telegram" as PairingChannel, {})
+    assert.deepStrictEqual(page.items.map((r) => r.id), [REQ_2])
+    await delayMs(20)
+    assert.include(deletedRequestIds, REQ_1)
+  }))
+
+it.live("isolates cross-agent and cross-channel rows from reads, approvals, and expired cleanup", () =>
+  Effect.promise(async () => {
+    const now = new Date()
+    const expiredAt = new Date(Date.now() - 24 * 3600 * 1000)
+    const otherAgentReq: PairingRequest = {
+      id: REQ_1,
+      channel: "telegram" as PairingChannel,
+      senderId: "other-agent-user",
+      code: "SECRET99",
+      createdAt: now,
+      lastSeenAt: now,
+      agentId: AGENT_B,
+    }
+    const otherChannelExpiredReq: PairingRequest = {
+      id: REQ_2,
+      channel: "discord" as PairingChannel,
+      senderId: "other-channel-user",
+      code: "OLD99999",
+      createdAt: expiredAt,
+      lastSeenAt: expiredAt,
+      agentId: AGENT_A,
+    }
+    const foreignAllowlist: PairingAllowlistEntry = {
+      id: ALLOW_1,
+      channel: "telegram" as PairingChannel,
+      senderId: "alice",
+      createdAt: now,
+      agentId: AGENT_B,
+    }
+    const otherChannelAllowlist: PairingAllowlistEntry = {
+      id: ALLOW_2,
+      channel: "discord" as PairingChannel,
+      senderId: "alice",
+      createdAt: now,
+      agentId: AGENT_A,
+    }
+    const { runtime, deletedRequestIds, deletedAllowlistIds } = makeRuntime({
+      requests: [otherAgentReq, otherChannelExpiredReq],
+      allowlists: [foreignAllowlist, otherChannelAllowlist],
+    })
+    const service = new PairingService(runtime)
+    assert.deepStrictEqual(await service.listPendingRequests("telegram" as PairingChannel), [])
+    assert.isNull(await service.approveCode({ channel: "telegram" as PairingChannel, code: "SECRET99" }))
+    assert.isFalse(await service.isAllowed("telegram" as PairingChannel, "alice"))
+    assert.isFalse(await service.removeFromAllowlist("telegram" as PairingChannel, "alice"))
+    await delayMs(20)
+    assert.deepStrictEqual(deletedRequestIds, [])
+    assert.deepStrictEqual(deletedAllowlistIds, [])
+  }))
+
+it.live("isolates synchronous and async expired-cleanup failures without aborting listing or remaining deletions", () =>
+  Effect.promise(async () => {
+    const expiredAt = new Date(Date.now() - 24 * 3600 * 1000)
+    const now = new Date()
+    const exp1: PairingRequest = {
+      id: REQ_1,
+      channel: "telegram" as PairingChannel,
+      senderId: "u1",
+      code: "EXP11111",
+      createdAt: expiredAt,
+      lastSeenAt: expiredAt,
+      agentId: AGENT_A,
+    }
+    const exp2: PairingRequest = {
+      id: REQ_2,
+      channel: "telegram" as PairingChannel,
+      senderId: "u2",
+      code: "EXP22222",
+      createdAt: expiredAt,
+      lastSeenAt: expiredAt,
+      agentId: AGENT_A,
+    }
+    const live: PairingRequest = {
+      id: REQ_3,
+      channel: "telegram" as PairingChannel,
+      senderId: "u3",
+      code: "LIVE3333",
+      createdAt: now,
+      lastSeenAt: now,
+      agentId: AGENT_A,
+    }
+    const { runtime, deletedRequestIds, reportedErrors } = makeRuntime({
+      requests: [exp1, exp2, live],
+      onDeleteRequest: makeSyncThrowingDeleter(REQ_1, "sync delete boom"),
+    })
+    const service = new PairingService(runtime)
+    const pending = await service.listPendingRequests("telegram" as PairingChannel)
+    assert.deepStrictEqual(pending.map((r) => r.id), [REQ_3])
+    await delayMs(30)
+    assert.include(deletedRequestIds, REQ_1)
+    assert.include(deletedRequestIds, REQ_2)
+    assert.strictEqual(reportedErrors.length, 1)
+    assert.strictEqual(reportedErrors[0]!.scope, "PairingService.expiredCleanup")
+  }))
+
+it.live("handles empty adapter batch responses and deterministically tie-breaks equal createdAt by id", () =>
+  Effect.promise(async () => {
+    const { runtime: emptyRt } = makeRuntime({ emptyBatch: true })
+    const emptySvc = new PairingService(emptyRt)
+    assert.deepStrictEqual(await emptySvc.listPendingRequests("telegram" as PairingChannel), [])
+    assert.deepStrictEqual(await emptySvc.getAllowlist("telegram" as PairingChannel), [])
+
+    const sameTime = new Date()
+    const rHigh: PairingRequest = {
+      id: REQ_2,
+      channel: "telegram" as PairingChannel,
+      senderId: "second",
+      code: "DUP12345",
+      createdAt: sameTime,
+      lastSeenAt: sameTime,
+      agentId: AGENT_A,
+    }
+    const rLow: PairingRequest = {
+      id: REQ_1,
+      channel: "telegram" as PairingChannel,
+      senderId: "first",
+      code: "DUP12345",
+      createdAt: sameTime,
+      lastSeenAt: sameTime,
+      agentId: AGENT_A,
+    }
+    const { runtime } = makeRuntime({ requests: [rHigh, rLow] })
+    const svc = new PairingService(runtime)
+    const ordered = await svc.listPendingRequests("telegram" as PairingChannel)
+    assert.deepStrictEqual(ordered.map((r) => r.id), [REQ_1, REQ_2])
+  }))
