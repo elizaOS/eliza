@@ -1,0 +1,21 @@
+import { assert, it } from "@effect/vitest"
+import { processAlive } from "../src/host/process-owner.vibe"
+
+const stat = (state: string): string => `222 (node) ${state} ${Array.from({ length: 18 }, () => "0").join(" ")} 999`
+
+it("A zombie owner with no recorded start holds nothing", () => {
+  const readStat = (pid: number): string => stat(pid === 111 ? "S" : "Z")
+  assert.strictEqual(processAlive(222, undefined, { selfPid: 111, signal: () => undefined, readStat }), false)
+})
+
+it("A running owner with no recorded start still holds its directory", () => {
+  const readStat = (): string => stat("S")
+  assert.strictEqual(processAlive(222, undefined, { selfPid: 111, signal: () => undefined, readStat }), true)
+})
+
+it("Where process state cannot be read, a signalled owner still counts as alive", () => {
+  const readStat = (): string => {
+    throw Object.assign(new Error("no proc"), { code: "ENOENT" })
+  }
+  assert.strictEqual(processAlive(222, undefined, { selfPid: 111, signal: () => undefined, readStat }), true)
+})
