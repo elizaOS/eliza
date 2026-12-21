@@ -91,6 +91,25 @@ it.effect('A website block lowercases its domains and never reads the installed 
   }
 })
 
+it.effect('A focus target with a space or control character inside it is dropped instead of stored and sent to the device (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
+  const asked: string[] = []
+  const backend: FocusBackend.Shape = {
+    effect apply(block) { asked.push(`apply:${block.blockKind}:${block.targets.join(",")}`); return true },
+    effect read() { return true },
+    effect clear() { return true },
+    effect installedApps() { return ["com.Slack"] },
+  }
+  provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+    const websites = try enableFocus({ ownerId: owner("owner-space-web"), blockKind: "WebsiteBlock", targets: ["social.example", "exa mple.com", "exam\u0000ple.com"], deadline: 30 * 60_000 })
+    const apps = try enableFocus({ ownerId: owner("owner-space-app"), blockKind: "ApplicationBlock", targets: ["com.slack", "com .whatsapp", "org.example\n# injected"], deadline: 30 * 60_000 })
+    try equal({ websiteTargets: websites.targets, appTargets: apps.targets, asked }, {
+      websiteTargets: ["social.example"],
+      appTargets: ["com.Slack"],
+      asked: ["apply:WebsiteBlock:social.example", "apply:ApplicationBlock:com.Slack"],
+    })
+  }
+})
+
 it.effect('A short or one-minute focus block still applies when time advances before native apply (spec/blocker/index.md, "Story: Block distractions for a chosen interval")', effect () => {
   const durations: number[] = []
   const seen = device([app("com.Slack")])
