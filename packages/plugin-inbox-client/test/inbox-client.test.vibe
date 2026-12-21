@@ -269,6 +269,11 @@ it.effect(`Drive Inbox screen drafts, letter edits, sender roles, and reviewed o
   assert.deepEqual(readWords(JSON.stringify({ d1: nothing })), { d1: nothing })
   assert.deepEqual(readOneWords(JSON.stringify(nothing)), nothing)
   assert.deepEqual(readDraftIds(JSON.stringify(["d1", "d2"])), ["d1", "d2"])
+  assert.deepEqual(readDraftIds(JSON.stringify(["d1", " d1 ", "", "d1", "  ", "d2"])), ["d1", "d2"])
+  assert.deepEqual(
+    readWords(JSON.stringify({ "": nothing, " d1 ": { ...nothing, subject: "First" }, d1: { ...nothing, subject: "Second" }, "  ": nothing })),
+    { d1: { ...nothing, subject: "First" } },
+  )
   assert.isDefined(draftFilesOf([{ name: "a.txt", mimeType: "text/plain", data: "QUJD", size: 3 }]))
   assert.isDefined(editableCopy({
     draftId: "d1",
