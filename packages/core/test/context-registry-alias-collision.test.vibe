@@ -1,0 +1,37 @@
+// spec/core/contextRegistry.md, "Story: Register an internally consistent context graph"
+import { assert, it } from "@effect/vitest"
+import { ContextRegistry } from "../src/runtime/context-registry.vibe"
+
+function registrationError(definitions: ConstructorParameters<typeof ContextRegistry>[0]): string {
+  try {
+    new ContextRegistry(definitions)
+    return ""
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+it("a context alias that collides with another context or a second claimant is refused (spec/core/contextRegistry.md, \"Story: Register an internally consistent context graph\")", () => {
+  assert.match(
+    registrationError([
+      { id: "finance", aliases: ["wallet"] },
+      { id: "wallet" },
+    ]),
+    /alias wallet collides/,
+  )
+  assert.match(
+    registrationError([
+      { id: "wallet", aliases: ["money"] },
+      { id: "crypto", aliases: ["money"] },
+    ]),
+    /alias money is claimed by both/,
+  )
+  const registry = new ContextRegistry([
+    { id: "finance", aliases: ["money", "finance", ""] },
+    { id: "wallet", aliases: ["funds"] },
+  ])
+  assert.deepStrictEqual(
+    registry.list().map((definition) => definition.id),
+    ["finance", "wallet"],
+  )
+})
