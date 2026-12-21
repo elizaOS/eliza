@@ -77,7 +77,7 @@ const scales = {
  */
 export function designSystem<Plugin>({ tailwind, tokens, entryPoint }: { tailwind: Plugin; tokens: Tokens; entryPoint: string }) {
   const names = (group: object, prefix = "") => Object.keys(group).map((name) => prefix + name).join(", ")
-  const besides = (tokens: string[]) => sizes.filter((size) => !tokens.includes(size)).join("|")
+  const besides = (builtIn: string[], tokens: string[]) => builtIn.filter((size) => !tokens.includes(size)).join("|")
   const colors = `Use a color token: ${names(tokens.color.light)}.`
   const radii = [...derived, ...Object.keys(tokens.rounded)]
   const radius = `Use a radius token: ${radii.map((size) => `rounded-${size}`).join(", ")}.`
@@ -92,8 +92,8 @@ export function designSystem<Plugin>({ tailwind, tokens, entryPoint }: { tailwin
     ]
   })
   const shadow = `Use a shadow token: ${names(tokens.shadow, "shadow-")}.`
-  const extraRadii = besides(radii)
-  const extraShadows = besides(Object.keys(tokens.shadow))
+  const extraRadii = besides([...sizes, "none", "full"], radii)
+  const extraShadows = besides([...sizes, "inner", "none"], Object.keys(tokens.shadow))
   const restrict = [
     { pattern: `${variants}[a-z-]+-(?:(?:${palette})-\\d{2,3}|white|black)${opacity}`, message: `"$0" is a palette color. ${colors}` },
     { pattern: `${variants}[a-z-]+-\\[(?:[^\\]]*(?:#[\\da-fA-F]{3,8}|${functional})[^\\]]*|(?:color:)?${named})\\]${opacity}`, message: `"$0" is an arbitrary color. ${colors}` },
