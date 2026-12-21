@@ -104,7 +104,7 @@ export effect function startFormSession(ref: FormReference, definition: {
 }) {
   const key = try sessionKey(ref)
   const now = try Clock.currentTimeMillis
-  if (definition.deadline <= now) {
+  if (!Number.isFinite(definition.deadline) || definition.deadline <= now) {
     throw new FormDeadlineElapsed({ reason: "Form deadline must be after the current time." })
   }
   provide stored(key) {
@@ -352,7 +352,7 @@ export class FormService extends Service {
       const visible = [...new Set(params.visible ?? initialVisibility?.visible ?? [])]
       const required = [...new Set(params.required ?? initialVisibility?.required ?? [])]
       const deadline = params.deadline ?? (now + (definition?.ttlMs ?? 3_600_000))
-      if (deadline <= now) {
+      if (!Number.isFinite(deadline) || deadline <= now) {
         throw new FormDeadlineElapsed({ reason: "Form deadline must be after the current time." })
       }
       const machine = try this.machineFor(ref)
