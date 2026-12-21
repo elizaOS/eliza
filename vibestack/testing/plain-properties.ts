@@ -107,9 +107,14 @@ function deepEqual(a: unknown, b: unknown): boolean {
   return keysA.every((k, i) => k === keysB[i] && deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]));
 }
 
-function isStandardValid(schema: StandardSchemaLike, input: unknown): { ok: true; value: unknown } | { ok: false } {
-  const res = schema["~standard"].validate(input);
-  if ("issues" in res) return { ok: false };
+export function isStandardValid(schema: StandardSchemaLike, input: unknown): { ok: true; value: unknown } | { ok: false } {
+  const res = schema["~standard"].validate(input) as {
+    readonly value?: unknown;
+    readonly issues?: ReadonlyArray<{ readonly message: string }>;
+  };
+  // A Standard Schema success result may carry `issues: undefined` explicitly;
+  // key presence alone is not a failure, only a present issues list is.
+  if (res.issues !== undefined) return { ok: false };
   return { ok: true, value: res.value };
 }
 
