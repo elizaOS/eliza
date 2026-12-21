@@ -102,7 +102,7 @@ export effect function followGoalClock(zone: string, key: string) {
   for (const { record } of try listGoals()) {
     for (const [slot, taskId] of Object.entries(record.tasks)) {
       const row = try scheduler.find(taskId)
-      if (row?.trigger.kind === "cron" && row.trigger.tz !== zone) try scheduler.edit(taskId, { trigger: { ...row.trigger, tz: zone } }, `${key}:${record.goalId}:${slot}`)
+      if (row?.status !== "Dismissed" && row?.trigger.kind === "cron" && row.trigger.tz !== zone) try scheduler.edit(taskId, { trigger: { ...row.trigger, tz: zone } }, `${key}:${record.goalId}:${slot}`)
     }
   }
 }
