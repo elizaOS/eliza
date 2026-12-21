@@ -1,5 +1,6 @@
+// spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"
 import { assert, it } from "@effect/vitest"
-import { clientDisplayWritten } from "../src/operator/clients.vibe"
+import { ClientEntry, clientDisplayWritten } from "../src/operator/clients.vibe"
 
 it("No operator client display name renders as nothing", () => {
   assert.isFalse(clientDisplayWritten("\u200b"))
@@ -10,4 +11,9 @@ it("No operator client display name renders as nothing", () => {
   assert.isFalse(clientDisplayWritten("\u0301"))
   assert.isFalse(clientDisplayWritten("  "))
   assert.isTrue(clientDisplayWritten("Eliza"))
+  assert.isFalse(clientDisplayWritten(" Eliza "))
+  const entry = (displayName: string) => ({ clientId: "c1", displayName, androidPackage: "app.eliza", certFingerprints: [], signInReturn: "https://example.com/in", billingReturn: "https://example.com/billing" })
+  assert.throws(() => Schema.decodeUnknownSync(ClientEntry)(entry("\u200b")))
+  assert.throws(() => Schema.decodeUnknownSync(ClientEntry)(entry(" Eliza ")))
+  assert.strictEqual(Schema.decodeUnknownSync(ClientEntry)(entry("Eliza")).displayName, "Eliza")
 })
