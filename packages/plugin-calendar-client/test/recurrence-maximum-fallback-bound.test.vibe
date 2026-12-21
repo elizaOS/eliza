@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCalendarRecurrenceMaximum } from "../src/availability/recurrence.vibe"
+
+it("NaN recurrence maximum falls back to the default", () => {
+  assert.strictEqual(boundedCalendarRecurrenceMaximum(Number.NaN), 2000)
+  assert.strictEqual(boundedCalendarRecurrenceMaximum(Number.POSITIVE_INFINITY), 2000)
+  assert.strictEqual(boundedCalendarRecurrenceMaximum(undefined), 2000)
+  assert.strictEqual(boundedCalendarRecurrenceMaximum(50), 50)
+})

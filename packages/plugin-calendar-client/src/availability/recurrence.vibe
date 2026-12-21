@@ -15,6 +15,10 @@ const searchMargin = 3
 const rangeCap = 2000
 const rules: Record<CalendarRepeat, RepeatRule> = { none: "Once", daily: "Daily", weekdays: "Weekdays", weekly: "Weekly" }
 
+export function boundedCalendarRecurrenceMaximum(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : rangeCap
+}
+
 export function occurrenceId(seriesId: string, begin: number): string {
   return `${seriesId}:occ:${begin}`
 }
@@ -88,6 +92,7 @@ export function seriesOccursAt(series: CalendarRow, begin: number): boolean {
 }
 
 export function expandDocumentCalendar(rows: readonly CalendarRow[], window: { readonly start: string; readonly end: string }, maximum = rangeCap): DocumentRange | undefined {
+  const bound = boundedCalendarRecurrenceMaximum(maximum)
   const win = { begin: Date.parse(window.start), finish: Date.parse(window.end) }
   if (!(win.finish > win.begin)) return undefined
   const found: CalendarRow[] = []
@@ -97,7 +102,7 @@ export function expandDocumentCalendar(rows: readonly CalendarRow[], window: { r
       if (positiveOverlap(win, { begin: row.begin, finish: row.end })) found.push(row)
       continue
     }
-    const series = seriesOccurrences(row, win, rows.filter((other) => other.seriesId === row.id), maximum)
+    const series = seriesOccurrences(row, win, rows.filter((other) => other.seriesId === row.id), bound)
     if (series === undefined) return undefined
     truncated ||= series.truncated
     found.push(...series.rows)
