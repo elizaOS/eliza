@@ -314,4 +314,15 @@ final class OnDeviceIntelligenceTests: XCTestCase {
         XCTAssertEqual(sMid.delta, "")
         XCTAssertEqual(sMid.nextEmitted, "The slow brown fox jumps")
     }
+
+    func testParseToolCallResponseFindsEmbeddedJSONAfterProseBraces() {
+        let allowed = [IntelligenceToolDefinition(name: "notes_create", parametersJSON: "{}")]
+        let parsed = OnDeviceIntelligence.parseToolCallResponse(
+            #"Sure {draft} {"tool_calls":[{"name":"notes_create","arguments":{"title":"x"}}]}"#,
+            allowedTools: allowed
+        )
+        XCTAssertEqual(parsed.toolCalls.count, 1)
+        XCTAssertEqual(parsed.toolCalls.first?.name, "notes_create")
+        XCTAssertFalse(parsed.needsRetry)
+    }
 }

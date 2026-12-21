@@ -2569,60 +2569,67 @@ public enum OnDeviceIntelligence {
     }
 
     private static func extractEmbeddedJSONObject(from text: String) -> (jsonText: String, outsideText: String)? {
-        guard let startIdx = text.firstIndex(of: "{") else { return nil }
-        var depth = 0
-        var inString = false
-        var escaped = false
-        var endIdx: String.Index?
+        // Scan every `{` candidate: prose braces before the envelope
+        // (e.g. "Sure {draft} {\"tool_calls\":[...]}") must not hide it.
+        var searchStart = text.startIndex
+        while let startIdx = text[searchStart...].firstIndex(of: "{") {
+            var depth = 0
+            var inString = false
+            var escaped = false
+            var endIdx: String.Index?
 
-        var idx = startIdx
-        while idx < text.endIndex {
-            let ch = text[idx]
-            if inString {
-                if escaped {
-                    escaped = false
-                } else if ch == "\\" {
-                    escaped = true
-                } else if ch == "\"" {
-                    inString = false
-                }
-            } else {
-                if ch == "\"" {
-                    inString = true
-                } else if ch == "{" {
-                    depth += 1
-                } else if ch == "}" {
-                    depth -= 1
-                    if depth == 0 {
-                        endIdx = idx
-                        break
+            var idx = startIdx
+            while idx < text.endIndex {
+                let ch = text[idx]
+                if inString {
+                    if escaped {
+                        escaped = false
+                    } else if ch == "\\" {
+                        escaped = true
+                    } else if ch == "\"" {
+                        inString = false
+                    }
+                } else {
+                    if ch == "\"" {
+                        inString = true
+                    } else if ch == "{" {
+                        depth += 1
+                    } else if ch == "}" {
+                        depth -= 1
+                        if depth == 0 {
+                            endIdx = idx
+                            break
+                        }
                     }
                 }
+                idx = text.index(after: idx)
             }
-            idx = text.index(after: idx)
-        }
 
-        let jsonSlice: String
-        let outside: String
-        if let endIdx {
-            let afterEnd = text.index(after: endIdx)
-            jsonSlice = String(text[startIdx...endIdx])
-            let before = String(text[..<startIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
-            let after = String(text[afterEnd...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            outside = [before, after].filter { !$0.isEmpty }.joined(separator: " ")
-        } else {
-            // Unclosed JSON object at the end — pass to repair logic.
-            jsonSlice = String(text[startIdx...])
-            outside = String(text[..<startIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+            let jsonSlice: String
+            let outside: String
+            if let endIdx {
+                let afterEnd = text.index(after: endIdx)
+                jsonSlice = String(text[startIdx...endIdx])
+                let before = String(text[..<startIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+                let after = String(text[afterEnd...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                outside = [before, after].filter { !$0.isEmpty }.joined(separator: " ")
+            } else {
+                // Unclosed JSON object at the end — pass to repair logic.
+                jsonSlice = String(text[startIdx...])
+                outside = String(text[..<startIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
 
-        // Only treat as embedded tool envelope if it actually resembles tool/reply JSON.
-        let lower = jsonSlice.lowercased()
-        let looksLikeEnvelope = lower.contains("tool_calls") || lower.contains("toolcalls")
-            || lower.contains("tool_call") || lower.contains("\"arguments\"")
-            || lower.contains("\"reply\"") || lower.contains("\"name\"")
-        guard looksLikeEnvelope else { return nil }
-        return (jsonSlice, outside)
+            // Only treat as embedded tool envelope if it actually resembles tool/reply JSON.
+            let lower = jsonSlice.lowercased()
+            let looksLikeEnvelope = lower.contains("tool_calls") || lower.contains("toolcalls")
+                || lower.contains("tool_call") || lower.contains("\"arguments\"")
+                || lower.contains("\"reply\"") || lower.contains("\"name\"")
+            if looksLikeEnvelope {
+                return (jsonSlice, outside)
+            }
+            searchStart = text.index(after: startIdx)
+        }
+        return nil
     }
 
     private static func looksLikeRawJSONOrToolEnvelope(_ text: String) -> Bool {
