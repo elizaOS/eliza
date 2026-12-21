@@ -121,8 +121,8 @@ export effect function runExtractorPipeline<TParsed>(
   const modelType = args.modelType ?? ModelType.TEXT_LARGE
   return extract(args, modelType) catch effect (error) => {
     const thrown = thrownValue(error)
-    try foreignSync(() => args.runtime.reportError("ExtractorPipeline.model", thrown, { modelType }))
-    try foreignSync(() =>
+    try ignore(foreignSync(() => args.runtime.reportError("ExtractorPipeline.model", thrown, { modelType })))
+    try ignore(foreignSync(() =>
       args.runtime.logger.warn(
         {
           src: "action-extractor:pipeline",
@@ -130,7 +130,7 @@ export effect function runExtractorPipeline<TParsed>(
         },
         "Extractor pipeline model call failed",
       )
-    )
+    ))
     throw error
   }
 }
