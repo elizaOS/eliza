@@ -468,10 +468,14 @@ effect function restore(inbox: Inbox, value: unknown) {
     }
     previous = sequence
   }
-  inbox.notifications = state.notifications
+  const nativeSequences: Record<string, number> = Object.create(null)
+  for (const n of state.notifications) {
+    nativeSequences[n.id] = state.nativeSequences[n.id]
+  }
+  inbox.notifications = state.notifications.map((n) => copyNotification(n))
   inbox.nativeEpoch = state.nativeEpoch
   inbox.nativeSequence = state.nativeSequence
-  inbox.nativeSequences = state.nativeSequences
+  inbox.nativeSequences = nativeSequences
 }
 
 effect function persist(inbox: Inbox) {
@@ -564,10 +568,12 @@ effect function notifySerialized(inbox: Inbox, input: NotificationInput, coalesc
     expiresAt,
     agentId: input.agentId ?? (inbox.runtime.agentId as UUID),
   }
-  inbox.nativeSequences = {
-    ...inbox.nativeSequences,
-    [notification.id]: ++inbox.nativeSequence,
-  }
+  const nextSequences: Record<string, number> = Object.assign(
+    Object.create(null) as Record<string, number>,
+    inbox.nativeSequences,
+  )
+  nextSequences[notification.id] = ++inbox.nativeSequence
+  inbox.nativeSequences = nextSequences
   inbox.notifications = [...inbox.notifications, notification]
   try persistMutation(inbox)
   broadcast(inbox, notification)
@@ -707,8 +713,16 @@ function nativeRecord(inbox: Inbox, n: AgentNotification): NativeNotification | 
   return tooLarge ? null : record
 }
 
+effect function awaitQuiescent(inbox: Inbox) {
+  let pending: Deferred.Deferred<void>
+  do {
+    pending = inbox.tail
+    try Deferred.await(pending)
+  } while (pending !== inbox.tail)
+}
+
 effect function listNativePage(inbox: Inbox, query: NativeNotificationQuery) {
-  try Deferred.await(inbox.tail)
+  try awaitQuiescent(inbox)
   if (inbox.persistenceUncertain || inbox.stopped) throw inboxUnavailable()
   if (query.nativeEpoch != null && query.nativeEpoch !== inbox.nativeEpoch) {
     throw new NotificationNativeError("NATIVE_NOTIFICATION_EPOCH_CHANGED", "Notification inbox epoch changed", 409)
@@ -767,11 +781,7 @@ function listIncludingExpired(inbox: Inbox): AgentNotification[] {
 }
 
 effect function listDurableIncludingExpired(inbox: Inbox) {
-  let pending: Deferred.Deferred<void>
-  do {
-    pending = inbox.tail
-    try Deferred.await(pending)
-  } while (pending !== inbox.tail)
+  try awaitQuiescent(inbox)
   if (inbox.persistenceUncertain || inbox.stopped) throw inboxUnavailable()
   return listIncludingExpired(inbox)
 }
