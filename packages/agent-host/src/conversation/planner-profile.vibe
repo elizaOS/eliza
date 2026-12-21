@@ -9,6 +9,7 @@ import { admitsLiveScope } from "../../gen/agent__conversation__planning.ts"
 import { readTurnContext, type TurnContext } from "@elizaos/agent"
 import { availableNow, negotiatedPart, offeredForms, registeredFamilies, type DeviceProposalFamily, type DeviceTurn, type ProposalForm } from "../device-actions/proposal/registry.vibe"
 import { deviceTurnFor } from "../device-actions/proposal/turn.vibe"
+import { readExactName, readLiveScopeWord, scopeNameKey } from "./operation-words.vibe"
 
 export const TOOL_SEARCH_NAME = "tool_search"
 export const maxSearchPayloadChars = 2_800
@@ -88,7 +89,7 @@ export function configurePlannerProfile(runtime: IAgentRuntime, profile: Planner
   }
   if (profile.liveContextScopes !== undefined) {
     for (const scope of profile.liveContextScopes) {
-      current.liveContextScopes.set(scope.name.trim().toLowerCase(), scope)
+      current.liveContextScopes.set(scopeNameKey(scope.name) ?? "", scope)
     }
   }
   if (profile.decisionRouting !== undefined) {
@@ -110,7 +111,7 @@ export function registerAppGuideSections(runtime: IAgentRuntime, sections: reado
 }
 
 export function registerLiveContextScope(runtime: IAgentRuntime, scope: LiveContextScope): void {
-  ensureProfile(runtime).liveContextScopes.set(scope.name.trim().toLowerCase(), scope)
+  ensureProfile(runtime).liveContextScopes.set(scopeNameKey(scope.name) ?? "", scope)
 }
 
 export function plannerProfileOf(runtime: IAgentRuntime): PlannerProfile {
@@ -403,18 +404,15 @@ export async function decisionTurnContext(
 }
 
 export function findDeviceOpType(runtime: IAgentRuntime, requested: string): string | undefined {
-  const lowered = requested.trim().toLowerCase()
-  if (lowered === "") return undefined
+  const registered: string[] = []
   for (const family of registeredFamilies(runtime)) {
     for (const form of family.forms) {
       const opType = opTypeOfSchema(form.schema)
-      if (opType !== undefined && opType.toLowerCase() === lowered) return opType
+      if (opType !== undefined) registered.push(opType)
     }
-    for (const opType of family.types) {
-      if (opType.toLowerCase() === lowered) return opType
-    }
+    registered.push(...family.types)
   }
-  return undefined
+  return readExactName(requested, registered)
 }
 
 export function validateDeviceOperation(runtime: IAgentRuntime, operation: unknown): string[] {
@@ -828,7 +826,7 @@ export async function executeGetLiveContext(
   }
   const profile = plannerProfileOf(runtime)
   const deferred = hasDeferredToolProfile(runtime)
-  const custom = new Map((profile.liveContextScopes ?? []).map((scope) => [scope.name.trim().toLowerCase(), scope]))
+  const custom = new Map((profile.liveContextScopes ?? []).map((scope) => [scopeNameKey(scope.name) ?? "", scope]))
   const turnContext = readTurnContext(message)
   const collected: Record<string, unknown> = Object.create(null)
   const deniedResult = { available: false, reason: "denied_for_role_or_audience" }
@@ -838,7 +836,7 @@ export async function executeGetLiveContext(
   for (const rawScope of scopes) {
     const key = rawScope.toLowerCase()
     const granted = codeProviders?.get(rawScope)
-    const matches = runtime.providers.filter((item) => item.name.trim().toLowerCase() === key)
+    const matches = runtime.providers.filter((item) => scopeNameKey(item.name) === rawScope)
     const codingName = reserved.has(key) || matches.some((item) => resolveProviderContexts(item).includes("code"))
     const current = granted !== undefined && granted.name === rawScope && matches.includes(granted)
     if (!admitsLiveScope(deferred, codingName, granted !== undefined, current)) {
@@ -846,7 +844,7 @@ export async function executeGetLiveContext(
       continue
     }
     if (granted === undefined) {
-      const registered = custom.get(key)
+      const registered = custom.get(rawScope)
       if (registered !== undefined) {
         const ownerOnly = registered.ownerExclusive ?? (registered.minRole === undefined)
         if (ownerOnly && !(await checkOwnerExclusive(false))) {
@@ -860,7 +858,8 @@ export async function executeGetLiveContext(
         collected[rawScope] = await registered.read(runtime, message)
         continue
       }
-      if (key === "screen" || key === "device_status") {
+      const liveScope = readLiveScopeWord(rawScope)
+      if (liveScope === "screen" || liveScope === "device_status") {
         if (!(await checkOwnerExclusive(false))) {
           collected[rawScope] = deniedResult
           continue
@@ -872,7 +871,7 @@ export async function executeGetLiveContext(
         }
         continue
       }
-      if (key === "browser_page") {
+      if (liveScope === "browser_page") {
         if (!(await checkOwnerExclusive(false))) {
           collected[rawScope] = deniedResult
           continue
@@ -882,7 +881,7 @@ export async function executeGetLiveContext(
           : { available: true, content: wrapExternalContent(JSON.stringify(turnContext.browserPage), { source: "browser_page" }) }
         continue
       }
-      if (key === "reviewed_email") {
+      if (liveScope === "reviewed_email") {
         if (!(await checkOwnerExclusive(false))) {
           collected[rawScope] = deniedResult
           continue
@@ -892,7 +891,7 @@ export async function executeGetLiveContext(
           : { available: true, content: wrapExternalContent(JSON.stringify(turnContext.reviewedEmail), { source: "email" }) }
         continue
       }
-      if (key === "voice_note") {
+      if (liveScope === "voice_note") {
         if (!(await checkOwnerExclusive(false))) {
           collected[rawScope] = deniedResult
           continue
