@@ -391,28 +391,30 @@ effect function stopAfterAdmissionCordon(options?: RuntimeStopOptions): void!(El
 }
 
 effect function stopBestEffort(options?: RuntimeStopOptions): void!LifecycleFailure!RuntimeKernel {
-  const { runtime } = try Host
-  const turn = try claimStop(options?.fast === true)
-  if (turn.kind === "join") {
-    runtime.logger.debug({ src: "agent", agentId: runtime.agentId }, "Runtime stop already in progress")
-    return try Deferred.await(turn.attempt)
-  }
-  if (turn.kind === "stopped") {
-    runtime.logger.debug({ src: "agent", agentId: runtime.agentId }, "Runtime already stopped")
-    return
-  }
-  if (turn.firstRequest) {
-    const { stopController } = try lifecyclePayload()
-    stopController.abort(stopRequestReason())
-    try prepareServicesForStop()
-  }
-  const outcome = try exit(stopAfterAdmissionCordon(options))
-  if (Exit.isFailure(outcome)) try recordRetirementFailure("runtime-stop", thrownValue(Cause.squash(outcome.cause)), false)
-  try Deferred.done(turn.attempt, outcome)
-  const { cells } = try Lifecycle
-  try SynchronizedRef.update(cells, (current) =>
-    current.stopAttempt === turn.attempt ? { ...current, stopAttempt: undefined } : current)
-  return try outcome
+  return try uninterruptibleMask((restore) => effect {
+    const { runtime } = try Host
+    const turn = try claimStop(options?.fast === true)
+    if (turn.kind === "join") {
+      runtime.logger.debug({ src: "agent", agentId: runtime.agentId }, "Runtime stop already in progress")
+      return try restore(Deferred.await(turn.attempt))
+    }
+    if (turn.kind === "stopped") {
+      runtime.logger.debug({ src: "agent", agentId: runtime.agentId }, "Runtime already stopped")
+      return
+    }
+    if (turn.firstRequest) {
+      const { stopController } = try lifecyclePayload()
+      stopController.abort(stopRequestReason())
+      try prepareServicesForStop()
+    }
+    const outcome = try exit(restore(stopAfterAdmissionCordon(options)))
+    if (Exit.isFailure(outcome)) try recordRetirementFailure("runtime-stop", thrownValue(Cause.squash(outcome.cause)), false)
+    try Deferred.done(turn.attempt, outcome)
+    const { cells } = try Lifecycle
+    try SynchronizedRef.update(cells, (current) =>
+      current.stopAttempt === turn.attempt ? { ...current, stopAttempt: undefined } : current)
+    return try outcome
+  })
 }
 
 effect function stopAndDrain(options: RuntimeStopOptions): void!LifecycleFailure!RuntimeKernel {
@@ -465,8 +467,9 @@ export effect function close(): void!LifecycleFailure!RuntimeKernel {
   if (retirementFailure) throw retirementFailure
 }
 
-export effect function init(): void!Foreign!RuntimeKernel {
+export effect function init(): void!(AdapterNotRegistered | Foreign)!RuntimeKernel {
   const { runtime } = try Host
+  if (!runtime.adapter) throw new AdapterNotRegistered({ message: "Database adapter not registered" })
   try foreign(() => runtime.adapter.initialize())
 }
 
@@ -486,18 +489,26 @@ export effect function assertResolvableWorldOwners(): void!Foreign!RuntimeKernel
   const worlds = try foreign(() => runtime.getAllWorlds())
   const offenders: Array<{ worldId: string; field: string; value: string }> = []
   for (const world of worlds) {
-    const metadata = (world?.metadata ?? {}) as {
+    const metadata = (world?.metadata && typeof world.metadata === "object" ? world.metadata : {}) as {
       ownership?: { ownerId?: unknown }
       roles?: Record<string, unknown>
     }
-    const ownerId = metadata.ownership?.ownerId
-    if (typeof ownerId === "string" && ownerId.length > 0 && validateUuid(ownerId) === null) {
-      offenders.push({ worldId: String(world?.id ?? "unknown"), field: "ownership.ownerId", value: ownerId })
+    const ownership = Object.hasOwn(metadata, "ownership") ? metadata.ownership : undefined
+    const ownerId = ownership && typeof ownership === "object" && Object.hasOwn(ownership, "ownerId")
+      ? ownership.ownerId
+      : undefined
+    if (
+      (typeof ownerId === "string" && ownerId.length > 0 && validateUuid(ownerId) === null)
+      || (typeof ownerId === "number" && Number.isFinite(ownerId))
+      || typeof ownerId === "bigint"
+    ) {
+      offenders.push({ worldId: String(world?.id ?? "unknown"), field: "ownership.ownerId", value: String(ownerId) })
     }
-    const roles = metadata.roles
-    if (roles && typeof roles === "object") {
+    const roles = Object.hasOwn(metadata, "roles") ? metadata.roles : undefined
+    if (roles && typeof roles === "object" && !Array.isArray(roles)) {
       for (const [entityId, role] of Object.entries(roles)) {
-        if (role === "OWNER" && validateUuid(entityId) === null) {
+        const normalizedRole = typeof role === "string" ? role.trim().toUpperCase() : ""
+        if (normalizedRole === "OWNER" && validateUuid(entityId) === null) {
           offenders.push({ worldId: String(world?.id ?? "unknown"), field: "roles[OWNER]", value: entityId })
         }
       }
@@ -528,8 +539,9 @@ export effect function getConnection(): object!(AdapterNotRegistered | Foreign)!
   return try foreign(() => runtime.adapter.getConnection())
 }
 
-export effect function runMigrations(migrationsPaths?: string[]): void!Foreign!RuntimeKernel {
+export effect function runMigrations(migrationsPaths?: string[]): void!(AdapterNotRegistered | Foreign)!RuntimeKernel {
   const { runtime } = try Host
+  if (!runtime.adapter) throw new AdapterNotRegistered({ message: "Database adapter not registered" })
   if (runtime.adapter.runMigrations) {
     try foreign(() => runtime.adapter.runMigrations!(migrationsPaths))
     return
@@ -604,11 +616,11 @@ export effect function endRun(): void!!RuntimeKernel {
 
 export effect function getCurrentRunId(): UUID!Foreign!RuntimeKernel {
   const { cells } = try Lifecycle
-  const existing = (try SynchronizedRef.get(cells)).runId
-  if (existing) return existing
-  const runId = try instanceRunId()
-  try SynchronizedRef.update(cells, (current) => ({ ...current, runId }))
-  return runId
+  return try SynchronizedRef.modifyEffect(cells, effect (current: LifecycleCells): readonly [UUID, LifecycleCells]!Foreign!RuntimeKernel => {
+    if (current.runId) return [current.runId, current] as const
+    const runId = try instanceRunId()
+    return [runId, { ...current, runId }] as const
+  })
 }
 
 export effect function getCurrentRoomId(): (UUID | undefined)!!RuntimeKernel {
