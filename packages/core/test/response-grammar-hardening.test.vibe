@@ -1,0 +1,141 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  buildPlannerActionGrammarStrictOrThrow,
+  buildPlannerParamsSkeletonOrThrow,
+  buildResponseGrammarOrThrow,
+  clearResponseGrammarCache,
+} from "../src/runtime/response-grammar.vibe"
+import type { JSONSchema } from "../src/types/model.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeSparseStringEnum(): Record<string, unknown> {
+    const values = new Array<string>(2)
+    values[1] = "only"
+    return { type: "string", enum: values }
+  }
+}
+import { makeSparseStringEnum } from node
+
+describe("response-grammar hardening", () => {
+  it.live("applies regex quantifiers only to the final character of a multi-char literal", () => effect {
+    clearResponseGrammarCache()
+    const res = try Effect.try(() =>
+      buildPlannerActionGrammarStrictOrThrow([
+        {
+          name: "CHECK_PATTERN",
+          parameters: [
+            {
+              name: "token",
+              description: "Token",
+              required: true,
+              schema: { type: "string", pattern: "^abc+$" },
+            },
+          ],
+        },
+      ])
+    )
+    const grammar = res?.grammar ?? ""
+    expect(grammar).toContain("\"\\\"\" \"ab\" \"c\"+ \"\\\"\"")
+    expect(grammar).not.toContain("\"abc\"+")
+  })
+
+  it.live("falls back to jsonstring when a character class has a reversed range", () => effect {
+    clearResponseGrammarCache()
+    const res = try Effect.try(() =>
+      buildPlannerActionGrammarStrictOrThrow([
+        {
+          name: "CHECK_RANGE",
+          parameters: [
+            {
+              name: "bad",
+              description: "Reversed range",
+              required: true,
+              schema: { type: "string", pattern: "^[z-a]+$" },
+            },
+          ],
+        },
+      ])
+    )
+    const grammar = res?.grammar ?? ""
+    expect(grammar).not.toContain("[z-a]")
+    expect(grammar).toContain("jsonstring")
+  })
+
+  it.live("disambiguates colliding sanitized GBNF action and property rule names", () => effect {
+    clearResponseGrammarCache()
+    const res = try Effect.try(() =>
+      buildPlannerActionGrammarStrictOrThrow([
+        {
+          name: "foo_bar",
+          parameters: [
+            {
+              name: "user_id",
+              description: "Underscore id",
+              required: true,
+              schema: { type: "string" },
+            },
+            {
+              name: "user-id",
+              description: "Hyphen id",
+              required: true,
+              schema: { type: "boolean" },
+            },
+          ],
+        },
+        {
+          name: "foo-bar",
+          parameters: [
+            {
+              name: "count",
+              description: "Count",
+              required: true,
+              schema: { type: "integer", minimum: 1, maximum: 2 },
+            },
+          ],
+        },
+      ])
+    )
+    const grammar = res?.grammar ?? ""
+    expect(grammar).toContain("callofaction-foo-bar")
+    expect(grammar).toContain("callofaction-foo-bar-2")
+    expect(grammar).toContain("foo_bar")
+    expect(grammar).toContain("foo-bar")
+    expect(grammar).toContain("user_id")
+    expect(grammar).toContain("user-id")
+    expect(grammar).toContain("jsonbool")
+  })
+
+  it.live("JSON-escapes field/property keys and ignores sparse string enum holes", () => effect {
+    clearResponseGrammarCache()
+    const rg = try Effect.try(() =>
+      buildResponseGrammarOrThrow(
+        {
+          actions: [],
+          responseHandlerFields: [
+            { name: "bad\"key\n", priority: 1, schema: { type: "string" } },
+            { name: "sparse", priority: 2, schema: makeSparseStringEnum() as JSONSchema },
+          ],
+        },
+        { contexts: ["general"] },
+      )
+    )
+    const skel = try Effect.try(() =>
+      buildPlannerParamsSkeletonOrThrow({
+        name: "ESCAPED_KEY",
+        parameters: [
+          {
+            name: "k\"1\n",
+            description: "Key with quote and newline",
+            required: true,
+            schema: { type: "string" },
+          },
+        ],
+      })
+    )
+    const sparseSpan = rg.responseSkeleton.spans.find((s) => s.key === "sparse")
+    expect(rg.grammar).toContain("bad\\\\\\\"key\\\\n")
+    expect(skel.spans[0]?.kind === "literal" ? skel.spans[0].value : "").toBe("{\"k\\\"1\\n\":")
+    expect(sparseSpan?.kind).toBe("free-string")
+  })
+})

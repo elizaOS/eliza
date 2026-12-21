@@ -380,7 +380,17 @@ function parseSimpleRegexAtom(
   }
 
   if (state.index === start) return null
+  if (
+    state.index - start > 1
+    && isSimpleRegexQuantifierStart(state.source[state.index])
+  ) {
+    state.index -= 1
+  }
   return { kind: "literal", value: state.source.slice(start, state.index) }
+}
+
+function isSimpleRegexQuantifierStart(ch: string | undefined): boolean {
+  return ch === "?" || ch === "*" || ch === "+" || ch === "{"
 }
 
 function parseSimpleRegexEscape(
@@ -423,6 +433,9 @@ function parseSimpleRegexClass(
       state.index += 1
       const rangeEnd = parseSimpleRegexClassUnit(state)
       if (rangeEnd?.single) {
+        const fromCode = literal.value.codePointAt(0) ?? 0
+        const toCode = rangeEnd.value.codePointAt(0) ?? 0
+        if (fromCode > toCode) return null
         content += `${escapeGbnfClassChar(literal.value)}-${
           escapeGbnfClassChar(
             rangeEnd.value,
@@ -687,6 +700,18 @@ class GbnfBuilder {
     return this
   }
 
+  allocateRuleName(base: string): string {
+    if (!this.rules.has(base) && !(base in GBNF_RULE_BODIES)) return base
+    let suffix = 2
+    while (
+      this.rules.has(`${base}-${suffix}`)
+      || `${base}-${suffix}` in GBNF_RULE_BODIES
+    ) {
+      suffix += 1
+    }
+    return `${base}-${suffix}`
+  }
+
   useShared(name: string): this {
     if (this.rules.has(name)) return this
     const body = GBNF_RULE_BODIES[name]
@@ -767,17 +792,32 @@ function normalizeContextIds(contexts: ReadonlyArray<string>): string[] {
   return out
 }
 
+function isDenseArrayWith(
+  value: unknown,
+  predicate: (entry: unknown) => boolean,
+): value is unknown[] {
+  if (!Array.isArray(value)) return false
+  for (let i = 0; i < value.length; i += 1) {
+    if (!(i in value) || !predicate(value[i])) return false
+  }
+  return true
+}
+
 function spanKindForFieldSchema(
   schema: JSONSchema,
 ): ResponseSkeletonSpan["kind"] {
   const type = (schema as { type?: unknown }).type
   if (type === "string") {
     const enumValues = (schema as { enum?: unknown }).enum
-    if (Array.isArray(enumValues) && enumValues.length === 1) return "literal"
     if (
-      Array.isArray(enumValues)
+      isDenseArrayWith(enumValues, (v) => typeof v === "string")
+      && enumValues.length === 1
+    ) {
+      return "literal"
+    }
+    if (
+      isDenseArrayWith(enumValues, (v) => typeof v === "string")
       && enumValues.length > 1
-      && enumValues.every((v): v is string => typeof v === "string")
     ) {
       return "enum"
     }
@@ -790,8 +830,7 @@ function spanKindForFieldSchema(
 
 function stringEnumValuesForFieldSchema(schema: JSONSchema): string[] {
   const enumValues = (schema as { enum?: unknown }).enum
-  return Array.isArray(enumValues)
-      && enumValues.every((v): v is string => typeof v === "string")
+  return isDenseArrayWith(enumValues, (v) => typeof v === "string")
     ? enumValues.map(String)
     : []
 }
@@ -804,9 +843,9 @@ function gbnfRefForFieldSchema(
   if (type === "string") {
     const enumValues = (schema as { enum?: unknown }).enum
     if (
-      Array.isArray(enumValues)
-      && enumValues.every(
-        (v): v is string =>
+      isDenseArrayWith(
+        enumValues,
+        (v) =>
           typeof v === "string"
           || typeof v === "number"
           || typeof v === "boolean",
@@ -870,14 +909,14 @@ effect function buildResponseGrammar(
   if (!firstField) {
     throw new ResponseHandlerFieldsMissing({ message: "buildResponseGrammar requires response-handler fields" })
   }
-  const open = `{"${firstField.name}":`
+  const open = `{${JSON.stringify(firstField.name)}:`
   spans.push({ kind: "literal", value: open })
   rootParts.push(gbnfLiteral(open))
 
   for (let i = 0; i < fields.length; i += 1) {
     const field = fields[i]
     if (i > 0) {
-      const glue = `,"${field.name}":`
+      const glue = `,${JSON.stringify(field.name)}:`
       spans.push({ kind: "literal", value: glue })
       rootParts.push(gbnfLiteral(glue))
     }
@@ -1108,9 +1147,9 @@ effect function buildPlannerActionGrammarStrict(
   for (const descriptor of sortedDescriptors) {
     const fullName = descriptor.name
     const sanitized = sanitizeGbnfRuleName(fullName)
-    const paramsRuleName = `paramsofaction-${sanitized}`
+    const paramsRuleName = builder.allocateRuleName(`paramsofaction-${sanitized}`)
     emitActionParamsRule(builder, paramsRuleName, descriptor.parametersSchema)
-    const branchRuleName = `callofaction-${sanitized}`
+    const branchRuleName = builder.allocateRuleName(`callofaction-${sanitized}`)
     const branchBody = [
       gbnfLiteral(`{"action":${JSON.stringify(fullName)}`),
       gbnfLiteral(",\"parameters\":"),
@@ -1175,8 +1214,8 @@ function emitObjectRule(
   const propertyTokens: Record<string, string> = {}
   for (const key of propertyNames) {
     const sanitizedKey = sanitizeGbnfRuleName(key)
-    const propertyRuleName = `${ruleName}-p-${sanitizedKey}`
-    const contextRuleName = `${ruleName}-${sanitizedKey}`
+    const propertyRuleName = builder.allocateRuleName(`${ruleName}-p-${sanitizedKey}`)
+    const contextRuleName = builder.allocateRuleName(`${ruleName}-${sanitizedKey}`)
     const valueExpr = propertyValueGbnf(
       builder,
       properties[key],
@@ -1185,7 +1224,7 @@ function emitObjectRule(
     )
     builder.rule(
       propertyRuleName,
-      [gbnfLiteral(`"${escapeJsonKey(key)}":`), valueExpr].join(" "),
+      [gbnfLiteral(`${JSON.stringify(key)}:`), valueExpr].join(" "),
     )
     propertyTokens[key] = propertyRuleName
   }
@@ -1364,10 +1403,6 @@ function schemaHasDeclaredProperties(schema: JSONSchema): boolean {
   )
 }
 
-function escapeJsonKey(key: string): string {
-  return key.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")
-}
-
 effect function buildPlannerParamsSkeleton(
   action: Pick<Action, "name" | "parameters" | "allowAdditionalParameters">,
 ) {
@@ -1381,7 +1416,7 @@ effect function buildPlannerParamsSkeleton(
   }
   const enumDigest: string[] = []
   keys.forEach((key, index) => {
-    const glue = index === 0 ? `{"${key}":` : `,"${key}":`
+    const glue = index === 0 ? `{${JSON.stringify(key)}:` : `,${JSON.stringify(key)}:`
     spans.push({ kind: "literal", value: glue })
     const propSchema = properties[key]
     const type = (propSchema as { type?: unknown }).type
