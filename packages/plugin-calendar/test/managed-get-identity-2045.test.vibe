@@ -1,0 +1,31 @@
+// spec/calendar/actions.md, "An event is shown only from a listed calendar of the active account"
+import { assert, it } from "@effect/vitest"
+import { cacheKeyValueStore, type CalendarCache } from "../src/index.vibe"
+import { managedGoogleCalendar } from "../src/plugin/managed-provider.vibe"
+
+function memoryCache(): CalendarCache {
+  const rows = new Map<string, unknown>()
+  return {
+    async getCache<T>(key: string) { return rows.get(key) as T | undefined },
+    async setCache<T>(key: string, value: T) { rows.set(key, value); return true },
+    async deleteCache(key: string) { return rows.delete(key) },
+  }
+}
+
+it.effect("Returns no managed event from another calendar or under another id", effect () => {
+  const owner = { agentId: "agent", ownerId: "owner", accountId: "owner@example.com" }
+  const row = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: owner.accountId, calendarId: "primary", accountEmail: owner.accountId, summary: "Primary", description: null, primary: true, accessRole: "owner", timeZone: "UTC", selected: true, includeInFeed: true, googleAccountId: "google-1" } as const
+  const other = { id: "g-2", externalId: "g-2", agentId: "agent", provider: "google", side: "owner", calendarId: "other", title: "Secret", description: "", location: "", status: "confirmed", startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z", isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: null, attendees: [], metadata: { etag: "v1" }, recurrence: null, recurringEventId: null, syncedAt: "", updatedAt: "", grantId: "grant", connectorAccountId: owner.accountId } as const
+  const broker = {
+    acceptsGrant: () => true,
+    sources: effect () => [row],
+    feed: effect () => { throw new Error("unused") },
+    event: effect () => other,
+    create: effect () => other,
+    change: effect () => other,
+  }
+  const store = try cacheKeyValueStore(memoryCache())
+  const managed = try Effect.scoped(managedGoogleCalendar({ broker: broker as never, owner, store }))
+  const source = { provider: "google", side: "owner", grantId: "grant", connectorAccountId: owner.accountId, calendarId: "primary" } as const
+  assert.strictEqual(try managed.get(owner, source, "grant:primary:g-1"), undefined)
+})
