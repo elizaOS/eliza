@@ -46,7 +46,7 @@ const visible = (rows: readonly LibraryRow[], folderId: string) => childrenOf(ro
 
 function visiblePath(raw: string, allowRoot = false): string | undefined {
   const path = validPath(raw, allowRoot)
-  return path?.split("/")[0] === TRASH ? undefined : path
+  return path === undefined || path.split("/").some((part) => part.startsWith(".")) ? undefined : path
 }
 
 function rowAt(rows: readonly LibraryRow[], path: string): LibraryRow | undefined {
