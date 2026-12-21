@@ -2638,6 +2638,16 @@ public enum OnDeviceIntelligence {
                     searchStart = innerIdx
                     continue
                 }
+                // A balanced prose wrapper ("Sure {note: {...tool_calls...}}")
+                // contains the envelope keyword but is not itself parseable
+                // JSON; descend to the inner candidate instead of returning
+                // the whole non-JSON slice.
+                if endIdx != nil,
+                   (try? JSONSerialization.jsonObject(with: Data(jsonSlice.utf8))) == nil,
+                   let innerIdx = text[text.index(after: startIdx)...].firstIndex(of: "{") {
+                    searchStart = innerIdx
+                    continue
+                }
                 return (jsonSlice, outside)
             }
             // Balanced non-envelope: no envelope keyword inside, skip past
