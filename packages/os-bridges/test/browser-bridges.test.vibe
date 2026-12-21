@@ -337,3 +337,19 @@ it.live("The dock reports its state and each helper event once, and a web host r
     },
   ))
 })
+
+it.effect("A tab state with an impossible http status or progress does not replace the tab info (spec/os/browser/tabHost/document.md, \"Only a later event from this live tab replaces its document\")", () => effect {
+  const tabs = try opened()
+  tabs.applyState(committed({ httpStatus: 200, progress: 40 }))
+  const refused = [
+    tabs.applyState(committed({ httpStatus: 99999 })),
+    tabs.applyState(committed({ httpStatus: 200.5 })),
+    tabs.applyState(committed({ progress: -20 })),
+    tabs.applyState(committed({ progress: 140 })),
+    tabs.applyState(committed({ progress: Number.NaN })),
+  ]
+  try Effect.try(() => assert.deepStrictEqual(
+    { refused, httpStatus: tabs.info("t1")?.httpStatus, progress: tabs.info("t1")?.progress },
+    { refused: [undefined, undefined, undefined, undefined, undefined], httpStatus: 200, progress: 40 },
+  ))
+})
