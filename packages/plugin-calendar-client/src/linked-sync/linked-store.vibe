@@ -102,6 +102,7 @@ export class CalendarLinkedStore implements LinkedCalendarCheckpointStore {
   }
 
   effect #exchange(before: Document | null, next: Document): boolean!(CalendarSyncRefused | CalendarSyncAborted) {
+    if (bytes(next) > CALENDAR_LINK_DOCUMENT_BYTES) throw refused()
     try this.#check()
     const result = try tryPromise({ try: () => this.#storage.compareExchange(this.#slot(), before, next), catch: refused })
     try this.#check()
