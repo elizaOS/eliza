@@ -232,7 +232,7 @@ export effect function isActionPlanningEnabled(): boolean!SettingsFailure!Runtim
   if (actionPlanning !== undefined) return actionPlanning
   const setting = try instanceSetting("ACTION_PLANNING")
   if (typeof setting === "boolean") return setting
-  if (typeof setting === "string") return setting.toLowerCase() === "true"
+  if (typeof setting === "string") return setting.trim().toLowerCase() === "true"
   return true
 }
 
@@ -241,7 +241,7 @@ export effect function getLLMMode(): LLMModeType!SettingsFailure!RuntimeKernel {
   if (llmMode !== undefined) return llmMode
   const setting = try instanceSetting("LLM_MODE")
   if (typeof setting === "string") {
-    const upper = setting.toUpperCase()
+    const upper = setting.trim().toUpperCase()
     if (upper === "SMALL" || upper === "LARGE" || upper === "DEFAULT") return upper
   }
   return "DEFAULT"
@@ -252,7 +252,7 @@ export effect function isCheckShouldRespondEnabled(): boolean!SettingsFailure!Ru
   if (checkShouldRespond !== undefined) return checkShouldRespond
   const setting = try instanceSetting("CHECK_SHOULD_RESPOND")
   if (typeof setting === "boolean") return setting
-  if (typeof setting === "string") return setting.toLowerCase() !== "false"
+  if (typeof setting === "string") return setting.trim().toLowerCase() !== "false"
   return true
 }
 
