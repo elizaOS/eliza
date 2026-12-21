@@ -72,7 +72,10 @@ module node {
   }
 
   function boundedAuthByteLength(value: number | undefined, fallback: number): number {
-    return value !== undefined && Number.isInteger(value) && value >= 0 ? value : fallback
+    // A security token length is only honoured inside a sane band: 0 or a
+  // tiny length would mint an empty/guessable token and a huge length
+  // throws in randomBytes, so both read as the default like NaN does.
+  return value !== undefined && Number.isInteger(value) && value >= 16 && value <= 128 ? value : fallback
   }
 
   export function createCodeVerifier(byteLength?: number): string {
