@@ -1,0 +1,29 @@
+import { assert, it } from "@effect/vitest"
+import { toMultilineTextOrThrow } from "../src/utils/text-normalize.vibe"
+
+it("Flattened text reads a boxed primitive as the value it wraps", () => {
+  assert.strictEqual(toMultilineTextOrThrow(new String("hi")), "hi")
+  assert.strictEqual(toMultilineTextOrThrow(new String("  hi  ")), "hi")
+  assert.strictEqual(toMultilineTextOrThrow(new Number(42)), "42")
+  assert.strictEqual(toMultilineTextOrThrow(new Boolean(false)), "false")
+  assert.strictEqual(toMultilineTextOrThrow(Object(10n)), "10")
+  assert.strictEqual(
+    toMultilineTextOrThrow({ count: new Number(3), label: new String("x") }),
+    "count: 3\nlabel: x",
+  )
+  assert.strictEqual(
+    toMultilineTextOrThrow([new String("a"), new Number(1)]),
+    "a\n1",
+  )
+})
+
+it("Flattened text keeps plain values as they were", () => {
+  assert.strictEqual(toMultilineTextOrThrow(" hi "), "hi")
+  assert.strictEqual(toMultilineTextOrThrow(42), "42")
+  assert.strictEqual(toMultilineTextOrThrow(true), "true")
+  assert.strictEqual(toMultilineTextOrThrow({ a: "x", n: 2 }), "a: x\nn: 2")
+  assert.strictEqual(
+    toMultilineTextOrThrow(new Date("2026-01-02T03:04:05.000Z")),
+    "2026-01-02T03:04:05.000Z",
+  )
+})
