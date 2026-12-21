@@ -351,7 +351,7 @@ export effect function gmailTriageInput(params: URLSearchParams) {
   const limit = mailListCount("TriageList", params.get("maxResults"))
   const folder = params.get("folder") ?? "inbox"
   const label = folderLabels.get(folder)
-  const search = params.get("q") ?? ""
+  const search = (params.get("q") ?? "").trim()
   const counts = params.get("counts")
   if (!label || limit === null ||
       search.length > 512 || hasControlCharacter(search) || (counts !== null && counts !== "1")) throw new GoogleReadInput()
