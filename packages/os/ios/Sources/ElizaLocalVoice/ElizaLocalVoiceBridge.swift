@@ -958,6 +958,7 @@ public actor ElizaLocalVoiceManager {
         // first let the still-running download recreate the pack on disk
         // (and re-register engines) after the delete reported success.
         while let task = activePackDownloadTask {
+            let downloadId = activePackDownloadId
             task.cancel()
             // Store tasks are unstructured; cancel them before awaiting the
             // manager task or the delete waits out the full download.
@@ -965,9 +966,12 @@ public actor ElizaLocalVoiceManager {
                 await store.cancelDownload(assetId: asset.id)
             }
             _ = try? await task.value
-            if activePackDownloadTask != nil, activePackDownloadId != nil {
+            if activePackDownloadTask != nil, activePackDownloadId == downloadId {
                 // The finishing download clears its own registration via the
                 // generation guard; clear a stale one here to avoid spinning.
+                // A newer download started during the await (actor
+                // reentrancy) has a different id: leave its registration
+                // alone and let the loop cancel and await it before deleting.
                 activePackDownloadTask = nil
                 activePackDownloadId = nil
             }
