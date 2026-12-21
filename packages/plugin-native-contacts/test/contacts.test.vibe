@@ -26,14 +26,22 @@ const contactsJournal: ActionJournalPlugin = {
 
 const VALID_VERSION = "a".repeat(64)
 
-function createFakeContactsBridge(status: AddressBookStatus) {
+function createFakeContactsBridge(status: AddressBookStatus, hooks: {
+  onStatus?: () => void
+  onList?: (limit: number | undefined) => void
+  onSave?: (displayName: string, phone: string | undefined) => void
+} = {}) {
   const calls = { list: 0, save: 0 }
 
   const plugin: AddressBookNativePlugin = {
-    status: async () => status,
+    status: async () => {
+      hooks.onStatus?.()
+      return status
+    },
     requestPermissions: async () => status,
     list: async (options) => {
       calls.list += 1
+      hooks.onList?.(options.limit)
       return {
         contacts: [
           {
@@ -53,8 +61,9 @@ function createFakeContactsBridge(status: AddressBookStatus) {
     create: async () => ({ outcome: "Opened" }),
     edit: async () => ({ outcome: "Opened" }),
     get: async () => ({}),
-    save: async () => {
+    save: async (options) => {
       calls.save += 1
+      hooks.onSave?.(options.displayName, options.phoneNumbers[0]?.number)
       return { status: "saved", id: "202", version: VALID_VERSION }
     },
     remove: async () => ({ status: "not-found" }),
@@ -126,5 +135,54 @@ it.effect('Read-only grants refuse contact creation and write-only or unavailabl
     readOnlyCalls: { list: 1, save: 0 },
     noGrantsCalls: { list: 0, save: 0 },
     unavailableCalls: { list: 0, save: 0 },
+  })
+})
+
+it.effect('Contacts reads and creates use the ask and draft as called, however the caller edits them while the device answers (spec/nativeContacts/index.md, "Story: Read or add contacts only within my device permissions")', effect () => {
+  const ask = { query: "", limit: 1 }
+  const draft: ContactDraft = {
+    displayName: "Grace Hopper",
+    phoneNumbers: [{ number: "+14155550199", type: "mobile" }],
+    emailAddresses: [{ address: "grace@example.com", type: "work" }],
+  }
+  let armed = false
+  const listedLimits: Array<number | undefined> = []
+  const savedRows: Array<{ displayName: string, phone: string | undefined }> = []
+  const { client, calls } = createFakeContactsBridge({ available: true, readable: true, writable: true }, {
+    onStatus: () => {
+      if (!armed) return
+      ask.limit = 10
+      draft.displayName = "Edited While Waiting"
+      const firstPhone = draft.phoneNumbers[0]
+      if (firstPhone) firstPhone.number = "+14155550000"
+    },
+    onList: (limit) => {
+      listedLimits.push(limit)
+      ask.limit = 0
+    },
+    onSave: (displayName, phone) => {
+      savedRows.push({ displayName, phone })
+    },
+  })
+  try tryPromise(() => client.open())
+  armed = true
+
+  const page = try readNativeContacts(client, ask)
+  const saved = try createNativeContact(client, draft)
+
+  try equal({
+    rowCount: page.contacts.length,
+    hasNext: page.next !== null,
+    listedLimits,
+    savedStatus: saved.status,
+    savedRows,
+    calls,
+  }, {
+    rowCount: 1,
+    hasNext: true,
+    listedLimits: [1],
+    savedStatus: "saved",
+    savedRows: [{ displayName: "Grace Hopper", phone: "+14155550199" }],
+    calls: { list: 1, save: 1 },
   })
 })
