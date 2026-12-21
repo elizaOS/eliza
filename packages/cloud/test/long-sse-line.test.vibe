@@ -34,3 +34,28 @@ it.effect('A streamed reply carried on one long SSE data line is read whole (spe
   assert.strictEqual(items.length, 1)
   assert.strictEqual(items[0]?.choices[0]?.delta.content, content)
 })
+
+it.effect('A streamed reply split across read boundaries keeps its order and stops at [DONE] (spec/cloud/services/inference.md, "Story: Stream a reply in the shape clients read")', effect () => {
+  const first = JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "test-chat", choices: [{ index: 0, delta: { content: "hel" }, finish_reason: null }] })
+  const second = JSON.stringify({ id: "c2", object: "chat.completion.chunk", created: 1, model: "test-chat", choices: [{ index: 0, delta: { content: "lo" }, finish_reason: "stop" }] })
+  const late = JSON.stringify({ id: "c3", object: "chat.completion.chunk", created: 1, model: "test-chat", choices: [{ index: 0, delta: { content: "late" }, finish_reason: "stop" }] })
+  const wire = chunkFrame(first) + chunkFrame(second) + doneFrame + chunkFrame(late)
+  const doneAt = wire.indexOf("[DONE]")
+  const pieces = [wire.slice(0, 3), wire.slice(3, 41), wire.slice(41, doneAt + 3), wire.slice(doneAt + 3)]
+  const client = createCloudClient({
+    baseUrl: "https://api.example.com",
+    credential: () => "eliza_mobile_one",
+    fetch: async () => streamResponse(pieces),
+  })
+  const items = try Effect.promise(async () => {
+    const stream = await client.chatCompletionStream({ model: "test-chat", messages: [{ role: "user", content: "Hello" }] })
+    const collected: ChatChunk[] = []
+    for await (const item of stream) collected.push(item)
+    return collected
+  })
+  assert.strictEqual(items.length, 2)
+  assert.strictEqual(items[0]?.id, "c1")
+  assert.strictEqual(items[0]?.choices[0]?.delta.content, "hel")
+  assert.strictEqual(items[1]?.id, "c2")
+  assert.strictEqual(items[1]?.choices[0]?.delta.content, "lo")
+})
