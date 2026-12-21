@@ -287,12 +287,16 @@ function spendSharedWork(shared: SharedReferenceBudget, cost: number): boolean {
   return true
 }
 
+export function boundedRedactDepth(depth: number): number {
+  return Number.isFinite(depth) ? depth : MAX_REDACT_DEPTH
+}
+
 export function redactLogValue(
   value: unknown,
   seen: WeakSet<object>,
   depth: number,
 ): unknown {
-  return redactWalkValue(value, seen, depth, {
+  return redactWalkValue(value, seen, boundedRedactDepth(depth), {
     expanded: new WeakSet<object>(),
     rejected: new WeakSet<object>(),
     remaining: MAX_SHARED_WORK,
