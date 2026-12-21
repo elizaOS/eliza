@@ -1,0 +1,14 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { parseImageDescriptionResponse } from "../src/media.vibe"
+
+it("a title with an empty description label does not yield an empty description", () => {
+  assert.deepStrictEqual(
+    parseImageDescriptionResponse("Title: Harbor at dawn\nDescription:"),
+    { title: "Image Analysis", description: "Harbor at dawn" },
+  )
+  assert.deepStrictEqual(
+    parseImageDescriptionResponse("Title: Harbor\nDescription: Boats."),
+    { title: "Harbor", description: "Boats." },
+  )
+})

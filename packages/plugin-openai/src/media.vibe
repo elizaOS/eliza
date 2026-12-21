@@ -249,10 +249,13 @@ export function parseImageDescriptionResponse(content: string): ImageDescription
   const remainder = trimmed.slice(titleLine[0].length).trim()
   if (remainder.length > 0) {
     const description = remainder.replace(LEADING_DESCRIPTION_LABEL, "").trim()
-    return {
-      title: titleText.length > 0 ? titleText : DEFAULT_IMAGE_TITLE,
-      description,
+    if (description.length > 0) {
+      return {
+        title: titleText.length > 0 ? titleText : DEFAULT_IMAGE_TITLE,
+        description,
+      }
     }
+    return { title: DEFAULT_IMAGE_TITLE, description: titleText }
   }
   return { title: DEFAULT_IMAGE_TITLE, description: titleText }
 }
@@ -305,6 +308,12 @@ export function handleImageDescription(
         },
         model,
       )
+    }
+    if (choice.finish_reason === "content_filter") {
+      throw new OpenAiFailure({
+        reason: "OpenAI image description was cut off by the content filter; refusing the partial description.",
+        retryable: false,
+      })
     }
     if (choice.finish_reason === "length") {
       throw new ElizaError("OpenAI reached its output boundary; refusing partial image description", {
