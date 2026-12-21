@@ -70,7 +70,7 @@ function selectRecentErrors(
       newestByCode.set(entry.code, entry)
     }
   }
-  return [...newestByCode.values()].sort((a, b) => b.at - a.at)
+  return [...newestByCode.values()].sort((a, b) => boundedRecentErrorAt(b.at) - boundedRecentErrorAt(a.at))
 }
 
 function renderText(
@@ -109,3 +109,7 @@ export const recentErrorsProvider = defineProvider(recentErrorsInstance, {
   dynamic: true,
   get: (runtime: IAgentRuntime, _message: Memory, _state?: State): Promise<ProviderResult> => runDetached(recentErrors(runtime)),
 })
+
+export function boundedRecentErrorAt(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
+}
