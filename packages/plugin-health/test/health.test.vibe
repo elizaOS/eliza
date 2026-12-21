@@ -479,4 +479,35 @@ describe("Health connectors, interval summaries, and screen-time classification 
       assert.ok(providerResult.text?.includes("Sleep: 7h 30m"))
     })
   })
+
+  it.effect("Concurrent appends through two stores sharing one cache keep both writes (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => effect {
+    const base = createMemoryHealthCache()
+    // Capture the value at call time, then answer slowly, so two appends
+    // that are not serialized against each other read the same snapshot.
+    const cache = {
+      getCache: async <T>(key: string): Promise<T | undefined> => {
+        const value = await base.getCache<T>(key)
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        return value
+      },
+      setCache: base.setCache,
+      deleteCache: base.deleteCache,
+    }
+    const first = try runtimeHealthStore(cache)
+    const second = try runtimeHealthStore(cache)
+    const observation = (sourceId: string, fromMs: number): HealthObservation => ({
+      subjectId: ownerId,
+      sourceId,
+      kind: "SleepInterval",
+      span: { fromMs, untilMs: fromMs + 1000 },
+    })
+    try tryPromise(() => Promise.all([
+      runPromise(first.addObservations(ownerId, [observation("watch", 1000)])),
+      runPromise(second.addObservations(ownerId, [observation("phone", 2000)])),
+    ]))
+    const all = try first.allObservations(ownerId)
+    try Effect.try(() => {
+      assert.deepStrictEqual(all.map((item) => item.sourceId).sort(), ["phone", "watch"])
+    })
+  })
 })

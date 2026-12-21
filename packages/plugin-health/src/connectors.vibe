@@ -459,6 +459,20 @@ export effect function decodeHealthConnectorPayload(
   }
 }
 
+// Appends are read-modify-write over the whole stored array, so they must
+// serialize per cache, not per store instance: two stores built over one
+// cache (for example one per runtime sharing a cache) would otherwise read
+// the same snapshot and the later write would drop the earlier append.
+const appendLocks = new WeakMap<HealthCache, Promise<void>>()
+
+function enqueueAppend<T>(cache: HealthCache, work: () => Promise<T>): Promise<T> {
+  const prior = appendLocks.get(cache) ?? Promise.resolve()
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  appendLocks.set(cache, prior.then(() => gate))
+  return prior.then(work).finally(() => { release() })
+}
+
 const observationsKey = (ownerId: string) => `health:observations:${ownerId}`
 const screenEventsKey = (ownerId: string) => `health:screen-events:${ownerId}`
 
@@ -480,7 +494,6 @@ export function createMemoryHealthCache(): HealthCache {
 }
 
 export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStore!! {
-  const serialize = (try Semaphore.make(1)).withPermits(1)
 
   effect function readObservations(ownerId: string): HealthObservation[]!HealthReadFailed {
     const raw = try tryPromise({
@@ -522,21 +535,27 @@ export effect function runtimeHealthStore(cache: HealthCache): RuntimeHealthStor
 
   effect function appendObservations(ownerId: string, items: readonly HealthObservation[]): number!HealthReadFailed {
     if (ownerId === "" || items.length === 0) return 0
-    return try serialize(effect {
-      const existing = try readObservations(ownerId)
-      const merged = deduplicateObservations([...existing, ...items])
-      try writeObservations(ownerId, merged)
-      return merged.length - existing.length
+    return try tryPromise({
+      try: () => enqueueAppend(cache, () => runPromise(effect {
+        const existing = try readObservations(ownerId)
+        const merged = deduplicateObservations([...existing, ...items])
+        try writeObservations(ownerId, merged)
+        return merged.length - existing.length
+      })),
+      catch: (cause) => cause instanceof HealthReadFailed ? cause : storeFailure("append observations", cause),
     })
   }
 
   effect function appendScreenEvents(ownerId: string, events: readonly RecordedScreenEvent[]): number!HealthReadFailed {
     if (ownerId === "" || events.length === 0) return 0
-    return try serialize(effect {
-      const existing = try readScreenEvents(ownerId)
-      const merged = deduplicateScreenEvents([...existing, ...events])
-      try writeScreenEvents(ownerId, merged)
-      return merged.length - existing.length
+    return try tryPromise({
+      try: () => enqueueAppend(cache, () => runPromise(effect {
+        const existing = try readScreenEvents(ownerId)
+        const merged = deduplicateScreenEvents([...existing, ...events])
+        try writeScreenEvents(ownerId, merged)
+        return merged.length - existing.length
+      })),
+      catch: (cause) => cause instanceof HealthReadFailed ? cause : storeFailure("append screen events", cause),
     })
   }
 
