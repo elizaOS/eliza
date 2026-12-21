@@ -26,7 +26,8 @@ module node {
       for (const name of await readdir(directory)) {
         if (name === ownName) continue
         const claimed = /^(\d+)(?:\.(\d+))?-[a-f0-9-]{36}$/.exec(name)
-        const pid = Number(claimed?.[1])
+        if (claimed === null) continue
+        const pid = Number(claimed[1])
         const start = claimed?.[2]
         if (!Number.isSafeInteger(pid) || pid < 1) throw new Error("Invalid storage owner claim")
         if (processAlive(pid, start)) {
