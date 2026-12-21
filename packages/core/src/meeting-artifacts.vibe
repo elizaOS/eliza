@@ -387,6 +387,7 @@ function validateTranscriptSpans({
     if (!Array.isArray(row.words)) {
       errors.push(`transcriptSpans[${index}].words must be an array`)
     }
+    let previousWordEndMs: number | undefined
     words.forEach((word, wordIndex) => {
       if (!isObjectRecord(word)) {
         errors.push(
@@ -404,6 +405,21 @@ function validateTranscriptSpans({
         `transcriptSpans[${index}].words[${wordIndex}]`,
         errors,
       )
+      if (
+        isNumber(word.startMs)
+        && isNumber(word.endMs)
+        && word.endMs > word.startMs
+      ) {
+        if (
+          previousWordEndMs !== undefined
+          && word.startMs < previousWordEndMs - 1
+        ) {
+          errors.push(
+            `transcriptSpans[${index}].words[${wordIndex}].startMs ${word.startMs} overlaps previous word end ${previousWordEndMs}`,
+          )
+        }
+        previousWordEndMs = Math.max(previousWordEndMs ?? word.endMs, word.endMs)
+      }
     })
   })
 }
@@ -649,12 +665,12 @@ export effect function assertValidMeetingArtifact(value: unknown): void!InvalidM
 }
 
 module edge {
-  import { asLegacy, runDetachedSync } from "./edge.vibe"
+  import { toError, runDetachedSync } from "./edge.vibe"
   import { assertValidMeetingArtifact, type MeetingArtifact } from "./meeting-artifacts.vibe"
 
   /** @throws {Error} */
   export function assertValidMeetingArtifactOrThrow(value: unknown): asserts value is MeetingArtifact {
-    runDetachedSync(asLegacy(Error, assertValidMeetingArtifact(value)))
+    runDetachedSync(toError(Error, assertValidMeetingArtifact(value)))
   }
 }
 import { assertValidMeetingArtifactOrThrow } from edge

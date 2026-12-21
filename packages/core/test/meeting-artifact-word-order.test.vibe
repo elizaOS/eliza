@@ -1,0 +1,122 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [{ id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" }],
+    sourceStreams: [{ id: "stream-1", kind: "local_mic", mediaRefId: "media-1", platformParticipantId: "participant-1" }],
+    platformParticipants: [{ id: "participant-1", joinedAtMs: 0, leftAtMs: 10000 }],
+    diarizedSpeakers: [{
+      id: "speaker-1",
+      sourceStreamIds: ["stream-1"],
+      platformParticipantIds: ["participant-1"],
+      entityBindingId: "binding-1",
+      name: { displayName: "Ada", provenance: "self_introduction", confidence: 0.9 },
+    }],
+    entityBindings: [{
+      id: "binding-1",
+      diarizedSpeakerId: "speaker-1",
+      entityId: "entity-1",
+      status: "active",
+      provenance: "self_introduction",
+      confidence: 0.9,
+    }],
+    transcriptSpans: [{
+      id: "span-1",
+      sourceStreamId: "stream-1",
+      speakerId: "speaker-1",
+      platformParticipantId: "participant-1",
+      startMs: 0,
+      endMs: 2000,
+      text: "hello world again",
+      words: [
+        { text: "hello", startMs: 0, endMs: 500 },
+        { text: "world", startMs: 500, endMs: 900 },
+        { text: "again", startMs: 1000, endMs: 1400 },
+      ],
+    }],
+    notes: [{ id: "note-1", text: "n", transcriptSpanIds: ["span-1"] }],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+it("validateMeetingArtifact keeps a span's words in spoken order", () => {
+  const span = (a: Record<string, unknown>) =>
+    (a.transcriptSpans as Record<string, unknown>[])[0]
+  const words = (a: Record<string, unknown>) =>
+    span(a).words as Record<string, unknown>[]
+
+  assert.isTrue(validateMeetingArtifact(validArtifact()).valid)
+
+  const defectCases: Array<[string, (a: Record<string, unknown>) => void, string]> = [
+    ["overlapping word", (a) => { words(a)[1].startMs = 400 }, "transcriptSpans[0].words[1].startMs 400 overlaps previous word end 500"],
+    ["overlap beyond 1ms tolerance", (a) => { words(a)[1].startMs = 498 }, "transcriptSpans[0].words[1].startMs 498 overlaps previous word end 500"],
+    ["backwards word", (a) => {
+      words(a)[0] = { text: "hello", startMs: 500, endMs: 900 }
+      words(a)[1] = { text: "world", startMs: 100, endMs: 300 }
+    }, "transcriptSpans[0].words[1].startMs 100 overlaps previous word end 900"],
+    ["nested word", (a) => {
+      words(a)[0] = { text: "hello", startMs: 0, endMs: 1000 }
+      words(a)[1] = { text: "world", startMs: 200, endMs: 300 }
+    }, "transcriptSpans[0].words[1].startMs 200 overlaps previous word end 1000"],
+    ["third word overlaps an earlier end", (a) => { words(a)[2] = { text: "again", startMs: 450, endMs: 800 } }, "transcriptSpans[0].words[2].startMs 450 overlaps previous word end 900"],
+  ]
+  for (const [name, mutate, error] of defectCases) {
+    const artifact = validArtifact()
+    mutate(artifact)
+    const result = validateMeetingArtifact(artifact)
+    assert.isFalse(result.valid, name)
+    assert.include(result.errors, error, name)
+  }
+
+  const controls: Array<[string, (a: Record<string, unknown>) => void]> = [
+    ["touching words", (a) => { words(a)[1].startMs = 500 }],
+    ["gap between words", (a) => { words(a)[1].startMs = 600; words(a)[1].endMs = 950 }],
+    ["overlap within 1ms tolerance", (a) => { words(a)[1].startMs = 499 }],
+    ["single word", (a) => { span(a).words = [{ text: "hello", startMs: 0, endMs: 500 }] }],
+    ["no words", (a) => { span(a).words = [] }],
+    ["crosstalk across spans", (a) => {
+      (a.transcriptSpans as Record<string, unknown>[]).push({
+        id: "span-2",
+        sourceStreamId: "stream-1",
+        speakerId: "speaker-1",
+        platformParticipantId: "participant-1",
+        startMs: 100,
+        endMs: 600,
+        text: "yeah",
+        overlap: true,
+        words: [{ text: "yeah", startMs: 100, endMs: 600 }],
+      })
+    }],
+  ]
+  for (const [name, mutate] of controls) {
+    const artifact = validArtifact()
+    mutate(artifact)
+    assert.isTrue(validateMeetingArtifact(artifact).valid, name)
+  }
+
+  const invalidRange = validArtifact()
+  words(invalidRange)[1] = { text: "world", startMs: 900, endMs: 500 }
+  const invalidRangeResult = validateMeetingArtifact(invalidRange)
+  assert.isFalse(invalidRangeResult.valid)
+  assert.include(
+    invalidRangeResult.errors,
+    "transcriptSpans[0].words[1].endMs must be greater than startMs",
+  )
+  assert.notInclude(
+    invalidRangeResult.errors.join("; "),
+    "overlaps previous word",
+  )
+})
