@@ -137,7 +137,7 @@ function withoutPaddedDuplicateGateways<A extends { readonly stableId: string }>
   const gateways: A[] = []
   for (const gateway of result.gateways) {
     const stableId = gateway.stableId.trim()
-    if (seen.has(stableId)) continue
+    if (stableId === "" || seen.has(stableId)) continue
     seen.add(stableId)
     gateways.push({ ...gateway, stableId })
   }
