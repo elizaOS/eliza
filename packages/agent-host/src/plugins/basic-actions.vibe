@@ -176,7 +176,7 @@ export function expressionWritten(value: string): boolean {
   return value.replace(invisibleExpressionCharacters, "").trim().length > 0
 }
 
-async function evaluate(given: string): Promise<Handled<readonly []> | Refused> {
+export async function evaluate(given: string): Promise<Handled<readonly []> | Refused> {
   const expression = given.trim()
   if (!expressionWritten(expression)) {
     return { refused: `${calculateName} needs an expression, such as "3847 * 292".`, data: { expression, refusal: "MissingExpression" } }

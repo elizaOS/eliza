@@ -1,5 +1,6 @@
+// spec/agent/conversation/planning.md, "Story: Ask the agent to do something and hear what happened"
 import { assert, it } from "@effect/vitest"
-import { expressionWritten } from "../src/plugins/basic-actions.vibe"
+import { evaluate, expressionWritten } from "../src/plugins/basic-actions.vibe"
 
 it("No calculate expression renders as nothing", () => {
   assert.isFalse(expressionWritten("\u200b"))
@@ -11,4 +12,9 @@ it("No calculate expression renders as nothing", () => {
   assert.isFalse(expressionWritten("  "))
   assert.isTrue(expressionWritten("3847 * 292"))
   assert.isTrue(expressionWritten("1\u200b000"))
+})
+
+it("Zero-width-only expression returns the missing-expression refusal", async () => {
+  const refused = await evaluate("\u200b")
+  assert.include(JSON.stringify(refused), "MissingExpression")
 })
