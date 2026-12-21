@@ -117,7 +117,7 @@ export effect function validateTaskEvent(value: unknown): void!ElizaError {
   }
   const event = value as Record<string, unknown>
   if (
-    fields.some((key) => !(key in value))
+    fields.some((key) => !Object.hasOwn(value, key))
     || Object.keys(value).some(
       (key) => !fields.includes(key) && !optional.includes(key),
     )
@@ -127,7 +127,7 @@ export effect function validateTaskEvent(value: unknown): void!ElizaError {
   if (
     event.schemaVersion !== 1
     || typeof event.taskId !== "string"
-    || !OPAQUE_REF_PATTERN.test(event.taskId)
+    || !TASK_ID_PATTERN.test(event.taskId)
     || [event.sequence, event.epoch, event.at].some(
       (n) => !Number.isSafeInteger(n) || Number(n) < 0,
     )
@@ -159,9 +159,10 @@ export effect function validateTaskEvent(value: unknown): void!ElizaError {
     }
   }
   if (event.origin !== undefined) {
-    const parsed = parseUrl(event.origin)
+    const parsed = typeof event.origin === "string" ? parseUrl(event.origin) : undefined
     if (
       shape.origin === "none"
+      || typeof event.origin !== "string"
       || parsed?.protocol !== "https:"
       || parsed.origin !== event.origin
     ) {
@@ -183,6 +184,9 @@ effect function mergeTaskEvents(
   previous: readonly TaskEvent[],
   incoming: readonly unknown[],
 ): TaskEvent[]!ElizaError {
+  if (typeof taskId !== "string" || !TASK_ID_PATTERN.test(taskId)) {
+    throw invalidEvent("Invalid task ID")
+  }
   const merged: TaskEvent[] = []
   const known = new Map<number, TaskEvent>()
   for (const values of [previous, incoming]) {
@@ -240,12 +244,19 @@ effect function mergeTaskEventPage(
   const page = value as TaskEventPage
   if (
     !page
+    || typeof page !== "object"
+    || Array.isArray(page)
     || !Array.isArray(page.events)
     || page.events.length > 128
     || !Number.isSafeInteger(page.cursor)
     || page.cursor < -1
     || typeof page.hasMore !== "boolean"
-    || page.task?.id !== taskId
+    || !page.task
+    || typeof page.task !== "object"
+    || Array.isArray(page.task)
+    || typeof taskId !== "string"
+    || !TASK_ID_PATTERN.test(taskId)
+    || page.task.id !== taskId
     || !Number.isSafeInteger(page.task.revision)
     || page.task.revision < 0
     || !Number.isSafeInteger(page.task.epoch)
@@ -263,10 +274,12 @@ effect function mergeTaskEventPage(
     throw invalidEvent("Task event page moved backwards")
   }
   const events = try mergeTaskEvents(taskId, previous?.events ?? [], page.events)
-  const cursor = events.at(-1)?.sequence ?? -1
+  const lastEvent = events.at(-1)
+  const cursor = lastEvent?.sequence ?? -1
   if (
     page.cursor !== cursor
     || cursor > page.task.revision
+    || (lastEvent !== undefined && lastEvent.epoch > page.task.epoch)
     || (page.hasMore && cursor <= (previous?.cursor ?? -1))
     || (!page.hasMore && cursor !== page.task.revision)
   ) {
@@ -405,13 +418,11 @@ export effect function stopReader(reader: ReaderRuntime) {
 }
 
 export effect function startReader(reader: ReaderRuntime, taskId: string): (number | undefined)!InvalidTaskId {
-  if (!OPAQUE_REF_PATTERN.test(taskId)) throw new InvalidTaskId({ message: "Invalid task ID" })
-  if (!taskId) {
-    try stopReader(reader)
-    return undefined
+  if (typeof taskId !== "string" || !TASK_ID_PATTERN.test(taskId)) {
+    throw new InvalidTaskId({ message: "Invalid task ID" })
   }
   try cancelTimer(reader)
-  return try orDie(reader.owned.step({ type: "start", task: String(taskId) }, (_, state) => [state.ticket, { taskId, page: null, timer: undefined }]))
+  return try orDie(reader.owned.step({ type: "start", task: taskId }, (_, state) => [state.ticket, { taskId, page: null, timer: undefined }]))
 }
 
 export effect function refreshReader(reader: ReaderRuntime) {

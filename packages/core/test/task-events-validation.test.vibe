@@ -1,0 +1,150 @@
+// spec/core/taskEventReader.md, "Replay is idempotent and histories reject conflicting duplicates or gaps"
+import { assert, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  createReader,
+  InvalidTaskId,
+  mergeTaskEventPageOrThrow,
+  mergeTaskEventsOrThrow,
+  startReader,
+  stopReader,
+  validateTaskEvent,
+} from "../src/messaging/task-events.vibe"
+
+function validCreateEvent(taskId = "task-1", overrides: Record<string, unknown> = {}) {
+  return {
+    schemaVersion: 1 as const,
+    eventId: `${taskId}#0`,
+    taskId,
+    sequence: 0,
+    epoch: 0,
+    at: 1000,
+    kind: "create" as const,
+    status: "active" as const,
+    ...overrides,
+  }
+}
+
+function expectTaskEventError(fn: () => unknown, label: string): void {
+  let caught: unknown
+  try {
+    fn()
+  } catch (err) {
+    caught = err
+  }
+  assert.instanceOf(caught, ElizaError, `${label}: expected ElizaError`)
+  assert.strictEqual(
+    (caught as ElizaError).code,
+    "TASK_EVENT_INVALID",
+    `${label}: expected TASK_EVENT_INVALID`,
+  )
+}
+
+it.effect("rejects slash-containing taskIds in validateTaskEvent, mergeTaskEventsOrThrow, and startReader", effect () => {
+  const traversalId = "task/../secret"
+  const evRes = try Effect.exit(validateTaskEvent(validCreateEvent(traversalId)))
+  assert.isTrue(Exit.isFailure(evRes), "validateTaskEvent must reject slash taskId")
+
+  expectTaskEventError(
+    () => mergeTaskEventsOrThrow(traversalId, [], []),
+    "mergeTaskEvents slash taskId",
+  )
+
+  const reader = try createReader(
+    { read: async () => ({}), changed: () => {} },
+    () => {},
+  )
+  const startRes = try Effect.exit(startReader(reader, traversalId))
+  try stopReader(reader)
+  assert.isTrue(Exit.isFailure(startRes), "startReader must reject slash taskId")
+})
+
+it.effect("rejects non-string taskId coercion in startReader", effect () => {
+  const reader = try createReader(
+    { read: async () => ({}), changed: () => {} },
+    () => {},
+  )
+  for (const bad of [null, undefined, 123, { toString: () => "valid-task" }]) {
+    const res = try Effect.exit(startReader(reader, bad as never))
+    assert.isTrue(
+      Exit.isFailure(res),
+      `startReader must reject non-string taskId (${String(bad)})`,
+    )
+    if (Exit.isFailure(res)) {
+      const err = Cause.findErrorOption(res.cause)
+      assert.isTrue(Option.isSome(err) && err.value instanceof InvalidTaskId)
+    }
+  }
+  try stopReader(reader)
+})
+
+it.effect("rejects prototype-inherited required fields and non-string origin objects in validateTaskEvent", effect () => {
+  const proto = validCreateEvent("task-proto")
+  const inherited = Object.create(proto) as Record<string, unknown>
+  const inheritedRes = try Effect.exit(validateTaskEvent(inherited))
+  assert.isTrue(
+    Exit.isFailure(inheritedRes),
+    "validateTaskEvent must reject prototype-inherited required fields",
+  )
+
+  const badOrigin = validCreateEvent("task-origin", {
+    kind: "observe",
+    sequence: 1,
+    eventId: "task-origin#1",
+    origin: Object.assign(Object.create(null), {
+      toString: () => "https://example.com",
+    }),
+  })
+  const originRes = try Effect.exit(validateTaskEvent(badOrigin))
+  assert.isTrue(
+    Exit.isFailure(originRes),
+    "validateTaskEvent must reject non-string origin objects",
+  )
+})
+
+it("rejects task event pages whose task.epoch trails the merged event epoch or where page is an array", () => {
+  const createEv = validCreateEvent("task-epoch")
+  const advancedEv = {
+    schemaVersion: 1 as const,
+    eventId: "task-epoch#1",
+    taskId: "task-epoch",
+    sequence: 1,
+    epoch: 3,
+    at: 2000,
+    kind: "observe" as const,
+    status: "active" as const,
+  }
+  expectTaskEventError(
+    () =>
+      mergeTaskEventPageOrThrow("task-epoch", null, {
+        events: [createEv, advancedEv],
+        cursor: 1,
+        hasMore: false,
+        task: {
+          id: "task-epoch",
+          revision: 1,
+          epoch: 2,
+          status: "active",
+          hasUnknownOutcome: false,
+        },
+      }),
+    "page.task.epoch < last event epoch",
+  )
+
+  const arrayPage = Object.assign([], {
+    events: [createEv],
+    cursor: 0,
+    hasMore: false,
+    task: {
+      id: "task-epoch",
+      revision: 0,
+      epoch: 0,
+      status: "active",
+      hasUnknownOutcome: false,
+    },
+  })
+  expectTaskEventError(
+    () => mergeTaskEventPageOrThrow("task-epoch", null, arrayPage),
+    "array page",
+  )
+})
