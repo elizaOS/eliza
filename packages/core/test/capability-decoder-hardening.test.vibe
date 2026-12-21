@@ -1,0 +1,120 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  optionalString,
+  optionalStringRecord,
+  requireFileStatArray,
+  requireObjectArray,
+  requireRemotePluginModuleArray,
+  validateRemotePluginAssetPath,
+  validateRemotePluginPath,
+  validateRouteQueryRecord,
+} from "../src/capabilities/decoder.vibe"
+import type { JsonObject } from "../src/types/primitives.vibe"
+
+module node {
+  /** @throws {never} */
+  export function makeSparseObjectArrayPayload(): Record<string, unknown> {
+    const items = new Array<Record<string, unknown>>(2)
+    items[1] = { ok: true }
+    return { items }
+  }
+
+  /** @throws {never} */
+  export function makeSparseFileStatPayload(): Record<string, unknown> {
+    const files = new Array<Record<string, unknown>>(2)
+    files[1] = { path: "/a", name: "a", kind: "file", size: 1 }
+    return { files }
+  }
+
+  /** @throws {never} */
+  export function makeSparseQueryRecord(): Record<string, string | string[]> {
+    const values = new Array<string>(2)
+    values[1] = "ok"
+    return { tag: values }
+  }
+}
+import {
+  makeSparseFileStatPayload,
+  makeSparseObjectArrayPayload,
+  makeSparseQueryRecord,
+} from node
+
+describe("capabilities/decoder hardening", () => {
+  it.live("ignores inherited Object.prototype keys in own-property decoders", () => effect {
+    const empty: JsonObject = {}
+    const res = try optionalString(empty, "toString", "test.method")
+    expect(res).toBeUndefined()
+  })
+
+  it.live("rejects constructor and prototype keys in string records and remote plugin config", () => effect {
+    const badRecord = try Effect.flip(
+      optionalStringRecord({ headers: { constructor: "x" } }, "headers", "test.record"),
+    )
+    expect(badRecord.code).toBe("CAPABILITY_DECODE_FAILED")
+
+    const badConfig = try Effect.flip(
+      requireRemotePluginModuleArray(
+        {
+          modules: [
+            {
+              id: "mod-1",
+              name: "Mod 1",
+              config: { prototype: "bad" },
+            },
+          ],
+        },
+        "modules",
+        "test.modules",
+      ),
+    )
+    expect(badConfig.code).toBe("CAPABILITY_DECODE_FAILED")
+  })
+
+  it.live("rejects sparse array holes in object arrays, decoded entry arrays, and route queries", () => effect {
+    const objErr = try Effect.flip(
+      requireObjectArray(makeSparseObjectArrayPayload() as JsonObject, "items", "test.items"),
+    )
+    expect(objErr.code).toBe("CAPABILITY_DECODE_FAILED")
+
+    const statErr = try Effect.flip(
+      requireFileStatArray(makeSparseFileStatPayload() as JsonObject, "files", "test.files"),
+    )
+    expect(statErr.code).toBe("CAPABILITY_DECODE_FAILED")
+
+    const queryErr = try Effect.flip(
+      validateRouteQueryRecord(makeSparseQueryRecord(), "query", "test.query"),
+    )
+    expect(queryErr.code).toBe("CAPABILITY_DECODE_FAILED")
+  })
+
+  it.live("rejects control characters and tabs in browser URLs, app paths, and asset paths", () => effect {
+    const urlErr = try Effect.flip(
+      requireRemotePluginModuleArray(
+        {
+          modules: [
+            {
+              id: "mod-url",
+              name: "Mod URL",
+              app: {
+                launchUrl: "https://example.com\t/path",
+              },
+            },
+          ],
+        },
+        "modules",
+        "test.url",
+      ),
+    )
+    expect(urlErr.code).toBe("CAPABILITY_DECODE_FAILED")
+
+    const pathErr = try Effect.flip(
+      validateRemotePluginPath("/safe\npath", "path", "test.path"),
+    )
+    expect(pathErr.code).toBe("CAPABILITY_DECODE_FAILED")
+
+    const assetErr = try Effect.flip(
+      validateRemotePluginAssetPath("assets/app\r.js", "bundlePath", "test.asset"),
+    )
+    expect(assetErr.code).toBe("CAPABILITY_DECODE_FAILED")
+  })
+})

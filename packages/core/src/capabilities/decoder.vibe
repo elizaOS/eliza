@@ -64,12 +64,27 @@ function isJsonObject(value: JsonValue | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+function ownProperty(object: JsonObject, key: string): JsonValue | undefined {
+  return Object.hasOwn(object, key) ? object[key] : undefined
+}
+
+function isDenseArrayOf<T extends JsonValue>(
+  value: JsonValue | undefined,
+  predicate: (entry: JsonValue) => entry is T,
+): value is T[] {
+  if (!Array.isArray(value)) return false
+  for (let index = 0; index < value.length; index += 1) {
+    if (!(index in value) || !predicate(value[index])) return false
+  }
+  return true
+}
+
 export effect function requireString(
   object: JsonObject,
   key: string,
   method: string,
 ): string!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (typeof value === "string") return value
   throw decodeError(method, `${key} must be a string.`)
 }
@@ -99,7 +114,7 @@ export effect function optionalString(
   key: string,
   method: string,
 ): (string | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (value === undefined) return undefined
   if (typeof value === "string") return value
   throw decodeError(method, `${key} must be a string when present.`)
@@ -121,7 +136,7 @@ export effect function optionalJsonObject(
   key: string,
   method: string,
 ): (JsonObject | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (value === undefined) return undefined
   if (isJsonObject(value)) return value
   throw decodeError(method, `${key} must be an object when present.`)
@@ -132,7 +147,7 @@ effect function optionalRemotePluginConfig(
   key: string,
   method: string,
 ): (RemotePluginConfigMap | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (value === undefined) return undefined
   if (!isJsonObject(value)) {
     throw decodeError(method, `${key} must be an object when present.`)
@@ -162,7 +177,7 @@ effect function rejectPrototypeKey(
   path: string,
   method: string,
 ): void!CapabilityError {
-  if (key === "__proto__") {
+  if (key === "__proto__" || key === "constructor" || key === "prototype") {
     throw decodeError(method, `${path} is not an allowed key.`)
   }
 }
@@ -172,7 +187,7 @@ effect function requireJsonObject(
   key: string,
   method: string,
 ): JsonObject!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (isJsonObject(value)) return value
   throw decodeError(method, `${key} must be an object.`)
 }
@@ -182,7 +197,7 @@ export effect function optionalNumber(
   key: string,
   method: string,
 ): (number | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (value === undefined) return undefined
   if (typeof value === "number" && Number.isFinite(value)) return value
   throw decodeError(method, `${key} must be a finite number when present.`)
@@ -193,7 +208,7 @@ export effect function requireNumber(
   key: string,
   method: string,
 ): number!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (typeof value === "number" && Number.isFinite(value)) return value
   throw decodeError(method, `${key} must be a finite number.`)
 }
@@ -203,11 +218,8 @@ export effect function requireObjectArray(
   key: string,
   method: string,
 ): JsonObject[]!CapabilityError {
-  const value = object[key]
-  if (
-    Array.isArray(value)
-    && value.every((entry): entry is JsonObject => isJsonObject(entry))
-  ) {
+  const value = ownProperty(object, key)
+  if (isDenseArrayOf(value, isJsonObject)) {
     return value
   }
   throw decodeError(method, `${key} must be an object array.`)
@@ -220,7 +232,10 @@ effect function decodeEntries<T>(
 ): T[]!CapabilityError {
   const decoded = new Array<T>(value.length)
   for (let index = 0; index < value.length; index += 1) {
-    if (index in value) decoded[index] = try decode(value[index], method)
+    if (!(index in value)) {
+      throw decodeError(method, "Array entries must not contain sparse holes.")
+    }
+    decoded[index] = try decode(value[index], method)
   }
   return decoded
 }
@@ -231,7 +246,7 @@ effect function requireArray<T>(
   method: string,
   decode: (value: JsonValue, method: string) => T!CapabilityError,
 ): T[]!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (!Array.isArray(value)) {
     throw decodeError(method, `${key} must be an array.`)
   }
@@ -274,11 +289,8 @@ effect function requireStringArray(
   key: string,
   method: string,
 ): string[]!CapabilityError {
-  const value = object[key]
-  if (
-    Array.isArray(value)
-    && value.every((entry) => typeof entry === "string")
-  ) {
+  const value = ownProperty(object, key)
+  if (isDenseArrayOf(value, (entry): entry is string => typeof entry === "string")) {
     return value
   }
   throw decodeError(method, `${key} must be a string array.`)
@@ -289,12 +301,9 @@ effect function optionalStringArray(
   key: string,
   method: string,
 ): (string[] | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (value === undefined) return undefined
-  if (
-    Array.isArray(value)
-    && value.every((entry) => typeof entry === "string")
-  ) {
+  if (isDenseArrayOf(value, (entry): entry is string => typeof entry === "string")) {
     return value
   }
   throw decodeError(method, `${key} must be a string array when present.`)
@@ -305,15 +314,20 @@ export effect function optionalStringRecord(
   key: string,
   method: string,
 ): (Record<string, string> | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (value === undefined) return undefined
-  if (
-    isJsonObject(value)
-    && Object.values(value).every((entry) => typeof entry === "string")
-  ) {
-    return value as Record<string, string>
+  if (!isJsonObject(value)) {
+    throw decodeError(method, `${key} must be a string record when present.`)
   }
-  throw decodeError(method, `${key} must be a string record when present.`)
+  const record: Record<string, string> = {}
+  for (const [entryKey, entryValue] of Object.entries(value)) {
+    try rejectPrototypeKey(entryKey, `${key}.${entryKey}`, method)
+    if (typeof entryValue !== "string") {
+      throw decodeError(method, `${key} must be a string record when present.`)
+    }
+    record[entryKey] = entryValue
+  }
+  return record
 }
 
 export effect function nullableNumber(
@@ -321,7 +335,7 @@ export effect function nullableNumber(
   key: string,
   method: string,
 ): (number | null)!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (value === null) return null
   if (typeof value === "number" && Number.isFinite(value)) return value
   throw decodeError(method, `${key} must be a finite number or null.`)
@@ -332,7 +346,7 @@ effect function optionalNullableNumber(
   key: string,
   method: string,
 ): (number | null | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (value === undefined) return undefined
   if (value === null) return null
   if (typeof value === "number" && Number.isFinite(value)) return value
@@ -347,7 +361,7 @@ effect function optionalNullableString(
   key: string,
   method: string,
 ): (string | null | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (value === undefined) return undefined
   if (value === null) return null
   if (typeof value === "string") return value
@@ -359,7 +373,7 @@ export effect function requireBoolean(
   key: string,
   method: string,
 ): boolean!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (typeof value === "boolean") return value
   throw decodeError(method, `${key} must be a boolean.`)
 }
@@ -369,7 +383,7 @@ export effect function optionalBoolean(
   key: string,
   method: string,
 ): (boolean | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (value === undefined) return undefined
   if (typeof value === "boolean") return value
   throw decodeError(method, `${key} must be a boolean when present.`)
@@ -773,7 +787,7 @@ effect function optionalArray<T>(
   method: string,
   decode: (value: JsonValue, method: string) => T!CapabilityError,
 ): (T[] | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownProperty(object, key)
   if (value === undefined) return undefined
   if (!Array.isArray(value)) {
     throw decodeError(method, `${key} must be an array when present.`)
@@ -1197,6 +1211,7 @@ effect function validateRemotePluginBrowserUrl(
 }
 
 function isBrowserUrl(value: string): boolean {
+  if (!isControlSafeString(value) || value.includes("\t") || value !== value.trim()) return false
   try {
     const parsed = new URL(value)
     return (parsed.protocol === "http:" || parsed.protocol === "https:")
@@ -1383,7 +1398,10 @@ export effect function validateRemotePluginPath(
   method: string,
 ): void!CapabilityError {
   if (
-    !value.startsWith("/")
+    !isControlSafeString(value)
+    || value.includes("\t")
+    || value !== value.trim()
+    || !value.startsWith("/")
     || value.startsWith("//")
     || value.includes("?")
     || value.includes("#")
@@ -1475,6 +1493,7 @@ export effect function validateRemotePluginAssetPath(
   const path = value.trim()
   if (
     !path
+    || !isControlSafeString(value)
     || path.includes("?")
     || path.includes("#")
     || path.includes("\\")
@@ -1539,12 +1558,14 @@ export effect function validateRouteQueryRecord(
       throw decodeError(method, `${key} must contain valid query keys.`)
     }
     const values = Array.isArray(queryValue) ? queryValue : [queryValue]
-    if (
-      values.some(
-        (value) => typeof value !== "string" || !isControlSafeString(value),
-      )
-    ) {
-      throw decodeError(method, `${key} must contain valid query values.`)
+    for (let index = 0; index < values.length; index += 1) {
+      if (
+        !(index in values)
+        || typeof values[index] !== "string"
+        || !isControlSafeString(values[index])
+      ) {
+        throw decodeError(method, `${key} must contain valid query values.`)
+      }
     }
   }
 }
