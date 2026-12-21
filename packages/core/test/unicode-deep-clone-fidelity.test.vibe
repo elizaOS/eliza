@@ -1,0 +1,59 @@
+// spec/core/unicode.md, "Story: Preserve Unicode in provider requests and diagnostics"
+import { assert, describe, it } from "@effect/vitest"
+import { deepToWellFormedUnicodeOrThrow } from "../src/utils/unicode.vibe"
+
+const LONE = "bad\uD800text"
+const FIXED = "bad\uFFFDtext"
+
+describe("deepToWellFormedUnicode clone fidelity", () => {
+  it("keeps non-enumerable properties and descriptor attributes on the clone it returns", () => {
+    const withHidden: Record<string, unknown> = { visible: LONE }
+    Object.defineProperty(withHidden, "hidden", {
+      value: 42,
+      enumerable: false,
+      writable: true,
+      configurable: true,
+    })
+    const sanitizedHidden = deepToWellFormedUnicodeOrThrow(withHidden)
+    assert.strictEqual(sanitizedHidden.visible, FIXED)
+    assert.strictEqual(sanitizedHidden.hidden, 42)
+
+    const withLocked: Record<string, unknown> = { visible: LONE }
+    Object.defineProperty(withLocked, "locked", {
+      value: "keep",
+      enumerable: true,
+      writable: false,
+      configurable: false,
+    })
+    const sanitizedLocked = deepToWellFormedUnicodeOrThrow(withLocked)
+    const locked = Object.getOwnPropertyDescriptor(sanitizedLocked, "locked")
+    assert.strictEqual(locked?.writable, false)
+    assert.strictEqual(locked?.configurable, false)
+    assert.strictEqual(sanitizedLocked.locked, "keep")
+  })
+
+  it("keeps a frozen, sealed, or non-extensible payload in that state after sanitation", () => {
+    const frozen = deepToWellFormedUnicodeOrThrow(Object.freeze({ visible: LONE }))
+    assert.strictEqual(frozen.visible, FIXED)
+    assert.strictEqual(Object.isFrozen(frozen), true)
+
+    const sealed = deepToWellFormedUnicodeOrThrow(Object.seal({ visible: LONE }))
+    assert.strictEqual(Object.isSealed(sealed), true)
+
+    const closed = deepToWellFormedUnicodeOrThrow(Object.preventExtensions({ visible: LONE }))
+    assert.strictEqual(Object.isExtensible(closed), false)
+
+    const frozenArray = deepToWellFormedUnicodeOrThrow(Object.freeze([LONE, "ok"]))
+    assert.deepStrictEqual([...frozenArray], [FIXED, "ok"])
+    assert.strictEqual(Object.isFrozen(frozenArray), true)
+  })
+
+  it("still returns clean payloads untouched and sanitizes nested strings", () => {
+    const clean = { a: "fine", nested: { b: "also fine" } }
+    assert.strictEqual(deepToWellFormedUnicodeOrThrow(clean), clean)
+
+    const dirty = deepToWellFormedUnicodeOrThrow({ a: LONE, nested: { b: LONE } })
+    assert.strictEqual(dirty.a, FIXED)
+    assert.strictEqual(dirty.nested.b, FIXED)
+  })
+})

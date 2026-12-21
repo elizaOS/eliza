@@ -156,6 +156,15 @@ module walk {
       }
     }
     Object.setPrototypeOf(clone, Object.getPrototypeOf(source))
+    if (changed) {
+      if (Object.isFrozen(source)) {
+        Object.freeze(clone)
+      } else if (Object.isSealed(source)) {
+        Object.seal(clone)
+      } else if (!Object.isExtensible(source)) {
+        Object.preventExtensions(clone)
+      }
+    }
     return (changed ? clone : value) as T
   }
 
@@ -181,6 +190,15 @@ module walk {
           }
           return sanitized
         })
+        if (changed) {
+          if (Object.isFrozen(value)) {
+            Object.freeze(next)
+          } else if (Object.isSealed(value)) {
+            Object.seal(next)
+          } else if (!Object.isExtensible(value)) {
+            Object.preventExtensions(next)
+          }
+        }
         return changed ? next : value
       } finally {
         ctx.visiting.delete(value)
@@ -199,12 +217,17 @@ module walk {
         reserveVisits(ctx, ownKeys.length)
 
         const descriptors = ownKeys.map((key) => Object.getOwnPropertyDescriptor(value, key))
-        const needsDescriptorPreservingClone = ownKeys.some((key, index) => {
+        const needsDescriptorPreservingClone = !Object.isExtensible(value) || ownKeys.some((key, index) => {
           const descriptor = descriptors[index]
           return (
             typeof key === "symbol"
             || Boolean(descriptor && !("value" in descriptor))
             || typeof descriptor?.value === "function"
+            || Boolean(
+              descriptor
+              && "value" in descriptor
+              && (!descriptor.enumerable || descriptor.writable === false || descriptor.configurable === false),
+            )
           )
         })
         if (needsDescriptorPreservingClone) {
