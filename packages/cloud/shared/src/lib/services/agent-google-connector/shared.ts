@@ -582,7 +582,9 @@ export async function initiateManagedGoogleConnection(args: {
   userId: string;
   side: OAuthConnectionRole;
   redirectUrl?: string;
+  allowCustomRedirectUrl?: boolean;
   capabilities?: AgentGoogleCapability[];
+  scopes?: string[];
   personalContextPurpose?: "personal_google_context_v1";
 }) {
   const requestedCapabilities = args.personalContextPurpose
@@ -592,12 +594,21 @@ export async function initiateManagedGoogleConnection(args: {
         "google.calendar.read",
       ])
     : normalizeCapabilities(args.capabilities);
+  const effectiveRedirectUrl = args.personalContextPurpose
+    ? args.allowCustomRedirectUrl && args.redirectUrl
+      ? args.redirectUrl
+      : "/cloud/connectors"
+    : args.redirectUrl;
+  const requestedScopes =
+    args.scopes && args.scopes.length > 0
+      ? [...new Set(args.scopes)]
+      : capabilitiesToScopes(requestedCapabilities);
   const auth = await managedGoogleConnectorDeps.oauthService.initiateAuth({
     organizationId: args.organizationId,
     userId: args.userId,
     platform: "google",
-    redirectUrl: args.personalContextPurpose ? "/cloud/connectors" : args.redirectUrl,
-    scopes: capabilitiesToScopes(requestedCapabilities),
+    redirectUrl: effectiveRedirectUrl,
+    scopes: requestedScopes,
     connectionRole: args.personalContextPurpose ? "owner" : args.side,
     ...(args.personalContextPurpose
       ? { personalGoogleContext: googlePersonalContextConsent() }
@@ -608,10 +619,9 @@ export async function initiateManagedGoogleConnection(args: {
     side: args.personalContextPurpose ? ("owner" as const) : args.side,
     mode: "cloud_managed" as const,
     requestedCapabilities,
-    redirectUri: args.personalContextPurpose
-      ? "/cloud/connectors"
-      : (args.redirectUrl ?? "/auth/success?platform=google"),
+    redirectUri: effectiveRedirectUrl ?? "/auth/success?platform=google",
     authUrl: auth.authUrl,
+    ...(auth.state ? { state: auth.state } : {}),
   };
 }
 

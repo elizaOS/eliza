@@ -432,4 +432,105 @@ describe("POST /api/internal/network/profile-review-source", () => {
       ),
     ).toBe(true);
   });
+
+  test("chunks FreeBusy across full 21-day window and runs all 3 non-promo Gmail queries", async () => {
+    const gmailQueries: string[] = [];
+    const freeBusyRanges: Array<{ timeMin: string; timeMax: string }> = [];
+    const windowStart = Date.UTC(2026, 10, 30, 0, 0, 0); // Mon Nov 30 2026
+    const windowEnd = Date.UTC(2026, 11, 21, 0, 0, 0); // Mon Dec 21 2026 (21 days)
+
+    const app = new Hono().route(
+      PROFILE_REVIEW_SOURCE_PATH,
+      createProfileReviewSourceApp({
+        now: () => windowEnd,
+        listCredentials: async () => [activeCredential()],
+        fetchGmailSearch: async (args) => {
+          gmailQueries.push(args.query);
+          return {
+            supportsSpamTrash: false,
+            syncedAt: new Date(windowEnd).toISOString(),
+            messages: [],
+          };
+        },
+        fetchCalendarFeed: async () => ({
+          calendarId: "primary",
+          syncedAt: new Date(windowEnd).toISOString(),
+          events: [],
+        }),
+        fetchCalendarFreeBusy: async (args) => {
+          freeBusyRanges.push({ timeMin: args.timeMin, timeMax: args.timeMax });
+          const startMs = Date.parse(args.timeMin);
+          const endMs = Date.parse(args.timeMax);
+          const busy: Array<{ start: number; end: number }> = [];
+          if (startMs >= windowStart + 8 * 86_400_000) {
+            for (let t = startMs; t < endMs; t += 86_400_000) {
+              busy.push({ start: t + 18 * 3_600_000, end: t + 21 * 3_600_000 });
+            }
+          }
+          return {
+            calendarId: "primary",
+            syncedAt: new Date(windowEnd).toISOString(),
+            busy,
+          };
+        },
+      }),
+    );
+
+    const scanRequest = {
+      version: 1,
+      action: "scan",
+      personId: PERSON_ID,
+      app: "ntwrk",
+      phoneNumber: PHONE,
+      sources: ["gmail", "google_calendar"],
+      windowStart,
+      windowEnd,
+      timezone: "UTC",
+      allowedKinds: ["interest", "goal", "availability_pattern"],
+      retainOnDisconnect: false,
+      requestNonce: NONCE,
+    };
+    const rawBody = JSON.stringify(scanRequest);
+    const id = `profile-scan:${NONCE}`;
+    const headers = await svcSign(SECRET, {
+      method: "POST",
+      path: PROFILE_REVIEW_SOURCE_PATH,
+      id,
+      body: rawBody,
+      nowS: Math.floor(windowEnd / 1000),
+    });
+
+    const response = await app.request(
+      PROFILE_REVIEW_SOURCE_PATH,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: rawBody,
+      },
+      { SERVICE_TURN_SECRET: SECRET },
+    );
+
+    expect(response.status).toBe(200);
+    // 21 days / 8-day chunks = 3 contiguous chunks covering the ENTIRE window
+    expect(freeBusyRanges).toHaveLength(3);
+    expect(freeBusyRanges[0]?.timeMin).toBe(
+      new Date(windowStart).toISOString(),
+    );
+    expect(freeBusyRanges[2]?.timeMax).toBe(new Date(windowEnd).toISOString());
+    // 3 targeted non-promo Gmail queries
+    expect(gmailQueries).toHaveLength(3);
+    expect(gmailQueries.every((q) => q.includes("-category:promotions"))).toBe(
+      true,
+    );
+
+    const parsed = (await response.json()) as {
+      proposal: { suggestions: Array<{ tags: string[] }> };
+    };
+    // Days 9-21 weekday evenings are busy, so weekday evenings MUST NOT be reported usually free
+    expect(
+      parsed.proposal.suggestions.some((s) =>
+        s.tags.includes("availability:weekday_evenings"),
+      ),
+    ).toBe(false);
+  });
 });

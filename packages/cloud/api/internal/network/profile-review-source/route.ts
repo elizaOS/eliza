@@ -36,6 +36,8 @@ import {
 } from "@elizaos/plugin-network/svc-auth";
 import { Hono } from "hono";
 import {
+  buildNetworkGmailScanQueries,
+  dedupeGmailMessages,
   extractPrivacySafeProfileSuggestions,
   findActiveGoogleOwnerCredentialById,
   hasCalendarFeedScope,
@@ -57,8 +59,8 @@ export const PROFILE_REVIEW_SOURCE_PATH =
 
 const SOURCE_PROOF_TTL_MS = 4_000;
 const SCAN_PROOF_TTL_MS = 60_000;
-const MAX_GMAIL_SCAN_MESSAGES = 50;
-const MAX_CALENDAR_SCAN_EVENTS = 100;
+const MAX_GMAIL_SCAN_MESSAGES = 60;
+const MAX_CALENDAR_SCAN_EVENTS = 150;
 const MAX_FREE_BUSY_CHUNK_MS = 8 * 86_400_000;
 
 const UUID_V1_5 =
@@ -553,7 +555,8 @@ export function createProfileReviewSourceApp(
       const wantCalendarEvents =
         scanReq.sources.includes("google_calendar") &&
         (scanReq.allowedKinds.includes("interest") ||
-          scanReq.allowedKinds.includes("goal")) &&
+          scanReq.allowedKinds.includes("goal") ||
+          scanReq.allowedKinds.includes("availability_pattern")) &&
         hasCalendarFeedScope(credential.scopes);
       const wantCalendarFreeBusy =
         scanReq.sources.includes("google_calendar") &&
@@ -565,15 +568,41 @@ export function createProfileReviewSourceApp(
         Math.min(scanReq.windowEnd, checkedAt) / 1000,
       );
 
-      const [gmailResult, calendarEventsResult, calendarFreeBusyResult] =
+      // Build contiguous <=8-day FreeBusy chunks across the FULL requested
+      // window (up to 31 days) so days 9+ are never misclassified as free.
+      const freeBusyChunks: Array<{ start: number; end: number }> = [];
+      if (wantCalendarFreeBusy) {
+        for (
+          let chunkStart = scanReq.windowStart;
+          chunkStart < scanReq.windowEnd;
+          chunkStart += MAX_FREE_BUSY_CHUNK_MS
+        ) {
+          freeBusyChunks.push({
+            start: chunkStart,
+            end: Math.min(
+              scanReq.windowEnd,
+              chunkStart + MAX_FREE_BUSY_CHUNK_MS,
+            ),
+          });
+        }
+      }
+
+      const gmailQueries =
+        wantGmail && gmailBeforeS > gmailAfterS
+          ? buildNetworkGmailScanQueries(gmailAfterS, gmailBeforeS)
+          : [];
+
+      const [gmailBatches, calendarEventsResult, freeBusyChunkResults] =
         await Promise.all([
-          wantGmail && gmailBeforeS > gmailAfterS
-            ? fetchGmailSearch({
+          Promise.all(
+            gmailQueries.map((spec) =>
+              fetchGmailSearch({
                 ...scope,
-                query: `after:${gmailAfterS} before:${gmailBeforeS}`,
-                maxResults: MAX_GMAIL_SCAN_MESSAGES,
-              })
-            : Promise.resolve(undefined),
+                query: spec.query,
+                maxResults: spec.maxResults,
+              }),
+            ),
+          ),
           wantCalendarEvents
             ? fetchCalendarFeed({
                 ...scope,
@@ -583,21 +612,29 @@ export function createProfileReviewSourceApp(
                 timeZone: scanReq.timezone,
               })
             : Promise.resolve(undefined),
-          wantCalendarFreeBusy
-            ? fetchCalendarFreeBusy({
+          Promise.all(
+            freeBusyChunks.map((chunk) =>
+              fetchCalendarFreeBusy({
                 ...scope,
                 calendarId: "primary",
-                timeMin: new Date(scanReq.windowStart).toISOString(),
-                timeMax: new Date(
-                  Math.min(
-                    scanReq.windowEnd,
-                    scanReq.windowStart + MAX_FREE_BUSY_CHUNK_MS,
-                  ),
-                ).toISOString(),
+                timeMin: new Date(chunk.start).toISOString(),
+                timeMax: new Date(chunk.end).toISOString(),
                 timeZone: scanReq.timezone,
-              })
-            : Promise.resolve(undefined),
+              }),
+            ),
+          ),
         ]);
+
+      const dedupedGmailMessages =
+        gmailBatches.length > 0
+          ? dedupeGmailMessages(
+              gmailBatches.map((batch) => batch.messages),
+              MAX_GMAIL_SCAN_MESSAGES,
+            )
+          : undefined;
+      const mergedFreeBusy = wantCalendarFreeBusy
+        ? freeBusyChunkResults.flatMap((chunk) => chunk.busy)
+        : undefined;
 
       const issuedAt = nowFn();
       if (!Number.isSafeInteger(issuedAt) || issuedAt < checkedAt) {
@@ -614,12 +651,12 @@ export function createProfileReviewSourceApp(
         timezone: scanReq.timezone,
         allowedKinds: scanReq.allowedKinds,
         nowMs: issuedAt,
-        gmailMessages: gmailResult?.messages.slice(0, MAX_GMAIL_SCAN_MESSAGES),
+        gmailMessages: dedupedGmailMessages,
         calendarEvents: calendarEventsResult?.events.slice(
           0,
           MAX_CALENDAR_SCAN_EVENTS,
         ),
-        calendarBusy: calendarFreeBusyResult?.busy,
+        calendarBusy: mergedFreeBusy,
       });
 
       const responsePayload = {
