@@ -8,6 +8,8 @@ import {
   mobileSignalsMachine,
   observeMobileSignals,
   readMobileSignalSnapshot,
+  startMobileMonitor,
+  stopMobileMonitor,
   type MobileSignal,
   type MobileSignalsHealthSnapshot,
   type MobileSignalsPlugin,
@@ -83,8 +85,9 @@ const screenTimeSignal: MobileSignalsHealthSnapshot = {
   observedAt: 5000,
 }
 
-function makeFakeSignalsPort(supported = true) {
+function makeFakeSignalsPort(supported = true, stopFailures = 0) {
   let listener: ((signal: MobileSignalsSignal) => void) | undefined
+  let starts = 0
   let stops = 0
   let listenerRemoved = 0
   const port: MobileSignalsPlugin = {
@@ -101,10 +104,15 @@ function makeFakeSignalsPort(supported = true) {
       return { presented: false, reason: null }
     },
     async startMonitoring() {
+      starts += 1
       return { enabled: supported, supported, platform: "ios", snapshot: deviceBattery, healthSnapshot: healthBase }
     },
     async stopMonitoring() {
       stops += 1
+      if (stopFailures > 0) {
+        stopFailures -= 1
+        throw new Error("native stop failed")
+      }
       return { stopped: true }
     },
     async getSnapshot() {
@@ -132,14 +140,15 @@ function makeFakeSignalsPort(supported = true) {
   return {
     port,
     emitSignal: (signal: MobileSignalsSignal) => listener?.(signal),
+    getStarts: () => starts,
     getStops: () => stops,
     getListenerRemoved: () => listenerRemoved,
   }
 }
 
 it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-data status and stops retired generations (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source"; spec/nativeMobileSignals/index.md, "Monitor generation stays non-negative, positive while running, and never decreases")', effect () => {
-  const { port, emitSignal, getStops, getListenerRemoved } = makeFakeSignalsPort(true)
-  const { port: unsupportedPort } = makeFakeSignalsPort(false)
+  const { port, emitSignal, getStarts, getStops, getListenerRemoved } = makeFakeSignalsPort(true)
+  const { port: unsupportedPort, getStops: getUnsupportedStops } = makeFakeSignalsPort(false)
   let grants: SignalGrants = {
     deviceAllowed: true,
     screenTimeAllowed: false,
@@ -156,11 +165,15 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
     let screenTimeSnapshotWithHealthData = ""
     let healthAllowedWhenUnlocked = false
     let deviceSnapshotOk = false
+    let secondStart = ""
 
     try Effect.scoped(effect {
       try observeMobileSignals(() => grants, (_sig, kind) => {
         seen.push(kind)
       }, { emitInitial: false }, port)
+
+      const second = startMobileMonitor(port) catch (error) => error instanceof MobileMonitorRefused ? "already-running" : "other"
+      secondStart = typeof second === "string" ? second : "unexpected"
 
       emitSignal(deviceWake)
       emitSignal(deviceLock)
@@ -210,6 +223,9 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       afterRunning: afterStop.running,
       afterGeneration: afterStop.generation,
       stops: getStops(),
+      starts: getStarts(),
+      unsupportedStops: getUnsupportedStops(),
+      secondStart,
       listenerRemoved: getListenerRemoved(),
     }, {
       kinds: ["DeviceWake", "DeviceLock", "DeviceBattery", "ScreenTimeSignal", "HealthSignal"],
@@ -223,7 +239,32 @@ it.effect('Monitor lifecycle filters all 5 signal kinds by grant and protected-d
       afterRunning: false,
       afterGeneration: 1,
       stops: 1,
+      starts: 1,
+      unsupportedStops: 1,
+      secondStart: "already-running",
       listenerRemoved: 1,
+    })
+
+    const { port: flakyPort } = makeFakeSignalsPort(true, 1)
+    let runningAfterFailedStop = false
+    let retryStopped = false
+    let runningAfterRetry = true
+    try Effect.scoped(effect {
+      try observeMobileSignals(() => grants, () => undefined, { emitInitial: false }, flakyPort)
+      const firstStop = stopMobileMonitor(flakyPort) catch () => "stop-failed"
+      runningAfterFailedStop = firstStop === "stop-failed" && (try currentMobileMonitor()).running
+      const retry = try stopMobileMonitor(flakyPort)
+      retryStopped = retry.stopped
+      runningAfterRetry = (try currentMobileMonitor()).running
+    })
+    try equal({
+      runningAfterFailedStop,
+      retryStopped,
+      runningAfterRetry,
+    }, {
+      runningAfterFailedStop: true,
+      retryStopped: true,
+      runningAfterRetry: false,
     })
   }
 })
