@@ -1,0 +1,84 @@
+// spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked"
+import { assert, describe, it } from "@effect/vitest"
+import type { Memory } from "@elizaos/core"
+import { notesPlugin } from "../src/agent.vibe"
+import { notesCollection, type NotesHost } from "../src/service.vibe"
+
+const start = Date.parse("2026-11-20T10:00:00.000Z")
+
+function makeNotes() {
+  let kept: unknown
+  let created = 0
+  const host: NotesHost = {
+    agentId: "agent-1",
+    storage: {
+      get: async () => kept === undefined ? undefined : structuredClone(kept),
+      set: async (document) => {
+        kept = structuredClone(document)
+        return true
+      },
+    },
+    now: sync(() => start),
+    threeDayTrash: false,
+    newNoteId: () => `note-${++created}`,
+    newOperationId: () => `0000000${created}-0000-4000-8000-000000000000`,
+    registeredVerifier: () => undefined,
+  }
+  return notesCollection(host)
+}
+
+const message = (text: string): Memory => ({
+  id: "11111111-1111-4111-8111-111111111111" as Memory["id"],
+  agentId: "22222222-2222-4222-8222-222222222222" as Memory["agentId"],
+  roomId: "33333333-3333-4333-8333-333333333333" as Memory["roomId"],
+  entityId: "44444444-4444-4444-8444-444444444444" as Memory["entityId"],
+  content: { text },
+})
+
+describe("NOTES_LIST unreadable filters", () => {
+  it.effect("refuses a filter it cannot read instead of listing every note", () => effect {
+    const notes = makeNotes()
+    try notes.create({ content: "Packing\n- tent" })
+    try notes.create({ content: "Errands\n- post office" })
+    const plugin = notesPlugin(notes)
+    const found = (plugin.actions ?? []).find((candidate) => candidate.name === "NOTES_LIST")
+    assert.isDefined(found)
+    const list = (parameters: Record<string, unknown>) =>
+      promise(() => found!.handler(undefined as never, message("list my notes"), undefined, { parameters } as never))
+
+    const unreadable: readonly Record<string, unknown>[] = [
+      { content: 42 },
+      { noteId: 42 },
+      { latestBy: "newest" },
+      { dateRange: "today" },
+      { dateRange: { field: "created", start: "2026-11-20T00:00:00Z" } },
+      { dateRange: { field: "createdAt", start: 123 } },
+      { dateRange: { field: "createdAt", end: null } },
+    ]
+    for (const parameters of unreadable) {
+      const refused = try list(parameters)
+      assert.isFalse(refused.success)
+      assert.equal(refused.data?.code, "NOTES_VALIDATION_FAILED")
+      assert.isUndefined(refused.data?.notes)
+    }
+
+    const all = try list({})
+    assert.isTrue(all.success)
+    assert.equal((all.data?.notes as readonly unknown[]).length, 2)
+
+    const blank = try list({ content: "  " })
+    assert.isTrue(blank.success)
+    assert.equal((blank.data?.notes as readonly unknown[]).length, 2)
+
+    const packing = try list({ content: "packing" })
+    assert.isTrue(packing.success)
+    assert.equal((packing.data?.notes as readonly unknown[]).length, 1)
+
+    const latest = try list({ latestBy: "createdAt" })
+    assert.isTrue(latest.success)
+
+    const ranged = try list({ dateRange: { field: "createdAt", start: "2026-11-20T00:00:00Z" } })
+    assert.isTrue(ranged.success)
+    assert.equal((ranged.data?.notes as readonly unknown[]).length, 2)
+  })
+})
