@@ -355,6 +355,10 @@ describe("Keyless search and public article fetch transport", () => {
     }
     expect(okFetch).toHaveBeenCalledTimes(1)
 
+    await expect(searchKeylessWeb("session", { fetchImpl: okFetch, sessionId: "bad session" })).rejects.toThrow("session id")
+    await expect(fetchKeylessWeb(urls, { fetchImpl: okFetch, sessionId: "x".repeat(101) })).rejects.toThrow("session id")
+    expect(okFetch).toHaveBeenCalledTimes(1)
+
     const redirectFetch = vi.fn(async () => httpResponse(null, { status: 302, headers: { Location: "https://other.example/" } }))
     await expect(fetchKeylessWeb(["https://publisher.example/a"], { fetchImpl: redirectFetch })).rejects.toMatchObject({
       reason: "http_error",
