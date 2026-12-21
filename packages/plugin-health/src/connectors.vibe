@@ -460,16 +460,19 @@ export effect function decodeHealthConnectorPayload(
 }
 
 // Appends are read-modify-write over the whole stored array, so they must
-// serialize per cache, not per store instance: two stores built over one
-// cache (for example one per runtime sharing a cache) would otherwise read
-// the same snapshot and the later write would drop the earlier append.
-const appendLocks = new WeakMap<HealthCache, Promise<void>>()
+// serialize across store instances: two stores over one cache (for example
+// one per runtime sharing a cache) would otherwise read the same snapshot
+// and the later write would drop the earlier append. Keying the lock by
+// cache object identity is not enough, because distinct wrapper objects
+// can delegate to the same underlying cache; appends are infrequent, so
+// one process-wide chain is the safe serialization point.
+let appendLock: Promise<void> = Promise.resolve()
 
-function enqueueAppend<T>(cache: HealthCache, work: () => Promise<T>): Promise<T> {
-  const prior = appendLocks.get(cache) ?? Promise.resolve()
+function enqueueAppend<T>(_cache: HealthCache, work: () => Promise<T>): Promise<T> {
+  const prior = appendLock
   let release: () => void = () => undefined
   const gate = new Promise<void>((resolve) => { release = resolve })
-  appendLocks.set(cache, prior.then(() => gate))
+  appendLock = prior.then(() => gate)
   return prior.then(work).finally(() => { release() })
 }
 
