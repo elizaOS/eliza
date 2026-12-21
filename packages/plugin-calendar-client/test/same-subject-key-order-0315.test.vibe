@@ -1,0 +1,22 @@
+// spec/calendar/screen/index.md, "The assistant is given the open event only while it shows, and the day shown only on a plain, current day"
+import { assert, it } from "@effect/vitest"
+import { sameSubject } from "../src/screen/subject.vibe"
+
+it("reads the same calendar subject however its fields are ordered", () => {
+  assert.strictEqual(
+    sameSubject(
+      { day: 1, event: { kind: "calendar-event", id: "e1", revision: "r1" } },
+      { day: 1, event: { revision: "r1", id: "e1", kind: "calendar-event" } as never },
+    ),
+    true,
+  )
+  assert.strictEqual(
+    sameSubject(
+      { day: 1, event: { kind: "calendar-event", id: "e1", revision: "r1" } },
+      { day: 1, event: { kind: "calendar-event", id: "e1", revision: "r2" } },
+    ),
+    false,
+  )
+  assert.strictEqual(sameSubject({ day: 1, event: undefined }, { day: 2, event: undefined }), false)
+  assert.strictEqual(sameSubject({ day: 1, event: undefined }, { day: 1, event: undefined }), true)
+})
