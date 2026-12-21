@@ -26,7 +26,7 @@ export function workflowIntentText(value: string): string {
 function workflowIntentComponent(value: string): string {
   const cleaned = workflowIntentText(value)
   // An empty-after-cleaning component would share one key across owners.
-  if (cleaned === "") throw new WorkflowIntentUnreadable({ reason: "Workflow intent owner and id must be visible" })
+  if (cleaned === "" || cleaned !== value.trim()) throw new WorkflowIntentUnreadable({ reason: "Workflow intent owner and id must be visible" })
   return cleaned
 }
 
