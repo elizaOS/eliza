@@ -107,6 +107,16 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
           const [comp] = await adapter.getComponentsByIds([COMP_1])
           assert.deepStrictEqual(comp?.data, { visits: 3, tags: ["eng", "math"] })
 
+          await adapter.patchComponents([{ componentId: COMP_1, ops: [{ op: "set", path: "__proto__.elizaSqlitePolluted", value: "yes" }, { op: "set", path: "profile.__proto__.elizaSqlitePollutedNested", value: "yes" }] }])
+          const polluted = ({} as Record<string, unknown>).elizaSqlitePolluted
+          const pollutedNested = ({} as Record<string, unknown>).elizaSqlitePollutedNested
+          delete (Object.prototype as Record<string, unknown>).elizaSqlitePolluted
+          delete (Object.prototype as Record<string, unknown>).elizaSqlitePollutedNested
+          assert.strictEqual(polluted, undefined)
+          assert.strictEqual(pollutedNested, undefined)
+          const [compAfterProtoPatch] = await adapter.getComponentsByIds([COMP_1])
+          assert.deepStrictEqual(compAfterProtoPatch?.data, { visits: 3, tags: ["eng", "math"] })
+
           await adapter.ensureEmbeddingDimension(3)
           const seededMemories = [
             { id: MEM_1, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "alpha vector" }, embedding: [1, 0, 0], createdAt: 10 },
