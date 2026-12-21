@@ -1,0 +1,9 @@
+// spec/elizaCloud/index.md, "The model request and readiness lookup use the same configured identity"
+import { assert, it } from "@effect/vitest"
+import { readCloudTextSetting } from "../src/catalog.vibe"
+
+it("a runtime that cannot answer reads as no cloud text setting", () => {
+  assert.strictEqual(readCloudTextSetting({ getSetting: () => { throw new Error("down") } } as never, "SMALL_MODEL"), "")
+  assert.strictEqual(readCloudTextSetting({ getSetting: () => "  gpt-x  " } as never, "SMALL_MODEL"), "gpt-x")
+  assert.strictEqual(readCloudTextSetting({ getSetting: () => undefined } as never, "SMALL_MODEL"), "")
+})
