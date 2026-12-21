@@ -88,14 +88,34 @@ export effect function markScrubDone(
 
 export const markScrubDonePromise = promised(failingAs(Error, markScrubDone))
 
+function validScrubMarker(
+  marker: unknown,
+  contentHash: string,
+  rulesetVersion: string,
+): PiiScrubDoneMarker | undefined {
+  if (!marker || typeof marker !== "object" || Array.isArray(marker)) return undefined
+  const record = marker as Record<string, unknown>
+  return record.contentHash === contentHash
+      && record.rulesetVersion === rulesetVersion
+      && typeof record.modelId === "string"
+      && record.modelId.length > 0
+      && typeof record.completedAt === "number"
+      && Number.isFinite(record.completedAt)
+      && record.completedAt >= 0
+      && typeof record.tier0Only === "boolean"
+    ? marker as PiiScrubDoneMarker
+    : undefined
+}
+
 effect function getScrubMarker(
   cache: ScrubMarkerCache,
   content: string,
   rulesetVersion: string,
 ) {
-  const key = try scrubMarkerKeyForContent(content, rulesetVersion)
+  const contentHash = hashScrubContent(content)
+  const key = try scrubMarkerKey(contentHash, rulesetVersion)
   const marker = try foreign(() => cache.getCache<PiiScrubDoneMarker>(key))
-  return marker ?? undefined
+  return validScrubMarker(marker, contentHash, rulesetVersion)
 }
 
 export const getScrubMarkerPromise = promised(failingAs(Error, getScrubMarker))
