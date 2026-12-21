@@ -1,0 +1,14 @@
+// spec/core/actionPlanning.md, "An empty, malformed or stale allowlist stops boot"
+import { assert, it } from "@effect/vitest"
+import { resolveIdentity } from "../src/runtime/lifecycle.vibe"
+
+it.effect("autonomy enables however its setting is spelled", () => effect {
+  const identity = (value: unknown) => resolveIdentity({
+    character: { name: "Autonomy", settings: { ENABLE_AUTONOMY: value } },
+    agentId: "00000000-0000-4000-8000-000000000001",
+  } as never)
+  assert.strictEqual((try identity(" True ")).enableAutonomy, true)
+  assert.strictEqual((try identity("true")).enableAutonomy, true)
+  assert.strictEqual((try identity(true)).enableAutonomy, true)
+  assert.strictEqual((try identity(" false ")).enableAutonomy, false)
+})
