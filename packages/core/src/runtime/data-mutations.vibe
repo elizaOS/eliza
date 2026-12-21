@@ -116,15 +116,19 @@ function redactMessageContentForStorage(host: RuntimeDataMutationsHost, content:
       : {}),
     ...(content.attachments
       ? {
-        attachments: content.attachments.map((attachment) => ({
-          ...attachment,
-          ...(typeof attachment.text === "string"
-            ? { text: redact(attachment.text) }
-            : {}),
-          ...(typeof attachment.description === "string"
-            ? { description: redact(attachment.description) }
-            : {}),
-        })),
+        attachments: content.attachments.map((attachment) =>
+          attachment && typeof attachment === "object"
+            ? {
+              ...attachment,
+              ...(typeof attachment.text === "string"
+                ? { text: redact(attachment.text) }
+                : {}),
+              ...(typeof attachment.description === "string"
+                ? { description: redact(attachment.description) }
+                : {}),
+            }
+            : attachment
+        ),
       }
       : {}),
   }
@@ -182,7 +186,6 @@ effect function updateMemories(owner: MutationOwner, memories: MemoryPatch[]): v
     memories,
     asVoid(mutate(owner, "MessagePartialWrite", (adapter) => adapter.updateMemories(memories))),
   )
-  invalidate(owner.host, "MessagePartialWrite", [])
 }
 
 effect function updateMemoryEmbedding(owner: MutationOwner, update: MemoryEmbeddingUpdate): boolean!Foreign {
@@ -408,10 +411,12 @@ effect function writeFact(
   insert: UUID[]!Foreign,
 ): (UUID[] | UUID)!(Foreign | Rejected) {
   const roomId = memory.roomId
-  const writes = try factMachine()
-  const lane = owner.factLanes.get(roomId) ?? { lock: Semaphore.makeUnsafe(1), writes, pending: 0 }
+  let lane = owner.factLanes.get(roomId)
+  if (!lane) {
+    lane = { lock: Semaphore.makeUnsafe(1), writes: try factMachine(), pending: 0 }
+    owner.factLanes.set(roomId, lane)
+  }
   lane.pending += 1
-  owner.factLanes.set(roomId, lane)
   const write = effect {
     try foreign(() => Promise.resolve())
     try lane.writes.send({ type: "begin", writer: randomUuid() })
@@ -435,8 +440,11 @@ effect function createMemory(
   tableName: string,
   unique?: boolean,
 ): UUID!(Foreign | Rejected) {
-  if (unique !== undefined) memory.unique = unique
-  const stored = redactMemoryText(owner.host, { ...memory, agentId: memory.agentId ?? owner.runtime.agentId })
+  const stored = redactMemoryText(owner.host, {
+    ...memory,
+    agentId: memory.agentId ?? owner.runtime.agentId,
+    ...(unique !== undefined ? { unique } : {}),
+  })
   const insert = foreign(() => owner.runtime.adapter.createMemories([{ memory: stored, tableName, unique }]))
   let ids: UUID[]
   if (tableName === "facts") {
