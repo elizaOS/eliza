@@ -134,6 +134,7 @@ module node {
     '        return',
     '      }',
     '      if (text === "garbage") { process.stdout.write("not-json-at-all\\n"); return }',
+    '      if (text === "flood") { process.stdout.write("x".repeat(17 * 1024 * 1024)); return }',
     '      if (text === "hang") return',
     '      if (text === "resist") {',
     '        process.on("SIGTERM", () => {})',
@@ -1860,6 +1861,11 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
       const garbageErr = try Effect.flip(acp.sendPromptEffect("sess-garbage", "garbage"))
       const afterGarbage = acp.getSession("sess-garbage")
       const capAfterGarbage = acp.getCapacity().activeWorkers
+      try spawnReal("sess-flood")
+      const floodErr = try Effect.flip(acp.sendPromptEffect("sess-flood", "flood", { timeoutMs: 10_000 }))
+      assert.ok(floodErr.reason.includes("longer than"))
+      assert.strictEqual(acp.getSession("sess-flood")?.status, "errored")
+      assert.strictEqual(acp.getCapacity().activeWorkers, 0)
       try spawnReal("sess-invalid")
       const invalidErr = try Effect.flip(acp.sendPromptEffect("sess-invalid", "invalid-object", { timeoutMs: 2_000 }))
       assert.ok(invalidErr.reason.includes("not JSON-RPC"))
@@ -1928,6 +1934,7 @@ it.live('Live stdio ACP subprocess timeout, non-zero exit with stderr, and malfo
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-timeout", "sess-timeout", dir)))
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-exit42", "sess-exit42", dir)))
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-garbage", "sess-garbage", dir)))
+      try tryPromise(() => transport.close(makeReadySessionInfo("sess-flood", "sess-flood", dir)))
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-eof", "sess-eof", dir)))
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-wrong-reply", "sess-wrong-reply", dir)))
       try tryPromise(() => transport.close(makeReadySessionInfo("sess-invalid", "sess-invalid", dir)))
