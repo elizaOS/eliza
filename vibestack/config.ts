@@ -1207,7 +1207,9 @@ export function expandWorkspacePattern(root: string, pattern: string): string[] 
         let entries: fs.Dirent[];
         try { entries = fs.readdirSync(base, { withFileTypes: true }); } catch { continue; }
         for (const entry of entries) {
-          if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "target" || !re!.test(entry.name)) continue;
+          const isDir = entry.isDirectory()
+            || (entry.isSymbolicLink() && fs.statSync(path.join(base, entry.name), { throwIfNoEntry: false })?.isDirectory());
+          if (!isDir || entry.name.startsWith(".") || entry.name === "target" || !re!.test(entry.name)) continue;
           const candidate = rel ? `${rel}/${entry.name}` : entry.name;
           const candAbs = path.resolve(rootAbs, candidate);
           if (withinRoot(candAbs)) next.push(candidate);
