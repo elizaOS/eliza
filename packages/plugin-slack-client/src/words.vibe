@@ -93,11 +93,12 @@ export function readSlackWord(value: unknown): string {
 export function readSlackAnswerWords(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((item) => readSlackAnswerWords(item))
   if (typeof value !== "object" || value === null) return value
-  const answer: Record<string, unknown> = {}
-  for (const [key, item] of Object.entries(value)) {
-    answer[key] = slackWordKeys.has(key) && typeof item === "string"
-      ? readSlackWord(item)
-      : readSlackAnswerWords(item)
-  }
-  return answer
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      slackWordKeys.has(key) && typeof item === "string"
+        ? readSlackWord(item)
+        : readSlackAnswerWords(item),
+    ]),
+  )
 }

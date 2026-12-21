@@ -99,6 +99,15 @@ it.effect('One reader for the words a Slack answer carries (spec/slack/rich.md, 
     },
   )
 
+  const protoRead = readSlackAnswerWords(JSON.parse('{"kind":"Direct","__proto__":{"polluted":true},"constructor":"kept","draft":{"phase":"POSTING","__proto__":"kept"}}'))
+  assert.isTrue(typeof protoRead === "object" && protoRead !== null && Object.prototype.hasOwnProperty.call(protoRead, "__proto__"))
+  assert.strictEqual(Object.getPrototypeOf(protoRead), Object.prototype)
+  assert.deepStrictEqual(
+    Object.entries(protoRead as Record<string, unknown>),
+    [["kind", "direct"], ["__proto__", { polluted: true }], ["constructor", "kept"], ["draft", JSON.parse('{"phase":"posting","__proto__":"kept"}')]],
+  )
+  assert.strictEqual(({} as Record<string, unknown>)["polluted"], undefined)
+
   // A respelled answer decodes as the answer it names, exactly
   // as its exact spelling does; a failure code stays exact.
   const layer = mockLayer((path) => {
