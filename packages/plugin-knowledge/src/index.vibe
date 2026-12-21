@@ -95,7 +95,13 @@ export function createKnowledgePlugin(): KnowledgePlugin {
     routes: knowledgeRoutes(resolveService),
     contexts: ["knowledge", "documents"],
     init: async (_config, runtime) => {
+      if (activeRuntime !== undefined && activeRuntime !== runtime) {
+        throw new Error("Knowledge plugin is already bound to a live runtime; dispose it before binding another")
+      }
       activeRuntime = runtime
+    },
+    dispose: async (runtime) => {
+      if (activeRuntime === runtime) activeRuntime = undefined
     },
   }
 }
