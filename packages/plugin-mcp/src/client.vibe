@@ -73,7 +73,8 @@ export function mcpListedToolName(value: unknown): string | undefined {
 }
 
 export function mcpListedToolMatches<T extends { readonly name: string }>(tools: readonly T[], toolName: string): T[] {
-  return tools.filter((tool) => mcpListedToolName(tool.name) === toolName)
+  const exact = tools.filter((tool) => tool.name === toolName)
+  return exact.length > 0 ? exact : tools.filter((tool) => mcpListedToolName(tool.name) === toolName)
 }
 
 export interface McpInvocationSession<A, E, R> {
