@@ -24,30 +24,18 @@ import {
   type GuildGateKind,
 } from "../gen/discord__guildManagement.effect.vibe"
 import { isValidSnowflake, type DiscordActionConfig } from "./types.vibe"
+import {
+  GUILD_OPERATION_WORDS,
+  readGuildOperationWord,
+  readPermissionWord,
+  type GuildOperationWord,
+} from "./policy-words.vibe"
 
 export type GuildManagementGates = GuildGateConfig
 
-export const GUILD_MANAGEMENT_OPERATIONS = [
-  "list_templates",
-  "create_category",
-  "create_channel",
-  "edit_channel",
-  "delete_channel",
-  "create_role",
-  "edit_role",
-  "delete_role",
-  "edit_permissions",
-  "assign_role",
-  "remove_role",
-  "create_invite",
-  "kick",
-  "ban",
-  "unban",
-  "timeout",
-  "apply_template",
-] as const
+export const GUILD_MANAGEMENT_OPERATIONS = GUILD_OPERATION_WORDS
 
-export type GuildManagementOperation = (typeof GUILD_MANAGEMENT_OPERATIONS)[number]
+export type GuildManagementOperation = GuildOperationWord
 
 export const OPERATION_GATES: Readonly<Record<GuildManagementOperation, GuildGateKind>> = {
   list_templates: "GateReadOnly",
@@ -117,55 +105,8 @@ export function requiredDiscordPermissionForOperation(operation: GuildManagement
   return REQUIRED_DISCORD_PERM_BY_OP[operation]
 }
 
-const KNOWN_PERMISSIONS: Readonly<Record<string, string>> = {
-  viewchannel: "ViewChannel",
-  sendmessages: "SendMessages",
-  sendmessagesinthreads: "SendMessagesInThreads",
-  createthreads: "CreatePublicThreads",
-  createpublicthreads: "CreatePublicThreads",
-  createprivatethreads: "CreatePrivateThreads",
-  embedlinks: "EmbedLinks",
-  attachfiles: "AttachFiles",
-  readmessagehistory: "ReadMessageHistory",
-  addreactions: "AddReactions",
-  managemessages: "ManageMessages",
-  managechannels: "ManageChannels",
-  manageroles: "ManageRoles",
-  managethreads: "ManageThreads",
-  createinstantinvite: "CreateInstantInvite",
-  connect: "Connect",
-  speak: "Speak",
-  stream: "Stream",
-  mutemembers: "MuteMembers",
-  deafenmembers: "DeafenMembers",
-  movemembers: "MoveMembers",
-  kickmembers: "KickMembers",
-  banmembers: "BanMembers",
-  moderatemembers: "ModerateMembers",
-  administrator: "Administrator",
-}
-
-export function resolveGuildManagementGates(actions?: DiscordActionConfig): GuildManagementGates {
-  return {
-    channels: actions?.channels === true,
-    roles: actions?.roles === true,
-    permissions: actions?.permissions === true,
-    invites: actions?.invites === true,
-    moderation: actions?.moderation === true,
-    templates: actions?.templates === true,
-  }
-}
-
-export function normalizeGuildManagementOperation(raw: string): GuildManagementOperation | undefined {
-  const norm = raw.trim().toLowerCase().replace(/[\s-]+/g, "_")
-  return (GUILD_MANAGEMENT_OPERATIONS as readonly string[]).includes(norm)
-    ? (norm as GuildManagementOperation)
-    : undefined
-}
-
 export function normalizePermissionName(raw: string): string | undefined {
-  const key = raw.trim().toLowerCase().replace(/[\s_-]+/g, "")
-  return KNOWN_PERMISSIONS[key]
+  return readPermissionWord(raw)
 }
 
 export function normalizePermissionList(raw: readonly string[] | undefined): {
