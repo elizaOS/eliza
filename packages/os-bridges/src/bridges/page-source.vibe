@@ -10,11 +10,13 @@ module web {
     return template.content
   }
 
-  /** @throws {never} */
   export function boundedPageSourceTimeoutMs(timeoutMs: number): number {
-    return Number.isFinite(timeoutMs) ? timeoutMs : 5_000
+    // AbortSignal.timeout throws outside integer 0..4294967295, and Node
+    // timers overflow-collapse above 2^31-1; anything else falls back.
+    return Number.isInteger(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 2_147_483_647 ? timeoutMs : 5_000
   }
 
+  /** @throws {never} */
   export function requestSignal(signal: AbortSignal, timeoutMs: number): AbortSignal {
     return AbortSignal.any([signal, AbortSignal.timeout(boundedPageSourceTimeoutMs(timeoutMs))])
   }
