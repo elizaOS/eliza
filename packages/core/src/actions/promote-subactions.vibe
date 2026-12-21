@@ -336,13 +336,19 @@ export function promoteSubactionsToActions(
 
   const virtuals: PromotedAction[] = subactions.map((sub) => {
     const subKey = sub.toLowerCase()
-    const override = overrides[subKey] ?? {}
+    const override = (
+      Object.hasOwn(overrides, sub)
+        ? overrides[sub]
+        : Object.hasOwn(overrides, subKey)
+        ? overrides[subKey]
+        : undefined
+    ) ?? {}
     const virtualName = `${toUpperSnake(namePrefix)}_${toUpperSnake(sub)}`
 
     const operationDescription = override.description?.trim() || undefined
     const description = operationDescription
-      ? `${parent.name} operation "${subKey}": ${operationDescription}`
-      : `${parent.name} operation "${subKey}".`
+      ? `${parent.name} operation "${sub}": ${operationDescription}`
+      : `${parent.name} operation "${sub}".`
     const similes = Array.from(
       new Set([
         toUpperSnake(parent.name),
@@ -359,11 +365,11 @@ export function promoteSubactionsToActions(
       descriptionCompressed: override.descriptionCompressed,
       similes,
       examples,
-      handler: buildVirtualHandler(parent, subKey),
-      validate: buildVirtualValidator(parent, subKey),
+      handler: buildVirtualHandler(parent, sub),
+      validate: buildVirtualValidator(parent, sub),
       parameters: pinDiscriminatorForVirtual(
         override.parameters ?? parent.parameters,
-        subKey,
+        sub,
       ),
       toolSchemaStrict: parent.toolSchemaStrict,
       contexts: parent.contexts,
@@ -391,7 +397,7 @@ export function promoteSubactionsToActions(
         parent: parent.name,
         parentRoutingHint: parent.routingHint,
         parentDescription: parent.description,
-        subaction: subKey,
+        subaction: sub,
         ...(operationDescription ? { operationDescription } : {}),
       },
       enumerable: true,
