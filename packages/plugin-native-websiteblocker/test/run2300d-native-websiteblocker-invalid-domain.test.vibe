@@ -1,0 +1,33 @@
+import { assert, describe, it } from "@effect/vitest"
+import { WebsiteBlockSelectionRefused, applyWebsiteBlock } from "../src/index.vibe"
+
+describe("applyWebsiteBlock invalid domain in selection", () => {
+  it.effect("refuses the whole selection instead of installing only the valid domains", effect () => {
+    const calls: string[] = []
+    const port = {
+      checkPermissions: async () => {
+        calls.push("checkPermissions")
+        return { status: "granted", canRequest: false, canOpenSettings: false, settingsTarget: null, engine: "vpn-dns" }
+      },
+      startBlock: async (options: { websites: readonly string[]; durationMinutes: number | null }) => {
+        calls.push(`startBlock:${options.websites.join(",")}`)
+        return { success: true, endsAt: null, request: { websites: options.websites, durationMinutes: options.durationMinutes } }
+      },
+    }
+    const mixed = applyWebsiteBlock({ domains: ["example.com", "https://evil.example/path"] }, port as never) catch (error) =>
+      error instanceof WebsiteBlockSelectionRefused ? "refused" : "unexpected"
+    const callsAfterMixed = [...calls]
+    const valid = try applyWebsiteBlock({ domains: [" Example.COM ", "example.com."] }, port as never)
+    try Effect.try(() => assert.deepStrictEqual({
+      mixed,
+      callsAfterMixed,
+      validSuccess: valid.success,
+      calls,
+    }, {
+      mixed: "refused",
+      callsAfterMixed: [],
+      validSuccess: true,
+      calls: ["checkPermissions", "startBlock:example.com"],
+    }))
+  })
+})
