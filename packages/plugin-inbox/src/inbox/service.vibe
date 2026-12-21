@@ -183,7 +183,10 @@ export class InboxService extends Service {
         ...(opts.includeSnoozed !== undefined ? { includeSnoozed: opts.includeSnoozed } : {}),
       })
     }
-    return this.repository.getUnresolved(opts.limit !== undefined ? { limit: opts.limit } : undefined)
+    return this.repository.getUnresolved({
+      ...(opts.limit !== undefined ? { limit: opts.limit } : {}),
+      ...(opts.includeSnoozed !== undefined ? { includeSnoozed: opts.includeSnoozed } : {}),
+    })
   }
 
   list(limit?: number): TriageEntry[] {

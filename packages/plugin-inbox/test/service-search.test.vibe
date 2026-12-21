@@ -57,4 +57,12 @@ it.effect(`Search includes resolved triage entries when unresolvedOnly is false 
       .sort(),
     [open.id, resolved.id, snoozed.id].sort(),
   )
+  assert.deepEqual(
+    service.search({ includeSnoozed: true }).map((entry) => entry.id).sort(),
+    [open.id, snoozed.id].sort(),
+  )
+  assert.deepEqual(
+    service.search({ unresolvedOnly: true, includeSnoozed: true }).map((entry) => entry.id).sort(),
+    [open.id, snoozed.id].sort(),
+  )
 })
