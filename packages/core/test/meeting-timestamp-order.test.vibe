@@ -1,0 +1,120 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function baseArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      platform: "local",
+      captureMode: "local_capture",
+      startedAt: "2026-12-21T10:00:00.000Z",
+      endedAt: "2026-12-21T11:00:00.000Z",
+      consent: { state: "granted" },
+      retentionPolicy: {
+        retainAudio: false,
+        retainTranscript: true,
+        scope: "owner-private",
+      },
+    },
+    media: [
+      {
+        id: "media-1",
+        url: "/api/media/0123456789abcdef.mp3",
+        mimeType: "audio/mpeg",
+      },
+    ],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [],
+    diarizedSpeakers: [{ id: "speaker-1", sourceStreamIds: ["stream-1"] }],
+    entityBindings: [],
+    transcriptSpans: [
+      {
+        id: "span-1",
+        startMs: 0,
+        endMs: 1000,
+        text: "hello",
+        sourceStreamId: "stream-1",
+        speakerId: "speaker-1",
+        words: [{ text: "hello", startMs: 0, endMs: 1000 }],
+      },
+    ],
+    notes: [{ id: "note-1", text: "summary", transcriptSpanIds: ["span-1"] }],
+    actionItems: [
+      { id: "action-1", text: "ship it", transcriptSpanIds: ["span-1"] },
+    ],
+    decisions: [
+      { id: "decision-1", text: "agreed", transcriptSpanIds: ["span-1"] },
+    ],
+    evidenceArtifacts: [],
+  }
+}
+
+function meetingOf(
+  artifact: Record<string, unknown>,
+): Record<string, unknown> {
+  return artifact.meeting as Record<string, unknown>
+}
+
+describe("meeting artifact meeting timestamp validation", () => {
+  it("accepts ordered, equal, partial and absent meeting timestamps", () => {
+    assert.isTrue(validateMeetingArtifact(baseArtifact()).valid)
+
+    const absent = baseArtifact()
+    delete meetingOf(absent).startedAt
+    delete meetingOf(absent).endedAt
+    assert.isTrue(validateMeetingArtifact(absent).valid)
+
+    const startOnly = baseArtifact()
+    delete meetingOf(startOnly).endedAt
+    assert.isTrue(validateMeetingArtifact(startOnly).valid)
+
+    const equal = baseArtifact()
+    meetingOf(equal).endedAt = meetingOf(equal).startedAt
+    assert.isTrue(validateMeetingArtifact(equal).valid)
+
+    const sameInstant = baseArtifact()
+    meetingOf(sameInstant).startedAt = "2026-12-21T17:00:00+07:00"
+    meetingOf(sameInstant).endedAt = "2026-12-21T10:00:00.000Z"
+    assert.isTrue(validateMeetingArtifact(sameInstant).valid)
+  })
+
+  it("rejects a meeting that ends before it starts", () => {
+    const reversed = baseArtifact()
+    meetingOf(reversed).endedAt = "2026-12-21T09:00:00.000Z"
+    const reversedResult = validateMeetingArtifact(reversed)
+    assert.isFalse(reversedResult.valid)
+    assert.isTrue(
+      reversedResult.errors.some((e) => e.includes("meeting.endedAt")),
+    )
+  })
+
+  it("rejects unparseable and non-string meeting timestamps", () => {
+    const garbageStart = baseArtifact()
+    meetingOf(garbageStart).startedAt = "not-a-timestamp"
+    const garbageStartResult = validateMeetingArtifact(garbageStart)
+    assert.isFalse(garbageStartResult.valid)
+    assert.isTrue(
+      garbageStartResult.errors.some((e) => e.includes("meeting.startedAt")),
+    )
+
+    const numericStart = baseArtifact()
+    meetingOf(numericStart).startedAt = 1766397600000
+    const numericStartResult = validateMeetingArtifact(numericStart)
+    assert.isFalse(numericStartResult.valid)
+    assert.isTrue(
+      numericStartResult.errors.some((e) => e.includes("meeting.startedAt")),
+    )
+
+    const emptyEnd = baseArtifact()
+    meetingOf(emptyEnd).endedAt = ""
+    const emptyEndResult = validateMeetingArtifact(emptyEnd)
+    assert.isFalse(emptyEndResult.valid)
+    assert.isTrue(
+      emptyEndResult.errors.some((e) => e.includes("meeting.endedAt")),
+    )
+  })
+})

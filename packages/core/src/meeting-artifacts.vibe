@@ -301,6 +301,20 @@ function mediaUrlIsContentAddressed(url: string): boolean {
   return /^\/api\/media\/[a-f0-9]{16,64}\.[a-z0-9]+$/i.test(url)
 }
 
+function meetingTimestampMs(
+  value: unknown,
+  path: string,
+  errors: string[],
+): number | undefined {
+  if (value === undefined) return undefined
+  const ms = typeof value === "string" ? Date.parse(value) : Number.NaN
+  if (!Number.isFinite(ms)) {
+    errors.push(`${path} must be a valid timestamp`)
+    return undefined
+  }
+  return ms
+}
+
 function validateMeetingMetadata(meeting: unknown, errors: string[]): void {
   if (!isObjectRecord(meeting)) {
     errors.push("meeting must be an object")
@@ -314,6 +328,23 @@ function validateMeetingMetadata(meeting: unknown, errors: string[]): void {
     )
     if (!isNonEmptyString(meeting.platform)) {
       errors.push("meeting.platform is required")
+    }
+    const startedAtMs = meetingTimestampMs(
+      meeting.startedAt,
+      "meeting.startedAt",
+      errors,
+    )
+    const endedAtMs = meetingTimestampMs(
+      meeting.endedAt,
+      "meeting.endedAt",
+      errors,
+    )
+    if (
+      startedAtMs !== undefined
+      && endedAtMs !== undefined
+      && endedAtMs < startedAtMs
+    ) {
+      errors.push("meeting.endedAt must not be before meeting.startedAt")
     }
     const consent = meeting.consent
     if (!isObjectRecord(consent)) {
