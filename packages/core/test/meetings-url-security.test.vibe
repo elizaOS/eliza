@@ -1,0 +1,92 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { parseMeetingUrlOrThrow as parseMeetingUrl } from "../src/meetings.vibe"
+
+it("rejects CRLF, whitespace, and control-character injections across Zoom and Teams URLs", () => {
+  assert.isNull(
+    parseMeetingUrl("https://app.zoom.us/wc/123456789/join\r\nX-Injected: 1"),
+  )
+  assert.isNull(
+    parseMeetingUrl(
+      "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc\r\nEvil: 1",
+    ),
+  )
+  assert.isNull(
+    parseMeetingUrl("https://teams.microsoft.com/meet/123456789/ trailing text"),
+  )
+  assert.isNull(
+    parseMeetingUrl("https://zoom.us/j/123456789/ trailing text"),
+  )
+})
+
+it("rejects percent-encoded control characters or blank decoded Teams meetup-join identifiers", () => {
+  assert.isNull(
+    parseMeetingUrl(
+      "https://teams.microsoft.com/l/meetup-join/19%3ameeting%0d%0ainjected",
+    ),
+  )
+  assert.isNull(
+    parseMeetingUrl("https://teams.microsoft.com/l/meetup-join/%20%20"),
+  )
+})
+
+it("rejects unanchored suffix and extra-path bypasses on app.zoom.us join URLs", () => {
+  assert.isNull(
+    parseMeetingUrl("https://app.zoom.us/wc/123456789/join-evil"),
+  )
+  assert.isNull(
+    parseMeetingUrl("https://app.zoom.us/wc/123456789/join/extra/path"),
+  )
+})
+
+it("upgrades http:// to https:// and canonicalizes app.zoom.us and Teams meeting URLs", () => {
+  const zoomApp = parseMeetingUrl(
+    "http://app.zoom.us/wc/123456789/join?pwd=s3cr3t&extra=dropme",
+  )
+  assert.deepStrictEqual(zoomApp, {
+    platform: "zoom",
+    meetingUrl: "https://app.zoom.us/wc/123456789/join?pwd=s3cr3t",
+    nativeMeetingId: "123456789",
+  })
+
+  const teamsShort = parseMeetingUrl("http://teams.microsoft.com/meet/987654321")
+  assert.deepStrictEqual(teamsShort, {
+    platform: "teams",
+    meetingUrl: "https://teams.microsoft.com/meet/987654321",
+    nativeMeetingId: "987654321",
+  })
+
+  const teamsFull = parseMeetingUrl(
+    "http://teams.microsoft.com/l/meetup-join/19%3ameeting_abc?context=%7B%7D",
+  )
+  assert.deepStrictEqual(teamsFull, {
+    platform: "teams",
+    meetingUrl:
+      "https://teams.microsoft.com/l/meetup-join/19%3ameeting_abc?context=%7B%7D",
+    nativeMeetingId: "19:meeting_abc",
+  })
+})
+
+it("preserves valid canonical parsing for Google Meet, Zoom web, and Teams HTTPS links", () => {
+  assert.deepStrictEqual(parseMeetingUrl("https://meet.google.com/abc-defg-hij"), {
+    platform: "google_meet",
+    meetingUrl: "https://meet.google.com/abc-defg-hij",
+    nativeMeetingId: "abc-defg-hij",
+  })
+  assert.deepStrictEqual(
+    parseMeetingUrl("https://us02web.zoom.us/j/12345678901?pwd=xyz"),
+    {
+      platform: "zoom",
+      meetingUrl: "https://app.zoom.us/wc/12345678901/join?pwd=xyz",
+      nativeMeetingId: "12345678901",
+    },
+  )
+  assert.deepStrictEqual(
+    parseMeetingUrl("https://app.zoom.us/wc/12345678901/join/"),
+    {
+      platform: "zoom",
+      meetingUrl: "https://app.zoom.us/wc/12345678901/join",
+      nativeMeetingId: "12345678901",
+    },
+  )
+})
