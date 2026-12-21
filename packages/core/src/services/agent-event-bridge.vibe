@@ -566,6 +566,11 @@ effect function bridgeConnectorMessageReceivedToStreams(
   const notifications = resolveNotificationService(message.runtime)
   if (!notifications || !shouldNotifyForRawConnectorMessage(message)) return
 
+  const targetKey = message.roomId ?? message.senderId ?? message.channel
+  const groupKey = message.accountId
+    ? `message-account:${encodeURIComponent(message.source)}:${encodeURIComponent(message.accountId)}:${targetKey}`
+    : `message:${message.source}:${targetKey}`
+
   foreign(() =>
     notifications.notify({
       title: message.senderName
@@ -576,7 +581,7 @@ effect function bridgeConnectorMessageReceivedToStreams(
       category: "message",
       priority: "normal",
       source: message.source,
-      groupKey: `message:${message.source}:${message.roomId ?? message.senderId ?? message.channel}`,
+      groupKey,
       data: rawConnectorNotificationData(message),
       agentId: message.runtime.agentId,
     })
