@@ -1,0 +1,29 @@
+// spec/browser/clipboardLease.md, "Story: A copied credential is erased by the command that wrote it"
+import { assert, it } from "@effect/vitest"
+import { makeClipboardLease, type ClipboardBackendPort } from "../src/clipboard-lease.vibe"
+
+it.effect("Observes a newer copy only once it reached the clipboard", effect () => {
+  const state = { value: "" as string | undefined, refuseWrites: false }
+  const backend: ClipboardBackendPort = {
+    port: 0,
+    executable: "/usr/bin/pbcopy",
+    env: {},
+    isAvailable: () => Effect.succeed(true),
+    read: () => Effect.sync(() => state.value),
+    write: (next: string) => Effect.sync(() => {
+      if (state.refuseWrites) return false
+      state.value = next
+      return true
+    }),
+    clear: () => Effect.sync(() => { state.value = ""; return true }),
+  }
+  const lease = try makeClipboardLease([backend])
+  try lease.admit("leased-secret")
+  state.refuseWrites = true
+  const observed = try lease.observeNewerCopy("user-copied-note")
+  assert.strictEqual(observed, undefined)
+  assert.strictEqual(state.value, "leased-secret")
+  state.refuseWrites = false
+  try lease.finish()
+  assert.strictEqual(state.value, "")
+})
