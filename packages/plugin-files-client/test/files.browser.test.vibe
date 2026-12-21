@@ -78,6 +78,7 @@ it.effect('Keep my browser files and change each only as I last saw it (spec/fil
     const inTrash = try volume.trashList()
     assert.deepEqual(inTrash.flatMap((item) => item.unreadable === true ? [] : [{ name: item.name, origin: item.origin }]), [{ name: "lease.pdf", origin: "Download/lease.pdf" }])
     assert.deepEqual([try status(volume.query({ folder: ".Trash-files" })), try status(volume.rename(".Trash-files", "Journal"))], ["invalid", "invalid"])
+    assert.deepEqual([try status(volume.query({ folder: ".Workflow-receipts" })), try status(volume.list(".hidden")), try status(volume.rename("Download/.hidden.txt", "shown.txt")), try status(importLibraryFile(".hidden", { name: "x.txt", mimeType: "text/plain", bytes: bytes("x") }))], ["invalid", "invalid", "invalid", "invalid"])
     assert.deepEqual((try volume.list("")).entries.map((entry) => entry.name), ["Download"])
     try importLibraryFile("Download", { name: "lease.pdf", mimeType: "application/pdf", bytes: bytes("newer") })
     assert.deepEqual(try volume.restore([inTrash[0].id]), [{ path: inTrash[0].id, status: "restored", to: "Download/lease (1).pdf" }])
