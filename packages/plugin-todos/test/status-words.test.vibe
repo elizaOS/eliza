@@ -1,0 +1,36 @@
+// spec/todos/index.md, "A list includes only items belonging to the requesting owner and the selected status"
+import { assert, it } from "@effect/vitest"
+import { readTodoStatusFilter, todoStatusFilterNames } from "../src/status-words.vibe"
+
+it("reads every shipped status spelling however it is cased or padded", () => {
+  assert.deepStrictEqual(todoStatusFilterNames, ["pending", "in_progress", "completed", "cancelled"])
+  for (const [word, wantedStatus] of [
+    ["pending", "TodoPending"],
+    ["TodoPending", "TodoPending"],
+    ["in_progress", "TodoInProgress"],
+    ["in-progress", "TodoInProgress"],
+    ["in progress", "TodoInProgress"],
+    ["TodoInProgress", "TodoInProgress"],
+    ["completed", "TodoCompleted"],
+    ["done", "TodoCompleted"],
+    ["TodoCompleted", "TodoCompleted"],
+    ["cancelled", "TodoCancelled"],
+    ["canceled", "TodoCancelled"],
+    ["TodoCancelled", "TodoCancelled"],
+  ] as const) {
+    assert.deepStrictEqual(readTodoStatusFilter(word), { tag: "SelectedTodoStatus", wantedStatus })
+    assert.deepStrictEqual(readTodoStatusFilter(` ${word.toUpperCase()} `), { tag: "SelectedTodoStatus", wantedStatus })
+  }
+})
+
+it("still lists every to-do for a blank or all/every filter", () => {
+  for (const word of ["", "  ", "all", "ALL", "every", "EveryTodo"]) {
+    assert.deepStrictEqual(readTodoStatusFilter(word), { tag: "EveryTodo" })
+  }
+})
+
+it("names nothing for unknown, prototype, non-string or invisible-char words", () => {
+  for (const value of ["pendng", "open", "active", "inprogress", "todo", "constructor", "toString", "__proto__", "pending\u200b", "\ufeffpending", undefined, null, 42, true, ["pending"]]) {
+    assert.strictEqual(readTodoStatusFilter(value), undefined)
+  }
+})
