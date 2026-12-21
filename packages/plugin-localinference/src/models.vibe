@@ -167,6 +167,7 @@ effect function fetchPlan(http: HttpClient.HttpClient, model: CatalogModel) {
   const manifest = (decodeManifest(text) catch effect () => { throw failed(model, "the manifest is malformed") })
   const digests = new Map<string, string>()
   for (const entry of Object.values(manifest.files).flat()) {
+    if (entry.path.length === 0 || entry.path.startsWith("/") || entry.path.includes("\\") || entry.path.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) throw failed(model, `the manifest lists ${entry.path} outside the model directory`)
     const seen = digests.get(entry.path)
     if (seen !== undefined && seen !== entry.sha256) throw failed(model, `the manifest gives ${entry.path} two digests`)
     digests.set(entry.path, entry.sha256)
