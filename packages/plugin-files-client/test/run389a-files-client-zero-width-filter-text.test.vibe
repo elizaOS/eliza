@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { decodeFilesFilter, filterMatches } from "../src/storage/model.vibe"
+import { decodeFilesFilter, filterMatches, validName } from "../src/storage/model.vibe"
 
 describe("decodeFilesFilter zero-width text", () => {
   it.effect("matches a file filter by the text its zero-width characters hide", effect () => {
@@ -9,6 +9,8 @@ describe("decodeFilesFilter zero-width text", () => {
       assert.strictEqual(filter.text, "report")
       assert.strictEqual((try decodeFilesFilter({ text: "report\t2024" })).text, "report\t2024")
       assert.isTrue(filterMatches(filter, entry))
+      assert.strictEqual(validName("a\nb"), undefined)
+      assert.strictEqual(validName("a\tb"), undefined)
     })
   })
 })
