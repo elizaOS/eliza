@@ -1,10 +1,12 @@
 import { assert, it } from "@effect/vitest"
 import { boundedSignalTargetMsg } from "../src/account/agent.vibe"
 
-it("NaN target message falls back to the minimum", () => {
-  assert.strictEqual(boundedSignalTargetMsg(Number.NaN), 1)
-  assert.strictEqual(boundedSignalTargetMsg(Number.POSITIVE_INFINITY), 1)
-  assert.strictEqual(boundedSignalTargetMsg(undefined), 1)
-  assert.strictEqual(boundedSignalTargetMsg(0), 1)
+it("NaN target message is refused instead of dispatching at a fabricated target", () => {
+  assert.isUndefined(boundedSignalTargetMsg(Number.NaN))
+  assert.isUndefined(boundedSignalTargetMsg(Number.POSITIVE_INFINITY))
+  assert.isUndefined(boundedSignalTargetMsg(undefined))
+  assert.isUndefined(boundedSignalTargetMsg(0))
+  assert.isUndefined(boundedSignalTargetMsg(-3))
+  assert.strictEqual(boundedSignalTargetMsg(1), 1)
   assert.strictEqual(boundedSignalTargetMsg(123), 123)
 })
