@@ -1,0 +1,13 @@
+// spec/agent/deviceActions/operations.md, "A system control changes one volume, the appearance or the text size as the owner asked, and reports only what the phone read back"
+import { assert, it } from "@effect/vitest"
+import { singleSystemCommand } from "../src/device-actions/proposal/families/system-intent.vibe"
+
+it("mutes the phone the owner named, as silencing it already does", () => {
+  const muted = singleSystemCommand("mute my phone")
+  assert.strictEqual(muted?.type, "system_volume")
+  assert.strictEqual(muted?.type === "system_volume" ? muted.stream : undefined, "ring")
+  assert.strictEqual(muted?.type === "system_volume" ? muted.change : undefined, "mute")
+  const unmuted = singleSystemCommand("unmute my phone")
+  assert.strictEqual(unmuted?.type === "system_volume" ? unmuted.change : undefined, "unmute")
+  assert.strictEqual(singleSystemCommand("silence my phone")?.type, "system_volume")
+})
