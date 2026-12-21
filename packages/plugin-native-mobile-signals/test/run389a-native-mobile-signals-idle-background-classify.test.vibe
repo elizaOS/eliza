@@ -12,6 +12,8 @@ describe("classifyMobileSignal idle and background device", () => {
       assert.strictEqual(classifyMobileSignal({ ...base, state: "background", idleState: "unknown" } as never), "HealthSignal")
       assert.strictEqual(classifyMobileSignal({ ...base, state: "active", idleState: "active", idleTimeSeconds: 0 } as never), "DeviceWake")
       assert.strictEqual(classifyMobileSignal({ ...base, state: "locked", idleState: "locked" } as never), "DeviceLock")
+      assert.strictEqual(classifyMobileSignal({ ...base, state: "idle", idleState: "locked" } as never), "DeviceLock")
+      assert.strictEqual(classifyMobileSignal({ ...base, state: "background", onBattery: true } as never), "DeviceBattery")
     })
   })
 })
