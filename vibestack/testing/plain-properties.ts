@@ -81,7 +81,7 @@ function wireValue(value: unknown): unknown {
   return out;
 }
 
-function deepEqual(a: unknown, b: unknown): boolean {
+export function deepEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b || a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -100,6 +100,11 @@ function deepEqual(a: unknown, b: unknown): boolean {
       if (!b.has(k) || !deepEqual(v, b.get(k))) return false;
     }
     return true;
+  }
+  if (a instanceof Error || b instanceof Error) {
+    if (!(a instanceof Error) || !(b instanceof Error)) return false;
+    if (a.name !== b.name || a.message !== b.message) return false;
+    return deepEqual((a as { cause?: unknown }).cause, (b as { cause?: unknown }).cause);
   }
   const keysA = Object.keys(a).sort();
   const keysB = Object.keys(b).sort();
