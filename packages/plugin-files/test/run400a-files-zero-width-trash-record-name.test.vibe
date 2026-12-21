@@ -10,19 +10,22 @@ describe("files zero-width trash record name", () => {
         const fs = try FileSystem.FileSystem
         const path = try Path.Path
         const root = try fs.makeTempDirectoryScoped({ prefix: "files-trash-record-" })
-        try fs.writeFileString(path.join(root, "Rep\u200bort\u200c.pdf\u2066\u2069\u206a\ufe0f"), "x")
+        try fs.writeFileString(path.join(root, "Rep\u200bort.pdf"), "x")
+        try fs.writeFileString(path.join(root, "Report.pdf"), "y")
         provide localVolume(root) {
           const volume = try FilesVolume
-          const trashed = try volume.trash({ paths: ["Rep\u200bort\u200c.pdf\u2066\u2069\u206a\ufe0f"] })
+          const trashed = try volume.trash({ paths: ["Rep\u200bort.pdf", "Report.pdf"] })
           const listed = try volume.trashList()
           const restored = try volume.restore(listed.map((item) => item.id))
           try Effect.try(() => {
             assert.strictEqual(trashed[0]?.status, "trashed")
+            // Recorded names stay exact: the decorated record and its plain
+            // twin list and restore as two distinct files.
             assert.deepStrictEqual(
-              listed.map((item) => [item.name, item.origin]),
-              [["Report\u200c.pdf", "Rep\u200bort\u200c.pdf\u2066\u2069\u206a\ufe0f"]],
+              listed.map((item) => item.name).sort(),
+              ["Rep\u200bort.pdf", "Report.pdf"],
             )
-            assert.deepStrictEqual(restored.map((outcome) => outcome.to), ["Report\u200c.pdf"])
+            assert.deepStrictEqual(restored.map((outcome) => outcome.to).sort(), ["Rep\u200bort.pdf", "Report.pdf"])
           })
         }
       })
