@@ -1,0 +1,39 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"; spec/slack/rich.md, "Only built-in user-scope slash commands execute, and commands that take text require non-empty input"
+import { assert, it } from "@effect/vitest"
+import { blockFallbackText, normalizeSlackBlocks, parseSlackSlashCommand } from "../src/user/rich.vibe"
+import { slackButtonStyleWordOf, slackNamedColourWordOf, slackRichTypeWordOf, slackSlashCommandWordOf } from "../src/user/rich-words.vibe"
+
+it.effect(`Read Slack slash-command, named-colour, button-style and rich type words through one shared reader (spec/slack/rich.md, "Only built-in user-scope slash commands execute, and commands that take text require non-empty input")`, effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(slackSlashCommandWordOf("me"), "me")
+    assert.strictEqual(slackSlashCommandWordOf("/leave"), "leave")
+    assert.strictEqual(slackSlashCommandWordOf(" //Mute "), "mute")
+    assert.strictEqual(slackSlashCommandWordOf("TOPIC"), "topic")
+    assert.isUndefined(slackSlashCommandWordOf("archive"))
+    assert.isUndefined(slackSlashCommandWordOf("constructor"))
+    assert.isUndefined(slackSlashCommandWordOf("\ufeffleave"))
+    assert.isUndefined(slackSlashCommandWordOf("leave\u200b"))
+    assert.isUndefined(slackSlashCommandWordOf(undefined))
+    assert.isUndefined(slackSlashCommandWordOf(["leave"]))
+    assert.strictEqual(parseSlackSlashCommand("/unmute"), "SlackCmdUnmute")
+    assert.strictEqual(parseSlackSlashCommand("\ufeff/leave"), "SlackCmdUnknown")
+    assert.strictEqual(slackNamedColourWordOf("good"), "good")
+    assert.strictEqual(slackNamedColourWordOf(" Warning "), "warning")
+    assert.isUndefined(slackNamedColourWordOf("blue"))
+    assert.isUndefined(slackNamedColourWordOf("\ufeffdanger"))
+    assert.strictEqual(slackButtonStyleWordOf("primary"), "primary")
+    assert.strictEqual(slackButtonStyleWordOf(" Danger "), "danger")
+    assert.isUndefined(slackButtonStyleWordOf("default"))
+    assert.isUndefined(slackButtonStyleWordOf("primary\u200b"))
+    assert.strictEqual(slackRichTypeWordOf("header"), "header")
+    assert.strictEqual(slackRichTypeWordOf(" Section "), "section")
+    assert.strictEqual(slackRichTypeWordOf("RICH_TEXT"), "rich_text")
+    assert.isUndefined(slackRichTypeWordOf("video"))
+    assert.isUndefined(slackRichTypeWordOf("__proto__"))
+    assert.isUndefined(slackRichTypeWordOf(7))
+    const blocks = normalizeSlackBlocks([{ type: " Header ", text: { type: "plain_text", text: "Hi" } }, { type: "divider" }], (value) => value)
+    assert.strictEqual(blocks.length, 2)
+    assert.strictEqual(blockFallbackText([{ type: "RICH_TEXT", elements: [{ type: " User ", user_id: "U1" }] }]), "<@U1>")
+    assert.strictEqual(blockFallbackText([{ type: "video", text: { type: "plain_text", text: "Hi" } }]), "")
+  })
+})
