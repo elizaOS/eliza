@@ -544,7 +544,7 @@ function summarizeAgentEvent(
     const body = firstString(notification, ["body", "description"])
     const text = title && body && title !== body ? `${title} - ${body}` : (title ?? body)
     if (!text) return null
-    const priority = readString(notification?.priority)
+    const priority = readString(notification?.priority)?.toLowerCase()
     return activityResult({
       eventType: priority === "urgent" || priority === "high" ? "approval" : "message",
       plaintext: text,
