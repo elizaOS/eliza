@@ -336,6 +336,10 @@ export const MAX_ANDROID_ARTIFACT_BYTES = 512 * 1024 * 1024
 const MAX_ANDROID_ARCHIVE_ENTRIES = 100_000
 const MAX_ANDROID_EXTRACTED_ENTRY_BYTES = 256 * 1024 * 1024
 const MAX_ANDROID_EXTRACTED_TOTAL_BYTES = 512 * 1024 * 1024
+export function boundedAndroidArtifactValue(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
 export const BUILD_FLAGS_ENTRY = "assets/public/build-flags.json"
 export const QA_EVIDENCE_FORMAT = "cloud-voice-qualification-v1"
 
@@ -575,7 +579,7 @@ export effect function resolveJavaHome(environment: Environment = processEnviron
 
 export effect function snapshotAndroidArtifact(artifact: string, options: { readonly maxArtifactBytes?: number } = {}) {
   const files = try FileSystem.FileSystem
-  const maxBytes = options.maxArtifactBytes ?? MAX_ANDROID_ARTIFACT_BYTES
+  const maxBytes = boundedAndroidArtifactValue(options.maxArtifactBytes, MAX_ANDROID_ARTIFACT_BYTES)
   const unreadable = (cause: { readonly message: string }) => new ArtifactUnreadable({ artifact, message: `Could not snapshot Android artifact ${artifact}: ${cause.message}` })
   const before = try mapError(files.stat(artifact), unreadable)
   if (before.type !== "File") throw new ArtifactUnreadable({ artifact, message: `Could not snapshot Android artifact ${artifact}: it is not a regular file` })
@@ -595,7 +599,7 @@ export effect function assertAndroidArtifactSnapshotUnchanged(artifact: string, 
 
 effect function archiveOf(artifact: string, options: ArtifactReadOptions) {
   const bytes = options.artifactBytes ?? (try snapshotAndroidArtifact(artifact)).bytes
-  const directory = readArchiveDirectory(bytes, options.maxEntries ?? MAX_ANDROID_ARCHIVE_ENTRIES)
+  const directory = readArchiveDirectory(bytes, boundedAndroidArtifactValue(options.maxEntries, MAX_ANDROID_ARCHIVE_ENTRIES))
   if (directory.kind === "invalid") throw new ArchiveInvalid({ artifact, entry: directory.entry, message: `Could not inspect Android artifact archive ${artifact}: ${directory.message}` })
   return { bytes, entries: directory.entries }
 }
@@ -637,8 +641,8 @@ export effect function apkSigningContentSha256(artifact: string) {
 
 export effect function readAndroidArtifactEntryBuffers(artifact: string, entries: readonly string[], options: ArtifactReadOptions = {}) {
   const label = options.label ?? "artifact policy"
-  const maxEntryBytes = options.maxEntryBytes ?? MAX_ANDROID_EXTRACTED_ENTRY_BYTES
-  const maxTotalBytes = options.maxTotalBytes ?? MAX_ANDROID_EXTRACTED_TOTAL_BYTES
+  const maxEntryBytes = boundedAndroidArtifactValue(options.maxEntryBytes, MAX_ANDROID_EXTRACTED_ENTRY_BYTES)
+  const maxTotalBytes = boundedAndroidArtifactValue(options.maxTotalBytes, MAX_ANDROID_EXTRACTED_TOTAL_BYTES)
   const unsafe = entries.find((entry) => !safeArchiveEntry(entry))
   if (unsafe !== undefined) throw new ArchiveInvalid({ artifact, entry: unsafe, message: `Refusing unsafe archive path for ${label}: ${unsafe}` })
   const archive = try archiveOf(artifact, options)

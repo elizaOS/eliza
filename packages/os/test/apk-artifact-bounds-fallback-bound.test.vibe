@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedAndroidArtifactValue, MAX_ANDROID_ARTIFACT_BYTES } from "../src/image/apk.vibe"
+
+it("NaN artifact bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedAndroidArtifactValue(Number.NaN, MAX_ANDROID_ARTIFACT_BYTES), MAX_ANDROID_ARTIFACT_BYTES)
+  assert.strictEqual(boundedAndroidArtifactValue(Number.POSITIVE_INFINITY, 100_000), 100_000)
+  assert.strictEqual(boundedAndroidArtifactValue(undefined, 100_000), 100_000)
+  assert.strictEqual(boundedAndroidArtifactValue(1024, 100_000), 1024)
+})
