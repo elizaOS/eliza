@@ -214,9 +214,11 @@ export interface ShellOutputArtifactPage {
 }
 
 const DEFAULT_ARTIFACT_TTL_MS = 30 * 60 * 1000
+const MAX_ARTIFACT_TTL_MS = 24 * 60 * 60 * 1000
 
 function boundedArtifactTtlMs(ttlMs: number | undefined): number {
-  return Math.max(60_000, ttlMs !== undefined && Number.isFinite(ttlMs) ? ttlMs : DEFAULT_ARTIFACT_TTL_MS)
+  const requested = ttlMs !== undefined && Number.isFinite(ttlMs) ? ttlMs : DEFAULT_ARTIFACT_TTL_MS
+  return Math.min(MAX_ARTIFACT_TTL_MS, Math.max(60_000, requested))
 }
 const ARTIFACT_PAGE_DEFAULT_CHARS = 12_000
 const ARTIFACT_PAGE_MAX_CHARS = 20_000

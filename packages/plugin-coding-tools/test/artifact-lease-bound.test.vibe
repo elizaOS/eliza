@@ -58,6 +58,26 @@ describe("shell output artifacts and file references stay bound as issued (spec/
       }
       assert.deepStrictEqual(renewed, { ok: true, expiresAt: 1_700_000_060_000 + 30 * 60 * 1000 })
     })
+    const cappedRenewal = renewShellOutputArtifactLease({
+      runtime,
+      conversationId: "conv-1",
+      handle: artifact.handle,
+      ttlMs: 1e15,
+      now: 1_700_000_120_000,
+    })
+    const hugeArtifact = try promise(() => persistShellOutputArtifact({
+      runtime,
+      conversationId: "conv-1",
+      stdout: "huge\n",
+      stderr: "",
+      ttlMs: 1e15,
+      now: 1_700_000_000_000,
+    }))
+    try Effect.try(() => {
+      assert.deepStrictEqual(cappedRenewal, { ok: true, expiresAt: 1_700_000_120_000 + 24 * 60 * 60 * 1000 })
+      assert.strictEqual(hugeArtifact.expiresAt, 1_700_000_000_000 + 24 * 60 * 60 * 1000)
+    })
+    try promise(() => deleteShellOutputArtifact({ runtime, conversationId: "conv-1", handle: hugeArtifact.handle }))
     try promise(() => deleteShellOutputArtifact({ runtime, conversationId: "conv-1", handle: artifact.handle }))
   })
 })
