@@ -7,7 +7,7 @@ import {
   revalidateWorkflowResultNotice, selectWorkflowModelTier, workflowApprovalNoticeIdentity, workflowApprovalProposalId, workflowClient, workflowHttpError,
   workflowIntentKey, workflowIntentOwnerPrefix, workflowIntentStore, workflowNoticeOffers, workflowNoticeReads, workflowOccurrenceNotRun,
   workflowRecovery, workflowResultNoticeIdentity, workflowRunDeepLink, workflowSpecDigest,
-  type DigestResult, type PhoneStep, type PhoneWorkflowSpec, type WorkflowNoticeRoute, type WorkflowRequest,
+  type DigestResult, type PhoneStep, type PhoneWorkflowSpec, type WorkflowApproval, type WorkflowNoticeRoute, type WorkflowRequest, type WorkflowRun,
   WorkflowIntentConflict, WorkflowIntentUnreadable,
 } from "../src/index.vibe"
 
@@ -372,4 +372,60 @@ it.effect('Exercise workflow-client HTTP protocol, intent store custody, and ope
       helpers: ["missed", "Workflow needs clarification: add a step", true],
     }))
   }
+})
+
+it.effect('A reviewed workflow validation and approval decision use the request as called, however it is edited while the agent answers (spec/workflow/authoring.md, "A save receipt identifies the reviewed bytes and compiler"; spec/workflow/approvals.md, "One caller at a time holds the execution lock, and only the canonical decision is reported")', effect () => {
+  const spec: PhoneWorkflowSpec = {
+    version: 1, name: "Reviewed", description: "Check as-called", trigger: { kind: "manual" },
+    steps: [{ id: "read", kind: "Read", operation: "supplied_text", text: "Hello" }],
+  }
+  const originalSpec = structuredClone(spec)
+  const specDigest = try workflowSpecDigest(spec)
+  const run: WorkflowRun = {
+    id: "run-1", workflowId: "wf-1", status: "waiting-approval", startedAt: "2026-12-01T08:00:00.000Z",
+    finished: false, versionId: "v1", events: [],
+  }
+  const approval: WorkflowApproval = {
+    runId: "run-1", workflowId: "wf-1", workflowVersionId: "v1", nodeId: "step-1", iteration: 0,
+    requestDigest: "d".repeat(64), status: "pending", title: "Approve", summary: "Save",
+    operation: "Save a note", target: "Notes", account: "This phone", supported: true,
+  }
+  const request: WorkflowRequest = (path, body) => effect {
+    if (path === "/api/workflow/phone/catalog") {
+      return {
+        specVersion: 1, generationProtocol: 1, catalogRevision: "cat-1", compilerRevision: "comp-1", maximumSteps: 32, maximumSpecBytes: 65536,
+        triggers: [{ kind: "manual", available: true }],
+        palette: [{ kind: "Read", operations: [{ id: "supplied_text", label: "Text", available: true }] }],
+      }
+    }
+    if (path === "/api/workflow/phone/validate") {
+      Object.assign(spec, { name: "Edited while validating" })
+      return { spec: originalSpec, specDigest, compilerRevision: "comp-1", catalogRevision: "cat-1", active: false }
+    }
+    if (path === "/api/workflow/executions/run-1/approvals/step-1/0") {
+      Object.assign(approval, { nodeId: "edited-node", requestDigest: "e".repeat(64) })
+      return {
+        runId: "run-1", workflowId: "wf-1", workflowVersionId: "v1", finished: false, cancellationRequested: false,
+        approvals: [{
+          runId: "run-1", workflowId: "wf-1", workflowVersionId: "v1", nodeId: "step-1", iteration: 0,
+          requestDigest: "d".repeat(64), status: "approved", title: "Approve", summary: "Save",
+          operation: "Save a note", target: "Notes", account: "This phone", supported: true,
+        }],
+      }
+    }
+    throw workflowHttpError(404, { error: "not found" })
+  }
+  const client = workflowClient(request)
+  const catalog = try client.phoneCatalog()
+  const validated = try client.validatePhone(spec, catalog)
+  const decided = try client.decideApproval(run, approval, true)
+  try Effect.try(() => assert.deepStrictEqual({
+    validatedName: validated.spec.name,
+    decidedStatus: decided.approvals[0]?.status,
+    decidedNode: decided.approvals[0]?.nodeId,
+  }, {
+    validatedName: "Reviewed",
+    decidedStatus: "approved",
+    decidedNode: "step-1",
+  }))
 })
