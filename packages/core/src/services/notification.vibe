@@ -858,7 +858,7 @@ effect function clear(inbox: Inbox) {
 }
 
 export function boundedNotificationLimit(value: number): number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0
 }
 
 export class NotificationService extends Service {
