@@ -189,7 +189,10 @@ function isNeutralProxyClientAddress(raw: string): boolean {
 }
 
 function isValidPort(portText: string): boolean {
-  return normalizePortValue(portText) !== undefined
+  // Trust boundary: only the canonical spelling counts. A fullwidth,
+  // zero-width, padded or leading-zero port in a host authority or proxy
+  // element must not be trusted, however another parser might read it.
+  return normalizePortValue(portText, { canonical: true }) !== undefined
 }
 
 function normalizeProxyClientIp(raw: string): string | null {

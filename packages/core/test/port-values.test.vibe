@@ -66,6 +66,13 @@ it("port zero and canonical spelling stay opt-in", () => {
   assert.strictEqual(normalizePortValue("0", { allowZero: true, canonical: true }), 0)
   assert.strictEqual(normalizePortValue("8080", { canonical: true }), 8080)
   assert.strictEqual(normalizePortValue("65535", { canonical: true }), 65535)
+  for (const spelling of ["08080", " 8080 ", "\uff18\uff10\uff18\uff10", "80\u200b80", "\ufeff8080", "0", "00"]) {
+    assert.strictEqual(
+      normalizePortValue(spelling, { canonical: true }),
+      undefined,
+      JSON.stringify(spelling),
+    )
+  }
   for (const spelling of ["08080", " 8080 ", "\uff18\uff10\uff18\uff10", "80\u200b80", "00"]) {
     assert.strictEqual(
       normalizePortValue(spelling, { allowZero: true, canonical: true }),
