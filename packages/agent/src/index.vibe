@@ -28,6 +28,7 @@ export {
   latestSenderGuidance, latestSenderReply, latestSenderReplyFor,
 } from "./device-actions/operations.vibe"
 export { offeredViewNames, openViewAllowed, readViewProfileChange, supportedViews, viewProfileWire } from "./device-actions/capabilities.vibe"
+export { readDeviceView, readViewWord, viewWordOf, VIEW_WORDS, ViewWordSchema, type ViewWord } from "./device-actions/view-words.vibe"
 export { firstOfLocalDay } from "./device-actions/operation-schemas/device.schema.vibe"
 export { CalendarSource, day as localCalendarDay, MapsReadSelected } from "./device-actions/operation-schemas/personal.schema.vibe"
 export { opensConversation, smsComposeTarget, type SmsComposeOperation } from "./device-actions/operation-schemas/telephony.vibe"
