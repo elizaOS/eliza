@@ -31,6 +31,9 @@ it("send no embedding request to a blank-rendering url or model", () => {
   assert.strictEqual(embeddingRequestAllowed("https://api.example.com/v1/embeddings", "text-embedding-3-small"), true)
   assert.strictEqual(embeddingRequestAllowed("https://exa​mple.com/v1/embeddings", "text-embedding-3-small"), false)
   assert.strictEqual(embeddingRequestAllowed("https://api.example.com/v1/embeddings", "​text-embedding-3-small​"), false)
+  assert.strictEqual(embeddingRequestAllowed("https://exa\tmple.com/v1/embeddings", "text-embedding-3-small"), false)
+  assert.strictEqual(embeddingRequestAllowed("https://exa\nmple.com/v1/embeddings", "text-embedding-3-small"), false)
+  assert.strictEqual(embeddingRequestAllowed(" https://api.example.com/v1/embeddings ", "text-embedding-3-small"), false)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
