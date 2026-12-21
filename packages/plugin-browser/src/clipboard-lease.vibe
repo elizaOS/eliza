@@ -61,13 +61,10 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
 
   effect function observeNewerCopy(value: string): (ClipboardLeaseState | undefined)!! {
     const current = try machine.get()
-    const next = try step({ type: "copyNewer" })
-    if (next === undefined) return undefined
     const bound = ports.get(current.bound)
-    if (bound !== undefined && (try bound.isAvailable())) {
-      try bound.write(value)
-    }
-    return next
+    if (bound === undefined || !(try bound.isAvailable())) return undefined
+    if (!(try bound.write(value))) return undefined
+    return try step({ type: "copyNewer" })
   }
 
   effect function finish(): (ClipboardLeaseState | undefined)!! {
