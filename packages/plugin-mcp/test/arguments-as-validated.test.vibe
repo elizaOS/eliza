@@ -1,6 +1,6 @@
 // spec/mcp/index.md, "An invocation can be sent once only after its original schema accepts the arguments"
 import { assert, it } from "@effect/vitest"
-import { createMcpInvocationSession } from "../src/index.vibe"
+import { createMcpInvocationSession, McpRefused } from "../src/index.vibe"
 
 it.effect("invokes with the nested arguments as validated, however the candidate is edited after submission", () => effect {
   const candidate: { nested: { value: number }; tags: string[] } = {
@@ -31,5 +31,34 @@ it.effect("invokes with the nested arguments as validated, however the candidate
   const invoked = try session.authorizeAndInvoke()
   try Effect.try(() => {
     assert.deepStrictEqual(invoked, { nested: { value: 1 }, tags: ["a"] })
+  })
+})
+
+it.effect("refuses circular or non-plain MCP arguments instead of invoking them by reference", () => effect {
+  const circular: Record<string, unknown> = { value: 1 }
+  circular.self = circular
+  const circularSession = try createMcpInvocationSession(
+    "peer",
+    { type: "object" },
+    effect (args) => effect { return args },
+  )
+  const circularResult = (effect {
+    try circularSession.submitArguments(circular)
+    return { refused: false, reason: "" }
+  }) catch (error) => ({ refused: error instanceof McpRefused, reason: error instanceof McpRefused ? error.reason : "" })
+  const dateSession = try createMcpInvocationSession(
+    "peer",
+    { type: "object" },
+    effect (args) => effect { return args },
+  )
+  const dateResult = (effect {
+    try dateSession.submitArguments({ when: new Date(0) })
+    return { refused: false, reason: "" }
+  }) catch (error) => ({ refused: error instanceof McpRefused, reason: error instanceof McpRefused ? error.reason : "" })
+  try Effect.try(() => {
+    assert.strictEqual(circularResult.refused, true)
+    assert.strictEqual(circularResult.reason, "arguments are not JSON-shaped")
+    assert.strictEqual(dateResult.refused, true)
+    assert.strictEqual(dateResult.reason, "arguments are not JSON-shaped")
   })
 })

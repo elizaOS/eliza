@@ -6,14 +6,28 @@ import { Ajv } from "ajv"
 import { connectionAllowed, initial, machineOver, type McpInvocation, type McpServer, type Rejected } from "../gen/mcp.effect.vibe"
 import { McpConnectionPolicy, McpRefused, McpUnavailable } from "./policy.vibe"
 
-function snapshotArguments(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(snapshotArguments)
+// Arguments must be JSON-shaped: a circular candidate or a non-plain nested
+// value (class instance, Date, ...) cannot be snapshotted as validated, so
+// it is refused instead of recursing forever or being kept by reference.
+function snapshotArguments(value: unknown, seen: Set<object> = new Set()): unknown {
   if (typeof value !== "object" || value === null) return value
+  if (seen.has(value)) throw new Error("circular tool arguments")
+  if (Array.isArray(value)) {
+    seen.add(value)
+    const copy = value.map((entry) => snapshotArguments(entry, seen))
+    seen.delete(value)
+    return copy
+  }
   const prototype: unknown = Object.getPrototypeOf(value)
-  if (prototype !== Object.prototype && prototype !== null) return value
-  return Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => [key, snapshotArguments(entry)]),
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new Error("non-plain tool argument value")
+  }
+  seen.add(value)
+  const copy = Object.fromEntries(
+    Object.entries(value).map(([key, entry]) => [key, snapshotArguments(entry, seen)]),
   )
+  seen.delete(value)
+  return copy
 }
 
 export interface McpInvocationSession<A, E, R> {
@@ -37,7 +51,10 @@ export effect function createMcpInvocationSession<A, E, R>(
   return {
     state: () => invocation.get(),
     effect submitArguments(candidate: Readonly<Record<string, unknown>>) {
-      const snapshot = snapshotArguments(candidate) as Readonly<Record<string, unknown>>
+      const snapshot = try Effect.try({
+        try: () => snapshotArguments(candidate) as Readonly<Record<string, unknown>>,
+        catch: () => new McpRefused({ serverId, reason: "arguments are not JSON-shaped" }),
+      })
       const valid = try Effect.try({
         try: () => validate(snapshot),
         catch: () => new McpRefused({ serverId, reason: "argument validation failed" }),
