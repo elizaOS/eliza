@@ -1,0 +1,12 @@
+// spec/cloud/services/inference.md, "A dispatched call is charged its reported usage, what it delivered when the caller hung up, and its quote when nothing was reported"
+import { assert, it } from "@effect/vitest"
+import { completionSettlement } from "../src/services/chat-stream.vibe"
+
+it("settles no chat hold at a cost that is not a finite amount", () => {
+  assert.deepStrictEqual(completionSettlement(Number.NaN), { kind: "unknown" })
+  assert.deepStrictEqual(completionSettlement(Number.POSITIVE_INFINITY), { kind: "unknown" })
+  assert.deepStrictEqual(completionSettlement(-1), { kind: "unknown" })
+  assert.deepStrictEqual(completionSettlement(undefined), { kind: "unknown" })
+  assert.deepStrictEqual(completionSettlement(0), { kind: "known", actual: 0 })
+  assert.deepStrictEqual(completionSettlement(42), { kind: "known", actual: 42 })
+})
