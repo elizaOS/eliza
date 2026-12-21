@@ -404,6 +404,24 @@ function validateTranscriptSpans({
         `transcriptSpans[${index}].words[${wordIndex}]`,
         errors,
       )
+      if (
+        isNonEmptyString(word.speakerId)
+        && isNonEmptyString(row.speakerId)
+        && word.speakerId !== row.speakerId
+      ) {
+        errors.push(
+          `transcriptSpans[${index}].words[${wordIndex}].speakerId does not match the speaker of its span`,
+        )
+      }
+      if (
+        isNonEmptyString(word.sourceStreamId)
+        && isNonEmptyString(row.sourceStreamId)
+        && word.sourceStreamId !== row.sourceStreamId
+      ) {
+        errors.push(
+          `transcriptSpans[${index}].words[${wordIndex}].sourceStreamId does not match the source stream of its span`,
+        )
+      }
     })
   })
 }
@@ -649,12 +667,12 @@ export effect function assertValidMeetingArtifact(value: unknown): void!InvalidM
 }
 
 module edge {
-  import { asLegacy, runDetachedSync } from "./edge.vibe"
+  import { toError, runDetachedSync } from "./edge.vibe"
   import { assertValidMeetingArtifact, type MeetingArtifact } from "./meeting-artifacts.vibe"
 
   /** @throws {Error} */
   export function assertValidMeetingArtifactOrThrow(value: unknown): asserts value is MeetingArtifact {
-    runDetachedSync(asLegacy(Error, assertValidMeetingArtifact(value)))
+    runDetachedSync(toError(Error, assertValidMeetingArtifact(value)))
   }
 }
 import { assertValidMeetingArtifactOrThrow } from edge
