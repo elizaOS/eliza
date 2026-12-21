@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedRouteDurationSeconds } from "../src/client/route-distance.vibe"
+
+it("NaN route duration falls back to zero", () => {
+  assert.strictEqual(boundedRouteDurationSeconds(Number.NaN), 0)
+  assert.strictEqual(boundedRouteDurationSeconds(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedRouteDurationSeconds(undefined), 0)
+  assert.strictEqual(boundedRouteDurationSeconds(123), 123)
+})

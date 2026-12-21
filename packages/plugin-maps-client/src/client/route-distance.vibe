@@ -119,10 +119,14 @@ export function routeProgress(point: Coordinate, route: RouteGeometry): RoutePro
     offRouteMeters: along.distance,
     alongMeters: along.along,
     remainingMeters,
-    remainingSeconds: total > 0 ? (route.durationSeconds * remainingMeters) / total : 0,
+    remainingSeconds: total > 0 ? (boundedRouteDurationSeconds(route.durationSeconds) * remainingMeters) / total : 0,
     stepIndex,
     maneuverAlongMeters: starts,
     ...(nextStep === undefined ? {} : { next: { index: stepIndex + 1, step: nextStep, distanceMeters: Math.max(0, (starts[stepIndex + 1] ?? along.along) - along.along) } }),
     ...(thenStep === undefined ? {} : { then: { index: stepIndex + 2, step: thenStep } }),
   }
+}
+
+export function boundedRouteDurationSeconds(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
