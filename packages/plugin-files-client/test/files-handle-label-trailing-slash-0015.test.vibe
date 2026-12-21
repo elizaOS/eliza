@@ -1,0 +1,21 @@
+// spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { FileHandles, fileHandles } from "../src/screen/index.vibe"
+
+it.effect("names a file handle by the folder its path ends in", () => effect {
+  provide Layer.provide(fileHandles("label-trailing-slash-0015"), KeyValueStore.layerMemory) {
+    const handles = try FileHandles
+    const folder = try handles.of({ volume: "main", path: "Documents/" })
+    const root = try handles.of({ volume: "main", path: "/" })
+    const file = try handles.of({ volume: "main", path: "a/b.txt" })
+    const folderLabel = try handles.label(folder)
+    const rootLabel = try handles.label(root)
+    const fileLabel = try handles.label(file)
+    try Effect.try(() => {
+      assert.deepStrictEqual(folderLabel, Option.some("Documents"))
+      assert.deepStrictEqual(rootLabel, Option.none())
+      assert.deepStrictEqual(fileLabel, Option.some("b.txt"))
+    })
+  }
+})
