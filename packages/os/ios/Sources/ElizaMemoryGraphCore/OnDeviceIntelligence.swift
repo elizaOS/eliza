@@ -3311,15 +3311,18 @@ public enum OnDeviceIntelligence {
         return .note
     }
 
-    /// Single-word keywords match on word boundaries (allowing a plural), so
-    /// "barcode" is not a bar and "workshop" is not a shop. Multi-word or
-    /// symbolic keywords ("order #", "/night", "amazon.com") keep substring
-    /// matching.
+    /// Keywords match on letter boundaries (single words also allow a
+    /// plural), so "barcode" is not a bar, "workshop" is not a shop, and
+    /// symbolic/multi-word keywords do not match inside longer words
+    /// ("amazon.commercial" is not amazon.com, "recheck-in" is not check-in).
     private static func containsClassifyKeyword(_ text: String, _ keyword: String) -> Bool {
-        guard keyword.allSatisfy({ $0.isLetter }) else {
-            return text.contains(keyword)
+        let escaped = NSRegularExpression.escapedPattern(for: keyword)
+        let pattern: String
+        if keyword.allSatisfy({ $0.isLetter }) {
+            pattern = "\\b" + escaped + "(?:e?s)?\\b"
+        } else {
+            pattern = "(?<![A-Za-z])" + escaped + "(?![A-Za-z])"
         }
-        let pattern = "\\b" + NSRegularExpression.escapedPattern(for: keyword) + "(?:e?s)?\\b"
         return text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
