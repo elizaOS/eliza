@@ -1,0 +1,18 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { normalizeSlackFiles } from "../src/user/rich.vibe"
+
+it.effect("slack file views keep one entry per file id and no zero dimension", effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    normalizeSlackFiles([
+      { name: "a.txt", size: 0, original_w: 0, original_h: 0 },
+      { id: "file_0", name: "b.txt" },
+      { id: "F1", name: "c.txt", original_w: 640, original_h: 480 },
+      { id: "F1", name: "c-again.txt" },
+    ]),
+    [
+      { id: "file_0", name: "a.txt", size: 0 },
+      { id: "F1", name: "c.txt", width: 640, height: 480 },
+    ],
+  ))
+})
