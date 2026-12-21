@@ -283,7 +283,7 @@ export effect function parseAddressBookPage(value: unknown, read: ContactPageRea
       following.last.major === before.major + rows.length &&
       String(following.last.rowId) === last.id
   const ids = new Set([String(before.rowId), ...rows.map((row) => row.id)])
-  if (rows.length > read.limit || ids.size !== rows.length + 1 || !continues) {
+  if (rows.length > boundedContactPageLimit(read.limit) || ids.size !== rows.length + 1 || !continues) {
     throw new MalformedContactReply({ method: "list", issue: "The page does not follow its request" })
   }
   return {
@@ -586,4 +586,8 @@ export function createContactNames(plugin: AddressBookNativePlugin): ContactName
     resolve: (screen) => settled(resolveNames(screens, plugin, screen)),
     close: (surface) => settled(effect { try advance(screens, surface) }),
   }
+}
+
+export function boundedContactPageLimit(limit: number): number {
+  return Number.isFinite(limit) ? limit : 0
 }

@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedContactPageLimit } from "../src/bridges/contacts.vibe"
+
+it("NaN contact page limit falls back to zero", () => {
+  assert.strictEqual(boundedContactPageLimit(Number.NaN), 0)
+  assert.strictEqual(boundedContactPageLimit(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedContactPageLimit(50), 50)
+  assert.strictEqual(boundedContactPageLimit(0), 0)
+})
