@@ -222,6 +222,7 @@ export function updateList(document: RemindersSnapshot, now: number, id: string,
     icon: patch.icon ?? existing.icon,
     updatedAtMs: now,
   }
+  if (updated.name === existing.name && updated.color === existing.color && updated.icon === existing.icon) return unchanged(existing)
   return { next: saved(document, now, { lists: document.lists.map((entry) => entry.id === id ? updated : entry) }), value: updated }
 }
 
@@ -312,10 +313,22 @@ function patchedItem(document: RemindersSnapshot, existing: ReminderItem, patch:
   }
 }
 
+function sameItem(left: ReminderItem, right: ReminderItem): boolean {
+  return left.listId === right.listId && left.title === right.title && left.notes === right.notes
+    && left.dueDate === right.dueDate && left.dueMinute === right.dueMinute && left.alertMinutes === right.alertMinutes
+    && left.recurrence === right.recurrence && left.priority === right.priority && left.flagged === right.flagged
+    && left.completed === right.completed && left.completedAtMs === right.completedAtMs
+    && left.snoozedUntilMs === right.snoozedUntilMs && left.notifiedAtMs === right.notifiedAtMs
+    && left.agentTaskId === right.agentTaskId
+    && JSON.stringify(left.subtasks) === JSON.stringify(right.subtasks)
+    && JSON.stringify(left.history ?? []) === JSON.stringify(right.history ?? [])
+}
+
 export function updateItem(document: RemindersSnapshot, now: number, id: string, patch: ItemPatch): Changed<ReminderItem | undefined> {
   const existing = document.items.find((entry) => entry.id === id)
   if (existing === undefined) return unchanged(undefined)
   const updated = patchedItem(document, existing, patch, now)
+  if (sameItem(existing, updated)) return unchanged(existing)
   const deletedAgentTaskIds = existing.agentTaskId !== null && patch.agentTaskId !== undefined && patch.agentTaskId !== existing.agentTaskId
     ? tombstoned(document.deletedAgentTaskIds, existing.agentTaskId)
     : document.deletedAgentTaskIds ?? []
