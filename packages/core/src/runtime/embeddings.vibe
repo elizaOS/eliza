@@ -85,6 +85,21 @@ interface EmbeddingState {
   initialization: Deferred.Deferred<void, InitializationFailure> | undefined
 }
 
+function isValidEmbeddingVector(value: unknown): value is number[] {
+  if (!Array.isArray(value) || value.length === 0) return false
+  for (let index = 0; index < value.length; index++) {
+    if (!(index in value)) return false
+    const entry: unknown = value[index]
+    if (typeof entry !== "number" || !Number.isFinite(entry)) return false
+  }
+  return true
+}
+
+function describeInvalidEmbedding(value: unknown): string {
+  if (!Array.isArray(value)) return typeof value
+  return value.length === 0 ? "empty-array" : "non-finite-or-sparse-vector"
+}
+
 function isGenerationDisabled(state: EmbeddingState): boolean {
   return state.storeTransition || state.disabledReason !== null
 }
@@ -265,16 +280,23 @@ effect function validateProviderOutput(
         },
       )
     }
-    if (
-      sources.length !== targets.length
-      || sources.some(
-        (vector) =>
-          getEmbeddingVectorSpace(vector) !== expected
-          || (state.pinnedDimension !== undefined
-            && (!Array.isArray(vector)
-              || vector.length !== state.pinnedDimension)),
-      )
-    ) {
+    let mismatch = sources.length !== targets.length
+    for (let index = 0; !mismatch && index < sources.length; index++) {
+      if (!(index in sources) || !(index in targets)) {
+        mismatch = true
+        break
+      }
+      const vector = sources[index]
+      if (
+        getEmbeddingVectorSpace(vector) !== expected
+        || (state.pinnedDimension !== undefined
+          && (!Array.isArray(vector)
+            || vector.length !== state.pinnedDimension))
+      ) {
+        mismatch = true
+      }
+    }
+    if (mismatch) {
       throw new ElizaError(
         "Embedding provider returned a different or unidentified representation",
         {
@@ -388,7 +410,7 @@ effect function pinEmbeddingProvider(
   const { runtime } = state
   const spaceId = getEmbeddingVectorSpace(embedding)
   if (
-    spaceId !== undefined
+    (spaceId !== undefined || state.pinnedSpace !== undefined)
     && state.pinnedProvider !== undefined
     && state.pinnedSpace !== spaceId
   ) {
@@ -531,12 +553,12 @@ effect function initializeEmbeddingDimension(state: EmbeddingState): void!Initia
     }
     if (!probe) continue
     const { embedding } = probe
-    if (!Array.isArray(embedding) || embedding.length === 0) {
+    if (!isValidEmbeddingVector(embedding)) {
       allFailuresBenign = false
       attempts.push({
         provider: registration.provider,
         modelKey: registration.modelKey,
-        error: `Invalid embedding received (${Array.isArray(embedding) ? "empty array" : typeof embedding})`,
+        error: `Invalid embedding received (${describeInvalidEmbedding(embedding)})`,
       })
       runtime.logger.warn(
         {
@@ -582,17 +604,15 @@ effect function addEmbeddingToMemory(
     warnGenerationSkipped(state)
     return memory
   }
-  const embedding = try foreign(() => state.runtime.useModel(ModelType.TEXT_EMBEDDING, { text: memoryText }))
-  if (!Array.isArray(embedding) || embedding.length === 0) {
+  const embedding: unknown = try foreign(() => state.runtime.useModel(ModelType.TEXT_EMBEDDING, { text: memoryText }))
+  if (!isValidEmbeddingVector(embedding)) {
     throw new ElizaError(
       "TEXT_EMBEDDING provider returned no usable vector",
       {
         code: "EMBEDDING_MODEL_OUTPUT_INVALID",
         context: {
           memoryId: memory.id,
-          outputKind: Array.isArray(embedding)
-            ? "empty-array"
-            : typeof embedding,
+          outputKind: describeInvalidEmbedding(embedding),
         },
         severity: "fatal",
       },

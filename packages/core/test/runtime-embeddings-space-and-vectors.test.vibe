@@ -1,0 +1,160 @@
+// spec/core/embeddingSpace.md, "Story: Keep stored vectors in their verified representation"; spec/core/embeddingSpace.md, "A probe prepares dimensions and representation before pinning"
+import { assert, describe, it } from "@effect/vitest"
+import { identifyEmbeddingVectorOrThrow } from "../src/embedding-vector-space.vibe"
+import { ElizaError } from "../src/errors.vibe"
+import { RuntimeEmbeddings } from "../src/runtime/embeddings.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import { ModelType } from "../src/types/model.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+
+function createMockRuntime(opts: {
+  useModel: (modelType: string, params: unknown, provider?: string) => Promise<unknown>
+}) {
+  const cache = new Map<string, unknown>()
+  const ensuredDims: number[] = []
+  const ensuredSpaces: string[] = []
+  const runtime = {
+    agentId: "00000000-0000-4000-8000-000000000001" as UUID,
+    logger: {
+      debug: () => {},
+      info: () => {},
+      warn: () => {},
+      error: () => {},
+    },
+    getSetting: () => undefined,
+    getCache: async <T,>(key: string) => cache.get(key) as T | undefined,
+    setCache: async (key: string, value: unknown) => {
+      cache.set(key, value)
+      return true
+    },
+    reportError: () => {},
+    useModel: opts.useModel,
+    adapter: {
+      ensureEmbeddingDimension: async (dim: number) => {
+        ensuredDims.push(dim)
+      },
+      ensureEmbeddingSpace: async (space: string) => {
+        ensuredSpaces.push(space)
+        return []
+      },
+      clearEmbeddingsOutsideActiveDimension: async () => [],
+    },
+  } as unknown as IAgentRuntime
+  return { runtime, ensuredDims, ensuredSpaces }
+}
+
+describe("RuntimeEmbeddings space downgrade guard and finite vector validation", () => {
+  it("refuses downgrading from a pinned embedding space to an unidentified vector without restart", async () => {
+    let returnTagged = true
+    const { runtime } = createMockRuntime({
+      useModel: async () => {
+        const vec = [0.1, 0.2, 0.3]
+        if (returnTagged) {
+          identifyEmbeddingVectorOrThrow(vec, "space-a")
+        }
+        return vec
+      },
+    })
+    const embeddings = new RuntimeEmbeddings(runtime, {
+      resolveModelRegistrations: () => [
+        { provider: "prov-a", modelKey: ModelType.TEXT_EMBEDDING, handler: async () => [0.1, 0.2, 0.3], priority: 1 },
+      ],
+    })
+
+    await embeddings.ensureEmbeddingDimension()
+    returnTagged = false
+
+    let caught: unknown = null
+    try {
+      await embeddings.ensureEmbeddingDimension()
+    } catch (error) {
+      caught = error
+    }
+
+    assert.isTrue(caught instanceof ElizaError)
+    assert.strictEqual((caught as ElizaError).code, "EMBEDDING_SPACE_CHANGED")
+  })
+
+  it("rejects non-finite and sparse probe vectors and falls back to the next healthy provider", async () => {
+    const { runtime, ensuredDims } = createMockRuntime({
+      useModel: async (_type, _params, provider) => {
+        if (provider === "bad-nan") return [0.1, Number.NaN, 0.3]
+        if (provider === "bad-sparse") {
+          const sparse: number[] = []
+          sparse.length = 3
+          return sparse
+        }
+        return [0.25, 0.5, 0.75, 1.0]
+      },
+    })
+    const embeddings = new RuntimeEmbeddings(runtime, {
+      resolveModelRegistrations: () => [
+        { provider: "bad-nan", modelKey: ModelType.TEXT_EMBEDDING, handler: async () => [], priority: 3 },
+        { provider: "bad-sparse", modelKey: ModelType.TEXT_EMBEDDING, handler: async () => [], priority: 2 },
+        { provider: "good", modelKey: ModelType.TEXT_EMBEDDING, handler: async () => [], priority: 1 },
+      ],
+    })
+
+    await embeddings.ensureEmbeddingDimension()
+    assert.strictEqual(embeddings.getPinnedProvider(), "good")
+    assert.deepStrictEqual(ensuredDims, [4])
+  })
+
+  it("rejects non-finite vectors in addEmbeddingToMemory and sparse holes in batch validateProviderOutput", async () => {
+    const { runtime } = createMockRuntime({
+      useModel: async (_type, params) => {
+        if (params === null) {
+          const probe = [0.1, 0.2]
+          identifyEmbeddingVectorOrThrow(probe, "space-b")
+          return probe
+        }
+        return [0.1, Number.POSITIVE_INFINITY]
+      },
+    })
+    const embeddings = new RuntimeEmbeddings(runtime, {
+      resolveModelRegistrations: () => [
+        { provider: "prov-b", modelKey: ModelType.TEXT_EMBEDDING, handler: async () => [], priority: 1 },
+      ],
+    })
+
+    await embeddings.ensureEmbeddingDimension()
+
+    const memory = {
+      id: "00000000-0000-4000-8000-000000000099" as UUID,
+      content: { text: "hello world" },
+    } as Memory
+
+    let memoryErr: unknown = null
+    try {
+      await embeddings.addEmbeddingToMemory(memory)
+    } catch (error) {
+      memoryErr = error
+    }
+    assert.isTrue(memoryErr instanceof ElizaError)
+    assert.strictEqual((memoryErr as ElizaError).code, "EMBEDDING_MODEL_OUTPUT_INVALID")
+    assert.strictEqual(memory.embedding, undefined)
+
+    const validVec = [0.1, 0.2]
+    identifyEmbeddingVectorOrThrow(validVec, "space-b")
+    const sparseBatch: unknown[] = []
+    sparseBatch.length = 2
+    sparseBatch[1] = validVec
+    const targets: unknown[] = [[0.1, 0.2], [0.1, 0.2]]
+
+    let batchErr: unknown = null
+    try {
+      await embeddings.validateProviderOutput(
+        ModelType.TEXT_EMBEDDING_BATCH,
+        { texts: ["a", "b"] },
+        sparseBatch,
+        targets,
+        "prov-b",
+      )
+    } catch (error) {
+      batchErr = error
+    }
+    assert.isTrue(batchErr instanceof ElizaError)
+    assert.strictEqual((batchErr as ElizaError).code, "EMBEDDING_SPACE_MISMATCH")
+  })
+})
