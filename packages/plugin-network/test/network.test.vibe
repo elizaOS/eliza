@@ -357,4 +357,46 @@ describe(`Network actions (spec/network/index.md, "Story: Ask the Network from m
       },
     )
   }), 20_000)
+
+  it.live(`Hear free, not free, on holiday and on vacation as the availability they state (spec/network/index.md, "Availability uses the member's own evidence and calendar window")`, () => scoped(effect {
+    const { server, service, runtime, entityId, roomId } = try openLoopbackHarness(
+      "network-local-free-cue-secret-32-bytes",
+      "test-network-free-cue",
+      (_path, body) => ({ body: { eventId: `evt-${String(body.messageId)}`, previous: "open", current: body.state, committedAt: "2026-01-01T00:00:00.000Z", replayed: false, unchanged: false } }),
+    )
+    const runSetState = (messageId: string, text: string, state: string) => effect {
+      const plugin = createNetworkEdgePlugin({ service, authority: {
+        turn: { memberId: "local-member", app: "NtwrkApp", routeGeneration: 1, messageId, activeItemIds: [], messageUnits: [] },
+        channel: "blooio", text, timeZone: "UTC", singlePlayer: false,
+      } })
+      const action = plugin.actions?.find(({ name }) => name === "SET_STATE")
+      if (action === undefined) return try Effect.die("The Network availability action is missing")
+      return try promise(() => action.handler(runtime, { entityId, roomId, content: { text } }, undefined, { state }))
+    }
+
+    const free = try runSetState("cue-free", "I'm free", "open")
+    const notFree = try runSetState("cue-not-free", "I'm not free", "busy")
+    const holiday = try runSetState("cue-holiday", "I'm on holiday", "traveling")
+    const vacation = try runSetState("cue-vacation", "I'm on vacation", "traveling")
+    try equal(
+      {
+        results: [free, notFree, holiday, vacation].map((result) => [result.success, result.text]),
+        sent: server.requests.map((req) => [req.path, req.body.state]),
+      },
+      {
+        results: [
+          [true, "Your availability is now open."],
+          [true, "Your availability is now busy."],
+          [true, "Your availability is now traveling."],
+          [true, "Your availability is now traveling."],
+        ],
+        sent: [
+          ["/internal/set-state", "open"],
+          ["/internal/set-state", "busy"],
+          ["/internal/set-state", "traveling"],
+          ["/internal/set-state", "traveling"],
+        ],
+      },
+    )
+  }), 20_000)
 })
