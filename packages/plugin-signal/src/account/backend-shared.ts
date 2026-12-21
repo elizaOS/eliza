@@ -9,6 +9,7 @@ import type {
   SignalPrivacySettings,
 } from "@elizaos/plugin-signal-client"
 import type { SignalTrouble } from "./api.vibe"
+import { readSignalErrorCodeWord, readSignalPhoneSharingWord } from "./signal-words.ts"
 import { SignalWireError } from "./wire.ts"
 
 export const DEFAULT_TIMEOUT_MS = 15_000
@@ -126,7 +127,7 @@ export function troubleFromCause(cause: unknown): SignalTrouble {
       ? (cause as { retryAfter: number }).retryAfter
       : 0
     return {
-      code: cause.code,
+      code: readSignalErrorCodeWord(cause.code, "UNREACHABLE"),
       seconds,
       status: cause.status,
       ...(cause.message.trim() !== "" ? { message: cause.message.trim() } : {}),
@@ -136,7 +137,7 @@ export function troubleFromCause(cause: unknown): SignalTrouble {
     const status = "status" in cause && typeof cause.status === "number" ? cause.status : undefined
     const message = "message" in cause && typeof cause.message === "string" && cause.message.trim() !== "" ? cause.message.trim() : undefined
     return {
-      code: cause.code.toUpperCase(),
+      code: readSignalErrorCodeWord(cause.code, "UNREACHABLE"),
       seconds: 0,
       ...(status === undefined ? {} : { status }),
       ...(message === undefined ? {} : { message }),
@@ -252,7 +253,7 @@ export function mergePrivacySettings(raw: Record<string, unknown>, base: SignalP
     linkPreviews: readBool(raw, "linkPreviews") ?? base.linkPreviews,
     sealedSender: readBool(raw, "sealedSender") ?? base.sealedSender,
     defaultDisappearingSeconds: asDisappearingTimer(readNum(raw, "defaultDisappearingSeconds") ?? base.defaultDisappearingSeconds),
-    phoneNumberSharing: share === "everybody" || share === "contacts" || share === "nobody" ? share : base.phoneNumberSharing,
+    phoneNumberSharing: readSignalPhoneSharingWord(share, base.phoneNumberSharing),
   }
 }
 
