@@ -241,6 +241,8 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly scopes: readonly GoogleScope[]; readonly redirectUri: string; readonly state?: string },
   ): Promise<BeginOAuthResult> {
+    const redirectUri = options.redirectUri
+    const scopes = [...options.scopes]
     const entry = this.entryFor(ownerId, accountId)
     const state = options.state !== undefined && options.state.trim() !== "" ? options.state.trim() : generateOAuthStateToken()
     const connection = await this.stepEntry(entry, { type: "beginConnect", ownerId, accountId, stateToken: state })
@@ -248,11 +250,11 @@ export class GoogleWorkspaceService extends Service {
     entry.sealedRefresh = undefined
     const authorize = new URL(this.endpoints.oauthAuthorizeUrl)
     authorize.searchParams.set("client_id", this.clientId())
-    authorize.searchParams.set("redirect_uri", options.redirectUri)
+    authorize.searchParams.set("redirect_uri", redirectUri)
     authorize.searchParams.set("response_type", "code")
     authorize.searchParams.set("access_type", "offline")
     authorize.searchParams.set("prompt", "consent")
-    authorize.searchParams.set("scope", formatGoogleScopes(options.scopes))
+    authorize.searchParams.set("scope", formatGoogleScopes(scopes))
     authorize.searchParams.set("state", state)
     return { authorizeUrl: authorize.toString(), state, connection }
   }
@@ -262,8 +264,12 @@ export class GoogleWorkspaceService extends Service {
     accountId: string,
     options: { readonly state: string; readonly code: string; readonly redirectUri: string; readonly fallbackScopes?: readonly GoogleScope[] },
   ): Promise<WorkspaceConnection> {
+    const state = options.state
+    const code = options.code
+    const redirectUri = options.redirectUri
+    const fallbackScopes = options.fallbackScopes === undefined ? undefined : [...options.fallbackScopes]
     const entry = this.entryFor(ownerId, accountId)
-    if (entry.connection.phase !== "PendingOAuth" || entry.connection.pendingState !== options.state) {
+    if (entry.connection.phase !== "PendingOAuth" || entry.connection.pendingState !== state) {
       throw new WorkspaceConnectionRejected({ reason: "OAuth callback state does not match pending connection." })
     }
     const secret = this.clientSecret()
@@ -274,9 +280,9 @@ export class GoogleWorkspaceService extends Service {
       this.endpoints.oauthTokenUrl,
       {
         grant_type: "authorization_code",
-        code: options.code,
+        code,
         client_id: this.clientId(),
-        redirect_uri: options.redirectUri,
+        redirect_uri: redirectUri,
       },
       secret,
     )
@@ -294,14 +300,14 @@ export class GoogleWorkspaceService extends Service {
         throw new WorkspaceOAuthFailed({ stage: "exchange", detail: "OAuth token response failed schema validation." })
       }
     }, FetchHttpClient.layer))
-    const parsedScopes = exchanged.scope !== undefined ? parseGoogleScopes(exchanged.scope) : [...(options.fallbackScopes ?? [])]
+    const parsedScopes = exchanged.scope !== undefined ? parseGoogleScopes(exchanged.scope) : [...(fallbackScopes ?? [])]
     const nowSec = Math.floor(Date.now() / 1000)
     const expiresAt = nowSec + Math.max(1, Math.floor(exchanged.expires_in))
     const next = await this.stepEntry(entry, {
       type: "completeConnect",
       ownerId,
       accountId,
-      stateToken: options.state,
+      stateToken: state,
       grantedScopes: parsedScopes,
       expiresAt,
     })
