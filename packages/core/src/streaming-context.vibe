@@ -12,6 +12,7 @@ import type {
   StreamingToolResultPayload,
 } from "./types/streaming.vibe"
 import { AsyncContextManager } from "./utils/async-context-manager.vibe"
+import { isPlainObject } from "./utils/type-guards.vibe"
 
 export interface TurnActionConstraint {
   messageId: string
@@ -60,7 +61,8 @@ const modelAttemptLeases = getAmbientSingleton(
   () => new WeakSet<ModelAttemptLease>(),
 )
 
-const positive = (n: number) => Number.isSafeInteger(n) && n > 0
+const positive = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n > 0
+const nonBlankString = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0
 
 const allowanceEnded = () => new ElizaError("Model allowance ended", { code: "MODEL_ATTEMPT_POLICY_CLOSED" })
 
@@ -72,21 +74,33 @@ effect function createModelAttemptAllowance(options: {
   expiresAt: number
   tariffs: readonly ModelAttemptTariff[]
 }): ModelAttemptAllowance!ElizaError {
+  const seenTariffs = new Set<string>()
+  const validTariffs = Array.isArray(options?.tariffs)
+    && options.tariffs.length > 0
+    && options.tariffs.every((t) => {
+      if (
+        !isPlainObject(t)
+        || !nonBlankString(t.provider)
+        || !nonBlankString(t.model)
+        || !nonBlankString(t.route)
+        || !positive(t.inputNanoUsdPerToken)
+        || !positive(t.outputNanoUsdPerToken)
+        || !positive(t.inputTokenUpperBound)
+      ) {
+        return false
+      }
+      const key = JSON.stringify([t.provider, t.model, t.route])
+      if (seenTariffs.has(key)) return false
+      seenTariffs.add(key)
+      return true
+    })
   if (
-    !positive(options.budgetMicroUsd)
+    !options
+    || !positive(options.budgetMicroUsd)
     || !positive(options.maxAttempts)
     || !positive(options.maxOutputTokens)
     || !positive(options.expiresAt)
-    || !options.tariffs.length
-    || options.tariffs.some(
-      (t) =>
-        !t.provider
-        || !t.model
-        || !t.route
-        || !positive(t.inputNanoUsdPerToken)
-        || !positive(t.outputNanoUsdPerToken)
-        || !positive(t.inputTokenUpperBound),
-    )
+    || !validTariffs
   ) {
     throw new ElizaError("Invalid host model allowance", {
       code: "MODEL_ATTEMPT_POLICY_INVALID",
@@ -105,7 +119,7 @@ effect function createModelAttemptAllowance(options: {
   if (options.signal.aborted) closed = true
 
   const openTurn = effect (messageId: string, signal: AbortSignal, assertCurrent?: () => void) => {
-    if (!messageId || closed || Date.now() >= expiresAt || signal.aborted) throw allowanceEnded()
+    if (!nonBlankString(messageId) || closed || Date.now() >= expiresAt || signal.aborted) throw allowanceEnded()
     let ended = false
     const closeTurn = () => {
       ended = true
@@ -126,6 +140,7 @@ effect function createModelAttemptAllowance(options: {
       )
       if (
         !tariff
+        || typeof serialized !== "string"
         || !outputTokens
         || !positive(outputTokens)
         || outputTokens > maxOutputTokens
@@ -333,12 +348,17 @@ effect function setTurnActionConstraint(
   const context = getStreamingContext()
   if (
     !context
-    || !constraint.messageId
-    || !constraint.roomId
-    || !constraint.actorId
-    || !constraint.action
+    || !isPlainObject(constraint)
+    || !nonBlankString(constraint.messageId)
+    || !nonBlankString(constraint.roomId)
+    || !nonBlankString(constraint.actorId)
+    || !nonBlankString(constraint.action)
+    || (constraint.disposition !== "allow" && constraint.disposition !== "deny")
+    || !nonBlankString(constraint.reason)
+    || !Array.isArray(constraint.operations)
     || constraint.operations.length === 0
-    || constraint.operations.some((operation) => !operation.trim())
+    || constraint.operations.some((operation) => !nonBlankString(operation))
+    || (context.messageId !== undefined && constraint.messageId !== context.messageId)
   ) {
     throw new ElizaError(
       "Turn action constraint requires an active context and complete identity",
@@ -347,13 +367,25 @@ effect function setTurnActionConstraint(
   }
   try foreignSync(() => context.abortSignal?.throwIfAborted())
   context.actionConstraints ??= new Map()
+  const key = JSON.stringify([
+    constraint.messageId,
+    constraint.roomId,
+    constraint.actorId,
+    constraint.action,
+  ])
+  const existing = context.actionConstraints.get(key)
+  if (
+    existing?.disposition === "deny"
+    && constraint.disposition === "allow"
+    && constraint.operations.some((op) => existing.operations.includes(op))
+  ) {
+    throw new ElizaError(
+      "Turn action constraint cannot downgrade an existing deny disposition to allow",
+      { code: "TURN_ACTION_CONSTRAINT_INVALID" },
+    )
+  }
   context.actionConstraints.set(
-    JSON.stringify([
-      constraint.messageId,
-      constraint.roomId,
-      constraint.actorId,
-      constraint.action,
-    ]),
+    key,
     Object.freeze({
       ...constraint,
       operations: Object.freeze([...constraint.operations]),

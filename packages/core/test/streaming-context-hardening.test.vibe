@@ -1,0 +1,198 @@
+import { assert, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  createModelAttemptAllowanceOrThrow,
+  getTurnActionConstraint,
+  runWithStreamingContext,
+  setTurnActionConstraintOrThrow,
+} from "../src/streaming-context.vibe"
+
+it.effect("createModelAttemptAllowance rejects duplicate (provider, model, route) tariffs and whitespace-only tariff identities", () => effect {
+  const controller = new AbortController()
+  const duplicateExit = try Effect.exit(
+    Effect.try(() =>
+      createModelAttemptAllowanceOrThrow({
+        signal: controller.signal,
+        budgetMicroUsd: 100_000,
+        maxAttempts: 5,
+        maxOutputTokens: 512,
+        expiresAt: Date.now() + 60_000,
+        tariffs: [
+          {
+            provider: "openai",
+            model: "gpt-test",
+            route: "responses",
+            inputNanoUsdPerToken: 1,
+            outputNanoUsdPerToken: 1,
+            inputTokenUpperBound: 10_000,
+          },
+          {
+            provider: "openai",
+            model: "gpt-test",
+            route: "responses",
+            inputNanoUsdPerToken: 999,
+            outputNanoUsdPerToken: 999,
+            inputTokenUpperBound: 10_000,
+          },
+        ],
+      })
+    ),
+  )
+  assert.isTrue(Exit.isFailure(duplicateExit))
+
+  const blankExit = try Effect.exit(
+    Effect.try(() =>
+      createModelAttemptAllowanceOrThrow({
+        signal: controller.signal,
+        budgetMicroUsd: 100_000,
+        maxAttempts: 5,
+        maxOutputTokens: 512,
+        expiresAt: Date.now() + 60_000,
+        tariffs: [
+          {
+            provider: "   ",
+            model: "gpt-test",
+            route: "responses",
+            inputNanoUsdPerToken: 1,
+            outputNanoUsdPerToken: 1,
+            inputTokenUpperBound: 10_000,
+          },
+        ],
+      })
+    ),
+  )
+  assert.isTrue(Exit.isFailure(blankExit))
+})
+
+it.effect("openTurn rejects blank messageId and reserve rejects non-string serialized payloads with MODEL_ATTEMPT_POLICY_ROUTE", () => effect {
+  const owner = new AbortController()
+  const turn = new AbortController()
+  const allowance = createModelAttemptAllowanceOrThrow({
+    signal: owner.signal,
+    budgetMicroUsd: 100_000,
+    maxAttempts: 3,
+    maxOutputTokens: 256,
+    expiresAt: Date.now() + 60_000,
+    tariffs: [
+      {
+        provider: "openai",
+        model: "gpt-test",
+        route: "responses",
+        inputNanoUsdPerToken: 1,
+        outputNanoUsdPerToken: 1,
+        inputTokenUpperBound: 10_000,
+      },
+    ],
+  })
+
+  const blankTurnExit = try Effect.exit(
+    Effect.try(() => allowance.openTurn("   ", turn.signal)),
+  )
+  assert.isTrue(Exit.isFailure(blankTurnExit))
+
+  const lease = allowance.openTurn("turn-1", turn.signal)
+  const reserveExit = try Effect.exit(
+    Effect.try({
+      try: () => lease.reserve("openai", "gpt-test", "responses", 12345 as unknown as string, 16),
+      catch: (error) => error,
+    }),
+  )
+  assert.isTrue(Exit.isFailure(reserveExit))
+  if (Exit.isFailure(reserveExit)) {
+    const err = Cause.squash(reserveExit.cause)
+    assert.isTrue(err instanceof ElizaError)
+    assert.strictEqual((err as ElizaError).code, "MODEL_ATTEMPT_POLICY_ROUTE")
+  }
+})
+
+it.effect("setTurnActionConstraint rejects invalid disposition, blank reason/identity, and cross-turn messageId mismatches", () => effect {
+  try runWithStreamingContext({ messageId: "msg-current" }, () => {
+    let invalidDispositionFailed = false
+    try {
+      setTurnActionConstraintOrThrow({
+        messageId: "msg-current",
+        roomId: "room-1",
+        actorId: "actor-1",
+        action: "SEND_EMAIL",
+        operations: ["send"],
+        disposition: "bypass" as unknown as "deny",
+        reason: "invalid",
+      })
+    } catch {
+      invalidDispositionFailed = true
+    }
+    assert.isTrue(invalidDispositionFailed)
+
+    let crossTurnFailed = false
+    try {
+      setTurnActionConstraintOrThrow({
+        messageId: "msg-other-turn",
+        roomId: "room-1",
+        actorId: "actor-1",
+        action: "SEND_EMAIL",
+        operations: ["send"],
+        disposition: "allow",
+        reason: "wrong turn",
+      })
+    } catch {
+      crossTurnFailed = true
+    }
+    assert.isTrue(crossTurnFailed)
+
+    let blankReasonFailed = false
+    try {
+      setTurnActionConstraintOrThrow({
+        messageId: "msg-current",
+        roomId: "room-1",
+        actorId: "actor-1",
+        action: "SEND_EMAIL",
+        operations: ["send"],
+        disposition: "allow",
+        reason: "   ",
+      })
+    } catch {
+      blankReasonFailed = true
+    }
+    assert.isTrue(blankReasonFailed)
+  })
+})
+
+it.effect("setTurnActionConstraint refuses downgrading an existing deny constraint to allow for an overlapping operation", () => effect {
+  try runWithStreamingContext({ messageId: "msg-deny-1" }, () => {
+    setTurnActionConstraintOrThrow({
+      messageId: "msg-deny-1",
+      roomId: "room-1",
+      actorId: "actor-1",
+      action: "DELETE_FILE",
+      operations: ["delete"],
+      disposition: "deny",
+      reason: "policy denied",
+    })
+
+    let downgradeFailed = false
+    try {
+      setTurnActionConstraintOrThrow({
+        messageId: "msg-deny-1",
+        roomId: "room-1",
+        actorId: "actor-1",
+        action: "DELETE_FILE",
+        operations: ["delete"],
+        disposition: "allow",
+        reason: "attempting override",
+      })
+    } catch {
+      downgradeFailed = true
+    }
+    assert.isTrue(downgradeFailed)
+    const active = getTurnActionConstraint(
+      {
+        messageId: "msg-deny-1",
+        roomId: "room-1",
+        actorId: "actor-1",
+        action: "DELETE_FILE",
+      },
+      "delete",
+    )
+    assert.strictEqual(active?.disposition, "deny")
+  })
+})
