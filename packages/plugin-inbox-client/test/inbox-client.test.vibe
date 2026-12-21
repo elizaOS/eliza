@@ -31,6 +31,7 @@ import {
   fitsDraft,
   linkTextMismatch,
   linkifyMailText,
+  mailboxFeed,
   mailReadAhead,
   mailReadStateGuard,
   mibOf,
