@@ -6,4 +6,8 @@ it("NaN egress timeout falls back to the client default", () => {
   assert.strictEqual(boundedXTimeoutMs(Number.POSITIVE_INFINITY), 20_000)
   assert.strictEqual(boundedXTimeoutMs(15_000), 15_000)
   assert.strictEqual(boundedXTimeoutMs(0), 0)
+  assert.strictEqual(boundedXTimeoutMs(-1), 20_000)
+  assert.strictEqual(boundedXTimeoutMs(1.5), 20_000)
+  assert.strictEqual(boundedXTimeoutMs(4294967296), 20_000)
+  assert.strictEqual(boundedXTimeoutMs(1e18), 20_000)
 })

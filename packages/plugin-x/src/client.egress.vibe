@@ -91,7 +91,7 @@ module node {
   }
 
   export function boundedXTimeoutMs(timeoutMs: number): number {
-    return Number.isFinite(timeoutMs) ? timeoutMs : 20_000
+    return Number.isInteger(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 4294967295 ? timeoutMs : 20_000
   }
 
   /** @throws {never} */
