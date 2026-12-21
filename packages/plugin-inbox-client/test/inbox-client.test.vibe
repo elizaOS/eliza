@@ -32,6 +32,7 @@ import {
   linkTextMismatch,
   linkifyMailText,
   mailReadAhead,
+  managedGmailClient,
   mailReadStateGuard,
   mibOf,
   nothing,
@@ -362,4 +363,19 @@ it.effect("Exercise InboxAccess, InboxAdding, InboxMarking, InboxShelf, InboxSug
     try suggestion.send({ type: "dismiss" }, InboxSenders.owner)
     assert.equal((try suggestion.get()).text, 0)
   }
+})
+
+it.effect(`Judge the thread page by the cursor as called, however it is edited while the transport answers (spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts")`, effect () => {
+  const cursor = { offset: 25, historyId: "100" }
+  const client = managedGmailClient({
+    request: effect (path: string) => {
+      Object.assign(cursor, { offset: 0, historyId: "999" })
+      return { version: 1, threadId: "thread-1", historyId: "100", total: 26, offset: 25, nextOffset: null, messages: [] }
+    },
+    reviewAttachment: effect (file) => ({ name: file.name, mimeType: file.mimeType, size: 0, sha256: "0".repeat(64) }),
+  })
+  const page = try client.gmailThread("grant-1", "thread-1", cursor)
+  assert.equal(page.offset, 25)
+  assert.equal(page.historyId, "100")
+  assert.equal(page.total, 26)
 })
