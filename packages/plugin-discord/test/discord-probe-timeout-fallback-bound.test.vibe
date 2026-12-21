@@ -6,4 +6,7 @@ it("NaN credential probe timeout falls back to fifteen seconds", () => {
   assert.strictEqual(boundedProbeTimeoutMs(Number.POSITIVE_INFINITY), 15_000)
   assert.strictEqual(boundedProbeTimeoutMs(5_000), 5_000)
   assert.strictEqual(boundedProbeTimeoutMs(1), 100)
+  assert.strictEqual(boundedProbeTimeoutMs(2 ** 31), 2_147_483_647)
+  assert.strictEqual(boundedProbeTimeoutMs(1e18), 2_147_483_647)
+  assert.strictEqual(boundedProbeTimeoutMs(1_500.9), 1_500)
 })

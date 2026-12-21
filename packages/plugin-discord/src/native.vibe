@@ -97,7 +97,7 @@ module node {
   }
 
   export function boundedProbeTimeoutMs(timeoutMs: number): number {
-    return Number.isFinite(timeoutMs) ? Math.max(100, timeoutMs) : 15_000
+    return Number.isFinite(timeoutMs) ? Math.min(2_147_483_647, Math.max(100, Math.floor(timeoutMs))) : 15_000
   }
 
   export async function boundedJsonProbe(opts: BoundedJsonProbeOptions): Promise<BoundedJsonProbeResult> {
