@@ -1,0 +1,19 @@
+// spec/inbox/grants.md, "Read is asked for first, changes are one consent, and a reconnect keeps what the account holds"
+import { assert, it } from "@effect/vitest"
+import { gmailGrantTier, gmailReadable } from "../src/mailbox/grants.vibe"
+
+it("Gmail capabilities count however their names are spelled", () => {
+  const account = (grantedCapabilities: readonly string[]) => ({
+    configured: true,
+    connected: true,
+    reason: "",
+    connectionId: "grant-a",
+    grantedCapabilities,
+    label: "ana@example.com",
+  })
+  const spelled = account([" Google.Gmail.Triage ", "\tGOOGLE.GMAIL.SEND", "google.gmail.drafts ", " GOOGLE.GMAIL.MANAGE\n"])
+  assert.isTrue(gmailReadable(spelled))
+  assert.strictEqual(gmailGrantTier(spelled), "modify")
+  assert.strictEqual(gmailGrantTier(account(["google.gmail.triage", "google.gmail.send", "google.gmail.drafts", "google.gmail.mailbox"])), "modify")
+  assert.strictEqual(gmailGrantTier(account(["google.gmail.unknown"])), "none")
+})
