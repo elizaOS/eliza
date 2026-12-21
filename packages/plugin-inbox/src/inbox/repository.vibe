@@ -83,6 +83,10 @@ export function clearInboxRepository(agentId: string): void {
   agentStores.delete(agentId)
 }
 
+export function boundedInboxDigestLimit(value: number, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
+}
+
 export class InboxRepository {
   private readonly store: StoredAgentState
 
@@ -345,12 +349,12 @@ export class InboxRepository {
     const filtered = [...this.store.entries.values()].filter((entry) =>
       entry.classification !== "ignore" && entry.createdAt >= sinceIso,
     )
-    return sortEntries(filtered).slice(0, limit)
+    return sortEntries(filtered).slice(0, boundedInboxDigestLimit(limit, 50))
   }
 
   getRecentAutoReplies(limit = 10): TriageEntry[] {
     const filtered = [...this.store.entries.values()].filter((entry) => entry.autoReplied)
-    return sortEntries(filtered).slice(0, limit)
+    return sortEntries(filtered).slice(0, boundedInboxDigestLimit(limit, 10))
   }
 
   countAutoRepliesSince(sinceIso: string): number {
