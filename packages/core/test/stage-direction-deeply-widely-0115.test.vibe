@@ -1,0 +1,10 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { looksLikeStageDirection } from "../src/utils/stage-directions.vibe"
+
+it("reads a sigh or smile with its ordinary adverb as a stage direction", () => {
+  assert.strictEqual(looksLikeStageDirection("sighs deeply"), true)
+  assert.strictEqual(looksLikeStageDirection("smiles widely"), true)
+  assert.strictEqual(looksLikeStageDirection("grins broadly"), true)
+  assert.strictEqual(looksLikeStageDirection("sighs tomorrow"), false)
+})
