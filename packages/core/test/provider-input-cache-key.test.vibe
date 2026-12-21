@@ -37,6 +37,41 @@ it('A provider result is not reused when only the message attachments change (sp
       [first.text, unchanged.text, changed.text, calls],
       ["attachments:1", "attachments:1", "attachments:0", 2],
     )
+
+    // Non-finite metadata numbers and the remaining Memory fields are
+    // provider-visible too: each change below must recompute, not reuse.
+    let detailCalls = 0
+    runtime.registerProvider({
+      name: "INPUT_DETAIL",
+      description: "Reports metadata score, embedding, similarity and unique",
+      get: async (_runtime, message) => {
+        detailCalls += 1
+        const score = (message.metadata as { score?: unknown } | undefined)?.score
+        return { text: `score:${String(score)} emb:${message.embedding?.join(",") ?? "-"} sim:${String(message.similarity)} unique:${String(message.unique)}` }
+      },
+    })
+    const detailBase: Memory = { ...base, metadata: { type: "custom", score: null }, embedding: [0.1, 0.2], similarity: 0.5, unique: false }
+    const variants: Memory[] = [
+      detailBase,
+      detailBase,
+      { ...detailBase, metadata: { type: "custom", score: Number.NaN } },
+      { ...detailBase, metadata: { type: "custom", score: Number.NaN }, embedding: [0.1, 0.3] },
+      { ...detailBase, metadata: { type: "custom", score: Number.NaN }, embedding: [0.1, 0.3], similarity: -0 },
+      { ...detailBase, metadata: { type: "custom", score: Number.NaN }, embedding: [0.1, 0.3], similarity: -0, unique: true },
+    ]
+    const texts: string[] = []
+    for (const variant of variants) {
+      texts.push((await runtime.composeState(variant, ["INPUT_DETAIL"], true, false, [])).text)
+    }
+    assert.deepStrictEqual(texts, [
+      "score:null emb:0.1,0.2 sim:0.5 unique:false",
+      "score:null emb:0.1,0.2 sim:0.5 unique:false",
+      "score:NaN emb:0.1,0.2 sim:0.5 unique:false",
+      "score:NaN emb:0.1,0.3 sim:0.5 unique:false",
+      "score:NaN emb:0.1,0.3 sim:0 unique:false",
+      "score:NaN emb:0.1,0.3 sim:0 unique:true",
+    ])
+    assert.strictEqual(detailCalls, 5)
   } finally {
     await runtime.stop()
   }

@@ -42,7 +42,6 @@ import {
   runProviderExecution,
   throwIfProviderCompositionAborted,
 } from "./provider-execution.vibe"
-import { stableJson } from "./stable-json.vibe"
 import { buildProviderAttributionsFromState, type TrajectoryProviderAttribution } from "./trajectory-provider-attribution.vibe"
 import type { TurnAbortedError } from "./turn-aborted-error.vibe"
 
@@ -165,10 +164,53 @@ function emptyState(): State {
 
 let unhashableProviderInputCount = 0
 
+// Injective fingerprint of a provider-visible value. Unlike JSON/stableJson
+// it keeps NaN, Infinity, -Infinity and -0 distinct from null/0, keeps
+// undefined-valued keys distinct from absent ones, and refuses (throws, so
+// the caller falls back to a never-reused key) values it cannot fingerprint
+// exactly: functions, symbols, circular structures and non-plain objects
+// such as Date/Map/class instances.
+function providerInputFingerprint(value: unknown, seen: Set<object>): string {
+  if (value === undefined) return "undefined"
+  if (value === null) return "null"
+  switch (typeof value) {
+    case "string": return `s:${JSON.stringify(value)}`
+    case "boolean": return `b:${value}`
+    case "number":
+      if (Number.isNaN(value)) return "n:NaN"
+      if (value === Infinity) return "n:Infinity"
+      if (value === -Infinity) return "n:-Infinity"
+      if (Object.is(value, -0)) return "n:-0"
+      return `n:${value}`
+    case "bigint": return `g:${value}`
+    case "object": break
+    default: throw new TypeError(`Cannot fingerprint ${typeof value} provider input`)
+  }
+  if (seen.has(value)) throw new TypeError("Cannot fingerprint circular provider input")
+  seen.add(value)
+  try {
+    if (Array.isArray(value)) {
+      return `[${value.map((entry) => providerInputFingerprint(entry, seen)).join(",")}]`
+    }
+    const prototype: unknown = Object.getPrototypeOf(value)
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError("Cannot fingerprint non-plain provider input")
+    }
+    const record = value as Record<string, unknown>
+    const keys = Object.keys(record).sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${providerInputFingerprint(record[key], seen)}`).join(",")}}`
+  } finally {
+    seen.delete(value)
+  }
+}
+
 function providerInputKeyFor(message: Memory): string {
   if (!message.id) return ""
   try {
-    return sha256HexDigest(stableJson([
+    // Every Memory field a provider can read, including embedding, unique
+    // and similarity: a re-embedded or re-scored same-id message is a
+    // different provider input and must not reuse the earlier result.
+    return sha256HexDigest(providerInputFingerprint([
       message.id,
       message.roomId,
       message.entityId,
@@ -179,7 +221,10 @@ function providerInputKeyFor(message: Memory): string {
       message.createdAt,
       message.content,
       message.metadata,
-    ]))
+      message.embedding,
+      message.unique,
+      message.similarity,
+    ], new Set()))
   } catch {
     unhashableProviderInputCount += 1
     return `unhashable:${unhashableProviderInputCount}`
