@@ -220,11 +220,15 @@ describe('plugin-computeruse journeys (spec/computerUse/index.md, "Story: Contro
       }
       const hostLayer = Layer.succeed(BoundComputerHost, {
         session: (id) => succeed(id === "desk-1" ? currentSession : undefined),
-        execute: (session, operationId, input) =>
-          succeed({
+        execute: (session, operationId, input) => {
+          if (operationId === "op-4" || operationId === "op-5") {
+            currentSession = { ...currentSession, open: false }
+          }
+          return succeed({
             correlation: { observedSession: session.sessionId, observedEpoch: session.sessionEpoch, operationId },
             value: { ran: input.operation },
-          }),
+          })
+        },
       })
       provide hostLayer {
         const ok = try useComputer(
