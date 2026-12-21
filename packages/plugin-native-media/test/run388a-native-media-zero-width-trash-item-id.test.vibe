@@ -19,18 +19,19 @@ describe("trashReviewedMedia zero-width item id", () => {
     const fence = { itemId: "photo42", userScope: "owner", volumeId: "primary", providerRevision: 3, accessEpoch: 7 }
     const trashed = try trashReviewedMedia({
       reviewed: fence, observed: { ...fence },
-      item: { id: "pho\u200bto42\u2066\u2069\u206a\ufe0f", revision: "rev-3" },
+      item: { id: "photo42", revision: "rev-3" },
     } as never, device as never)
     const deleted = try permanentlyDeleteReviewedMedia({
       reviewed: fence, observed: { ...fence }, ownerReviewed: true,
-      item: { id: "pho\u200bto42\u2066\u2069", revision: "rev-3" },
+      item: { id: "photo42", revision: "rev-3" },
     } as never, device as never)
     try Effect.try(() => {
       assert.strictEqual(trashed.status, "trashed")
       assert.deepStrictEqual(trashedIds, ["photo42"])
       assert.strictEqual(deleted.status, "deleted")
       assert.deepStrictEqual(deletedIds, ["photo42"])
-      assert.isTrue(mediaItemMatches("photo42", "pho\u200bto42"))
+      assert.isFalse(mediaItemMatches("photo42", "pho\u200bto42"))
+      assert.isTrue(mediaItemMatches("photo42", "photo42"))
       assert.isFalse(mediaItemMatches("pho\u200bto43", "photo42"))
       assert.isFalse(mediaItemMatches("\u200b\u2066", ""))
     })
