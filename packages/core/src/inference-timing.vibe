@@ -195,17 +195,21 @@ export function buildInferenceFlowBreakdown(
   summary: InferenceTurnSummary,
 ): InferenceFlowBreakdown {
   const totalMs = summary.totalMs
-  if (totalMs === null || totalMs < 0) {
+  if (totalMs === null || !Number.isFinite(totalMs) || totalMs < 0) {
     return {
       turnId: summary.turnId,
-      totalMs,
-      timeToFirstVisibleMs: summary.timeToFirstVisibleMs,
+      totalMs: totalMs !== null && Number.isFinite(totalMs) ? totalMs : null,
+      timeToFirstVisibleMs:
+        summary.timeToFirstVisibleMs !== null && Number.isFinite(summary.timeToFirstVisibleMs)
+          ? summary.timeToFirstVisibleMs
+          : null,
       stages: [],
     }
   }
 
   const spans: { startMs: number; endMs: number; rank: number }[] = []
   for (const span of summary.spans) {
+    if (!Number.isFinite(span.startMs) || !Number.isFinite(span.endMs)) continue
     const stage = classifyInferenceSpan(span.name)
     const startMs = Math.max(0, Math.min(totalMs, span.startMs))
     const endMs = Math.max(0, Math.min(totalMs, span.endMs))
@@ -221,9 +225,10 @@ export function buildInferenceFlowBreakdown(
   const ordered = [...boundaries].sort((left, right) => left - right)
   const totals = new Map<InferenceFlowStage, number>()
   const visibleTotals = new Map<InferenceFlowStage, number>()
-  const firstVisible = summary.timeToFirstVisibleMs === null
-    ? null
-    : Math.max(0, Math.min(totalMs, summary.timeToFirstVisibleMs))
+  const firstVisible =
+    summary.timeToFirstVisibleMs === null || !Number.isFinite(summary.timeToFirstVisibleMs)
+      ? null
+      : Math.max(0, Math.min(totalMs, summary.timeToFirstVisibleMs))
 
   for (let index = 0; index < ordered.length - 1; index += 1) {
     const startMs = ordered[index] as number
@@ -337,7 +342,10 @@ module edge {
       this.traceId = args.traceId ?? mintInferenceTraceId()
       this.label = args.label
       this.roomId = args.roomId ?? null
-      this.t0EpochMs = args.t0EpochMs ?? Date.now()
+      this.t0EpochMs =
+        args.t0EpochMs !== undefined && Number.isFinite(args.t0EpochMs)
+          ? args.t0EpochMs
+          : Date.now()
       this.maxSpans = Math.max(1, args.maxSpans ?? DEFAULT_MAX_SPANS)
     }
 
@@ -392,6 +400,7 @@ module edge {
 
     /** @throws {never} */
     mark(name: string, atEpochMs?: number): void {
+      if (atEpochMs !== undefined && !Number.isFinite(atEpochMs)) return
       if (this.marks.has(name)) {
         this.anomalies.push(`duplicate mark "${name}"`)
         return
@@ -401,7 +410,8 @@ module edge {
 
     /** @throws {never} */
     setModelProvider(provider: string | null | undefined): void {
-      if (provider && !this.modelProvider) this.modelProvider = provider
+      const trimmed = typeof provider === "string" ? provider.trim() : ""
+      if (trimmed && !this.modelProvider) this.modelProvider = trimmed
     }
 
     /** @throws {never} */
@@ -606,8 +616,10 @@ class InferenceTimingRegistry {
   }
 
   recentTurns(limit: number): InferenceTurnSummary[] {
-    if (limit >= this.ring.length) return [...this.ring]
-    return this.ring.slice(this.ring.length - limit)
+    if (!Number.isFinite(limit) || limit <= 0) return []
+    const bounded = Math.floor(limit)
+    if (bounded >= this.ring.length) return [...this.ring]
+    return this.ring.slice(this.ring.length - bounded)
   }
 
   spanSummaries(): Record<string, InferenceHistogramSummary> {
@@ -769,7 +781,12 @@ function devPayload(
   limit: number,
   registry: InferenceTimingRegistry,
 ): InferenceTimingDevPayload {
-  const latest = limit >= turns.length ? turns : turns.slice(turns.length - limit)
+  const bounded = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0
+  const latest = bounded === 0
+    ? []
+    : bounded >= turns.length
+    ? turns
+    : turns.slice(turns.length - bounded)
   return {
     generatedAtEpochMs: Date.now(),
     turns: latest,
@@ -824,9 +841,13 @@ export function emitInferenceTiming(
     }
     return summary
   } catch (err) {
-    logger.warn(
-      `[InferenceTiming] emit failed: ${formatError(err)}`,
-    )
+    try {
+      logger.warn(
+        `[InferenceTiming] emit failed: ${formatError(err)}`,
+      )
+    } catch {
+      // Never propagate logger failures from non-throwing emit helper.
+    }
     return null
   }
 }
