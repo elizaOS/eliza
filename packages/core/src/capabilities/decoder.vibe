@@ -38,18 +38,23 @@ import {
 export effect function endpointSelection(
   params: CapabilityEndpointSelection,
 ): JsonObject!CapabilityError {
-  if (params.endpointId === undefined) return {}
+  const endpointId = params.endpointId
+  if (endpointId === undefined) return {}
   try validateRemotePluginCallTarget(
-    params.endpointId,
+    endpointId,
     "endpointId",
     "capability.endpoint",
   )
   try validateHeaderSafeString(
-    params.endpointId,
+    endpointId,
     "endpointId",
     "capability.endpoint",
   )
-  return { endpointId: params.endpointId }
+  return { endpointId }
+}
+
+function ownField(object: JsonObject, key: string): JsonValue | undefined {
+  return Object.hasOwn(object, key) ? object[key] : undefined
 }
 
 export effect function requireObject(
@@ -69,7 +74,7 @@ export effect function requireString(
   key: string,
   method: string,
 ): string!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (typeof value === "string") return value
   throw decodeError(method, `${key} must be a string.`)
 }
@@ -99,7 +104,7 @@ export effect function optionalString(
   key: string,
   method: string,
 ): (string | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (value === undefined) return undefined
   if (typeof value === "string") return value
   throw decodeError(method, `${key} must be a string when present.`)
@@ -121,7 +126,7 @@ export effect function optionalJsonObject(
   key: string,
   method: string,
 ): (JsonObject | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (value === undefined) return undefined
   if (isJsonObject(value)) return value
   throw decodeError(method, `${key} must be an object when present.`)
@@ -132,7 +137,7 @@ effect function optionalRemotePluginConfig(
   key: string,
   method: string,
 ): (RemotePluginConfigMap | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (value === undefined) return undefined
   if (!isJsonObject(value)) {
     throw decodeError(method, `${key} must be an object when present.`)
@@ -172,7 +177,7 @@ effect function requireJsonObject(
   key: string,
   method: string,
 ): JsonObject!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (isJsonObject(value)) return value
   throw decodeError(method, `${key} must be an object.`)
 }
@@ -182,7 +187,7 @@ export effect function optionalNumber(
   key: string,
   method: string,
 ): (number | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (value === undefined) return undefined
   if (typeof value === "number" && Number.isFinite(value)) return value
   throw decodeError(method, `${key} must be a finite number when present.`)
@@ -193,7 +198,7 @@ export effect function requireNumber(
   key: string,
   method: string,
 ): number!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (typeof value === "number" && Number.isFinite(value)) return value
   throw decodeError(method, `${key} must be a finite number.`)
 }
@@ -203,7 +208,7 @@ export effect function requireObjectArray(
   key: string,
   method: string,
 ): JsonObject[]!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (
     Array.isArray(value)
     && value.every((entry): entry is JsonObject => isJsonObject(entry))
@@ -231,7 +236,7 @@ effect function requireArray<T>(
   method: string,
   decode: (value: JsonValue, method: string) => T!CapabilityError,
 ): T[]!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (!Array.isArray(value)) {
     throw decodeError(method, `${key} must be an array.`)
   }
@@ -274,7 +279,7 @@ effect function requireStringArray(
   key: string,
   method: string,
 ): string[]!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (
     Array.isArray(value)
     && value.every((entry) => typeof entry === "string")
@@ -289,7 +294,7 @@ effect function optionalStringArray(
   key: string,
   method: string,
 ): (string[] | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (value === undefined) return undefined
   if (
     Array.isArray(value)
@@ -305,7 +310,7 @@ export effect function optionalStringRecord(
   key: string,
   method: string,
 ): (Record<string, string> | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (value === undefined) return undefined
   if (
     isJsonObject(value)
@@ -321,7 +326,7 @@ export effect function nullableNumber(
   key: string,
   method: string,
 ): (number | null)!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (value === null) return null
   if (typeof value === "number" && Number.isFinite(value)) return value
   throw decodeError(method, `${key} must be a finite number or null.`)
@@ -332,7 +337,7 @@ effect function optionalNullableNumber(
   key: string,
   method: string,
 ): (number | null | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (value === undefined) return undefined
   if (value === null) return null
   if (typeof value === "number" && Number.isFinite(value)) return value
@@ -347,7 +352,7 @@ effect function optionalNullableString(
   key: string,
   method: string,
 ): (string | null | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (value === undefined) return undefined
   if (value === null) return null
   if (typeof value === "string") return value
@@ -359,7 +364,7 @@ export effect function requireBoolean(
   key: string,
   method: string,
 ): boolean!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (typeof value === "boolean") return value
   throw decodeError(method, `${key} must be a boolean.`)
 }
@@ -369,7 +374,7 @@ export effect function optionalBoolean(
   key: string,
   method: string,
 ): (boolean | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (value === undefined) return undefined
   if (typeof value === "boolean") return value
   throw decodeError(method, `${key} must be a boolean when present.`)
@@ -773,7 +778,7 @@ effect function optionalArray<T>(
   method: string,
   decode: (value: JsonValue, method: string) => T!CapabilityError,
 ): (T[] | undefined)!CapabilityError {
-  const value = object[key]
+  const value = ownField(object, key)
   if (value === undefined) return undefined
   if (!Array.isArray(value)) {
     throw decodeError(method, `${key} must be an array when present.`)

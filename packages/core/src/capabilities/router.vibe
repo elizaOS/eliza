@@ -110,6 +110,41 @@ import {
   type TerminalRunResult,
 } from "./protocol.vibe"
 
+module node {
+  import type { JsonObject, JsonValue } from "../types/primitives.vibe"
+
+  /** @throws {never} */
+  export function cloneRequestValue(value: unknown, seen = new WeakSet<object>()): JsonValue {
+    if (value === null || typeof value !== "object") return value as JsonValue
+    if (seen.has(value)) return value as JsonValue
+    seen.add(value)
+    try {
+      if (Array.isArray(value)) {
+        const copy: JsonValue[] = []
+        for (let i = 0; i < value.length; i += 1) {
+          copy.push(cloneRequestValue(value[i], seen))
+        }
+        return copy
+      }
+      const copy: JsonObject = {}
+      for (const key of Object.keys(value)) {
+        const entry = (value as Record<string, unknown>)[key]
+        if (entry !== undefined) {
+          copy[key] = cloneRequestValue(entry, seen)
+        }
+      }
+      return copy
+    } finally {
+      seen.delete(value)
+    }
+  }
+}
+import { cloneRequestValue } from node
+
+function ownField(object: JsonObject, key: string): JsonValue | undefined {
+  return Object.hasOwn(object, key) ? object[key] : undefined
+}
+
 function definedFields<T extends object>(
   params: T,
   keys: readonly (keyof T & string)[],
@@ -117,7 +152,7 @@ function definedFields<T extends object>(
   const fields: JsonObject = {}
   for (const key of keys) {
     const value = params[key]
-    if (value !== undefined) fields[key] = value as JsonValue
+    if (value !== undefined) fields[key] = cloneRequestValue(value)
   }
   return fields
 }
@@ -441,7 +476,7 @@ effect function list(invoke: RuntimeBrokerInvoke, params: FileListParams = {}): 
     definedFields(params, [...FILE_LIST_DETAIL_KEYS, "traceSessionId", "endpointId"]),
   )
   return {
-    root: try requireObject(object.root, "fs.list.root"),
+    root: try requireObject(ownField(object, "root"), "fs.list.root"),
     path: try requireString(object, "path", "fs.list"),
     entries: try requireFileStatArray(object, "entries", "fs.list"),
     truncated: try requireBoolean(object, "truncated", "fs.list"),
@@ -517,8 +552,9 @@ effect function workspaceDeltaReceiptOf(
   object: JsonObject,
   workspaceExecution: TerminalRunResult["workspaceExecution"],
 ): (WorkspaceDeltaReceipt | undefined)!CapabilityError {
-  if (object.workspaceDeltaReceipt === undefined) return undefined
-  const receipt = try Effect.catchCause(normalizeWorkspaceDeltaReceipt(object.workspaceDeltaReceipt), (cause) => {
+  const rawReceipt = ownField(object, "workspaceDeltaReceipt")
+  if (rawReceipt === undefined) return undefined
+  const receipt = try Effect.catchCause(normalizeWorkspaceDeltaReceipt(rawReceipt), (cause) => {
     const error = Cause.squash(cause)
     return Effect.fail(decodeError(
       "pty.command.run",
@@ -564,7 +600,7 @@ effect function gitStatus(invoke: RuntimeBrokerInvoke, params: GitStatusParams):
   const ahead = try optionalNumber(object, "ahead", "git.status")
   const behind = try optionalNumber(object, "behind", "git.status")
   return {
-    repo: try requireObject(object.repo, "git.status.repo"),
+    repo: try requireObject(ownField(object, "repo"), "git.status.repo"),
     ...(branch === undefined ? {} : { branch }),
     ...(ahead === undefined ? {} : { ahead }),
     ...(behind === undefined ? {} : { behind }),
@@ -584,10 +620,10 @@ effect function gitDiff(invoke: RuntimeBrokerInvoke, params: GitDiffParams): Git
 effect function gitCommandRun(invoke: RuntimeBrokerInvoke, params: GitCommandRunParams): GitCommandRunResult!CapabilityError {
   const object = try requestObject(invoke, "git", "git.command.run", {
     cwd: params.root,
-    args: params.args,
+    args: cloneRequestValue(params.args),
     ...definedFields(params, ["traceSessionId", "endpointId"]),
   })
-  return { operation: try requireGitOperation(object.operation, "git.command.run.operation") }
+  return { operation: try requireGitOperation(ownField(object, "operation"), "git.command.run.operation") }
 }
 
 effect function modelStatus(invoke: RuntimeBrokerInvoke, params: LocalModelStatusParams = {}): LocalModelStatusResult!CapabilityError {
@@ -620,18 +656,31 @@ effect function getPluginProvider(invoke: RuntimeBrokerInvoke, params: PluginGet
 }
 
 effect function callPluginRoute(invoke: RuntimeBrokerInvoke, params: PluginCallRouteParams): PluginCallRouteResult!CapabilityError {
-  try validateCallTargets("plugin.route.call", { moduleId: params.moduleId })
-  try validateRemotePluginRouteMethod(params.method, "method", "plugin.route.call", false)
-  try validateRemotePluginPath(params.path, "path", "plugin.route.call")
-  if (params.headers !== undefined) try validateHeaderRecord(params.headers, "headers", "plugin.route.call")
-  if (params.query !== undefined) try validateRouteQueryRecord(params.query, "query", "plugin.route.call")
+  const moduleId = params.moduleId
+  const routeMethod = params.method
+  const routePath = params.path
+  const rawHeaders = params.headers
+  const rawQuery = params.query
+  const snapshotHeaders = rawHeaders === undefined ? undefined : (cloneRequestValue(rawHeaders) as Record<string, string>)
+  const snapshotQuery = rawQuery === undefined ? undefined : (cloneRequestValue(rawQuery) as Record<string, string | string[]>)
+  try validateCallTargets("plugin.route.call", { moduleId })
+  try validateRemotePluginRouteMethod(routeMethod, "method", "plugin.route.call", false)
+  try validateRemotePluginPath(routePath, "path", "plugin.route.call")
+  if (snapshotHeaders !== undefined) try validateHeaderRecord(snapshotHeaders, "headers", "plugin.route.call")
+  if (snapshotQuery !== undefined) try validateRouteQueryRecord(snapshotQuery, "query", "plugin.route.call")
   const object = try requireObject(
     try requestPlugin(
       invoke,
       "plugin.route.call",
       params,
-      { moduleId: params.moduleId, method: params.method, path: params.path },
-      ["body", "query", "headers", "traceSessionId"],
+      {
+        moduleId,
+        method: routeMethod,
+        path: routePath,
+        ...(snapshotHeaders === undefined ? {} : { headers: snapshotHeaders }),
+        ...(snapshotQuery === undefined ? {} : { query: snapshotQuery }),
+      },
+      ["body", "traceSessionId"],
     ),
     "plugin.route.call",
   )
@@ -639,18 +688,21 @@ effect function callPluginRoute(invoke: RuntimeBrokerInvoke, params: PluginCallR
   if (headers !== undefined) try validateHeaderRecord(headers, "headers", "plugin.route.call")
   const status = try requireNumber(object, "status", "plugin.route.call")
   try validateHttpStatusCode(status, "status", "plugin.route.call")
+  const body = ownField(object, "body")
   return {
     status,
     ...(headers === undefined ? {} : { headers }),
-    ...(object.body === undefined ? {} : { body: object.body }),
+    ...(body === undefined ? {} : { body }),
   }
 }
 
 effect function getPluginAsset(invoke: RuntimeBrokerInvoke, params: PluginGetAssetParams): PluginGetAssetResult!CapabilityError {
-  try validateCallTargets("plugin.asset.get", { moduleId: params.moduleId })
-  try validateRemotePluginAssetPath(params.path, "path", "plugin.asset.get")
+  const moduleId = params.moduleId
+  const requestedPath = params.path
+  try validateCallTargets("plugin.asset.get", { moduleId })
+  try validateRemotePluginAssetPath(requestedPath, "path", "plugin.asset.get")
   const object = try requireObject(
-    try requestPlugin(invoke, "plugin.asset.get", params, { moduleId: params.moduleId, path: params.path }, ["traceSessionId"]),
+    try requestPlugin(invoke, "plugin.asset.get", params, { moduleId, path: requestedPath }, ["traceSessionId"]),
     "plugin.asset.get",
   )
   const integrity = try optionalString(object, "integrity", "plugin.asset.get")
@@ -688,7 +740,8 @@ effect function shouldRunPluginEvaluator(invoke: RuntimeBrokerInvoke, params: Pl
 
 effect function preparePluginEvaluator(invoke: RuntimeBrokerInvoke, params: PluginEvaluatorPrepareParams): PluginEvaluatorPrepareResult!CapabilityError {
   const object = try callPlugin(invoke, "plugin.evaluator.prepare", params, { moduleId: params.moduleId, evaluator: params.evaluator }, ["message", "state", "options", "traceSessionId"])
-  return object.prepared === undefined ? {} : { prepared: object.prepared }
+  const prepared = ownField(object, "prepared")
+  return prepared === undefined ? {} : { prepared }
 }
 
 effect function promptPluginEvaluator(invoke: RuntimeBrokerInvoke, params: PluginEvaluatorPromptParams): PluginEvaluatorPromptResult!CapabilityError {
@@ -739,8 +792,9 @@ effect function parseResponseHandlerFieldEvaluator(
   const method = "plugin.responseHandlerFieldEvaluator.parse"
   const object = try callPlugin(invoke, method, params, { moduleId: params.moduleId, field: params.field }, ["context", "value", "traceSessionId"])
   const softFail = try optionalBoolean(object, "softFail", method)
+  const value = ownField(object, "value")
   return {
-    ...(object.value === undefined ? {} : { value: object.value }),
+    ...(value === undefined ? {} : { value }),
     ...(softFail === undefined ? {} : { softFail }),
   }
 }
@@ -751,18 +805,21 @@ effect function handleResponseHandlerFieldEvaluator(
 ): PluginResponseHandlerFieldEvaluatorHandleResult!CapabilityError {
   const method = "plugin.responseHandlerFieldEvaluator.handle"
   const object = try callPlugin(invoke, method, params, { moduleId: params.moduleId, field: params.field }, ["context", "value", "parsed", "traceSessionId"])
-  if (object.effect === undefined) return {}
-  return { effect: try requireResponseHandlerFieldEffect(object.effect, `${method}.effect`) }
+  const rawEffect = ownField(object, "effect")
+  if (rawEffect === undefined) return {}
+  return { effect: try requireResponseHandlerFieldEffect(rawEffect, `${method}.effect`) }
 }
 
 effect function callPluginLifecycle(invoke: RuntimeBrokerInvoke, params: PluginLifecycleCallParams): PluginLifecycleCallResult!CapabilityError {
   const method = "plugin.lifecycle.call"
-  try validateCallTargets(method, { moduleId: params.moduleId })
-  if (!isRemotePluginLifecycleHook(params.hook)) {
+  const moduleId = params.moduleId
+  const hook = params.hook
+  try validateCallTargets(method, { moduleId })
+  if (!isRemotePluginLifecycleHook(hook)) {
     throw decodeError(method, "hook must be a valid plugin lifecycle hook.")
   }
   const object = try requireObject(
-    try requestPlugin(invoke, method, params, { moduleId: params.moduleId, hook: params.hook }, ["config", "context", "traceSessionId"]),
+    try requestPlugin(invoke, method, params, { moduleId, hook }, ["config", "context", "traceSessionId"]),
     method,
   )
   return { ok: try requireBoolean(object, "ok", method) }
@@ -783,14 +840,17 @@ effect function invokePluginModel(invoke: RuntimeBrokerInvoke, params: PluginInv
 
 effect function callPluginService(invoke: RuntimeBrokerInvoke, params: PluginCallServiceParams): PluginCallServiceResult!CapabilityError {
   const method = "plugin.service.call"
-  try validateCallTargets(method, { moduleId: params.moduleId, serviceType: params.serviceType })
-  try validateRemotePluginServiceMethods([params.method], method)
+  const moduleId = params.moduleId
+  const serviceType = params.serviceType
+  const serviceMethod = params.method
+  try validateCallTargets(method, { moduleId, serviceType })
+  try validateRemotePluginServiceMethods([serviceMethod], method)
   const object = try requireObject(
     try requestPlugin(
       invoke,
       method,
       params,
-      { moduleId: params.moduleId, serviceType: params.serviceType, method: params.method },
+      { moduleId, serviceType, method: serviceMethod },
       ["args", "traceSessionId"],
     ),
     method,
@@ -800,12 +860,14 @@ effect function callPluginService(invoke: RuntimeBrokerInvoke, params: PluginCal
 
 effect function callPluginAppBridge(invoke: RuntimeBrokerInvoke, params: PluginCallAppBridgeParams): PluginCallAppBridgeResult!CapabilityError {
   const method = "plugin.appBridge.call"
-  try validateCallTargets(method, { moduleId: params.moduleId })
-  if (!isRemotePluginAppBridgeHook(params.hook)) {
+  const moduleId = params.moduleId
+  const hook = params.hook
+  try validateCallTargets(method, { moduleId })
+  if (!isRemotePluginAppBridgeHook(hook)) {
     throw decodeError(method, "hook must be a valid plugin app bridge hook.")
   }
   const object = try requireObject(
-    try requestPlugin(invoke, method, params, { moduleId: params.moduleId, hook: params.hook }, ["context", "traceSessionId"]),
+    try requestPlugin(invoke, method, params, { moduleId, hook }, ["context", "traceSessionId"]),
     method,
   )
   return Object.hasOwn(object, "result") ? { result: object.result } : {}

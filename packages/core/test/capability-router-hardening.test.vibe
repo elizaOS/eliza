@@ -1,0 +1,157 @@
+// spec/core/capabilityRouting.md, "Story: Route to a local or remote runner"; spec/core/capabilityRouting.md, "A failed request carries a typed failure"
+import { assert, describe, it } from "@effect/vitest"
+import { CapabilityError } from "../src/capabilities/protocol.vibe"
+import { RuntimeBrokerCapabilityRouter } from "../src/capabilities/router.vibe"
+import type { JsonObject, JsonValue } from "../src/types/primitives.vibe"
+
+module node {
+  import type { JsonValue } from "../src/types/primitives.vibe"
+
+  /** @throws {never} */
+  export function makeToctouLifecycleParams(): { moduleId: string; hook: "init"; endpointId: string } {
+    let hookReads = 0
+    let endpointReads = 0
+    const params = { moduleId: "demo" } as { moduleId: string; hook: "init"; endpointId: string }
+    Object.defineProperty(params, "hook", {
+      enumerable: true,
+      get() {
+        hookReads += 1
+        return hookReads === 1 ? "init" : "dispose"
+      },
+    })
+    Object.defineProperty(params, "endpointId", {
+      enumerable: true,
+      get() {
+        endpointReads += 1
+        return endpointReads === 1 ? "ep-safe" : "ep-other"
+      },
+    })
+    return params
+  }
+
+  /** @throws {never} */
+  export function makeObjectWithInheritedFields(
+    own: Record<string, unknown>,
+    proto: Record<string, unknown>,
+  ): JsonValue {
+    return Object.assign(Object.create(proto), own) as JsonValue
+  }
+
+  /** @throws {never} */
+  export function makeDeferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
+    let resolve!: () => void
+    const promise = new Promise<void>((r) => {
+      resolve = r
+    })
+    return { promise, resolve }
+  }
+}
+import { makeDeferred, makeObjectWithInheritedFields, makeToctouLifecycleParams } from node
+
+describe('RuntimeBrokerCapabilityRouter hardening (spec/core/capabilityRouting.md, "Story: Route to a local or remote runner")', () => {
+  it.live(
+    'captures routing target and endpointId once before validation and dispatch (spec/core/capabilityRouting.md, "A failed request carries a typed failure")',
+    () =>
+      Effect.promise(async () => {
+        const sent: Array<{ method: string; params: JsonObject | undefined }> = []
+        const router = new RuntimeBrokerCapabilityRouter({
+          invokeRuntime: async (method, params) => {
+            sent.push({ method, params })
+            return { ok: true }
+          },
+        })
+
+        const params = makeToctouLifecycleParams()
+        const result = await router.plugin.callLifecycle(params)
+        assert.strictEqual(result.ok, true)
+        assert.strictEqual(sent.length, 1)
+        assert.strictEqual(sent[0]?.params?.hook, "init")
+        assert.strictEqual(sent[0]?.params?.endpointId, "ep-safe")
+      }),
+  )
+
+  it.live(
+    'snapshots mutable route query and command args before async broker consumption (spec/core/capabilityRouting.md, "Story: Route to a local or remote runner")',
+    () =>
+      Effect.promise(async () => {
+        const gate = makeDeferred()
+        let observedQueryTags: unknown
+        let observedCmdArgs: unknown
+        const router = new RuntimeBrokerCapabilityRouter({
+          invokeRuntime: async (method, params): Promise<JsonValue | undefined> => {
+            await gate.promise
+            if (method === "plugin.route.call") {
+              observedQueryTags = (params?.query as Record<string, unknown> | undefined)?.tags
+              return { status: 200 }
+            }
+            if (method === "pty.command.run") {
+              observedCmdArgs = params?.args
+              return { output: "ok", exitCode: 0, timedOut: false }
+            }
+            return {}
+          },
+        })
+
+        const tags = ["Monday"]
+        const cmdArgs = ["--status"]
+        const routePromise = router.plugin.callRoute({
+          moduleId: "demo",
+          method: "GET",
+          path: "/items",
+          query: { tags },
+        })
+        const cmdPromise = router.pty.runCommand({
+          command: "git",
+          args: cmdArgs,
+        })
+
+        // Mutate caller-owned arrays before the async broker reads them
+        tags[0] = "Friday"
+        cmdArgs[0] = "--delete-all"
+        gate.resolve()
+
+        await Promise.all([routePromise, cmdPromise])
+        assert.deepStrictEqual(observedQueryTags, ["Monday"])
+        assert.deepStrictEqual(observedCmdArgs, ["--status"])
+      }),
+  )
+
+  it.live(
+    'rejects responses whose required fields exist only on the prototype chain (spec/core/capabilityRouting.md, "A failed request carries a typed failure")',
+    () =>
+      Effect.promise(async () => {
+        const router = new RuntimeBrokerCapabilityRouter({
+          invokeRuntime: async (method) => {
+            if (method === "fs.readText") {
+              return makeObjectWithInheritedFields(
+                { path: "example.txt", size: 2, text: "ab" },
+                { truncated: false },
+              )
+            }
+            if (method === "plugin.lifecycle.call") {
+              return makeObjectWithInheritedFields({}, { ok: true })
+            }
+            return {}
+          },
+        })
+
+        let fsErr: unknown
+        try {
+          await router.fs.readText({ path: "example.txt" })
+        } catch (err) {
+          fsErr = err
+        }
+        assert.strictEqual(fsErr instanceof CapabilityError, true)
+        assert.strictEqual((fsErr as CapabilityError).code, "CAPABILITY_DECODE_FAILED")
+
+        let lifecycleErr: unknown
+        try {
+          await router.plugin.callLifecycle({ moduleId: "demo", hook: "init" })
+        } catch (err) {
+          lifecycleErr = err
+        }
+        assert.strictEqual(lifecycleErr instanceof CapabilityError, true)
+        assert.strictEqual((lifecycleErr as CapabilityError).code, "CAPABILITY_DECODE_FAILED")
+      }),
+  )
+})
