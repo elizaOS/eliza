@@ -138,8 +138,17 @@ function jsxBindings(file: string, text: string, result: StoryMarkup) {
         const name = attr.name.getText(source);
         if (name !== "data-story" && name !== "data-quint") continue;
         line = source.getLineAndCharacterOfPosition(attr.getStart(source)).line + 1;
-        const value = literal(attr.initializer);
         if (attrs.has(name)) result.errors.push(file + ":" + line + " duplicate " + name);
+        attrs.set(name, "");
+      }
+      // A mark may also arrive through a spread object, as `hidden` already may; the last spelling wins.
+      const spread = new Map<string, TS.Node>();
+      props(node, spread);
+      for (const name of ["data-story", "data-quint"]) {
+        const mark = spread.get(name);
+        if (!mark) continue;
+        if (!line) line = source.getLineAndCharacterOfPosition(mark.getStart(source)).line + 1;
+        const value = literal(ts.isJsxAttribute(mark) ? mark.initializer : mark);
         attrs.set(name, typeof value === "string" ? value : "");
       }
       if (line) bind(result, { file, line, id: attrs.get("data-story") ?? "", quint: attrs.get("data-quint") }, inactive);
