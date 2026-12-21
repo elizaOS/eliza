@@ -69,7 +69,8 @@ function targetsLayer(command: CanvasDrawBatchCommand, layerId: string): boolean
   return command.type === "clear" ? command.args.layerId === layerId : command.args.drawOptions?.layerId === layerId
 }
 
-export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: string; layerId: string; commands: readonly CanvasDrawBatchCommand[] }, port: CanvasPlugin = Canvas) {
+export effect function drawCanvasLayer(requested: { frame: CanvasFrame; canvasId: string; layerId: string; commands: readonly CanvasDrawBatchCommand[] }, port: CanvasPlugin = Canvas) {
+  const input = structuredClone(requested)
   const { canvasId, layerId, commands } = input
   if (!hasValidFrameDimensions(input.frame)) {
     throw new CanvasLayerUnavailable({ canvasId, layerId })
@@ -82,7 +83,8 @@ export effect function drawCanvasLayer(input: { frame: CanvasFrame; canvasId: st
   try nativeCall("ElizaCanvas", "drawBatch", () => port.drawBatch({ canvasId, commands: [...commands] }))
 }
 
-export effect function clearCanvas(input: { frame: CanvasFrame; canvasId: string; rect?: CanvasRect; layerId?: string }, port: CanvasPlugin = Canvas) {
+export effect function clearCanvas(requested: { frame: CanvasFrame; canvasId: string; rect?: CanvasRect; layerId?: string }, port: CanvasPlugin = Canvas) {
+  const input = structuredClone(requested)
   const { frame, canvasId, rect, layerId } = input
   if (!hasValidFrameDimensions(frame)) throw new CanvasOperationRefused({ canvasId, operation: "ClearCanvas" })
   let layerExists = true
