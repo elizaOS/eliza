@@ -16,4 +16,6 @@ it("No inference provider name renders as nothing", () => {
   assert.isTrue(Option.isNone(decode(limits({ "\u2066": 1000 }))))
   assert.isTrue(Option.isNone(decode(limits({ "\ufe0f": 1000 }))))
   assert.isTrue(Option.isNone(decode(limits({ "\u2800": 1000 }))))
+  assert.isTrue(Option.isNone(decode(limits({ "\u{E0101}": 1000 }))))
+  assert.isTrue(Option.isNone(decode(limits({ "\u{E0041}": 1000 }))))
 })
