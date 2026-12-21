@@ -1,0 +1,57 @@
+// spec/core/storage.md, "Story: Enforce storage contracts without hiding unsupported operations"
+import { assert, describe, it } from "@effect/vitest"
+import { queryDocumentFragmentsInMemoryOrThrow } from "../src/database/document-list-query.vibe"
+import type { Memory } from "../src/types/memory.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT = "00000000-0000-0000-0000-000000000201" as UUID
+const ENTITY = "00000000-0000-0000-0000-000000000202" as UUID
+const ROOM = "00000000-0000-0000-0000-000000000203" as UUID
+const DOCUMENT = "00000000-0000-0000-0000-000000000204" as UUID
+const FRAGMENT_LARGE = "00000000-0000-0000-0000-000000000205" as UUID
+const FRAGMENT_SMALL = "00000000-0000-0000-0000-000000000206" as UUID
+
+describe("document fragment embedding scale", () => {
+  it("ranks finite embeddings at any scale instead of overflowing or underflowing", () => {
+    const parent = {
+      id: DOCUMENT,
+      agentId: AGENT,
+      entityId: ENTITY,
+      roomId: ROOM,
+      createdAt: 10,
+      content: { text: "scaled document" },
+      metadata: { type: "document", scope: "global", documentRevision: 0 },
+    }
+    const fragment = (id: UUID, embedding: number[], createdAt: number) => ({
+      id,
+      agentId: AGENT,
+      entityId: ENTITY,
+      roomId: ROOM,
+      createdAt,
+      content: { text: "scaled fragment" },
+      embedding,
+      metadata: { type: "fragment", documentId: DOCUMENT, documentRevision: 0 },
+    })
+    const memories = [
+      parent,
+      fragment(FRAGMENT_LARGE, [1e308, 1e308], 20),
+      fragment(FRAGMENT_SMALL, [1e-200, 1e-200], 30),
+    ] as unknown as Memory[]
+    const ranked = queryDocumentFragmentsInMemoryOrThrow(memories, {
+      agentId: AGENT,
+      requesterEntityId: ENTITY,
+      requesterRole: "OWNER",
+      requesterRoomIds: [],
+      limit: 10,
+      embedding: [1, 1],
+      matchThreshold: 0.99,
+    })
+    assert.deepStrictEqual(
+      ranked.map((memory) => memory.id).sort(),
+      [FRAGMENT_LARGE, FRAGMENT_SMALL].sort(),
+    )
+    for (const memory of ranked) {
+      assert.isTrue((memory.similarity ?? 0) > 0.999999)
+    }
+  })
+})

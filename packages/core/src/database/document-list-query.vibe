@@ -384,9 +384,8 @@ module listing {
 
   function cosineSimilarity(left: number[], right: number[]): number {
     if (left.length !== right.length || left.length === 0) return -1
-    let dot = 0
-    let leftMagnitude = 0
-    let rightMagnitude = 0
+    let leftScale = 0
+    let rightScale = 0
     for (let index = 0; index < left.length; index++) {
       const leftValue = left[index]
       const rightValue = right[index]
@@ -398,11 +397,20 @@ module listing {
       ) {
         return -1
       }
+      leftScale = Math.max(leftScale, Math.abs(leftValue))
+      rightScale = Math.max(rightScale, Math.abs(rightValue))
+    }
+    if (leftScale === 0 || rightScale === 0) return -1
+    let dot = 0
+    let leftMagnitude = 0
+    let rightMagnitude = 0
+    for (let index = 0; index < left.length; index++) {
+      const leftValue = left[index] / leftScale
+      const rightValue = right[index] / rightScale
       dot += leftValue * rightValue
       leftMagnitude += leftValue * leftValue
       rightMagnitude += rightValue * rightValue
     }
-    if (leftMagnitude === 0 || rightMagnitude === 0) return -1
     return dot / (Math.sqrt(leftMagnitude) * Math.sqrt(rightMagnitude))
   }
 
