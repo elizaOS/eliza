@@ -44,8 +44,12 @@ export function compareMemoryIds(left: string, right: string): number {
 }
 
 export function compareTasksForQuery(left: Task, right: Task): number {
-  const leftCreatedAt = left.createdAt
-  const rightCreatedAt = right.createdAt
+  const leftCreatedAt = typeof left.createdAt === "number" && Number.isFinite(left.createdAt)
+    ? left.createdAt
+    : undefined
+  const rightCreatedAt = typeof right.createdAt === "number" && Number.isFinite(right.createdAt)
+    ? right.createdAt
+    : undefined
   if (leftCreatedAt === undefined && rightCreatedAt !== undefined) return 1
   if (leftCreatedAt !== undefined && rightCreatedAt === undefined) return -1
   if (leftCreatedAt !== undefined && rightCreatedAt !== undefined) {
