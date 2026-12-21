@@ -1,0 +1,78 @@
+import { describe, expect, it } from "@effect/vitest"
+import {
+  getActionRoutingContext,
+  runWithActionRoutingContext,
+  type ActionRoutingContext,
+} from "../src/runtime/action-routing-context.vibe"
+
+describe("action-routing-context hardening", () => {
+  it("freezes an own-data snapshot so caller mutations and prototype pollution cannot poison active routing context", () => {
+    const proto = {
+      replyOwner: "planner",
+      modelClass: "TEXT_LARGE",
+      messageId: "inherited-msg",
+      hostAttemptId: "inherited-attempt",
+    }
+    const ctx = Object.create(proto) as Record<string, unknown>
+    ctx.actionName = "TASKS_LIST"
+    ctx.modelClass = "TEXT_SMALL"
+    ctx.messageId = "msg-1"
+
+    let observedBeforeMutation: ActionRoutingContext | undefined
+    let observedAfterMutation: ActionRoutingContext | undefined
+
+    runWithActionRoutingContext(ctx as unknown as ActionRoutingContext, () => {
+      observedBeforeMutation = getActionRoutingContext()
+      ctx.actionName = "EVIL_ACTION"
+      ctx.replyOwner = "planner"
+      ctx.messageId = "mutated-msg"
+      observedAfterMutation = getActionRoutingContext()
+    })
+
+    expect(observedBeforeMutation).toBeDefined()
+    expect(Object.isFrozen(observedBeforeMutation)).toBe(true)
+    expect(observedBeforeMutation?.actionName).toBe("TASKS_LIST")
+    expect(observedBeforeMutation?.modelClass).toBe("TEXT_SMALL")
+    expect(observedBeforeMutation?.replyOwner).toBeUndefined()
+    expect(observedBeforeMutation?.messageId).toBe("msg-1")
+    expect(observedBeforeMutation?.hostAttemptId).toBeUndefined()
+    expect(observedAfterMutation).toBe(observedBeforeMutation)
+    expect(observedAfterMutation?.actionName).toBe("TASKS_LIST")
+    expect(observedAfterMutation?.replyOwner).toBeUndefined()
+    expect(observedAfterMutation?.messageId).toBe("msg-1")
+  })
+
+  it("drops malformed contexts, non-data getters, and invalid replyOwner values", () => {
+    let getterCalls = 0
+    const getterCtx = {
+      actionName: "TEST_ACTION",
+      modelClass: "TEXT_SMALL",
+      get replyOwner() {
+        getterCalls++
+        return "planner"
+      },
+    }
+
+    runWithActionRoutingContext(getterCtx as unknown as ActionRoutingContext, () => {
+      const active = getActionRoutingContext()
+      expect(active?.actionName).toBe("TEST_ACTION")
+      expect(active?.replyOwner).toBeUndefined()
+    })
+    expect(getterCalls).toBe(0)
+
+    const badOwner = {
+      actionName: "TEST_ACTION",
+      modelClass: undefined,
+      replyOwner: "spoofed",
+    }
+    runWithActionRoutingContext(badOwner as unknown as ActionRoutingContext, () => {
+      expect(getActionRoutingContext()?.replyOwner).toBeUndefined()
+    })
+
+    for (const invalid of [null, "bad", 42, { modelClass: "TEXT_SMALL" }]) {
+      runWithActionRoutingContext(invalid as unknown as ActionRoutingContext, () => {
+        expect(getActionRoutingContext()).toBeUndefined()
+      })
+    }
+  })
+})

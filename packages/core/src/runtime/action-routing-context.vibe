@@ -29,11 +29,61 @@ function getOrCreate(): AsyncContextManager<ActionRoutingContext | undefined> {
   )
 }
 
+const VALID_REPLY_OWNERS = new Set<string>(["planner"])
+
+function readOwnData<T>(obj: Record<string, unknown>, key: string): T | undefined {
+  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  if (!desc || !("value" in desc)) {
+    return undefined
+  }
+  return desc.value as T
+}
+
+function readOwnString(obj: Record<string, unknown>, key: string): string | undefined {
+  const value = readOwnData<unknown>(obj, key)
+  return typeof value === "string" ? value : undefined
+}
+
+function snapshotActionRoutingContext(
+  ctx: ActionRoutingContext | undefined,
+): ActionRoutingContext | undefined {
+  if (ctx === undefined || ctx === null || typeof ctx !== "object") {
+    return undefined
+  }
+  const raw = ctx as unknown as Record<string, unknown>
+  const actionName = readOwnString(raw, "actionName")
+  if (actionName === undefined) {
+    return undefined
+  }
+  const modelClass = readOwnString(raw, "modelClass") as ActionModelClass | undefined
+  const rawReplyOwner = readOwnString(raw, "replyOwner")
+  const replyOwner = rawReplyOwner !== undefined && VALID_REPLY_OWNERS.has(rawReplyOwner)
+    ? (rawReplyOwner as "planner")
+    : undefined
+  const messageId = readOwnString(raw, "messageId")
+  const hostAttemptId = readOwnString(raw, "hostAttemptId")
+  const requestMessage = readOwnData<Memory | undefined>(raw, "requestMessage")
+  const requestState = readOwnData<State | undefined>(raw, "requestState")
+  const requestRuntime = readOwnData<IAgentRuntime | undefined>(raw, "requestRuntime")
+
+  const snap: ActionRoutingContext = {
+    actionName,
+    modelClass,
+    ...(replyOwner !== undefined ? { replyOwner } : {}),
+    ...(messageId !== undefined ? { messageId } : {}),
+    ...(requestMessage !== undefined ? { requestMessage } : {}),
+    ...(requestState !== undefined ? { requestState } : {}),
+    ...(requestRuntime !== undefined ? { requestRuntime } : {}),
+    ...(hostAttemptId !== undefined ? { hostAttemptId } : {}),
+  }
+  return Object.freeze(snap)
+}
+
 export function runWithActionRoutingContext<T>(
   ctx: ActionRoutingContext | undefined,
   fn: () => T | Promise<T>,
 ): T | Promise<T> {
-  return getOrCreate().run(ctx, fn)
+  return getOrCreate().run(snapshotActionRoutingContext(ctx), fn)
 }
 
 export function getActionRoutingContext(): ActionRoutingContext | undefined {
