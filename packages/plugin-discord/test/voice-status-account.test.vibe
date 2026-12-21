@@ -1,0 +1,45 @@
+// spec/discord/voice.md, "Story: Manage Discord voice claims, lane playback, and live transcription without leaks"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid, type Memory, type State } from "@elizaos/core"
+import { discordVoiceAction } from "../src/actions.vibe"
+import { DiscordService } from "../src/service.vibe"
+
+it.effect("voice status reports only the selected account's targets (spec/discord/voice.md, \"Story: Manage Discord voice claims, lane playback, and live transcription without leaks\")", () => effect {
+  const runtime = new AgentRuntime({
+    agentId: stringToUuid("discord-voice-status-agent"),
+    character: { name: "ElizaDiscordTest", bio: [], settings: {} },
+    logLevel: "fatal",
+  })
+  const service = new DiscordService(runtime)
+  try Effect.try(() => runtime.services.set("discord" as never, [service as never]))
+  const joinedDefault = try promise(() => service.voice.joinChannel({
+    accountId: "default",
+    guildId: "900000000000000001",
+    channelId: "111111111111111111",
+  }))
+  const joinedAlt = try promise(() => service.voice.joinChannel({
+    accountId: "alt",
+    guildId: "900000000000000001",
+    channelId: "222222222222222222",
+  }))
+  const memory: Memory = {
+    id: stringToUuid("discord-voice-status-memory"),
+    agentId: stringToUuid("discord-voice-status-agent"),
+    entityId: stringToUuid("discord-voice-status-entity"),
+    roomId: stringToUuid("discord-voice-status-room"),
+    createdAt: Date.now(),
+    content: { text: "voice status", source: "discord" },
+  }
+  const status = try promise(() => discordVoiceAction.handler(runtime, memory, {} as State, {
+    parameters: { op: "status", accountId: "alt" },
+  }))
+  try promise(() => service.voice.stopAll())
+  try Effect.try(() => {
+    assert.isTrue(joinedDefault.ok)
+    assert.isTrue(joinedAlt.ok)
+    assert.isTrue(status.success)
+    assert.include(status.text ?? "", "alt in 900000000000000001/222222222222222222")
+    assert.notInclude(status.text ?? "", "111111111111111111")
+    assert.strictEqual(status.data?.activeCount, 1)
+  })
+})
