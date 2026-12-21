@@ -12,6 +12,8 @@ export effect function openNativeWifiPanel(requestedNetworkId: string, device: W
   return { panel, report: wifiJoinReport(requestedNetworkId, awaitingApproval, { tag: "WifiNoAnswer" }) }
 }
 
+const canonicalSsid = (ssid: string): string => ssid.replace(/[\u200B-\u200D\uFEFF]/g, "")
+
 export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClient = wifiClient()) {
   const capabilities = tryPromise(() => device.getCapabilities()) catch () => undefined
   if (capabilities !== undefined && !capabilities.approvedJoin && capabilities.internetPanel) {
@@ -33,6 +35,6 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
   const read = tryPromise(() => device.getConnectivity()) catch () => undefined
   const observed: WifiRead = read === undefined ? { tag: "WifiNoAnswer" } :
     read.ssid === null ? { tag: "WifiDisconnected" } :
-    { tag: "WifiLink", networkId: read.ssid.replace(/[\u200B-\u200D\uFEFF]/g, ""), validated: read.validated, portal: read.captivePortal }
-  return { receipt, report: wifiJoinReport(network.ssid, false, observed) }
+    { tag: "WifiLink", networkId: canonicalSsid(read.ssid), validated: read.validated, portal: read.captivePortal }
+  return { receipt, report: wifiJoinReport(canonicalSsid(network.ssid), false, observed) }
 }

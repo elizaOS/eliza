@@ -11,5 +11,9 @@ describe("joinNativeWifi zero-width observed ssid", () => {
     }
     const joined = try joinNativeWifi({ ssid: "HomeWifi" }, device as never)
     try Effect.try(() => assert.strictEqual(joined.report, "WifiJoined"))
+    const requested = try joinNativeWifi({ ssid: "Home\u200bWifi" }, { ...device, getConnectivity: async () => ({ online: true, validated: true, captivePortal: false, ssid: "HomeWifi" }) } as never)
+    try Effect.try(() => assert.strictEqual(requested.report, "WifiJoined"))
+    const distinct = try joinNativeWifi({ ssid: "HomeWifi" }, { ...device, getConnectivity: async () => ({ online: true, validated: true, captivePortal: false, ssid: "Other\u200bWifi" }) } as never)
+    try Effect.try(() => assert.notStrictEqual(distinct.report, "WifiJoined"))
   })
 })
