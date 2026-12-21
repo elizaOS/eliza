@@ -2,12 +2,22 @@
 export { noticesClient, notificationsPlugin, resolveNoticeTap, workflowApprovalNoticeIdentity } from "@elizaos/os-bridges"
 export type { NoticeOwnerIdentity, WorkflowNoticeRoute, NoticeTapNotice, PendingNoticeTap, NoticeTapBinding, NoticeTapResolution, SuspendedApprovalNotice, ApprovalNoticeIdentity, WorkflowApprovalNoticeReads, ApprovalNoticeDecision, NoticeFenceOperations, NoticeFenceUpdater, WorkflowNoticeStatus, NoticeOwnerFenceReply, DeliveryChannel, DeliveryStatus, MirrorApp, MirrorStatus, MirrorChoice, MirrorPolicyChange, MirrorHistoryRow, NoticeSourceKind, NoticeRow, NoticeRowRef, NotificationsNativePlugin, NoticesClientOptions, NoticesClient } from "@elizaos/os-bridges"
 export type { MirrorListResult, NativeNoticeFence, NoticeRowAccess } from "../gen/nativeNotifications.effect.vibe"
+export {
+  MIRROR_ACTION_WORDS,
+  MIRROR_OUTCOME_WORDS,
+  NOTICE_SOURCE_WORDS,
+  mirrorActionWord,
+  mirrorRowsOutcome,
+  readNoticeWord,
+  sourcePreviewPermitted,
+} from "./notice-words.vibe"
 
 import { noticesClient } from "@elizaos/os-bridges"
 import type { MirrorStatus, NoticeRow, NoticesClient } from "@elizaos/os-bridges"
 import { mayExposeNoticePreview, mirrorListOutcome, type MirrorListResult, type NativeNoticeFence, type NoticeRowAccess } from "../gen/nativeNotifications.effect.vibe"
+import { mirrorActionWord, mirrorRowsOutcome, readNoticeWord, MIRROR_OUTCOME_WORDS, sourcePreviewPermitted } from "./notice-words.vibe"
 
-export error MirrorActionRefused { action: "open" | "dismiss"; rowId: string }
+export error MirrorActionRefused { action: string; rowId: string }
 
 export interface MirrorDisplayContext {
   readonly unlocked: boolean
@@ -46,9 +56,11 @@ function defaultRowAccess(row: NoticeRow): NoticeRowAccess {
 
 function appAllowsPreview(status: MirrorStatus, row: NoticeRow, previewsEnabled: boolean): boolean {
   if (!previewsEnabled) return false
-  if (row.source === "own") return true
   const matched = status.apps.filter((app) => app.label === row.appLabel)
-  return matched.length > 0 && matched.every((app) => app.available && app.preview)
+  return sourcePreviewPermitted(
+    row.source,
+    matched.length > 0 && matched.every((app) => app.available && app.preview),
+  )
 }
 
 export function projectNoticePreview(row: NoticeRow, access: NoticeRowAccess, previewsEnabled: boolean): NoticeRow {
@@ -62,13 +74,18 @@ export effect function listMirroredNotifications(
 ): MirroredNotificationsResult!Cause.UnknownError {
   const status = try tryPromise(() => device.mirrorStatus())
   const fence = noticeFenceFromStatus(status, context)
-  if (mirrorListOutcome(fence, 0) !== "MirrorRows") {
+  if (!mirrorRowsOutcome(mirrorListOutcome(fence, 0))) {
     return { outcome: "MirrorWithheld", items: [], scope: "", totalRows: 0 }
   }
   const listed = try tryPromise(() => device.list())
   const outcome = mirrorListOutcome(fence, listed.items.length)
-  if (outcome !== "MirrorRows") {
-    return { outcome, items: [], scope: listed.scope, totalRows: listed.items.length }
+  if (!mirrorRowsOutcome(outcome)) {
+    return {
+      outcome: readNoticeWord(outcome, MIRROR_OUTCOME_WORDS) === undefined ? "MirrorWithheld" : outcome,
+      items: [],
+      scope: listed.scope,
+      totalRows: listed.items.length,
+    }
   }
   const previewsEnabled = context.previewsEnabled !== false
   const items = listed.items.map((row) => {
@@ -82,13 +99,17 @@ export effect function actOnMirroredNotification(
   input: { readonly row: NoticeRow; readonly action: "open" | "dismiss"; readonly context: MirrorDisplayContext },
   device: NoticesClient = noticesClient(),
 ) {
+  const action = mirrorActionWord(input.action)
+  if (action === undefined) {
+    throw new MirrorActionRefused({ action: String(input.action), rowId: input.row.id })
+  }
   const status = try tryPromise(() => device.mirrorStatus())
   const fence = noticeFenceFromStatus(status, input.context)
-  if (mirrorListOutcome(fence, 1) !== "MirrorRows") {
-    throw new MirrorActionRefused({ action: input.action, rowId: input.row.id })
+  if (!mirrorRowsOutcome(mirrorListOutcome(fence, 1))) {
+    throw new MirrorActionRefused({ action, rowId: input.row.id })
   }
   const ref = { id: input.row.id, revision: input.row.revision, source: input.row.source }
-  if (input.action === "open") {
+  if (action === "open") {
     try tryPromise(() => device.open(ref))
     return { action: "open" as const, row: ref }
   }
