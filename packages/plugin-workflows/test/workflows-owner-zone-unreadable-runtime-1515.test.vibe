@@ -1,0 +1,11 @@
+// spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words"
+import { assert, it } from "@effect/vitest"
+import { ownerZone } from "../src/request.vibe"
+
+it("a runtime that cannot answer reads the owner zone like an absent TIMEZONE setting", () => {
+  const message = { content: { metadata: {} } } as never
+  const unreadable = ownerZone({ getSetting: () => { throw new Error("down") } } as never, message)
+  const absent = ownerZone({ getSetting: () => undefined } as never, message)
+  assert.strictEqual(unreadable, absent)
+  assert.strictEqual(ownerZone({ getSetting: () => "Asia/Jakarta" } as never, message), "Asia/Jakarta")
+})
