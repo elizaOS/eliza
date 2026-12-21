@@ -49,6 +49,7 @@ import {
   searchOf,
   stripHtmlToPlainText,
   validateMailContext,
+  type GmailMessage,
   type GmailReadStateClient,
 } from "../src/index.vibe"
 
