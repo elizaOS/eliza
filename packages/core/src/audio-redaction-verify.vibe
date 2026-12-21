@@ -4,6 +4,54 @@ import { type Foreign, foreign, promised, thrown } from "./edge.vibe"
 import { ElizaError } from "./errors.vibe"
 import type { TranscriptWord } from "./transcripts.vibe"
 
+module node {
+  /** @throws {never} */
+  export function hasArraySlot(values: readonly unknown[], index: number): boolean {
+    return Object.hasOwn(values, index)
+  }
+
+  /** @throws {never} */
+  export function isNonBlankString(value: unknown): value is string {
+    return typeof value === "string" && value.trim().length > 0
+  }
+
+  /** @throws {never} */
+  export function isValidTranscriber(candidate: unknown): boolean {
+    if (!candidate || typeof candidate !== "object") return false
+    const record = candidate as { id?: unknown; transcribe?: unknown }
+    return (
+      typeof record.id === "string"
+      && record.id.trim().length > 0
+      && typeof record.transcribe === "function"
+    )
+  }
+
+  /** @throws {never} */
+  export function cloneTranscribeInput(input: {
+    audio: Uint8Array
+    mimeType: string
+    languageHint?: string
+  }): {
+    audio: Uint8Array
+    mimeType: string
+    languageHint?: string
+  } {
+    const audio = input.audio instanceof Uint8Array
+      ? new Uint8Array(input.audio)
+      : input.audio
+    return input.languageHint !== undefined
+      ? { audio, mimeType: input.mimeType, languageHint: input.languageHint }
+      : { audio, mimeType: input.mimeType }
+  }
+}
+
+import {
+  cloneTranscribeInput,
+  hasArraySlot,
+  isNonBlankString,
+  isValidTranscriber,
+} from node
+
 export interface RedactionTranscribeInput {
   audio: Uint8Array
 
@@ -59,12 +107,19 @@ export function findResidualPii(
   transcript: string,
   piiTexts: readonly string[],
 ): string[] {
-  return residualPii(normalizeSpokenText(transcript), piiTexts)
+  const haystack = typeof transcript === "string"
+    ? normalizeSpokenText(transcript)
+    : ""
+  if (haystack.length === 0 || !Array.isArray(piiTexts)) return []
+  return residualPii(haystack, piiTexts)
 }
 
 function residualPii(haystack: string, piiTexts: readonly string[]): string[] {
   const found: string[] = []
-  for (const pii of piiTexts) {
+  for (let i = 0; i < piiTexts.length; i += 1) {
+    if (!hasArraySlot(piiTexts, i)) continue
+    const pii = piiTexts[i]
+    if (typeof pii !== "string") continue
     const needle = normalizeSpokenText(pii)
     if (needle.length > 0 && haystack.includes(needle)) found.push(pii)
   }
@@ -75,7 +130,11 @@ export function findMissingSentinels(
   transcript: string,
   sentinelTexts: readonly string[],
 ): string[] {
-  return missingSentinels(normalizeSpokenText(transcript), sentinelTexts)
+  const haystack = typeof transcript === "string"
+    ? normalizeSpokenText(transcript)
+    : ""
+  if (!Array.isArray(sentinelTexts)) return []
+  return missingSentinels(haystack, sentinelTexts)
 }
 
 function missingSentinels(
@@ -83,7 +142,16 @@ function missingSentinels(
   sentinelTexts: readonly string[],
 ): string[] {
   const missing: string[] = []
-  for (const sentinel of sentinelTexts) {
+  for (let i = 0; i < sentinelTexts.length; i += 1) {
+    if (!hasArraySlot(sentinelTexts, i)) {
+      missing.push("")
+      continue
+    }
+    const sentinel = sentinelTexts[i]
+    if (typeof sentinel !== "string") {
+      missing.push("")
+      continue
+    }
     const needle = normalizeSpokenText(sentinel)
     if (needle.length === 0 || !haystack.includes(needle)) {
       missing.push(sentinel)
@@ -97,8 +165,16 @@ effect function judgeRedactedTranscript(
   transcript: string,
   expectation: RedactionVerifyExpectation,
 ): RedactionVerifierFinding!ElizaError {
+  if (!isNonBlankString(verifierId)) {
+    throw new ElizaError(
+      "audio redaction verifier requires a non-empty verifier id",
+      { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
+    )
+  }
   try assertVerifyExpectation(expectation)
-  const haystack = normalizeSpokenText(transcript)
+  const haystack = typeof transcript === "string"
+    ? normalizeSpokenText(transcript)
+    : ""
   if (haystack.length === 0) {
     throw new ElizaError(
       "audio redaction verifier returned an empty transcript",
@@ -134,15 +210,30 @@ effect function verifyAudioRedaction(
   input: RedactionTranscribeInput,
   expectation: RedactionVerifyExpectation,
 ): RedactionVerifyResult!(ElizaError | Foreign) {
-  if (transcribers.length === 0) {
+  if (!Array.isArray(transcribers) || transcribers.length === 0) {
     throw new AudioRedactionVerifyUnavailableError(
       "no verifier transcriber configured — refusing a vacuous pass",
     )
   }
+  for (let i = 0; i < transcribers.length; i += 1) {
+    if (!hasArraySlot(transcribers, i)) {
+      throw new AudioRedactionVerifyUnavailableError(
+        `verifier transcriber at index ${i} is missing`,
+      )
+    }
+    const candidate = transcribers[i]
+    if (!isValidTranscriber(candidate)) {
+      throw new AudioRedactionVerifyUnavailableError(
+        `verifier transcriber at index ${i} is invalid`,
+      )
+    }
+  }
   try assertVerifyExpectation(expectation)
   const findings: RedactionVerifierFinding[] = []
-  for (const transcriber of transcribers) {
-    const transcript = try foreign(() => transcriber.transcribe(input))
+  for (let i = 0; i < transcribers.length; i += 1) {
+    const transcriber = transcribers[i]
+    const isolatedInput = cloneTranscribeInput(input)
+    const transcript = try foreign(() => transcriber.transcribe(isolatedInput))
     const haystack = typeof transcript?.text === "string"
       ? normalizeSpokenText(transcript.text)
       : ""
@@ -160,25 +251,34 @@ effect function verifyAudioRedaction(
 }
 export const verifyAudioRedactionPromise = promised(verifyAudioRedaction)
 
+effect function hasNonEmptyNormalizedStrings(
+  values: unknown,
+): boolean!never {
+  if (!Array.isArray(values) || values.length === 0) return false
+  for (let i = 0; i < values.length; i += 1) {
+    if (!hasArraySlot(values, i)) return false
+    const text = values[i]
+    if (typeof text !== "string" || normalizeSpokenText(text).length === 0) {
+      return false
+    }
+  }
+  return true
+}
+
 effect function assertVerifyExpectation(
   expectation: RedactionVerifyExpectation,
 ): void!ElizaError {
   if (
-    expectation.piiTexts.length === 0
-    || expectation.piiTexts.some((text) => normalizeSpokenText(text).length === 0)
+    !expectation
+    || typeof expectation !== "object"
+    || !try hasNonEmptyNormalizedStrings(expectation.piiTexts)
   ) {
     throw new ElizaError(
       "audio redaction verification requires non-empty normalized PII texts",
       { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
     )
   }
-  if (
-    !expectation.sentinelTexts
-    || expectation.sentinelTexts.length === 0
-    || expectation.sentinelTexts.some(
-      (text) => normalizeSpokenText(text).length === 0,
-    )
-  ) {
+  if (!try hasNonEmptyNormalizedStrings(expectation.sentinelTexts)) {
     throw new ElizaError(
       "audio redaction verification requires non-empty normalized sentinel texts",
       { code: "AUDIO_REDACTION_VERIFY_EXPECTATION_INVALID" },
