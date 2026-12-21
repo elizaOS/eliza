@@ -150,8 +150,21 @@ export effect function getStatus(port: WebsiteBlockerPlugin = WebsiteBlocker) {
   return { ...status, active, status: normalizedStatus }
 }
 
+const countrySecondLevelLabels = new Set(["ac", "co", "com", "edu", "go", "gov", "lg", "mi", "ne", "net", "or", "org", "sch"])
+
+function wwwCounterpart(domain: string): readonly string[] {
+  if (domain.startsWith("www.")) {
+    const apex = domain.slice("www.".length)
+    return apex.includes(".") ? [apex] : []
+  }
+  const labels = domain.split(".")
+  const isCountryApex = labels.length === 3 && labels[2].length === 2 && countrySecondLevelLabels.has(labels[1])
+  return isCountryApex ? [`www.${domain}`] : []
+}
+
 export effect function applyWebsiteBlock(options: { domains: readonly string[]; durationMinutes?: number }, port: WebsiteBlockerPlugin = WebsiteBlocker) {
-  const domains = [...new Set(options.domains.map(normalizeDomain))].filter((domain) => domain !== "")
+  const requested = [...new Set(options.domains.map(normalizeDomain))].filter((domain) => domain !== "")
+  const domains = [...new Set(requested.flatMap((domain) => [domain, ...wwwCounterpart(domain)]))]
   const permission = try nativeReply("ElizaWebsiteBlocker", "checkPermissions", WebPermission, () => port.checkPermissions())
   const nowMs = try Clock.currentTimeMillis
   const delta = (options.durationMinutes ?? 0) * 60000

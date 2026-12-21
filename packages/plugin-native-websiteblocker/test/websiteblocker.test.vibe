@@ -208,3 +208,36 @@ it.effect('Policy installation, expiry reflection, and stopBlock enforce grants,
     startedNormalized: true,
   })
 })
+
+it.effect('A www-named or country-code apex request also blocks its counterpart host the native exact-match policy would miss (spec/nativeWebsiteblocker/index.md, "Story: See which websites my device is actually blocking")', effect () => {
+  const wwwNamed = createFakeWebsiteBlocker(makeStatus({ matchMode: "exact" }))
+  const wwwStarted = try applyWebsiteBlock({ domains: ["www.example.com"] }, wwwNamed.port)
+  const apexBlocked = try blockWebsite("example.com", wwwNamed.port)
+
+  const countryApex = createFakeWebsiteBlocker(makeStatus({ matchMode: "exact" }))
+  const countryStarted = try applyWebsiteBlock({ domains: ["example.co.uk"] }, countryApex.port)
+  const countryWwwBlocked = try blockWebsite("www.example.co.uk", countryApex.port)
+
+  const subdomain = createFakeWebsiteBlocker(makeStatus({ matchMode: "exact" }))
+  const subdomainStarted = try applyWebsiteBlock({ domains: ["news.example.com"] }, subdomain.port)
+
+  try equal({
+    wwwStartedSuccess: wwwStarted.success,
+    wwwRequest: wwwNamed.calls.includes("startBlock:www.example.com,example.com:indefinite"),
+    apexBlocked,
+    countryStartedSuccess: countryStarted.success,
+    countryRequest: countryApex.calls.includes("startBlock:example.co.uk,www.example.co.uk:indefinite"),
+    countryWwwBlocked,
+    subdomainStartedSuccess: subdomainStarted.success,
+    subdomainRequest: subdomain.calls.includes("startBlock:news.example.com:indefinite"),
+  }, {
+    wwwStartedSuccess: true,
+    wwwRequest: true,
+    apexBlocked: true,
+    countryStartedSuccess: true,
+    countryRequest: true,
+    countryWwwBlocked: true,
+    subdomainStartedSuccess: true,
+    subdomainRequest: true,
+  })
+})
