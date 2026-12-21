@@ -1,0 +1,112 @@
+import { readSecretSetting, type IAgentRuntime, type SecretSettingInput, type SettingInstance } from "@elizaos/core"
+import { assert, it } from "@effect/vitest"
+import { handleTextSmall } from "../src/index.vibe"
+import { makeBaseRuntime, startServer } from node
+
+module node {
+  import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+  import { AgentRuntime as CoreAgentRuntime, type IAgentRuntime as CoreIAgentRuntime } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeBaseRuntime(): CoreIAgentRuntime {
+    return new CoreAgentRuntime({ character: { name: "Ada", bio: [] as string[] }, logLevel: "fatal" })
+  }
+
+  export interface CapturedServer {
+    readonly baseUrl: string
+    readonly requests: Array<Record<string, unknown>>
+    close(): Promise<void>
+  }
+
+  /** @throws {unknown} */
+  export async function startServer(
+    respond: (json: Record<string, unknown>, res: ServerResponse) => void,
+  ): Promise<CapturedServer> {
+    const requests: Array<Record<string, unknown>> = []
+    const srv = createServer((req: IncomingMessage, res: ServerResponse) => {
+      const parts: Buffer[] = []
+      req.on("data", (part: Buffer) => { parts.push(part) })
+      req.on("end", () => {
+        if (req.method === "GET") {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ max_tokens: 128_000 }))
+          return
+        }
+        const json = JSON.parse(Buffer.concat(parts).toString("utf8")) as Record<string, unknown>
+        requests.push(json)
+        respond(json, res)
+      })
+    })
+    await new Promise<void>((ready) => { srv.listen(0, "127.0.0.1", ready) })
+    const bound = srv.address()
+    const port = bound && typeof bound === "object" ? bound.port : 0
+    return {
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      requests,
+      close: () => new Promise<void>((done) => { srv.close(() => done()) }),
+    }
+  }
+}
+
+function makeRuntime(baseUrl: string): IAgentRuntime {
+  const settings: Record<string, string> = {
+    ANTHROPIC_API_KEY: "test-anthropic-key",
+    ANTHROPIC_AUTH_MODE: "apikey",
+    ANTHROPIC_BASE_URL: baseUrl,
+  }
+  const runtime = makeBaseRuntime()
+  runtime.getSetting = (key: string) => settings[key] ?? null
+  runtime.getSecret = <S,>(setting: SettingInstance, input: SecretSettingInput<S>) =>
+    readSecretSetting(input, settings[setting.key])
+  runtime.emitEvent = async () => undefined
+  runtime.reportError = () => undefined
+  return runtime
+}
+
+it("keeps an enabled thinking budget inside the Anthropic wire limits for max_tokens", async () => {
+  const server = await startServer((_json, res) => {
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({ content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", usage: { input_tokens: 10, output_tokens: 5 } }))
+  })
+  try {
+    const runtime = makeRuntime(server.baseUrl)
+    await handleTextSmall(runtime, {
+      prompt: "budget equals cap",
+      maxTokens: 4096,
+      providerOptions: { anthropic: { thinking: { type: "enabled", budgetTokens: 4096 } } },
+    })
+    await handleTextSmall(runtime, {
+      prompt: "budget above cap",
+      maxTokens: 2048,
+      providerOptions: { anthropic: { thinking: { type: "enabled", budgetTokens: 10_000 } } },
+    })
+    await handleTextSmall(runtime, {
+      prompt: "budget below minimum",
+      maxTokens: 8192,
+      providerOptions: { anthropic: { thinking: { type: "enabled", budgetTokens: 512 } } },
+    })
+    await handleTextSmall(runtime, {
+      prompt: "budget already valid",
+      maxTokens: 8192,
+      providerOptions: { anthropic: { thinking: { type: "enabled", budgetTokens: 4096 } } },
+    })
+    assert.deepStrictEqual(
+      server.requests.map((request) => [request.max_tokens, request.thinking]),
+      [
+        [4096, { type: "enabled", budget_tokens: 4095 }],
+        [2048, { type: "enabled", budget_tokens: 2047 }],
+        [8192, { type: "enabled", budget_tokens: 1024 }],
+        [8192, { type: "enabled", budget_tokens: 4096 }],
+      ],
+    )
+    const refused = await handleTextSmall(runtime, {
+      prompt: "cap cannot hold a thinking budget",
+      maxTokens: 1024,
+      providerOptions: { anthropic: { thinking: { type: "enabled", budgetTokens: 2048 } } },
+    }).then(() => undefined, (error: unknown) => error)
+    assert.strictEqual((refused as { code?: string })?.code, "ANTHROPIC_THINKING_BUDGET_UNSUPPORTED")
+    assert.strictEqual(server.requests.length, 4)
+  } finally {
+    await server.close()
+  }
+})
