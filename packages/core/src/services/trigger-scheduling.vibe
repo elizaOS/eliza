@@ -402,9 +402,10 @@ function timingUntil(nowMs: number, nextRunAtMs: number | null): TriggerTiming |
   return { updatedAt: now, updateIntervalMs: Math.max(0, next - now), nextRunAtMs: next }
 }
 
-function timingEvery(nowMs: number, interval: number): TriggerTiming {
+export function timingEvery(nowMs: number, interval: number): TriggerTiming {
   const now = boundedTriggerNowMs(nowMs)
-  return { updatedAt: now, updateIntervalMs: interval, nextRunAtMs: now + interval }
+  const every = Number.isFinite(interval) && interval > 0 ? interval : MIN_TRIGGER_INTERVAL_MS
+  return { updatedAt: now, updateIntervalMs: every, nextRunAtMs: now + every }
 }
 
 error UnsupportedTriggerType { message: string }

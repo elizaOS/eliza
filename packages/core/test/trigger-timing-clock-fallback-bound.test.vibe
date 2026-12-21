@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { boundedTriggerNowMs } from "../src/services/trigger-scheduling.vibe"
+import { boundedTriggerNowMs, timingEvery } from "../src/services/trigger-scheduling.vibe"
 
 it("NaN trigger clock falls back to zero", () => {
   assert.strictEqual(boundedTriggerNowMs(Number.NaN), 0)
@@ -7,4 +7,8 @@ it("NaN trigger clock falls back to zero", () => {
   assert.strictEqual(boundedTriggerNowMs(undefined), 0)
   assert.strictEqual(boundedTriggerNowMs(123), 123)
   assert.strictEqual(boundedTriggerNowMs(0), 0)
+  assert.deepStrictEqual(timingEvery(1000, Number.NaN), { updatedAt: 1000, updateIntervalMs: 60000, nextRunAtMs: 61000 })
+  assert.deepStrictEqual(timingEvery(1000, Number.POSITIVE_INFINITY), { updatedAt: 1000, updateIntervalMs: 60000, nextRunAtMs: 61000 })
+  assert.deepStrictEqual(timingEvery(1000, -5), { updatedAt: 1000, updateIntervalMs: 60000, nextRunAtMs: 61000 })
+  assert.deepStrictEqual(timingEvery(1000, 5000), { updatedAt: 1000, updateIntervalMs: 5000, nextRunAtMs: 6000 })
 })
