@@ -1,0 +1,39 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { InboxService } from "../src/index.vibe"
+
+it.effect(`Search includes resolved triage entries when unresolvedOnly is false (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")`, effect () => {
+  const service = new InboxService({ agentId: "inbox-search-resolved-agent" } as never)
+  const repo = service.getRepository()
+  const open = repo.storeTriage({
+    source: "slack",
+    sourceMessageId: "search-open",
+    channelName: "ops",
+    channelType: "group",
+    classification: "urgent",
+    urgency: "high",
+    confidence: 0.9,
+    snippet: "Open item",
+  })
+  const resolved = repo.storeTriage({
+    source: "slack",
+    sourceMessageId: "search-resolved",
+    channelName: "ops",
+    channelType: "group",
+    classification: "urgent",
+    urgency: "high",
+    confidence: 0.9,
+    snippet: "Resolved item",
+  })
+  assert.isTrue(repo.markResolved(resolved.id))
+
+  assert.deepEqual(service.search().map((entry) => entry.id), [open.id])
+  assert.deepEqual(
+    service.search({ unresolvedOnly: false }).map((entry) => entry.id).sort(),
+    [open.id, resolved.id].sort(),
+  )
+  assert.deepEqual(
+    service.search({ classification: "urgent", unresolvedOnly: false }).map((entry) => entry.id).sort(),
+    [open.id, resolved.id].sort(),
+  )
+})

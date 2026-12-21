@@ -177,6 +177,9 @@ export class InboxService extends Service {
     if (opts.classification) {
       return this.repository.getByClassification(opts.classification, opts)
     }
+    if (opts.unresolvedOnly === false) {
+      return this.repository.getAll(opts.limit !== undefined ? { limit: opts.limit } : undefined)
+    }
     return this.repository.getUnresolved(opts.limit !== undefined ? { limit: opts.limit } : undefined)
   }
 

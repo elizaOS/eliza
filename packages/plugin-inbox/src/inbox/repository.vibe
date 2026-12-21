@@ -221,6 +221,13 @@ export class InboxRepository {
     )
   }
 
+  getAll(opts?: { readonly limit?: number; readonly includeSnoozed?: boolean }): TriageEntry[] {
+    return this.queryEntries(
+      (entry, nowIso) => opts?.includeSnoozed === true || !isSnoozedActive(entry, nowIso),
+      opts?.limit,
+    )
+  }
+
   getByClassification(
     classification: TriageClassification,
     opts?: { readonly limit?: number; readonly includeSnoozed?: boolean; readonly unresolvedOnly?: boolean },
