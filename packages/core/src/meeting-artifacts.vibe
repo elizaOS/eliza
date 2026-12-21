@@ -619,6 +619,14 @@ export function validateMeetingArtifact(
   evidenceRows.forEach((row, index) => {
     if (!isObjectRecord(row)) return
     if (
+      (row.kind === "media" || row.kind === "video" || row.kind === "screenshot")
+      && row.mediaRefId === undefined
+    ) {
+      errors.push(
+        `evidenceArtifacts[${index}].mediaRefId is required for ${row.kind} evidence`,
+      )
+    }
+    if (
       row.mediaRefId !== undefined
       && (!isNonEmptyString(row.mediaRefId) || !mediaIds.has(row.mediaRefId))
     ) {
@@ -649,12 +657,12 @@ export effect function assertValidMeetingArtifact(value: unknown): void!InvalidM
 }
 
 module edge {
-  import { asLegacy, runDetachedSync } from "./edge.vibe"
+  import { toError, runDetachedSync } from "./edge.vibe"
   import { assertValidMeetingArtifact, type MeetingArtifact } from "./meeting-artifacts.vibe"
 
   /** @throws {Error} */
   export function assertValidMeetingArtifactOrThrow(value: unknown): asserts value is MeetingArtifact {
-    runDetachedSync(asLegacy(Error, assertValidMeetingArtifact(value)))
+    runDetachedSync(toError(Error, assertValidMeetingArtifact(value)))
   }
 }
 import { assertValidMeetingArtifactOrThrow } from edge

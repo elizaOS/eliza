@@ -1,0 +1,100 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(
+  evidenceArtifacts: Record<string, unknown>[],
+): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+    },
+    media: [{ id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" }],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [{ id: "participant-1" }],
+    diarizedSpeakers: [{
+      id: "speaker-1",
+      sourceStreamIds: ["stream-1"],
+      entityBindingId: "binding-1",
+      name: { displayName: "Ada", provenance: "self_introduction", confidence: 0.9 },
+    }],
+    entityBindings: [{
+      id: "binding-1",
+      diarizedSpeakerId: "speaker-1",
+      entityId: "entity-1",
+      status: "active",
+      provenance: "self_introduction",
+      confidence: 0.9,
+    }],
+    transcriptSpans: [{
+      id: "span-1",
+      sourceStreamId: "stream-1",
+      speakerId: "speaker-1",
+      startMs: 0,
+      endMs: 1000,
+      text: "hello",
+      words: [{ text: "hello", startMs: 0, endMs: 1000 }],
+    }],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts,
+  }
+}
+
+it("rejects media evidence that references no media", () => {
+  const result = validateMeetingArtifact(validArtifact([
+    { id: "evidence-1", kind: "media", description: "recording" },
+  ]))
+  assert.strictEqual(result.valid, false)
+  assert.include(
+    result.errors,
+    "evidenceArtifacts[0].mediaRefId is required for media evidence",
+  )
+})
+
+it("rejects video evidence that references no media", () => {
+  const result = validateMeetingArtifact(validArtifact([
+    { id: "evidence-1", kind: "video" },
+  ]))
+  assert.strictEqual(result.valid, false)
+  assert.include(
+    result.errors,
+    "evidenceArtifacts[0].mediaRefId is required for video evidence",
+  )
+})
+
+it("rejects screenshot evidence that references no media", () => {
+  const result = validateMeetingArtifact(validArtifact([
+    { id: "evidence-1", kind: "screenshot", transcriptSpanIds: ["span-1"] },
+  ]))
+  assert.strictEqual(result.valid, false)
+  assert.include(
+    result.errors,
+    "evidenceArtifacts[0].mediaRefId is required for screenshot evidence",
+  )
+})
+
+it("accepts media evidence that references declared media", () => {
+  const result = validateMeetingArtifact(validArtifact([
+    { id: "evidence-1", kind: "media", mediaRefId: "media-1", description: "recording" },
+  ]))
+  assert.strictEqual(result.valid, true)
+})
+
+it("accepts non-media evidence without a media reference", () => {
+  const result = validateMeetingArtifact(validArtifact([
+    { id: "evidence-1", kind: "log", description: "join log" },
+    { id: "evidence-2", kind: "metrics", description: "wer 0.1" },
+    { id: "evidence-3", kind: "benchmark_report", description: "report" },
+  ]))
+  assert.strictEqual(result.valid, true)
+})
