@@ -128,7 +128,7 @@ export effect function recordTaskWake(
   const scheduler = try Machine
   const firedAtMs = event.firedAtMs
   if (!Number.isSafeInteger(firedAtMs) || firedAtMs < 0) {
-    throw new TaskScheduleRefused({ reason: "Wake firedAtMs must be a safe integer." })
+    throw new TaskScheduleRefused({ reason: "Wake firedAtMs must be a non-negative safe integer." })
   }
   return scheduler.send({
     type: "recordWake",

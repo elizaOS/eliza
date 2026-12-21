@@ -4,8 +4,8 @@ import { TaskScheduleRefused, elizaTasksMachine, recordTaskWake } from "../src/i
 describe("recordTaskWake negative fired time", () => {
   it.effect("records no wake fired before time began", effect () => {
     provide elizaTasksMachine() {
-      const refused = recordTaskWake({ kind: "refresh", firedAtMs: -1 }) catch (error) => error instanceof TaskScheduleRefused ? "refused" : "other"
-      try Effect.try(() => assert.strictEqual(refused, "refused"))
+      const refused = recordTaskWake({ kind: "refresh", firedAtMs: -1 }) catch (error) => error instanceof TaskScheduleRefused ? error.reason : "other"
+      try Effect.try(() => assert.strictEqual(refused, "Wake firedAtMs must be a non-negative safe integer."))
     }
   })
 })
