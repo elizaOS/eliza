@@ -1670,3 +1670,19 @@ it.live(`Hear Maps answer in its own words and isolate navigation relays per run
     isolated: [200, 409],
   }))
 })
+
+it.live('Read the details of a place whose provider id carries a slash or runs long (spec/maps/routing.md, "Only the owner\'s next turn answers an open question, with a listed place\'s id the model passes, within ten minutes")', effect () => {
+  const asked: string[] = []
+  const link: MapsCloudLink = {
+    async request(request) {
+      const id = (request.body as { readonly id: string }).id
+      asked.push(id)
+      return { kind: "answered", status: 200, body: { providerId: "openstreetmap", attribution: "OpenStreetMap contributors", place: { providerId: "openstreetmap", id, name: "Ferry Building", coordinate: ferry, attribution: "OpenStreetMap contributors", fetchedAt: Date.now() } } }
+    },
+  }
+  const longId = `node/${"1".repeat(295)}`
+  const slashed = try mapsService(link).detail("node/123456")
+  const long = try mapsService(link).detail(longId)
+  try Effect.try(() => assert.deepStrictEqual({ asked, names: [slashed?.name, long?.name], ids: [slashed?.id, long?.id] },
+    { asked: ["node/123456", longId], names: ["Ferry Building", "Ferry Building"], ids: ["node/123456", longId] }))
+})
