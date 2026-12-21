@@ -4,6 +4,7 @@ import { ElizaError } from "../errors.vibe"
 import type { Action, ActionParameter, ActionParameterSchema } from "../types/components.vibe"
 import type { JSONSchema } from "../types/model.vibe"
 import { isObjectRecord as isRecord } from "../utils/type-guards.vibe"
+import { readActionParameterWord } from "./action-parameter-words.vibe"
 
 export function untypedUnionConstraintKeys(schema: object): string[] {
   return Object.entries(schema)
@@ -129,13 +130,24 @@ function readEnumValues(
   return undefined
 }
 
+function requireParameterWord(name: unknown, label: string): string {
+  const word = readActionParameterWord(name)
+  if (word === undefined) {
+    throw new ElizaError(
+      `Action parameter ${label} must be one visible identifier word with no whitespace or invisible characters`,
+      { code: "ACTION_SCHEMA_INVALID_PARAMETER_NAME" },
+    )
+  }
+  return word
+}
+
 function readRequiredPropertyNames(schema: ActionParameterSchema): Set<string> {
   const required = (schema as RawActionParameterSchema).required
   if (!Array.isArray(required)) {
     return new Set()
   }
   return new Set(
-    required.filter((entry): entry is string => typeof entry === "string"),
+    required.map((entry) => requireParameterWord(entry, "required property name")),
   )
 }
 
@@ -251,7 +263,8 @@ effect function actionParameterSchemaToJsonSchema(
     const requiredNames = readRequiredPropertyNames(schema)
     const required: string[] = []
 
-    for (const [name, childSchema] of Object.entries(schema.properties ?? {})) {
+    for (const [rawName, childSchema] of Object.entries(schema.properties ?? {})) {
+      const name = requireParameterWord(rawName, "property name")
       properties[name] = try actionParameterSchemaToJsonSchema(childSchema, {
         path: `${path}.${name}`,
       })
@@ -313,12 +326,21 @@ effect function actionParametersToJsonSchema(
 ): ActionParametersJsonSchema!SchemaFailure {
   const properties: Record<string, JsonSchema> = {}
   const required: string[] = []
+  const seenNames = new Set<string>()
 
   for (const parameter of parameters) {
-    properties[parameter.name] = try actionParameterSchemaToJsonSchema(
+    const name = requireParameterWord(parameter.name, "name")
+    if (seenNames.has(name)) {
+      throw new ElizaError(
+        `Duplicate action parameter name '${name}' would overwrite the earlier parameter schema`,
+        { code: "ACTION_SCHEMA_DUPLICATE_PARAMETER_NAME" },
+      )
+    }
+    seenNames.add(name)
+    properties[name] = try actionParameterSchemaToJsonSchema(
       parameter.schema,
       {
-        path: parameter.name,
+        path: name,
         description: appendParameterExamples(
           parameter.description,
           parameter.examples,
@@ -327,7 +349,7 @@ effect function actionParametersToJsonSchema(
       },
     )
     if (parameter.required) {
-      required.push(parameter.name)
+      required.push(name)
     }
   }
 

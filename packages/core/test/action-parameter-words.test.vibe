@@ -1,0 +1,64 @@
+// spec/core/actionPlanning.md, "Story: Plan and execute tool calls"
+import { assert, describe, it } from "@effect/vitest"
+import { actionToJsonSchemaOrThrow } from "../src/actions/action-schema.vibe"
+import { actionParameterWordPattern, readActionParameterWord } from "../src/actions/action-parameter-words.vibe"
+import type { ActionParameter } from "../src/types/components.vibe"
+
+function parameter(name: string, schema: ActionParameter["schema"] = { type: "string" }, required = false): ActionParameter {
+  return { name, description: `${name} description`, required, schema }
+}
+
+function refuses(parameters: ActionParameter[]): boolean {
+  try {
+    actionToJsonSchemaOrThrow({ parameters })
+    return false
+  } catch {
+    return true
+  }
+}
+
+describe("action parameter words", () => {
+  it("reads shipped parameter identifier words exactly, case preserved", () => {
+    for (const value of ["userId", "room_id", "content-type", "subaction", "to", "a.b", "café", "x"]) {
+      assert.strictEqual(readActionParameterWord(value), value)
+      assert.isTrue(actionParameterWordPattern.test(value), value)
+    }
+  })
+
+  it("refuses identifier words that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "userId\u2800", "a\u202eb", "a\u0001b", "", " userId", "userId ", "user id", "room_id\u00a0", " ", "\u00a0"]) {
+      assert.strictEqual(readActionParameterWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(actionParameterWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readActionParameterWord(42), undefined)
+    assert.strictEqual(readActionParameterWord(null), undefined)
+    assert.strictEqual(readActionParameterWord(undefined), undefined)
+  })
+
+  it("admits a shipped-shape action and refuses respelled or duplicate identifier fields", () => {
+    const parameters = [
+      parameter("userId", { type: "string" }, true),
+      parameter("options", {
+        type: "object",
+        properties: { room_id: { type: "string" }, "content-type": { type: "string" } },
+        required: ["room_id"],
+      }),
+    ]
+    const schema = actionToJsonSchemaOrThrow({ parameters })
+    assert.deepEqual(schema.required, ["userId"])
+    assert.deepEqual(Object.keys(schema.properties), ["userId", "options"])
+    assert.deepEqual(schema.properties.options.required, ["room_id"])
+
+    for (const bad of [
+      [parameter(" userId")],
+      [parameter("\u2800")],
+      [parameter("user id")],
+      [parameter("userId"), parameter("userId", { type: "number" })],
+      [parameter("options", { type: "object", properties: { " room_id": { type: "string" } } })],
+      [parameter("options", { type: "object", properties: { room_id: { type: "string" } }, required: [" room_id"] })],
+      [parameter("options", { type: "object", properties: { room_id: { type: "string" } }, required: ["\u200b"] })],
+    ]) {
+      assert.isTrue(refuses(bad), JSON.stringify(bad.map((entry) => entry.name)))
+    }
+  })
+})
