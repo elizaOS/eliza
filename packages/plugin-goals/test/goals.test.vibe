@@ -139,6 +139,35 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
     }
   })
 
+  it.effect("Re-imports a goal identifier whose stored row is deleted, replacing that row", () => effect {
+    const layer = inMemoryGoalDirectoryLayer({ goals: sampleGoals })
+    provide layer {
+      const reimported = try importGoal(ownerId, {
+        ownerId,
+        goalId: "goal-deleted",
+        title: "Revived draft",
+        goalStatus: "GoalActive",
+        goalReview: "ReviewIdle",
+      })
+      const duplicate = try importGoal(ownerId, {
+        ownerId,
+        goalId: "goal-deleted",
+        title: "Revived again",
+        goalStatus: "GoalActive",
+        goalReview: "ReviewIdle",
+      })
+      const all = try listGoals(ownerId, "AllGoals")
+      try Effect.try(() => {
+        assert.strictEqual(reimported, true)
+        assert.strictEqual(duplicate, false)
+        assert.deepStrictEqual(
+          all.filter((row) => row.goalId === "goal-deleted").map((row) => row.title),
+          ["Revived draft"],
+        )
+      })
+    }
+  })
+
   it.effect("Runs GOAL_VIEWS action, goals-overview provider, and HTTP routes over runtime cache (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\"; spec/goals/index.md, \"The owner's goal overview is offered in the goals and general contexts\")", () => effect {
     const runtime = try Effect.try(() => makeRuntime(ownerId))
     const plugin = createGoalsPlugin()
