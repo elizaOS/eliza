@@ -128,10 +128,17 @@ export function resolveDefaultIMessageAccountId(runtime: IAgentRuntime): string 
   return selectDefaultConnectorAccountId(listIMessageAccountIds(runtime))
 }
 
+// Config tables are keyed by an account or group id stated outside this
+// package, so only an own entry under the exact id counts: an inherited
+// name ("constructor", "__proto__", "toString", ...) is not a configured
+// account or group, and must not shadow a real entry in a fallback table.
+function readConfigEntry<T>(table: Record<string, T> | undefined, id: string): T | undefined {
+  if (!table || typeof table !== "object") return undefined
+  return Object.prototype.hasOwnProperty.call(table, id) ? table[id] : undefined
+}
+
 function getAccountConfig(runtime: IAgentRuntime, accountId: string): IMessageAccountConfig | undefined {
-  const accounts = getMultiAccountConfig(runtime).accounts
-  if (!accounts || typeof accounts !== "object") return undefined
-  return accounts[accountId]
+  return readConfigEntry(getMultiAccountConfig(runtime).accounts, accountId)
 }
 
 function filterDefined<T extends object>(obj: T): Partial<T> {
@@ -215,7 +222,7 @@ export function resolveIMessageGroupConfig(
 ): IMessageGroupConfig | undefined {
   const multiConfig = getMultiAccountConfig(runtime)
   const accountConfig = getAccountConfig(runtime, accountId)
-  return accountConfig?.groups?.[groupId] ?? multiConfig.groups?.[groupId]
+  return readConfigEntry(accountConfig?.groups, groupId) ?? readConfigEntry(multiConfig.groups, groupId)
 }
 
 export function isIMessageMentionRequired(params: {
