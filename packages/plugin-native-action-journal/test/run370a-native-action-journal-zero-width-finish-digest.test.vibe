@@ -24,6 +24,17 @@ describe("finishJournalEntry zero-width finish digest", () => {
         assert.strictEqual(next.tag, "Terminal")
         assert.deepStrictEqual(summaries, ["sha256:sum"])
       })
+      let refused = false
+      try {
+        try finishJournalEntry({
+          reserved: held, terminal: "JournalSucceeded",
+          summaryDigest: "\u200b\u2060", resultDigest: "sha256:res",
+        } as never, client as never)
+      } catch { refused = true }
+      try Effect.try(() => {
+        assert.isTrue(refused)
+        assert.deepStrictEqual(summaries, ["sha256:sum"])
+      })
     }
   })
 })
