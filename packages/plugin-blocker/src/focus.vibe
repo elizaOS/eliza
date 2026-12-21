@@ -58,7 +58,7 @@ function canonicalWebsiteDomain(target: string): string {
   const authority = withoutScheme.split(/[/?#]/u)[0] ?? ""
   const host = authority.slice(authority.lastIndexOf("@") + 1)
   const decoded = host.replace(/%([0-9a-f]{2})/gu, (match, hex) => {
-    const char = String.fromCharCode(Number.parseInt(hex, 16))
+    const char = String.fromCharCode(Number.parseInt(hex, 16)).toLowerCase()
     return /[a-z0-9._~-]/u.test(char) ? char : match
   })
   return decoded.replace(/:\d+$/u, "").replace(/\.$/u, "")
