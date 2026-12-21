@@ -1,6 +1,7 @@
 // spec/inbox/reads.md, "Pages keep their first read's identity and expose mailbox shifts"; spec/inbox/reads.md, "An attachment hint is kept only as Cloud sent it"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"; spec/inbox/outgoing.md, "A saved attachment of any type is a checked byte copy, never opened"; spec/inbox/display.md, "Only an absolute web link without credentials is kept, and its shown text is plain"
 // spec/inbox/managedRead.md, "A day recap reads a bounded Gmail page per selected account and reports omissions"
 import { attachmentMark } from "../../gen/inbox__reads.effect.vibe"
+import { senderEmailOf } from "../address-words.vibe"
 import { reviewOpaqueAttachment, type MailAttachmentReviewer, type OpaqueMailAttachment, type ReviewedMailAttachment } from "../mailbox/attachments.vibe"
 import { utf8Length } from "../mailbox/digest.vibe"
 import { MailProtocolFailed, type MailFailure, type MailUnreachable } from "../mailbox/failures.vibe"
@@ -46,11 +47,6 @@ function query(entries: Readonly<Record<string, string | undefined>>): string {
   return new URLSearchParams(Object.entries(entries).flatMap(([name, value]) => value === undefined ? [] : [[name, value]])).toString()
 }
 
-function senderEmail(from: string): string | null {
-  const candidate = (/<([^<>]+)>\s*$/.exec(from)?.[1] ?? from).trim()
-  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(candidate) ? candidate.toLowerCase() : null
-}
-
 effect function messageOf(card: typeof MailCardWire.Type): GmailMessage!MailProtocolFailed {
   return {
     id: try present(card.id),
@@ -58,7 +54,7 @@ effect function messageOf(card: typeof MailCardWire.Type): GmailMessage!MailProt
     subject: card.subject,
     from: card.from,
     ...(card.replyTo === undefined ? {} : { replyTo: card.replyTo }),
-    fromEmail: senderEmail(card.from),
+    fromEmail: senderEmailOf(card.from),
     to: card.to,
     cc: card.cc,
     ...attachmentFields[attachmentMark(card.hasAttachments !== undefined, card.hasAttachments === true)],
