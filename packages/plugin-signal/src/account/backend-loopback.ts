@@ -1009,8 +1009,16 @@ function loopbackChatListMethods(ctx: LoopbackCtx): Pick<
           const { pinnedMessageId: _cid, pinnedUntil: _cuntil, ...chatRest } = existing
           state.chats.set(wire, chatRest)
         }
+      } else if (pinnedUntil === undefined) {
+        const { pinnedUntil: _until, ...rest } = prev
+        state.chatOverlays.set(wire, { ...rest, pinnedMessageId: message })
+        const existing = state.chats.get(wire)
+        if (existing !== undefined) {
+          const { pinnedUntil: _cuntil, ...chatRest } = existing
+          state.chats.set(wire, { ...chatRest, pinnedMessageId: message })
+        }
       } else {
-        applyLoopbackOverlay(state, wire, { pinnedMessageId: message, ...(pinnedUntil === undefined ? {} : { pinnedUntil }) })
+        applyLoopbackOverlay(state, wire, { pinnedMessageId: message, pinnedUntil })
       }
       await persistOverlays()
       emit({ kind: "changed", chat: wire })
