@@ -23,24 +23,36 @@ module node {
     else seen.set(left, new WeakSet([right]))
     if (left instanceof Date && right instanceof Date) return Object.is(left.getTime(), right.getTime())
     if (left instanceof RegExp && right instanceof RegExp) return left.source === right.source && left.flags === right.flags
-    if (left instanceof Number && right instanceof Number) {
-      return Object.is(Number.prototype.valueOf.call(left), Number.prototype.valueOf.call(right))
+    const leftIsNumber = left instanceof Number
+    const rightIsNumber = right instanceof Number
+    if (leftIsNumber || rightIsNumber) {
+      if (!leftIsNumber || !rightIsNumber) return false
+      if (!Object.is(Number.prototype.valueOf.call(left), Number.prototype.valueOf.call(right))) return false
     }
-    if (left instanceof Boolean && right instanceof Boolean) {
-      return Boolean.prototype.valueOf.call(left) === Boolean.prototype.valueOf.call(right)
+    const leftIsBoolean = left instanceof Boolean
+    const rightIsBoolean = right instanceof Boolean
+    if (leftIsBoolean || rightIsBoolean) {
+      if (!leftIsBoolean || !rightIsBoolean) return false
+      if (Boolean.prototype.valueOf.call(left) !== Boolean.prototype.valueOf.call(right)) return false
     }
-    if (left instanceof String && right instanceof String) {
-      return String.prototype.valueOf.call(left) === String.prototype.valueOf.call(right)
+    const leftIsString = left instanceof String
+    const rightIsString = right instanceof String
+    if (leftIsString || rightIsString) {
+      if (!leftIsString || !rightIsString) return false
+      if (String.prototype.valueOf.call(left) !== String.prototype.valueOf.call(right)) return false
     }
-    if (
-      (left instanceof ArrayBuffer && right instanceof ArrayBuffer)
-      || (typeof SharedArrayBuffer === "function" && left instanceof SharedArrayBuffer && right instanceof SharedArrayBuffer)
-    ) {
-      if (left.byteLength !== right.byteLength) return false
-      const a = new Uint8Array(left)
-      const b = new Uint8Array(right)
+    const leftIsArrayBuffer = left instanceof ArrayBuffer
+    const rightIsArrayBuffer = right instanceof ArrayBuffer
+    const leftIsSharedArrayBuffer = typeof SharedArrayBuffer === "function" && left instanceof SharedArrayBuffer
+    const rightIsSharedArrayBuffer = typeof SharedArrayBuffer === "function" && right instanceof SharedArrayBuffer
+    if (leftIsArrayBuffer || rightIsArrayBuffer || leftIsSharedArrayBuffer || rightIsSharedArrayBuffer) {
+      if (leftIsArrayBuffer !== rightIsArrayBuffer || leftIsSharedArrayBuffer !== rightIsSharedArrayBuffer) return false
+      const leftBuf = left as ArrayBuffer | SharedArrayBuffer
+      const rightBuf = right as ArrayBuffer | SharedArrayBuffer
+      if (leftBuf.byteLength !== rightBuf.byteLength) return false
+      const a = new Uint8Array(leftBuf)
+      const b = new Uint8Array(rightBuf)
       for (let i = 0; i < a.length; i += 1) if (a[i] !== b[i]) return false
-      return true
     }
     if (ArrayBuffer.isView(left) && ArrayBuffer.isView(right)) {
       if (left.byteLength !== right.byteLength) return false
@@ -198,7 +210,7 @@ effect function persistIncomingMessageMemory(
   if (!isObject(memory) || !isObject(memory.content)) {
     throw publicationConflict("Incoming message memory and content must be objects", null)
   }
-  if (memory.id === undefined) return try persistMessageMemory(runtime, memory)
+  if (memory.id === undefined || memory.id === null) return try persistMessageMemory(runtime, memory)
   if (!isCleanId(memory.id)) {
     throw publicationConflict("Incoming message id must be a non-empty identifier", null)
   }

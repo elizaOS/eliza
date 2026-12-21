@@ -9,18 +9,32 @@ import type { Memory } from "../src/types/memory.vibe"
 import type { Content, UUID } from "../src/types/primitives.vibe"
 import type { IAgentRuntime } from "../src/types/runtime.vibe"
 
-it("deepEqual distinguishes different ArrayBuffers and boxed Number/Boolean primitives", () => {
+it("deepEqual distinguishes different ArrayBuffers/SharedArrayBuffers and boxed Number/Boolean/String primitives including extra own properties", () => {
   const bufA = new Uint8Array([1, 2, 3]).buffer
   const bufB = new Uint8Array([1, 2, 4]).buffer
   const bufC = new Uint8Array([1, 2]).buffer
   assert.strictEqual(deepEqual(bufA, bufB), false)
   assert.strictEqual(deepEqual(bufA, bufC), false)
   assert.strictEqual(deepEqual(bufA, new Uint8Array([1, 2, 3]).buffer), true)
+  assert.strictEqual(deepEqual(Object.assign(new Uint8Array([1, 2, 3]).buffer, { tag: "a" }), bufA), false)
+  if (typeof SharedArrayBuffer === "function") {
+    const sab = new SharedArrayBuffer(3)
+    new Uint8Array(sab).set([1, 2, 3])
+    assert.strictEqual(deepEqual(bufA, sab), false)
+    const sab2 = new SharedArrayBuffer(3)
+    new Uint8Array(sab2).set([1, 2, 4])
+    assert.strictEqual(deepEqual(sab, sab2), false)
+  }
 
   assert.strictEqual(deepEqual(new Number(1), new Number(2)), false)
   assert.strictEqual(deepEqual(new Number(Number.NaN), new Number(Number.NaN)), true)
+  assert.strictEqual(deepEqual(Object.assign(new Number(1), { tag: "a" }), new Number(1)), false)
   assert.strictEqual(deepEqual(new Boolean(true), new Boolean(false)), false)
   assert.strictEqual(deepEqual(new Boolean(true), new Boolean(true)), true)
+  assert.strictEqual(deepEqual(Object.assign(new Boolean(true), { tag: "a" }), new Boolean(true)), false)
+  assert.strictEqual(deepEqual(new String("a"), new String("b")), false)
+  assert.strictEqual(deepEqual(new String("a"), new String("a")), true)
+  assert.strictEqual(deepEqual(Object.assign(new String("a"), { tag: "a" }), new String("a")), false)
 })
 
 it.effect("bindIncomingMessagePersistence rejects blank/missing id, agentId, roomId, entityId, or null persisted", () =>
@@ -94,6 +108,17 @@ it.effect("persistIncomingMessageMemory rejects blank message id, non-object con
     )
     assert.strictEqual(created, 1)
     assert.strictEqual(okId, "00000000-0000-4000-8000-000000000099")
+
+    const nullIdRes = try Effect.tryPromise(() =>
+      persistIncomingMessageMemoryPromise(runtime, {
+        id: null as unknown as UUID,
+        roomId: "00000000-0000-4000-8000-000000000011" as UUID,
+        entityId: "00000000-0000-4000-8000-000000000012" as UUID,
+        content: { text: "hello null id" },
+      } as Memory),
+    )
+    assert.strictEqual(created, 2)
+    assert.strictEqual(nullIdRes, "00000000-0000-4000-8000-000000000099")
   },
 )
 
