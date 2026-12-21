@@ -29,9 +29,10 @@ export function readCloudTextSetting(runtime: IAgentRuntime, key: string): strin
 export function normalizeCloudModelIdentifier(raw: string): string {
   const trimmed = raw.trim()
   if (trimmed === "") return ""
-  const colonAt = trimmed.indexOf("::")
-  const withoutProviderColon = colonAt > 0 ? trimmed.slice(colonAt + 2).trim() : trimmed
-  return withoutProviderColon.toLowerCase()
+  const parts = trimmed.split("::").map((part) => part.trim()).filter((part) => part !== "")
+  if (parts.length === 0) return ""
+  if (trimmed.endsWith("::")) return ""
+  return parts.join("/").toLowerCase()
 }
 
 export function expandCatalogAliases(identifiers: readonly string[]): string[] {
