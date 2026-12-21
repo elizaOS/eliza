@@ -202,7 +202,7 @@ export class FormService extends Service {
       catch: (cause) => new FormStorageUnavailable({ reason: "Could not read form session.", cause }),
     })
     if (raw === undefined) return initial
-    const decoded = decodeState(raw) catch effect (cause) => {
+    const decoded = decodeState(structuredClone(raw)) catch effect (cause) => {
       throw new FormStorageUnavailable({ reason: "Stored form session is malformed.", cause })
     }
     try verifyOwner(ref, decoded)
@@ -212,7 +212,7 @@ export class FormService extends Service {
   private effect writeStoredSession(ref: FormReference, next: FormSession): void!(MissingFormIdentity | FormStorageUnavailable) {
     const key = try sessionKey(ref)
     const saved = try tryPromise({
-      try: () => this.host.setCache(key, next),
+      try: () => this.host.setCache(key, structuredClone(next)),
       catch: (cause) => new FormStorageUnavailable({ reason: "Could not save form session.", cause }),
     })
     if (!saved) throw new FormStorageUnavailable({ reason: "Cache refused to store form session." })
