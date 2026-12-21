@@ -143,7 +143,13 @@ export function resolveUserCargoFmtArgs(ownerDir: string, ownerManifest: string)
 // with invisible characters is written back under its real name, so the
 // merged clippy.toml actually parses as the key that was detected.
 export function clippyConfContent(userContent: string): string | undefined {
-  const cleaned = rustFileSource(userContent);
+  // Only detected key lines are spelling-normalised; string values and
+  // comments keep their exact bytes.
+  const keyLine = new RegExp(`^\\s*(?:${[...CLIPPY_TEST_ALLOW_KEYS, "too-many-lines-threshold"].join("|")})\\s*=`);
+  const cleaned = userContent.split("\n").map((line) => {
+    const plain = rustFileSource(line);
+    return keyLine.test(plain) ? plain : line;
+  }).join("\n");
   for (const key of CLIPPY_TEST_ALLOW_KEYS) {
     if (new RegExp(`^\\s*${key}\\s*=\\s*false\\b`, "m").test(cleaned)) return undefined;
   }
