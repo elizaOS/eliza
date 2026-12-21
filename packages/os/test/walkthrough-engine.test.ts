@@ -853,6 +853,21 @@ describe("Upstream general walkthrough engine (walkthrough-engine.mjs)", () => {
     expect(benignAndPrefixedUrl).toContain("boarding_pass=BP-1");
     expect(benignAndPrefixedUrl).not.toContain("sess-value");
     expect(benignAndPrefixedUrl).not.toContain("hash-value");
+    const spellingVariantUrl = redactSensitiveText(
+      "https://a.test/cb?clientSecret=camel-secret-value&accessToken=camel-token-value&refreshToken=refresh-token-value&userPassword=camel-pass-value&access.token=dot-token-value&auth.token=dot-auth-value&session_key=session-key-value&master_key=master-key-value&passphrase=phrase-value&credentials=cred-value&monkey=banana&author=ada",
+    );
+    expect(spellingVariantUrl).not.toContain("camel-secret-value");
+    expect(spellingVariantUrl).not.toContain("camel-token-value");
+    expect(spellingVariantUrl).not.toContain("refresh-token-value");
+    expect(spellingVariantUrl).not.toContain("camel-pass-value");
+    expect(spellingVariantUrl).not.toContain("dot-token-value");
+    expect(spellingVariantUrl).not.toContain("dot-auth-value");
+    expect(spellingVariantUrl).not.toContain("session-key-value");
+    expect(spellingVariantUrl).not.toContain("master-key-value");
+    expect(spellingVariantUrl).not.toContain("phrase-value");
+    expect(spellingVariantUrl).not.toContain("cred-value");
+    expect(spellingVariantUrl).toContain("monkey=banana");
+    expect(spellingVariantUrl).toContain("author=ada");
     expect(redacted).toContain("[redacted-ssn]");
     expect(redacted).toContain("[redacted-card]");
     expect(redacted).toContain("[redacted-secret]");
