@@ -1,0 +1,172 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function baseArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      platform: "local",
+      captureMode: "local_capture",
+      startedAt: "2026-12-21T10:00:00.000Z",
+      endedAt: "2026-12-21T11:00:00.000Z",
+      consent: { state: "granted", grantedAt: "2026-12-21T09:59:00.000Z" },
+      retentionPolicy: {
+        retainAudio: false,
+        retainTranscript: true,
+        scope: "owner-private",
+        expiresAt: "2027-01-21T11:00:00.000Z",
+      },
+    },
+    media: [
+      {
+        id: "media-1",
+        url: "/api/media/0123456789abcdef.mp3",
+        mimeType: "audio/mpeg",
+      },
+    ],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [],
+    diarizedSpeakers: [{ id: "speaker-1", sourceStreamIds: ["stream-1"] }],
+    entityBindings: [
+      {
+        id: "binding-1",
+        diarizedSpeakerId: "speaker-1",
+        entityId: "entity-1",
+        status: "active",
+        provenance: "platform",
+        confidence: 0.9,
+      },
+    ],
+    transcriptSpans: [
+      {
+        id: "span-1",
+        startMs: 0,
+        endMs: 1000,
+        text: "hello",
+        sourceStreamId: "stream-1",
+        speakerId: "speaker-1",
+        words: [{ text: "hello", startMs: 0, endMs: 1000 }],
+      },
+    ],
+    notes: [{ id: "note-1", text: "summary", transcriptSpanIds: ["span-1"] }],
+    actionItems: [
+      {
+        id: "action-1",
+        text: "ship it",
+        transcriptSpanIds: ["span-1"],
+        dueAt: "2026-12-25T00:00:00.000Z",
+      },
+    ],
+    decisions: [
+      { id: "decision-1", text: "agreed", transcriptSpanIds: ["span-1"] },
+    ],
+    evidenceArtifacts: [],
+    provenance: { createdAt: "2026-12-21T11:05:00.000Z" },
+  }
+}
+
+function meetingOf(
+  artifact: Record<string, unknown>,
+): Record<string, unknown> {
+  return artifact.meeting as Record<string, unknown>
+}
+
+describe("meeting artifact timestamp field validation", () => {
+  it("accepts coherent optional timestamps and absent ones", () => {
+    assert.isTrue(validateMeetingArtifact(baseArtifact()).valid)
+
+    const absent = baseArtifact()
+    delete (meetingOf(absent).consent as Record<string, unknown>).grantedAt
+    delete (meetingOf(absent).retentionPolicy as Record<string, unknown>)
+      .expiresAt
+    delete (absent.actionItems as Record<string, unknown>[])[0].dueAt
+    delete absent.provenance
+    assert.isTrue(validateMeetingArtifact(absent).valid)
+
+    const expiresAtEnd = baseArtifact()
+    ;(meetingOf(expiresAtEnd).retentionPolicy as Record<string, unknown>)
+      .expiresAt = "2026-12-21T11:00:00.000Z"
+    assert.isTrue(validateMeetingArtifact(expiresAtEnd).valid)
+
+    const deleted = baseArtifact()
+    const binding = (deleted.entityBindings as Record<string, unknown>[])[0]
+    binding.status = "deleted"
+    binding.deletedAt = "2026-12-21T12:00:00.000Z"
+    assert.isTrue(validateMeetingArtifact(deleted).valid)
+  })
+
+  it("rejects unparseable and non-string optional timestamps", () => {
+    const garbageGrant = baseArtifact()
+    ;(meetingOf(garbageGrant).consent as Record<string, unknown>).grantedAt =
+      "not-a-timestamp"
+    const garbageGrantResult = validateMeetingArtifact(garbageGrant)
+    assert.isFalse(garbageGrantResult.valid)
+    assert.isTrue(
+      garbageGrantResult.errors.some((e) =>
+        e.includes("meeting.consent.grantedAt"),
+      ),
+    )
+
+    const numericDue = baseArtifact()
+    ;(numericDue.actionItems as Record<string, unknown>[])[0].dueAt = 42
+    const numericDueResult = validateMeetingArtifact(numericDue)
+    assert.isFalse(numericDueResult.valid)
+    assert.isTrue(
+      numericDueResult.errors.some((e) =>
+        e.includes("actionItems[0].dueAt"),
+      ),
+    )
+
+    const badProvenance = baseArtifact()
+    ;(badProvenance.provenance as Record<string, unknown>).createdAt =
+      "2026-13-40T99:99:99Z"
+    const badProvenanceResult = validateMeetingArtifact(badProvenance)
+    assert.isFalse(badProvenanceResult.valid)
+    assert.isTrue(
+      badProvenanceResult.errors.some((e) =>
+        e.includes("provenance.createdAt"),
+      ),
+    )
+  })
+
+  it("rejects retention expiry before the meeting ends", () => {
+    const during = baseArtifact()
+    ;(meetingOf(during).retentionPolicy as Record<string, unknown>).expiresAt =
+      "2026-12-21T10:30:00.000Z"
+    const duringResult = validateMeetingArtifact(during)
+    assert.isFalse(duringResult.valid)
+    assert.isTrue(
+      duringResult.errors.some((e) =>
+        e.includes("meeting.retentionPolicy.expiresAt"),
+      ),
+    )
+  })
+
+  it("keeps a binding's deletion time with its status", () => {
+    const missing = baseArtifact()
+    ;(missing.entityBindings as Record<string, unknown>[])[0].status =
+      "deleted"
+    const missingResult = validateMeetingArtifact(missing)
+    assert.isFalse(missingResult.valid)
+    assert.isTrue(
+      missingResult.errors.some((e) =>
+        e.includes("entityBindings[0].deletedAt"),
+      ),
+    )
+
+    const stray = baseArtifact()
+    ;(stray.entityBindings as Record<string, unknown>[])[0].deletedAt =
+      "2026-12-21T12:00:00.000Z"
+    const strayResult = validateMeetingArtifact(stray)
+    assert.isFalse(strayResult.valid)
+    assert.isTrue(
+      strayResult.errors.some((e) =>
+        e.includes("entityBindings[0].deletedAt"),
+      ),
+    )
+  })
+})
