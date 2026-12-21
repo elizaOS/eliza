@@ -84,6 +84,11 @@ export interface BoundedTranscriptWindowResult {
   readonly matchedSegments: number
   readonly truncatedByChars: boolean
   readonly nextOffset: number | null
+  // True only when the first segment alone exceeds maxChars and was shown
+  // in part: nextOffset then equals the current offset, and the caller must
+  // retry that offset with a larger maxChars instead of paging forward (or
+  // retrying the same budget, which would return the same partial window).
+  readonly needsLargerBudget: boolean
 }
 
 function transcriptContentAndMetadata(transcript: Transcript): {
@@ -190,6 +195,9 @@ export function formatBoundedTranscriptWindow(
   // A first segment shown only in part is not consumed: the next window
   // starts at the same offset so a larger character budget can return the
   // whole segment instead of its remainder being skipped for good.
+  // needsLargerBudget is the distinct signal for that case, so a caller
+  // paging by nextOffset can tell "retry here with more room" apart from
+  // ordinary forward paging instead of looping at the same maxChars.
   const endOffset = partialFirstSegment ? window.offset : window.offset + includedCount
   const hasMore = partialFirstSegment || endOffset < filtered.length
   return {
@@ -203,6 +211,7 @@ export function formatBoundedTranscriptWindow(
     matchedSegments: filtered.length,
     truncatedByChars,
     nextOffset: hasMore ? endOffset : null,
+    needsLargerBudget: partialFirstSegment,
   }
 }
 

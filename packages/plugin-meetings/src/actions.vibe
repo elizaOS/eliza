@@ -314,7 +314,9 @@ async function handleTranscriptOp(
     return reply(callback, false, `No transcript segments matched in ${label} (status: ${transcript.status}).`)
   }
   const rangeNote = `segments ${bounded.window.offset + 1}-${bounded.window.offset + bounded.window.returnedSegments} of ${bounded.matchedSegments}`
-  const moreNote = bounded.nextOffset !== null ? ` (more available at offset=${bounded.nextOffset})` : ""
+  const moreNote = bounded.needsLargerBudget
+    ? ` (segment too large for the character budget; retry offset=${bounded.nextOffset} with a larger maxChars)`
+    : bounded.nextOffset !== null ? ` (more available at offset=${bounded.nextOffset})` : ""
   const redactedNote = disclosure === "RedactedDisclosure" ? " [redacted]" : ""
   return reply(
     callback,
@@ -328,6 +330,7 @@ async function handleTranscriptOp(
       totalSegments: bounded.totalSegments,
       hasMore: bounded.window.hasMore,
       nextOffset: bounded.nextOffset,
+      needsLargerBudget: bounded.needsLargerBudget,
     },
   )
 }
