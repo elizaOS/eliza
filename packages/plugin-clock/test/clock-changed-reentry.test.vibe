@@ -38,3 +38,48 @@ it.live(`A changed callback may read a Clock snapshot without deadlocking the ke
     })
   }
 })
+
+it.live(`A change landing during a changed callback still notifies (spec/clock/timers.md, "Story: Run multiple countdown timers")`, effect () => {
+  provide NodeServices.layer {
+    const fs = try FileSystem.FileSystem
+    try scoped(effect {
+      const directory = try fs.makeTempDirectoryScoped({ prefix: "clock-keeper-" })
+      const current = Date.UTC(2026, 11, 1, 6, 0)
+      let calls = 0
+      let releaseFirst: () => void = () => undefined
+      const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve })
+      let markStarted: () => void = () => undefined
+      const firstStarted = new Promise<void>((resolve) => { markStarted = resolve })
+      const keeper = try openClockKeeper({
+        directory,
+        now: sync(() => current),
+        zone: () => "UTC",
+        notices: {
+          post: () => Effect.void,
+          withdraw: () => Effect.void,
+        },
+        changed: () => effect {
+          calls += 1
+          if (calls === 1) {
+            markStarted()
+            try tryPromise(() => firstGate)
+          }
+        },
+      })
+      try ensuring(tryPromise(async () => {
+        const first = runPromise(keeper.timer({ type: "create", durationMs: 60_000, autoStart: true, label: "Tea" }))
+        await firstStarted
+        // Settles while the first changed() callback holds the notice
+        // lock; its followOnce is skipped, so the holder must re-check.
+        await runPromise(keeper.timer({ type: "create", durationMs: 120_000, autoStart: true, label: "Coffee" }))
+        releaseFirst()
+        const outcome = await Promise.race([
+          first.then(() => "created"),
+          new Promise<string>((resolve) => setTimeout(() => resolve("timeout"), 2_000)),
+        ])
+        assert.strictEqual(outcome, "created")
+        assert.strictEqual(calls, 2)
+      }), keeper.close())
+    })
+  }
+})
