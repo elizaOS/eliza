@@ -251,6 +251,10 @@ public final class ContactsEditorTest {
     require(ContactsEditor.typeName(ContactsEditor.PHONE_TYPES, 2, null).equals("mobile") && ContactsEditor.typeName(ContactsEditor.EMAIL_TYPES, 2, null).equals("work"), "Android's values");
     require(ContactsEditor.typeName(ContactsEditor.PHONE_TYPES, 0, "Boat").equals("custom:Boat") && ContactsEditor.typeValue(ContactsEditor.PHONE_TYPES, "custom:Boat") == 0, "custom label kept");
     require(ContactsEditor.typeName(ContactsEditor.PHONE_TYPES, 0, " ").equals("other") && ContactsEditor.typeName(ContactsEditor.PHONE_TYPES, 99, null).equals("other"), "unlabelled or unknown reads other");
+    // A stored custom label a draft would refuse must not be offered back: echoing it would fail validation,
+    // so it reads "other" like an unlabelled custom type and the untouched row keeps its label.
+    require(ContactsEditor.typeName(ContactsEditor.PHONE_TYPES, 0, "Boat\nClub").equals("other")
+      && ContactsEditor.typeName(ContactsEditor.EMAIL_TYPES, 0, "Boat\u0007Club").equals("other"), "a custom label with control characters reads other");
   }
 
   @Test public void aNewContactIsCreatedAndReadBackWithItsVersion() throws Exception {
