@@ -595,8 +595,10 @@ export class ComputerUseSessionManager {
   }
 
   getEvents(sessionId?: string, limit = 100): ComputerUseSessionEvent[] {
+    const count = Math.floor(limit)
+    if (count <= 0) return []
     const filtered = sessionId ? this.events.filter((e) => e.sessionId === sessionId) : this.events
-    return filtered.slice(-Math.max(1, limit))
+    return filtered.slice(-count)
   }
 
   subscribe(listener: (event: ComputerUseSessionEvent) => void): () => void {
