@@ -580,5 +580,6 @@ effect function useSelectedGrant(owner: Owner, target: GrantTarget, holdsScope: 
 }
 
 export function boundedGrantLifetimeMs(expiresAt: number | undefined, time: number | undefined): number {
+  if (expiresAt === Number.POSITIVE_INFINITY && typeof time === "number" && Number.isFinite(time)) return Number.MAX_SAFE_INTEGER
   return typeof expiresAt === "number" && Number.isFinite(expiresAt) && typeof time === "number" && Number.isFinite(time) ? Math.max(1, expiresAt - time) : 1
 }
