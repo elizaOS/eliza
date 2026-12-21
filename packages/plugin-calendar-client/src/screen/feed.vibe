@@ -54,8 +54,9 @@ export function feedRows(feed: typeof FeedAnswer.Type, asked: { readonly timeMin
 }
 
 export function phoneRow(event: AndroidCalendarEvent): ShownRead {
-  const begin = event.allDay ? localDateStart(new Date(event.begin).toISOString()) : event.begin
-  const end = event.allDay ? localDateStart(new Date(event.end).toISOString()) : event.end
+  const dayOf = (ms: number) => Number.isFinite(new Date(ms).getTime()) ? localDateStart(new Date(ms).toISOString()) : Number.NaN
+  const begin = event.allDay ? dayOf(event.begin) : event.begin
+  const end = event.allDay ? dayOf(event.end) : event.end
   return {
     key: event.id, calendarId: event.calendarId, title: event.title ?? "", place: event.location ?? "", notes: event.body ?? "",
     ...(event.creationId === undefined ? {} : { creationId: event.creationId }),
