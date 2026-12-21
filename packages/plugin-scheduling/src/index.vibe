@@ -351,8 +351,16 @@ export class SchedulingService extends Service {
   async claim(request: AnchorClaim): Promise<ClaimDecision> {
     const decision = await runPromise(Effect.provideService(claimScheduledTask(request), ScheduleAnchors, this.anchors))
     if (decision === "ClaimAnchor" && request.taskId === this.spine.anchor.anchorTask) {
-      const stored = await runPromise(this.anchors.read(request.taskId)).catch(() => undefined)
-      if (stored !== undefined) this.spine = { ...this.spine, anchor: stored }
+      // The claim already landed in the store, so a failed re-read is
+      // retried once rather than surfaced as a claim failure; the spine
+      // only ever moves forward, so a delayed read from an earlier
+      // concurrent claim cannot regress it to an older revision.
+      const stored = await runPromise(this.anchors.read(request.taskId))
+        .catch(() => runPromise(this.anchors.read(request.taskId)))
+        .catch(() => undefined)
+      if (stored !== undefined && stored.anchorRevision >= this.spine.anchor.anchorRevision) {
+        this.spine = { ...this.spine, anchor: stored }
+      }
     }
     return decision
   }
