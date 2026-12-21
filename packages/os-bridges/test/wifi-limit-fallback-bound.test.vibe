@@ -6,5 +6,7 @@ it("NaN wifi networks limit falls back to zero", () => {
   assert.strictEqual(boundedWifiNetworksLimit(Number.POSITIVE_INFINITY), 0)
   assert.strictEqual(boundedWifiNetworksLimit(undefined), undefined)
   assert.strictEqual(boundedWifiNetworksLimit(5), 5)
-  assert.strictEqual(boundedWifiNetworksLimit(0), 0)
+  assert.strictEqual(boundedWifiNetworksLimit(0), undefined)
+  assert.strictEqual(boundedWifiNetworksLimit(-1), undefined)
+  assert.strictEqual(boundedWifiNetworksLimit(-5), undefined)
 })

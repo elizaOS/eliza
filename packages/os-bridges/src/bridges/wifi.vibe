@@ -99,5 +99,5 @@ export function wifiClient(plugin: WiFiPlugin = wifiPlugin(), name = "ElizaWiFi"
 }
 
 export function boundedWifiNetworksLimit(limit: number | undefined): number | undefined {
-  return limit === undefined || Number.isFinite(limit) ? limit : 0
+  return limit === undefined ? undefined : !Number.isFinite(limit) ? 0 : limit <= 0 ? undefined : limit
 }
