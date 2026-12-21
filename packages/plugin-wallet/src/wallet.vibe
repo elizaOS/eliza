@@ -28,7 +28,7 @@ import {
   buildWalletIntent, prepareWalletOperationRun,
   type RemoteSignerBackend, type WalletOperationPreview, type WalletOperationTerms, type WalletVenueAdapter,
 } from "./operations.vibe"
-import { importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from "./solana.vibe"
+import { canonicalSolanaAddress, importedSolanaKeypair, openImportedSolanaSigner, openSolanaAccount, openSolanaSigner, solanaAccountOf, solanaKeypairText } from "./solana.vibe"
 
 module node {
   import { randomUUID } from "node:crypto"
@@ -681,6 +681,9 @@ function walletOperations(
     const net = try planOf(terms.family)
     if (terms.chainId !== net.chainId) throw new WalletRefused({ reason: "The operation chain does not match the configured wallet network." })
     if (terms.intentMode === "WalletExecution") throw new WalletRefused({ reason: "Use openOperationReview to prepare an execution operation." })
+    if (!validAtomicAmount(digits(terms.atomicUnits)) || !atMostAtomic(digits(terms.atomicUnits), digits(largest[terms.family]))) {
+      throw new WalletRefused({ reason: "The operation amount must be a canonical atomic amount that fits the chain exactly." })
+    }
     const now = try Clock.currentTimeMillis
     const service = terms.service ?? defaultService
     if (terms.atomicUnits !== "0") try ensureSpendFits(state, net, terms.asset, terms.atomicUnits, service, now)
@@ -708,6 +711,17 @@ function walletOperations(
       if (terms.intentMode !== "WalletExecution") throw new WalletRefused({ reason: "Only execution operations require an owner review." })
       if (terms.backend === "RemoteSigner" && host.remoteSigner === undefined) {
         throw new WalletRefused({ reason: "No remote signer backend is configured for this wallet." })
+      }
+      if (!validAtomicAmount(digits(terms.atomicUnits)) || !atMostAtomic(digits(terms.atomicUnits), digits(largest[terms.family]))) {
+        throw new WalletRefused({ reason: "The operation amount must be a canonical atomic amount that fits the chain exactly." })
+      }
+      if (terms.backend !== "RemoteSigner") {
+        if (terms.operation !== "AssetTransfer" && terms.operation !== "PayForService") {
+          throw new WalletRefused({ reason: `Local signing supports AssetTransfer and PayForService; configure a remoteSigner for ${terms.operation}.` })
+        }
+        const canonical = terms.family === "EvmWallet" ? canonicalEvmAddress : canonicalSolanaAddress
+        try checked(() => canonical(terms.recipient), "The operation recipient is not an address on this chain.")
+        if (terms.asset !== "native") try checked(() => canonical(terms.asset), "The operation asset is not a token address on this chain.")
       }
       const now = try Clock.currentTimeMillis
       const service = terms.service ?? defaultService
