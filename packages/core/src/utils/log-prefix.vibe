@@ -1,12 +1,18 @@
 // spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
 import { rawEnv } from "./environment.vibe"
 
+export function stringProcessArgs(argv: unknown): readonly string[] {
+  return Array.isArray(argv)
+    ? argv.filter((entry): entry is string => typeof entry === "string")
+    : []
+}
+
 module node {
   /** @throws {never} */
   export function processArgs(): readonly string[] {
     const candidate = (globalThis as { process?: { argv?: unknown } }).process
     const argv = candidate && typeof candidate === "object" ? candidate.argv : undefined
-    return Array.isArray(argv) ? argv : []
+    return stringProcessArgs(argv)
   }
 }
 import { processArgs } from node

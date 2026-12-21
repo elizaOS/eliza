@@ -1,0 +1,12 @@
+import { assert, it } from "@effect/vitest"
+import { stringProcessArgs } from "../src/utils/log-prefix.vibe"
+
+it("A log prefix reads past argv entries that are not strings", () => {
+  assert.deepStrictEqual(stringProcessArgs([42]), [])
+  assert.deepStrictEqual(stringProcessArgs([null, "--name=probe"]), ["--name=probe"])
+  assert.deepStrictEqual(stringProcessArgs([undefined, "--name=late"]), ["--name=late"])
+  assert.deepStrictEqual(stringProcessArgs([{ toString: () => "x" }]), [])
+  assert.deepStrictEqual(stringProcessArgs(["node", "app", "--name=foo"]), ["node", "app", "--name=foo"])
+  assert.deepStrictEqual(stringProcessArgs("--name=x"), [])
+  assert.deepStrictEqual(stringProcessArgs(undefined), [])
+})
