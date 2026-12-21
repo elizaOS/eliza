@@ -67,8 +67,11 @@ export function sameZoneRules(left: string, right: string): boolean {
   if (left === right) return true
   if (!knownTimeZone(left) || !knownTimeZone(right)) return false
   const now = Date.now()
-  return Array.from({ length: 50 }, (_, index) => new Date(now + (index - 25) * 15 * day))
-    .every((at) => getTimeZoneOffsetMinutes(at, left) === getTimeZoneOffsetMinutes(at, right))
+  for (let hours = -30 * 24; hours <= 370 * 24; hours += 2) {
+    const at = new Date(now + hours * 3_600_000)
+    if (getTimeZoneOffsetMinutes(at, left) !== getTimeZoneOffsetMinutes(at, right)) return false
+  }
+  return true
 }
 
 function contextRefusal(context: DeviceReaderContext, timeZone: string): string | undefined {
