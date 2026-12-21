@@ -139,7 +139,7 @@ export function parseGoalContract(originalRedactedRequest: string, rawModelOutpu
   const repaired = exactTop && rawTexts.length > 0 ? repairWhitespaceSpans(originalRedactedRequest, rawTexts) : undefined
   const goalShape: WebsiteGoalShape = {
     exactKeys: exactTop,
-    goalNonblank: originalRedactedRequest.replace(/[\u200b\ufeff\u2060]/gu, "").trim().length > 0,
+    goalNonblank: originalRedactedRequest.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}]/gu, "").replace(/[\p{Mn}\p{Me}]/gu, "").trim().length > 0,
     goalUnits: originalRedactedRequest.length,
     exactSourceText: repaired !== undefined,
     segments: specEntries,
