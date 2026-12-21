@@ -1,5 +1,5 @@
 // spec/signal/index.md, "Loopback bridge and keystore secrets leave only to their named sinks"; spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely"; spec/signal/notices.md, "Story: Hear about new Signal messages without noise"; spec/signal/agent.md, "Story: Control Signal agentically with strict anti-injection boundaries"
-import { createUniqueUuid, notificationServiceKey, Service, serviceOf, type IAgentRuntime, type Memory, type NotificationService, type ServiceClass } from "@elizaos/core"
+import { createUniqueUuid, notificationServiceKey, Service, serviceOf, truncateWellFormed, type IAgentRuntime, type Memory, type NotificationService, type ServiceClass } from "@elizaos/core"
 import { showsApp, type AgentModule, type ModuleFactory } from "@elizaos/agent-host"
 import { signalAccountEvent, signalChatDeepLink, signalProposalDeepLink, type SignalAccountEvent } from "@elizaos/plugin-signal-client"
 import { instances as signalSettings, Schemas as SignalSchemas, signalBridgeToken, signalStoreKey } from "../../gen/signal.effect.vibe"
@@ -68,7 +68,7 @@ function proposalNoticePort(runtime: IAgentRuntime): SignalProposalNotices {
     async show(proposal) {
       await notificationsOf(runtime)?.notify({
         title: `${signalOpLabel(proposal.opKind)} for ${proposal.title}`,
-        body: proposal.text.slice(0, noticeLength),
+        body: truncateWellFormed(proposal.text, noticeLength),
         category: "message",
         source: "signal",
         groupKey: proposalNotices,

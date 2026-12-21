@@ -772,3 +772,41 @@ it.effect("Wire protobuf round-trips, AttachmentPointer decode, real X25519 DH, 
     assert.strictEqual(verifyBearerConstantTime("Bearer wrong-token-123456", "secret-token-123456"), false)
   })
 })
+
+it.live("a Signal notice body never ends in half of an astral character", effect () => {
+  const tmp = tempDir()
+  const fake = createSignalFake()
+  const postedNotices: Array<{ readonly chat: string; readonly title: string; readonly body: string }> = []
+  const account = try openSignalAccount({
+    api: fake.api,
+    sessionFile: tmp.file,
+    publish: () => undefined,
+    notices: {
+      available: () => true,
+      post: async (chat, title, body) => { postedNotices.push({ chat, title, body }) },
+      withdraw: async () => undefined,
+    },
+  })
+  try account.registerStart("+15550100", "Sms")
+  const code = try Schema.decodeUnknownEffect(AccountSchemas.SecretVerifyCode)("123456")
+  try account.registerVerify(code)
+  const pin = try Schema.decodeUnknownEffect(AccountSchemas.SecretPin)("2468")
+  try account.registerProfilePin("Alice", pin, false)
+  try account.createChat("aci:alice", "Alice")
+  fake.injectInbound({
+    id: 902,
+    chat: "aci:alice",
+    senderId: "aci:alice",
+    senderName: "Alice",
+    timestamp: Date.now(),
+    text: `${"x".repeat(199)}\u{1F916}tail`,
+    out: false,
+    reactions: [],
+  })
+  try sleep("50 millis")
+  try Effect.try(() => {
+    assert.strictEqual(postedNotices.length, 1)
+    assert.strictEqual(postedNotices[0]?.body, "x".repeat(199))
+  })
+  try Effect.try(() => tmp.cleanup())
+})
