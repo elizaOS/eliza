@@ -1321,6 +1321,12 @@ export async function handleImageDescription(
         { auth: httpAuth, baseUrl, modelName, apiKey, signal },
         undefined,
       )
+      const imageSource = imageSourceForWire(imageUrl)
+      if (imageSource === undefined) {
+        throw new AnthropicFailed({
+          reason: "[Anthropic] IMAGE_DESCRIPTION requires an http(s) image URL or a png, jpeg, gif, or webp image.",
+        })
+      }
       const serializedBody = JSON.stringify({
         model: modelName,
         max_tokens: maxOutputTokens,
@@ -1328,7 +1334,7 @@ export async function handleImageDescription(
           {
             role: "user",
             content: [
-              { type: "image", source: imageSourceForWire(imageUrl) },
+              { type: "image", source: imageSource },
               { type: "text", text: toWellFormedUnicode(promptText) },
             ],
           },
@@ -1450,16 +1456,15 @@ export class AnthropicVisionProvider {
       return { success: false, error: `${this.name} API key is required` }
     }
     const imageSource = options.imageBase64
-      ? {
-          type: "base64",
-          media_type: options.mediaType || "image/jpeg",
-          data: options.imageBase64,
-        }
+      ? imageSourceForWire(options.imageBase64, options.mediaType || "image/jpeg")
       : options.imageUrl
         ? imageSourceForWire(options.imageUrl, options.mediaType)
         : undefined
     if (!imageSource) {
-      return { success: false, error: "Anthropic vision analysis requires an imageUrl or imageBase64" }
+      return {
+        success: false,
+        error: "Anthropic vision analysis requires an http(s) imageUrl or png, jpeg, gif, or webp imageBase64",
+      }
     }
     if (
       options.maxTokens !== undefined
