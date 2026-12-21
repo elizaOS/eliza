@@ -1,0 +1,44 @@
+// spec/core/execution.md, "Story: Settle an action before publishing its callback"
+import { assert, it } from "@effect/vitest"
+import { resolveActionEventWorldId } from "../src/runtime/action-event-world.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000001" as UUID
+const ROOM_ID = "00000000-0000-0000-0000-000000000002" as UUID
+const WORLD_ID = "00000000-0000-0000-0000-000000000003" as UUID
+
+it.effect("resolveActionEventWorldId rejects inherited, getter-backed, and non-string worldId on message and room", effect () => {
+  const reported: string[] = []
+  let getterReads = 0
+
+  const runtime = {
+    agentId: AGENT_ID,
+    getRoom: async () =>
+      Object.assign(Object.create({ worldId: WORLD_ID }), {
+        id: ROOM_ID,
+      }),
+    reportError: (_scope: string, error: unknown) => {
+      reported.push(String((error as { code?: string })?.code ?? error))
+    },
+  }
+
+  const getterMessage = {
+    roomId: ROOM_ID,
+    get worldId(): UUID {
+      getterReads += 1
+      return getterReads === 1 ? WORLD_ID : (undefined as unknown as UUID)
+    },
+  }
+
+  const resolved1 = try resolveActionEventWorldId(runtime as never, getterMessage as never, "test.scope")
+  assert.strictEqual(getterReads, 0)
+  assert.strictEqual(resolved1, AGENT_ID)
+  assert.deepStrictEqual(reported, ["ACTION_EVENT_ROOM_WORLD_MISSING"])
+
+  const nonStringWorld = { roomId: ROOM_ID, worldId: 12345 as unknown as UUID }
+  const resolved2 = try resolveActionEventWorldId(runtime as never, nonStringWorld as never, "test.scope")
+  assert.strictEqual(resolved2, AGENT_ID)
+
+  const nullMessageResolved = try resolveActionEventWorldId(runtime as never, null as never, "test.scope")
+  assert.strictEqual(nullMessageResolved, AGENT_ID)
+})

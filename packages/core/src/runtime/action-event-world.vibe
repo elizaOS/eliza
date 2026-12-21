@@ -13,10 +13,19 @@ type ActionEventWorldRuntime = Pick<
 
 type ActionEventWorldMessage = Pick<Memory, "roomId" | "worldId">
 
+function readOwnNonEmptyString(source: unknown, key: string): string | undefined {
+  if (!source || typeof source !== "object") return undefined
+  const descriptor = Object.getOwnPropertyDescriptor(source, key)
+  if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "string") {
+    return undefined
+  }
+  return descriptor.value.length > 0 ? descriptor.value : undefined
+}
+
 effect function fallBackToAgentWorld(
   runtime: ActionEventWorldRuntime,
   reportScope: string,
-  message: ActionEventWorldMessage,
+  roomId: UUID | undefined,
   text: string,
   code: string,
   cause?: Error,
@@ -25,7 +34,7 @@ effect function fallBackToAgentWorld(
     code,
     cause,
     severity: "ephemeral",
-    context: { roomId: message.roomId },
+    context: { roomId },
   })
   try foreignSync(() => runtime.reportError(reportScope, error))
   return runtime.agentId
@@ -36,17 +45,29 @@ export effect function resolveActionEventWorldId(
   message: ActionEventWorldMessage,
   reportScope: string,
 ): UUID!Foreign {
-  if (message.worldId) {
-    return message.worldId
+  const messageWorldId = readOwnNonEmptyString(message, "worldId")
+  if (messageWorldId) {
+    return messageWorldId as UUID
   }
 
-  const lookup = try result(foreign(() => runtime.getRoom(message.roomId)))
+  const roomId = readOwnNonEmptyString(message, "roomId") as UUID | undefined
+  if (!roomId) {
+    return try fallBackToAgentWorld(
+      runtime,
+      reportScope,
+      undefined,
+      "Action event message has no valid room id",
+      "ACTION_EVENT_ROOM_NOT_FOUND",
+    )
+  }
+
+  const lookup = try result(foreign(() => runtime.getRoom(roomId)))
   if (Result.isFailure(lookup)) {
     const cause = lookup.failure.cause
     return try fallBackToAgentWorld(
       runtime,
       reportScope,
-      message,
+      roomId,
       "Action event world lookup failed",
       "ACTION_EVENT_WORLD_LOOKUP_FAILED",
       asError(cause),
@@ -55,13 +76,14 @@ export effect function resolveActionEventWorldId(
   const room = lookup.success
 
   if (!room) {
-    return try fallBackToAgentWorld(runtime, reportScope, message, "Action event room was not found", "ACTION_EVENT_ROOM_NOT_FOUND")
+    return try fallBackToAgentWorld(runtime, reportScope, roomId, "Action event room was not found", "ACTION_EVENT_ROOM_NOT_FOUND")
   }
 
-  if (!room.worldId) {
-    return try fallBackToAgentWorld(runtime, reportScope, message, "Action event room has no world", "ACTION_EVENT_ROOM_WORLD_MISSING")
+  const roomWorldId = readOwnNonEmptyString(room, "worldId")
+  if (!roomWorldId) {
+    return try fallBackToAgentWorld(runtime, reportScope, roomId, "Action event room has no world", "ACTION_EVENT_ROOM_WORLD_MISSING")
   }
 
-  return room.worldId
+  return roomWorldId as UUID
 }
 
