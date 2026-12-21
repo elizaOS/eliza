@@ -912,6 +912,7 @@ class MeetingPipeline implements MeetingPipelineInstance {
   private readonly retained: RetainedChunk[] = []
   private retainedTotalSamples = 0
   private finalized = false
+  private finalization: Promise<TranscriptSegment[]> | null = null
 
   constructor(options: MeetingPipelineOptions, backend?: AsrBackend) {
     this.options = options
@@ -997,22 +998,27 @@ class MeetingPipeline implements MeetingPipelineInstance {
   }
 
   async finalize(): Promise<TranscriptSegment[]> {
-    if (!this.finalized) {
-      this.finalized = true
-      while (this.outstanding.size > 0) {
-        await Promise.allSettled(Array.from(this.outstanding))
-      }
-      for (const speakerKey of this.manager.getActiveSpeakers()) {
-        await this.manager.flushSpeaker(speakerKey)
-      }
-      while (this.outstanding.size > 0) {
-        await Promise.allSettled(Array.from(this.outstanding))
-      }
-      this.manager.removeAll()
-      this.confirmed.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)
-      this.notify([])
-      logger.info(`[MeetingPipeline] Finalized session ${this.idPrefix}: ${this.confirmed.length} segments, ${this.speakerNames().length} speakers`)
+    if (!this.finalization) {
+      this.finalization = this.finalizeOnce()
     }
+    return [...(await this.finalization)]
+  }
+
+  private async finalizeOnce(): Promise<TranscriptSegment[]> {
+    this.finalized = true
+    while (this.outstanding.size > 0) {
+      await Promise.allSettled(Array.from(this.outstanding))
+    }
+    for (const speakerKey of this.manager.getActiveSpeakers()) {
+      await this.manager.flushSpeaker(speakerKey)
+    }
+    while (this.outstanding.size > 0) {
+      await Promise.allSettled(Array.from(this.outstanding))
+    }
+    this.manager.removeAll()
+    this.confirmed.sort((a, b) => a.startMs - b.startMs || a.endMs - b.endMs)
+    this.notify([])
+    logger.info(`[MeetingPipeline] Finalized session ${this.idPrefix}: ${this.confirmed.length} segments, ${this.speakerNames().length} speakers`)
     return [...this.confirmed]
   }
 
