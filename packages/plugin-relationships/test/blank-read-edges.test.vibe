@@ -44,3 +44,8 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(graphReadEdgeText("\u180B"), undefined)
   assert.strictEqual(graphReadEdgeText("\u034F"), undefined)
 })
+
+it("interior blank-rendering relation characters are removed and duplicate returned edges collapse", () => {
+  assert.strictEqual(JSON.stringify(graphReadEdges([{ edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "kn\u200bows" }])), JSON.stringify([{ edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "knows" }]))
+  assert.strictEqual(JSON.stringify(graphReadEdges([{ edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "knows" }, { edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "\u200bknows\u200b" }])), JSON.stringify([{ edgeSpace: "tenant-1", fromId: "entity-1", toId: "entity-2", relation: "knows" }]))
+})
