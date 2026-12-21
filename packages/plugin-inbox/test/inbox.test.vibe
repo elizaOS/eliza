@@ -404,6 +404,11 @@ it.effect(`Page a folder once per message, notice a changed mailbox, and keep ca
   assert.isTrue((try caches.body("m1", now + 1000))?.skipsRead)
   assert.isFalse((try caches.body("m1", now + 600_000))?.skipsRead)
   assert.isUndefined(try caches.list(listKey, now + 31 * 86_400_000))
+  assert.isUndefined(try caches.body("m1", now + 31 * 86_400_000))
+  const expired = try mailCaches()
+  assert.isTrue(try expired.rememberList({ ...row, at: 0 }))
+  try expired.rememberBody({ key: "m1", account: "grant-a", at: 0, body })
+  assert.deepEqual(try expired.contents(), { lists: [], bodies: [] })
 
   const saved: Map<string, string> = new Map()
   const store: SavedMailboxStore = {
