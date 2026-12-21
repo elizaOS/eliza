@@ -4,5 +4,8 @@ import { boundedOutboundTimeoutMs } from "../src/media/outbound.vibe"
 it("NaN outbound timeout falls back to 30 seconds", () => {
   assert.strictEqual(boundedOutboundTimeoutMs(Number.NaN), 30_000)
   assert.strictEqual(boundedOutboundTimeoutMs(Number.POSITIVE_INFINITY), 30_000)
+  assert.strictEqual(boundedOutboundTimeoutMs(-1), 30_000)
+  assert.strictEqual(boundedOutboundTimeoutMs(2_147_483_648), 30_000)
+  assert.strictEqual(boundedOutboundTimeoutMs(1.5), 30_000)
   assert.strictEqual(boundedOutboundTimeoutMs(5_000), 5_000)
 })
