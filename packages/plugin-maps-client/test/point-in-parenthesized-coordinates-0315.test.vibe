@@ -1,0 +1,10 @@
+// spec/maps/screen/index.md, "Coordinates typed into Search drop a pin"
+import { assert, it } from "@effect/vitest"
+import { pointIn } from "../src/screen/geometry.vibe"
+
+it("drops a pin for coordinates typed in parentheses", () => {
+  assert.deepStrictEqual(pointIn("(40.7128, -74.0060)"), { lat: 40712800, lng: -74006000 })
+  assert.deepStrictEqual(pointIn("40.7128, -74.0060"), { lat: 40712800, lng: -74006000 })
+  assert.strictEqual(pointIn("(91, 0)"), undefined)
+  assert.strictEqual(pointIn("not coordinates"), undefined)
+})
