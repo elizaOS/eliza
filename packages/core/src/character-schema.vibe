@@ -177,9 +177,22 @@ export const settingsSchema = z
     extra: z.record(z.string(), jsonValueSchema).optional(),
   })
   .passthrough()
+  .superRefine((value, ctx) => {
+    for (const [key, entryValue] of Object.entries(value)) {
+      if (key === "defaultMaxTokens" || settingsKnownKeys.has(key)) continue
+      const parsed = jsonValueSchema.safeParse(entryValue)
+      if (!parsed.success) {
+        ctx.addIssue({
+          code: "custom",
+          path: [key],
+          message: parsed.error.issues[0]?.message ?? "Invalid setting value",
+        })
+      }
+    }
+  })
   .transform((value) => {
     const entries = Object.entries(value) as Array<[string, JsonValue]>
-    const extraValues: Record<string, JsonValue> = {}
+    const extraEntries: Array<[string, JsonValue]> = []
     const knownValues: Record<string, JsonValue> = {}
 
     for (const [key, entryValue] of entries) {
@@ -187,18 +200,31 @@ export const settingsSchema = z
       if (settingsKnownKeys.has(key)) {
         knownValues[key] = entryValue
       } else {
-        extraValues[key] = entryValue
+        extraEntries.push([key, entryValue])
       }
     }
 
-    const mergedExtra = Object.keys(extraValues).length > 0
-      ? {
-        ...(knownValues.extra as Record<string, JsonValue> | undefined),
-        ...extraValues,
+    if (extraEntries.length > 0) {
+      const mergedExtra: Record<string, JsonValue> = {}
+      const existingExtra = knownValues.extra as Record<string, JsonValue> | undefined
+      if (existingExtra) {
+        for (const [key, entryValue] of Object.entries(existingExtra)) {
+          Object.defineProperty(mergedExtra, key, {
+            value: entryValue,
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          })
+        }
       }
-      : (knownValues.extra as Record<string, JsonValue> | undefined)
-
-    if (mergedExtra) {
+      for (const [key, entryValue] of extraEntries) {
+        Object.defineProperty(mergedExtra, key, {
+          value: entryValue,
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        })
+      }
       return { ...knownValues, extra: mergedExtra }
     }
 
