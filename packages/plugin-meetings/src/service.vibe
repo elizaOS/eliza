@@ -42,6 +42,7 @@ import {
   type SessionLifecycle,
   type SessionSlot,
 } from "../gen/meetings__sessions.effect.vibe"
+import { readCapturePolicyWord, readCloudEnabledWord } from "./config-words.vibe"
 import { MeetingEventEmitter } from "./events.vibe"
 import {
   buildZoomBotMeetingArtifact,
@@ -793,16 +794,16 @@ export class MeetingService extends Service {
   }
 
   private evaluateCapturePolicy(): { readonly policy: CapturePolicySetting; readonly orgManaged: boolean } {
-    const configured = this.settingString("ELIZA_MEETINGS_CAPTURE_POLICY")?.toLowerCase()
+    const configuredRaw = this.settingString("ELIZA_MEETINGS_CAPTURE_POLICY")
+    const configured = readCapturePolicyWord(configuredRaw)
     const cloudEnabled = this.runtime.getSetting("ELIZAOS_CLOUD_ENABLED")
     const orgManaged =
       Boolean(this.settingString("ELIZAOS_CLOUD_ORG_ID") ?? this.settingString("ELIZA_CLOUD_ORGANIZATION_ID")) ||
       cloudEnabled === true ||
-      (typeof cloudEnabled === "string" &&
-        (cloudEnabled.trim().toLowerCase() === "true" || cloudEnabled.trim() === "1"))
+      readCloudEnabledWord(cloudEnabled) !== undefined
     if (configured === "allow") return { policy: "PolicyAllow", orgManaged }
     if (configured === "deny") return { policy: "PolicyDeny", orgManaged }
-    if (configured !== undefined) return { policy: "PolicyInvalid", orgManaged }
+    if (configuredRaw !== null) return { policy: "PolicyInvalid", orgManaged }
     return { policy: "PolicyUnset", orgManaged }
   }
 
