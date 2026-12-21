@@ -96,7 +96,7 @@ effect function offered(adapter: IDatabaseAdapter, timing: WorkflowOfferTiming, 
   const { kind: _kind, ...workflow } = binding
   const payload = try Effect.orDie(Effect.try(() => devicePayload({ operation: checked.operation, workflow }, device.by, device.target.enrollmentId, "")))
   const proposalId = try Effect.orDie(Effect.try(() => stringToUuid(`workflow-device:${hashStableJson(payload)}`)))
-  const expiresAt = (try Clock.currentTimeMillis) + timing.deadlineMs
+  const expiresAt = (try Clock.currentTimeMillis) + boundedWorkflowOfferTimingMs(timing.deadlineMs, 600_000)
   const digest = try Effect.orDie(Effect.try(() => hashStableJson({ id: proposalId, subjectUserId: device.by.actorId, payload, expiresAt: new Date(expiresAt).toISOString() })))
   const offer = offerRequest(adapter, {
     type: "offer", proposalId, digest, capability, expiresAt, readBack: false,
@@ -110,7 +110,7 @@ effect function offered(adapter: IDatabaseAdapter, timing: WorkflowOfferTiming, 
   if (kept === undefined) throw refused("DEVICE_STEP_EXPIRED")
   const held = try kept.machine.get()
   const retire = Effect.orElseSucceed(retireRequest(adapter, { proposalId, digest: held.digest, by: device.by }), () => undefined)
-  return try ensuring(settled(adapter, proposalId, timing.pollMs), retire)
+  return try ensuring(settled(adapter, proposalId, boundedWorkflowOfferTimingMs(timing.pollMs, 1_000)), retire)
 }
 
 export function workflowDeviceOffer(runtime: Pick<IAgentRuntime, "adapter">, timing: WorkflowOfferTiming = defaultTiming): WorkflowDeviceOffer {
@@ -119,4 +119,8 @@ export function workflowDeviceOffer(runtime: Pick<IAgentRuntime, "adapter">, tim
     perform: (binding, target, operation, signal) =>
       runPromise(offered(runtime.adapter, timing, binding, target, operation), signal === undefined ? undefined : { signal }),
   }
+}
+
+export function boundedWorkflowOfferTimingMs(value: number | undefined, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback
 }
