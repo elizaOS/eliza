@@ -216,6 +216,15 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       "Spoken line",
     ].join("\n")
     assert.strictEqual(normalizeCaptionText(vttNoteJoined), "Spoken line")
+    const vttJoinedNumeric = [
+      "WEBVTT",
+      "",
+      "00:00:01.000 --> 00:00:03.000",
+      "42",
+      "00:00:03.000 --> 00:00:05.000",
+      "Second line",
+    ].join("\n")
+    assert.strictEqual(normalizeCaptionText(vttJoinedNumeric), "42 Second line")
   })
 
   it('Read captionless audio through the bounded media guard and transition to VideoJobFailed on error (spec/video/index.md, "Media and caption sources have separate byte limits"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
