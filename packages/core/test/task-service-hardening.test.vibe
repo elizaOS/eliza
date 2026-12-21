@@ -1,0 +1,367 @@
+// spec/core/scheduling.md, "Story: Execute due work within its owning agent"; spec/core/scheduling.md, "Story: Preserve concurrent operator metadata changes"; spec/core/taskServiceOwners.md, "Story: Stop admission synchronously and drain every admitted task operation"
+import { assert, describe, it } from "@effect/vitest"
+import { ElizaError } from "../src/errors.vibe"
+import { TaskService } from "../src/services/task.vibe"
+import type { UUID } from "../src/types/primitives.vibe"
+import type { IAgentRuntime } from "../src/types/runtime.vibe"
+import type { Task, TaskMetadata, TaskWorker } from "../src/types/task.vibe"
+
+const AGENT_A = "11111111-1111-4111-8111-111111111111" as UUID
+const AGENT_B = "22222222-2222-4222-8222-222222222222" as UUID
+
+module node {
+  export interface DeferredControl<T = void> {
+    readonly promise: Promise<T>
+    readonly resolve: (value: T) => void
+  }
+
+  /** @throws {never} */
+  export function makeDeferred<T = void>(): DeferredControl<T> {
+    let resolve!: (value: T) => void
+    const promise = new Promise<T>((r) => {
+      resolve = r
+    })
+    return { promise, resolve }
+  }
+}
+import { makeDeferred } from node
+
+interface MockRuntimeState {
+  readonly runtime: IAgentRuntime
+  readonly tasks: Map<UUID, Task>
+  readonly workers: Map<string, TaskWorker>
+  readonly deleted: UUID[]
+  readonly patchedCalls: number[]
+  readonly fullUpdateCalls: number[]
+}
+
+function makeMockRuntime(agentId: UUID): MockRuntimeState {
+  const tasks = new Map<UUID, Task>()
+  const workers = new Map<string, TaskWorker>()
+  const deleted: UUID[] = []
+  const patchedCalls: number[] = []
+  const fullUpdateCalls: number[] = []
+  const logger = {
+    debug: () => {},
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+  }
+  const runtime = {
+    agentId,
+    serverless: true,
+    logger,
+    adapter: { supportsAtomicTaskWake: false },
+    getSetting: () => undefined,
+    reportError: () => {},
+    getTaskWorker: (name: string) => workers.get(name),
+    getTasks: async (params?: { agentIds?: UUID[] }) => {
+      const all = Array.from(tasks.values())
+      if (!params?.agentIds) return all
+      return all.filter((t) => t.agentId == null || params.agentIds!.includes(t.agentId))
+    },
+    getTask: async (id: UUID) => {
+      const task = tasks.get(id)
+      return task ? { ...task, metadata: task.metadata ? { ...task.metadata } : undefined } : null
+    },
+    deleteTask: async (id: UUID) => {
+      deleted.push(id)
+      tasks.delete(id)
+    },
+    updateTask: async (id: UUID, update: Partial<Task>) => {
+      fullUpdateCalls.push(Date.now())
+      const existing = tasks.get(id)
+      if (!existing) return
+      tasks.set(id, {
+        ...existing,
+        ...update,
+        metadata: update.metadata ? { ...update.metadata } : existing.metadata,
+      })
+    },
+    patchTaskMetadata: async (
+      id: UUID,
+      patch: { set?: Partial<TaskMetadata>; unset?: readonly (keyof TaskMetadata)[] },
+    ) => {
+      patchedCalls.push(Date.now())
+      const existing = tasks.get(id)
+      if (!existing) return "updated" as const
+      const nextMeta: Record<string, unknown> = { ...(existing.metadata ?? {}), ...(patch.set ?? {}) }
+      for (const key of patch.unset ?? []) delete nextMeta[key]
+      tasks.set(id, { ...existing, metadata: nextMeta as TaskMetadata })
+      return "updated" as const
+    },
+  } as unknown as IAgentRuntime
+  return { runtime, tasks, workers, deleted, patchedCalls, fullUpdateCalls }
+}
+
+describe('TaskService hardening (spec/core/scheduling.md, "Story: Execute due work within its owning agent")', () => {
+  it.live(
+    'rejects cross-agent tasks in runTick, executeTaskById, and pauseTask (spec/core/scheduling.md, "Stale query results and out-of-scope tasks never become dispatchable")',
+    () =>
+      Effect.promise(async () => {
+        const mock = makeMockRuntime(AGENT_A)
+        let executions = 0
+        mock.workers.set("refresh", {
+          name: "refresh",
+          execute: async () => {
+            executions += 1
+          },
+        })
+        const foreignId = "33333333-3333-4333-8333-333333333333" as UUID
+        const foreignTask: Task = {
+          id: foreignId,
+          agentId: AGENT_B,
+          name: "refresh",
+          description: "belongs to agent B",
+          tags: ["queue", "repeat"],
+          metadata: { updateInterval: 1000, updatedAt: 0 },
+        }
+        mock.tasks.set(foreignId, foreignTask)
+        const service = new TaskService(mock.runtime, {
+          now: () => 10_000,
+          setTimeout: () => undefined,
+          clearTimeout: () => {},
+        })
+
+        let tickError: unknown
+        try {
+          await service.runTick([foreignTask])
+        } catch (err) {
+          tickError = err
+        }
+        assert.strictEqual(executions, 0)
+        assert.strictEqual(tickError instanceof ElizaError, true)
+        assert.strictEqual((tickError as ElizaError).code, "TASK_TICK_FAILED")
+        assert.deepStrictEqual((tickError as ElizaError).context?.failureCodes, ["TASK_SCOPE_VIOLATION"])
+
+        let directError: unknown
+        try {
+          await service.executeTaskById(foreignId)
+        } catch (err) {
+          directError = err
+        }
+        assert.strictEqual(executions, 0)
+        assert.strictEqual(directError instanceof ElizaError, true)
+        assert.strictEqual((directError as ElizaError).code, "TASK_SCOPE_VIOLATION")
+
+        let pauseError: unknown
+        try {
+          await service.pauseTask(foreignId)
+        } catch (err) {
+          pauseError = err
+        }
+        assert.strictEqual(pauseError instanceof ElizaError, true)
+        assert.strictEqual((pauseError as ElizaError).code, "TASK_SCOPE_VIOLATION")
+      }),
+  )
+
+  it.live(
+    'skips execution when a worker is replaced during async preflight (spec/core/scheduling.md, "Pausing affects later selections while admitted work retains its outcome")',
+    () =>
+      Effect.promise(async () => {
+        const mock = makeMockRuntime(AGENT_A)
+        const gate = makeDeferred()
+        let workerBPreflights = 0
+        let workerBExecutions = 0
+        let workerAExecutions = 0
+
+        const workerB: TaskWorker = {
+          name: "one-shot",
+          shouldRun: async () => {
+            workerBPreflights += 1
+            return false
+          },
+          execute: async () => {
+            workerBExecutions += 1
+          },
+        }
+        mock.workers.set("one-shot", {
+          name: "one-shot",
+          shouldRun: async () => {
+            mock.workers.set("one-shot", workerB)
+            await gate.promise
+            return true
+          },
+          execute: async () => {
+            workerAExecutions += 1
+          },
+        })
+
+        const taskId = "44444444-4444-4444-8444-444444444444" as UUID
+        const task: Task = {
+          id: taskId,
+          agentId: AGENT_A,
+          name: "one-shot",
+          description: "one-shot task",
+          tags: ["queue"],
+        }
+        mock.tasks.set(taskId, task)
+        const service = new TaskService(mock.runtime, {
+          now: () => 10_000,
+          setTimeout: () => undefined,
+          clearTimeout: () => {},
+        })
+
+        const tickPromise = service.runTick([task])
+        gate.resolve()
+        await tickPromise
+
+        assert.strictEqual(workerAExecutions, 0)
+        assert.strictEqual(workerBPreflights, 0)
+        assert.strictEqual(workerBExecutions, 0)
+        assert.strictEqual(mock.deleted.length, 0)
+        assert.strictEqual(mock.tasks.has(taskId), true)
+      }),
+  )
+
+  it.live(
+    'serializes concurrent repeating failure settlement so maxFailures auto-pause is not lost (spec/core/scheduling.md, "Worker bookkeeping changes its keys while retaining the operator pause")',
+    () =>
+      Effect.promise(async () => {
+        const mock = makeMockRuntime(AGENT_A)
+        const taskId = "55555555-5555-4555-8555-555555555555" as UUID
+        const task: Task = {
+          id: taskId,
+          agentId: AGENT_A,
+          name: "flaky",
+          description: "nonblocking repeating task",
+          tags: ["queue", "repeat"],
+          metadata: {
+            blocking: false,
+            failureCount: 0,
+            maxFailures: 2,
+            updateInterval: 1000,
+            updatedAt: 0,
+          },
+        }
+        mock.tasks.set(taskId, task)
+
+        const bothEntered = makeDeferred()
+        const releaseWorkers = makeDeferred()
+        let activeCount = 0
+        mock.workers.set("flaky", {
+          name: "flaky",
+          execute: async () => {
+            activeCount += 1
+            if (activeCount === 2) bothEntered.resolve()
+            await releaseWorkers.promise
+            throw new Error("boom")
+          },
+        })
+
+        const service = new TaskService(mock.runtime, {
+          now: () => 10_000,
+          setTimeout: () => undefined,
+          clearTimeout: () => {},
+        })
+
+        const p1 = service.executeTaskById(taskId).catch((e) => e)
+        const p2 = service.executeTaskById(taskId).catch((e) => e)
+        await bothEntered.promise
+        releaseWorkers.resolve()
+        const [e1, e2] = await Promise.all([p1, p2])
+
+        assert.strictEqual(e1 instanceof ElizaError, true)
+        assert.strictEqual(e2 instanceof ElizaError, true)
+        const finalTask = mock.tasks.get(taskId)
+        assert.strictEqual(finalTask?.metadata?.failureCount, 2)
+        assert.strictEqual(finalTask?.metadata?.paused, true)
+      }),
+  )
+
+  it.live(
+    'preserves concurrent operator metadata during orphan quarantine and keeps explicit operator pause over healing (spec/core/scheduling.md, "Story: Preserve concurrent operator metadata changes")',
+    () =>
+      Effect.promise(async () => {
+        let now = 0
+        const mock = makeMockRuntime(AGENT_A)
+        const taskId = "66666666-6666-4666-8666-666666666666" as UUID
+        const initialTask: Task = {
+          id: taskId,
+          agentId: AGENT_A,
+          name: "orphan-job",
+          description: "orphan task",
+          tags: ["queue", "repeat"],
+          metadata: { updateInterval: 1000, updatedAt: 0 },
+        }
+        mock.tasks.set(taskId, initialTask)
+
+        const service = new TaskService(mock.runtime, {
+          now: () => now,
+          setTimeout: () => undefined,
+          clearTimeout: () => {},
+        })
+
+        // Advance past the 60s orphan grace period and write an operator metadata key concurrently
+        now = 65_000
+        await mock.runtime.patchTaskMetadata(taskId, {
+          set: { operatorNote: "night shift" } as Partial<TaskMetadata>,
+        })
+
+        // Pass the stale snapshot from before the operator patch into runTick
+        await service.runTick([initialTask])
+
+        const quarantined = mock.tasks.get(taskId)
+        assert.strictEqual(quarantined?.metadata?.paused, true)
+        assert.strictEqual(quarantined?.metadata?.orphanedNoWorker, true)
+        assert.strictEqual((quarantined?.metadata as Record<string, unknown> | undefined)?.operatorNote, "night shift")
+        assert.strictEqual(mock.fullUpdateCalls.length, 0)
+
+        // Explicit operator pause supersedes automatic orphan healing when the worker returns
+        await service.pauseTask(taskId)
+        mock.workers.set("orphan-job", {
+          name: "orphan-job",
+          execute: async () => {},
+        })
+        const staleQuarantinedSnapshot: Task = {
+          ...initialTask,
+          metadata: { ...initialTask.metadata, paused: true, orphanedNoWorker: true },
+        }
+        await service.runTick([staleQuarantinedSnapshot])
+
+        const afterHealAttempt = mock.tasks.get(taskId)
+        assert.strictEqual(afterHealAttempt?.metadata?.paused, true)
+        assert.strictEqual(afterHealAttempt?.metadata?.orphanedNoWorker, false)
+        assert.strictEqual((afterHealAttempt?.metadata as Record<string, unknown> | undefined)?.operatorNote, "night shift")
+      }),
+  )
+
+  it.live(
+    'rejects reentrant runDueTasks inside an active tick instead of deadlocking (spec/core/taskServiceOwners.md, "Stop joins scheduler drain, current tick, and then its pending-operation snapshot")',
+    () =>
+      Effect.promise(async () => {
+        const mock = makeMockRuntime(AGENT_A)
+        const taskId = "77777777-7777-4777-8777-777777777777" as UUID
+        mock.tasks.set(taskId, {
+          id: taskId,
+          agentId: AGENT_A,
+          name: "reentrant",
+          description: "calls runDueTasks from inside worker",
+          tags: ["queue", "repeat"],
+          metadata: { updateInterval: 1000, updatedAt: 0 },
+        })
+        const service = new TaskService(mock.runtime, {
+          now: () => 10_000,
+          setTimeout: () => undefined,
+          clearTimeout: () => {},
+        })
+
+        let nestedError: unknown
+        mock.workers.set("reentrant", {
+          name: "reentrant",
+          execute: async () => {
+            try {
+              await service.runDueTasks()
+            } catch (err) {
+              nestedError = err
+            }
+          },
+        })
+
+        await service.runDueTasks()
+        assert.strictEqual(nestedError instanceof ElizaError, true)
+        assert.strictEqual((nestedError as ElizaError).code, "TASK_TICK_REENTRANT")
+        await service.stop()
+      }),
+  )
+})

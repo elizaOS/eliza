@@ -150,9 +150,85 @@ interface TaskRunner {
   activeTick: Deferred.Deferred<void> | null
   schedulerDrain: Promise<void> | undefined
   readonly executingTasks: Map<string, number>
+  readonly settlementLocks: Map<string, Deferred.Deferred<void>>
   readonly pendingOperations: Set<Deferred.Deferred<void>>
   readonly quarantinedOrphans: Set<string>
   stopped: boolean
+}
+
+interface ValidatedTaskEntry {
+  readonly task: Task
+  readonly worker: TaskWorker
+}
+
+module node {
+  import { AsyncContextUnavailableError, createAsyncContextStorage } from "../utils/async-context-storage.vibe"
+
+  const activeTickRunners = createAsyncContextStorage<ReadonlySet<object>>()
+
+  /** @throws {never} */
+  export function isInActiveTick(runner: object): boolean {
+    return activeTickRunners.getStore()?.has(runner) === true
+  }
+
+  /** @throws {never} */
+  export function runInActiveTick<T>(runner: object, fn: () => Promise<T> | T): Promise<T> {
+    const current = activeTickRunners.getStore()
+    if (current?.has(runner)) {
+      try {
+        return Promise.resolve(fn())
+      } catch (error) {
+        return Promise.reject(error)
+      }
+    }
+    const next = new Set(current ?? [])
+    next.add(runner)
+    let entered = false
+    try {
+      return Promise.resolve(activeTickRunners.run(next, () => {
+        entered = true
+        return fn()
+      }))
+    } catch (error) {
+      if (!entered && error instanceof AsyncContextUnavailableError) {
+        try {
+          return Promise.resolve(fn())
+        } catch (inner) {
+          return Promise.reject(inner)
+        }
+      }
+      return Promise.reject(error)
+    }
+  }
+}
+import { isInActiveTick, runInActiveTick } from node
+
+function taskOwnerMismatch(runtime: IAgentRuntime, task: Task): ElizaError | undefined {
+  if (task.agentId == null || task.agentId === runtime.agentId) return undefined
+  return new ElizaError("Task does not belong to this agent", {
+    code: "TASK_SCOPE_VIOLATION",
+    context: {
+      taskId: task.id,
+      taskName: task.name,
+      taskAgentId: task.agentId,
+      agentId: runtime.agentId,
+    },
+    severity: "fatal",
+  })
+}
+
+effect function withTaskSettlementLock<A, E>(runner: TaskRunner, taskId: string, work: A!E) {
+  for (let active = runner.settlementLocks.get(taskId); active; active = runner.settlementLocks.get(taskId)) {
+    try Deferred.await(active)
+  }
+  const done = try Deferred.make<void>()
+  runner.settlementLocks.set(taskId, done)
+  return try ensuring(work, sync(() => {
+    if (runner.settlementLocks.get(taskId) === done) {
+      runner.settlementLocks.delete(taskId)
+    }
+    Deferred.doneUnsafe(done, Effect.void)
+  }))
 }
 
 interface SchedulerOwner {
@@ -174,6 +250,7 @@ export function runnerOf(runtime: () => IAgentRuntime, clock: TaskServiceClock):
     activeTick: null,
     schedulerDrain: undefined,
     executingTasks: new Map(),
+    settlementLocks: new Map(),
     pendingOperations: new Set(),
     quarantinedOrphans: new Set(),
     stopped: false,
@@ -264,6 +341,7 @@ function nextWakeAt(runner: TaskRunner, tasks: Task[], now: number): number {
   for (const task of tasks) {
     if (
       !task.id
+      || (task.agentId != null && task.agentId !== runner.runtime.agentId)
       || task.metadata?.paused
       || runner.quarantinedOrphans.has(task.id)
       || task.scheduleError !== undefined
@@ -281,12 +359,17 @@ function nextWakeAt(runner: TaskRunner, tasks: Task[], now: number): number {
 
 effect function validateTasks(runner: TaskRunner, tasks: Task[]) {
   const runtime = runner.runtime
-  const validatedTasks: Task[] = []
+  const validatedTasks: ValidatedTaskEntry[] = []
   const errors: ElizaError[] = []
 
   for (const task of tasks) {
     if (runner.stopped) break
     const context = { taskId: task.id, taskName: task.name }
+    const ownerError = taskOwnerMismatch(runtime, task)
+    if (ownerError) {
+      errors.push(ownerError)
+      continue
+    }
     const metadata = task.metadata
     if (metadata?.paused) {
       if (
@@ -344,7 +427,9 @@ effect function validateTasks(runner: TaskRunner, tasks: Task[]) {
     }
 
     if (worker.shouldRun) {
-      const preflight = try Effect.result(foreign<unknown>(() => worker.shouldRun!(runtime, task)))
+      const preflight = try Effect.result(
+        foreign<unknown>(() => runInActiveTick(runner, () => worker.shouldRun!(runtime, task))),
+      )
       if (Result.isFailure(preflight)) {
         errors.push(
           new ElizaError(`Task ${task.name} preflight failed`, {
@@ -373,7 +458,7 @@ effect function validateTasks(runner: TaskRunner, tasks: Task[]) {
       if (!shouldRun) continue
     }
 
-    validatedTasks.push(task)
+    validatedTasks.push({ task, worker })
   }
 
   return { tasks: validatedTasks, errors }
@@ -388,18 +473,19 @@ effect function quarantineOrphanTask(
   const runtime = runner.runtime
   const context = { taskId, taskName: task.name }
   const quarantine = effect {
-    if (task.metadata?.paused !== true) {
-      const updatedAt = try clockNow(runner)
-      try foreign(() => runtime.updateTask(taskId, {
-        metadata: {
-          ...task.metadata,
+    try withTaskSettlementLock(runner, taskId, effect {
+      const latest = try foreign(() => runtime.getTask(taskId))
+      const currentMeta = latest?.metadata ?? task.metadata
+      if (currentMeta?.paused !== true) {
+        const updatedAt = try clockNow(runner)
+        try persistTaskMetadata(runtime, taskId, currentMeta, {
           paused: true,
           orphanedNoWorker: true,
           lastError: `No worker registered for task ${task.name} (orphan auto-paused)`,
           updatedAt,
-        },
-      }))
-    }
+        })
+      }
+    })
     try note(runner, "warn", context, "Orphaned task auto-paused (no worker registered)")
   }
   quarantine catch (failure) => {
@@ -424,18 +510,31 @@ effect function resumeHealedOrphanTask(
   const runtime = runner.runtime
   const context = { taskId, taskName: task.name }
   const resume = effect {
-    const updatedAt = try clockNow(runner)
-    try foreign(() => runtime.updateTask(taskId, {
-      metadata: {
-        ...metadata,
-        paused: false,
-        orphanedNoWorker: false,
-        lastError: undefined,
-        updatedAt,
-      },
-    }))
+    let healed = false
+    try withTaskSettlementLock(runner, taskId, effect {
+      const latest = try foreign(() => runtime.getTask(taskId))
+      const currentMeta = latest ? latest.metadata : metadata
+      if (currentMeta?.paused !== true || currentMeta?.orphanedNoWorker !== true) {
+        return
+      }
+      const updatedAt = try clockNow(runner)
+      try persistTaskMetadata(
+        runtime,
+        taskId,
+        currentMeta,
+        {
+          paused: false,
+          orphanedNoWorker: false,
+          updatedAt,
+        },
+        ["lastError"],
+      )
+      healed = true
+    })
     runner.quarantinedOrphans.delete(taskId)
-    try note(runner, "info", context, "Orphan-paused task auto-resumed (worker registered again)")
+    if (healed) {
+      try note(runner, "info", context, "Orphan-paused task auto-resumed (worker registered again)")
+    }
   }
   resume catch effect (failure) => {
     try note(runner, "warn", { ...context, err: failure.cause }, "Failed to auto-resume orphan-paused task; will retry next tick")
@@ -541,13 +640,13 @@ effect function runTickInternal(runner: TaskRunner, tasks: Task[]) {
   const failures: ElizaError[] = [...validation.errors]
   const now = try clockNow(runner)
 
-  for (const task of validation.tasks) {
+  for (const { task, worker } of validation.tasks) {
     if (runner.stopped) break
 
     if (!task.tags?.includes("repeat")) {
       const dueMs = resolveDueTime(task)
       if (dueMs != null && now < dueMs) continue
-      try executeTaskCollectingFailure(runner, task, failures)
+      try executeTaskCollectingFailure(runner, task, failures, worker)
       continue
     }
 
@@ -577,7 +676,7 @@ effect function runTickInternal(runner: TaskRunner, tasks: Task[]) {
     }
 
     try note(runner, "debug", { taskName: task.name, intervalMs: updateIntervalMs }, "Executing task - interval elapsed")
-    try executeTaskCollectingFailure(runner, task, failures)
+    try executeTaskCollectingFailure(runner, task, failures, worker)
   }
   if (failures.length > 0) {
     throw new ElizaError(`${failures.length} scheduled task failure(s)`, {
@@ -606,8 +705,9 @@ effect function executeTaskCollectingFailure(
   runner: TaskRunner,
   task: Task,
   failures: ElizaError[],
+  validatedWorker?: TaskWorker,
 ) {
-  executeTask(runner, task) catch (failure) => {
+  executeTask(runner, task, validatedWorker) catch (failure) => {
     const error = thrownValue(failure)
     failures.push(
       error instanceof ElizaError
@@ -646,9 +746,11 @@ effect function withExecutionAdmission<A, E>(runner: TaskRunner, operation: A!E)
   }))
 }
 
-effect function executeTask(runner: TaskRunner, task: Task) {
+effect function executeTask(runner: TaskRunner, task: Task, validatedWorker?: TaskWorker) {
   try assertAcceptingExecution(runner)
   const runtime = runner.runtime
+  const ownerError = taskOwnerMismatch(runtime, task)
+  if (ownerError) throw ownerError
   const taskId = task.id
   if (!taskId) {
     try note(runner, "debug", {}, "Task not found")
@@ -658,6 +760,10 @@ effect function executeTask(runner: TaskRunner, task: Task) {
   const worker = try foreignSync(() => runtime.getTaskWorker(task.name))
   if (!worker) {
     try note(runner, "debug", { taskName: task.name }, "No worker found for task type")
+    return
+  }
+  if (validatedWorker !== undefined && worker !== validatedWorker) {
+    try note(runner, "debug", { taskName: task.name, taskId }, "Skipping task - worker changed after preflight")
     return
   }
 
@@ -677,6 +783,11 @@ effect function executeTask(runner: TaskRunner, task: Task) {
     if (!current || runner.stopped) {
       releaseExecution(runner, taskId)
       return
+    }
+    const currentOwnerError = taskOwnerMismatch(runtime, current)
+    if (currentOwnerError) {
+      releaseExecution(runner, taskId)
+      throw currentOwnerError
     }
   }
   const startTime = try clockNow(runner)
@@ -712,7 +823,7 @@ effect function runWorker(runner: TaskRunner, task: Task, taskId: UUID, worker: 
       metadata: { taskId, taskName: task.name },
       deferUntilModelCall: true,
     },
-    () => worker.execute(runtime, taskOptions, task),
+    () => runInActiveTick(runner, () => worker.execute(runtime, taskOptions, task)),
   )
   if (result?.preserveTask) return
 
@@ -722,15 +833,6 @@ effect function runWorker(runner: TaskRunner, task: Task, taskId: UUID, worker: 
     return
   }
 
-  const latestTask = try foreign(() => runtime.getTask(taskId))
-  if (!latestTask) return
-  const meta = latestTask.metadata
-  const baseInterval = meta?.baseInterval ?? meta?.updateInterval
-  const bookkeeping: Partial<TaskMetadata> = {
-    updatedAt: try clockNow(runner),
-    failureCount: 0,
-  }
-  const cleared: (keyof TaskMetadata)[] = ["lastError"]
   const nextInterval = nextIntervalOf(result)
   if (
     nextInterval != null
@@ -747,12 +849,6 @@ effect function runWorker(runner: TaskRunner, task: Task, taskId: UUID, worker: 
       },
     )
   }
-  if (typeof nextInterval === "number") {
-    bookkeeping.updateInterval = nextInterval
-    cleared.push("baseInterval")
-  } else if (baseInterval != null) {
-    bookkeeping.updateInterval = baseInterval
-  }
   const nextWakeAt = result?.nextWakeAt
   if (
     nextWakeAt !== undefined
@@ -762,36 +858,53 @@ effect function runWorker(runner: TaskRunner, task: Task, taskId: UUID, worker: 
       code: "TASK_WAKE_INVALID",
     })
   }
-  if (
-    runtime.adapter?.supportsAtomicTaskWake === true
-    && (observedWakeAt !== undefined || nextWakeAt !== undefined)
-  ) {
-    const outcome = try foreign(() => runtime.patchTaskMetadata(taskId, {
-      set: bookkeeping,
-      unset: cleared,
-      wake: {
-        consumeRevision: observedWakeRevision ?? 0,
-        ...(nextWakeAt !== undefined ? { requestAt: nextWakeAt } : {}),
-      },
-    }))
-    if (outcome === "unsupported") {
-      throw new ElizaError("Atomic task wake capability was withdrawn", {
-        code: "TASK_WAKE_UNSUPPORTED",
-      })
+  try withTaskSettlementLock(runner, taskId, effect {
+    const latestTask = try foreign(() => runtime.getTask(taskId))
+    if (!latestTask) return
+    const meta = latestTask.metadata
+    const baseInterval = meta?.baseInterval ?? meta?.updateInterval
+    const bookkeeping: Partial<TaskMetadata> = {
+      updatedAt: try clockNow(runner),
+      failureCount: 0,
     }
-    return
-  }
-  if (nextWakeAt !== undefined) {
-    try foreignSync(() => runtime.reportError(
-      "TaskService.absoluteWake",
-      new ElizaError(
-        "Adapter retains interval cadence; atomic wake unavailable",
-        { code: "TASK_WAKE_UNSUPPORTED" },
-      ),
-      { taskId, diagnosticOnly: true },
-    ))
-  }
-  try persistTaskMetadata(runtime, taskId, meta, bookkeeping, cleared)
+    const cleared: (keyof TaskMetadata)[] = ["lastError"]
+    if (typeof nextInterval === "number") {
+      bookkeeping.updateInterval = nextInterval
+      cleared.push("baseInterval")
+    } else if (baseInterval != null) {
+      bookkeeping.updateInterval = baseInterval
+    }
+    if (
+      runtime.adapter?.supportsAtomicTaskWake === true
+      && (observedWakeAt !== undefined || nextWakeAt !== undefined)
+    ) {
+      const outcome = try foreign(() => runtime.patchTaskMetadata(taskId, {
+        set: bookkeeping,
+        unset: cleared,
+        wake: {
+          consumeRevision: observedWakeRevision ?? 0,
+          ...(nextWakeAt !== undefined ? { requestAt: nextWakeAt } : {}),
+        },
+      }))
+      if (outcome === "unsupported") {
+        throw new ElizaError("Atomic task wake capability was withdrawn", {
+          code: "TASK_WAKE_UNSUPPORTED",
+        })
+      }
+      return
+    }
+    if (nextWakeAt !== undefined) {
+      try foreignSync(() => runtime.reportError(
+        "TaskService.absoluteWake",
+        new ElizaError(
+          "Adapter retains interval cadence; atomic wake unavailable",
+          { code: "TASK_WAKE_UNSUPPORTED" },
+        ),
+        { taskId, diagnosticOnly: true },
+      ))
+    }
+    try persistTaskMetadata(runtime, taskId, meta, bookkeeping, cleared)
+  })
 }
 
 effect function persistFailure(runner: TaskRunner, task: Task, taskId: UUID, error: unknown) {
@@ -801,37 +914,39 @@ effect function persistFailure(runner: TaskRunner, task: Task, taskId: UUID, err
     try note(runner, "debug", { taskName: task.name, taskId }, "Deleted non-repeating task after execution failure")
     return true
   }
-  const latestTask = try foreign(() => runtime.getTask(taskId))
-  if (!latestTask) return false
-  const meta = latestTask.metadata
-  const failureCount = (meta?.failureCount ?? 0) + 1
-  const rawMax = meta?.maxFailures
-  const neverPause = rawMax === Infinity || (typeof rawMax === "number" && rawMax <= 0)
-  const maxFailures = neverPause ? Infinity : (rawMax ?? 5)
-  const failedAt = try clockNow(runner)
-  const newMeta: Partial<TaskMetadata> = {
-    updatedAt: failedAt,
-    failureCount,
-    lastError: try foreignSync(() => formatError(error)),
-  }
-  if (!neverPause && failureCount >= maxFailures) {
-    newMeta.paused = true
-    try foreignSync(() => runtime.logger.warn(
-      { taskName: task.name, taskId, failureCount },
-      "Task auto-paused after max failures",
-    ))
-  } else {
-    const baseInterval = meta?.baseInterval ?? meta?.updateInterval ?? 1000
-    const backoff = Math.min(baseInterval * 2 ** failureCount, 300_000)
-    newMeta.baseInterval = baseInterval
-    newMeta.updateInterval = error instanceof ElizaError
-      && typeof error.retryAt === "number"
-      && Number.isFinite(error.retryAt)
-      ? Math.max(backoff, error.retryAt - failedAt + (meta?.notBefore ?? 0))
-      : backoff
-  }
-  try persistTaskMetadata(runtime, taskId, meta, newMeta)
-  return true
+  return try withTaskSettlementLock(runner, taskId, effect {
+    const latestTask = try foreign(() => runtime.getTask(taskId))
+    if (!latestTask) return false
+    const meta = latestTask.metadata
+    const failureCount = (meta?.failureCount ?? 0) + 1
+    const rawMax = meta?.maxFailures
+    const neverPause = rawMax === Infinity || (typeof rawMax === "number" && rawMax <= 0)
+    const maxFailures = neverPause ? Infinity : (rawMax ?? 5)
+    const failedAt = try clockNow(runner)
+    const newMeta: Partial<TaskMetadata> = {
+      updatedAt: failedAt,
+      failureCount,
+      lastError: try foreignSync(() => formatError(error)),
+    }
+    if (!neverPause && failureCount >= maxFailures) {
+      newMeta.paused = true
+      try foreignSync(() => runtime.logger.warn(
+        { taskName: task.name, taskId, failureCount },
+        "Task auto-paused after max failures",
+      ))
+    } else {
+      const baseInterval = meta?.baseInterval ?? meta?.updateInterval ?? 1000
+      const backoff = Math.min(baseInterval * 2 ** failureCount, 300_000)
+      newMeta.baseInterval = baseInterval
+      newMeta.updateInterval = error instanceof ElizaError
+        && typeof error.retryAt === "number"
+        && Number.isFinite(error.retryAt)
+        ? Math.max(backoff, error.retryAt - failedAt + (meta?.notBefore ?? 0))
+        : backoff
+    }
+    try persistTaskMetadata(runtime, taskId, meta, newMeta)
+    return true
+  })
 }
 
 effect function recordFailure(runner: TaskRunner, task: Task, taskId: UUID, error: unknown) {
@@ -864,6 +979,13 @@ effect function recordFailure(runner: TaskRunner, task: Task, taskId: UUID, erro
 
 export effect function runDueTasks(runner: TaskRunner) {
   if (runner.stopped) return
+  if (runner.activeTick !== null && isInActiveTick(runner)) {
+    throw new ElizaError("Cannot call runDueTasks reentrantly from within an active task tick", {
+      code: "TASK_TICK_REENTRANT",
+      context: { agentId: runner.runtime.agentId },
+      severity: "fatal",
+    })
+  }
   for (let active = runner.activeTick; active; active = runner.activeTick) {
     try Deferred.await(active)
   }
@@ -877,6 +999,8 @@ export effect function runDueTasks(runner: TaskRunner) {
 effect function requireTask(runtime: IAgentRuntime, taskId: UUID) {
   const task = try foreign(() => runtime.getTask(taskId))
   if (!task) throw new TaskNotFound({ message: `Task ${taskId} not found` })
+  const ownerError = taskOwnerMismatch(runtime, task)
+  if (ownerError) throw ownerError
   return task
 }
 
@@ -902,7 +1026,7 @@ effect function persistTaskMetadata(
 
 export effect function pauseTask(runtime: IAgentRuntime, taskId: UUID) {
   const task = try requireTask(runtime, taskId)
-  try persistTaskMetadata(runtime, taskId, task.metadata, { paused: true })
+  try persistTaskMetadata(runtime, taskId, task.metadata, { paused: true, orphanedNoWorker: false })
 }
 
 export effect function resumeTask(runner: TaskRunner, taskId: UUID, runImmediately?: boolean) {
@@ -1047,7 +1171,7 @@ module edge {
 
     /** @throws {never} */
     async pauseTask(taskId: UUID): Promise<void> {
-      return runDetached(toError(Error, pauseTask(this.runtime, taskId)))
+      return runDetached(toError(Error, pauseTask(this.runtime, taskId), ElizaError))
     }
 
     /** @throws {never} */
