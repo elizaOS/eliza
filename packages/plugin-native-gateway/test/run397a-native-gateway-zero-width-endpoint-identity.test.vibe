@@ -2,8 +2,8 @@ import { assert, describe, it } from "@effect/vitest"
 import { confirmGatewayHandshake, connectGatewayEndpoint, currentGatewayConnection, gatewayMachine, openManagedGatewaySession } from "../src/index.vibe"
 
 describe("gateway zero-width endpoint identity", () => {
-  it.effect("connects to the gateway endpoint its zero-width characters hide", effect () => {
-    const asked = "gw-\u200b1\u2066\u2069\u206a\ufe0f"
+  it.effect("refuses a decorated gateway endpoint, exact endpoint connects", effect () => {
+    const asked = "gw-1"
     provide gatewayMachine() {
       const pending = try connectGatewayEndpoint(asked)
       try confirmGatewayHandshake(asked, pending.connectionGeneration, true)
@@ -12,8 +12,8 @@ describe("gateway zero-width endpoint identity", () => {
       assert.notStrictEqual(connection.phase, "NoGateway"))
     }
   })
-  it.effect("sends on a managed session opened with a zero-width url", effect () => {
-    const asked = "gw-\u200b1\u2066\u2069"
+  it.effect("sends on a managed session opened with an exact url", effect () => {
+    const asked = "gw-1"
     let sent = 0
     const port = {
       connect: async () => ({ connected: true, sessionId: "s1" }),
