@@ -1,0 +1,27 @@
+export function canonicalEmailAddress(address: string): string {
+  const trimmed = address.trim()
+  const at = trimmed.lastIndexOf("@")
+  return at < 0 ? trimmed : `${trimmed.slice(0, at)}@${trimmed.slice(at + 1).toLowerCase()}`
+}
+
+export const addressKey = canonicalEmailAddress
+
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+const domainPattern = (domain: string) => [...domain].map((char) => {
+  const upper = char.toUpperCase()
+  return upper !== char && [...upper].length === 1 ? `[${literal(char)}${literal(upper)}]` : literal(char)
+}).join("")
+
+export function addressWrittenInWords(address: string, text: string): boolean {
+  const asked = canonicalEmailAddress(address)
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/u.test(asked)) return false
+  const at = asked.lastIndexOf("@")
+  const addressWord = String.raw`\p{L}\p{M}\p{N}_`
+  const pattern = String.raw`(?<![${addressWord}.+@-])${literal(asked.slice(0, at))}@${domainPattern(asked.slice(at + 1))}(?![${addressWord}@+-]|\.[${addressWord}])`
+  try {
+    return new RegExp(pattern, "u").test(text.normalize("NFKC"))
+  } catch {
+    return false
+  }
+}
