@@ -183,12 +183,15 @@ export interface NotesViewController extends NotesViewSession {
 export effect function notesViewController(client: NotesClient): NotesViewController!! {
   const session = try notesViewSession()
   const keptSnapshot = try Ref.make<NotesSnapshot | undefined>(undefined)
+  const pendingRead = try Ref.make<number | undefined>(undefined)
 
   effect function refresh(signal?: AbortSignal): NoteView!! {
     const started = try session.step({ type: "refresh" })
     const before = started ?? (try session.state())
     if (before.status !== "Loading") return before
     const { owner, ticket } = before
+    if ((try Ref.get(pendingRead)) === ticket) return before
+    try Ref.set(pendingRead, ticket)
     const fetched = tryPromise(() => client.readState(signal)) catch () => undefined
     const finished = try session.step({
       type: "finishRead",
@@ -197,6 +200,7 @@ export effect function notesViewController(client: NotesClient): NotesViewContro
       revision: fetched?.revision ?? -1,
       success: fetched !== undefined,
     })
+    if ((try Ref.get(pendingRead)) === ticket) try Ref.set(pendingRead, undefined)
     if (finished !== undefined && finished.status === "Ready" && fetched !== undefined) {
       try Ref.set(keptSnapshot, fetched)
     }
