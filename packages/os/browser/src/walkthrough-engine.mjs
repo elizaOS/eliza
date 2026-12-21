@@ -93,8 +93,76 @@ function normalizeTokenUsage(rawUsage) {
   };
 }
 
-const SECRET_QUERY_KEY =
-  /^(?:(?:.*[_-])?(?:token|secret|password|passwd|pwd|passcode|otp|auth|session|sid|ssn|cvv|cvc|pin|apikey|session[_-]?id|password[_-]?hash)|(?:.*[_-])?(?:api|access|private|secret|encryption|signing)[_-]key|(?:.*[_-])?(?:auth|verification|otp|reset|recovery|security|access|credential)[_-]code|api[_-]?key|pass|key|code)$/i;
+const SECRET_QUERY_TOKENS = new Set([
+  "token",
+  "secret",
+  "password",
+  "passwd",
+  "pwd",
+  "passcode",
+  "passphrase",
+  "credential",
+  "credentials",
+  "otp",
+  "auth",
+  "session",
+  "sid",
+  "ssn",
+  "cvv",
+  "cvc",
+  "pin",
+  "apikey",
+]);
+const SECRET_KEY_CONTEXT_TOKENS = new Set([
+  "api",
+  "access",
+  "private",
+  "secret",
+  "encryption",
+  "signing",
+  "session",
+  "master",
+  "credential",
+  "credentials",
+]);
+const SECRET_CODE_CONTEXT_TOKENS = new Set([
+  "auth",
+  "verification",
+  "otp",
+  "reset",
+  "recovery",
+  "security",
+  "access",
+  "credential",
+  "credentials",
+]);
+
+// Token-based so camelCase (clientSecret), dot-separated (access.token),
+// and snake/kebab spellings of the same compound key all match, while
+// benign keys whose tokens are not secret words (zip_code, sort_key,
+// boarding_pass, monkey, author) stay visible.
+function isSecretQueryKey(key) {
+  const tokens = key
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  if (tokens.length === 1) {
+    return (
+      SECRET_QUERY_TOKENS.has(tokens[0]) ||
+      tokens[0] === "pass" ||
+      tokens[0] === "key" ||
+      tokens[0] === "code"
+    );
+  }
+  return tokens.some(
+    (token, index) =>
+      SECRET_QUERY_TOKENS.has(token) ||
+      (token === "key" && SECRET_KEY_CONTEXT_TOKENS.has(tokens[index - 1])) ||
+      (token === "code" && SECRET_CODE_CONTEXT_TOKENS.has(tokens[index - 1])),
+  );
+}
 
 const luhnValid = (digits) => {
   if (digits.length < 13 || digits.length > 19) return false;
@@ -130,7 +198,7 @@ export function redactSensitiveText(input, extraSecrets = []) {
   out = out.replace(
     /([?&])([A-Za-z0-9_.-]+)=([^&#\s]+)/g,
     (match, sep, key) =>
-      SECRET_QUERY_KEY.test(key) ? `${sep}${key}=[redacted]` : match,
+      isSecretQueryKey(key) ? `${sep}${key}=[redacted]` : match,
   );
   // Inline key:value credential assignments (e.g. password: foo, otp=123456, cvv: 999)
   out = out.replace(
