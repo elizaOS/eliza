@@ -503,33 +503,47 @@ export class TwitterMessageService implements IMessageService {
   async sendMessage(options: SendMessageOptions): Promise<Message> {
     const profile = await ensureHandleProfile(this.handle)
     if (options.type === MessageType.DIRECT_MESSAGE) {
-      const recipient =
+      const participantId =
         typeof options.metadata?.participantId === "string"
-          ? options.metadata.participantId
-          : typeof options.metadata?.conversationId === "string"
-            ? options.metadata.conversationId
-            : ""
+          ? options.metadata.participantId.trim()
+          : ""
+      const conversationId =
+        typeof options.metadata?.conversationId === "string"
+          ? options.metadata.conversationId.trim()
+          : ""
+      const recipient = participantId || conversationId
       if (!recipient) {
         throw new ElizaError("Direct message send requires participantId or conversationId", {
           code: "X_DM_TARGET_MISSING",
         })
       }
-      const res = recipient.includes("-")
-        ? await this.handle.api.queue.add(
-            () => this.handle.api.sendDmInConversation(recipient, options.text),
-            NO_REQUEST_RETRY,
-          )
-        : await this.handle.api.queue.add(
-            () => this.handle.api.sendDmToParticipant(recipient, options.text),
-            NO_REQUEST_RETRY,
-          )
-      if (!res.dm_event_id) {
-        throw new ElizaError("X DM send returned no receipt id", {
-          code: "X_DM_RECEIPT_MISSING",
+      const parts = splitXDirectMessageContent(options.text)
+      if (parts.length === 0) {
+        throw new ElizaError("Direct message send requires non-empty text", {
+          code: "X_DM_TARGET_MISSING",
         })
       }
+      const inConversation = (conversationId !== "" && participantId === "") || recipient.includes("-")
+      let firstEventId = ""
+      for (const part of parts) {
+        const res = inConversation
+          ? await this.handle.api.queue.add(
+              () => this.handle.api.sendDmInConversation(recipient, part),
+              NO_REQUEST_RETRY,
+            )
+          : await this.handle.api.queue.add(
+              () => this.handle.api.sendDmToParticipant(recipient, part),
+              NO_REQUEST_RETRY,
+            )
+        if (!res.dm_event_id) {
+          throw new ElizaError("X DM send returned no receipt id", {
+            code: "X_DM_RECEIPT_MISSING",
+          })
+        }
+        if (!firstEventId) firstEventId = res.dm_event_id
+      }
       return {
-        id: res.dm_event_id,
+        id: firstEventId,
         agentId: options.agentId,
         roomId: options.roomId,
         userId: profile.id,
