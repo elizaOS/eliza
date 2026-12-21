@@ -1,0 +1,50 @@
+// spec/core/approvals.md, "Claiming removes pending ownership before a callback starts"
+import { assert, it } from "@effect/vitest"
+import { ApprovalService } from "../src/services/approval.vibe"
+
+it("an approval task with no allowed roles admits no executor (spec/core/approvals.md, \"Claiming removes pending ownership before a callback starts\")", async () => {
+  const roomId = "11111111-1111-4111-8111-111111111111"
+  const tasks: Array<Record<string, unknown>> = []
+  let worker:
+    | {
+        canExecute?: (
+          runtime: unknown,
+          message: unknown,
+          state: unknown,
+        ) => Promise<boolean>
+      }
+    | undefined
+  const runtime = {
+    agentId: "22222222-2222-4222-8222-222222222222",
+    registerTaskWorker: (registered: typeof worker) => {
+      worker = registered
+    },
+    createTask: async (task: Record<string, unknown>) => {
+      const id = "33333333-3333-4333-8333-333333333333"
+      tasks.push({ id, ...task })
+      return id
+    },
+    getTasks: async () => tasks,
+    getRoom: async () => ({
+      worldId: "44444444-4444-4444-8444-444444444444",
+    }),
+    deleteTask: async () => {},
+  }
+  const service = new ApprovalService(runtime as never)
+  await service.requestApprovalAsync({
+    name: "CONFIRM",
+    description: "Confirm",
+    roomId,
+    options: [{ name: "confirm" }, { name: "cancel", isCancel: true }],
+    allowedRoles: [],
+  } as never)
+  const message = {
+    roomId,
+    entityId: "55555555-5555-4555-8555-555555555555",
+  }
+  if (!worker?.canExecute) throw new Error("approval worker was not registered")
+  assert.strictEqual(await worker.canExecute(runtime, message, {}), false)
+  const task = tasks[0]
+  if (task) task.metadata = {}
+  assert.strictEqual(await worker.canExecute(runtime, message, {}), false)
+})
