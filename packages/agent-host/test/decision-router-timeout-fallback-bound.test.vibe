@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDecisionCallTimeoutMs } from "../src/conversation/decision-router.vibe"
+
+it("NaN decision timeout falls back to 450ms", () => {
+  assert.strictEqual(boundedDecisionCallTimeoutMs(Number.NaN), 450)
+  assert.strictEqual(boundedDecisionCallTimeoutMs(Number.POSITIVE_INFINITY), 450)
+  assert.strictEqual(boundedDecisionCallTimeoutMs(1_000), 1_000)
+})

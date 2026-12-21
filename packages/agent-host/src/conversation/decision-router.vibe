@@ -314,6 +314,10 @@ module node {
   import { withoutCodingTokens } from "../models/chat.vibe"
   import { ModelType, type DecisionParams, type DecisionResult, type IAgentRuntime } from "@elizaos/core"
 
+  export function boundedDecisionCallTimeoutMs(timeoutMs: number): number {
+    return Number.isFinite(timeoutMs) ? timeoutMs : 450
+  }
+
   /** @throws {unknown} */
   export async function callDecisionBounded(
     runtime: IAgentRuntime,
@@ -325,7 +329,7 @@ module node {
     if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError")
     const wire = JSON.stringify(params)
     if (withoutCodingTokens(wire) !== wire) return { timedOut: false, latencyMs: Date.now() - startedAt }
-    const timeoutSignal = AbortSignal.timeout(timeoutMs)
+    const timeoutSignal = AbortSignal.timeout(boundedDecisionCallTimeoutMs(timeoutMs))
     const combinedSignal = signal === undefined ? timeoutSignal : AbortSignal.any([signal, timeoutSignal])
     let onTimeout: (() => void) | undefined
     const timeoutPromise = new Promise<undefined>((resolve) => {
@@ -351,7 +355,8 @@ module node {
     }
   }
 }
-import { callDecisionBounded } from node
+import { boundedDecisionCallTimeoutMs, callDecisionBounded } from node
+export { boundedDecisionCallTimeoutMs }
 
 function decisionTimeout(config: DecisionRoutingConfig | undefined): number {
   const ms = config?.timeoutMs
