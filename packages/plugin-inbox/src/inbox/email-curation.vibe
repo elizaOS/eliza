@@ -266,7 +266,7 @@ function confidenceBandOf(score: number): EmailCurationConfidenceBand {
 
 export function curateEmailCandidates(input: EmailCurationInput): EmailCurationOutput {
   const policy: Required<EmailCurationPolicy> = { ...DEFAULT_POLICY, ...(input.policy ?? {}) }
-  const protectedLabels = new Set(policy.protectedLabels.map((l) => l.toUpperCase()))
+  const protectedLabels = new Set(policy.protectedLabels.map((l) => l.trim().toUpperCase()))
   const generatedAt = input.now ?? new Date().toISOString()
 
   const dedupeMap = new Map<string, { readonly primary: EmailCurationCandidate; readonly duplicateIds: string[] }>()
@@ -327,7 +327,7 @@ export function curateEmailCandidates(input: EmailCurationInput): EmailCurationO
       addEvidence("automated_sender", "supports_archive", 0.6, "Automated sender", `Sender ${identity.label} matches automated address pattern.`, "headers", identity.label, false)
     }
 
-    const labels = (candidate.labels ?? []).map((l) => l.toUpperCase())
+    const labels = (candidate.labels ?? []).map((l) => l.trim().toUpperCase())
     if (labels.some((l) => protectedLabels.has(l))) {
       addEvidence("protected_label", "blocks_delete", 0.9, "Protected label", "Message carries a protected label.", "metadata", labels.join(","), false)
     }
