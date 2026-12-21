@@ -1,0 +1,16 @@
+// spec/core/asyncContext.md, "Story: Keep concurrent turn context isolated"
+import { assert, it } from "@effect/vitest"
+import { createAsyncContextStorage, registerAsyncContextStorageFactory } from "../src/utils/async-context-storage.vibe"
+
+it("a scope keeps its store when another storage factory is registered inside it", () => {
+  const storage = createAsyncContextStorage<string>()
+  const seen = storage.run("kept", () => {
+    registerAsyncContextStorageFactory((() => ({
+      getStore: () => undefined,
+      run: (_store, fn) => fn(),
+    })) as never)
+    return storage.getStore()
+  })
+  assert.strictEqual(seen, "kept")
+  assert.strictEqual(storage.getStore(), undefined)
+})
