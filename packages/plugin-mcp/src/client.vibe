@@ -60,18 +60,16 @@ effect function withClient<A, E, R>(server: McpServer, run: (client: Client) => 
     }),
     catch: () => new McpUnavailable({ serverId: server.serverId, operation: "create transport" }),
   })
-  // Drain a stdio server's stderr so a chatty server cannot block on an
-  // unread pipe, keeping only a bounded tail for connect diagnostics.
-  let stderrTail = ""
+  // Drain and discard a stdio server's stderr so a chatty server cannot
+  // block on an unread pipe. The bytes are never surfaced: stderr can
+  // carry credentials or config secrets from a misconfigured server.
   if (session.transport instanceof StdioClientTransport) {
-    session.transport.stderr?.on("data", (chunk: unknown) => {
-      stderrTail = (stderrTail + String(chunk)).slice(-4096)
-    })
+    session.transport.stderr?.on("data", () => {})
   }
   return try ensuring(effect {
     try tryPromise({
       try: () => session.client.connect(session.transport),
-      catch: () => new McpUnavailable({ serverId: server.serverId, operation: stderrTail.trim() === "" ? "connect" : `connect: ${stderrTail.trim().slice(-512)}` }),
+      catch: () => new McpUnavailable({ serverId: server.serverId, operation: "connect" }),
     })
     return try run(session.client)
   }, effect {
