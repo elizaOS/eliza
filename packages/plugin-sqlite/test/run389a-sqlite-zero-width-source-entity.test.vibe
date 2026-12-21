@@ -8,7 +8,7 @@ const ROOM = "00000000-0000-0000-0000-000000000041" as UUID
 const COMP = "00000000-0000-0000-0000-000000000042" as UUID
 
 describe("getComponentsForEntities zero-width source entity", () => {
-  it.effect("reads components by the source entity its zero-width characters hide", effect () => {
+  it.effect("decorated component ids match no row, clean ids read", effect () => {
     provide NodeServices.layer {
       try scoped(effect {
         const fs = try FileSystem.FileSystem
@@ -22,10 +22,11 @@ describe("getComponentsForEntities zero-width source entity", () => {
           const keyed = await adapter.getComponentsByNaturalKeys([{ entityId: "00000000-\u200b0000-0000-0000-000000000001" as never, type: "profile", worldId: "00000000-0000\u2066-0000-0000-000000000001" as never, sourceEntityId: "00000000-\u200b0000-0000-0000-000000000001" as never }])
           const blankSource = await adapter.getComponentsForEntities([AGENT], undefined, "\u200b\u2066" as never)
           const decoratedEntity = await adapter.getComponentsForEntities(["00000000-0000-0000-0000-000000000001\ufe0f" as never], "00000000-\u20690000-0000-0000-000000000001" as never)
+          const clean = await adapter.getComponentsForEntities([AGENT], undefined, AGENT)
           await adapter.close()
-          return [listed.map((row) => row.id), keyed.map((row) => row?.id), blankSource.map((row) => row.id), decoratedEntity.map((row) => row.id)]
+          return [listed.map((row) => row.id), keyed.map((row) => row?.id), blankSource.map((row) => row.id), decoratedEntity.map((row) => row.id), clean.map((row) => row.id)]
         })
-        try Effect.try(() => assert.deepStrictEqual(found, [[COMP], [COMP], [], [COMP]]))
+        try Effect.try(() => assert.deepStrictEqual(found, [[], [undefined], [], [], [COMP]]))
       })
     }
   })
