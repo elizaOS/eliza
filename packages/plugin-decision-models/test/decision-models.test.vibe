@@ -19,6 +19,7 @@ import {
   createDecisionModelsPlugin,
   createTypeSafeJevAdapter,
   decideWithFailOpen,
+  encodeDecisionImages,
   resolveCloudflareClefOptions,
   resolveTypeSafeJevOptions,
   validateDecisionParams,
@@ -120,6 +121,7 @@ const ONE_PIXEL_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const PNG_BYTES_BASE64 = "iVBORw0KGgo="
+const JPEG_BYTES_BASE64 = "/9j/4AAQSkZJRg=="
 
 const SAMPLE_QUESTIONS: Readonly<Record<string, DecisionQuestion>> = {
   should_reply: {
@@ -508,7 +510,7 @@ describe("TypeSafe AI Jev adapter", () => {
         questions: { q1: { type: "noul", instructions: "Is shot_a clear?" } },
         images: [
           { mediaType: "image/png", data: PNG_BYTES, refId: "shot_a" },
-          { mediaType: "image/jpeg", data: ONE_PIXEL_PNG_BASE64 },
+          { mediaType: "image/jpeg", data: JPEG_BYTES_BASE64 },
         ],
       }),
     )
@@ -522,7 +524,7 @@ describe("TypeSafe AI Jev adapter", () => {
     assert.strictEqual(assets.shot_a?.data_base64, PNG_BYTES_BASE64)
     assert.strictEqual(assets["eliza-decision-img-1"]?.type, "image")
     assert.strictEqual(assets["eliza-decision-img-1"]?.format, "jpg")
-    assert.strictEqual(assets["eliza-decision-img-1"]?.data_base64, ONE_PIXEL_PNG_BASE64)
+    assert.strictEqual(assets["eliza-decision-img-1"]?.data_base64, JPEG_BYTES_BASE64)
     const sentState = call.bodyJson.state as Record<string, unknown>
     assert.deepStrictEqual(sentState._decision_images, ["eliza-decision-img-1"])
   })
@@ -563,6 +565,34 @@ describe("Validation, fail-open, origin safety, and calibrated mock", () => {
 
     const loopbackOrigin = try validateOriginUrl("http://127.0.0.1:8787/", "test")
     assert.strictEqual(loopbackOrigin, "http://127.0.0.1:8787")
+  })
+
+  it.live("refuses image bytes whose signature does not match the declared media type", () => effect {
+    const pngAsJpegExit = try Effect.exit(
+      encodeDecisionImages([{ mediaType: "image/jpeg", data: ONE_PIXEL_PNG_BASE64 }], "test", 4, 1024 * 1024),
+    )
+    assert.isTrue(Exit.isFailure(pngAsJpegExit))
+
+    const textAsPngExit = try Effect.exit(
+      encodeDecisionImages([{ mediaType: "image/png", data: "SGVsbG8=" }], "test", 4, 1024 * 1024),
+    )
+    assert.isTrue(Exit.isFailure(textAsPngExit))
+
+    const pngBytesAsWebpExit = try Effect.exit(
+      encodeDecisionImages([{ mediaType: "image/webp", data: PNG_BYTES }], "test", 4, 1024 * 1024),
+    )
+    assert.isTrue(Exit.isFailure(pngBytesAsWebpExit))
+
+    const matching = try encodeDecisionImages(
+      [
+        { mediaType: "image/png", data: PNG_BYTES },
+        { mediaType: "image/jpeg", data: JPEG_BYTES_BASE64 },
+      ],
+      "test",
+      4,
+      1024 * 1024,
+    )
+    assert.strictEqual(matching.length, 2)
   })
 
   it.live("calibrated mock is deterministic and supports custom resolver overrides", () => effect {
