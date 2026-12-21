@@ -14,16 +14,19 @@ export function accessText(value: string): string {
 }
 
 export function accessId(value: string): string {
+  if (accessText(value) !== value.trim()) return value
   const text = accessText(value)
   const plain = text.startsWith("{") && text.endsWith("}") ? text.slice(1, -1) : text
   return /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(plain) ? plain.toLowerCase() : plain
 }
 
 export function accessRole(value: string): string {
+  if (accessText(value) !== value.trim()) return ""
   return accessText(value).toUpperCase().replace(/[\s-]+/g, "_")
 }
 
 export function accessSource(value: string): string {
+  if (accessText(value) !== value.trim()) return ""
   return accessText(value).toLowerCase().replace(/[\s-]+/g, "_")
 }
 
