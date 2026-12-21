@@ -615,17 +615,19 @@ export async function fetchMediaDataSafe(
     readonly lookupHost?: PublicXEndpointOptions["lookupHost"]
   } = {},
 ): Promise<MediaData[]> {
+  const askedAttachments = attachments.map((attachment) => ({ ...attachment }))
+  const askedOptions = { ...options }
   const results: MediaData[] = []
-  const maxBytes = options.maxBytes ?? X_MEDIA_MAX_BYTES
-  const timeoutMs = options.timeoutMs ?? 15_000
-  for (const attachment of attachments) {
+  const maxBytes = askedOptions.maxBytes ?? X_MEDIA_MAX_BYTES
+  const timeoutMs = askedOptions.timeoutMs ?? 15_000
+  for (const attachment of askedAttachments) {
     if (!attachment.url) continue
     const resolved = await resolvePinnedPublicXEndpoint(attachment.url, {
-      allowLoopback: options.allowLoopback,
-      lookupHost: options.lookupHost,
+      allowLoopback: askedOptions.allowLoopback,
+      lookupHost: askedOptions.lookupHost,
     })
     const fetched =
-      !options.fetchImpl && resolved.pinned
+      !askedOptions.fetchImpl && resolved.pinned
         ? await fetchPinnedHttpsBytes(
             resolved.url.toString(),
             resolved.hostname,
@@ -634,7 +636,7 @@ export async function fetchMediaDataSafe(
             maxBytes,
             timeoutMs,
           )
-        : await fetchBoundedBytes(resolved.url, maxBytes, timeoutMs, options.fetchImpl)
+        : await fetchBoundedBytes(resolved.url, maxBytes, timeoutMs, askedOptions.fetchImpl)
     const mime = fetched.contentType || attachment.contentType?.toLowerCase() || ""
     if (!ALLOWED_MEDIA_MIME.has(mime)) {
       throw new ElizaError(`Unsupported X media type: ${mime || "unknown"}`, {
