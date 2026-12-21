@@ -9,6 +9,7 @@ import {
   goalsOverviewProvider,
   goalsPlugin,
   importGoal,
+  importLegacyGoal,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
   listGoals,
@@ -59,6 +60,12 @@ const sampleCheckins: readonly GoalReviewEntry[] = [
 ]
 
 describe("Goals directory views and check-in history (spec/goals/index.md, \"Story: Review my goals and check-in history\")", () => {
+  it.effect("Keeps importLegacyGoal exported as an alias of importGoal (spec/goals/index.md, \"GOAL_VIEWS lists the owner's goals, reads check-in history, and imports eligible records\")", () => effect {
+    try Effect.try(() => {
+      assert.strictEqual(importLegacyGoal, importGoal)
+    })
+  })
+
   it.effect("Filters goals strictly by owner and status group while excluding deleted rows (spec/goals/index.md, \"Only the owner's goals are returned in the selected status group\")", () => effect {
     const layer = inMemoryGoalDirectoryLayer({ goals: sampleGoals, checkins: sampleCheckins })
     provide layer {

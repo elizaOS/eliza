@@ -44,6 +44,7 @@ export {
   createMemoryGoalCache,
   goalRoutes,
   importGoal,
+  importGoal as importLegacyGoal,
   inMemoryGoalDirectory,
   inMemoryGoalDirectoryLayer,
   listGoalHistory,
