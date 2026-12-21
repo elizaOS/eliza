@@ -234,7 +234,7 @@ function manifestFilesFor(ownerCfg?: ResolvedOwnerConfig, activeLangs?: Readonly
   if (!langs) return OWNER_MANIFEST_FILES;
   const files = new Set<string>();
   for (const lang of langs) {
-    const manifests = POLYGLOT_TARGET_MANIFESTS[lang];
+    const manifests = POLYGLOT_TARGET_MANIFESTS[fastManifestText(lang) as TargetLang];
     if (manifests) {
       for (const name of manifests) files.add(name);
     } else if (fastManifestText(lang) === "vibelang" || fastManifestText(lang) === "ts") {

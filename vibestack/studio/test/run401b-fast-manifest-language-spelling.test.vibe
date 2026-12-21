@@ -5,5 +5,6 @@ it("A fast manifest reads past its spelling", () => {
   assert.strictEqual(fastManifestText(" vibe\u2066lang "), "vibelang")
   assert.strictEqual(showFast({ ok: false, summary: "done", stage: "skip\u2069ped" }).startsWith("- skipped"), true)
   assert.strictEqual(fastManifestText("sk\u206aip"), "skip")
+  assert.strictEqual(fastManifestText("ru\u2066st"), "rust")
   assert.deepStrictEqual(fastManifestValue({ lang: "a\ufe0f", note: " keep\u200cme\u2069 " }), { lang: "a", note: " keep\u200cme\u2069 " })
 })
