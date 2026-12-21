@@ -252,8 +252,12 @@ interface ModeOutcome {
   readonly errorMsg: string | undefined
 }
 
+export function boundedModePriority(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 100
+}
+
 function compareModeActions(a: Action, b: Action): number {
-  return (a.modePriority ?? 100) - (b.modePriority ?? 100) || a.name.localeCompare(b.name)
+  return boundedModePriority(a.modePriority) - boundedModePriority(b.modePriority) || a.name.localeCompare(b.name)
 }
 
 function modeGate(run: ModeRun, action: Action) {
