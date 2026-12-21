@@ -265,6 +265,10 @@ describe("eslint.ts security, bypass, and false-positive fixes", () => {
     });
     expect(workspaceGlobs(root)).toEqual({ include: ["libs/*"], exclude: ["libs/ignored"] });
     expect(workspaceMemberDirs(root)).toEqual(["libs/alpha"]);
+    // Bare-dash form: the scalar sits on the next indented line.
+    expect(
+      parsePnpmWorkspacePackages("packages:\n-\n  libs/*\n- '!libs/ignored'\nonlyBuiltDependencies:\n  - esbuild\n"),
+    ).toEqual(["libs/*", "!libs/ignored"]);
   });
 });
 
