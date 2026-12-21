@@ -8,6 +8,7 @@ import {
 } from "../gen/computerUse__batching.effect.vibe"
 import { AppControlCoordinator, AppControlError } from "./app-control.vibe"
 import { ComputerUseApprovalManager, isApprovalMode } from "./approvals.vibe"
+import { windowCommandWord } from "./input-words.vibe"
 import {
   appendNativeFile,
   base64ToBytes,
@@ -929,6 +930,9 @@ export class ComputerUseService extends Service {
     if (params.action === "get_window_size" || params.action === "get_window_position") {
       const bounds = target?.bounds ?? { x: 0, y: 0, width: 1280, height: 800 }
       return { success: true, message: `Window ${target?.id} bounds: ${bounds.x},${bounds.y} ${bounds.width}x${bounds.height}`, window: target, bounds }
+    }
+    if (windowCommandWord(params.action) === undefined) {
+      return { success: false, error: `Unknown window command ${params.action}` }
     }
     if (!this.hostDriver.controlWindow) {
       const err = `Window control (${params.action}) is unsupported by the active host driver`
