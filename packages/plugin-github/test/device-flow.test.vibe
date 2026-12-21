@@ -1,6 +1,6 @@
 // spec/github/deviceFlow.md, "The owning agent can poll its pending flow only after the provider interval, before expiry"; spec/github/deviceFlow.md, "A slow-down response delays the same flow by another five seconds"
 import { assert, describe, it } from "@effect/vitest"
-import { GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
+import { getGitHubDeviceFlowStatus, GitHubDeviceConnectionFailed, startGitHubDeviceConnection } from "../src/device-flow.vibe"
 
 module node {
   import { Deferred, Effect, Layer } from "effect"
@@ -166,6 +166,34 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
       try Effect.try(() => {
         assert.instanceOf(staleFailure, GitHubDeviceConnectionFailed)
         assert.strictEqual(staleFailure.stage, "expired")
+      })
+    }
+  })
+})
+
+describe("GitHub device flow public status is a copy (spec/github/deviceFlow.md, \"Story: Sign in to GitHub from the account setup screen\")", () => {
+  it.effect("a caller cannot rewrite the published flow by mutating the returned status", () => effect {
+    const runtime = recordingRuntime([])
+    const layer = try Effect.try(() => deviceFlowApi(() => ({
+      json: challengeJson("dev-code-copy", "QRST-6789"),
+    })))
+    provide layer {
+      const started = try startGitHubDeviceConnection(runtime, "agent-copy")
+      const published = getGitHubDeviceFlowStatus("agent-copy")
+      try Effect.try(() => {
+        assert.strictEqual(published?.flowId, started.flowId)
+        assert.strictEqual(published?.userCode, "QRST-6789")
+      })
+      if (published !== undefined) {
+        ;(published as { flowId: string }).flowId = "forged-flow"
+        ;(published as { userCode: string }).userCode = "EVIL-0000"
+        ;(published as { expiresAt: number }).expiresAt = Number.MAX_SAFE_INTEGER
+      }
+      const reread = getGitHubDeviceFlowStatus("agent-copy")
+      try Effect.try(() => {
+        assert.strictEqual(reread?.flowId, started.flowId)
+        assert.strictEqual(reread?.userCode, "QRST-6789")
+        assert.notStrictEqual(reread?.expiresAt, Number.MAX_SAFE_INTEGER)
       })
     }
   })

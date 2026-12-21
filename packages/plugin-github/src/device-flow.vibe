@@ -43,7 +43,8 @@ schema GitHubIdentity {
 const activeFlows = new Map<string, GitHubDeviceFlowPublicStatus>()
 
 export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPublicStatus | undefined {
-  return activeFlows.get(agentKey)
+  const status = activeFlows.get(agentKey)
+  return status === undefined ? undefined : { ...status }
 }
 
 function verificationPage(uri: string): boolean {
