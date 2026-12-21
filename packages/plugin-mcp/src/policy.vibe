@@ -50,6 +50,8 @@ export interface McpConnectionPolicyOptions {
   readonly allowLocalHttp?: boolean
 }
 
+const BLOCKED_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype", "$include"])
+
 const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "100.100.100.200"])
 
 function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
