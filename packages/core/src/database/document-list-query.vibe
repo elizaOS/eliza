@@ -588,6 +588,30 @@ export effect function validateDocumentListQueryResult(
       )
     }
   }
+  const documentRows = result.documents as unknown[]
+  const availableRows = result.availableDocuments as unknown[]
+  const totalVisible = result.totalVisible as number
+  const totalAvailable = result.totalAvailable as number
+  const totalMatched = result.totalMatched as number
+  if (
+    totalMatched < documentRows.length
+    || totalAvailable < totalMatched
+    || totalAvailable < availableRows.length
+    || totalVisible < totalAvailable
+    || (availableRows.length > 0 && totalMatched > 0)
+    || (result.hasMore === true && documentRows.length < params.limit)
+    || (result.availableHasMore === true
+      && availableRows.length < params.limit)
+  ) {
+    throw listResultError("Document list adapter returned inconsistent totals", {
+      totalVisible,
+      totalAvailable,
+      totalMatched,
+      documentCount: documentRows.length,
+      availableCount: availableRows.length,
+      limit: params.limit,
+    })
+  }
   for (
     const [moreField, cursorField] of [
       ["hasMore", "nextCursor"],
@@ -734,9 +758,17 @@ export function readDocumentMutationSnapshot(
   ) {
     return null
   }
-  const pinState = metadata.pinned !== undefined || metadata.pinTargets !== undefined
-    ? JSON.stringify([metadata.pinned ?? null, metadata.pinTargets ?? null])
-    : undefined
+  let pinState: string | undefined
+  if (metadata.pinned !== undefined || metadata.pinTargets !== undefined) {
+    try {
+      pinState = JSON.stringify([
+        metadata.pinned ?? null,
+        metadata.pinTargets ?? null,
+      ])
+    } catch {
+      return null
+    }
+  }
 
   return {
     ...(pinState !== undefined ? { pinState } : {}),
@@ -776,9 +808,14 @@ effect function validateDocumentRevisionReplacement(
   const revision = replacementMetadata?.documentRevision
   const sourceStorage = replacementMetadata?.sourceStorage
   const hasCanonicalSource = replacementMetadata?.sourceSegmentVersion === 1
-    && typeof replacementMetadata.sourceSegmentCount === "number"
-    && typeof replacementMetadata.sourceByteLength === "number"
+    && Number.isSafeInteger(replacementMetadata.sourceSegmentCount)
+    && (replacementMetadata.sourceSegmentCount as number) >= 0
+    && Number.isSafeInteger(replacementMetadata.sourceByteLength)
+    && (replacementMetadata.sourceByteLength as number) >= 0
+    && ((replacementMetadata.sourceByteLength as number) === 0)
+      === ((replacementMetadata.sourceSegmentCount as number) === 0)
     && typeof replacementMetadata.sourceFingerprint === "string"
+    && /^sha256:[a-f0-9]{64}$/u.test(replacementMetadata.sourceFingerprint)
     && ((sourceStorage === "inline"
       && typeof replacement.content.text === "string")
       || (sourceStorage === "segments"
@@ -823,6 +860,7 @@ effect function validateDocumentRevisionReplacement(
   }
   const ids = new Set<string>()
   let sourcePosition = 0
+  let sourceByteCursor = 0
   let embeddingPosition = 0
   for (let index = 0; index < params.fragments.length; index++) {
     const fragment = params.fragments[index]
@@ -847,8 +885,15 @@ effect function validateDocumentRevisionReplacement(
       || (isSourceSegment
         && (metadata.sourceSegmentVersion !== 1
           || typeof metadata.sourceSegmentSha256 !== "string"
-          || typeof metadata.sourceByteStart !== "number"
-          || typeof metadata.sourceByteEnd !== "number"))
+          || !/^[a-f0-9]{64}$/u.test(metadata.sourceSegmentSha256)
+          || !Number.isSafeInteger(metadata.sourceByteStart)
+          || !Number.isSafeInteger(metadata.sourceByteEnd)
+          || metadata.sourceByteStart !== sourceByteCursor
+          || (metadata.sourceByteEnd as number)
+            <= (metadata.sourceByteStart as number)
+          || (metadata.sourceByteEnd as number)
+            - (metadata.sourceByteStart as number)
+            > 64 * 1024))
       || typeof fragment.content.text !== "string"
       || (fragment.embedding !== undefined
         && (!Array.isArray(fragment.embedding)
@@ -860,7 +905,16 @@ effect function validateDocumentRevisionReplacement(
         fragmentId,
       })
     }
+    if (isSourceSegment) {
+      sourceByteCursor = metadata?.sourceByteEnd as number
+    }
     ids.add(fragmentId as UUID)
+  }
+  if (sourceByteCursor !== replacementMetadata?.sourceByteLength) {
+    throw invalid("source segment byte ranges do not cover the replacement source", {
+      expectedSourceBytes: replacementMetadata?.sourceByteLength,
+      actualSourceBytes: sourceByteCursor,
+    })
   }
   if (sourcePosition !== replacementMetadata?.sourceSegmentCount) {
     throw invalid("source segment count does not match the replacement parent", {
