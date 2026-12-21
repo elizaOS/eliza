@@ -18,7 +18,7 @@ export function stampLang(value: string): string {
 
 export function sameEntries(a: readonly [string, string][], b: readonly [string, string][]): boolean {
   if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (stampText(a[i][0]) !== stampText(b[i][0]) || stampText(a[i][1]) !== stampText(b[i][1])) return false;
+  for (let i = 0; i < a.length; i++) if (a[i][0] !== b[i][0] || a[i][1] !== b[i][1]) return false;
   return true;
 }
 

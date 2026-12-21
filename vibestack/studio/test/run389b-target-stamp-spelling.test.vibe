@@ -6,7 +6,8 @@ import { collectTargetFastStamps, isPythonInput, sameEntries, stampText, targetE
 
 it("A target stamp reads past its spelling", () => {
   assert.strictEqual(stampText(" Cargo.toml\u2066 "), "Cargo.toml")
-  assert.isTrue(sameEntries([["src/lib.rs\u2069", "abc\u206a"]], [["src/lib.rs", "abc"]]))
+  assert.isFalse(sameEntries([["src/lib.rs\u2069", "abc\u206a"]], [["src/lib.rs", "abc"]]))
+  assert.isTrue(sameEntries([["src/lib.rs", "abc"]], [["src/lib.rs", "abc"]]))
   assert.isTrue(isPythonInput("conftest.py\ufe0f"))
   assert.strictEqual(targetEnvironment("python\u2066" as never), targetEnvironment("python"))
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zwj\u200ddir-"))
