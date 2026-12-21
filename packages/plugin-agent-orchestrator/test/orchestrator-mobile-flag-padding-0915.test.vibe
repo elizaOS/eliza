@@ -1,0 +1,15 @@
+// spec/agentOrchestrator/index.md, "Story: Direct an authorized task to the intended subagent and evaluate its result"
+import { assert, it } from "@effect/vitest"
+import { detectOrchestratorTerminalSupport } from "../src/adapters.vibe"
+
+it("padded mobile runtime flags still gate terminal support", () => {
+  const gated = detectOrchestratorTerminalSupport({ ELIZA_MOBILE_RUNTIME: " 1 ", ELIZA_AOSP_RUNTIME: " 1 " })
+  assert.strictEqual(gated.supported, false)
+  assert.strictEqual(gated.reason, "not_local_yolo")
+  const allowed = detectOrchestratorTerminalSupport({
+    ELIZA_MOBILE_RUNTIME: " 1 ",
+    ELIZA_AOSP_LOCAL_YOLO: " 1 ",
+    SHELL: "/bin/sh",
+  })
+  assert.strictEqual(allowed.supported, true)
+})
