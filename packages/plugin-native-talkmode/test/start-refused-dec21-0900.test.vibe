@@ -1,0 +1,30 @@
+// spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording"
+import { assert, it } from "@effect/vitest"
+import {
+  TalkBridgeError,
+  startTalkAudioFrames,
+  startTalkMode,
+  type TalkModePlugin,
+  type TalkSession,
+} from "../src/index.vibe"
+
+const session: TalkSession = {
+  conversationId: "talk-1",
+  ownerSession: true,
+  active: true,
+  captureLease: true,
+  outputFocus: true,
+  onCall: false,
+}
+
+it.effect("a native start that did not start is refused, not reported as success", effect () => {
+  const port = {
+    start: async () => ({ started: false, error: "microphone busy" }),
+    startAudioFrames: async () => ({ started: false }),
+  } as unknown as TalkModePlugin
+  const startOutcome = startTalkMode(session, { config: { mode: "hands-free" } }, port) catch (error) =>
+    error instanceof TalkBridgeError ? error.method : "unexpected"
+  const framesOutcome = startTalkAudioFrames(session, { sampleRate: 16000, frameMs: 20 }, port) catch (error) =>
+    error instanceof TalkBridgeError ? error.method : "unexpected"
+  try Effect.try(() => assert.deepStrictEqual([startOutcome, framesOutcome], ["start", "startAudioFrames"]))
+})
