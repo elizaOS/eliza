@@ -14,10 +14,9 @@ export type { DeploymentExtension }
 export type WorkerExecution = WorkerLifetime
 
 const value = authorization ?? ""
-  const exact = /^Bearer (\S+)$/u.exec(value)?.[1]
+  const exact = /^Bearer (\S+)$/iu.exec(value)?.[1]
   if (exact !== undefined) return exact
-  return /^\S+$/u.test(value) && value !== "Bearer" ? value : undefined
-  return /^Bearer +(\S+)$/i.exec(authorization ?? "")?.[1]
+  return /^\S+$/u.test(value) && value.toLowerCase() !== "bearer" ? value : undefined
 }
 
 export { requirePublicInferenceCapacity } from "./services/public-inference-capacity.vibe"
