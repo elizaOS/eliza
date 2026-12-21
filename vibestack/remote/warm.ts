@@ -75,6 +75,20 @@ function place(from: string, to: string, how: { readonly store: Depot["store"]; 
   }
 }
 
+/** Whether any existing component of `dir` under `root` is a symlink, so seeding it would write wherever the link points. */
+function linkedUnder(root: string, dir: string): boolean {
+  let current = root;
+  for (const part of dir.split("/")) {
+    current = path.join(current, part);
+    try {
+      if (fs.lstatSync(current).isSymbolicLink()) return true;
+    } catch {
+      return false; // missing from here down: mkdir creates the rest inside the worktree
+    }
+  }
+  return false;
+}
+
 /**
  * Places each pool entry a worktree's spec cache directories lack, creating a
  * `.spec-cache` a new worktree has not made yet wherever the directory that
@@ -85,7 +99,7 @@ export function seedPool(pool: string, worktree: string, store: Depot["store"]):
   for (const slug of namesIn(pool)) {
     const dir = dirOfSlug(slug);
     const names = dir ? entriesIn(path.join(pool, slug)) : [];
-    if (!dir || names.length === 0) continue;
+    if (!dir || names.length === 0 || linkedUnder(worktree, dir)) continue;
     const parts = dir.split("/");
     if (!statOf(path.join(worktree, ...parts.slice(0, parts.indexOf(SPEC_CACHE))))?.isDirectory()) continue;
     const to = path.join(worktree, dir);
