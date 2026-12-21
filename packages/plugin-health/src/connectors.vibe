@@ -308,7 +308,7 @@ export effect function decodeAppleHealthPayload(ownerId: string, payload: unknow
       screenEvents.push(event)
       const active = screenEventToObservation(event)
       if (active !== undefined) observations.push(active)
-    } else if (lowerType.includes("step") || lowerType.includes("active") || lowerType.includes("workout") || lowerType.includes("exercise") || lowerType.includes("distance")) {
+    } else if (lowerType.includes("step") || lowerType.includes("active") || lowerType.includes("workout") || lowerType.includes("exercise") || lowerType.includes("distance") || lowerType.includes("flightsclimbed") || lowerType.includes("standtime") || lowerType.includes("movetime")) {
       observations.push({ subjectId, sourceId, kind: "ActivityInterval", span })
     }
   }
