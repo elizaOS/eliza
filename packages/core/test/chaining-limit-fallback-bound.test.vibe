@@ -1,0 +1,11 @@
+import { assert, it } from "@effect/vitest"
+import { boundedChainingLimit, mergeChainingLoopConfig } from "../src/runtime/limits.vibe"
+
+it("NaN chaining loop limit falls back to its default", () => {
+  assert.strictEqual(boundedChainingLimit(Number.NaN, 2), 2)
+  assert.strictEqual(boundedChainingLimit(Number.POSITIVE_INFINITY, 2), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedChainingLimit(5, 2), 5)
+  assert.strictEqual(mergeChainingLoopConfig({ maxRepeatedFailures: Number.NaN }).maxRepeatedFailures, 2)
+  assert.strictEqual(mergeChainingLoopConfig({ maxRepeatedFailures: 7 }).maxRepeatedFailures, 7)
+  assert.strictEqual(mergeChainingLoopConfig().maxToolCalls, Number.POSITIVE_INFINITY)
+})

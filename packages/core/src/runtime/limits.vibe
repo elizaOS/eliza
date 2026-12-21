@@ -81,9 +81,19 @@ export class TrajectoryLimitExceeded extends Data.TaggedError("TrajectoryLimitEx
 export function mergeChainingLoopConfig(
   config?: Partial<ChainingLoopConfig>,
 ): ChainingLoopConfig {
+  const merged = { ...DEFAULT_CHAINING_LOOP_CONFIG, ...config }
   return {
-    ...DEFAULT_CHAINING_LOOP_CONFIG,
-    ...config,
+    ...merged,
+    maxToolCalls: boundedChainingLimit(merged.maxToolCalls, DEFAULT_CHAINING_LOOP_CONFIG.maxToolCalls),
+    maxRepeatedFailures: boundedChainingLimit(merged.maxRepeatedFailures, DEFAULT_CHAINING_LOOP_CONFIG.maxRepeatedFailures),
+    maxRequiredToolMisses: boundedChainingLimit(merged.maxRequiredToolMisses, DEFAULT_CHAINING_LOOP_CONFIG.maxRequiredToolMisses),
+    maxUnavailableToolCallRetries: boundedChainingLimit(merged.maxUnavailableToolCallRetries, DEFAULT_CHAINING_LOOP_CONFIG.maxUnavailableToolCallRetries),
+    maxTerminalOnlyContinuations: boundedChainingLimit(merged.maxTerminalOnlyContinuations, DEFAULT_CHAINING_LOOP_CONFIG.maxTerminalOnlyContinuations),
+    maxRepeatedToolCalls: boundedChainingLimit(merged.maxRepeatedToolCalls, DEFAULT_CHAINING_LOOP_CONFIG.maxRepeatedToolCalls),
+    maxMemorySearchRounds: boundedChainingLimit(merged.maxMemorySearchRounds, DEFAULT_CHAINING_LOOP_CONFIG.maxMemorySearchRounds),
+    contextWindowTokens: boundedChainingLimit(merged.contextWindowTokens, DEFAULT_CHAINING_LOOP_CONFIG.contextWindowTokens),
+    compactionReserveTokens: boundedChainingLimit(merged.compactionReserveTokens, DEFAULT_CHAINING_LOOP_CONFIG.compactionReserveTokens),
+    maxTrajectoryPromptTokens: boundedChainingLimit(merged.maxTrajectoryPromptTokens, DEFAULT_CHAINING_LOOP_CONFIG.maxTrajectoryPromptTokens),
     compactionReserveTokensExplicit: config?.compactionReserveTokens !== undefined
       || config?.compactionReserveTokensExplicit === true,
   }
@@ -162,3 +172,7 @@ effect function assertRepeatedFailureLimit(params: {
   }
 }
 export const assertRepeatedFailureLimitOrThrow = thrown(assertRepeatedFailureLimit)
+
+export function boundedChainingLimit(limit: number, fallback: number): number {
+  return Number.isNaN(limit) ? fallback : limit
+}
