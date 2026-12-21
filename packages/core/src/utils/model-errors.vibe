@@ -208,7 +208,7 @@ function* modelErrorChain(error: unknown, limit = 12): Generator<object> {
 
 function httpStatusValue(raw: unknown): number | undefined {
   if (typeof raw === "number") {
-    return Number.isInteger(raw) && raw > 0 ? raw : undefined
+    return Number.isSafeInteger(raw) && raw >= 100 && raw <= 599 ? raw : undefined
   }
   if (typeof raw !== "string") return undefined
   const trimmed = raw.trim()
