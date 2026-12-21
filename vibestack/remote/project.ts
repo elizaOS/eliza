@@ -238,7 +238,10 @@ export const BOX_SHARE = 0.9;
  * it, on a bigger box into more; the reservation, not the limit, is what keeps runs from crowding each other.
  */
 export function spareLimit(asked: number, ceiling: number, othersReserved: number): number {
-  return Math.max(Math.min(asked, ceiling), ceiling - othersReserved);
+  const cap = Number.isFinite(ceiling) && ceiling > 0 ? ceiling : 0;
+  const want = Number.isFinite(asked) && asked > 0 ? asked : 0;
+  const others = Number.isNaN(othersReserved) ? cap : Math.min(cap, Math.max(0, othersReserved));
+  return Math.max(Math.min(want, cap), cap - others);
 }
 
 /** Pure. What a cgroup holds that the kernel cannot take back: memory.current less its page cache, shared memory kept. */
