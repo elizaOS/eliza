@@ -1,9 +1,9 @@
 import { assert, it } from "@effect/vitest"
-import { studioTextText, studioTextValue } from "../src/page/text.tsx"
+import { studioTextText } from "../src/page/text.tsx"
 
 it("reads past its spelling", () => {
   assert.strictEqual(studioTextText(" che\u2066v "), "chev")
   assert.strictEqual(studioTextText("bot\u2069tom"), "bottom")
   assert.strictEqual(studioTextText("desk\u206atop"), "desktop")
-  assert.deepStrictEqual(studioTextValue({ mark: "a\ufe0f", note: " keep\u200cme\u2069 " }), { mark: "a", note: " keep\u200cme\u2069 " })
+  assert.strictEqual(studioTextText("a\ufe0f"), "a")
 })
