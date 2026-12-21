@@ -26,7 +26,7 @@ export function scheduleOnce(ms: number, callback: () => void): CancelableHandle
 }
 
 export function schedulePeriodic(ms: number, callback: () => void): CancelableHandle {
-  const interval = Math.max(1, Math.floor(ms))
+  const interval = Math.max(1, Math.floor(boundedPeriodicIntervalMs(ms)))
   const fiber = Effect.runFork(
     Effect.repeat(
       Effect.andThen(
@@ -41,4 +41,8 @@ export function schedulePeriodic(ms: number, callback: () => void): CancelableHa
       Effect.runFork(Fiber.interrupt(fiber))
     },
   }
+}
+
+export function boundedPeriodicIntervalMs(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 1
 }
