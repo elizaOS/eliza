@@ -30,7 +30,8 @@ export const planRpm = requestsPerMinute
 export { isPaid }
 
 function usd(micros: number): string {
-  return `${Math.floor(micros / 1_000_000)}.${String(micros % 1_000_000).padStart(6, "0")}`
+  const bounded = boundedPlanAllowanceMicros(micros)
+  return `${Math.floor(bounded / 1_000_000)}.${String(bounded % 1_000_000).padStart(6, "0")}`
 }
 
 export interface PlansAnswer {
@@ -127,4 +128,8 @@ export effect function checkCatalog(): void!(CatalogMismatch | SecretMissing)!(D
   const deployment = try Deployment
   const problem = catalogProblem(deployment.environment === "production" ? "Production" : "Staging", try observeCatalog())
   if (problem.tag === "CatalogMismatch") throw new CatalogMismatch({ plan: wirePlanKey(problem.plan), problem: wireName(problem.mismatch) })
+}
+
+export function boundedPlanAllowanceMicros(micros: number | undefined): number {
+  return typeof micros === "number" && Number.isFinite(micros) ? micros : 0
 }
