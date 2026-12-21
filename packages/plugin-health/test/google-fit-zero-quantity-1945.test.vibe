@@ -1,0 +1,37 @@
+// spec/health/index.md, "Story: Review recorded sleep and device activity"; spec/health/index.md, "Interval summaries include only valid observations for the owner and requested time range"
+import { assert, describe, it } from "@effect/vitest"
+import { decodeGoogleFitPayload } from "../src/index.vibe"
+
+describe("Google Fit quantity points (spec/health/index.md, \"Interval summaries include only valid observations for the owner and requested time range\")", () => {
+  it.effect("Counts no activity for a quantity point that records no quantity", () => effect {
+    const t0 = Date.UTC(2026, 2, 10, 0, 0, 0)
+    const hour = 3_600_000
+    const point = (startHour: number, dataTypeName: string, value?: readonly { readonly intVal?: number; readonly fpVal?: number }[]) => ({
+      startTimeMillis: t0 + startHour * hour,
+      endTimeMillis: t0 + (startHour + 1) * hour,
+      dataTypeName,
+      ...(value === undefined ? {} : { value }),
+    })
+    const decoded = try decodeGoogleFitPayload("owner-1", {
+      dataset: [{
+        dataSourceId: "com.google.android.gms",
+        point: [
+          point(0, "com.google.step_count.delta", [{ intVal: 0 }]),
+          point(1, "com.google.distance.delta", [{ fpVal: 0 }]),
+          point(2, "com.google.calories.expended", [{ fpVal: 0 }]),
+          point(3, "com.google.active_minutes", [{ intVal: 0 }]),
+          point(4, "com.google.step_count.delta", [{ intVal: 120 }]),
+          point(5, "com.google.step_count.delta"),
+        ],
+      }],
+    })
+    try Effect.try(() => {
+      assert.strictEqual(decoded.observations.length, 2)
+      assert.ok(decoded.observations.every((item) => item.kind === "ActivityInterval"))
+      assert.deepStrictEqual(
+        decoded.observations.map((item) => item.span.fromMs),
+        [t0 + 4 * hour, t0 + 5 * hour],
+      )
+    })
+  })
+})
