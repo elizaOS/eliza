@@ -55,15 +55,17 @@ effect function verifyCredential(
   principal: WorkspacePrincipal,
   permissions: readonly GoogleScope[],
 ): WorkspaceCredential!WorkspaceAccessRefused!WorkspaceCredentials {
+  const askedPrincipal = { ...principal }
+  const askedPermissions = [...permissions]
   const credentials = try WorkspaceCredentials
-  const credential = try credentials.account(principal.ownerId, principal.accountId)
+  const credential = try credentials.account(askedPrincipal.ownerId, askedPrincipal.accountId)
   if (credential === undefined || !workspaceAllowed(credential.account, {
-    callerId: principal.ownerId,
-    requestedAccount: principal.accountId,
-    seenEpoch: principal.seenEpoch,
-    permissions: [...permissions],
+    callerId: askedPrincipal.ownerId,
+    requestedAccount: askedPrincipal.accountId,
+    seenEpoch: askedPrincipal.seenEpoch,
+    permissions: askedPermissions,
   })) {
-    throw new WorkspaceAccessRefused({ accountId: principal.accountId })
+    throw new WorkspaceAccessRefused({ accountId: askedPrincipal.accountId })
   }
   return credential
 }
@@ -75,7 +77,9 @@ effect function authorizedWorkspaceRequest(
   build: (token: Redacted.Redacted<SecretGoogleToken>) => HttpClientRequest.HttpClientRequest,
   expectText?: boolean,
 ): unknown!(WorkspaceAccessRefused | GoogleWorkspaceFailure)!(WorkspaceCredentials | HttpClient.HttpClient) {
-  const before = try verifyCredential(principal, permissions)
+  const askedPrincipal = { ...principal }
+  const askedPermissions = [...permissions]
+  const before = try verifyCredential(askedPrincipal, askedPermissions)
   const request = build(before.token)
   const response = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "30 seconds") catch effect () => {
     throw new GoogleWorkspaceFailure({ source, status: 0 })
@@ -88,7 +92,7 @@ effect function authorizedWorkspaceRequest(
     : expectText === true
       ? (response.text catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
       : (response.json catch effect () => { throw new GoogleWorkspaceFailure({ source, status: response.status }) })
-  try verifyCredential(principal, permissions)
+  try verifyCredential(askedPrincipal, askedPermissions)
   return data
 }
 
