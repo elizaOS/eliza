@@ -4,6 +4,9 @@ import type { Character, TemplateType } from "./types/agent.vibe"
 import type { JsonValue } from "./types/primitives.vibe"
 import { ChannelType, ContentType } from "./types/primitives.vibe"
 import { UUID_PATTERN } from "./utils/uuid.vibe"
+import { characterWordPattern } from "./character-words.vibe"
+
+const characterWord = z.string().regex(characterWordPattern)
 
 export const uuidSchema = z
   .string()
@@ -12,7 +15,7 @@ export const uuidSchema = z
 
 export const mediaSchema = z
   .object({
-    id: z.string().describe("Unique identifier for the media"),
+    id: characterWord.describe("Unique identifier for the media"),
     url: z.string().describe("URL of the media file"),
     title: z.string().optional().describe("Media title"),
     source: z.string().optional().describe("Media source"),
@@ -55,15 +58,15 @@ export const contentSchema = z
       .optional()
       .describe("Internal thought process or reasoning"),
     actions: z
-      .array(z.string())
+      .array(characterWord)
       .optional()
       .describe("Actions to be taken in response"),
     providers: z
-      .array(z.string())
+      .array(characterWord)
       .optional()
       .describe("Data providers to use (e.g., DOCUMENTS)"),
-    source: z.string().optional().describe("Source of the content"),
-    target: z.string().optional().describe("Target of the content"),
+    source: characterWord.optional().describe("Source of the content"),
+    target: characterWord.optional().describe("Target of the content"),
     url: z.string().optional().describe("Related URL"),
     inReplyTo: uuidSchema
       .optional()
@@ -165,7 +168,7 @@ const settingsKnownKeys = new Set([
 
 export const settingsSchema = z
   .object({
-    shouldRespondModel: z.string().optional(),
+    shouldRespondModel: characterWord.optional(),
     providersTotalTimeoutMs: z.number().int().optional(),
     alwaysRespondChannels: z.string().optional(),
     alwaysRespondSources: z.string().optional(),
@@ -174,7 +177,7 @@ export const settingsSchema = z
     maxReplyTokens: z.never().optional(),
     defaultFrequencyPenalty: z.number().optional(),
     defaultPresencePenalty: z.number().optional(),
-    extra: z.record(z.string(), jsonValueSchema).optional(),
+    extra: z.record(characterWord, jsonValueSchema).optional(),
   })
   .passthrough()
   .transform((value) => {
@@ -210,7 +213,7 @@ export const settingsSchema = z
   )
 
 export const secretsSchema = z
-  .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+  .record(characterWord, z.union([z.string(), z.number(), z.boolean()]))
   .default({})
   .describe(
     "Secret values and API keys (should not be committed to version control)",
@@ -223,8 +226,7 @@ export const characterSchema = z
       .string()
       .min(1, "Character name is required")
       .describe("The name of the character (e.g., \"Eliza\")"),
-    username: z
-      .string()
+    username: characterWord
       .optional()
       .describe("Username for the character on various platforms"),
     system: z
@@ -235,7 +237,7 @@ export const characterSchema = z
       ),
     templates: z
       .record(
-        z.string(),
+        characterWord,
         z.union([
           z.string(),
           z.custom<TemplateType>((value) => typeof value === "function"),
@@ -279,7 +281,7 @@ export const characterSchema = z
       ),
     knowledge: z.array(documentItemSchema).optional(),
     plugins: z
-      .array(z.string())
+      .array(characterWord)
       .default([])
       .describe(
         "List of plugin package names to load (e.g., [\"@elizaos/plugin-sql\"] - these are commonly required)",
