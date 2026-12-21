@@ -306,7 +306,7 @@ export function validateInspection(
   if (launcherSigner(signatures) !== d.certificateSha256)
     throw new Error("Launcher signer mismatch or multiple signers");
   const declared = new Set(
-    [...badging.matchAll(/^uses-permission: name='([^']+)'/gm)].map(
+    [...badging.matchAll(/^uses-permission(?:-sdk-\d+)?: name='([^']+)'/gm)].map(
       (match) => match[1],
     ),
   );
