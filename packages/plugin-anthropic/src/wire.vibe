@@ -40,6 +40,13 @@ function stripBase64Whitespace(data: string): string {
   return data.replace(/[ \t\r\n\f]+/g, "")
 }
 
+function normalizeBase64ForWire(data: string): string {
+  const standard = stripBase64Whitespace(data).replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "")
+  const remainder = standard.length % 4
+  if (remainder === 0 || remainder === 1) return standard
+  return standard + "=".repeat(4 - remainder)
+}
+
 function normalizeToolUseInput(raw: unknown): Record<string, unknown> {
   let value = raw
   if (typeof raw === "string") {
@@ -100,7 +107,7 @@ export function imageSourceForWire(
     return {
       type: "base64",
       media_type: normalizeImageMediaType(match[1]),
-      data: stripBase64Whitespace(match[2]),
+      data: normalizeBase64ForWire(match[2]),
     }
   }
   if (isHttpUrl(input)) {
@@ -109,7 +116,7 @@ export function imageSourceForWire(
   return {
     type: "base64",
     media_type: normalizeImageMediaType(mediaType),
-    data: stripBase64Whitespace(input),
+    data: normalizeBase64ForWire(input),
   }
 }
 
@@ -130,11 +137,11 @@ function attachmentToWireBlock(attachment: GenerateTextAttachment): AnthropicWir
     } else {
       const pdfMatch = DATA_PDF_RE.exec(attachment.data)
       if (pdfMatch) {
-        source = { type: "base64", media_type: "application/pdf", data: stripBase64Whitespace(pdfMatch[2]) }
+        source = { type: "base64", media_type: "application/pdf", data: normalizeBase64ForWire(pdfMatch[2]) }
       } else if (isHttpUrl(attachment.data)) {
         source = { type: "url", url: attachment.data }
       } else {
-        source = { type: "base64", media_type: "application/pdf", data: stripBase64Whitespace(attachment.data) }
+        source = { type: "base64", media_type: "application/pdf", data: normalizeBase64ForWire(attachment.data) }
       }
     }
     return {
