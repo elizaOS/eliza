@@ -777,3 +777,17 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("A reminder route reconciles its scheduled task before it changes the reminder (spec/reminders/lists.md, \"A reminder with a due time keeps one scheduled task, and the task follows what the owner does to the reminder\")", () => effect {
+  const scheduled = scheduler()
+  const phone = phoneOver(scratch(), scheduled.port)
+  const seen = try tryPromise(async () => {
+    const created = itemOf(await phone.call("POST", "/api/reminders/items", { title: "Buy milk", dueDate: "2026-12-01", dueMinute: 18 * 60, alertMinutes: 0 }))
+    const taskId = created.agentTaskId ?? ""
+    scheduled.tasks.set(taskId, { ...(scheduled.tasks.get(taskId) as Row), status: "Dismissed" })
+    const patched = await phone.call("PATCH", `/api/reminders/items/${created.id}`, { title: "Buy oat milk", expectedRevision: created.revision })
+    const reread = bodySnapshot(await phone.call("GET", "/api/reminders"))
+    return { patched: [patched.status, patched.body.error], items: reread.items.map((item) => item.title) }
+  })
+  try Effect.try(() => assert.deepStrictEqual(seen, { patched: [404, "reminder_not_found"], items: [] }))
+})
