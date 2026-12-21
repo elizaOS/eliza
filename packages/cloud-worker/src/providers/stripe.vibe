@@ -759,5 +759,6 @@ export effect function providerReply<A, R>(call: A!StripeFailure!R): ProviderRep
 }
 
 export function boundedStripeTimeoutMs(timeout: number | undefined): number {
+  if (timeout === Number.POSITIVE_INFINITY) return 2_147_483_647
   return typeof timeout === "number" && Number.isFinite(timeout) ? Math.max(1, timeout) : 1
 }

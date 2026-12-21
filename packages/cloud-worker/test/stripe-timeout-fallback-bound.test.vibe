@@ -3,7 +3,7 @@ import { boundedStripeTimeoutMs } from "../src/providers/stripe.vibe"
 
 it("NaN Stripe timeout falls back to the minimum", () => {
   assert.strictEqual(boundedStripeTimeoutMs(Number.NaN), 1)
-  assert.strictEqual(boundedStripeTimeoutMs(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedStripeTimeoutMs(Number.POSITIVE_INFINITY), 2_147_483_647)
   assert.strictEqual(boundedStripeTimeoutMs(undefined), 1)
   assert.strictEqual(boundedStripeTimeoutMs(0), 1)
   assert.strictEqual(boundedStripeTimeoutMs(123), 123)
