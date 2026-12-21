@@ -1411,4 +1411,19 @@ final class DirectKeyAndCartesiaTests: XCTestCase {
 
         print("[LIVE_CEREBRAS_METRICS] model=\(activeModel) probeLatencyMs=\(probe.latencyMs) modelsCount=\(probe.models.count) homeLatencyMs=\(homeLatencyMs) timerLatencyMs=\(timerLatencyMs) homeCall=\(viewsCall?.name ?? "")(\(viewsCall?.argumentsJSON ?? "")) timerCall=\(timerCall?.name ?? "")(\(timerCall?.argumentsJSON ?? ""))")
     }
+
+
+    func testAnthropicConversationOmitsEmptyTextBlocks() {
+        let conversation = DirectLlmWire.buildAnthropicConversation(
+            messages: [
+                DirectLlmMessage(role: "user", content: ""),
+                DirectLlmMessage(role: "assistant", content: ""),
+                DirectLlmMessage(role: "user", content: "hello"),
+            ],
+            systemPrompt: nil
+        )
+        let blocks = conversation.messages.flatMap { ($0["content"] as? [[String: Any]]) ?? [] }
+        XCTAssertEqual(blocks.count, 1)
+        XCTAssertEqual(blocks.first?["text"] as? String, "hello")
+    }
 }

@@ -907,9 +907,8 @@ public enum DirectLlmWire {
                         "input": call.decodedArguments(),
                     ])
                 }
-                if blocks.isEmpty {
-                    blocks.append(["type": "text", "text": ""])
-                }
+                // Anthropic rejects empty text blocks; an assistant turn with
+                // no text and no tool calls contributes no blocks at all.
                 appendTurn(role: "assistant", blocks: blocks)
             case "tool":
                 let toolUseId = message.toolCallId ?? ""
@@ -920,11 +919,12 @@ public enum DirectLlmWire {
                 ]
                 appendTurn(role: "user", blocks: [block])
             default:
-                let block: [String: Any] = [
-                    "type": "text",
-                    "text": message.content,
-                ]
-                appendTurn(role: "user", blocks: [block])
+                if !message.content.isEmpty {
+                    appendTurn(role: "user", blocks: [[
+                        "type": "text",
+                        "text": message.content,
+                    ]])
+                }
             }
         }
 
