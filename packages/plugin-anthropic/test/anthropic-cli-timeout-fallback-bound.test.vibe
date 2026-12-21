@@ -5,4 +5,7 @@ it("NaN CLI timeout falls back to 180 seconds", () => {
   assert.strictEqual(boundedClaudeCliTimeoutMs(Number.NaN), 180_000)
   assert.strictEqual(boundedClaudeCliTimeoutMs(Number.POSITIVE_INFINITY), 180_000)
   assert.strictEqual(boundedClaudeCliTimeoutMs(5_000), 5_000)
+  assert.strictEqual(boundedClaudeCliTimeoutMs(-1), 180_000)
+  assert.strictEqual(boundedClaudeCliTimeoutMs(2_147_483_648), 180_000)
+  assert.strictEqual(boundedClaudeCliTimeoutMs(1.5), 180_000)
 })
