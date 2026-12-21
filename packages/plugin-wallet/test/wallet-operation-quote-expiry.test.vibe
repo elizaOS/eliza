@@ -1,0 +1,19 @@
+// spec/wallet/index.md, "An approval and fresh quote belong to the same operation"
+import { assert, it } from "@effect/vitest"
+import { buildWalletIntent, prepareWalletOperationRun, type WalletOperationTerms } from "../src/operations.vibe"
+
+it.effect(`Prepare no wallet operation run from a quote that already expired (spec/wallet/index.md, "An approval and fresh quote belong to the same operation")`, effect () => {
+  const terms: WalletOperationTerms = {
+    family: "EvmWallet", chainId: "1", backend: "LocalSigner", operation: "AssetTransfer", intentMode: "WalletExecution",
+    account: "0x0000000000000000000000000000000000000001", recipient: "0x0000000000000000000000000000000000000002",
+    asset: "native", atomicUnits: "1000",
+  }
+  const intent = buildWalletIntent("intent-1", terms)
+  const quote = { quotedIntent: intent, venueId: "chain", observedAt: 100000 }
+  const expired = try prepareWalletOperationRun(intent, quote, 99999, 100000)
+  const live = try prepareWalletOperationRun(intent, quote, 160000, 100000)
+  try Effect.try(() => assert.deepStrictEqual(
+    [expired, live?.run.quoteUntil, live?.requiresReview],
+    [undefined, 160000, true],
+  ))
+})
