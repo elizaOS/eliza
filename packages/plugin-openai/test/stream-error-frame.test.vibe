@@ -1,0 +1,70 @@
+// spec/openai/index.md, "Story: Use an OpenAI-compatible model for the requested capability"
+import { assert, it } from "@effect/vitest"
+import { ModelType, type IAgentRuntime } from "@elizaos/core"
+import { OpenAiFailure, plugin } from "../src/index.vibe"
+
+module node {
+  import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+
+  export interface CapturedRequest {
+    readonly url: string
+    readonly headers: Record<string, string | string[] | undefined>
+    readonly rawBody: string
+    readonly json: Record<string, unknown> | undefined
+  }
+
+  export async function startServer(
+    onRequest: (req: CapturedRequest, res: ServerResponse, rawReq: IncomingMessage) => void,
+  ): Promise<{ endpoint: string; requests: CapturedRequest[]; stop(): Promise<void> }> {
+    const requests: CapturedRequest[] = []
+    const server = createServer((incoming, outgoing) => {
+      const parts: Buffer[] = []
+      incoming.on("data", (buf: Buffer) => { parts.push(buf) })
+      incoming.on("end", () => {
+        const rawBody = Buffer.concat(parts).toString("utf8")
+        let json: Record<string, unknown> | undefined
+        try {
+          const parsed: unknown = JSON.parse(rawBody)
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) json = parsed as Record<string, unknown>
+        } catch { json = undefined }
+        const captured: CapturedRequest = { url: incoming.url ?? "", headers: incoming.headers, rawBody, json }
+        requests.push(captured)
+        onRequest(captured, outgoing, incoming)
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await new Promise<void>((ready) => { server.once("listening", ready) })
+    const addr = server.address()
+    const port = addr && typeof addr === "object" ? addr.port : 0
+    return { endpoint: `http://127.0.0.1:${port}/v1`, requests, stop: async () => { await new Promise<void>((closed) => { server.close(() => closed()) }) } }
+  }
+}
+import { startServer } from node
+
+function makeRuntime(settings: Record<string, string>): IAgentRuntime {
+  return {
+    getSetting: (key: string) => settings[key] ?? null,
+    getSecret: () => undefined,
+    emitEvent: async () => undefined,
+    reportError: () => undefined,
+  } as unknown as IAgentRuntime
+}
+
+it("a streamed provider error frame keeps the provider message, status, and code (spec/openai/index.md)", async () => {
+  const server = await startServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/event-stream" })
+    res.end(`data: ${JSON.stringify({ error: { message: "model not found", code: "model_not_found", status: 404 } })}\n\n`)
+  })
+  try {
+    const handler = plugin.models?.[ModelType.TEXT_SMALL] as (runtime: IAgentRuntime, params: unknown) => Promise<unknown>
+    const error = await handler(makeRuntime({ OPENAI_BASE_URL: server.endpoint }), { prompt: "hi", stream: true })
+      .then(() => undefined, (cause: unknown) => cause)
+    assert.ok(error instanceof OpenAiFailure)
+    assert.strictEqual(error.reason, "OpenAI event stream failed: model not found")
+    assert.strictEqual(error.status, 404)
+    assert.strictEqual(error.code, "model_not_found")
+    assert.strictEqual(error.retryable, false)
+  } finally {
+    await server.stop()
+  }
+})

@@ -116,7 +116,16 @@ const streamToolCallDeltaSchema = Schema.Struct({
 })
 
 const streamFrameSchema = Schema.Struct({
-  choices: Schema.Array(Schema.Struct({
+  error: Schema.optionalKey(Schema.NullOr(Schema.Union(
+    Schema.String,
+    Schema.Struct({
+      message: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      code: Schema.optionalKey(Schema.NullOr(Schema.Union(Schema.String, Schema.Number))),
+      type: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      status: Schema.optionalKey(Schema.NullOr(Schema.Int)),
+    }),
+  ))),
+  choices: Schema.optionalKey(Schema.Array(Schema.Struct({
     delta: Schema.Struct({
       content: Schema.optionalKey(Schema.NullOr(Schema.String)),
       reasoning: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -460,8 +469,34 @@ effect function processStreamFrame(args: {
   const frame = decodeStreamFrame(data) catch effect (cause) => {
     throw new OpenAiFailure({ reason: "OpenAI event stream emitted malformed JSON frame.", retryable: false, cause })
   }
+  if (frame.error != null) {
+    const providerError = typeof frame.error === "string" ? { message: frame.error } : frame.error
+    const status = providerError.status != null && providerError.status >= 100 && providerError.status < 600
+      ? providerError.status
+      : undefined
+    const reason = providerError.message?.trim()
+      ? `OpenAI event stream failed: ${providerError.message.trim()}`
+      : "OpenAI event stream failed with a provider error."
+    const code = providerError.code != null ? String(providerError.code) : providerError.type ?? undefined
+    const probe = new OpenAiFailure({
+      reason,
+      retryable: false,
+      status,
+      statusCode: status,
+      code,
+      responseBody: data,
+    })
+    throw new OpenAiFailure({
+      reason,
+      retryable: isTransientProviderError(probe),
+      status,
+      statusCode: status,
+      code,
+      responseBody: data,
+    })
+  }
   if (frame.usage != null) state.usage = toTokenUsage(frame.usage)
-  for (const choice of frame.choices) {
+  for (const choice of frame.choices ?? []) {
     if (choice.finish_reason != null) state.reason = choice.finish_reason
     if (choice.delta.tool_calls && choice.delta.tool_calls.length > 0) {
       try accumulateToolCallDeltas(state, toolSlots, choice.delta.tool_calls)
