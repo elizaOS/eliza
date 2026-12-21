@@ -157,14 +157,15 @@ function findWagmiConfigs(root: string): string[] {
 
 function canonicalizeAbiParam(param: Record<string, unknown>): string {
   const base = String(param.type ?? "");
+  const indexed = param.indexed === true ? "indexed " : "";
   if (Array.isArray(param.components) && param.components.length > 0) {
     const inner = param.components
       .filter((c): c is Record<string, unknown> => typeof c === "object" && c !== null)
       .map(canonicalizeAbiParam)
       .join(",");
-    return `${base}(${inner})`;
+    return `${indexed}${base}(${inner})`;
   }
-  return base;
+  return `${indexed}${base}`;
 }
 
 function canonicalizeAbiEntries(abi: unknown): { key: string; entry: Record<string, unknown> }[] {
@@ -184,10 +185,23 @@ function canonicalizeAbiEntries(abi: unknown): { key: string; entry: Record<stri
           .filter((out): out is Record<string, unknown> => typeof out === "object" && out !== null)
           .map(canonicalizeAbiParam)
         : [];
-      const key = `${type}:${name}(${inputs.join(",")})${outputs.length ? `->(${outputs.join(",")})` : ""}`;
+      const stateMutability = typeof item.stateMutability === "string" ? item.stateMutability : undefined;
+      const anonymous = typeof item.anonymous === "boolean" ? item.anonymous : undefined;
+      const flags = [
+        ...(stateMutability ? [stateMutability] : []),
+        ...(anonymous !== undefined ? [`anonymous=${anonymous}`] : []),
+      ];
+      const key = `${type}:${name}(${inputs.join(",")})${outputs.length ? `->(${outputs.join(",")})` : ""}${flags.length ? `|${flags.join("|")}` : ""}`;
       return {
         key,
-        entry: { type, name, inputs, ...(outputs.length ? { outputs } : {}) },
+        entry: {
+          type,
+          name,
+          inputs,
+          ...(outputs.length ? { outputs } : {}),
+          ...(stateMutability ? { stateMutability } : {}),
+          ...(anonymous !== undefined ? { anonymous } : {}),
+        },
       };
     })
     .sort((a, b) => a.key.localeCompare(b.key));
