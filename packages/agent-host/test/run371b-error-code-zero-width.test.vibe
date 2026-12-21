@@ -1,8 +1,12 @@
 import { assert, it } from "@effect/vitest"
-import { errorCodeWritten } from "../src/conversation/events.vibe"
+import { errorCodeWritten, normalizeErrorCode } from "../src/conversation/events.vibe"
 
 it("No error code renders as nothing", () => {
   assert.isFalse(errorCodeWritten("\u200b"))
   assert.isFalse(errorCodeWritten("  "))
   assert.isTrue(errorCodeWritten("E_CONN"))
+  assert.strictEqual(normalizeErrorCode("E_CONN\u200b"), "E_CONN")
+  assert.strictEqual(normalizeErrorCode("\u200bE_CONN"), "E_CONN")
+  assert.strictEqual(normalizeErrorCode("E_CONN "), "E_CONN")
+  assert.strictEqual(normalizeErrorCode("E_CONN\u2060"), "E_CONN")
 })
