@@ -1,0 +1,18 @@
+// spec/agentOrchestrator/lanesAndRouting.md, "Multi-lane wave execution prevents scope collisions and enforces concurrency and budget caps"
+import { assert, it } from "@effect/vitest"
+import { SwarmCoordinatorService } from "../src/index.vibe"
+
+it.effect("Clears the swarm complete callback and source room on stop", effect () => {
+  const swarm = new SwarmCoordinatorService()
+  swarm.setChatCallback(() => undefined)
+  swarm.setWsBroadcast(() => undefined)
+  swarm.setAgentDecisionCallback(() => undefined)
+  swarm.setSwarmCompleteCallback(() => undefined)
+  swarm.sourceRoomId = "room-1"
+  try promise(() => swarm.stop())
+  assert.strictEqual(swarm.chatCallback, undefined)
+  assert.strictEqual(swarm.wsBroadcast, undefined)
+  assert.strictEqual(swarm.decisionCallback, undefined)
+  assert.strictEqual(swarm.completeCallback, undefined)
+  assert.strictEqual(swarm.sourceRoomId, null)
+})
