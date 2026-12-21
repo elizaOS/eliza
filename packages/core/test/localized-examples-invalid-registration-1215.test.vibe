@@ -1,0 +1,14 @@
+// spec/core/registries.md, "A runtime's localized examples provider is its last registration"
+import { assert, it } from "@effect/vitest"
+import { getLocalizedExamplesProvider, registerLocalizedExamplesProvider } from "../src/runtime/localized-examples-provider.vibe"
+
+it("an invalid registration keeps the localized examples provider", () => {
+  const runtime = {} as never
+  const provider = async () => null
+  registerLocalizedExamplesProvider(runtime, provider)
+  registerLocalizedExamplesProvider(runtime, null as never)
+  assert.strictEqual(getLocalizedExamplesProvider(runtime), provider)
+  registerLocalizedExamplesProvider(null as never, provider)
+  assert.strictEqual(getLocalizedExamplesProvider(null as never), null)
+  assert.strictEqual(getLocalizedExamplesProvider({} as never), null)
+})
