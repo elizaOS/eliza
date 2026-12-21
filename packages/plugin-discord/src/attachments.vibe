@@ -101,6 +101,10 @@ function normalizeMime(contentType?: string | null): string {
 interface CachedAttachmentEntry {
   readonly media: Media
   readonly cachedAt: number
+  readonly url: string
+  readonly size: number | undefined
+  readonly contentType: string | null | undefined
+  readonly name: string | null | undefined
 }
 
 export class AttachmentManager {
@@ -116,14 +120,27 @@ export class AttachmentManager {
     }
   }
 
-  private readCached(id: string): Media | undefined {
+  private readCached(attachment: Attachment): Media | undefined {
     this.sweepCache()
-    return this.attachmentCache.get(id)?.media
+    const entry = this.attachmentCache.get(attachment.id)
+    if (entry === undefined) return undefined
+    const same = entry.url === attachment.url
+      && entry.size === attachment.size
+      && entry.contentType === attachment.contentType
+      && entry.name === attachment.name
+    return same ? entry.media : undefined
   }
 
-  private storeCached(id: string, media: Media): void {
+  private storeCached(attachment: Attachment, media: Media): void {
     this.sweepCache()
-    this.attachmentCache.set(id, { media, cachedAt: Date.now() })
+    this.attachmentCache.set(attachment.id, {
+      media,
+      cachedAt: Date.now(),
+      url: attachment.url,
+      size: attachment.size,
+      contentType: attachment.contentType,
+      name: attachment.name,
+    })
     while (this.attachmentCache.size > DISCORD_ATTACHMENT_CACHE_MAX_ENTRIES) {
       const oldest = this.attachmentCache.keys().next().value
       if (oldest === undefined) break
@@ -142,15 +159,14 @@ export class AttachmentManager {
   }
 
   async processAttachment(attachment: Attachment): Promise<Media | null> {
-    const cached = this.readCached(attachment.id)
-    if (cached) return cached
-
     if (!isSafeRemoteAttachmentUrl(attachment.url)) {
       return null
     }
     if (typeof attachment.size === "number" && attachment.size > MAX_ATTACHMENT_BYTES) {
       return null
     }
+    const cached = this.readCached(attachment)
+    if (cached) return cached
 
     const mime = normalizeMime(attachment.contentType)
     let media: Media
@@ -172,7 +188,7 @@ export class AttachmentManager {
       }
     }
 
-    this.storeCached(attachment.id, media)
+    this.storeCached(attachment, media)
     return media
   }
 
