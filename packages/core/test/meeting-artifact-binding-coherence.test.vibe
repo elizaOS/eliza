@@ -1,0 +1,180 @@
+import { assert, describe, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function baseArtifact(): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      platform: "local",
+      captureMode: "local_capture",
+      consent: { state: "granted" },
+      retentionPolicy: {
+        retainAudio: false,
+        retainTranscript: true,
+        scope: "owner-private",
+      },
+    },
+    media: [
+      {
+        id: "media-1",
+        url: "/api/media/0123456789abcdef.mp3",
+        mimeType: "audio/mpeg",
+      },
+    ],
+    sourceStreams: [
+      { id: "stream-1", kind: "local_mic", mediaRefId: "media-1" },
+    ],
+    platformParticipants: [],
+    diarizedSpeakers: [
+      {
+        id: "speaker-1",
+        sourceStreamIds: ["stream-1"],
+        entityBindingId: "binding-1",
+      },
+      { id: "speaker-2", sourceStreamIds: ["stream-1"] },
+    ],
+    entityBindings: [
+      {
+        id: "binding-1",
+        diarizedSpeakerId: "speaker-1",
+        entityId: "entity-1",
+        status: "active",
+        provenance: "platform",
+        confidence: 0.9,
+      },
+    ],
+    transcriptSpans: [
+      {
+        id: "span-1",
+        startMs: 0,
+        endMs: 1000,
+        text: "hello",
+        sourceStreamId: "stream-1",
+        speakerId: "speaker-1",
+        words: [{ text: "hello", startMs: 0, endMs: 1000 }],
+      },
+    ],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+function binding(artifact: Record<string, unknown>): Record<string, unknown> {
+  return (artifact.entityBindings as Record<string, unknown>[])[0]!
+}
+
+describe("meeting artifact entity binding coherence", () => {
+  it("accepts coherent bindings for every status", () => {
+    const cases: Array<(a: Record<string, unknown>) => void> = [
+      () => {},
+      (a) => {
+        binding(a).status = "merged"
+        binding(a).mergedIntoEntityId = "entity-9"
+      },
+      (a) => {
+        binding(a).status = "merged"
+      },
+      (a) => {
+        binding(a).status = "split"
+        binding(a).splitFromEntityId = "entity-9"
+      },
+      (a) => {
+        binding(a).status = "deleted"
+        binding(a).entityId = null
+      },
+      (a) => {
+        binding(a).status = "unknown"
+        binding(a).entityId = null
+      },
+      (a) => {
+        const speakers = a.diarizedSpeakers as Record<string, unknown>[]
+        delete speakers[0]!.entityBindingId
+      },
+    ]
+    for (const mutate of cases) {
+      const artifact = baseArtifact()
+      mutate(artifact)
+      const result = validateMeetingArtifact(artifact)
+      assert.deepStrictEqual(result, { valid: true, errors: [] })
+    }
+  })
+
+  it("rejects a speaker naming a binding owned by another speaker", () => {
+    const artifact = baseArtifact()
+    binding(artifact).diarizedSpeakerId = "speaker-2"
+    const result = validateMeetingArtifact(artifact)
+    assert.strictEqual(result.valid, false)
+    assert.ok(
+      result.errors.includes(
+        "diarizedSpeakers[0].entityBindingId references a binding for a different speaker",
+      ),
+    )
+  })
+
+  it("keeps merge and split targets with their status", () => {
+    const cases: Array<[(a: Record<string, unknown>) => void, string]> = [
+      [
+        (a) => {
+          binding(a).status = "split"
+        },
+        "entityBindings[0].splitFromEntityId is required when status is split",
+      ],
+      [
+        (a) => {
+          binding(a).mergedIntoEntityId = "entity-9"
+        },
+        "entityBindings[0].mergedIntoEntityId is only allowed when status is merged",
+      ],
+      [
+        (a) => {
+          binding(a).splitFromEntityId = "entity-9"
+        },
+        "entityBindings[0].splitFromEntityId is only allowed when status is split",
+      ],
+      [
+        (a) => {
+          binding(a).status = "merged"
+          binding(a).mergedIntoEntityId = "entity-1"
+        },
+        "entityBindings[0].mergedIntoEntityId must differ from entityId",
+      ],
+      [
+        (a) => {
+          binding(a).status = "split"
+          binding(a).splitFromEntityId = "entity-1"
+        },
+        "entityBindings[0].splitFromEntityId must differ from entityId",
+      ],
+    ]
+    for (const [mutate, error] of cases) {
+      const artifact = baseArtifact()
+      mutate(artifact)
+      const result = validateMeetingArtifact(artifact)
+      assert.strictEqual(result.valid, false)
+      assert.ok(result.errors.includes(error))
+    }
+  })
+
+  it("rejects entity ids outside the string-or-null domain", () => {
+    const values: unknown[] = [42, true, "", { id: "entity-1" }]
+    for (const value of values) {
+      const artifact = baseArtifact()
+      binding(artifact).entityId = value
+      const result = validateMeetingArtifact(artifact)
+      assert.strictEqual(result.valid, false)
+      assert.ok(
+        result.errors.includes(
+          "entityBindings[0].entityId must be a non-empty string or null",
+        ),
+      )
+    }
+    const artifact = baseArtifact()
+    delete binding(artifact).entityId
+    const result = validateMeetingArtifact(artifact)
+    assert.strictEqual(result.valid, false)
+  })
+})

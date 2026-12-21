@@ -522,6 +522,17 @@ export function validateMeetingArtifact(
     }
   })
 
+  const bindingSpeakerById = new Map<string, unknown>()
+  bindings.forEach((row) => {
+    if (
+      isObjectRecord(row)
+      && isNonEmptyString(row.id)
+      && !bindingSpeakerById.has(row.id)
+    ) {
+      bindingSpeakerById.set(row.id, row.diarizedSpeakerId)
+    }
+  })
+
   speakers.forEach((row, index) => {
     if (!isObjectRecord(row)) return
     requireRefs(
@@ -546,6 +557,18 @@ export function validateMeetingArtifact(
       errors.push(
         `diarizedSpeakers[${index}].entityBindingId references missing binding`,
       )
+    }
+    if (
+      isNonEmptyString(row.id)
+      && isNonEmptyString(row.entityBindingId)
+      && bindingIds.has(row.entityBindingId)
+    ) {
+      const boundSpeakerId = bindingSpeakerById.get(row.entityBindingId)
+      if (isNonEmptyString(boundSpeakerId) && boundSpeakerId !== row.id) {
+        errors.push(
+          `diarizedSpeakers[${index}].entityBindingId references a binding for a different speaker`,
+        )
+      }
     }
     const name = row.name
     if (name !== undefined) {
@@ -595,6 +618,46 @@ export function validateMeetingArtifact(
     )
     if (!isNumber(row.confidence) || row.confidence < 0 || row.confidence > 1) {
       errors.push(`entityBindings[${index}].confidence must be in [0,1]`)
+    }
+    if (row.entityId !== null && !isNonEmptyString(row.entityId)) {
+      errors.push(
+        `entityBindings[${index}].entityId must be a non-empty string or null`,
+      )
+    }
+    if (row.mergedIntoEntityId !== undefined) {
+      if (!isNonEmptyString(row.mergedIntoEntityId)) {
+        errors.push(
+          `entityBindings[${index}].mergedIntoEntityId must be a non-empty string`,
+        )
+      } else if (row.status !== "merged") {
+        errors.push(
+          `entityBindings[${index}].mergedIntoEntityId is only allowed when status is merged`,
+        )
+      } else if (row.mergedIntoEntityId === row.entityId) {
+        errors.push(
+          `entityBindings[${index}].mergedIntoEntityId must differ from entityId`,
+        )
+      }
+    }
+    if (row.status === "split" && row.splitFromEntityId === undefined) {
+      errors.push(
+        `entityBindings[${index}].splitFromEntityId is required when status is split`,
+      )
+    }
+    if (row.splitFromEntityId !== undefined) {
+      if (!isNonEmptyString(row.splitFromEntityId)) {
+        errors.push(
+          `entityBindings[${index}].splitFromEntityId must be a non-empty string`,
+        )
+      } else if (row.status !== "split") {
+        errors.push(
+          `entityBindings[${index}].splitFromEntityId is only allowed when status is split`,
+        )
+      } else if (row.splitFromEntityId === row.entityId) {
+        errors.push(
+          `entityBindings[${index}].splitFromEntityId must differ from entityId`,
+        )
+      }
     }
   })
 
