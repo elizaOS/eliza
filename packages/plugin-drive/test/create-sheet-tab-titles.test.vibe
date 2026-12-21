@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest"
 import { sheetTabTitlesRefusal } from "../src/agent/write-actions.vibe"
 
 it("sheet tab titles Google would reject are refused before any spreadsheet is created", () => {
-  for (const bad of [["Data", "data"], ["Sheet1"], ["sheet1"], ["Bad/Name"], ["a:b"], ["x".repeat(101)], ["Data", ""]]) {
+  for (const bad of [["Data", "data"], ["Sheet1"], ["sheet1"], ["Bad/Name"], ["a:b"], ["x".repeat(101)], ["Data", ""], ["'Data"], ["Data'"]]) {
     assert.isDefined(sheetTabTitlesRefusal(bad), bad.join(","))
   }
   assert.isUndefined(sheetTabTitlesRefusal(["Data", "Notes"]))

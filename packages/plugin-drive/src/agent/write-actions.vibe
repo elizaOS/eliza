@@ -54,8 +54,8 @@ export function sheetTabTitlesRefusal(titles: readonly string[]): string | undef
   const seen = new Set<string>(["sheet1"])
   for (const raw of titles) {
     const tab = raw.trim()
-    if (tab === "" || tab.length > 100 || /[:\\/?*[\]]/.test(tab) || seen.has(tab.toLowerCase())) {
-      return `sheetTitles must be unique tab titles of 1-100 characters without : \\ / ? * [ ] and must not repeat the default "Sheet1" tab; got "${tab}".`
+    if (tab === "" || tab.length > 100 || /[:\\/?*[\]]/.test(tab) || tab.startsWith("'") || tab.endsWith("'") || seen.has(tab.toLowerCase())) {
+      return `sheetTitles must be unique tab titles of 1-100 characters without : \\ / ? * [ ], must not begin or end with an apostrophe, and must not repeat the default "Sheet1" tab; got "${tab}".`
     }
     seen.add(tab.toLowerCase())
   }
