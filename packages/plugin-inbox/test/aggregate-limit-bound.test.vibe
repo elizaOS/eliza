@@ -6,4 +6,7 @@ it("a NaN inbox limit reads as no limit instead of a NaN probe size", () => {
   assert.strictEqual(boundedInboxLimit(Number.POSITIVE_INFINITY), undefined)
   assert.strictEqual(boundedInboxLimit(undefined), undefined)
   assert.strictEqual(boundedInboxLimit(20.9), 20)
+  assert.strictEqual(boundedInboxLimit(0), 0)
+  assert.strictEqual(boundedInboxLimit(0.5), 0)
+  assert.strictEqual(boundedInboxLimit(-3), 0)
 })

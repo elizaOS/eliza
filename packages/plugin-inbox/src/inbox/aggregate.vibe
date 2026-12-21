@@ -163,7 +163,9 @@ export function canClaimCleanEmptyInbox(messageCount: number, degradedCount: num
 }
 
 export function boundedInboxLimit(value: number | undefined): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined
+  // Only an absent/non-finite limit reads as no limit; an explicit finite
+  // limit floors at zero so 0 stays a zero-item limit, never unlimited.
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : undefined
 }
 
 export effect function fetchInboxItems(args: {
