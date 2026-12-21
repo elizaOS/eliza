@@ -31,12 +31,17 @@ import { isValidSnowflake, normalizeSnowflake } from "./types.vibe"
 import { normalizeDiscordAudioLane } from "./voice.vibe"
 
 const maybeText = (value: MaybeText): string | undefined => value.tag === "SomeText" ? (value.given.trim() || undefined) : undefined
-const maybeInt = (value: MaybeInt): number | undefined => value.tag === "SomeInt" && Number.isFinite(value.given) ? value.given : undefined
+const maybeInt = (value: MaybeInt): number | undefined => value.tag === "SomeInt" && Number.isFinite(value.given) ? Math.trunc(value.given) : undefined
 const maybeTexts = (value: MaybeTexts): string[] | undefined => value.tag === "SomeTexts" ? value.given.map((v) => v.trim()).filter(Boolean) : undefined
 
 function nonEmpty(value: string): string | undefined {
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : undefined
+}
+
+function snowflakeId(value: string): string | undefined {
+  const trimmed = nonEmpty(value)
+  return trimmed !== undefined && isValidSnowflake(trimmed) ? trimmed : undefined
 }
 
 function resolveVoiceIds(guildId: string, channelId: string): { guildId: string; channelId: string } | Refused {
@@ -98,7 +103,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
     }),
     Edit: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
       if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
-      const messageId = nonEmpty(input.messageId)
+      const messageId = snowflakeId(input.messageId)
       const text = nonEmpty(input.text)
       if (!messageId || !text) return { refused: "edit requires messageId and text." }
       const ok = await service.editConnectorMessage(input.channelId, messageId, text, accountId)
@@ -106,14 +111,14 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
     }),
     Delete: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
       if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
-      const messageId = nonEmpty(input.messageId)
+      const messageId = snowflakeId(input.messageId)
       if (!messageId) return { refused: "delete requires messageId." }
       const ok = await service.deleteConnectorMessage(input.channelId, messageId, accountId)
       return ok ? { text: `Deleted message ${messageId}.`, filed: [] } : { refused: "Failed to delete message." }
     }),
     React: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
       if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
-      const messageId = nonEmpty(input.messageId)
+      const messageId = snowflakeId(input.messageId)
       const emoji = nonEmpty(input.emoji)
       if (!messageId || !emoji) return { refused: "react requires messageId and emoji." }
       const ok = await service.reactConnectorMessage(input.channelId, messageId, emoji, accountId)
@@ -121,7 +126,7 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
     }),
     Pin: async (input, { runtime }) => withService(runtime, input.accountId, async (service, accountId) => {
       if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
-      const messageId = nonEmpty(input.messageId)
+      const messageId = snowflakeId(input.messageId)
       if (!messageId) return { refused: "pin requires messageId." }
       const ok = await service.pinConnectorMessage(input.channelId, messageId, accountId)
       return ok ? { text: `Pinned message ${messageId}.`, filed: [] } : { refused: "Failed to pin message." }
@@ -146,7 +151,9 @@ export const discordMessageAction: Action = defineAction(discordMessage, {
       if (!isValidSnowflake(input.channelId)) return { refused: "DISCORD_MESSAGE requires valid snowflake channelId." }
       const name = nonEmpty(input.name)
       if (!name) return { refused: "create_thread requires name." }
-      const created = await service.createConnectorThread({ channelId: input.channelId, name, messageId: maybeText(input.messageId), accountId })
+      const threadMessageId = maybeText(input.messageId)
+      if (threadMessageId !== undefined && !isValidSnowflake(threadMessageId)) return { refused: "create_thread requires a valid snowflake messageId." }
+      const created = await service.createConnectorThread({ channelId: input.channelId, name, messageId: threadMessageId, accountId })
       return created
         ? { text: `Created thread "${created.name}" (${created.id}).`, data: { id: created.id, name: created.name }, filed: [] }
         : { refused: "Failed to create thread." }
@@ -370,8 +377,8 @@ export const discordSetupAction: Action = defineAction(discordSetup, {
       return { text: presets.map((p) => `${p.name} (${p.displayName})`).join(", "), filed: [] }
     },
     InviteUrls: async (input, { runtime }) => {
-      const appId = maybeText(input.applicationId) ?? String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "")
-      if (!appId) return { refused: "DISCORD_APPLICATION_ID is not set." }
+      const appId = (maybeText(input.applicationId) ?? String(runtime.getSetting("DISCORD_APPLICATION_ID") ?? "")).trim()
+      if (!isValidSnowflake(appId)) return { refused: "DISCORD_APPLICATION_ID is not a valid snowflake application id." }
       const urls = generateAllInviteUrls(appId)
       return { text: `Basic invite: ${urls.basic}`, data: { ...urls }, filed: [] }
     },
