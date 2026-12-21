@@ -1,0 +1,26 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, it } from "@effect/vitest"
+import { listDiscordAccountIds, listEnabledDiscordAccounts, resolveDiscordAccount, resolveDiscordToken } from "../src/index.vibe"
+
+it.effect("resolves a Discord account configured under a padded, cased key by its normalized id", () => effect {
+  const runtime = {
+    character: {
+      settings: {
+        discord: {
+          accounts: {
+            " Work ": { token: "tok-work", name: "Work bot", enabled: true },
+          },
+        },
+      },
+    },
+    getSetting: () => undefined,
+  } as never
+  try Effect.try(() => {
+    assert.deepStrictEqual(listDiscordAccountIds(runtime), ["work"])
+    const account = resolveDiscordAccount(runtime, "work")
+    assert.strictEqual(account.enabled, true)
+    assert.strictEqual(account.name, "Work bot")
+    assert.strictEqual(resolveDiscordToken(runtime, "WORK").source, "config")
+    assert.deepStrictEqual(listEnabledDiscordAccounts(runtime).map((entry) => entry.accountId), ["work"])
+  })
+})
