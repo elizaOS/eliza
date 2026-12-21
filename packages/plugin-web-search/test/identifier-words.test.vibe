@@ -1,0 +1,92 @@
+// spec/webSearch/index.md, "Selection binds the destination before issuing the query"; spec/webSearch/index.md, "Browser reads stay on the dispatched target profile and tab"
+import { describe, expect, it } from "@effect/vitest"
+import { Service, type IAgentRuntime } from "@elizaos/core"
+import { readBrowserIdentifierWord } from "../src/identifier-words.vibe"
+import { searchAuthorizedBrowser } from "../src/browser-search.vibe"
+
+module node {
+  import { AgentRuntime, type IAgentRuntime, type Service } from "@elizaos/core"
+
+  /** @throws {never} */
+  export function makeRuntime(cacheValue: unknown, settingValue: string | null, browserService: Service | null = null): IAgentRuntime {
+    const runtime = new AgentRuntime({ enableAutonomy: false, logLevel: "fatal" })
+    runtime.getCache = async <T,>() => cacheValue as T
+    runtime.getSetting = () => settingValue
+    if (browserService) runtime.services.set("browser", [browserService])
+    return runtime
+  }
+}
+import { makeRuntime } from node
+
+describe("browser target and profile identifier words", () => {
+  it("reads shipped identifiers exactly, case preserved, edge padding folded like the settings path", () => {
+    for (const value of ["chromium-device", "owner-profile", "Owner-Profile_2", "profile.v1"]) {
+      expect(readBrowserIdentifierWord(value)).toBe(value)
+    }
+    expect(readBrowserIdentifierWord("  chromium-device  ")).toBe("chromium-device")
+    expect(readBrowserIdentifierWord("\towner-profile\n")).toBe("owner-profile")
+  })
+
+  it("refuses respelled identifiers instead of binding a lookalike selection", () => {
+    for (const value of ["owner\u200b-profile", "chromium\ufeff-device", "owner\u00a0profile", "owner\u202eprofile", "own\u0085er", "own\u0001er", "owner\tprofile", "", "   ", "\u00a0", "\u200b"]) {
+      expect(readBrowserIdentifierWord(value), JSON.stringify(value)).toBeUndefined()
+    }
+    expect(readBrowserIdentifierWord(42)).toBeUndefined()
+    expect(readBrowserIdentifierWord(null)).toBeUndefined()
+    expect(readBrowserIdentifierWord(undefined)).toBeUndefined()
+  })
+
+  it("refuses a respelled saved or configured selection instead of silently falling back to keyless", async () => {
+    const respelledSaved = makeRuntime({ targetId: "chromium-device", profileId: "owner\u200b-profile" }, null)
+    await expect(searchAuthorizedBrowser(respelledSaved, "trains")).rejects.toMatchObject({ code: "WEB_SEARCH_BROWSER_UNAVAILABLE" })
+
+    const respelledTarget = makeRuntime({ targetId: "chromium\ufeff-device", profileId: "owner-profile" }, null)
+    await expect(searchAuthorizedBrowser(respelledTarget, "trains")).rejects.toMatchObject({ code: "WEB_SEARCH_BROWSER_UNAVAILABLE" })
+
+    const respelledSetting = makeRuntime(undefined, "owner\u200b-profile")
+    await expect(searchAuthorizedBrowser(respelledSetting, "trains")).rejects.toMatchObject({ code: "WEB_SEARCH_BROWSER_UNAVAILABLE" })
+  })
+
+  it("routes a padded saved selection to the clean target and profile it names", async () => {
+    const resolved: string[] = []
+    class StubBrowserService extends Service {
+      static override serviceType = "browser"
+      override capabilityDescription = "Stub browser dispatcher."
+      override stop(): Promise<void> {
+        return Promise.resolve()
+      }
+      resolveTarget = async (id: string) => {
+        resolved.push(id)
+        return { id: "chromium-device", getProfileId: () => "owner-profile", supports: () => true }
+      }
+      execute = async (cmd: { subaction: string; url: string; id?: string }) => {
+        if (cmd.subaction === "open") {
+          return { targetId: "chromium-device", value: { profileId: "owner-profile", result: { id: "42" } } }
+        }
+        return {
+          targetId: "chromium-device",
+          value: {
+            profileId: "owner-profile",
+            result: {
+              id: "42",
+              frames: [{
+                complete: true,
+                frameId: 0,
+                url: "https://www.google.com/search?q=trains",
+                title: "trains - Google Search",
+                text: "Rail Schedules departure times",
+                readyState: "complete",
+                elements: [{ href: "https://rail.example/schedules", heading: "Rail Schedules" }],
+              }],
+            },
+          },
+        }
+      }
+    }
+    const runtime = makeRuntime({ targetId: "  chromium-device  ", profileId: " owner-profile " }, null, new StubBrowserService())
+    const res = await searchAuthorizedBrowser(runtime, "trains")
+    expect(resolved).toEqual(["chromium-device"])
+    expect(res?.browser).toMatchObject({ targetId: "chromium-device", profileId: "owner-profile", tabId: "42" })
+    expect(res?.results[0]?.url).toBe("https://rail.example/schedules")
+  })
+})
