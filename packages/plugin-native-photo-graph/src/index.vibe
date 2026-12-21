@@ -29,6 +29,13 @@ export {
   selectGeofenceCandidates,
 } from "./bridge.vibe"
 export {
+  PHOTO_ACCESS_WORDS,
+  photoAccessPermitsScan,
+  photoAccessWord,
+  readPhotoAccessWord,
+  type PhotoAccessWord,
+} from "./photo-access-words.vibe"
+export {
   createPhotoGraphActions,
   createPhotoGraphPlugin,
   createPhotoGraphProvider,
