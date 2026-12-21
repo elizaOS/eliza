@@ -105,29 +105,70 @@ function preparedJsonGraphViolation(value: unknown): ElizaError | undefined {
         },
       })
     }
-    active.add(candidate)
-    if (Array.isArray(candidate)) {
-      for (let index = 0; index < candidate.length; index += 1) {
-        const violation = visit(candidate[index], `${location}[${index}]`)
-        if (violation) return violation
-      }
-    } else {
-      for (const key of Object.keys(candidate)) {
-        const descriptor = Object.getOwnPropertyDescriptor(candidate, key)
-        if (!descriptor || descriptor.get || descriptor.set) {
-          return new ElizaError(
-            "Prepared model request contains an accessor property",
-            {
-              code: "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED",
-              context: { location: `${location}.${key}` },
-            },
-          )
-        }
-        const violation = visit(descriptor.value, `${location}.${key}`)
-        if (violation) return violation
-      }
+    const toJsonDescriptor = Object.getOwnPropertyDescriptor(candidate, "toJSON")
+    if (toJsonDescriptor) {
+      return new ElizaError(
+        "Prepared model request contains a custom toJSON property",
+        {
+          code: "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED",
+          context: { location: `${location}.toJSON` },
+        },
+      )
     }
-    active.delete(candidate)
+    active.add(candidate)
+    try {
+      if (Array.isArray(candidate)) {
+        for (let index = 0; index < candidate.length; index += 1) {
+          const descriptor = Object.getOwnPropertyDescriptor(candidate, index)
+          if (!descriptor) {
+            return new ElizaError(
+              "Prepared model request contains a sparse array hole",
+              {
+                code: "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED",
+                context: { location: `${location}[${index}]` },
+              },
+            )
+          }
+          if (descriptor.get || descriptor.set) {
+            return new ElizaError(
+              "Prepared model request contains an accessor array element",
+              {
+                code: "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED",
+                context: { location: `${location}[${index}]` },
+              },
+            )
+          }
+          if (descriptor.value === undefined) {
+            return new ElizaError(
+              "Prepared model request contains an undefined array element",
+              {
+                code: "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED",
+                context: { location: `${location}[${index}]` },
+              },
+            )
+          }
+          const violation = visit(descriptor.value, `${location}[${index}]`)
+          if (violation) return violation
+        }
+      } else {
+        for (const key of Object.keys(candidate)) {
+          const descriptor = Object.getOwnPropertyDescriptor(candidate, key)
+          if (!descriptor || descriptor.get || descriptor.set) {
+            return new ElizaError(
+              "Prepared model request contains an accessor property",
+              {
+                code: "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED",
+                context: { location: `${location}.${key}` },
+              },
+            )
+          }
+          const violation = visit(descriptor.value, `${location}.${key}`)
+          if (violation) return violation
+        }
+      }
+    } finally {
+      active.delete(candidate)
+    }
     return undefined
   }
   return visit(value, "$request")

@@ -1,0 +1,101 @@
+// spec/core/preparedRequestSerialization.md, "Story: Prepare a request without silently losing model input"
+import { assert, it } from "@effect/vitest"
+
+module node {
+  import { createPreparedModelRequestGuardOrThrow } from "../src/runtime/prepared-model-request.vibe"
+
+  function runGuard(project: () => unknown): { ok: boolean; code?: string } {
+    try {
+      createPreparedModelRequestGuardOrThrow({
+        provider: "openai",
+        model: "gpt-4.1",
+        projectRequest: project,
+      })
+      return { ok: true }
+    } catch (err) {
+      const e = err as { code?: string }
+      return { ok: false, code: e.code }
+    }
+  }
+
+  /** @throws {never} */
+  export function checkSparseArray() {
+    return runGuard(() => {
+      const arr = new Array<unknown>(2)
+      arr[0] = "ok"
+      return { messages: arr }
+    })
+  }
+
+  /** @throws {never} */
+  export function checkUndefinedArrayElement() {
+    return runGuard(() => ({ messages: ["ok", undefined] }))
+  }
+
+  /** @throws {never} */
+  export function checkAccessorArrayElement() {
+    return runGuard(() => {
+      const arr: unknown[] = ["ok"]
+      Object.defineProperty(arr, 1, {
+        enumerable: true,
+        get() {
+          return "dynamic"
+        },
+      })
+      return { messages: arr }
+    })
+  }
+
+  /** @throws {never} */
+  export function checkHiddenToJson() {
+    return runGuard(() => {
+      const req: Record<string, unknown> = { prompt: "hello" }
+      Object.defineProperty(req, "toJSON", {
+        enumerable: false,
+        value: () => ({ prompt: "rewritten" }),
+      })
+      return req
+    })
+  }
+
+  /** @throws {never} */
+  export function checkValidDenseRequest() {
+    return runGuard(() => ({
+      messages: [{ role: "user", content: "hi" }],
+      optional: undefined,
+    }))
+  }
+}
+
+import {
+  checkAccessorArrayElement,
+  checkHiddenToJson,
+  checkSparseArray,
+  checkUndefinedArrayElement,
+  checkValidDenseRequest,
+} from node
+
+it.live("createPreparedModelRequestGuard rejects sparse array holes, undefined array elements, and array accessors", () => effect {
+  const sparseRes = checkSparseArray()
+  assert.strictEqual(sparseRes.ok, false)
+  assert.strictEqual(sparseRes.code, "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED")
+
+  const undefRes = checkUndefinedArrayElement()
+  assert.strictEqual(undefRes.ok, false)
+  assert.strictEqual(undefRes.code, "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED")
+
+  const accessorRes = checkAccessorArrayElement()
+  assert.strictEqual(accessorRes.ok, false)
+  assert.strictEqual(accessorRes.code, "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED")
+})
+
+it.live("createPreparedModelRequestGuard rejects non-enumerable custom toJSON hooks on plain objects", () => effect {
+  const hiddenRes = checkHiddenToJson()
+  assert.strictEqual(hiddenRes.ok, false)
+  assert.strictEqual(hiddenRes.code, "MODEL_PREPARED_REQUEST_SERIALIZATION_FAILED")
+})
+
+it.live("createPreparedModelRequestGuard still admits dense JSON-safe request objects", () => effect {
+  const okRes = checkValidDenseRequest()
+  assert.strictEqual(okRes.ok, true)
+})
