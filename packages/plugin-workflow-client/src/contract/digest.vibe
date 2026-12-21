@@ -56,16 +56,29 @@ export function isDigestNotRunStatus(status: unknown): status is DigestNotRunSta
   return typeof status === "string" && (DIGEST_NOT_RUN_STATUSES as readonly string[]).includes(status)
 }
 
-const digestWrittenDay = /^\s*([+-]\d{6}|\d{4})-(\d{2})-(\d{2})(?!\d)/
+const digestWrittenDay = /^\s*([+-]\d{6}|\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/
+const digestWrittenMonthDay = /^\s*(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?!\d)/
+const digestWrittenNamedDay = /^\s*(?:[A-Za-z]{3,9},?\s+)?(?:([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})|(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(\d{4}))(?!\d)/
+const digestMonthNames: Readonly<Record<string, number>> = {
+  jan: 0, january: 0, feb: 1, february: 1, mar: 2, march: 2, apr: 3, april: 3, may: 4, jun: 5, june: 5,
+  jul: 6, july: 6, aug: 7, august: 7, sep: 8, sept: 8, september: 8, oct: 9, october: 9, nov: 10, november: 10, dec: 11, december: 11,
+}
+
+function digestDayExists(year: number, month: number, day: number): boolean {
+  const written = new Date(Date.UTC(2000 + year % 400, month, day))
+  return written.getUTCMonth() === month && written.getUTCDate() === day
+}
 
 export function parseDigestTimestamp(value: unknown): number {
   if (typeof value !== "string") return Number.NaN
   const match = digestWrittenDay.exec(value)
-  if (match !== null) {
-    const month = Number(match[2]) - 1
-    const day = Number(match[3])
-    const written = new Date(Date.UTC(2000 + Number(match[1]) % 400, month, day))
-    if (written.getUTCMonth() !== month || written.getUTCDate() !== day) return Number.NaN
+  if (match !== null && !digestDayExists(Number(match[1]), Number(match[2]) - 1, Number(match[3]))) return Number.NaN
+  const monthDay = match === null ? digestWrittenMonthDay.exec(value) : null
+  if (monthDay !== null && !digestDayExists(Number(monthDay[3]), Number(monthDay[1]) - 1, Number(monthDay[2]))) return Number.NaN
+  const named = match === null && monthDay === null ? digestWrittenNamedDay.exec(value) : null
+  if (named !== null) {
+    const month = digestMonthNames[(named[1] ?? named[5] ?? "").toLowerCase()]
+    if (month !== undefined && !digestDayExists(Number(named[3] ?? named[6]), month, Number(named[2] ?? named[4]))) return Number.NaN
   }
   return Date.parse(value)
 }
