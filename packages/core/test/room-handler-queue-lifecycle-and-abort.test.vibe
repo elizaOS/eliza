@@ -1,0 +1,136 @@
+// spec/core/concurrency.md, "Release closes write admission and waits for every admitted write"; spec/core/multiRoomLeases.md, "A nested room request reuses the exact live subset or rejects widening"
+import { assert, describe, it } from "@effect/vitest"
+import { Effect, Fiber } from "effect"
+import {
+  acquireRoomLease,
+  RoomHandlerQueue,
+  RoomHandlerQueueAbortedError,
+  roomQueueLimits,
+  roomTable,
+} from "../src/runtime/room-handler-queue.vibe"
+
+function deferredPromise<T = void>() {
+  return Promise.withResolvers<T>()
+}
+
+describe("RoomHandlerQueue lease lifecycle, multi-room write admission, and abort recheck", () => {
+  it("releases room ownership cleanly when a queued acquireRoomLease fiber is interrupted", async () => {
+    const limits = Effect.runSync(roomQueueLimits({}))
+    const table = roomTable({}, limits)
+    const first = await Effect.runPromise(acquireRoomLease(table, "room-a"))
+
+    const waiter = Effect.runFork(acquireRoomLease(table, "room-a"))
+    await Promise.resolve()
+    await Promise.resolve()
+
+    await Effect.runPromise(Fiber.interrupt(waiter))
+    await first.release()
+
+    const third = await Effect.runPromise(acquireRoomLease(table, "room-a"))
+    await third.release()
+    assert.strictEqual(table.rooms.size, 0)
+  })
+
+  it("reserves write admission across all participating leases before waiting for the first semaphore", async () => {
+    const queue = new RoomHandlerQueue()
+    const leaseA = await queue.acquire("room-a")
+    const leaseB = await queue.acquire("room-b")
+    const gateA = deferredPromise()
+    const enteredA = deferredPromise()
+
+    const holdA = queue.withLeaseWrite("room-a", leaseA, async () => {
+      enteredA.resolve()
+      await gateA.promise
+    })
+    await enteredA.promise
+
+    let multiWriteRan = false
+    const multiWrite = queue.withLeaseWrites(
+      new Map([["room-a", leaseA], ["room-b", leaseB]]),
+      async () => {
+        multiWriteRan = true
+        return "committed"
+      },
+    )
+
+    let releasedB = false
+    const releaseB = leaseB.release().then(() => {
+      releasedB = true
+    })
+    await Promise.resolve()
+    assert.strictEqual(releasedB, false)
+
+    gateA.resolve()
+    const result = await multiWrite
+    await holdA
+    await releaseB
+    await leaseA.release()
+
+    assert.strictEqual(multiWriteRan, true)
+    assert.strictEqual(result, "committed")
+    assert.strictEqual(releasedB, true)
+  })
+
+  it("installs ambient lease ownership for explicit singleton reuse in withLeases", async () => {
+    const queue = new RoomHandlerQueue({ asyncContext: "auto" })
+    const lease = await queue.acquire("room-a")
+    try {
+      const value = await queue.withLeases(
+        ["room-a"],
+        async () => {
+          assert.strictEqual(queue.currentLease("room-a"), lease)
+          return queue.withLease("room-a", async (inner) => {
+            assert.strictEqual(inner, lease)
+            assert.strictEqual(queue.pendingFor("room-a"), 1)
+            return 42
+          })
+        },
+        { lease },
+      )
+      assert.strictEqual(value, 42)
+    } finally {
+      await lease.release()
+    }
+  })
+
+  it("refuses to promote a queued handler whose AbortSignal was already aborted despite stopImmediatePropagation", async () => {
+    const queue = new RoomHandlerQueue()
+    const gate = deferredPromise()
+    const entered = deferredPromise()
+
+    const first = queue.runWith("room-a", async () => {
+      entered.resolve()
+      await gate.promise
+    })
+    await entered.promise
+
+    const controller = new AbortController()
+    controller.signal.addEventListener("abort", (event) => {
+      event.stopImmediatePropagation()
+    })
+
+    let ranCancelled = false
+    const second = queue.runWith(
+      "room-a",
+      async () => {
+        ranCancelled = true
+        return "should-not-run"
+      },
+      { signal: controller.signal },
+    )
+
+    controller.abort(new Error("cancelled-before-promotion"))
+    gate.resolve()
+    await first
+
+    let caught: unknown = null
+    try {
+      await second
+    } catch (error) {
+      caught = error
+    }
+
+    assert.strictEqual(ranCancelled, false)
+    assert.isTrue(caught instanceof RoomHandlerQueueAbortedError)
+  })
+})
