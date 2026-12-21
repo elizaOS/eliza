@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSurfaceRawBodyBytes } from "../src/tasks/surface-channel.vibe"
+
+it("NaN surface request size exceeds the limit", () => {
+  assert.strictEqual(boundedSurfaceRawBodyBytes(Number.NaN), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedSurfaceRawBodyBytes(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedSurfaceRawBodyBytes(undefined), 0)
+  assert.strictEqual(boundedSurfaceRawBodyBytes(42), 42)
+})
