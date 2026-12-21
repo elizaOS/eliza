@@ -1,0 +1,86 @@
+// spec/core/protocols.md, "A store holds only values of the version it declares"
+import { assert, it } from "@effect/vitest"
+import { validateMeetingArtifact } from "../src/meeting-artifacts.vibe"
+
+function validArtifact(
+  meeting: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    schemaVersion: "eliza.meeting_artifact.v1",
+    artifactId: "artifact-1",
+    meeting: {
+      id: "meeting-1",
+      captureMode: "local_capture",
+      platform: "local",
+      consent: { state: "granted" },
+      retentionPolicy: { retainAudio: true, retainTranscript: true, scope: "owner-private" },
+      ...meeting,
+    },
+    media: [{ id: "media-1", url: "/api/media/0123456789abcdef.wav", mimeType: "audio/wav" }],
+    sourceStreams: [{ id: "stream-1", kind: "local_mic", mediaRefId: "media-1" }],
+    platformParticipants: [{ id: "participant-1", displayName: "Ada" }],
+    diarizedSpeakers: [{
+      id: "speaker-1",
+      sourceStreamIds: ["stream-1"],
+      entityBindingId: "binding-1",
+      name: { displayName: "Ada", provenance: "self_introduction", confidence: 0.9 },
+    }],
+    entityBindings: [{
+      id: "binding-1",
+      diarizedSpeakerId: "speaker-1",
+      entityId: "entity-1",
+      status: "active",
+      provenance: "self_introduction",
+      confidence: 0.9,
+    }],
+    transcriptSpans: [{
+      id: "span-1",
+      sourceStreamId: "stream-1",
+      speakerId: "speaker-1",
+      startMs: 0,
+      endMs: 1000,
+      text: "hello",
+      words: [{ text: "hello", startMs: 0, endMs: 1000 }],
+    }],
+    notes: [],
+    actionItems: [],
+    decisions: [],
+    evidenceArtifacts: [],
+  }
+}
+
+it("rejects a nativeMeetingId that names no meeting", () => {
+  for (const nativeMeetingId of ["", "   ", " \t\n"]) {
+    const res = validateMeetingArtifact(validArtifact({ nativeMeetingId }))
+    assert.strictEqual(res.valid, false)
+    assert.include(
+      res.errors,
+      "meeting.nativeMeetingId must be a non-empty string",
+    )
+  }
+})
+
+it("rejects a nativeMeetingId that is not a string", () => {
+  for (const nativeMeetingId of [42, 0, null, true, { id: "x" }, ["x"]]) {
+    const res = validateMeetingArtifact(validArtifact({ nativeMeetingId }))
+    assert.strictEqual(res.valid, false)
+    assert.include(
+      res.errors,
+      "meeting.nativeMeetingId must be a non-empty string",
+    )
+  }
+})
+
+it("accepts a nativeMeetingId that names the meeting", () => {
+  for (const nativeMeetingId of ["zoom-uuid-123", "123456789", "  padded-id  ", "x"]) {
+    const res = validateMeetingArtifact(validArtifact({ nativeMeetingId }))
+    assert.strictEqual(res.valid, true)
+    assert.deepStrictEqual(res.errors, [])
+  }
+})
+
+it("accepts a meeting with no nativeMeetingId", () => {
+  const res = validateMeetingArtifact(validArtifact({}))
+  assert.strictEqual(res.valid, true)
+  assert.deepStrictEqual(res.errors, [])
+})

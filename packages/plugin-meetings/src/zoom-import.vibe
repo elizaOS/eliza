@@ -432,7 +432,12 @@ function buildZoomSharedMeetingArtifact(input: {
   participants: readonly ZoomParticipantResponse[]
   files: readonly DownloadedFile[]
 }): { ok: true; artifact: MeetingArtifact } | { ok: false; errors: string[] } {
-  const nativeMeetingId = String(input.meeting.uuid ?? input.meeting.id ?? input.requestedMeetingId)
+  const nativeMeetingId =
+    nonBlank(input.meeting.uuid)
+    ?? (input.meeting.id !== undefined
+      ? nonBlank(String(input.meeting.id))
+      : undefined)
+    ?? input.requestedMeetingId
   const platformParticipants = mergeParticipants(input.participants)
   const participantByName = new Map(
     platformParticipants
