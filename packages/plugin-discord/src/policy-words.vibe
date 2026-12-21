@@ -1,0 +1,164 @@
+// spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"; spec/discord/guildManagement.md, "Story: Enforce fail-closed guild management gates and rate-limited owner pairing"
+//
+// One exact-literal reader for every word that sets a Discord policy or
+// selects a guild operation: the DM policy and group policy words, the
+// staleness-behaviour word, the audio-lane word, the boolean setting
+// words, the guild-management operation words, the Discord permission
+// names a role may be given, and the source words that mark a message
+// as Discord's. The settings and callers that produce these words write
+// them exactly as listed below. Previously each site folded case (and
+// the operation and permission sites also folded separators) on its
+// own, so a respelled word such as "OPEN" opened the DM and group
+// policies instead of keeping the pairing/allowlist defaults, "SKIP"
+// dropped stale replies, "TRUE"/"YES"/"ON" enabled a boolean setting,
+// "BAN"/"delete channel"/"delete-channel" selected that guild
+// operation, "manageroles"/"MANAGE_ROLES" named that permission, and
+// "DISCORD" claimed the Discord source, exactly as the canonical words
+// did. Now only the exact literals in the tables below name anything;
+// padding is trimmed as these settings already were, but no case,
+// separator, punctuation or fullwidth respelling is folded, and an
+// unknown or prototype name reads as nothing so each caller keeps its
+// existing fallback (the pairing/allowlist/tag/tts defaults, the
+// boolean fallback, no operation, an unknown permission, or not the
+// Discord source).
+
+import type { DiscordDmPolicy, DiscordGroupPolicy, DiscordStalenessBehavior } from "./types.vibe"
+
+function readExactWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw.trim())
+}
+
+const DM_POLICY_WORDS: ReadonlyMap<string, DiscordDmPolicy> = new Map([
+  ["open", "open"],
+  ["disabled", "disabled"],
+  ["allowlist", "allowlist"],
+  ["pairing", "pairing"],
+])
+
+export function readDmPolicyWord(raw: unknown): DiscordDmPolicy | undefined {
+  return readExactWord(DM_POLICY_WORDS, raw)
+}
+
+const GROUP_POLICY_WORDS: ReadonlyMap<string, DiscordGroupPolicy> = new Map([
+  ["open", "open"],
+  ["disabled", "disabled"],
+  ["allowlist", "allowlist"],
+])
+
+export function readGroupPolicyWord(raw: unknown): DiscordGroupPolicy | undefined {
+  return readExactWord(GROUP_POLICY_WORDS, raw)
+}
+
+const STALENESS_WORDS: ReadonlyMap<string, DiscordStalenessBehavior> = new Map([
+  ["tag", "tag"],
+  ["skip", "skip"],
+  ["ignore", "ignore"],
+])
+
+export function readStalenessWord(raw: unknown): DiscordStalenessBehavior | undefined {
+  return readExactWord(STALENESS_WORDS, raw)
+}
+
+export type AudioLaneWord = "tts" | "music" | "sfx" | "ambient"
+
+const AUDIO_LANE_WORDS: ReadonlyMap<string, AudioLaneWord> = new Map([
+  ["tts", "tts"],
+  ["music", "music"],
+  ["sfx", "sfx"],
+  ["ambient", "ambient"],
+])
+
+export function readAudioLaneWord(raw: unknown): AudioLaneWord | undefined {
+  return readExactWord(AUDIO_LANE_WORDS, raw)
+}
+
+const BOOL_WORDS: ReadonlyMap<string, "true" | "false"> = new Map([
+  ["true", "true"],
+  ["yes", "true"],
+  ["1", "true"],
+  ["on", "true"],
+  ["false", "false"],
+  ["no", "false"],
+  ["0", "false"],
+  ["off", "false"],
+])
+
+export function readBoolWord(raw: unknown): boolean | undefined {
+  const word = readExactWord(BOOL_WORDS, raw)
+  return word === undefined ? undefined : word === "true"
+}
+
+export const GUILD_OPERATION_WORDS = [
+  "list_templates",
+  "create_category",
+  "create_channel",
+  "edit_channel",
+  "delete_channel",
+  "create_role",
+  "edit_role",
+  "delete_role",
+  "edit_permissions",
+  "assign_role",
+  "remove_role",
+  "create_invite",
+  "kick",
+  "ban",
+  "unban",
+  "timeout",
+  "apply_template",
+] as const
+
+export type GuildOperationWord = (typeof GUILD_OPERATION_WORDS)[number]
+
+const GUILD_OPERATION_TABLE: ReadonlyMap<string, GuildOperationWord> = new Map(
+  GUILD_OPERATION_WORDS.map((word) => [word, word]),
+)
+
+export function readGuildOperationWord(raw: unknown): GuildOperationWord | undefined {
+  return readExactWord(GUILD_OPERATION_TABLE, raw)
+}
+
+const PERMISSION_WORDS: ReadonlyMap<string, string> = new Map([
+  ["ViewChannel", "ViewChannel"],
+  ["SendMessages", "SendMessages"],
+  ["SendMessagesInThreads", "SendMessagesInThreads"],
+  ["createthreads", "CreatePublicThreads"],
+  ["CreatePublicThreads", "CreatePublicThreads"],
+  ["CreatePrivateThreads", "CreatePrivateThreads"],
+  ["EmbedLinks", "EmbedLinks"],
+  ["AttachFiles", "AttachFiles"],
+  ["ReadMessageHistory", "ReadMessageHistory"],
+  ["AddReactions", "AddReactions"],
+  ["ManageMessages", "ManageMessages"],
+  ["ManageChannels", "ManageChannels"],
+  ["ManageRoles", "ManageRoles"],
+  ["ManageThreads", "ManageThreads"],
+  ["CreateInstantInvite", "CreateInstantInvite"],
+  ["Connect", "Connect"],
+  ["Speak", "Speak"],
+  ["Stream", "Stream"],
+  ["MuteMembers", "MuteMembers"],
+  ["DeafenMembers", "DeafenMembers"],
+  ["MoveMembers", "MoveMembers"],
+  ["KickMembers", "KickMembers"],
+  ["BanMembers", "BanMembers"],
+  ["ModerateMembers", "ModerateMembers"],
+  ["Administrator", "Administrator"],
+])
+
+export function readPermissionWord(raw: unknown): string | undefined {
+  return readExactWord(PERMISSION_WORDS, raw)
+}
+
+const SOURCE_WORDS: ReadonlyMap<string, "discord"> = new Map([
+  ["discord", "discord"],
+  ["discord-local", "discord"],
+])
+
+export function readSourceWord(raw: unknown): "discord" | undefined {
+  return readExactWord(SOURCE_WORDS, raw)
+}
