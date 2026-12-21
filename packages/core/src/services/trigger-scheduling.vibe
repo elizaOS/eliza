@@ -397,11 +397,14 @@ export interface TriggerTiming {
 
 function timingUntil(nowMs: number, nextRunAtMs: number | null): TriggerTiming | null {
   if (nextRunAtMs === null) return null
-  return { updatedAt: nowMs, updateIntervalMs: Math.max(0, nextRunAtMs - nowMs), nextRunAtMs }
+  const now = boundedTriggerNowMs(nowMs)
+  const next = Number.isFinite(nextRunAtMs) ? nextRunAtMs : now
+  return { updatedAt: now, updateIntervalMs: Math.max(0, next - now), nextRunAtMs: next }
 }
 
 function timingEvery(nowMs: number, interval: number): TriggerTiming {
-  return { updatedAt: nowMs, updateIntervalMs: interval, nextRunAtMs: nowMs + interval }
+  const now = boundedTriggerNowMs(nowMs)
+  return { updatedAt: now, updateIntervalMs: interval, nextRunAtMs: now + interval }
 }
 
 error UnsupportedTriggerType { message: string }
@@ -473,4 +476,8 @@ export function isMissedScheduledOccurrence(
     nowMs - scheduledAtMs > SCHEDULED_OCCURRENCE_WINDOW_MS
     && scheduledAtMs < agentStartedAtMs
   )
+}
+
+export function boundedTriggerNowMs(nowMs: number | undefined): number {
+  return typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : 0
 }
