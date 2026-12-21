@@ -3,7 +3,7 @@ import { HttpClientRequest } from "effect/http"
 import { declassifyToCalendarBrokerAuthorization, declassifyToCalendarBrokerBearerShape, type SecretCalendarBrokerBearer } from "../../gen/calendar__managedFeed.effect.vibe"
 
 export function calendarBrokerBearerWellFormed(bearer: Redacted.Redacted<SecretCalendarBrokerBearer>): boolean {
-  return /^[A-Za-z0-9_-]{64}$/.test(declassifyToCalendarBrokerBearerShape(Redacted.value(bearer)))
+  return /^[A-Za-z0-9_-]{64}$/.test(declassifyToCalendarBrokerBearerShape(Redacted.value(bearer)).trim())
 }
 
 export function calendarBrokerAuthorized(request: HttpClientRequest.HttpClientRequest, bearer: Redacted.Redacted<SecretCalendarBrokerBearer>): HttpClientRequest.HttpClientRequest {
