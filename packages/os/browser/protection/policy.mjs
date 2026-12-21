@@ -83,6 +83,9 @@ export function exceptionRule(address, tabId) {
   )
     throw Error("Cannot open this address with a temporary exception");
   url.hash = "";
+  // Clearing a fragment that was present leaves a trailing "#" in the href;
+  // the navigation this rule allows is matched without any fragment.
+  const href = url.href.replace(/#$/, "");
   return {
     id: 1,
     priority: 100,
@@ -91,7 +94,7 @@ export function exceptionRule(address, tabId) {
       tabIds: [tabId],
       resourceTypes: ["main_frame"],
       requestMethods: ["get"],
-      regexFilter: `^${url.href.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+      regexFilter: `^${href.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
       isUrlFilterCaseSensitive: true,
     },
   };
