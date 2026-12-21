@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedClockDay } from "../src/clock.vibe"
+
+it("NaN clock repeat day falls back to zero", () => {
+  assert.strictEqual(boundedClockDay(Number.NaN), 0)
+  assert.strictEqual(boundedClockDay(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedClockDay(undefined), 0)
+  assert.strictEqual(boundedClockDay(3), 3)
+})

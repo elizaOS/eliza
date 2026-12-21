@@ -34,7 +34,7 @@ export function isClockHandoffOperation(value: unknown): value is ClockHandoffOp
   return readOperation(value)?.operation.type === "clock_handoff"
 }
 
-const ascending = (days: readonly number[]) => [...days].sort((a, b) => a - b)
+const ascending = (days: readonly number[]) => days.map((day) => boundedClockDay(day)).sort((a, b) => a - b)
 
 export function clockHandoffDispatch(value: unknown): ClockHandoffOperation | undefined {
   const checked = readOperation(value)
@@ -147,4 +147,8 @@ export function buildClockHandoffRequest(form: ClockHandoffForm, timeZone: strin
     case "show":
     case "dismiss": return { action: form.action, reviewed: true }
   }
+}
+
+export function boundedClockDay(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0
 }
