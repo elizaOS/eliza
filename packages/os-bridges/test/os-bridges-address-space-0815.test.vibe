@@ -1,0 +1,9 @@
+// spec/os/browser/address.md, "Typed text is an address to open, words to search for, or a refusal with its reason"
+import { assert, it } from "@effect/vitest"
+import { parseBrowserAddressInput } from "../src/browser/address.ts"
+
+it("a bare address whose path carries a space is searched, not opened", () => {
+  assert.deepStrictEqual(parseBrowserAddressInput("example.com/a b", { defaultProtocol: "https:" }), { kind: "search", query: "example.com/a b" })
+  assert.deepStrictEqual(parseBrowserAddressInput("example.com/a%20b", { defaultProtocol: "https:" }), { kind: "url", href: "https://example.com/a%20b" })
+  assert.deepStrictEqual(parseBrowserAddressInput("https://example.com/a b", { defaultProtocol: "https:" }), { kind: "url", href: "https://example.com/a%20b" })
+})
