@@ -49,7 +49,7 @@ effect function reconcileMapsTimers<Ev>(
     if (scheduled.get(label) === fingerprint) continue
     scheduled.set(label, fingerprint)
     try FiberMap.run(running, label, effect {
-      try Effect.sleep(Math.max(0, entry.at - (try Clock.currentTimeMillis)))
+      try Effect.sleep(boundedMapsTimerWaitMs(entry.at, try Clock.currentTimeMillis))
       scheduled.delete(label)
       try deliver(entry.event)
     }, { startImmediately: false })
@@ -131,3 +131,7 @@ export const mapsScreenRunning: Layer.Layer<Screen.Machine | Credits.Machine, ne
   for (const { name, follow } of mapsFollowers) try FiberMap.run(running, `maps follower ${name}`, within(follow))
   return Context.add(Context.make(Screen.Machine, screen), Credits.Machine, credits)
 })
+
+export function boundedMapsTimerWaitMs(at: number | undefined, now: number | undefined): number {
+  return typeof at === "number" && Number.isFinite(at) && typeof now === "number" && Number.isFinite(now) ? Math.max(0, at - now) : 0
+}
