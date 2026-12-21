@@ -5,13 +5,19 @@ export type RoleName = Uppercase<Exclude<Role, "Unresolved" | "Agent" | "Runtime
 export type RoleGateRole = RoleName | "MEMBER" | "NONE"
 
 const ranked = <Name extends RoleGateRole>(names: readonly Name[]) =>
-  Object.fromEntries(names.map((name) => [name, gateRoleRank(name)])) as Record<Name, number>
+  Object.freeze(Object.fromEntries(names.map((name) => [name, gateRoleRank(name)]))) as Readonly<Record<Name, number>>
 const roleNames = gateRoles.map((role) => role.toUpperCase() as RoleName)
 
 export const ROLE_RANK = ranked(roleNames)
 export const CANONICAL_ROLE_RANK = ranked<RoleGateRole>(["NONE", ...roleNames.flatMap((name) => [...new Set([name, gateRoleKey(name) as RoleGateRole])])])
 
 export function hasAtLeastRole(role: string | undefined | null, minRole: RoleGateRole): boolean {
+  if (typeof minRole !== "string") {
+    return false
+  }
+  if (role !== undefined && role !== null && typeof role !== "string") {
+    return false
+  }
   return gateRoleRank((role ?? "").toUpperCase()) >= gateRoleRank(minRole)
 }
 
@@ -39,26 +45,73 @@ export function satisfiesRoleGate(
   userRoles: readonly RoleGateRole[] | undefined,
   gate: RoleGate | undefined,
 ): boolean {
-  if (!gate) {
+  if (gate === undefined) {
     return true
+  }
+  if (typeof gate !== "object" || gate === null) {
+    return false
   }
   const normalizedRoles = new Set<RoleGateRole>()
   let highestRank = 0
-  for (const userRole of userRoles ?? []) {
-    const role = normalizeGateRole(userRole)
-    normalizedRoles.add(role)
-    highestRank = Math.max(highestRank, gateRoleRank(role))
+  if (Array.isArray(userRoles)) {
+    for (let i = 0; i < userRoles.length; i++) {
+      if (!(i in userRoles)) continue
+      const userRole = userRoles[i]
+      if (typeof userRole !== "string") continue
+      const role = normalizeGateRole(userRole as RoleGateRole)
+      normalizedRoles.add(role)
+      highestRank = Math.max(highestRank, gateRoleRank(role))
+    }
+  } else if (userRoles !== undefined && userRoles !== null && typeof (userRoles as Iterable<unknown>)[Symbol.iterator] === "function") {
+    for (const userRole of userRoles as Iterable<unknown>) {
+      if (typeof userRole !== "string") continue
+      const role = normalizeGateRole(userRole as RoleGateRole)
+      normalizedRoles.add(role)
+      highestRank = Math.max(highestRank, gateRoleRank(role))
+    }
   }
   const hasRole = (role: RoleGateRole) => normalizedRoles.has(normalizeGateRole(role))
-  if (gate.noneOf?.some(hasRole)) {
-    return false
+  if (gate.noneOf !== undefined) {
+    if (!Array.isArray(gate.noneOf)) return false
+    for (let i = 0; i < gate.noneOf.length; i++) {
+      if (!(i in gate.noneOf) || typeof gate.noneOf[i] !== "string") return false
+      if (hasRole(gate.noneOf[i])) return false
+    }
   }
-  if (gate.minRole && highestRank < roleRank(gate.minRole)) {
-    return false
+  if (gate.minRole !== undefined) {
+    if (typeof gate.minRole !== "string") return false
+    if (highestRank < roleRank(gate.minRole)) return false
   }
+  if (gate.roles !== undefined && !Array.isArray(gate.roles)) return false
+  if (gate.anyOf !== undefined && !Array.isArray(gate.anyOf)) return false
   const anyOfCount = (gate.roles?.length ?? 0) + (gate.anyOf?.length ?? 0)
-  if (anyOfCount > 0 && !gate.roles?.some(hasRole) && !gate.anyOf?.some(hasRole)) {
-    return false
+  if (anyOfCount > 0) {
+    let matched = false
+    if (gate.roles) {
+      for (let i = 0; i < gate.roles.length; i++) {
+        if (i in gate.roles && typeof gate.roles[i] === "string" && hasRole(gate.roles[i])) {
+          matched = true
+          break
+        }
+      }
+    }
+    if (!matched && gate.anyOf) {
+      for (let i = 0; i < gate.anyOf.length; i++) {
+        if (i in gate.anyOf && typeof gate.anyOf[i] === "string" && hasRole(gate.anyOf[i])) {
+          matched = true
+          break
+        }
+      }
+    }
+    if (!matched) return false
   }
-  return !(gate.allOf?.length && !gate.allOf.every(hasRole))
+  if (gate.allOf !== undefined) {
+    if (!Array.isArray(gate.allOf)) return false
+    for (let i = 0; i < gate.allOf.length; i++) {
+      if (!(i in gate.allOf) || typeof gate.allOf[i] !== "string" || !hasRole(gate.allOf[i])) {
+        return false
+      }
+    }
+  }
+  return true
 }
