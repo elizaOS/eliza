@@ -8,7 +8,13 @@ export const typeSafeKey = { key: "TYPESAFE_API_KEY", aliases: ["JEV_API_KEY"], 
 const DecisionCredential = Schema.String.pipe(Schema.brand("DecisionCredential"))
 
 export function decisionCredential(runtime: IAgentRuntime | undefined, setting: SecretSettingInstance): Redacted.Redacted<string> | undefined {
-  if (runtime) return runtime.getSecret(setting, DecisionCredential)
+  if (runtime) {
+    try {
+      return runtime.getSecret(setting, DecisionCredential)
+    } catch {
+      return undefined
+    }
+  }
   for (const key of [setting.key, ...setting.aliases]) {
     const value = readSecretSetting(DecisionCredential, processEnv()[key])
     if (value) return value
