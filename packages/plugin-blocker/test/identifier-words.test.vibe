@@ -1,0 +1,75 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case"
+import { assert, describe, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { readBlockerTargetWord } from "../src/identifier-words.vibe"
+import { enableFocus, FocusBackend } from "../src/index.vibe"
+import { owner } from "../src/senders.auth.vibe"
+
+describe("blocker target identifier words", () => {
+  it("reads shipped app package ids and website domains exactly, case preserved", () => {
+    assert.strictEqual(readBlockerTargetWord("com.Slack"), "com.Slack")
+    assert.strictEqual(readBlockerTargetWord("com.whatsapp"), "com.whatsapp")
+    assert.strictEqual(readBlockerTargetWord("org.unknown.App"), "org.unknown.App")
+    assert.strictEqual(readBlockerTargetWord("social.example"), "social.example")
+  })
+
+  it("keeps the ASCII space/tab padding app targets already accepted", () => {
+    assert.strictEqual(readBlockerTargetWord(" com.whatsapp "), "com.whatsapp")
+    assert.strictEqual(readBlockerTargetWord("\tcom.Slack\t"), "com.Slack")
+  })
+
+  it("refuses respelled targets instead of cleaning them into another target", () => {
+    for (const value of ["\u00a0com.slack", "com.slack\ufeff", "\u2003com.slack", "com.slack\u3000", "com.slack\u200b", "com.slack\u202e", "com\u0085.slack", "com\u0001.slack", "com\t.slack", "", " ", "\t", "\u00a0"]) {
+      assert.strictEqual(readBlockerTargetWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readBlockerTargetWord(42), undefined)
+    assert.strictEqual(readBlockerTargetWord(null), undefined)
+    assert.strictEqual(readBlockerTargetWord(undefined), undefined)
+  })
+
+  it.effect("blocks padded app targets under the installed id and drops respelled ones", () => effect {
+    const applied: string[][] = []
+    const backend: FocusBackend.Shape = {
+      effect apply(block) { applied.push([...block.targets]); return true },
+      effect read() { return true },
+      effect clear() { return true },
+      effect installedApps() { return ["com.Slack", "com.whatsapp"] },
+    }
+    provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+      const block = try enableFocus({
+        ownerId: owner("owner-targets"),
+        blockKind: "ApplicationBlock",
+        targets: ["com.slack", " com.whatsapp ", "\u00a0com.whatsapp", "com.slack\u200b", "org.unknown.App"],
+        deadline: 30 * 60_000,
+      })
+      try Effect.try(() => {
+        assert.strictEqual(block.phase, "Blocking")
+        assert.deepStrictEqual(block.targets, ["com.Slack", "com.whatsapp", "org.unknown.App"])
+        assert.deepStrictEqual(applied, [["com.Slack", "com.whatsapp", "org.unknown.App"]])
+      })
+    }
+  })
+
+  it.effect("blocks padded website targets under the clean domain and drops respelled hosts", () => effect {
+    const applied: string[][] = []
+    const backend: FocusBackend.Shape = {
+      effect apply(block) { applied.push([...block.targets]); return true },
+      effect read() { return true },
+      effect clear() { return true },
+      effect installedApps() { return ["com.Slack"] },
+    }
+    provide KeyValueStore.layerMemory, Layer.succeed(FocusBackend, backend) {
+      const block = try enableFocus({
+        ownerId: owner("owner-sites"),
+        blockKind: "WebsiteBlock",
+        targets: [" https://Social.Example./path?q=1 ", "\u00a0social.example", "video.example\u200b", "//News.Example/story"],
+        deadline: 30 * 60_000,
+      })
+      try Effect.try(() => {
+        assert.strictEqual(block.phase, "Blocking")
+        assert.deepStrictEqual(block.targets, ["social.example", "news.example"])
+        assert.deepStrictEqual(applied, [["social.example", "news.example"]])
+      })
+    }
+  })
+})
