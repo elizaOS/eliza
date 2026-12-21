@@ -165,7 +165,10 @@ export function jsonValues(stdout: string): unknown[] {
 /** The first value under `key` anywhere in `value`, depth first. */
 export function findKey(value: unknown, key: string): unknown {
   if (typeof value !== "object" || value === null) return undefined;
-  if (key in value && (value as Record<string, unknown>)[key] !== null) return (value as Record<string, unknown>)[key];
+  if (Object.hasOwn(value, key)) {
+    const own = (value as Record<string, unknown>)[key];
+    if (own !== null && own !== undefined) return own;
+  }
   for (const child of Object.values(value)) {
     const found = findKey(child, key);
     if (found !== undefined) return found;
