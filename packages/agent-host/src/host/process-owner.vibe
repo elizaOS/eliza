@@ -52,7 +52,10 @@ module node {
       if (!isError(error, "EPERM")) throw error
       otherOwner = true
     }
-    if (start === undefined) return true
+    if (start === undefined) {
+      if (readProcessStart(selfPid, readStat).kind !== "start") return true
+      return readProcessStart(pid, readStat).kind !== "gone"
+    }
     if (readProcessStart(selfPid, readStat).kind !== "start") return true
     const seen = readProcessStart(pid, readStat)
     if (seen.kind === "gone") return false
