@@ -15,9 +15,14 @@ describe("knowledge ingest zero-width document id", () => {
       principalId: "owner-1", parameters: new Map(), query: new Map(),
       body: { docId: "doc\u200b-1", title: "Notes", content: "hello" },
     }))
+    const invisible = try tryPromise(() => route.handler({
+      principalId: "owner-1", parameters: new Map(), query: new Map(),
+      body: { docId: "\u200c", title: "Notes", content: "hello" },
+    }))
     try Effect.try(() => {
       assert.strictEqual(reply.status, 201)
-      assert.deepStrictEqual(seen, ["doc-1"])
+      assert.strictEqual(invisible.status, 201)
+      assert.deepStrictEqual(seen, ["doc-1", undefined])
     })
   })
 })
