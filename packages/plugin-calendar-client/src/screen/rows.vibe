@@ -61,9 +61,9 @@ export function repeatText(recurrence: ReadonlyArray<string>, recurring: boolean
   const unit = Object.hasOwn(units, frequency) ? units[frequency] : undefined
   const interval = Number(parts.get("INTERVAL") ?? 1)
   if (!unit || !Number.isInteger(interval) || interval < 1) return "Repeats"
-  const days = parts.get("BYDAY")?.split(",") ?? []
+  const days = [...new Set(parts.get("BYDAY")?.split(",") ?? [])]
   if (frequency === "WEEKLY" && days.length > 0 && days.every((day) => Object.hasOwn(weekdays, day))) {
-    if (interval === 1 && days.join(",") === "MO,TU,WE,TH,FR") return "Repeats every weekday"
+    if (interval === 1 && days.length === 5 && ["MO", "TU", "WE", "TH", "FR"].every((day) => days.includes(day))) return "Repeats every weekday"
     return `${interval === 1 ? "Repeats weekly" : `Repeats every ${interval} weeks`} on ${days.map((day) => weekdays[day]).join(", ")}`
   }
   return interval === 1 ? `Repeats ${unit[0]}` : `Repeats every ${interval} ${unit[1]}`
