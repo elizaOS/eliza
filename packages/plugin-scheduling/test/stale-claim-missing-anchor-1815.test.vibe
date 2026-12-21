@@ -1,0 +1,35 @@
+// spec/scheduling/index.md, "An automatic claim must match both revisions and the waiting occurrence"
+import { assert, it } from "@effect/vitest"
+import { initial as initialTask } from "../gen/agent__schedule__scheduledTasks.effect.vibe"
+import { claimScheduledTask, makeMemoryScheduleAnchorsLayer } from "../src/index.vibe"
+
+it.effect(`A stale automatic claim races even when no anchor is stored (spec/scheduling/index.md, "An automatic claim must match both revisions and the waiting occurrence")`, effect () => {
+  provide makeMemoryScheduleAnchorsLayer({}) {
+    const stale = try claimScheduledTask({
+      task: initialTask,
+      taskId: "dossier",
+      taskRevision: initialTask.revision + 1,
+      anchorRevision: 1,
+      manual: false,
+    })
+    const current = try claimScheduledTask({
+      task: initialTask,
+      taskId: "dossier",
+      taskRevision: initialTask.revision,
+      anchorRevision: 1,
+      manual: false,
+    })
+    const staleManual = try claimScheduledTask({
+      task: initialTask,
+      taskId: "dossier",
+      taskRevision: initialTask.revision + 1,
+      anchorRevision: 1,
+      manual: true,
+    })
+    try Effect.try(() => {
+      assert.strictEqual(stale, "ClaimRaced")
+      assert.strictEqual(current, "AnchorIneligible")
+      assert.strictEqual(staleManual, "ClaimRaced")
+    })
+  }
+})
