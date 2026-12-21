@@ -1,0 +1,61 @@
+import { assert, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { ElizaError } from "../src/errors.vibe"
+import {
+  isProviderContextOverflowFailure,
+  modelOutputIncompleteEvidence,
+  modelProviderErrorDetail,
+  PROVIDER_CONTEXT_OVERFLOW,
+} from "../src/utils/model-errors.vibe"
+
+it.live(
+  "model-errors detects wrapped PROVIDER_CONTEXT_OVERFLOW causes, ignores array/prototype usage and blank URLs",
+  () =>
+    Effect.promise(async () => {
+      // 1. Wrapped PROVIDER_CONTEXT_OVERFLOW in error cause chain is detected
+      const inner = new ElizaError("context window exceeded", {
+        code: PROVIDER_CONTEXT_OVERFLOW,
+      })
+      const wrapped = new Error("turn failed", { cause: inner })
+      assert.isTrue(isProviderContextOverflowFailure(wrapped))
+
+      const agg = new AggregateError([inner], "multiple failures")
+      assert.isTrue(isProviderContextOverflowFailure(agg))
+
+      // 2. modelOutputIncompleteEvidence ignores array usage, inherited prototype usage keys, and blank provider/model
+      const protoUsage = Object.create({ promptTokens: 999 })
+      const evidence = modelOutputIncompleteEvidence({
+        code: "MODEL_OUTPUT_INCOMPLETE",
+        context: {
+          finishReason: "length",
+          provider: "   ",
+          model: " ",
+          usage: protoUsage,
+        },
+      })
+      assert.isDefined(evidence)
+      assert.strictEqual(evidence?.provider, undefined)
+      assert.strictEqual(evidence?.model, undefined)
+      assert.strictEqual(evidence?.usage, undefined)
+
+      const arrayUsage = Object.assign([], { promptTokens: 42 })
+      const evidenceArr = modelOutputIncompleteEvidence({
+        code: "MODEL_OUTPUT_INCOMPLETE",
+        context: {
+          finishReason: "length",
+          usage: arrayUsage,
+        },
+      })
+      assert.strictEqual(evidenceArr?.usage, undefined)
+
+      // 3. modelProviderErrorDetail ignores whitespace-only url and array JSON body
+      const detail = modelProviderErrorDetail({
+        status: 500,
+        url: "   ",
+        responseBody: '["not-an-object"]',
+      })
+      assert.isDefined(detail)
+      assert.strictEqual(detail?.url, undefined)
+      assert.strictEqual(detail?.providerMessage, undefined)
+    }),
+)
