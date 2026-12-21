@@ -2215,7 +2215,9 @@ it.effect('A batch READ records as read only the files whose content it showed a
       const emptyBatch = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { paths: [emptyPath, files[0]], limit: 5 }))
       const emptyEntries = (emptyBatch.data as { readonly files: readonly Record<string, unknown>[] }).files
       const emptySingle = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { file_path: emptyPath }))
-      const dupBatch = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { paths: [files[0], joinFs(root, "./one.txt"), files[0], files[1]], limit: 5 }))
+      const linkPath = joinFs(root, "link-one.txt")
+      try tryPromise(() => createSymlink(files[0], linkPath))
+      const dupBatch = try tryPromise(() => readAction.handler(env.runtime, msg, emptyState, { paths: [files[0], joinFs(root, "./one.txt"), linkPath, files[0], files[1]], limit: 5 }))
       const dupEntries = (dupBatch.data as { readonly files: readonly Record<string, unknown>[] }).files
       try check(() => {
         const first = entries[0] ?? {}

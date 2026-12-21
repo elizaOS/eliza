@@ -679,17 +679,29 @@ async function readFiles(runtime: IAgentRuntime, message: Memory, read: ReadRequ
 
   if (batchPaths && batchPaths.length > 0) {
     // A batch shares one offset/limit across its paths, so a repeated path
-    // (including another spelling of the same file) can only show the same
-    // chunk again while spending the shared output budget and shrinking the
-    // per-file limit. Keep the first spelling of each resolved path.
+    // (including another spelling or a symlink/hardlink alias of the same
+    // file) can only show the same chunk again while spending the shared
+    // output budget and shrinking the per-file limit. Keep the first
+    // spelling of each file, keyed on the validated file's identity
+    // (inode/size/times, as fileRevision defines it) so filesystem aliases
+    // dedupe like spelling variants; unresolvable or blocked paths keep
+    // their raw spelling as the key so their error entries are preserved.
     const seenBatchPaths = new Set<string>()
-    const uniqueBatchPaths = batchPaths.filter((itemPath) => {
+    const uniqueBatchPaths: string[] = []
+    for (const itemPath of batchPaths) {
       const resolved = resolveInputPath(runtime, conversationId, itemPath)
-      const key = resolved.ok ? resolved.value : itemPath
-      if (seenBatchPaths.has(key)) return false
+      let key = itemPath
+      if (resolved.ok) {
+        const validated = await sandbox.validatePath(conversationId, resolved.value)
+        if (validated.ok) {
+          const stat = await statPathNode(validated.resolved)
+          key = stat.exists && stat.isFile && stat.ino !== 0 ? `file:${fileRevision(stat)}` : validated.resolved
+        }
+      }
+      if (seenBatchPaths.has(key)) continue
       seenBatchPaths.add(key)
-      return true
-    })
+      uniqueBatchPaths.push(itemPath)
+    }
     const limitPerFile = limit ?? Math.max(40, Math.floor((unit === "byte" ? DEFAULT_OUTPUT_MAX_BYTES : DEFAULT_OUTPUT_MAX_LINES) / uniqueBatchPaths.length))
     const budget: BatchBudget = { lines: DEFAULT_OUTPUT_MAX_LINES - 2, bytes: DEFAULT_OUTPUT_MAX_BYTES - BATCH_STOP_NOTICE_RESERVE_BYTES }
     const entries: ProviderDataRecord[] = []
