@@ -1616,36 +1616,47 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
     )
     assert.deepStrictEqual(
       verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: String(nowSec - 600), signatureHeader: computeSlackV0Signature(secret, String(nowSec - 600), body), eventId: "EvStale", nowSec }, guard),
-      { verified: false, reason: "stale_timestamp", replayKey: "EvStale" },
+      { verified: false, reason: "stale_timestamp", replayKey: "event:EvStale" },
     )
     assert.deepStrictEqual(
       verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: "v0=0000", eventId: "EvBadSig", nowSec }, guard),
-      { verified: false, reason: "invalid_signature", replayKey: "EvBadSig" },
+      { verified: false, reason: "invalid_signature", replayKey: "event:EvBadSig" },
     )
     assert.deepStrictEqual(guard.getState().seenKeys, [])
 
     assert.deepStrictEqual(
       verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId: "ev1", nowSec }, guard),
-      { verified: true, replayKey: "ev1" },
+      { verified: true, replayKey: "event:ev1" },
     )
     assert.deepStrictEqual(
       verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId: "ev1", nowSec }, guard),
-      { verified: false, reason: "replayed", replayKey: "ev1" },
+      { verified: false, reason: "replayed", replayKey: "event:ev1" },
     )
 
     for (const eventId of ["ev2", "ev3", "ev4"]) {
       assert.deepStrictEqual(
         verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId, nowSec }, guard),
-        { verified: true, replayKey: eventId },
+        { verified: true, replayKey: `event:${eventId}` },
       )
     }
     assert.deepStrictEqual(guard.getState(), {
       maxWindowSec: 300,
       maxSeen: 3,
-      seenKeys: ["ev2", "ev3", "ev4"],
+      seenKeys: ["event:ev2", "event:ev3", "event:ev4"],
       acceptedCount: 4,
       rejectedCount: 3,
     })
+
+    const signedOnly = verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, nowSec }, guard)
+    assert.deepStrictEqual(signedOnly, { verified: true, replayKey: `signed:${tsHeader}:${validSig}` })
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: tsHeader, signatureHeader: validSig, eventId: `${tsHeader}:${validSig}`, nowSec }, guard),
+      { verified: true, replayKey: `event:${tsHeader}:${validSig}` },
+    )
+    assert.deepStrictEqual(
+      verifySlackWebhookRequest({ signingSecret: secret, rawBody: body, timestampHeader: "9".repeat(400), signatureHeader: validSig, nowSec }, guard),
+      { verified: false, reason: "invalid_timestamp" },
+    )
 
     guard.reset()
     assert.deepStrictEqual(guard.getState().seenKeys, [])
