@@ -23,7 +23,7 @@ export effect function readNativeContacts(device: AddressBookClient, ask: Contac
 export effect function createNativeContact(device: AddressBookClient, draft: ContactDraft) {
   const status = try tryPromise(() => device.status())
   if (!status.available || !mayUseContacts(status, "CreateNativeContact")) throw new NativeContactsUnavailable()
-  const displayName = draft.displayName.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, "")
+  const displayName = draft.displayName.replace(/(?:\p{Cc}|\p{Cf}|\p{Cs}|\p{Default_Ignorable_Code_Point}|[\u11a7\u11ff\u{16fe4}]|[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\ufffc\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}])/gu, (ch) => ch === "\u200c" || ch === "\u200d" ? ch : "")
   if (displayName.replace(/[\u200c\u200d]/gu, "").trim() === "") throw new NativeContactsUnavailable()
   return try tryPromise(() => device.createContact({ ...draft, displayName }))
 }
