@@ -1,0 +1,33 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime, stringToUuid, type IAgentRuntime } from "@elizaos/core"
+import { inboxRoutes } from "../src/agent/routes.vibe"
+
+it.effect("a triage message keeps its group channel type past case and padding", () => effect {
+  const runtime = try Effect.try(() => new AgentRuntime({
+    agentId: stringToUuid("inbox-channel-type-agent"),
+    character: { name: "InboxChannelType", bio: [] },
+  }))
+  runtime.useModel = (async () => JSON.stringify([
+    { classification: "info", urgency: "low", confidence: 0.9, reasoning: "group note" },
+    { classification: "info", urgency: "low", confidence: 0.9, reasoning: "direct note" },
+  ])) as IAgentRuntime["useModel"]
+  const post = inboxRoutes(() => runtime).find((route) => route.method === "POST" && route.path === "/api/inbox/triage")
+  assert.isDefined(post)
+  const reply = try promise(() => Promise.resolve(post!.handler({
+    query: new Map<string, string>(),
+    parameters: new Map<string, string>(),
+    headers: new Map<string, string>(),
+    body: {
+      classifyOnly: true,
+      messages: [
+        { id: "g1", source: "slack", channelName: "ops", channelType: " Group ", text: "hello group", timestamp: 1 },
+        { id: "d1", source: "slack", channelName: "ana", channelType: "DM", text: "hello direct", timestamp: 2 },
+      ],
+    },
+    signal: new AbortController().signal,
+  })))
+  assert.strictEqual(reply.status, 200)
+  const body = reply.body as { readonly triaged: readonly { readonly message: { readonly channelType: string } }[] }
+  assert.deepStrictEqual(body.triaged.map((item) => item.message.channelType), ["group", "dm"])
+})
