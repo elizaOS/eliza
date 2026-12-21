@@ -60,10 +60,6 @@ interface NormalizedCharacterInput {
   advancedMemory?: boolean
 }
 
-const isMessageExampleGroup = (
-  value: MessageExampleGroup | MessageExample[],
-): value is MessageExampleGroup => isRecord(value) && "examples" in value && Array.isArray(value.examples)
-
 function normalizeMessageExamples(
   input?: MessageExamplesInput,
 ): MessageExampleGroup[] {
