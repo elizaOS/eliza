@@ -1,0 +1,31 @@
+// spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
+import { assert, it } from "@effect/vitest"
+import { VideoService } from "../src/index.vibe"
+
+it("a Windows drive path is treated as a local video path (spec/video/index.md, \"Story: Transcribe a video and reuse only completed work\")", async () => {
+  const service = new VideoService()
+  try {
+    for (const source of ["C:\\videos\\clip.mp4", "D:/media/clip.mp4"]) {
+      const failure = await service.downloadVideo(source).then(
+        () => undefined,
+        (error: unknown) => error,
+      )
+      assert.ok(failure instanceof Error)
+      assert.strictEqual(
+        failure.message.includes("must be an HTTPS URL or local file path"),
+        false,
+      )
+    }
+    const rejected = await service.downloadVideo("ftp://example.com/clip.mp4").then(
+      () => undefined,
+      (error: unknown) => error,
+    )
+    assert.ok(rejected instanceof Error)
+    assert.strictEqual(
+      rejected.message.includes("must be an HTTPS URL or local file path"),
+      true,
+    )
+  } finally {
+    await service.stop()
+  }
+})
