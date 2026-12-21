@@ -1,0 +1,98 @@
+import { assert, it } from "@effect/vitest"
+import { AgentRuntime } from "../src/runtime.vibe"
+import type { IDatabaseAdapter } from "../src/types/database.vibe"
+import type { Entity, Room, World } from "../src/types/environment.vibe"
+import { ChannelType, type UUID } from "../src/types/primitives.vibe"
+
+const AGENT_ID = "00000000-0000-4000-8000-000000000010" as UUID
+const OTHER_AGENT_ID = "00000000-0000-4000-8000-000000000099" as UUID
+const ROOM_ID = "00000000-0000-4000-8000-000000000020" as UUID
+const WORLD_ID = "00000000-0000-4000-8000-000000000030" as UUID
+const USER_ID = "00000000-0000-4000-8000-000000000040" as UUID
+
+it.live("runtime/store hardening: empty participants result, empty createRoomParticipants failure, non-mutating entity writes, array secrets guard, and deduplicated ensureConnections", () =>
+  Effect.promise(async () => {
+    let createdRoomsBatch: Room[] = []
+    let createdEntitiesBatch: Entity[] = []
+    let createdParticipantsBatch: UUID[] = []
+    let upsertedAgents: unknown[] = []
+    let returnEmptyParticipants = false
+
+    const adapter = {
+      isReady: async () => true,
+      getAgentsByIds: async () => [{ id: AGENT_ID, name: "Bot", bio: ["b"], secrets: ["not-a-record"], settings: { secrets: ["also-array"] } }],
+      upsertAgents: async (agents: unknown[]) => {
+        upsertedAgents = agents
+      },
+      getEntitiesByIds: async (ids: UUID[]) => {
+        if (ids.includes(USER_ID)) return []
+        return [{ id: AGENT_ID, names: ["Bot"], metadata: {}, agentId: AGENT_ID }]
+      },
+      createEntities: async (entities: Entity[]) => {
+        createdEntitiesBatch = entities
+        return entities.map((e) => e.id as UUID)
+      },
+      upsertEntities: async (entities: Entity[]) => {
+        createdEntitiesBatch = entities
+      },
+      getWorldsByIds: async () => [],
+      upsertWorlds: async () => {},
+      getRoomsByIds: async () => [],
+      createRooms: async (rooms: Room[]) => {
+        createdRoomsBatch = rooms
+        return rooms.map((r) => r.id)
+      },
+      getParticipantsForRooms: async () => [],
+      createRoomParticipants: async (ids: UUID[]) => {
+        if (returnEmptyParticipants) return []
+        createdParticipantsBatch = ids
+        return ids
+      },
+    } as unknown as IDatabaseAdapter
+
+    const runtime = new AgentRuntime({
+      agentId: AGENT_ID,
+      character: { name: "Bot", bio: ["b"] },
+      adapter,
+    })
+
+    // 1. ensureParticipantInRoom throws ParticipantLinkFailed when adapter returns []
+    returnEmptyParticipants = true
+    let failedLink = false
+    try {
+      await runtime.ensureParticipantInRoom(AGENT_ID, ROOM_ID)
+    } catch {
+      failedLink = true
+    }
+    assert.strictEqual(failedLink, true)
+    returnEmptyParticipants = false
+
+    // 2. createEntities and upsertEntities do not mutate caller entity objects in place
+    const callerEntity: Entity = {
+      id: USER_ID,
+      names: ["Alice"],
+      metadata: {},
+      agentId: OTHER_AGENT_ID,
+    }
+    await runtime.createEntities([callerEntity])
+    assert.strictEqual(callerEntity.agentId, OTHER_AGENT_ID)
+    assert.strictEqual(createdEntitiesBatch[0]?.agentId, AGENT_ID)
+
+    await runtime.upsertEntities([callerEntity])
+    assert.strictEqual(callerEntity.agentId, OTHER_AGENT_ID)
+
+    // 3. ensureAgentExists ignores array-valued secrets instead of spreading numeric indices
+    await runtime.ensureAgentExists({ id: AGENT_ID, name: "Bot" })
+    const savedAgent = upsertedAgents[0] as { secrets?: Record<string, unknown> } | undefined
+    assert.strictEqual(savedAgent?.secrets !== undefined && "0" in savedAgent.secrets, false)
+
+    // 4. ensureConnections deduplicates duplicate rooms and entities before adapter calls
+    const dupRoom: Room = { id: ROOM_ID, source: "test", type: ChannelType.GROUP, worldId: WORLD_ID }
+    const dupEntity: Entity = { id: USER_ID, names: ["Alice"], metadata: {}, agentId: AGENT_ID }
+    const world: World = { id: WORLD_ID, name: "W", agentId: AGENT_ID, messageServerId: WORLD_ID, metadata: {} }
+    await runtime.ensureConnections([dupEntity, dupEntity], [dupRoom, dupRoom], "test", world)
+    assert.strictEqual(createdRoomsBatch.length, 1)
+    assert.strictEqual(createdEntitiesBatch.length, 1)
+    assert.strictEqual(createdParticipantsBatch.length, 1)
+  }),
+)
