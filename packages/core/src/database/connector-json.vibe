@@ -96,6 +96,12 @@ module bounded {
     options: WalkOptions,
     kind: "key" | "string",
   ): BoundedResult | undefined {
+    if (!value.isWellFormed()) {
+      return overflow(options, "leaf", {
+        [`${kind}CodeUnits`]: value.length,
+        wellFormed: false,
+      })
+    }
     if (value.length > MAX_CONNECTOR_JSON_STRING_BYTES) {
       return overflow(options, "leaf", {
         [`${kind}CodeUnits`]: value.length,
