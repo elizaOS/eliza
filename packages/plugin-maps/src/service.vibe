@@ -162,7 +162,7 @@ export function mapsService(link: MapsCloudLink) {
   }
 
   effect function detail(id: string): (Place | null)!MapsFailure {
-    if (isMapsSelectionHandle(id) || !/^[A-Za-z0-9][A-Za-z0-9:._-]{0,255}$/.test(id)) return null
+    if (isMapsSelectionHandle(id) || !/^[A-Za-z0-9][A-Za-z0-9:._/-]{0,511}$/.test(id)) return null
     const answer = try call({ method: "POST", path: "/api/v1/maps/places/details", body: { id } }, Detail, true)
     return answer.place === null ? null : try mapError(place(answer.place, answer.providerId), unusable)
   }
