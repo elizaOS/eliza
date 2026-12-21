@@ -1,0 +1,16 @@
+// spec/telegram/agent.md, "A read runs only while signed in, for 1 to 50 items, names a chat when it reads one, and changes nothing"
+import { assert, it } from "@effect/vitest"
+import { findChat } from "../src/account/agent.vibe"
+
+it.effect("a chat is found however its name is padded", () => effect {
+  const account = {
+    chats: effect (query: { filter: string }) => ({
+      chats: query.filter === "all" ? [{ title: "Team", username: "team" }] : [],
+    }),
+    chat: effect () => undefined,
+    resolve: effect () => undefined,
+  }
+  assert.strictEqual((try findChat(account as never, " @Team ")).kind, "found")
+  assert.strictEqual((try findChat(account as never, "team")).kind, "found")
+  assert.strictEqual((try findChat(account as never, "missing")).kind, "none")
+})
