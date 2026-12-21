@@ -1,7 +1,7 @@
 // spec/sql/index.md, "Story: Attach a SQL adapter only after its schema is ready"; spec/sql/index.md, "A scoped read or mutation must name the active tenant and agent"; spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open"
 import { assert, it } from "@effect/vitest"
 import { ChannelType, type MessageContentPublicationParams, type UUID } from "@elizaos/core"
-import { openEmbeddedPostgresAdapter, openPostgresAdapter, sqlClientKindWordOf, sqlPublicationModeWordOf } from "../src/index.vibe"
+import { openEmbeddedPostgresAdapter, openPostgresAdapter, sqlClientKindWordOf, sqlClientKindWords, sqlPublicationModeWordOf, sqlPublicationModeWords } from "../src/index.vibe"
 
 const AGENT = "00000000-0000-0000-0000-000000000301" as UUID
 const WORLD = "00000000-0000-0000-0000-000000000310" as UUID
@@ -24,6 +24,21 @@ it("Exact publication-mode and client-kind literals only, respellings read as un
   assert.isUndefined(sqlPublicationModeWordOf(null))
   assert.isUndefined(sqlClientKindWordOf(503))
   assert.isUndefined(sqlClientKindWordOf(["postgres"]))
+})
+
+it("Exported word tables are frozen and cannot widen the readers", () => {
+  assert.isTrue(Object.isFrozen(sqlPublicationModeWords))
+  assert.isTrue(Object.isFrozen(sqlClientKindWords))
+  try {
+    ;(sqlPublicationModeWords as unknown as string[]).push("upsert")
+  } catch {}
+  try {
+    ;(sqlClientKindWords as unknown as string[]).push("sqlite")
+  } catch {}
+  assert.deepStrictEqual([...sqlPublicationModeWords], ["create", "replace"])
+  assert.deepStrictEqual([...sqlClientKindWords], ["pglite", "postgres"])
+  assert.isUndefined(sqlPublicationModeWordOf("upsert"))
+  assert.isUndefined(sqlClientKindWordOf("sqlite"))
 })
 
 it.effect(`Exact publication modes apply, unknown modes and client kinds fail loudly (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
