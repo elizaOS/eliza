@@ -9,6 +9,13 @@ describe("selectGeofenceCandidates blank-rendering identity", () => {
       { id: "\u200e\u200f", latitude: 37.7955, longitude: -122.3937 },
       { id: "ferry", latitude: 37.7955, longitude: -122.3937 },
     ])
-    try Effect.try(() => assert.deepStrictEqual(selected.map((place) => place.id), ["ferry"]))
+    const twins = selectGeofenceCandidates([
+      { id: "\u200bferry", latitude: 37.7955, longitude: -122.3937 },
+      { id: "ferry", latitude: 37.7955, longitude: -122.3937 },
+    ])
+    try Effect.try(() => {
+      assert.deepStrictEqual(selected.map((place) => place.id), ["ferry"])
+      assert.strictEqual(twins.length, 1)
+    })
   })
 })
