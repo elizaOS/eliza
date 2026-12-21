@@ -29,12 +29,12 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
     },
     effect read(block) {
       const current = try nativeFocusStatus(block.blockKind, app, website)
-      return current.active && matchesTargets(current.targets, block.targets)
+      return current.active && matchesTargets(block.blockKind, current.targets, block.targets)
     },
     effect clear(block) {
       const current = try nativeFocusStatus(block.blockKind, app, website)
       if (!current.active) return true
-      if (!matchesTargets(current.targets, block.targets)) return false
+      if (!matchesTargets(block.blockKind, current.targets, block.targets)) return false
       const result = try tryPromise({
         try: () => block.blockKind === "ApplicationBlock" ? app.unblockApps() : website.stopBlock(),
         catch: () => new FocusBackendFailed({ operation: "clear", reason: "device refused to clear focus" }),
@@ -75,9 +75,11 @@ effect function installedTargets(backend: FocusBackend.Shape, blockKind: BlockKi
   return asInstalled(requested, installedIds)
 }
 
-function matchesTargets(seen: readonly string[], expected: readonly string[]): boolean {
-  const unique = new Set(seen)
-  return unique.size === expected.length && expected.every((target) => unique.has(target))
+function matchesTargets(blockKind: BlockKind, seen: readonly string[], expected: readonly string[]): boolean {
+  const normalize = (target: string) => blockKind === "ApplicationBlock" ? foldCase(target.trim()) : target
+  const uniqueSeen = new Set(seen.map(normalize))
+  const uniqueExpected = new Set(expected.map(normalize))
+  return uniqueSeen.size === uniqueExpected.size && [...uniqueExpected].every((target) => uniqueSeen.has(target))
 }
 
 effect function nativeFocusStatus(kind: BlockKind, app: AppBlockerPlugin, website: WebsiteBlockerPlugin) {

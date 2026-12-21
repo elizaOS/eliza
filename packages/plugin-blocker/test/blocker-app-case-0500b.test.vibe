@@ -1,0 +1,35 @@
+// spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case"
+import { assert, it } from "@effect/vitest"
+import type { AppBlockerPlugin } from "@elizaos/capacitor-appblocker"
+import type { WebsiteBlockerPlugin } from "@elizaos/capacitor-websiteblocker"
+import { createNativeFocusBackend } from "../src/focus.vibe"
+
+it.effect('An app block is read and cleared when the device reports its package id in another letter case, and not for a different app (spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case")', effect () => {
+  let reported: readonly string[] = ["COM.SLACK", "com.WhatsApp"]
+  let unblocks = 0
+  const app = {
+    getStatus: async () => ({ active: true, blockedPackageNames: [...reported] }),
+    unblockApps: async () => { unblocks += 1; return { success: true } },
+  } as unknown as AppBlockerPlugin
+  const backend = createNativeFocusBackend(app, {} as WebsiteBlockerPlugin)
+  const block = {
+    phase: "Blocking",
+    ownerId: "owner-1",
+    blockKind: "ApplicationBlock",
+    targets: ["com.Slack", "com.whatsapp"],
+    generation: 1,
+    expiry: 60_000,
+  } as never
+  const read = try backend.read(block)
+  const cleared = try backend.clear(block)
+  reported = ["com.other"]
+  const otherRead = try backend.read(block)
+  const otherCleared = try backend.clear(block)
+  try Effect.try(() => {
+    assert.strictEqual(read, true)
+    assert.strictEqual(cleared, true)
+    assert.strictEqual(otherRead, false)
+    assert.strictEqual(otherCleared, false)
+    assert.strictEqual(unblocks, 1)
+  })
+})
