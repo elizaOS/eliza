@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedSignalTargetMsg } from "../src/account/agent.vibe"
+
+it("NaN target message falls back to the minimum", () => {
+  assert.strictEqual(boundedSignalTargetMsg(Number.NaN), 1)
+  assert.strictEqual(boundedSignalTargetMsg(Number.POSITIVE_INFINITY), 1)
+  assert.strictEqual(boundedSignalTargetMsg(undefined), 1)
+  assert.strictEqual(boundedSignalTargetMsg(0), 1)
+  assert.strictEqual(boundedSignalTargetMsg(123), 123)
+})

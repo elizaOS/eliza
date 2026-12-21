@@ -264,15 +264,15 @@ effect function dispatchOp(
     case "SendText":
       return map(account.send(eff.chat, eff.text, key, [], observe), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "ReplyText":
-      return map(account.reply(eff.chat, Math.max(1, eff.targetMsg), eff.text, key, [], observe), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      return map(account.reply(eff.chat, boundedSignalTargetMsg(eff.targetMsg), eff.text, key, [], observe), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "ForwardMsg":
-      return map(account.forward(eff.text, eff.chat, Math.max(1, eff.targetMsg)), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      return map(account.forward(eff.text, eff.chat, boundedSignalTargetMsg(eff.targetMsg)), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "React":
-      return map(account.react(eff.chat, Math.max(1, eff.targetMsg), eff.text), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      return map(account.react(eff.chat, boundedSignalTargetMsg(eff.targetMsg), eff.text), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "EditMsg":
-      return map(account.edit(eff.chat, Math.max(1, eff.targetMsg), eff.text), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      return map(account.edit(eff.chat, boundedSignalTargetMsg(eff.targetMsg), eff.text), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "DeleteMsg":
-      return map(account.remove(eff.chat, Math.max(1, eff.targetMsg), eff.text === "everyone"), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
+      return map(account.remove(eff.chat, boundedSignalTargetMsg(eff.targetMsg), eff.text === "everyone"), (r) => r.outcome) catch (err) => outcomeForAccountError(err)
     case "SetTimer": {
       const secs = Number(eff.text)
       const timer: SignalDisappearingTimer = secs === 30 || secs === 300 || secs === 3600 || secs === 86400 || secs === 604800 || secs === 2419200 ? secs : 0
@@ -1018,4 +1018,8 @@ export function signalInboundTriageEvaluator(account: SignalAccount, agent: Sign
       }),
     },
   })
+}
+
+export function boundedSignalTargetMsg(targetMsg: number | undefined): number {
+  return typeof targetMsg === "number" && Number.isFinite(targetMsg) ? Math.max(1, targetMsg) : 1
 }
