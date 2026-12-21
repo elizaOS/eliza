@@ -49,6 +49,14 @@ export interface ManualActivityGuide {
   hasPersonAnswer(questionKey: string): boolean
 }
 
+function canonicalOrigin(value: string): string {
+  const parsed = URL.parse(value.trim())
+  if (parsed === null || parsed.origin === "null") return value.trim()
+  const host = parsed.hostname.replace(/\.$/u, "")
+  const port = parsed.port === "" ? "" : `:${parsed.port}`
+  return `${parsed.protocol}//${host}${port}`
+}
+
 export function makeManualActivityGuide(): ManualActivityGuide {
   let pointedForm: PointedFormRecord | undefined
   let submitWindows: readonly ManualSubmitWindow[] = []
@@ -114,16 +122,17 @@ export function makeManualActivityGuide(): ManualActivityGuide {
         remainingGapIds = []
       }
     }
-    const sameTaskOrigin = input.origin === input.taskOrigin
+    const origin = canonicalOrigin(input.origin)
+    const sameTaskOrigin = origin === canonicalOrigin(input.taskOrigin)
     const questionKey = buildManualActivityQuestionKey(activity, input.epoch, input.documentId, remainingGapIds, remainingGaps > 0)
     const alreadyAnswered = personAnswers.has(questionKey) || hostAnswers.has(questionKey)
-    const question = evaluateActivityQuestion(activity, input.origin, input.epoch, remainingGaps, alreadyAnswered)
+    const question = evaluateActivityQuestion(activity, origin, input.epoch, remainingGaps, alreadyAnswered)
     if (question === "invalid-evidence") return { decision: "invalid-evidence" }
     if (question === "continue") return { decision: "continue", attributedByWindow: false, hostCoveredLanding: false, questionKey }
-    if (remainingGaps === 0 && isPointedOnlyActivity(activity, [...submitWindows], input.origin, input.epoch, sameTaskOrigin)) {
+    if (remainingGaps === 0 && isPointedOnlyActivity(activity, [...submitWindows], origin, input.epoch, sameTaskOrigin)) {
       return { decision: "continue", attributedByWindow: true, hostCoveredLanding: false, questionKey }
     }
-    if (input.waiting !== undefined && doesHostCoverLanding(input.waiting, activity, input.origin, input.epoch, sameTaskOrigin, true)) {
+    if (input.waiting !== undefined && doesHostCoverLanding(input.waiting, activity, origin, input.epoch, sameTaskOrigin, true)) {
       hostAnswers.add(questionKey)
       return { decision: "continue", attributedByWindow: false, hostCoveredLanding: true, questionKey }
     }
