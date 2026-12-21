@@ -58,3 +58,15 @@ it("a crafted config key does not stall the blank-edge strip", () => {
   assert.strictEqual(mcpServerConfigKeyText(crafted), crafted)
   assert.strictEqual(mcpServerConfigKeyValue({ [crafted]: "StdioTransport" }, "transport"), undefined)
 })
+
+it("crafted selector/extender runs with a failing tail return promptly", () => {
+  // Regression: the restore regexes backtracked exponentially on these
+  // shapes (a run of overlapping tail characters plus a non-matching
+  // trailing character); they must return the input unchanged, and a
+  // genuine trailing selector run still restores exactly one selector.
+  assert.strictEqual(mcpServerConfigKeyText("a" + "\uFE0F".repeat(64) + "b"), "a" + "\uFE0F".repeat(64) + "b")
+  assert.strictEqual(mcpServerConfigKeyText("a" + "\u034F".repeat(64) + "b"), "a" + "\u034F".repeat(64) + "b")
+  assert.strictEqual(mcpServerConfigKeyText("1\uFE0F\u20E3" + "\u034F".repeat(64) + "b"), "1\uFE0F\u20E3" + "\u034F".repeat(64) + "b")
+  assert.strictEqual(mcpServerConfigKeyText("\u{1F3F4}" + "\u{E0067}".repeat(64) + "b"), "\u{1F3F4}" + "\u{E0067}".repeat(64) + "b")
+  assert.strictEqual(mcpServerConfigKeyText("\u2764" + "\uFE0F".repeat(64)), "\u2764\uFE0F")
+})

@@ -66,14 +66,50 @@ export function mcpServerConfigKeyText(value: string | undefined): string | unde
   }
   // A variation selector after a visible base is part of the grapheme
   // ("❤️"), not blank edge filler; a lone selector still reads as unset.
-  const blankTail = `[\\s\\p{M}${MCP_SERVER_CONFIG_KEY_BLANK_RENDERING.source.slice(1, -1)}]`
-  const selector = new RegExp(`([\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}])${blankTail}*$`, "u").exec(trimmed)
+  // Restore matches are found with a linear scan, not a backtracking
+  // regex: the tail class overlaps the capture classes (variation
+  // selectors and other extenders are blank-rendering and/or marks), so a
+  // tail like `(?:\s|\p{M}|BLANK)*$` enumerates partitions of a crafted
+  // run (e.g. "a" + "\uFE0F".repeat(28) + "b") exponentially. Instead,
+  // scan code points once from the end for the maximal blank/mark/space
+  // suffix, then once forwards for the leftmost capture ending inside
+  // that suffix -- the same leftmost match the regex found (a capture
+  // matches iff everything after it is blank/mark/space), in linear
+  // time with each code point classified once per scan.
+  const tailOne = new RegExp(`^[\\s\\p{M}${MCP_SERVER_CONFIG_KEY_BLANK_RENDERING.source.slice(1, -1)}]$`, "u")
+  const codePoints = [...trimmed]
+  const offsets: number[] = []
+  let offset = 0
+  for (const codePoint of codePoints) { offsets.push(offset); offset += codePoint.length }
+  let tailStart = codePoints.length
+  while (tailStart > 0 && tailOne.test(codePoints[tailStart - 1] as string)) tailStart -= 1
+  const findRestore = (captureAt: (index: number) => string | undefined): { index: number; 1: string } | null => {
+    for (let index = 0; index < codePoints.length; index += 1) {
+      const capture = captureAt(index)
+      if (capture !== undefined && index + [...capture].length >= tailStart) return { index: offsets[index] as number, 1: capture }
+    }
+    return null
+  }
+  const selector = findRestore((index) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]$/u.test(codePoints[index] as string) ? codePoints[index] : undefined)
   const selectorBase = selector === null ? undefined : [...trimmed.slice(0, selector.index)].at(-1)
   if (selector !== null && selectorBase !== undefined && !/\s/u.test(selectorBase) && !new RegExp(`^(?:${MCP_SERVER_CONFIG_KEY_BLANK_RENDERING.source})$`, "u").test(selectorBase) && cleaned !== "" && !cleaned.endsWith(selector[1])) cleaned += selector[1]
   // Keycap sequences ("1️⃣") and tag-sequence flags (black flag plus tag
   // characters) are visible graphemes too: their extenders are blank-class
   // or marks, so restore them after the trailing strip like the selector.
-  const grapheme = new RegExp(`([#*0-9]\\uFE0F?\\u20E3|\\u{1F3F4}[\\u{E0020}-\\u{E007F}]+)${blankTail}*$`, "u").exec(trimmed)
+  const grapheme = findRestore((index) => {
+    const first = codePoints[index] as string
+    if (/^[#*0-9]$/u.test(first)) {
+      if (codePoints[index + 1] === "\uFE0F" && codePoints[index + 2] === "\u20E3") return codePoints.slice(index, index + 3).join("")
+      if (codePoints[index + 1] === "\u20E3") return codePoints.slice(index, index + 2).join("")
+      return undefined
+    }
+    if (first === "\u{1F3F4}") {
+      let end = index + 1
+      while (end < codePoints.length && /^[\u{E0020}-\u{E007F}]$/u.test(codePoints[end] as string)) end += 1
+      return end > index + 1 ? codePoints.slice(index, end).join("") : undefined
+    }
+    return undefined
+  })
   if (grapheme !== null && cleaned !== "" && !cleaned.endsWith(grapheme[1])) {
     const base = grapheme[1].startsWith("\u{1F3F4}") ? "\u{1F3F4}" : grapheme[1][0]
     if (cleaned.endsWith(base)) cleaned += grapheme[1].slice(base.length)
@@ -84,7 +120,12 @@ export function mcpServerConfigKeyText(value: string | undefined): string | unde
   // directly after an Indic virama select the rendered form, so restore
   // them like the selector when they directly follow a visible base; a
   // lone or whitespace-dangling extender still reads as unset/stripped.
-  const extender = new RegExp(`([\\u180B-\\u180D\\u180F\\u034F]|\\p{M}[\\u200C\\u200D])${blankTail}*$`, "u").exec(trimmed)
+  const extender = findRestore((index) => {
+    const first = codePoints[index] as string
+    if (/^[\u180B-\u180D\u180F\u034F]$/u.test(first)) return first
+    const next = codePoints[index + 1]
+    return /^\p{M}$/u.test(first) && (next === "\u200C" || next === "\u200D") ? first + next : undefined
+  })
   const extenderBase = extender === null ? undefined : [...trimmed.slice(0, extender.index)].at(-1)
   if (extender !== null && extenderBase !== undefined && !/\s/u.test(extenderBase) && !new RegExp(`^(?:${MCP_SERVER_CONFIG_KEY_BLANK_RENDERING.source})$`, "u").test(extenderBase) && cleaned !== "" && !cleaned.endsWith(extender[1])) {
     const extenderFirst = [...extender[1]][0]
