@@ -30,9 +30,14 @@ export class MediaFetchError extends Data.TaggedError("MediaFetchError")<{ reado
 module node {
   import { Buffer } from "node:buffer"
 
+  /** @throws {never} */
+  export function boundedMediaFetchTimeoutMs(timeoutMs: number): number {
+    return Number.isFinite(timeoutMs) ? timeoutMs : 10_000
+  }
+
   /** @throws {RangeError | TypeError} */
   export function mediaFetchSignal(timeoutMs: number, signal: AbortSignal | undefined): AbortSignal {
-    const timeoutSignal = AbortSignal.timeout(timeoutMs)
+    const timeoutSignal = AbortSignal.timeout(boundedMediaFetchTimeoutMs(timeoutMs))
     return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
   }
 
@@ -46,7 +51,8 @@ module node {
     return Buffer.concat(chunks, total)
   }
 }
-import { bufferOf, concatBytes, mediaFetchSignal } from node
+import { boundedMediaFetchTimeoutMs, bufferOf, concatBytes, mediaFetchSignal } from node
+export { boundedMediaFetchTimeoutMs }
 
 export type FetchLike = (
   input: RequestInfo | URL,
