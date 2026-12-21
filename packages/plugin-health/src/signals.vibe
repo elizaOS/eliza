@@ -80,12 +80,16 @@ const blankScreenAppIds = new Set([
 
 const inactivityAppIds = new Set([
   "com.apple.idle",
+  "com.apple.springboard",
   "com.apple.springboard.home",
   "com.apple.springboard.idle",
   "com.android.systemui",
   "com.android.launcher",
   "com.android.launcher3",
   "com.google.android.apps.nexuslauncher",
+  "com.sec.android.app.launcher",
+  "com.microsoft.launcher",
+  "com.teslacoilsw.launcher",
   "idle",
   "system_idle",
   "system_idle_process",
