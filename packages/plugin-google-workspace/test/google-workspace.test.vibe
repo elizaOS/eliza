@@ -19,6 +19,7 @@ import {
   type GoogleApiEndpoints,
 } from "../src/index.vibe"
 import { googleChatServiceAccountKey, Schemas } from "../gen/googleWorkspace.effect.vibe"
+import { sealGoogleSecret, unsealGoogleSecret } from "../src/credentials.egress.vibe"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
@@ -357,4 +358,19 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badRes.status, 403)
       })
   }))
+
+  it.effect('unseals only a sealed envelope with its full authentication tag (spec/googleWorkspace/index.md, "Google Workspace secrets leave only through authorized OAuth, API, sealing and webhook verification sinks")', () => effect {
+    try Effect.try(() => {
+      const parse = (raw: string) => {
+        const exit = Schema.decodeUnknownExit(Schemas.SecretGoogleToken)(raw)
+        return Exit.isSuccess(exit) ? exit.value : undefined
+      }
+      const key = Redacted.make(parse("seal-key-for-test")!)
+      const sealed = sealGoogleSecret(Redacted.make(parse("token-for-test")!), key)
+      assert.strictEqual(String(Redacted.value(unsealGoogleSecret(sealed, key, parse)!)), "token-for-test")
+      assert.strictEqual(unsealGoogleSecret({ ...sealed, tag: sealed.tag.slice(0, 8) }, key, parse), undefined)
+      assert.strictEqual(unsealGoogleSecret({ ...sealed, tag: `${sealed.tag}!!!` }, key, parse), undefined)
+      assert.strictEqual(unsealGoogleSecret({ ...sealed, iv: sealed.iv.slice(0, 8) }, key, parse), undefined)
+    })
+  })
 })
