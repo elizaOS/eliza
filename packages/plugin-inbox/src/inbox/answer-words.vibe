@@ -1,21 +1,21 @@
 // spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
 //
-// One exact-literal reader for every word an inbox triage answer, a safety
-// reflection, or a triage route is written with: the classification and
-// urgency words a classifier returns, the priority category a scorer
-// returns, the confirmation word a send/auto-reply reflection returns, and
-// the boolean words a route caller writes for `confirmed`/`includeSnoozed`.
-// The prompts and callers that produce these words write them exactly as
-// listed below. Previously each site folded case on its own, so a respelled
-// word such as "URGENT", "HIGH", "IMPORTANT", "TRUE", "YES" or "ON" was
-// read as the canonical word and classified, prioritised, confirmed a
-// send, approved an auto-reply, or authorised a route send exactly as the
-// canonical word did. Now only the exact literals in the tables below name
-// anything; padding is trimmed as these answers already were, but no case,
-// separator, punctuation or fullwidth respelling is folded, and an unknown
-// or prototype name reads as nothing so each caller keeps its existing
-// fallback (an invalid-fields error, a skipped score row, not confirmed,
-// not approved, or no route authorisation).
+// One shared reader for every word an inbox triage answer, a safety
+// reflection, or a triage route is written with, split by what the word
+// does. Descriptive model-output words -- the classification and urgency
+// words a classifier returns and the priority category a scorer returns --
+// are canonicalised case-insensitively, as they were before this reader:
+// LLM output case is not guaranteed by the prompt, so "Urgent"/"High" must
+// still triage instead of throwing invalid-fields and "IMPORTANT" must
+// still score instead of skipping the row. The non-authorising route flag
+// `includeSnoozed` folds case the same way. Only the words that authorise
+// something -- the confirmation word a send/auto-reply safety reflection
+// returns and the route `confirmed` send authorisation -- are exact-literal
+// and fail closed: a respelled "TRUE"/"YES"/"ON" names nothing, so the
+// caller keeps its not-confirmed / not-approved / no-authorisation
+// fallback. Padding is trimmed as these answers already were; separator,
+// punctuation and fullwidth respellings are never folded, and an unknown
+// or prototype name reads as nothing for every reader.
 
 import type { TriageClassification, TriageUrgency } from "./types.vibe"
 
@@ -29,6 +29,14 @@ function readExactWord<T extends string>(
   return table.get(raw.trim())
 }
 
+function readFoldedWord<T extends string>(
+  table: ReadonlyMap<string, T>,
+  raw: unknown,
+): T | undefined {
+  if (typeof raw !== "string") return undefined
+  return table.get(raw.trim().toLowerCase())
+}
+
 const CLASSIFICATION_WORDS: ReadonlyMap<string, TriageClassification> = new Map([
   ["ignore", "ignore"],
   ["info", "info"],
@@ -38,7 +46,7 @@ const CLASSIFICATION_WORDS: ReadonlyMap<string, TriageClassification> = new Map(
 ])
 
 export function readClassificationWord(raw: unknown): TriageClassification | undefined {
-  return readExactWord(CLASSIFICATION_WORDS, raw)
+  return readFoldedWord(CLASSIFICATION_WORDS, raw)
 }
 
 const URGENCY_WORDS: ReadonlyMap<string, TriageUrgency> = new Map([
@@ -48,7 +56,7 @@ const URGENCY_WORDS: ReadonlyMap<string, TriageUrgency> = new Map([
 ])
 
 export function readUrgencyWord(raw: unknown): TriageUrgency | undefined {
-  return readExactWord(URGENCY_WORDS, raw)
+  return readFoldedWord(URGENCY_WORDS, raw)
 }
 
 const PRIORITY_CATEGORY_WORDS: ReadonlyMap<string, PriorityCategoryWord> = new Map([
@@ -58,7 +66,7 @@ const PRIORITY_CATEGORY_WORDS: ReadonlyMap<string, PriorityCategoryWord> = new M
 ])
 
 export function readPriorityCategoryWord(raw: unknown): PriorityCategoryWord | undefined {
-  return readExactWord(PRIORITY_CATEGORY_WORDS, raw)
+  return readFoldedWord(PRIORITY_CATEGORY_WORDS, raw)
 }
 
 const CONFIRMATION_WORDS: ReadonlyMap<string, "confirmed"> = new Map([
@@ -77,7 +85,14 @@ const ROUTE_BOOLEAN_WORDS: ReadonlyMap<string, "yes"> = new Map([
   ["on", "yes"],
 ])
 
+// Authorising route word (`confirmed`): exact-literal, fails closed.
 export function readRouteBooleanWord(raw: unknown): "yes" | undefined {
   if (raw === true) return "yes"
   return readExactWord(ROUTE_BOOLEAN_WORDS, raw)
+}
+
+// Non-authorising route flag (`includeSnoozed`): case-insensitive, as before.
+export function readRouteFlagWord(raw: unknown): "yes" | undefined {
+  if (raw === true) return "yes"
+  return readFoldedWord(ROUTE_BOOLEAN_WORDS, raw)
 }
