@@ -6,6 +6,7 @@ export type { PhoneAuthority, PhoneOperation } from "../gen/nativePhone.effect.v
 import { phoneClient, TELEPHONY_CALL_LOG_MAX } from "@elizaos/os-bridges"
 import type { PhoneClient, RecentCallsAsk, TelephonyStatus } from "@elizaos/os-bridges"
 import { mayUseNativePhone, type PhoneAuthority, type PhoneOperation } from "../gen/nativePhone.effect.vibe"
+import { NO_PHONE_AUTHORITY, numberWord, readPhoneAuthority, readRecentCallsAsk } from "./phone-words.vibe"
 
 export error NativePhoneRefused { operation: PhoneOperation; authority: PhoneAuthority }
 
@@ -16,14 +17,7 @@ export interface PhoneAuthorityOptions {
 }
 
 export function phoneAuthorityFromStatus(status: TelephonyStatus, options: PhoneAuthorityOptions = {}): PhoneAuthority {
-  return {
-    supported: status.voiceCapable,
-    dialerAvailable: status.roles.dialer.available || status.defaultDialer !== null,
-    telecomAvailable: options.telecomAvailable ?? (status.voiceCapable && status.roles.dialer.held),
-    callGrant: options.callGrant ?? (status.permissions.phoneState === "granted"),
-    historyGrant: status.permissions.callLog === "granted",
-    owner: options.owner ?? true,
-  }
+  return readPhoneAuthority(status, options) ?? NO_PHONE_AUTHORITY
 }
 
 effect function requirePhoneAuthority(authority: PhoneAuthority, operation: PhoneOperation): void!NativePhoneRefused {
@@ -38,7 +32,10 @@ effect function authorizePhoneOperation(
   operation: PhoneOperation,
 ) {
   const status = try tryPromise(() => device.status())
-  const authority = phoneAuthorityFromStatus(status, options)
+  const authority = readPhoneAuthority(status, options)
+  if (authority === undefined) {
+    throw new NativePhoneRefused({ operation, authority: NO_PHONE_AUTHORITY })
+  }
   try requirePhoneAuthority(authority, operation)
   return { status, authority }
 }
@@ -55,8 +52,12 @@ export effect function openNativePhoneDialer(
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  try authorizePhoneOperation(device, options, "OpenPhoneDialer")
-  return try tryPromise(() => device.dial(number))
+  const { authority } = try authorizePhoneOperation(device, options, "OpenPhoneDialer")
+  const dialNumber = numberWord(number)
+  if (dialNumber === undefined) {
+    throw new NativePhoneRefused({ operation: "OpenPhoneDialer", authority })
+  }
+  return try tryPromise(() => device.dial(dialNumber))
 }
 
 export effect function placeNativePhoneCall(
@@ -64,8 +65,12 @@ export effect function placeNativePhoneCall(
   device: PhoneClient = phoneClient(),
   options: PhoneAuthorityOptions = {},
 ) {
-  try authorizePhoneOperation(device, options, "PlaceNativeCall")
-  return try tryPromise(() => device.placeCall(number))
+  const { authority } = try authorizePhoneOperation(device, options, "PlaceNativeCall")
+  const callNumber = numberWord(number)
+  if (callNumber === undefined) {
+    throw new NativePhoneRefused({ operation: "PlaceNativeCall", authority })
+  }
+  return try tryPromise(() => device.placeCall(callNumber))
 }
 
 export effect function readNativeCallHistory(
@@ -74,8 +79,9 @@ export effect function readNativeCallHistory(
   options: PhoneAuthorityOptions = {},
 ) {
   const { authority } = try authorizePhoneOperation(device, options, "ReadCallHistory")
-  if (ask.limit !== undefined && (!Number.isSafeInteger(ask.limit) || ask.limit < 1 || ask.limit > TELEPHONY_CALL_LOG_MAX)) {
+  const readAsk = readRecentCallsAsk(ask, TELEPHONY_CALL_LOG_MAX)
+  if (readAsk === undefined) {
     throw new NativePhoneRefused({ operation: "ReadCallHistory", authority })
   }
-  return try tryPromise(() => device.recentCalls(ask))
+  return try tryPromise(() => device.recentCalls(readAsk as RecentCallsAsk))
 }
