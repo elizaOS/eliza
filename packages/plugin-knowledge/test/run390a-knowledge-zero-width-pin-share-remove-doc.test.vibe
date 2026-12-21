@@ -3,7 +3,7 @@ import type { IAgentRuntime, UUID } from "@elizaos/core"
 import { KnowledgeService } from "../src/service.vibe"
 
 describe("knowledge pin share remove zero-width document identifier", () => {
-  it.effect("pins, shares and removes the document its identifier zero-width characters hide", effect () => {
+  it.effect("refuses decorated document ids, pins/shares/removes the clean id", effect () => {
     const cache = new Map<string, unknown>()
     const runtime = {
       agentId: "00000000-0000-4000-8000-000000000001" as UUID,
@@ -17,10 +17,15 @@ describe("knowledge pin share remove zero-width document identifier", () => {
       docId: "doc-guide", ownerId: "owner-1", title: "Guide",
       content: "Distributed consensus notes.", autoIndex: false,
     })
-    const pinned = try service.pinDocumentEffect("owner-1", "doc\u200b-guide\u2066\u2069\u206a\ufe0f", true)
-    const shared = try service.shareDocumentEffect("owner-1", "doc\u2066-guide\u2069", "SharedDocument", ["viewer-2"])
-    const removed = try service.removeDocumentEffect("owner-1", "doc-guide\u206a")
+    let refused = 0
+    try { try service.pinDocumentEffect("owner-1", "doc\u200b-guide\u2066\u2069\u206a\ufe0f", true) } catch { refused += 1 }
+    try { try service.shareDocumentEffect("owner-1", "doc\u2066-guide\u2069", "SharedDocument", ["viewer-2"]) } catch { refused += 1 }
+    try { try service.removeDocumentEffect("owner-1", "doc-guide\u206a") } catch { refused += 1 }
+    const pinned = try service.pinDocumentEffect("owner-1", "doc-guide", true)
+    const shared = try service.shareDocumentEffect("owner-1", "doc-guide", "SharedDocument", ["viewer-2"])
+    const removed = try service.removeDocumentEffect("owner-1", "doc-guide")
     try Effect.try(() => {
+      assert.strictEqual(refused, 3)
       assert.strictEqual(pinned.docId, "doc-guide")
       assert.strictEqual(shared.docId, "doc-guide")
       assert.strictEqual(removed.docId, "doc-guide")
