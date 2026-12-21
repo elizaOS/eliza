@@ -1,0 +1,22 @@
+// spec/cloud/deployment.md, "Story: Configure a deployment from one reviewed profile"
+import { assert, describe, it } from "@effect/vitest"
+import { profileWordPattern, readProfileWord } from "../src/profile/profile-words.ts"
+
+describe("profile words", () => {
+  it("reads shipped names, legal titles, revisions and paragraphs exactly", () => {
+    for (const value of ["Fixture Cloud", "Fixture Cloud Staging", "Terms", "Privacy", "2026-11-01", "Terms of the fixture deployment.", "Café Münchner Freiheit", "می‌خواهم", "family 👩‍💻 café", "⚖️ Privacy", "Ada\u00a0Lovelace"]) {
+      assert.strictEqual(readProfileWord(value), value)
+      assert.isTrue(profileWordPattern.test(value), value)
+    }
+  })
+
+  it("refuses labels that render as nothing or carry invisible characters", () => {
+    for (const value of ["\u2800", "\ufe0f", "\u034f", "\u115f", "\u3164", "\ue000", "\u0378", "\u200b", "\u200d", " ", "\u00a0", "Fixture\u2800Cloud", "Terms\ue000", "2026\u0378-11-01", "a\u202eb", "a\u0001b", "a\tb", ""]) {
+      assert.strictEqual(readProfileWord(value), undefined, JSON.stringify(value))
+      assert.isFalse(profileWordPattern.test(value), JSON.stringify(value))
+    }
+    assert.strictEqual(readProfileWord(42), undefined)
+    assert.strictEqual(readProfileWord(null), undefined)
+    assert.strictEqual(readProfileWord(undefined), undefined)
+  })
+})

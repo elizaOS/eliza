@@ -2,11 +2,12 @@
 import { Schema, SchemaGetter } from "effect";
 import { audioTypes } from "../../gen/cloud__services__speech.ts";
 import { maxTokensPerSide } from "../../gen/cloud__services__models.ts";
+import { profileWordPattern } from "./profile-words.ts";
 
 const pattern = (regex: RegExp) => Schema.String.check(Schema.isPattern(regex));
 const bounded = (minimum: number, maximum: number) => Schema.Int.check(Schema.isBetween({ minimum, maximum }));
 function text(maximum: number) {
-  const wire = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum), Schema.isPattern(/^[^\p{Cc}\p{Cf}]*\S[^\p{Cc}\p{Cf}]*$/u));
+  const wire = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(maximum), Schema.isPattern(profileWordPattern));
   const words = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,32}(?: [A-Za-z0-9_-]{1,16})?$/), Schema.isMaxLength(maximum));
   const domain = Schema.declare(Schema.is(wire), {
     toCodecArbitrary: () => Schema.link<string>()(words, {
