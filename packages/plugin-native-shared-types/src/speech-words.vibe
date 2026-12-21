@@ -1,0 +1,116 @@
+// spec/nativeSharedTypes/index.md, "Story: Read the speech updates the platform actually delivered"
+
+// One shared reader for the native speech word family: the recognizer
+// constructor words a browser window offers (standard and webkit), and the
+// words inside a delivered speech event (the result list and its changed
+// index, each result's final flag, and its first alternative's transcript
+// and confidence). The shipped platform producers deliver a constructor
+// function or nothing, a result list whose length counts its results, a
+// boolean final flag, a transcript that says something, and a confidence
+// between 0 and 1. A word is therefore read as delivered: a non-function
+// constructor names no recognizer (and does not shadow a real webkit one),
+// a non-boolean final flag names no stability, a non-string transcript or
+// a non-number confidence is never coerced into one, and a confidence
+// outside 0-1 is refused as written instead of being rounded into range.
+// The transcript keeps the trim it has always had; a transcript that is
+// blank once trimmed, or that carries invisible or direction-spoofing
+// characters, is refused rather than cleaned. Zero-width joiner and
+// non-joiner stay: they are spelling in emoji sequences and Indic scripts,
+// not decoration. Platform objects carry these fields as prototype
+// accessors, so each field is read exactly once into a local and judged
+// there; a flipping getter cannot split the verdict by read order, and one
+// malformed result drops only itself, never the valid results beside it.
+
+const INVISIBLE = /[\u200b\u2060\ufeff\u202a-\u202e\u2066-\u2069]/
+
+export type SpeechStability = "FinalSpeech" | "InterimSpeech"
+
+export interface SpeechSegment {
+  readonly transcript: string
+  readonly stability: SpeechStability
+  readonly confidenceMillionths: number
+}
+
+export interface SpeechConstructorWords {
+  readonly standard: unknown
+  readonly webkit: unknown
+}
+
+export interface SpeechEventHead {
+  readonly results: Record<number, unknown>
+  readonly resultIndex: number
+  readonly length: number
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null
+}
+
+// A constructor word names a recognizer only when it is a function.
+export function constructorWord(word: unknown): unknown {
+  return typeof word === "function" ? word : undefined
+}
+
+export function readSpeechConstructors(browser: unknown): SpeechConstructorWords {
+  if (!isObject(browser) && typeof browser !== "function") {
+    return { standard: undefined, webkit: undefined }
+  }
+  const source = browser as Record<string, unknown>
+  const standard = constructorWord(source.SpeechRecognition)
+  const webkit = constructorWord(source.webkitSpeechRecognition)
+  return { standard, webkit }
+}
+
+// The transcript as it has always been read: trimmed, and saying something
+// once trimmed, with no invisible characters riding along.
+export function transcriptWord(word: unknown): string | undefined {
+  if (typeof word !== "string") return undefined
+  if (INVISIBLE.test(word)) return undefined
+  const trimmed = word.trim()
+  return trimmed === "" ? undefined : trimmed
+}
+
+// Confidence as delivered, 0 to 1, read into millionths. A respelled or
+// coerced confidence (a numeric string, a boolean, null) names nothing.
+export function confidenceWord(word: unknown): number | undefined {
+  if (typeof word !== "number" || !Number.isFinite(word)) return undefined
+  if (word < 0 || word > 1) return undefined
+  return Math.round(word * 1000000)
+}
+
+// The final flag names a stability only as the boolean it is: the string
+// "false" is not a final result.
+export function stabilityWord(word: unknown): SpeechStability | undefined {
+  if (word === true) return "FinalSpeech"
+  if (word === false) return "InterimSpeech"
+  return undefined
+}
+
+export function readSpeechSegment(entry: unknown): SpeechSegment | undefined {
+  if (!isObject(entry)) return undefined
+  const stability = stabilityWord(entry.isFinal)
+  const alternative: unknown = entry[0]
+  if (stability === undefined || !isObject(alternative)) return undefined
+  const transcript = transcriptWord(alternative.transcript)
+  const confidenceMillionths = confidenceWord(alternative.confidence)
+  if (transcript === undefined || confidenceMillionths === undefined) return undefined
+  return { transcript, stability, confidenceMillionths }
+}
+
+// The event head: the result list itself, where its changed results start,
+// and how many results it holds, each read once. A missing event, a
+// missing list, or a length/index that does not count names no delivery.
+export function readSpeechEventHead(event: unknown): SpeechEventHead | undefined {
+  if (!isObject(event)) return undefined
+  const results: unknown = event.results
+  const resultIndex: unknown = event.resultIndex
+  if (!isObject(results)) return undefined
+  const length: unknown = results.length
+  if (!Number.isSafeInteger(length) || (length as number) < 0) return undefined
+  if (!Number.isSafeInteger(resultIndex) || (resultIndex as number) < 0) return undefined
+  return {
+    results: results as Record<number, unknown>,
+    resultIndex: resultIndex as number,
+    length: length as number,
+  }
+}

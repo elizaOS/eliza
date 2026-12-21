@@ -1,5 +1,6 @@
 // spec/nativeSharedTypes/index.md, "Story: Read the speech updates the platform actually delivered"
 import { mayReadResult, speechProvider, validSegment, type RecognitionSegment } from "../gen/nativeSharedTypes.effect.vibe"
+import { readSpeechConstructors, readSpeechEventHead, readSpeechSegment } from "./speech-words.vibe"
 
 export type EventCallback<T = unknown> = (event: T) => void
 
@@ -44,24 +45,19 @@ export interface SpeechRecognitionWindow {
 }
 
 export function browserRecognitionConstructor(browser: SpeechRecognitionWindow): SpeechRecognitionCtor | undefined {
-  const source = speechProvider(browser.SpeechRecognition !== undefined, browser.webkitSpeechRecognition !== undefined)
-  return source === "StandardRecognition" ? browser.SpeechRecognition :
-    source === "WebkitRecognition" ? browser.webkitSpeechRecognition : undefined
+  const { standard, webkit } = readSpeechConstructors(browser)
+  const source = speechProvider(standard !== undefined, webkit !== undefined)
+  return source === "StandardRecognition" ? standard as SpeechRecognitionCtor :
+    source === "WebkitRecognition" ? webkit as SpeechRecognitionCtor : undefined
 }
 
 export function changedSpeechResults(event: SpeechRecognitionResultEvent): RecognitionSegment[] {
-  const { results, resultIndex } = event
-  if (!Number.isSafeInteger(results.length) || !Number.isSafeInteger(resultIndex)) return []
+  const head = readSpeechEventHead(event)
+  if (head === undefined) return []
   const changed: RecognitionSegment[] = []
-  for (let index = resultIndex; mayReadResult(index, resultIndex, results.length); index += 1) {
-    const entry = results[index]
-    if (entry === undefined || entry[0] === undefined) continue
-    const segment: RecognitionSegment = {
-      transcript: entry[0].transcript.trim(),
-      stability: entry.isFinal ? "FinalSpeech" : "InterimSpeech",
-      confidenceMillionths: Math.round(entry[0].confidence * 1000000),
-    }
-    if (Number.isSafeInteger(segment.confidenceMillionths) && validSegment(segment)) changed.push(segment)
+  for (let index = head.resultIndex; mayReadResult(index, head.resultIndex, head.length); index += 1) {
+    const segment = readSpeechSegment(head.results[index])
+    if (segment !== undefined && validSegment(segment)) changed.push(segment)
   }
   return changed
 }
