@@ -694,5 +694,6 @@ export const relaySpeechRoutes: ReadonlyArray<Route> = [{
 }]
 
 export function boundedRelayWaitMs(at: number | undefined, now: number | undefined): number {
-  return typeof at === "number" && Number.isFinite(at) && typeof now === "number" && Number.isFinite(now) ? Math.max(0, at - now) : 0
+  if (typeof at !== "number" || Number.isNaN(at) || typeof now !== "number" || !Number.isFinite(now)) return 0
+  return at === Number.POSITIVE_INFINITY ? 2_147_483_647 : Math.max(0, at - now)
 }
