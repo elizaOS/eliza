@@ -62,12 +62,10 @@ export function searchCatText(value: string): string {
 
 
 
-const SEARCH_CATEGORY_REGISTRY_ERROR_CODES = new Set<string>(["SEARCH_CATEGORY_NOT_FOUND", "SEARCH_CATEGORY_DISABLED"])
-
 function searchCategoryRegistryErrorCode(code: string): SearchCategoryRegistryErrorCode {
-  const cleaned = searchCatText(code)
-  if (!SEARCH_CATEGORY_REGISTRY_ERROR_CODES.has(cleaned)) throw new TypeError(`unknown search category registry error code: ${cleaned}`)
-  return cleaned as SearchCategoryRegistryErrorCode
+  // Preserve unknown/future codes (normalised) instead of masking the
+  // original registry failure with a TypeError from this constructor.
+  return searchCatText(code) as SearchCategoryRegistryErrorCode
 }
 
 export class SearchCategoryRegistryError extends Data.TaggedError("SearchCategoryRegistryError")<{

@@ -9,5 +9,5 @@ it("A search category reads past its spelling", () => {
   assert.strictEqual(failure.message, " keep\u200cme\u2066 ")
   const disabled = new SearchCategoryRegistryError("SEARCH_CATEGORY_\ufe0fDISABLED" as never, "docs", "off")
   assert.strictEqual(disabled.code, "SEARCH_CATEGORY_DISABLED")
-  assert.throws(() => new SearchCategoryRegistryError("SEARCH_CATEGORY_\u2066MYSTERY" as never, "docs", "off"))
+  assert.strictEqual(new SearchCategoryRegistryError("SEARCH_CATEGORY_\u2066MYSTERY" as never, "docs", "off").code, "SEARCH_CATEGORY_MYSTERY" as never)
 })
