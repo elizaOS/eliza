@@ -5,4 +5,8 @@ it("No evidence ref renders as nothing", () => {
   assert.isFalse(evidenceRefWritten("\u200b"))
   assert.isFalse(evidenceRefWritten("  "))
   assert.isTrue(evidenceRefWritten("receipt-1"))
+  assert.isFalse(evidenceRefWritten("\u2060"))
+  assert.isFalse(evidenceRefWritten("\u200e"))
+  assert.isFalse(evidenceRefWritten("\u034f"))
+  assert.isFalse(evidenceRefWritten("\ufe0f"))
 })
