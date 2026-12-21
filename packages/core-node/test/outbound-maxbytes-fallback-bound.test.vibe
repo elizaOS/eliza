@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOutboundMaxBytes } from "../src/media/outbound.vibe"
+
+it("NaN outbound size cap falls back to the default", () => {
+  assert.strictEqual(boundedOutboundMaxBytes(Number.NaN), 50 * 1024 * 1024)
+  assert.strictEqual(boundedOutboundMaxBytes(Number.POSITIVE_INFINITY), 50 * 1024 * 1024)
+  assert.strictEqual(boundedOutboundMaxBytes(undefined), 50 * 1024 * 1024)
+  assert.strictEqual(boundedOutboundMaxBytes(1_024), 1_024)
+})
