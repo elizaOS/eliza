@@ -480,12 +480,16 @@ module node {
     })
   }
 
+  export function boundedConversationLimit(limit: number): number {
+    return Number.isFinite(limit) ? limit : 50
+  }
+
   export function conversationRows(adapter: IDatabaseAdapter, by: SessionOwner, conversationId: string, which: Settled, limit: number): Promise<RequestRow[]> {
     return within(adapter, async (sql) => {
       await expireLapsedOffers(sql, " AND state->'origin'->>'conversationId' = $1", [conversationId])
       const found = await sql.query<Row>(
         `SELECT ${columns} FROM device_requests WHERE state->'origin'->>'conversationId' = $1 AND settled = $2 ORDER BY created_at DESC, proposal_id DESC LIMIT $3`,
-        [conversationId, which === "settled", limit],
+        [conversationId, which === "settled", boundedConversationLimit(limit)],
       )
       return found.rows.map(request).filter(({ state }) => exactBinding(state, by, state.digest))
     })
@@ -519,12 +523,13 @@ module node {
   }
 }
 import {
-  conversationRows, readEnrollment, readRequest, readViewProfile, requestRows, retireAbandonedAgendaRows, retireTurnRequest, reviewRows, seedRequest, writeClaim, writeDecision, writeEnrollment, writeOwnerControls, writeReceipt, writeRequest, writeReview, writeViewProfile,
+  boundedConversationLimit, conversationRows, readEnrollment, readRequest, readViewProfile, requestRows, retireAbandonedAgendaRows, retireTurnRequest, reviewRows, seedRequest, writeClaim, writeDecision, writeEnrollment, writeOwnerControls, writeReceipt, writeRequest, writeReview, writeViewProfile,
   type AdmittedRequestReceipt, type ClaimBinding, type ClaimCommit, type DecisionCommit, type EnrollmentEvent, type EnrollmentRow, type OfferEvent, type ProfileChange, type ProposalReviewScope,
   type ReceiptCommit, type RequestClaim, type RequestDecision, type RequestEvent, type RequestReview, type RequestRow, type RequestTerms, type RetainedRequestTerms, type ReviewCommit, type Settled,
 } from node
 export type { AdmittedRequestReceipt, ClaimCommit, DecisionCommit, EnrollmentEvent, EnrollmentIncarnation, OfferEvent, ProfileChange, ProposalReviewScope, ReceiptCommit, RequestClaim, RequestDecision, RequestEvent, RequestReview, RequestRow, RequestTerms, RetainedRequestTerms, ReviewCommit, Settled } from node
 export { commitReadCompletion, enrollmentIncarnationIn, readCompletionPublication, withReadCompletionPublication, workflowAuthority } from node
+export { boundedConversationLimit }
 
 type RequestMachine = Effect.Success<ReturnType<typeof machineOver>>
 

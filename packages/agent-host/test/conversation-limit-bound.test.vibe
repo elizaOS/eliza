@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedConversationLimit } from "../src/device-actions/store.vibe"
+
+it("NaN conversation limit falls back to 50", () => {
+  assert.strictEqual(boundedConversationLimit(Number.NaN), 50)
+  assert.strictEqual(boundedConversationLimit(Number.POSITIVE_INFINITY), 50)
+  assert.strictEqual(boundedConversationLimit(10), 10)
+})
