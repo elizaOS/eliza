@@ -336,6 +336,7 @@ describe("Document lifecycle, audience enforcement, and runtime KnowledgeStore L
       assert.strictEqual(hits.length, 1)
       assert.strictEqual(hits[0]?.doc.docId, "doc-holder")
       assert.strictEqual(hits[0]?.chunk.docId, "doc-holder")
+      assert.strictEqual(hits[0]?.chunk.chunkId, "doc-holder#0")
     })
   })
 })
