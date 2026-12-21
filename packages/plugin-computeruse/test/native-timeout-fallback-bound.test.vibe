@@ -7,4 +7,7 @@ it("NaN native command timeout falls back to the default", () => {
   assert.strictEqual(boundedNativeCommandTimeoutMs(undefined), 10_000)
   assert.strictEqual(boundedNativeCommandTimeoutMs(0), 0)
   assert.strictEqual(boundedNativeCommandTimeoutMs(3000), 3000)
+  assert.strictEqual(boundedNativeCommandTimeoutMs(-1), 10_000)
+  assert.strictEqual(boundedNativeCommandTimeoutMs(2147483648), 10_000)
+  assert.strictEqual(boundedNativeCommandTimeoutMs(2147483647), 2147483647)
 })

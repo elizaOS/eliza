@@ -22,7 +22,7 @@ module node {
   }
 
   export function boundedNativeCommandTimeoutMs(value: number | undefined): number {
-    return typeof value === "number" && Number.isFinite(value) ? value : 10_000
+    return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 2_147_483_647 ? value : 10_000
   }
 
   const commandExistsCache = new Map<string, boolean>()
