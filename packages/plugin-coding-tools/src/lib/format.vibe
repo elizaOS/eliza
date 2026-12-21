@@ -177,7 +177,7 @@ export function fencePreformatted(text: string): string {
 }
 
 export function boundedTranscriptCap(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 1500 : value
+  return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : 1500
 }
 
 export function capTranscriptForChat(text: string, maxChars?: number): string {
