@@ -30,7 +30,7 @@ export function failureOf(failure: TelegramAccountFailure): Failure {
 }
 
 export function boundedTelegramChatListLimit(value: number | undefined): number {
-  return value === undefined || Number.isNaN(value) ? 25 : value
+  return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : 25
 }
 
 export effect function chatListScreen(client: TelegramAccountClient, limit = 25): ChatListScreen!! {

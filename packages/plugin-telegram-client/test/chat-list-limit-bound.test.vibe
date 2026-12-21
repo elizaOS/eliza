@@ -5,4 +5,7 @@ it("boundedTelegramChatListLimit reads a NaN limit as the default instead of ask
   assert.strictEqual(boundedTelegramChatListLimit(Number.NaN), 25)
   assert.strictEqual(boundedTelegramChatListLimit(undefined), 25)
   assert.strictEqual(boundedTelegramChatListLimit(10), 10)
+  assert.strictEqual(boundedTelegramChatListLimit(Number.POSITIVE_INFINITY), 25)
+  assert.strictEqual(boundedTelegramChatListLimit(-1), 25)
+  assert.strictEqual(boundedTelegramChatListLimit(2.5), 25)
 })
