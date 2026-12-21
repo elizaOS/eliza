@@ -1,0 +1,52 @@
+// spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "A chain amount compares exactly at every digit"
+import { assert, it } from "@effect/vitest"
+import type { AssetTransfer, WalletNetwork } from "../src/chain.vibe"
+import { openSolanaSigner } from "../src/solana.vibe"
+import { startSolanaChain, type SolanaChain } from "./support/solana-chain.ts"
+
+function network(chain: SolanaChain): WalletNetwork {
+  return { family: "SolanaWallet", chainId: chain.genesisHash, rpc: chain.url }
+}
+
+effect function outcome(run: () => Promise<unknown>) {
+  return tryPromise({
+    try: async () => {
+      await run()
+      return "accepted"
+    },
+    catch: (cause) => cause instanceof Error ? cause.message : String(cause),
+  }) catch (refusal) => refusal
+}
+
+it.live('Quote and sign no Solana transfer the wallet cannot pay for with its fee (spec/wallet/index.md, "Story: Preview an exact wallet operation before executing it"; spec/wallet/index.md, "A chain amount compares exactly at every digit")', () => effect {
+  const chain = try acquireRelease(promise(() => startSolanaChain()), (started) => promise(() => started.close()))
+  const payer = chain.wallet(1_000_000n)
+  const payee = chain.wallet(0n)
+  const signer = try promise(() => openSolanaSigner(network(chain), payer.seed))
+  const send = (atomicUnits: string): AssetTransfer => ({ asset: { kind: "native" }, recipient: payee.address, atomicUnits })
+  const mint = chain.mint("token", 6)
+  const broke = chain.wallet(4_999n)
+  const exact = chain.wallet(5_000n)
+  chain.tokenAccount(broke.address, mint, 5_000_000n)
+  chain.tokenAccount(exact.address, mint, 5_000_000n)
+  chain.tokenAccount(payee.address, mint, 0n)
+  const brokeSigner = try promise(() => openSolanaSigner(network(chain), broke.seed))
+  const exactSigner = try promise(() => openSolanaSigner(network(chain), exact.seed))
+  const token: AssetTransfer = { asset: { kind: "token", address: mint }, recipient: payee.address, atomicUnits: "1" }
+  const read = {
+    beyondBalance: try outcome(() => signer.quote(send("2000000"))),
+    oneLamportShort: try outcome(() => signer.quote(send("995001"))),
+    exactlyAffordable: try promise(() => signer.quote(send("995000"))),
+    signingBeyondBalance: try outcome(() => signer.sign(send("2000000"), { maximumFee: "5000" })),
+    tokenWithoutFee: try outcome(() => brokeSigner.quote(token)),
+    tokenWithExactFee: try promise(() => exactSigner.quote(token)),
+  }
+  try Effect.try(() => assert.deepStrictEqual(read, {
+    beyondBalance: "This wallet holds less SOL than the transfer and its fee need",
+    oneLamportShort: "This wallet holds less SOL than the transfer and its fee need",
+    exactlyAffordable: { maximumFee: "5000" },
+    signingBeyondBalance: "This wallet holds less SOL than the transfer and its fee need",
+    tokenWithoutFee: "This wallet holds less SOL than the transfer and its fee need",
+    tokenWithExactFee: { maximumFee: "5000" },
+  }))
+})
