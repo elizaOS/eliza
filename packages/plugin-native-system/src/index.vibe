@@ -6,6 +6,19 @@ export type { SystemAuthority, SystemOperation } from "../gen/nativeSystem.effec
 import { resetPlugin, reviewReset, System } from "@elizaos/os-bridges"
 import type { AndroidRoleName, DataResetPlugin, LaunchTarget, SystemClient, SystemSettingsPage } from "@elizaos/os-bridges"
 import { isSystemHandoff, mayUseSystemSurface, type SystemAuthority, type SystemOperation } from "../gen/nativeSystem.effect.vibe"
+import {
+  localeWord,
+  pageWord,
+  readLaunchTarget,
+  readLocaleInfo,
+  readResetReview,
+  readRoleReport,
+  readSettingsHandoff,
+  readShadeHandoff,
+  readSystemFacts,
+  readSystemStatus,
+  roleWord,
+} from "./system-words.vibe"
 
 export error SystemSurfaceRefused { operation: SystemOperation; authority: SystemAuthority }
 
@@ -31,8 +44,8 @@ effect function webLocaleFallback(options: { readonly fallbackLocale?: string; r
     }
   }) catch () => ({ locale: "en-US", hour24: false })
   return {
-    locale: options.fallbackLocale ?? detected.locale,
-    hour24: options.fallbackHour24 ?? detected.hour24,
+    locale: localeWord(options.fallbackLocale) ?? localeWord(detected.locale) ?? "en-US",
+    hour24: typeof options.fallbackHour24 === "boolean" ? options.fallbackHour24 : detected.hour24,
     source: "web-fallback",
     nativeAvailable: false,
   }
@@ -45,7 +58,8 @@ export effect function readNativeLocale(
   if (options.registered === false) {
     return try webLocaleFallback(options)
   }
-  const native = tryPromise(() => device.getLocaleInfo()) catch () => undefined
+  const answered = tryPromise(() => device.getLocaleInfo()) catch () => undefined
+  const native = readLocaleInfo(answered)
   if (native === undefined) {
     return try webLocaleFallback(options)
   }
@@ -63,8 +77,11 @@ export effect function checkNativeSystemRole(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "CheckSystemRole")
-  const status = try tryPromise(() => device.getStatus())
-  const entry = status.roles.find((candidate) => candidate.role === role)
+  const asked = roleWord(role)
+  if (asked === undefined) throw new SystemSurfaceRefused({ operation: "CheckSystemRole", authority })
+  const status = readSystemStatus(try tryPromise(() => device.getStatus()))
+  if (status === undefined) throw new SystemSurfaceRefused({ operation: "CheckSystemRole", authority })
+  const entry = status.roles.find((candidate) => candidate.role === asked)
   return { status, role: entry, handoff: isSystemHandoff("CheckSystemRole") }
 }
 
@@ -74,7 +91,10 @@ export effect function requestNativeSystemRole(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "RequestSystemRole")
-  const report = try tryPromise(() => device.requestRole({ role }))
+  const asked = roleWord(role)
+  if (asked === undefined) throw new SystemSurfaceRefused({ operation: "RequestSystemRole", authority })
+  const report = readRoleReport(try tryPromise(() => device.requestRole({ role: asked })))
+  if (report === undefined || report.role !== asked) throw new SystemSurfaceRefused({ operation: "RequestSystemRole", authority })
   return { report, handoff: isSystemHandoff("RequestSystemRole") }
 }
 
@@ -84,8 +104,10 @@ export effect function launchNativeApp(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "LaunchNativeApp")
-  try tryPromise(() => device.launchApp(target))
-  return { target, handoff: isSystemHandoff("LaunchNativeApp") }
+  const named = readLaunchTarget(target)
+  if (named === undefined) throw new SystemSurfaceRefused({ operation: "LaunchNativeApp", authority })
+  try tryPromise(() => device.launchApp(named))
+  return { target: named, handoff: isSystemHandoff("LaunchNativeApp") }
 }
 
 export effect function readNativeDeviceFacts(
@@ -93,7 +115,8 @@ export effect function readNativeDeviceFacts(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "ReadDeviceFacts")
-  const facts = try tryPromise(() => device.getSystemFacts())
+  const facts = readSystemFacts(try tryPromise(() => device.getSystemFacts()))
+  if (facts === undefined) throw new SystemSurfaceRefused({ operation: "ReadDeviceFacts", authority })
   return { facts, handoff: isSystemHandoff("ReadDeviceFacts") }
 }
 
@@ -103,7 +126,10 @@ export effect function openNativeSystemSettings(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "OpenSystemSettings")
-  const result = try tryPromise(() => device.openSettingsPage({ page }))
+  const asked = pageWord(page)
+  if (asked === undefined) throw new SystemSurfaceRefused({ operation: "OpenSystemSettings", authority })
+  const result = readSettingsHandoff(try tryPromise(() => device.openSettingsPage({ page: asked })))
+  if (result === undefined || result.page !== asked) throw new SystemSurfaceRefused({ operation: "OpenSystemSettings", authority })
   return { result, handoff: isSystemHandoff("OpenSystemSettings") }
 }
 
@@ -112,7 +138,8 @@ export effect function showNativeNotificationShade(
   device: SystemClient = System,
 ) {
   try requireSystemSurface(authority, "ShowNotificationShade")
-  const result = try tryPromise(() => device.openNotificationShade())
+  const result = readShadeHandoff(try tryPromise(() => device.openNotificationShade()))
+  if (result === undefined) throw new SystemSurfaceRefused({ operation: "ShowNotificationShade", authority })
   return { result, handoff: isSystemHandoff("ShowNotificationShade") }
 }
 
@@ -121,6 +148,7 @@ export effect function requestNativeDataReset(
   resetDevice: DataResetPlugin = resetPlugin(),
 ) {
   try requireSystemSurface(authority, "ResetApplicationData")
-  const review = try reviewReset(resetDevice)
+  const review = readResetReview(try reviewReset(resetDevice))
+  if (review === undefined) throw new SystemSurfaceRefused({ operation: "ResetApplicationData", authority })
   return { review, handoff: isSystemHandoff("ResetApplicationData") }
 }
