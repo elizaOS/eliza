@@ -536,6 +536,13 @@ public enum DirectLlmWire {
               scheme == "https" || scheme == "http",
               let host = components.host,
               !host.isEmpty,
+              // Endpoint paths are appended to the raw base string, so a query,
+              // fragment, or userinfo component would corrupt the request URL
+              // (and persist embedded credentials in defaults). Reject them.
+              components.user == nil,
+              components.password == nil,
+              components.query == nil,
+              components.fragment == nil,
               let url = components.url else {
             return nil
         }
