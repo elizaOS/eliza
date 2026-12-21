@@ -28,3 +28,14 @@ it.effect("upload file names with an unassigned Vedic code point are refused (sp
   assert.isUndefined(sanitizeUploadFileName("a\u1cffb.pdf"))
   assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
 })
+
+it.effect("upload file names with a format character are refused (spec/telegram/conversation.md, \"Story: Read and write a Telegram conversation\")", () => effect {
+  assert.isUndefined(sanitizeUploadFileName("a\u200db.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u2060b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u00adb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\ufeffb.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u{E0001}b.pdf"))
+  assert.isUndefined(sanitizeUploadFileName("a\u200bb.pdf"))
+  assert.strictEqual(sanitizeUploadFileName("a\u1cd0b.pdf"), "a\u1cd0b.pdf")
+  assert.strictEqual(sanitizeUploadFileName("report.pdf"), "report.pdf")
+})
