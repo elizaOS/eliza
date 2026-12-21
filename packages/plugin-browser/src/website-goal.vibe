@@ -98,6 +98,14 @@ export interface WebsiteGoalCoordinator {
 
 const BOARD_CANDIDATE_LIMIT = 24
 
+function snapshotAnswer(answer: ObservedWebsiteAnswer): ObservedWebsiteAnswer {
+  return JSON.parse(JSON.stringify(answer)) as ObservedWebsiteAnswer
+}
+
+function snapshotRow(row: StoredGoalRow): StoredGoalRow {
+  return row.kind === "answer" ? { ...row, answer: snapshotAnswer(row.answer) } : { ...row }
+}
+
 function storageKey(taskId: string, revision: number): string {
   return `${taskId}::${revision}`
 }
@@ -185,7 +193,7 @@ export effect function makeWebsiteGoalCoordinator(start: WebsiteResultState = Go
     const decision = evaluateSaveAnswer({ task: input.task, record, clock: input.clock, previous, equalExceptTime })
     if (decision === "keep-first" && existing !== undefined) {
       const route = routeAfterGoalSave(true, false) === "finished" ? "finished" : "request-unfinished"
-      return { status: "keep-first", row: existing, route }
+      return { status: "keep-first", row: snapshotRow(existing), route }
     }
     if (decision !== "write") {
       const status = decision === "task-conflict" || decision === "invalid-record" || decision === "already-expired" || decision === "review-conflict" || decision === "key-conflict"
@@ -201,13 +209,13 @@ export effect function makeWebsiteGoalCoordinator(start: WebsiteResultState = Go
       revision: input.revision,
       epoch: input.epoch,
       observedAt: input.observedAt,
-      answer: input.answer,
+      answer: snapshotAnswer(input.answer),
       hasConstraint: input.answer.goal.hasConstraint,
       insertedSeq: insertSeq,
     }
     rows.set(key, saved)
     try step({ type: "saveReading", reading: record, clock: input.clock, ownerCurrent: true })
-    return { status: "write", row: saved, route: "request-unfinished" }
+    return { status: "write", row: snapshotRow(saved), route: "request-unfinished" }
   }
 
   effect function completeTask(
