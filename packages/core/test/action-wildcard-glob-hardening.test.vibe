@@ -1,0 +1,30 @@
+import { describe, expect, it } from "@effect/vitest"
+import { matchActionWildcardParts } from "../src/runtime/action-wildcard-glob.vibe"
+
+describe("matchActionWildcardParts hardening", () => {
+  it("matches valid exact and wildcard action patterns", () => {
+    expect(matchActionWildcardParts(["SEND_MESSAGE"], "SEND_MESSAGE")).toBe(true)
+    expect(matchActionWildcardParts(["SEND_MESSAGE"], "SEND_MESSAGE_EXTRA")).toBe(false)
+    expect(matchActionWildcardParts(["SEND_", "_NOW"], "SEND_ALERT_NOW")).toBe(true)
+    expect(matchActionWildcardParts(["A", "B", "C"], "AxxByyC")).toBe(true)
+    expect(matchActionWildcardParts(["AB", "BC"], "ABC")).toBe(false)
+    expect(matchActionWildcardParts(["", ""], "ANYTHING")).toBe(true)
+  })
+
+  it("fails closed on non-string name, non-array parts, sparse arrays, and non-string entries", () => {
+    expect(matchActionWildcardParts(null as never, "ACTION")).toBe(false)
+    expect(matchActionWildcardParts(["ACTION"], null as never)).toBe(false)
+    expect(matchActionWildcardParts(["ACTION"], 123 as never)).toBe(false)
+    expect(matchActionWildcardParts([] as string[], "")).toBe(false)
+
+    const sparse = new Array<string>(1)
+    expect(matchActionWildcardParts(sparse, "")).toBe(false)
+
+    const sparseWildcard = new Array<string>(2)
+    sparseWildcard[0] = "SEND_"
+    expect(matchActionWildcardParts(sparseWildcard, "SEND_ANY")).toBe(false)
+
+    expect(matchActionWildcardParts([undefined as never], "")).toBe(false)
+    expect(matchActionWildcardParts(["SEND_", 42 as never, "_NOW"], "SEND_42_NOW")).toBe(false)
+  })
+})
