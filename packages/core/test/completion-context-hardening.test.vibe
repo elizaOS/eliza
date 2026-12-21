@@ -1,0 +1,168 @@
+import { assert, it } from "@effect/vitest"
+import {
+  COMPLETION_CONTEXT_SCHEMA,
+  HISTORICAL_EFFECT_TERMINALS,
+  parseCompletionContextSelection,
+  referencePlannerQueryTokensOrThrow,
+  selectHistoricalNavigation,
+  withRequiredCompletionSourceIdentityOrThrow,
+} from "../src/runtime/completion-context.vibe"
+import type { ContextObject, ContextSegmentEvent } from "../src/runtime/context-object.vibe"
+import type { JSONSchema } from "../src/types/model.vibe"
+
+function makePriorContext(): ContextObject {
+  const user1: ContextSegmentEvent = {
+    id: "history:m1",
+    type: "segment",
+    source: "prior-dialogue",
+    segment: {
+      id: "history:m1",
+      label: "prior_message:user",
+      content: "First request",
+      stable: false,
+    },
+  }
+  const user2: ContextSegmentEvent = {
+    id: "history:m2",
+    type: "segment",
+    source: "prior-dialogue",
+    segment: {
+      id: "history:m2",
+      label: "prior_message:user",
+      content: "Second request",
+      stable: false,
+    },
+  }
+  return {
+    id: "ctx-1",
+    metadata: { roomId: "room-1", messageId: "msg-current" },
+    events: [user1, user2],
+  }
+}
+
+it.effect("parseCompletionContextSelection rejects non-plain objects, invalid sourceSetId format, and duplicate source IDs across lists", () => effect {
+  assert.strictEqual(parseCompletionContextSelection(new Date()), undefined)
+  assert.strictEqual(parseCompletionContextSelection(new Map()), undefined)
+
+  const badHex = parseCompletionContextSelection({
+    mode: "relevant_prior_dialogue",
+    sourceSetId: "not-a-64-char-hex-digest",
+    complete: true,
+    relevantSourceIds: ["h1"],
+    constraintSourceIds: [],
+    referentSourceIds: [],
+    pendingIntentSourceIds: [],
+  })
+  assert.strictEqual(badHex, undefined)
+
+  const crossListDuplicate = parseCompletionContextSelection({
+    mode: "relevant_prior_dialogue",
+    sourceSetId: "a".repeat(64),
+    complete: true,
+    relevantSourceIds: ["h1"],
+    constraintSourceIds: ["h1"],
+    referentSourceIds: [],
+    pendingIntentSourceIds: [],
+  })
+  assert.strictEqual(crossListDuplicate, undefined)
+})
+
+it.effect("withRequiredCompletionSourceIdentity rejects a conflicting const constraint on sourceSetId", () => effect {
+  const ctx = makePriorContext()
+  const schema: JSONSchema = {
+    type: "object",
+    properties: {
+      completionContext: {
+        ...COMPLETION_CONTEXT_SCHEMA,
+        properties: {
+          ...COMPLETION_CONTEXT_SCHEMA.properties,
+          sourceSetId: {
+            type: "string",
+            const: "f".repeat(64),
+          },
+        },
+      },
+    },
+  }
+  const exit = try Effect.exit(
+    Effect.try(() => withRequiredCompletionSourceIdentityOrThrow(schema, ctx)),
+  )
+  assert.isTrue(Exit.isFailure(exit))
+})
+
+it.effect("selectHistoricalNavigation ignores malformed non-array or non-plain terminal proofs instead of crashing or accepting unnormalized receipts", () => effect {
+  const ctx = makePriorContext()
+  const failedReceipt = {
+    receiptId: "rcpt-fail-1",
+    operation: "note.send",
+    outcome: "failed",
+    resource: { kind: "note", id: "note-1" },
+    artifacts: [],
+    observedAt: "2026-12-21T06:00:00.000Z",
+    idempotency: { key: "idem-1", replayed: false },
+    failure: { code: "E_TEMP", retryable: true, acceptance: "unknown" },
+  }
+  const effectsEvent = {
+    id: "effects:m1",
+    type: "segment",
+    source: "message-service",
+    segment: {
+      id: "effects:m1",
+      label: "runtime:historical_effects",
+      content: JSON.stringify({
+        requestSourceEventId: "history:m1",
+        scope: "room-1",
+        outcomes: [{ actionName: "SEND_NOTE", success: false, receipt: failedReceipt }],
+      }),
+      stable: false,
+    },
+    // Malformed non-object first entry followed by a forged proof matching itself as terminalReceipt
+    // (a failed receipt is not a valid terminal settlement proof and originalReceiptHash is invalid).
+    [HISTORICAL_EFFECT_TERMINALS]: [
+      {
+        requestSourceEventId: "history:m1",
+        originalReceiptHash: "not-a-valid-sha256",
+        terminalReceipt: failedReceipt,
+        state: "done",
+      },
+    ],
+  } as unknown as ContextSegmentEvent
+
+  const withEffects: ContextObject = {
+    ...ctx,
+    events: [...ctx.events, effectsEvent],
+  }
+  // Because the failed receipt is NOT legitimately settled, it must remain retained (not dropped)
+  // even when history:m1 is excluded.
+  const projected = selectHistoricalNavigation(
+    withEffects,
+    new Set(["history:m2"]),
+    { historicalEffects: "settled" },
+  )
+  assert.isTrue(projected.events.some((e) => e.id === "effects:m1"))
+})
+
+it.effect("referencePlannerQueryTokens requires plain plan/surface objects and a real string surface.mode", () => effect {
+  const bigTokens = Array.from({ length: 40 }, (_, i) => `planner-query-token-${i}-padding`)
+  const ctx: ContextObject = {
+    id: "ctx-tokens",
+    events: [
+      {
+        id: "ev-1",
+        type: "message_handler",
+        source: "message-service",
+        metadata: {
+          plan: {
+            actionSurface: {
+              // Array coerces to "full" under String(surface.mode) if typeof !== "string" is not checked.
+              mode: ["full"] as unknown as string,
+              queryTokens: bigTokens,
+            },
+          } as unknown as never,
+        },
+      },
+    ],
+  }
+  const result = referencePlannerQueryTokensOrThrow(ctx)
+  assert.strictEqual(result.applied, false)
+})

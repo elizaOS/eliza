@@ -5,6 +5,7 @@ import { ElizaError } from "../errors.vibe"
 import type { ActionParameterSchema, CompletionContextSelection } from "../types/components.vibe"
 import { normalizeEffectReceipt } from "../types/effects.vibe"
 import type { JSONSchema } from "../types/model.vibe"
+import { isPlainObject } from "../utils/type-guards.vibe"
 import { hashStableJson, type UnstableJson } from "./context-hash.vibe"
 import type { ContextEvent, ContextObject, ContextSegmentEvent } from "./context-object.vibe"
 
@@ -18,6 +19,9 @@ export interface HistoricalEffectTerminal {
   state: "done" | "rejected" | "expired"
 }
 
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/
+const OPTIONAL_SOURCE_SET_ID_PATTERN = /^(?:[0-9a-f]{64})?$/
+
 effect function hasHistoricalTerminal(
   event: ContextSegmentEvent,
   requestSourceEventId: string,
@@ -28,14 +32,28 @@ effect function hasHistoricalTerminal(
       [HISTORICAL_EFFECT_TERMINALS]?: readonly HistoricalEffectTerminal[]
     }
   )[HISTORICAL_EFFECT_TERMINALS]
-  if (!proofs?.length) return false
+  if (!Array.isArray(proofs) || proofs.length === 0) return false
   const receiptHash = try hashStableJson(receipt)
   for (const proof of proofs) {
     if (
-      proof.requestSourceEventId === requestSourceEventId
-      && HISTORICAL_TERMINAL_STATES.has(proof.state)
-      && (proof.originalReceiptHash === receiptHash
-        || (try hashStableJson(proof.terminalReceipt)) === receiptHash)
+      !isPlainObject(proof)
+      || proof.requestSourceEventId !== requestSourceEventId
+      || typeof proof.state !== "string"
+      || !HISTORICAL_TERMINAL_STATES.has(proof.state)
+      || typeof proof.originalReceiptHash !== "string"
+      || !SHA256_HEX_PATTERN.test(proof.originalReceiptHash)
+    ) {
+      continue
+    }
+    const terminalExit = try Effect.exit(normalizeEffectReceipt(proof.terminalReceipt))
+    if (Exit.isFailure(terminalExit)) continue
+    const normalizedTerminal = terminalExit.value
+    if (proof.originalReceiptHash === receiptHash) return true
+    if (
+      (normalizedTerminal.outcome === "applied"
+        || normalizedTerminal.outcome === "rolled_back"
+        || (normalizedTerminal.outcome === "noop" && normalizedTerminal.idempotency.replayed))
+      && (try hashStableJson(normalizedTerminal)) === receiptHash
     ) {
       return true
     }
@@ -120,9 +138,10 @@ effect function withRequiredCompletionSourceIdentity(
   const snapshot = try completionContextSources(context)
   if (snapshot.sources.length === 0) return schema
   if (
-    identity.enum !== undefined
-    && (!Array.isArray(identity.enum)
-      || !identity.enum.some((id) => id === snapshot.sourceSetId))
+    (identity.enum !== undefined
+      && (!Array.isArray(identity.enum)
+        || !identity.enum.some((id) => id === snapshot.sourceSetId)))
+    || (identity.const !== undefined && identity.const !== snapshot.sourceSetId)
   ) {
     throw new ElizaError(
       "Source identity schema does not authorize this request.",
@@ -192,10 +211,10 @@ const SELECTION_FIELDS = new Set<string>([
 export function parseCompletionContextSelection(
   value: unknown,
 ): CompletionContextSelection | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
+  if (!isPlainObject(value)) {
     return undefined
   }
-  const record = value as Record<string, unknown>
+  const record = value
 
   const mode = record.mode === "relevant_prior_dialogue"
     ? "selected"
@@ -206,10 +225,12 @@ export function parseCompletionContextSelection(
     Object.keys(record).some((key) => !SELECTION_FIELDS.has(key))
     || (mode !== "full" && mode !== "selected")
     || typeof record.sourceSetId !== "string"
+    || !OPTIONAL_SOURCE_SET_ID_PATTERN.test(record.sourceSetId)
     || typeof record.complete !== "boolean"
   ) {
     return undefined
   }
+  const seenAcrossLists = new Set<string>()
   for (const key of SOURCE_LIST_FIELDS) {
     const ids = record[key]
     if (
@@ -218,6 +239,10 @@ export function parseCompletionContextSelection(
       || new Set(ids).size !== ids.length
     ) {
       return undefined
+    }
+    for (const id of ids) {
+      if (seenAcrossLists.has(id)) return undefined
+      seenAcrossLists.add(id)
     }
   }
   return {
@@ -555,16 +580,15 @@ effect function referencePlannerQueryTokens(context: ContextObject): {
       continue
     }
     const plan = event.metadata?.plan
-    if (!plan || typeof plan !== "object" || Array.isArray(plan)) {
+    if (!isPlainObject(plan)) {
       events.push(event)
       continue
     }
     const surface = plan.actionSurface
     if (
-      !surface
-      || typeof surface !== "object"
-      || Array.isArray(surface)
-      || !PLANNER_QUERY_TOKEN_SURFACE_MODES.has(String(surface.mode))
+      !isPlainObject(surface)
+      || typeof surface.mode !== "string"
+      || !PLANNER_QUERY_TOKEN_SURFACE_MODES.has(surface.mode)
       || !Array.isArray(surface.queryTokens)
       || !surface.queryTokens.every((token) => typeof token === "string")
     ) {
