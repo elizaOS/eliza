@@ -1,0 +1,26 @@
+// spec/knowledge/index.md, "Story: Find and manage the documents I am allowed to use"
+import { assert, it } from "@effect/vitest"
+import { knowledgeRoutes, type KnowledgeRouteService } from "../src/routes.vibe"
+
+it("answers a failed document read with a refusal, not a throw", async () => {
+  const failing = {
+    listDocuments: async () => { throw new Error("store unavailable") },
+    readDocument: async () => { throw new Error("store unavailable") },
+    searchDocuments: async () => { throw new Error("index unavailable") },
+    ingestDocument: async () => { throw new Error("unused") },
+    pinDocument: async () => { throw new Error("unused") },
+    shareDocument: async () => { throw new Error("unused") },
+    removeDocument: async () => { throw new Error("unused") },
+  } as unknown as KnowledgeRouteService
+  const routes = knowledgeRoutes(async () => failing)
+  const input = { principalId: "viewer-1", parameters: new Map([["docId", "doc-1"]]), query: new Map(), body: { query: "consensus" } }
+  const list = await routes.find((route) => route.method === "GET" && route.path === "/api/knowledge/documents")!.handler(input)
+  const read = await routes.find((route) => route.method === "GET" && route.path === "/api/knowledge/documents/{docId}")!.handler(input)
+  const search = await routes.find((route) => route.method === "POST" && route.path === "/api/knowledge/search")!.handler(input)
+  assert.strictEqual(list.status, 503)
+  assert.deepStrictEqual(list.body, { code: "KNOWLEDGE_READ_FAILED", error: "Documents could not be read." })
+  assert.strictEqual(read.status, 503)
+  assert.deepStrictEqual(read.body, { code: "KNOWLEDGE_READ_FAILED", error: "Document could not be read." })
+  assert.strictEqual(search.status, 503)
+  assert.deepStrictEqual(search.body, { code: "KNOWLEDGE_SEARCH_FAILED", error: "Documents could not be searched." })
+})
