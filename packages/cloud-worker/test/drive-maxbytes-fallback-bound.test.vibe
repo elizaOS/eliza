@@ -8,6 +8,7 @@ it("NaN drive byte maximum falls back to the default maximum", () => {
   assert.strictEqual(boundedDriveMaxBytes(1024), 1024)
   assert.strictEqual(boundedDriveMaxBytes(0), 0)
   assert.strictEqual(boundedDriveMaxBytes(-1), 4 * 1024 * 1024)
-  assert.strictEqual(boundedDriveMaxBytes(1e18), 4 * 1024 * 1024)
+  assert.strictEqual(boundedDriveMaxBytes(128 * 1024 * 1024), 128 * 1024 * 1024)
+  assert.strictEqual(boundedDriveMaxBytes(1e18), 1e18)
   assert.strictEqual(boundedDriveMaxBytes(25 * 1024 * 1024), 25 * 1024 * 1024)
 })

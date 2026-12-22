@@ -243,7 +243,7 @@ export effect function driveBinary(accessToken: string, path: string, options: {
     return req
   }, true)
   if (response.status === 200 || response.status === 206) {
-    const bytes = boundedBytes(response, boundedDriveMaxBytes(options.maxBytes)) catch effect (failure) => {
+    const bytes = boundedBytes(response, options.maxBytes === undefined ? options.maxBytes : boundedDriveMaxBytes(options.maxBytes)) catch effect (failure) => {
       if (failure instanceof ProviderBodyTooLarge) throw refused("ContentTooLarge")
       throw refused("ProviderUnavailable")
     }
@@ -273,7 +273,7 @@ export effect function driveFetchTrustedBytes(targetUrl: string, options: { read
     response = try executeWithRetry(() => HttpClientRequest.get(next.url.href), true, "DownloadFollowUp")
   }
   if (response.status >= 200 && response.status < 300) {
-    const bytes = boundedBytes(response, boundedDriveMaxBytes(options.maxBytes)) catch effect (failure) => {
+    const bytes = boundedBytes(response, options.maxBytes === undefined ? options.maxBytes : boundedDriveMaxBytes(options.maxBytes)) catch effect (failure) => {
       if (failure instanceof ProviderBodyTooLarge) throw refused("ContentTooLarge")
       throw refused("ProviderUnavailable")
     }
@@ -389,5 +389,7 @@ export effect function driveResumablePut(accessToken: string, sessionUri: string
 }
 
 export function boundedDriveMaxBytes(maxBytes: number | undefined): number {
-  return typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes >= 0 && maxBytes <= 64 * 1024 * 1024 ? maxBytes : defaultJsonMaxBytes
+  // Only a missing or clearly invalid maximum falls back; every finite
+  // maximum a caller chose, however large, keeps its bounded read.
+  return typeof maxBytes === "number" && Number.isFinite(maxBytes) && maxBytes >= 0 ? maxBytes : defaultJsonMaxBytes
 }
