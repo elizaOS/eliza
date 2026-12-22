@@ -256,7 +256,7 @@ function sanitizeSpeechPunctuation(input: string): string {
   )
 
   text = text.replace(
-    /[^\p{L}\p{N}\p{Sc}\s.,!?'"%/:+，。！？；：\u2116-]/gu,
+    /[^\p{L}\p{N}\p{Sc}\s.,!?'"%/:+，。！？；：\u2116\u200c\u200d-]/gu,
     " ",
   )
   text = text.replace(/([,.!?，。！？])\1+/g, "$1")
