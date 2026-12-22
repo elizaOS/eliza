@@ -299,13 +299,22 @@ function ownerOf(runtime: IAgentRuntime): string {
   return typeof configured === "string" && configured.trim() !== "" ? configured.trim() : runtime.agentId
 }
 
+function isTodoStoreUnavailable(cause: unknown): boolean {
+  return typeof cause === "object" && cause !== null && "_tag" in cause && cause._tag === "TodoStoreUnavailable"
+}
+
 async function withOwnerTodos<R>(
   runtime: IAgentRuntime,
   run: (service: TodosService, ownerId: string) => Promise<R>,
 ): Promise<R | { readonly refused: string }> {
   const service = getService(runtime)
   if (!service) return { refused: "Todos service is unavailable." }
-  return run(service, ownerOf(runtime))
+  try {
+    return await run(service, ownerOf(runtime))
+  } catch (cause) {
+    if (isTodoStoreUnavailable(cause)) return { refused: "Todos service is unavailable." }
+    throw cause
+  }
 }
 
 async function runTodoTargetMutation(
@@ -464,9 +473,17 @@ export const currentTodosProvider = defineProvider(currentTodosProviderInstance,
     const service = getService(runtime)
     if (!service) return { text: "", data: { todos: [] } }
     const ownerId = ownerOf(runtime)
-    const rows = await service.list(ownerId, { tag: "EveryTodo" })
-    const todos = rows.map((r) => r.value)
-    return { text: renderTodos(todos, false), data: { count: todos.length } }
+    try {
+      const rows = await service.list(ownerId, { tag: "EveryTodo" })
+      const todos = rows.map((r) => r.value)
+      return { text: renderTodos(todos, false), data: { count: todos.length } }
+    } catch (cause) {
+      if (!isTodoStoreUnavailable(cause)) throw cause
+      return {
+        text: "Your to-do list is unavailable because stored to-dos could not be read.",
+        data: { count: 0, unavailable: true },
+      }
+    }
   },
 })
 
