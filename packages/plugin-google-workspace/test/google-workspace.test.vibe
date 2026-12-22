@@ -30,6 +30,7 @@ module node {
     sentMessages: Array<{ readonly raw: string }>
     createdEvents: Array<{ readonly summary: string }>
     uploadedFiles: string[]
+    refreshScope?: string
   }
 
   export interface LoopbackGoogleServer {
@@ -71,13 +72,15 @@ module node {
             access_token: `ya29.access_${state.tokenCounter}`,
             refresh_token: grantType === "authorization_code" ? "1//refresh_token_1" : "1//refresh_token_2",
             expires_in: 3600,
-            scope: [
-              "https://www.googleapis.com/auth/gmail.modify",
-              "https://www.googleapis.com/auth/calendar.events",
-              "https://www.googleapis.com/auth/drive.file",
-              "https://www.googleapis.com/auth/meetings.space.readonly",
-              "https://www.googleapis.com/auth/contacts.readonly",
-            ].join(" "),
+            scope: grantType === "refresh_token" && state.refreshScope !== undefined
+              ? state.refreshScope
+              : [
+                  "https://www.googleapis.com/auth/gmail.modify",
+                  "https://www.googleapis.com/auth/calendar.events",
+                  "https://www.googleapis.com/auth/drive.file",
+                  "https://www.googleapis.com/auth/meetings.space.readonly",
+                  "https://www.googleapis.com/auth/contacts.readonly",
+                ].join(" "),
             token_type: "Bearer",
           })
           return
@@ -307,6 +310,24 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(server.state.revokedTokens.length, 1)
         assert.strictEqual(svc.listConnectedAccounts(OWNER_ID).length, 0)
       })
+  }))
+
+  it.live('refuses a refresh that returns reduced scopes instead of recording the wider grant (spec/googleWorkspace/index.md, "An OAuth connection advances monotonically through connect, callback, refresh and revocation")', () => withLoopbackWorkspace(({ server, svc }) => effect {
+      const started = try tryPromise(() => svc.beginConnect(OWNER_ID, "work", { redirectUri: "http://127.0.0.1/cb", scopes: ["GmailRead", "GmailWrite"] }))
+      try tryPromise(() => svc.completeConnect(OWNER_ID, "work", { state: started.state, code: "c", redirectUri: "http://127.0.0.1/cb" }))
+      server.state.refreshScope = "https://www.googleapis.com/auth/gmail.readonly"
+      const refused = (tryPromise({
+        try: () => svc.refreshToken(OWNER_ID, "work"),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(refused, "refused")
+        assert.strictEqual(svc.currentConnection(OWNER_ID, "work").credentialEpoch, 2)
+        assert.include(svc.currentConnection(OWNER_ID, "work").scopes, "GmailWrite")
+      })
+      server.state.refreshScope = undefined
+      const refreshed = try tryPromise(() => svc.refreshToken(OWNER_ID, "work"))
+      try Effect.try(() => assert.strictEqual(refreshed.credentialEpoch, 3))
   }))
 
   it.live('enforces confirmed contact recipient selection and refuses conflicting or missing addresses (spec/googleWorkspace/index.md, "Story: Send Gmail to the confirmed recipient"; spec/googleWorkspace/index.md, "A contact match supplies only its stored confirmed address")', () => withLoopbackWorkspace(({ server, svc }) => effect {
