@@ -12,10 +12,13 @@ describe("mapsService search zero-width query", () => {
     }
     const found = try mapsService(link as never).search("caf\u200be")
       const found2 = try mapsService(link as never).search("caf\u200ce")
+    const found3 = try mapsService(link as never).search("cafe\ufe0f")
     try Effect.try(() => {
       assert.deepStrictEqual(found.places, [])
       assert.deepStrictEqual(found2.places, [])
-      assert.deepStrictEqual(bodies, [{ query: "cafe" }, { query: "cafe" }])
+      assert.deepStrictEqual(found3.places, [])
+      // ZWNJ and variation selectors are meaningful in place names: sent unchanged.
+      assert.deepStrictEqual(bodies, [{ query: "cafe" }, { query: "caf\u200ce" }, { query: "cafe\ufe0f" }])
     })
   })
 })
