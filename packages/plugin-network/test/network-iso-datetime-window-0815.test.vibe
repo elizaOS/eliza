@@ -1,0 +1,22 @@
+import { assert, it } from "@effect/vitest"
+import { isoEpochDay, statedNetworkWindow } from "../src/dates.vibe"
+
+const on = (iso: string) => isoEpochDay(iso)
+
+it.effect("a stated ISO date-time window is read on the date it names", effect () => {
+  const today = on("2026-10-14")
+
+  const untilDateTime = statedNetworkWindow("I'm in Lisbon until 2026-10-20T12:00:00Z", today)
+  assert.strictEqual(untilDateTime.ends, on("2026-10-20"))
+  assert.strictEqual(untilDateTime.begins, -1)
+
+  const ranged = statedNetworkWindow("I'm away from 2026-10-14T09:30+02:00 until 2026-10-20", today)
+  assert.strictEqual(ranged.begins, on("2026-10-14"))
+  assert.strictEqual(ranged.ends, on("2026-10-20"))
+
+  const impossibleTime = statedNetworkWindow("I'm in Lisbon until 2026-10-20T99:99:00Z", today)
+  assert.strictEqual(impossibleTime.ends, -1)
+
+  const bareDate = statedNetworkWindow("I'm in Lisbon until 2026-10-20", today)
+  assert.strictEqual(bareDate.ends, on("2026-10-20"))
+})
