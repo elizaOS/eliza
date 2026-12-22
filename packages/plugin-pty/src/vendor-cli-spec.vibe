@@ -67,25 +67,37 @@ module node {
   }
 
   function resolveVendorCliBin(
-    opts: { env?: Record<string, string | undefined>; exists?: (p: string) => boolean } | undefined,
+    opts: { env?: Record<string, string | undefined>; exists?: (p: string) => boolean; platform?: string } | undefined,
     binName: string,
     overrideKey: string,
     installHint: string,
   ): string {
     const env = opts?.env ?? process.env
     const exists = opts?.exists ?? existsSync
+    const windows = (opts?.platform ?? process.platform) === "win32"
+    const pathApi = windows ? path.win32 : path
     const override = env[overrideKey]?.trim()
     if (override) {
       if (!exists(override)) {
         throw new Error(`${overrideKey} is set to "${override}" but no file exists there.`)
       }
-      return path.resolve(override)
+      return pathApi.resolve(override)
     }
+    const pathExt = windows
+      ? (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD")
+          .split(";")
+          .map((extension) => extension.trim())
+          .filter((extension) => extension !== "")
+          .map((extension) => (extension.startsWith(".") ? extension : `.${extension}`))
+      : [""]
+    const extensions = pathExt.length > 0 ? pathExt : [".COM", ".EXE", ".BAT", ".CMD"]
     const pathValue = env.PATH ?? env.Path ?? ""
-    for (const dir of pathValue.split(path.delimiter)) {
+    for (const dir of pathValue.split(pathApi.delimiter)) {
       if (!dir) continue
-      const candidate = path.join(dir, binName)
-      if (exists(candidate)) return candidate
+      for (const extension of extensions) {
+        const candidate = pathApi.join(dir, `${binName}${extension}`)
+        if (exists(candidate)) return candidate
+      }
     }
     throw new Error(
       `Could not locate the ${binName} CLI on PATH. Install it (${installHint}) or set ${overrideKey} to its absolute path.`,
@@ -96,6 +108,7 @@ module node {
   export function resolveClaudeCliBin(opts?: {
     env?: Record<string, string | undefined>
     exists?: (p: string) => boolean
+    platform?: string
   }): string {
     return resolveVendorCliBin(opts, "claude", "PTY_CLAUDE_BIN", "npm install -g @anthropic-ai/claude-code")
   }
@@ -104,6 +117,7 @@ module node {
   export function resolveCodexCliBin(opts?: {
     env?: Record<string, string | undefined>
     exists?: (p: string) => boolean
+    platform?: string
   }): string {
     return resolveVendorCliBin(opts, "codex", "PTY_CODEX_BIN", "npm install -g @openai/codex")
   }

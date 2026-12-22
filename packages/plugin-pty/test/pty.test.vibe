@@ -15,6 +15,8 @@ import {
   ptyRoutes,
   ptySessionAction,
   resetDevCloudEnvAuthorityForTests,
+  resolveClaudeCliBin,
+  resolveCodexCliBin,
   resolveIdleTimeoutMs,
   type PtyRouteContext,
   type PtyRouteInput,
@@ -347,6 +349,34 @@ function makeCtx(
     isTrustedLocal: opts?.isTrustedLocal ?? false,
   }
 }
+
+describe("Vendor CLI binary resolution", () => {
+  it('resolves the Windows executable a vendor CLI install puts on PATH, not its extensionless shim (spec/pty/policy.md, "Story: Gate interactive and vendor PTY access")', () => {
+    const npmBin = "C:\\Users\\a\\AppData\\Roaming\\npm"
+    const installed = new Set([`${npmBin}\\claude`, `${npmBin}\\claude.cmd`, `${npmBin}\\codex.cmd`].map((entry) => entry.toLowerCase()))
+    const env = { PATH: `C:\\Windows\\System32;${npmBin}`, PATHEXT: ".COM;.EXE;.BAT;.CMD" }
+    const exists = (candidate: string) => installed.has(candidate.toLowerCase())
+    expect(resolveClaudeCliBin({ env, exists, platform: "win32" })).toBe(`${npmBin}\\claude.CMD`)
+    expect(resolveCodexCliBin({ env, exists, platform: "win32" })).toBe(`${npmBin}\\codex.CMD`)
+
+    const nativeBin = "C:\\Users\\a\\.local\\bin"
+    expect(
+      resolveClaudeCliBin({
+        env: { PATH: nativeBin, PATHEXT: ".COM;.EXE;.BAT;.CMD" },
+        exists: (candidate) => candidate.toLowerCase() === `${nativeBin}\\claude.exe`.toLowerCase(),
+        platform: "win32",
+      }),
+    ).toBe(`${nativeBin}\\claude.EXE`)
+
+    expect(
+      resolveClaudeCliBin({
+        env: { PATH: "/usr/local/bin" },
+        exists: (candidate) => candidate === "/usr/local/bin/claude",
+        platform: "linux",
+      }),
+    ).toBe("/usr/local/bin/claude")
+  })
+})
 
 describe("PtySessionStore and PtyConsoleBridge", () => {
   const savedEnv = new Map<string, string | undefined>()
