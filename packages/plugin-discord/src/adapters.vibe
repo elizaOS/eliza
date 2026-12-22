@@ -413,7 +413,11 @@ export const discordDataRoutes: readonly DiscordHttpRoute[] = [
   }),
   localRoute("POST", "/api/discord/subscriptions", async (req, res, local) => {
     const body = asRecord(req.body)
-    const rawIds = Array.isArray(body?.channelIds) ? body.channelIds : []
+    if (!body || !Array.isArray(body.channelIds)) {
+      sendJson(res, 400, { error: "channelIds must be an array of Discord snowflakes." })
+      return
+    }
+    const rawIds = body.channelIds
     if (rawIds.some((id) => !isValidSnowflake(id))) {
       sendJson(res, 400, { error: "All channelIds must be valid Discord snowflakes." })
       return
