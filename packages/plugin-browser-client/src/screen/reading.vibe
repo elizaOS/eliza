@@ -37,7 +37,10 @@ export type ReadingNeeds = Surface | Reader.Machine | PageReading | BrowserReadi
 const proposed = "Summarize this excerpt."
 
 // spec/core/unicode.md, "Prefix and suffix boundaries cannot introduce a split surrogate pair"
-export const boundedTruncateLimit = (limit: number): number => Number.isNaN(limit) || limit === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : Math.max(0, limit)
+// Only a non-finite limit is bounded: NaN and +Infinity keep the whole
+// text, -Infinity empties it (slice semantics), and every finite limit
+// -- negative ones included -- keeps the existing slice behaviour.
+export const boundedTruncateLimit = (limit: number): number => Number.isNaN(limit) || limit === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : limit
 
 export const truncateCodePoints = (value: string, limit: number): string => Array.from(value).slice(0, boundedTruncateLimit(limit)).join("")
 
