@@ -1,0 +1,64 @@
+// spec/agent/surfaceChannel.md, "Story: Retire delivered page commands without repeating a possible effect"
+import { assert, it } from "@effect/vitest"
+import { createSurfaceClient, type SurfaceRequest } from "../src/client/surface-client.vibe"
+
+it("A surface handler refusal is answered even when its error fields cannot be read (spec/agent/surfaceChannel.md, \"Story: Retire delivered page commands without repeating a possible effect\")", async () => {
+  const replies: unknown[] = []
+  let pulls = 0
+  const request: SurfaceRequest = async (path, body) => {
+    if (path === "/api/surface/connect") return { connectionId: "conn-1500c" }
+    if (path === "/api/surface/reply") {
+      replies.push(body)
+      return { accepted: true }
+    }
+    if (path === "/api/surface/close") return { closed: true }
+    pulls += 1
+    if (pulls === 1) {
+      return {
+        command: { id: "cmd-hostile", sequence: 1, effect: false, expiresAt: Date.now() + 5000, input: { hostile: true } },
+        cancellations: [],
+      }
+    }
+    if (pulls === 2) {
+      return {
+        command: { id: "cmd-blank", sequence: 2, effect: true, expiresAt: Date.now() + 5000, input: {} },
+        cancellations: [],
+      }
+    }
+    return new Promise(() => {})
+  }
+  const client = await createSurfaceClient({
+    request,
+    clientId: "client-1500c",
+    epoch: 1,
+    handleCommand: async (input) => {
+      if (typeof input === "object" && input !== null && "hostile" in input) {
+        const hostile: Record<string, unknown> = {}
+        Object.defineProperty(hostile, "code", {
+          enumerable: true,
+          get() {
+            throw new Error("getter boom")
+          },
+        })
+        throw hostile
+      }
+      throw { code: "E_BLANK", message: "   " }
+    },
+  })
+  for (let attempt = 0; attempt < 200 && replies.length < 2; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  await client.close()
+  assert.deepStrictEqual(replies, [
+    {
+      connectionId: "conn-1500c",
+      id: "cmd-hostile",
+      error: { code: "STALE_REF", message: "Surface command failed" },
+    },
+    {
+      connectionId: "conn-1500c",
+      id: "cmd-blank",
+      error: { code: "E_BLANK", message: "Surface command failed" },
+    },
+  ])
+})
