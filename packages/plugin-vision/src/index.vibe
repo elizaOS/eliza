@@ -521,7 +521,7 @@ export class VisionService extends Service {
             const described = (tryPromise({
               try: (signal) => runtime.useModel(ModelType.IMAGE_DESCRIPTION, {
                 imageUrl: captured.dataUrl,
-                prompt: prompt || "Describe the current scene.",
+                prompt: prompt.trim() || "Describe the current scene.",
                 signal,
                 stream: false,
               }),
@@ -530,7 +530,11 @@ export class VisionService extends Service {
               try failCurrent
               throw err
             }
-            return described.description
+            if (described.description.trim() === "") {
+              try failCurrent
+              throw new VisionRefused({ reason: "The image description provider returned no description for this capture." })
+            }
+            return described.description.trim()
           },
           sync(() => {
             addOutstanding(-1)
