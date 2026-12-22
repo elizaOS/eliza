@@ -9,5 +9,10 @@ it("Provenance reads past its spelling", () => {
   if (derived.valid) { assert.strictEqual(derived.provenance.source, "discord"); assert.strictEqual(derived.provenance.accountId, "acct"); assert.strictEqual(derived.provenance.scope, "room") }
   assert.strictEqual(canonicalDedupeKey({ source: "discord\u2066", accountId: "acct\u2069", roomId: "room\u206a", platformMessageId: "msg\ufe0f" } as never), "discord:acct:room:msg")
   const stamp = new Date(0)
-  assert.deepStrictEqual(provenanceValue({ provider: "x", ["provider\u2066"]: "discord", content: { text: " hi\nthere\u200d " }, at: stamp }), { provider: "x", content: { text: " hi\nthere\u200d " }, at: stamp })
+  assert.deepStrictEqual(provenanceValue({ provider: "x", content: { text: " hi\nthere\u200d " }, at: stamp }), { provider: "x", content: { text: " hi\nthere\u200d " }, at: stamp })
+  assert.throws(() => provenanceValue({ provider: "discord", ["provider\u2066"]: "telegram" }), /collide after canonicalisation/)
+  const conflicted = { entityId: "sender", roomId: "room", createdAt: 1, content: { text: "hi" }, metadata: { provider: "discord", ["provider\u2066"]: "telegram", accountId: "acct", platformMessageId: "msg", scope: "room", chatType: "group" } }
+  assert.strictEqual(deriveCanonicalProvenance(conflicted as never, "agent" as never).valid, false)
+  const reversed = { ...conflicted, metadata: { ["provider\u2066"]: "telegram", provider: "discord", accountId: "acct", platformMessageId: "msg", scope: "room", chatType: "group" } }
+  assert.strictEqual(deriveCanonicalProvenance(reversed as never, "agent" as never).valid, false)
 })

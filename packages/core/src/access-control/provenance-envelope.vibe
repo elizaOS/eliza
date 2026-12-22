@@ -52,7 +52,13 @@ export function provenanceValue(value: unknown, seen: WeakMap<object, unknown> =
     seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       const name = provenanceText(key)
-      if (Object.hasOwn(plain, name)) continue
+      if (Object.hasOwn(plain, name)) {
+        // On this trust boundary an obfuscated duplicate key with a
+        // different value is conflicting provenance, never first-wins.
+        if (JSON.stringify(plain[name]) !== JSON.stringify(provenanceValue(item, seen, name)))
+          throw new Error(`conflicting provenance fields collide after canonicalisation: ${name}`)
+        continue
+      }
       Object.defineProperty(plain, name, { value: provenanceValue(item, seen, name), enumerable: true, writable: true, configurable: true })
     }
     return plain
@@ -136,7 +142,15 @@ export function deriveCanonicalProvenance(
   memory: Memory,
   agentId: UUID,
 ): CanonicalProvenanceResult {
-  memory = provenanceValue(memory) as Memory
+  try {
+    memory = provenanceValue(memory) as Memory
+  } catch (e) {
+    return {
+      valid: false,
+      code: "invalid_provenance",
+      reason: e instanceof Error ? e.message : "stored memory records conflicting provenance fields",
+    }
+  }
   agentId = provenanceText(agentId) as UUID
   const metadata = asObjectRecordOrUndefined(memory.metadata)
   const content = asObjectRecordOrUndefined(memory.content)
