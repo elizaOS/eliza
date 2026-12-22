@@ -423,4 +423,36 @@ describe('Eliza Cloud plugin journeys (spec/elizaCloud/index.md, "Story: Read ac
       })
     }),
   )
+
+  it.live('sends no embedding, speech, or transcription request for an already-cancelled caller (spec/elizaCloud/index.md, "Story: See which configured Cloud models can answer my request")', () => {
+    withLoopbackCloud((origin) => ({
+      ELIZAOS_CLOUD_BASE_URL: origin,
+      ELIZAOS_CLOUD_API_KEY: "test-cloud-key",
+    }), (server, runtime) => effect {
+      const signal = AbortSignal.abort()
+      const embedding = (tryPromise({
+        try: () => handleCloudTextEmbedding(runtime, { text: "embed me", signal }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      const speech = (tryPromise({
+        try: () => handleCloudTextToSpeech(runtime, { text: "good morning", signal }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      const transcript = (tryPromise({
+        try: () => handleCloudTranscription(runtime, {
+          audioUrl: "",
+          audio: new TextEncoder().encode("spoken-words"),
+          mimeType: "audio/wav",
+          signal,
+        }),
+        catch: () => "refused",
+      })) catch (tag) => tag
+      try Effect.try(() => {
+        assert.strictEqual(embedding, "refused")
+        assert.strictEqual(speech, "refused")
+        assert.strictEqual(transcript, "refused")
+        assert.deepStrictEqual(server.state.seenPaths, [])
+      })
+    })
+  })
 })
