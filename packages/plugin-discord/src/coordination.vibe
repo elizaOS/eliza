@@ -14,6 +14,10 @@ import { parseBoolSetting, parseIntSetting, parseStringListSetting } from "./typ
 export const MAX_LEASE_GENERATIONS = SPEC_MAX_LEASE_GENERATIONS
 export const DEFAULT_SPEAKER_LEASE_MS = 180_000
 export const DEFAULT_BOT_REPLY_BUDGET = 1
+
+export function boundedReceiptLimit(limit: number | undefined): number {
+  return limit !== undefined && Number.isFinite(limit) ? limit : 20
+}
 export const DISCORD_COORDINATION_AUDIT_SCOPE = "discord:coordination.audit"
 
 export interface GroupCoordinationConfig {
@@ -197,7 +201,7 @@ export class DiscordGroupCoordinator {
     return Array.from(this.leases.values())
   }
 
-  recentReceipts(limit = 20): readonly CoordinationReceipt[] {
-    return this.receipts.slice(-Math.max(1, limit))
+  recentReceipts(limit?: number): readonly CoordinationReceipt[] {
+    return this.receipts.slice(-Math.max(1, boundedReceiptLimit(limit)))
   }
 }
