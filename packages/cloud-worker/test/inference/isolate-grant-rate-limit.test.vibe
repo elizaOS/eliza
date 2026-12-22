@@ -1,0 +1,337 @@
+// spec/cloud/identity/requestAuth.md, "A read-only deployment returns inference before accounting and revalidates verified accounts after idle time"
+// spec/cloud/shared/rateLimit.md, "Story: Refuse excess requests with a usable retry time"
+import { assert, describe, it } from "@effect/vitest"
+import { planRpm } from "../../src/billing/plans.vibe"
+import { readOnlyInferenceGrant, type InferenceDecision, type InferenceGrant } from "../../src/services/inference-admission.vibe"
+import type { InferenceCache } from "../../src/services/inference-cache.vibe"
+
+interface FakeCacheOptions {
+  readonly scopeId?: string
+}
+
+function makeFakeInferenceCache(opts: FakeCacheOptions = {}) {
+  const grants = new Map<string, string>()
+  const counters = new Map<string, number>()
+  let readEvalCalls = 0
+  let countEvalCalls = 0
+
+  const prefix = "test:inf:"
+  const grantsPrefix = `${prefix}grants:`
+
+  const cache: InferenceCache = {
+    prefix,
+    grantsPrefix,
+    ...(opts.scopeId !== undefined ? { scopeId: opts.scopeId } : {}),
+    async command(args) {
+      const op = String(args[0])
+      if (op === "GET") {
+        return grants.get(String(args[1])) ?? null
+      }
+      if (op === "EVAL_RO" || op === "EVAL") {
+        const script = String(args[1])
+        const numKeys = Number(args[2])
+        const keys = args.slice(3, 3 + numKeys).map(String)
+        const argv = args.slice(3 + numKeys)
+        if (script.includes("local request = cjson.decode(ARGV[1])")) {
+          readEvalCalls += 1
+          const request = JSON.parse(String(argv[0])) as {
+            readonly computeRoute?: boolean
+            readonly ingressLimit: number
+            readonly deviceLimit: number
+            readonly limits?: Record<string, number>
+            readonly planPrefix: string
+            readonly countCredential?: boolean
+            readonly now: number
+            readonly maxAgeMs: number
+            readonly digest: string
+            readonly kind?: string
+          }
+          let headroom = -1
+          const noteHeadroom = (rem: number) => {
+            if (headroom < 0 || rem < headroom) headroom = rem
+          }
+          const atLimit = (key: string, cap: number) => {
+            if (cap <= 0) return false
+            const held = counters.get(key) ?? 0
+            if (held >= cap) return true
+            noteHeadroom(cap - held)
+            return false
+          }
+          const countedOver = (key: string, cap: number) => {
+            if (cap <= 0) return false
+            const count = (counters.get(key) ?? 0) + 1
+            counters.set(key, count)
+            if (count > cap) return true
+            noteHeadroom(cap - count)
+            return false
+          }
+          if (atLimit(keys[1], request.ingressLimit)) return [false, 1, false, 0]
+          if (request.countCredential) {
+            if (countedOver(keys[2], request.deviceLimit)) return [false, 2, false, 0]
+          } else if (atLimit(keys[2], request.deviceLimit)) {
+            return [false, 2, false, 0]
+          }
+          const raw = grants.get(keys[0]) ?? null
+          if (raw === null || !request.limits) return [raw, 0, false, headroom]
+          const entry = JSON.parse(raw) as { checkedAt: number; digest: string; decision: { kind: string; grant?: InferenceGrant } }
+          const grant = entry.decision.kind === "allowed" ? entry.decision.grant : undefined
+          if (
+            entry.digest === request.digest
+            && entry.checkedAt <= request.now
+            && request.now - entry.checkedAt < request.maxAgeMs
+            && grant !== undefined
+            && grant.caller.kind === request.kind
+            && grant.expiresAt > request.now
+          ) {
+            const cap = request.limits[grant.planKey]
+            if ((!request.computeRoute || grant.complimentaryCompute !== true) && cap && atLimit(request.planPrefix + grant.caller.organizationId, cap)) {
+              return [raw, 3, false, 0]
+            }
+          }
+          return [raw, 0, false, headroom]
+        }
+        if (script.includes('redis.call("INCR", KEYS[i])')) {
+          countEvalCalls += 1
+          for (const k of keys) {
+            counters.set(k, (counters.get(k) ?? 0) + 1)
+          }
+          return 1
+        }
+      }
+      throw new Error(`unexpected fake cache command: ${String(args[0])}`)
+    },
+  }
+
+  function seedSessionGrant(digest: string, userId: string, organizationId: string, now: number, planKey: InferenceGrant["planKey"] = "Free") {
+    const key = `${grantsPrefix}:observed:credential:session:${digest}`
+    const grant: InferenceGrant = {
+      caller: {
+        kind: "session",
+        userId,
+        organizationId,
+        sessionKey: `sess-${userId}`,
+        accessExpiresAt: now + 600_000,
+        authAt: now - 5_000,
+        stepUpAt: 0,
+        mfaAt: 0,
+      },
+      prices: [],
+      planKey,
+      inference: "CreditsOnly",
+      speech: "CreditsOnly",
+      expiresAt: now + 600_000,
+      deviceClientId: null,
+      clefFunding: { tag: "BaseDecisionFunding" },
+      speechUsageDay: 0,
+    }
+    grants.set(key, JSON.stringify({
+      checkedAt: now - 100,
+      digest,
+      decision: { kind: "allowed", grant },
+    }))
+  }
+
+  return {
+    cache,
+    counters,
+    seedSessionGrant,
+    get readEvalCalls() { return readEvalCalls },
+    get countEvalCalls() { return countEvalCalls },
+  }
+}
+
+const neverRefresh = async (): Promise<InferenceDecision> => {
+  throw new Error("refresh should not be called")
+}
+
+describe("readOnlyInferenceGrant isolate cache shared rate-limit budget", () => {
+  it("enforces shared ingress limit across distinct rateClass variants of the same credential", async () => {
+    const now = Date.now()
+    const fake = makeFakeInferenceCache()
+    const digest = "session-digest-ingress-variants"
+    fake.seedSessionGrant(digest, "user-1", "org-1", now, "ProMonthly")
+
+    const tasks: Array<() => Promise<void>> = []
+    const drain = async () => {
+      const pending = tasks.splice(0)
+      await Promise.all(pending.map((fn) => fn()))
+    }
+
+    const call = async (rateClass: "StandardRequests" | "CompletionsRequests") => {
+      const res = await readOnlyInferenceGrant({
+        cache: fake.cache,
+        credential: { kind: "session", digest },
+        now,
+        rate: { rateClass, ingress: { subject: "203.0.113.10", limit: 5 } },
+        waitUntil: (start) => { tasks.push(start) },
+        refresh: neverRefresh,
+      })
+      await drain()
+      return res
+    }
+
+    let allowed = 0
+    // Prime two distinct isolate variants sharing the same ingress counter (limit = 5), then alternate
+    for (let i = 0; i < 10; i++) {
+      const res = await call(i % 2 === 0 ? "StandardRequests" : "CompletionsRequests")
+      if (res.kind === "allowed") allowed += 1
+    }
+
+    assert.strictEqual(allowed, 5)
+  })
+
+  it("enforces shared organization plan limit across rotating ingress subjects (up to 8 isolate variants)", async () => {
+    const now = Date.now()
+    const fake = makeFakeInferenceCache()
+    const digest = "session-digest-plan-variants"
+    fake.seedSessionGrant(digest, "user-2", "org-plan-cap", now, "Free")
+    const freeCap = planRpm("Free", "StandardRequests")
+
+    const tasks: Array<() => Promise<void>> = []
+    const drain = async () => {
+      const pending = tasks.splice(0)
+      await Promise.all(pending.map((fn) => fn()))
+    }
+
+    const ips = Array.from({ length: 6 }, (_, i) => `198.51.100.${i + 1}`)
+    let allowed = 0
+    // Prime all 6 IP variants first, then round-robin well past freeCap
+    for (let i = 0; i < freeCap + 20; i++) {
+      const ip = ips[i % ips.length]
+      const res = await readOnlyInferenceGrant({
+        cache: fake.cache,
+        credential: { kind: "session", digest },
+        now,
+        rate: { rateClass: "StandardRequests", ingress: { subject: ip, limit: 1000 } },
+        waitUntil: (start) => { tasks.push(start) },
+        refresh: neverRefresh,
+      })
+      await drain()
+      if (res.kind === "allowed") allowed += 1
+    }
+
+    assert.strictEqual(allowed, freeCap)
+  })
+
+  it("enforces shared ingress limit across distinct credentials and cache instances sharing scopeId", async () => {
+    const now = Date.now()
+    const scopeId = `shared-scope-${now}`
+    const fake = makeFakeInferenceCache({ scopeId })
+    const cacheA = fake.cache
+    const cacheB: InferenceCache = {
+      prefix: fake.cache.prefix,
+      grantsPrefix: fake.cache.grantsPrefix,
+      scopeId,
+      command: (args) => fake.cache.command(args),
+    }
+    fake.seedSessionGrant("cred-a", "user-a", "org-a", now, "ProMonthly")
+    fake.seedSessionGrant("cred-b", "user-b", "org-b", now, "ProMonthly")
+
+    const tasks: Array<() => Promise<void>> = []
+    const drain = async () => {
+      const pending = tasks.splice(0)
+      await Promise.all(pending.map((fn) => fn()))
+    }
+
+    let allowed = 0
+    for (let i = 0; i < 8; i++) {
+      const digest = i % 2 === 0 ? "cred-a" : "cred-b"
+      const res = await readOnlyInferenceGrant({
+        cache: i % 2 === 0 ? cacheA : cacheB,
+        credential: { kind: "session", digest },
+        now,
+        rate: { rateClass: "StandardRequests", ingress: { subject: "192.0.2.55", limit: 4 } },
+        waitUntil: (start) => { tasks.push(start) },
+        refresh: neverRefresh,
+      })
+      await drain()
+      if (res.kind === "allowed") allowed += 1
+    }
+
+    assert.strictEqual(allowed, 4)
+  })
+
+  it("accounts for in-flight waitUntil counter increments before refilling isolate budget", async () => {
+    const now = Date.now()
+    const fake = makeFakeInferenceCache()
+    const digest = "cred-inflight"
+    fake.seedSessionGrant(digest, "user-inflight", "org-inflight", now, "ProMonthly")
+
+    const deferred: Array<() => Promise<void>> = []
+    const callNoDrain = (rateClass: "StandardRequests" | "CompletionsRequests") =>
+      readOnlyInferenceGrant({
+        cache: fake.cache,
+        credential: { kind: "session", digest },
+        now,
+        rate: { rateClass, ingress: { subject: "192.0.2.99", limit: 3 } },
+        waitUntil: (start) => { deferred.push(start) },
+        refresh: neverRefresh,
+      })
+
+    // First 3 requests fill the cap=3 budget while waitUntil tasks have not yet executed in Redis
+    assert.strictEqual((await callNoDrain("StandardRequests")).kind, "allowed")
+    assert.strictEqual((await callNoDrain("CompletionsRequests")).kind, "allowed")
+    assert.strictEqual((await callNoDrain("StandardRequests")).kind, "allowed")
+    const evalsBeforeFourth = fake.readEvalCalls
+
+    // 4th request must NOT be served from the isolate cache (must fall through to Redis EVAL_RO)
+    await callNoDrain("CompletionsRequests")
+    assert.isAbove(fake.readEvalCalls, evalsBeforeFourth)
+
+    // Once deferred waitUntil increments settle, the next request must be rate-limited immediately
+    await Promise.all(deferred.splice(0).map((fn) => fn()))
+    const denied = await callNoDrain("StandardRequests")
+    assert.strictEqual(denied.kind, "denied")
+  })
+
+  it("preserves single-variant isolate fast path within cap and resets cleanly on window rollover", async () => {
+    const now = Date.now()
+    const fake = makeFakeInferenceCache()
+    const digest = "cred-fast-path"
+    fake.seedSessionGrant(digest, "user-fp", "org-fp", now, "ProMonthly")
+
+    const tasks: Array<() => Promise<void>> = []
+    const drain = async () => {
+      const pending = tasks.splice(0)
+      await Promise.all(pending.map((fn) => fn()))
+    }
+
+    for (let i = 0; i < 5; i++) {
+      const res = await readOnlyInferenceGrant({
+        cache: fake.cache,
+        credential: { kind: "session", digest },
+        now,
+        rate: { rateClass: "StandardRequests", ingress: { subject: "198.51.100.77", limit: 5 } },
+        waitUntil: (start) => { tasks.push(start) },
+        refresh: neverRefresh,
+      })
+      await drain()
+      assert.strictEqual(res.kind, "allowed")
+    }
+    // Only 1 Redis EVAL_RO for all 5 allowed requests (4 served from isolate cache)
+    assert.strictEqual(fake.readEvalCalls, 1)
+
+    const blocked = await readOnlyInferenceGrant({
+      cache: fake.cache,
+      credential: { kind: "session", digest },
+      now,
+      rate: { rateClass: "StandardRequests", ingress: { subject: "198.51.100.77", limit: 5 } },
+      waitUntil: (start) => { tasks.push(start) },
+      refresh: neverRefresh,
+    })
+    assert.strictEqual(blocked.kind, "denied")
+
+    // Next minute window resets counter keys cleanly (reusing existing cached grant with checkedAt <= now)
+    const nextWindowNow = now + 60_000
+    const reopened = await readOnlyInferenceGrant({
+      cache: fake.cache,
+      credential: { kind: "session", digest },
+      now: nextWindowNow,
+      rate: { rateClass: "StandardRequests", ingress: { subject: "198.51.100.77", limit: 5 } },
+      waitUntil: (start) => { tasks.push(start) },
+      refresh: neverRefresh,
+    })
+    await drain()
+    assert.strictEqual(reopened.kind, "allowed")
+  })
+})

@@ -433,6 +433,7 @@ const fencedCheckPollMs = 100
 const isolateGrantTtlMs = 3_000
 const isolateGrantMaxEntries = 512
 const isolateGrantMaxLocalHits = 15
+const isolateCounterMaxEntries = 4_096
 
 interface IsolateGrantEntry {
   readonly digest: string
@@ -445,8 +446,59 @@ interface IsolateGrantEntry {
   localHits: number
 }
 
+interface IsolateCounterBudget {
+  remaining: number
+  pending: number
+  lastGrantSeq: number
+}
+
+let isolateCounterSeq = 0
 const scopedIsolateGrants = new Map<string, Map<string, IsolateGrantEntry>>()
 const unScopedIsolateGrants = new WeakMap<InferenceCache, Map<string, Map<string, IsolateGrantEntry>>>()
+const scopedIsolateCounters = new Map<string, IsolateCounterBudget>()
+const unScopedIsolateCounters = new WeakMap<InferenceCache, Map<string, IsolateCounterBudget>>()
+
+function isolateCounterStore(cache: InferenceCache, counterKey: string): { readonly map: Map<string, IsolateCounterBudget>; readonly slot: string } {
+  if (cache.scopeId !== undefined) return { map: scopedIsolateCounters, slot: `${cache.scopeId}:${counterKey}` }
+  let map = unScopedIsolateCounters.get(cache)
+  if (map === undefined) {
+    map = new Map()
+    unScopedIsolateCounters.set(cache, map)
+  }
+  return { map, slot: counterKey }
+}
+
+function getIsolateCounter(cache: InferenceCache, counterKey: string): IsolateCounterBudget | undefined {
+  const { map, slot } = isolateCounterStore(cache, counterKey)
+  const budget = map.get(slot)
+  if (budget !== undefined) {
+    map.delete(slot)
+    map.set(slot, budget)
+  }
+  return budget
+}
+
+function upsertIsolateCounter(cache: InferenceCache, counterKey: string): IsolateCounterBudget {
+  const { map, slot } = isolateCounterStore(cache, counterKey)
+  let budget = map.get(slot)
+  if (budget !== undefined) {
+    map.delete(slot)
+    map.set(slot, budget)
+    return budget
+  }
+  if (map.size >= isolateCounterMaxEntries) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  budget = { remaining: 0, pending: 0, lastGrantSeq: 0 }
+  map.set(slot, budget)
+  return budget
+}
+
+function exhaustIsolateCounter(cache: InferenceCache, counterKey: string): void {
+  const budget = getIsolateCounter(cache, counterKey)
+  if (budget !== undefined) budget.remaining = 0
+}
 
 function isolateGrantStore(cache: InferenceCache, key: string): { readonly map: Map<string, Map<string, IsolateGrantEntry>>; readonly slot: string } {
   if (cache.scopeId !== undefined) return { map: scopedIsolateGrants, slot: `${cache.scopeId}:${key}` }
@@ -556,31 +608,57 @@ async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Pro
       const course = readOnlyCacheCourse(true, hit.checkedAt, hit.grant.expiresAt, checkNow)
       const callerExpiry = hit.grant.caller.kind === "deviceKey" ? hit.grant.caller.expiresAt : hit.grant.caller.accessExpiresAt
       if (course !== "WaitForRefresh" && cachedCredentialLive(callerExpiry, checkNow)) {
-        hit.localHits += 1
         const hitCounters: string[] = []
         if (ingress && ingress.limit > 0) hitCounters.push(ingressKey)
         if (deviceCap > 0) hitCounters.push(deviceKey)
         if (rate !== undefined && (!input.rate?.complimentaryComputeRoute || hit.grant.complimentaryCompute !== true)) {
           hitCounters.push(planPrefix + hit.grant.caller.organizationId)
         }
-        if (hitCounters.length > 0) {
-          input.waitUntil(async () => { await input.cache.command(["EVAL", countObservedRates, hitCounters.length, ...hitCounters, minute]) })
+        const hitBudgets: IsolateCounterBudget[] = []
+        let countersAllowHit = true
+        for (const counterKey of hitCounters) {
+          const budget = getIsolateCounter(input.cache, counterKey)
+          if (budget === undefined || budget.remaining <= 0) {
+            countersAllowHit = false
+            break
+          }
+          hitBudgets.push(budget)
         }
-        if (course !== "UseCurrent") {
-          const observed = hit.observed
-          input.waitUntil(async () => {
-            if (refreshing.has(key)) return
-            const hasCapacity = refreshing.size < maxConcurrentRefreshes
-            if (!hasCapacity && observed === "") return
-            if (hasCapacity) refreshing.add(key)
-            try { await refreshGrant(input, key, digest, observed, hasCapacity) } finally { if (hasCapacity) refreshing.delete(key) }
-          })
+        if (countersAllowHit) {
+          hit.localHits += 1
+          if (hitCounters.length > 0) {
+            const seq = ++isolateCounterSeq
+            for (const budget of hitBudgets) {
+              budget.remaining -= 1
+              budget.pending += 1
+              budget.lastGrantSeq = seq
+            }
+            input.waitUntil(async () => {
+              try {
+                await input.cache.command(["EVAL", countObservedRates, hitCounters.length, ...hitCounters, minute])
+              } finally {
+                for (const budget of hitBudgets) budget.pending = Math.max(0, budget.pending - 1)
+              }
+            })
+          }
+          if (course !== "UseCurrent") {
+            const observed = hit.observed
+            input.waitUntil(async () => {
+              if (refreshing.has(key)) return
+              const hasCapacity = refreshing.size < maxConcurrentRefreshes
+              if (!hasCapacity && observed === "") return
+              if (hasCapacity) refreshing.add(key)
+              try { await refreshGrant(input, key, digest, observed, hasCapacity) } finally { if (hasCapacity) refreshing.delete(key) }
+            })
+          }
+          return { kind: "allowed", grant: { ...hit.grant, checkedAt: hit.checkedAt } }
         }
-        return { kind: "allowed", grant: { ...hit.grant, checkedAt: hit.checkedAt } }
+      } else {
+        deleteIsolateGrant(input.cache, key)
       }
-      deleteIsolateGrant(input.cache, key)
     }
   }
+  const preEvalSeq = isolateCounterSeq
   let raw: unknown
   let limited = 0
   let rawHeadroom: number
@@ -623,8 +701,35 @@ async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Pro
   if (ingress && ingress.limit > 0 && limited !== 1 && !revalidated) counters.push(ingressKey)
   if (deviceCap > 0 && !counter.own && (limited === 0 || limited === 3) && !revalidated) counters.push(deviceKey)
   if (rate !== undefined && usable && (!input.rate?.complimentaryComputeRoute || grant.complimentaryCompute !== true) && limited === 0) counters.push(planPrefix + grant.caller.organizationId)
-  if (counters.length > 0) input.waitUntil(async () => { await input.cache.command(["EVAL", countObservedRates, counters.length, ...counters, minute]) })
+  let sharedRemaining = rawHeadroom < 0 ? isolateGrantMaxLocalHits : Math.max(0, rawHeadroom - 1)
+  if (counters.length > 0) {
+    const missBudgets: IsolateCounterBudget[] = []
+    const seq = ++isolateCounterSeq
+    for (const counterKey of counters) {
+      const budget = upsertIsolateCounter(input.cache, counterKey)
+      if (limited === 0 && usable) {
+        const observedRem = rawHeadroom < 0 ? isolateGrantMaxLocalHits : Math.max(0, rawHeadroom - 1 - budget.pending)
+        budget.remaining = budget.lastGrantSeq > preEvalSeq ? Math.min(budget.remaining, observedRem) : observedRem
+        if (budget.remaining < sharedRemaining) sharedRemaining = budget.remaining
+      } else {
+        budget.remaining = Math.max(0, budget.remaining - 1)
+      }
+      budget.pending += 1
+      budget.lastGrantSeq = seq
+      missBudgets.push(budget)
+    }
+    input.waitUntil(async () => {
+      try {
+        await input.cache.command(["EVAL", countObservedRates, counters.length, ...counters, minute])
+      } finally {
+        for (const budget of missBudgets) budget.pending = Math.max(0, budget.pending - 1)
+      }
+    })
+  }
   if (limited === 1 || limited === 2 || (limited === 3 && usable)) {
+    if (limited === 1) exhaustIsolateCounter(input.cache, ingressKey)
+    else if (limited === 2) exhaustIsolateCounter(input.cache, deviceKey)
+    else if (limited === 3 && grant !== undefined) exhaustIsolateCounter(input.cache, planPrefix + grant.caller.organizationId)
     deleteIsolateGrant(input.cache, key)
     return denial(limitedUntil(end))
   }
@@ -652,11 +757,10 @@ async function observedDecision(input: ReadOnlyGrant, revalidated: boolean): Pro
     deleteIsolateGrant(input.cache, key)
     return decision
   }
-  const remainingHeadroom = rawHeadroom < 0 ? isolateGrantMaxLocalHits : Math.max(0, rawHeadroom - 1)
-  if (isolateEligible && limited === 0 && views === undefined && observed !== "" && remainingHeadroom > 0) {
+  if (isolateEligible && limited === 0 && views === undefined && observed !== "" && sharedRemaining > 0) {
     setIsolateGrant(input.cache, key, isolateVariant, {
       digest, grant: decision.grant, checkedAt, observed, fetchedAt: input.now, windowEnd: end,
-      maxLocalHits: Math.min(isolateGrantMaxLocalHits, remainingHeadroom), localHits: 0,
+      maxLocalHits: Math.min(isolateGrantMaxLocalHits, sharedRemaining), localHits: 0,
     })
   }
   return { kind: "allowed", grant: { ...decision.grant, checkedAt }, ...views }
