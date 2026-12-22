@@ -53,9 +53,14 @@ describe("system-prompt hardening", () => {
     );
   });
 
-  it("textFromChatMessageContent ignores inherited prototype text and renderChatMessagesForPrompt tolerates sparse/null entries and non-string roles", () => {
+  it("textFromChatMessageContent ignores inherited prototype text and handles both string and content-part array shapes, while renderChatMessagesForPrompt tolerates sparse/null entries and non-string roles", () => {
     const inheritedPart = Object.create({ text: "leaked-from-prototype" });
     assert.strictEqual(textFromChatMessageContent([inheritedPart]), "");
+    assert.strictEqual(
+      textFromChatMessageContent([{ type: "text", text: "Part A" }, { type: "text", text: "  Part B  " }]),
+      "Part A\nPart B",
+    );
+    assert.strictEqual(textFromChatMessageContent("  Plain string  "), "Plain string");
 
     const sparse = [
       null,
