@@ -669,7 +669,7 @@ function walletOperations(
   policyAllows: ReturnType<typeof walletTerms>["policyAllows"],
   submit: (open: OpenReview, chain: ChainSigner) => WalletDecided!(WalletRefused | WalletUnreachable),
 ) {
-  const { host, journal, turn, operationReviews, present, serving, planOf, signer, keystore } = base
+  const { host, journal, turn, operationReviews, present, serving, planOf, reader, signer, keystore } = base
 
   function operationPolicyAllows(net: NetworkPlan, terms: WalletOperationTerms, quoted: TransferQuote): boolean {
     const asset: WalletAsset = terms.asset === "native" ? { kind: "native" } : { kind: "token", address: terms.asset }
@@ -761,9 +761,13 @@ function walletOperations(
           }
           const preflight = try reach(() => remote.preflight(intent, open.terms))
           if (!preflight.allowed) throw new WalletRefused({ reason: preflight.reason ?? "The remote signer preflight refused this operation." })
+          const tokenChain = open.terms.asset === "native" ? undefined : try reader(open.net, intent.account)
+          const facts = tokenChain === undefined
+            ? { symbol: open.net.nativeSymbol, decimals: open.net.nativeDecimals }
+            : try ensuring(reach(() => tokenChain.tokenFacts(open.terms.asset)), sync(() => tokenChain.close()))
           try reach(() => openJournal(journal))
           try reach(() => writeJournalRow(journal, intent.intentId, "terms", {
-            intentId: intent.intentId, asset: open.terms.asset, symbol: open.net.nativeSymbol, decimals: open.net.nativeDecimals,
+            intentId: intent.intentId, asset: open.terms.asset, symbol: facts.symbol, decimals: facts.decimals,
             atomicUnits: open.terms.atomicUnits, recipient: open.terms.recipient, maximumFee: open.quoted.maximumFee, reservedAt: now,
             ...(open.service === defaultService ? {} : { service: open.service }),
           } satisfies OperationTerms))

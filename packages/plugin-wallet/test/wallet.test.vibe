@@ -1184,6 +1184,15 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     const allowedDecision = try wallet.decideOperation(remoteReviewAllowed.run.intent.intentId, {
       decision: "approve", intentId: remoteReviewAllowed.run.intent.intentId, commitment: remoteReviewAllowed.run.intent.commitment,
     })
+    const signCallsAfterAllowed = remoteSignCalls
+    const remoteTokenReview = try wallet.openOperationReview({
+      family: "EvmWallet", chainId: "31337", backend: "RemoteSigner", operation: "AssetTransfer", intentMode: "WalletExecution",
+      account: evmAddress, recipient: chain.recipient, asset: chain.token, atomicUnits: "2500000",
+    })
+    try wallet.decideOperation(remoteTokenReview.run.intent.intentId, {
+      decision: "approve", intentId: remoteTokenReview.run.intent.intentId, commitment: remoteTokenReview.run.intent.commitment,
+    })
+    const remoteTokenOperation = (try wallet.activity()).find((operation) => operation.intentId === remoteTokenReview.run.intent.intentId)
 
     try Effect.try(() => assert.deepStrictEqual({
       userCreate: userCreate.status,
@@ -1200,7 +1209,8 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remoteDenied: deniedDecision._tag,
       remoteDisallowedReview: remoteDisallowedReview._tag,
       remoteRevokedDecision: [revokedDecision._tag, signCallsBeforeAllowed],
-      remoteAllowed: [allowedDecision, remoteSignCalls],
+      remoteAllowed: [allowedDecision, signCallsAfterAllowed],
+      remoteTokenJournal: [remoteTokenOperation?.asset, remoteTokenOperation?.symbol, remoteTokenOperation?.decimals],
     }, {
       userCreate: 409,
       ownerCreate: [200, "ready"],
@@ -1217,6 +1227,7 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
       remoteDisallowedReview: "WalletRefused",
       remoteRevokedDecision: ["WalletRefused", 0],
       remoteAllowed: [{ status: "submitted", operationRef: remoteHash }, 1],
+      remoteTokenJournal: [chain.token, "TKN", 6],
     }))
   }
 }, 60_000)
