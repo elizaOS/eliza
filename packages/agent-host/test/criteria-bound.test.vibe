@@ -1,0 +1,10 @@
+import { assert, it } from "@effect/vitest"
+import { boundedCriteriaCount, evaluateScoreAnswer } from "../src/conversation/decision-router.vibe"
+
+it("NaN criteria count falls back to the default", () => {
+  assert.strictEqual(boundedCriteriaCount(Number.NaN), 2)
+  assert.strictEqual(boundedCriteriaCount(Number.POSITIVE_INFINITY), 2)
+  assert.strictEqual(boundedCriteriaCount(undefined), 2)
+  assert.strictEqual(boundedCriteriaCount(5), 5)
+  assert.strictEqual(evaluateScoreAnswer(undefined, Number.NaN).maxLevel, 1)
+})
