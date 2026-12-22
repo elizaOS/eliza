@@ -51,3 +51,23 @@ it.effect(`Ask before adding a duplicate even when the request opens with yes, t
     assert.strictEqual(await milkCount(45), 2)
   })
 })
+
+it.effect(`An unanswered duplicate question stops confirming after its window, even after another question is noted (spec/assistant/todos.md, "An item is added unless an open item already says the same, unless the owner confirms the duplicate")`, effect () => {
+  const runtime = makeRuntime("owner-duplicate-question-expiry")
+  const service = new TodosService(runtime)
+  const realNow = Date.now
+  let now = realNow()
+  Date.now = () => now
+  try tryPromise(async () => {
+    try {
+      service.noteDuplicateQuestion("owner-duplicate-question-expiry", "Buy milk")
+      now += 6 * 60_000
+      service.noteDuplicateQuestion("owner-duplicate-question-expiry", "Call mom")
+      assert.isFalse(service.takeDuplicateQuestion("owner-duplicate-question-expiry", "Buy milk"))
+      assert.isTrue(service.takeDuplicateQuestion("owner-duplicate-question-expiry", "Call mom"))
+      assert.isFalse(service.takeDuplicateQuestion("owner-duplicate-question-expiry", "Call mom"))
+    } finally {
+      Date.now = realNow
+    }
+  })
+})

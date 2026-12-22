@@ -251,7 +251,11 @@ export class TodosService extends Service {
   }
 
   noteDuplicateQuestion(ownerId: string, content: string): void {
-    this.duplicateQuestions.set(`${ownerId}\n${normalizeTodoText(content)}`, Date.now())
+    const now = Date.now()
+    for (const [key, askedAt] of this.duplicateQuestions) {
+      if (now - askedAt > 5 * 60_000) this.duplicateQuestions.delete(key)
+    }
+    this.duplicateQuestions.set(`${ownerId}\n${normalizeTodoText(content)}`, now)
   }
 
   takeDuplicateQuestion(ownerId: string, content: string): boolean {
