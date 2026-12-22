@@ -407,3 +407,31 @@ it.effect('A load overtaken by an admitted intent re-reads instead of answering 
   assert.equal(loaded[key], admitted)
   assert.equal(try store.read(key), admitted)
 })
+
+it.effect('Two concurrent loads observe the same epoch and both return instead of invalidating each other (spec/workflow/intents.md, "Story: Preserve the owner\u2019s pending action across transport uncertainty")', effect () => {
+  const owner = { origin: "agent:local", ownerId: "owner-run546", agentId: "agent-a" }
+  const gate = try Deferred.make<void>()
+  const bothEntered = try Deferred.make<void>()
+  let reads = 0
+  const backend: WorkflowIntentBackend = {
+    read: () => effect {
+      reads += 1
+      if (reads === 2) try Deferred.succeed(bothEntered, undefined)
+      try Deferred.await(gate)
+      return { entries: {} }
+    },
+    edit: (update) => effect {
+      const after = update({ entries: {} })
+      if (after instanceof WorkflowIntentConflict) throw after
+      return { entries: { ...after.entries } }
+    },
+  }
+  const store = try workflowIntentStore(owner, backend)
+  const first = try Effect.forkChild(store.load())
+  const second = try Effect.forkChild(store.load())
+  try Deferred.await(bothEntered)
+  try Deferred.succeed(gate, undefined)
+  assert.deepEqual(try Fiber.join(first), {})
+  assert.deepEqual(try Fiber.join(second), {})
+  assert.equal(reads, 2)
+})

@@ -71,7 +71,7 @@ export effect function workflowIntentStore(owner: WorkflowIntentOwner, backend: 
 
   effect function load() {
     while (true) {
-      const mine = try Ref.updateAndGet(epoch, (value) => value + 1)
+      const mine = try Ref.get(epoch)
       const entries = try validate(try backend.read())
       if ((try Ref.get(epoch)) === mine) {
         try Ref.set(cached, entries)
