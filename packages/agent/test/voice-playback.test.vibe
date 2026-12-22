@@ -77,7 +77,7 @@ module node {
       },
     }
   }
-}
+
   export async function ownedRateMismatch() {
     const opened: FakeAudioContext[] = []
     const base = fakeCaptureAudio()
@@ -106,4 +106,8 @@ it.live('Record and play speech in the screen without losing a segment (spec/age
       created: ["blob:speech-1", "blob:speech-2"], revoked: ["blob:speech-1", "blob:speech-2"],
     },
   })
+})
+
+it.live('Refuse a capture context opened at the wrong sample rate (spec/agent/voice/clientAudio.md, "Story: Record and play speech in the screen without losing a segment")', () => effect {
+  assert.deepStrictEqual(try host("refuse an owned capture context at the wrong rate", () => ownedRateMismatch()), { refused: true, closed: [true] })
 })
