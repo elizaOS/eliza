@@ -101,7 +101,7 @@ export class ComputerUseApprovalManager {
   constructor(initialMode: ApprovalMode = "smart_approve") {
     this.queueState = initialApprovalQueue
     if (initialMode !== "smart_approve") {
-      this.stepQueue({ type: "setMode", nextMode: toSpecApprovalMode(initialMode) })
+      this.applyQueueEvent({ type: "setMode", nextMode: toSpecApprovalMode(initialMode) })
     }
   }
 
@@ -109,7 +109,7 @@ export class ComputerUseApprovalManager {
     return this.queueState
   }
 
-  stepQueue(event: ApprovalEvent): { readonly accepted: boolean; readonly state: ApprovalQueue } {
+  private applyQueueEvent(event: ApprovalEvent): { readonly accepted: boolean; readonly state: ApprovalQueue } {
     const result = Effect.runSync(
       Effect.result(applyApproval(this.queueState, event)),
     )
@@ -118,6 +118,38 @@ export class ComputerUseApprovalManager {
     }
     this.queueState = result.success
     return { accepted: true, state: this.queueState }
+  }
+
+  stepQueue(event: ApprovalEvent): { readonly accepted: boolean; readonly state: ApprovalQueue } {
+    // A raw enqueue carries no command or waiter to track, so it can never
+    // become a pending approval the snapshot and resolver agree on.
+    if (event.type === "enqueueApproval") {
+      return { accepted: false, state: this.queueState }
+    }
+    const before = [...this.pending.values()]
+    const stepped = this.applyQueueEvent(event)
+    if (!stepped.accepted) return stepped
+    const stillPending = new Set(stepped.state.pendingIds)
+    const settled = before.filter((entry) => !stillPending.has(entry.numericId))
+    for (const entry of settled) {
+      this.pending.delete(entry.id)
+      if (entry.signal && entry.onAbort) {
+        entry.signal.removeEventListener("abort", entry.onAbort)
+      }
+      const resolved = event.type === "resolveApproval" && event.approvalId === entry.numericId
+      entry.resolve({
+        id: entry.id,
+        command: entry.command,
+        approved: event.type === "resolveApproval" && event.approvalId === entry.numericId ? event.approved : false,
+        cancelled: !resolved,
+        mode: this.getMode(),
+        requestedAt: entry.requestedAt,
+        resolvedAt: new Date().toISOString(),
+        ...(resolved ? {} : { reason: "approval request cancelled" }),
+      })
+    }
+    if (settled.length > 0 || event.type === "setMode") this.emit()
+    return stepped
   }
 
   getMode(): ApprovalMode {
@@ -149,7 +181,7 @@ export class ComputerUseApprovalManager {
       return this.getSnapshot()
     }
     const previousPending = [...this.pending.values()]
-    this.stepQueue({ type: "setMode", nextMode: specMode })
+    this.applyQueueEvent({ type: "setMode", nextMode: specMode })
     if (mode === "off") {
       this.pending.clear()
       this.cancelEntries(previousPending, "off", "Approval mode switched to off")
@@ -206,7 +238,7 @@ export class ComputerUseApprovalManager {
       })
     }
     const assignedNumericId = this.queueState.nextId
-    const stepped = this.stepQueue({ type: "enqueueApproval", risk })
+    const stepped = this.applyQueueEvent({ type: "enqueueApproval", risk })
     if (!stepped.accepted) {
       return Promise.resolve({
         id: `refused-${assignedNumericId}`,
@@ -225,7 +257,7 @@ export class ComputerUseApprovalManager {
       const entry = this.pending.get(id)
       if (!entry) return
       this.pending.delete(id)
-      this.stepQueue({ type: "cancelApproval", approvalId: entry.numericId })
+      this.applyQueueEvent({ type: "cancelApproval", approvalId: entry.numericId })
       deferred.resolve({
         id,
         command,
@@ -256,7 +288,7 @@ export class ComputerUseApprovalManager {
   resolveApproval(id: string, approved: boolean, reason?: string): ApprovalResolution | null {
     const entry = this.pending.get(id)
     if (!entry) return null
-    const stepped = this.stepQueue({ type: "resolveApproval", approvalId: entry.numericId, approved })
+    const stepped = this.applyQueueEvent({ type: "resolveApproval", approvalId: entry.numericId, approved })
     if (!stepped.accepted) return null
     this.pending.delete(id)
     if (entry.signal && entry.onAbort) {
@@ -282,7 +314,7 @@ export class ComputerUseApprovalManager {
     if (this.pending.size === 0) return
     const entries = [...this.pending.values()]
     this.pending.clear()
-    this.stepQueue({ type: "cancelAllApprovals" })
+    this.applyQueueEvent({ type: "cancelAllApprovals" })
     this.cancelEntries(entries, this.getMode(), reason)
     this.emit()
   }
