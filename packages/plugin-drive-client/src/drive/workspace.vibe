@@ -275,7 +275,9 @@ export function buildSlideInsertText(objectId: string, text: string, insertionIn
 export function buildSlideDeleteText(objectId: string, startIndex?: number, endIndex?: number): SlideBatchRequest {
   const textRange = startIndex === undefined
     ? { type: "ALL" }
-    : { type: "FIXED_RANGE", startIndex, ...(endIndex === undefined ? {} : { endIndex }) }
+    : endIndex === undefined
+      ? { type: "FROM_START_INDEX", startIndex }
+      : { type: "FIXED_RANGE", startIndex, endIndex }
   return { deleteText: { objectId, textRange } }
 }
 
