@@ -58,7 +58,7 @@ module node {
   }
 
   export function boundedClaudeCliTimeoutMs(timeoutMs: number): number {
-    return Number.isFinite(timeoutMs) ? timeoutMs : 180_000
+    return Number.isInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 4_294_967_295 ? timeoutMs : 180_000
   }
 
   /** @throws {unknown} */
