@@ -30,6 +30,10 @@ export interface StoredOutputArtifact {
 
 const artifactStore = new Map<string, StoredOutputArtifact>()
 
+export function boundedOutputBound(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback
+}
+
 export function storeOutputArtifact(content: string): StoredOutputArtifact {
   const ref = `orch-art-${randomHex(16)}`
   const lines = content.length === 0 ? 0 : content.split("\n").length
@@ -57,8 +61,8 @@ export function readOutputArtifactSlice(
   const artifact = artifactStore.get(ref)
   if (!artifact) return { found: false, text: "", totalLines: 0, nextOffset: 0 }
   const lines = artifact.totalLines === 0 ? [] : artifact.content.split("\n")
-  const start = Math.max(0, Math.min(offsetLine, lines.length))
-  const end = Math.min(lines.length, start + Math.max(1, limitLines))
+  const start = Math.max(0, Math.min(boundedOutputBound(offsetLine, 0), lines.length))
+  const end = Math.min(lines.length, start + Math.max(1, boundedOutputBound(limitLines, DEFAULT_MAX_OUTPUT_LINES)))
   return {
     found: true,
     text: lines.slice(start, end).join("\n"),
@@ -82,8 +86,8 @@ export function truncateBounded(
   maxLines = DEFAULT_MAX_OUTPUT_LINES,
   maxBytes = DEFAULT_MAX_OUTPUT_BYTES,
 ): TruncatedOutput {
-  const clampedLines = Math.max(1, Math.min(maxLines, PI_HARD_MAX_LINES))
-  const clampedBytes = Math.max(0, Math.min(Math.trunc(maxBytes), PI_HARD_MAX_BYTES))
+  const clampedLines = Math.max(1, Math.min(boundedOutputBound(maxLines, DEFAULT_MAX_OUTPUT_LINES), PI_HARD_MAX_LINES))
+  const clampedBytes = Math.max(0, Math.min(Math.trunc(boundedOutputBound(maxBytes, DEFAULT_MAX_OUTPUT_BYTES)), PI_HARD_MAX_BYTES))
   const encoder = new TextEncoder()
   const totalBytes = encoder.encode(raw).byteLength
   const allLines = raw.length === 0 ? [] : raw.split("\n")
@@ -302,8 +306,9 @@ export function sanitizePlannerText(text: string): string {
 
 export function compactProgressText(text: string, maxChars = 160): string {
   const single = stripAnsi(text).replace(/\s+/gu, " ").trim()
-  if (single.length <= maxChars) return single
-  return `${single.slice(0, maxChars - 3).trimEnd()}...`
+  const boundedMaxChars = boundedOutputBound(maxChars, 160)
+  if (single.length <= boundedMaxChars) return single
+  return `${single.slice(0, boundedMaxChars - 3).trimEnd()}...`
 }
 
 export function stripProgressLabelPrefix(text: string, label: string): string {

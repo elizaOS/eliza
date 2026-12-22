@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOutputBound, compactProgressText } from "../src/optimization.vibe"
+
+it("NaN output bounds fall back to the defaults", () => {
+  assert.strictEqual(boundedOutputBound(Number.NaN, 200), 200)
+  assert.strictEqual(boundedOutputBound(Number.POSITIVE_INFINITY, 16_384), 16_384)
+  assert.strictEqual(boundedOutputBound(40, 200), 40)
+  assert.strictEqual(compactProgressText("hello world", Number.NaN), "hello world")
+})
