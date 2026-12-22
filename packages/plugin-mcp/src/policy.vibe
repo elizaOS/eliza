@@ -65,15 +65,13 @@ const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = 
   ).map(([cmd, flagList]) => [cmd, new Set<string>(flagList.split(" "))]),
 )
 
-const BLOCKED_FIRST_POSITIONAL_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = {
-  // A stdio MCP server is a long-lived protocol process (`deno run`/`deno serve`).
-  // Other Deno subcommands run package tasks, execute test/bench code, install or
-  // compile programs, or rewrite files, so none of them can be the server.
-  deno: new Set([
-    "add", "audit", "bench", "cache", "check", "clean", "compile", "completions",
-    "doc", "eval", "fmt", "info", "init", "install", "jupyter", "lint", "lsp",
-    "outdated", "publish", "remove", "repl", "task", "test", "types", "upgrade",
-  ]),
+// A stdio MCP server is a long-lived protocol process. For Deno only
+// `deno run`/`deno serve` can be that server, so the first positional is an
+// allowlist: any other subcommand (task/fmt/test/vendor/coverage, or a future
+// one) runs tasks, executes code, installs/compiles, or rewrites files.
+// No first positional at all keeps its existing handling (admitted here).
+const ALLOWED_FIRST_POSITIONAL_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = {
+  deno: new Set(["run", "serve"]),
 }
 
 const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "100.100.100.200"])
@@ -120,10 +118,10 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
     const matched = findBlockedFlag(args, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
-  const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
-  if (blockedPositional !== undefined) {
+  const allowedPositional = ALLOWED_FIRST_POSITIONAL_BY_COMMAND[normalized]
+  if (allowedPositional !== undefined) {
     const first = firstPositionalArg(args)
-    if (first !== undefined && blockedPositional.has(first)) return `stdio subcommand "${first}" is blocked for "${normalized}"`
+    if (first !== undefined && !allowedPositional.has(first)) return `stdio subcommand "${first}" is blocked for "${normalized}"`
   }
   return undefined
 }

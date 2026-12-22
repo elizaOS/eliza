@@ -417,6 +417,9 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
       denoEval: { transport: "StdioTransport", command: "deno", args: ["eval", "1+1"] },
       denoTask: { transport: "StdioTransport", command: "deno", args: ["task", "serve"] },
       denoFmt: { transport: "StdioTransport", command: "deno", args: ["fmt"] },
+      denoVendor: { transport: "StdioTransport", command: "deno", args: ["vendor", "server.ts"] },
+      denoCoverage: { transport: "StdioTransport", command: "deno", args: ["coverage"] },
+      denoUnlisted: { transport: "StdioTransport", command: "deno", args: ["frobnicate"] },
       disabledSrv: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: false },
       plainHttp: { transport: "HttpTransport", url: "http://mcp.example.com/rpc" },
       credHttp: { transport: "HttpTransport", url: "https://user:secret@mcp.example.com/rpc" },
@@ -441,6 +444,9 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
   const denoResult = try attempt("denoEval", "StdioTransport")
   const denoTaskResult = try attempt("denoTask", "StdioTransport")
   const denoFmtResult = try attempt("denoFmt", "StdioTransport")
+  const denoVendorResult = try attempt("denoVendor", "StdioTransport")
+  const denoCoverageResult = try attempt("denoCoverage", "StdioTransport")
+  const denoUnlistedResult = try attempt("denoUnlisted", "StdioTransport")
   const disabledResult = try attempt("disabledSrv", "StdioTransport")
   const flagDisabledResult = try attempt("safeHttps", "HttpTransport", false)
   const plainHttpResult = try attempt("plainHttp", "HttpTransport")
@@ -460,6 +466,9 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(denoResult.admitted, false)
     assert.strictEqual(denoTaskResult.admitted, false)
     assert.strictEqual(denoFmtResult.admitted, false)
+    assert.strictEqual(denoVendorResult.admitted, false)
+    assert.strictEqual(denoCoverageResult.admitted, false)
+    assert.strictEqual(denoUnlistedResult.admitted, false)
     assert.strictEqual(disabledResult.admitted, false)
     assert.strictEqual(flagDisabledResult.admitted, false)
     assert.strictEqual(plainHttpResult.admitted, false)
