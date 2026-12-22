@@ -8,7 +8,7 @@ describe("goal history zero-width goal id", () => {
     })
     const route = goalRoutes(async () => ({ ownerId: "owner-1", directory }))[1]!
     const reply = try tryPromise(() => route.handler({
-      parameters: new Map([["goalId", "goal\u200b-piano"]]),
+      parameters: new Map([["goalId", "goal\u200c-piano"]]),
       query: new Map(),
       body: undefined,
     }))

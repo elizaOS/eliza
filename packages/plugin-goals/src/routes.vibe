@@ -85,7 +85,7 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
       method: "GET",
       path: "/api/goals/{goalId}/history",
       handler: (input) => withContext(async ({ ownerId, directory }) => {
-        const goalId = (input.parameters.get("goalId") ?? "").replace(/[\u200b\ufeff\u2060]/gu, "").trim()
+        const goalId = (input.parameters.get("goalId") ?? "").replace(/[\u00ad\u200b-\u200f\u2060-\u206f\ufeff]/gu, "").trim()
         if (goalId === "") return refused(400, "GOALS_ID_REQUIRED", "A goal identifier is required.")
         const entries = await runPromise(Effect.orElseSucceed(effect {
           provide GoalDirectory = directory {
@@ -107,7 +107,7 @@ export function goalRoutes(resolveContext: () => Promise<GoalRouteContext | unde
         }
         const row: GoalViewRow = {
           ownerId,
-          goalId: decoded.value.goalId.trim(),
+          goalId: decoded.value.goalId.replace(/[\u00ad\u200b-\u200f\u2060-\u206f\ufeff]/gu, \"\").trim(),
           title: decoded.value.title.trim(),
           goalStatus: decoded.value.goalStatus ?? "GoalActive",
           goalReview: decoded.value.goalReview ?? "ReviewIdle",
