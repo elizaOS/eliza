@@ -11,4 +11,32 @@ describe("pinVideoCaption underscored language", () => {
     })
     try Effect.try(() => assert.deepStrictEqual(pinned, { sourceUrl: "https://example.test/en.srt", formatKind: "Srt" }))
   })
+  it.effect("reads an underscored automatic track, bare en first, and no bare separator", effect () => {
+    const automatic = pinVideoCaption({
+      id: "abc",
+      title: "Fixture",
+      subtitles: {},
+      automatic_captions: {
+        en_GB: [{ ext: "json3", url: "https://example.test/en-gb.json3" }],
+        en: [{ ext: "json3", url: "https://example.test/en.json3" }],
+      },
+    })
+    const underscoredOnly = pinVideoCaption({
+      id: "abc",
+      title: "Fixture",
+      subtitles: {},
+      automatic_captions: { en_US: [{ ext: "json3", url: "https://example.test/en-us.json3" }] },
+    })
+    const bareSeparator = pinVideoCaption({
+      id: "abc",
+      title: "Fixture",
+      subtitles: { "en_": [{ ext: "srt", url: "https://example.test/bare.srt" }] },
+      automatic_captions: { en_US: [{ ext: "json3", url: "https://example.test/en-us.json3" }] },
+    })
+    try Effect.try(() => {
+      assert.strictEqual(automatic.sourceUrl, "https://example.test/en.json3")
+      assert.strictEqual(underscoredOnly.sourceUrl, "https://example.test/en-us.json3")
+      assert.strictEqual(bareSeparator.sourceUrl, "https://example.test/en-us.json3")
+    })
+  })
 })
