@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedTweetMaxLength } from "../src/limits-and-text.vibe"
+
+it("NaN tweet maximum falls back to the default", () => {
+  assert.strictEqual(boundedTweetMaxLength(Number.NaN), 280)
+  assert.strictEqual(boundedTweetMaxLength(Number.POSITIVE_INFINITY), 280)
+  assert.strictEqual(boundedTweetMaxLength(20), 20)
+})
