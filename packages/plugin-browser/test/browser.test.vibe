@@ -955,8 +955,8 @@ it.effect(`Validate manual activity evidence, explain pointed gaps once, attribu
     assert.isFalse(hostHeldAfter)
     assert.isTrue(personHeldAfter)
     assert.strictEqual(copyGuide.windows().length, 1)
-    assert.deepEqual(copyGuide.windows()[0]?.ids, [])
-    assert.notStrictEqual(copyGuide.windows()[0]?.origin, "https://forged.example")
+    assert.deepEqual((copyGuide.windows()[0] as unknown as { ids: string[] }).ids, [])
+    assert.notStrictEqual((copyGuide.windows()[0] as unknown as { origin?: string }).origin, "https://forged.example")
   })
 })
 
