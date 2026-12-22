@@ -303,6 +303,9 @@ export effect function executeInboxQueueOperation(args: {
         ? Math.min(MAX_RETURNED_ITEMS, Math.floor(args.params.limit))
         : 20
       const classification = parseClassification(args.params.classification)
+      if (args.params.classification !== undefined && args.params.classification.trim() !== "" && classification === null) {
+        throw new InboxQueueError({ status: 400, message: "valid triage classification filter is required" })
+      }
       const sinceParsed = canonicalSince(args.params.since)
       if (!sinceParsed.ok) throw new InboxQueueError({ status: 400, message: sinceParsed.error })
       const platforms = resolveInboxPlatforms(args.params.platforms)
