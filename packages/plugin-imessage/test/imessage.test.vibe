@@ -20,6 +20,7 @@ import {
   addContact,
   appleDateToJsMs,
   blooioReceiptCacheKey,
+  parseBlooioInbound,
   classifyBlooioDispatchReceipt,
   createIMessageConnectorAccountProvider,
   decodeAttributedBody,
@@ -879,3 +880,19 @@ it.live(
   'Optimized actions, providers, setup/data/local routes, contacts CRUD, accounts, and adapters (spec/imessage/context.md, "Story: Keep iMessage provider context windows bounded and deduplicated"; spec/imessage/context.md, "Story: Enforce fail-closed setup status, pagination bounds, and contact identifier safety")',
   () => tryPromise(() => runActionsProvidersRoutesJourney()),
 )
+
+it.live("parseBlooioInbound refuses an impossible created_at or control characters in the sender identity", () => tryPromise(async () => {
+  const body = (createdAt: number, sender = "+15552223333") => JSON.stringify({
+    id: "evt-ts",
+    type: "message.received",
+    created_at: createdAt,
+    data: { message_id: "bm-ts", channel_id: "chan_1", sender, text: "hi" },
+  })
+  assert.strictEqual(parseBlooioInbound(body(1_700_000_000), "chan_1")?.timestamp, 1_700_000_000_000)
+  assert.strictEqual(parseBlooioInbound(body(1_700_000_000_000), "chan_1")?.timestamp, 1_700_000_000_000)
+  assert.strictEqual(parseBlooioInbound(body(0), "chan_1"), null)
+  assert.strictEqual(parseBlooioInbound(body(-1_700_000_000), "chan_1"), null)
+  assert.strictEqual(parseBlooioInbound(body(1_700_000_000.5), "chan_1"), null)
+  assert.strictEqual(parseBlooioInbound(body(100_000_000_000_000_000_000), "chan_1"), null)
+  assert.strictEqual(parseBlooioInbound(body(1_700_000_000, "+1555\n223333"), "chan_1"), null)
+}))
