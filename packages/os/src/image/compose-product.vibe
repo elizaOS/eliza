@@ -1,5 +1,6 @@
 // spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "Story: Enroll my product's update channel"; spec/os/image/firstRun.md, "First run requires Home, the assistant the image declares, and the dialer and SMS app only where the image declares them and the device has telephony"
 import { parseDigest } from "./apk.vibe"
+import { readProductTargetWord } from "./product-target-words.vibe"
 import { clockLines, escapeRegExp } from "./provisioning.vibe"
 import { verifySource, type VerifySourceOptions } from "./source-lock.vibe"
 import { finalizeNative, inspectPublishedLauncher } from "./stage-launcher.vibe"
@@ -377,7 +378,7 @@ function placeholderCount(value: unknown): number {
 }
 
 function deviceProfile(raw: RawRecord): DeviceProfile {
-  const pixelTarget = PIXEL_TARGETS[text(raw.target)]
+  const pixelTarget = readProductTargetWord(PIXEL_TARGETS, text(raw.target))
   if (pixelTarget !== undefined) {
     const config = isRecord(raw.pixelConfig) ? raw.pixelConfig : {}
     return { tag: "PixelProfile", pixelTarget, pixelConfig: { moduleName: text(config.moduleName), packageName: text(config.packageName), mimeType: text(config.mimeType) } }
@@ -398,8 +399,8 @@ function characteristicsOf(value: unknown): ProductCharacteristics {
 }
 
 function syntaxValid(raw: RawRecord): boolean {
-  const keys = TARGET_KEYS[text(raw.target)]
-  const pixel = PIXEL_TARGETS[text(raw.target)] !== undefined
+  const keys = readProductTargetWord(TARGET_KEYS, text(raw.target))
+  const pixel = readProductTargetWord(PIXEL_TARGETS, text(raw.target)) !== undefined
   const config = isRecord(raw.pixelConfig) ? raw.pixelConfig : {}
   const hosts = raw.hostPackages
   const props = raw.productProperties
@@ -424,7 +425,7 @@ function syntaxValid(raw: RawRecord): boolean {
 }
 
 export function productDescriptor(raw: unknown): ProductDescriptor | undefined {
-  if (!isRecord(raw) || TARGET_KEYS[text(raw.target)] === undefined) return undefined
+  if (!isRecord(raw) || readProductTargetWord(TARGET_KEYS, text(raw.target)) === undefined) return undefined
   const launcher = isRecord(raw.launcher) ? raw.launcher : {}
   const boot = isRecord(raw.bootAnimation) ? raw.bootAnimation : undefined
   const props = Array.isArray(raw.productProperties) ? raw.productProperties.filter((entry): entry is string => typeof entry === "string") : []

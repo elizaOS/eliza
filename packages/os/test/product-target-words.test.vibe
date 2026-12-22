@@ -1,0 +1,59 @@
+// spec/os/image/product.md, "Story: Compose my product from a pinned device profile"; spec/os/image/product.md, "A product targets a pinned Pixel (10a, 10, or Tablet) or Cuttlefish (x86_64 or arm64) profile, from the source profile pinned for it and a source verdict that admitted it"
+import { assert, describe, it } from "@effect/vitest"
+import { readProductTargetWord } from "../src/image/product-target-words.vibe"
+
+const pixelTargets: Readonly<Record<string, string>> = {
+  pixel10a: "Pixel10a",
+  pixel10: "Pixel10",
+  pixel_tablet: "PixelTablet",
+}
+const commonKeys = ["schemaVersion", "target", "sourceProfile", "vendorDirectory", "productName", "model", "brand", "manufacturer", "releaseConfig", "launcher", "listener", "systemUpdater", "firstRun", "bootAnimation", "characteristics", "productProperties", "description"]
+const targetKeys: Readonly<Record<string, readonly string[]>> = {
+  pixel10a: [...commonKeys, "pixelConfig"],
+  pixel10: [...commonKeys, "pixelConfig"],
+  pixel_tablet: [...commonKeys, "pixelConfig"],
+  cuttlefish_x86_64: [...commonKeys, "hostPackages", "platformCertificateSha256"],
+  cuttlefish_arm64: [...commonKeys, "hostPackages", "platformCertificateSha256"],
+}
+const inherited = ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]
+const tables: readonly Readonly<Record<string, unknown>>[] = [pixelTargets, targetKeys]
+
+describe("product target words", () => {
+  it("reads every target its table names, exactly as pinned", () => {
+    assert.strictEqual(readProductTargetWord(pixelTargets, "pixel10a"), "Pixel10a")
+    assert.strictEqual(readProductTargetWord(pixelTargets, "pixel10"), "Pixel10")
+    assert.strictEqual(readProductTargetWord(pixelTargets, "pixel_tablet"), "PixelTablet")
+    assert.deepStrictEqual(readProductTargetWord(targetKeys, "pixel10"), [...commonKeys, "pixelConfig"])
+    assert.deepStrictEqual(readProductTargetWord(targetKeys, "pixel_tablet"), [...commonKeys, "pixelConfig"])
+    assert.deepStrictEqual(readProductTargetWord(targetKeys, "cuttlefish_x86_64"), [...commonKeys, "hostPackages", "platformCertificateSha256"])
+    assert.deepStrictEqual(readProductTargetWord(targetKeys, "cuttlefish_arm64"), [...commonKeys, "hostPackages", "platformCertificateSha256"])
+  })
+
+  it("reads a Cuttlefish target as listed for keys and unlisted for Pixel, as before", () => {
+    for (const word of ["cuttlefish_x86_64", "cuttlefish_arm64"]) {
+      assert.strictEqual(readProductTargetWord(pixelTargets, word), undefined, word)
+      assert.notStrictEqual(readProductTargetWord(targetKeys, word), undefined, word)
+    }
+  })
+
+  it("reads an inherited Object member name as the unlisted target it is, in every table", () => {
+    for (const table of tables) {
+      for (const word of inherited) {
+        assert.strictEqual(readProductTargetWord(table, word), undefined, word)
+      }
+    }
+  })
+
+  it("keeps the callers' refusal fallbacks reachable for inherited and unlisted words alike", () => {
+    for (const word of [...inherited, "unknown", ""]) {
+      assert.strictEqual(readProductTargetWord(pixelTargets, word) !== undefined, false, word)
+      assert.strictEqual(readProductTargetWord(targetKeys, word) === undefined, true, word)
+    }
+  })
+
+  it("never trims, case-folds or cleans a word into the one it resembles", () => {
+    for (const word of [" pixel10", "pixel10 ", "Pixel10", "PIXEL10", "pixel-tablet", "cuttlefish-arm64", "\u00a0pixel10a", "pixel_tablet\ufeff"]) {
+      for (const table of tables) assert.strictEqual(readProductTargetWord(table, word), undefined, JSON.stringify(word))
+    }
+  })
+})
