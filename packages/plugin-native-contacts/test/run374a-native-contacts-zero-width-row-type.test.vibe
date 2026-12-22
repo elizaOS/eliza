@@ -10,8 +10,8 @@ describe("createNativeContact zero-width row type", () => {
     }
     const draft = {
       displayName: "Grace Hopper",
-      phoneNumbers: [{ number: "+14155550199", type: "mob\u200bile" }],
-      emailAddresses: [{ address: "grace@example.com", type: "wo\u200brk" }],
+      phoneNumbers: [{ number: "+14155550199", type: "mob\u2066ile" }],
+      emailAddresses: [{ address: "grace@example.com", type: "wo\u2069rk" }],
     }
     try createNativeContact(device as never, draft as never)
     try Effect.try(() => assert.deepStrictEqual(saved, [{
