@@ -32,6 +32,9 @@ it("transcribe no video by a blank-rendering transcript or segment", () => {
   assert.strictEqual(videoTranscriptSegments(["line1", "\n", "line2"]), "line1\nline2")
   assert.strictEqual(videoTranscriptSegments(["Hello", " ", "world"]), "Hello world")
   assert.strictEqual(videoTranscriptValue(" owner "), "owner")
+  assert.strictEqual(videoTranscriptSegments(["hello\u200b"]), "hello\u200b")
+  assert.strictEqual(videoTranscriptSegments(["\u200bhello"]), "\u200bhello")
+  assert.strictEqual(videoTranscriptSegments(["\u200b"]), "")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

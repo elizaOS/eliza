@@ -416,7 +416,10 @@ export function videoTranscriptExactId(value: unknown): string | undefined {
 }
 
 function videoTranscriptTextVisible(text: string): boolean {
-  return videoTranscriptValue(text) !== undefined || text.split(/\s+/u).some((word) => videoTranscriptValue(word) !== undefined)
+  // Visible means visible content remains once blank-rendering edges are
+  // stripped: a word carrying an attached zero-width character still
+  // counts, while the blank character alone does not.
+  return videoTranscriptText(text) !== undefined
 }
 export function videoTranscriptSegments(segments: readonly unknown[]): string {
   return segments
