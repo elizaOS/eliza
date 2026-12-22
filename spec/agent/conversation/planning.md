@@ -1340,6 +1340,23 @@ response after the note is that kind of draft again, or steps run out, it is
 delivered: only a repeated cue or blank, or a repeated object that looks
 like a call, ends on the failure fallback.
 
+A product whose answers are JSON objects may name one top-level field in its
+host profile as `replyTextField`. It is off unless the profile names it. The
+stream then carries only the decoded text of that field, the first of that
+name, while the model writes it, and nothing else the model writes: no other field, no
+nested field of the same name, no text around the object and no answer that is
+not an object. The text stops where the JSON stops being valid, and an escape
+or a character that has not arrived whole is held back. Text that repeats the
+agent host's notes is held back as in prose, whether the object or the decoded
+field repeats it. The answer itself is unchanged: the settled reply is the
+whole JSON the model wrote.
+
+The words of a JSON answer are always marked provisional while it is written,
+with or without an `[answer]` tag ([replyStream](./replyStream.md)). What
+follows the field can still take them back: a tool call, a later field that
+makes the object a control envelope, or an end that is not valid JSON. The
+settled frame is the first one without the mark.
+
 ```quint
 type Draft = Cue | Answer | Silent | MaybeAnswer
 type PlanMove = RunTools | Deliver | AskAgain | GiveUp
@@ -1350,6 +1367,12 @@ pure def nextMove(draft: Draft, calls: int, stepsLeft: int, askedAgain: bool): P
   else if (stepsLeft > 0 and not(askedAgain)) AskAgain
   else if (draft == MaybeAnswer) Deliver
   else GiveUp
+pure def shownUnmarked(clean: bool, namedField: bool, toolsOffered: bool, declared: Declared): bool =
+  clean and not(namedField) and (not(toolsOffered) or declared == DeclaredAnswer)
+pure def lawAToolTurnShowsOnlyADeclaredAnswerUnmarked(clean: bool, namedField: bool, declared: Declared): bool =
+  shownUnmarked(clean, namedField, true, declared) implies declared == DeclaredAnswer
+pure def lawAJsonAnswerIsMarkedUntilItSettles(clean: bool, toolsOffered: bool, declared: Declared): bool = not(shownUnmarked(clean, true, toolsOffered, declared))
+pure def lawAGuardedStepIsNeverShownUnmarked(namedField: bool, toolsOffered: bool, declared: Declared): bool = not(shownUnmarked(false, namedField, toolsOffered, declared))
 pure val stepsLeftValues = Set(0, 1, 3)
 pure def lawAnAnswerIsDeliveredWhole(stepsLeft: int, askedAgain: bool): bool = nextMove(Answer, 0, stepsLeft, askedAgain) == Deliver
 pure def lawACueIsNeverTheReply(calls: int, stepsLeft: int, askedAgain: bool): bool = nextMove(Cue, calls, stepsLeft, askedAgain) != Deliver

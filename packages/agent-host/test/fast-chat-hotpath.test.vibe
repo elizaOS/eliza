@@ -239,20 +239,19 @@ describe("Fast chat hot-path optimizations", () => {
         return views.get(content.text ?? "")
       } })
       const requests = try converse(withContext.id)
-      const latest = requests.map((messages) => String(messages.at(-1)?.content ?? ""))
       const names = ["FIRST_VIEW", "SECOND_VIEW", "PRIVATE_VIEW", "VIEW_TAIL"]
+      const latestOf = (at: number) => String(requests[at]?.at(-1)?.content ?? "")
+      const marker = "<<<EXTERNAL_UNTRUSTED_CONTENT>>>"
+      const cutBytes = (said: string) => new TextEncoder().encode(said.slice(said.indexOf("SECOND_VIEW"), said.indexOf("\n[...]"))).length
       const told = (messages: readonly { readonly content?: unknown }[]) => names.filter((name) => JSON.stringify(messages).includes(name))
       const untimed = (messages: readonly unknown[]) => JSON.stringify(messages).replace(/\d+/gu, "0")
       const stored = try host("stored messages", () => runtime.getMemories({ tableName: "messages", roomId: withContext.roomId, count: 50 }))
-      const second = latest[1] ?? ""
-      const cut = second.slice(second.indexOf("SECOND_VIEW"), second.indexOf("\n[...]"))
       try Effect.try(() => assert.deepStrictEqual({
         requests: requests.length,
         told: requests.map(told),
         earlierUnchanged: requests.map((messages, at) => untimed(messages.slice(0, -1)) === untimed((withoutOption[at] ?? []).slice(0, -1))),
-        afterTheWords: (latest[0] ?? "").indexOf("Hello there.") < (latest[0] ?? "").indexOf("<<<EXTERNAL_UNTRUSTED_CONTENT>>>")
-          && (latest[0] ?? "").indexOf("<<<EXTERNAL_UNTRUSTED_CONTENT>>>") < (latest[0] ?? "").indexOf("FIRST_VIEW"),
-        cutTo: new TextEncoder().encode(cut).length,
+        afterTheWords: latestOf(0).indexOf("Hello there.") < latestOf(0).indexOf(marker) && latestOf(0).indexOf(marker) < latestOf(0).indexOf("FIRST_VIEW"),
+        cutTo: cutBytes(latestOf(1)),
         stored: told(stored.map(({ content }) => ({ content }))),
       }, {
         requests: 5,
@@ -264,4 +263,44 @@ describe("Fast chat hot-path optimizations", () => {
       }))
     }, 120_000)
   }
+
+  it.live("A profile's reply field streams only its own words, marked until the whole JSON settles, through a tool call, a failed action and a repair (spec/agent/conversation/planning.md, \"A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole\"; spec/agent/conversation/replyStream.md, \"A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark\")", effect () => {
+    const { cloud, agent } = try startCloudOwner(
+      { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+      { modules: builtinModuleFactories },
+    )
+    configurePlannerProfile(agent.agent.runtime, { streamCleanRepliesImmediately: true, replyTextField: "text" })
+    const { id } = try conversation(agent)
+    const answerWith = (said: string) => JSON.stringify({ text: said, actions: [{ open: "ACTION_FIELD" }] })
+    const inParts = (written: string) => written.match(/[\s\S]{1,7}/gu) ?? []
+    const summarized = (frames: readonly Frame[]) => {
+      const tokens = frames.filter(({ type }) => type === "token")
+      const early = tokens.filter(({ provisional }) => provisional === true)
+      return {
+        streamed: early.length > 0, unmarked: tokens.filter(({ provisional }) => provisional !== true).map(({ fullText }) => fullText),
+        leaked: early.some((frame) => JSON.stringify(frame).includes("ACTION_FIELD") || JSON.stringify(frame).includes("actions")), done: frames.at(-1)?.fullText,
+      }
+    }
+    const converse = effect (words: string, script: () => Parameters<typeof cloud.script>) => {
+      try Effect.sync(() => cloud.script(...script()))
+      const answer = try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: { text: words } })
+      return summarized(framesOf(answer.text))
+    }
+    const direct = try converse("Say hello.", () => [text(...inParts(answerWith("Hello there, neighbor.")))])
+    const tagged = try converse("Say hello again.", () => [text(...inParts(`[answer]${answerWith("Hello again, neighbor.")}`))])
+    const worked = try converse("What is 6 times 7?", () => [
+      toolCalls(answerWith("Let me work that out."), { name: "CALCULATE", arguments: { expression: "6 * 7" } }), text(...inParts(answerWith("That is 42."))),
+    ])
+    const failed = try converse("Add two plus two.", () => [
+      toolCalls("", { name: "CALCULATE", arguments: { expression: "two plus two" } }), text(...inParts(answerWith("Done!"))),
+      text(`[answer] I couldn't compute that.\n[reported 1: "I couldn't compute that."]`),
+    ])
+    const settled = (said: string) => ({ streamed: true, unmarked: [said], leaked: false, done: said })
+    try Effect.try(() => assert.deepStrictEqual({ direct, tagged, worked, failed: { ...failed, unmarked: failed.unmarked.length, done: failed.done === failed.unmarked[0] } }, {
+      direct: settled(answerWith("Hello there, neighbor.")),
+      tagged: settled(answerWith("Hello again, neighbor.")),
+      worked: settled(answerWith("That is 42.")),
+      failed: { streamed: true, unmarked: 1, leaked: false, done: true },
+    }))
+  }, 120_000)
 })

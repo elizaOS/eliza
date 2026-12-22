@@ -53,6 +53,7 @@ export interface PlannerProfile {
   readonly useHostCues?: boolean
   readonly streamCleanRepliesImmediately?: boolean
   readonly turnContext?: TurnContextReader
+  readonly replyTextField?: string
 }
 
 interface MutableProfile {
@@ -64,6 +65,7 @@ interface MutableProfile {
   useHostCues?: boolean
   streamCleanRepliesImmediately?: boolean
   turnContext?: TurnContextReader
+  replyTextField?: string
 }
 
 const profiles = new WeakMap<IAgentRuntime, MutableProfile>()
@@ -105,6 +107,7 @@ export function configurePlannerProfile(runtime: IAgentRuntime, profile: Planner
     current.streamCleanRepliesImmediately = profile.streamCleanRepliesImmediately
   }
   if (profile.turnContext !== undefined) current.turnContext = profile.turnContext
+  if (profile.replyTextField !== undefined) current.replyTextField = profile.replyTextField.trim() || undefined
 }
 
 export function registerAppGuideSections(runtime: IAgentRuntime, sections: readonly AppGuideSection[]): void {
@@ -131,6 +134,7 @@ export function plannerProfileOf(runtime: IAgentRuntime): PlannerProfile {
     ...(stored?.useHostCues === undefined ? {} : { useHostCues: stored.useHostCues }),
     ...(stored?.streamCleanRepliesImmediately === undefined ? {} : { streamCleanRepliesImmediately: stored.streamCleanRepliesImmediately }),
     ...(stored?.turnContext === undefined ? {} : { turnContext: stored.turnContext }),
+    ...(stored?.replyTextField === undefined ? {} : { replyTextField: stored.replyTextField }),
   }
 }
 
