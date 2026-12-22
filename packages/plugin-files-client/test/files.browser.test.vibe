@@ -249,6 +249,49 @@ it.effect('Let a workflow save and read my browser files without repeating or ha
   }, libraryVolume()).pipe(Effect.provide(tab))
 })
 
+it.effect('Copy a browser folder whole and only its visible rows (spec/files/library.md, "A batch of library changes commits every row or none")', effect () => {
+  const tab = indexedLibrary(`files-copy-${Date.now()}`)
+  let failCopy = false
+  const failing = Layer.effect(LibraryStore, effect {
+    const store = try LibraryStore
+    return {
+      rows: store.rows,
+      effect commit(plan) {
+        if (failCopy) {
+          const change = plan(try store.rows())
+          if (typeof change !== "string" && change.put.some((row) => row.name === "beach.jpg"))
+            throw new LibraryFailed({ message: "The copy write failed." })
+        }
+        try store.commit(plan)
+      },
+    }
+  }).pipe(Layer.provide(tab))
+  try Effect.provide(effect {
+    const volume = try FilesVolume
+    const store = try LibraryStore
+    assert.equal(try importLibraryFolder("Trip", [
+      { path: ".env", mimeType: "text/plain", bytes: bytes("secret") },
+      { path: "plan.txt", mimeType: "text/plain", bytes: bytes("day one") },
+      { path: "photos/beach.jpg", mimeType: "image/jpeg", bytes: bytes("jpeg") },
+    ]), "Trip")
+    assert.deepEqual((try volume.list("Trip")).entries.map((entry) => entry.name).sort(), ["photos", "plan.txt"])
+    assert.equal(try volume.createFolder("", "Dest"), "Dest")
+    assert.deepEqual(try volume.transfer({ paths: ["Trip"], dest: "Dest", copy: true }), [{ path: "Trip", status: "copied", to: "Dest/Trip" }])
+    assert.equal((try store.rows()).filter((row) => row.name === ".env").length, 1)
+    assert.deepEqual((try volume.list("Dest/Trip")).entries.map((entry) => entry.name).sort(), ["photos", "plan.txt"])
+
+    assert.equal(try importLibraryFolder("Voyage", [
+      { path: "plan.txt", mimeType: "text/plain", bytes: bytes("day one") },
+      { path: "photos/beach.jpg", mimeType: "image/jpeg", bytes: bytes("jpeg") },
+    ]), "Voyage")
+    assert.equal(try volume.createFolder("", "Vault"), "Vault")
+    failCopy = true
+    assert.deepEqual(try volume.transfer({ paths: ["Voyage"], dest: "Vault", copy: true }), [{ path: "Voyage", status: "failed" }])
+    failCopy = false
+    assert.deepEqual((try volume.list("Vault")).entries, [])
+  }, libraryVolume()).pipe(Effect.provide(failing))
+})
+
 // spec/files/localOcr.md, "Completed OCR uses validated text and positions and stays scoped to its review"; spec/files/localOcr.md, "One exact worker reply advances the next local OCR action"; spec/files/localOcr.md, "Image admission is bounded before recognition and every decoded bitmap closes"
 it.effect('Read the selected image on device and stop the worker when I cancel (spec/files/localOcr.md, "Story: Read the selected image on device and stop the worker when I cancel")', effect () => {
   const image = try orDie(encoded(try orDie(rasterOf(undefined, 40, 20)), "image/png"))

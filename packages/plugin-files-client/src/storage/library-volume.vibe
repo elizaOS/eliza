@@ -119,9 +119,11 @@ effect function archiveOf(all: readonly LibraryRow[], selected: readonly string[
     const path = visiblePath(raw)
     const row = path === undefined ? undefined : rowAt(all, path)
     if (row === undefined) throw refused("missing", "A selected item changed. Refresh and select again.")
+    const hidden = new Set<string>()
     for (const id of subtreeOf(all, row.id)) {
       const item = all.find((candidate) => candidate.id === id)
       if (item === undefined) continue
+      if (item.id !== row.id && (item.name.startsWith(".") || hidden.has(item.parentId))) { hidden.add(item.id); continue }
       let name = item.name
       for (let parent = item.parentId; parent !== row.parentId && parent !== LIBRARY_ROOT;) {
         const above = all.find((candidate) => candidate.id === parent)
@@ -187,10 +189,23 @@ export function libraryVolume(archiveName = "Files.zip") {
     effect function freeIn(folderId: string, name: string, directory: boolean): string!VolumeRefused { return try freeNameIn(try rows(), folderId, name, directory) }
 
     effect function copyInto(row: LibraryRow, folderId: string, name: string): void!VolumeRefused {
-      const id = try allocateId
-      try commit(insertPlan({ id, parentId: folderId, name, mimeType: row.mimeType, directory: row.directory, size: row.size,
-        ...(row.bytes === undefined ? {} : { bytes: row.bytes }) }, try now))
-      if (row.directory) for (const child of childrenOf(try rows(), row.id)) try copyInto(child, id, child.name)
+      const all = try rows()
+      const at = try now
+      const put: LibraryRow[] = []
+      const queue = [{ source: row, parentId: folderId, name }]
+      while (queue.length > 0) {
+        const { source, parentId, name: sourceName } = queue.shift()!
+        const id = try allocateId
+        put.push({ id, parentId, name: sourceName, mimeType: source.mimeType, directory: source.directory, size: source.size,
+          ...(source.bytes === undefined ? {} : { bytes: source.bytes }), revision: newRevision(), createdAt: at, modifiedAt: at })
+        if (source.directory) for (const child of visible(all, source.id)) queue.push({ source: child, parentId: id, name: child.name })
+      }
+      try commit((current) => {
+        if (!current.some((candidate) => candidate.id === row.id && candidate.revision === row.revision)) return "LibraryBatchRefused" as const
+        if (folderId !== LIBRARY_ROOT && !current.some((candidate) => candidate.id === folderId && candidate.directory)) return "LibraryNoFolder" as const
+        if (current.some((candidate) => candidate.parentId === folderId && candidate.name === name)) return "LibraryNameTaken" as const
+        return { put, remove: [] }
+      })
     }
 
     effect function recordRow(id: string) {
