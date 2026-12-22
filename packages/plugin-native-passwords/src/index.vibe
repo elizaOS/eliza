@@ -81,9 +81,8 @@ export effect function removeVaultEntry(
     expectedRevisionMatches: options.expectedRevision === options.currentRevision,
   })
   try requireVaultAuthority(authority, "RemoveVaultEntry")
-  const entryId = options.id
-  try tryPromise(() => device.remove(entryId, options.expectedRevision))
-  return { removed: true as const, id: entryId, revision: options.expectedRevision }
+  try tryPromise(() => device.remove(options.id, options.expectedRevision))
+  return { removed: true as const, id: options.id, revision: options.expectedRevision }
 }
 
 export effect function resetVault(
