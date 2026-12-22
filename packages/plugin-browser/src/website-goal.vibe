@@ -28,6 +28,7 @@ import {
   type WebsiteResultTaskShape,
   type WebsiteSavedAnswerShape,
 } from "@elizaos/plugin-browser-client"
+import { readBrowserIdentifierWord } from "./identifier-words.vibe"
 
 export interface RetainedAnswerRow {
   readonly kind: "answer"
@@ -157,19 +158,22 @@ export effect function makeWebsiteGoalCoordinator(start: WebsiteResultState = Go
 
   effect function saveResult(input: GoalSaveInput): GoalSaveOutcome!! {
     try sweepExpired(input.clock)
-    const key = storageKey(input.taskId, input.revision)
+    const ownerId = readBrowserIdentifierWord(input.ownerId)
+    const taskId = readBrowserIdentifierWord(input.taskId)
+    if (ownerId === undefined || taskId === undefined) return { status: "invalid-record", route: "guide-decision" }
+    const key = storageKey(taskId, input.revision)
     const existing = rows.get(key)
     const cleanUrl = cleanHttpsAddress(input.answer.cleanUrl)
     const retainedBody = input.answer.excerpts.join(" ")
     const answerValid = cleanUrl !== undefined && readObservedAnswer(input.answer, input.answer.goal, cleanUrl, retainedBody) !== undefined
     const previous = existing === undefined
       ? "none"
-      : existing.ownerId !== input.ownerId
+      : existing.ownerId !== ownerId
         ? "foreign-key"
         : existing.kind === "marker"
           ? "own-marker"
           : "own-answer"
-    const equalExceptTime = existing !== undefined && existing.kind === "answer" && existing.ownerId === input.ownerId
+    const equalExceptTime = existing !== undefined && existing.kind === "answer" && existing.ownerId === ownerId
       && existing.epoch === input.epoch
       && JSON.stringify(existing.answer) === JSON.stringify(input.answer)
     const record: WebsiteSavedAnswerShape = {
@@ -196,8 +200,8 @@ export effect function makeWebsiteGoalCoordinator(start: WebsiteResultState = Go
     insertSeq += 1
     const saved: RetainedAnswerRow = {
       kind: "answer",
-      ownerId: input.ownerId,
-      taskId: input.taskId,
+      ownerId,
+      taskId,
       revision: input.revision,
       epoch: input.epoch,
       observedAt: input.observedAt,
@@ -211,12 +215,15 @@ export effect function makeWebsiteGoalCoordinator(start: WebsiteResultState = Go
   }
 
   effect function completeTask(
-    taskId: string,
-    ownerId: string,
+    namedTaskId: string,
+    namedOwnerId: string,
     task: WebsiteResultTaskShape,
     ownerCurrent: boolean,
     unresolved: boolean,
   ): { readonly admission: string; readonly nextTask?: WebsiteResultTaskShape }!! {
+    const taskId = readBrowserIdentifierWord(namedTaskId)
+    const ownerId = readBrowserIdentifierWord(namedOwnerId)
+    if (taskId === undefined || ownerId === undefined) return { admission: "TASK_CONFLICT" }
     const latest = latestRowFor(ownerId, taskId)
     if (latest === undefined || latest.kind !== "answer" || latest.hasConstraint) {
       return { admission: "TASK_CONFLICT" }
@@ -231,15 +238,17 @@ export effect function makeWebsiteGoalCoordinator(start: WebsiteResultState = Go
   }
 
   effect function projectRoute(
-    ownerId: string,
-    taskId: string,
+    namedOwnerId: string,
+    namedTaskId: string,
     task: WebsiteResultTaskShape,
     method: "GET" | "POST" | "details",
     routeAction: string,
     clock: number,
   ): GoalRouteResponse!! {
     try sweepExpired(clock)
-    const row = latestRowFor(ownerId, taskId)
+    const ownerId = readBrowserIdentifierWord(namedOwnerId)
+    const taskId = readBrowserIdentifierWord(namedTaskId)
+    const row = ownerId === undefined || taskId === undefined ? undefined : latestRowFor(ownerId, taskId)
     const projection = row === undefined
       ? projectRetainedResult(task, "absent", false, false, 0, 0)
       : row.kind === "marker"
@@ -257,12 +266,24 @@ export effect function makeWebsiteGoalCoordinator(start: WebsiteResultState = Go
   }
 
   effect function listBoard(
-    ownerId: string,
-    tasks: ReadonlyMap<string, WebsiteResultTaskShape>,
-    hiddenTaskIds: ReadonlySet<string>,
+    namedOwnerId: string,
+    namedTasks: ReadonlyMap<string, WebsiteResultTaskShape>,
+    namedHiddenTaskIds: ReadonlySet<string>,
     clock: number,
   ): readonly BoardAnswerItem[]!! {
     try sweepExpired(clock)
+    const ownerId = readBrowserIdentifierWord(namedOwnerId)
+    if (ownerId === undefined) return []
+    const tasks = new Map<string, WebsiteResultTaskShape>()
+    for (const [namedTaskId, shape] of namedTasks) {
+      const taskId = readBrowserIdentifierWord(namedTaskId)
+      if (taskId !== undefined && !tasks.has(taskId)) tasks.set(taskId, shape)
+    }
+    const hiddenTaskIds = new Set<string>()
+    for (const namedTaskId of namedHiddenTaskIds) {
+      const taskId = readBrowserIdentifierWord(namedTaskId)
+      if (taskId !== undefined) hiddenTaskIds.add(taskId)
+    }
     const newestPerTask = new Map<string, number>()
     for (const row of rows.values()) {
       const prior = newestPerTask.get(row.taskId)

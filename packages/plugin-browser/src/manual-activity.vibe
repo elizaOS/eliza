@@ -15,6 +15,7 @@ import {
   type ManualSubmitWindow,
   type ManualWaitingPage,
 } from "@elizaos/plugin-browser-client"
+import { readBrowserIdentifierWord } from "./identifier-words.vibe"
 
 export interface PointedFormRecord {
   readonly epoch: number
@@ -67,8 +68,9 @@ export function makeManualActivityGuide(): ManualActivityGuide {
     return submitWindows
   }
 
-  function acceptPersonAnswer(questionKey: string, answerEpoch: number, currentEpoch: number): boolean {
-    if (!Number.isSafeInteger(answerEpoch) || answerEpoch < currentEpoch) return false
+  function acceptPersonAnswer(namedQuestionKey: string, answerEpoch: number, currentEpoch: number): boolean {
+    const questionKey = readBrowserIdentifierWord(namedQuestionKey)
+    if (questionKey === undefined || !Number.isSafeInteger(answerEpoch) || answerEpoch < currentEpoch) return false
     personAnswers.add(questionKey)
     return true
   }
@@ -87,7 +89,8 @@ export function makeManualActivityGuide(): ManualActivityGuide {
       pointedForm = undefined
       return { decision: "invalid-evidence" }
     }
-    const unexplainedIds = parsed.gapIdStrings.filter((gapId) => !explainedGaps.has(explainedGapIdentity(input.epoch, input.documentId, gapId)))
+    const documentId = readBrowserIdentifierWord(input.documentId) ?? input.documentId
+    const unexplainedIds = parsed.gapIdStrings.map((gapId) => readBrowserIdentifierWord(gapId) ?? gapId).filter((gapId) => !explainedGaps.has(explainedGapIdentity(input.epoch, documentId, gapId)))
     const namedGap = unexplainedIds.length > 0
     let remainingGaps = activity.captureGap ? (namedGap ? unexplainedIds.length : 1) : 0
     let remainingGapIds: readonly string[] = unexplainedIds
@@ -100,7 +103,7 @@ export function makeManualActivityGuide(): ManualActivityGuide {
           gapAlreadyOpen: consumedPoint.gapAlreadyOpen,
           sameEpoch: consumedPoint.epoch === input.epoch,
           pointedDocumentString: consumedPoint.documentId.length > 0,
-          sameDocument: consumedPoint.documentId === input.documentId,
+          sameDocument: consumedPoint.documentId === documentId,
           pointAddressPresent: pointCanonical !== undefined,
           readAddressPresent: readCanonical !== undefined,
           addressChanged: pointCanonical !== undefined && readCanonical !== undefined && pointCanonical !== readCanonical,
@@ -109,13 +112,13 @@ export function makeManualActivityGuide(): ManualActivityGuide {
         namedGap,
       )
       if (explained && remainingGapIds.length === 1) {
-        explainedGaps.add(explainedGapIdentity(input.epoch, input.documentId, remainingGapIds[0]))
+        explainedGaps.add(explainedGapIdentity(input.epoch, documentId, remainingGapIds[0]))
         remainingGaps = 0
         remainingGapIds = []
       }
     }
     const sameTaskOrigin = input.origin === input.taskOrigin
-    const questionKey = buildManualActivityQuestionKey(activity, input.epoch, input.documentId, remainingGapIds, remainingGaps > 0)
+    const questionKey = buildManualActivityQuestionKey(activity, input.epoch, documentId, remainingGapIds, remainingGaps > 0)
     const alreadyAnswered = personAnswers.has(questionKey) || hostAnswers.has(questionKey)
     const question = evaluateActivityQuestion(activity, input.origin, input.epoch, remainingGaps, alreadyAnswered)
     if (question === "invalid-evidence") return { decision: "invalid-evidence" }
@@ -131,7 +134,10 @@ export function makeManualActivityGuide(): ManualActivityGuide {
   }
 
   return {
-    recordPointedForm: (record) => { pointedForm = record },
+    recordPointedForm: (record) => {
+      const documentId = readBrowserIdentifierWord(record.documentId)
+      pointedForm = documentId === undefined ? undefined : { ...record, documentId }
+    },
     recordShownStep,
     windows: () => submitWindows,
     acceptPersonAnswer,
@@ -140,7 +146,7 @@ export function makeManualActivityGuide(): ManualActivityGuide {
       pointedForm = undefined
       hostAnswers.clear()
     },
-    hasHostAnswer: (questionKey) => hostAnswers.has(questionKey),
-    hasPersonAnswer: (questionKey) => personAnswers.has(questionKey),
+    hasHostAnswer: (questionKey) => hostAnswers.has(readBrowserIdentifierWord(questionKey) ?? questionKey),
+    hasPersonAnswer: (questionKey) => personAnswers.has(readBrowserIdentifierWord(questionKey) ?? questionKey),
   }
 }

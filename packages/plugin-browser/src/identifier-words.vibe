@@ -1,0 +1,35 @@
+// spec/browser/arbitration.md, "Story: Keep task binding authority on its original browser"; spec/browser/websiteGoal.md, "Story: Preserve a checked answer while honoring the task's completion and ownership fences"; spec/browser/control.md, "Story: Open an address on the screen I asked from"; spec/browser/manualActivity.md, "Upstream validates evidence and scopes the question to the exact recorded activity"
+//
+// One reader for browser identifier words: owner, task, binding,
+// document, gap, question and screen client identifiers. Address
+// and goal text were trimmed in places (the screen-open address,
+// the retained-goal text), while every identifier matched
+// exactly -- so a padded task key opened a fresh arbitration
+// machine outside the clean task's epoch fence, a padded binding
+// key dispatched as a stale reference, a padded owner or task
+// saved a retained answer no clean lookup, completion or board
+// ever found (and a blank or respelled one was stored as its own
+// row), a padded document identifier never matched the pointed
+// form it named, and a respelled screen client identifier was
+// handed to the host as if a screen were bound. Edge space/tab
+// padding folds, as the existing trims did; case and interior
+// spelling are preserved; blank reads as absent; a respelled
+// word (zero-width, NBSP, bidi or control characters) is refused
+// rather than cleaned into the clean identifier, so it never
+// aliases another owner, task, binding, document or screen.
+// Descriptive address, goal and page text keeps its own folding,
+// and exact receipts and source references stay exact.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Browser identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readBrowserIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(asciiPadding, "")
+  if (word === "" || refusedIdentifierCharacter.test(word)) return undefined
+  return word
+}
+
+export function browserIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readBrowserIdentifierWord(value) === undefined
+}

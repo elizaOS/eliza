@@ -3,6 +3,7 @@ import { readTurnContext, type DeviceOperation } from "@elizaos/agent"
 import { deviceTurnFor } from "@elizaos/agent-host"
 import { defineAction, extractUserText, readViewInteractionClientId, unwrapUserMessageText, type Handled, type IAgentRuntime, type Memory, type Refused } from "@elizaos/core"
 import { browserOpen, openHome, screenOpenReport } from "../gen/browser__control.effect.vibe"
+import { readBrowserIdentifierWord } from "./identifier-words.vibe"
 import { browserRefusal, groundOpen } from "./proposal.vibe"
 
 export const BROWSER_OPEN = "BROWSER_OPEN"
@@ -17,7 +18,7 @@ export interface ScreenOpenResult {
 function screenOf(message: Memory): string | undefined {
   const metadata = message.content.metadata
   const completed = typeof metadata === "object" && metadata !== null && "viewDelivery" in metadata && metadata.viewDelivery === "completed-action"
-  return completed ? readViewInteractionClientId(message) : undefined
+  return completed ? readBrowserIdentifierWord(readViewInteractionClientId(message)) : undefined
 }
 
 const probe: DeviceOperation = { type: "browser_navigate", url: "https://example.com/" }
