@@ -1,0 +1,31 @@
+// spec/os/android/reminderAlarms.md, "Story: Get my reminder at its time, even after a reboot"
+import { assert, it } from "@effect/vitest"
+import { remindersClient } from "../../src/bridges/reminders.vibe"
+import type { AndroidReminderBoundOperation, AndroidReminderTarget, AndroidRemindersPlugin } from "../../src/bridges/definitions/reminders.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+const target: AndroidReminderTarget = { sourceId: "s-1", sourceRevision: "sr-1", reminderId: "r-1", occurrenceId: "o-1", revision: "rev-1" }
+const row = { id: "r-1", title: "Tea", body: "", occurrenceId: "o-1", target, createdAt: 1_700_000_000_000, at: 1_700_000_000_000, dueAt: 1_700_000_000_000, status: "scheduled", mode: "inexact", history: [{ occurrenceId: "o-0", dueAt: 1_699_000_000_000, completedAt: 1_699_000_000_000, skippedDates: 0 }] }
+const undated = { id: "r-2", title: "Tea", body: "", occurrenceId: "o-2", target, createdAt: 1_700_000_000_000, undated: true, status: "todo", mode: "none", history: [{ occurrenceId: "o-0", completedAt: 1_699_000_000_000 }] }
+it.live("no reminder listing hands over a record whose body is whitespace that says nothing", () => effect {
+  const replies: unknown[] = []
+  const plugin = {
+    listReminders: async () => replies.shift(),
+  } as unknown as AndroidRemindersPlugin
+  const reminders = remindersClient({ plugin })
+
+  for (const body of [" ", "   ", "\t", " \n "]) {
+    replies.push({ reminders: [{ ...row, body }], notificationsEnabled: true })
+    assert.strictEqual(try promise(() => failureOf(reminders.list())), "MalformedReply")
+    replies.push({ reminders: [{ ...undated, body }], notificationsEnabled: true })
+    assert.strictEqual(try promise(() => failureOf(reminders.list())), "MalformedReply")
+  }
+
+  replies.push({ reminders: [{ ...row, body: "Bring the cup" }], notificationsEnabled: true })
+  assert.deepStrictEqual((try promise(() => reminders.list())).reminders.map((record) => record.id), ["r-1"])
+  replies.push({ reminders: [row], notificationsEnabled: true })
+  assert.deepStrictEqual((try promise(() => reminders.list())).reminders.map((record) => record.id), ["r-1"])
+  replies.push({ reminders: [], notificationsEnabled: false })
+  assert.deepStrictEqual((try promise(() => reminders.list())).reminders, [])
+})
