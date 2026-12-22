@@ -246,6 +246,10 @@ export effect function startCumulativeMicrophoneCapture<Stream, Context extends 
     throw new SharedContextRateRefused({ contextRate: sharedContext.sampleRate, captureRate: sampleRate })
   }
   const context = sharedContext ?? try attemptNow(() => options.audio.open(sampleRate))
+  if (sharedContext === undefined && !sharedContextAccepted(context.sampleRate, sampleRate)) {
+    safely(() => void context.close().catch(() => undefined))
+    throw new SharedContextRateRefused({ contextRate: context.sampleRate, captureRate: sampleRate })
+  }
   const c: Capture<Stream, Context> = {
     context, custody: sharedContext === undefined ? "OwnedContext" : "SharedContext", sampleRate, speechThreshold,
     onPreview: options.onPreview, meter: options.meter, buffer, chunks: [], inflight: undefined, closed: false,
