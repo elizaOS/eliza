@@ -53,9 +53,7 @@ export effect function managedGoogleCalendar(options: ManagedCalendarOptions): C
   const { broker, owner } = options
   const cache = try managedCache(options.store)
   const feed = try managedFeed({ agentId: owner.agentId, broker, store: cache })
-  const listedRows = try Ref.make(new Map<string, ManagedCalendarSource>())
   const mine = (account: CalendarAccount) => account.accountId === owner.accountId && account.agentId === owner.agentId
-  const rowKey = (grantId: string, calendarId: string) => `${grantId}\n${calendarId}`
   const owned = (account: CalendarAccount, event: CalendarEvent, row?: ManagedCalendarSource): CalendarEvent => ({
     ...event,
     connectorAccountId: account.accountId,
@@ -66,14 +64,11 @@ export effect function managedGoogleCalendar(options: ManagedCalendarOptions): C
   const notAccepted = (code: string, message: string, retryable: boolean) => new CalendarWriteNotAccepted({ failure: { code, message, retryable } })
 
   effect function catalog(): readonly ManagedCalendarSource[]!CalendarSourceUnavailable {
-    const rows = try mapError(broker.sources(), () => unavailable("The managed Google calendars could not be listed"))
-    try Ref.set(listedRows, new Map(rows.map((row) => [rowKey(row.grantId, row.calendarId), row])))
-    return rows
+    return try mapError(broker.sources(), () => unavailable("The managed Google calendars could not be listed"))
   }
 
   effect function brokerRow(source: CalendarSourceKey): (ManagedCalendarSource | undefined)!CalendarSourceUnavailable {
-    const known = (try Ref.get(listedRows)).get(rowKey(source.grantId, source.calendarId))
-    return known ?? (try catalog()).find((row) => row.grantId === source.grantId && row.calendarId === source.calendarId)
+    return (try catalog()).find((row) => row.grantId === source.grantId && row.calendarId === source.calendarId)
   }
 
   effect function kept(account: CalendarAccount, row: ManagedCalendarSource, timeMin: number, timeMax: number): readonly CalendarEvent[]!! {
