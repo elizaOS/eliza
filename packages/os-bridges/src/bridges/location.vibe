@@ -19,6 +19,10 @@ export { locationPlugin }
 
 export const LOCATION_TIMEOUT_MS = 10000
 
+export function boundedLocationBound(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 const LOCATION_ERRORS = new Set(["PERMISSION_DENIED", "POSITION_UNAVAILABLE", "TIMEOUT"])
 
 schema Coords {
@@ -42,7 +46,7 @@ export function accessOf(grant: LocationPermissionStatus): LocationAccess {
 
 export function locationAsk(options: LocationOptions | undefined): LocationAsk {
   const accuracy = options?.accuracy ?? "high"
-  return { maxAgeMs: options?.maxAge ?? 0, timeoutMs: options?.timeout ?? LOCATION_TIMEOUT_MS, wantsPrecise: accuracy === "best" || accuracy === "high" }
+  return { maxAgeMs: boundedLocationBound(options?.maxAge, 0), timeoutMs: boundedLocationBound(options?.timeout, LOCATION_TIMEOUT_MS), wantsPrecise: accuracy === "best" || accuracy === "high" }
 }
 
 function refused(read: LocationRead): LocationReading {
