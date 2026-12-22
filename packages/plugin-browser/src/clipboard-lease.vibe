@@ -48,6 +48,7 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
   }
 
   effect function admit(secret: string): (ClipboardLeaseState | undefined)!! {
+    if (secret.trim() === "") return undefined
     const current = try machine.get()
     const backend = ports.get(current.current)
     const next = try step({ type: "admitLease" })
