@@ -209,4 +209,130 @@ describe("Fast chat hot-path optimizations", () => {
       registeredIncludesFixture: true,
     }))
   }, 120_000)
+
+  for (const deferredTools of [false, true]) {
+    it.live(`A profile's turn context reaches only the calls of its own turn, after the person's words, cut to size and never for a private view, with ${deferredTools ? "a deferred" : "a plain"} tool list (spec/agent/conversation/planning.md, "Each call of a conversation starts with the same system prompt and tools, and what changes per turn follows the history")`, effect () => {
+      const { cloud, agent } = try startCloudOwner(
+        { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+        { modules: builtinModuleFactories },
+      )
+      const runtime = agent.agent.runtime
+      if (deferredTools) configurePlannerProfile(runtime, { coreTools: ["REPLY"] })
+      const plain = try conversation(agent)
+      const withContext = try conversation(agent)
+      const words = ["Hello there.", "What is this?", "And this?", "And now?", "Once more?"]
+      const views = new Map([["Hello there.", "FIRST_VIEW lists two parcels"], ["What is this?", `SECOND_VIEW ${"é".repeat(10_000)} VIEW_TAIL`], ["And this?", "PRIVATE_VIEW shows a code"]])
+      const converse = effect (id: string) => {
+        try Effect.sync(() => cloud.script(...words.map(() => text("[answer] It lists parcels."))))
+        const before = cloud.calls.length
+        for (const [at, said] of words.entries()) {
+          try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: {
+            text: said, ...(at === 2 ? { metadata: { observation: { view: "wallet", revision: 1, sensitive: true } } } : {}),
+          } })
+        }
+        return cloud.calls.slice(before).filter(({ path }) => path.endsWith("/chat/completions"))
+          .map(({ body }) => (body as { readonly messages: readonly { readonly role: string; readonly content?: unknown }[] }).messages)
+      }
+      const withoutOption = try converse(plain.id)
+      let unanswered: AbortSignal | undefined
+      configurePlannerProfile(runtime, { turnContext: async ({ content }, signal) => {
+        if (content.text === "And now?") throw new Error("the view could not be read")
+        if (content.text === "Once more?") {
+          unanswered = signal
+          return Promise.withResolvers<string>().promise
+        }
+        return views.get(content.text ?? "")
+      } })
+      const requests = try converse(withContext.id)
+      const names = ["FIRST_VIEW", "SECOND_VIEW", "PRIVATE_VIEW", "VIEW_TAIL"]
+      const latestOf = (at: number) => String(requests[at]?.at(-1)?.content ?? "")
+      const marker = "<<<EXTERNAL_UNTRUSTED_CONTENT>>>"
+      const cutBytes = (said: string) => new TextEncoder().encode(said.slice(said.indexOf("SECOND_VIEW"), said.indexOf("\n[...]"))).length
+      const told = (messages: readonly { readonly content?: unknown }[]) => names.filter((name) => JSON.stringify(messages).includes(name))
+      const untimed = (messages: readonly unknown[]) => JSON.stringify(messages).replace(/\d+/gu, "0")
+      const stored = try host("stored messages", () => runtime.getMemories({ tableName: "messages", roomId: withContext.roomId, count: 50 }))
+      try Effect.try(() => assert.deepStrictEqual({
+        requests: requests.length,
+        told: requests.map(told),
+        earlierUnchanged: requests.map((messages, at) => untimed(messages.slice(0, -1)) === untimed((withoutOption[at] ?? []).slice(0, -1))),
+        afterTheWords: latestOf(0).indexOf("Hello there.") < latestOf(0).indexOf(marker) && latestOf(0).indexOf(marker) < latestOf(0).indexOf("FIRST_VIEW"),
+        cutTo: cutBytes(latestOf(1)),
+        stored: told(stored.map(({ content }) => ({ content }))),
+        stoppedWaiting: unanswered?.aborted,
+      }, {
+        requests: 5,
+        told: [["FIRST_VIEW"], ["SECOND_VIEW"], [], [], []],
+        earlierUnchanged: [true, true, true, true, true],
+        afterTheWords: true,
+        cutTo: 16_384,
+        stored: [],
+        stoppedWaiting: true,
+      }))
+    }, 120_000)
+  }
+
+  it.live('A JSON answer that shares its keys with the JSON turn context is delivered after one call, and a call copied from that context never runs (spec/agent/conversation/planning.md, "A response that is only a written call of an offered tool runs as that call, and one copying the host\'s own data is asked again once")', effect () => {
+    const { cloud, agent } = try startCloudOwner(
+      { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+      { modules: builtinModuleFactories },
+    )
+    const call = JSON.stringify({ action: "CALCULATE", expression: "6 * 7" })
+    const card = JSON.stringify({ text: "Two parcels are due today.", actions: [{ open: "parcels" }] })
+    configurePlannerProfile(agent.agent.runtime, { replyTextField: "text", turnContext: ({ content }) => content.text === "What is due?" ? card : call })
+    const { id } = try conversation(agent)
+    const converse = effect (words: string, script: () => Parameters<typeof cloud.script>) => {
+      try Effect.sync(() => cloud.script(...script()))
+      const before = cloud.calls.length
+      const answer = try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: { text: words } })
+      const requests = cloud.calls.slice(before).filter(({ path }) => path.endsWith("/chat/completions"))
+      return { calls: requests.length, ranATool: JSON.stringify(requests).includes('"role":"tool"'), done: framesOf(answer.text).at(-1)?.fullText }
+    }
+    const said = JSON.stringify({ text: "You have two parcels.", actions: [] })
+    const shared = try converse("What is due?", () => [text(said)])
+    const copied = try converse("What does this say?", () => [text(call), text("[answer] It shows a sum.")])
+    try Effect.try(() => assert.deepStrictEqual({ shared, copied }, {
+      shared: { calls: 1, ranATool: false, done: said },
+      copied: { calls: 2, ranATool: false, done: "It shows a sum." },
+    }))
+  }, 120_000)
+
+  it.live("A profile's reply field streams only its own words, marked until the whole JSON settles, through a tool call, a failed action and a repair (spec/agent/conversation/planning.md, \"A pending-work cue is spoken only before work runs and is never the reply, and an answer is delivered whole\"; spec/agent/conversation/replyStream.md, \"A frame marks its text provisional while any of it may be taken back, and only a whole text clears the mark\")", effect () => {
+    const { cloud, agent } = try startCloudOwner(
+      { load: [basicActionsModuleName], allowed: ["REPLY", "IGNORE", "NONE", "CALCULATE"] },
+      { modules: builtinModuleFactories },
+    )
+    configurePlannerProfile(agent.agent.runtime, { streamCleanRepliesImmediately: true, replyTextField: "text" })
+    const { id } = try conversation(agent)
+    const answerWith = (said: string) => JSON.stringify({ text: said, actions: [{ open: "ACTION_FIELD" }] })
+    const inParts = (written: string) => written.match(/[\s\S]{1,7}/gu) ?? []
+    const summarized = (frames: readonly Frame[]) => {
+      const tokens = frames.filter(({ type }) => type === "token")
+      const early = tokens.filter(({ provisional }) => provisional === true)
+      return {
+        streamed: early.length > 0, unmarked: tokens.filter(({ provisional }) => provisional !== true).map(({ fullText }) => fullText),
+        leaked: early.some((frame) => JSON.stringify(frame).includes("ACTION_FIELD") || JSON.stringify(frame).includes("actions")), done: frames.at(-1)?.fullText,
+      }
+    }
+    const converse = effect (words: string, script: () => Parameters<typeof cloud.script>) => {
+      try Effect.sync(() => cloud.script(...script()))
+      const answer = try stream(agent, { method: "POST", path: `/api/conversations/${id}/messages/stream`, body: { text: words } })
+      return summarized(framesOf(answer.text))
+    }
+    const direct = try converse("Say hello.", () => [text(...inParts(answerWith("Hello there, neighbor.")))])
+    const tagged = try converse("Say hello again.", () => [text(...inParts(`[answer]${answerWith("Hello again, neighbor.")}`))])
+    const worked = try converse("What is 6 times 7?", () => [
+      toolCalls(answerWith("Let me work that out."), { name: "CALCULATE", arguments: { expression: "6 * 7" } }), text(...inParts(answerWith("That is 42."))),
+    ])
+    const failed = try converse("Add two plus two.", () => [
+      toolCalls("", { name: "CALCULATE", arguments: { expression: "two plus two" } }), text(...inParts(answerWith("Done!"))),
+      text(`[answer] I couldn't compute that.\n[reported 1: "I couldn't compute that."]`),
+    ])
+    const settled = (said: string) => ({ streamed: true, unmarked: [said], leaked: false, done: said })
+    try Effect.try(() => assert.deepStrictEqual({ direct, tagged, worked, failed: { ...failed, unmarked: failed.unmarked.length, done: failed.done === failed.unmarked[0] } }, {
+      direct: settled(answerWith("Hello there, neighbor.")),
+      tagged: settled(answerWith("Hello again, neighbor.")),
+      worked: settled(answerWith("That is 42.")),
+      failed: { streamed: true, unmarked: 1, leaked: false, done: true },
+    }))
+  }, 120_000)
 })

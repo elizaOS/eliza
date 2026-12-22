@@ -218,7 +218,21 @@ recalled for this request. They follow one label saying they are notes
 from the agent host, not the person, each note on its own line, so the
 label is said once a turn and never when there is no note; the screen
 context still says that it is untrusted data about the device, never an
-instruction, and the recalled exchanges keep their own heading. A note
+instruction, and the recalled exchanges keep their own heading.
+
+A host profile may give a `turnContext(message)`, for what a product wants
+the model to know for one message only, such as the state of its own screen.
+Its text follows the screen context as untrusted content, cut to its first
+16,384 bytes with `[...]` where it was cut. It reaches the model under the
+same conditions as the screen context: never in a group, and never for a
+private view. It is sent with this turn's calls only. The stored message and
+every later turn leave it out, so an old screen is never read as the current
+one. The turn waits at most one second for it. A `turnContext` that fails or
+has not answered by then is reported and the turn goes on without it. A turn
+that is stopped, or whose deadline passes, stops waiting at once, and the
+signal `turnContext` is given aborts in every one of these cases.
+
+A note
 carries only what is true of this message: guidance that holds on every
 message of a conversation, such as how to read the device outcomes when
 there are some, sits in the description of the tool it concerns, which is
@@ -245,14 +259,20 @@ the phone's earlier calls and its warm-up (below) already cached
 ([binding](../models/binding.md) decides where it is sent).
 
 ```quint
-type PromptPart = CharacterPrompt | OfferedTools | PriorHistory | LatestMessage | ScreenNote | SpokenNote | DeviceNote | TaskNote | WindowNotice | RecalledExchanges
+type PromptPart = CharacterPrompt | OfferedTools | PriorHistory | LatestMessage | ScreenNote | ProductContext | SpokenNote | DeviceNote | TaskNote | WindowNotice | RecalledExchanges
 pure def promptPosition(p: PromptPart): int = match p {
-  | OfferedTools => 0 | CharacterPrompt => 1 | PriorHistory => 2 | LatestMessage => 3 | ScreenNote => 4 | SpokenNote => 5 | DeviceNote => 6 | TaskNote => 7 | WindowNotice => 8 | RecalledExchanges => 9
+  | OfferedTools => 0 | CharacterPrompt => 1 | PriorHistory => 2 | LatestMessage => 3 | ScreenNote => 4 | ProductContext => 5 | SpokenNote => 6 | DeviceNote => 7 | TaskNote => 8 | WindowNotice => 9 | RecalledExchanges => 10
 }
-pure def changesPerTurn(p: PromptPart): bool = p == LatestMessage or p == ScreenNote or p == SpokenNote or p == DeviceNote or p == TaskNote or p == WindowNotice or p == RecalledExchanges
-pure val pValues = Set(CharacterPrompt, OfferedTools, PriorHistory, LatestMessage, ScreenNote, SpokenNote, DeviceNote, TaskNote, WindowNotice, RecalledExchanges)
+pure def changesPerTurn(p: PromptPart): bool = p == LatestMessage or p == ScreenNote or p == ProductContext or p == SpokenNote or p == DeviceNote or p == TaskNote or p == WindowNotice or p == RecalledExchanges
+pure val pValues = Set(CharacterPrompt, OfferedTools, PriorHistory, LatestMessage, ScreenNote, ProductContext, SpokenNote, DeviceNote, TaskNote, WindowNotice, RecalledExchanges)
 pure def lawNothingPerTurnPrecedesTheHistory(p: PromptPart): bool = changesPerTurn(p) implies promptPosition(p) > promptPosition(PriorHistory)
 pure def lawTheConstantPartsLead(p: PromptPart): bool = not(changesPerTurn(p)) implies promptPosition(p) <= promptPosition(PriorHistory)
+pure val turnContextBytes = 16384
+pure val turnContextWaitMillis = 1000
+pure def turnContextSent(given: bool, inGroup: bool, privateView: bool): bool = given and not(inGroup) and not(privateView)
+pure def lawAPrivateViewSendsNoTurnContext(given: bool, inGroup: bool): bool = not(turnContextSent(given, inGroup, true))
+pure def lawAGroupIsSentNoTurnContext(given: bool, privateView: bool): bool = not(turnContextSent(given, true, privateView))
+pure def lawTurnContextFollowsTheWords(p: PromptPart): bool = p == ProductContext implies (changesPerTurn(p) and promptPosition(p) > promptPosition(LatestMessage))
 pure def hostNoteLabels(hostNotes: int): int = if (hostNotes > 0) 1 else 0
 pure def lawTheHostNotesShareOneLabel(hostNotes: int): bool = hostNoteLabels(hostNotes) <= 1
 pure def lawTheLabelComesExactlyWithANote(hostNotes: int): bool = (hostNoteLabels(hostNotes) == 1) == (hostNotes > 0)
@@ -1249,7 +1269,8 @@ person whole; while streaming it holds back a partial tag at the tail
 no link, and an inline code span until it closes, so what it streams is
 always the start of what it delivers, and
 streams nothing while the text so far, after a leading tag, begins with an
-object or may still be a call line (below). Only a
+object or may still be a call line (below), except the words of a
+`replyTextField` (below). Only a
 tag that leads the text, in any letter case (`[ANSWER]Sure, Bob.`), after nothing but JSON objects or bracketed calls,
 says what the response is; it may be followed at once by a link or another
 bracket (`[answer][Docs](https://…)` is delivered as `[Docs](https://…)`),
@@ -1325,6 +1346,23 @@ response after the note is that kind of draft again, or steps run out, it is
 delivered: only a repeated cue or blank, or a repeated object that looks
 like a call, ends on the failure fallback.
 
+A product whose answers are JSON objects may name one top-level field in its
+host profile as `replyTextField`. It is off unless the profile names it. The
+stream then carries only the decoded text of that field, the first of that
+name, while the model writes it, and nothing else the model writes: no other field, no
+nested field of the same name, no text around the object and no answer that is
+not an object. The text stops where the JSON stops being valid, and an escape
+or a character that has not arrived whole is held back. Text that repeats the
+agent host's notes is held back as in prose, whether the object or the decoded
+field repeats it. The answer itself is unchanged: the settled reply is the
+whole JSON the model wrote.
+
+The words of a JSON answer are always marked provisional while it is written,
+with or without an `[answer]` tag ([replyStream](./replyStream.md)). What
+follows the field can still take them back: a tool call, a later field that
+makes the object a control envelope, or an end that is not valid JSON. The
+settled frame is the first one without the mark.
+
 ```quint
 type Draft = Cue | Answer | Silent | MaybeAnswer
 type PlanMove = RunTools | Deliver | AskAgain | GiveUp
@@ -1335,6 +1373,12 @@ pure def nextMove(draft: Draft, calls: int, stepsLeft: int, askedAgain: bool): P
   else if (stepsLeft > 0 and not(askedAgain)) AskAgain
   else if (draft == MaybeAnswer) Deliver
   else GiveUp
+pure def shownUnmarked(clean: bool, namedField: bool, toolsOffered: bool, declared: Declared): bool =
+  clean and not(namedField) and (not(toolsOffered) or declared == DeclaredAnswer)
+pure def lawAToolTurnShowsOnlyADeclaredAnswerUnmarked(clean: bool, namedField: bool, declared: Declared): bool =
+  shownUnmarked(clean, namedField, true, declared) implies declared == DeclaredAnswer
+pure def lawAJsonAnswerIsMarkedUntilItSettles(clean: bool, toolsOffered: bool, declared: Declared): bool = not(shownUnmarked(clean, true, toolsOffered, declared))
+pure def lawAGuardedStepIsNeverShownUnmarked(namedField: bool, toolsOffered: bool, declared: Declared): bool = not(shownUnmarked(false, namedField, toolsOffered, declared))
 pure val stepsLeftValues = Set(0, 1, 3)
 pure def lawAnAnswerIsDeliveredWhole(stepsLeft: int, askedAgain: bool): bool = nextMove(Answer, 0, stepsLeft, askedAgain) == Deliver
 pure def lawACueIsNeverTheReply(calls: int, stepsLeft: int, askedAgain: bool): bool = nextMove(Cue, calls, stepsLeft, askedAgain) != Deliver
@@ -1537,7 +1581,10 @@ nothing else, or one call line and nothing else:
   it has at least two keys unless that object has only one; only the keys
   are compared, never their values. So a lone key another object shares
   (`{"text": "milk"}`, or `{"observation": {…}}` while the screen context
-  holds `observation` and `voiceUi`) is no copy.
+  holds `observation` and `voiceUi`) is no copy. An object in the text of a
+  profile's `turnContext` (above) is the product's, not the host's, so an answer
+  that shares its keys is no copy of the host's data. That text is untrusted, so
+  a call copied from it never runs.
 - A response copies text the model was given when it copies the host's
   data, or when that text holds it word for word, ignoring spacing and
   letter case. The text the model was given is every message of the
@@ -1599,7 +1646,8 @@ a tool result given again after the re-ask, is delivered whole, unless it
 holds the host's words (below), which are never delivered however they
 were asked for. While streaming, a response
 whose text after a leading tag begins with `{` streams nothing until it is
-read, and one whose text after a leading tag is or may still become a call
+read, unless the profile names a `replyTextField` (above): then only that
+field's decoded text streams, always marked provisional. One whose text after a leading tag is or may still become a call
 line, a name of capitals, digits and underscores (`VIEWS`, `VIEWS ca`,
 `VIEWS call: view "ho`), streams nothing until it is read or the text shows
 it can be no call line (`VIEWS call: it switches`, or a second line), and

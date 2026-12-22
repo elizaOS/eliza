@@ -239,7 +239,9 @@ capability refusal. An enabled transcription route refuses unadvertised file
 formats before contacting the supplier. The document also gives the maximum
 upload body in bytes. An existing session can still be
 revoked. A public release requires supplier cost limits for every operation
-and format it advertises.
+and format it advertises. Its limit for a live window covers the
+[largest window](./services/speechSession.md) at the configured speech rates, so
+no window can cost more than the capacity reserved for it.
 
 ```quint
 type SpeechDelivery = SpokenReply | LiveConversation | RecordedFile({ format: str })
