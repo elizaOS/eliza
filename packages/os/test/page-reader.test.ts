@@ -1,4 +1,4 @@
-// spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for"; spec/os/browser/pageCommands.md, "An observation belongs to the live binding it was read under, and a read or an input holds none"
+// spec/os/browser/pageCommands.md, "Story: Run a website task step only on the page it was planned for"; spec/os/browser/pageCommands.md, "An observation belongs to the live binding it was read under, and a read or an input holds none"; spec/os/android/passwords/autofill.md, "A form with a card box is never a sign-in"
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -1286,5 +1286,35 @@ describe('Open Shadow DOM components, piercing guidance rects, and nested #logon
     await expect.poll(guided, { timeout: 5000 }).toBe(true);
     await near(await ring(), tab.frameLocator("#logonbox").locator("#lb-user #inp"));
     await call(pageGuidance, [{ kind: "hide" }]);
+  });
+});
+
+const loginFields = () => {
+  const file = "../android/browser-surface/src/main/java/ai/eliza/plugins/browsersurface/BrowserLoginFields.java";
+  const block = readFileSync(new URL(file, import.meta.url), "utf8").split('String SCRIPT = """')[1]?.split('""";')[0];
+  if (block === undefined) throw new Error("the login field reporter is not in BrowserLoginFields.java");
+  return block.replaceAll("\\\\", "\\");
+};
+const reported = async (body: string, values: Readonly<Record<string, string>>) => {
+  await open(`${shop}/login-fields`);
+  await tab.setContent(`<!doctype html><form action="/received"><fieldset>${body}</fieldset><button id="send">Continue</button></form><script>document.addEventListener("submit", (event) => event.preventDefault())</script>`);
+  await evaluate("globalThis.__elizaLoginFields = { sent: [], postMessage(message) { this.sent.push(message.split('|')); }, addEventListener() {} }");
+  await evaluate(loginFields());
+  for (const [selector, value] of Object.entries(values)) {
+    await tab.locator(selector).focus();
+    await tab.locator(selector).fill(value);
+  }
+  await tab.locator("#send").click();
+  const messages = Schema.decodeUnknownSync(Schema.Array(Schema.Array(Schema.String)))(await evaluate("globalThis.__elizaLoginFields.sent"));
+  return { kinds: messages.map(([kind = ""]) => kind), submitted: messages.filter(([kind]) => kind === "submit").map((message) => message.slice(4)) };
+};
+
+describe('The login field reporter leaves a card form alone (spec/os/android/passwords/autofill.md, "A form with a card box is never a sign-in")', () => {
+  it("reports and saves an ordinary sign-in, and nothing of a form with a card box in it", async () => {
+    const typed = { "#name": "person", "#secret": "synthetic" };
+    expect((await reported(`<input id="name" autocomplete="username"><input id="secret" type="password">`, typed)).submitted).toEqual([["person", "synthetic"]]);
+    expect(await reported(`<input id="name"><input id="secret" type="password" autocomplete="billing cc-csc">`, typed)).toEqual({ kinds: [], submitted: [] });
+    expect(await reported(`<input id="name" autocomplete="cc-number"><input id="secret" type="password">`, typed)).toEqual({ kinds: [], submitted: [] });
+    expect(await reported(`<input id="name"><select autocomplete="cc-exp-month"><option>12</option></select><input id="secret" type="password">`, typed)).toEqual({ kinds: [], submitted: [] });
   });
 });

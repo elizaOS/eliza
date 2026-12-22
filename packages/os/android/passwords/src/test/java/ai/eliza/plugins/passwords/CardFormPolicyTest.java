@@ -107,6 +107,32 @@ public final class CardFormPolicyTest {
     }
   }
 
+  // spec/os/android/passwords/autofill.md, "A form with a card box is never a sign-in"
+  @Test public void sendsACheckoutWithAMaskedSecurityCodeToTheCardPathOnly() throws Exception {
+    PasswordFormPolicy.Node root = new PasswordFormPolicy.Node();
+    PasswordFormPolicy.Node number = webField("f-num", "shop.example.com", "https", "https://shop.example.com", "cc-number");
+    PasswordFormPolicy.Node code = webField("f-csc", "shop.example.com", "https", "https://shop.example.com", "cc-csc");
+    code.htmlType = "password";
+    number.value = "4242424242424242";
+    code.value = "739";
+    root.add(number).add(code);
+
+    PasswordFormPolicy.Target target = PasswordFormPolicy.evaluate(BROWSER, HOST, false, root, TRUST, false, true);
+    assertTrue(target.isCard());
+    assertEquals("f-num", target.cardNumberId);
+    assertEquals("f-csc", target.cvvId);
+    assertNull(target.passwordId);
+
+    for (boolean forSave : new boolean[]{false, true}) {
+      try {
+        PasswordFormPolicy.evaluate(BROWSER, HOST, false, root, TRUST, forSave, forSave);
+        fail("Expected a checkout never to be a sign-in");
+      } catch (PasswordFormPolicy.Rejected expected) {
+        assertEquals("Card form", expected.getMessage());
+      }
+    }
+  }
+
   @Test public void detectsNativeAndroidAppCardFormWhenEnabled() throws Exception {
     PasswordFormPolicy.Node root = new PasswordFormPolicy.Node();
     root.add(appField("a-num", "creditCardNumber"));

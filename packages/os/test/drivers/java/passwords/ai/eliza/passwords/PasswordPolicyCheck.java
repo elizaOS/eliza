@@ -67,6 +67,12 @@ public final class PasswordPolicyCheck {
     return node;
   }
 
+  private static Node marked(String id, int inputType, String autocomplete) {
+    Node node = field(id, inputType);
+    node.htmlAutocomplete = autocomplete;
+    return node;
+  }
+
   private static Node valued(String id, int inputType, String value) {
     Node node = field(id, inputType);
     node.value = value;
@@ -198,6 +204,16 @@ public final class PasswordPolicyCheck {
     }
     cursor.add(field("p", TEXT_PASSWORD));
     rejects("a structure past the bounds", "Form exceeds bounds", () -> fill(APP, false, deep));
+
+    // spec/os/android/passwords/autofill.md, "A form with a card box is never a sign-in"
+    rejects("a masked security code", "Card form", () -> fill(BROWSER, false, web("example.com", "https", field("n", TEXT), marked("csc", TEXT_PASSWORD, "billing cc-csc"))));
+    rejects("a card number before a password box", "Card form", () -> fill(BROWSER, false, web("example.com", "https", marked("n", TEXT, "cc-number"), field("p", TEXT_PASSWORD))));
+    Node unshown = marked("month", TEXT, "CC-Exp-Month");
+    unshown.visible = false;
+    unshown.text = false;
+    rejects("a hidden card list beside a password box", "Card form", () -> fill(BROWSER, false, web("example.com", "https", unshown, field("p", TEXT_PASSWORD))));
+    rejects("an app's masked security code", "Card form", () -> fill(APP, false, root(field("u", TEXT), field("p", TEXT_PASSWORD, "creditCardSecurityCode"))));
+    check("an address box leaves a sign-in alone", "p".equals(fill(BROWSER, false, web("example.com", "https", marked("zip", TEXT, "postal-code"), field("u", TEXT_EMAIL), field("p", TEXT_PASSWORD))).passwordId));
   }
 
   private void saves() throws Exception {
@@ -208,6 +224,13 @@ public final class PasswordPolicyCheck {
     Node user = valued("u", TEXT_EMAIL, "synthetic.user@example.test");
     rejects("confirm fields that differ", "Different passwords entered", () -> save(BROWSER, web("example.com", "https", user, valued("p", TEXT_PASSWORD, "synthetic-value-1"), valued("c", TEXT_PASSWORD, "synthetic-value-2"))));
     rejects("an empty password", "No password entered", () -> save(APP, root(valued("u", TEXT_EMAIL, "synthetic.user@example.test"), valued("p", TEXT_PASSWORD, ""))));
+    // spec/os/android/passwords/autofill.md, "A form with a card box is never a sign-in"
+    Node code = valued("csc", TEXT_PASSWORD, "synthetic-value-1");
+    code.htmlAutocomplete = "cc-csc";
+    rejects("a masked security code is never saved", "Card form", () -> save(BROWSER, web("example.com", "https", valued("u", TEXT, "synthetic.user"), code)));
+    for (String number : List.of("4242424242424242", "4242 4242 4242 4242", "3782-822463-10005"))
+      rejects("a card number as a username", "Card number entered", () -> save(BROWSER, web("example.com", "https", valued("u", TEXT, number), valued("p", TEXT_PASSWORD, "123"))));
+    check("a phone number is an ordinary username", "2125550147".equals(save(BROWSER, web("example.com", "https", valued("u", TEXT, "2125550147"), valued("p", TEXT_PASSWORD, "synthetic-value-1"))).username));
     long[] now = {1000};
     PasswordRequests requests = new PasswordRequests(() -> now[0], RANDOM);
     String token = requests.offerSave(captured, captured.webOrigin);

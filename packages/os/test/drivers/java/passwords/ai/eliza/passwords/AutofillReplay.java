@@ -232,6 +232,12 @@ public final class AutofillReplay {
         if (save) {
             user.value = "synthetic.user@example.test";
             for (int i = 0; i < entered; i++) login.get(i + 1).value = !agree && i == 1 ? "synthetic-value-2" : "synthetic-value-1";
+            if ((Boolean) evidence.get("usernameIsCardNumber")) user.value = "4242 4242 4242 4242";
+        }
+        if ((Boolean) evidence.get("cardBox")) {
+            Node card = field("card", TEXT);
+            card.htmlAutocomplete = "billing cc-number";
+            login.add(card);
         }
         Node root = new Node(), holder = root;
         String expected, top;
