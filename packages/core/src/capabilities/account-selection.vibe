@@ -391,7 +391,13 @@ effect function selectConnectedAccount(
     }
   }
 
-  const ranked = eligible.sort((a, b) => a.signal.unitCostMicros - b.signal.unitCostMicros)
+  const ranked = eligible.sort((a, b) => {
+    const costDifference = a.signal.unitCostMicros - b.signal.unitCostMicros
+    if (costDifference !== 0) return costDifference
+    const aRegionMatched = policy.preferredRegion !== null && a.signal.region === policy.preferredRegion
+    const bRegionMatched = policy.preferredRegion !== null && b.signal.region === policy.preferredRegion
+    return Number(bRegionMatched) - Number(aRegionMatched)
+  })
   const winner = ranked[0]
   return {
     outcome: "selected",
