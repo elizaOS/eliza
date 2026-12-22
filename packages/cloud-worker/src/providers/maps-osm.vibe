@@ -27,6 +27,10 @@ type Parsed<A> = { readonly kind: "value"; readonly value: A } | { readonly kind
 
 export const osmAttribution = "© OpenStreetMap contributors (ODbL). Search: Nominatim. Routing: GraphHopper."
 
+export function boundedOsmLimit(limit: number | undefined): number {
+  return limit !== undefined && Number.isFinite(limit) ? limit : 10
+}
+
 const userAgent = "elizaOS-Cloud-Maps/1"
 const osmId = /^[NWR][1-9][0-9]{0,18}$/
 const graphHopperProfiles: Readonly<Record<Exclude<RoutesRequest["mode"], "transit">, string>> = { drive: "car", walk: "foot", bicycle: "bike" }
@@ -261,7 +265,7 @@ export function osmMapsProvider(settings: OsmSettings): MapsProvider {
     const near = request.near
     const outcome = try call(nominatim("search", {
       q: request.query,
-      limit: String(request.limit ?? 10),
+      limit: String(boundedOsmLimit(request.limit)),
       ...(addressesOnly ? { layer: "address" } : {}),
       ...(near === undefined ? {} : { viewbox: [near.longitude - 0.1, near.latitude + 0.1, near.longitude + 0.1, near.latitude - 0.1].join(",") }),
     }))
