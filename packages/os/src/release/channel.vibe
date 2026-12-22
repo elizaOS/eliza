@@ -18,6 +18,10 @@ module node {
 
   const MAX_REDIRECTS = 5
 
+  export function boundedReleaseTimeoutMs(value: number | undefined, fallback: number): number {
+    return value !== undefined && Number.isFinite(value) ? value : fallback
+  }
+
   export interface FetchResult {
     readonly status: number
     readonly finalUrl: string
@@ -60,7 +64,7 @@ module node {
       readonly timeoutMs?: number
     },
   ): Promise<FetchResult> {
-    const timeoutMs = options.timeoutMs ?? 15_000
+    const timeoutMs = boundedReleaseTimeoutMs(options.timeoutMs, 15_000)
     let currentUrl = initialUrl
     for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
       const urlProblems = checkUrl(currentUrl)
@@ -99,6 +103,7 @@ module node {
   }
 }
 import { fetchConstrained } from node
+export { boundedReleaseTimeoutMs } from node
 
 export interface VerifyApkChannelOptions {
   readonly manifestUrl: string
