@@ -1379,6 +1379,41 @@ export interface ExecCommandAnalysis {
   readonly allowlisted: boolean
 }
 
+const READ_ONLY_GIT_SUBCOMMANDS = new Set([
+  "blame", "cat-file", "describe", "diff", "grep", "log", "ls-files", "ls-tree",
+  "rev-parse", "show", "status",
+])
+
+function safeBinArgs(executable: string, args: readonly string[]): boolean {
+  const hasFlag = (...flags: string[]) => args.some((arg) => flags.some((flag) => arg === flag || arg.startsWith(`${flag}=`)))
+  switch (executable) {
+    case "find":
+      return !args.some((arg) => ["-delete", "-exec", "-execdir", "-ok", "-okdir"].includes(arg)
+        || arg.startsWith("-fprint") || arg.startsWith("-fprintf") || arg === "-fls")
+    case "sed":
+      // A sed program can execute (`e`), write (`w`/`s///w`) and edit in place;
+      // the program text is not parsed here, so no sed call is approval-free.
+      return false
+    case "git": {
+      const subcommand = args[0] ?? ""
+      if (!READ_ONLY_GIT_SUBCOMMANDS.has(subcommand)) return false
+      return !hasFlag("--ext-diff", "--open-files-in-pager", "--output", "--textconv", "-O")
+    }
+    case "rg":
+      return !hasFlag("--hostname-bin", "--pre", "--pre-glob", "--search-zip", "-z")
+    case "jq":
+      return !hasFlag("--null-input", "--rawfile", "--slurpfile", "-n")
+        && !args.some((arg) => /(^|[^A-Za-z0-9_])(env|inputs?|__loc__)([^A-Za-z0-9_]|$)/.test(arg))
+    case "sort":
+      return !hasFlag("--compress-program", "--output", "-o")
+        && !args.some((arg) => /^-[A-Za-z]*o/.test(arg))
+    case "uniq":
+      return args.filter((arg) => !arg.startsWith("-")).length <= 1
+    default:
+      return true
+  }
+}
+
 export class ExecApprovalService extends Service {
   static override serviceType = EXEC_APPROVAL_SERVICE
   override capabilityDescription = "Analyzes shell commands and evaluates per-agent exec approval allowlists."
@@ -1410,7 +1445,8 @@ export class ExecApprovalService extends Service {
     const tokens = splitShellArgs(command, platformShellDialect()) ?? []
     const executable = (tokens[0] ?? "").split("/").pop() ?? ""
     const args = tokens.slice(1)
-    const safeBin = tokens[0] === executable && DEFAULT_SAFE_BINS.includes(executable) && !/[;&|<>$`\r\n]/.test(command)
+    const safeBin = tokens[0] === executable && DEFAULT_SAFE_BINS.includes(executable)
+      && !/[;&|<>$`\r\n]/.test(command) && safeBinArgs(executable, args)
     const allowlisted = tokens.length > 0 && this.allowlist.some((entry) => command.trim() === entry.pattern)
     return { executable, args, safeBin, allowlisted }
   }

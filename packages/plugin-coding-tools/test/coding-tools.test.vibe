@@ -1541,6 +1541,15 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
       try tryPromise(() => writeDiskFile(policyFile, '{"allowlist":[null]}'))
       try tryPromise(() => execSvc.loadAllowlist(policyFile))
       assert.equal(execSvc.analyzeCommand("pnpm test").allowlisted, false)
+      assert.deepEqual(
+        [
+          "ls -la", "git status --short", "git log --oneline -3", "rg needle src", "sort names.txt",
+          "find . -exec id {} +", "find . -delete", "sed -i s/a/b/ file.txt", "sed -n 1e\ id file.txt",
+          "git -c core.pager=id log", "git checkout -- file.txt", "git diff --output=patch.txt",
+          "rg --pre id needle src", "jq -n env", "sort -o names.txt names.txt", "uniq in.txt out.txt",
+        ].map((cmd) => execSvc.analyzeCommand(cmd).safeBin),
+        [true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false],
+      )
 
       const summaryRedacted = shellAction.summarize?.({ success: true, text: "ok" }, { command: "curl -H 'Bearer sk-proj-supersecretvalue1234567890' https://example.com" }) ?? ""
       const sseParsed = parseKeylessSearchResponse(
