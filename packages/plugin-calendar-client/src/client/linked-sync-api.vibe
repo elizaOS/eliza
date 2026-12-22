@@ -2,6 +2,7 @@
 import type { LinkedCalendarCandidate, LinkedCalendarControlRequest, LinkedCalendarDestination, LinkedCalendarMapping, LinkedCalendarSyncReport } from "../linked-sync/index.vibe"
 import type { CalendarFetch } from "./calendar-api.vibe"
 import { type DestinationChoice } from "../../gen/calendar__linkedSync.effect.vibe"
+import { readCalendarIdentifierWord } from "./identifier-words.vibe"
 
 export interface LinkedCalendarControlView {
   readonly revision: number
@@ -47,18 +48,55 @@ export interface LinkedSyncApi {
 const base = "/api/calendar"
 const post = (body: unknown) => ({ method: "POST", body: JSON.stringify(body) })
 
+function identifier(value: string | undefined, sentence: string): string {
+  const read = readCalendarIdentifierWord(value)
+  if (read === undefined) throw new Error(sentence)
+  return read
+}
+
+function destinationWords(destination: LinkedCalendarDestination | null | undefined, sentence: string): void {
+  if (destination === null || destination === undefined) return
+  identifier(destination.connectorAccountId, sentence)
+  identifier(destination.providerCalendarId, sentence)
+  if (destination.grantId !== undefined) identifier(destination.grantId, sentence)
+}
+
+function reviewedWords(reviewed: LinkedCalendarMapping, sentence: string): void {
+  identifier(reviewed.linkId, sentence)
+  identifier(reviewed.localEventId, sentence)
+  identifier(reviewed.handoffKey, sentence)
+  if (reviewed.providerEventId !== null) identifier(reviewed.providerEventId, sentence)
+  destinationWords(reviewed.destination, sentence)
+}
+
 export function createLinkedSyncApi(fetch: CalendarFetch): LinkedSyncApi {
   return {
     getLinkedCalendarControl: () => fetch<LinkedCalendarControlView>(`${base}/sync-control`),
     getLinkedCalendarSyncReport: (expectedRevision) => fetch(`${base}/sync-control/report?expectedRevision=${encodeURIComponent(String(expectedRevision))}`),
-    updateLinkedCalendarControl: (request) => fetch<LinkedCalendarControlResult>(`${base}/sync-control`, post(request)),
+    updateLinkedCalendarControl: async (request) => {
+      identifier(request.idempotencyKey, "Linked calendar control requires a stable idempotencyKey.")
+      if (request.operation === "recover") identifier(request.dispatchReference, "Linked calendar recovery requires an exact dispatchReference.")
+      if (request.operation === "select") destinationWords(request.destination, "Linked calendar selection requires an exact destination.")
+      return fetch<LinkedCalendarControlResult>(`${base}/sync-control`, post(request))
+    },
     getLinkedCalendarDestinations: () => fetch<LinkedCalendarDestinations>(`${base}/sync-control/destinations`),
     listLinkedCalendarEvents: () => fetch(`${base}/links`),
     listLinkedCalendarEventViews: () => fetch(`${base}/links?view=events`),
-    linkCalendarEvent: (request) => fetch(`${base}/links`, post(request)),
-    disconnectLinkedCalendar: (reviewed, expectedRevision) =>
-      fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(reviewed.linkId)}/disconnect`, post({ expectedRevision, reviewed })),
-    rebindLinkedCalendar: (reviewed, expectedRevision, destination) =>
-      fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(reviewed.linkId)}/rebind`, post({ expectedRevision, reviewed, destination })),
+    linkCalendarEvent: async (request) => {
+      destinationWords(request, "Linking a calendar event requires an exact destination.")
+      identifier(request.localEventId, "Linking a calendar event requires an exact localEventId.")
+      identifier(request.expectedLocalRevision, "Linking a calendar event requires an exact expectedLocalRevision.")
+      identifier(request.idempotencyKey, "Linking a calendar event requires a stable idempotencyKey.")
+      return fetch(`${base}/links`, post(request))
+    },
+    disconnectLinkedCalendar: async (reviewed, expectedRevision) => {
+      reviewedWords(reviewed, "Disconnecting a linked calendar requires the exact reviewed link.")
+      return fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(reviewed.linkId)}/disconnect`, post({ expectedRevision, reviewed }))
+    },
+    rebindLinkedCalendar: async (reviewed, expectedRevision, destination) => {
+      reviewedWords(reviewed, "Rebinding a linked calendar requires the exact reviewed link.")
+      destinationWords(destination, "Rebinding a linked calendar requires an exact destination.")
+      return fetch<LinkedCalendarControlView>(`${base}/links/${encodeURIComponent(reviewed.linkId)}/rebind`, post({ expectedRevision, reviewed, destination }))
+    },
   }
 }

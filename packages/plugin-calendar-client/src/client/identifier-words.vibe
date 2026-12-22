@@ -1,0 +1,34 @@
+// spec/calendar/actions.md, "Story: Change my calendar only as I asked and know it happened"; spec/calendar/linkedSync.md, "Story: Link my resident calendar to a verified provider destination"; spec/calendar/linkedSync.md, "Story: Pause, resume or recover without replacing a newer sync decision"
+//
+// One exact-literal reader for the calendar binding words the client
+// sends: the grant and calendar a read is scoped to, the event a
+// change names, the provider version and idempotency key a write is
+// bound to, and the account, provider calendar, local event, link,
+// handoff and dispatch words a linked-sync decision names. Every one
+// is matched exactly by the far side and issued clean by its
+// producer, so a padded, blank or respelled word (zero-width, NBSP,
+// bidi or control characters) named a grant, calendar, event or
+// link that does not exist, or one the far side might strip into a
+// different one. Case and interior spelling are preserved and
+// nothing folds or trims: scoping a read to a grant, changing an
+// event and rebinding a link are granting, so their words read
+// exact-literal only, and a refused word sends nothing rather than
+// being cleaned into the clean word. Titles, notes, locations,
+// times, zones and review text keep their own handling and stay
+// exact.
+// eslint-disable-next-line no-control-regex -- Calendar binding words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readCalendarIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function calendarIdentifierWordsValid(
+  identifiers: readonly (string | undefined)[],
+): boolean {
+  return identifiers.every(
+    (value) => value === undefined || readCalendarIdentifierWord(value) === value,
+  )
+}
