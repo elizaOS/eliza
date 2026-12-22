@@ -1,0 +1,34 @@
+// spec/x/engagement.md, "Pagination tracks seen cursors and refuses cycles while engagement barriers prevent duplicate writes"
+import { assert, it } from "@effect/vitest"
+import { parseTweetPayload } from "../src/client.vibe"
+
+it.effect("a parsed post keeps its poll options in position order and its links when expanded_url is blank (spec/x/engagement.md, \"Pagination tracks seen cursors and refuses cycles while engagement barriers prevent duplicate writes\")", () => effect {
+  const parsed = parseTweetPayload(
+    {
+      id: "123",
+      text: "vote https://t.co/abc",
+      attachments: { poll_ids: ["p1"] },
+      entities: {
+        urls: [
+          { url: "https://t.co/abc", expanded_url: "" },
+          { url: "https://t.co/def", expanded_url: "  " },
+          { url: "https://t.co/ghi", expanded_url: " https://example.com/story " },
+        ],
+      },
+    },
+    {
+      polls: [
+        {
+          id: "p1",
+          options: [
+            { position: 2, label: "No", votes: 3 },
+            { position: 1, label: "Yes", votes: 7 },
+            { label: "Later", votes: 1 },
+          ],
+        },
+      ],
+    },
+  )
+  assert.deepStrictEqual(parsed.poll?.options.map((option) => option.label), ["Yes", "No", "Later"])
+  assert.deepStrictEqual(parsed.urls, ["https://t.co/abc", "https://t.co/def", "https://example.com/story"])
+})
