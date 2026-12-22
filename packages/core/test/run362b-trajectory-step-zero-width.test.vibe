@@ -13,4 +13,6 @@ it("No trajectory step id is admitted that renders as nothing", () => {
   assert.strictEqual(writtenStepId("a\u3000b"), null)
   assert.strictEqual(writtenStepId("a\u00a0b"), null)
   assert.strictEqual(writtenStepId("a\u2007b"), null)
+  assert.strictEqual(writtenStepId("step 1"), "step 1")
+  assert.strictEqual(writtenStepId("\u0301"), null)
 })
