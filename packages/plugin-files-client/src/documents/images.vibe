@@ -103,11 +103,11 @@ export effect function decodedImage(image: Blob) {
 
 export function boundedImageBound(bound: number): number {
   if (bound === Number.POSITIVE_INFINITY) return bound
-  return Number.isNaN(bound) || bound === Number.NEGATIVE_INFINITY ? maxLongSide : bound
+  return Number.isNaN(bound) || bound <= 0 ? maxLongSide : bound
 }
 
 export function boundedImageMinimum(minimum: number): number {
-  return Number.isFinite(minimum) ? minimum : 1
+  return Number.isFinite(minimum) && minimum >= 1 ? minimum : 1
 }
 
 export function fittedSize(width: number, height: number, bound: number = maxLongSide, minimum = 1) {
