@@ -309,6 +309,51 @@ pure def lawMissingRecordRefusesRowAction(selection: RowSelection): bool =
   not(mayUseSelectedVaultRecord(selection, MissingRecord))
 ```
 
+## Story: Talk about a saved password without sending it on
+
+> As the owner, I want a saved password or card number taken out of what the
+> assistant is sent, however I happen to say it, without losing ordinary
+> words from the pages it reads for me.
+
+### Page text matches a saved secret exactly, and my own words also match it loosely near a password cue
+
+An app asks the native vault to withhold saved secrets from text before the
+text goes to an assistant. It sends one or more passages, says of each
+whether it is the owner's own words or page text, and gets back the same
+passages in the same order with a mark in place of each secret. The secrets
+stay in native code. A secret matches when it appears as saved. One of four
+to seven characters must also stand apart from the letters and digits around
+it. A saved number of eight or more digits matches with or without spaces,
+dashes or dots, and beside other digits it is separated from, such as an
+expiry date.
+
+The owner's own words match more. Capitals, spaces and punctuation are
+ignored when the saved secret has six or more letters and digits, what was
+said starts and ends at whole words, and a cue such as "password", "PIN" or
+"sign-in" stands outside it and no more than eight words away. A page about
+Sunshine Pharmacy is never changed because the password is "sunshine" with
+a different capital. A mark that an earlier step left in the text is never
+matched.
+
+```quint
+type PassageSource = PageText | OwnWords
+type SavedMatch = { source: PassageSource, asSaved: bool, sameLettersAndDigits: bool, lettersAndDigits: int, wholeWords: bool, wordsFromCue: int, insideMark: bool }
+pure def looseMatch(found: SavedMatch): bool =
+  found.sameLettersAndDigits and found.lettersAndDigits >= 6 and found.wholeWords and found.wordsFromCue >= 0 and found.wordsFromCue <= 8
+pure def withholdsMatch(found: SavedMatch): bool =
+  not(found.insideMark) and (found.asSaved or (found.source == OwnWords and looseMatch(found)))
+pure val saidNearCue: SavedMatch = { source: OwnWords, asSaved: false, sameLettersAndDigits: true, lettersAndDigits: 8, wholeWords: true, wordsFromCue: 1, insideMark: false }
+pure val foundValues = Set(saidNearCue, { ...saidNearCue, source: PageText }, { ...saidNearCue, source: PageText, asSaved: true },
+  { ...saidNearCue, lettersAndDigits: 5 }, { ...saidNearCue, wordsFromCue: 9 }, { ...saidNearCue, wordsFromCue: -1 },
+  { ...saidNearCue, wholeWords: false }, { ...saidNearCue, asSaved: true, insideMark: true })
+pure def lawPageTextMatchesOnlyAsSaved(found: SavedMatch): bool =
+  found.source == PageText implies (withholdsMatch(found) iff (found.asSaved and not(found.insideMark)))
+pure def lawOwnWordsWithholdAtLeastAsMuch(found: SavedMatch): bool =
+  withholdsMatch({ ...found, source: PageText }) implies withholdsMatch({ ...found, source: OwnWords })
+pure def lawLooseMatchNeedsACue(found: SavedMatch): bool =
+  (withholdsMatch(found) and not(found.asSaved)) implies (found.source == OwnWords and found.wordsFromCue >= 0 and found.lettersAndDigits >= 6)
+```
+
 ## Story: Approve a password backup in the shared cloud
 
 > As the person using a password vault with my cloud account, I can confirm

@@ -22,6 +22,8 @@ import android.security.keystore.UserNotAuthenticatedException;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
@@ -384,10 +386,17 @@ public final class PasswordVaultAccess {
    * the native vaults using a cached O(N) {@link KnownSecretRedactor}. Raw secrets never leave
    * native code.
    */
-  public synchronized KnownSecretRedactor.RedactionResult redactKnownSecrets(long ticket, String text) throws Exception {
+  public KnownSecretRedactor.RedactionResult redactKnownSecrets(long ticket, String text) throws Exception {
+    return redactKnownSecrets(ticket, Collections.singletonList(new KnownSecretRedactor.Passage(text, false))).get(0);
+  }
+
+  // spec/os/android/passwords/vault.md, "Page text matches a saved secret exactly, and my own words also match it loosely near a password cue"
+  public synchronized List<KnownSecretRedactor.RedactionResult> redactKnownSecrets(long ticket, List<KnownSecretRedactor.Passage> passages) throws Exception {
     if (!unlocked(ticket)) { invalidateRedactor(); throw new Locked(); }
     if (!admitted(context)) { invalidateRedactor(); throw new NotAdmitted(); }
-    if (text == null || text.isEmpty()) return new KnownSecretRedactor.RedactionResult("", 0);
+    boolean blank = true;
+    for (KnownSecretRedactor.Passage passage : passages) blank &= passage.text() == null || passage.text().isEmpty();
+    if (blank) return redactAll(KnownSecretRedactor.EMPTY, passages);
     try {
       long ownerGen = ADMISSION_GENERATION.get();
       KnownSecretRedactor redactor = redactorCache.getOrCompile(
@@ -397,7 +406,7 @@ public final class PasswordVaultAccess {
         () -> new KnownSecretRedactor.VaultSnapshot(store.exportEntries(), cardStore.exportEntries()));
       if (!admitted(context)) { invalidateRedactor(); throw new NotAdmitted(); }
       if (deviceUnlockedCustody() && !unlocked(ticket)) { invalidateRedactor(); throw new Locked(); }
-      return redactor.redact(text);
+      return redactAll(redactor, passages);
     }
     catch (UserNotAuthenticatedException expired) { lock(); throw new Locked(); }
     catch (KeyPermanentlyInvalidatedException | PasswordVaultStore.KeyLost invalidated) { lock(); throw new KeyInvalidated(); }
@@ -407,6 +416,12 @@ public final class PasswordVaultAccess {
       if (cause instanceof KeyPermanentlyInvalidatedException) { lock(); throw new KeyInvalidated(); }
       throw failure;
     }
+  }
+
+  private static List<KnownSecretRedactor.RedactionResult> redactAll(KnownSecretRedactor redactor, List<KnownSecretRedactor.Passage> passages) {
+    List<KnownSecretRedactor.RedactionResult> redacted = new ArrayList<>(passages.size());
+    for (KnownSecretRedactor.Passage passage : passages) redacted.add(redactor.redactPassage(passage));
+    return redacted;
   }
 
   /**
