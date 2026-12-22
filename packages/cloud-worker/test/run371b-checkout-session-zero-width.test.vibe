@@ -3,6 +3,8 @@ import { sessionIdWritten } from "../src/billing/checkout.vibe"
 
 it("No checkout session id renders as nothing", () => {
   assert.isFalse(sessionIdWritten("\u200b"))
+  assert.isFalse(sessionIdWritten("\u2060"))
+  assert.isFalse(sessionIdWritten("\u00ad"))
   assert.isFalse(sessionIdWritten("  "))
   assert.isTrue(sessionIdWritten("cs_123"))
 })
