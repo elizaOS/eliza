@@ -365,8 +365,8 @@ export function createSurfaceTaskHandler({
         !valid() ||
         observations.get(surfaceId(page.id)) !== observation ||
         !observation.page.isCurrent() ||
-        reply.frameScope !== "main" ||
-        reply.documentId !== observation.documentId ||
+        surfaceType(reply.frameScope ?? "") !== "main" ||
+        surfaceId(reply.documentId ?? "") !== surfaceId(observation.documentId) ||
         reply.result?.validated !== true
       )
         throw stale();
@@ -404,7 +404,7 @@ export function createSurfaceTaskHandler({
       if (
         !valid() ||
         !feedback.current() ||
-        reply.documentId !== observation.documentId ||
+        surfaceId(reply.documentId ?? "") !== surfaceId(observation.documentId) ||
         reply.result?.dispatched !== true
       )
         throw failure(

@@ -19,4 +19,20 @@ it("A surface task reads past its spelling", async () => {
   assert.throws(() => plainMessage({ type: "task-bind", [" type\u2066"]: "current-page" }))
   assert.strictEqual(surfaceErrorCode({ kind: "stale page" }), "STALE_PAGE")
   assert.strictEqual(surfaceErrorCode({ code: "invalid-request" }), "INVALID_REQUEST")
+  const shop = { id: "page-1", url: "https://shop.example/checkout", title: "Checkout", isCurrent: () => true }
+  let step = 0
+  const seq = createSurfaceTaskHandler({
+    getPage: async () => shop,
+    listPages: async () => [shop],
+    control: async () => (++step === 1
+      ? { frameScope: " Main\u2066 ", documentId: "doc-1\u2069", result: { complete: true, snapshotId: "00000000-0000-4000-8000-000000000001", url: "https://shop.example/checkout", elements: [{ id: 1 }], blockers: [] } }
+      : { frameScope: "MAIN\u206a", documentId: " doc-1\ufe0f ", result: { validated: true } }),
+    cleanup: async () => ({ visible: false }),
+    isCurrent: () => true,
+  } as never)
+  const context = { actorId: "actor-1", accountId: "acct-1", agentId: "agent-1", taskId: "task-1", epoch: 1 }
+  await seq({ type: "task-bind", id: "bind-1", binding: { bindingRevision: 1, tabId: "page-1", ...context, origin: "https://shop.example", expiresAt: Date.now() + 60000, revoked: false, targets: [{ selector: "button#buy", action: "click" }] } } as never)
+  await seq({ type: "command", id: "snap-1", command: { subaction: "snapshot", id: "page-1", taskContext: context } } as never)
+  const validated = await seq({ type: "validate-target", id: "val-1", command: { subaction: "click", id: "page-1", selector: "00000000-0000-4000-8000-000000000001:0:1", expectedSelector: "button#buy", taskContext: context } } as never)
+  assert.deepStrictEqual(validated, { validated: true })
 })
