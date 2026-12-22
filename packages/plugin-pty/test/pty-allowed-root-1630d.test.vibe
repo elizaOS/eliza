@@ -1,0 +1,54 @@
+// spec/pty/policy.md, "Story: Enforce session capacity, confinement, and safe teardown"
+import { assert, it } from "@effect/vitest"
+import { PtyConsoleBridge, PtySessionStore } from "../src/index.vibe"
+
+module node {
+  import { mkdtempSync, realpathSync, rmSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import path from "node:path"
+
+  export const fsTools = {
+    makeTmp: () => mkdtempSync(path.join(tmpdir(), "pty-root-")),
+    realpath: (value: string) => realpathSync(value),
+    remove: (value: string) => rmSync(value, { recursive: true, force: true }),
+    cwd: () => process.cwd(),
+    chdir: (value: string) => process.chdir(value),
+  }
+}
+
+import { fsTools } from node
+
+it("confines sessions to the allowed root named when the store was built, not the later working directory", async () => {
+  const rootA = fsTools.makeTmp()
+  const rootB = fsTools.makeTmp()
+  const originalCwd = fsTools.cwd()
+  const bridge = new PtyConsoleBridge()
+  const resolver = () => Promise.resolve(() => ({
+    pid: 1,
+    write: () => {},
+    resize: () => {},
+    kill: () => {},
+    onData: () => undefined,
+    onExit: () => undefined,
+  }))
+  let store: PtySessionStore | undefined
+  try {
+    fsTools.chdir(rootA)
+    store = new PtySessionStore(bridge, resolver as never, { allowedRoot: "  .  ", idleTimeoutMs: 0 })
+    fsTools.chdir(rootB)
+    const info = await store.start({ command: "sh", args: [], cwd: rootA, kind: "test" })
+    assert.strictEqual(info.cwd, fsTools.realpath(rootA))
+    let refused = false
+    try {
+      await store.start({ command: "sh", args: [], cwd: rootB, kind: "test" })
+    } catch {
+      refused = true
+    }
+    assert.isTrue(refused)
+  } finally {
+    await store?.stopAll()
+    fsTools.chdir(originalCwd)
+    fsTools.remove(rootA)
+    fsTools.remove(rootB)
+  }
+})
