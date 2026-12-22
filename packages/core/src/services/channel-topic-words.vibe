@@ -1,0 +1,238 @@
+// spec/core/channelTopics.md, "Retirement rejects new work and joins admitted operations before clearing local state"
+// spec/core/topicService.md, "Read the cached topics of one room or of every room"
+//
+// One shared reader for the channel-topic words: the room identifier,
+// the persisted topic list in room metadata, the incoming topics a
+// caller records, the room and metadata records persistence rewrites,
+// the all-room snapshot, and the search query, limit and
+// topics-by-room record. Topic labels are descriptive model output,
+// so they read with the shipped JavaScript trim only: case and
+// internal spelling stay exactly as written, and a respelled label
+// is a different topic, never folded into another. The room
+// identifier is an exact token and is never trimmed or folded into
+// a room it did not name.
+//
+// Each site used to read these words bare. A persisted list with a
+// throwing entry, or room metadata with a throwing currentTopics
+// getter, broke hydration outright, and currentTopics inherited
+// through the prototype chain hydrated as if the room stored it.
+// Recording threw on the first non-string topic, so one malformed
+// label lost the whole write, and the caller's array was held by
+// reference until the room queue ran, so mutating it after the call
+// silently changed what got recorded. A blank-space or non-string
+// room identifier was admitted as a cache key no room could match.
+// Persistence spread room metadata bare, so one throwing metadata
+// getter broke the write, and a non-object room was spread into a
+// character-indexed record and written back. The all-room snapshot
+// assigned rooms into a plain object, so a room named __proto__
+// set the prototype and vanished from the snapshot. Search threw
+// on a non-string query, a non-string topic, a non-array topic
+// list or a null topics-by-room record; a NaN limit matched
+// nothing while a string limit was coerced; and a hit's topic list
+// aliased the caller's array, so mutating the hit mutated the
+// input.
+//
+// A persisted list now reads exactly as the spec boundary states:
+// JavaScript trim, non-string and blank entries ignored, the first
+// occurrence of each normalized string retained, at most twenty
+// entries from the tail, with an unreadable entry ignored instead
+// of breaking hydration, and only a room's own metadata and own
+// currentTopics read. Incoming topics snapshot at call time as
+// trimmed non-blank labels in caller order, duplicates kept so the
+// refresh still moves a repeated topic to the tail; unreadable
+// entries are ignored instead of losing the write. A room
+// identifier reads only as one clean exact token. Persistence
+// rewrites a snapshot of the room's own fields and own metadata,
+// skipping unreadable fields, and refuses a non-object room whole.
+// The all-room snapshot keeps every room as an own entry with a
+// copied list, __proto__ included. Search reads its query as
+// lowercased whitespace tokens, its limit as a number (an
+// unreadable or NaN limit is no limit, a negative limit matches
+// nothing), and its topics-by-room record as own rooms with copied
+// string topic lists, unreadable rooms and entries ignored.
+
+export const CHANNEL_TOPICS_LRU_CAPACITY = 20
+
+// eslint-disable-next-line no-control-regex -- Room identifiers refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedRoomIdCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readChannelTopicRoomId(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "") return undefined
+  if (value.trim() !== value || /\s/.test(value)) return undefined
+  return refusedRoomIdCharacter.test(value) ? undefined : value
+}
+
+function isTopicRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function ownTopicValue(
+  record: Record<string, unknown>,
+  key: string,
+): unknown {
+  try {
+    return Object.hasOwn(record, key) ? record[key] : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function readTopicEntries(value: unknown): unknown[] {
+  let length: number
+  try {
+    if (!Array.isArray(value)) return []
+    length = value.length
+  } catch {
+    return []
+  }
+  const entries: unknown[] = []
+  for (let index = 0; index < length; index += 1) {
+    try {
+      entries.push(value[index])
+    } catch {
+      entries.push(undefined)
+    }
+  }
+  return entries
+}
+
+export function readPersistedChannelTopics(value: unknown): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const item of readTopicEntries(value)) {
+    if (typeof item !== "string") continue
+    const normalized = item.trim()
+    if (!normalized || seen.has(normalized)) continue
+    seen.add(normalized)
+    result.push(normalized)
+  }
+  return result.length > CHANNEL_TOPICS_LRU_CAPACITY
+    ? result.slice(result.length - CHANNEL_TOPICS_LRU_CAPACITY)
+    : result
+}
+
+export function readIncomingChannelTopics(value: unknown): string[] {
+  const result: string[] = []
+  for (const item of readTopicEntries(value)) {
+    if (typeof item !== "string") continue
+    const normalized = item.trim()
+    if (normalized) result.push(normalized)
+  }
+  return result
+}
+
+export function readRoomPersistedChannelTopics(
+  room: unknown,
+  metadataKey: string,
+): string[] {
+  if (!isTopicRecord(room)) return []
+  const metadata = ownTopicValue(room, "metadata")
+  if (!isTopicRecord(metadata)) return []
+  return readPersistedChannelTopics(ownTopicValue(metadata, metadataKey))
+}
+
+function readOwnTopicRecord(
+  value: unknown,
+): Record<string, unknown> | undefined {
+  if (!isTopicRecord(value)) return undefined
+  let keys: string[]
+  try {
+    keys = Object.keys(value)
+  } catch {
+    return undefined
+  }
+  const snapshot: Record<string, unknown> = {}
+  for (const key of keys) {
+    let entry: unknown
+    try {
+      entry = value[key]
+    } catch {
+      continue
+    }
+    Object.defineProperty(snapshot, key, {
+      value: entry,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  return snapshot
+}
+
+export function readChannelTopicRoomRecord(
+  room: unknown,
+): Record<string, unknown> | undefined {
+  const snapshot = readOwnTopicRecord(room)
+  if (!snapshot) return undefined
+  snapshot.metadata = readOwnTopicRecord(ownTopicValue(snapshot, "metadata"))
+    ?? {}
+  return snapshot
+}
+
+export function snapshotChannelTopicsByRoom(
+  entries: Iterable<readonly [string, readonly string[]]>,
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const [roomId, topics] of entries) {
+    Object.defineProperty(out, roomId, {
+      value: [...topics],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
+  }
+  return out
+}
+
+export function readChannelTopicQuery(value: unknown): string[] {
+  if (typeof value !== "string") return []
+  const tokens: string[] = []
+  const seen = new Set<string>()
+  for (const token of value.toLowerCase().split(/\s+/)) {
+    if (!token || seen.has(token)) continue
+    seen.add(token)
+    tokens.push(token)
+  }
+  return tokens
+}
+
+export function readChannelTopicSearchLimit(
+  value: unknown,
+): number | undefined {
+  if (typeof value !== "number" || Number.isNaN(value)) return undefined
+  if (!Number.isFinite(value)) return value > 0 ? undefined : 0
+  return Math.max(0, Math.floor(value))
+}
+
+export interface ChannelTopicRoomWords {
+  readonly roomId: string
+  readonly topics: string[]
+}
+
+export function readChannelTopicsByRoom(
+  value: unknown,
+): ChannelTopicRoomWords[] {
+  if (!isTopicRecord(value)) return []
+  let keys: string[]
+  try {
+    keys = Object.keys(value)
+  } catch {
+    return []
+  }
+  const rooms: ChannelTopicRoomWords[] = []
+  for (const roomId of keys) {
+    let rawTopics: unknown
+    try {
+      rawTopics = value[roomId]
+    } catch {
+      continue
+    }
+    if (!Array.isArray(rawTopics)) continue
+    const topics: string[] = []
+    for (const item of readTopicEntries(rawTopics)) {
+      if (typeof item === "string") topics.push(item)
+    }
+    rooms.push({ roomId, topics })
+  }
+  return rooms
+}

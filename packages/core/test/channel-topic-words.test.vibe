@@ -1,0 +1,193 @@
+// spec/core/channelTopics.md, "Retirement rejects new work and joins admitted operations before clearing local state"
+// spec/core/topicService.md, "Read the cached topics of one room or of every room"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  CHANNEL_TOPICS_LRU_CAPACITY,
+  readChannelTopicQuery,
+  readChannelTopicRoomId,
+  readChannelTopicRoomRecord,
+  readChannelTopicSearchLimit,
+  readChannelTopicsByRoom,
+  readIncomingChannelTopics,
+  readPersistedChannelTopics,
+  readRoomPersistedChannelTopics,
+  snapshotChannelTopicsByRoom,
+} from "../src/services/channel-topic-words.vibe"
+
+describe("channel topic words", () => {
+  it("reads a room identifier as one clean exact token without folding", () => {
+    assert.strictEqual(readChannelTopicRoomId("room-1"), "room-1")
+    assert.strictEqual(readChannelTopicRoomId("Room_ABC"), "Room_ABC")
+    assert.strictEqual(
+      readChannelTopicRoomId("123e4567-e89b-12d3-a456-426614174000"),
+      "123e4567-e89b-12d3-a456-426614174000",
+    )
+    for (const value of ["", " ", " room-1", "room-1 ", "room 1", "room\u200b1", "\ufeffroom-1", 42, null, undefined, true, ["room-1"], {}]) {
+      assert.strictEqual(readChannelTopicRoomId(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("reads a persisted list with trim, first occurrence and the tail capacity", () => {
+    assert.deepStrictEqual(
+      readPersistedChannelTopics([" ai ", "ai", "AI", "", "  ", 42, null, "ml"]),
+      ["ai", "AI", "ml"],
+    )
+    const many = Array.from({ length: 25 }, (_, index) => `topic-${index}`)
+    const read = readPersistedChannelTopics(many)
+    assert.strictEqual(read.length, CHANNEL_TOPICS_LRU_CAPACITY)
+    assert.strictEqual(read[0], "topic-5")
+    assert.strictEqual(read[19], "topic-24")
+    for (const value of [undefined, null, "ai", 42, { 0: "ai" }]) {
+      assert.deepStrictEqual(readPersistedChannelTopics(value), [])
+    }
+  })
+
+  it("ignores an unreadable persisted entry instead of breaking hydration", () => {
+    const evil: unknown[] = ["ai", "ml"]
+    Object.defineProperty(evil, "1", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.deepStrictEqual(readPersistedChannelTopics(evil), ["ai"])
+    assert.deepStrictEqual(readPersistedChannelTopics(["ai", , "ml"]), ["ai", "ml"])
+  })
+
+  it("reads only a room's own metadata and own persisted topics", () => {
+    assert.deepStrictEqual(
+      readRoomPersistedChannelTopics(
+        { metadata: { currentTopics: [" ai ", "ml"] } },
+        "currentTopics",
+      ),
+      ["ai", "ml"],
+    )
+    const inheritedTopics = Object.create({ currentTopics: ["inherited"] })
+    assert.deepStrictEqual(
+      readRoomPersistedChannelTopics({ metadata: inheritedTopics }, "currentTopics"),
+      [],
+    )
+    const inheritedMetadata = Object.create({
+      metadata: { currentTopics: ["inherited"] },
+    })
+    assert.deepStrictEqual(
+      readRoomPersistedChannelTopics(inheritedMetadata, "currentTopics"),
+      [],
+    )
+    const throwing: Record<string, unknown> = {}
+    Object.defineProperty(throwing, "currentTopics", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.deepStrictEqual(
+      readRoomPersistedChannelTopics({ metadata: throwing }, "currentTopics"),
+      [],
+    )
+    for (const room of [null, undefined, "room", [], { metadata: "x" }, {}]) {
+      assert.deepStrictEqual(readRoomPersistedChannelTopics(room, "currentTopics"), [])
+    }
+  })
+
+  it("snapshots incoming topics trimmed, in order, duplicates kept", () => {
+    const incoming: unknown[] = [" ai ", "ml", "ai", "", 42, null, " ops "]
+    const read = readIncomingChannelTopics(incoming)
+    assert.deepStrictEqual(read, ["ai", "ml", "ai", "ops"])
+    incoming.push("injected")
+    incoming[0] = "swapped"
+    assert.deepStrictEqual(read, ["ai", "ml", "ai", "ops"])
+    for (const value of [undefined, null, "ai", 42]) {
+      assert.deepStrictEqual(readIncomingChannelTopics(value), [])
+    }
+  })
+
+  it("snapshots a room record and its metadata, skipping unreadable fields", () => {
+    const metadata: Record<string, unknown> = { keep: 1, currentTopics: ["ai"] }
+    Object.defineProperty(metadata, "bad", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    const room: Record<string, unknown> = { id: "room-1", metadata }
+    const snapshot = readChannelTopicRoomRecord(room)
+    assert.strictEqual(snapshot?.id, "room-1")
+    assert.deepStrictEqual(snapshot?.metadata, { keep: 1, currentTopics: ["ai"] })
+    metadata.keep = 2
+    assert.deepStrictEqual(snapshot?.metadata, { keep: 1, currentTopics: ["ai"] })
+    assert.deepStrictEqual(readChannelTopicRoomRecord({ id: "room-1" })?.metadata, {})
+    assert.deepStrictEqual(
+      readChannelTopicRoomRecord({ id: "room-1", metadata: "x" })?.metadata,
+      {},
+    )
+    for (const value of [null, undefined, "abc", 42, []]) {
+      assert.strictEqual(readChannelTopicRoomRecord(value), undefined)
+    }
+  })
+
+  it("keeps every room in the all-room snapshot, __proto__ included, with copies", () => {
+    const topics = ["ai"]
+    const snapshot = snapshotChannelTopicsByRoom([
+      ["__proto__", topics],
+      ["room-1", ["ml"]],
+    ])
+    assert.deepStrictEqual(Object.keys(snapshot), ["__proto__", "room-1"])
+    assert.deepStrictEqual(snapshot["__proto__"], ["ai"])
+    topics.push("injected")
+    assert.deepStrictEqual(snapshot["__proto__"], ["ai"])
+  })
+
+  it("reads a search query as lowercased whitespace tokens", () => {
+    assert.deepStrictEqual(readChannelTopicQuery("  AI   Machine\tLearning ai "), [
+      "ai",
+      "machine",
+      "learning",
+    ])
+    for (const value of ["", "   ", 42, null, undefined, ["ai"]]) {
+      assert.deepStrictEqual(readChannelTopicQuery(value), [])
+    }
+  })
+
+  it("reads a search limit as a number, unreadable as no limit", () => {
+    assert.strictEqual(readChannelTopicSearchLimit(2), 2)
+    assert.strictEqual(readChannelTopicSearchLimit(2.9), 2)
+    assert.strictEqual(readChannelTopicSearchLimit(0), 0)
+    assert.strictEqual(readChannelTopicSearchLimit(-3), 0)
+    assert.strictEqual(readChannelTopicSearchLimit(Number.POSITIVE_INFINITY), undefined)
+    assert.strictEqual(readChannelTopicSearchLimit(Number.NEGATIVE_INFINITY), 0)
+    for (const value of [undefined, Number.NaN, "2", null, true, [2]]) {
+      assert.strictEqual(readChannelTopicSearchLimit(value), undefined)
+    }
+  })
+
+  it("reads topics by room as own rooms with copied string lists", () => {
+    const topics: unknown[] = ["ai", 42, " ml "]
+    const rooms = readChannelTopicsByRoom({
+      "room-1": topics,
+      "room-2": "ai",
+      "room-3": ["ops"],
+    })
+    assert.deepStrictEqual(rooms, [
+      { roomId: "room-1", topics: ["ai", " ml "] },
+      { roomId: "room-3", topics: ["ops"] },
+    ])
+    topics.push("injected")
+    assert.deepStrictEqual(rooms[0]?.topics, ["ai", " ml "])
+    const throwing: Record<string, unknown> = { "room-1": ["ai"] }
+    Object.defineProperty(throwing, "room-2", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.deepStrictEqual(readChannelTopicsByRoom(throwing), [
+      { roomId: "room-1", topics: ["ai"] },
+    ])
+    const inherited = Object.create({ "room-9": ["ai"] })
+    assert.deepStrictEqual(readChannelTopicsByRoom(inherited), [])
+    for (const value of [null, undefined, "ai", 42, []]) {
+      assert.deepStrictEqual(readChannelTopicsByRoom(value), [])
+    }
+  })
+})
