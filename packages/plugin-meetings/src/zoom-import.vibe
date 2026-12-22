@@ -18,6 +18,7 @@ import {
   type CloudImportJob,
   type Event,
 } from "../gen/meetings__import.effect.vibe"
+import { readMeetingFoldedWord, readMeetingIdentifierWord, readMeetingLabelWord } from "./identifier-words.vibe"
 import { concatBytes, sha256Hex, utf8FromBytes, ZoomCloudImportError } from "./platform-native.vibe"
 import { persistMeetingMedia } from "./transcript-writer.vibe"
 import { SpecMachineTracker } from "./types.vibe"
@@ -106,7 +107,9 @@ export class CloudImportTracker extends SpecMachineTracker<CloudImportJob, Event
 }
 
 function stableLabel(value: string): string {
-  return encodeURIComponent(value.trim().toLowerCase()) || "unknown"
+  if (!value.trim()) return "unknown"
+  const folded = readMeetingFoldedWord(value)
+  return folded === undefined ? encodeURIComponent(value) : encodeURIComponent(folded) || "unknown"
 }
 
 function validatePositiveLimit(value: number | undefined, fallback: number, field: string): { ok: true; value: number } | { ok: false; message: string } {
@@ -124,14 +127,14 @@ function encodeZoomMeetingId(meetingId: string): string {
 
 function resolveZoomToken(raw: string | Redacted.Redacted<SecretZoomToken>): Redacted.Redacted<SecretZoomToken> | null {
   if (Redacted.isRedacted(raw)) return raw
-  const trimmed = raw.trim()
+  const trimmed = readMeetingIdentifierWord(raw, 8192)
   if (!trimmed) return null
   const decoded = Schema.decodeUnknownExit(Schemas.SecretZoomToken)(trimmed)
   return Exit.isSuccess(decoded) ? Redacted.make(decoded.value) : null
 }
 
 export async function importZoomCloudMeeting(input: ZoomCloudImportInput): Promise<ZoomCloudImportResult> {
-  const meetingId = input.meetingId.trim()
+  const meetingId = readMeetingIdentifierWord(input.meetingId) ?? ""
   const accessToken = resolveZoomToken(input.accessToken)
   if (!meetingId || !accessToken) {
     throw new ZoomCloudImportError("invalid_request", "Zoom meetingId and accessToken are required.", 400)
@@ -244,7 +247,11 @@ async function requestAllParticipants(
       throw new ZoomCloudImportError("invalid_response", rowsRes.message, 502)
     }
     participants.push(...rowsRes.rows)
-    token = page.next_page_token?.trim() || undefined
+    const rawToken = page.next_page_token
+    token = rawToken === undefined || rawToken.trim() === "" ? undefined : readMeetingIdentifierWord(rawToken)
+    if (rawToken !== undefined && rawToken.trim() !== "" && token === undefined) {
+      throw new ZoomCloudImportError("invalid_response", "Zoom participants pagination returned a respelled page token.", 502)
+    }
     if (token && seenTokens.has(token)) {
       throw new ZoomCloudImportError("invalid_response", "Zoom participants pagination repeated a page token.", 502)
     }
@@ -389,7 +396,8 @@ function shouldRetainFile(file: ZoomRecordingFileResponse, retainRecordings: boo
 }
 
 function zoomFileFormat(file: ZoomRecordingFileResponse): { extension: string; mimeType: string } | null {
-  const value = (file.file_extension ?? file.file_type ?? "").toLowerCase()
+  const rawFormat = file.file_extension ?? file.file_type ?? ""
+  const value = readMeetingIdentifierWord(rawFormat) === undefined ? "" : rawFormat.toLowerCase()
   if (value === "vtt") return { extension: "vtt", mimeType: "text/vtt" }
   if (value === "m4a") return { extension: "m4a", mimeType: "audio/mp4" }
   if (value === "mp3") return { extension: "mp3", mimeType: "audio/mpeg" }
@@ -399,7 +407,8 @@ function zoomFileFormat(file: ZoomRecordingFileResponse): { extension: string; m
 }
 
 function zoomFileTitle(file: ZoomRecordingFileResponse): string {
-  return `${file.recording_type ?? "recording"}.${(file.file_extension ?? file.file_type ?? "bin").toLowerCase()}`
+  const extension = readMeetingIdentifierWord(file.file_extension ?? file.file_type)
+  return `${file.recording_type ?? "recording"}.${extension === undefined ? "bin" : extension.toLowerCase()}`
 }
 
 function importWarnings(listed: readonly ZoomRecordingFileResponse[], downloaded: readonly DownloadedFile[]): string[] {
@@ -432,12 +441,14 @@ function buildZoomSharedMeetingArtifact(input: {
   participants: readonly ZoomParticipantResponse[]
   files: readonly DownloadedFile[]
 }): { ok: true; artifact: MeetingArtifact } | { ok: false; errors: string[] } {
-  const nativeMeetingId = String(input.meeting.uuid ?? input.meeting.id ?? input.requestedMeetingId)
+  const nativeMeetingId =
+    readMeetingIdentifierWord(String(input.meeting.uuid ?? input.meeting.id ?? input.requestedMeetingId)) ?? input.requestedMeetingId
   const platformParticipants = mergeParticipants(input.participants)
   const participantByName = new Map(
-    platformParticipants
-      .filter((p) => p.displayName)
-      .map((p) => [p.displayName?.toLowerCase(), p]),
+    platformParticipants.flatMap((p) => {
+      const key = readMeetingFoldedWord(p.displayName)
+      return key === undefined ? [] : [[key, p] as const]
+    }),
   )
   const sourceStreams: MeetingArtifactSourceStream[] = input.files.map((file, index) => ({
     id: `zoom-stream:${file.source.id ?? `${file.media.id}-${index}`}`,
@@ -455,7 +466,8 @@ function buildZoomSharedMeetingArtifact(input: {
     let cueIndex = 0
     for (const cue of parseWebVtt(utf8FromBytes(file.bytes))) {
       cueIndex += 1
-      const participant = cue.speakerLabel ? participantByName.get(cue.speakerLabel.toLowerCase()) : undefined
+      const speakerKey = readMeetingFoldedWord(cue.speakerLabel)
+      const participant = speakerKey ? participantByName.get(speakerKey) : undefined
       const speakerId = cue.speakerLabel ? `zoom-speaker:${stableLabel(cue.speakerLabel)}` : undefined
       if (speakerId && cue.speakerLabel && !speakerLabels.has(speakerId)) {
         speakerLabels.set(speakerId, participant?.displayName ?? cue.speakerLabel)
@@ -534,13 +546,13 @@ function mergeParticipants(participants: readonly ZoomParticipantResponse[]): Me
   const byId = new Map<string, MeetingArtifactPlatformParticipant>()
   participants.forEach((participant, index) => {
     const id =
-      nonBlank(participant.id) ??
-      nonBlank(participant.user_id) ??
-      nonBlank(participant.user_email) ??
+      readMeetingIdentifierWord(participant.id) ??
+      readMeetingIdentifierWord(participant.user_id) ??
+      readMeetingIdentifierWord(participant.user_email) ??
       `zoom-participant-${index + 1}`
     const row: MeetingArtifactPlatformParticipant = {
       id,
-      displayName: participant.name,
+      displayName: readMeetingLabelWord(participant.name),
       joinedAtMs: epochMs(participant.join_time),
       leftAtMs: epochMs(participant.leave_time),
     }
@@ -554,10 +566,6 @@ function mergeParticipants(participants: readonly ZoomParticipantResponse[]): Me
     existing.leftAtMs = boundMs(existing.leftAtMs, row.leftAtMs, Math.max)
   })
   return [...byId.values()]
-}
-
-function nonBlank(value: string | undefined): string | undefined {
-  return value?.trim() ? value : undefined
 }
 
 function boundMs(current: number | undefined, next: number | undefined, pick: (a: number, b: number) => number): number | undefined {

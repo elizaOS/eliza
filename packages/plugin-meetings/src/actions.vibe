@@ -30,6 +30,7 @@ import {
   meetingsAction as meetingsActionInstance,
 } from "../gen/meetings.effect.vibe"
 import { canViewerReadTranscriptRow, selectSessionForViewer } from "./disclosure.vibe"
+import { readMeetingFoldedWord, readMeetingIdentifierWord, readMeetingLabelWord } from "./identifier-words.vibe"
 import { MeetingJoinError, ZoomCloudImportError } from "./platform-native.vibe"
 import { meetingsServiceKey, type MeetingService } from "./service.vibe"
 import { formatBoundedTranscriptWindow, readTranscriptRow } from "./transcript-writer.vibe"
@@ -75,8 +76,7 @@ function rawParam(options: unknown, key: string): unknown {
 }
 
 export function optionString(options: unknown, key: string): string | null {
-  const value = rawParam(options, key)
-  return typeof value === "string" && value.trim() ? value.trim() : null
+  return readMeetingLabelWord(rawParam(options, key)) ?? null
 }
 
 function optionInteger(options: unknown, key: string): number | undefined {
@@ -138,8 +138,11 @@ export function resolveTargetSession(
   options: unknown,
   fallback: "single-or-ambiguous" | "most-recent",
 ): MeetingSession | "ambiguous" | null {
-  const sessionId = optionString(options, "sessionId")
-  if (sessionId) return sessions.find((s) => s.id === sessionId) ?? null
+  const rawSessionId = optionString(options, "sessionId")
+  if (rawSessionId) {
+    const sessionId = readMeetingIdentifierWord(rawSessionId)
+    return sessionId ? sessions.find((s) => s.id === sessionId) ?? null : null
+  }
   const parsed = resolveMeetingUrl(message, options)
   if (parsed) {
     return (
@@ -154,11 +157,11 @@ export function resolveTargetSession(
 }
 
 function normalizeMeetingOp(options: unknown, message?: Memory): MeetingOp {
-  const raw = (optionString(options, "action") ?? optionString(options, "subaction") ?? "").toLowerCase()
+  const raw = readMeetingFoldedWord(optionString(options, "action") ?? optionString(options, "subaction")) ?? ""
   if (raw === "join" || raw === "leave" || raw === "transcript" || raw === "status" || raw === "import_zoom") {
     return raw
   }
-  if (optionString(options, "meetingId")) return "import_zoom"
+  if (readMeetingIdentifierWord(optionString(options, "meetingId"))) return "import_zoom"
   const text = message ? messageText(message) : ""
   if (/\b(leave|exit|stop|end|drop)\b/i.test(text)) return "leave"
   if (/\b(transcript|notes|summary|what was said)\b/i.test(text)) return "transcript"
@@ -186,7 +189,7 @@ function accessContextFromMessage(message: Memory | undefined): AccessContext | 
 }
 
 function textOf(value: MaybeText): string | undefined {
-  return value.tag === "SomeText" && value.given.trim() ? value.given.trim() : undefined
+  return value.tag === "SomeText" ? readMeetingLabelWord(value.given) : undefined
 }
 
 function intOf(value: MaybeInt): number | undefined {
@@ -373,7 +376,7 @@ async function handleImportZoomOp(
 ): Promise<ActionResult> {
   const svc = await requireMeetingService(runtime, callback, "The meetings service isn't running.")
   if ("bail" in svc) return svc.bail
-  const meetingId = optionString(options, "meetingId")
+  const meetingId = readMeetingIdentifierWord(optionString(options, "meetingId"))
   if (!meetingId) {
     return reply(callback, false, "meetingId is required to import a Zoom cloud meeting.")
   }
