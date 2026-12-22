@@ -370,6 +370,10 @@ describe("PtySessionStore and PtyConsoleBridge", () => {
       },
     })
     expect(coding.env?.OPENAI_API_KEY).toBeUndefined()
+    const padded = buildElizaCodeCerebrasSpec({
+      cwd: fsTools.cwd(), binPath: "  /bin/eliza-code.js  ", apiKey: sessionCredential("sk-child"),
+    })
+    expect(padded.args).toEqual(["/bin/eliza-code.js", "--interactive", "--coding-only"])
     const child = makeStore({ idleTimeoutMs: 0 })
     await child.store.start(coding)
     expect(child.fake.calls[0].file).toBe("node")
