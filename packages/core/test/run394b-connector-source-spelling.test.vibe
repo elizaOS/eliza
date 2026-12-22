@@ -10,4 +10,5 @@ it("A connector reads past its spelling", () => {
   assert.strictEqual(unregisterMessageConnector(tables as never, "tele\ufe0fgram"), false)
   const stamp = new Date(0)
   assert.deepStrictEqual(connectorValue({ source: "disc\u2069ord", threadId: "thr\u2066ead", note: " keep\nme ", at: stamp }), { source: "discord", threadId: "thr\u2066ead", note: " keep\nme ", at: stamp })
+  assert.deepStrictEqual(connectorValue({ source: "disc\u2069ord", metadata: { source: "tele\u2066gram", kind: "cha\u206at", ["cha\u2069nnelId"]: "c1" } }), { source: "discord", metadata: { source: "tele\u2066gram", kind: "cha\u206at", ["cha\u2069nnelId"]: "c1" } })
 })

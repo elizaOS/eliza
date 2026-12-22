@@ -42,18 +42,20 @@ export function connectorText(value: string): string {
 
 const CONNECTOR_FIELDS = new Set(["source", "accountId", "kind", "exactAccount", "hook", "capability", "channelId"])
 
-export function connectorValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string): unknown {
+export function connectorValue(value: unknown, seen: WeakMap<object, unknown> = new WeakMap(), field?: string, depth = 0): unknown {
   // Keys read however they are spelled; only the identifier fields above
   // are canonicalised as values, every other string round-trips verbatim
   // (whitespace, line breaks, ZWNJ/ZWJ included). Non-plain values pass
   // through, cycles/shared references stay shared via the memo, colliding
   // keys keep the first value, and __proto__ lands as an own property.
-  if (typeof value === "string") return field !== undefined && CONNECTOR_FIELDS.has(field) ? connectorText(value) : value
+  // Only the top-level routing fields are canonicalised; nested data
+  // (metadata and the like) round-trips verbatim, keys included.
+  if (typeof value === "string") return depth <= 1 && field !== undefined && CONNECTOR_FIELDS.has(field) ? connectorText(value) : value
   if (Array.isArray(value)) {
     if (seen.has(value)) return seen.get(value)
     const items: unknown[] = []
     seen.set(value, items)
-    for (const item of value) items.push(connectorValue(item, seen, field))
+    for (const item of value) items.push(connectorValue(item, seen, field, depth))
     return items
   }
   if (typeof value === "object" && value !== null) {
@@ -63,9 +65,9 @@ export function connectorValue(value: unknown, seen: WeakMap<object, unknown> = 
     const plain: Record<string, unknown> = {}
     seen.set(value, plain)
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-      const name = connectorText(key)
+      const name = depth === 0 ? connectorText(key) : key
       if (Object.hasOwn(plain, name)) continue
-      Object.defineProperty(plain, name, { value: connectorValue(item, seen, name), enumerable: true, writable: true, configurable: true })
+      Object.defineProperty(plain, name, { value: connectorValue(item, seen, name, depth + 1), enumerable: true, writable: true, configurable: true })
     }
     return plain
   }
