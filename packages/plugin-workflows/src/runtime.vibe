@@ -188,6 +188,10 @@ function nativeDigestPort(runtime: IAgentRuntime): WorkflowNativeDigests | undef
   }
 }
 
+export function boundedDraftMaxTokens(maxTokens: number | undefined): number | undefined {
+  return maxTokens !== undefined && Number.isFinite(maxTokens) ? maxTokens : undefined
+}
+
 export function runtimeWorkflowHost(runtime: IAgentRuntime): WorkflowHost {
   const unavailable = (cause: unknown) => new WorkflowScheduleUnavailable({ cause })
   const tasks = <A>(call: () => Promise<A>) => tryPromise({ try: call, catch: unavailable })
@@ -202,7 +206,7 @@ export function runtimeWorkflowHost(runtime: IAgentRuntime): WorkflowHost {
     draft: (prompt, options) => tryPromise({
       try: async () => {
         const primary = options?.modelClass === "TEXT_SMALL" ? ModelType.TEXT_SMALL : ModelType.TEXT_LARGE
-        const params = { prompt, ...(options?.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }) }
+        const params = { prompt, ...(boundedDraftMaxTokens(options?.maxTokens) === undefined ? {} : { maxTokens: boundedDraftMaxTokens(options?.maxTokens) as number }) }
         try {
           const text: unknown = await runtime.useModel(primary, params)
           if (typeof text === "string") return text
@@ -218,7 +222,7 @@ export function runtimeWorkflowHost(runtime: IAgentRuntime): WorkflowHost {
     draftWithUsage: (prompt, options) => tryPromise({
       try: async (signal) => {
         const model = options?.modelClass === "TEXT_SMALL" ? ModelType.TEXT_SMALL : ModelType.TEXT_LARGE
-        const params = { prompt, [MODEL_USAGE_RESULT]: true, signal, ...(options?.maxTokens === undefined ? {} : { maxTokens: options.maxTokens }) }
+        const params = { prompt, [MODEL_USAGE_RESULT]: true, signal, ...(boundedDraftMaxTokens(options?.maxTokens) === undefined ? {} : { maxTokens: boundedDraftMaxTokens(options?.maxTokens) as number }) }
         const answer = await runtime.useModel<typeof model, string | GenerateTextResult>(model, params)
         if (typeof answer === "string") return { text: answer }
         if (typeof answer?.text !== "string") throw new Error("Model draft was not text")

@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDraftMaxTokens } from "../src/runtime.vibe"
+
+it("NaN draft token maximum falls back to no bound", () => {
+  assert.strictEqual(boundedDraftMaxTokens(Number.NaN), undefined)
+  assert.strictEqual(boundedDraftMaxTokens(Number.POSITIVE_INFINITY), undefined)
+  assert.strictEqual(boundedDraftMaxTokens(undefined), undefined)
+  assert.strictEqual(boundedDraftMaxTokens(512), 512)
+})
