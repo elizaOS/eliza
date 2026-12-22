@@ -501,7 +501,7 @@ extension GatewayPlugin {
             if connectContinuation != nil, id == connectRequestId {
                 let ok = json["ok"] as? Bool ?? false
                 if ok, let payload = json["payload"] as? [String: Any],
-                   (payload["protocol"] as? Int ?? 3) == 3 {
+                   (payload["protocol"] as? Int) == 3 {
                     authenticated = true
                     handleHelloOk(payload)
                     let result: JSObject = [
