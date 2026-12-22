@@ -49,11 +49,7 @@ export async function readBoundedSpeechAudio(
 ): Promise<ArrayBuffer> {
   const reader = response.body?.getReader()
   if (reader === undefined) {
-    const buffer = await response.arrayBuffer()
-    if (buffer.byteLength > maxBytes) {
-      throw new OpenAiFailure({ reason: "OpenAI speech audio response exceeds the size bound.", retryable: false })
-    }
-    return buffer
+    throw new OpenAiFailure({ reason: "OpenAI speech audio response could not be read within the size bound.", retryable: false })
   }
   const chunks: Uint8Array[] = []
   let total = 0

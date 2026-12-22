@@ -10,4 +10,13 @@ it("readBoundedSpeechAudio refuses a speech reply past the size bound and return
   }
   assert.strictEqual(refused, true)
   assert.strictEqual((await readBoundedSpeechAudio(new Response(new Uint8Array(5)), 10)).byteLength, 5)
+  let buffered = false
+  let noReaderRefused = false
+  try {
+    await readBoundedSpeechAudio({ body: null, arrayBuffer: async () => { buffered = true; return new ArrayBuffer(5) } } as never, 10)
+  } catch {
+    noReaderRefused = true
+  }
+  assert.strictEqual(noReaderRefused, true)
+  assert.strictEqual(buffered, false)
 })
