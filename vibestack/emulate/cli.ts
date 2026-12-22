@@ -215,8 +215,9 @@ function resolveEmulatorTarget(
   }
 }
 
-function envNameForService(service: string): string {
-  return `${service.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_BASE_URL`;
+export function envNameForService(service: string): string {
+  const normalized = service.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "SERVICE";
+  return `${/^[0-9]/.test(normalized) ? "_" : ""}${normalized}_BASE_URL`;
 }
 
 function collectCaptureFiles(dirPath: string): string[] {
