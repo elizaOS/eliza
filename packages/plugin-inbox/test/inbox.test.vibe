@@ -971,6 +971,29 @@ it.effect(`Read managed mail through the device's broker when the host names one
   const todaySearch = "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-a&query=in%3Ainbox+after%3A1795161599+before%3A1795230001&maxResults=10"
   assert.deepEqual(fake.sent.splice(0).map(({ url }) => url), [accounts, todaySearch, accounts].map((target) => `${endpoint}${target}`))
 
+  cloud.state.pages.set("", { messages: [
+    { ...card("repeated-first-hour"), receivedAt: "2026-11-01T04:30:00.000Z" },
+    { ...card("before-repeated-midnight"), receivedAt: "2026-11-01T03:59:59.000Z" },
+  ], next: null, history: "41" })
+  try TestClock.setTime(Date.parse("2026-11-01T17:00:00Z"))
+  const repeatedMidnight = try managedInboxRead(client, { limit: 5, todayIn: "America/Havana" })
+  assert.deepEqual(repeatedMidnight.kind === "mail" && repeatedMidnight.messages.map(({ id }) => id), ["repeated-first-hour"],
+    `${story.today}: mail from the first repeated midnight hour is still today's mail`)
+  const repeatedSearch = "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-a&query=in%3Ainbox+after%3A1793505599+before%3A1793552401&maxResults=10"
+  assert.deepEqual(fake.sent.splice(0).map(({ url }) => url), [accounts, repeatedSearch, accounts].map((target) => `${endpoint}${target}`))
+
+  cloud.state.pages.set("", { messages: [
+    { ...card("skipped-midnight"), receivedAt: "2026-09-06T04:00:00.000Z" },
+    { ...card("before-skipped-midnight"), receivedAt: "2026-09-06T03:59:59.000Z" },
+  ], next: null, history: "41" })
+  try TestClock.setTime(Date.parse("2026-09-06T15:00:00Z"))
+  const skippedMidnight = try managedInboxRead(client, { limit: 5, todayIn: "America/Santiago" })
+  assert.deepEqual(skippedMidnight.kind === "mail" && skippedMidnight.messages.map(({ id }) => id), ["skipped-midnight"],
+    `${story.today}: when midnight is skipped, today starts at the first instant of the date`)
+  const skippedSearch = "/api/v1/eliza/google/gmail/search?side=owner&grantId=grant-a&query=in%3Ainbox+after%3A1788667199+before%3A1788706801&maxResults=10"
+  assert.deepEqual(fake.sent.splice(0).map(({ url }) => url), [accounts, skippedSearch, accounts].map((target) => `${endpoint}${target}`))
+  try TestClock.setTime(Date.parse(range.endAt))
+
   cloud.state.pages.set("", { messages: [{ ...outgoing, snippet: "long snippet ".repeat(50) }, incoming], next: null, history: "41" })
   const shortened = try managedInboxRead(client, range)
   assert.deepEqual(shortened.kind === "recap" && [shortened.complete, shortened.messages.map(({ id, snippet }) => [id, snippet.length])],

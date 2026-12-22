@@ -105,7 +105,21 @@ function localMidnight(at: number, zone: string): number {
   const wall = wallClock(at, zone)
   const midnight = wall - (wall % 86_400_000)
   const offset = (instant: number) => wallClock(instant, zone) - Math.floor(instant / 1000) * 1000
-  return midnight - offset(midnight - offset(at))
+  const candidate = midnight - offset(midnight - offset(at))
+  // A fall-back can repeat midnight, making the offset-derived candidate the
+  // second start of the day; a spring-forward can skip midnight entirely.
+  // Search the nearby transition for the first instant whose wall clock has
+  // reached this date, so both cases start at the day's first instant.
+  const searchMs = 4 * 3_600_000
+  let before = wallClock(candidate, zone) < midnight ? candidate : candidate - searchMs
+  let after = before === candidate ? candidate + searchMs : candidate
+  if (wallClock(before, zone) >= midnight || wallClock(after, zone) < midnight) return candidate
+  while (after - before > 1000) {
+    const middle = before + Math.floor((after - before) / 2000) * 1000
+    if (wallClock(middle, zone) >= midnight) after = middle
+    else before = middle
+  }
+  return after
 }
 
 function matchAccount(grants: readonly ReadableGmailAccount[], requested: string): ReadableGmailAccount | undefined {
