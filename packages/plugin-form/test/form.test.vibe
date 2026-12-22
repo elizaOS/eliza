@@ -303,6 +303,32 @@ describe("Multi-turn conversational form lifecycle with service, provider, evalu
     try Effect.try(() => assert.strictEqual(Exit.isFailure(frozenEdit), true))
   })
 
+  it.effect("Refuses to start a form session with no visible field, so an unregistered form id cannot submit empty (spec/form/index.md, \"Story: Complete a form across several turns\")", () => effect {
+    const clock = 1_000
+    const { formService } = formRuntime(() => clock)
+    const ownerId = "00000000-0000-4000-8000-0000000000ac"
+
+    const unregistered = try exit(formService.startSessionEffect({ ownerId, sessionId: "s-typo" }, { formId: "intake-typo" }))
+    const pinnedEmpty = try exit(formService.startSessionEffect(
+      { ownerId, sessionId: "s-empty" },
+      { formId: "survey", visible: [], required: [] },
+    ))
+    const listed = try formService.listSessionsEffect(ownerId)
+    try Effect.try(() => {
+      assert.strictEqual(Exit.isFailure(unregistered), true)
+      assert.strictEqual(Exit.isFailure(pinnedEmpty), true)
+      assert.deepStrictEqual(listed, [])
+    })
+
+    provide KeyValueStore.layerMemory {
+      const helperEmpty = try exit(startFormSession(
+        { ownerId: "person", sessionId: "kv-empty" },
+        { formId: "kv-intake", fields: [], required: [], deadline: 5_000 },
+      ))
+      try Effect.try(() => assert.strictEqual(Exit.isFailure(helperEmpty), true))
+    }
+  })
+
   it.effect("Supports cancelling and expiring sessions as well as KeyValueStore session helpers (spec/form/index.md, \"The participant can shelve and resume an unexpired form, cancel it, or let it expire\")", () => effect {
     let clock = 500
     const { runtime, formService } = formRuntime(() => clock)
