@@ -20,6 +20,7 @@ import {
   resolveIMessageAccount,
   type ResolvedIMessageAccount,
 } from "./accounts.vibe"
+import { readIMessageHandleWord } from "./identifier-words.vibe"
 import { imessageServiceKey } from "./service.vibe"
 import type { IMessageServiceStatus } from "./types.vibe"
 
@@ -97,7 +98,7 @@ type IMessageDispatchRequest = DispatchSensitiveRequest & Partial<SensitiveReque
 
 function resolveTargetHandle(request: IMessageDispatchRequest, channelId?: string): string | undefined {
   const candidate = channelId ?? request.requesterEntityId ?? request.originUserId
-  return typeof candidate === "string" && candidate.trim().length > 0 ? candidate.trim() : undefined
+  return readIMessageHandleWord(candidate)
 }
 
 function resolveLink(request: IMessageDispatchRequest): string | undefined {

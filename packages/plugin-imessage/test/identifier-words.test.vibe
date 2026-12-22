@@ -1,0 +1,114 @@
+// spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state"; spec/imessage/context.md, "Setup status, pagination limits, and contact identifiers fail closed"
+import { assert, describe, it } from "@effect/vitest"
+import { shouldEnableIMessage } from "../src/accounts.vibe"
+import { blooioReceiptCacheKey, parseBlooioInbound } from "../src/blooio.vibe"
+import {
+  imessageIdentifierWordsValid,
+  readIMessageConfigWord,
+  readIMessageHandleWord,
+  readIMessageIdentifierWord,
+  readIMessageProtectiveWord,
+} from "../src/identifier-words.vibe"
+import {
+  isAllowlistedHandle,
+  isValidIMessageContactId,
+  isValidIMessageTarget,
+  normalizeContactHandle,
+  normalizeIMessageConnectorHandle,
+  normalizeIMessageTarget,
+} from "../src/types.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const inbound = (data: Record<string, unknown>, type = "message.received") =>
+  JSON.stringify({
+    id: "evt-1",
+    type,
+    created_at: 1700000000,
+    data: {
+      channel_id: "chan-1",
+      sender: "+15551234567",
+      text: "hi",
+      message_id: "msg-1",
+      chat_id: "chat123",
+      ...data,
+    },
+  })
+
+describe(`iMessage identifier words (spec/imessage/index.md, "Blooio needs the signed raw body, exact configured channel and a dispatchable receipt state")`, () => {
+  it.effect(`reads shipped identifier and handle spellings unchanged and refuses padded, blank or respelled words instead of cleaning them`, effect {
+    for (const word of ["default", "chat123", "iMessage;+;chat123", "chan-1", "msg-1", "alice@example.com"]) {
+      try equal(readIMessageIdentifierWord(word, 512), word)
+    }
+    try equal(imessageIdentifierWordsValid([["msg-1", 512], [undefined, 512]]), true)
+    try equal(imessageIdentifierWordsValid([[" msg-1", 512]]), false)
+    for (const word of [" msg-1", "msg-1 ", "\tmsg-1", "", " ", "msg\u200b-1", "\u00a0msg-1\u00a0", "msg-1\u202e", "\ufeffmsg-1"]) {
+      try equal(readIMessageIdentifierWord(word, 512), undefined)
+    }
+    try equal(readIMessageIdentifierWord("x".repeat(513), 512), undefined)
+    try equal(readIMessageIdentifierWord(42, 512), undefined)
+    // Shipped handle spellings, including formatted phone punctuation.
+    try equal(readIMessageHandleWord("+15551234567"), "+15551234567")
+    try equal(readIMessageHandleWord("+1 (555) 123-4567"), "+1 (555) 123-4567")
+    try equal(readIMessageHandleWord("alice@example.com"), "alice@example.com")
+    for (const handle of [" +15551234567", "+15551234567 ", "\u00a0+15551234567", "+1\u200b5551234567", "alice\u200b@example.com", ""]) {
+      try equal(readIMessageHandleWord(handle), undefined)
+    }
+    // Protective fold: a respelled repeat still keys the settled entry.
+    try equal(readIMessageProtectiveWord(" msg-1 "), "msg-1")
+    try equal(readIMessageProtectiveWord("\u200bmsg-1\u00a0"), "msg-1")
+    try equal(readIMessageProtectiveWord("   "), undefined)
+    try equal(blooioReceiptCacheKey("chan-1", " msg-1 "), blooioReceiptCacheKey("chan-1", "msg-1"))
+  })
+
+  it.effect(`keeps shipped handle canonicalisation and refuses respelled granting handles`, effect {
+    // Positive controls: shipped spellings read as before.
+    try equal(normalizeContactHandle("Alice@Example.com"), "alice@example.com")
+    try equal(normalizeContactHandle("1 (555) 123-4567"), "+15551234567")
+    try equal(isAllowlistedHandle(["1 (555) 123-4567"], "+15551234567"), true)
+    try equal(isValidIMessageTarget("+1 (555) 123-4567"), true)
+    try equal(isValidIMessageTarget("chat_id:chat123"), true)
+    try equal(normalizeIMessageTarget("imessage:+15551234567"), "+15551234567")
+    try equal(normalizeIMessageConnectorHandle("sms:+15551234567"), "+15551234567")
+    try equal(isValidIMessageContactId("person-1"), true)
+    for (const handle of ["\u00a0+15551234567\u00a0", "+1\u200b5551234567", " +15551234567 ", "Alice\u200b@Example.com"]) {
+      try equal(normalizeContactHandle(handle), "")
+      try equal(isAllowlistedHandle(["+15551234567", "alice@example.com"], handle), false)
+    }
+    try equal(isValidIMessageTarget(" chat_id:chat123 "), false)
+    try equal(isValidIMessageTarget("chat_id: chat123"), false)
+    try equal(normalizeIMessageTarget("imessage: +15551234567"), null)
+    try equal(normalizeIMessageConnectorHandle("sms: +15551234567"), "")
+    try equal(isValidIMessageContactId(" person-1 "), false)
+    try equal(isValidIMessageContactId("\u200b"), false)
+  })
+
+  it.effect(`keeps the shipped config fold and refuses tab, newline or NBSP respelled granting words`, effect {
+    try equal(readIMessageConfigWord(" DISABLED ", ["open", "disabled"]), "disabled")
+    try equal(readIMessageConfigWord("open", ["open", "disabled"]), "open")
+    try equal(readIMessageConfigWord(" Blooio ", ["native", "blooio"]), "blooio")
+    for (const word of ["\u00a0open", "\topen", "open\n", "\u200bopen", "o\u200bpen"]) {
+      try equal(readIMessageConfigWord(word, ["open", "disabled"]), undefined)
+    }
+    try equal(shouldEnableIMessage({ env: { IMESSAGE_TRANSPORT: "blooio" }, config: {} }), true)
+    try equal(shouldEnableIMessage({ env: { IMESSAGE_TRANSPORT: "\u00a0blooio" }, config: {} }), false)
+    try equal(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "false", IMESSAGE_TRANSPORT: "blooio" }, config: {} }), false)
+    // Protective: a respelled disabling word still disables.
+    try equal(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "f\u200balse", IMESSAGE_TRANSPORT: "blooio" }, config: {} }), false)
+  })
+
+  it.effect(`refuses padded channel, message, sender and chat words through the webhook parser`, effect {
+    const clean = parseBlooioInbound(inbound({}), "chan-1")
+    try equal(clean?.messageId, "msg-1")
+    try equal(clean?.sender, "+15551234567")
+    try equal(clean?.chatId, "chat123")
+    try equal(parseBlooioInbound(inbound({ channel_id: " chan-1 " }), "chan-1"), null)
+    try equal(parseBlooioInbound(inbound({ channel_id: "\u00a0chan-1" }), "chan-1"), null)
+    try equal(parseBlooioInbound(inbound({}), " chan-1 "), null)
+    try equal(parseBlooioInbound(inbound({ message_id: " msg-1 " }), "chan-1"), null)
+    try equal(parseBlooioInbound(inbound({ sender: " +15551234567 " }), "chan-1"), null)
+    try equal(parseBlooioInbound(inbound({ chat_id: " chat123 " }), "chan-1"), null)
+    try equal(parseBlooioInbound(inbound({ reply_to_message_id: " msg-0 " }), "chan-1"), null)
+    try equal(parseBlooioInbound(inbound({}, " message.received "), "chan-1"), null)
+  })
+})

@@ -219,6 +219,15 @@ export {
   type ParsedContactId,
 } from "./types.vibe"
 
+export {
+  hasIMessageRefusedCharacter,
+  imessageIdentifierWordsValid,
+  readIMessageConfigWord,
+  readIMessageHandleWord,
+  readIMessageIdentifierWord,
+  readIMessageProtectiveWord,
+} from "./identifier-words.vibe"
+
 export const imessagePlugin: Plugin = {
   name: "@elizaos/plugin-imessage",
   description: "iMessage connector using native macOS Messages or signed Blooio transport",

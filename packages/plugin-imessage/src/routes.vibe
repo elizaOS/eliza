@@ -10,6 +10,10 @@ import {
 import { imessageSetupState } from "../gen/imessage__context.effect.vibe"
 import { WebResponse } from "./blooio.vibe"
 import type { ContactPatch, NewContactInput } from "./contacts.vibe"
+import {
+  readIMessageHandleWord,
+  readIMessageIdentifierWord,
+} from "./identifier-words.vibe"
 import { imessageServiceKey, type IMessageService } from "./service.vibe"
 import {
   DEFAULT_MESSAGES_LIMIT,
@@ -205,8 +209,16 @@ function parseSendBody(raw: unknown): { readonly ok: true; readonly data: Parsed
     readonly mediaUrl?: string
     readonly maxBytes?: number
   }
-  const to = body.to?.trim() ?? ""
-  const chatId = body.chatId?.trim() ?? ""
+  const to = readIMessageHandleWord(body.to) ?? ""
+  const chatId = readIMessageIdentifierWord(body.chatId, 512) ?? ""
+  if (
+    (typeof body.to === "string" && body.to.replace(/^ +| +$/gu, "") !== "" && !to) ||
+    (typeof body.chatId === "string" &&
+      body.chatId.replace(/^ +| +$/gu, "") !== "" &&
+      !chatId)
+  ) {
+    return { ok: false, error: "to and chatId must be exact identifier words" }
+  }
   const text = body.text?.trim() ?? ""
   const mediaUrl = body.mediaUrl?.trim() || undefined
   if (!to && !chatId) return { ok: false, error: "either to or chatId is required" }
@@ -359,7 +371,13 @@ export const imessageDataRoutes: readonly IMessageRouteDefinition[] = [
           res.status(400).json(buildSetupError("bad_request", "limit must be a positive integer"))
           return
         }
-        const chatId = url.searchParams.get("chatId")?.trim() || undefined
+        const rawChatId = url.searchParams.get("chatId")
+        const chatId =
+          rawChatId === null ? undefined : readIMessageIdentifierWord(rawChatId, 512)
+        if (rawChatId !== null && chatId === undefined) {
+          res.status(400).json(buildSetupError("bad_request", "chatId must be an exact identifier word"))
+          return
+        }
         const messages = typeof service.getMessages === "function"
           ? await service.getMessages({ chatId, limit })
           : await service.getRecentMessages(limit)
@@ -579,7 +597,12 @@ export function imessageLocalRoutes(target: () => IMessageService | undefined): 
     local("GET", "/api/imessage/messages", async (input, service) => {
       const limit = parsePositivePageLimit(input.query.get("limit") ?? null)
       if (limit === null) return { status: 400, body: { error: "limit must be a positive integer" } }
-      const chatId = input.query.get("chatId")?.trim() || undefined
+      const rawChatId = input.query.get("chatId")
+      const chatId =
+        rawChatId === undefined ? undefined : readIMessageIdentifierWord(rawChatId, 512)
+      if (rawChatId !== undefined && chatId === undefined) {
+        return { status: 400, body: { error: "chatId must be an exact identifier word" } }
+      }
       const messages = await service.getMessages({ chatId, limit })
       return { status: 200, body: { messages, count: messages.length } }
     }),

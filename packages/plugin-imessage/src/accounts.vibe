@@ -5,6 +5,12 @@ import {
   selectDefaultConnectorAccountId,
   type IAgentRuntime,
 } from "@elizaos/core"
+import {
+  hasIMessageRefusedCharacter,
+  readIMessageConfigWord,
+  readIMessageIdentifierWord,
+  readIMessageProtectiveWord,
+} from "./identifier-words.vibe"
 import type { IMessageReactionNotificationMode } from "./types.vibe"
 
 export const DEFAULT_ACCOUNT_ID = DEFAULT_CONNECTOR_ACCOUNT_ID
@@ -74,14 +80,21 @@ export interface IMessageAutoEnableContext {
 }
 
 function isFalseFlag(value: string | undefined): boolean {
-  const normalized = value?.trim().toLowerCase()
-  return normalized === "0" || normalized === "false" || normalized === "no"
+  const folded = readIMessageProtectiveWord(value)?.toLowerCase()
+  return folded === "0" || folded === "false" || folded === "no"
 }
 
 export function shouldEnableIMessage(ctx: IMessageAutoEnableContext): boolean {
   if (isFalseFlag(ctx.env.IMESSAGE_ENABLED)) return false
-  if (ctx.env.IMESSAGE_TRANSPORT?.trim().toLowerCase() === "blooio") return true
-  if (ctx.env.IMESSAGE_ENABLED?.trim()) return true
+  if (readIMessageConfigWord(ctx.env.IMESSAGE_TRANSPORT, ["blooio"]) === "blooio") return true
+  const enabledFlag = ctx.env.IMESSAGE_ENABLED
+  if (
+    enabledFlag &&
+    !hasIMessageRefusedCharacter(enabledFlag) &&
+    enabledFlag.replace(/^ +| +$/gu, "") !== ""
+  ) {
+    return true
+  }
   const connectors = ctx.config.connectors
   if (!connectors || typeof connectors !== "object" || Array.isArray(connectors)) return false
   const record = connectors as Record<string, unknown>
@@ -96,6 +109,13 @@ export function shouldEnableIMessage(ctx: IMessageAutoEnableContext): boolean {
 }
 
 export function normalizeAccountId(accountId?: string | null): string {
+  if (
+    accountId != null &&
+    accountId !== "" &&
+    readIMessageIdentifierWord(accountId, 128) === undefined
+  ) {
+    return accountId
+  }
   return normalizeConnectorAccountId(accountId)
 }
 

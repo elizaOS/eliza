@@ -23,6 +23,10 @@ import {
   MAX_MESSAGE_PREVIEW_CHARS,
   normalizeContactHandle,
 } from "./types.vibe"
+import {
+  readIMessageHandleWord,
+  readIMessageIdentifierWord,
+} from "./identifier-words.vibe"
 import { imessageServiceKey } from "./service.vibe"
 
 export const IMESSAGE_OPS = [
@@ -40,6 +44,18 @@ function readText(value: MaybeText): string | undefined {
   if (value.tag !== "SomeText") return undefined
   const trimmed = value.given.trim()
   return trimmed.length > 0 ? trimmed : undefined
+}
+
+function readHandleWord(value: MaybeText): string | undefined {
+  return value.tag === "SomeText" ? readIMessageHandleWord(value.given) : undefined
+}
+
+function readIdentifierWord(value: MaybeText): string | undefined {
+  return value.tag === "SomeText" ? readIMessageIdentifierWord(value.given, 512) : undefined
+}
+
+function hasText(value: MaybeText): boolean {
+  return value.tag === "SomeText" && value.given.replace(/^ +| +$/gu, "") !== ""
 }
 
 function readInt(value: MaybeInt): number | undefined {
@@ -133,8 +149,11 @@ export const imessageAction: Action = defineAction(imessageActionBound, {
     Send: async (input, { runtime }) => {
       const service = serviceOf(runtime, imessageServiceKey)
       if (!service) return refused("send", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
-      const to = readText(input.to)
-      const chatId = readText(input.chatId)
+      const to = readHandleWord(input.to)
+      const chatId = readIdentifierWord(input.chatId)
+      if ((hasText(input.to) && !to) || (hasText(input.chatId) && !chatId)) {
+        return refused("send", "INVALID_TARGET", "Provide an exact to or chatId identifier.")
+      }
       const destination = chatId ? (chatId.startsWith("chat_id:") ? chatId : `chat_id:${chatId}`) : to
       const text = readText(input.text) ?? ""
       const mediaUrl = readText(input.mediaUrl)
@@ -192,7 +211,10 @@ export const imessageAction: Action = defineAction(imessageActionBound, {
       const service = serviceOf(runtime, imessageServiceKey)
       if (!service) return refused("list_messages", "SERVICE_UNAVAILABLE", "iMessage service is not running.")
       const limit = clampMessagesLimit(readInt(input.limit) ?? 20, 20, MAX_ACTION_PAGE_LIMIT)
-      const chatId = readText(input.chatId)
+      const chatId = readIdentifierWord(input.chatId)
+      if (hasText(input.chatId) && !chatId) {
+        return refused("list_messages", "INVALID_CHAT_ID", "Provide an exact chatId identifier.")
+      }
       const rows = await service.getMessages({ ...(chatId ? { chatId } : {}), limit })
       const messages = rows.map((m) => ({
         chatId: m.chatId,
@@ -211,7 +233,10 @@ export const imessageAction: Action = defineAction(imessageActionBound, {
       const query = input.query.trim()
       if (!query) return refused("search_messages", "MISSING_QUERY", "Provide query to search messages.")
       const limit = clampMessagesLimit(readInt(input.limit) ?? 20, 20, MAX_ACTION_PAGE_LIMIT)
-      const chatId = readText(input.chatId)
+      const chatId = readIdentifierWord(input.chatId)
+      if (hasText(input.chatId) && !chatId) {
+        return refused("list_messages", "INVALID_CHAT_ID", "Provide an exact chatId identifier.")
+      }
       const rows = await service.searchMessages({ query, ...(chatId ? { chatId } : {}), limit })
       const matches = rows.map((m) => ({
         chatId: m.chatId,
@@ -299,7 +324,7 @@ export const imessageContactsAction: Action = defineAction(imessageContactsActio
         if (!id) return refused("contacts", "CONTACT_CREATE_FAILED", "Could not create Apple Contact.")
         return handledEmpty(`Created contact ${id}.`, { created: true, id })
       }
-      const contactId = readText(input.contactId)
+      const contactId = readIdentifierWord(input.contactId)
       if (!contactId || !isValidIMessageContactId(contactId)) {
         return refused("contacts", "INVALID_CONTACT_ID", "Valid contactId is required.")
       }
