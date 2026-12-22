@@ -1116,8 +1116,20 @@ export class XService extends Service {
         code: decision === "XPreviewWrite" ? "X_DRY_RUN" : "X_WRITE_POLICY_DISABLED",
       })
     }
+    const participantIds = params.participantIds.map((id) => id.trim())
+    if (
+      params.text.trim().length === 0 ||
+      participantIds.length === 0 ||
+      participantIds.some((id) => id.length === 0) ||
+      new Set(participantIds).size !== participantIds.length
+    ) {
+      throw new ElizaError(
+        "X direct message group creation requires text and distinct participant ids",
+        { code: "X_DM_GROUP_INVALID" },
+      )
+    }
     const created = await handle.api.queue.add(
-      () => handle.api.createGroupDm(params.participantIds, params.text),
+      () => handle.api.createGroupDm(participantIds, params.text),
       NO_REQUEST_RETRY,
     )
     if (!created.dm_conversation_id || !created.dm_event_id) {
