@@ -1220,3 +1220,16 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
   }
 }, 60_000)
+
+it.live('Read the EVM network its hex chain id names (spec/wallet/index.md, "Inventory and venue observations retain their chain and account scope")', () => effect {
+  provide NodeServices.layer {
+    const { wallet } = try world({ WALLET_EVM_CHAIN_ID: "0x7a69" })
+    const status = try wallet.status()
+    const evm = status.accounts.find((account) => account.family === "evm")
+    const holdings = try wallet.holdings()
+    try Effect.try(() => assert.deepStrictEqual(
+      { chainId: evm?.chainId, network: evm?.network, canSend: evm?.canSend, unread: holdings.unread, held: holdings.holdings.map((holding) => [holding.chainId, holding.symbol, holding.atomicUnits]) },
+      { chainId: "31337", network: "Local chain", canSend: true, unread: [], held: [["31337", "ETH", "10000000000000000000"], ["31337", "TKN", "50000000"]] },
+    ))
+  }
+}, 60_000)
