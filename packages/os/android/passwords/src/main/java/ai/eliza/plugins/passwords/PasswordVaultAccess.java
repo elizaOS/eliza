@@ -59,6 +59,7 @@ public final class PasswordVaultAccess {
   static boolean admitted(Context context) { return admission.admit(context); }
 
   private static final String DEVICE_CUSTODY = "device-unlocked-v1";
+  static final String CARDS_MOVED_WITHOUT_CODES = ".cards-moved-without-codes";
   private static boolean deviceCustodyInstalled;
   private static volatile Activity foreground;
   private static volatile PasswordVaultAccess instance;
@@ -121,6 +122,7 @@ public final class PasswordVaultAccess {
       cardStore = new PaymentCardVaultStore(deviceDir, config.alias + "." + DEVICE_CUSTODY, config.aad, devicePolicy, config.keepCardSecurityCode);
       custody = this.context.getSharedPreferences("eliza.passwords.custody", Context.MODE_PRIVATE);
       grant = CredentialAccessSession.foregroundWindow();
+      retireOlderCards(custody, config.alias, config.keepCardSecurityCode, storedCardVault);
     } else {
       storedVault = null;
       storedCardVault = null;
@@ -129,6 +131,13 @@ public final class PasswordVaultAccess {
       custody = null;
       grant = new CredentialAccessSession(SystemClock::elapsedRealtime, Math.max(5000L, config.unlockSeconds * 1000L - 2000L));
     }
+  }
+
+  // spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
+  static void retireOlderCards(SharedPreferences custody, String alias, boolean keepSecurityCode, PaymentCardVaultStore older) {
+    if (keepSecurityCode || !custody.getBoolean(alias, false) || custody.getBoolean(alias + CARDS_MOVED_WITHOUT_CODES, false) || !older.exists()) return;
+    try { older.destroy(); }
+    catch (Exception retriedOnNextStart) { android.util.Log.w("PasswordVault", "Older card file was not deleted"); }
   }
 
   public boolean deviceUnlockedCustody() { return custody != null; }
@@ -163,7 +172,7 @@ public final class PasswordVaultAccess {
     if (storedVault.exists()) storedVault.migrateToDeviceUnlocked(store);
     if (storedCardVault != null && storedCardVault.exists()) storedCardVault.migrateToDeviceUnlocked(cardStore);
     if (!activityCurrent(activity) || !ownerForeground()) return false;
-    if (!custody.edit().putBoolean(config.alias, true).commit()) throw new java.io.IOException("Password custody could not be selected");
+    if (!custody.edit().putBoolean(config.alias, true).putBoolean(config.alias + CARDS_MOVED_WITHOUT_CODES, !config.keepCardSecurityCode).commit()) throw new java.io.IOException("Password custody could not be selected");
     invalidateRedactor();
     return grant.complete(ticket, true);
   }

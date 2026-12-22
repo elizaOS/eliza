@@ -204,7 +204,17 @@ public class PaymentCardVaultStore {
       if (left.exists() && !left.delete()) throw new IOException("Card storage was not deleted");
   }
 
+  // spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
   private JSONArray load() throws Exception {
+    JSONArray records = read();
+    if (!keepSecurityCode && PaymentCardRecords.dropSecurityCodes(records)) {
+      try { persist(records); }
+      catch (Exception retriedOnNextRead) { checkDevice(); }
+    }
+    return records;
+  }
+
+  private JSONArray read() throws Exception {
     checkDevice();
     if (!exists()) return new JSONArray();
     File base = file.getBaseFile(), backup = new File(base.getPath() + ".bak");
@@ -216,11 +226,11 @@ public class PaymentCardVaultStore {
     if (bytes.length < PasswordVaultFrame.MIN_FRAME_BYTES || bytes[0] != PasswordVaultFrame.VERSION)
       throw new IOException("Invalid card storage");
     byte[] plaintext = PasswordVaultFrame.open(key(true), aad, bytes);
-    JSONArray records;
-    try { records = new JSONArray(new String(plaintext, StandardCharsets.UTF_8)); checkDevice(); }
-    finally { Arrays.fill(plaintext, (byte) 0); }
-    if (!keepSecurityCode && PaymentCardRecords.dropSecurityCodes(records)) persist(records);
-    return records;
+    try {
+      JSONArray records = new JSONArray(new String(plaintext, StandardCharsets.UTF_8));
+      checkDevice();
+      return records;
+    } finally { Arrays.fill(plaintext, (byte) 0); }
   }
 
   // spec/os/android/passwords/vault.md, "A card security code is kept, asked for and filled only when the host opts in"
@@ -245,7 +255,8 @@ public class PaymentCardVaultStore {
         || alias.equals(target.alias) || file.getBaseFile().getCanonicalFile().equals(target.file.getBaseFile().getCanonicalFile()))
       throw new IOException("Use a separate device-unlocked card vault");
     if (!exists()) return 0;
-    JSONArray snapshot = load();
+    JSONArray snapshot = read();
+    if (!keepSecurityCode && PaymentCardRecords.dropSecurityCodes(snapshot)) persist(snapshot);
     synchronized (target) {
       target.checkDevice();
       if (target.exists()) {

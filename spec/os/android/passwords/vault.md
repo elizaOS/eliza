@@ -293,40 +293,69 @@ pure def lawAnotherAccountReceivesNoDraft(held: HeldDraft, opened: DraftKind): b
 A saved card holds no security code unless the host's own configuration says
 to keep one. Without that, the native editor has no box for it, the store
 drops a code that any caller supplies, and Autofill leaves a page's
-security-code box for the owner to type. A code that an earlier version
-saved is removed from the encrypted file the next time the cards are read,
-before any record is used. The page cannot change this setting.
+security-code box for the owner to type. The page cannot change this setting.
+
+A code that an earlier version saved is taken out of every record as it is
+read, so nothing receives it. The same read tries to rewrite the encrypted
+file without it. If that write fails, for example because storage is full,
+the cards still open and the next read tries again. Moving the cards to a
+device-unlocked vault first rewrites the older file without codes, and stops
+if it cannot. An older file that was moved before codes were dropped can no
+longer be opened without its own unlock, so it and its key are deleted when
+the vault next starts.
 
 ```quint
-type CardCode = { hostKeepsCode: bool, supplied: bool, stored: bool }
-pure def asksForCode(code: CardCode): bool = code.hostKeepsCode
-pure def codeKept(code: CardCode): bool = code.hostKeepsCode and (code.supplied or code.stored)
-pure def fillsCode(code: CardCode): bool = codeKept(code)
-pure val codeValues = Set({ hostKeepsCode: false, supplied: true, stored: true }, { hostKeepsCode: true, supplied: false, stored: true },
-  { hostKeepsCode: true, supplied: false, stored: false })
-pure def lawNoCodeUnlessTheHostKeepsIt(code: CardCode): bool =
-  not(code.hostKeepsCode) implies not(asksForCode(code) or codeKept(code) or fillsCode(code))
+type CardField = FieldNotSupplied | FieldSupplied({ text: str })
+type CardRecord = { number: str, code: str, street: str }
+type CardEdit = { code: CardField, street: CardField }
+pure def fieldAfterEdit(before: str, change: CardField): str =
+  match change {
+    | FieldNotSupplied => before
+    | FieldSupplied(given) => given.text
+  }
+pure def cardForHost(card: CardRecord, hostKeepsCode: bool): CardRecord =
+  if (hostKeepsCode) card else { ...card, code: "" }
+pure def cardAfterSave(card: CardRecord, edit: CardEdit, hostKeepsCode: bool): CardRecord = {
+  val held = cardForHost(card, hostKeepsCode)
+  cardForHost({ ...held, code: fieldAfterEdit(held.code, edit.code), street: fieldAfterEdit(held.street, edit.street) }, hostKeepsCode)
+}
+pure def olderCardFileStays(movedWithoutCodes: bool, hostKeepsCode: bool): bool = movedWithoutCodes or hostKeepsCode
+pure val cardValues = Set({ number: "4242", code: "737", street: "1 Main St" }, { number: "4242", code: "", street: "" })
+pure val editValues = Set({ code: FieldNotSupplied, street: FieldNotSupplied }, { code: FieldSupplied({ text: "904" }), street: FieldNotSupplied },
+  { code: FieldSupplied({ text: "" }), street: FieldSupplied({ text: "" }) })
+pure def lawNoCodeRemainsUnlessTheHostKeepsIt(card: CardRecord, edit: CardEdit): bool =
+  cardForHost(card, false).code == "" and cardAfterSave(card, edit, false).code == ""
+pure def lawKeptCodeChangesOnlyWhenSupplied(card: CardRecord, edit: CardEdit): bool =
+  cardAfterSave(card, { ...edit, code: FieldNotSupplied }, true).code == card.code
+pure def lawDroppingACodeKeepsTheRestOfTheCard(card: CardRecord, hostKeepsCode: bool): bool =
+  cardForHost(card, hostKeepsCode).number == card.number and cardForHost(card, hostKeepsCode).street == card.street
+pure def lawNoOlderFileKeepsACode(movedWithoutCodes: bool, hostKeepsCode: bool): bool =
+  (olderCardFileStays(movedWithoutCodes, hostKeepsCode) and not(hostKeepsCode)) implies movedWithoutCodes
 ```
 
 ### An edited card keeps the billing address left in the editor, and an expired card is kept and marked
 
 The editor shows the saved street, city, state and country, and saves exactly
-what the owner leaves there, so an emptied address stays empty. It never
-shows the saved number or security code. A card is good through the last day
-of its expiry month. After that it can still be saved, edited and chosen, and
-the editor and the card picker say that it has expired.
+what the owner leaves there, so an emptied address stays empty. A host that
+saves a card without giving a part of the address keeps the saved part. The
+editor never shows the saved number or security code. A card is good through
+the last day of its expiry month. After that it can still be saved, edited
+and chosen, and the editor and the card picker say that it has expired.
 
 ```quint
 type CardMonth = { year: int, month: int }
 pure def cardExpired(expiry: CardMonth, today: CardMonth): bool =
   expiry.year < today.year or (expiry.year == today.year and expiry.month < today.month)
-pure def addressAfterEdit(storedAddress: str, leftInEditor: str): str = leftInEditor
 pure val expiryValues = Set({ year: 2029, month: 12 }, { year: 2030, month: 1 }, { year: 2030, month: 2 })
 pure val todayValues = Set({ year: 2030, month: 1 })
 pure def lawCardIsGoodThroughItsMonth(expiry: CardMonth): bool = not(cardExpired(expiry, expiry))
 pure def lawExpiryIsOneWay(expiry: CardMonth, today: CardMonth): bool =
   not(cardExpired(expiry, today) and cardExpired(today, expiry))
-pure def lawEmptiedAddressStaysEmpty(storedAddress: str): bool = addressAfterEdit(storedAddress, "") == ""
+pure def lawAddressNotSuppliedIsKept(card: CardRecord, edit: CardEdit, hostKeepsCode: bool): bool =
+  cardAfterSave(card, { ...edit, street: FieldNotSupplied }, hostKeepsCode).street == card.street
+pure def lawSuppliedAddressReplacesTheSavedOne(card: CardRecord, edit: CardEdit, typed: str, hostKeepsCode: bool): bool =
+  cardAfterSave(card, { ...edit, street: FieldSupplied({ text: typed }) }, hostKeepsCode).street == typed
+pure val typedValues = Set("", "2 Oak Ave")
 ```
 
 ### A copied password is cleared from the clipboard only while it is still the app's own clip
@@ -542,9 +571,10 @@ pure def lawDeviceVaultDeliveryNeedsCurrentOpenWindow(window: DeviceVaultWindow,
 The first access to an authentication-bound vault keeps it behind its original
 Keystore authorization. After that authorization, native code may copy the
 records into a distinct device-unlocked vault and verify the copy before
-selecting it. The original key and ciphertext survive selection. A failed
-or cancelled authorization, an unreadable source, or a different target
-leaves the original selected. An empty install can open directly. An
+selecting it. The original key and ciphertext survive selection, except an
+older card file that may still hold a security code the host does not keep.
+A failed or cancelled authorization, an unreadable source, or a different
+target leaves the original selected. An empty install can open directly. An
 unlock that cannot finish the transfer rejects with the status reason:
 `stored-key-unavailable` when the original key is gone, otherwise
 `key-authorization-required`.

@@ -135,12 +135,6 @@ public class PasswordFillActivity extends Activity {
     }
   }
 
-  private static void putTextIfPresent(Dataset.Builder builder, Object fieldId, String value) {
-    if (fieldId != null && value != null && !value.isEmpty()) {
-      builder.setValue((AutofillId) fieldId, AutofillValue.forText(value));
-    }
-  }
-
   private void choose(String id) {
     if (!current()) { cancel(); return; }
     long owner = ticket;
@@ -154,19 +148,8 @@ public class PasswordFillActivity extends Activity {
             JSONObject record = access.useCards(owner, store -> store.get(id));
             if (cardTargetPermitted(record, request)) {
               Dataset.Builder builder = new Dataset.Builder(ElizaPasswordAutofillService.presentation(this, record.optString("label", "")));
-              putTextIfPresent(builder, request.cardNumberId, record.getString("cardNumber"));
-              putTextIfPresent(builder, request.cardholderNameId, record.optString("cardholderName", ""));
-              int month = record.getInt("expiryMonth");
-              int year = record.getInt("expiryYear");
-              putTextIfPresent(builder, request.expiryId, String.format(Locale.ROOT, "%02d/%02d", month, year % 100));
-              putTextIfPresent(builder, request.expiryMonthId, String.format(Locale.ROOT, "%02d", month));
-              putTextIfPresent(builder, request.expiryYearId, String.valueOf(year));
-              if (access.config.keepCardSecurityCode) putTextIfPresent(builder, request.cvvId, record.optString("cvv", ""));
-              putTextIfPresent(builder, request.postalCodeId, record.optString("billingZip", ""));
-              putTextIfPresent(builder, request.streetAddressId, record.optString("billingAddress", ""));
-              putTextIfPresent(builder, request.addressLocalityId, record.optString("billingCity", ""));
-              putTextIfPresent(builder, request.addressRegionId, record.optString("billingRegion", ""));
-              putTextIfPresent(builder, request.addressCountryId, record.optString("billingCountry", ""));
+              CardFill.values(record, request, access.config.keepCardSecurityCode)
+                .forEach((field, value) -> builder.setValue((AutofillId) field, AutofillValue.forText(value)));
               dataset = builder.build();
             }
           }
