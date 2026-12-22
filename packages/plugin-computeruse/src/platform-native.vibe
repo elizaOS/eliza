@@ -23,6 +23,10 @@ module node {
 
   const commandExistsCache = new Map<string, boolean>()
 
+  export function boundedNativeTimeoutMs(timeoutMs: number | undefined): number {
+    return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : 10_000
+  }
+
   /** @throws {never} */
   export function currentPlatform(): PlatformOS {
     if (process.platform === "darwin" || process.platform === "win32") {
@@ -91,7 +95,7 @@ module node {
     try {
       const stdout = execFileSync(command, [...args], {
         encoding: "utf8",
-        timeout: options.timeoutMs ?? 10_000,
+        timeout: boundedNativeTimeoutMs(options.timeoutMs),
         env: options.env,
         input: options.input,
         maxBuffer: 16 * 1024 * 1024,
@@ -126,7 +130,7 @@ module node {
         [...args],
         {
           encoding: "utf8",
-          timeout: options.timeoutMs ?? 10_000,
+          timeout: boundedNativeTimeoutMs(options.timeoutMs),
           env: options.env,
           cwd: options.cwd,
           maxBuffer: 16 * 1024 * 1024,
@@ -154,7 +158,7 @@ module node {
         [...args],
         {
           encoding: "buffer",
-          timeout: options.timeoutMs ?? 10_000,
+          timeout: boundedNativeTimeoutMs(options.timeoutMs),
           env: options.env,
           maxBuffer: 32 * 1024 * 1024,
         },
@@ -503,6 +507,7 @@ export const resolveCanonicalPath = nativeNode.resolveCanonicalPath
 export const runNativeCommand = nativeNode.runNativeCommand
 export const runNativeCommandBuffer = nativeNode.runNativeCommandBuffer
 export const runNativeCommandSync = nativeNode.runNativeCommandSync
+export const boundedNativeTimeoutMs = nativeNode.boundedNativeTimeoutMs
 export const sendCdpCommand = nativeNode.sendCdpCommand
 export const sha256Hex = nativeNode.sha256Hex
 export const spawnDetachedApp = nativeNode.spawnDetachedApp
