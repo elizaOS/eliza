@@ -1,0 +1,24 @@
+// spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure"
+import { assert, it } from "@effect/vitest"
+import { stripReasoningBlocks } from "../src/security/model-failure.vibe"
+
+it('stripReasoningBlocks removes only a standalone no_think directive and keeps the word when the answer itself mentions it (spec/core/outboundStyle.md, "Story: Reuse scoped rephrasing while retaining original text on failure")', () => {
+  assert.deepStrictEqual(
+    [
+      stripReasoningBlocks("The no_think flag disables reasoning."),
+      stripReasoningBlocks("Set `no_think` in the config, then restart."),
+      stripReasoningBlocks("Enable /no_think mode for this model."),
+      stripReasoningBlocks("/no_think\nThe answer is 42."),
+      stripReasoningBlocks("The answer is 42.\n/no_think"),
+      stripReasoningBlocks("no_think\nThe answer is 42."),
+    ],
+    [
+      "The no_think flag disables reasoning.",
+      "Set `no_think` in the config, then restart.",
+      "Enable /no_think mode for this model.",
+      "The answer is 42.",
+      "The answer is 42.",
+      "The answer is 42.",
+    ],
+  )
+})
