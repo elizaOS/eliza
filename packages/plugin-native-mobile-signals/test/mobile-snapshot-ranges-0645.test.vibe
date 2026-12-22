@@ -1,0 +1,71 @@
+import { assert, it } from "@effect/vitest"
+import {
+  MobileObservationRefused,
+  mobileSignalsMachine,
+  observeMobileSignals,
+  readMobileSignalSnapshot,
+  type MobileSignalsPlugin,
+  type SignalGrants,
+} from "../src/index.vibe"
+
+it.effect("a snapshot with readings outside their possible ranges is refused", effect () => {
+  const grants: SignalGrants = {
+    deviceAllowed: true,
+    screenTimeAllowed: true,
+    healthAllowed: true,
+    protectedDataAvailable: true,
+  }
+  let bloodOxygenPercent = 140
+  let idleTimeSeconds = -5
+  const health = () => ({
+    source: "mobile_health" as const,
+    platform: "ios" as const,
+    state: "sleeping" as const,
+    observedAt: 4000,
+    idleState: "idle" as const,
+    idleTimeSeconds: 120,
+    onBattery: true,
+    healthSource: "healthkit" as const,
+    permissions: { sleep: true, biometrics: true },
+    sleep: { available: true, isSleeping: true, asleepAt: 3500, awakeAt: null, durationMinutes: 60, stage: "deep" },
+    biometrics: { sampleAt: 3900, heartRateBpm: 58, restingHeartRateBpm: 54, heartRateVariabilityMs: 62, respiratoryRate: 14, bloodOxygenPercent },
+    warnings: [],
+  })
+  const port = {
+    startMonitoring: async () => ({ enabled: true, supported: true, platform: "ios" as const }),
+    stopMonitoring: async () => ({ stopped: true }),
+    getSnapshot: async () => ({
+      supported: true,
+      snapshot: {
+        source: "mobile_device" as const,
+        platform: "ios" as const,
+        observedAt: 3000,
+        idleState: "active" as const,
+        idleTimeSeconds,
+      },
+      healthSnapshot: health(),
+    }),
+    addListener: async () => ({ remove: async () => undefined }),
+  } as unknown as MobileSignalsPlugin
+
+  provide mobileSignalsMachine() {
+    try Effect.scoped(effect {
+      try observeMobileSignals(() => grants, () => undefined, undefined, port)
+
+      const badHealth = readMobileSignalSnapshot(() => grants, "HealthSignal", port) catch (error) =>
+        error instanceof MobileObservationRefused ? "refused" : "other"
+      assert.strictEqual(badHealth, "refused")
+
+      const badDevice = readMobileSignalSnapshot(() => grants, "DeviceBattery", port) catch (error) =>
+        error instanceof MobileObservationRefused ? "refused" : "other"
+      assert.strictEqual(badDevice, "refused")
+
+      bloodOxygenPercent = 98
+      idleTimeSeconds = 0
+      const goodHealth = try readMobileSignalSnapshot(() => grants, "HealthSignal", port)
+      assert.strictEqual(goodHealth.source, "mobile_health")
+      const goodDevice = try readMobileSignalSnapshot(() => grants, "DeviceBattery", port)
+      assert.strictEqual(goodDevice.source, "mobile_device")
+    })
+  }
+})
