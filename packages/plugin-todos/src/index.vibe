@@ -526,6 +526,7 @@ export function todoListValuesVisible(todos: readonly Todo[]): Todo[] {
     const content = todoListValuesText(todo.content)
     if (content === undefined) return []
     if (todoListValuesId(todo.todoStatus) !== todo.todoStatus || /\p{M}/u.test(todo.todoStatus)) return []
+    if (todo.todoStatus !== "TodoPending" && todo.todoStatus !== "TodoInProgress" && todo.todoStatus !== "TodoCompleted" && todo.todoStatus !== "TodoCancelled") return []
     return [{ ...todo, content }]
   })
 }
