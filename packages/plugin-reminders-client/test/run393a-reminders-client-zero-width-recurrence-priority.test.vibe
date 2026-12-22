@@ -37,7 +37,7 @@ describe("reminder zero-width recurrence and priority", () => {
       assert.deepStrictEqual(created, { title: "Water plants", recurrence: "weekly", priority: "high", idempotencyKey: "idem-1" })
       assert.deepStrictEqual(updated, { recurrence: "daily", priority: "low", idempotencyKey: "idem-2" })
       assert.deepStrictEqual(cleared, { recurrence: "none", priority: "none", idempotencyKey: "idem-3" })
-      assert.deepStrictEqual(unknown, { idempotencyKey: "idem-4" })
+      assert.deepStrictEqual(unknown, { recurrence: "fortnightly", priority: "urgent", idempotencyKey: "idem-4" })
     })
   })
 })

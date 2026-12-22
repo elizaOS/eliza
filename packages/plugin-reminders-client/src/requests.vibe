@@ -31,22 +31,21 @@ function keyed(request: HttpClientRequest.HttpClientRequest, key: string, body?:
   return body === undefined ? marked : HttpClientRequest.bodyJsonUnsafe(marked, { ...body, idempotencyKey: key })
 }
 
-const knownRecurrences = new Set(["none", "daily", "weekdays", "weekly", "monthly", "yearly"])
-const knownPriorities = new Set(["none", "low", "medium", "high"])
-
 function cleanedItem(item: ReminderItemFields): ReminderItemFields {
   const { recurrence, priority, ...fields } = item
   // A field sent blank (or invisible-only) clears to "none" rather than being
-  // omitted, so an update cannot silently leave the old value in place; a
-  // cleaned value that names no known recurrence/priority is not forwarded.
+  // omitted, so an update cannot silently leave the old value in place. A
+  // cleaned-but-unknown value is forwarded as written and the service
+  // refuses it explicitly, so a newer recurrence/priority is never
+  // silently dropped by an allowlist duplicated in this client.
   // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
   const cleanRecurrence = recurrence?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
   // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
   const cleanPriority = priority?.replace(/[\u0000-\u001f\u007f-\u009f\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "").trim()
   return {
     ...fields,
-    ...(recurrence === undefined ? {} : cleanRecurrence === "" ? { recurrence: "none" as const } : knownRecurrences.has(cleanRecurrence) ? { recurrence: cleanRecurrence as ReminderItemFields["recurrence"] } : {}),
-    ...(priority === undefined ? {} : cleanPriority === "" ? { priority: "none" as const } : knownPriorities.has(cleanPriority) ? { priority: cleanPriority as ReminderItemFields["priority"] } : {}),
+    ...(recurrence === undefined ? {} : { recurrence: (cleanRecurrence === "" ? "none" : cleanRecurrence) as ReminderItemFields["recurrence"] }),
+    ...(priority === undefined ? {} : { priority: (cleanPriority === "" ? "none" : cleanPriority) as ReminderItemFields["priority"] }),
   }
 }
 export function reminderWriteRequest(write: ReminderWrite, key: string): HttpClientRequest.HttpClientRequest {
