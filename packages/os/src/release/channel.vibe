@@ -19,7 +19,8 @@ module node {
   const MAX_REDIRECTS = 5
 
   export function boundedReleaseTimeout(timeoutMs: number | undefined): number {
-    return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : 15_000
+    if (timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return 15_000
+    return Math.min(Math.floor(timeoutMs), 120_000)
   }
 
   export interface FetchResult {
