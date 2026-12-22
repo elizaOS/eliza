@@ -144,6 +144,7 @@
     "./db/schemas/personal-dedicated-adoption-selections": "./src/db/schemas/personal-dedicated-adoption-selections.ts",
     "./db/schemas/personal-dedicated-upgrade-authorities": "./src/db/schemas/personal-dedicated-upgrade-authorities.ts",
     "./db/schemas/personal-shared-groups": "./src/db/schemas/personal-shared-groups.ts",
+    "./db/schemas/platform-credentials": "./src/db/schemas/platform-credentials.ts",
     "./db/schemas/redeemable-earnings": "./src/db/schemas/redeemable-earnings.ts",
     "./db/schemas/referrals": "./src/db/schemas/referrals.ts",
     "./db/schemas/stripe-checkout-orders": "./src/db/schemas/stripe-checkout-orders.ts",

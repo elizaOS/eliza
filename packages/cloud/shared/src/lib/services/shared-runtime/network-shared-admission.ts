@@ -349,6 +349,7 @@ export async function verifyNetworkHandledEnvelope(
     !proof.ok ||
     proof.id !== r.messageId ||
     r.from !== ingress.phoneNumber ||
+    (r.to !== null && r.to !== ingress.connectorAccountId) ||
     r.channel !== ingress.platform ||
     ingress.messageId !== policy!.messageIdPrefix + r.messageId ||
     r.text !== ingress.message ||

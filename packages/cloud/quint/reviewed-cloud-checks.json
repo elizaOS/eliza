@@ -365,6 +365,43 @@
       ]
     }
   ],
+  "PrivateImessage.qnt": [
+    {
+      "file": "packages/cloud/services/gateway-webhook/__tests__/typing-feedback-order.test.ts",
+      "requiredOnly": true,
+      "required": [
+        "private IGNORE records read feedback without typing or another text",
+        "private ignored turn carries the selected like without typing or text",
+        "two overlapping turns stop the shared typing indicator once after both settle",
+        "a signed private question shows typing during inference and threads the answer on its own bubble",
+        "Network consent opted_out after inference suppresses optional acknowledgement"
+      ]
+    },
+    {
+      "file": "packages/cloud/services/gateway-webhook/__tests__/network-takeover.test.ts",
+      "requiredOnly": true,
+      "required": [
+        "refuses owned Shared wrong-receiving-line before Network intake or Cloud inference",
+        "a handled silent read carries no provider or assistant history receipt",
+        "a Network question binds the original bubble, connector and recipient to one signed delivery",
+        "Shared STOP blocks later sends through an outage without granting START or duplicating the confirmation"
+      ]
+    },
+    {
+      "file": "packages/cloud/api/__tests__/shared-runtime-cutover-reminder.miniflare.test.ts",
+      "requiredOnly": true,
+      "required": [
+        "canonical eliza-app handled proof reaches its delivery verifier and records history once"
+      ]
+    },
+    {
+      "file": "packages/cloud/shared/src/lib/services/shared-runtime/network-membership-client.test.ts",
+      "requiredOnly": true,
+      "required": [
+        "private questions without a service result never turn remembered chat into membership or delivery evidence"
+      ]
+    }
+  ],
   "SharedHistoryHydration.qnt": [
     {
       "file": "packages/cloud/api/__tests__/shared-runtime-first-turn-warming.miniflare.test.ts",

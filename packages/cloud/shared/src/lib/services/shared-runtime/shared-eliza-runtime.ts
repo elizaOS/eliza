@@ -1292,7 +1292,8 @@ async function executeMeasuredSharedElizaRuntimeTurn(
   const acknowledgementPlugin =
     authenticatedPersonalSharedUser &&
     input.execution.channel.type === ChannelType.DM &&
-    input.execution.channel.source === "blooio"
+    (input.execution.channel.source === "blooio" ||
+      (input.execution.channel.source === "imessage" && input.execution.network !== undefined))
       ? createSharedAcknowledgementPlugin((reaction) => {
           acknowledgementReaction = reaction;
         })
@@ -1312,7 +1313,14 @@ async function executeMeasuredSharedElizaRuntimeTurn(
       : acknowledgementPlugin
         ? {
             ...character,
-            system: `${character.system ?? ""}\n\nCurrent private iMessage turn: the response handler may choose an optional acknowledgementReaction for this current inbound message when no text answer or work is needed. This is a turn-local candidate, not provider acceptance or a callable arbitrary-message reaction. Do not promise a delivered reaction, read receipt, typing feedback, or any other effect without its actual receipt.`,
+            system: [
+              character.system,
+              "This is a private iMessage conversation. Answer any outstanding question first, even when the latest message is just a follow-up like “??”.",
+              "When the work is finished and the person just says thanks or OK, prefer IGNORE over sending filler like “anytime” or “cool”. For a warm acknowledgement, choose acknowledgementReaction=like with IGNORE and no text. Silence is fine too.",
+              "A Tapback can acknowledge only this incoming message. Never claim a reaction, typing indicator, read receipt, match or future alert without confirmation from the service that owns it.",
+            ]
+              .filter(Boolean)
+              .join("\n\n"),
           }
         : character,
     modelPlugin,

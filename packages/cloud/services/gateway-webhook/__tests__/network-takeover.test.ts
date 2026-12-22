@@ -21,14 +21,21 @@ import type {
   TurnRequest,
   TurnResponse,
 } from "@elizaos/plugin-network/contract";
-import { svcVerify } from "@elizaos/plugin-network/svc-auth";
+import { svcSign, svcVerify } from "@elizaos/plugin-network/svc-auth";
 import { blooioAdapter } from "../src/adapters/blooio";
 import {
   type ChatEvent,
   type PlatformAdapter,
   PlatformDeliveryError,
 } from "../src/adapters/types";
-import { redisNetworkConsentLedger } from "../src/network-compliance";
+import {
+  deliverInternalMessage,
+  readInternalDeliveryReceipt,
+} from "../src/internal-delivery";
+import {
+  networkTakeoverDecision,
+  redisNetworkConsentLedger,
+} from "../src/network-compliance";
 import { createRedis, type GatewayRedis } from "../src/redis";
 import { handleWebhook } from "../src/webhook-handler";
 
@@ -123,8 +130,10 @@ async function inbound(
   options: {
     project?: string;
     messageId?: string;
+    replyToMessageId?: string;
     adapter?: PlatformAdapter;
     configuredService?: boolean;
+    receivingNumber?: string;
     protocol?: string;
   } = {},
 ): Promise<string | null> {
@@ -138,7 +147,13 @@ async function inbound(
     chatId: from,
     senderId: from,
     text,
+    ...(options.receivingNumber
+      ? { receivingNumber: options.receivingNumber }
+      : {}),
     ...(chatType ? { chatType } : {}),
+    ...(options.replyToMessageId
+      ? { replyToMessageId: options.replyToMessageId }
+      : {}),
     ...(options.protocol ? { protocol: options.protocol } : {}),
     rawPayload: {},
   };
@@ -233,17 +248,20 @@ beforeAll(() => {
         const handled = body.networkHandled as {
           response: { replies: string[] };
         };
-        sent.push({
-          to: String(body.phoneNumber),
-          text: handled.response.replies.join("\n\n"),
-        });
+        if (handled.response.replies.length)
+          sent.push({
+            to: String(body.phoneNumber),
+            text: handled.response.replies.join("\n\n"),
+          });
         return Response.json({
           success: true,
           data: {
             delivery: {
               ok: true,
-              providerMessageIds: ["cloud-owned-receipt"],
-              history: recordedHistory,
+              providerMessageIds: handled.response.replies.length
+                ? ["cloud-owned-receipt"]
+                : [],
+              history: recordedHistory && handled.response.replies.length > 0,
             },
           },
         });
@@ -581,10 +599,12 @@ describe("Network admission on the existing Shared project", () => {
       await inbound("hello", phone, "private", {
         project: "eliza-app",
         messageId: "owned-replay",
+        replyToMessageId: "msg_older_invitation",
         adapter: fakeBlooio,
       }),
     ).toBe("delivered");
     expect(turns).toHaveLength(1);
+    expect(turns[0]?.req.replyToMessageId).toBe("msg_older_invitation");
     expect(cloudBodies[0]).toMatchObject({
       project: "eliza-app",
       connectorAccountId: "+14155550030",
@@ -595,6 +615,7 @@ describe("Network admission on the existing Shared project", () => {
       await inbound("hello", phone, "private", {
         project: "eliza-app",
         messageId: "owned-replay",
+        replyToMessageId: "msg_older_invitation",
         adapter: fakeBlooio,
       }),
     ).toBe("delivered");
@@ -633,6 +654,7 @@ describe("Shared Network admission and consent boundaries", () => {
   });
   for (const invalid of [
     "connector",
+    "wrong-receiving-line",
     "prefix",
     "platform",
     "empty-message-id",
@@ -644,7 +666,9 @@ describe("Shared Network admission and consent boundaries", () => {
     "array-organization-id",
   ] as const) {
     test(`refuses owned Shared ${invalid} before Network intake or Cloud inference`, async () => {
-      const policy = JSON.parse(process.env.NETWORK_OWNED_INGRESS_POLICY!);
+      const policy = JSON.parse(
+        process.env.NETWORK_OWNED_INGRESS_POLICY ?? "{}",
+      );
       if (invalid === "connector") policy.connectorAccountId = "+14155550999";
       if (invalid === "prefix") policy.messageIdPrefix = "blooio:other:";
       if (invalid === "platform") {
@@ -664,6 +688,9 @@ describe("Shared Network admission and consent boundaries", () => {
       expect(
         await inbound("hello", phone, "private", {
           ...options,
+          ...(invalid === "wrong-receiving-line"
+            ? { receivingNumber: "+14155550999" }
+            : {}),
           messageId: invalid === "empty-message-id" ? "" : `scope-${invalid}`,
         }),
       ).toBeNull();
@@ -704,15 +731,159 @@ describe("Shared Network admission and consent boundaries", () => {
         replyIds: [],
       });
       expect(
-        await inbound("profile", phone, "private", { ...options, protocol }),
+        await inbound("profile", phone, "private", {
+          ...options,
+          protocol,
+          replyToMessageId: "msg_current_question",
+        }),
       ).toBe("delivered");
+      expect(turns[0]?.req.replyToMessageId).toBeUndefined();
       expect(turns[1]?.req.transport).toBe(protocol);
+      expect(turns[1]?.req.replyToMessageId).toBe("msg_current_question");
+      expect(cloudBodies[1]).not.toHaveProperty(
+        "networkHandled.request.replyToMessageId",
+      );
       expect(cloudBodies[1]?.transport).toBe(protocol);
       expect(cloudBodies[1]).toMatchObject({
         networkHandled: { request: { transport: protocol } },
       });
     });
   }
+  test("a handled silent read carries no provider or assistant history receipt", async () => {
+    respond = () => ({
+      outcome: "handled",
+      replyIds: [],
+      replies: [],
+      delivery: "collected",
+      replyKind: "reply",
+      accountEligible: true,
+      reason: "join_asked",
+      app: "ntwrk",
+      memberId: null,
+    });
+    expect(await inbound("Any matches?", phone, "private", options)).toBe(
+      "delivered",
+    );
+    expect(sent).toHaveLength(0);
+    expect(acknowledgements).toMatchObject([
+      {
+        outcome: "accepted",
+        replyIds: [],
+        providerMessageIds: [],
+        historyRecorded: false,
+      },
+    ]);
+  });
+  test("a Network question binds the original bubble, connector and recipient to one signed delivery", async () => {
+    const original = globalThis.fetch;
+    const calls: unknown[] = [];
+    const target = {
+      platform: "blooio",
+      project: "eliza-app",
+      app: "ntwrk",
+      connectorAccountId: "+14155550040",
+      phoneNumber: phone,
+      idempotencyKey: "network:personal:owned-thread-test",
+      networkReplyTo: "nF76d-2iPr0Tyc8T9MElK",
+      text: "New introductions are paused here.",
+    };
+    async function deliver(patch = {}, signed = true, recovery = false) {
+      const path = recovery ? "/internal/deliver/receipt" : "/internal/deliver";
+      const body = JSON.stringify({ ...target, ...patch });
+      const headers = signed
+        ? await svcSign(SECRET, {
+            method: "POST",
+            path,
+            body,
+            id: target.idempotencyKey,
+          })
+        : {};
+      const req = new Request(`https://gateway.test${path}`, {
+        method: "POST",
+        body,
+        headers,
+      });
+      return recovery
+        ? readInternalDeliveryReceipt(req, { redis })
+        : deliverInternalMessage(req, { redis });
+    }
+    globalThis.fetch = (async (input, init) => {
+      const req = new Request(input, init);
+      if (req.url !== "https://api.blooio.com/v4/messages")
+        throw new Error("No external call is allowed");
+      calls.push(await req.json());
+      return Response.json({ id: "controlled-acceptance" });
+    }) as typeof fetch;
+    try {
+      expect((await deliver({}, false)).status).toBe(403);
+      expect((await deliver({ phoneNumber: "+14155550097" })).status).toBe(403);
+      expect(
+        (await deliver({ connectorAccountId: "+14155550098" })).status,
+      ).toBe(403);
+      expect((await deliver({ chatId: "chat_different" })).status).toBe(400);
+      expect((await deliver({ networkReplyTo: "../other" })).status).toBe(400);
+      expect(calls).toHaveLength(0);
+      const first = await deliver();
+      expect(first.status, await first.clone().text()).toBe(200);
+      expect((await deliver()).status).toBe(200);
+      expect((await deliver({}, true, true)).status).toBe(200);
+      expect(
+        (await deliver({ networkReplyTo: "another_question" })).status,
+      ).not.toBe(200);
+      expect(calls).toEqual([
+        {
+          from: target.connectorAccountId,
+          to: phone,
+          text: target.text,
+          reply_to: target.networkReplyTo,
+          typing_indicator: true,
+        },
+      ]);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+  test("Shared STOP blocks later sends through an outage without granting START or duplicating the confirmation", async () => {
+    respond = () => Response.json({ error: "unavailable" }, { status: 503 });
+    const event = { ...options, messageId: "shared-stop-outage" };
+    expect(await inbound("STOP", phone, "private", event)).toBeNull();
+    const ledger = redisNetworkConsentLedger(redis);
+    const stopped = await ledger.current("eliza-app", phone);
+    expect(stopped).toMatchObject({
+      state: "opted_out",
+      providerMessageId: event.messageId,
+    });
+    if (!stopped) throw new Error("Missing STOP receipt");
+    expect(Date.parse(stopped.at)).toBe(turns[0].req.receivedAt);
+    expect(sent).toHaveLength(0);
+    await inbound("START", phone, "private", options);
+    expect(await ledger.current("eliza-app", phone)).toEqual(stopped);
+    expect(sent).toHaveLength(0);
+    expect(cloudBodies).toHaveLength(0);
+
+    respond = (req) => ({
+      outcome: "handled",
+      delivery: "collected",
+      replyKind: "compliance",
+      accountEligible: true,
+      app: "ntwrk",
+      memberId: "owned_member",
+      reason: "stop",
+      replies: ["Stopped."],
+      replyIds: [],
+      consent: {
+        scope: "all",
+        app: null,
+        state: "opted_out",
+        at: req.receivedAt,
+      },
+    });
+    expect(await inbound("STOP", phone, "private", event)).toBe("delivered");
+    expect(await inbound("STOP", phone, "private", event)).toBe("delivered");
+    expect(turnBodies[0]).toBe(turnBodies.at(-1));
+    expect(acknowledgements).toHaveLength(1);
+    expect(sent).toHaveLength(1);
+  });
   test("handled STOP belongs to the canonical Cloud owner once and projects Shared consent", async () => {
     respond = () => ({
       outcome: "handled",
@@ -730,8 +901,10 @@ describe("Shared Network admission and consent boundaries", () => {
       await inbound("STOP", phone, "private", {
         ...options,
         messageId: "shared-stop",
+        replyToMessageId: "msg_earlier",
       }),
     ).toBe("delivered");
+    expect(turns[0]?.req.replyToMessageId).toBeUndefined();
     expect(cloudBodies[0]).toMatchObject({
       project: "eliza-app",
       messageId: "blooio:eliza-app:shared-stop",
@@ -747,6 +920,7 @@ describe("Shared Network admission and consent boundaries", () => {
       await inbound("STOP", phone, "private", {
         ...options,
         messageId: "shared-stop",
+        replyToMessageId: "msg_earlier",
       }),
     ).toBe("delivered");
     expect(sent).toHaveLength(1);
@@ -775,11 +949,24 @@ describe("Shared Network admission and consent boundaries", () => {
         process.env.NETWORK_SHARED_PROJECT = "other";
       },
     ];
-    for (const configure of cases) {
+    const reasons = [
+      "disabled",
+      "empty_allowlist",
+      "sender_not_selected",
+      "project_mismatch",
+    ];
+    for (const [i, configure] of cases.entries()) {
       process.env.NETWORK_TAKEOVER = "1";
       process.env.NETWORK_TAKEOVER_ALLOWLIST = phone;
       process.env.NETWORK_SHARED_PROJECT = "eliza-app";
       configure();
+      expect(
+        networkTakeoverDecision("eliza-app", {
+          platform: "blooio",
+          senderId: phone,
+          chatType: "private",
+        }),
+      ).toBe(reasons[i]);
       await inbound("hello", phone, "private", options);
     }
     process.env.NETWORK_SHARED_PROJECT = "eliza-app";
@@ -866,6 +1053,92 @@ describe("Shared Network admission and consent boundaries", () => {
       await inbound("ordinary ignored text", phone, "private", options),
     ).toBe("delivered");
     expect(sent).toHaveLength(0);
+  });
+
+  test("sanitizes replyToMessageId so oversized, blank, or control-char values are omitted instead of 400ing", async () => {
+    const { sanitizeReplyToMessageId, turnRequestFor } = await import(
+      "../src/network-service"
+    );
+    expect(sanitizeReplyToMessageId("  msg_ok_123  ")).toBe("msg_ok_123");
+    expect(sanitizeReplyToMessageId("")).toBeUndefined();
+    expect(sanitizeReplyToMessageId("   ")).toBeUndefined();
+    expect(sanitizeReplyToMessageId("x".repeat(513))).toBeUndefined();
+    expect(sanitizeReplyToMessageId("x".repeat(512))).toBe("x".repeat(512));
+    expect(sanitizeReplyToMessageId("msg_1\r\nforged")).toBeUndefined();
+    expect(sanitizeReplyToMessageId("msg_1\u0000bad")).toBeUndefined();
+    expect(sanitizeReplyToMessageId("msg_1\tbad")).toBeUndefined();
+
+    const baseEvent: ChatEvent = {
+      platform: "blooio",
+      messageId: "msg_clean_1",
+      chatId: "chat_clean_1",
+      chatType: "private",
+      senderId: phone,
+      text: "hello",
+      protocol: "imessage",
+      gatewayReceivedAtMs: Date.now(),
+      rawPayload: {},
+    };
+    expect(
+      turnRequestFor({ ...baseEvent, replyToMessageId: "  msg_parent  " })
+        .replyToMessageId,
+    ).toBe("msg_parent");
+    expect(
+      turnRequestFor({ ...baseEvent, replyToMessageId: "bad\nparent" })
+        .replyToMessageId,
+    ).toBeUndefined();
+    expect(
+      turnRequestFor({ ...baseEvent, replyToMessageId: "a".repeat(513) })
+        .replyToMessageId,
+    ).toBeUndefined();
+  });
+
+  test("outage STOP fence falls back to Date.now() when ingress timestamps are missing or invalid", async () => {
+    respond = () => Response.json({ error: "unavailable" }, { status: 503 });
+    const before = Date.now();
+    const missingTsEvent: ChatEvent = {
+      platform: "blooio",
+      messageId: "shared-stop-outage-no-ts",
+      chatId: "chat_stop_no_ts",
+      chatType: "private",
+      senderId: phone,
+      receivingNumber: "+14155550040",
+      text: "STOP",
+      protocol: "imessage",
+      gatewayReceivedAtMs: Number.NaN,
+      providerSentAtMs: undefined,
+      rawPayload: {},
+    };
+    const noTsAdapter: PlatformAdapter = {
+      platform: "blooio",
+      verifyWebhook: async () => true,
+      extractEvent: async () => missingTsEvent,
+      sendReply: async () => undefined,
+      sendReplyWithReceipt: async () => ({ providerMessageIds: ["never"] }),
+      sendTypingIndicator: async () => undefined,
+    };
+    await handleWebhook(
+      new Request("https://gateway.test/webhook/eliza-app/blooio", {
+        method: "POST",
+        body: JSON.stringify(missingTsEvent),
+      }),
+      noTsAdapter,
+      deps(),
+      "eliza-app",
+    );
+    await Bun.sleep(150);
+    const after = Date.now();
+    const stopped = await redisNetworkConsentLedger(redis).current(
+      "eliza-app",
+      phone,
+    );
+    expect(stopped).toMatchObject({
+      state: "opted_out",
+      providerMessageId: "shared-stop-outage-no-ts",
+    });
+    const stoppedAt = Date.parse(stopped?.at ?? "");
+    expect(stoppedAt).toBeGreaterThanOrEqual(before - 1000);
+    expect(stoppedAt).toBeLessThanOrEqual(after + 1000);
   });
 });
 

@@ -23,6 +23,70 @@ import {
 import { logger } from "@elizaos/cloud-shared/lib/utils/logger";
 import { buildAppOAuthReturn, resolveAppOAuthReturn } from "./app-oauth-return";
 
+const NETWORK_PROD_CONNECT_ORIGINS = new Set([
+  "https://ntwrk.party",
+  "https://friends.help",
+  "https://slop.date",
+  "https://peon.biz",
+]);
+
+const NETWORK_STAGING_CONNECT_ORIGINS = new Set([
+  "https://ntwrk-party-staging.pages.dev",
+  "https://friends-help-staging.pages.dev",
+  "https://slop-date-staging.pages.dev",
+  "https://peon-biz-staging.pages.dev",
+]);
+
+const NETWORK_NON_PROD_ENVIRONMENTS = new Set([
+  "staging",
+  "development",
+  "test",
+]);
+
+/**
+ * Strictly allows Network `/connect` browser return URLs after Google OAuth:
+ * - Production doors are always allowed on exact `/connect` path.
+ * - Staging Pages doors are allowed ONLY when `ENVIRONMENT` is explicitly
+ *   `"staging"`, `"development"`, or `"test"` (fails closed when omitted or
+ *   `"production"`).
+ * - Rejects non-Google platforms, non-`/connect` paths, credentials, ports,
+ *   hashes, and untrusted origins (zero open-redirect surface).
+ */
+export function resolveNetworkConnectReturnUrl(
+  value: string | null | undefined,
+  platform: string,
+  environment: string | undefined,
+): URL | null {
+  if (!value || platform.toLowerCase() !== "google") return null;
+  try {
+    const parsed = new URL(value);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.username ||
+      parsed.password ||
+      parsed.port ||
+      parsed.hash ||
+      parsed.pathname !== "/connect"
+    ) {
+      return null;
+    }
+    if (NETWORK_PROD_CONNECT_ORIGINS.has(parsed.origin)) {
+      return parsed;
+    }
+    const normalizedEnv = environment?.trim().toLowerCase();
+    if (
+      normalizedEnv !== undefined &&
+      NETWORK_NON_PROD_ENVIRONMENTS.has(normalizedEnv) &&
+      NETWORK_STAGING_CONNECT_ORIGINS.has(parsed.origin)
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function appendParam(url: string, param: string): string {
   return url.includes("?") ? `${url}&${param}` : `${url}?${param}`;
 }
@@ -141,6 +205,14 @@ export async function handleGenericOAuthCallback(
     if (appReturn && result.redirectUrl !== appReturn.source)
       throw new Error("OAuth return binding changed");
 
+    const networkConnectReturn = appReturn
+      ? null
+      : resolveNetworkConnectReturnUrl(
+          result.redirectUrl,
+          platformLower,
+          getCloudAwareEnv().ENVIRONMENT,
+        );
+
     const { target: redirectTarget, rejected } = appReturn
       ? {
           target: new URL(
@@ -148,12 +220,17 @@ export async function handleGenericOAuthCallback(
           ),
           rejected: false,
         }
-      : resolveOAuthSuccessRedirectUrl({
-          value: result.redirectUrl,
-          baseUrl,
-          fallbackPath: "/cloud/connectors",
-          allowedAbsoluteOrigins,
-        });
+      : networkConnectReturn
+        ? {
+            target: networkConnectReturn,
+            rejected: false,
+          }
+        : resolveOAuthSuccessRedirectUrl({
+            value: result.redirectUrl,
+            baseUrl,
+            fallbackPath: "/cloud/connectors",
+            allowedAbsoluteOrigins,
+          });
 
     if (rejected) {
       logger.error(

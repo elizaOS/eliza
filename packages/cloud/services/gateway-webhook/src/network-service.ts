@@ -16,7 +16,10 @@ import type {
   TurnResponse,
 } from "@elizaos/plugin-network/contract";
 import type { ChatEvent } from "./adapters/types";
-import type { NetworkConsentLedger } from "./network-compliance";
+import {
+  detectNetworkKeyword,
+  type NetworkConsentLedger,
+} from "./network-compliance";
 
 /** Canonical Shared admission policy parsing and scope matching, preserved from its EA owner. */
 export interface NetworkIngressScope {
@@ -133,14 +136,35 @@ export function networkServiceFromEnv(
 }
 
 const TRANSPORTS = new Set(["imessage", "sms", "rcs"]);
+const MAX_REPLY_TO_MESSAGE_ID_LENGTH = 512;
+const CONTROL_CHAR_PATTERN = /\p{Cc}/u;
+
+/** Enforce Network's strict replyToMessageId boundary so malformed provider values never 400. */
+export function sanitizeReplyToMessageId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (
+    !trimmed ||
+    trimmed.length > MAX_REPLY_TO_MESSAGE_ID_LENGTH ||
+    CONTROL_CHAR_PATTERN.test(trimmed)
+  ) {
+    return undefined;
+  }
+  return trimmed;
+}
 
 export function turnRequestFor(event: ChatEvent): TurnRequest {
   const protocol = event.protocol?.toLowerCase();
   const receivedAt = event.gatewayReceivedAtMs ?? event.providerSentAtMs;
   if (!Number.isSafeInteger(receivedAt) || !receivedAt || receivedAt <= 0)
     throw new Error("Network turn requires a durable ingress timestamp");
+  const replyToMessageId =
+    event.platform === "blooio" && !detectNetworkKeyword(event.text)
+      ? sanitizeReplyToMessageId(event.replyToMessageId)
+      : undefined;
   return {
     messageId: event.messageId,
+    ...(replyToMessageId !== undefined ? { replyToMessageId } : {}),
     channel: event.platform === "twilio" ? "twilio" : "blooio",
     from: event.senderId,
     to: event.receivingNumber ?? event.channelId ?? null,
@@ -190,11 +214,14 @@ export async function runNetworkServiceTurn(
         at: new Date(res.consent.at).toISOString(),
       });
     }
+    // Only the Network service resolves the inbound thread. Cloud's strict
+    // delivery envelope must never use this reference as an outbound target.
+    const { replyToMessageId: _parent, ...cloudRequest } = request;
     return {
       kind: "reply",
       texts: res.replies,
       reason: res.reason,
-      request,
+      request: cloudRequest,
       handled: res,
     };
   }

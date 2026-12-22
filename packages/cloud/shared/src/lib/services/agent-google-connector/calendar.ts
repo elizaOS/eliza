@@ -15,7 +15,14 @@ import {
 const GOOGLE_CALENDAR_EVENTS_ENDPOINT = "https://www.googleapis.com/calendar/v3/calendars";
 const GOOGLE_CALENDAR_LIST_ENDPOINT =
   "https://www.googleapis.com/calendar/v3/users/me/calendarList";
+const GOOGLE_CALENDAR_FREE_BUSY_ENDPOINT = "https://www.googleapis.com/calendar/v3/freeBusy";
 const MAX_GOOGLE_CALENDAR_FEED_EVENTS = 10_000;
+const MAX_GOOGLE_FREE_BUSY_RESPONSE_BYTES = 256 * 1024;
+
+export interface ManagedGoogleFreeBusyInterval {
+  start: number;
+  end: number;
+}
 
 type GoogleCalendarEventDate = {
   date?: string;
@@ -361,6 +368,74 @@ export async function fetchManagedGoogleCalendarFeed(args: {
   return {
     calendarId: args.calendarId,
     events,
+    syncedAt: new Date().toISOString(),
+  };
+}
+
+/** Queries Google Calendar FreeBusy API for anonymous busy intervals only (zero event titles/metadata). */
+export async function fetchManagedGoogleCalendarFreeBusy(args: {
+  organizationId: string;
+  userId: string;
+  side: OAuthConnectionRole;
+  grantId?: string;
+  personalContextRead?: true;
+  calendarId?: string;
+  timeMin: string;
+  timeMax: string;
+  timeZone?: string;
+}): Promise<{
+  calendarId: string;
+  busy: ManagedGoogleFreeBusyInterval[];
+  syncedAt: string;
+}> {
+  const calendarId = args.calendarId?.trim() || "primary";
+  const response = await googleFetch({
+    organizationId: args.organizationId,
+    userId: args.userId,
+    side: args.side,
+    grantId: args.grantId,
+    personalContextRead: args.personalContextRead,
+    maxResponseBytes: MAX_GOOGLE_FREE_BUSY_RESPONSE_BYTES,
+    url: GOOGLE_CALENDAR_FREE_BUSY_ENDPOINT,
+    options: {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        timeMin: args.timeMin,
+        timeMax: args.timeMax,
+        ...(args.timeZone ? { timeZone: args.timeZone } : {}),
+        items: [{ id: calendarId }],
+      }),
+    },
+  });
+  const parsed = (await response.json()) as {
+    calendars?: Record<
+      string,
+      {
+        busy?: Array<{ start?: string; end?: string }>;
+        errors?: Array<{ domain?: string; reason?: string }>;
+      }
+    >;
+  };
+  const entry = parsed.calendars?.[calendarId];
+  if (!entry || (Array.isArray(entry.errors) && entry.errors.length > 0)) {
+    fail(502, "Google Calendar free/busy coverage is incomplete.");
+  }
+  const busy: ManagedGoogleFreeBusyInterval[] = [];
+  for (const raw of entry.busy ?? []) {
+    if (typeof raw?.start !== "string" || typeof raw?.end !== "string") {
+      fail(502, "Google Calendar free/busy returned an invalid interval.");
+    }
+    const start = Date.parse(raw.start);
+    const end = Date.parse(raw.end);
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= end) {
+      fail(502, "Google Calendar free/busy returned an invalid timestamp range.");
+    }
+    busy.push({ start, end });
+  }
+  return {
+    calendarId,
+    busy,
     syncedAt: new Date().toISOString(),
   };
 }

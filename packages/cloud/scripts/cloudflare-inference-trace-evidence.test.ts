@@ -33,14 +33,36 @@ const TRACE_B = "2".repeat(32);
 const SETTLE_ROUNDS = 8;
 const REQUIRED_KEYS = [
   ["$metadata.duration", "number"],
-  ["$metadata.parentSpanId", "string"],
-  ["$metadata.rayId", "string"],
-  ["$metadata.region", "string"],
   ["$metadata.service", "string"],
   ["$metadata.spanId", "string"],
   ["$metadata.spanName", "string"],
   ["$metadata.traceId", "string"],
-  ["$metadata.url", "string"],
+];
+const LIVE_CLOUDFLARE_METADATA_CATALOG = [
+  ["$metadata.account", "string"],
+  ["$metadata.duration", "number"],
+  ["$metadata.endTime", "number"],
+  ["$metadata.error", "string"],
+  ["$metadata.errorTemplate", "string"],
+  ["$metadata.fingerprint", "string"],
+  ["$metadata.id", "string"],
+  ["$metadata.latency", "number"],
+  ["$metadata.level", "string"],
+  ["$metadata.message", "string"],
+  ["$metadata.messageTemplate", "string"],
+  ["$metadata.origin", "string"],
+  ["$metadata.requestId", "string"],
+  ["$metadata.service", "string"],
+  ["$metadata.spanId", "string"],
+  ["$metadata.spanName", "string"],
+  ["$metadata.spanStatus", "string"],
+  ["$metadata.spanStatusMessage", "string"],
+  ["$metadata.startTime", "number"],
+  ["$metadata.traceDuration", "number"],
+  ["$metadata.traceId", "string"],
+  ["$metadata.transactionName", "string"],
+  ["$metadata.trigger", "string"],
+  ["$metadata.type", "string"],
 ];
 
 function apiEnvelope(result) {
@@ -335,18 +357,35 @@ test("key discovery validates every filter and sanitizer field before querying",
     validateTraceKeysResponse(keysEnvelope())["$metadata.traceId"],
     "string",
   );
+  assert.equal(
+    validateTraceKeysResponse(keysEnvelope(LIVE_CLOUDFLARE_METADATA_CATALOG))[
+      "$metadata.traceId"
+    ],
+    "string",
+  );
   assert.throws(
     () => validateTraceKeysResponse(keysEnvelope(REQUIRED_KEYS.slice(1))),
-    /key contract changed for \$metadata\.duration: expected number, observed absent; catalog \$metadata\.parentSpanId:string,/,
+    /key contract changed for \$metadata\.duration: expected number, observed absent; catalog \$metadata\.service:string,/,
   );
   // A key reported under two types is a changed contract, and the
   // diagnostic names both instead of keeping whichever came last.
   assert.throws(
     () =>
       validateTraceKeysResponse(
-        keysEnvelope([...REQUIRED_KEYS, ["$metadata.parentSpanId", "number"]]),
+        keysEnvelope([
+          ...REQUIRED_KEYS,
+          ["$metadata.parentSpanId", "string"],
+          ["$metadata.parentSpanId", "number"],
+        ]),
       ),
     /parentSpanId: expected string, observed number\|string; catalog /,
+  );
+  assert.throws(
+    () =>
+      validateTraceKeysResponse(
+        keysEnvelope([...REQUIRED_KEYS, ["$metadata.rayId", "number"]]),
+      ),
+    /rayId: expected string, observed number; catalog /,
   );
   const filler = Array.from({ length: 1_000 }, (_, index) => [
     `$metadata.extra${index}`,
@@ -357,10 +396,10 @@ test("key discovery validates every filter and sanitizer field before querying",
       validateTraceKeysResponse(
         keysEnvelope([
           ...filler,
-          ...REQUIRED_KEYS.filter(([key]) => key !== "$metadata.parentSpanId"),
+          ...REQUIRED_KEYS.filter(([key]) => key !== "$metadata.spanId"),
         ]),
       ),
-    /parentSpanId: expected string, observed absent; listing filled its 1000-key page/,
+    /spanId: expected string, observed absent; listing filled its 1000-key page/,
   );
   assert.throws(
     () =>

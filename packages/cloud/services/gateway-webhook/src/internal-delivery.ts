@@ -20,6 +20,7 @@ import {
   networkTakeoverAppliesTo,
   redisNetworkConsentLedger,
 } from "./network-compliance";
+import { parseNetworkAdmissionPolicy } from "./network-service";
 import type { GatewayRedis } from "./redis";
 import {
   isCanonicalTelegramProject,
@@ -71,6 +72,7 @@ type InternalWebhookDelivery = (
   app?: "ntwrk" | "slop" | "peon" | "friends";
   approvedPhotos?: ApprovedRelayPhoto[];
   networkCompliance?: { command: "stop" | "help" | "start"; messageId: string };
+  networkReply?: { messageId: string; connectorAccountId: string };
 };
 
 const DELIVERY_RECEIPT_TTL_SECONDS = 14 * 24 * 60 * 60;
@@ -156,6 +158,30 @@ function parseDelivery(value: unknown): InternalWebhookDelivery | undefined {
     input.approvedPhotos === undefined
       ? undefined
       : parseApprovedRelayPhotos(input.approvedPhotos);
+  let networkReply: InternalWebhookDelivery["networkReply"];
+  if (input.networkReplyTo !== undefined) {
+    if (
+      input.platform !== "blooio" ||
+      input.project !== "eliza-app" ||
+      typeof input.phoneNumber !== "string" ||
+      !/^\+[1-9]\d{6,14}$/.test(input.phoneNumber) ||
+      typeof input.connectorAccountId !== "string" ||
+      !/^\+[1-9]\d{6,14}$/.test(input.connectorAccountId) ||
+      typeof input.networkReplyTo !== "string" ||
+      !/^[A-Za-z0-9_-]{1,128}$/.test(input.networkReplyTo) ||
+      !input.idempotencyKey.startsWith("network:personal:") ||
+      input.approvedPhotos !== undefined ||
+      input.networkCompliance !== undefined ||
+      input.chatId !== undefined ||
+      input.providerThreadId !== undefined ||
+      input.networkAuthority !== undefined
+    )
+      return undefined;
+    networkReply = {
+      messageId: input.networkReplyTo,
+      connectorAccountId: input.connectorAccountId,
+    };
+  }
   // Photo relay uses the normal configured service. Isolated reply realms have no photo authority here.
   if (
     input.approvedPhotos !== undefined &&
@@ -212,6 +238,7 @@ function parseDelivery(value: unknown): InternalWebhookDelivery | undefined {
         ? { app: input.app as InternalWebhookDelivery["app"] }
         : {}),
       phoneNumber: input.phoneNumber,
+      ...(networkReply ? { networkReply } : {}),
       ...(approvedPhotos ? { approvedPhotos } : {}),
       text: input.text.trim(),
       idempotencyKey: input.idempotencyKey,
@@ -294,6 +321,15 @@ async function deliveryHash(
       "phoneNumber" in delivery ? delivery.phoneNumber : delivery.chatId,
       delivery.text,
       delivery.idempotencyKey,
+      ...(delivery.networkReply
+        ? [
+            [
+              "network-reply",
+              delivery.networkReply.connectorAccountId,
+              delivery.networkReply.messageId,
+            ],
+          ]
+        : []),
       ...(delivery.approvedPhotos
         ? [["approved-photos", delivery.approvedPhotos]]
         : []),
@@ -330,12 +366,12 @@ async function receiptMatches(
   return receipt.hash === (await deliveryHash(delivery));
 }
 
-async function validPhotoDeliverySignature(
+async function validNetworkDeliverySignature(
   request: Request,
   body: string,
   delivery: InternalWebhookDelivery,
 ): Promise<boolean> {
-  if (!delivery.approvedPhotos) return true;
+  if (!delivery.approvedPhotos && !delivery.networkReply) return true;
   const secret = process.env.SERVICE_TURN_SECRET;
   const proof = await svcVerify(secret, {
     method: "POST",
@@ -378,12 +414,14 @@ export async function readInternalDeliveryReceipt(
   const delivery = parseDelivery(raw);
   if (!delivery)
     return Response.json({ success: false, error: "invalid" }, { status: 400 });
-  if (!(await validPhotoDeliverySignature(request, rawBody, delivery)))
+  if (!(await validNetworkDeliverySignature(request, rawBody, delivery)))
     return Response.json(
       {
         success: false,
         acceptance: "not_accepted",
-        error: "invalid photo delivery authority",
+        error: delivery.networkReply
+          ? "invalid reply authority"
+          : "invalid photo delivery authority",
       },
       { status: 403 },
     );
@@ -457,12 +495,14 @@ export async function deliverInternalMessage(
     );
   }
 
-  if (!(await validPhotoDeliverySignature(request, rawBody, delivery)))
+  if (!(await validNetworkDeliverySignature(request, rawBody, delivery)))
     return Response.json(
       {
         success: false,
         acceptance: "not_accepted",
-        error: "invalid photo delivery authority",
+        error: delivery.networkReply
+          ? "invalid reply authority"
+          : "invalid photo delivery authority",
       },
       { status: 403 },
     );
@@ -538,6 +578,31 @@ export async function deliverInternalMessage(
     delivery.platform,
     config,
   );
+  if (delivery.networkReply) {
+    const owner = parseNetworkAdmissionPolicy(
+      process.env.NETWORK_OWNED_INGRESS_POLICY,
+    );
+    if (
+      !networkScoped ||
+      process.env.NETWORK_PERSONAL_CONTINUITY_ENABLED !== "true" ||
+      !owner ||
+      owner.platform !== "blooio" ||
+      owner.project !== delivery.project ||
+      !("phoneNumber" in delivery) ||
+      owner.phoneNumber !== delivery.phoneNumber ||
+      owner.connectorAccountId !== delivery.networkReply.connectorAccountId ||
+      owner.connectorAccountId !== configuredConnectorAccountId
+    ) {
+      return Response.json(
+        {
+          success: false,
+          acceptance: "not_accepted",
+          error: "reply destination mismatch",
+        },
+        { status: 403 },
+      );
+    }
+  }
   if (
     !configuredConnectorAccountId ||
     ("connectorAccountId" in delivery &&
@@ -735,6 +800,9 @@ export async function deliverInternalMessage(
           : "private",
       senderId: recipientId,
       text: delivery.text,
+      ...(delivery.networkReply
+        ? { verifiedNetworkReplyTo: delivery.networkReply.messageId }
+        : {}),
       ...(delivery.platform === "telegram" && delivery.providerThreadId
         ? { providerThreadId: delivery.providerThreadId }
         : {}),

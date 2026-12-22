@@ -12,7 +12,7 @@ import {
   type NetworkMembershipFetcher,
   networkMembershipScopeId,
 } from "./network-membership-client";
-import { formatNetworkSharedTurnForModel } from "./network-shared-context";
+import { formatNetworkSharedTurnForModel, unverifiedNetworkReply } from "./network-shared-context";
 import { sharedRuntimeConversationRoomId } from "./shared-runtime-storage-identity";
 
 function account(): NetworkMembershipAccount {
@@ -48,6 +48,93 @@ function account(): NetworkMembershipAccount {
 const membership = { app: "slop", personId: "network-person", memberId: "network-member" };
 
 describe("Network membership Cloud boundary", () => {
+  test("private questions without a service result never turn remembered chat into membership or delivery evidence", () => {
+    const profile = { role: "user", content: "SHOW MY NETWORK PROFILE" } as const;
+    const unsupported = { role: "assistant", content: "You're in. I will ping you." } as const;
+    const closer = { role: "user", content: "Ok thanks" } as const;
+    const history = [profile, unsupported, closer];
+    expect(unverifiedNetworkReply(profile.content, [])).toContain("can’t read");
+    for (const doorProfile of [
+      "show my ntwrk profile",
+      "check my friends profile",
+      "read my saved slop profile",
+      "show my peon.biz profile",
+    ]) {
+      expect(unverifiedNetworkReply(doorProfile, [])).toContain("can’t read");
+    }
+    for (const joinText of [
+      "join network",
+      "join ntwrk",
+      "join ntwrk.party",
+      "join friends",
+      "join friends.help",
+      "join slop",
+      "join slop.date",
+      "join peon",
+      "join peon.biz",
+    ]) {
+      expect(unverifiedNetworkReply(joinText, history)).toContain("can’t confirm");
+    }
+    expect(unverifiedNetworkReply("Any matches?", history)).toContain("can’t check");
+    expect(unverifiedNetworkReply("Will you let me know when I have a match?", history)).toContain(
+      "can’t promise",
+    );
+    for (const whoText of [
+      "Who else has joined the network?",
+      "Who is in The Network?",
+      "Who joined ntwrk.party?",
+      "Who is on friends.help?",
+      "Who joined slop.date?",
+      "Who is in peon.biz?",
+    ]) {
+      expect(unverifiedNetworkReply(whoText, [])).toContain("private");
+    }
+    for (const domainQuestion of [
+      "What is ntwrk.party?",
+      "What's friends.help?",
+      "What is slop.date?",
+      "What's peon.biz?",
+    ]) {
+      expect(unverifiedNetworkReply(domainQuestion, [])).toContain("people to meet");
+    }
+    // Generic English "what is the network?" / bare "the network" must NOT false-positive.
+    expect(unverifiedNetworkReply("What is the network?", [])).toBeUndefined();
+    expect(unverifiedNetworkReply("What is the network?", history)).toBeUndefined();
+    expect(unverifiedNetworkReply("the network", [])).toBeUndefined();
+    for (const text of [
+      "Any matches ?",
+      "Is matching paused?",
+      "Is matching on The Network?",
+      "Is matching on friends.help?",
+      "Any matches on slop.date?",
+      "Is matching on peon.biz?",
+    ]) {
+      expect(unverifiedNetworkReply(text, history)).toContain("can’t check");
+    }
+    expect(
+      unverifiedNetworkReply("Any matches?", [{ role: "user", content: "join slop" }]),
+    ).toContain("can’t check");
+    expect(
+      unverifiedNetworkReply("Any matches?", [{ role: "user", content: "What is friends.help?" }]),
+    ).toContain("can’t check");
+    expect(unverifiedNetworkReply("Any matches?", [unsupported])).toBeUndefined();
+    expect(
+      unverifiedNetworkReply("Any matches?", [
+        ...history,
+        { role: "user", content: "Football today" },
+      ]),
+    ).toBeUndefined();
+    for (const question of [
+      "What is the network password?",
+      "Show my network profile and edit it",
+      "STOP",
+      "HELP",
+      "Thanks",
+    ]) {
+      expect(unverifiedNetworkReply(question, history)).toBeUndefined();
+    }
+  });
+
   test("the actual model projection preserves approved facts and omits internal identity canaries", () => {
     const approvedFacet = "Complete approved facet ".repeat(600);
     const projection = formatNetworkSharedTurnForModel({

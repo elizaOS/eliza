@@ -9,7 +9,10 @@ import {
   classifyBlooioEnvironment,
 } from "@elizaos/cloud-services-common/blooio-environment";
 import { telegramReplyWithMedia } from "@elizaos/cloud-services-common/telegram";
-import { parseImessageReaction } from "@elizaos/contracts/imessage-reaction";
+import {
+  isImessageQuestion,
+  parseImessageReaction,
+} from "@elizaos/contracts/imessage-reaction";
 import { z } from "zod";
 import { logger } from "../logger";
 import { boundedGatewayFetch } from "./bounded-fetch";
@@ -246,6 +249,44 @@ function extractMediaUrls(
     .filter((url) => isValidMediaUrl(url));
 }
 
+/** Canonical v4 Blooio chat identifier shared between typing feedback and reply threading. */
+export const BLOOIO_V4_CHAT_ID_PATTERN = /^chat_[A-Za-z0-9_-]{1,128}$/;
+
+export function isBlooioV4ChatId(chatId: string): boolean {
+  return BLOOIO_V4_CHAT_ID_PATTERN.test(chatId);
+}
+
+/** Blooio inbound IDs are opaque. Some versions use short IDs without a msg_ prefix. */
+function isPrivateImessage(event: ChatEvent): boolean {
+  return (
+    event.platform === "blooio" &&
+    event.chatType === "private" &&
+    event.protocol === "imessage" &&
+    !event.membershipChange &&
+    isBlooioV4ChatId(event.chatId) &&
+    /^[A-Za-z0-9_-]{1,128}$/.test(event.messageId)
+  );
+}
+
+/** Only a verified incoming message in this chat can supply a thread target.
+ * Never address an older message chosen by the sender, a model, or a reminder. */
+export function isPrivateImessageQuestion(event: ChatEvent): boolean {
+  if (!isPrivateImessage(event)) return false;
+  if (!isImessageQuestion(event.text)) return false;
+  const envelope = BlooioV4WebhookEnvelopeSchema.safeParse(event.rawPayload);
+  if (!envelope.success || envelope.data.type !== "message.received")
+    return false;
+  const incoming = envelope.data.data;
+  return (
+    incoming.chat_id === event.chatId &&
+    (incoming.message_id ?? incoming.id) === event.messageId &&
+    (incoming.sender ?? incoming.contact?.identifier) === event.senderId &&
+    incoming.protocol === "imessage" &&
+    !incoming.group &&
+    !incoming.is_group
+  );
+}
+
 async function sendBlooioMessage(
   config: WebhookConfig,
   event: ChatEvent,
@@ -287,11 +328,20 @@ async function sendBlooioMessage(
   const from = event.channelId ?? config.fromNumber;
   const body: {
     text: string;
+    reply_to?: string;
+    typing_indicator?: boolean;
     attachments?: readonly string[];
     to?: string;
     from?: string;
     from_number?: string;
   } = { text };
+  // Replies to overlapping questions can finish out of order. Anchor each
+  // answer to its own inbound bubble without adding a second provider send.
+  if (isPrivateImessageQuestion(event)) body.reply_to = event.messageId;
+  else if (event.verifiedNetworkReplyTo) {
+    body.reply_to = event.verifiedNetworkReplyTo;
+    body.typing_indicator = true;
+  }
   if (mediaUrls.length > 0) body.attachments = mediaUrls;
   if (isLegacyV2Group) {
     // Blooio v2 selects an explicit account sender through the JSON field;
@@ -673,17 +723,7 @@ export const blooioAdapter: PlatformAdapter = {
     const selected = parseImessageReaction(reaction);
     // Never resolve arbitrary model-provided targets or fall back to a relative
     // message index. Only current v4 private iMessages are addressable here.
-    if (
-      !selected ||
-      !config.apiKey ||
-      event.platform !== "blooio" ||
-      event.chatType !== "private" ||
-      event.protocol !== "imessage" ||
-      !/^chat_[A-Za-z0-9_-]{1,128}$/.test(event.chatId) ||
-      !/^[A-Za-z0-9_-]{1,128}$/.test(event.messageId) ||
-      event.membershipChange
-    )
-      return;
+    if (!selected || !config.apiKey || !isPrivateImessage(event)) return;
     const operation = `+${selected}`;
     try {
       const response = await blooioFetch(

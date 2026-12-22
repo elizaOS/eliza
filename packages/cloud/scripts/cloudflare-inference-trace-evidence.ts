@@ -28,13 +28,15 @@ const CF_RAY_PATTERN = /^([0-9a-f]{16,32})-([A-Z]{3})$/i;
 const COLO_PATTERN = /^[A-Z]{3}$/;
 const REQUIRED_KEYS = new Map([
   ["$metadata.duration", "number"],
-  ["$metadata.parentSpanId", "string"],
-  ["$metadata.rayId", "string"],
-  ["$metadata.region", "string"],
   ["$metadata.service", "string"],
   ["$metadata.spanId", "string"],
   ["$metadata.spanName", "string"],
   ["$metadata.traceId", "string"],
+]);
+const EVENT_ONLY_METADATA_KEYS = new Map([
+  ["$metadata.parentSpanId", "string"],
+  ["$metadata.rayId", "string"],
+  ["$metadata.region", "string"],
   ["$metadata.url", "string"],
 ]);
 const PHASE_BY_PATH = new Map([
@@ -287,8 +289,9 @@ export function validateTraceKeysResponse(text) {
       discovered.set(entry.key, types);
     }
   }
-  for (const [key, type] of REQUIRED_KEYS) {
+  const checkKeyContract = (key, type, required) => {
     const types = discovered.get(key);
+    if (!required && !types) return;
     if (types?.size !== 1 || !types.has(type)) {
       // Only Cloudflare's schema metadata for our fixed key names is public:
       // the observed types, and whether the listing filled its page.
@@ -309,6 +312,12 @@ export function validateTraceKeysResponse(text) {
         `Cloudflare trace key contract changed for ${key}: expected ${type}, observed ${observed}${page}; catalog ${catalog || "empty"}`,
       );
     }
+  };
+  for (const [key, type] of REQUIRED_KEYS) {
+    checkKeyContract(key, type, true);
+  }
+  for (const [key, type] of EVENT_ONLY_METADATA_KEYS) {
+    checkKeyContract(key, type, false);
   }
   return Object.fromEntries(REQUIRED_KEYS);
 }

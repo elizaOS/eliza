@@ -20,6 +20,7 @@ import {
   reserveOwnerModelCapture,
 } from "@elizaos/cloud-shared/lib/services/shared-runtime/shared-owner-model-capture-store";
 import { sharedRuntimeConversationRoomId } from "@elizaos/cloud-shared/lib/services/shared-runtime/shared-runtime-storage-identity";
+import { isImessageQuestion } from "@elizaos/contracts/imessage-reaction";
 import { ChannelType } from "@elizaos/core";
 import { parseApprovedRelayPhotos } from "@elizaos/plugin-network/contract";
 
@@ -219,6 +220,8 @@ type ConversationRequest =
 interface NetworkDeliveryIntent {
   hash: string;
   providerKey: string;
+  /** Persisted at first admission. Old receipts keep the original unthreaded body. */
+  networkReplyTo?: string;
   state:
     | "prepared"
     | "dispatching"
@@ -1668,7 +1671,7 @@ export class SharedRuntimeConversation {
         replyIds: handled.replyIds,
         outcome: "accepted",
         providerMessageIds: intent.receipt.providerMessageIds,
-        historyRecorded: true,
+        historyRecorded: handled.replyIds.length > 0,
       });
       const remaining = (
         (await this.state.storage.get<string[]>(NETWORK_DELIVERY_ACK_KEY)) ?? []
@@ -1693,6 +1696,7 @@ export class SharedRuntimeConversation {
 
   private async networkDelivery(
     payload: Extract<ConversationRequest, { operation: "network-delivery" }>,
+    alarmKey?: string,
   ): Promise<Response> {
     const d = payload.delivery;
     const approvedPhotos =
@@ -1817,7 +1821,79 @@ export class SharedRuntimeConversation {
       ]),
     );
     let intent = await this.state.storage.get<NetworkDeliveryIntent>(key);
-    if (d.project === "eliza-app" && d.handled) {
+    let networkReplyTo: string | undefined;
+    if (alarmKey !== undefined) {
+      // This argument comes only from the room's private alarm queue. A caller
+      // cannot choose it in the request. Never grant initial dispatch here.
+      if (
+        payload.reconcileOnly &&
+        alarmKey === key &&
+        intent &&
+        intent.hash === hash &&
+        JSON.stringify(d) === JSON.stringify(intent.delivery) &&
+        (intent.state === "rejected" ||
+          (intent.state === "prepared" &&
+            intent.dispatchedAt === undefined &&
+            !intent.receipt &&
+            !intent.serviceReceiptPending &&
+            !("serviceReceiptExhaustedAt" in intent)))
+      ) {
+        // Release the active lock for a never-dispatched ("prepared") or
+        // already-rejected intent so a mid-prepare eviction cannot wedge the
+        // room forever while keeping alarm recovery strictly non-dispatching.
+        if (
+          (await this.state.storage.get<string>(
+            NETWORK_DELIVERY_ACTIVE_KEY,
+          )) === key
+        ) {
+          await this.state.storage.delete(NETWORK_DELIVERY_ACTIVE_KEY);
+          await this.updateAlarmDeadlines(
+            ({ networkDeliveryRetryAt: _due, ...rest }) => rest,
+          );
+        }
+        return failure("invalid_recovery", 403);
+      }
+      if (
+        !payload.reconcileOnly ||
+        alarmKey !== key ||
+        !intent ||
+        intent.hash !== hash ||
+        intent.state === "prepared" ||
+        intent.state === "rejected" ||
+        JSON.stringify(d) !== JSON.stringify(intent.delivery)
+      )
+        return failure("invalid_recovery", 403);
+      const outstanding =
+        intent.state === "complete"
+          ? intent.serviceReceiptPending &&
+            (
+              await this.state.storage.get<string[]>(NETWORK_DELIVERY_ACK_KEY)
+            )?.includes(key)
+          : (await this.state.storage.get<string>(
+              NETWORK_DELIVERY_ACTIVE_KEY,
+            )) === key;
+      const owner = parseNetworkAdmissionPolicy(
+        this.env.NETWORK_OWNED_INGRESS_POLICY,
+      );
+      if (
+        !outstanding ||
+        !owner ||
+        owner.project !== d.project ||
+        owner.platform !== d.platform ||
+        owner.connectorAccountId !== d.connectorAccountId ||
+        owner.phoneNumber !== d.phoneNumber ||
+        !networkAccountMatchesPolicy(
+          {
+            userId: d.userId,
+            organizationId: d.organizationId,
+            agentId: payload.agentId,
+            roomId: payload.roomId,
+          },
+          owner,
+        )
+      )
+        return failure("invalid_recovery", 403);
+    } else if (d.project === "eliza-app" && d.handled) {
       const verified = payload.trustedNetworkAdmission
         ? await verifyNetworkHandledEnvelope(
             payload.trustedNetworkAdmission,
@@ -1863,6 +1939,17 @@ export class SharedRuntimeConversation {
         return failure("invalid_admission", 403);
       const command = ingress.message.trim().toLowerCase();
       if (
+        d.platform === "blooio" &&
+        handled.request.to === ingress.connectorAccountId &&
+        handled.request.transport === "imessage" &&
+        handled.response.replyKind === "reply" &&
+        handled.response.replyIds.length > 0 &&
+        /^[a-zA-Z0-9_-]{1,128}$/.test(handled.request.messageId) &&
+        (isImessageQuestion(handled.request.text) ||
+          handled.response.reason === "profile_read")
+      )
+        networkReplyTo = handled.request.messageId;
+      if (
         d.compliance &&
         (handled.response.replyKind !== "compliance" ||
           d.compliance.command !== command ||
@@ -1871,7 +1958,7 @@ export class SharedRuntimeConversation {
         return failure("invalid_admission", 403);
     }
 
-    if (d.project === "eliza-app" && !d.handled) {
+    if (alarmKey === undefined && d.project === "eliza-app" && !d.handled) {
       const verified = payload.trustedNetworkServiceDelivery
         ? await verifyNetworkServiceDeliveryEnvelope(
             payload.trustedNetworkServiceDelivery,
@@ -1962,7 +2049,9 @@ export class SharedRuntimeConversation {
           replayed: true,
           providerMessageIds: intent.receipt.providerMessageIds,
           acceptedAt: intent.receipt.acceptedAt,
-          history: true,
+          history:
+            !intent.delivery.handled ||
+            intent.delivery.handled.replyIds.length > 0,
         });
       }
       return failure(
@@ -2043,6 +2132,7 @@ export class SharedRuntimeConversation {
         providerKey: `network:personal:${payload.agentId.slice(9)}:${await digest(d.idempotencyKey)}`,
         state: "prepared",
         delivery: d,
+        ...(networkReplyTo ? { networkReplyTo } : {}),
         ...(d.inbound ? { inbound: d.inbound } : {}),
       };
       // This durable fence survives eviction. Cutover/deletion cannot overtake
@@ -2113,6 +2203,9 @@ export class SharedRuntimeConversation {
         text: d.text,
         ...(approvedPhotos ? { approvedPhotos } : {}),
         idempotencyKey: intent.providerKey,
+        ...(intent.networkReplyTo
+          ? { networkReplyTo: intent.networkReplyTo }
+          : {}),
         ...(d.compliance ? { networkCompliance: d.compliance } : {}),
         ...(abandonUnclaimed ? { abandonUnclaimed: true } : {}),
       });
@@ -2123,7 +2216,7 @@ export class SharedRuntimeConversation {
       let receipt: Record<string, unknown> | null = null;
       try {
         const signed =
-          d.compliance || approvedPhotos
+          d.compliance || approvedPhotos || intent.networkReplyTo
             ? await svcSign(String(this.env.SERVICE_TURN_SECRET ?? ""), {
                 method: "POST",
                 path,
@@ -2261,10 +2354,11 @@ export class SharedRuntimeConversation {
       replayed,
       providerMessageIds: intent.receipt?.providerMessageIds ?? [],
       acceptedAt: intent.receipt?.acceptedAt,
-      history: true,
+      history:
+        !intent.delivery.handled || intent.delivery.handled.replyIds.length > 0,
     });
   }
-  private async handle(request: Request): Promise<Response> {
+  private async handle(request: Request, alarmKey?: string): Promise<Response> {
     if (new URL(request.url).pathname === "/owner-capture/read")
       return this.readOwnerCapture(request);
     let parsedPayload: ConversationRequest;
@@ -2422,7 +2516,7 @@ export class SharedRuntimeConversation {
       );
     }
     if (payload.operation === "network-delivery")
-      return await this.networkDelivery(payload);
+      return await this.networkDelivery(payload, alarmKey);
     if (payload.operation === "push-list") {
       return Response.json({ tokens: await this.mobilePushTokens() });
     }
@@ -3308,6 +3402,10 @@ export class SharedRuntimeConversation {
   }
 
   async fetch(request: Request): Promise<Response> {
+    return this.#queueRequest(request);
+  }
+
+  async #queueRequest(request: Request, alarmKey?: string): Promise<Response> {
     const previous = this.queue;
     let release = () => {};
     this.queue = new Promise<void>((resolve) => {
@@ -3316,7 +3414,7 @@ export class SharedRuntimeConversation {
     await previous;
 
     try {
-      const response = await this.handle(request);
+      const response = await this.handle(request, alarmKey);
       if (
         response.headers.get(RELEASE_QUEUE_BEFORE_BODY_HEADER) === "before-body"
       ) {
@@ -3526,7 +3624,8 @@ export class SharedRuntimeConversation {
         : undefined;
       if (intent) {
         const agentId = personalSharedAgentId(intent.delivery);
-        const recovered = await this.fetch(
+        const personal = intent.delivery.project === "eliza-app";
+        const recovered = await this.#queueRequest(
           new Request(
             "https://shared-runtime.internal/network-delivery-recovery",
             {
@@ -3536,11 +3635,20 @@ export class SharedRuntimeConversation {
                 agentId,
                 roomId: agentId,
                 delivery: intent.delivery,
+                ...(personal ? { reconcileOnly: true } : {}),
               }),
             },
           ),
+          personal ? key : undefined,
         );
         await recovered.body?.cancel();
+        if (recovered.status >= 500)
+          await this.updateAlarmDeadlines((current) => ({
+            ...current,
+            networkDeliveryRetryAt: Date.now() + RETRY_DELAY_MS,
+          }));
+      } else if (key) {
+        await this.state.storage.delete(NETWORK_DELIVERY_ACTIVE_KEY);
       }
     }
     if (
@@ -3556,7 +3664,7 @@ export class SharedRuntimeConversation {
         const intent = await this.state.storage.get<NetworkDeliveryIntent>(key);
         if (intent?.state === "complete" && intent.serviceReceiptPending) {
           const agentId = personalSharedAgentId(intent.delivery);
-          const response = await this.fetch(
+          const response = await this.#queueRequest(
             new Request(
               "https://shared-runtime.internal/network-service-receipt-recovery",
               {
@@ -3570,8 +3678,14 @@ export class SharedRuntimeConversation {
                 }),
               },
             ),
+            intent.delivery.project === "eliza-app" ? key : undefined,
           );
           await response.body?.cancel();
+          if (response.status >= 500)
+            await this.updateAlarmDeadlines((current) => ({
+              ...current,
+              networkDeliveryAckRetryAt: Date.now() + RETRY_DELAY_MS,
+            }));
         }
       }
     }

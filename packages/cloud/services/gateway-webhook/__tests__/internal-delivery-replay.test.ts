@@ -60,7 +60,9 @@ for (const project of ["network", "eliza-app"])
       "controlled-service-proof-secret-0123456789";
     const redis = createRedis();
     const ledger = redisNetworkConsentLedger(redis);
-    const phone = project === "network" ? "+14155550201" : "+14155550202";
+    // ioredis-mock shares the endpoint across clients. Do not reuse a number
+    // whose later STOP in network-compliance.test.ts must win over this replay.
+    const phone = project === "network" ? "+14155550191" : "+14155550192";
     process.env.NETWORK_TAKEOVER = "1";
     process.env.NETWORK_SHARED_PROJECT = "eliza-app";
     process.env.NETWORK_TAKEOVER_ALLOWLIST = phone;

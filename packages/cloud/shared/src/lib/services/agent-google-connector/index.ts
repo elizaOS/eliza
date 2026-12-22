@@ -3,7 +3,9 @@ export {
   createManagedGoogleCalendarEvent,
   deleteManagedGoogleCalendarEvent,
   fetchManagedGoogleCalendarFeed,
+  fetchManagedGoogleCalendarFreeBusy,
   listManagedGoogleCalendars,
+  type ManagedGoogleFreeBusyInterval,
   updateManagedGoogleCalendarEvent,
 } from "./calendar";
 export {

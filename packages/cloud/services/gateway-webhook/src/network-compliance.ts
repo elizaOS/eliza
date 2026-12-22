@@ -62,35 +62,50 @@ export function takeoverAppliesTo(
   return allowed.has(sender.trim());
 }
 
-/** Shared takeover is opt-in for one existing project and a non-empty owned sender allowlist. */
-export function networkTakeoverAppliesTo(
+type NetworkEvent = Pick<
+  ChatEvent,
+  "platform" | "senderId" | "chatType" | "membershipChange"
+>;
+
+/** Use the actual routing decision for diagnostics. These labels contain no
+ * sender, message text, connector credentials or configured values. */
+export function networkTakeoverDecision(
   project: string,
-  event: Pick<
-    ChatEvent,
-    "platform" | "senderId" | "chatType" | "membershipChange"
-  >,
+  event: NetworkEvent,
   explicitAgentId?: string,
   env: Record<string, string | undefined> = process.env,
-): boolean {
+) {
+  if (env.NETWORK_TAKEOVER !== "1") return "disabled";
   if (
-    env.NETWORK_TAKEOVER !== "1" ||
     explicitAgentId ||
     event.membershipChange ||
     (event.platform !== "blooio" && event.platform !== "twilio") ||
     event.chatType === "group" ||
     event.chatType === "supergroup"
   )
-    return false;
-  if (isNetworkProject(project)) return takeoverAppliesTo(event.senderId, env);
-  const sharedProject = env.NETWORK_SHARED_PROJECT?.trim();
-  const canonicalProject = env.ELIZA_APP_WEBHOOK_PROJECT?.trim() || "eliza-app";
-  return (
-    !!sharedProject &&
-    sharedProject === canonicalProject &&
-    project === sharedProject &&
-    !!env.NETWORK_TAKEOVER_ALLOWLIST?.trim() &&
-    takeoverAppliesTo(event.senderId, env)
-  );
+    return "outside_scope";
+  if (!isNetworkProject(project)) {
+    const sharedProject = env.NETWORK_SHARED_PROJECT?.trim();
+    const canonicalProject =
+      env.ELIZA_APP_WEBHOOK_PROJECT?.trim() || "eliza-app";
+    if (
+      !sharedProject ||
+      sharedProject !== canonicalProject ||
+      project !== sharedProject
+    )
+      return "project_mismatch";
+    if (!env.NETWORK_TAKEOVER_ALLOWLIST?.trim()) return "empty_allowlist";
+  }
+  return takeoverAppliesTo(event.senderId, env)
+    ? "selected"
+    : "sender_not_selected";
+}
+
+/** Shared takeover is opt-in for one existing project and a non-empty owned sender allowlist. */
+export function networkTakeoverAppliesTo(
+  ...args: Parameters<typeof networkTakeoverDecision>
+): boolean {
+  return networkTakeoverDecision(...args) === "selected";
 }
 
 export const STOP_WORDS = [
@@ -104,7 +119,88 @@ export const STOP_WORDS = [
   "REVOKE",
   "OPTOUT",
   "OPT OUT",
+  // Polite English stop variants
+  "STOP PLEASE",
+  "PLEASE STOP",
+  // Spanish whole-message opt-outs (accents folded by normalizeKeyword)
+  "PARA",
+  "PARAR",
+  "ALTO",
+  "BASTA",
+  "BAJA",
+  "CANCELAR",
+  "DETENER",
+  "NO MAS",
+  "NO MAS MENSAJES",
 ];
+const COURTESY_STOP_EN_HEADS = [
+  "STOP",
+  "STOPALL",
+  "STOP ALL",
+  "UNSUBSCRIBE",
+  "QUIT",
+  "REVOKE",
+  "OPTOUT",
+  "OPT OUT",
+];
+const COURTESY_STOP_EN_TAILS = [
+  "PLEASE",
+  "PLS",
+  "PLZ",
+  "NOW",
+  "OK",
+  "OKAY",
+  "JUST",
+  "ALREADY",
+  "THANKS",
+  "THANK YOU",
+  "THX",
+  "TY",
+  "RN",
+  "ASAP",
+  "RIGHT NOW",
+  "IMMEDIATELY",
+];
+const COURTESY_STOP_ES_HEADS = [
+  "PARA",
+  "PARAR",
+  "ALTO",
+  "BASTA",
+  "BAJA",
+  "CANCELAR",
+  "DETENER",
+  "NO MAS",
+  "NO MAS MENSAJES",
+];
+const COURTESY_STOP_ES_TAILS = [
+  "YA",
+  "POR FAVOR",
+  "PORFAVOR",
+  "PLEASE",
+  "PLS",
+  "GRACIAS",
+  "AHORA",
+  "AHORA MISMO",
+  "DE UNA VEZ",
+];
+function buildCourtesyStopPattern(
+  heads: readonly string[],
+  tails: readonly string[],
+): RegExp {
+  const head = `(?:${heads.join("|")})`;
+  const tail = `(?:${tails.join("|")})`;
+  return new RegExp(
+    `^(?:${tail} )*${head}(?:(?: ${tail})* ${head})*(?: ${tail})*$`,
+  );
+}
+const POLITE_STOP_EN_PATTERN = buildCourtesyStopPattern(
+  COURTESY_STOP_EN_HEADS,
+  COURTESY_STOP_EN_TAILS,
+);
+const POLITE_STOP_ES_PATTERN = buildCourtesyStopPattern(
+  COURTESY_STOP_ES_HEADS,
+  COURTESY_STOP_ES_TAILS,
+);
 export const START_WORDS = ["START", "UNSTOP", "SUBSCRIBE", "RESUME"];
 export const HELP_WORDS = ["HELP", "INFO"];
 
@@ -115,13 +211,15 @@ export const NETWORK_KEYWORD_COPY = {
     "You're unsubscribed from The Network and won't get more messages here. Reply START to resume.",
   optIn:
     "You're back on The Network. Reply STOP anytime to opt out, HELP for help.",
-  help: "The Network: invite-only messages about people, plans, and events you asked for. Message frequency varies. Msg & data rates may apply. Reply STOP to opt out. Help: help@ntwrk.love",
+  help: "The Network: invite-only messages about people, plans, and events you asked for. Message frequency varies. Msg & data rates may apply. Reply STOP to opt out. Help: help@ntwrk.party",
 } as const;
 
 export function normalizeKeyword(text: string): string {
   return text
     .normalize("NFKC")
-    .replace(/[​-‍﻿]/g, "")
+    .replace(/\p{Cf}/gu, "")
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
     .replace(/[^\p{L}\p{N} ]+/gu, " ")
     .replace(/\s+/g, " ")
     .trim()
@@ -133,7 +231,12 @@ export function detectNetworkKeyword(
 ): NetworkKeywordAction | null {
   const keyword = normalizeKeyword(text ?? "");
   if (!keyword) return null;
-  if (STOP_WORDS.includes(keyword)) return "opt_out";
+  if (
+    STOP_WORDS.includes(keyword) ||
+    POLITE_STOP_EN_PATTERN.test(keyword) ||
+    POLITE_STOP_ES_PATTERN.test(keyword)
+  )
+    return "opt_out";
   if (START_WORDS.includes(keyword)) return "opt_in";
   if (HELP_WORDS.includes(keyword)) return "help";
   return null;

@@ -30,6 +30,8 @@ export interface ChatEvent {
   membershipChange?: "joined" | "removed";
   /** Provider message referenced by an inline reply, when exposed. */
   replyToMessageId?: string;
+  /** A signed Network reply bound to the verified account, never an inbound quote. */
+  verifiedNetworkReplyTo?: string;
   /** Provider-owned sub-thread or topic containing the inbound message. */
   providerThreadId?: string;
   /** Provider-accepted message time, used only for coarse ingress latency. */

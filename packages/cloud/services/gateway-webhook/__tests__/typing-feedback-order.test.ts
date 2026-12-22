@@ -151,7 +151,10 @@ test("Blooio reply does not await typing start and cleanup follows a delayed sta
 
 async function privateBlooioOutcome(
   data: Record<string, unknown>,
-  options: { networkConsentAfterCloud?: "opted_out" | "unavailable" } = {},
+  options: {
+    overlap?: boolean;
+    networkConsentAfterCloud?: "opted_out" | "unavailable";
+  } = {},
 ) {
   const project = options.networkConsentAfterCloud ? "network" : "eliza-app";
   const savedNetworkNumber = process.env.NETWORK_BLOOIO_PHONE_NUMBER;
@@ -175,10 +178,14 @@ async function privateBlooioOutcome(
     rawPayload: {},
   };
   const order: string[] = [];
+  const gate = Promise.withResolvers<void>();
+  let arrival = 0;
   const adapter: PlatformAdapter = {
     platform: "blooio",
     verifyWebhook: mock(async () => true),
-    extractEvent: mock(async () => event),
+    extractEvent: mock(async () =>
+      arrival++ === 0 ? event : { ...event, messageId: "msg_newer" },
+    ),
     sendReadReceipt: mock(async () => {
       order.push("read");
     }),
@@ -198,7 +205,9 @@ async function privateBlooioOutcome(
     }),
     sendReplyWithReceipt: mock(async (_config, _event, text, _hooks, media) => {
       order.push(media?.length ? `media:${media.length}` : `reply:${text}`);
-      return { providerMessageIds: ["provider-private-outcome"] };
+      if (options.overlap && _event.messageId === event.messageId)
+        await gate.promise;
+      return { providerMessageIds: [`accepted-${_event.messageId}`] };
     }),
   };
   globalThis.fetch = mock(async (input, init) => {
@@ -215,49 +224,68 @@ async function privateBlooioOutcome(
     throw new Error(`Unexpected fetch: ${request.url}`);
   }) as typeof fetch;
   try {
-    const response = await handleWebhook(
-      new Request(`https://gateway.example/webhook/${project}/blooio`, {
-        method: "POST",
-        body: "{}",
-      }),
-      adapter,
-      {
-        redis,
-        cloudBaseUrl: "https://api.elizacloud.ai",
-        getAuthHeader: () => ({ Authorization: "Bearer internal-test" }),
-        networkService: null,
-        ...(options.networkConsentAfterCloud
-          ? {
-              networkConsentLedger: {
-                current: async (_project: string, address: string) => {
-                  if (!cloudCompleted) return null;
-                  if (options.networkConsentAfterCloud === "unavailable")
-                    throw new Error("consent state unavailable");
-                  return {
-                    project,
-                    address,
-                    channel: "blooio" as const,
-                    state: "opted_out" as const,
-                    source: "keyword:STOP",
-                    at: new Date().toISOString(),
-                  };
+    const send = () =>
+      handleWebhook(
+        new Request(`https://gateway.example/webhook/${project}/blooio`, {
+          method: "POST",
+          body: "{}",
+        }),
+        adapter,
+        {
+          redis,
+          cloudBaseUrl: "https://api.elizacloud.ai",
+          getAuthHeader: () => ({ Authorization: "Bearer internal-test" }),
+          networkService: null,
+          ...(options.networkConsentAfterCloud
+            ? {
+                networkConsentLedger: {
+                  current: async (_project: string, address: string) => {
+                    if (!cloudCompleted) return null;
+                    if (options.networkConsentAfterCloud === "unavailable")
+                      throw new Error("consent state unavailable");
+                    return {
+                      project,
+                      address,
+                      channel: "blooio" as const,
+                      state: "opted_out" as const,
+                      source: "keyword:STOP",
+                      at: new Date().toISOString(),
+                    };
+                  },
+                  record: async () => {
+                    throw new Error("This fixture must not change consent");
+                  },
                 },
-                record: async () => {
-                  throw new Error("This fixture must not change consent");
-                },
-              },
-            }
-          : {}),
-      },
-      project,
-    );
-    expect(response.status).toBe(200);
+              }
+            : {}),
+        },
+        project,
+      );
+    expect((await send()).status).toBe(200);
+    if (options.overlap) {
+      await waitFor(
+        () => order.includes("reply:Hello"),
+        "first delivery pending",
+      );
+      expect((await send()).status).toBe(200);
+      await waitFor(
+        () => [...redis.values.values()].includes("delivered"),
+        "second answer delivered",
+      );
+      expect(order).not.toContain("stopped");
+      gate.resolve();
+      await waitFor(
+        () => order.includes("stopped"),
+        "last question releases feedback",
+      );
+    }
     await waitFor(
       () => [...redis.values.values()].includes("delivered"),
       "private terminal outcome persisted",
     );
     return { order, adapter };
   } finally {
+    gate.resolve();
     if (savedNetworkNumber === undefined)
       delete process.env.NETWORK_BLOOIO_PHONE_NUMBER;
     else process.env.NETWORK_BLOOIO_PHONE_NUMBER = savedNetworkNumber;
@@ -265,6 +293,15 @@ async function privateBlooioOutcome(
     else process.env.NETWORK_TAKEOVER = savedTakeover;
   }
 }
+
+test("two overlapping turns stop the shared typing indicator once after both settle", async () => {
+  const { order } = await privateBlooioOutcome(
+    { reply: "Hello", responded: true },
+    { overlap: true },
+  );
+  expect(order.filter((value) => value === "reply:Hello")).toHaveLength(2);
+  expect(order.filter((value) => value === "stopped")).toHaveLength(1);
+});
 
 test("private IGNORE records read feedback without typing or another text", async () => {
   const { order } = await privateBlooioOutcome({ reply: "", responded: false });
@@ -327,8 +364,14 @@ for (const fixture of [
   { reaction: "like", wrongReceipt: false },
   { reaction: "👩🏽‍💻", wrongReceipt: false },
   { reaction: "like", wrongReceipt: true },
+  { reaction: undefined, wrongReceipt: false },
 ]) {
-  test(`signed Blooio ingress keeps ${fixture.reaction} acknowledgement on the verified current message, wrongReceipt=${fixture.wrongReceipt}`, async () => {
+  const question = !fixture.reaction;
+  const title = question
+    ? "a signed private question shows typing during inference and threads the answer on its own bubble"
+    : `signed Blooio ingress keeps ${fixture.reaction} acknowledgement on the verified current message, wrongReceipt=${fixture.wrongReceipt}`;
+  test(title, async () => {
+    const messageId = question ? "a2n1Q_T7bLhwkP-W4v28s" : "msg_signed_current";
     const keys = [
       "ELIZA_APP_BLOOIO_API_KEY",
       "ELIZA_APP_BLOOIO_WEBHOOK_SECRET",
@@ -343,9 +386,12 @@ for (const fixture of [
     const redis = new MemoryRedis();
     const providerCalls: Array<{
       url: string;
+      method: string;
       body: unknown;
       key: string | null;
     }> = [];
+    let typingRequested = false;
+    let startedBeforeAnswer = false;
     const cloudTurns: Array<Record<string, unknown>> = [];
     globalThis.fetch = mock(async (input, init) => {
       const request = new Request(input, init);
@@ -355,6 +401,13 @@ for (const fixture of [
         request.url.endsWith("/api/internal/eliza-app/personal-shared/messages")
       ) {
         cloudTurns.push((await request.json()) as Record<string, unknown>);
+        if (question) {
+          startedBeforeAnswer = typingRequested;
+          return Response.json({
+            success: true,
+            data: { reply: "I can’t verify a match here.", responded: true },
+          });
+        }
         return Response.json({
           success: true,
           data: {
@@ -365,9 +418,12 @@ for (const fixture of [
         });
       }
       if (request.url.startsWith("https://api.blooio.com/")) {
+        if (request.method === "POST" && request.url.endsWith("/typing"))
+          typingRequested = true;
         const body = await request.text();
         providerCalls.push({
           url: request.url,
+          method: request.method,
           body: body ? JSON.parse(body) : null,
           key: request.headers.get("Idempotency-Key"),
         });
@@ -380,7 +436,10 @@ for (const fixture of [
               reaction: `+${fixture.reaction}`,
             },
           });
-        if (request.url.endsWith("/read")) return Response.json({});
+        if (request.url.endsWith("/messages"))
+          return Response.json({ id: "msg_accepted_current_reply" });
+        if (request.url.endsWith("/read") || request.url.endsWith("/typing"))
+          return Response.json({});
       }
       throw new Error(`Unexpected source verification request: ${request.url}`);
     }) as typeof fetch;
@@ -389,12 +448,13 @@ for (const fixture of [
       type: "message.received",
       created_at: Date.now(),
       data: {
-        message_id: "msg_signed_current",
+        message_id: messageId,
+        ...(question ? { reply_to_message_id: "msg_some_older_bubble" } : {}),
         chat_id: "chat_signed_current",
         sender: "+15551234567",
         recipient: "+15550000001",
         channel_type: "blooio",
-        text: "Thanks",
+        text: question ? "Any matches?" : "Thanks",
         protocol: "imessage",
       },
     });
@@ -426,9 +486,28 @@ for (const fixture of [
         "signed acknowledgement terminal marker",
       );
       expect(cloudTurns).toHaveLength(1);
-      expect(cloudTurns[0].messageId).toBe(
-        "blooio:eliza-app:msg_signed_current",
-      );
+      expect(cloudTurns[0].messageId).toBe(`blooio:eliza-app:${messageId}`);
+      if (question) {
+        await waitFor(
+          () => providerCalls.some((p) => p.method === "DELETE"),
+          "typing cleanup after delivery",
+        );
+        expect(startedBeforeAnswer).toBe(true);
+        expect(
+          providerCalls.map((p) => [p.method, new URL(p.url).pathname]),
+        ).toEqual([
+          ["POST", "/v4/chats/chat_signed_current/read"],
+          ["POST", "/v4/chats/chat_signed_current/typing"],
+          ["POST", "/v4/chats/chat_signed_current/messages"],
+          ["DELETE", "/v4/chats/chat_signed_current/typing"],
+        ]);
+        expect(providerCalls[2].body).toEqual({
+          text: "I can’t verify a match here.",
+          reply_to: messageId,
+        });
+        expect(providerCalls[2].key).toBe(`gw-reply-${messageId}`);
+        return;
+      }
       expect(providerCalls.map((call) => call.url)).toEqual([
         "https://api.blooio.com/v4/chats/chat_signed_current/read",
         "https://api.blooio.com/v4/chats/chat_signed_current/messages/msg_signed_current/reactions",
@@ -457,3 +536,117 @@ for (const state of ["opted_out", "unavailable"] as const) {
     expect(adapter.sendReplyWithReceipt).not.toHaveBeenCalled();
   });
 }
+
+test("activeTyping enforces canonical v4 chat_ id and expires stale entries after TTL", async () => {
+  const { isBlooioV4ChatId } = await import("../src/adapters/blooio");
+  expect(isBlooioV4ChatId("chat_valid_123-ABC")).toBe(true);
+  expect(isBlooioV4ChatId("chat_")).toBe(false);
+  expect(isBlooioV4ChatId("chat_bad id with spaces")).toBe(false);
+  expect(isBlooioV4ChatId("+15551234567")).toBe(false);
+
+  process.env.ELIZA_APP_BLOOIO_PHONE_NUMBER = "+15550000001";
+  const redis = new MemoryRedis();
+  let now = 1_700_000_000_000;
+  const realDateNow = Date.now;
+  Date.now = () => now;
+  let stopCount = 0;
+  const neverSettles = new Promise<Response>(() => {});
+  let reqIndex = 0;
+  const adapter: PlatformAdapter = {
+    platform: "blooio",
+    verifyWebhook: mock(async () => true),
+    extractEvent: mock(async (rawBody) => JSON.parse(rawBody) as ChatEvent),
+    sendReadReceipt: mock(async () => undefined),
+    sendTypingIndicator: mock(async () => undefined),
+    stopTypingIndicator: mock(async () => {
+      stopCount += 1;
+    }),
+    sendReply: mock(async () => undefined),
+    sendReplyWithReceipt: mock(async () => ({
+      providerMessageIds: ["ttl-reply"],
+    })),
+  };
+  globalThis.fetch = mock(async (input, init) => {
+    const req = new Request(input, init);
+    if (req.url.endsWith("/api/internal/identity/resolve")) {
+      return Response.json({ success: false }, { status: 404 });
+    }
+    if (req.url.endsWith("/api/internal/eliza-app/personal-shared/messages")) {
+      reqIndex += 1;
+      // First turn hangs (simulating leaked/wedged typing); second turn completes after TTL.
+      if (reqIndex === 1) return await neverSettles;
+      return Response.json({ success: true, data: { reply: "second answer" } });
+    }
+    throw new Error(`Unexpected fetch: ${req.url}`);
+  }) as typeof fetch;
+
+  const mkEvent = (messageId: string): ChatEvent => ({
+    platform: "blooio",
+    messageId,
+    chatId: "chat_ttl_expiry_1",
+    chatType: "private",
+    channelType: "blooio",
+    protocol: "imessage",
+    senderId: "+15551234567",
+    text: "Are you there?",
+    rawPayload: {
+      id: `evt_${messageId}`,
+      type: "message.received",
+      created_at: now,
+      data: {
+        message_id: messageId,
+        chat_id: "chat_ttl_expiry_1",
+        sender: "+15551234567",
+        recipient: "+15550000001",
+        channel_type: "blooio",
+        protocol: "imessage",
+        is_group: false,
+        text: "Are you there?",
+      },
+    },
+  });
+
+  try {
+    await handleWebhook(
+      new Request("https://gateway.example/webhook/eliza-app/blooio", {
+        method: "POST",
+        body: JSON.stringify(mkEvent("msg_ttl_1")),
+      }),
+      adapter,
+      {
+        redis,
+        cloudBaseUrl: "https://api.elizacloud.ai",
+        getAuthHeader: () => ({ Authorization: "Bearer internal-test" }),
+      },
+      "eliza-app",
+    );
+    await waitFor(
+      () =>
+        (adapter.sendTypingIndicator as ReturnType<typeof mock>).mock.calls
+          .length === 1,
+      "first typing started",
+    );
+    // Advance past 90s activeTyping TTL so leaked first turn expires.
+    now += 100_000;
+    await handleWebhook(
+      new Request("https://gateway.example/webhook/eliza-app/blooio", {
+        method: "POST",
+        body: JSON.stringify(mkEvent("msg_ttl_2")),
+      }),
+      adapter,
+      {
+        redis,
+        cloudBaseUrl: "https://api.elizacloud.ai",
+        getAuthHeader: () => ({ Authorization: "Bearer internal-test" }),
+      },
+      "eliza-app",
+    );
+    await waitFor(
+      () => stopCount === 1,
+      "second turn cleanup stops typing after first token TTL expired",
+    );
+    expect(stopCount).toBe(1);
+  } finally {
+    Date.now = realDateNow;
+  }
+});

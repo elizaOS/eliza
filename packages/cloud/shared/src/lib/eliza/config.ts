@@ -10,6 +10,7 @@ import {
   FALLBACK_TEXT_SELECTOR_MODELS,
 } from "../models";
 import { expandBitRouterModelIdCandidates } from "../providers/model-id-translation";
+import { getCloudAwareEnv } from "../runtime/cloud-bindings";
 
 /**
  * Get the elizaOS Cloud API base URL based on environment
@@ -50,10 +51,11 @@ export function getElizaCloudApiUrl(): string {
  * Get default models configuration
  */
 export function getDefaultModels() {
+  const env = getCloudAwareEnv();
   return {
-    small: process.env.ELIZAOS_CLOUD_SMALL_MODEL || CEREBRAS_DEFAULT_TEXT_SMALL_MODEL,
-    large: process.env.ELIZAOS_CLOUD_LARGE_MODEL || CEREBRAS_DEFAULT_TEXT_LARGE_MODEL,
-    embedding: process.env.ELIZAOS_CLOUD_EMBEDDING_MODEL || "bge-small-en-v1.5",
+    small: env.ELIZAOS_CLOUD_SMALL_MODEL?.trim() || CEREBRAS_DEFAULT_TEXT_SMALL_MODEL,
+    large: env.ELIZAOS_CLOUD_LARGE_MODEL?.trim() || CEREBRAS_DEFAULT_TEXT_LARGE_MODEL,
+    embedding: env.ELIZAOS_CLOUD_EMBEDDING_MODEL?.trim() || "bge-small-en-v1.5",
   };
 }
 

@@ -82,11 +82,12 @@ import {
   admitOrganizationInference,
   InferenceAdmissionUnavailableError,
 } from "../organization-inference-admission";
-import { hydrationSettledWithin, SHARED_TURN_HYDRATION_WAIT_MS } from "./bounded-hydration";
+import { hydrationSettledWithin } from "./bounded-hydration";
 import {
   formatNetworkSharedTurnForModel,
   type NetworkSharedTurnObservation,
   networkSharedTurnMatches,
+  unverifiedNetworkReply,
 } from "./network-shared-context";
 import {
   formatPersonalSharedFallbackAccountContext,
@@ -100,8 +101,10 @@ import {
   resolvePersonalSharedSeedanceOptions,
 } from "./personal-shared-seedance";
 import {
+  appendSharedTurn,
   type RunSharedAgentTurnInput,
   type RunSharedAgentTurnResult,
+  resolveNetworkOpenTurnModel,
   resolveSharedAgentTurnModel,
   runSharedAgentTurn,
   runSharedAgentTurnStream,
@@ -1029,23 +1032,33 @@ async function characterFor(
   return projectSharedAgentCharacter(agent, linked);
 }
 
-/** Adds the complete approved self-context only to its account/app/room character. */
+/** Adds the complete approved self-context and fast Cerebras Qwen model preference for Network open turns. */
 function networkContextCharacter(
   agent: SharedRuntimeAgent,
   params: Record<string, unknown>,
   character: SharedAgentCharacter,
   network: SharedRuntimeChatOptions["trustedNetworkContext"],
+  isNetworkOpenTurn = false,
 ): SharedAgentCharacter {
-  if (!network) return character;
-  if (!networkSharedTurnMatches(agent, params.roomId, network)) {
-    throw new ElizaError("Network self-context does not match this Shared turn scope", {
-      code: "NETWORK_SHARED_CONTEXT_SCOPE_INVALID",
-    });
+  let resolved = character;
+  if (network) {
+    if (!networkSharedTurnMatches(agent, params.roomId, network)) {
+      throw new ElizaError("Network self-context does not match this Shared turn scope", {
+        code: "NETWORK_SHARED_CONTEXT_SCOPE_INVALID",
+      });
+    }
+    resolved = {
+      ...resolved,
+      system: [resolved.system, formatNetworkSharedTurnForModel(network)].join("\n\n"),
+    };
   }
-  return {
-    ...character,
-    system: [character.system, formatNetworkSharedTurnForModel(network)].join("\n\n"),
-  };
+  if (isNetworkOpenTurn) {
+    const networkModel = resolveNetworkOpenTurnModel(resolved.model);
+    if (networkModel && networkModel !== resolved.model) {
+      resolved = { ...resolved, model: networkModel };
+    }
+  }
+  return resolved;
 }
 
 function billingPrompt(
@@ -1476,11 +1489,16 @@ export class SharedRuntimeChatService {
       }),
       loadHistory(agent.id, roomId, options.historyStore, text),
     ]);
+    const isNetworkOpenTurn =
+      options.trustedNetworkTurn !== undefined ||
+      options.trustedNetworkAdmission !== undefined ||
+      (options.trustedNetworkContext !== undefined && !("status" in options.trustedNetworkContext));
     const character = networkContextCharacter(
       agent,
       params,
       loadedCharacter,
       options.trustedNetworkContext,
+      isNetworkOpenTurn,
     );
     const history = constrainTrustedLifecycleHistory(loadedHistory, options);
     let billing: BillingTurn | null;
@@ -1511,55 +1529,81 @@ export class SharedRuntimeChatService {
     }
 
     const messageIds = turnMessageIds(agent.id, roomId, claimKey);
-    const memoryStore = options.transientInput ? null : sharedTurnMemoryStore(agent, roomId);
-    const [factsContext, recallBlock] = await Promise.all([
-      sharedTurnFactsContext(memoryStore, options.trustedAccountState),
-      sharedTurnRecallContext(memoryStore, text, history),
-    ]);
-    const recallContext = combinedTurnContext(
-      factsContext,
-      recallBlock,
-      options.trustedAccountState,
-    );
+    // Keep the normal admission, conversation, and receipt path. An ordinary
+    // personal DM cannot turn recalled profile text into a live product claim.
+    const unverifiedReply =
+      options.funding === "platform" &&
+      messageRole === "user" &&
+      options.channel?.type === ChannelType.DM &&
+      (options.channel.source === "blooio" || options.channel.source === "imessage") &&
+      !options.transientInput &&
+      !options.trustedAccountState &&
+      !options.trustedNetworkAdmission &&
+      options.trustedNetworkTurn === undefined &&
+      (!options.trustedNetworkContext || "status" in options.trustedNetworkContext) &&
+      isCanonicalPersonalSharedAgent(agent) &&
+      roomId === sharedRuntimeRoomKey(agent.id, agent.id)
+        ? unverifiedNetworkReply(options.trustedUserUtterance ?? text, history)
+        : undefined;
     const turnStartedAtEpochMs = Date.now();
     let terminalTiming: SharedRuntimeTimingReceipt | undefined;
     let turn: RunSharedAgentTurnResult;
     try {
-      turn = await runSharedAgentTurn({
-        ownerCapture: options.ownerCapture,
-        abortSignal: options.abortSignal,
-        character,
-        history,
-        message: text,
-        ...(recallContext ? { recallContext } : {}),
-        ...(options.trustedUserUtterance ? { capabilityText: options.trustedUserUtterance } : {}),
-        messageRole,
-        messageIds,
-        ...(claimKey ? { originClientMessageId: claimKey } : {}),
-        onProviderDispatch: billing?.markProviderDispatched,
-        traceId: options.traceId ?? messageIds.assistant,
-        onRuntimeTiming: (receipt) => {
-          terminalTiming = receipt;
-        },
-        ...(memoryStore ? { memory: memoryStore } : {}),
-        execution: sharedElizaRuntimeExecution(
-          agent,
-          roomId,
-          claimKey,
-          params,
-          options.funding,
-          options.executionCtx,
-          options.mobilePushDispatch,
-          options.channel,
-          options.trustedNetworkTurn,
-          options.trustedNetworkAdmission,
-          {
-            messageRole,
-            fallback: options.trustedAccountState !== undefined,
-            transient: options.transientInput === true,
+      options.abortSignal?.throwIfAborted();
+      if (unverifiedReply) {
+        turn = {
+          reply: unverifiedReply,
+          history: appendSharedTurn(history, text, unverifiedReply, messageIds),
+          model: "none",
+          degraded: false,
+        };
+      } else {
+        const memoryStore = options.transientInput ? null : sharedTurnMemoryStore(agent, roomId);
+        const [factsContext, recallBlock] = await Promise.all([
+          sharedTurnFactsContext(memoryStore, options.trustedAccountState),
+          sharedTurnRecallContext(memoryStore, text, history),
+        ]);
+        const recallContext = combinedTurnContext(
+          factsContext,
+          recallBlock,
+          options.trustedAccountState,
+        );
+        turn = await runSharedAgentTurn({
+          ownerCapture: options.ownerCapture,
+          abortSignal: options.abortSignal,
+          character,
+          history,
+          message: text,
+          ...(recallContext ? { recallContext } : {}),
+          ...(options.trustedUserUtterance ? { capabilityText: options.trustedUserUtterance } : {}),
+          messageRole,
+          messageIds,
+          ...(claimKey ? { originClientMessageId: claimKey } : {}),
+          onProviderDispatch: billing?.markProviderDispatched,
+          traceId: options.traceId ?? messageIds.assistant,
+          onRuntimeTiming: (receipt) => {
+            terminalTiming = receipt;
           },
-        ),
-      });
+          ...(memoryStore ? { memory: memoryStore } : {}),
+          execution: sharedElizaRuntimeExecution(
+            agent,
+            roomId,
+            claimKey,
+            params,
+            options.funding,
+            options.executionCtx,
+            options.mobilePushDispatch,
+            options.channel,
+            options.trustedNetworkTurn,
+            options.trustedNetworkAdmission,
+            {
+              messageRole,
+              fallback: options.trustedAccountState !== undefined,
+              transient: options.transientInput === true,
+            },
+          ),
+        });
+      }
     } catch (error) {
       recordFailedTurnTraceOffPath(
         options.executionCtx,
@@ -1755,11 +1799,16 @@ export class SharedRuntimeChatService {
       }),
       loadHistory(agent.id, roomId, options.historyStore, text),
     ]);
+    const isNetworkOpenTurn =
+      options.trustedNetworkTurn !== undefined ||
+      options.trustedNetworkAdmission !== undefined ||
+      (options.trustedNetworkContext !== undefined && !("status" in options.trustedNetworkContext));
     const character = networkContextCharacter(
       agent,
       params,
       loadedCharacter,
       options.trustedNetworkContext,
+      isNetworkOpenTurn,
     );
     const history = constrainTrustedLifecycleHistory(loadedHistory, options);
     timings.turn_hydrate = elapsedTurnMs(hydrateStartedAt);

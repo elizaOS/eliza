@@ -54,6 +54,10 @@ export interface Bindings {
   /** Canonical service endpoint and shared server signing key; never client-visible. */
   NETWORK_SERVICE_URL?: string;
   SERVICE_TURN_SECRET?: string;
+  /** Dedicated service key for Network calendar free/busy scheduling; must differ from SERVICE_TURN_SECRET. */
+  NETWORK_CALENDAR_FREE_BUSY_SECRET?: string;
+  /** Optional model override for Network open turns (defaults to Cerebras qwen-3.8-27b when CEREBRAS_API_KEY is configured). */
+  NETWORK_OPEN_TURN_MODEL?: string;
   NETWORK_RELAY_ENABLED?: string;
   NETWORK_AGENT_VOICE?: string;
   /** Default off. Destination-bound phone handoff is admitted only in staging. */

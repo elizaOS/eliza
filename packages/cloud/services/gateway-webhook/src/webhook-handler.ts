@@ -24,6 +24,7 @@ import {
 } from "@elizaos/cloud-services-common/transport";
 import type { NetworkServiceClient } from "@elizaos/plugin-network/client";
 import { SVC_MIN_SECRET, svcSign } from "@elizaos/plugin-network/svc-auth";
+import { isBlooioV4ChatId, isPrivateImessageQuestion } from "./adapters/blooio";
 import type {
   ChatEvent,
   Platform,
@@ -44,12 +45,14 @@ import { deliveryReceiptStore } from "./delivery-receipts";
 import { tryConfirmIdentityLink } from "./identity-link";
 import { logger } from "./logger";
 import {
+  detectNetworkKeyword,
   handleNetworkInboundCompliance,
   isNetworkAddressOptedOut,
   isNetworkProject,
   type NetworkConsentLedger,
   type NetworkInboundCompliance,
   networkTakeoverAppliesTo,
+  networkTakeoverDecision,
   redisNetworkConsentLedger,
   sendWithTwilioReplyFence,
 } from "./network-compliance";
@@ -1367,9 +1370,10 @@ async function processMessage(
   // A handled turn is answered here with no model call; an open turn carries
   // the service's member context into the agent turn.
   let networkTurn: NetworkOpenTurn | undefined;
-  const networkEligible =
-    !linkAttempt?.handled &&
-    networkTakeoverAppliesTo(project, event, explicitAgentId);
+  const networkRoute = linkAttempt?.handled
+    ? "identity_link"
+    : networkTakeoverDecision(project, event, explicitAgentId);
+  const networkEligible = networkRoute === "selected";
   if (networkEligible && !isNetworkProject(project)) {
     const connectorAccountId = resolveConnectorAccountId(
       adapter.platform,
@@ -1378,10 +1382,14 @@ async function processMessage(
     const policy = parseNetworkAdmissionPolicy(
       process.env.NETWORK_OWNED_INGRESS_POLICY,
     );
+    // Legacy events may omit the destination. Never replace a supplied
+    // destination with another line from the same connector account.
+    const receivedBy = event.receivingNumber ?? event.channelId;
     if (
       adapter.platform !== "blooio" ||
       event.chatType !== "private" ||
       !connectorAccountId ||
+      (receivedBy !== undefined && receivedBy !== connectorAccountId) ||
       !process.env.SERVICE_TURN_SECRET ||
       process.env.SERVICE_TURN_SECRET.length < SVC_MIN_SECRET ||
       !networkIngressMatchesPolicy(
@@ -1408,13 +1416,13 @@ async function processMessage(
   const isDirect = !(
     event.chatType === "group" || event.chatType === "supergroup"
   );
-  if (networkEligible && !networkService)
-    throw new PersonalSharedPreEgressError(
-      "Network takeover authority is not configured",
-    );
-  if (networkEligible && networkService && isDirect) {
+  if (networkEligible && isDirect) {
     let outcome: Awaited<ReturnType<typeof runNetworkServiceTurn>>;
     try {
+      if (!networkService)
+        throw new PersonalSharedPreEgressError(
+          "Network takeover authority is not configured",
+        );
       outcome = await runNetworkServiceTurn(
         networkService,
         networkConsentLedger(deps),
@@ -1422,6 +1430,29 @@ async function processMessage(
         event,
       );
     } catch (error) {
+      // A verified STOP still closes the local send fence during an outage.
+      // Keep the event replayable with its original time. Only the service
+      // can confirm the change or authorize a later START.
+      if (detectNetworkKeyword(event.text) === "opt_out") {
+        const candidate = event.gatewayReceivedAtMs ?? event.providerSentAtMs;
+        const effectiveAt =
+          typeof candidate === "number" &&
+          Number.isSafeInteger(candidate) &&
+          candidate > 0
+            ? candidate
+            : Date.now();
+        await handleNetworkInboundCompliance(
+          networkConsentLedger(deps),
+          project,
+          event,
+          () => new Date(effectiveAt),
+        );
+        throw new NetworkIngressRejectedError(
+          "Network STOP awaits service confirmation",
+          { cause: error },
+        );
+      }
+      if (error instanceof PersonalSharedPreEgressError) throw error;
       // error-policy:J2 nothing has been sent. A provider that retries gets
       // the service's stored result for this messageId; Blooio and Twilio
       // were acknowledged already and do not retry.
@@ -1470,6 +1501,8 @@ async function processMessage(
           data?: { delivery?: Record<string, unknown> };
         };
         delivered = result.data?.delivery;
+        const silent =
+          !outcome.handled.replies.length && !outcome.handled.replyIds.length;
         accepted =
           response.status === 200 &&
           delivered?.ok === true &&
@@ -1479,16 +1512,18 @@ async function processMessage(
           ) &&
           new Set(delivered.providerMessageIds).size ===
             delivered.providerMessageIds.length &&
-          (outcome.handled.replyIds.length === 0 ||
-            delivered.providerMessageIds.length > 0) &&
-          (delivered.history === true ||
-            (!outcome.handled.accountEligible &&
-              (outcome.handled.replyKind === "compliance" ||
-                (outcome.handled.replyKind === "reply" &&
-                  outcome.handled.reason === "onboarding_asked" &&
-                  outcome.handled.memberId === null &&
-                  outcome.handled.app !== null)) &&
-              delivered.history === false));
+          (silent
+            ? delivered.providerMessageIds.length === 0 &&
+              delivered.history === false
+            : delivered.providerMessageIds.length > 0 &&
+              (delivered.history === true ||
+                (!outcome.handled.accountEligible &&
+                  (outcome.handled.replyKind === "compliance" ||
+                    (outcome.handled.replyKind === "reply" &&
+                      outcome.handled.reason === "onboarding_asked" &&
+                      outcome.handled.memberId === null &&
+                      outcome.handled.app !== null)) &&
+                  delivered.history === false)));
         unknown = response.status === 202 || delivered?.error === "unknown";
         notAccepted = !accepted && !unknown && response.status < 500;
       } catch {
@@ -1606,11 +1641,11 @@ async function processMessage(
     // Membership transitions mutate routing state only. Emitting a typing
     // action while the bot is being removed is both misleading and violates
     // the no-provider-egress membership contract.
-    const deferPrivateBlooioTyping =
+    const privateBlooio =
       adapter.platform === "blooio" &&
       event.chatType === "private" &&
       !event.membershipChange;
-    if (deferPrivateBlooioTyping) {
+    if (privateBlooio) {
       // A read means accepted for processing, even if the model later chooses IGNORE.
       adapter.sendReadReceipt?.(config, event).catch((error) => {
         logger.warn("Personal Blooio read feedback failed", {
@@ -1620,11 +1655,11 @@ async function processMessage(
       });
     }
     let stopTyping =
-      event.membershipChange || deferPrivateBlooioTyping
+      event.membershipChange || privateBlooio
         ? () => undefined
         : beginTypingFeedback(adapter, config, event);
     let typingStarted = false;
-    const onPrivateReplyReady = deferPrivateBlooioTyping
+    const onPrivateReplyReady = privateBlooio
       ? () => {
           if (
             adapter.platform !== "blooio" ||
@@ -1640,6 +1675,16 @@ async function processMessage(
         }
       : undefined;
     try {
+      // Give a waiting person feedback during inference. Quiet acknowledgements
+      // stay read-only until the decision. Network replies still wait for their
+      // consent check immediately before egress.
+      if (
+        onPrivateReplyReady &&
+        !networkEligible &&
+        !isNetworkProject(project) &&
+        isPrivateImessageQuestion(event)
+      )
+        onPrivateReplyReady();
       const timing = await sendPersonalSharedReply(
         adapter,
         config,
@@ -1655,6 +1700,7 @@ async function processMessage(
       logger.info("Personal Eliza connector message completed", {
         project,
         platform: adapter.platform,
+        networkRoute,
         messageId: event.messageId,
         traceId: trace.traceId,
         providerToGatewayMs:
@@ -1988,6 +2034,27 @@ function groupInvocationForEvent(
   return "ambient";
 }
 
+// Typing belongs to the chat, not a single request. Keep TTL-bounded active
+// tokens per private v4 Blooio chat so crashed turns expire instead of
+// suppressing stopTypingIndicator forever.
+const ACTIVE_TYPING_TTL_MS = 90_000;
+const activeTyping = new WeakMap<
+  PlatformAdapter,
+  Map<string, Map<symbol, number>>
+>();
+
+function pruneExpiredTypingTokens(
+  pending: Map<string, Map<symbol, number>>,
+  nowMs: number,
+): void {
+  for (const [chatId, tokens] of pending) {
+    for (const [token, expiresAt] of tokens) {
+      if (expiresAt <= nowMs) tokens.delete(token);
+    }
+    if (tokens.size === 0) pending.delete(chatId);
+  }
+}
+
 function beginTypingFeedback(
   adapter: PlatformAdapter,
   config: WebhookConfig,
@@ -1996,6 +2063,24 @@ function beginTypingFeedback(
 ): () => void {
   if (adapter.platform === "telegram") {
     return startTypingRefreshLoop(adapter, config, event);
+  }
+  const chat =
+    adapter.platform === "blooio" &&
+    event.chatType === "private" &&
+    event.protocol === "imessage" &&
+    isBlooioV4ChatId(event.chatId)
+      ? event.chatId
+      : undefined;
+  const token = chat ? Symbol(event.messageId) : undefined;
+  if (chat && token) {
+    const nowMs = Date.now();
+    const pending =
+      activeTyping.get(adapter) ?? new Map<string, Map<symbol, number>>();
+    pruneExpiredTypingTokens(pending, nowMs);
+    const tokens = pending.get(chat) ?? new Map<symbol, number>();
+    tokens.set(token, nowMs + ACTIVE_TYPING_TTL_MS);
+    pending.set(chat, tokens);
+    activeTyping.set(adapter, pending);
   }
   const startTyping = adapter
     .sendTypingIndicator(config, event, feedback)
@@ -2011,7 +2096,22 @@ function beginTypingFeedback(
     stopped = true;
     // Keep model/reply work independent, but never stop before a delayed start settles.
     startTyping
-      .then(() => adapter.stopTypingIndicator?.(config, event))
+      .then(() => {
+        const pending = activeTyping.get(adapter);
+        if (chat && token && pending) {
+          const nowMs = Date.now();
+          const tokens = pending.get(chat);
+          if (tokens) {
+            tokens.delete(token);
+            for (const [id, expiresAt] of tokens) {
+              if (expiresAt <= nowMs) tokens.delete(id);
+            }
+            if (tokens.size > 0) return;
+            pending.delete(chat);
+          }
+        }
+        return adapter.stopTypingIndicator?.(config, event);
+      })
       .catch((err) => {
         logger.debug("stopTypingIndicator failed", {
           platform: adapter.platform,
