@@ -296,3 +296,21 @@ it.live('Reject corrupt manifests, symlink escapes, missing closure dependencies
     },
   ))
 })
+
+it.live('Verify no worker artifact whose executable descriptor digest disagrees with its manifest (spec/workflow/worker.md, "Producer, package and installed tree must each prove their own identity")', effect () => {
+  const dir = try acquireRelease(promise(() => scratchDir()), (made) => promise(() => made.remove()))
+  try promise(() => writeFiles(dir.path, baseWorkerFiles('import "./protocol.js"\n')))
+  const identity = { sourceStampSha256: "9".repeat(64), lockSha256: "8".repeat(64) }
+  const provenance = try workerProvenance()
+  const outDir = try Effect.try(() => childPath(dir.path, "out-descriptor"))
+  try provenance.build({ packageDir: dir.path, outputDir: outDir, identity, observeIdentity: () => succeed(identity) })
+  const manifestRaw = try promise(() => readText(childPath(outDir, "manifest.json")))
+  const manifest = try Effect.try(() => JSON.parse(manifestRaw) as { files: Record<string, string> })
+  const descriptor = JSON.stringify({ executable: "src/worker/main.js", sha256: "0".repeat(64) }) + "\n"
+  try promise(() => writeFiles(outDir, {
+    "workflow-worker.json": descriptor,
+    "manifest.json": JSON.stringify({ ...manifest, files: { ...manifest.files, "workflow-worker.json": sha256Text(descriptor) } }, null, 2) + "\n",
+  }))
+  const refused = try Effect.flip(verifyWorkerArtifact(outDir, identity))
+  try Effect.try(() => assert.isTrue(refused instanceof WorkerArtifactRefused))
+})

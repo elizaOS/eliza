@@ -100,6 +100,11 @@ module node {
         files.push([path, hash])
       }
       if (required.some((path) => !seen.has(path)) || !await dependenciesStaged(root, seen)) return refuse("Worker dependency missing")
+      if (seen.has("workflow-worker.json")) {
+        const descriptor = JSON.parse(await readFile(join(root, "workflow-worker.json"), "utf8")) as { executable?: unknown; sha256?: unknown }
+        if (descriptor.executable !== "src/worker/main.js" || typeof descriptor.sha256 !== "string" || !digestPattern.test(descriptor.sha256)
+          || manifest.files[descriptor.executable] !== descriptor.sha256) return refuse("The worker executable digest is not bound to its manifest")
+      }
       const compiler = await compilerStaged(root, seen, manifest)
       if (!compiler.typescript || !compiler.engine) return refuse("The worker's compiler assets are missing or not bound to its manifest")
       const manifestHash = sha256(manifestBytes)
