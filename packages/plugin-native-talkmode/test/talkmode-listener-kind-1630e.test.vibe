@@ -1,0 +1,23 @@
+// spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation"
+import { assert, it } from "@effect/vitest"
+import { talkListenerEntry, type TalkSession } from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+it.effect('A talk listener entry is gated by the lease its event name names, whatever kind the caller passes (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const onCall: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: true }
+  const noCapture: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: false, outputFocus: true, onCall: false }
+  const noOutput: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: false, onCall: false }
+  const active: TalkSession = { conversationId: "talk-1", ownerSession: true, active: true, captureLease: true, outputFocus: true, onCall: false }
+
+  const forwarded: string[] = []
+  const push = (value: string) => { forwarded.push(value) }
+  talkListenerEntry("playbackFrame", () => onCall, "talk-1", "TalkStateChange", push).callback("playback-during-call")
+  talkListenerEntry("transcript", () => noCapture, "talk-1", "TalkPlaybackFrame", push).callback("transcript-without-capture-lease")
+  talkListenerEntry("audioFrame", () => noCapture, "talk-1", "TalkStateChange", push).callback("audio-without-capture-lease")
+  talkListenerEntry("playbackFrame", () => noOutput, "talk-1", "TalkTranscript", push).callback("playback-without-output-focus")
+  talkListenerEntry("transcript", () => active, "talk-1", "TalkStateChange", push).callback("legit-transcript")
+  talkListenerEntry("playbackFrame", () => active, "talk-1", "TalkPlaybackFrame", push).callback("legit-playback")
+
+  try equal(forwarded, ["legit-transcript", "legit-playback"])
+})
