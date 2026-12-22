@@ -347,6 +347,7 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       const badSpaceErr = (verifyGoogleChatWebhook({ installation: "chat-app-1", allowedSpaces: ["spaces/team"] }, badSpaceBody, badSpaceSig, chatKey)) catch (err) => err._tag
       const webhookRoute = googleWorkspaceRoutes.find((route) => route.path === "/api/google-workspace/chat/webhook")!
       const okRes = try tryPromise(() => webhookRoute.handler({ body: validBody, headers: { "x-google-chat-signature": validSig } }, runtime))
+      const okResCapitalHeader = try tryPromise(() => webhookRoute.handler({ body: validBody, headers: { "X-Google-Chat-Signature": validSig } }, runtime))
       const badRes = try tryPromise(() => webhookRoute.handler({ body: validBody, headers: { "x-google-chat-signature": "0".repeat(64) } }, runtime))
       try Effect.try(() => {
         assert.strictEqual(verified.delivery.eventId, "evt-900")
@@ -354,6 +355,7 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(badSigErr, "ChatDeliveryRefused")
         assert.strictEqual(badSpaceErr, "ChatDeliveryRefused")
         assert.strictEqual(okRes.status, 200)
+        assert.strictEqual(okResCapitalHeader.status, 200)
         assert.strictEqual(badRes.status, 403)
       })
   }))
