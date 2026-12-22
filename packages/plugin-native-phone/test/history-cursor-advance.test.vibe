@@ -8,6 +8,7 @@ describe("native phone call history cursor", () => {
     const pages = [
       { calls: [], next: "cursor-1" },
       { calls: [call], next: "cursor-1" },
+      { calls: [call], next: "" },
       { calls: [call], next: null },
     ]
     const device = {
@@ -23,10 +24,13 @@ describe("native phone call history cursor", () => {
       catch (error) => error instanceof NativePhoneRefused ? "refused" : "unexpected"
     const sameCursor = readNativeCallHistory({ limit: 10, after: "cursor-1" as never }, device as never)
       catch (error) => error instanceof NativePhoneRefused ? "refused" : "unexpected"
+    const blankCursor = readNativeCallHistory({ limit: 10 }, device as never)
+      catch (error) => error instanceof NativePhoneRefused ? "refused" : "unexpected"
     const advancing = try readNativeCallHistory({ limit: 10, after: "cursor-1" as never }, device as never)
     try Effect.try(() => {
       assert.strictEqual(emptyPage, "refused")
       assert.strictEqual(sameCursor, "refused")
+      assert.strictEqual(blankCursor, "refused")
       assert.strictEqual(advancing.calls.length, 1)
       assert.strictEqual(advancing.next, null)
     })

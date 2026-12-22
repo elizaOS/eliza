@@ -78,7 +78,7 @@ export effect function readNativeCallHistory(
     throw new NativePhoneRefused({ operation: "ReadCallHistory", authority })
   }
   const page = try tryPromise(() => device.recentCalls(ask))
-  if (page.next !== null && page.next !== undefined && (page.calls.length === 0 || page.next === ask.after)) {
+  if (page.next !== null && page.next !== undefined && (page.calls.length === 0 || page.next.trim() === "" || page.next === ask.after)) {
     throw new NativePhoneRefused({ operation: "ReadCallHistory", authority })
   }
   return page
