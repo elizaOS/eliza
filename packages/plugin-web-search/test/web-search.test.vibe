@@ -398,6 +398,20 @@ describe("Keyless search and public article fetch transport", () => {
   })
 })
 
+describe("fetchKeylessWebTransport search-control URLs", () => {
+  it('refuses a Google search-control URL before dispatch (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', async () => {
+    const fetchImpl = vi.fn(async () => mcpResponse("should-not-run"))
+    await expect(
+      fetchKeylessWebTransport(["https://www.google.com/search?q=a"], { fetchImpl }),
+    ).rejects.toThrow("batch bounds")
+    expect(fetchImpl).not.toHaveBeenCalled()
+    const ok = await fetchKeylessWebTransport(["https://www.google.com/about/"], {
+      fetchImpl: async () => mcpResponse("about text"),
+    })
+    expect(ok?.text).toBe("about text")
+  })
+})
+
 describe("Authorized browser-first web search", () => {
   it('routes provider-specific filters to keyless and honors saved profile precedence (spec/webSearch/index.md, "Story: Search the web through my selected profile")', async () => {
     expect(canSearchInBrowser({ limit: 5, includeAnswer: true })).toBe(true)

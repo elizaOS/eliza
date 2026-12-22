@@ -378,7 +378,14 @@ module node {
       if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.href !== value) {
         throw new Error("Canonical public article URL is required")
       }
-      if (isBlockedHostname(url.hostname) || isPrivateIpAddress(url.hostname)) allCanonicalPublic = false
+      if (
+        isBlockedHostname(url.hostname) ||
+        isPrivateIpAddress(url.hostname) ||
+        ((url.hostname === "www.google.com" || url.hostname === "google.com") &&
+          ["/search", "/preferences", "/advanced_search", "/url"].includes(url.pathname))
+      ) {
+        allCanonicalPublic = false
+      }
     }
     const objective = options.objective ?? DEFAULT_FETCH_OBJECTIVE
     if (
