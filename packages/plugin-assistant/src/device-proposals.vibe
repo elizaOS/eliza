@@ -228,6 +228,11 @@ function groundedSchedule(schedule: CreateSchedule, turn: DeviceTurn, now: numbe
 
 const isSchedule = (value: CreateSchedule | Grounding): value is CreateSchedule => !("kind" in value)
 
+function updateSchedulePassed(schedule: { readonly at: number; readonly recurrence: unknown; readonly dueAt?: number; readonly alertMinutes?: number | null } | undefined, now: number): boolean {
+  if (schedule === undefined || schedule.recurrence !== null) return false
+  return !reminderTimeAdmitted(schedule.dueAt ?? schedule.at, schedule.at, schedule.alertMinutes !== null, now)
+}
+
 function groundReminder(operation: DeviceOperation, turn: DeviceTurn, now: number): Grounding {
   if (operation.type === "clock_handoff") {
     const handoff = clockHandoffDispatch(operation)
@@ -246,10 +251,12 @@ function groundReminder(operation: DeviceOperation, turn: DeviceTurn, now: numbe
     case "reminder_cancel": {
       const selected = screenSelection(turn).reminder
       if (!reminderTargetGrounded(selected !== undefined, selected !== undefined && sameTarget(selected, operation.target))) return notSelected
+      if (operation.type === "reminder_update" && updateSchedulePassed(operation.fields.schedule, now)) return passed
       return { kind: "Grounded", operation }
     }
     case "reminder_named":
-      return namedInWords(operation.name, text) ? { kind: "Grounded", operation } : unnamed
+      if (!namedInWords(operation.name, text)) return unnamed
+      return operation.action === "update" && updateSchedulePassed(operation.fields.schedule, now) ? passed : { kind: "Grounded", operation }
     case "reminder_create": {
       const { title, body } = operation.fields
       const schedule = groundedSchedule(operation.fields.schedule, turn, now)
