@@ -328,6 +328,7 @@ function buildBindingPlan(
   candidate: SpeakerNameCandidate | null,
   input: InferSpeakerNameInput,
   reasonCodes: SpeakerNameReasonCode[],
+  minConfirmedConfidence: number,
 ): SpeakerNameBindingPlan {
   if (!candidate) {
     return { action: "none", mergeEntityIds: [], reasonCodes: [] }
@@ -336,11 +337,14 @@ function buildBindingPlan(
     candidate,
     input.existingEntities ?? [],
   )
+  // Identifiers bind an identity, so they may only come from evidence that
+  // itself clears the confirmation threshold: a negligible mention naming
+  // an entity or profile must not decide where a confirmed name binds.
   const profileId = candidate.provenance.find(
-    (item) => item.profileId,
+    (item) => item.profileId && item.confidence >= minConfirmedConfidence,
   )?.profileId
   const directEntityId = candidate.provenance.find(
-    (item) => item.entityId,
+    (item) => item.entityId && item.confidence >= minConfirmedConfidence,
   )?.entityId
   if (existing.length > 1) {
     return {
@@ -454,7 +458,7 @@ effect function inferSpeakerName(
   const uniqueReasons = uniqueReasonCodes(reasonCodes)
 
   const bindingPlan = confirmed
-    ? buildBindingPlan(chosen, input, [...uniqueReasons])
+    ? buildBindingPlan(chosen, input, [...uniqueReasons], minConfirmedConfidence)
     : { action: "none" as const, mergeEntityIds: [], reasonCodes: [] }
   const voiceTurnBindingPlan = confirmed
       && chosen
