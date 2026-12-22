@@ -72,7 +72,7 @@ export async function pool<T, R>(items: readonly T[], work: (item: T) => Promise
       results[i] = await work(items[i]);
     }
   };
-  await allDone(Array.from({ length: Math.min(items.length, Math.max(1, concurrency)) }, lane));
+  await allDone(Array.from({ length: Math.min(items.length, Math.max(1, Math.floor(concurrency) || 1)) }, lane));
   return results;
 }
 
