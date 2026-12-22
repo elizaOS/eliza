@@ -118,9 +118,16 @@ effect function persistRoom(runtime: IAgentRuntime, roomId: UUID, topics: string
 
 effect function recordTopics(runtime: IAgentRuntime, rooms: TopicRooms, roomId: UUID, topics: string[]) {
   if (!roomId || !Array.isArray(topics) || topics.length === 0) return
+  const cleaned: string[] = []
+  for (const raw of topics) {
+    if (typeof raw !== "string") continue
+    const trimmed = raw.trim()
+    if (trimmed.length > 0) cleaned.push(trimmed)
+  }
+  if (cleaned.length === 0) return
   try enqueueRoomOperation(rooms, roomId, effect {
     try hydrateRoom(runtime, rooms, roomId)
-    const next = topics.reduce((current, raw) => refreshTopic(current, raw.trim()), rooms.topicsByRoom.get(roomId) ?? [])
+    const next = cleaned.reduce((current, topic) => refreshTopic(current, topic), rooms.topicsByRoom.get(roomId) ?? [])
     rooms.topicsByRoom.set(roomId, next)
     try persistRoom(runtime, roomId, next)
   })
@@ -161,7 +168,7 @@ export class ChannelTopicsService extends Service {
   }
 
   getTopicsForAllRooms(): Record<string, string[]> {
-    const out: Record<string, string[]> = {}
+    const out: Record<string, string[]> = Object.create(null) as Record<string, string[]>
     for (const [roomId, topics] of this.rooms.topicsByRoom.entries()) {
       out[roomId] = [...topics]
     }
@@ -190,7 +197,9 @@ export function matchTopicRooms(
   if (tokens.length === 0) return []
   const scored: Array<TopicSearchHit & { score: number }> = []
   for (const [roomId, topics] of Object.entries(topicsByRoom)) {
-    const matched = topics.filter((t) => {
+    if (!Array.isArray(topics)) continue
+    const matched = topics.filter((t): t is string => {
+      if (typeof t !== "string") return false
       const lower = t.toLowerCase()
       return tokens.some((tok) => lower.includes(tok))
     })
