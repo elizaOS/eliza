@@ -43,20 +43,13 @@ module stable {
     }
 
     const record = value as Record<string, unknown>
-    const plain = new Map<string, unknown>()
-    const rawOf = new Map<string, string>()
-    for (const key of Object.keys(record)) {
-      const canonical = stableJsonText(key)
-      const existing = rawOf.get(canonical)
-      if (existing === undefined || (existing !== canonical && (key === canonical || key < existing))) {
-        plain.set(canonical, record[key])
-        rawOf.set(canonical, key)
-      }
-    }
-    const keys = [...plain.keys()].sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
+    // Keys are preserved exactly: trimming or stripping them would
+    // merge distinct objects and break injectivity. Only the key
+    // ordering is canonicalised.
+    const keys = Object.keys(record).sort((left, right) => left < right ? -1 : left > right ? 1 : 0)
     let serialized = ""
     for (const key of keys) {
-      const entry = stableStringifyValue(plain.get(key), seen)
+      const entry = stableStringifyValue(record[key], seen)
       if (entry === "") continue
       serialized += `${serialized ? "," : ""}${JSON.stringify(key)}:${entry}`
     }

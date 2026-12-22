@@ -3,10 +3,9 @@ import { stableJson, stableJsonText } from "../src/runtime/stable-json.vibe"
 
 it("Stable JSON reads a key past its spelling", () => {
   assert.strictEqual(stableJsonText(" name\u2066 "), "name")
-  assert.strictEqual(stableJson({ "name\u2069": "first", name: "last" }), "{\"name\":\"last\"}")
-  assert.strictEqual(stableJson({ outer: { "id\u206a": 1, id: 2 }, "note\ufe0f": "kept" }), "{\"note\":\"kept\",\"outer\":{\"id\":2}}")
-  assert.strictEqual(stableJson({ name: "last", "name\u2069": "first" }), "{\"name\":\"last\"}")
-  assert.strictEqual(stableJson({ "name\u2069": "a", "name\u2066": "b" }), stableJson({ "name\u2066": "b", "name\u2069": "a" }))
-  // Deliberate: the canonical winner wins even when it serialises to nothing.
-  assert.strictEqual(stableJson({ name: undefined, "name\u2069": "x" }), "{}")
+  assert.strictEqual(stableJson({ "name\u2069": "first", name: "last" }), "{\"name\":\"last\",\"name\u2069\":\"first\"}")
+  assert.strictEqual(stableJson({ outer: { "id\u206a": 1, id: 2 }, "note\ufe0f": "kept" }), "{\"note\ufe0f\":\"kept\",\"outer\":{\"id\":2,\"id\u206a\":1}}")
+  assert.strictEqual(stableJson({ name: "last", "name\u2069": "first" }), stableJson({ "name\u2069": "first", name: "last" }))
+  assert.notStrictEqual(stableJson({ "name\u2069": "a" }), stableJson({ name: "a" }))
+  assert.strictEqual(stableJson({ name: undefined, "name\u2069": "x" }), "{\"name\u2069\":\"x\"}")
 })
