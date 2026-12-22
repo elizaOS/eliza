@@ -1,6 +1,7 @@
 import type { ComponentProps } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { cn, focusRing } from "../lib/cn.ts";
+import { labelWord } from "../lib/words.ts";
 
 export type DialogProps = ComponentProps<typeof DialogPrimitive.Root>;
 export type DialogContentProps = ComponentProps<typeof DialogPrimitive.Content> & {
@@ -21,7 +22,8 @@ export const DialogTrigger = DialogPrimitive.Trigger;
 export const DialogClose = DialogPrimitive.Close;
 
 /** The panel over a dimmed page. Needs a `DialogTitle`; Escape and the close button dismiss it. */
-export function DialogContent({ closeLabel = "Close", className, children, ...props }: DialogContentProps) {
+export function DialogContent({ closeLabel: askedCloseLabel = "Close", className, children, ...props }: DialogContentProps) {
+  const closeLabel = labelWord(askedCloseLabel, "Close");
   return (
     <DialogPrimitive.Portal>
       <DialogPrimitive.Overlay className="fixed inset-0 bg-foreground/50" />
