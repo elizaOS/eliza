@@ -1,0 +1,41 @@
+// spec/network/index.md, "Only the authenticated turn may request a state write or relay"; spec/network/index.md, "A successful Network action requires its own matching receipt"; spec/network/index.md, "SET_STATE, RELAY and GET_UPDATES act for the member's current turn alone"
+//
+// One shared reader for the Network identifier words every plugin-network
+// site binds: the member and message identifiers a turn is bound to, the
+// channel and app words and the route authority (route, generation,
+// audience and realm) the bound payload carries, the service base URL a
+// signed request is sent to, the request key it is signed and headed
+// with, the relay item identifier, the event identifier and state words
+// a state receipt confirms with, and the update identifier an unseen
+// update is acknowledged by. Their producers issue them clean (shipped
+// spellings: "local-member", "local-msg-1", "match-1", "blooio",
+// "NtwrkApp", "http://127.0.0.1:4317", "state-2027-02-28T00:00:00.000Z",
+// "traveling", "upd-1"), and clean words pass through unchanged. What
+// was not shipped is respelling: the base URL was handed to the URL
+// parser, which trims padding and strips tab/newline inside the word
+// before the signed request went to the clean origin, a padded request
+// key was signed as written while HTTP headers fold it to the clean
+// key, a padded relay item identifier was trimmed into the active item
+// and a blank-ish one folded into no item at all, member, message,
+// channel, app and route words were bound and sent unchecked, a
+// blank-ish, padded or respelled receipt event identifier was accepted
+// as the committed change and its state word displayed unchecked, and a
+// padded update identifier was handed back as the acknowledged update.
+// Granting words therefore read exact-literal only through this reader
+// and a refused word is refused rather than cleaned into the clean word.
+// eslint-disable-next-line no-control-regex -- Network identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readNetworkIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function networkIdentifierWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readNetworkIdentifierWord(value, limit) === value,
+  )
+}

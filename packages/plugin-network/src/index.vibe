@@ -6,6 +6,9 @@ import { isoEpochDay, statedNetworkWindow } from "./dates.vibe"
 import type { MaybeText } from "../gen/core__actionInput.effect.vibe"
 import { initial, machineOver, effectiveNetworkAvailability, networkRelay, networkSetState, networkUpdates, networkUpdatesFor, networkWindow, Schemas, validNetworkAvailability, type Availability, type AvailabilityCue, type AvailabilityRequest, type MemberTurn, type NetworkAction, type NetworkOutcome, type NetworkRelayInput, type NetworkSetStateInput } from "../gen/network.effect.vibe"
 import * as From from "./senders.auth.vibe"
+import { networkIdentifierWordsValid, readNetworkIdentifierWord } from "./identifier-words.vibe"
+
+export { networkIdentifierWordsValid, readNetworkIdentifierWord } from "./identifier-words.vibe"
 
 module node {
   import { createHash, createHmac } from "node:crypto"
@@ -74,13 +77,15 @@ function safeOrigin(value: string): string | undefined {
 }
 
 export effect function postNetwork(options: NetworkServiceOptions, path: "/internal/set-state" | "/internal/relay" | "/internal/updates", key: string, payload: object): unknown!NetworkUnavailable!HttpClient.HttpClient {
-  const origin = safeOrigin(options.baseUrl)
+  const baseUrl = readNetworkIdentifierWord(options.baseUrl, 2048)
+  const requestKey = readNetworkIdentifierWord(key, 512)
+  const origin = baseUrl === undefined ? undefined : safeOrigin(baseUrl)
   const secret = Redacted.value(options.secret)
-  if (origin === undefined || new TextEncoder().encode(secret).length < 32 || !key || /[\r\n]/.test(key)) throw new NetworkUnavailable({ stage: "configuration", status: 0 })
+  if (origin === undefined || requestKey === undefined || new TextEncoder().encode(secret).length < 32) throw new NetworkUnavailable({ stage: "configuration", status: 0 })
   const body = JSON.stringify(payload)
   const timestamp = Math.floor((try Clock.currentTimeMillis) / 1000)
-  const signature = try Effect.try({ try: () => signNetworkRequest(secret, path, timestamp, key, body), catch: () => new NetworkUnavailable({ stage: "signature", status: 0 }) })
-  const request = HttpClientRequest.post(`${origin}${path}`).pipe(HttpClientRequest.setHeaders({ "x-ntwrk-svc-ts": String(timestamp), "x-ntwrk-svc-id": key, "x-ntwrk-svc-sig": signature }), HttpClientRequest.bodyText(body, "application/json"))
+  const signature = try Effect.try({ try: () => signNetworkRequest(secret, path, timestamp, requestKey, body), catch: () => new NetworkUnavailable({ stage: "signature", status: 0 }) })
+  const request = HttpClientRequest.post(`${origin}${path}`).pipe(HttpClientRequest.setHeaders({ "x-ntwrk-svc-ts": String(timestamp), "x-ntwrk-svc-id": requestKey, "x-ntwrk-svc-sig": signature }), HttpClientRequest.bodyText(body, "application/json"))
   const response = timeout(Effect.provideService(HttpClient.execute(request), FetchHttpClient.RequestInit, { redirect: "error" }), "8 seconds") catch effect () => { throw new NetworkUnavailable({ stage: "request", status: 0 }) }
   if (response.status < 200 || response.status >= 300) throw new NetworkUnavailable({ stage: "http", status: response.status })
   return response.json catch effect () => { throw new NetworkUnavailable({ stage: "response", status: response.status }) }
@@ -113,7 +118,22 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
   const host = options.authority
   const turn: MemberTurn = { ...host.turn, messageUnits: units(host.text) }
   const bound = { ...(host.route === undefined ? {} : { networkAuthority: host.route }), memberId: turn.memberId, channel: host.channel, app: application[turn.app], messageId: turn.messageId }
-  const isCurrent = (message: Memory) => typeof message.content.text === "string" && message.content.text.trim() === host.text.trim()
+  // The bound identifier words are granting words: a padded or respelled
+  // member, message, channel, app, time-zone, active-item or route word
+  // refuses the whole turn instead of being bound and sent for the
+  // service (or a header, or an idempotency key) to fold into the clean
+  // word. Descriptive words (the member's text, evidence, note and
+  // sender notice) are untouched.
+  const boundIdentifiersValid = networkIdentifierWordsValid([
+    [turn.memberId, 512], [turn.messageId, 512], [host.channel, 64],
+    [turn.app, 64], [host.timeZone, 128],
+    [host.route?.routeId, 512], [host.route?.generation, 512],
+    [host.route?.audience, 512], [host.route?.realmId, 512],
+    ...turn.activeItemIds.map((itemId): readonly [string, number] => [itemId, 512]),
+  ]) && (host.channel === "blooio" || host.channel === "twilio")
+    && application[turn.app] !== undefined
+    && (host.route === undefined || host.route.version === 1)
+  const isCurrent = (message: Memory) => boundIdentifiersValid && typeof message.content.text === "string" && message.content.text.trim() === host.text.trim()
   const validate = (_runtime: unknown, message: Memory) => Promise.resolve(isCurrent(message))
   function answered<R, E>(message: Memory, work: R!E!HttpClient.HttpClient): Promise<R | Refused> {
     if (!isCurrent(message)) return Promise.resolve(failed("The Network request no longer matches the member's turn."))
@@ -137,7 +157,10 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     const requested = try states.requestAvailability(request, by)
     const idempotencyKey = `state:${turn.memberId}:${turn.messageId}`
     const receipt = try Schema.decodeUnknownEffect(StateReceipt)(try postNetwork(options.service, "/internal/set-state", idempotencyKey, { ...bound, idempotencyKey, state: stateName[next.availability], from: isoDay(next.window.begins), until: isoDay(next.window.ends), note: note ?? null }))
-    if (!receipt.unchanged && (receipt.eventId === null || receipt.eventId === "")) return failed("The Network service did not confirm the change.")
+    const receiptStatesValid = networkIdentifierWordsValid([[receipt.previous, 64], [receipt.current, 64]])
+      && Object.values(stateName).includes(receipt.previous)
+      && Object.values(stateName).includes(receipt.current)
+    if (!receiptStatesValid || (!receipt.unchanged && (receipt.eventId === null || readNetworkIdentifierWord(receipt.eventId, 512) === undefined))) return failed("The Network service did not confirm the change.")
     const result: NetworkOutcome = receipt.unchanged ? { tag: "AvailabilityUnchanged" } : { tag: "AvailabilityCommitted", eventId: receipt.eventId ?? "" }
     try states.observe(turn, next, result, From.service)
     return {
@@ -150,7 +173,9 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
 
   effect function relay(input: NetworkRelayInput, by: typeof From.host) {
     if (host.singlePlayer) return failed("Relays are unavailable for this Network account.")
-    const itemId = given(input.itemId)?.trim() ?? ""
+    const givenItemId = given(input.itemId)
+    const itemId = givenItemId === undefined || givenItemId === "" ? "" : readNetworkIdentifierWord(givenItemId, 512)
+    if (itemId === undefined) return failed("That relay item identifier does not match an active item.")
     const relays = try journal()
     const dispatched = try relays.requestRelay(itemId, by)
     const receipt = try Schema.decodeUnknownEffect(RelayReceipt)(try postNetwork(options.service, "/internal/relay", turn.messageId, { ...bound, itemId: itemId === "" ? null : itemId, text: host.text }))
@@ -165,6 +190,7 @@ export function createNetworkEdgePlugin(options: { readonly service: NetworkServ
     const raw = try Schema.decodeUnknownEffect(UpdatesReceipt)(try postNetwork(options.service, "/internal/updates", turn.messageId, bound))
     const decoded = try Schema.decodeUnknownEffect(Schema.Array(Schemas.NetworkUpdate))(raw.items)
     const items = networkUpdatesFor(turn.memberId, [...decoded])
+      .filter(item => readNetworkIdentifierWord(item.updateId, 512) !== undefined)
     return {
       text: items.length === 0 ? "No new Network updates." : `Network updates:\n${items.map(item => `- ${item.summary}`).join("\n")}`,
       data: { count: items.length, updateIds: items.map(item => item.updateId) },
