@@ -1465,8 +1465,9 @@ export class ShellService extends Service {
 
   getHistory(conversationId: string, limit?: number): readonly CommandHistoryEntry[] {
     const list = this.history?.get(conversationId) ?? []
-    if (limit !== undefined && limit > 0) return list.slice(-limit)
-    return list.slice()
+    if (limit === undefined) return list.slice()
+    if (!Number.isFinite(limit) || limit < 1) return []
+    return list.slice(-Math.floor(limit))
   }
 
   clearHistory(conversationId: string): void {
