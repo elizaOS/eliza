@@ -132,11 +132,11 @@ function startOfUtcDay(now: number): number {
   return Math.floor(now / dayMs) * dayMs
 }
 
+const canonicalAtomic = /^(?:0|[1-9][0-9]*)$/
+
 effect function parseAtomic(value: string, reason: string): bigint!WalletRefused {
-  return try Effect.try({
-    try: () => BigInt(value),
-    catch: () => new WalletRefused({ reason }),
-  })
+  if (!canonicalAtomic.test(value)) throw new WalletRefused({ reason })
+  return BigInt(value)
 }
 
 effect function subtractAtomic(cap: string, used: bigint): string!WalletRefused {
@@ -526,7 +526,7 @@ function walletTerms(host: WalletHost) {
 
   function policyAllows(net: NetworkPlan, transfer: AssetTransfer, quoted: TransferQuote): boolean {
     const recipients = allowedRecipients(host.setting)
-    return atMostAtomic(digits(quoted.maximumFee), digits(net.feeCap)) && (recipients.length === 0 || recipients.includes(transfer.recipient))
+    return canonicalAtomic.test(quoted.maximumFee) && atMostAtomic(digits(quoted.maximumFee), digits(net.feeCap)) && (recipients.length === 0 || recipients.includes(transfer.recipient))
   }
 
   function quoteOf(net: NetworkPlan, account: string, terms: Terms, quoted: TransferQuote): WalletQuote {
@@ -538,10 +538,10 @@ function walletTerms(host: WalletHost) {
   }
 
   effect function covered(held: string, needed: readonly string[]) {
-    return try Effect.try({
-      try: () => BigInt(held) >= needed.reduce((sum, part) => sum + BigInt(part), 0n),
-      catch: () => new WalletRefused({ reason: "A balance could not be read exactly." }),
-    })
+    if (!canonicalAtomic.test(held) || needed.some((part) => !canonicalAtomic.test(part))) {
+      throw new WalletRefused({ reason: "A balance could not be read exactly." })
+    }
+    return BigInt(held) >= needed.reduce((sum, part) => sum + BigInt(part), 0n)
   }
 
   effect function priced(net: NetworkPlan, chain: ChainAccount, terms: Terms) {
