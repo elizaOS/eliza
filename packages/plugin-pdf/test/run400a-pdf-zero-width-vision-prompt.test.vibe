@@ -45,12 +45,12 @@ describe("pdf zero-width vision prompt", () => {
       buildPdf(),
       {
         renderScale: 1, ocrPage: async () => "",
-        visionPrompt: "Read the\u200b totals\u200c carefully\u2066\u2069\u206a\ufe0f",
+        visionPrompt: "Read the\u200b totals\u200c carefully\u2066\u2069\u206a \u2764\ufe0f",
       },
     ))
     try Effect.try(() => {
       assert.strictEqual(prompts.length, 1)
-      assert.strictEqual(prompts[0]?.endsWith("Read the totals\u200c carefully"), true)
+      assert.strictEqual(prompts[0]?.endsWith("Read the totals\u200c carefully \u2764\ufe0f"), true)
       assert.strictEqual(extracted.pages[0]?.visionText, "Totals")
     })
   })

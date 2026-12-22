@@ -187,7 +187,7 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
           }
           try ensureCurrent(options)
           // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
-          const visionPrompt = (options.visionPrompt ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
+          const visionPrompt = (options.visionPrompt ?? "").replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180e\u180f\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufff8\ufff9-\ufffb]/gu, "")
           const observation = try tryPromise({
             try: (signal) => runtime.useModel(ModelType.IMAGE_DESCRIPTION, {
               imageUrl: image, signal, stream: false,
