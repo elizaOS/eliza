@@ -1,0 +1,32 @@
+// spec/nativePhotoGraph/index.md, "Story: Index device screenshots once with incremental deduplication"; spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits"
+import { assert, it } from "@effect/vitest"
+import {
+  PhotoGraphRefused,
+  searchPhotoGraph,
+  selectGeofenceCandidates,
+  type PhotoGraphPlugin,
+} from "../src/index.vibe"
+
+it.effect('A blank Photo Graph search is refused before the native bridge and no place outside valid coordinates takes a geofence slot (spec/nativePhotoGraph/index.md, "Story: Monitor saved places within Apple CoreLocation geofence limits")', effect () => {
+  let searchCalls = 0
+  const port = {
+    searchMemory: async () => {
+      searchCalls += 1
+      return { records: [] }
+    },
+  } as unknown as PhotoGraphPlugin
+  const blank = searchPhotoGraph("   ", 15, port) catch (error) =>
+    error instanceof PhotoGraphRefused ? "refused-blank" : "unexpected"
+  const candidates = selectGeofenceCandidates([
+    { id: "nan", latitude: Number.NaN, longitude: -122.4 },
+    { id: "past-pole", latitude: 999, longitude: 0 },
+    { id: "past-dateline", latitude: 0, longitude: -999 },
+    { id: "edge", latitude: 90, longitude: 180 },
+    { id: "ok", latitude: 37.7, longitude: -122.4 },
+  ])
+  try Effect.try(() => {
+    assert.strictEqual(blank, "refused-blank")
+    assert.strictEqual(searchCalls, 0)
+    assert.deepStrictEqual(candidates.map((place) => place.id), ["edge", "ok"])
+  })
+})
