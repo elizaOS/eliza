@@ -37,8 +37,7 @@ export effect function openProtectedSettings(target: ProtectedSettingsTarget, de
 export effect function applyBrightness(requestedLevel: number, device: SystemClient = System) {
   const settings = try tryPromise(() => device.getDeviceSettings())
   const limits: ControlLimit = { maxLevel: 255, canWrite: settings.canWriteSettings }
-  const reportedBrightnessCannotHold = !Number.isFinite(settings.brightness) || settings.brightness < 0 || settings.brightness > 1
-  if (reportedBrightnessCannotHold || !Number.isSafeInteger(requestedLevel) || !settingsLevelAllowed(limits, requestedLevel)) {
+  if (!Number.isSafeInteger(requestedLevel) || !settingsLevelAllowed(limits, requestedLevel)) {
     throw new DeviceSettingRefused({ requestedLevel })
   }
   const changed = try tryPromise(() => device.setScreenBrightness({ brightness: requestedLevel / limits.maxLevel }))
