@@ -1694,5 +1694,21 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "redirect-login"), "SLACK_FILE_HOST_UNTRUSTED")
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "forbidden"), "SLACK_FILE_DOWNLOAD_FAILED")
     assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "oversized", 16), "SLACK_FILE_TOO_LARGE")
+    for (const maxBytes of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
+      assert.strictEqual(try failureCode("https://files.slack.com/files-pri/T1-F1/report.png", "ok", maxBytes), "SLACK_FILE_DOWNLOAD_REJECTED")
+    }
+    assert.strictEqual(try failureCode("https://files.slack-gov.com/files-pri/T1-F1/report.png", "html", 1024, "text/html; charset=utf-8"), "OK")
+    const paddedAuthHeaders: (string | null)[] = []
+    const paddedDownload = try fetchSlackFileBytes(
+      "https://files.slack.com/files-pri/T1-F1/report.png",
+      "  xoxb-test  ",
+      { maxBytes: 1024, fetchImpl: makeMockFileFetch("ok", paddedAuthHeaders) },
+    )
+    assert.deepStrictEqual([Array.from(paddedDownload.buffer), paddedAuthHeaders], [[1, 2, 3, 4], ["Bearer xoxb-test"]])
+    const blankTokenCode = try Effect.match(
+      fetchSlackFileBytes("https://files.slack.com/files-pri/T1-F1/report.png", "   ", { maxBytes: 1024, fetchImpl: makeMockFileFetch("ok", []) }),
+      { onFailure: (error) => error.code, onSuccess: () => "OK" as const },
+    )
+    assert.strictEqual(blankTokenCode, "SLACK_FILE_DOWNLOAD_UNAUTHORIZED")
   })
 })
