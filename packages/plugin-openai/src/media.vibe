@@ -389,6 +389,19 @@ function convertResearchTool(tool: ResearchTool): Record<string, unknown> {
   }
 }
 
+function researchMcpArguments(value: unknown): Record<string, unknown> {
+  if (isPlainObject(value) && isResearchJson(value)) return value as Record<string, unknown>
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value)
+      if (isPlainObject(parsed) && isResearchJson(parsed)) return parsed as Record<string, unknown>
+    } catch {
+      return {}
+    }
+  }
+  return {}
+}
+
 function convertResearchOutputItem(raw: unknown): ResearchOutputItem | null {
   if (!isPlainObject(raw)) return null
   const common = { id: researchString(raw.id) ?? "", status: raw.status === "failed" ? "failed" as const : "completed" as const }
@@ -427,10 +440,11 @@ function convertResearchOutputItem(raw: unknown): ResearchOutputItem | null {
         ...common,
         type: "mcp_tool_call",
         serverLabel: researchString(raw.server_label) ?? "",
-        toolName: researchString(raw.tool_name) ?? "",
-        arguments: isPlainObject(raw.arguments) && isResearchJson(raw.arguments)
-          ? raw.arguments as ResearchMcpToolCall["arguments"] : {},
-        result: isResearchJson(raw.result) ? raw.result as ResearchMcpToolCall["result"] : undefined,
+        toolName: researchString(raw.name) ?? researchString(raw.tool_name) ?? "",
+        arguments: researchMcpArguments(raw.arguments) as ResearchMcpToolCall["arguments"],
+        result: raw.output !== undefined
+          ? (isResearchJson(raw.output) ? raw.output as ResearchMcpToolCall["result"] : undefined)
+          : isResearchJson(raw.result) ? raw.result as ResearchMcpToolCall["result"] : undefined,
       } satisfies ResearchMcpToolCall
     case "message":
       return { type: "message", content: extractMessageTextParts(raw.content) } satisfies ResearchMessageOutput
