@@ -244,6 +244,8 @@ it.effect('Download, verify, assign, activate and remove models, keeping the own
 
     const routes = localInferenceRoutes(unreadable, engine)
     assert.deepStrictEqual(try call(routes, "POST", "/api/local-inference/assignments", { body: { slot: "BOGUS", modelId: "eliza-1-2b" } }), { status: 400, body: { error: "unknown-slot" } })
+    assert.deepStrictEqual(try call(routes, "POST", "/api/local-inference/assignments", { body: { slot: "TEXT_EMBEDDING" } }), { status: 400, body: { error: "missing-model" } })
+    assert.deepStrictEqual((try unreadable.view()).models[1].slots, ["TEXT_EMBEDDING"])
     assert.deepStrictEqual(try call(routes, "POST", "/api/local-inference/downloads", { body: { modelId: "unknown" } }), { status: 404, body: { error: "unknown-model" } })
     assert.deepStrictEqual(try call(routes, "POST", "/api/local-inference/assignments", { body: { slot: "TEXT_LARGE", modelId: "bge-small-en-v1.5" } }), { status: 409, body: { error: "not-allowed" } })
     const removed = try call(routes, "DELETE", "/api/local-inference/installed/{modelId}", { parameters: { modelId: "bge-small-en-v1.5" } })
