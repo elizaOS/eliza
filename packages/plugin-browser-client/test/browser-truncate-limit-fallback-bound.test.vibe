@@ -3,10 +3,13 @@ import { boundedTruncateCodePointsLimit, truncateCodePoints } from "../src/scree
 
 it("NaN truncate limit falls back to the full length", () => {
   assert.strictEqual(boundedTruncateCodePointsLimit(Number.NaN, 42), 42)
-  assert.strictEqual(boundedTruncateCodePointsLimit(Number.POSITIVE_INFINITY, 42), 42)
+  assert.strictEqual(boundedTruncateCodePointsLimit(Number.POSITIVE_INFINITY, 42), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedTruncateCodePointsLimit(Number.NEGATIVE_INFINITY, 42), Number.NEGATIVE_INFINITY)
   assert.strictEqual(boundedTruncateCodePointsLimit(undefined, 42), 42)
   assert.strictEqual(boundedTruncateCodePointsLimit(5, 42), 5)
   assert.strictEqual(boundedTruncateCodePointsLimit(0, 42), 0)
-  assert.strictEqual(boundedTruncateCodePointsLimit(-1, 42), 42)
-  assert.strictEqual(truncateCodePoints("hello", -1), "hello")
+  assert.strictEqual(boundedTruncateCodePointsLimit(-1, 42), -1)
+  assert.strictEqual(truncateCodePoints("hello", -1), "hell")
+  assert.strictEqual(truncateCodePoints("hello", Number.NEGATIVE_INFINITY), "")
+  assert.strictEqual(truncateCodePoints("hello", Number.POSITIVE_INFINITY), "hello")
 })

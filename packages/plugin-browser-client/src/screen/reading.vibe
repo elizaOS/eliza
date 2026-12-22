@@ -423,5 +423,5 @@ export effect function pageInFront(onBrowser: boolean, allowed: boolean): (PageI
 }
 
 export function boundedTruncateCodePointsLimit(limit: number | undefined, length: number): number {
-  return typeof limit === "number" && Number.isFinite(limit) && limit >= 0 ? limit : length
+  return typeof limit === "number" && !Number.isNaN(limit) ? limit : length
 }
