@@ -5719,7 +5719,7 @@ module node {
       let version = 789
       let folder = "INBOX"
       let verifiedSubject = subject
-      let revokeDuringConsent: (() => Promise<void>) | undefined
+      let duringConsent: (() => Promise<void>) | undefined
       let verifiedEmail = email
       let emailVerified = true
       let hostedDomain: string | undefined
@@ -5734,7 +5734,7 @@ module node {
           return Response.json({ access_token: "fixture-access", ...(issueRefreshToken ? { refresh_token: "fixture-refresh" } : {}), scope: tokenScopes.join(" ") })
         }
         if (url.href === "https://openidconnect.googleapis.com/v1/userinfo") {
-          await revokeDuringConsent?.()
+          await duringConsent?.()
           return Response.json({ sub: verifiedSubject, email: verifiedEmail, email_verified: emailVerified, ...(hostedDomain === undefined ? {} : { hd: hostedDomain }) })
         }
         if (url.href === "https://gmail.googleapis.com/gmail/v1/users/me/messages/send") return Response.json({ id: "sent-from-mount" })
@@ -5877,12 +5877,12 @@ module node {
       const stillLinked = await status()
       const afterOtherDisconnect = await connectedAccounts()
       const nativeDisconnect = await disconnect(device)
-      revokeDuringConsent = async () => {
+      duringConsent = async () => {
         const revoked = await mountedWorker.fetch(new Request(api + "/api/v1/api-keys/current", { method: "DELETE", headers: device }), env)
         if (revoked.status !== 204) throw new Error(`Device revocation returned ${revoked.status}`)
       }
       const expiredDuringConsent = await connectNative(device)
-      revokeDuringConsent = undefined
+      duringConsent = undefined
       const googleCalls = () => calls.filter((line) => line === "POST https://oauth2.googleapis.com/token").length
       const holdings = async (accountId: string) => ({
         methods: (await fixture.db.query<{ method: string }>(
@@ -5922,6 +5922,18 @@ module node {
       const otherBefore = await holdings(other.account.id)
       const inUse = await claimant.connect("different-google-owner", "claimant@example.test")
       const inUseUnchanged = [await claimant.holds(), JSON.stringify(await holdings(other.account.id)) === JSON.stringify(otherBefore)]
+      const raced = await codeAccount("email", "raced@example.test")
+      const racing = async (change: () => Promise<unknown>) => {
+        duringConsent = async () => { await change() }
+        const refused = await raced.connect("raced-google", "raced@example.test")
+        duringConsent = undefined
+        return [refused, await raced.holds()]
+      }
+      const provenEmail = async (address: string) => { await fixture.db.query("UPDATE accounts SET email = $2 WHERE key = $1", [raced.id, address]) }
+      const emailChanged = await racing(() => provenEmail("moved@example.test"))
+      await provenEmail("raced@example.test")
+      const takenElsewhere = await racing(() => signInGoogle("raced-google", "racer@example.test"))
+      const otherGoogleLinked = await racing(() => signInGoogle("rival-google", "raced@example.test"))
       const phone = await codeAccount("sms", "+14155550123")
       const callsBeforePhone = googleCalls()
       const phoneRefused = await phone.connect("phone-google", "phone@example.test")
@@ -5955,7 +5967,7 @@ module node {
           codeAccount: {
             refused: codedRefused, before: codedBefore, connected: codedConnected, after: codedAfter, sameAccount: laterGoogle.account.id === coded.id,
             second: secondGoogle, again: codedAgain, limited: [codedLimited, callsAfterLimit - callsAtLimit], finally: codedFinally,
-            inUse, inUseUnchanged, phone: [phoneRefused, phoneCalls, await phone.holds()], workspace: [outsideWorkspace, staffBefore, insideWorkspace, await staff.holds()],
+            inUse, inUseUnchanged, raced: { emailChanged, takenElsewhere, otherGoogleLinked }, phone: [phoneRefused, phoneCalls, await phone.holds()], workspace: [outsideWorkspace, staffBefore, insideWorkspace, await staff.holds()],
           },
           disconnected: [otherConnected.status, bothConnected.length === 2 && bothConnected.includes(verified.account.id) && bothConnected.includes(other.account.id),
             unrelatedDisconnect.status, afterOtherDisconnect.length === 1 && afterOtherDisconnect[0] === verified.account.id,
@@ -6573,6 +6585,11 @@ it.live(`Use mounted Google consent on the web and tablet, send once, ask for ac
         second: [409, "google_reconnect_required"], again: [[200, undefined], [200, undefined]], limited: [[429, "rate_limited"], 0],
         finally: { methods: ["email coded@example.test", "google coded-google"], connected: ["coded-google"] },
         inUse: [409, "identity_in_use"], inUseUnchanged: [{ methods: ["email claimant@example.test"], connected: [] }, true],
+        raced: {
+          emailChanged: [[409, "google_reconnect_required"], { methods: ["email raced@example.test"], connected: [] }],
+          takenElsewhere: [[409, "identity_in_use"], { methods: ["email raced@example.test"], connected: [] }],
+          otherGoogleLinked: [[409, "google_reconnect_required"], { methods: ["email raced@example.test", "google rival-google"], connected: [] }],
+        },
         phone: [[409, "google_reconnect_required"], 0, { methods: ["sms +14155550123"], connected: [] }],
         workspace: [[409, "google_reconnect_required"], { methods: ["email staff@workspace.example"], connected: [] },
           [200, undefined], { methods: ["email staff@workspace.example", "google inside-workspace"], connected: ["inside-workspace"] }],
