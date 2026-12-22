@@ -242,6 +242,9 @@ describe("What the agent's change cards say after the owner decides", () => {
       attendees: [person("owner@example.com", true, true, "accepted"), person("guest@example.com", false, false, "needsAction")] })]
     expect([guestUpdate && changeRequestAsAsked(guestUpdate, withGuest), guestUpdate && changeRequestAsAsked(guestUpdate, moved),
       update && changeRequestAsAsked(update, withGuest)]).toEqual([true, false, false])
+    const withRoom = [feedEvent({ title: fields.title, startAt: fields.startAt, endAt: fields.endAt,
+      attendees: [person("owner@example.com", true, true, "accepted"), person("guest@example.com", false, false, "needsAction"), person("", false, false, "needsAction", "Room")] })]
+    expect(guestUpdate && changeRequestAsAsked(guestUpdate, withRoom)).toEqual(true)
     expect([update && changeRequestRevision(update, rows), stale && changeRequestRevision(stale, rows)]).toEqual([0, 3])
     const ran = [{ action: "REPLY" }, { action: "CALENDAR", data: { approvalRequestId: "move" } }, { action: "CALENDAR", data: { approvalRequestId: "" } }]
     const now = { filed: filedRequests(ran).map((request) => ({ conversation: 7, message: "m-1", request })), shown: "ChangeUnderWay" as const, holds: "move" }

@@ -117,8 +117,13 @@ export function changeRequestComplete(request: ChangeRequest, rows: ReadonlyArra
 const replies: Readonly<Record<Reply, string>> = { Going: "accepted", Maybe: "tentative", NotGoing: "declined", NoReply: "" }
 
 function holds(event: FeedEvent, fields: ChangeRequestFields): boolean {
-  const asked = [...new Set(fields.attendees.map((address) => address.trim().toLowerCase()))].sort()
-  const present = [...new Set(event.attendees.flatMap((person) => person.self ? [] : [(person.email ?? "").trim().toLowerCase()]))].sort()
+  const asked = [...new Set(fields.attendees.map((address) => address.trim().toLowerCase()).filter((address) => address !== ""))].sort()
+  // An attendee with no address (a room or name-only entry) names no guest
+  // address to compare, so it neither satisfies nor blocks the guest list.
+  const present = [...new Set(event.attendees.flatMap((person) => {
+    const address = person.self ? "" : (person.email ?? "").trim().toLowerCase()
+    return address === "" ? [] : [address]
+  }))].sort()
   return event.title === fields.title && event.location === fields.location && event.description === fields.description
     && Date.parse(event.startAt) === Date.parse(fields.startAt) && Date.parse(event.endAt) === Date.parse(fields.endAt) && event.isAllDay === fields.isAllDay
     && JSON.stringify(asked) === JSON.stringify(present)
@@ -130,6 +135,8 @@ export function changeRequestAsAsked(request: ChangeRequest, events: ReadonlyArr
   const { fields } = request
   if (request.change === "Create") return fields !== undefined && events.some((event) => onCalendar(event) && holds(event, fields))
   const event = events.find((one) => one.id === request.eventId && onCalendar(one))
+  // The supplied events are the feed read covering the target calendar:
+  // absence from that read is the deletion having taken effect.
   if (request.change === "Delete") return event === undefined
   if (event === undefined) return false
   if (request.change === "Respond") return event.attendees.some((person) => person.self && person.responseStatus === replies[request.reply])
