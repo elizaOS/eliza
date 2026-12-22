@@ -113,9 +113,10 @@ before the page check; a grant already spent, or one that does not match,
 is refused. In the WebView the page's own channel is that peer: it spends a
 grant once for the life of its document and admits a fill or select only
 when the text hashes to the grant's value hash. The page itself refuses to
-press a commit control (a submit button, or a control whose words commit,
-such as pay, confirm, send, sign in, sign on, log in or log on) without the
-grant it carries, which the peer reports as `Unknown`.
+press a commit control (a button that sends a form, a control whose words
+commit, such as pay, confirm, send, sign in, sign on, log in or log on, or one
+the next rule leaves to the person) without the grant it carries, which the
+peer reports as `Unknown`.
 
 ```quint
 pure def stepSpentGrantsAreKept(before: SurfaceReceiver, after: SurfaceReceiver): bool = before.spentGrants.every(g => after.spentGrants.includes(g))
@@ -126,6 +127,49 @@ pure def sometimesGrantSpentThenStale(s: SurfaceReceiver): bool =
   refusedWith(s.reply, RefusedStale) and s.spentGrants.includes(s.request.grantId) and not(s.spent.includes(s.request.requestId))
 pure def sometimesSpentGrantRefused(s: SurfaceReceiver): bool =
   refusedWith(s.reply, RefusedPolicy) and s.request.requestId == "r7" and s.spentGrants.includes("g1") and s.binding.status == Live
+```
+
+### A control is pressed without a grant beside a price only when it is plainly routine, and never beside a card box
+
+A button sends a form when it is a submit button that belongs to one, by
+nesting or by its `form` attribute, or when it is the inside of a component
+that says it submits. A button with no type outside every form sends nothing
+by itself, so its missing type is no sign of a final action, but it is pressed
+only when its effect is plain: a routine control or a way to close or decline.
+
+Routine controls are a short list: add to a cart or bag, quantity up and down,
+playback and volume, and search. The whole name must say so, and any other
+words the control shows must agree with it. Everything else is unknown, and
+the person presses it. A price anywhere in the page's text leaves only the
+routine controls and those whose effect the browser itself defines, such as a
+link to another address or a checkbox. Starting playback there also needs a
+player on the page. A card or bank box on the page leaves only those the
+browser defines. Commit words, the host's own commit words and a button that
+sends a form always need the grant, whatever else the control says.
+
+```quint
+type ControlEffect = CartEffect | PlaybackEffect | SearchEffect | CloseEffect | UnknownEffect
+type ButtonForm = SendsForm | UntypedAlone | OrdinaryControl
+type MoneyShown = NoMoney | PriceShown | CardBoxShown
+type ControlFacts = { commitWords: bool, buttonForm: ButtonForm, effect: ControlEffect, browserDefines: bool, playerReady: bool, money: MoneyShown }
+pure def isRoutine(c: ControlFacts): bool = c.effect == CartEffect or c.effect == PlaybackEffect or c.effect == SearchEffect
+pure def lockedByMoney(c: ControlFacts): bool =
+  not(c.browserDefines) and (c.money == CardBoxShown or
+    (c.money == PriceShown and (not(isRoutine(c)) or (c.effect == PlaybackEffect and not(c.playerReady)))))
+pure def needsGrant(c: ControlFacts): bool =
+  c.commitWords or c.buttonForm == SendsForm or lockedByMoney(c) or
+    (c.buttonForm == UntypedAlone and not(isRoutine(c)) and c.effect != CloseEffect)
+pure val controlValues: Set[ControlFacts] = tuples(Set(true, false), Set(SendsForm, UntypedAlone, OrdinaryControl),
+    Set(CartEffect, PlaybackEffect, SearchEffect, CloseEffect, UnknownEffect), Set(true, false), Set(true, false), Set(NoMoney, PriceShown, CardBoxShown))
+  .map(c => { commitWords: c._1, buttonForm: c._2, effect: c._3, browserDefines: c._4, playerReady: c._5, money: c._6 })
+pure def lawCommitWordsAndFormsAlwaysNeedAGrant(control: ControlFacts): bool =
+  (control.commitWords or control.buttonForm == SendsForm) implies needsGrant(control)
+pure def lawUnknownEffectBesideMoneyNeedsAGrant(control: ControlFacts): bool =
+  (control.effect == UnknownEffect and control.money != NoMoney and not(control.browserDefines)) implies needsGrant(control)
+pure def lawNothingActiveIsPressedBesideACardBox(control: ControlFacts): bool =
+  (control.money == CardBoxShown and not(control.browserDefines)) implies needsGrant(control)
+pure def lawAMissingTypeAloneNeedsNoGrant(control: ControlFacts): bool =
+  (control.buttonForm == UntypedAlone and control.effect == CartEffect and not(control.commitWords) and control.money != CardBoxShown) implies not(needsGrant(control))
 ```
 
 ### A binding is replaced only by a newer revision, and a task's epoch never goes back

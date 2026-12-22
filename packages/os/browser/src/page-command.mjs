@@ -789,22 +789,60 @@ export function pageCommand(
       return false;
     }
   };
-  const showsMoney = () =>
+  const asksForCard = () =>
     scan.parts
       .flatMap(({ root }) => [
         ...root.querySelectorAll("input,textarea,select,[contenteditable]"),
       ])
       .some((field) =>
         ["payment-card", "bank-account"].includes(sensitivity(field)),
-      ) ||
+      );
+  const showsPrice = () =>
     /(?:\p{Sc}|\b(?:USD|EUR|GBP|MXN|CAD|AUD|JPY|CNY|INR|BRL|CHF)\b)\s?\d|\d\s?(?:\p{Sc}|\b(?:USD|EUR|GBP|MXN|CAD|AUD|JPY|CNY|INR|BRL|CHF)\b)/u.test(
       readVisibleText(document.body ?? document.documentElement),
     );
-  let cachedShowsMoney = null;
-  const pageShowsMoney = () => {
-    if (cachedShowsMoney === null) cachedShowsMoney = showsMoney();
-    return cachedShowsMoney;
+  const once = (read) => {
+    let known = null;
+    return () => (known ??= read());
   };
+  const pageAsksForCard = once(asksForCard);
+  const pageShowsPrice = once(showsPrice);
+  const pageHasPlayer = once(() =>
+    scan.parts.some(({ root }) => root.querySelector("audio,video") !== null),
+  );
+  const routineEffectOf = (() => {
+    const amount = String.raw`(?:\p{Sc}\s?\d[\d.,]*|\d[\d.,]*\s?\p{Sc})`;
+    const cart = new RegExp(
+      String.raw`^(?:add\s+(?:\S.{0,120}\s)?to\s+(?:(?:my|your|the)\s+)?(?:cart|bag|basket)(?:\s*[-–—·•|,(]?\s*${amount}\)?)?|(?:increase|decrease|increment|decrement|reduce)\s+(?:(?:the|item|product)\s+)?(?:quantity|qty)(?:\s+(?:of|for|by)\s+\S.{0,120})?|(?:quantity|qty)\s+(?:up|down))$`,
+      "iu",
+    );
+    const playback =
+      /^(?:play|pause|mute|unmute|(?:play|pause|resume|stop|mute|unmute|replay)\s+(?:(?:the|this)\s+)?(?:video|music|audio|sound|song|track|album|playlist|episode|trailer|preview|podcast|radio|playback|station)|(?:next|previous|skip)\s+(?:track|song|episode|video)|skip\s+ad|volume(?:\s+(?:up|down))?|(?:increase|decrease|raise|lower)\s+(?:the\s+)?volume|turn\s+(?:the\s+)?volume\s+(?:up|down))(?:\s*\((?:shift\s*\+\s*)?(?:[a-z]|space)\))?$/i;
+    const search =
+      /^(?:(?:open|clear)\s+)?search(?:\s+(?:bar|box|products?|items?|stores?))?$/i;
+    const effectOf = (text) =>
+      cart.test(text)
+        ? "cart"
+        : playback.test(text)
+          ? /^(?:play|resume|replay)\b/i.test(text)
+            ? "start-playback"
+            : "playback"
+          : search.test(text)
+            ? "search"
+            : null;
+    return (name, shown) => {
+      const effect = effectOf(name);
+      return effect !== null &&
+        shown.every(
+          (text) =>
+            !/[\p{L}\p{N}]/u.test(text) ||
+            name.toLowerCase().includes(text.toLowerCase()) ||
+            effectOf(text) === effect,
+        )
+        ? effect
+        : null;
+    };
+  })();
   const COMMIT_WORDS_INLINE =
     /\b(?:pay|pays|paying|payments?|submit|confirm|sign\s*in|sign\s*on|log\s*in|log\s*on|sign\s*up|verify|send|delete|remove|cancel|close\s+account|authori[sz]e|agree|accept|save|continue|proceed|buy|purchase|place\s+(?:my\s+|your\s+|the\s+)?order|order\s+now|check\s*out|schedule|transfer|donate|subscribe|(?:complete|finali[sz]e|process|execute)\s+(?:order|transaction|booking|appointment)|book\s+(?:now|appointment|visit|booking)|reserve\s+now|create\s+(?:an?\s+)?account|register|post\s+(?:comment|reply|message|now)|publish|wire|enroll|start\s+(?:free\s+)?trial)\b/i;
   const SAFE_DISMISS_INLINE =
@@ -1041,18 +1079,38 @@ export function pageCommand(
       SAFE_DISMISS_INLINE.test(primaryLabel) &&
       !DISMISS_AGREES_INLINE.test(labelText);
     const shadowHost = node.getRootNode?.()?.host ?? null;
+    const submitButton = node.matches(
+      "button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]",
+    );
     const submitCommit =
-      node.matches(
-        "button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]",
-      ) ||
+      (submitButton && closestFormDeep(node) !== null) ||
       (!!shadowHost &&
         (shadowHost.getAttribute?.("type") || "").toLowerCase() === "submit");
     const hostCommit = !!commitPattern?.test(labelText);
-    const moneyPageLock = !inert(node) && pageShowsMoney();
+    const routine = routineEffectOf(
+      primaryLabel,
+      [
+        node.textContent,
+        node.title,
+        is(node, "HTMLInputElement") ? node.value : "",
+        ...[...(node.labels ?? [])].map((item) => item.textContent),
+      ].map((text) => (text ?? "").replace(/\s+/g, " ").trim()),
+    );
+    const active = !inert(node);
+    const cardPageLock = active && pageAsksForCard();
+    const pricePageLock =
+      active &&
+      !cardPageLock &&
+      (routine === null ||
+        (routine === "start-playback" && !pageHasPlayer())) &&
+      pageShowsPrice();
     if (hasCommitWord) reasons.push("commit-label");
     if (hostCommit) reasons.push("host-commit-pattern");
     if (submitCommit) reasons.push("form-submit");
-    if (moneyPageLock) reasons.push("money-page");
+    if (cardPageLock) reasons.push("payment-credential-page");
+    if (pricePageLock) reasons.push("money-page");
+    if (submitButton && !submitCommit && routine === null && !isSafeDismiss)
+      reasons.push("unknown-effect");
     if (reasons.length > 0)
       return { consequence: "commit", reasons, requiresGrant: true };
     if (tag === "summary" || discloses(node) || isSafeDismiss)
@@ -1080,6 +1138,7 @@ export function pageCommand(
         "textbox",
         "searchbox",
       ].includes(role) ||
+      routine === "cart" ||
       STAGE_WORDS_INLINE.test(primaryLabel)
     )
       return {
@@ -5067,6 +5126,40 @@ const DISMISS_AGREES_PATTERN =
 const STAGE_CONTROL_PATTERN =
   /\b(?:add\s+to\s+(?:cart|bag)|one[- ]?time\s+purchase|standard\s+shipping|free\s+shipping|apply|filter|sort|search|select|update\s+(?:cart|quantity)|save\s+draft|statement\s+balance|minimum\s+(?:payment|due)|current\s+balance|other\s+amount)\b/i;
 
+const routineEffectOf = (() => {
+  const amount = String.raw`(?:\p{Sc}\s?\d[\d.,]*|\d[\d.,]*\s?\p{Sc})`;
+  const cart = new RegExp(
+    String.raw`^(?:add\s+(?:\S.{0,120}\s)?to\s+(?:(?:my|your|the)\s+)?(?:cart|bag|basket)(?:\s*[-–—·•|,(]?\s*${amount}\)?)?|(?:increase|decrease|increment|decrement|reduce)\s+(?:(?:the|item|product)\s+)?(?:quantity|qty)(?:\s+(?:of|for|by)\s+\S.{0,120})?|(?:quantity|qty)\s+(?:up|down))$`,
+    "iu",
+  );
+  const playback =
+    /^(?:play|pause|mute|unmute|(?:play|pause|resume|stop|mute|unmute|replay)\s+(?:(?:the|this)\s+)?(?:video|music|audio|sound|song|track|album|playlist|episode|trailer|preview|podcast|radio|playback|station)|(?:next|previous|skip)\s+(?:track|song|episode|video)|skip\s+ad|volume(?:\s+(?:up|down))?|(?:increase|decrease|raise|lower)\s+(?:the\s+)?volume|turn\s+(?:the\s+)?volume\s+(?:up|down))(?:\s*\((?:shift\s*\+\s*)?(?:[a-z]|space)\))?$/i;
+  const search =
+    /^(?:(?:open|clear)\s+)?search(?:\s+(?:bar|box|products?|items?|stores?))?$/i;
+  const effectOf = (text) =>
+    cart.test(text)
+      ? "cart"
+      : playback.test(text)
+        ? /^(?:play|resume|replay)\b/i.test(text)
+          ? "start-playback"
+          : "playback"
+        : search.test(text)
+          ? "search"
+          : null;
+  return (name, shown) => {
+    const effect = effectOf(name);
+    return effect !== null &&
+      shown.every(
+        (text) =>
+          !/[\p{L}\p{N}]/u.test(text) ||
+          name.toLowerCase().includes(text.toLowerCase()) ||
+          effectOf(text) === effect,
+      )
+      ? effect
+      : null;
+  };
+})();
+
 /**
  * Pure, site-agnostic tiered consequence classifier matching the in-page guard
  * inside `pageCommand`. Maps a target descriptor and page context to
@@ -5134,9 +5227,15 @@ export function classifyActionConsequence(target = {}, context = {}) {
       hostRegex = null;
     }
   const hostCommit = !!hostRegex?.test(combinedLabel);
+  const submitButton =
+    (tag === "input" && ["submit", "image"].includes(type)) ||
+    (tag === "button" && !["button", "reset"].includes(type));
   const submitCommit =
     target?.submits === true ||
-    (["input", "button"].includes(tag) && ["submit", "image"].includes(type));
+    (target?.submits !== false &&
+      ["input", "button"].includes(tag) &&
+      ["submit", "image"].includes(type));
+  const routine = routineEffectOf(label, [visibleText]);
   const isInert =
     target?.inert === true ||
     (target?.inert !== false &&
@@ -5146,10 +5245,24 @@ export function classifyActionConsequence(target = {}, context = {}) {
         (tag === "a" && target?.hasHref === true)));
   const paymentPageLock =
     context?.hasPaymentCredentialField === true && !isInert;
+  const pricePageLock =
+    context?.showsPrice === true &&
+    !isInert &&
+    !paymentPageLock &&
+    (routine === null ||
+      (routine === "start-playback" && context?.hasPlayer !== true));
   if (hasCommitWord) reasons.push("commit-label");
   if (hostCommit) reasons.push("host-commit-pattern");
   if (submitCommit) reasons.push("form-submit");
   if (paymentPageLock) reasons.push("payment-credential-page");
+  if (pricePageLock) reasons.push("money-page");
+  if (
+    submitButton &&
+    target?.submits === false &&
+    routine === null &&
+    !isSafeDismiss
+  )
+    reasons.push("unknown-effect");
   if (reasons.length > 0)
     return { consequence: "commit", reasons, requiresGrant: true };
   if (tag === "summary" || target?.discloses === true || isSafeDismiss)
@@ -5177,6 +5290,7 @@ export function classifyActionConsequence(target = {}, context = {}) {
       "textbox",
       "searchbox",
     ].includes(role) ||
+    routine === "cart" ||
     STAGE_CONTROL_PATTERN.test(label)
   )
     return {

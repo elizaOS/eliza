@@ -328,7 +328,7 @@ export function classifyElementConsequence(
       type: element.type,
       role: element.role,
       label: element.label || element.inferredLabel || "",
-      submits: element.submits === true,
+      submits: element.submits,
       sensitive: element.sensitive ?? null,
       scrollOnly: element.scrollOnly === true,
       hasHref: typeof element.href === "string" && element.href.length > 0,

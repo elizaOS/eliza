@@ -460,7 +460,81 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     ).toMatchObject({ consequence: "commit", requiresGrant: true });
   });
 
-  it("refuses every non-inert click without a grant on a page that shows money, without false LOGIN_TEXT blockers, and supports same-site follow", async () => {
+  it('presses only plainly routine controls without a grant, and reads a page and a description of it alike (spec/os/browser/pageCommands.md, "A control is pressed without a grant beside a price only when it is plainly routine, and never beside a card box")', async () => {
+    const p = await ensureBrowser();
+    const player = "<video></video>";
+    const price = "<p>Whole milk $4.99</p>";
+    const card = '<label>Card number <input autocomplete="cc-number"></label>';
+    const cases: readonly (readonly [string, string, "observe" | "navigate" | "stage" | "commit"])[] = [
+      ["", "<button id=c>Play</button>", "navigate"],
+      ["", "<button id=c type=submit>Play</button>", "navigate"],
+      ["", "<button id=c>Close</button>", "observe"],
+      ["", "<button id=c>Add to cart</button>", "stage"],
+      ["", "<button id=c>Rent</button>", "commit"],
+      ["", "<button id=c>Next</button>", "commit"],
+      ["", "<button id=c type=button>Next</button>", "navigate"],
+      ["", "<button id=c>Send</button>", "commit"],
+      ["", "<button id=c>Delete playlist</button>", "commit"],
+      ["", "<form action=/sent><button id=c>Play</button></form>", "commit"],
+      ["", "<form id=f action=/sent></form><button id=c form=f>Play</button>", "commit"],
+      ["", "<form action=/sent><button id=c type=button>Play</button></form>", "navigate"],
+      ["", "<form action=/sent><button id=c>Search</button></form>", "commit"],
+      [price, "<button id=c>Add to cart</button>", "stage"],
+      [price, "<button id=c type=button>Add to cart $4.99</button>", "stage"],
+      [price, '<button id=c type=button aria-label="Add Whole Milk to cart">Add</button>', "stage"],
+      [price, '<button id=c type=button aria-label="Increase quantity of Whole Milk">+</button>', "stage"],
+      [price, "<div id=c role=button tabindex=0>Decrease quantity</div>", "stage"],
+      [price, "<button id=c type=button>Search</button>", "stage"],
+      [price, "<button id=c>Pause</button>", "navigate"],
+      [price, "<button id=c type=button>Play</button>", "commit"],
+      [price + player, "<button id=c>Play (k)</button>", "navigate"],
+      [price + player, "<button id=c type=button>Play for $5</button>", "commit"],
+      [price, "<button id=c type=button>Buy now</button>", "commit"],
+      [price, "<button id=c type=button>Remove</button>", "commit"],
+      [price, "<button id=c type=button>Continue</button>", "commit"],
+      [price, "<button id=c type=button>Rent</button>", "commit"],
+      [price, "<button id=c type=button>Add friend</button>", "commit"],
+      [price, "<button id=c type=button>Add to cart and check out</button>", "commit"],
+      [price, '<button id=c type=button aria-label="Add to cart">Rent it today</button>', "commit"],
+      [price, '<button id=c type=button aria-label="Add to cart">Order now</button>', "commit"],
+      [price, "<form action=/sent><button id=c>Add to cart</button></form>", "commit"],
+      [card, "<button id=c type=button>Add to cart</button>", "commit"],
+      [price + card + player, "<button id=c type=button>Pause</button>", "commit"],
+    ];
+    for (const [index, [around, control, expected]] of cases.entries()) {
+      await p.goto(`${portal}/blank-${index}`);
+      await p.setContent(`<main>${around}${control}</main>`);
+      await p.evaluate(`window.presses = 0; document.getElementById("c").addEventListener("click", (event) => { event.preventDefault(); window.presses++; })`);
+      const id = `snap-routine-${index}`;
+      const snap = await runPageCmd({ subaction: "snapshot" }, id);
+      const element = (snap.elements as Record<string, unknown>[]).find((e) => e.targetSelector === "#c")!;
+      expect(element.consequence, `${around}${control}`).toBe(expected);
+      expect(
+        classifyActionConsequence(
+          {
+            tag: String(element.tag),
+            type: element.type as string | null,
+            role: element.role as string | null,
+            label: String(element.label),
+            visibleText: await p.locator("#c").innerText(),
+            submits: element.submits === true,
+          },
+          { hasPaymentCredentialField: around.includes(card), showsPrice: around.includes(price), hasPlayer: around.includes(player) },
+        ).consequence,
+        `described: ${around}${control}`,
+      ).toBe(expected);
+      const pressed = await runPageCmd({
+        subaction: "click",
+        snapshotId: id,
+        nodeId: element.id,
+        taskPolicy: makePolicy(portal, "#c", "click"),
+      });
+      expect((pressed.error as Record<string, unknown> | undefined)?.kind, `${around}${control}`).toBe(expected === "commit" ? "POLICY_BLOCKED" : undefined);
+      expect(await p.evaluate("window.presses"), `${around}${control}`).toBe(expected === "commit" ? 0 : 1);
+    }
+  });
+
+  it('beside a price stages Add to Cart and refuses every other non-inert click without a grant, without false LOGIN_TEXT blockers, and supports same-site follow (spec/os/browser/pageCommands.md, "A control is pressed without a grant beside a price only when it is plainly routine, and never beside a card box")', async () => {
     const p = await ensureBrowser();
     await p.goto(`${portal}/dashboard`);
 
@@ -478,12 +552,12 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
     for (const label of [
       "Pay card",
       "Continue",
-      "Add to Cart",
       "Submit payment",
       "Pay $482.15",
       "Cancel service",
     ])
       expect(byLabel(label).consequence, label).toBe("commit");
+    expect(byLabel("Add to Cart").consequence).toBe("stage");
 
     const payCard = byLabel("Pay card");
     const payCardRes = await runPageCmd({
@@ -508,7 +582,6 @@ describe("Tiered consequence classifier and upgraded page-command.mjs primitives
 
     for (const label of [
       "Continue",
-      "Add to Cart",
       "Submit payment",
       "Pay $482.15",
       "Cancel service",

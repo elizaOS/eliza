@@ -25,6 +25,8 @@ export interface ConsequenceTargetDescriptor {
 
 export interface ConsequenceContext {
   readonly hasPaymentCredentialField?: boolean;
+  readonly showsPrice?: boolean;
+  readonly hasPlayer?: boolean;
   readonly commitPattern?: RegExp | string | null;
 }
 
