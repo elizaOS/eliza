@@ -210,24 +210,43 @@ export function createDiscordTargetSource(runtime: IAgentRuntime): {
   facts(forceRefresh?: boolean): Promise<string[]>
 } {
   let cached: DiscordTargetEnumeration | null = null
+  let inFlight: Promise<DiscordTargetEnumeration> | null = null
+  const copyEnumeration = (enumeration: DiscordTargetEnumeration): DiscordTargetEnumeration => ({
+    guilds: enumeration.guilds.map((g) => ({ ...g })),
+    channels: enumeration.channels.map((c) => ({ ...c })),
+    fetchedAt: enumeration.fetchedAt,
+  })
+  const fetchEnumeration = async (): Promise<DiscordTargetEnumeration> => {
+    const service = lookupDiscordService(runtime)
+    if (!service) {
+      return { guilds: [], channels: [], fetchedAt: Date.now() }
+    }
+    const guilds = await service.listConnectorServers()
+    const channels = await service.listConnectorRooms()
+    cached = {
+      guilds: guilds.map((g) => ({ id: g.id, name: g.name })),
+      channels: channels.map((c) => ({ id: c.id, name: c.name, ...(c.guildId ? { guildId: c.guildId } : {}) })),
+      fetchedAt: Date.now(),
+    }
+    return cached
+  }
   return {
     async enumerate(forceRefresh = false): Promise<DiscordTargetEnumeration> {
-      const now = Date.now()
-      if (!forceRefresh && cached && now - cached.fetchedAt < DISCORD_FACT_CACHE_TTL_MS) {
-        return cached
+      if (!forceRefresh && cached && Date.now() - cached.fetchedAt < DISCORD_FACT_CACHE_TTL_MS) {
+        return copyEnumeration(cached)
       }
-      const service = lookupDiscordService(runtime)
-      if (!service) {
-        return { guilds: [], channels: [], fetchedAt: now }
+      if (!forceRefresh && inFlight) {
+        return copyEnumeration(await inFlight)
       }
-      const guilds = await service.listConnectorServers()
-      const channels = await service.listConnectorRooms()
-      cached = {
-        guilds: guilds.map((g) => ({ id: g.id, name: g.name })),
-        channels: channels.map((c) => ({ id: c.id, name: c.name, ...(c.guildId ? { guildId: c.guildId } : {}) })),
-        fetchedAt: now,
+      const pending = fetchEnumeration()
+      if (!forceRefresh) {
+        inFlight = pending
+        pending.then(
+          () => { if (inFlight === pending) inFlight = null },
+          () => { if (inFlight === pending) inFlight = null },
+        )
       }
-      return cached
+      return copyEnumeration(await pending)
     },
     async facts(forceRefresh = false): Promise<string[]> {
       return formatDiscordEnumerationAsFacts(await this.enumerate(forceRefresh))
