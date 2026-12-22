@@ -8,4 +8,6 @@ it("A repository origin reads past its ssh port", () => {
   assert.deepStrictEqual(normalizeOrigin("https://github.com/owner/.git"), { key: "github.com/owner", https: "https://github.com/owner" })
   assert.deepStrictEqual(normalizeOrigin("git@github.com:/owner/name"), { key: "github.com/owner/name", https: "https://github.com/owner/name" })
   assert.deepStrictEqual(normalizeOrigin("git@github.com/owner/name.git"), { key: "github.com/owner/name", https: "https://github.com/owner/name" })
+  assert.deepStrictEqual(normalizeOrigin("https://git.example.com:8443/owner/name.git"), { key: "git.example.com:8443/owner/name", https: "https://git.example.com:8443/owner/name" })
+  assert.strictEqual(normalizeOrigin("https://github.com/own\u200ber/name"), null)
 })

@@ -88,12 +88,17 @@ const slug = (value: string) => value.replace(/[^A-Za-z0-9._-]+/g, "-").replace(
 /** github.com/owner/name, without credentials or .git, for keys and seeding. */
 export function normalizeOrigin(url: string): { key: string; https: string | null } | null {
   const spelled = url.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f\u{e0100}-\u{e01ef}\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufff0-\ufff8\u0000-\u001f\u007f-\u009f]/gu, "").trim();
+  // A respelled origin (invisible/control characters folded away) is
+  // refused, not cleaned into the clean origin's key.
+  if (spelled !== url.trim()) return null;
   let host: string | undefined;
   let repoPath: string | undefined;
   if (/^(?:ssh|https?):\/\//i.test(spelled)) {
     try {
       const parsed = new URL(spelled);
-      host = parsed.hostname;
+      // An ssh port is transport detail and drops; an http(s) port is
+      // part of the server identity and stays in the key and seeding.
+      host = parsed.protocol === "ssh:" || !parsed.port ? parsed.hostname : `${parsed.hostname}:${parsed.port}`;
       repoPath = parsed.pathname.replace(/^\/+/, "");
     } catch {
       return null;
