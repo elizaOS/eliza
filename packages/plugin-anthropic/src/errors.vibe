@@ -352,7 +352,7 @@ export function formatModelError(operationName: string, error: unknown): Anthrop
 }
 
 export function boundedRetryValue(value: number, fallback: number): number {
-  return Number.isFinite(value) ? value : fallback
+  return Number.isFinite(value) && value >= 0 ? value : fallback
 }
 
 export effect function executeWithRetry<T, E>(
@@ -362,7 +362,7 @@ export effect function executeWithRetry<T, E>(
   signal?: AbortSignal,
 ): T!(E | AnthropicFailed) {
   const config: RetryConfig = {
-    maxRetries: boundedRetryValue(requestedConfig.maxRetries, DEFAULT_RETRY_CONFIG.maxRetries),
+    maxRetries: Math.floor(boundedRetryValue(requestedConfig.maxRetries, DEFAULT_RETRY_CONFIG.maxRetries)),
     initialDelayMs: boundedRetryValue(requestedConfig.initialDelayMs, DEFAULT_RETRY_CONFIG.initialDelayMs),
     maxDelayMs: boundedRetryValue(requestedConfig.maxDelayMs, DEFAULT_RETRY_CONFIG.maxDelayMs),
     backoffFactor: boundedRetryValue(requestedConfig.backoffFactor, DEFAULT_RETRY_CONFIG.backoffFactor),

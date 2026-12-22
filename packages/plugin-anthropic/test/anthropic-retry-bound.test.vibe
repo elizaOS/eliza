@@ -5,4 +5,7 @@ it("NaN retry config values fall back to the defaults", () => {
   assert.strictEqual(boundedRetryValue(Number.NaN, 3), 3)
   assert.strictEqual(boundedRetryValue(Number.POSITIVE_INFINITY, 500), 500)
   assert.strictEqual(boundedRetryValue(7, 3), 7)
+  assert.strictEqual(boundedRetryValue(-1, 3), 3)
+  assert.strictEqual(boundedRetryValue(-500, 500), 500)
+  assert.strictEqual(boundedRetryValue(0, 3), 0)
 })
