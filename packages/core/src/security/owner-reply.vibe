@@ -1,7 +1,16 @@
-// spec/core/secretSession.md, "Every reply the owner sees is restored by the session that wrote its references"; spec/core/secretSession.md, "Egress restores pseudonyms before placeholders, and recognition never reads a placeholder"
 import { getTrajectoryContext, runWithTrajectoryContext, type TrajectoryContext } from "../trajectory-context.vibe"
 import type { PseudonymSession } from "./pii-pseudonymizer.vibe"
 import type { SecretSwapSession } from "./secret-swap.vibe"
+
+interface BoundPseudonymSession {
+  readonly session: PseudonymSession
+  readonly restoreText: (text: string) => string
+}
+
+interface BoundSecretSwapSession {
+  readonly session: SecretSwapSession
+  readonly redactRestoredSecretValues: (text: string) => string
+}
 
 function readOwnDataProperty(target: unknown, key: string): unknown {
   if (target === null || typeof target !== "object") return undefined
@@ -10,18 +19,34 @@ function readOwnDataProperty(target: unknown, key: string): unknown {
   return desc.value
 }
 
-function asPseudonymSession(value: unknown): PseudonymSession | undefined {
+function bindPseudonymSession(value: unknown): BoundPseudonymSession | undefined {
   if (value === null || typeof value !== "object") return undefined
-  const candidate = value as Partial<PseudonymSession>
-  return typeof candidate.restoreText === "function" ? (candidate as PseudonymSession) : undefined
+  const restoreText = readOwnDataProperty(value, "restoreText")
+  if (typeof restoreText !== "function") return undefined
+  return {
+    session: value as PseudonymSession,
+    restoreText: restoreText as (text: string) => string,
+  }
 }
 
-function asSecretSwapSession(value: unknown): SecretSwapSession | undefined {
+function bindSecretSwapSession(value: unknown): BoundSecretSwapSession | undefined {
   if (value === null || typeof value !== "object") return undefined
-  const candidate = value as Partial<SecretSwapSession>
-  return typeof candidate.redactRestoredSecretValues === "function"
-    ? (candidate as SecretSwapSession)
-    : undefined
+  const redactRestoredSecretValues = readOwnDataProperty(value, "redactRestoredSecretValues")
+  if (typeof redactRestoredSecretValues !== "function") return undefined
+  return {
+    session: value as SecretSwapSession,
+    redactRestoredSecretValues: redactRestoredSecretValues as (text: string) => string,
+  }
+}
+
+function applyBoundOwnerReplyText(
+  pii: BoundPseudonymSession | undefined,
+  secrets: BoundSecretSwapSession | undefined,
+  text: string,
+): string {
+  const safeText = typeof text === "string" ? text : ""
+  const named = pii ? pii.restoreText.call(pii.session, safeText) : safeText
+  return secrets ? secrets.redactRestoredSecretValues.call(secrets.session, named) : named
 }
 
 export function restoreOwnerReplyText(
@@ -29,18 +54,14 @@ export function restoreOwnerReplyText(
   secrets: SecretSwapSession | undefined,
   text: string,
 ): string {
-  const safeText = typeof text === "string" ? text : ""
-  const safePii = asPseudonymSession(pii)
-  const safeSecrets = asSecretSwapSession(secrets)
-  const named = safePii ? safePii.restoreText(safeText) : safeText
-  return safeSecrets ? safeSecrets.redactRestoredSecretValues(named) : named
+  return applyBoundOwnerReplyText(bindPseudonymSession(pii), bindSecretSwapSession(secrets), text)
 }
 
 export function ownerReplyText(text: string): string {
   const scope = getTrajectoryContext()
-  const pii = asPseudonymSession(readOwnDataProperty(scope, "piiSwapSession"))
-  const secrets = asSecretSwapSession(readOwnDataProperty(scope, "secretSwapSession"))
-  return restoreOwnerReplyText(pii, secrets, text)
+  const pii = bindPseudonymSession(readOwnDataProperty(scope, "piiSwapSession"))
+  const secrets = bindSecretSwapSession(readOwnDataProperty(scope, "secretSwapSession"))
+  return applyBoundOwnerReplyText(pii, secrets, text)
 }
 
 export function withOwnerReplyScope<T>(
@@ -50,15 +71,17 @@ export function withOwnerReplyScope<T>(
   const outerCtx = getTrajectoryContext()
   const outerRecord: Record<string, unknown> = {}
   if (outerCtx !== null && typeof outerCtx === "object") {
-    for (const [key, val] of Object.entries(outerCtx)) {
-      if (key !== "secretSwapSession" && key !== "piiSwapSession") {
-        outerRecord[key] = val
+    for (const key of Object.keys(outerCtx)) {
+      if (key === "secretSwapSession" || key === "piiSwapSession") continue
+      const desc = Object.getOwnPropertyDescriptor(outerCtx, key)
+      if (desc && desc.enumerable && "value" in desc) {
+        outerRecord[key] = desc.value
       }
     }
   }
   const outerRoomId = readOwnDataProperty(outerCtx, "roomId")
-  const outerSecrets = asSecretSwapSession(readOwnDataProperty(outerCtx, "secretSwapSession"))
-  const outerPii = asPseudonymSession(readOwnDataProperty(outerCtx, "piiSwapSession"))
+  const outerSecrets = bindSecretSwapSession(readOwnDataProperty(outerCtx, "secretSwapSession"))
+  const outerPii = bindPseudonymSession(readOwnDataProperty(outerCtx, "piiSwapSession"))
 
   const validConversation = typeof conversation === "string" && conversation.length > 0 ? conversation : undefined
   const held = conversation === undefined
@@ -71,9 +94,9 @@ export function withOwnerReplyScope<T>(
   const scope: TrajectoryContext = Object.freeze({
     ...(outerRecord as TrajectoryContext),
     ...(conversation === undefined ? {} : { roomId: conversation }),
-    ...(boundSecrets !== undefined ? { secretSwapSession: boundSecrets } : {}),
-    ...(boundPii !== undefined ? { piiSwapSession: boundPii } : {}),
+    ...(boundSecrets !== undefined ? { secretSwapSession: boundSecrets.session } : {}),
+    ...(boundPii !== undefined ? { piiSwapSession: boundPii.session } : {}),
   })
   return Promise.resolve(runWithTrajectoryContext(scope, () =>
-    compose((text) => restoreOwnerReplyText(boundPii, boundSecrets, text))))
+    compose((text) => applyBoundOwnerReplyText(boundPii, boundSecrets, text))))
 }

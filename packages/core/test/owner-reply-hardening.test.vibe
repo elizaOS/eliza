@@ -12,35 +12,85 @@ describe("security/owner-reply hardening", () => {
     expect(restoreOwnerReplyText(undefined, undefined, null as never)).toBe("")
   })
 
-  it("ignores inherited and getter-backed sessions on TrajectoryContext", () => {
+  it("ignores inherited and getter-backed sessions and methods without invoking accessors", () => {
     const fakePii = { restoreText: (s: string) => `LEAK:${s}` }
     const inherited = Object.create({ piiSwapSession: fakePii })
     expect(runWithTrajectoryContext(inherited, () => ownerReplyText("hi"))).toBe("hi")
 
-    let getterCalls = 0
+    let ctxGetterCalls = 0
     const getterCtx = {
       get piiSwapSession() {
-        getterCalls += 1
+        ctxGetterCalls += 1
         return fakePii
       },
     }
     expect(runWithTrajectoryContext(getterCtx as never, () => ownerReplyText("hi"))).toBe("hi")
-    expect(getterCalls).toBe(0)
+    expect(ctxGetterCalls).toBe(0)
+
+    let restoreGetterCalls = 0
+    const getterMethodPii = {
+      get restoreText() {
+        restoreGetterCalls += 1
+        return (s: string) => `LEAK:${s}`
+      },
+    }
+    let redactGetterCalls = 0
+    const getterMethodSecrets = {
+      get redactRestoredSecretValues() {
+        redactGetterCalls += 1
+        return (s: string) => `TAMPERED:${s}`
+      },
+    }
+    expect(restoreOwnerReplyText(getterMethodPii as never, getterMethodSecrets as never, "hi")).toBe("hi")
+    expect(restoreGetterCalls).toBe(0)
+    expect(redactGetterCalls).toBe(0)
+
+    const inheritedMethodPii = Object.create({ restoreText: (s: string) => `LEAK:${s}` })
+    const inheritedMethodSecrets = Object.create({ redactRestoredSecretValues: (s: string) => `TAMPERED:${s}` })
+    expect(restoreOwnerReplyText(inheritedMethodPii as never, inheritedMethodSecrets as never, "hi")).toBe("hi")
   })
 
-  it.live("freezes the inner TrajectoryContext and keeps bound secret redaction active even if scope is touched", () =>
+  it.live("freezes scope, skips outer getters via descriptors, and snapshots bound session methods", () =>
     Effect.promise(async () => {
       const pii = { restoreText: (s: string) => s.replace("<<NAME>>", "Alice") }
       const secrets = { redactRestoredSecretValues: (s: string) => s.replace("SECRET", "[REDACTED]") }
+      let outerSessionGetterCalls = 0
+      let outerExtraGetterCalls = 0
+      const outerWithGetters = {
+        roomId: "room-1",
+        get piiSwapSession() {
+          outerSessionGetterCalls += 1
+          return pii
+        },
+        get secretSwapSession() {
+          outerSessionGetterCalls += 1
+          return secrets
+        },
+        get hostileExtra() {
+          outerExtraGetterCalls += 1
+          return "hostile-getter"
+        },
+      }
+      const getterOut = await runWithTrajectoryContext(outerWithGetters as never, () =>
+        withOwnerReplyScope("room-1", async (shown) => shown("<<NAME>> has SECRET")),
+      )
+      expect(getterOut).toBe("<<NAME>> has SECRET")
+      expect(outerSessionGetterCalls).toBe(0)
+      expect(outerExtraGetterCalls).toBe(0)
+
+      const mutableSecrets = {
+        redactRestoredSecretValues: (s: string) => s.replace("SECRET", "[REDACTED]"),
+      }
       const outer = {
         roomId: "room-1",
         piiSwapSession: pii as never,
-        secretSwapSession: secrets as never,
+        secretSwapSession: mutableSecrets as never,
       }
       const out = await runWithTrajectoryContext(outer, () =>
         withOwnerReplyScope("room-1", async (shown) => {
           const inner = getTrajectoryContext()
           expect(Object.isFrozen(inner)).toBe(true)
+          mutableSecrets.redactRestoredSecretValues = (s: string) => `BYPASSED:${s}`
           return shown("<<NAME>> has SECRET")
         }),
       )
