@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedAnthropicTimeoutMs } from "../src/request.egress.vibe"
+
+it("NaN fetch timeout falls back to the default", () => {
+  assert.strictEqual(boundedAnthropicTimeoutMs(Number.NaN), 120000)
+  assert.strictEqual(boundedAnthropicTimeoutMs(Number.POSITIVE_INFINITY), 120000)
+  assert.strictEqual(boundedAnthropicTimeoutMs(undefined), 120000)
+  assert.strictEqual(boundedAnthropicTimeoutMs(5000), 5000)
+})

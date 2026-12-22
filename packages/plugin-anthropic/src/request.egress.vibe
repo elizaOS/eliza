@@ -5,6 +5,10 @@ module node {
   import { declassifyToAnthropicApiKeyHeader } from "../gen/anthropic.effect.vibe"
   import type { AnthropicApiKey } from "./config.vibe"
 
+  export function boundedAnthropicTimeoutMs(timeoutMs: number | undefined): number {
+    return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : 120_000
+  }
+
   /** @throws {unknown} */
   export function anthropicFetch(
     url: string,
@@ -13,14 +17,14 @@ module node {
     body: string | undefined,
     method: "GET" | "POST",
     signal: AbortSignal | undefined,
-    timeoutMs: number,
+    timeoutMs?: number,
   ): Promise<Response> {
     return fetchWithConfidentialInference(
       url,
       {
         method,
         redirect: "error",
-        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(boundedAnthropicTimeoutMs(timeoutMs))]) : AbortSignal.timeout(boundedAnthropicTimeoutMs(timeoutMs)),
         headers: { ...headers, ...(apiKey === undefined ? {} : { "x-api-key": declassifyToAnthropicApiKeyHeader(Redacted.value(apiKey)) }) },
         ...(body !== undefined ? { body } : {}),
       },
@@ -29,4 +33,4 @@ module node {
   }
 }
 
-export { anthropicFetch } from node
+export { anthropicFetch, boundedAnthropicTimeoutMs } from node
