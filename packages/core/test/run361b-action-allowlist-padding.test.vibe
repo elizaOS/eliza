@@ -5,5 +5,7 @@ import { readActionAllowlistOrThrow } from "../src/runtime/action-gate.vibe"
 it("The allowlist allows the actions its padding names", () => {
   const names = readActionAllowlistOrThrow({ ELIZA_ACTION_ALLOWLIST: '[" REPLY "]' } as never)
   assert.isTrue(names?.has("REPLY"))
+  const zeroWidth = readActionAllowlistOrThrow({ ELIZA_ACTION_ALLOWLIST: '["\\u200bREPLY\\u200b"]' } as never)
+  assert.isTrue(zeroWidth?.has("REPLY"))
   assert.throws(() => readActionAllowlistOrThrow({ ELIZA_ACTION_ALLOWLIST: '["\\u200b"]' } as never))
 })
