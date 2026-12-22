@@ -34,14 +34,14 @@ export function kernelLayer(runtime: AgentRuntime, options: AgentRuntimeOptions,
   )
 }
 
-const PUBLIC_FAILURES = [
+const PUBLIC_FAILURES = Object.freeze([
   ElizaError,
   SearchCategoryRegistryError,
   EmbeddingDimensionProbeError,
   TurnAbortedError,
   SchemaValidationFailedError,
   SecretSwapUnresolvedPlaceholderError,
-]
+])
 
 export function toPublicError<A, E extends Error, R>(work: A!E!R, Target: new (message: string, options?: ErrorOptions) => Error = Error): A!Error!R {
   return toError(Target, work, ...PUBLIC_FAILURES)
@@ -75,13 +75,28 @@ export effect function helpers(): RuntimeHelpers!!RuntimeKernel {
 module edge {
   type Method = (...args: unknown[]) => unknown
 
+  const FORBIDDEN_FORWARD_NAMES = new Set(["__proto__", "constructor", "prototype"])
+
+  function resolveForwardedMethod(owner: unknown, name: string): Method {
+    if (owner === null || (typeof owner !== "object" && typeof owner !== "function")) {
+      throw new TypeError(`Cannot forward "${name}": target is not available`)
+    }
+    const fn = (owner as Record<string, unknown>)[name]
+    if (typeof fn !== "function") {
+      throw new TypeError(`Cannot forward "${name}": target method is not a function`)
+    }
+    return fn as Method
+  }
+
   /** @throws {never} */
   export function forward<T extends object>(prototype: object, names: readonly string[], target: (self: T) => object): void {
     for (const name of names) {
+      if (FORBIDDEN_FORWARD_NAMES.has(name)) continue
       Object.defineProperty(prototype, name, {
         value(this: T, ...args: unknown[]) {
-          const owner = target(this) as Record<string, Method>
-          return owner[name].apply(owner, args)
+          const owner = target(this)
+          const fn = resolveForwardedMethod(owner, name)
+          return fn.apply(owner, args)
         },
         writable: true,
         configurable: true,
@@ -92,10 +107,12 @@ module edge {
   /** @throws {never} */
   export function forwardAsync<T extends object>(prototype: object, names: readonly string[], target: (self: T) => object, prepare: (self: T, args: unknown[]) => unknown[] = (_self, args) => args): void {
     for (const name of names) {
+      if (FORBIDDEN_FORWARD_NAMES.has(name)) continue
       Object.defineProperty(prototype, name, {
         async value(this: T, ...args: unknown[]) {
-          const owner = target(this) as Record<string, Method>
-          return owner[name].apply(owner, prepare(this, args))
+          const owner = target(this)
+          const fn = resolveForwardedMethod(owner, name)
+          return fn.apply(owner, prepare(this, args))
         },
         writable: true,
         configurable: true,
