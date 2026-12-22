@@ -132,6 +132,19 @@ function revisionOf(body: Params): number | null | undefined {
   return revision !== undefined && Number.isSafeInteger(revision) && revision >= 1 ? revision : null
 }
 
+// The largest instant a Date can name. A stored snooze/notification time
+// outside this range (or fractional/negative) can never be rendered back:
+// isoOf falls back to the epoch, so a task made for it fires at once while
+// the reminder stays snoozed effectively forever.
+const maxTimestampMs = 8_640_000_000_000_000
+
+function timestampOf(body: Params, key: string): number | null | undefined | "invalid" {
+  if (body[key] === undefined) return undefined
+  if (body[key] === null) return null
+  const value = count(body, key)
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0 && value <= maxTimestampMs ? value : "invalid"
+}
+
 effect function itemNamed(book: Book, id: string): (ReminderItem | undefined)!RemindersUnavailable {
   return (try book.store.read()).items.find((item) => item.id === id)
 }
@@ -170,12 +183,15 @@ effect function patchRoute(book: Book, id: string, body: Params): Answer!Reminde
   } else if (before !== undefined && !hasRequiredDueDate({ dueDate, dueMinute, recurrence }, before.dueDate)) {
     return invalid("invalid_reminder_due_date")
   }
+  const snoozedUntilMs = reschedule ? null : timestampOf(body, "snoozedUntilMs")
+  const notifiedAtMs = reschedule ? null : timestampOf(body, "notifiedAtMs")
+  if (snoozedUntilMs === "invalid" || notifiedAtMs === "invalid") return invalid("invalid_reminder_timestamp")
   const updated = try patchItem(book, id, {
     listId: text(body, "listId"), title: text(body, "title"), notes: rawText(body, "notes"), dueDate, dueMinute, alertMinutes, recurrence,
     priority: priorityOf(body.priority), flagged: flag(body, "flagged"), subtasks: subtasksOf(body.subtasks),
     completed: reschedule ? false : flag(body, "completed"), completedAtMs: reschedule ? null : undefined,
-    snoozedUntilMs: reschedule || body.snoozedUntilMs === null ? null : count(body, "snoozedUntilMs"),
-    notifiedAtMs: reschedule || body.notifiedAtMs === null ? null : count(body, "notifiedAtMs"),
+    snoozedUntilMs,
+    notifiedAtMs,
   })
   if (updated === undefined) return missing("reminder_not_found")
   return try taskAnswer(book, try followTask(book, before, updated))
@@ -212,7 +228,9 @@ effect function snoozeRoute(book: Book, runtime: IAgentRuntime | undefined, id: 
   if (reviewed === undefined) return missing("reminder_not_found")
   if (expected !== undefined && (reviewed.revision !== expected || reviewed.completed || reviewed.dueDate === null || reviewed.alertMinutes === null)) return conflict("reminder_revision_changed")
   const now = try book.store.now()
-  const until = count(body, "untilMs") ?? count(body, "snoozedUntilMs") ?? now + Math.max(1, Math.min(10_080, Math.trunc(count(body, "minutes") ?? 10))) * 60_000
+  const askedUntil = body.untilMs !== undefined ? timestampOf(body, "untilMs") : timestampOf(body, "snoozedUntilMs")
+  if (askedUntil === "invalid") return invalid("invalid_reminder_snooze")
+  const until = typeof askedUntil === "number" ? askedUntil : now + Math.max(1, Math.min(10_080, Math.trunc(count(body, "minutes") ?? 10))) * 60_000
   if (until <= now) return invalid("invalid_reminder_snooze")
   const followed = try snoozeFollowing(book, reviewed, until)
   if (!followed.followed || followed.item === undefined) return conflict("scheduled_task_kept")
