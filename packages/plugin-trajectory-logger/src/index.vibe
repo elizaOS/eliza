@@ -305,7 +305,8 @@ export class TrajectoryLoggerService extends Service {
   }
 
   logLlmCall(params: TrajectoryRuntimeLlmCallParams): void {
-    const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
+    const trajectoryId = this.stepToTrajectory.get(params.stepId)
+    if (trajectoryId === undefined) return
     const target = this.recordActiveTrace(
       trajectoryId,
       { tag: "ModelCall", label: normalizedLlmLabel(params) },
@@ -344,7 +345,8 @@ export class TrajectoryLoggerService extends Service {
   }
 
   logProviderAccess(params: TrajectoryProviderAccessParams): void {
-    const trajectoryId = this.stepToTrajectory.get(params.stepId) ?? params.runId
+    const trajectoryId = this.stepToTrajectory.get(params.stepId)
+    if (trajectoryId === undefined) return
     const target = this.recordActiveTrace(
       trajectoryId,
       { tag: "ProviderRead" },
