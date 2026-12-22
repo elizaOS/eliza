@@ -163,7 +163,7 @@ const stepRefused = () => new SignalAccountRefused({ status: 409, code: "SIGNAL_
 const unsupportedFeature = (what: string) => new SignalAccountRefused({ status: 501, code: "BRIDGE_UNSUPPORTED", message: `${what} is not available for this account.` })
 
 function statusForCode(code: string, provided?: number): number {
-  if (provided !== undefined && provided >= 400 && provided <= 599) return provided
+  if (provided !== undefined && Number.isInteger(provided) && provided >= 400 && provided <= 599) return provided
   if (code === "INVALID_ARGUMENT" || code === "INVALID_ATTACHMENT" || code === "INVALID_PHONE" || code === "INVALID_LINK_URI") return 400
   if (code === "ADMIN_REQUIRED" || code === "EDIT_FORBIDDEN" || code === "DELETE_FORBIDDEN" || code === "CANNOT_UNLINK_PRIMARY" || code === "PIN_MISMATCH" || code === "BACKUP_CORRUPT") return 403
   if (code === "CHAT_NOT_FOUND" || code === "GROUP_NOT_FOUND" || code === "MESSAGE_NOT_FOUND" || code === "ATTACHMENT_NOT_FOUND") return 404
