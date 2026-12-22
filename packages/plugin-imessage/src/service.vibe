@@ -349,11 +349,11 @@ function normalizedSearchText(value: string | undefined): string {
     .replace(/(\p{Script=Latin})\p{M}+/gu, "$1")
     .normalize("NFC")
     .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}@+._-]+/gu, " ")
+    .replace(/[^\p{L}\p{M}\p{N}@+]+/gu, " ")
     .trim()
 }
 
-function matchesQuery(query: string, ...values: Array<string | undefined>): boolean {
+export function matchesQuery(query: string, ...values: Array<string | undefined>): boolean {
   if (!query.trim()) return true
   const normalizedQuery = normalizedSearchText(query)
   if (!normalizedQuery) return false
@@ -381,14 +381,16 @@ function compareNewestFirst(left: Memory, right: Memory): number {
   return rightCreated - leftCreated || (left.id ?? "").localeCompare(right.id ?? "")
 }
 
-function filterMemoriesByQuery(memories: readonly Memory[], query: string, limit?: number): Memory[] {
-  const normalized = query.trim().toLowerCase()
+export function filterMemoriesByQuery(memories: readonly Memory[], query: string, limit?: number): Memory[] {
+  const normalized = normalizedSearchText(query)
   const matches = normalized
     ? memories.filter((memory) => {
         const text = typeof memory.content.text === "string" ? memory.content.text : ""
-        return text.toLowerCase().includes(normalized)
+        return normalizedSearchText(text).includes(normalized)
       })
-    : [...memories]
+    : query.trim()
+      ? []
+      : [...memories]
   return limit === undefined ? matches : matches.slice(0, limit)
 }
 
