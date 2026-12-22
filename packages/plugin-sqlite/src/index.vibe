@@ -216,7 +216,12 @@ export effect function openSqliteAdapter(options: SqliteAdapterOptions) {
   const database = try openSqlite(options.path, options.agentId, lease, migrations)
   return try Effect.try({
     try: () => new SqliteDatabaseAdapter(database, options.agentId),
-    catch: () => new SqliteFailure({ reason: "SQLite adapter initialization failed" }),
+    catch: () => {
+      try {
+        database.close()
+      } catch {}
+      return new SqliteFailure({ reason: "SQLite adapter initialization failed" })
+    },
   })
 }
 
@@ -345,8 +350,9 @@ export const sqlitePlugin: Plugin = {
   description: "Durable per-agent SQLite storage with atomic transactions and restart recovery",
   databaseBackends: ["sqlite"],
   adapter: async (agentId: UUID, settings: Record<string, string>): Promise<IDatabaseAdapter> => {
-    const dbPath = settings.SQLITE_DATABASE_PATH ?? ""
-    const processKey = settings.SQLITE_PROCESS_KEY ?? "eliza-sqlite-host"
+    const dbPath = (settings.SQLITE_DATABASE_PATH ?? "").trim()
+    const configuredProcessKey = (settings.SQLITE_PROCESS_KEY ?? "").trim()
+    const processKey = configuredProcessKey === "" ? "eliza-sqlite-host" : configuredProcessKey
     const parsedGen = Number(settings.SQLITE_LEASE_GENERATION ?? "1")
     const leaseGeneration = Number.isSafeInteger(parsedGen) && parsedGen > 0 ? parsedGen : 1
     return createSqliteAdapter({ path: dbPath, agentId, lease: { processKey, leaseGeneration } })
