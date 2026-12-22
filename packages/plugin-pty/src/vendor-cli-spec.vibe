@@ -26,7 +26,7 @@ module node {
 
   /** @throws {Error} */
   export function buildClaudeCliSpec(opts: ClaudeCliSpecOptions): PtySpawnSpec {
-    const cwd = opts.cwd?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
+    const cwd = opts.cwd?.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}]/gu, "").trim()
     if (!cwd) {
       throw new Error("claude interactive session requires a cwd.")
     }
@@ -46,7 +46,7 @@ module node {
 
   /** @throws {Error} */
   export function buildCodexCliSpec(opts: CodexCliSpecOptions): PtySpawnSpec {
-    const visibleCwd = opts.cwd?.replace(/[\u200b\ufeff\u2060]/gu, "").trim()
+    const visibleCwd = opts.cwd?.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff9-\ufffb\u{E0001}\u{E0020}-\u{E007F}\u{E0100}-\u{E01EF}\u{1BCA0}-\u{1BCA3}\u{1D173}-\u{1D17A}]/gu, "").trim()
     if (!visibleCwd) {
       throw new Error("codex interactive session requires a cwd.")
     }
