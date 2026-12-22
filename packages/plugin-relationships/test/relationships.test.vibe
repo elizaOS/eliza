@@ -84,8 +84,19 @@ it.effect(`Drive RELATIONSHIPS action and RELATIONSHIPS_CONTEXT provider via Rel
     assert.isTrue(addB?.success)
     assert.isTrue(addRel?.success)
 
+    const listed = await relationshipsAction.handler(runtime, msg, undefined, {
+      parameters: { action: "list_relationships" },
+    })
     const context = await relationshipsContextProvider.get(runtime, msg, { values: {}, data: {}, text: "" })
     assert.include(context.text ?? "", "e1 -[mentors]-> e2")
+    assert.deepStrictEqual(context.data?.relationships, [
+      { edgeSpace: "workspace-1", fromId: "e1", toId: "e2", relation: "mentors" },
+    ])
+    assert.strictEqual(context.data?.count, 1)
+    assert.deepStrictEqual(listed?.data?.relationships, [
+      { edgeSpace: "workspace-1", fromId: "e1", toId: "e2", relation: "mentors" },
+    ])
+    assert.strictEqual(listed?.data?.count, 1)
     assert.strictEqual(relationshipsPlugin.name, "@elizaos/plugin-relationships")
   })
 })
