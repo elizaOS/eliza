@@ -19,7 +19,7 @@ module node {
   const MAX_REDIRECTS = 5
 
   export function boundedChannelTimeoutMs(timeoutMs: number | undefined): number {
-    return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : 15_000
+    return timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs < 0 ? 15_000 : timeoutMs
   }
 
   export interface FetchResult {

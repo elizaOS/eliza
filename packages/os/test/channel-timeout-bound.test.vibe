@@ -6,4 +6,6 @@ it("NaN channel fetch timeout falls back to the default", () => {
   assert.strictEqual(boundedChannelTimeoutMs(Number.POSITIVE_INFINITY), 15_000)
   assert.strictEqual(boundedChannelTimeoutMs(undefined), 15_000)
   assert.strictEqual(boundedChannelTimeoutMs(250), 250)
+  assert.strictEqual(boundedChannelTimeoutMs(-5), 15_000)
+  assert.strictEqual(boundedChannelTimeoutMs(0), 0)
 })
