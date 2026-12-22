@@ -23,9 +23,9 @@ export function getSetting(
   key: string,
   defaultValue?: string,
 ): string | undefined {
-  return defaultValue === undefined
-    ? resolveSetting(runtime, key)
-    : resolveSetting(runtime, key, { defaultValue })
+  const value = resolveSetting(runtime, key)
+  if (value !== undefined && value.trim() !== "") return value
+  return defaultValue ?? value
 }
 
 export effect function readPositiveIntegerSetting(
