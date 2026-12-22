@@ -29,6 +29,8 @@ function monthOf(named: string | undefined): NetworkDayMonth {
 }
 
 function readExpression(words: string): Reading | undefined {
+  const nextMonthDay = /^next\s+month(?:'s)?,?\s+(?:on\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)?\b/u.exec(words)
+  if (nextMonthDay !== null) return { kind: "dayOfMonth", dayOfMonth: Number(nextMonthDay[1]), month: { tag: "InNextMonth" } }
   const found = expression.exec(words)
   if (found === null) return undefined
   const [, iso, weekBefore, next, named, weekAfter, the, dayOfMonth, ordinal, namedMonth] = found
