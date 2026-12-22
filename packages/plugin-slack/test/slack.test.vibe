@@ -1669,6 +1669,31 @@ describe('Slack security hardening for webhooks and inbound file downloads (spec
     assert.deepStrictEqual(verifySlackWebhookRequest(input), { verified: false, reason: "replayed", replayKey: "EvDefaultGuard" })
   })
 
+  it('bounds the default replay guards so rotating signing secrets cannot grow them without limit (spec/slack/security.md, "Webhook signature verification enforces timestamp freshness and bounded replay protection")', () => {
+    const nowSec = 1_700_000_200
+    const tsHeader = String(nowSec - 10)
+    const signed = (secret: string, eventId: string) => {
+      const body = JSON.stringify({ type: "event_callback", event_id: eventId })
+      return {
+        signingSecret: secret,
+        rawBody: body,
+        timestampHeader: tsHeader,
+        signatureHeader: computeSlackV0Signature(secret, tsHeader, body),
+        eventId,
+        nowSec,
+      }
+    }
+    const first = signed("bounded-replay-guard-secret", "EvBoundedFirst")
+    assert.deepStrictEqual(verifySlackWebhookRequest(first), { verified: true, replayKey: "EvBoundedFirst" })
+    assert.deepStrictEqual(verifySlackWebhookRequest(first), { verified: false, reason: "replayed", replayKey: "EvBoundedFirst" })
+    for (let index = 0; index < 64; index += 1) {
+      verifySlackWebhookRequest(signed(`bounded-replay-guard-secret-${index}`, `EvBounded${index}`))
+    }
+    // The cache holds at most 64 guards, so the first secret's guard was
+    // evicted by the rotation and its delivery is no longer remembered.
+    assert.deepStrictEqual(verifySlackWebhookRequest(first), { verified: true, replayKey: "EvBoundedFirst" })
+  })
+
   it.effect('enforces the Slack file-host HTTPS allowlist and rejects HTML login pages, redirects, and oversized downloads (spec/slack/security.md, "Inbound Slack file downloads require HTTPS on an allowlisted Slack file host and reject HTML login pages")', effect () => {
     assert.deepStrictEqual(
       [

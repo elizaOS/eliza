@@ -106,14 +106,24 @@ export class SlackWebhookReplayGuard {
   }
 }
 
+const MAX_DEFAULT_REPLAY_GUARDS = 64
 const defaultReplayGuards = new Map<string, SlackWebhookReplayGuard>()
 
 function defaultReplayGuard(signingSecret: string): SlackWebhookReplayGuard {
   const key = computeSlackV0Signature(signingSecret, "replay-guard", "")
   const existing = defaultReplayGuards.get(key)
-  if (existing !== undefined) return existing
+  if (existing !== undefined) {
+    // Refresh recency so the bound evicts the least recently used guard.
+    defaultReplayGuards.delete(key)
+    defaultReplayGuards.set(key, existing)
+    return existing
+  }
   const created = new SlackWebhookReplayGuard()
   defaultReplayGuards.set(key, created)
+  if (defaultReplayGuards.size > MAX_DEFAULT_REPLAY_GUARDS) {
+    const oldest = defaultReplayGuards.keys().next().value
+    if (oldest !== undefined) defaultReplayGuards.delete(oldest)
+  }
   return created
 }
 
