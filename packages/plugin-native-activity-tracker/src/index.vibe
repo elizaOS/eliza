@@ -151,11 +151,16 @@ export effect function* observeActivity(
         state = gate.send({ type: "stopCollector" }) catch () => state
       }
     })
+    let lastPublishedAtMs: number | undefined
     for try (const line of Stream.splitLines(Stream.decodeText(child.stdout))) {
       const decoded = Schema.decodeUnknownOption(CollectorEvent)(line)
       if (Option.isNone(decoded)) continue
       const value = decoded.value
-      if (mayPublishCollectorLine(state, generation, collectorLine(value))) yield value
+      if (!mayPublishCollectorLine(state, generation, collectorLine(value))) continue
+      const observedAtMs = Math.floor(value.ts)
+      if (lastPublishedAtMs !== undefined && observedAtMs < lastPublishedAtMs) continue
+      lastPublishedAtMs = observedAtMs
+      yield value
     }
     const exitCode: number = try child.exitCode
     state = gate.send({ type: "observeCollectorExit", generation }) catch () => state
