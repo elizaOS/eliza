@@ -114,15 +114,19 @@ function isUnreadableAttachmentDescription(value: string): boolean {
 }
 
 export function canonicalAttachmentText(attachment: Media): string {
-  return [attachment.text, attachment.description]
-    .filter(
-      (value): value is string =>
-        typeof value === "string"
-        && value.trim().length > 0
-        && !isUnreadableAttachmentDescription(value),
-    )
-    .join("\n\n")
-    .trim()
+  const parts: string[] = []
+  for (const value of [attachment.text, attachment.description]) {
+    if (
+      typeof value !== "string"
+      || value.trim().length === 0
+      || isUnreadableAttachmentDescription(value)
+      || parts.some((part) => part.trim() === value.trim())
+    ) {
+      continue
+    }
+    parts.push(value)
+  }
+  return parts.join("\n\n").trim()
 }
 
 effect function safeUtf8End(source: Uint8Array, start: number): number!ElizaError {
