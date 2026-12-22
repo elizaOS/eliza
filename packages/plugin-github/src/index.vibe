@@ -133,10 +133,16 @@ function given(value: MaybeText): string { return value.tag === "SomeText" ? val
 function names(value: MaybeNames): string[] { return value.tag === "SomeNames" ? [...value.given] : [] }
 function accountOf(value: MaybeAccountKind, otherwise: GitHubAccountKind): "user" | "agent" { return (value.tag === "SomeAccountKind" ? value.given : otherwise) === "UserAccount" ? "user" : "agent" }
 
+function assigneeNames(values: readonly string[]): string[] { return values.map((value) => value.trim()) }
+
+function validAssigneeLogin(login: string): boolean {
+  return login.length <= 39 && /^[A-Za-z\d](?:-?[A-Za-z\d])*$/.test(login)
+}
+
 function mutationOf(input: Mutating): GitHubMutation {
   switch (input.tag) {
-    case "IssueCreate": return { tag: "CreateIssue", title: input.title.trim(), body: given(input.body), labels: names(input.labels), assignees: names(input.assignees) }
-    case "IssueAssign": return { tag: "AssignIssue", issue: input.number, assignees: [...input.assignees] }
+    case "IssueCreate": return { tag: "CreateIssue", title: input.title.trim(), body: given(input.body), labels: names(input.labels), assignees: assigneeNames(names(input.assignees)) }
+    case "IssueAssign": return { tag: "AssignIssue", issue: input.number, assignees: assigneeNames(input.assignees) }
     case "IssueClose": return { tag: "CloseIssue", issue: input.number }
     case "IssueReopen": return { tag: "ReopenIssue", issue: input.number }
     case "IssueComment": return { tag: "CommentIssue", issue: input.number, body: input.body.trim() }
@@ -250,6 +256,8 @@ export effect function githubChange(runtime: IAgentRuntime, message: Memory, inp
   if (repo === undefined || message.id === undefined) return { outcome: failed("The GitHub operation needs an exact repository and a bound request.") }
   const requested: GitHubRequest = { requestId: message.id, accountId: account, credentialEpoch: previewEpoch, repoOwner: repo.owner, repoName: repo.name, mutation: op }
   if (!validGitHubRequest(requested)) return { outcome: failed("The GitHub operation is missing required fields.") }
+  const requestedAssignees = op.tag === "CreateIssue" || op.tag === "AssignIssue" ? op.assignees : []
+  if (requestedAssignees.some((login) => !validAssigneeLogin(login))) return { outcome: failed("Name each GitHub assignee by a login GitHub can hold.") }
   const credential = gitHubCredentialFingerprint(token)
   const signature = stableStringify({ account, credential, repo, op })
   const prompt = `${account} account · ${repo.owner}/${repo.name}\n${JSON.stringify(op)}\nReply yes to confirm or no to cancel.`
