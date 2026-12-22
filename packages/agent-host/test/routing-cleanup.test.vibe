@@ -804,3 +804,84 @@ it.effect(`executeToolSearch enforces maxSearchPayloadChars when a single action
     })
   })
 })
+
+it.effect(`detects and scrubs JSON-stringified and nested JSON toolResults content without corrupting JSON`, effect () => {
+  const quotedSecret = `He said "keep secret-42" in C:\\vault\\key`
+  const plainSecret = "plain-secret-token-99"
+  const longSecret = `Confidential statement ${"alpha beta gamma ".repeat(4)}end-marker`
+  const truncatedCopy = `${longSecret.slice(0, 39)}\u2026`
+  const notice = `[redacted "private" \\ notice]`
+  const unchangedPretty = `{\n  "ok": true,\n  "status": "clean"\n}`
+
+  const singleJson = JSON.stringify({
+    ok: true,
+    note: `Prefix ${quotedSecret} suffix`,
+    plain: `Value ${plainSecret} here`,
+    nested: { items: [quotedSecret] },
+  })
+  const doubleJson = JSON.stringify({
+    success: true,
+    text: JSON.stringify({ query: `lookup ${quotedSecret}`, count: 1 }),
+    data: { safe: true },
+  })
+  const truncatedJson = JSON.stringify({
+    snippet: truncatedCopy,
+  })
+
+  const record = {
+    steps: [],
+    more: 0,
+    transcript: [{
+      content: null,
+      toolCalls: [
+        { id: "c1", name: "get_live_context", arguments: { scopes: ["notes"] } },
+        { id: "c2", name: "tool_search", arguments: { query: "notes" } },
+        { id: "c3", name: "get_live_context", arguments: { scopes: ["preview"] } },
+        { id: "c4", name: "get_live_context", arguments: { scopes: ["status"] } },
+      ],
+      toolResults: [
+        { toolCallId: "c1", name: "get_live_context", content: singleJson },
+        { toolCallId: "c2", name: "tool_search", content: doubleJson },
+        { toolCallId: "c3", name: "get_live_context", content: truncatedJson },
+        { toolCallId: "c4", name: "get_live_context", content: unchangedPretty },
+      ],
+    }],
+  }
+
+  const scrubbedQuoted = scrubToolRecord(record, quotedSecret, notice)
+  const scrubbedPlain = scrubToolRecord(record, plainSecret, notice)
+  const scrubbedLong = scrubToolRecord(record, longSecret, notice)
+
+  const res0 = scrubbedQuoted?.transcript?.[0]?.toolResults[0]?.content ?? ""
+  const res0Plain = scrubbedPlain?.transcript?.[0]?.toolResults[0]?.content ?? ""
+  const res1 = scrubbedQuoted?.transcript?.[0]?.toolResults[1]?.content ?? ""
+  const res3 = scrubbedQuoted?.transcript?.[0]?.toolResults[3]?.content ?? ""
+  const res2Long = scrubbedLong?.transcript?.[0]?.toolResults[2]?.content ?? ""
+
+  const parsed0 = try Effect.try(() => JSON.parse(res0) as { readonly ok: boolean; readonly note: string; readonly nested: { readonly items: readonly string[] } })
+  const parsed0Plain = try Effect.try(() => JSON.parse(res0Plain) as { readonly plain: string })
+  const parsed1 = try Effect.try(() => JSON.parse(res1) as { readonly success: boolean; readonly text: string; readonly data: { readonly safe: boolean } })
+  const parsed1Inner = try Effect.try(() => JSON.parse(parsed1.text) as { readonly query: string; readonly count: number })
+  const parsed2Long = try Effect.try(() => JSON.parse(res2Long) as { readonly snippet: string })
+
+  try Effect.try(() => {
+    assert.isTrue(toolRecordHolds(record, quotedSecret))
+    assert.isTrue(toolRecordHolds(record, plainSecret))
+    assert.isTrue(toolRecordHolds(record, longSecret))
+    assert.isDefined(scrubbedQuoted)
+    assert.isDefined(scrubbedPlain)
+    assert.isDefined(scrubbedLong)
+    assert.isFalse(toolRecordHolds(scrubbedQuoted, quotedSecret))
+    assert.isFalse(toolRecordHolds(scrubbedPlain, plainSecret))
+    assert.isFalse(toolRecordHolds(scrubbedLong, longSecret))
+    assert.strictEqual(parsed0.ok, true)
+    assert.strictEqual(parsed0.note, `Prefix ${notice} suffix`)
+    assert.deepStrictEqual(parsed0.nested.items, [notice])
+    assert.strictEqual(parsed0Plain.plain, `Value ${notice} here`)
+    assert.strictEqual(parsed1.success, true)
+    assert.strictEqual(parsed1Inner.query, `lookup ${notice}`)
+    assert.strictEqual(parsed1Inner.count, 1)
+    assert.strictEqual(parsed2Long.snippet, notice)
+    assert.strictEqual(res3, unchangedPretty)
+  })
+})

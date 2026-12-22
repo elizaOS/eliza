@@ -513,6 +513,64 @@ function scrubArgs(value: string | RecordedArgs, text: string, notice: string): 
   return scrubUnknown(value, text, notice) as RecordedArgs
 }
 
+const maxNestedJsonDepth = 4
+
+function parseNestedJson(raw: string): unknown {
+  const trimmed = raw.trimStart()
+  const first = trimmed[0]
+  if (first !== "{" && first !== "[" && first !== '"') return undefined
+  const parsed = parseJsonSafe(trimmed)
+  if (parsed === undefined) return undefined
+  return typeof parsed === "string" || (typeof parsed === "object" && parsed !== null) ? parsed : undefined
+}
+
+function resultValueHolds(value: unknown, text: string, depth: number): boolean {
+  if (typeof value === "string") {
+    if (copies(value, text)) return true
+    if (depth >= maxNestedJsonDepth) return false
+    const parsed = parseNestedJson(value)
+    return parsed !== undefined && resultValueHolds(parsed, text, depth + 1)
+  }
+  if (typeof value === "number" || typeof value === "boolean") return copies(JSON.stringify(value), text)
+  if (Array.isArray(value)) return value.some((item) => resultValueHolds(item, text, depth))
+  if (value !== null && typeof value === "object") return Object.values(value).some((item) => resultValueHolds(item, text, depth))
+  return false
+}
+
+function scrubResultValue(value: unknown, text: string, notice: string, depth: number): unknown {
+  if (typeof value === "string") {
+    if (depth < maxNestedJsonDepth) {
+      const parsed = parseNestedJson(value)
+      if (parsed !== undefined && resultValueHolds(parsed, text, depth + 1)) {
+        return JSON.stringify(scrubResultValue(parsed, text, notice, depth + 1))
+      }
+    }
+    return withoutCopies(value, text, notice)
+  }
+  if (typeof value === "number" || typeof value === "boolean") {
+    return copies(JSON.stringify(value), text) ? withoutCopies(JSON.stringify(value), text, notice) : value
+  }
+  if (Array.isArray(value)) return value.map((item) => scrubResultValue(item, text, notice, depth))
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, scrubResultValue(item, text, notice, depth)]))
+  }
+  return value
+}
+
+function resultContentHolds(content: string, text: string): boolean {
+  if (copies(content, text)) return true
+  const parsed = parseJsonSafe(content)
+  return parsed !== undefined && resultValueHolds(parsed, text, 0)
+}
+
+function scrubResultContent(content: string, text: string, notice: string): string {
+  const parsed = parseJsonSafe(content)
+  if (parsed !== undefined && resultValueHolds(parsed, text, 0)) {
+    return JSON.stringify(scrubResultValue(parsed, text, notice, 0))
+  }
+  return withoutCopies(content, text, notice)
+}
+
 function recordArgsOf(value: unknown): string | RecordedArgs {
   if (typeof value === "string") return value
   return typeof value === "object" && value !== null && !Array.isArray(value) ? { ...(value as RecordedArgs) } : {}
@@ -567,7 +625,7 @@ export function toolRecordHolds(stored: unknown, text: string): boolean {
   return (decoded.value.transcript ?? []).some((exchange) =>
     (exchange.content !== null && copies(exchange.content, text))
     || exchange.toolCalls.some((call) => argsHold(call.arguments, text))
-    || exchange.toolResults.some((result) => copies(result.content, text)),
+    || exchange.toolResults.some((result) => resultContentHolds(result.content, text)),
   )
 }
 
@@ -584,7 +642,7 @@ export function scrubToolRecord(stored: unknown, text: string, notice: string): 
     toolResults: exchange.toolResults.map((result) => ({
       toolCallId: result.toolCallId,
       name: result.name,
-      content: withoutCopies(result.content, text, notice),
+      content: scrubResultContent(result.content, text, notice),
     })),
   }))
   return {
