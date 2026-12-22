@@ -110,11 +110,11 @@ export function calendarSyncTargetMatches(binding: CalendarSyncBinding | undefin
 }
 
 export function boundedSyncAttempts(attempts: number): number {
-  return Number.isFinite(attempts) ? attempts : 8
+  return Number.isNaN(attempts) || attempts <= 0 ? 8 : attempts
 }
 
 export function boundedSyncDelayMs(delayMs: number | undefined): number {
-  return delayMs !== undefined && Number.isFinite(delayMs) ? delayMs : 400
+  return delayMs === undefined || Number.isNaN(delayMs) || delayMs < 0 ? 400 : delayMs
 }
 
 export function calendarSyncSettingsSlot(storage: CalendarLinkStorage, slot: string, attempts = 8): CalendarSyncSettingsStore {

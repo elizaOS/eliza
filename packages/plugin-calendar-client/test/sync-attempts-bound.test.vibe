@@ -1,11 +1,23 @@
 import { assert, it } from "@effect/vitest"
-import { boundedSyncAttempts, boundedSyncDelayMs } from "../src/linked-sync/sync-host.vibe"
+import { boundedSyncAttempts, boundedSyncDelayMs, calendarSyncSettingsSlot } from "../src/linked-sync/sync-host.vibe"
 
-it("NaN sync attempts and delay fall back to the defaults", () => {
+it("NaN sync attempts and delay fall back to the defaults", async () => {
   assert.strictEqual(boundedSyncAttempts(Number.NaN), 8)
-  assert.strictEqual(boundedSyncAttempts(Number.POSITIVE_INFINITY), 8)
+  assert.strictEqual(boundedSyncAttempts(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedSyncAttempts(0), 8)
+  assert.strictEqual(boundedSyncAttempts(-3), 8)
   assert.strictEqual(boundedSyncAttempts(3), 3)
   assert.strictEqual(boundedSyncDelayMs(Number.NaN), 400)
   assert.strictEqual(boundedSyncDelayMs(undefined), 400)
   assert.strictEqual(boundedSyncDelayMs(50), 50)
+  assert.strictEqual(boundedSyncDelayMs(-50), 400)
+  assert.strictEqual(boundedSyncDelayMs(0), 0)
+  assert.strictEqual(boundedSyncDelayMs(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  let saved = 0
+  const storage = {
+    read: async () => null,
+    compareExchange: async () => { saved += 1; return { status: "saved" } },
+  } as never
+  await calendarSyncSettingsSlot(storage, "slot", -3).edit(() => null)
+  assert.strictEqual(saved, 1)
 })
