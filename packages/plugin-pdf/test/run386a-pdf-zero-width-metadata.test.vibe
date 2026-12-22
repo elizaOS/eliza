@@ -40,5 +40,11 @@ describe("pdf zero-width metadata", () => {
       assert.strictEqual(extracted.metadata.title, "Annual Report")
       assert.strictEqual(extracted.metadata.author, undefined)
     })
+    const fused = try tryPromise(() => service.extractText(
+      buildPdf("Annual\u200bReport", "Ada"),
+    ))
+    try Effect.try(() => {
+      assert.strictEqual(fused.metadata.title, "Annual Report")
+    })
   })
 })
