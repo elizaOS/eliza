@@ -1,0 +1,39 @@
+// spec/cloud/operator.md, "Story: Operate the deployment without reading secrets"; spec/cloud/operator.md, "Credits go only to an active account"; spec/cloud/billing/funds.md, "A fresh request id adds credits, a replay with the same amount answers the first entry, and any other replay is refused"
+//
+// One shared reader for the operator flag identifier words every
+// command binds: the organization, user and request words naming
+// whose credits move and which request replays, the client-id,
+// android-package and cert words naming a registered native
+// client, the family, code and grant-id words naming minted
+// grants, and the model word naming a priced model. parseFlags
+// used to forward each of these verbatim, so a padded organization
+// credited no account the operator named, an invisible request
+// word replayed as a fresh request instead of answering the first
+// entry, a padded client-id disabled nothing, and a respelled
+// code or grant-id revoked nothing while reporting success.
+// These words are identifiers, so they read exact-literal only:
+// never trimmed or cleaned into the word they resemble, and a
+// blank, padded, spaced or invisible spelling is refused as a
+// usage error before any command runs. Descriptive flag words
+// (display-name, reason), amounts, dates, addresses, return URLs
+// and file paths are not identifiers and stay untouched.
+// eslint-disable-next-line no-control-regex -- Operator flag identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedOperatorCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export const operatorIdentifierFlags: ReadonlyArray<string> = [
+  "organization",
+  "user",
+  "request",
+  "client-id",
+  "android-package",
+  "cert",
+  "family",
+  "code",
+  "grant-id",
+  "model"
+]
+
+export function readOperatorIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "" || value !== value.trim() || value.includes(" ")) return undefined
+  return refusedOperatorCharacter.test(value) ? undefined : value
+}
