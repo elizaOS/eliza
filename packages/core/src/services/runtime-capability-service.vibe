@@ -6,6 +6,7 @@ import {
   CAPABILITY_ROUTER_SERVICE_TYPE,
   type CapabilityAvailability,
   type CapabilityEnvironment,
+  type CapabilityName,
   type ElizaCapabilityRouter,
   type FileCapability,
   type GitCapability,
@@ -15,6 +16,13 @@ import {
 } from "../capabilities/protocol.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import { Service } from "../types/service.vibe"
+import {
+  type CapabilityFallbackWords,
+  type CapabilityStrategyWords,
+  readCapabilityAvailability,
+  readCapabilityFallback,
+  readCapabilityStrategies,
+} from "./runtime-capability-words.vibe"
 
 export interface CapabilityStrategy {
   readonly id: string
@@ -33,6 +41,22 @@ export interface RuntimeCapabilityServiceOptions {
   fallback?: ElizaCapabilityRouter
 }
 
+function unavailableCapabilityFallback(): CapabilityFallbackWords {
+  const router = new UnavailableCapabilityRouter(
+    "unknown",
+    "no-capability-strategy-configured",
+  )
+  return {
+    environment: router.environment,
+    availability: () => router.availability(),
+    fs: router.fs,
+    pty: router.pty,
+    git: router.git,
+    model: router.model,
+    plugin: router.plugin,
+  }
+}
+
 export class RuntimeCapabilityService extends Service implements ElizaCapabilityRouter {
   static override serviceType = CAPABILITY_ROUTER_SERVICE_TYPE
 
@@ -40,20 +64,19 @@ export class RuntimeCapabilityService extends Service implements ElizaCapability
     + "invocations to whichever strategy (local remote-mode plugin or remote "
     + "HTTPS endpoint) is configured for the capability."
 
-  private strategies: CapabilityStrategy[]
-  private fallback: ElizaCapabilityRouter
+  private strategies: CapabilityStrategyWords[]
+  private fallback: CapabilityFallbackWords
 
   constructor(
     runtime: IAgentRuntime,
     options: RuntimeCapabilityServiceOptions = {},
   ) {
     super(runtime)
-    this.strategies = options.strategies ?? []
-    this.fallback = options.fallback
-      ?? new UnavailableCapabilityRouter(
-        "unknown",
-        "no-capability-strategy-configured",
-      )
+    const source: RuntimeCapabilityServiceOptions =
+      options && typeof options === "object" ? options : {}
+    this.strategies = readCapabilityStrategies(source.strategies)
+    this.fallback = readCapabilityFallback(source.fallback)
+      ?? unavailableCapabilityFallback()
   }
 
   static override async start(
@@ -65,11 +88,20 @@ export class RuntimeCapabilityService extends Service implements ElizaCapability
   override async stop(): Promise<void> {}
 
   get environment(): CapabilityEnvironment {
-    return this.strategies[0]?.environment ?? this.fallback.environment
+    return this.strategies[0]?.environment
+      ?? this.fallback.environment
+      ?? "unknown"
   }
 
   availability(): Promise<CapabilityAvailability> {
-    return runDetached(foreign(() => this.fallback.availability()))
+    return runDetached(
+      foreign(async () =>
+        readCapabilityAvailability(
+          await this.fallback.availability(),
+          this.fallback.environment,
+        ),
+      ),
+    )
   }
 
   get fs(): FileCapability {
@@ -93,16 +125,17 @@ export class RuntimeCapabilityService extends Service implements ElizaCapability
   }
 
   setStrategies(strategies: CapabilityStrategy[]): void {
-    this.strategies = strategies
+    this.strategies = readCapabilityStrategies(strategies)
   }
 
   setFallback(fallback: ElizaCapabilityRouter): void {
-    this.fallback = fallback
+    this.fallback = readCapabilityFallback(fallback)
+      ?? unavailableCapabilityFallback()
   }
 
   private pickStrategy(
-    capability: "fs" | "pty" | "git" | "model" | "plugin",
-  ): CapabilityStrategy | undefined {
+    capability: CapabilityName,
+  ): CapabilityStrategyWords | undefined {
     for (const strategy of this.strategies) {
       if (strategy[capability]) return strategy
     }

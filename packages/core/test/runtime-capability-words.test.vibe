@@ -1,0 +1,202 @@
+// spec/core/capabilityStrategies.md, "Strategy order selects each capability while fallback owns availability"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  readCapabilityAvailability,
+  readCapabilityEnvironment,
+  readCapabilityFallback,
+  readCapabilityStrategies,
+} from "../src/services/runtime-capability-words.vibe"
+
+const closed = {
+  environment: "server",
+  available: false,
+  capabilities: { fs: false, pty: false, git: false, model: false, plugin: false },
+  reason: "capability-availability-unreadable",
+}
+
+function fallbackWords(overrides: Record<string, unknown> = {}) {
+  return {
+    environment: "server",
+    availability: async () => ({
+      environment: "server",
+      available: true,
+      capabilities: { fs: true, pty: true, git: true, model: true, plugin: true },
+    }),
+    fs: { readText: async () => ({}) },
+    pty: { runCommand: async () => ({}) },
+    git: { status: async () => ({}) },
+    model: { status: async () => ({}) },
+    plugin: { listModules: async () => ({}) },
+    ...overrides,
+  }
+}
+
+describe("runtime capability words", () => {
+  it("reads exact shipped and spec environment words without folding", () => {
+    for (const word of ["desktop", "node", "server", "browser", "mobile", "unknown", "local", "remote"]) {
+      assert.strictEqual(readCapabilityEnvironment(word), word)
+    }
+    assert.strictEqual(readCapabilityEnvironment("Desktop"), "Desktop")
+  })
+
+  it("refuses empty, padded, respelled and non-string environment words", () => {
+    for (const value of ["", " desktop", "desktop ", "desk top", "desktop\u200b", "\ufeffdesktop", "desktop\u202e", 42, null, undefined, true, ["desktop"]]) {
+      assert.strictEqual(readCapabilityEnvironment(value), undefined, JSON.stringify(value))
+    }
+  })
+
+  it("keeps strategy order and capability identity for shipped shapes", () => {
+    const desktopFs = { reference: 1 }
+    const mobileFs = { reference: 2 }
+    const mobileGit = { reference: 3 }
+    const strategies = readCapabilityStrategies([
+      { id: "desktop", environment: "desktop", fs: desktopFs },
+      { id: "mobile", environment: "mobile", fs: mobileFs, git: mobileGit },
+    ])
+    assert.strictEqual(strategies.length, 2)
+    assert.strictEqual(strategies[0]?.environment, "desktop")
+    assert.strictEqual(strategies[0]?.fs, desktopFs)
+    assert.strictEqual(strategies[1]?.fs, mobileFs)
+    assert.strictEqual(strategies[1]?.git, mobileGit)
+    assert.strictEqual(strategies[1]?.pty, undefined)
+  })
+
+  it("skips unreadable entries and capabilities instead of shadowing later strategies", () => {
+    const validFs = { reference: 1 }
+    const strategies = readCapabilityStrategies([
+      null,
+      "desktop",
+      42,
+      [],
+      { id: "a", environment: "desktop", fs: "false", pty: [], git: 1, model: true, plugin: null },
+      { id: "b", environment: "desktop", fs: validFs },
+    ])
+    assert.strictEqual(strategies.length, 2)
+    assert.deepStrictEqual(strategies[0], { environment: "desktop" })
+    assert.strictEqual(strategies[1]?.fs, validFs)
+    assert.deepStrictEqual(readCapabilityStrategies(undefined), [])
+    assert.deepStrictEqual(readCapabilityStrategies(null), [])
+    assert.deepStrictEqual(readCapabilityStrategies({ fs: validFs }), [])
+    assert.deepStrictEqual(readCapabilityStrategies("fs"), [])
+  })
+
+  it("refuses inherited and throwing capability references", () => {
+    const inherited = Object.create({ fs: { reference: 1 } })
+    inherited.environment = "desktop"
+    assert.deepStrictEqual(readCapabilityStrategies([inherited]), [{ environment: "desktop" }])
+    const throwing: Record<string, unknown> = { environment: "desktop" }
+    Object.defineProperty(throwing, "fs", {
+      enumerable: true,
+      get() {
+        throw new Error("boom")
+      },
+    })
+    assert.deepStrictEqual(readCapabilityStrategies([throwing]), [{ environment: "desktop" }])
+  })
+
+  it("snapshots the table so later caller mutation grants nothing", () => {
+    const fs = { reference: 1 }
+    const entry: Record<string, unknown> = { id: "a", environment: "desktop", fs }
+    const table: unknown[] = [entry]
+    const strategies = readCapabilityStrategies(table)
+    entry.fs = { reference: 2 }
+    entry.pty = { reference: 3 }
+    entry.environment = "mobile"
+    table.push({ id: "b", environment: "mobile", git: { reference: 4 } })
+    assert.strictEqual(strategies.length, 1)
+    assert.strictEqual(strategies[0]?.environment, "desktop")
+    assert.strictEqual(strategies[0]?.fs, fs)
+    assert.strictEqual(strategies[0]?.pty, undefined)
+  })
+
+  it("keeps an unreadable first environment unreadable instead of promoting the next", () => {
+    const strategies = readCapabilityStrategies([
+      { id: "a", environment: 42, fs: { reference: 1 } },
+      { id: "b", environment: "mobile", git: { reference: 2 } },
+    ])
+    assert.strictEqual(strategies[0]?.environment, undefined)
+    assert.strictEqual(strategies[1]?.environment, "mobile")
+  })
+
+  it("reads a shipped fallback shape and binds its availability", async () => {
+    const words = fallbackWords()
+    const fallback = readCapabilityFallback(words)
+    assert.strictEqual(fallback?.environment, "server")
+    assert.strictEqual(fallback?.fs, words.fs)
+    assert.strictEqual(fallback?.plugin, words.plugin)
+    assert.deepStrictEqual(await fallback?.availability(), {
+      environment: "server",
+      available: true,
+      capabilities: { fs: true, pty: true, git: true, model: true, plugin: true },
+    })
+    class Router {
+      environment = "desktop"
+      fs = { reference: 1 }
+      pty = { reference: 2 }
+      git = { reference: 3 }
+      model = { reference: 4 }
+      plugin = { reference: 5 }
+      async availability() {
+        return {
+          environment: this.environment,
+          available: false,
+          capabilities: { fs: false, pty: false, git: false, model: false, plugin: false },
+        }
+      }
+    }
+    const classFallback = readCapabilityFallback(new Router())
+    assert.strictEqual((await classFallback?.availability())?.environment, "desktop")
+  })
+
+  it("refuses a fallback missing any capability or availability whole", () => {
+    for (const value of [null, undefined, "server", [], {}, fallbackWords({ fs: undefined }), fallbackWords({ pty: "false" }), fallbackWords({ git: [] }), fallbackWords({ model: null }), fallbackWords({ plugin: 1 }), fallbackWords({ availability: undefined }), fallbackWords({ availability: "yes" })]) {
+      assert.strictEqual(readCapabilityFallback(value), undefined)
+    }
+    const inherited = Object.create({ fs: { reference: 1 } })
+    Object.assign(inherited, fallbackWords())
+    delete inherited.fs
+    assert.strictEqual(readCapabilityFallback(inherited), undefined)
+  })
+
+  it("keeps fallback capabilities when only its environment is unreadable", () => {
+    const fallback = readCapabilityFallback(fallbackWords({ environment: " server " }))
+    assert.strictEqual(fallback?.environment, undefined)
+    assert.notStrictEqual(fallback?.fs, undefined)
+  })
+
+  it("returns a readable availability record as reported", () => {
+    const record = {
+      environment: "unknown",
+      available: false,
+      capabilities: { fs: false, pty: false, git: false, model: false, plugin: false },
+      reason: "owner:0",
+    }
+    assert.strictEqual(readCapabilityAvailability(record, "server"), record)
+    const partial = {
+      environment: "desktop",
+      available: true,
+      capabilities: { fs: true, pty: false, git: true, model: false, plugin: false },
+    }
+    assert.strictEqual(readCapabilityAvailability(partial, "server"), partial)
+  })
+
+  it("fails closed on string booleans and other unreadable availability", () => {
+    for (const value of [
+      null,
+      undefined,
+      "available",
+      [],
+      {},
+      { environment: "server", available: "false", capabilities: { fs: false, pty: false, git: false, model: false, plugin: false } },
+      { environment: "server", available: true, capabilities: { fs: "false", pty: true, git: true, model: true, plugin: true } },
+      { environment: "server", available: true, capabilities: { fs: true, pty: true, git: true, model: true } },
+      { environment: "server", available: true },
+      { environment: " server ", available: true, capabilities: { fs: true, pty: true, git: true, model: true, plugin: true } },
+      { environment: "server", available: false, capabilities: { fs: false, pty: false, git: false, model: false, plugin: false }, reason: 42 },
+    ]) {
+      assert.deepStrictEqual(readCapabilityAvailability(value, "server"), closed)
+    }
+    assert.deepStrictEqual(readCapabilityAvailability(null, undefined), { ...closed, environment: "unknown" })
+    assert.deepStrictEqual(readCapabilityAvailability(null, " server "), { ...closed, environment: "unknown" })
+  })
+})
