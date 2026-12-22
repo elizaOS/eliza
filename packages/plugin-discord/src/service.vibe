@@ -1140,6 +1140,10 @@ export class DiscordService extends Service {
     if (persistDisable && state && this.runtime) {
       await persistDiscordAccountDisabled(this.runtime, state.account)
     }
+    for (const target of this.voice.registry.list({ accountId: id })) {
+      this.voice.stopTranscription(id, target.guildId, target.channelId)
+      await this.voice.leaveChannel(id, target.guildId, target.channelId)
+    }
     const closeHook = this.closeHooks.get(id)
     if (closeHook) {
       this.closeHooks.delete(id)

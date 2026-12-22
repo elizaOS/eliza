@@ -1,0 +1,35 @@
+// spec/discord/voice.md, "A voice channel has at most one owner account and leaving tears down playback and transcripts"; spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them"
+import { assert, describe, it } from "@effect/vitest"
+import { DiscordService } from "../src/service.vibe"
+
+describe("Discord account disconnect voice teardown (spec/discord/voice.md, \"A voice channel has at most one owner account and leaving tears down playback and transcripts\")", () => {
+  it("releases the disconnected account's voice claim and transcript so another account can join", async () => {
+    const service = new DiscordService()
+    const joined = await service.voice.joinChannel({
+      accountId: "default",
+      guildId: "900000000000000001",
+      channelId: "333333333333333333",
+      startTranscription: true,
+    })
+    assert.isTrue(joined.ok)
+    service.voice.recordTranscriptUtterance("900000000000000001", "333333333333333333", {
+      speakerId: "u1",
+      speakerName: "Ada",
+      text: "Ship it",
+      timestamp: 1000,
+    })
+
+    await service.disconnectAccount("default")
+
+    assert.deepEqual(service.voice.registry.list(), [])
+    assert.isFalse(service.voice.registry.isClaimed("900000000000000001", "333333333333333333"))
+    assert.deepEqual(service.voice.getTranscriptSnapshot("900000000000000001", "333333333333333333"), [])
+    const rejoined = await service.voice.joinChannel({
+      accountId: "alt",
+      guildId: "900000000000000001",
+      channelId: "333333333333333333",
+      startTranscription: true,
+    })
+    assert.isTrue(rejoined.ok)
+  })
+})
