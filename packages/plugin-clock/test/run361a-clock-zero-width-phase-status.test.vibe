@@ -4,12 +4,24 @@ import { adoptEarlierClock } from "../src/adopt.vibe"
 describe("adoptEarlierClock zero-width phase and status", () => {
   it.effect("adopts an alarm and timer in the phase and state their zero-width characters hide", effect () => {
     const kept = try adoptEarlierClock(JSON.stringify({
-      alarms: [{ hour: 7, minute: 30, enabled: true, phase: "ring\u200bing" }],
-      timers: [{ durationMs: 60000, remainingMs: 30000, status: "run\u200bning", startedAtMs: 1700000000000, endAtMs: 1700000030000 }],
+      alarms: [
+        { hour: 7, minute: 30, enabled: true, phase: "ring\u200bing" },
+        { hour: 8, minute: 0, enabled: true, phase: "sno\u2060ozed", snoozeUntilMs: 1700000600000 },
+        { hour: 9, minute: 0, enabled: true, phase: "Ringing" },
+      ],
+      timers: [
+        { durationMs: 60000, remainingMs: 30000, status: "run\u200bning", startedAtMs: 1700000000000, endAtMs: 1700000030000 },
+        { durationMs: 60000, remainingMs: 30000, status: "pau\u2060sed" },
+        { durationMs: 60000, remainingMs: 0, status: "ring\u2060ing", ringStartedAtMs: 1700000000000 },
+      ],
     }), { now: 1700000000000, zone: "UTC" })
     try Effect.try(() => {
       assert.strictEqual(kept.alarms.items[0]?.phase, "Ringing")
+      assert.strictEqual(kept.alarms.items[1]?.phase, "Snoozed")
+      assert.strictEqual(kept.alarms.items[2]?.phase, "Idle")
       assert.strictEqual(kept.timers.items[0]?.status, "Running")
+      assert.strictEqual(kept.timers.items[1]?.status, "Paused")
+      assert.strictEqual(kept.timers.items[2]?.status, "Ringing")
     })
   })
 })
