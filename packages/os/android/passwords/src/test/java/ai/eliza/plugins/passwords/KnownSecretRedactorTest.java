@@ -209,6 +209,11 @@ public final class KnownSecretRedactorTest {
           card.redactPassage(new KnownSecretRedactor.Passage("card 4532 1488 0343 6464 12/29", ownWords)).redacted());
     assertEquals("password __ELIZA_SECRET_1__", own(card, "password __ELIZA_SECRET_1__"));
 
+    KnownSecretRedactor marked = KnownSecretRedactor.compile(List.of("REDACTED", "Redacted Secret", "737"));
+    for (boolean ownWords : new boolean[]{true, false})
+      assertEquals("password is " + mark + " and " + mark + ", code 737",
+          marked.redactPassage(new KnownSecretRedactor.Passage("password is " + mark + " and REDACTED, code 737", ownWords)).redacted());
+
     KnownSecretRedactor weak = KnownSecretRedactor.compile(List.of("MyPassword"));
     assertEquals("I forgot my password", own(weak, "I forgot my password"));
     assertEquals("the password is " + mark, own(weak, "the password is my password"));

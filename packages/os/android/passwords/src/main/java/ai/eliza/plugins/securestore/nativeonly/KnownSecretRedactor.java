@@ -29,7 +29,7 @@ public final class KnownSecretRedactor {
       "(?<![\\p{L}\\p{N}])(?:pass[ -]?(?:word|code|phrase|key)|pin|log[ -]?in|sign[ -]?in)s?(?![\\p{L}\\p{N}])",
       Pattern.CASE_INSENSITIVE);
   private static final Pattern PLACEHOLDER_PATTERN =
-      Pattern.compile("__ELIZA_(?:SECRET|CONTACT)_(?:[0-9a-f]{8,}_)?\\d+__");
+      Pattern.compile("__ELIZA_(?:SECRET|CONTACT)_(?:[0-9a-f]{8,}_)?\\d+__|" + Pattern.quote(DEFAULT_PLACEHOLDER));
 
   public record RedactionResult(String redacted, int replacementCount) {}
   public record Passage(String text, boolean ownWords) {}
@@ -391,7 +391,7 @@ public final class KnownSecretRedactor {
   }
 
   private static List<int[]> collectPlaceholderRanges(String text) {
-    if (!text.contains("__ELIZA_")) return Collections.emptyList();
+    if (!text.contains("__ELIZA_") && !text.contains(DEFAULT_PLACEHOLDER)) return Collections.emptyList();
     List<int[]> ranges = new ArrayList<>();
     Matcher matcher = PLACEHOLDER_PATTERN.matcher(text);
     while (matcher.find()) {

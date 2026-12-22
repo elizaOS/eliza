@@ -424,7 +424,9 @@ whether it is the owner's own words or page text, and gets back the same
 passages in the same order with a mark in place of each secret. The secrets
 stay in native code. A secret matches when it appears as saved. One of four
 to seven characters must also stand apart from the letters and digits around
-it. A saved number of eight or more digits matches with or without spaces,
+it. One of fewer than four, such as a three-digit card security code that a
+host chose to keep, is never matched, because it would take ordinary numbers
+and words out of the text. A saved number of eight or more digits matches with or without spaces,
 dashes or dots, and beside other digits it is separated from, such as an
 expiry date.
 
@@ -438,17 +440,20 @@ matched.
 
 ```quint
 type PassageSource = PageText | OwnWords
-type SavedMatch = { source: PassageSource, asSaved: bool, sameLettersAndDigits: bool, lettersAndDigits: int, wholeWords: bool, wordsFromCue: int, insideMark: bool }
+type SavedMatch = { source: PassageSource, asSaved: bool, savedCharacters: int, sameLettersAndDigits: bool, lettersAndDigits: int, wholeWords: bool, wordsFromCue: int, insideMark: bool }
 pure def looseMatch(found: SavedMatch): bool =
   found.sameLettersAndDigits and found.lettersAndDigits >= 6 and found.wholeWords and found.wordsFromCue >= 0 and found.wordsFromCue <= 8
 pure def withholdsMatch(found: SavedMatch): bool =
-  not(found.insideMark) and (found.asSaved or (found.source == OwnWords and looseMatch(found)))
-pure val saidNearCue: SavedMatch = { source: OwnWords, asSaved: false, sameLettersAndDigits: true, lettersAndDigits: 8, wholeWords: true, wordsFromCue: 1, insideMark: false }
+  not(found.insideMark) and found.savedCharacters >= 4 and (found.asSaved or (found.source == OwnWords and looseMatch(found)))
+pure val saidNearCue: SavedMatch = { source: OwnWords, asSaved: false, savedCharacters: 8, sameLettersAndDigits: true, lettersAndDigits: 8, wholeWords: true, wordsFromCue: 1, insideMark: false }
 pure val foundValues = Set(saidNearCue, { ...saidNearCue, source: PageText }, { ...saidNearCue, source: PageText, asSaved: true },
   { ...saidNearCue, lettersAndDigits: 5 }, { ...saidNearCue, wordsFromCue: 9 }, { ...saidNearCue, wordsFromCue: -1 },
-  { ...saidNearCue, wholeWords: false }, { ...saidNearCue, asSaved: true, insideMark: true })
+  { ...saidNearCue, wholeWords: false }, { ...saidNearCue, asSaved: true, insideMark: true },
+  { ...saidNearCue, asSaved: true, savedCharacters: 3, lettersAndDigits: 3 })
 pure def lawPageTextMatchesOnlyAsSaved(found: SavedMatch): bool =
-  found.source == PageText implies (withholdsMatch(found) iff (found.asSaved and not(found.insideMark)))
+  found.source == PageText implies (withholdsMatch(found) iff (found.asSaved and found.savedCharacters >= 4 and not(found.insideMark)))
+pure def lawAMarkOrAShortValueIsNeverMatched(found: SavedMatch): bool =
+  (found.insideMark or found.savedCharacters < 4) implies not(withholdsMatch(found))
 pure def lawOwnWordsWithholdAtLeastAsMuch(found: SavedMatch): bool =
   withholdsMatch({ ...found, source: PageText }) implies withholdsMatch({ ...found, source: OwnWords })
 pure def lawLooseMatchNeedsACue(found: SavedMatch): bool =
