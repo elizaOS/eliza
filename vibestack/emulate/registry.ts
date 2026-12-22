@@ -79,7 +79,12 @@ const VALID_PROVIDERS = new Set<string>(["emulate-builtin", "vibestack-custom", 
 const VALID_STATUSES = new Set<string>(["verified", "unverified", "stale"]);
 
 function normalizeRelPosix(file: string): string {
-  return file.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  return file
+    .replaceAll("\\", "/")
+    .replace(/\/{2,}/g, "/")
+    .replace(/\/\.(?=\/|$)/g, "")
+    .replace(/^(?:\.\/)+/, "")
+    .replace(/\/+$/, "");
 }
 
 function validateEntry(raw: unknown, index: number, source: string): EmulatorEntry {
