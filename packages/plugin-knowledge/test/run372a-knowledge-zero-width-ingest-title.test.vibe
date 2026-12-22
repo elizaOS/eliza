@@ -21,11 +21,19 @@ describe("knowledge ingest zero-width document title", () => {
     })
     const refused = try tryPromise(() => route.handler({
       principalId: "owner-1", parameters: new Map(), query: new Map(),
-      body: { docId: "doc-2", title: " \u200c ", content: "hello" },
+      body: { docId: "doc-2", title: " \u200b ", content: "hello" },
     }))
     try Effect.try(() => {
       assert.strictEqual(refused.status, 400)
       assert.deepStrictEqual(seen, ["Field notes"])
+    })
+    const joined = try tryPromise(() => route.handler({
+      principalId: "owner-1", parameters: new Map(), query: new Map(),
+      body: { docId: "doc-3", title: "Crew \u{1f469}\u200d\u{1f4bb} notes", content: "hello" },
+    }))
+    try Effect.try(() => {
+      assert.strictEqual(joined.status, 201)
+      assert.deepStrictEqual(seen, ["Field notes", "Crew \u{1f469}\u200d\u{1f4bb} notes"])
     })
   })
 })
