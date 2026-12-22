@@ -126,12 +126,22 @@ describe("logger redaction, injection, and crash hardening", () => {
       actions: ["REPLY\nFAKE"],
       emoji: "🔥\nX",
       providers: ["prov\r\n1"],
-      text: `token=${secret}`,
-      reasoning: `copied api_key=${secret}`,
+      text: `x\n[CHAT:IN] forged\r\n\u0085token=${secret}`,
+      reasoning: `step1\r\n[CHAT:OUT] forged\u0085\u2028api_key=${secret}`,
     })
     expect(outLine).not.toContain(secret)
-    expect(outLine).not.toContain("\n")
-    expect(outLine).not.toContain("\r")
+    expect(outLine).not.toMatch(/[\r\n\u0085\u2028\u2029]/)
+
+    const forgedIn = logChatIn({
+      agentName: "Eliza",
+      agentId: "agent-1",
+      roomId: "room-1234",
+      messageId: "msg-1234",
+      text: "x\n[CHAT:IN] forged\r\n\u0085\u2028\u2029second",
+      source: "discord",
+    })
+    expect(forgedIn).not.toMatch(/[\r\n\u0085\u2028\u2029]/)
+    expect(forgedIn).toContain(`"x [CHAT:IN] forged second"`)
   })
 
   it("isolates listener entry clones so mutating entry.time cannot break recentLogs", () => {

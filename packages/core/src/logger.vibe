@@ -329,7 +329,7 @@ function formatLogTimestamp(time: number): string {
 }
 
 function sanitizeSingleLineLogField(value: string): string {
-  return redactSensitiveLogText(value).replace(/[\r\n\u2028\u2029]+/g, " ").trim()
+  return redactSensitiveLogText(value).replace(/[\r\n\u0085\u2028\u2029\x00-\x1f\x7f]+/g, " ").trim()
 }
 
 function parseBooleanFromText(value: string | undefined | null): boolean {
@@ -610,7 +610,7 @@ const CHAT_PREVIEW_OUT_MAX = 120
 
 function escapeChatPreview(text: string): string {
   const safe = text.length > 10_000 ? text.slice(0, 10_000) : text
-  const oneLine = safe.replace(/\s+/g, " ").trim()
+  const oneLine = safe.replace(/[\r\n\u0085\u2028\u2029\x00-\x1f\x7f\s]+/g, " ").trim()
   return oneLine.replace(/\\/g, "\\\\").replace(/"/g, "\\\"")
 }
 
