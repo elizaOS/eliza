@@ -1,0 +1,36 @@
+// spec/knowledge/index.md, "Story: Expose knowledge search, management, and context through the agent runtime"
+import { assert, describe, it } from "@effect/vitest"
+import { chunkText, KnowledgeService, knowledgeRoutes } from "../src/index.vibe"
+
+describe("Knowledge search route reply (spec/knowledge/index.md, \"Story: Expose knowledge search, management, and context through the agent runtime\")", () => {
+  it.effect("Keeps chunk tokens and embeddings out of the search route reply (spec/knowledge/index.md, \"Story: Expose knowledge search, management, and context through the agent runtime\")", () => effect {
+    const service = new KnowledgeService()
+    try service.ingestDocumentEffect({
+      docId: "doc-search-route",
+      ownerId: "owner-1",
+      title: "Search Route Notes",
+      content: "Architecture notes about distributed consensus.",
+      scope: "OwnerDocument",
+      autoIndex: false,
+    })
+    const chunks = chunkText("doc-search-route", "Architecture notes about distributed consensus.")
+      .map((chunk) => ({ ...chunk, embedding: [1, 0, 0] }))
+    try service.completeDocumentIndexEffect("doc-search-route", chunks)
+
+    const searchRoute = knowledgeRoutes(async () => service)
+      .find((route) => route.method === "POST" && route.path === "/api/knowledge/search")
+    const reply = try promise(() => searchRoute!.handler({
+      principalId: "owner-1",
+      parameters: new Map(),
+      query: new Map(),
+      body: { query: "consensus" },
+    }))
+    const body = reply.body as { hits: Array<{ chunk: Record<string, unknown> }> }
+    try Effect.try(() => {
+      assert.strictEqual(reply.status, 200)
+      assert.strictEqual(body.hits.length, 1)
+      assert.deepStrictEqual(Object.keys(body.hits[0].chunk).sort(), ["chunkId", "docId", "index", "text"])
+      assert.strictEqual(body.hits[0].chunk.text, "Architecture notes about distributed consensus.")
+    })
+  })
+})

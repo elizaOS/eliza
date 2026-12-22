@@ -151,7 +151,24 @@ export function knowledgeRoutes(resolveService: () => Promise<KnowledgeRouteServ
           limit: parsed.value.limit,
           queryEmbedding: parsed.value.queryEmbedding,
         })
-        return { status: 200, body: { hits } }
+        return {
+          status: 200,
+          body: {
+            hits: hits.map((hit) => ({
+              doc: hit.doc,
+              chunk: {
+                chunkId: hit.chunk.chunkId,
+                docId: hit.chunk.docId,
+                index: hit.chunk.index,
+                text: hit.chunk.text,
+              },
+              score: hit.score,
+              bm25Score: hit.bm25Score,
+              cosineScore: hit.cosineScore,
+              pinned: hit.pinned,
+            })),
+          },
+        }
       }),
     },
     {
