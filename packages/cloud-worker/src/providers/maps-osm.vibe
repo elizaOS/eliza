@@ -25,6 +25,10 @@ type Call =
 
 type Parsed<A> = { readonly kind: "value"; readonly value: A } | { readonly kind: "invalid" }
 
+export function boundedOsmLimit(limit: number | undefined): number {
+  return limit !== undefined && Number.isFinite(limit) ? limit : 10
+}
+
 export const osmAttribution = "© OpenStreetMap contributors (ODbL). Search: Nominatim. Routing: GraphHopper."
 
 const userAgent = "elizaOS-Cloud-Maps/1"
@@ -261,7 +265,7 @@ export function osmMapsProvider(settings: OsmSettings): MapsProvider {
     const near = request.near
     const outcome = try call(nominatim("search", {
       q: request.query,
-      limit: String(request.limit ?? 10),
+      limit: String(boundedOsmLimit(request.limit)),
       ...(addressesOnly ? { layer: "address" } : {}),
       ...(near === undefined ? {} : { viewbox: [near.longitude - 0.1, near.latitude + 0.1, near.longitude + 0.1, near.latitude - 0.1].join(",") }),
     }))
