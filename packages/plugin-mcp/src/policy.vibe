@@ -3,12 +3,32 @@ import { isBlockedSpawnEnvKey, isLoopbackHost, isPrivateIpAddress, normalizeHost
 import { connectionAllowed, type McpServer } from "../gen/mcp.effect.vibe"
 
 module node {
+  import { mkdtempSync, statSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
   /** @throws {never} */
   export function defaultHttpFetch(): typeof fetch {
     return fetch
   }
+
+  let emptyBunfigPath: string | undefined
+
+  export function emptyBunConfigPath(): string {
+    if (emptyBunfigPath !== undefined) {
+      try {
+        if (statSync(emptyBunfigPath).size === 0) return emptyBunfigPath
+      } catch {
+        emptyBunfigPath = undefined
+      }
+    }
+    const path = join(mkdtempSync(join(tmpdir(), "eliza-mcp-bunfig-")), "bunfig.toml")
+    writeFileSync(path, "")
+    emptyBunfigPath = path
+    return path
+  }
 }
-import { defaultHttpFetch } from node
+import { defaultHttpFetch, emptyBunConfigPath } from node
 
 export error McpUnavailable { serverId: string; operation: string }
 export error McpRefused { serverId: string; reason: string }
@@ -54,8 +74,8 @@ const BLOCKED_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype", "$
 const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = Object.fromEntries(
   (
     [
-      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk"],
-      ["bun", "-e --eval -p --print -r --preload --inspect --inspect-brk"],
+      ["node", "-e --eval -p --print -r --require --import --loader --experimental-loader --inspect --inspect-brk --openssl-config --experimental-policy"],
+      ["bun", "-e --eval -p --print -r --preload --inspect --inspect-brk --config -c"],
       ["python", "-c --command"],
       ["python3", "-c --command"],
       ["npx", "-c --call --shell"],
@@ -113,6 +133,19 @@ export function validateStdioArgs(command: string, args: readonly string[]): str
     const matched = findBlockedFlag(args, blockedFlags)
     if (matched !== undefined) return `stdio argument flag "${matched}" is blocked for "${normalized}"`
   }
+  if (normalized === "bun") {
+    const valueFlags = new Set(["--cwd", "--env-file", "--tsconfig-override", "--conditions", "--port", "--seed", "--ext", "--log-level", "-l"])
+    for (let index = 0; index < args.length; index++) {
+      const trimmed = (args[index] ?? "").trim()
+      if (trimmed === "run") continue
+      if (valueFlags.has(trimmed)) {
+        index++
+        continue
+      }
+      if (trimmed === "--" || !trimmed.startsWith("-")) break
+      if (/^-[bi]+c/.test(trimmed)) return `stdio argument flag "-c" is blocked for "bun"`
+    }
+  }
   const blockedPositional = BLOCKED_FIRST_POSITIONAL_BY_COMMAND[normalized]
   if (blockedPositional !== undefined) {
     const first = firstPositionalArg(args)
@@ -162,6 +195,33 @@ export function validateMcpHttpUrl(rawUrl: string, allowLocalHttp = false): { re
   return { url: parsed }
 }
 
+const DENO_SERVER_SUBCOMMANDS = new Set(["run", "serve", "x"])
+
+function withAutoConfigDisabled(command: string, args: readonly string[]): readonly string[] | undefined {
+  const normalized = normalizeMcpCommand(command)
+  if (normalized === "bun") {
+    try {
+      return [`--config=${emptyBunConfigPath()}`, ...args]
+    } catch {
+      return undefined
+    }
+  }
+  if (normalized === "deno") {
+    const namesConfig = args.some((arg) => {
+      const trimmed = arg.trim()
+      return trimmed === "--no-config" || trimmed === "--config" || trimmed.startsWith("--config=") || trimmed === "-c" || trimmed.startsWith("-c=")
+    })
+    if (namesConfig) return [...args]
+    const subcommand = args.findIndex((arg) => {
+      const trimmed = arg.trim()
+      return trimmed !== "" && !trimmed.startsWith("-")
+    })
+    if (subcommand === -1 || !DENO_SERVER_SUBCOMMANDS.has((args[subcommand] ?? "").trim().toLowerCase())) return [...args]
+    return [...args.slice(0, subcommand + 1), "--no-config", ...args.slice(subcommand + 1)]
+  }
+  return [...args]
+}
+
 export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): McpConnectionPolicy.Shape {
   const allowedCommands = options.allowedCommands ?? DEFAULT_ALLOWED_STDIO_COMMANDS
   const approvedFetch = options.approvedFetch ?? defaultHttpFetch()
@@ -188,7 +248,11 @@ export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): 
           throw new McpRefused({ serverId: server.serverId, reason: argRejection })
         }
         const filtered = filterMcpEnv(config.env ?? {})
-        return { kind: "stdio", command: config.command.trim(), args: [...args], env: filtered.env }
+        const admittedArgs = withAutoConfigDisabled(config.command, args)
+        if (admittedArgs === undefined) {
+          throw new McpRefused({ serverId: server.serverId, reason: "could not prepare an empty bun config" })
+        }
+        return { kind: "stdio", command: config.command.trim(), args: admittedArgs, env: filtered.env }
       }
       const checked = validateMcpHttpUrl(config.url, allowLocalHttp)
       if ("reason" in checked) {

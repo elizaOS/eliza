@@ -1,0 +1,61 @@
+// spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport"
+import { assert, it } from "@effect/vitest"
+import { createMcpConnectionPolicy, validateStdioArgs } from "../src/index.vibe"
+
+module node {
+  import { statSync } from "node:fs"
+
+  export function fileSize(path: string): number {
+    return statSync(path).size
+  }
+}
+import { fileSize } from node
+
+it.effect('A stdio MCP server loads no runtime configuration from the working directory or a file its config names (spec/mcp/index.md, "A server connection needs enabled configuration and a validated transport")', effect () => {
+  const refused: ReadonlyArray<readonly [string, readonly string[]]> = [
+    ["bun", ["--config=./bunfig.toml", "server.ts"]],
+    ["bun", ["--config", "./bunfig.toml", "server.ts"]],
+    ["bun", ["-c", "./bunfig.toml", "server.ts"]],
+    ["bun", ["-c=./bunfig.toml", "server.ts"]],
+    ["bun", ["-bc=./bunfig.toml", "server.ts"]],
+    ["bun", ["run", "-bic", "./bunfig.toml", "server.ts"]],
+    ["node", ["--openssl-config=./openssl.cnf", "server.js"]],
+    ["node", ["--openssl-config", "./openssl.cnf", "server.js"]],
+    ["node", ["--experimental-policy=./policy.json", "server.js"]],
+  ]
+  const policy = createMcpConnectionPolicy({
+    servers: {
+      bunServer: { transport: "StdioTransport", command: "bun", args: ["server.ts"] },
+      bunRun: { transport: "StdioTransport", command: "bun", args: ["run", "server.ts"] },
+      denoServer: { transport: "StdioTransport", command: "deno", args: ["run", "--allow-net", "server.ts"] },
+      denoServe: { transport: "StdioTransport", command: "deno", args: ["serve", "--port", "8000", "server.ts"] },
+      denoNoConfig: { transport: "StdioTransport", command: "deno", args: ["run", "--no-config", "server.ts"] },
+      nodeServer: { transport: "StdioTransport", command: "node", args: ["server.js"] },
+    },
+  })
+  const admit = (serverId: string) => policy.admit({ serverId, serverEpoch: 1, transport: "StdioTransport", enabled: true })
+  const bunConnection = try admit("bunServer")
+  const bunRunConnection = try admit("bunRun")
+  const denoConnection = try admit("denoServer")
+  const denoServeConnection = try admit("denoServe")
+  const denoNoConfigConnection = try admit("denoNoConfig")
+  const nodeConnection = try admit("nodeServer")
+  try Effect.try(() => {
+    for (const [command, args] of refused) {
+      assert.notStrictEqual(validateStdioArgs(command, args), undefined, `${command} ${args.join(" ")}`)
+    }
+    assert.strictEqual(validateStdioArgs("bun", ["-b", "server.ts"]), undefined)
+    const bunArgs = bunConnection?.kind === "stdio" ? bunConnection.args : []
+    assert.strictEqual(bunArgs.length, 2)
+    assert.ok((bunArgs[0] ?? "").startsWith("--config="))
+    assert.strictEqual(fileSize((bunArgs[0] ?? "").slice("--config=".length)), 0)
+    assert.strictEqual(bunArgs[1], "server.ts")
+    const bunRunArgs = bunRunConnection?.kind === "stdio" ? bunRunConnection.args : []
+    assert.ok((bunRunArgs[0] ?? "").startsWith("--config="))
+    assert.deepStrictEqual(bunRunArgs.slice(1), ["run", "server.ts"])
+    assert.deepStrictEqual(denoConnection?.kind === "stdio" ? denoConnection.args : [], ["run", "--no-config", "--allow-net", "server.ts"])
+    assert.deepStrictEqual(denoServeConnection?.kind === "stdio" ? denoServeConnection.args : [], ["serve", "--no-config", "--port", "8000", "server.ts"])
+    assert.deepStrictEqual(denoNoConfigConnection?.kind === "stdio" ? denoNoConfigConnection.args : [], ["run", "--no-config", "server.ts"])
+    assert.deepStrictEqual(nodeConnection?.kind === "stdio" ? nodeConnection.args : [], ["server.js"])
+  })
+})
