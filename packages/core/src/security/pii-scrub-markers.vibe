@@ -89,12 +89,21 @@ export effect function markScrubDone(
 export const markScrubDonePromise = promised(failingAs(Error, markScrubDone))
 
 function ownDataProp(obj: Record<string, unknown>, key: string): unknown {
-  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  let desc: PropertyDescriptor | undefined
+  try {
+    desc = Object.getOwnPropertyDescriptor(obj, key)
+  } catch {
+    return undefined
+  }
   if (!desc || !("value" in desc)) return undefined
   return desc.value
 }
 
-function isValidScrubDoneMarker(value: unknown): value is PiiScrubDoneMarker {
+function isValidScrubDoneMarker(
+  value: unknown,
+  expectedContentHash: string,
+  expectedRulesetVersion: string,
+): value is PiiScrubDoneMarker {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false
   }
@@ -106,9 +115,9 @@ function isValidScrubDoneMarker(value: unknown): value is PiiScrubDoneMarker {
   const tier0Only = ownDataProp(rec, "tier0Only")
   return (
     typeof contentHash === "string"
-    && contentHash.length > 0
+    && contentHash === expectedContentHash
     && typeof rulesetVersion === "string"
-    && rulesetVersion.length > 0
+    && rulesetVersion === expectedRulesetVersion
     && typeof modelId === "string"
     && typeof completedAt === "number"
     && Number.isFinite(completedAt)
@@ -121,9 +130,12 @@ effect function getScrubMarker(
   content: string,
   rulesetVersion: string,
 ) {
-  const key = try scrubMarkerKeyForContent(content, rulesetVersion)
+  const expectedContentHash = hashScrubContent(content)
+  const key = try scrubMarkerKey(expectedContentHash, rulesetVersion)
   const marker = try foreign(() => cache.getCache<unknown>(key))
-  return isValidScrubDoneMarker(marker) ? marker : undefined
+  return isValidScrubDoneMarker(marker, expectedContentHash, rulesetVersion)
+    ? marker
+    : undefined
 }
 
 export const getScrubMarkerPromise = promised(failingAs(Error, getScrubMarker))

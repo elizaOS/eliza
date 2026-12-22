@@ -49,6 +49,14 @@ describe("pii-scrub-markers runtime shape hardening", () => {
       const nonFinite = { ...valid, completedAt: Number.NaN }
       expect(await isScrubDonePromise(stubCache(nonFinite), "private content", "1")).toBe(false)
 
+      const wrongHash = { ...valid, contentHash: hashScrubContent("other content") }
+      expect(await getScrubMarkerPromise(stubCache(wrongHash), "private content", "1")).toBeUndefined()
+      expect(await isScrubDonePromise(stubCache(wrongHash), "private content", "1")).toBe(false)
+
+      const wrongVersion = { ...valid, rulesetVersion: "2" }
+      expect(await getScrubMarkerPromise(stubCache(wrongVersion), "private content", "1")).toBeUndefined()
+      expect(await isScrubDonePromise(stubCache(wrongVersion), "private content", "1")).toBe(false)
+
       expect(await isScrubDonePromise(stubCache(valid), "private content", "1")).toBe(true)
       expect(await getScrubMarkerPromise(stubCache(valid), "private content", "1")).toEqual(valid)
     }),
