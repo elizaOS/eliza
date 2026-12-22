@@ -525,7 +525,7 @@ export effect function moveReminder(move: MoveRequest, request: OwnerRequest) {
   const task = matches[0]
   const title = task.promptInstructions
   const zone = try ownerClockAt(now)
-  const waiting = task.status === "Scheduled" || task.trigger.kind === "cron"
+  const waiting = task.status === "Scheduled" || (task.trigger.kind === "cron" && (live.has(task.status) || settled.has(task.status)))
   const refuse = (outcome: string, text: string) => ({ success: false, text, data: { outcome, taskId: task.taskId } } satisfies ActionResult)
   let change: { readonly trigger: TaskTrigger; readonly told: string }
   if (stated(move.due)) {

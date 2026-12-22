@@ -446,6 +446,12 @@ it.effect('Move a repeating reminder after an occurrence settles (spec/assistant
     seen.tasks.set(row.taskId, { ...row, status: "Skipped" })
     const moved = try moveReminder({ target: "Stand-up", due: { kind: "repeat", time: "08:00" } }, { messageId: "mv-repeat-2", text: "move stand-up to 8", roomId: undefined, askedAt: seen.now })
     try equal([moved.success, seen.tasks.get(row.taskId)?.trigger], [true, { kind: "cron", expression: "0 8 * * *", tz: "America/New_York" }])
+    seen.tasks.set(row.taskId, { ...row, status: "Completed", trigger: { kind: "cron", expression: "0 8 * * *", tz: "America/New_York" } })
+    const movedCompleted = try moveReminder({ target: "Stand-up", due: { kind: "repeat", time: "09:00" } }, { messageId: "mv-repeat-3", text: "move stand-up to 9", roomId: undefined, askedAt: seen.now })
+    try equal([movedCompleted.success, seen.tasks.get(row.taskId)?.trigger], [true, { kind: "cron", expression: "0 9 * * *", tz: "America/New_York" }])
+    seen.tasks.set(row.taskId, { ...row, status: "Cancelled", trigger: { kind: "cron", expression: "0 9 * * *", tz: "America/New_York" } })
+    const movedCancelled = try moveReminder({ target: "Stand-up", due: { kind: "repeat", time: "10:00" } }, { messageId: "mv-repeat-4", text: "move stand-up to 10", roomId: undefined, askedAt: seen.now })
+    try equal([movedCancelled.success, seen.tasks.get(row.taskId)?.trigger], [false, { kind: "cron", expression: "0 9 * * *", tz: "America/New_York" }])
   }
 })
 
