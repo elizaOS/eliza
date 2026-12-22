@@ -256,3 +256,37 @@ it.effect('Call occupancy suspends capture and playback and shared-types browser
     missingRecognizer: undefined,
   })
 })
+
+it.effect('Talk audio and playback subscriptions drop frames whose format cannot be played at the rates capture allows (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port, emitAudio, emitPlayback } = createFakeTalkMode()
+  const session: TalkSession = {
+    conversationId: "talk-1",
+    ownerSession: true,
+    active: true,
+    captureLease: true,
+    outputFocus: true,
+    onCall: false,
+  }
+  const audioFrames: TalkModeAudioFrameEvent[] = []
+  const playbackFrames: TalkModePlaybackFrameEvent[] = []
+
+  try scoped(effect {
+    try observeTalkAudio(() => session, (event) => { audioFrames.push(event) }, port)
+    try observeTalkPlaybackFrames(() => session, (event) => { playbackFrames.push(event) }, port)
+
+    emitAudio({ pcm16: "AAAA", sampleRate: 1, channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 })
+    emitAudio({ pcm16: "AAAA", sampleRate: 10000000, channels: 1, samples: 320, rms: 0.25, timestamp: 1020, frameIndex: 1 })
+    emitAudio({ pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1040, frameIndex: 2 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "BBBB", sampleRate: 999999, channels: 1, samples: 480, timestamp: 1000, frameIndex: 0 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "BBBB", sampleRate: 24000, channels: 64, samples: 480, timestamp: 1020, frameIndex: 1 })
+    emitPlayback({ provider: "elevenlabs", pcm16: "BBBB", sampleRate: 24000, channels: 2, samples: 480, timestamp: 1040, frameIndex: 2 })
+  })
+
+  try equal({
+    audioSampleRates: audioFrames.map((frame) => frame.sampleRate),
+    playbackFormats: playbackFrames.map((frame) => `${frame.sampleRate}:${frame.channels}`),
+  }, {
+    audioSampleRates: [16000],
+    playbackFormats: ["24000:2"],
+  })
+})
