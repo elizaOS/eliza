@@ -245,3 +245,38 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Serialize concurrent transactions on a supplied pg Client and close only after they finish (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  try tryPromise(async () => {
+    const log: string[] = []
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+    const fakeClient = {
+      query: async (sql: string) => {
+        log.push(sql)
+        return { rows: [], rowCount: 0 }
+      },
+      end: async () => {
+        log.push("END")
+      },
+    }
+    const direct = createPostgresClient(fakeClient as Client)
+    await Promise.all([
+      direct.transaction(async () => {
+        await sleep(20)
+        log.push("write-1")
+      }),
+      direct.transaction(async () => {
+        log.push("write-2")
+      }),
+    ])
+    assert.deepStrictEqual(log, ["BEGIN", "write-1", "COMMIT", "BEGIN", "write-2", "COMMIT"])
+    log.length = 0
+    const slow = direct.transaction(async () => {
+      await sleep(20)
+      log.push("write-3")
+    })
+    await direct.close()
+    await slow
+    assert.deepStrictEqual(log, ["BEGIN", "write-3", "COMMIT", "END"])
+  })
+})
