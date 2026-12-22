@@ -187,9 +187,7 @@ export class McpService extends Service {
   }
 
   async connectAll(): Promise<readonly McpServerSnapshot[]> {
-    for (const serverId of this.entries.keys()) {
-      await this.connect(serverId)
-    }
+    await Promise.all([...this.entries.keys()].map((serverId) => this.connect(serverId)))
     return this.getServers()
   }
 
