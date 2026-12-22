@@ -1,0 +1,36 @@
+// spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply"
+import { assert, it } from "@effect/vitest"
+import { InboxRepository, inboxRoutes } from "../src/index.vibe"
+
+it.effect(`Refuse a snooze target in the past instead of reporting the entry snoozed (spec/inbox/triage.md, "Story: Triage cross-channel messages once and never double-send a reply")`, effect () => {
+  const agentId = "snooze-past-1130d-agent"
+  const repo = new InboxRepository(agentId)
+  const entry = repo.storeTriage({
+    source: "slack",
+    sourceMessageId: "snooze-past-1130d-1",
+    channelName: "ops",
+    channelType: "group",
+    classification: "needs_reply",
+    urgency: "medium",
+    confidence: 0.8,
+    snippet: "Ping",
+  })
+  const runtime = { agentId } as never
+  const snoozeRoute = inboxRoutes(() => runtime).find((route) => route.path === "/api/inbox/{id}/snooze")!
+  const routeInput = (until: string) => ({
+    query: new Map<string, string>(),
+    parameters: new Map([["id", entry.id]]),
+    headers: new Map<string, string>(),
+    body: { until },
+    signal: new AbortController().signal,
+  })
+
+  const past = try promise(() => Promise.resolve(snoozeRoute.handler(routeInput("2020-01-01T00:00:00.000Z"))))
+  assert.equal(past.status, 400)
+  assert.equal(repo.getById(entry.id)?.snoozedUntil, null)
+  assert.equal(repo.getUnresolved().length, 1)
+
+  const future = try promise(() => Promise.resolve(snoozeRoute.handler(routeInput("2999-01-01T00:00:00.000Z"))))
+  assert.equal(future.status, 200)
+  assert.equal(repo.getUnresolved().length, 0)
+})
