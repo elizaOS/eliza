@@ -1084,3 +1084,49 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('keeps bridge quote, disappearing timer, and merged reactions on decoded messages (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const server = http.createServer((req, res) => {
+    req.on("data", () => undefined)
+    req.on("end", () => {
+      const body = Buffer.from(JSON.stringify({
+        ok: true,
+        messages: [{
+          id: "quoted-1",
+          chatId: PEER_UUID,
+          senderId: PEER_UUID,
+          senderName: "Alice",
+          text: "reply text",
+          timestamp: 1700000005000,
+          replyTo: 41,
+          quote: { id: 41, author: PEER_UUID, text: "original text" },
+          expiresInSeconds: 3600,
+          reactions: [
+            { emoji: "👍", count: 2, chosen: false },
+            { emoji: "👍", count: 3, chosen: true },
+            { emoji: "❤️", count: 1, chosen: false },
+          ],
+        }],
+      }), "utf8")
+      res.writeHead(200, { "Content-Type": "application/json", "Content-Length": body.length })
+      res.end(body)
+    })
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()))
+  try {
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    const api = createAndroidLoopbackSignalApi(`http://127.0.0.1:${port}`, TEST_TOKEN, 10_000)
+    const history = await api.history(`aci:${PEER_UUID}`, "", 10, new AbortController().signal)
+    const message = history.messages[0]
+    assert.ok(message !== undefined)
+    assert.deepStrictEqual(message.quote, { id: 41, author: `aci:${PEER_UUID}`, text: "original text" })
+    assert.strictEqual(message.expiresInSeconds, 3600)
+    assert.deepStrictEqual(message.reactions, [
+      { emoji: "👍", count: 5, chosen: true },
+      { emoji: "❤️", count: 1, chosen: false },
+    ])
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+})
