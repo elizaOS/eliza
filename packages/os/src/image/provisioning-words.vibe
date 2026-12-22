@@ -1,0 +1,22 @@
+// spec/os/image/provisioning.md, "Story: Make my launcher Home on first boot"; spec/os/image/provisioning.md, "Story: Start voice from the power button only on a listener image"
+//
+// One shared reader for the provisioning tables bound from words
+// provisioning does not mint: the manifest component-element table
+// and the SystemUI patch-name table. Each site used to index its
+// table directly, so a word naming an inherited Object member --
+// "constructor", "toString", "__proto__" and their kin, all plain
+// manifest element or patch names -- read back as a function or
+// the prototype object instead of as the unlisted word it is: a
+// manifest element with such a name was admitted as a component
+// carrying a function where its kind belongs instead of being
+// skipped as a non-component element, and a patch list naming
+// such a word was admitted as a staged bundle carrying a function
+// instead of refusing as an unknown SystemUI patch. A table word
+// reads only when the table itself names it, exact-literal: never
+// trimmed, case-folded or cleaned into the word it resembles, and
+// an inherited name is an unlisted word like any other, so
+// provisioning skips or refuses it as unlisted.
+
+export function readProvisioningWord<Value>(table: Readonly<Record<string, Value>>, word: string): Value | undefined {
+  return Object.hasOwn(table, word) ? table[word] : undefined
+}
