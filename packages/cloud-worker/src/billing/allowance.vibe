@@ -201,7 +201,7 @@ interface InvoiceOwner {
   readonly invoiceId: string
 }
 
-effect function upgradePeriodForInvoice(tx: Tx, organizationId: string, invoiceId: string, environment: CloudEnvironment): ({ readonly key: string; readonly period: Period } | undefined)!(StoreFailure | RowCorrupt) {
+effect function upgradePeriodForInvoice(tx: Tx, organizationId: string, invoiceId: string, environment: CloudEnvironment): ({ readonly key: string; readonly period: Period } | undefined)!(StoreFailure | RowCorrupt | InvalidAllowancePeriod) {
   const commandRow = (try tx.query(
     `SELECT state FROM subscription_commands
       WHERE organization_id = $1 AND kind = 'upgrade' AND status = 'succeeded' AND stripe_invoice_id = $2
@@ -219,14 +219,20 @@ effect function upgradePeriodForInvoice(tx: Tx, organizationId: string, invoiceI
       ORDER BY key FOR UPDATE`,
     [organizationId, periodStart, periodEnd, renewalKey(environment, "")]
   )
-  if (rows.length !== 1) return undefined
-  const key = toText(rows[0]?.key)
-  if (key === undefined) return undefined
-  const loaded = try loadRow(tx, periodRows, key, false)
-  if (!loaded.found) return undefined
-  const period = loaded.state
-  if (period.source.tag !== "RenewalInvoice" || period.adjustment <= 0 || rankOf(period.planKey) < rankOf(targetPlanKey)) return undefined
-  return { key, period }
+  const matches: Array<{ readonly key: string; readonly period: Period }> = []
+  for (const row of rows) {
+    const key = toText(row.key)
+    if (key === undefined) continue
+    const loaded = try loadRow(tx, periodRows, key, false)
+    if (!loaded.found) continue
+    const period = loaded.state
+    if (period.source.tag === "RenewalInvoice" && period.adjustment > 0 && rankOf(period.planKey) >= rankOf(targetPlanKey)) {
+      matches.push({ key, period })
+    }
+  }
+  if (matches.length === 0) return undefined
+  if (matches.length > 1) throw new InvalidAllowancePeriod({ key: renewalKey(environment, invoiceId) })
+  return matches[0]
 }
 
 export effect function changeInvoiceAllowance(tx: Tx, owner: InvoiceOwner, change: InvoiceAllowanceChange, now: number): PeriodStep!(AllowanceFailure | InvalidAllowancePeriod)!Deployment {
