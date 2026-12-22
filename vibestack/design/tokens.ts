@@ -52,6 +52,28 @@ export interface TextSize { size: string; leading?: string; tracking?: string }
 interface TokenChange { path: string; value: string; reason: string }
 
 const text: [RegExp, string] = [/\S/, "a value"]
+/** A free-form token value is written as one CSS declaration value, so it must not end that declaration, open a rule or comment, or leave a quote or bracket unclosed for the declarations after it to close. */
+const declarationValue = (value: string): boolean => {
+  if (!/\S/.test(value)) return false
+  const open: string[] = []
+  let quote = ""
+  for (let at = 0; at < value.length; at += 1) {
+    const char = value[at]!
+    if (quote) {
+      if (char === "\\") at += 1
+      else if (char === quote) quote = ""
+      else if (char === "\n" || char === "\r" || char === "\f") return false
+      continue
+    }
+    if (char === '"' || char === "'") quote = char
+    else if (char === "/" && value[at + 1] === "*") return false
+    else if (char === "(" || char === "[") open.push(char)
+    else if (char === ")" || char === "]") {
+      if (open.pop() !== (char === ")" ? "(" : "[")) return false
+    } else if (char === ";" || char === "{" || char === "}" || (char < " " && char !== "\t") || char === "\u007f") return false
+  }
+  return quote === "" && open.length === 0
+}
 const length: [RegExp, string] = [/^\d*\.?\d+(?:rem|px)$/, "a length in rem or px"]
 const leading: [RegExp, string] = [/^\d*\.?\d+(?:rem|px)?$/, "a line height: a number, or a length in rem or px"]
 const tracking: [RegExp, string] = [/^(?:0|-?\d*\.?\d+em)$/, "a letter spacing in em"]
@@ -112,7 +134,7 @@ export function parseTokens(input: unknown): Tokens {
   const problems = found.concat(holes(input, "").filter(([path]) => path && !(tokenGroups.some((pattern) => pattern.test(path)) && !kindOf(path)))).flatMap(([path, value]) => {
     const kind = kindOf(path)
     if (!kind) return [`unknown token path: ${path}`]
-    return typeof value === "string" && kind[0].test(value) ? [] : [`${path}: expected ${kind[1]}, got ${JSON.stringify(value)}`]
+    return typeof value === "string" && (kind === text ? declarationValue(value) : kind[0].test(value)) ? [] : [`${path}: expected ${kind[1]}, got ${JSON.stringify(value)}`]
   }).concat(required.filter((path) => !found.some(([at]) => at === path)).map((path) => `${path}: missing`))
     // A dark value overrides a light one, so a dark-only color would have nothing to stand for in light.
     .concat(found.filter(([path]) => path.startsWith("color.dark.") && !found.some(([at]) => at === path.replace("dark", "light"))).map(([path]) => `${path}: no light value`))

@@ -61,6 +61,9 @@ test("apply accepts a valid change and rejects an unknown path, an invalid color
   expect(() => parseTokens({ ...tokens, color: { ...tokens.color, dark: { ...tokens.color.dark, brand: "oklch(0.5 0.1 200)" } } })).toThrow("color.dark.brand: no light value")
   expect(() => parseTokens({ ...tokens, text: { body: "20" } })).toThrow("text.body: expected a length in rem or px")
   expect(() => parseTokens({ ...tokens, keyframes: { blink: "opacity:0" } })).toThrow("keyframes.blink: expected keyframe stops")
+  expect(() => parseTokens({ ...tokens, font: { ...tokens.font, sans: "Inter; } body { display: none" } })).toThrow("font.sans: expected a value")
+  expect(() => parseTokens({ ...tokens, shadow: { card: "0 1px 2px rgb(0 0 0" } })).toThrow("shadow.card: expected a value")
+  expect(parseTokens({ ...tokens, gradient: { sky: "linear-gradient(var(--primary), var(--card))" } }).gradient.sky).toContain("linear-gradient")
   expect(() => parseTokens({ ...tokens, text: { ...tokens.text, primary: "1rem" } })).toThrow("text.primary: also a color")
 })
 
