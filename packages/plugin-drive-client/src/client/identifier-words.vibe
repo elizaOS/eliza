@@ -1,0 +1,38 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Identifiers are strictly validated, Drive queries use one audited escaper, and listing stays bounded without looping"; spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId"
+//
+// One exact-literal reader for the Drive binding words the client
+// sends: the grant, expected account and expected linked-at words
+// scoping every call, the connection a disconnect names, the
+// resumable-upload session token, the required and expected-head
+// revision words an edit is bound to, the idempotency key a write
+// is deduplicated by, and the email and domain words a permission
+// grants. Every one is matched exactly by the far side and issued
+// clean by its producer, so a padded, blank or respelled word
+// (zero-width, NBSP, bidi or control characters) named a grant,
+// account, connection, session, revision or share target that
+// does not exist, or one the far side might strip into a
+// different one. Case and interior spelling are preserved and
+// nothing folds or trims: scoping a call to an account, binding
+// an edit to a revision and granting a permission are granting,
+// so their words read exact-literal only, and a refused word
+// sends nothing rather than being cleaned into the clean word.
+// Drive file, parent, permission, comment, reply, revision and
+// proposal identifiers keep their strict Drive-id grammar, and
+// names, content, ranges and search words keep their own
+// handling and stay exact.
+// eslint-disable-next-line no-control-regex -- Drive binding words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readDriveIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function driveIdentifierWordsValid(
+  identifiers: readonly (string | undefined)[],
+): boolean {
+  return identifiers.every(
+    (value) => value === undefined || readDriveIdentifierWord(value) === value,
+  )
+}

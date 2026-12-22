@@ -1,0 +1,82 @@
+// spec/drive/index.md, "Story: Connect and read Google Drive incrementally without leaking across accounts"; spec/cloud/services/google/drive.md, "Identifiers are strictly validated, Drive queries use one audited escaper, and listing stays bounded without looping"; spec/cloud/services/google/drive.md, "Docs v1 and Slides v1 edits require native Workspace files and an exact requiredRevisionId"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  driveIdentifierWordsValid, managedDriveClient, readDriveIdentifierWord,
+  type ManagedDriveTransport,
+} from "../src/index.vibe"
+
+describe("drive identifier words", () => {
+  it("reads shipped Drive binding words exactly, case preserved", () => {
+    for (const value of ["conn-1", "conn-2", "owner-subject", "2026-12-10T12:00:00.000Z", "rev_1", "rev_2", "srev_1", "owner@example.com", "example.com", "sess-1", "idem-1", "__proto__"]) {
+      assert.strictEqual(readDriveIdentifierWord(value), value)
+    }
+    assert.isTrue(driveIdentifierWordsValid(["conn-1", undefined, "owner-subject"]))
+    assert.isTrue(driveIdentifierWordsValid([]))
+  })
+
+  it("refuses padded, blank and respelled Drive binding words instead of aliasing a clean one", () => {
+    for (const value of [" conn-1", "conn-1 ", "\tconn-1", "", " ", "conn-1\u200b", "\u200b", "\u00a0conn-1", "owner\u00a0-subject", "rev_1\u202e", "rev\u0085_1", "conn\u0007-1", "idem-1\n", "\ufeffconn-1", "conn-1\u2060", "owner @example.com", "2026-12-10 12:00:00.000Z"]) {
+      assert.strictEqual(readDriveIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readDriveIdentifierWord(42), undefined)
+    assert.strictEqual(readDriveIdentifierWord(null), undefined)
+    assert.isFalse(driveIdentifierWordsValid(["conn-1", "owner-subject\u200b"]))
+  })
+
+  it.effect("sends shipped binding words exactly and sends nothing for a padded or respelled one", effect () => {
+    const calls: Array<{ readonly method: string; readonly path: string; readonly body?: unknown }> = []
+    const transport: ManagedDriveTransport = {
+      effect request(path, options) {
+        const method = options.method ?? "GET"
+        calls.push({ method, path, ...(options.body === undefined ? {} : { body: options.body }) })
+        if (path.startsWith("/api/v1/eliza/google/drive/files?")) {
+          return { files: [{ id: "file_123", name: "Roadmap", mimeType: "application/vnd.google-apps.document" }], nextPageToken: null, incompleteSearch: false }
+        }
+        if (path.startsWith("/api/v1/eliza/google/drive/docs/file_123")) {
+          return { documentId: "file_123", writeControl: { requiredRevisionId: "rev_2" }, replies: [{}] }
+        }
+        if (path.endsWith("/permissions")) {
+          return { permission: { id: "perm_1", type: "user", role: "writer", emailAddress: "owner@example.com" } }
+        }
+        return { ok: true }
+      },
+    }
+    const client = managedDriveClient(transport)
+    const scope = { grantId: "conn-1", expectedAccountId: "owner-subject", expectedLinkedAt: "2026-12-10T12:00:00.000Z" }
+    const listed = try client.listFiles({ parentId: "folder_1", pageSize: 10 }, scope)
+    assert.equal(listed.files.length, 1)
+    assert.include(calls[0]?.path ?? "", "grantId=conn-1")
+    assert.include(calls[0]?.path ?? "", "expectedAccountId=owner-subject")
+    const updated = try client.batchUpdateDoc("file_123", "rev_1", [{ insertText: { text: "Updated " } }], scope)
+    assert.equal(updated.revisionId, "rev_2")
+    const granted = try client.createPermission("file_123", { type: "user", role: "writer", emailAddress: "owner@example.com" }, scope)
+    assert.equal(granted.id, "perm_1")
+    try client.disconnectDrive("conn-1")
+
+    const sent = calls.length
+    const refused = [
+      client.listFiles({ parentId: "folder_1" }, { grantId: " conn-1" }),
+      client.listFiles({ parentId: "folder_1" }, { expectedAccountId: "owner-subject\u200b" }),
+      client.listFiles({ parentId: "folder_1" }, { expectedLinkedAt: "2026-12-10T12:00:00.000Z " }),
+      client.getFile("file_123", { grantId: "conn-1\u202e" }),
+      client.driveStatus(" conn-1"),
+      client.disconnectDrive(" conn-1 "),
+      client.disconnectDrive(""),
+      client.uploadResumableChunk({ sessionToken: "sess-1\u200b", offset: 0, totalBytes: 10, chunkBytes: 10 }),
+      client.batchUpdateDoc("file_123", " rev_1", []),
+      client.batchUpdateSlide("deck_1", "rev_1\u200b", []),
+      client.updateFileContent("file_123", { mimeType: "text/plain", dataBase64: "aGk=", expectedHeadRevisionId: "rev_1 " }),
+      client.copyFile("file_123", { idempotencyKey: " idem-1" }),
+      client.uploadMultipart({ name: "a.txt", mimeType: "text/plain", dataBase64: "aGk=", byteLength: 2, idempotencyKey: "idem-1\u200b" }),
+      client.beginResumableUpload({ name: "a.txt", mimeType: "text/plain", totalBytes: 10000000, idempotencyKey: "" }),
+      client.createPermission("file_123", { type: "user", role: "writer", emailAddress: " owner@example.com" }),
+      client.createPermission("file_123", { type: "domain", role: "reader", domain: "example.com\u200b" }),
+      client.updatePermission("file_123", "perm_1", { role: "reader", emailAddress: "owner@example.com " }),
+    ]
+    for (const attempt of refused) {
+      const failure = try Effect.flip(attempt)
+      assert.equal(failure._tag, "DriveValidationFailed")
+    }
+    assert.equal(calls.length, sent)
+  })
+})

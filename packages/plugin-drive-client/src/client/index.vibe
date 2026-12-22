@@ -30,6 +30,7 @@ import {
   type DriveCommentWire, type DriveFileWire, type DrivePermissionWire, type DriveReplyWire, type DriveRevisionWire,
   type DriveSharedDriveWire, type DriveUserWire,
 } from "./wire.schema.vibe"
+import { driveIdentifierWordsValid, readDriveIdentifierWord } from "./identifier-words.vibe"
 
 export type DriveTransportMethod = "GET" | "POST" | "PATCH" | "DELETE"
 
@@ -69,6 +70,28 @@ effect function present(field: string, value: string): string!DriveValidationFai
   const trimmed = value.trim()
   if (trimmed === "") throw new DriveValidationFailed({ field, detail: `${field} must not be empty` })
   return trimmed
+}
+
+effect function assertDriveIdentifierWord(field: string, value: string): string!DriveValidationFailed {
+  if (readDriveIdentifierWord(value) !== value) {
+    throw new DriveValidationFailed({ field, detail: `${field} must be read exactly as issued, without padding or respelling` })
+  }
+  return value
+}
+
+type DriveOptionalWord = string | undefined
+
+type DriveScopeWords = DriveScopeContext | undefined
+
+effect function assertDriveOptionalIdentifierWord(field: string, value: string | undefined): DriveOptionalWord!DriveValidationFailed {
+  return value === undefined ? undefined : try assertDriveIdentifierWord(field, value)
+}
+
+effect function assertDriveScopeWords(scope?: DriveScopeContext): DriveScopeWords!DriveValidationFailed {
+  if (!driveIdentifierWordsValid([scope?.grantId, scope?.expectedAccountId, scope?.expectedLinkedAt])) {
+    throw new DriveValidationFailed({ field: "scope", detail: "grantId, expectedAccountId and expectedLinkedAt must be read exactly as issued, without padding or respelling" })
+  }
+  return scope
 }
 
 function query(entries: Readonly<Record<string, string | undefined>>): string {
@@ -393,7 +416,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
       throw new DriveValidationFailed({ field: "mimeType", detail: `Unsupported export MIME ${target} for ${options.sourceMimeType}` })
     }
     const raw = try decoded(DriveExportPayloadWire, try call(`${driveBase}/files/${id}/export${query({
-      ...scopeQuery(scope),
+      ...scopeQuery(try assertDriveScopeWords(scope)),
       mimeType: target,
       sourceMimeType: options.sourceMimeType,
     })}`, { method: "GET" }))
@@ -414,7 +437,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
     },
 
     effect driveStatus(grantId?: string, side: "owner" | "agent" = "owner"): GoogleDriveConnection!DriveFailure {
-      const row = try decoded(DriveConnectionWire, try call(`${googleBase}/status${query({ side, grantId })}`, { method: "GET" }))
+      const row = try decoded(DriveConnectionWire, try call(`${googleBase}/status${query({ side, grantId: try assertDriveOptionalIdentifierWord("grantId", grantId) })}`, { method: "GET" }))
       return connectionOf(row)
     },
 
@@ -428,12 +451,12 @@ function driveAccountAndReadMethods(call: DriveCall) {
     effect disconnectDrive(connectionId: string): void!DriveFailure {
       try decoded(DriveDisconnectWire, try call(`${googleBase}/disconnect`, {
         method: "POST",
-        body: { side: "owner", connectionId: try present("connectionId", connectionId) },
+        body: { side: "owner", connectionId: try assertDriveIdentifierWord("connectionId", connectionId) },
       }))
     },
 
     effect getAbout(scope?: DriveScopeContext): DriveAbout!DriveFailure {
-      const raw = try decoded(DriveAboutWire, try call(`${driveBase}/about${query(scopeQuery(scope))}`, { method: "GET" }))
+      const raw = try decoded(DriveAboutWire, try call(`${driveBase}/about${query(scopeQuery(try assertDriveScopeWords(scope)))}`, { method: "GET" }))
       return {
         user: userOf(raw.user),
         storageQuota: {
@@ -452,7 +475,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
     effect listDrives(options: { readonly pageSize?: number; readonly pageToken?: string } = {}, scope?: DriveScopeContext): DriveSharedDriveListPage!DriveFailure {
       const page = try validateDriveListPagination(options.pageSize, options.pageToken)
       const raw = try decoded(DriveSharedDriveListWire, try call(`${driveBase}/drives${query({
-        ...scopeQuery(scope),
+        ...scopeQuery(try assertDriveScopeWords(scope)),
         pageSize: String(page.pageSize),
         pageToken: page.pageToken,
       })}`, { method: "GET" }))
@@ -466,7 +489,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
       const parentId = filter.parentId ?? filter.folderId
       if (parentId !== undefined) try assertValidDriveId("parentId", parentId)
       if (filter.driveId !== undefined) try assertValidDriveId("driveId", filter.driveId)
-      const raw = try decoded(DriveFileListWire, try call(`${driveBase}/files${buildFilesQuery(filter, page.pageSize, page.pageToken, scope)}`, { method: "GET" }))
+      const raw = try decoded(DriveFileListWire, try call(`${driveBase}/files${buildFilesQuery(filter, page.pageSize, page.pageToken, try assertDriveScopeWords(scope))}`, { method: "GET" }))
       const next = raw.nextPageToken ?? null
       if (!isDrivePageResponseValid(page.pageToken, next, raw.files.length, page.pageSize)) throw invalidResponse("invalid_file_page")
       return { files: raw.files.map(fileOf), nextPageToken: next, incompleteSearch: raw.incompleteSearch === true }
@@ -474,7 +497,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
 
     effect getFile(fileId: string, scope?: DriveScopeContext): DriveFile!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
-      const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files/${id}${query(scopeQuery(scope))}`, { method: "GET" }))
+      const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files/${id}${query(scopeQuery(try assertDriveScopeWords(scope)))}`, { method: "GET" }))
       return fileOf(raw.file)
     },
 
@@ -488,7 +511,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
         ? { Range: `bytes=${options.rangeStart}-${options.rangeEnd}` }
         : undefined
       return try decoded(DriveBinaryPayloadWire, try call(`${driveBase}/files/${id}/content${query({
-        ...scopeQuery(scope),
+        ...scopeQuery(try assertDriveScopeWords(scope)),
         acknowledgeAbuse: options.acknowledgeAbuse === true ? "true" : undefined,
         rangeStart: options.rangeStart === undefined ? undefined : String(options.rangeStart),
         rangeEnd: options.rangeEnd === undefined ? undefined : String(options.rangeEnd),
@@ -508,7 +531,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
       return try decoded(DriveDownloadPayloadWire, try call(`${driveBase}/files/${id}/download`, {
         method: "POST",
         body: {
-          ...scopeBody(scope),
+          ...scopeBody(try assertDriveScopeWords(scope)),
           ...(options.mimeType === undefined ? {} : { mimeType: options.mimeType }),
           ...(options.revisionId === undefined ? {} : { revisionId: options.revisionId }),
         },
@@ -531,7 +554,7 @@ function driveAccountAndReadMethods(call: DriveCall) {
       const target = try present("mimeType", mimeType)
       return try decoded(DriveDownloadPayloadWire, try call(`${driveBase}/files/${id}/download`, {
         method: "POST",
-        body: { ...scopeBody(scope), mimeType: target },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), mimeType: target },
       }))
     },
   }
@@ -557,7 +580,7 @@ function driveFileWriteMethods(call: DriveCall) {
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files`, {
         method: "POST",
         body: {
-          ...scopeBody(scope),
+          ...scopeBody(try assertDriveScopeWords(scope)),
           name,
           mimeType,
           ...(input.parents === undefined ? {} : { parents: input.parents }),
@@ -579,7 +602,7 @@ function driveFileWriteMethods(call: DriveCall) {
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files`, {
         method: "POST",
         body: {
-          ...scopeBody(scope),
+          ...scopeBody(try assertDriveScopeWords(scope)),
           name,
           mimeType: DRIVE_MIME_TYPES.shortcut,
           ...(input.parents === undefined ? {} : { parents: input.parents }),
@@ -607,11 +630,12 @@ function driveFileWriteMethods(call: DriveCall) {
         throw new DriveValidationFailed({ field: "byteLength", detail: "Multipart upload requires 1..5242880 bytes" })
       }
       for (const parent of input.parents ?? []) try assertValidDriveId("parentId", parent)
+      const idempotencyKey = try assertDriveOptionalIdentifierWord("idempotencyKey", input.idempotencyKey)
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files/upload`, {
         method: "POST",
-        ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+        ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
         body: {
-          ...scopeBody(scope),
+          ...scopeBody(try assertDriveScopeWords(scope)),
           name,
           mimeType,
           dataBase64: input.dataBase64,
@@ -641,11 +665,12 @@ function driveFileWriteMethods(call: DriveCall) {
       }
       for (const parent of input.parents ?? []) try assertValidDriveId("parentId", parent)
       if (input.fileId !== undefined) try assertValidDriveId("fileId", input.fileId)
+      const idempotencyKey = try assertDriveOptionalIdentifierWord("idempotencyKey", input.idempotencyKey)
       return try decoded(DriveResumableSessionWire, try call(`${driveBase}/uploads/sessions`, {
         method: "POST",
-        ...(input.idempotencyKey === undefined ? {} : { idempotencyKey: input.idempotencyKey }),
+        ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
         body: {
-          ...scopeBody(scope),
+          ...scopeBody(try assertDriveScopeWords(scope)),
           name,
           mimeType,
           totalBytes: input.totalBytes,
@@ -667,14 +692,14 @@ function driveFileWriteMethods(call: DriveCall) {
       },
       scope?: DriveScopeContext,
     ): DriveUploadChunkResult!DriveFailure {
-      const token = try present("sessionToken", input.sessionToken)
+      const token = try assertDriveIdentifierWord("sessionToken", input.sessionToken)
       if (input.probe !== true && !isResumableChunkValid(input.offset, input.chunkBytes, input.totalBytes)) {
         throw new DriveValidationFailed({ field: "chunkBytes", detail: "Non-final resumable chunks must be positive multiples of 256 KiB" })
       }
       const raw = try decoded(DriveUploadChunkWire, try call(`${driveBase}/uploads/chunks`, {
         method: "POST",
         body: {
-          ...scopeBody(scope),
+          ...scopeBody(try assertDriveScopeWords(scope)),
           sessionToken: token,
           offset: input.offset,
           ...(input.dataBase64 === undefined ? {} : { dataBase64: input.dataBase64 }),
@@ -702,7 +727,7 @@ function driveFileWriteMethods(call: DriveCall) {
       for (const p of patch.removeParents ?? []) try assertValidDriveId("removeParents", p)
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files/${id}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), ...patch },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), ...patch },
       }))
       return fileOf(raw.file)
     },
@@ -714,14 +739,15 @@ function driveFileWriteMethods(call: DriveCall) {
     ): DriveFile!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const mimeType = try present("mimeType", input.mimeType)
+      const expectedHeadRevisionId = try assertDriveOptionalIdentifierWord("expectedHeadRevisionId", input.expectedHeadRevisionId)
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files/${id}/content`, {
         method: "PATCH",
-        ...(input.expectedHeadRevisionId === undefined ? {} : { ifMatch: input.expectedHeadRevisionId }),
+        ...(expectedHeadRevisionId === undefined ? {} : { ifMatch: expectedHeadRevisionId }),
         body: {
-          ...scopeBody(scope),
+          ...scopeBody(try assertDriveScopeWords(scope)),
           mimeType,
           dataBase64: input.dataBase64,
-          ...(input.expectedHeadRevisionId === undefined ? {} : { expectedHeadRevisionId: input.expectedHeadRevisionId }),
+          ...(expectedHeadRevisionId === undefined ? {} : { expectedHeadRevisionId }),
         },
       }))
       return fileOf(raw.file)
@@ -734,11 +760,12 @@ function driveFileWriteMethods(call: DriveCall) {
     ): DriveFile!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       for (const p of options.parents ?? []) try assertValidDriveId("parents", p)
+      const idempotencyKey = try assertDriveOptionalIdentifierWord("idempotencyKey", options.idempotencyKey)
       const raw = try decoded(DriveFileEnvelopeWire, try call(`${driveBase}/files/${id}/copy`, {
         method: "POST",
-        ...(options.idempotencyKey === undefined ? {} : { idempotencyKey: options.idempotencyKey }),
+        ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
         body: {
-          ...scopeBody(scope),
+          ...scopeBody(try assertDriveScopeWords(scope)),
           ...(options.name === undefined ? {} : { name: options.name }),
           ...(options.parents === undefined ? {} : { parents: options.parents }),
           ...(options.mimeType === undefined ? {} : { mimeType: options.mimeType }),
@@ -758,7 +785,7 @@ function driveFileWriteMethods(call: DriveCall) {
         throw new DriveValidationFailed({ field: "ownerConfirmed", detail: "Permanent delete requires explicit owner confirmation" })
       }
       try decoded(DriveOkWire, try call(`${driveBase}/files/${id}${query({
-        ...scopeQuery(scope),
+        ...scopeQuery(try assertDriveScopeWords(scope)),
         ownerConfirmed: "true",
         driveId: options.driveId,
       })}`, { method: "DELETE" }))
@@ -773,7 +800,7 @@ function driveFileWriteMethods(call: DriveCall) {
         throw new DriveValidationFailed({ field: "ownerConfirmed", detail: "Empty trash requires explicit owner confirmation" })
       }
       try decoded(DriveOkWire, try call(`${driveBase}/trash${query({
-        ...scopeQuery(scope),
+        ...scopeQuery(try assertDriveScopeWords(scope)),
         ownerConfirmed: "true",
         driveId: options.driveId,
       })}`, { method: "DELETE" }))
@@ -791,7 +818,7 @@ function driveCollabMethods(call: DriveCall) {
       const id = try assertValidDriveId("fileId", fileId)
       const page = try validateDriveListPagination(options.pageSize, options.pageToken)
       const raw = try decoded(DrivePermissionsListWire, try call(`${driveBase}/files/${id}/permissions${query({
-        ...scopeQuery(scope),
+        ...scopeQuery(try assertDriveScopeWords(scope)),
         pageSize: String(page.pageSize),
         pageToken: page.pageToken,
       })}`, { method: "GET" }))
@@ -818,9 +845,11 @@ function driveCollabMethods(call: DriveCall) {
       if (!isPermissionTargetValid(input)) {
         throw new DriveValidationFailed({ field: "permission", detail: "Permission target fields do not match permission type and role" })
       }
+      try assertDriveOptionalIdentifierWord("emailAddress", input.emailAddress)
+      try assertDriveOptionalIdentifierWord("domain", input.domain)
       const raw = try decoded(DrivePermissionEnvelopeWire, try call(`${driveBase}/files/${id}/permissions`, {
         method: "POST",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), ...input },
       }))
       return permissionOf(raw.permission)
     },
@@ -840,9 +869,11 @@ function driveCollabMethods(call: DriveCall) {
     ): DrivePermission!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const pid = try assertValidDriveId("permissionId", permissionId)
+      try assertDriveOptionalIdentifierWord("emailAddress", input.emailAddress)
+      try assertDriveOptionalIdentifierWord("domain", input.domain)
       const raw = try decoded(DrivePermissionEnvelopeWire, try call(`${driveBase}/files/${id}/permissions/${pid}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), ...input },
       }))
       return permissionOf(raw.permission)
     },
@@ -850,7 +881,7 @@ function driveCollabMethods(call: DriveCall) {
     effect deletePermission(fileId: string, permissionId: string, scope?: DriveScopeContext): void!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const pid = try assertValidDriveId("permissionId", permissionId)
-      try decoded(DriveOkWire, try call(`${driveBase}/files/${id}/permissions/${pid}${query(scopeQuery(scope))}`, { method: "DELETE" }))
+      try decoded(DriveOkWire, try call(`${driveBase}/files/${id}/permissions/${pid}${query(scopeQuery(try assertDriveScopeWords(scope)))}`, { method: "DELETE" }))
     },
 
     effect listAccessProposals(
@@ -861,7 +892,7 @@ function driveCollabMethods(call: DriveCall) {
       const id = try assertValidDriveId("fileId", fileId)
       const page = try validateDriveListPagination(options.pageSize, options.pageToken)
       const raw = try decoded(DriveAccessProposalsListWire, try call(`${driveBase}/files/${id}/access-proposals${query({
-        ...scopeQuery(scope),
+        ...scopeQuery(try assertDriveScopeWords(scope)),
         pageSize: String(page.pageSize),
         pageToken: page.pageToken,
       })}`, { method: "GET" }))
@@ -889,7 +920,7 @@ function driveCollabMethods(call: DriveCall) {
       const pid = try assertValidDriveId("proposalId", proposalId)
       try decoded(DriveOkWire, try call(`${driveBase}/files/${id}/access-proposals/${pid}/resolve`, {
         method: "POST",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), ...input },
       }))
     },
 
@@ -901,7 +932,7 @@ function driveCollabMethods(call: DriveCall) {
       const id = try assertValidDriveId("fileId", fileId)
       const page = try validateDriveListPagination(options.pageSize, options.pageToken)
       const raw = try decoded(DriveCommentsListWire, try call(`${driveBase}/files/${id}/comments${query({
-        ...scopeQuery(scope),
+        ...scopeQuery(try assertDriveScopeWords(scope)),
         pageSize: String(page.pageSize),
         pageToken: page.pageToken,
         includeDeleted: options.includeDeleted === undefined ? undefined : String(options.includeDeleted),
@@ -921,7 +952,7 @@ function driveCollabMethods(call: DriveCall) {
       const raw = try decoded(DriveCommentEnvelopeWire, try call(`${driveBase}/files/${id}/comments`, {
         method: "POST",
         body: {
-          ...scopeBody(scope),
+          ...scopeBody(try assertDriveScopeWords(scope)),
           content,
           ...(input.anchor === undefined ? {} : { anchor: input.anchor }),
           ...(input.quotedFileContent === undefined ? {} : {
@@ -945,7 +976,7 @@ function driveCollabMethods(call: DriveCall) {
       const cid = try assertValidDriveId("commentId", commentId)
       const raw = try decoded(DriveCommentEnvelopeWire, try call(`${driveBase}/files/${id}/comments/${cid}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), ...input },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), ...input },
       }))
       return commentOf(raw.comment)
     },
@@ -953,7 +984,7 @@ function driveCollabMethods(call: DriveCall) {
     effect deleteComment(fileId: string, commentId: string, scope?: DriveScopeContext): void!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const cid = try assertValidDriveId("commentId", commentId)
-      try decoded(DriveOkWire, try call(`${driveBase}/files/${id}/comments/${cid}${query(scopeQuery(scope))}`, { method: "DELETE" }))
+      try decoded(DriveOkWire, try call(`${driveBase}/files/${id}/comments/${cid}${query(scopeQuery(try assertDriveScopeWords(scope)))}`, { method: "DELETE" }))
     },
 
     effect createReply(
@@ -967,7 +998,7 @@ function driveCollabMethods(call: DriveCall) {
       const content = try present("content", input.content)
       const raw = try decoded(DriveReplyEnvelopeWire, try call(`${driveBase}/files/${id}/comments/${cid}/replies`, {
         method: "POST",
-        body: { ...scopeBody(scope), content, ...(input.action === undefined ? {} : { action: input.action }) },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), content, ...(input.action === undefined ? {} : { action: input.action }) },
       }))
       return replyOf(raw.reply)
     },
@@ -978,7 +1009,7 @@ function driveCollabMethods(call: DriveCall) {
       const rid = try assertValidDriveId("replyId", replyId)
       const raw = try decoded(DriveReplyEnvelopeWire, try call(`${driveBase}/files/${id}/comments/${cid}/replies/${rid}`, {
         method: "PATCH",
-        body: { ...scopeBody(scope), content: try present("content", content) },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), content: try present("content", content) },
       }))
       return replyOf(raw.reply)
     },
@@ -987,7 +1018,7 @@ function driveCollabMethods(call: DriveCall) {
       const id = try assertValidDriveId("fileId", fileId)
       const cid = try assertValidDriveId("commentId", commentId)
       const rid = try assertValidDriveId("replyId", replyId)
-      try decoded(DriveOkWire, try call(`${driveBase}/files/${id}/comments/${cid}/replies/${rid}${query(scopeQuery(scope))}`, { method: "DELETE" }))
+      try decoded(DriveOkWire, try call(`${driveBase}/files/${id}/comments/${cid}/replies/${rid}${query(scopeQuery(try assertDriveScopeWords(scope)))}`, { method: "DELETE" }))
     },
 
     effect listRevisions(
@@ -998,7 +1029,7 @@ function driveCollabMethods(call: DriveCall) {
       const id = try assertValidDriveId("fileId", fileId)
       const page = try validateDriveListPagination(options.pageSize, options.pageToken)
       const raw = try decoded(DriveRevisionsListWire, try call(`${driveBase}/files/${id}/revisions${query({
-        ...scopeQuery(scope),
+        ...scopeQuery(try assertDriveScopeWords(scope)),
         pageSize: String(page.pageSize),
         pageToken: page.pageToken,
       })}`, { method: "GET" }))
@@ -1010,7 +1041,7 @@ function driveCollabMethods(call: DriveCall) {
     effect getRevision(fileId: string, revisionId: string, scope?: DriveScopeContext): DriveRevision!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
       const rid = try assertValidDriveId("revisionId", revisionId)
-      const raw = try decoded(DriveRevisionEnvelopeWire, try call(`${driveBase}/files/${id}/revisions/${rid}${query(scopeQuery(scope))}`, { method: "GET" }))
+      const raw = try decoded(DriveRevisionEnvelopeWire, try call(`${driveBase}/files/${id}/revisions/${rid}${query(scopeQuery(try assertDriveScopeWords(scope)))}`, { method: "GET" }))
       return revisionOf(raw.revision)
     },
   }
@@ -1020,7 +1051,7 @@ function driveWorkspaceMethods(call: DriveCall) {
   return {
     effect getDoc(fileId: string, scope?: DriveScopeContext): DriveDocDocument!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
-      const raw = try decoded(DriveDocEnvelopeWire, try call(`${driveBase}/docs/${id}${query(scopeQuery(scope))}`, { method: "GET" }))
+      const raw = try decoded(DriveDocEnvelopeWire, try call(`${driveBase}/docs/${id}${query(scopeQuery(try assertDriveScopeWords(scope)))}`, { method: "GET" }))
       return docOf(raw.document, id)
     },
 
@@ -1031,12 +1062,12 @@ function driveWorkspaceMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DriveDocBatchUpdateResult!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
-      const rev = try present("requiredRevisionId", requiredRevisionId)
+      const rev = try assertDriveIdentifierWord("requiredRevisionId", requiredRevisionId)
       const issue = workspaceBatchIssue(requests)
       if (issue) throw issue
       const raw = try decoded(DriveDocBatchUpdateWire, try call(`${driveBase}/docs/${id}/batch-update`, {
         method: "POST",
-        body: { ...scopeBody(scope), requiredRevisionId: rev, requests },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), requiredRevisionId: rev, requests },
       }))
       return {
         documentId: raw.documentId,
@@ -1057,7 +1088,7 @@ function driveWorkspaceMethods(call: DriveCall) {
         }
       }
       const params = new URLSearchParams()
-      for (const [k, v] of Object.entries(scopeQuery(scope))) if (v !== undefined) params.set(k, v)
+      for (const [k, v] of Object.entries(scopeQuery(try assertDriveScopeWords(scope)))) if (v !== undefined) params.set(k, v)
       for (const r of options.ranges ?? []) params.append("ranges", r)
       if (options.includeGridData !== undefined) params.set("includeGridData", String(options.includeGridData))
       const raw = try decoded(DriveSheetEnvelopeWire, try call(`${driveBase}/sheets/${id}?${params.toString()}`, { method: "GET" }))
@@ -1075,7 +1106,7 @@ function driveWorkspaceMethods(call: DriveCall) {
         throw new DriveValidationFailed({ field: "range", detail: `Range "${range}" exceeds 200x50 A1 bounds or is invalid` })
       }
       const raw = try decoded(DriveSheetValuesGetWire, try call(`${driveBase}/sheets/${id}/values${query({
-        ...scopeQuery(scope),
+        ...scopeQuery(try assertDriveScopeWords(scope)),
         range,
         valueRenderOption: options.valueRenderOption,
         majorDimension: options.majorDimension,
@@ -1105,7 +1136,7 @@ function driveWorkspaceMethods(call: DriveCall) {
       const raw = try decoded(DriveSheetValuesUpdateWire, try call(`${driveBase}/sheets/${id}/values/update`, {
         method: "POST",
         body: {
-          ...scopeBody(scope),
+          ...scopeBody(try assertDriveScopeWords(scope)),
           range: input.range,
           values: input.values,
           valueInputOption: input.valueInputOption ?? "USER_ENTERED",
@@ -1138,7 +1169,7 @@ function driveWorkspaceMethods(call: DriveCall) {
       const raw = try decoded(DriveSheetValuesAppendWire, try call(`${driveBase}/sheets/${id}/values/append`, {
         method: "POST",
         body: {
-          ...scopeBody(scope),
+          ...scopeBody(try assertDriveScopeWords(scope)),
           range: input.range,
           values: input.values,
           valueInputOption: input.valueInputOption ?? "USER_ENTERED",
@@ -1161,7 +1192,7 @@ function driveWorkspaceMethods(call: DriveCall) {
       }
       const raw = try decoded(DriveSheetValuesClearWire, try call(`${driveBase}/sheets/${id}/values/clear`, {
         method: "POST",
-        body: { ...scopeBody(scope), range },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), range },
       }))
       return { spreadsheetId: raw.spreadsheetId, clearedRange: raw.clearedRange ?? null }
     },
@@ -1175,14 +1206,14 @@ function driveWorkspaceMethods(call: DriveCall) {
       if (requests.length === 0) throw new DriveValidationFailed({ field: "requests", detail: "requests must not be empty" })
       const raw = try decoded(DriveSheetBatchUpdateWire, try call(`${driveBase}/sheets/${id}/batch-update`, {
         method: "POST",
-        body: { ...scopeBody(scope), requests },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), requests },
       }))
       return { spreadsheetId: raw.spreadsheetId, replies: raw.replies ?? [] }
     },
 
     effect getSlide(fileId: string, scope?: DriveScopeContext): DriveSlidePresentation!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
-      const raw = try decoded(DriveSlideEnvelopeWire, try call(`${driveBase}/slides/${id}${query(scopeQuery(scope))}`, { method: "GET" }))
+      const raw = try decoded(DriveSlideEnvelopeWire, try call(`${driveBase}/slides/${id}${query(scopeQuery(try assertDriveScopeWords(scope)))}`, { method: "GET" }))
       return presentationOf(raw.presentation, id)
     },
 
@@ -1195,7 +1226,7 @@ function driveWorkspaceMethods(call: DriveCall) {
       const id = try assertValidDriveId("fileId", fileId)
       const pageId = try assertValidDriveId("pageObjectId", pageObjectId)
       return try decoded(DriveSlideThumbnailWire, try call(`${driveBase}/slides/${id}/pages/${pageId}/thumbnail${query({
-        ...scopeQuery(scope),
+        ...scopeQuery(try assertDriveScopeWords(scope)),
         size,
       })}`, { method: "GET" }))
     },
@@ -1207,12 +1238,12 @@ function driveWorkspaceMethods(call: DriveCall) {
       scope?: DriveScopeContext,
     ): DriveSlideBatchUpdateResult!DriveFailure {
       const id = try assertValidDriveId("fileId", fileId)
-      const rev = try present("requiredRevisionId", requiredRevisionId)
+      const rev = try assertDriveIdentifierWord("requiredRevisionId", requiredRevisionId)
       const issue = workspaceBatchIssue(requests)
       if (issue) throw issue
       const raw = try decoded(DriveSlideBatchUpdateWire, try call(`${driveBase}/slides/${id}/batch-update`, {
         method: "POST",
-        body: { ...scopeBody(scope), requiredRevisionId: rev, requests },
+        body: { ...scopeBody(try assertDriveScopeWords(scope)), requiredRevisionId: rev, requests },
       }))
       return {
         presentationId: raw.presentationId,
