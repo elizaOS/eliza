@@ -61,7 +61,7 @@ export function extractMailLinks(text: string, maxLinks = 50): { readonly links:
   const links: GmailLink[] = []
   const seen = new Set<string>()
   let omitted = 0
-  for (const match of text.matchAll(/https:\/\/[^\s<>"'`]+/gi)) {
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
     const raw = trimmed(match[0])
     const link = safeMailLink({ href: raw, text: raw })
     if (link !== null && !seen.has(link.href)) {
