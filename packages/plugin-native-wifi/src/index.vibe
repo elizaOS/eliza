@@ -28,7 +28,15 @@ export effect function joinNativeWifi(network: ConnectOptions, device: WiFiClien
   }
   if (receipt.status !== "connected" && receipt.status !== "captivePortal") {
     const disconnected = receipt.status === "declined" || receipt.status === "notConnected" || receipt.status === "wrongPassword"
-    return { receipt, report: wifiJoinReport(network.ssid, false, disconnected ? { tag: "WifiDisconnected" } : { tag: "WifiNoAnswer" }) }
+    if (!disconnected) {
+      return { receipt, report: wifiJoinReport(network.ssid, false, { tag: "WifiNoAnswer" }) }
+    }
+    const read = tryPromise(() => device.getConnectivity()) catch () => undefined
+    if (read === undefined || read.ssid !== network.ssid || (!read.validated && !read.captivePortal)) {
+      return { receipt, report: wifiJoinReport(network.ssid, false, { tag: "WifiDisconnected" }) }
+    }
+    const observed: WifiRead = { tag: "WifiLink", networkId: read.ssid, validated: read.validated, portal: read.captivePortal }
+    return { receipt, report: wifiJoinReport(network.ssid, false, observed) }
   }
   const read = tryPromise(() => device.getConnectivity()) catch () => undefined
   const observed: WifiRead = read === undefined ? { tag: "WifiNoAnswer" } :
