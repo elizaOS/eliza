@@ -9,6 +9,14 @@ describe("resolveOpenAIBaseURL zero-width provider", () => {
         "https://api.cerebras.ai/v1",
       )
       assert.strictEqual(resolveOpenAIBaseURL(() => undefined, () => false), "https://api.openai.com/v1")
+      assert.strictEqual(
+        resolveOpenAIBaseURL((key) => ({ ELIZA_PROVIDER: "cere\u200cbras" }[key]), () => false),
+        "https://api.cerebras.ai/v1",
+      )
+      assert.strictEqual(
+        resolveOpenAIBaseURL((key) => ({ ELIZA_PROVIDER: "cere\u00adbras", OPENAI_BASE_URL: "https://api.cere\u200bbras.ai/v1" }[key]), () => false),
+        "https://api.cerebras.ai/v1",
+      )
     })
   })
 })
