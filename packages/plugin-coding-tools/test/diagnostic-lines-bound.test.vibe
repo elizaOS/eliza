@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDiagnosticMaxLines, extractCompactFailureDiagnostics } from "../src/lib/security.vibe"
+
+it("NaN diagnostic maximum falls back to the default", () => {
+  assert.strictEqual(boundedDiagnosticMaxLines(Number.NaN), 12)
+  assert.strictEqual(boundedDiagnosticMaxLines(Number.POSITIVE_INFINITY), 12)
+  assert.strictEqual(boundedDiagnosticMaxLines(3), 3)
+  assert.strictEqual(extractCompactFailureDiagnostics(Array.from({ length: 30 }, (_, i) => `Error: boom ${i}`).join("\n"), Number.NaN).length, 12)
+})
