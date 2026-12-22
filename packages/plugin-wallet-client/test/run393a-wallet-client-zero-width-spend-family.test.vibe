@@ -26,8 +26,10 @@ describe("wallet zero-width spend family", () => {
     const client = createWalletClient({ baseUrl: "https://agent.local" })
     provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
       try client.spendRoom({ family: "ev\u200bm\u2066\u2069\u206a\ufe0f" as never, asset: "USDC", service: "payments" })
+      try client.spendRoom({ family: " evm " as never, asset: "USDC", service: "payments" })
     }
     try Effect.try(() => assert.deepStrictEqual(seen, [
+      "https://agent.local/api/wallet/spend-room?family=evm&asset=USDC&service=payments",
       "https://agent.local/api/wallet/spend-room?family=evm&asset=USDC&service=payments",
     ]))
   })
