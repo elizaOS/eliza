@@ -170,7 +170,11 @@ effect function extractPdfOnMachine(runtime: IAgentRuntime, bytes: Uint8Array, o
             try: () => page.getOperatorList(),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page operations could not be read.", cause }),
           })
-          hasVisualContent = operations.fnArray.some((code) => code === 83 || code === 85 || code === 86 || code === 87 || code === 88)
+          // pdf.js OPS painting operators: path stroke/fill variants (20-27),
+          // shadingFill (62), and the image-paint operators matched before.
+          hasVisualContent = operations.fnArray.some(
+            (code) => (code >= 20 && code <= 27) || code === 62 || code === 83 || code === 85 || code === 86 || code === 87 || code === 88,
+          )
           const image = try tryPromise({
             try: () => renderPdfPage(document, pageNumber, scale),
             catch: (cause) => new PdfExtractionFailed({ reason: "PDF page rendering failed.", cause }),
