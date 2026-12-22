@@ -92,7 +92,7 @@ export function slackAgent(connection: SlackAgentConnection, http: Layer.Layer<H
     users: (accountId, search) => Effect.map(call("GET", `${account(accountId)}/users${query({ query: search })}`, SlackUsersWire), (page) => page.users),
     openDirect: (accountId, user) => Effect.map(call("POST", `${account(accountId)}/direct`, SlackOpenedWire, { user }), (opened) => opened.channel),
     send: (accountId, request) => call("POST", `${account(accountId)}/messages`, SlackSendOutcomeWire, request),
-    uploadFile: (accountId, channelId, request) => call("POST", `${account(accountId)}/channels/${piece(channelId)}/files`, SlackUploadedFileWire, request),
+    uploadFile: (accountId, channelId, request) => call("POST", `${account(accountId)}/channels/${piece(channelId)}/files`, SlackUploadedFileWire, { ...request, base64: request.base64.replace(/\s+/g, "") }),
     edit: (accountId, channel, ts, text) => Effect.asVoid(call("POST", `${account(accountId)}/messages/edit`, Done, { channel, ts, text })),
     remove: (accountId, channel, ts) => Effect.asVoid(call("POST", `${account(accountId)}/messages/delete`, Done, { channel, ts })),
     react: (accountId, channel, ts, name, add) => Effect.asVoid(call("POST", `${account(accountId)}/reactions`, Done, { channel, ts, name, add })),
