@@ -278,6 +278,7 @@ export class TrajectoryLoggerService extends Service {
   startStep(trajectoryId: string, envState?: { readonly timestamp?: number; readonly parentStepId?: string }): string {
     const target = this.activeMap.get(trajectoryId)
     if (!target) return ""
+    if (envState?.parentStepId !== undefined && !target.steps.some((step) => step.stepId === envState.parentStepId)) return ""
     this.seq += 1
     const stepId = `step-${this.seq}`
     target.steps.push({
