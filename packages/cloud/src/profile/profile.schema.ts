@@ -86,7 +86,10 @@ export const InferenceSettings = Schema.Struct({
     id: CatalogModel, provider: Identifier, upstreamModel: UpstreamModel, vision: Schema.Boolean,
     defaultMaxTokens: Schema.optionalKey(bounded(1, maxTokensPerSide)),
   })),
-});
+}).check(Schema.makeFilter((settings) =>
+  new Set(settings.providers.map((provider) => provider.id)).size === settings.providers.length &&
+  new Set(settings.models.map((model) => model.id)).size === settings.models.length
+));
 
 const SpeechOperations = Schema.Struct({
   synthesis: Schema.Boolean,
