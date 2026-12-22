@@ -160,7 +160,8 @@ interface HttpServiceCtx {
 function wsUrlOf(origin: string, path: string): string {
   const parsed = new URL(origin)
   const proto = parsed.protocol === "https:" ? "wss:" : "ws:"
-  return `${proto}//${parsed.host}${path}`
+  const prefix = parsed.pathname.replace(/\/+$/, "")
+  return `${proto}//${parsed.host}${prefix}${path}`
 }
 
 function errorFromStatus(status: number, data: Record<string, unknown>, fallbackCode: string, fallbackMessage: string): SignalWireError {

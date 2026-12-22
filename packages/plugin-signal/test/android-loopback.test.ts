@@ -1084,3 +1084,36 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('keeps a Signal service URL path prefix on the provisioning websocket (spec/signal/account.md, "Story: Create, link, manage and migrate my Signal account safely")', async () => {
+  const originalWebSocket = globalThis.WebSocket
+  const urls: string[] = []
+  class CapturingWebSocket {
+    binaryType = "blob"
+    private readonly listeners = new Map<string, Array<() => void>>()
+    constructor(url: string) {
+      urls.push(url)
+      setTimeout(() => {
+        for (const listener of this.listeners.get("error") ?? []) listener()
+      }, 0)
+    }
+    addEventListener(type: string, listener: () => void): void {
+      this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
+    }
+    removeEventListener(type: string, listener: () => void): void {
+      this.listeners.set(type, (this.listeners.get(type) ?? []).filter((candidate) => candidate !== listener))
+    }
+    close(): void {}
+  }
+  globalThis.WebSocket = CapturingWebSocket as unknown as typeof WebSocket
+  try {
+    await createSignalServiceHttpApi("https://signal.example.test/prefix/").startLinkQr("Phone", new AbortController().signal)
+    assert.deepStrictEqual(urls, ["wss://signal.example.test/prefix/v1/websocket/provisioning/"])
+    assert.throws(
+      () => createSignalServiceHttpApi("https://signal.example.test/prefix?tenant=1"),
+      (err: unknown) => err instanceof SignalWireError && err.code === "SIGNAL_INVALID_SERVICE_URL",
+    )
+  } finally {
+    globalThis.WebSocket = originalWebSocket
+  }
+})
