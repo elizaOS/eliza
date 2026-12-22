@@ -266,13 +266,16 @@ function inspectContractFiles(
   const missingFiles: string[] = [];
   for (const rel of normalized) {
     const abs = resolveSafeContractPath(resolvedRoot, rel);
-    hash.update(`F:${rel}\0`);
     const stat = fs.statSync(abs, { throwIfNoEntry: false });
     if (stat?.isFile()) {
-      hash.update(fs.readFileSync(abs));
+      const bytes = fs.readFileSync(abs);
+      // Length-prefix the path and content so file bytes cannot forge the
+      // boundary of a following file entry in the hash stream.
+      hash.update(`F:${rel.length}:${rel}\0${bytes.byteLength}\0`);
+      hash.update(bytes);
     } else {
       missingFiles.push(rel);
-      hash.update("<missing>");
+      hash.update(`F:${rel.length}:${rel}\0<missing>`);
     }
     hash.update("\0");
   }
