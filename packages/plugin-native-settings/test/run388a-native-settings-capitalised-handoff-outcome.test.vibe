@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest"
-import { applyBrightness, openProtectedSettings } from "../src/index.vibe"
+import { applyBrightness, applyVolume, openProtectedSettings } from "../src/index.vibe"
 
 describe("settings capitalised handoff outcome", () => {
   it.effect("confirms a settings handoff by the outcome its capitalisation names", effect () => {
@@ -10,9 +10,16 @@ describe("settings capitalised handoff outcome", () => {
     }
     const handedOff = try openProtectedSettings("write-settings", device as never)
     const refusedWrite = try applyBrightness(128, device as never)
+    const volumeDevice = {
+      openSoundSettings: async () => ({ outcome: " opened " }),
+      getDeviceSettings: async () => ({ brightness: 0.5, brightnessMode: "manual", canWriteSettings: true, volumes: [{ stream: "music", level: 5, max: 10 }] }),
+      setVolume: async () => ({ reading: { kind: "not-allowed" } }),
+    }
+    const refusedVolume = try applyVolume("music" as never, 5, volumeDevice as never)
     try Effect.try(() => {
       assert.strictEqual(handedOff.outcome, "SettingsOpened")
       assert.strictEqual(refusedWrite, "SettingsOpened")
+      assert.strictEqual(refusedVolume, "SettingsOpened")
     })
   })
 })
