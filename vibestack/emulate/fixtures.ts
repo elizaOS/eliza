@@ -86,7 +86,7 @@ export class UnmatchedCannedRequestError extends Error {
     );
     this.name = "UnmatchedCannedRequestError";
     this.requestSummary = requestSummary;
-    this.availableRules = availableRules;
+    this.availableRules = [...availableRules];
   }
 }
 
