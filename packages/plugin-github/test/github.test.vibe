@@ -210,6 +210,27 @@ describe(`List pull requests and triage notifications under the selected account
   })
 })
 
+describe(`List pull requests and triage notifications under the selected account (spec/github/index.md, "Story: List pull requests and triage notifications under the selected account")`, () => {
+  it.effect(`A blank repository names no repository, so an author alone lists pull requests (spec/github/index.md, "Pull request listing requires an explicit repository or author, and me uses the selected account's login")`, () => effect {
+    const api = try Effect.try(() => githubApi({
+      "GET /user": { login: "octo" },
+      "GET /search/issues": { items: [{ number: 11, title: "Ship the fix", html_url: "https://github.com/octo/projects/pull/11", state: "open", repository_url: "https://api.github.com/repos/octo/projects" }] },
+    }))
+    const runtime = try ownerRuntime()
+    const byAuthor = try run(runtime, turn("00000000-0000-4000-8000-000000000028", "list octocat pull requests"), { parameters: { action: "pr_list", repo: "   ", author: "octocat" } }, api.layer)
+    const unnamed = try run(runtime, turn("00000000-0000-4000-8000-000000000029", "list pull requests"), { parameters: { action: "pr_list", repo: "   ", author: "   " } }, api.layer)
+    try Effect.try(() => assert.deepStrictEqual({ byAuthor: outcome(byAuthor), unnamed: outcome(unnamed), sent: api.sent.map(entry => entry.url) }, {
+      byAuthor: { success: true, text: "- #11 Ship the fix (open) https://github.com/octo/projects/pull/11" },
+      unnamed: { success: false, text: "Name a GitHub repository or author to list pull requests." },
+      sent: [
+        "https://api.github.com/user",
+        "https://api.github.com/search/issues?q=is%3Apr+is%3Aopen+author%3Aoctocat&per_page=100&page=1",
+        "https://api.github.com/user",
+      ],
+    }))
+  })
+})
+
 describe(`Review the exact GitHub operation before it changes a repository (spec/github/index.md, "Story: Review the exact GitHub operation before it changes a repository")`, () => {
   it.effect(`A request_changes review is previewed, confirmed and sent as a change request (spec/github/index.md, "Each GitHub mutation requires the fields appropriate to its operation")`, () => effect {
     const api = try Effect.try(() => githubApi({ "POST /repos/octo/projects/pulls/42/reviews": { id: 9001, html_url: "https://github.com/octo/projects/pull/42#pullrequestreview-9001" } }))
