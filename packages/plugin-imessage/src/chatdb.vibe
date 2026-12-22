@@ -299,6 +299,8 @@ const DEFAULT_CHATDB_LIST_LIMIT = 200
 const POLL_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE m.ROWID > ? GROUP BY m.ROWID ORDER BY m.ROWID ASC LIMIT ?`
 const RECENT_SQL = `${SELECT_MESSAGE_COLUMNS} GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
 const RECENT_BY_CHAT_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE c.chat_identifier = ? GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
+const RECENT_BEFORE_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE m.ROWID < ? GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
+const RECENT_BY_CHAT_BEFORE_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE c.chat_identifier = ? AND m.ROWID < ? GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
 const SEARCH_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE (LOWER(COALESCE(m.text, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(h.id, '')) LIKE ? ESCAPE '\\' OR m.attributedBody IS NOT NULL) GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
 const SEARCH_BY_CHAT_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE c.chat_identifier = ? AND (LOWER(COALESCE(m.text, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(h.id, '')) LIKE ? ESCAPE '\\' OR m.attributedBody IS NOT NULL) GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
 
@@ -580,18 +582,47 @@ export async function openChatDb(
           : 50
       const scanCap = Math.min(MAX_CHATDB_LIST_LIMIT, Math.max(limit * 4, 100))
       const pattern = `%${escapeSqlLikePattern(needle)}%`
-      let rows: RawMessageRow[]
+      const matches: ChatDbMessage[] = []
+      const collect = (rows: RawMessageRow[]): void => {
+        for (const message of materializeMessages(rows, { skipAttachments: true })) {
+          if (message.text.toLowerCase().includes(needle) || message.handle.toLowerCase().includes(needle)) {
+            matches.push(message)
+            if (matches.length >= limit) break
+          }
+        }
+      }
       try {
-        // SQLite LOWER() folds ASCII only, so its LIKE prefilter can never match
-        // a non-ASCII needle against uppercase text or handles. Scan the same
-        // bounded newest batch unfiltered and let the JS fold below decide.
-        rows = /[^\x00-\x7F]/.test(needle)
-          ? chatId
-            ? (db.queryAll(RECENT_BY_CHAT_SQL, [chatId, scanCap]) as RawMessageRow[])
-            : (db.queryAll(RECENT_SQL, [scanCap]) as RawMessageRow[])
-          : chatId
-            ? (db.queryAll(SEARCH_BY_CHAT_SQL, [chatId, pattern, pattern, scanCap]) as RawMessageRow[])
-            : (db.queryAll(SEARCH_SQL, [pattern, pattern, scanCap]) as RawMessageRow[])
+        if (/[^\x00-\x7F]/.test(needle)) {
+          // SQLite LOWER() folds ASCII only, so its LIKE prefilter can never
+          // match a non-ASCII needle against uppercase text or handles. Page
+          // through the unfiltered rows newest-first (scanCap per page, keyed
+          // by ROWID) and let the JS fold decide, so an older match beyond
+          // the newest scanCap rows is still found.
+          let beforeRowId: number | undefined
+          while (matches.length < limit) {
+            const rows = (
+              beforeRowId === undefined
+                ? chatId
+                  ? db.queryAll(RECENT_BY_CHAT_SQL, [chatId, scanCap])
+                  : db.queryAll(RECENT_SQL, [scanCap])
+                : chatId
+                  ? db.queryAll(RECENT_BY_CHAT_BEFORE_SQL, [chatId, beforeRowId, scanCap])
+                  : db.queryAll(RECENT_BEFORE_SQL, [beforeRowId, scanCap])
+            ) as RawMessageRow[]
+            if (rows.length === 0) break
+            collect(rows)
+            if (rows.length < scanCap) break
+            const lastRowId = rows[rows.length - 1].row_id
+            if (beforeRowId !== undefined && lastRowId >= beforeRowId) break
+            beforeRowId = lastRowId
+          }
+        } else {
+          collect(
+            (chatId
+              ? db.queryAll(SEARCH_BY_CHAT_SQL, [chatId, pattern, pattern, scanCap])
+              : db.queryAll(SEARCH_SQL, [pattern, pattern, scanCap])) as RawMessageRow[],
+          )
+        }
       } catch (error) {
         return runSync(
           Effect.fail(
@@ -602,13 +633,6 @@ export async function openChatDb(
             }),
           ),
         )
-      }
-      const matches: ChatDbMessage[] = []
-      for (const message of materializeMessages(rows, { skipAttachments: true })) {
-        if (message.text.toLowerCase().includes(needle) || message.handle.toLowerCase().includes(needle)) {
-          matches.push(message)
-          if (matches.length >= limit) break
-        }
       }
       return matches
     },

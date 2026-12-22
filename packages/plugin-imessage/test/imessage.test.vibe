@@ -172,6 +172,18 @@ module node {
     return dbPath
   }
 
+  export function addNewerFixtureMessages(dbPath: string, count: number): void {
+    const db = new DatabaseSync(dbPath)
+    const insertMessage = db.prepare("INSERT INTO message (ROWID, guid, text, attributedBody, date, date_read, date_edited, date_retracted, is_from_me, is_read, is_sent, is_delivered, item_type, reply_to_guid, associated_message_guid, associated_message_type, associated_message_emoji, cache_has_attachments, service, handle_id) VALUES (?, ?, ?, NULL, ?, 0, 0, 0, 0, 1, 0, 1, 0, NULL, NULL, 0, NULL, 0, 'iMessage', 1)")
+    const insertJoin = db.prepare("INSERT INTO chat_message_join (chat_id, message_id) VALUES (1, ?)")
+    for (let i = 0; i < count; i += 1) {
+      const rowId = 6 + i
+      insertMessage.run(rowId, `guid-newer-${rowId}`, `Newer filler ${rowId}`, 750000005000000000 + i * 1000000000)
+      insertJoin.run(rowId)
+    }
+    db.close()
+  }
+
   export function signBlooio(secret: string, rawBody: string, timestampSeconds: number): string {
     const mac = createHmac("sha256", secret).update(`${timestampSeconds}.${rawBody}`).digest("hex")
     return `t=${timestampSeconds},v1=${mac}`
@@ -238,6 +250,7 @@ module node {
 }
 
 import {
+  addNewerFixtureMessages,
   createFixtureChatDb,
   createTempDir,
   makeAttributedBodyBlob,
@@ -421,6 +434,16 @@ async function runNativeChatDbJourney(): Promise<void> {
     assert.strictEqual(decodeAttributedBody(makeAttributedBodyBlob("Hi 👋")), "Hi 👋")
     assert.isAbove(appleDateToJsMs("750000000000000000"), Date.UTC(2020, 0, 1))
     reader.close()
+
+    // The non-ASCII match (row 1) is older than the newest scanCap rows
+    // (limit 1 => scanCap 100); paging must still reach it.
+    addNewerFixtureMessages(dbPath, 120)
+    const pagedReader = await openChatDb(dbPath)
+    assert.isNotNull(pagedReader)
+    if (!pagedReader) return
+    assert.deepStrictEqual(pagedReader.searchMessages({ query: "äpfel", limit: 1 }).map((row) => row.rowId), [1])
+    assert.deepStrictEqual(pagedReader.searchMessages({ query: "ÄPFEL", chatId: "+15551234567", limit: 1 }).map((row) => row.rowId), [1])
+    pagedReader.close()
 
     const sentTexts: Array<{ to: string; text: string }> = []
     const executor: NativeMessagesExecutor = {
