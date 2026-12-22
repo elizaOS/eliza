@@ -1,0 +1,20 @@
+// spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window"
+import { assert, it } from "@effect/vitest"
+import { runGuest } from "../src/worker/guest.vibe"
+
+it.effect(`State how many chars a compacted guest text actually omitted (spec/workflow/budget.md, "Step context compaction bounds every prompt input to the configured window")`, effect () => {
+  const packed = try tryPromise(() => runGuest(
+    "export default async function (ctx) { return ctx.compact(\"A\".repeat(400), 120) }",
+    null,
+    async () => ({ kind: "failed" as const, message: "no host call expected" }),
+  ))
+  try Effect.try(() => {
+    assert.isString(packed)
+    const text = packed as string
+    const marker = /compacted (\d+) chars of 400/u.exec(text)
+    assert.isNotNull(marker)
+    const retained = [...text].filter((char) => char === "A").length
+    assert.strictEqual(text.length, 120)
+    assert.strictEqual(Number(marker?.[1]), 400 - retained)
+  })
+})
