@@ -6,10 +6,11 @@ export const reservedHostPrefixes: readonly string[] = [
   "/api/cloud", "/api/events", "/api/conversations", "/api/turns", "/api/client-devices",
 ]
 
-const Name = Schema.String.check(Schema.makeFilter((name) => name.replace(/\p{Cf}/gu, "").trim() !== "" && name.trim() === name))
+const Name = Schema.String.check(Schema.makeFilter((name) => name.trim() !== "" && name.trim() === name && !/[\p{Cf}\u034f\ufe00-\ufe0f\u2800]/u.test(name)))
+const Description = Schema.String.check(Schema.makeFilter((text) => text.replace(/[\p{Cf}\u034f\ufe00-\ufe0f\u2800]/gu, "").trim() !== ""))
 const PluginShape = Schema.Struct({
   name: Name,
-  description: Name,
+  description: Description,
   actions: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Name }))),
   routes: Schema.optionalKey(Schema.Array(Schema.Struct({ method: Name, path: Name }))),
 })
