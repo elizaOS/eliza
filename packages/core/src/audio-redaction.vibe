@@ -18,6 +18,10 @@ export interface PiiTextSpan {
 
 export const DEFAULT_REDACTION_PAD_MS = 250
 
+export function boundedRedactionPad(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) ? value : fallback
+}
+
 export class RedactionSpanError extends ElizaError {
   override readonly _tag = "RedactionSpanError" as const
   constructor(message: string) {
@@ -123,8 +127,8 @@ effect function mergeRedactionSpans(
   spans: readonly AudioRedactionSpan[],
   options: MergeRedactionSpanOptions,
 ): AudioRedactionSpan[]!RedactionSpanError {
-  const padMs = options.padMs ?? DEFAULT_REDACTION_PAD_MS
-  const mergeGapMs = options.mergeGapMs ?? 0
+  const padMs = boundedRedactionPad(options.padMs, DEFAULT_REDACTION_PAD_MS)
+  const mergeGapMs = boundedRedactionPad(options.mergeGapMs, 0)
   const durationMs = options.durationMs
   if (!Number.isFinite(durationMs) || durationMs < 0) {
     throw new RedactionSpanError(`durationMs ${durationMs} is not valid`)
