@@ -32,4 +32,39 @@ describe("Discord account disconnect voice teardown (spec/discord/voice.md, \"A 
     })
     assert.isTrue(rejoined.ok)
   })
+  it("still releases the remaining voice claims and runs the close hook when one leave fails", async () => {
+    const service = new DiscordService()
+    const first = await service.voice.joinChannel({
+      accountId: "default",
+      guildId: "900000000000000001",
+      channelId: "333333333333333333",
+      startTranscription: true,
+    })
+    const second = await service.voice.joinChannel({
+      accountId: "default",
+      guildId: "900000000000000002",
+      channelId: "444444444444444444",
+      startTranscription: true,
+    })
+    assert.isTrue(first.ok)
+    assert.isTrue(second.ok)
+    const leaveChannel = service.voice.leaveChannel.bind(service.voice)
+    service.voice.leaveChannel = async (accountId: string, guildId: string, channelId: string) => {
+      if (channelId === "333333333333333333") throw new Error("leave failed")
+      return leaveChannel(accountId, guildId, channelId)
+    }
+    let closeHookRan = false
+    const closeHooks = (service as unknown as { closeHooks: Map<string, () => Promise<void>> }).closeHooks
+    closeHooks.set("default", async () => { closeHookRan = true })
+
+    await service.disconnectAccount("default")
+
+    assert.isTrue(closeHookRan)
+    assert.isFalse(service.voice.registry.isClaimed("900000000000000002", "444444444444444444"))
+    assert.deepEqual(
+      service.voice.registry.list({ accountId: "default" }).map((target) => target.channelId),
+      ["333333333333333333"],
+    )
+  })
+
 })

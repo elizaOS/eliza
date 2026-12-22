@@ -1141,8 +1141,22 @@ export class DiscordService extends Service {
       await persistDiscordAccountDisabled(this.runtime, state.account)
     }
     for (const target of this.voice.registry.list({ accountId: id })) {
-      this.voice.stopTranscription(id, target.guildId, target.channelId)
-      await this.voice.leaveChannel(id, target.guildId, target.channelId)
+      try {
+        this.voice.stopTranscription(id, target.guildId, target.channelId)
+      } catch (err) {
+        logger.warn(
+          { src: "plugin:discord", accountId: id, guildId: target.guildId, channelId: target.channelId, error: err instanceof Error ? err.message : String(err) },
+          "Discord voice transcription stop failed during disconnect; continuing teardown",
+        )
+      }
+      try {
+        await this.voice.leaveChannel(id, target.guildId, target.channelId)
+      } catch (err) {
+        logger.warn(
+          { src: "plugin:discord", accountId: id, guildId: target.guildId, channelId: target.channelId, error: err instanceof Error ? err.message : String(err) },
+          "Discord voice leave failed during disconnect; continuing teardown",
+        )
+      }
     }
     const closeHook = this.closeHooks.get(id)
     if (closeHook) {
