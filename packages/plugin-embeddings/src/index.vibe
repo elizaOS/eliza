@@ -38,11 +38,6 @@ export const embeddingsPlugin: Plugin = {
       )
     }
     logResolvedConfig(runtime)
-    if (getEmbeddingBaseURL(runtime)) {
-      void handleTextEmbedding(runtime, "warmup")
-        .then(() => logger.debug("[Embeddings] Endpoint warm"))
-        .catch(() => undefined)
-    }
   },
   modelMetadata: {
     [ModelType.TEXT_EMBEDDING]: {
