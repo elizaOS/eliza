@@ -15,6 +15,21 @@ import {
 
 const checkEqual = <A>(got: A, want: A) => Effect.try(() => assert.deepStrictEqual(got, want))
 
+module node {
+  import { readFileSync } from "node:fs"
+
+  export function iosPickerDismissalGuards(): Record<string, boolean> {
+    const source = readFileSync(new URL("../ios/Sources/AppBlockerPlugin/FamilyActivityPickerBridge.swift", import.meta.url), "utf8")
+    return {
+      swipeDismissDisabled: source.includes("pickerController.isModalInPresentation = true"),
+      cancelCompletes: source.includes("completion([], true)"),
+      doneCompletes: source.includes("completion(Array(selection.applicationTokens), false)"),
+    }
+  }
+}
+import { iosPickerDismissalGuards } from node
+
+
 function buildAppBlockerStatus(patch: Partial<AppBlockerStatus> = {}): AppBlockerStatus {
   return {
     available: true,
@@ -179,5 +194,13 @@ it.effect(`iOS Family Controls requires opaque picker tokens and refuses package
     earlyUnblockRefused: "refused",
     unavailableRefused: "refused",
     deniedRefused: "refused",
+  })
+})
+
+it.effect('The iOS app picker cannot be swipe-dismissed past its completion (spec/nativeAppblocker/index.md, "A block needs the selected app identities and its engine\'s current grants")', effect () => {
+  try equal(iosPickerDismissalGuards(), {
+    swipeDismissDisabled: true,
+    cancelCompletes: true,
+    doneCompletes: true,
   })
 })
