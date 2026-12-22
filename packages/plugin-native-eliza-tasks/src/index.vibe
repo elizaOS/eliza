@@ -169,7 +169,7 @@ export effect function observeTaskWakes(
   const handle = try acquireRelease(
     tryPromise(() => port.addListener("wake", (raw) => {
       const asked = typeof raw === "object" && raw !== null ? raw as Record<string, unknown> : undefined
-      const named: Record<string, unknown> = {}
+      const named: Record<string, unknown> = Object.create(null)
       if (asked !== undefined) {
         for (const [field, value] of Object.entries(asked)) {
           // eslint-disable-next-line no-control-regex -- the class deliberately strips C0/C1 controls and invisible format characters
