@@ -753,3 +753,28 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
     }
   })
 })
+
+describe('Plugin init dispatch (spec/embeddings/index.md, "Story: Embed every input in the configured vector space")', () => {
+  it('starts without dispatching an embedding request nobody asked for (spec/embeddings/index.md, "An endpoint attempt uses the configured representation and count")', async () => {
+    const server = await startEmbeddingServer((_captured, _req, res) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({
+        data: [{ index: 0, embedding: vectorOf(384, 1) }],
+        usage: { prompt_tokens: 1, total_tokens: 1 },
+      }))
+    })
+    try {
+      const { runtime, events } = makeRuntime({
+        EMBEDDING_BASE_URL: server.baseUrl,
+        EMBEDDING_DIMENSIONS: "384",
+        EMBEDDING_FALLBACK_BASE_URL: "",
+      })
+      await plugin.init?.({}, runtime)
+      await new Promise<void>((resolve) => { setTimeout(resolve, 100) })
+      assert.deepStrictEqual(server.requests, [])
+      assert.deepStrictEqual(events, [])
+    } finally {
+      await server.close()
+    }
+  })
+})
