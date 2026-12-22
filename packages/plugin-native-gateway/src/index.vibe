@@ -130,13 +130,13 @@ export effect function receiveGatewayEvent(input: unknown) {
   }
 }
 
-function withoutBlankLanHostGateways<A extends { readonly lanHost?: string; readonly tailnetDns?: string }>(
+function withoutBlankLanHostGateways<A extends { readonly host?: string; readonly lanHost?: string; readonly tailnetDns?: string }>(
   result: { readonly gateways: readonly A[]; readonly status: string },
 ) {
-  const blank = (value: string | undefined) => value !== undefined && value.replace(/[\u200B-\u200D\uFEFF]/g, "").trim() === ""
+  const blank = (value: string | undefined) => value !== undefined && value.replace(/[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB]/g, "").trim() === ""
   return {
     ...result,
-    gateways: result.gateways.filter((gateway) => !blank(gateway.lanHost) && !blank(gateway.tailnetDns)),
+    gateways: result.gateways.filter((gateway) => !blank(gateway.host) && !blank(gateway.lanHost) && !blank(gateway.tailnetDns)),
   }
 }
 
