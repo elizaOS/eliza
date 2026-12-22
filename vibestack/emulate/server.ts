@@ -1496,7 +1496,10 @@ export async function createEmulatorServer<S>(config: EmulatorServerConfig<S>): 
   const defaultNamespace = safeNamespaceOrDefault(config.options?.defaultNamespace, DEFAULT_NAMESPACE);
   const stateFile = config.options?.stateFile;
   const maxBodyBytes = config.options?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
-  const maxNamespaces = Math.max(1, Math.floor(config.options?.maxNamespaces ?? DEFAULT_MAX_NAMESPACES));
+  const requestedMaxNamespaces = config.options?.maxNamespaces ?? DEFAULT_MAX_NAMESPACES;
+  const maxNamespaces = Number.isFinite(requestedMaxNamespaces)
+    ? Math.max(1, Math.floor(requestedMaxNamespaces))
+    : DEFAULT_MAX_NAMESPACES;
   const states = loadNamespacesFromFile(stateFile, defaultNamespace, config);
   const sse = new SseHub();
   const faults = new FaultArmory();
