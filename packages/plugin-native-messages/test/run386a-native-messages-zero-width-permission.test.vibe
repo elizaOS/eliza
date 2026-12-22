@@ -17,6 +17,13 @@ describe("messages zero-width permission", () => {
       assert.strictEqual(authority.canRead, true)
       assert.strictEqual(authority.canSend, true)
       assert.strictEqual(authority.ownsSmsRole, true)
+      const denied = messageAuthorityFromStatus({
+        smsCapable: true,
+        permissions: { sms: "den\u200bied", sendSms: " granted ", phoneState: 1 },
+        roles: { sms: { held: true } },
+      } as never, true)
+      assert.strictEqual(denied.canRead, false)
+      assert.strictEqual(denied.canSend, false)
     })
   })
 })
