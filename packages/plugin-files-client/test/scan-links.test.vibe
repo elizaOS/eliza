@@ -13,3 +13,12 @@ it('sentence punctuation after a scanned link does not enter the review list URL
     ["https://example.com/a_(b)"],
   )
 })
+
+it('a mail attachment base64 payload wrapped across lines still decodes (spec/files/sourceReferences.md, "Link metadata names approved content without authorizing a read")', () => {
+  assert.deepStrictEqual(
+    decodeBase64("SGVsbG8s\r\nIHdvcmxk\r\nIQ==\n"),
+    new TextEncoder().encode("Hello, world!"),
+  )
+  assert.strictEqual(decodeBase64("not base64!"), undefined)
+  assert.strictEqual(decodeBase64(" \r\n "), undefined)
+})
