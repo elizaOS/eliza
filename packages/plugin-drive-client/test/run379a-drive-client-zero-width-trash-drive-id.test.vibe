@@ -19,6 +19,8 @@ describe("managedDriveClient delete and emptyTrash zero-width driveId", () => {
     })
     client.emptyTrash({ ownerConfirmed: true, driveId: "\u200b" }) catch () => undefined
     client.deleteFilePermanently("file_1", { ownerConfirmed: true, driveId: "\u2066\u2069" }) catch () => undefined
+    client.emptyTrash({ ownerConfirmed: true, driveId: "" }) catch () => undefined
+    client.deleteFilePermanently("file_1", { ownerConfirmed: true, driveId: "" }) catch () => undefined
     try Effect.try(() => assert.strictEqual(calls.length, 2))
   })
 })
