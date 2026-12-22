@@ -1,0 +1,111 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/registries.md, "Model registration preserves every handler and its provider identity"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  createCalibratedMockDecisionModel,
+  encodeDecisionImages,
+  parseSystemOneResult,
+  validateDecisionParams,
+  validateOriginUrl,
+} from "../src/index.vibe"
+import {
+  hasDecisionRefusedCharacter,
+  readDecisionExactWord,
+  readDecisionIdentifierWord,
+  readDecisionLabelWord,
+} from "../src/identifier-words.vibe"
+
+describe("decision identifier words", () => {
+  it("reads account, credential, model, refId, option and provider identifiers exact-literal only, with clean positive controls", () => {
+    for (const word of ["acct_123", "cf-secret-token", "ts-secret-key", "jev-2", "jev-latest", "shot_a", "reply", "fast_small", "mock-decision-model", "cloudflare-workers-ai", "typesafe-ai"]) {
+      assert.strictEqual(readDecisionIdentifierWord(word), word)
+    }
+    for (const word of [" acct_123", "cf-secret-token ", "\u00a0jev-2\u00a0", "\tshot_a", "reply\n", "rep\u200bly", "", " "]) {
+      assert.strictEqual(readDecisionIdentifierWord(word), undefined)
+    }
+    assert.strictEqual(readDecisionIdentifierWord("x".repeat(201), 200), undefined)
+    assert.strictEqual(readDecisionIdentifierWord(42), undefined)
+    assert.strictEqual(readDecisionExactWord("image/png", ["image/png", "image/jpeg", "image/webp"]), "image/png")
+    assert.strictEqual(readDecisionExactWord("choice", ["choice"]), "choice")
+    for (const word of ["Image/PNG", " image/png", "\u00a0choice", "cho\u200bice", "image/gif"]) {
+      assert.strictEqual(readDecisionExactWord(word, ["image/png", "image/jpeg", "image/webp", "choice"]), undefined)
+    }
+    assert.strictEqual(hasDecisionRefusedCharacter("https://api.typesafe.ai"), false)
+    assert.strictEqual(hasDecisionRefusedCharacter("https://api\u200b.typesafe.ai"), true)
+  })
+
+  it("keeps shipped ASCII-space padding on origin and label words and refuses respelling", () => {
+    for (const word of ["https://api.typesafe.ai", "@cf/cloudflare/clef-2", "New York"]) {
+      assert.strictEqual(readDecisionLabelWord(word), word)
+    }
+    assert.strictEqual(readDecisionLabelWord(" https://api.typesafe.ai "), "https://api.typesafe.ai")
+    assert.strictEqual(readDecisionLabelWord(" New York "), "New York")
+    for (const word of ["\u00a0https://api.typesafe.ai\u00a0", "\tclef-2", "New\u200b York", "reply\u202e", "\ufeffreply", "", "   "]) {
+      assert.strictEqual(readDecisionLabelWord(word), undefined)
+    }
+  })
+
+  it.live("admits clean option keys and origins and refuses respelled ones", () => effect {
+    const cleanExit = try Effect.exit(validateDecisionParams({
+      state: {},
+      questions: { route: { type: "choice", instructions: "pick", criteria: { reply: "a", ignore: "b" } } },
+    }, "test"))
+    assert.isTrue(Exit.isSuccess(cleanExit))
+    for (const key of [" reply", "\u00a0reply", "rep\u200bly"]) {
+      const exit = try Effect.exit(validateDecisionParams({
+        state: {},
+        questions: { route: { type: "choice", instructions: "pick", criteria: { [key]: "a", ignore: "b" } } },
+      }, "test"))
+      assert.isTrue(Exit.isFailure(exit))
+    }
+    assert.strictEqual(try validateOriginUrl(" https://api.typesafe.ai ", "test"), "https://api.typesafe.ai")
+    const nbspOrigin = try Effect.exit(validateOriginUrl("\u00a0https://api.typesafe.ai", "test"))
+    assert.isTrue(Exit.isFailure(nbspOrigin))
+  })
+
+  it.live("encodes a clean image refId and refuses a respelled one", () => effect {
+    const encoded = try encodeDecisionImages(
+      [{ mediaType: "image/png", data: new Uint8Array([0x89, 0x50]), refId: "shot_a" }],
+      "test", 4, 1024,
+    )
+    assert.strictEqual(encoded[0]?.refId, "shot_a")
+    const exit = try Effect.exit(encodeDecisionImages(
+      [{ mediaType: "image/png", data: new Uint8Array([0x89, 0x50]), refId: "\u00a0shot_a" }],
+      "test", 4, 1024,
+    ))
+    assert.isTrue(Exit.isFailure(exit))
+  })
+
+  it.live("attributes a clean result model, falls back for a respelled one, and refuses respelled probability keys", () => effect {
+    const questions = { route: { type: "choice", instructions: "pick", criteria: { reply: "a", ignore: "b" } } } as never
+    const clean = try parseSystemOneResult(
+      { model: "jev-2", answers: { route: { type: "choice", choice: "reply", probabilities: { reply: 0.7, ignore: 0.3 }, confidence: 0.7 } } },
+      questions, "typesafe-ai", "jev-latest", 1,
+    )
+    assert.strictEqual(clean.model, "jev-2")
+    const respelled = try parseSystemOneResult(
+      { model: "\u00a0jev-2", answers: { route: { type: "choice", choice: "reply", probabilities: { reply: 0.7, ignore: 0.3 }, confidence: 0.7 } } },
+      questions, "typesafe-ai", "jev-latest", 1,
+    )
+    assert.strictEqual(respelled.model, "jev-latest")
+    const exit = try Effect.exit(parseSystemOneResult(
+      { model: "jev-2", answers: { route: { type: "choice", choice: "reply", probabilities: { " reply": 0.7, ignore: 0.3 }, confidence: 0.7 } } },
+      questions, "typesafe-ai", "jev-latest", 1,
+    ))
+    assert.isTrue(Exit.isFailure(exit))
+  })
+
+  it.live("keeps clean mock provider and model names and falls back for respelled ones", () => effect {
+    const clean = createCalibratedMockDecisionModel({ provider: "mock-decision-model", model: "mock-calibrated-v1" })
+    assert.strictEqual(clean.provider, "mock-decision-model")
+    assert.strictEqual(clean.model, "mock-calibrated-v1")
+    const respelled = createCalibratedMockDecisionModel({ provider: "\u00a0mock-decision-model", model: " mock-calibrated-v1 " })
+    assert.strictEqual(respelled.provider, "mock-decision-model")
+    assert.strictEqual(respelled.model, "mock-calibrated-v1")
+    const result = try runAsync(() => clean.decide({
+      state: { message: "please reply" },
+      model: "\u00a0mock-calibrated-v1",
+      questions: { should_reply: { type: "noul", instructions: "reply?" } },
+    }))
+    assert.strictEqual(result.model, "mock-calibrated-v1")
+  })
+})

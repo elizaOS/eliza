@@ -1,0 +1,63 @@
+// spec/core/models.md, "Admission checks the complete request without changing its source bytes"; spec/core/registries.md, "Model registration preserves every handler and its provider identity"
+//
+// One shared reader for the decision-model identifier words every
+// plugin-decision-models site binds: the Cloudflare account id and
+// API token, the TypeSafe API key, Jev model name and image refId,
+// the result model name, the mock provider and model names, the
+// provider a fail-open dispatch names, and the choice option,
+// probability and legend keys, beside the descriptive origin URL
+// and Clef model label words. Their producers issue them clean
+// (shipped spellings: "acct_123", "cf-secret-token", "jev-2",
+// "shot_a", "reply", "mock-decision-model",
+// "https://api.typesafe.ai"), and clean words pass through
+// unchanged. What was not shipped is respelling: an NBSP-padded
+// account id, token, key, Jev model or image refId trimmed into
+// the endpoint, credential, payload model or asset key, a padded
+// or invisible choice option key stored as a separate option, a
+// padded probability key copied beside the clean key, an
+// NBSP-padded result model trimmed into the attribution, and a
+// padded or blank mock provider kept as a separate provider
+// identity. Granting identifier words therefore read exact-literal
+// through this reader and a respelled word is refused (or, for
+// attribution words, falls back) rather than cleaned into the
+// clean word. Descriptive origin and label words keep only their
+// shipped ASCII-space padding, with interior ASCII spaces kept;
+// no other respelling is cleaned into the acted-on word. The
+// allowance switches and Clef selectors keep their own readers;
+// state, instructions and criteria text beyond these words is
+// untouched.
+// eslint-disable-next-line no-control-regex -- Decision identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Origin and label words keep only the shipped interior ASCII space; every other control or invisible character is refused.
+const refusedLabelCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readDecisionIdentifierWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function hasDecisionRefusedCharacter(value: string): boolean {
+  return refusedLabelCharacter.test(value)
+}
+
+// A granting word from a fixed set reads exact-literal only: no
+// padding and no case fold was shipped for it.
+export function readDecisionExactWord(
+  value: unknown,
+  allowed: readonly string[],
+): string | undefined {
+  const word = readDecisionIdentifierWord(value, 128)
+  return word !== undefined && allowed.includes(word) ? word : undefined
+}
+
+// A descriptive origin or label word keeps only its shipped
+// ASCII-space padding, with interior ASCII spaces kept; any other
+// respelling is refused rather than cleaned into the URL or label
+// the adapter then acts on.
+export function readDecisionLabelWord(value: unknown, limit = 8192): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/^ +| +$/gu, "")
+  if (folded === "" || folded.length > limit || refusedLabelCharacter.test(folded)) return undefined
+  return folded
+}

@@ -7,6 +7,7 @@ import type {
   DecisionQuestion,
   DecisionResult,
 } from "@elizaos/core"
+import { readDecisionExactWord, readDecisionIdentifierWord, readDecisionLabelWord } from "./identifier-words.vibe"
 
 export type DecisionJsonValue = DecisionParams["state"]
 
@@ -24,11 +25,7 @@ export const MAX_CLEF_SMALL_IMAGE_BYTES = 8 * 1024 * 1024
 const QUESTION_ID_PATTERN = /^[A-Za-z0-9_.-]{1,100}$/
 const DATA_URL_PREFIX_PATTERN = /^data:image\/(?:png|jpeg|jpg|webp);base64,/i
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
-const ALLOWED_MEDIA_TYPES: ReadonlySet<string> = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-])
+const ALLOWED_MEDIA_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/webp"]
 
 export error DecisionModelFailed {
   provider: string
@@ -63,8 +60,18 @@ function decodedBase64Length(base64: string): number {
 }
 
 export effect function validateOriginUrl(rawUrl: string, provider: string) {
+  const originWord = readDecisionLabelWord(rawUrl)
+  if (originWord === undefined) {
+    throw new DecisionModelFailed({
+      provider,
+      stage: "origin",
+      status: 0,
+      detail: "Configured decision model base URL is not a valid URL.",
+      retryable: false,
+    })
+  }
   const parsed = try Effect.try({
-    try: () => new URL(rawUrl),
+    try: () => new URL(originWord),
     catch: () => new DecisionModelFailed({
       provider,
       stage: "origin",
@@ -174,12 +181,12 @@ export effect function validateDecisionParams(params: DecisionParams, provider: 
         })
       }
       for (const optionKey of keys) {
-        if (optionKey.trim().length === 0) {
+        if (readDecisionLabelWord(optionKey) !== optionKey) {
           throw new DecisionModelFailed({
             provider,
             stage: "validation",
             status: 400,
-            detail: `Choice question "${id}" contains an empty option key.`,
+            detail: `Choice question "${id}" contains an empty or respelled option key.`,
             retryable: false,
           })
         }
@@ -235,12 +242,21 @@ export effect function encodeDecisionImages(
   let totalBytes = 0
   for (let idx = 0; idx < images.length; idx++) {
     const img = images[idx]!
-    if (!ALLOWED_MEDIA_TYPES.has(img.mediaType)) {
+    if (readDecisionExactWord(img.mediaType, ALLOWED_MEDIA_TYPES) === undefined) {
       throw new DecisionModelFailed({
         provider,
         stage: "validation",
         status: 400,
         detail: `Unsupported image mediaType at index ${idx}: "${String(img.mediaType)}".`,
+        retryable: false,
+      })
+    }
+    if (img.refId !== undefined && !/^ *$/u.test(img.refId) && readDecisionIdentifierWord(img.refId) === undefined) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "validation",
+        status: 400,
+        detail: `Image at index ${idx} refId must be a clean identifier word.`,
         retryable: false,
       })
     }
@@ -334,6 +350,15 @@ effect function readProbabilitiesMap(value: unknown, provider: string, questionI
   }
   const out: Record<string, number> = Object.create(null)
   for (const [k, v] of Object.entries(value)) {
+    if (readDecisionLabelWord(k) !== k) {
+      throw new DecisionModelFailed({
+        provider,
+        stage: "response",
+        status: 502,
+        detail: `Answer "${questionId}" probabilities contain a respelled key.`,
+        retryable: false,
+      })
+    }
     out[k] = try readProbability(v, provider, `${questionId}.probabilities`)
   }
   return out
@@ -365,7 +390,7 @@ export effect function parseSystemOneResult(
       retryable: false,
     })
   }
-  const model = typeof raw.model === "string" && raw.model.trim().length > 0 ? raw.model.trim() : fallbackModel
+  const model = readDecisionIdentifierWord(raw.model) ?? fallbackModel
   const rawUsage = isPlainRecord(raw.usage) ? raw.usage : {}
   const inputTokens = typeof rawUsage.input_tokens === "number" && Number.isFinite(rawUsage.input_tokens)
     ? Math.max(0, Math.trunc(rawUsage.input_tokens))
@@ -391,7 +416,7 @@ export effect function parseSystemOneResult(
       })
     }
     if (question.type === "noul") {
-      if (entry.type !== undefined && entry.type !== "noul") {
+      if (entry.type !== undefined && readDecisionExactWord(entry.type, ["noul"]) === undefined) {
         throw new DecisionModelFailed({
           provider,
           stage: "response",
@@ -405,7 +430,7 @@ export effect function parseSystemOneResult(
         noul: try readProbability(entry.noul, provider, `${id}.noul`),
       }
     } else if (question.type === "choice") {
-      if (entry.type !== undefined && entry.type !== "choice") {
+      if (entry.type !== undefined && readDecisionExactWord(entry.type, ["choice"]) === undefined) {
         throw new DecisionModelFailed({
           provider,
           stage: "response",
@@ -430,7 +455,7 @@ export effect function parseSystemOneResult(
         confidence: try readProbability(entry.confidence, provider, `${id}.confidence`),
       }
     } else {
-      if (entry.type !== undefined && entry.type !== "score") {
+      if (entry.type !== undefined && readDecisionExactWord(entry.type, ["score"]) === undefined) {
         throw new DecisionModelFailed({
           provider,
           stage: "response",
@@ -451,6 +476,15 @@ export effect function parseSystemOneResult(
       const legend: Record<string, DecisionJsonValue> = Object.create(null)
       if (isPlainRecord(entry.legend)) {
         for (const [k, v] of Object.entries(entry.legend)) {
+          if (readDecisionLabelWord(k) !== k) {
+            throw new DecisionModelFailed({
+              provider,
+              stage: "response",
+              status: 502,
+              detail: `Answer "${id}" legend contains a respelled key.`,
+              retryable: false,
+            })
+          }
           legend[k] = v as DecisionJsonValue
         }
       } else {
