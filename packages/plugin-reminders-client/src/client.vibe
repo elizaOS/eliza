@@ -7,9 +7,9 @@ export error RemindersUnanswered { cause: unknown }
 
 export type ReminderRefusalReason = "stale" | "taskKept" | "taskNotMade" | "exists" | "invalid" | "missing" | "unavailable" | "refused"
 
-const conflicts: Readonly<Record<string, ReminderRefusalReason>> = {
+const conflicts: Readonly<Record<string, ReminderRefusalReason>> = Object.assign(Object.create(null), {
   scheduled_task_kept: "taskKept", scheduled_task_not_made: "taskNotMade", reminder_id_exists: "exists", reminder_list_id_exists: "exists",
-}
+})
 
 export type ReminderWriteOutcome =
   | { readonly kind: "item"; readonly item: ReminderItem; readonly nextItem: ReminderItem | null; readonly snapshot: RemindersSnapshot }
@@ -17,7 +17,7 @@ export type ReminderWriteOutcome =
   | { readonly kind: "refused"; readonly reason: ReminderRefusalReason; readonly status: number; readonly error: string }
 
 export function refusalReason(status: number, error: string): ReminderRefusalReason {
-  if (status === 409) return conflicts[error.replace(/[\u200B-\u200D\uFEFF]/g, "")] ?? "stale"
+  if (status === 409) return conflicts[error.replace(/[\u00AD\u200B-\u200D\u2060\uFEFF]/g, "")] ?? "stale"
   if (status === 404) return "missing"
   if (status === 400) return "invalid"
   return status === 503 ? "unavailable" : "refused"
