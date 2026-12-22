@@ -472,9 +472,13 @@ export effect function parsePhoneWorkflowCatalog(value: unknown): PhoneWorkflowC
     for (const rawOperation of row.operations) {
       const op = try record(rawOperation, "Invalid operation capability")
       if (typeof op.available !== "boolean") return try fail("Invalid operation capability")
+      if (op.requiredDeviceProtocol !== undefined
+        && (typeof op.requiredDeviceProtocol !== "number" || !Number.isSafeInteger(op.requiredDeviceProtocol) || op.requiredDeviceProtocol < 1)) {
+        return try fail("Invalid operation capability")
+      }
       const label = try optionalText(op.label, 200)
       const reason = try optionalText(op.reason, 1000)
-      operations.push({ id: try text(op.id, 100), available: op.available, ...(label === undefined ? {} : { label }), ...(reason === undefined ? {} : { reason }) })
+      operations.push({ id: try text(op.id, 100), available: op.available, ...(label === undefined ? {} : { label }), ...(reason === undefined ? {} : { reason }), ...(op.requiredDeviceProtocol === undefined ? {} : { requiredDeviceProtocol: op.requiredDeviceProtocol }) })
     }
     palette.push({ kind: try text(row.kind, 30), operations })
   }
