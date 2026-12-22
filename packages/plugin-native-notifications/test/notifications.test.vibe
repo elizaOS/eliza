@@ -166,3 +166,34 @@ it.effect(`Mirror withholds rows when paused or locked and refuses partial outpu
     atLimitReturnedRows: 100,
   })
 })
+
+it.effect('One row whose access check fails is redacted without withholding the rest of the mirror (spec/nativeNotifications/index.md, "The mirror withholds rows when collection or the current owner\'s display is unavailable")', effect () => {
+  const rows: readonly NoticeRow[] = [
+    makeRow(1, { appLabel: "ChatApp", title: "Unverifiable alert", text: "Unverifiable secret" }),
+    makeRow(2, { appLabel: "ChatApp", title: "Message 2", text: "See you at 5" }),
+  ]
+  const { client } = createFakeNotificationsBridge({ rows })
+
+  const listed = try listMirroredNotifications({
+    unlocked: true,
+    foreground: true,
+    rowAccess: (row) => {
+      if (row.id === "notice-1") throw new Error("access lookup failed")
+      return { liveHandle: true, sameUser: true, signerMatches: true, ownPostingUid: true, secretNotice: false }
+    },
+  }, client)
+
+  try equal({
+    outcome: listed.outcome,
+    titles: listed.items.map((item) => item.title),
+    texts: listed.items.map((item) => item.text),
+    redactedFlags: listed.items.map((item) => item.redacted === true),
+    totalRows: listed.totalRows,
+  }, {
+    outcome: "MirrorRows",
+    titles: ["", "Message 2"],
+    texts: ["", "See you at 5"],
+    redactedFlags: [true, false],
+    totalRows: 2,
+  })
+})
