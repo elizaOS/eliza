@@ -152,15 +152,15 @@ function shapeSignature(node: ShapeNode): string {
     case "unknown":
       return node.kind;
     case "array":
-      return `array<${shapeSignature(node.item)}>`;
+      return JSON.stringify(["array", node.empty ?? false, shapeSignature(node.item)]);
     case "object": {
       const entries = Object.keys(node.fields)
         .sort()
-        .map((k) => `${k}:${shapeSignature(node.fields[k]!)}`);
-      return `{${entries.join(",")}}`;
+        .map((k) => [k, shapeSignature(node.fields[k]!)]);
+      return JSON.stringify(entries);
     }
     case "union":
-      return node.variants.map(shapeSignature).sort().join("|");
+      return JSON.stringify(node.variants.map(shapeSignature).sort());
   }
 }
 
