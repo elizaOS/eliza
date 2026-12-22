@@ -1,0 +1,208 @@
+// spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"; spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source"
+import { assert, it } from "@effect/vitest"
+import {
+  MobileObservationRefused,
+  mobileSignalWordsValid,
+  mobileSignalsMachine,
+  observeMobileSignals,
+  readMobileDescriptiveWord,
+  readMobileHealthSourceWord,
+  readMobileIdleWord,
+  readMobilePlatformWord,
+  readMobileSignalKindWord,
+  readMobileSignalSnapshot,
+  readMobileSourceWord,
+  readMobileStateWord,
+  type MobileSignal,
+  type MobileSignalsHealthSnapshot,
+  type MobileSignalsPlugin,
+  type MobileSignalsSignal,
+  type MobileSignalsSnapshot,
+  type SignalGrants,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const deviceWake: MobileSignalsSnapshot = {
+  source: "mobile_device",
+  platform: "ios",
+  state: "active",
+  observedAt: 1000,
+  idleState: "active",
+  idleTimeSeconds: 0,
+  onBattery: null,
+  metadata: {},
+}
+
+const healthBase: MobileSignalsHealthSnapshot = {
+  source: "mobile_health",
+  platform: "ios",
+  state: "sleeping",
+  observedAt: 4000,
+  idleState: "idle",
+  idleTimeSeconds: 120,
+  onBattery: true,
+  healthSource: "healthkit",
+  screenTime: {
+    supported: true,
+    hostEnvironment: "device",
+    availability: "report-available",
+    requirements: {
+      entitlements: { familyControls: "com.apple.developer.family-controls" },
+      frameworks: ["FamilyControls"],
+      deviceActivityReportExtension: true,
+      deviceActivityMonitorExtension: true,
+    },
+    entitlements: { familyControls: true },
+    provisioning: { satisfied: true, status: "verified", inspected: "code-signature", reason: null },
+    authorization: { status: "approved", canRequest: false },
+    reportAvailable: true,
+    coarseSummaryAvailable: true,
+    thresholdEventsAvailable: true,
+    rawUsageExportAvailable: false,
+    reason: null,
+  },
+  permissions: { sleep: true, biometrics: true },
+  sleep: { available: true, isSleeping: true, asleepAt: 3500, awakeAt: null, durationMinutes: 60, stage: "deep" },
+  biometrics: { sampleAt: 3900, heartRateBpm: 58, restingHeartRateBpm: 54, heartRateVariabilityMs: 62, respiratoryRate: 14, bloodOxygenPercent: 98 },
+  warnings: [],
+  metadata: {},
+}
+
+function makeFakeSignalsPort() {
+  let listener: ((signal: MobileSignalsSignal) => void) | undefined
+  let snapshots = 0
+  const port: MobileSignalsPlugin = {
+    async checkPermissions() {
+      throw new Error("unused")
+    },
+    async requestPermissions() {
+      throw new Error("unused")
+    },
+    async openSettings() {
+      return { opened: false, target: "app", actualTarget: "app", reason: null }
+    },
+    async presentScreenTimeReport() {
+      return { presented: false, reason: null }
+    },
+    async startMonitoring() {
+      return { enabled: true, supported: true, platform: "ios", snapshot: deviceWake, healthSnapshot: healthBase }
+    },
+    async stopMonitoring() {
+      return { stopped: true }
+    },
+    async getSnapshot() {
+      snapshots += 1
+      return { supported: true, snapshot: deviceWake, healthSnapshot: healthBase }
+    },
+    async scheduleBackgroundRefresh() {
+      return { scheduled: false }
+    },
+    async cancelBackgroundRefresh() {
+      return { cancelled: false }
+    },
+    async addListener(_name, fn) {
+      listener = fn
+      return {
+        remove: async () => {
+          listener = undefined
+        },
+      }
+    },
+    async removeAllListeners() {
+      listener = undefined
+    },
+  }
+  return {
+    port,
+    emitSignal: (signal: MobileSignalsSignal) => listener?.(signal),
+    getSnapshots: () => snapshots,
+  }
+}
+
+it.effect('Mobile identifier words read exact-literal only, descriptive words trim and lowercase (spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source")', effect () => {
+  try equal({
+    source: ["mobile_device", "mobile_health"].map(readMobileSourceWord),
+    platform: ["android", "ios", "web"].map(readMobilePlatformWord),
+    state: ["active", "idle", "background", "locked", "sleeping"].map(readMobileStateWord),
+    idle: ["active", "idle", "locked", "unknown"].map(readMobileIdleWord),
+    healthSource: ["healthkit", "health_connect"].map(readMobileHealthSourceWord),
+    kind: ["DeviceWake", "DeviceLock", "DeviceBattery", "HealthSignal", "ScreenTimeSignal"].map(readMobileSignalKindWord),
+    refusedSource: ["mobile_health\u200b", " mobile_health", "MobileHealth", "mobile-health", ""].map(readMobileSourceWord),
+    refusedState: ["locked\u00a0", "LOCKED", " locked", "locked\u202e"].map(readMobileStateWord),
+    refusedKind: ["HealthSignal\u200b", "healthsignal", " HealthSignal"].map(readMobileSignalKindWord),
+    descriptive: [" Deep ", "REM", "light sleep"].map(readMobileDescriptiveWord),
+    refusedDescriptive: ["deep\u200b", "  ", "deep\u0007"].map(readMobileDescriptiveWord),
+    validDevice: mobileSignalWordsValid(deviceWake),
+    validHealth: mobileSignalWordsValid(healthBase),
+    respelledSourceValid: mobileSignalWordsValid({ ...healthBase, source: "mobile_health\u200b" as never }),
+    respelledLockValid: mobileSignalWordsValid({ ...deviceWake, state: "locked\u200b" as never }),
+    respelledAuthorizationValid: mobileSignalWordsValid({
+      ...healthBase,
+      screenTime: {
+        ...healthBase.screenTime,
+        authorization: { status: "approved\u200b" as never, canRequest: false },
+      },
+    }),
+  }, {
+    source: ["mobile_device", "mobile_health"],
+    platform: ["android", "ios", "web"],
+    state: ["active", "idle", "background", "locked", "sleeping"],
+    idle: ["active", "idle", "locked", "unknown"],
+    healthSource: ["healthkit", "health_connect"],
+    kind: ["DeviceWake", "DeviceLock", "DeviceBattery", "HealthSignal", "ScreenTimeSignal"],
+    refusedSource: [undefined, undefined, undefined, undefined, undefined],
+    refusedState: [undefined, undefined, undefined, undefined],
+    refusedKind: [undefined, undefined, undefined],
+    descriptive: ["deep", "rem", "light sleep"],
+    refusedDescriptive: [undefined, undefined, undefined],
+    validDevice: true,
+    validHealth: true,
+    respelledSourceValid: false,
+    respelledLockValid: false,
+    respelledAuthorizationValid: false,
+  })
+})
+
+it.effect('Respelled source and locked words publish nothing; clean words publish under their grant (spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized")', effect () => {
+  const { port, emitSignal, getSnapshots } = makeFakeSignalsPort()
+  const grants: SignalGrants = {
+    deviceAllowed: true,
+    screenTimeAllowed: false,
+    healthAllowed: false,
+    protectedDataAvailable: false,
+  }
+  const seen: MobileSignal[] = []
+  let respelledKind = ""
+  let cleanKindSource = ""
+
+  provide mobileSignalsMachine() {
+    try Effect.scoped(effect {
+      try observeMobileSignals(() => grants, (_sig, kind) => {
+        seen.push(kind)
+      }, { emitInitial: false }, port)
+
+      emitSignal(deviceWake)
+      emitSignal({ ...healthBase, source: "mobile_health\u200b" as never })
+      emitSignal({ ...deviceWake, state: "locked\u200b" as never, idleState: "locked\u00a0" as never })
+      emitSignal(healthBase)
+
+      const refused = readMobileSignalSnapshot(() => grants, "HealthSignal\u200b" as never, port) catch (error) => error instanceof MobileObservationRefused ? "refused" : "other"
+      respelledKind = typeof refused === "string" ? refused : "unexpected"
+      const clean = try readMobileSignalSnapshot(() => ({ ...grants, healthAllowed: true, protectedDataAvailable: true }), "HealthSignal", port)
+      cleanKindSource = clean.source
+    })
+
+    try equal({
+      seen,
+      respelledKind,
+      cleanKindSource,
+      snapshots: getSnapshots(),
+    }, {
+      seen: ["DeviceWake"],
+      respelledKind: "refused",
+      cleanKindSource: "mobile_health",
+      snapshots: 1,
+    })
+  }
+})

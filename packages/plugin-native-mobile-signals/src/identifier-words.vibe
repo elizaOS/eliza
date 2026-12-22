@@ -1,0 +1,130 @@
+// spec/nativeMobileSignals/index.md, "Story: Observe only the mobile signals I have authorized"; spec/nativeMobileSignals/index.md, "A signal is published only by the current monitor and for a permitted source"
+//
+// One shared reader for the identifier words every native mobile
+// signal binds: the source word that decides which grant a signal
+// publishes under, the platform, state and idle words that decide
+// how it classifies, the health-source and screen-time words a
+// health signal carries, and the signal-kind word a snapshot read
+// is asked for. The listener path receives these words raw from
+// the native bridge with no schema decode, and each site only
+// compared them for equality, so a padded, blank or respelled word
+// (zero-width, NBSP, bidi or control characters) fell through
+// every exact comparison: a respelled "mobile_health" source
+// classified as a device signal and published its health readings
+// under the device grant alone, and a respelled "locked" state
+// published as a wake. These words are granting and confirmation
+// words, so they read exact-literal only against the shipped
+// spellings below: never trimmed, folded or cleaned into the word
+// they resemble, and a refused word refuses the signal rather
+// than aliasing a clean one. Descriptive words a signal merely
+// reports (a sleep stage, a warning label) grant nothing, so
+// those alone read trim-and-lowercase, still refusing invisible
+// characters instead of stripping them.
+// eslint-disable-next-line no-control-regex -- Mobile identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+const sourceWords: ReadonlySet<string> = new Set(["mobile_device", "mobile_health"])
+const platformWords: ReadonlySet<string> = new Set(["android", "ios", "web"])
+const stateWords: ReadonlySet<string> = new Set(["active", "idle", "background", "locked", "sleeping"])
+const idleWords: ReadonlySet<string> = new Set(["active", "idle", "locked", "unknown"])
+const healthSourceWords: ReadonlySet<string> = new Set(["healthkit", "health_connect"])
+const signalKindWords: ReadonlySet<string> = new Set([
+  "DeviceWake",
+  "DeviceLock",
+  "DeviceBattery",
+  "HealthSignal",
+  "ScreenTimeSignal",
+])
+const hostEnvironmentWords: ReadonlySet<string> = new Set(["device", "simulator", "android", "web"])
+const availabilityWords: ReadonlySet<string> = new Set([
+  "report-available",
+  "authorization-required",
+  "host-summary-available",
+  "usage-access-required",
+  "extension-missing",
+  "presenter-missing",
+  "provisioning-missing",
+  "simulator-unavailable",
+  "platform-unavailable",
+])
+const provisioningStatusWords: ReadonlySet<string> = new Set(["verified", "unknown", "missing"])
+const provisioningInspectedWords: ReadonlySet<string> = new Set(["code-signature", "not-inspectable"])
+const authorizationStatusWords: ReadonlySet<string> = new Set([
+  "approved",
+  "denied",
+  "not-determined",
+  "unavailable",
+])
+
+function readExactWord(value: unknown, allowed: ReadonlySet<string>): string | undefined {
+  if (typeof value !== "string") return undefined
+  return allowed.has(value) ? value : undefined
+}
+
+export function readMobileSourceWord(value: unknown): string | undefined {
+  return readExactWord(value, sourceWords)
+}
+
+export function readMobilePlatformWord(value: unknown): string | undefined {
+  return readExactWord(value, platformWords)
+}
+
+export function readMobileStateWord(value: unknown): string | undefined {
+  return readExactWord(value, stateWords)
+}
+
+export function readMobileIdleWord(value: unknown): string | undefined {
+  return readExactWord(value, idleWords)
+}
+
+export function readMobileHealthSourceWord(value: unknown): string | undefined {
+  return readExactWord(value, healthSourceWords)
+}
+
+export function readMobileSignalKindWord(value: unknown): string | undefined {
+  return readExactWord(value, signalKindWords)
+}
+
+// Descriptive only: a stage or warning label grants nothing, so it
+// may trim and lowercase; invisible characters still refuse.
+export function readMobileDescriptiveWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (refusedIdentifierCharacter.test(value)) return undefined
+  const word = value.trim().toLowerCase()
+  return word === "" || word.length > 64 ? undefined : word
+}
+
+export function mobileSignalWordsValid(signal: {
+  readonly source: string
+  readonly platform: string
+  readonly state?: string
+  readonly idleState: string | null
+  readonly healthSource?: string
+  readonly screenTime?: {
+    readonly hostEnvironment: string
+    readonly availability: string
+    readonly provisioning: { readonly status: string; readonly inspected: string }
+    readonly authorization: { readonly status: string }
+  }
+}, options: {
+  readonly requireState?: boolean
+  readonly requireScreenTime?: boolean
+} = {}): boolean {
+  if (readMobileSourceWord(signal.source) !== signal.source) return false
+  if (readMobilePlatformWord(signal.platform) !== signal.platform) return false
+  if ((options.requireState ?? true) || signal.state !== undefined) {
+    if (readMobileStateWord(signal.state) !== signal.state) return false
+  }
+  if (signal.idleState !== null && readMobileIdleWord(signal.idleState) !== signal.idleState) return false
+  if (signal.source === "mobile_health") {
+    if (signal.healthSource === undefined || readMobileHealthSourceWord(signal.healthSource) !== signal.healthSource) return false
+    const screenTime = signal.screenTime
+    if (screenTime === undefined) return !(options.requireScreenTime ?? true)
+    if (readExactWord(screenTime.hostEnvironment, hostEnvironmentWords) !== screenTime.hostEnvironment) return false
+    if (readExactWord(screenTime.availability, availabilityWords) !== screenTime.availability) return false
+    if (readExactWord(screenTime.provisioning.status, provisioningStatusWords) !== screenTime.provisioning.status) return false
+    if (readExactWord(screenTime.provisioning.inspected, provisioningInspectedWords) !== screenTime.provisioning.inspected) return false
+    if (readExactWord(screenTime.authorization.status, authorizationStatusWords) !== screenTime.authorization.status) return false
+  }
+  return true
+}
