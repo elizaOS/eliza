@@ -6,6 +6,8 @@ describe("buildDriveQuery zero-width modified bound", () => {
     try Effect.try(() => {
       assert.strictEqual(buildDriveQuery({ modifiedAfter: "\u200b" } as never), "trashed = false")
       assert.strictEqual(buildDriveQuery({ modifiedBefore: "\ufeff" } as never), "trashed = false")
+      assert.strictEqual(buildDriveQuery({ modifiedAfter: "\u200c\u200d" } as never), "trashed = false")
+      assert.strictEqual(buildDriveQuery({ modifiedBefore: "\u2066\ufe0f" } as never), "trashed = false")
       assert.include(buildDriveQuery({ modifiedAfter: "2026-01-01T00:00:00Z" } as never), "modifiedTime > '2026-01-01T00:00:00Z'")
     })
   })
