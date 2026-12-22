@@ -712,11 +712,19 @@ export const worktreeAction: Action = gatedCodingAction(defineAction(worktreeToo
   summarize: (result, params) => result?.success === true ? `WORKTREE ${String(params.action ?? "")}` : undefined,
   handle: {
     Enter: async (enter, { runtime, message }) => {
-      const result = await enterWorktree(runtime, message, enter)
+      const conversationId = conversationIdOf(message)
+      const session = serviceOf(runtime, sessionCwdServiceKey)
+      const result = conversationId && session
+        ? await session.runWorktreeExclusive(conversationId, () => enterWorktree(runtime, message, enter))
+        : await enterWorktree(runtime, message, enter)
       return filedBy(result, String(result.data?.worktreePath ?? enter.path), () => worktreeTool.debt("worktree.enter"))
     },
     Exit: async (exit, { runtime, message, callback }) => {
-      const { result, entered } = await exitWorktree(runtime, message, callback, exit)
+      const conversationId = conversationIdOf(message)
+      const session = serviceOf(runtime, sessionCwdServiceKey)
+      const { result, entered } = conversationId && session
+        ? await session.runWorktreeExclusive(conversationId, () => exitWorktree(runtime, message, callback, exit))
+        : await exitWorktree(runtime, message, callback, exit)
       return filedBy(result, entered ?? "", () => worktreeTool.debt("worktree.exit"))
     },
   },
