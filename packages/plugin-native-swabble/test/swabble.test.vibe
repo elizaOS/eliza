@@ -34,6 +34,7 @@ module node {
       pendingStartGuarded: source.includes("guard generation == self.lifecycleGeneration else"),
       stopRetiresLifecycle: source.includes("lifecycleGeneration += 1"),
       interruptionResumeGated: source.includes("resumeAfterInterruption, let config"),
+      mediaResetIdleGuarded: source.includes("if wasActive, let savedConfig"),
     }
   }
 }
@@ -192,5 +193,6 @@ it.effect('A stopped iOS wake session is not resurrected by a pending authorizat
     pendingStartGuarded: true,
     stopRetiresLifecycle: true,
     interruptionResumeGated: true,
+    mediaResetIdleGuarded: true,
   })
 })

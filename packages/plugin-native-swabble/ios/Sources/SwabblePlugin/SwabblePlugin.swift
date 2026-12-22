@@ -1082,10 +1082,14 @@ public class SwabblePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func handleMediaServicesReset() {
+        // Only a session that was actually running may restart after a
+        // reset: stop() leaves the saved config in place, so an idle
+        // reset must not resurrect listening the user already stopped.
+        let wasActive = state != .idle
         let savedConfig = config
         stopInternal()
         emitError(code: "media_reset", message: "Media services were reset", recoverable: true)
-        if let savedConfig {
+        if wasActive, let savedConfig {
             let generation = lifecycleGeneration
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 guard let self, generation == self.lifecycleGeneration else { return }
