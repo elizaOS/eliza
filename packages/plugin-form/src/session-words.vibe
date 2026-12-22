@@ -1,0 +1,72 @@
+// spec/form/index.md, "Form sessions are managed by one form service, exposed in turn context, updated by the evaluator, and controlled by form actions"; spec/form/index.md, "Composite controls normalize nested field paths and require an acyclic dependency graph"
+//
+// One shared reader for the owner, session, question and field-path
+// identifier words plugin-form binds: the owner and session that key
+// a stored form session and decide whose session it is, the question
+// an answer or confirmation names (which also decides whether the
+// field requires confirmation), and the visible/required field words
+// and definition control-path segments those questions must match.
+// Their producers issue them clean (shipped spellings: an owner UUID,
+// "s-1", "kv-1", "name", "contact.email", "billing.address.zip").
+// The agent and definition readings already folded ASCII space/tab
+// edge padding on session, question and segment words, so those keep
+// exactly that fold; no shipped reading folded letter case, and the
+// owner word was only ever read exact, so case is preserved and the
+// owner reads exact-literal only. What was not shipped is
+// respelling: JavaScript trim() also removes NBSP, BOM and other
+// Unicode spaces, so a respelled session or question in the agent
+// was cleaned into the clean word it aliased, while the service
+// read the same words raw, so a respelled owner or session keyed a
+// different stored session (a blank-looking NBSP owner was accepted
+// as an identity) and a respelled question missed the definition
+// field map, recording the answer as confirmed even when the field
+// requires confirmation. These are granting and targeting words, so
+// a respelled or blank word now fails closed (no session is keyed,
+// selected or confirmed, no answer is recorded) instead of aliasing
+// or evading the clean word. Form and callback identifier words and
+// the phase/certainty words keep their own readers; titles, labels,
+// answer text and every other label are untouched.
+// eslint-disable-next-line no-control-regex -- Form identity words refuse C0/C1 controls, DEL, bidi controls, invisible format characters, non-ASCII whitespace and fullwidth respellings instead of aliasing a clean word.
+const refusedIdentityCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+
+export function hasFormIdentityRefusedCharacter(value: string): boolean {
+  return refusedIdentityCharacter.test(value)
+}
+
+function readExactWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string" || value.length === 0 || value.length > limit) return undefined
+  return refusedIdentityCharacter.test(value) ? undefined : value
+}
+
+function readPaddedWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string" || value.length > limit + 64) return undefined
+  const word = value.replace(/^[ \t]+/, "").replace(/[ \t]+$/, "")
+  return readExactWord(word, limit)
+}
+
+// The owner word decides whose session this is and was only ever
+// read exact, so it stays exact-literal: padded or respelled
+// owners name nobody.
+export function readFormOwnerWord(value: unknown): string | undefined {
+  return readExactWord(value, 512)
+}
+
+// Session, question and field-path words keep the ASCII padding
+// their shipped agent/definition readings folded, then read exact.
+export function readFormSessionWord(value: unknown): string | undefined {
+  return readPaddedWord(value, 512)
+}
+
+export function readFormQuestionWord(value: unknown): string | undefined {
+  return readPaddedWord(value, 256)
+}
+
+export function readFormFieldWord(value: unknown): string | undefined {
+  return readPaddedWord(value, 256)
+}
+
+export function readFormFieldWords(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const words = value.map((entry) => readFormFieldWord(entry))
+  return words.some((word) => word === undefined) ? undefined : [...new Set(words as string[])]
+}

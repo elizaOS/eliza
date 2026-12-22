@@ -22,11 +22,15 @@ import {
   type FormPhase,
 } from "../gen/form.effect.vibe"
 import { formServiceKey, type FormSessionRecord } from "./service.vibe"
+import { readFormQuestionWord, readFormSessionWord } from "./session-words.vibe"
 
-function maybeText(value: MaybeText): string | undefined {
+// Absent or ASCII-blank reads undefined (the shipped active-session
+// default); a supplied respelling reads null so the caller refuses
+// instead of selecting a different session.
+function maybeText(value: MaybeText): string | undefined | null {
   if (value.tag !== "SomeText") return undefined
-  const trimmed = value.given.trim()
-  return trimmed === "" ? undefined : trimmed
+  if (/^[ \t]*$/.test(value.given)) return undefined
+  return readFormSessionWord(value.given) ?? null
 }
 
 function refused(text: string): Refused {
@@ -36,11 +40,12 @@ function refused(text: string): Refused {
 async function resolveTargetSession(
   runtime: IAgentRuntime,
   ownerId: string,
-  requestedId: string | undefined,
+  requestedId: string | undefined | null,
   expectedPhases: readonly FormPhase[],
 ): Promise<FormSessionRecord | undefined> {
   const service = serviceOf(runtime, formServiceKey)
   if (service === null) return undefined
+  if (requestedId === null) return undefined
   if (requestedId !== undefined) {
     const session = await service.readSession({ ownerId, sessionId: requestedId })
     return expectedPhases.includes(session.formPhase) ? { sessionId: requestedId, session } : undefined
@@ -123,10 +128,12 @@ export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorI
     CaptureAnswer: async (input, { runtime, message }) => {
       const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
       if (!resolved.ok) return undefined
+      const question = readFormQuestionWord(input.question)
+      if (question === undefined) return undefined
       const outcome = await resolved.service.recordAnswer(
         { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
         {
-          question: input.question.trim(),
+          question,
           answerText: input.answerText.trim(),
           confirmed: input.confirmed,
           version: resolved.target.session.revision,
@@ -134,7 +141,7 @@ export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorI
       ).catch(() => undefined)
       if (outcome === undefined) return undefined
       return {
-        text: `Recorded answer for ${input.question.trim()} on form ${outcome.session.formId}.`,
+        text: `Recorded answer for ${question} on form ${outcome.session.formId}.`,
         data: { sessionId: outcome.sessionId, formId: outcome.session.formId, revision: outcome.session.revision },
         resourceId: `${outcome.session.formId}:${outcome.sessionId}`,
         resourceVersion: String(outcome.session.revision),
@@ -144,13 +151,15 @@ export const formEvaluator: RegisteredEvaluator = defineEvaluator(formEvaluatorI
     ConfirmAnswer: async (input, { runtime, message }) => {
       const resolved = await resolveWorkingSession(runtime, message, input.sessionId)
       if (!resolved.ok) return undefined
+      const question = readFormQuestionWord(input.question)
+      if (question === undefined) return undefined
       const outcome = await resolved.service.confirmAnswer(
         { ownerId: resolved.ownerId, sessionId: resolved.target.sessionId },
-        { question: input.question.trim(), version: resolved.target.session.revision },
+        { question, version: resolved.target.session.revision },
       ).catch(() => undefined)
       if (outcome === undefined) return undefined
       return {
-        text: `Confirmed answer for ${input.question.trim()} on form ${outcome.session.formId}.`,
+        text: `Confirmed answer for ${question} on form ${outcome.session.formId}.`,
         data: { sessionId: outcome.sessionId, formId: outcome.session.formId, revision: outcome.session.revision },
         resourceId: `${outcome.session.formId}:${outcome.sessionId}`,
         resourceVersion: String(outcome.session.revision),

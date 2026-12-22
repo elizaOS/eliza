@@ -25,6 +25,7 @@ import {
   expireFormSession,
   FormCallbackInvalid,
   FormService,
+  InvalidFormFieldIdentity,
   formServiceKey,
   FormStorageUnavailable,
   MismatchedFormOwner,
@@ -39,6 +40,14 @@ import {
   type FormStepResult,
   type SubmissionCallbackHandler,
 } from "./service.vibe"
+import {
+  hasFormIdentityRefusedCharacter,
+  readFormFieldWord,
+  readFormFieldWords,
+  readFormOwnerWord,
+  readFormQuestionWord,
+  readFormSessionWord,
+} from "./session-words.vibe"
 
 export {
   CyclicFormDependency,
@@ -55,11 +64,18 @@ export {
   formStashAction,
   FormStorageUnavailable,
   formSubmitAction,
+  hasFormIdentityRefusedCharacter,
+  InvalidFormFieldIdentity,
   InvalidFormDefinition,
   MismatchedFormOwner,
   MissingFormIdentity,
   normalizeControlPath,
   readForm,
+  readFormFieldWord,
+  readFormFieldWords,
+  readFormOwnerWord,
+  readFormQuestionWord,
+  readFormSessionWord,
   resolveFormDefinition,
   startFormSession,
   type CallbackDispatchResult,
