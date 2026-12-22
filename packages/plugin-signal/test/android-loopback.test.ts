@@ -1084,3 +1084,47 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('expires cached and staged attachments on read, not only on the next upload (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const originalFetch = globalThis.fetch
+  const originalNow = Date.now
+  let now = 1_700_000_000_000
+  Date.now = () => now
+  const requests: string[] = []
+  globalThis.fetch = (input, init) => {
+    const url = new URL(String(input))
+    requests.push(`${init?.method ?? "GET"} ${url.pathname}`)
+    if (url.pathname === "/v1/attachments" && init?.method === "POST") {
+      return Promise.resolve(new Response(JSON.stringify({ id: "att-ttl" }), { status: 200, headers: { "content-type": "application/json" } }))
+    }
+    if (url.pathname === "/v1/attachments/att-ttl") {
+      return Promise.resolve(new Response(Buffer.from("fresh"), { status: 200, headers: { "content-type": "image/png" } }))
+    }
+    return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } }))
+  }
+  const bridge = await startMockAlphaSignalBridge(Buffer.from("small").toString("base64"))
+  try {
+    const signal = new AbortController().signal
+    const api = createSignalServiceHttpApi("https://signal.example.test")
+    const uploaded = await api.uploadAttachment("image/png", Buffer.from("stale").toString("base64"), "stale.png", undefined, signal)
+    now += 16 * 60_000
+    const sendError = await api.send("aci:alice", "", "key-ttl", [uploaded.id], signal).then(() => undefined, (cause: unknown) => cause)
+    assert.ok(sendError instanceof SignalWireError)
+    assert.strictEqual(sendError.code, "ATTACHMENT_NOT_FOUND")
+    const fetched = await api.getAttachment(uploaded.id, signal)
+    assert.strictEqual(Buffer.from(fetched.base64, "base64").toString("utf8"), "fresh")
+    assert.ok(requests.includes("GET /v1/attachments/att-ttl"))
+    assert.strictEqual(requests.some((request) => request.startsWith("PUT /v1/messages/")), false)
+
+    const loopback = createAndroidLoopbackSignalApi(bridge.baseUrl, TEST_TOKEN, 10_000)
+    const staged = await loopback.uploadAttachment("image/png", Buffer.from("stale").toString("base64"), "stale.png", undefined, signal)
+    now += 16 * 60_000
+    const stagedError = await loopback.getAttachment(staged.id, signal).then(() => undefined, (cause: unknown) => cause)
+    assert.ok(stagedError instanceof SignalWireError)
+    assert.strictEqual(stagedError.status, 404)
+  } finally {
+    Date.now = originalNow
+    globalThis.fetch = originalFetch
+    await bridge.close()
+  }
+})

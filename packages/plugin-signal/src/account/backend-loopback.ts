@@ -219,6 +219,7 @@ async function requireComposableLoopbackChat(ctx: LoopbackCtx, wire: string, sig
 }
 
 function resolveStagedAttachments(state: LoopbackState, attachmentIds: readonly string[]): StagedLoopbackAttachment[] {
+  pruneExpiredStagedAttachments(state, Date.now())
   if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
     throw new SignalWireError(400, "INVALID_ARGUMENT", `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments are allowed per message.`)
   }
@@ -627,10 +628,14 @@ function applyLoopbackOverlay(state: LoopbackState, chat: string, patch: Partial
   return wire
 }
 
-function pruneStagedAttachments(state: LoopbackState, now: number): void {
+function pruneExpiredStagedAttachments(state: LoopbackState, now: number): void {
   for (const [id, entry] of state.stagedAttachments.entries()) {
     if (now - entry.stagedAt > CACHED_ATTACHMENT_TTL_MS) state.stagedAttachments.delete(id)
   }
+}
+
+function pruneStagedAttachments(state: LoopbackState, now: number): void {
+  pruneExpiredStagedAttachments(state, now)
   while (state.stagedAttachments.size >= MAX_CACHED_ATTACHMENTS) {
     const oldest = state.stagedAttachments.keys().next().value
     if (oldest === undefined) break
@@ -1618,6 +1623,7 @@ function loopbackMediaAndSyncMethods(ctx: LoopbackCtx): Pick<
       return Promise.resolve(toStagedAttachmentData(staged))
     },
     async getAttachment(id, signal) {
+      pruneExpiredStagedAttachments(state, Date.now())
       const staged = state.stagedAttachments.get(id)
       if (staged !== undefined) return toStagedAttachmentData(staged)
       const body = await bridgeJson("GET", `/attachments/${encodeURIComponent(id)}`, undefined, signal, mediaTimeout)
