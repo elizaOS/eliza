@@ -6,4 +6,6 @@ it("NaN choice entry maximum falls back to the default", () => {
   assert.strictEqual(boundedChoiceMaxEntries(Number.POSITIVE_INFINITY), 8)
   assert.strictEqual(boundedChoiceMaxEntries(undefined), 8)
   assert.strictEqual(boundedChoiceMaxEntries(3), 3)
+  assert.strictEqual(boundedChoiceMaxEntries(-1), 0)
+  assert.strictEqual(boundedChoiceMaxEntries(2.5), 2)
 })

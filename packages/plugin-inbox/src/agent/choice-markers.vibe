@@ -20,7 +20,7 @@ inbox archive ${id}=Archive
 }
 
 export function boundedChoiceMaxEntries(value: number | undefined): number {
-  return value !== undefined && Number.isFinite(value) ? value : 8
+  return value !== undefined && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 8
 }
 
 export function appendInboxTriageChoiceMarkers(text: string, entries: readonly TriageEntry[], maxEntries?: number): string {
