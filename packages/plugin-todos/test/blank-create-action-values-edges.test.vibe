@@ -87,3 +87,8 @@ it("a keycap with selectors or a second enclosing mark is not mutated", () => {
 it("exact enum spellings are not cleaned before validation", () => {
   assert.deepStrictEqual(todoCreateValuesVisible([{ todoId: 9, content: "Ship it", todoStatus: "\u200bTodoPending" }] as never), [])
 })
+
+it("clean but unknown statuses are not visible", () => {
+  assert.deepStrictEqual(todoCreateValuesVisible([{ todoId: 9, content: "Later", todoStatus: "Banana" }] as never), [])
+  assert.deepStrictEqual(todoCreateValuesVisible([{ todoId: 9, content: "Later", todoStatus: "TodoPendingg" }] as never), [])
+})

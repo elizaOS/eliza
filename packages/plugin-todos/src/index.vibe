@@ -525,7 +525,7 @@ export function todoCreateValuesVisible(todos: readonly Todo[]): Todo[] {
   return todos.flatMap((todo) => {
     const content = todoCreateValuesText(todo.content)
     if (content === undefined) return []
-    if (todoCreateValuesId(todo.todoStatus) !== todo.todoStatus || /\p{M}/u.test(todo.todoStatus)) return []
+    if (todo.todoStatus !== "TodoPending" && todo.todoStatus !== "TodoInProgress" && todo.todoStatus !== "TodoCompleted" && todo.todoStatus !== "TodoCancelled") return []
     return [{ ...todo, content }]
   })
 }
@@ -543,13 +543,13 @@ export const todosAction = defineAction(todoActionInstance, {
   handle: {
     Create: (input, tools) =>
       withOwnerTodos(tools.runtime, async (service, ownerId) => {
-        const content = input.content.trim()
-        if (content === "") return { refused: "To-do content cannot be blank." }
+        const content = todoCreateValuesText(input.content.trim())
+        if (content === undefined) return { refused: "To-do content cannot be blank." }
         const key = `${tools.message.id ?? "msg"}:create:${content}`
         const affirmed = isAffirmativeConfirmationReply(tools.message)
         const after = await service.create(ownerId, key, content, affirmed)
         const visibleTodos = todoCreateValuesVisible(after.todos)
-        const shownContent = todoCreateValuesText(content)
+        const shownContent = content
         if (after.lastOutcome === "Duplicate") {
           return { asked: shownContent === undefined ? "That to-do is already on your list. Reply yes to add another copy." : `"${shownContent}" is already on your list. Reply yes to add another copy.`, values: { todoCount: visibleTodos.length }, data: { outcome: "duplicate", count: visibleTodos.length } }
         }
