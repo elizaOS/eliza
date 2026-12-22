@@ -579,7 +579,7 @@ export function parseSseStream(text: string): readonly ParsedSseFrame[] {
     if (value.startsWith(" ")) value = value.slice(1);
     if (field === "data") dataLines.push(value);
     else if (field === "event") currentEvent = value;
-    else if (field === "id") currentId = value;
+    else if (field === "id" && !value.includes("\u0000")) currentId = value;
   }
   flush();
   return frames;
