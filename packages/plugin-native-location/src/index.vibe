@@ -49,6 +49,10 @@ function toSpecGrant(access: ReturnType<typeof accessOf>): LocationGrant {
       : "NoLocation"
 }
 
+function hasCoords(value: unknown): value is LocationResult["coords"] {
+  return typeof value === "object" && value !== null
+}
+
 function toSpecFix(coords: LocationResult["coords"], fromCache: boolean) {
   return {
     latitudeMillionths: Math.round(coords.latitude * 1000000),
@@ -94,6 +98,7 @@ export effect function receiveLocationWatchEvent(input: unknown) {
 export effect function readCurrentDeviceLocation(client: LocationClient, options?: LocationOptions) {
   const reading = try tryPromise(() => client.getCurrentPosition(options))
   if (reading.kind !== "fix") return reading
+  if (!hasCoords(reading.coords)) throw new NativeLocationRejected()
   const permission = try tryPromise(() => client.checkPermissions())
   const grant = toSpecGrant(accessOf(permission))
   const nowMs = try Clock.currentTimeMillis
@@ -136,6 +141,7 @@ export effect function watchDeviceLocation(
   const watchId = started.watchId
   const listener = try acquireRelease(
     Effect.uninterruptible(tryPromise(() => client.onLocation((update) => {
+      if (typeof update !== "object" || update === null || !hasCoords(update.coords)) return
       const current = runSync(watch.get())
       const nowMs = runSync(Clock.currentTimeMillis)
       const fix = toSpecFix(update.coords, update.cached)
