@@ -14,8 +14,8 @@ describe("activity zero-width collector line fields", () => {
         assert.strictEqual(Option.isSome(line), true)
         assert.strictEqual(Option.getOrUndefined(line)?.event, "activate")
         assert.strictEqual(Option.getOrUndefined(line)?.bundleId, "com.example.Clean")
-        assert.strictEqual(Option.getOrUndefined(line)?.appName, "Safari")
-        assert.strictEqual(Option.getOrUndefined(line)?.windowTitle, "Docs")
+        assert.strictEqual(Option.getOrUndefined(line)?.appName, "Saf\u2066ari")
+        assert.strictEqual(Option.getOrUndefined(line)?.windowTitle, "Doc\u2069s")
       })
     }
   })
