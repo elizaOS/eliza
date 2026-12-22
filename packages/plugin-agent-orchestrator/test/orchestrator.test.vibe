@@ -1285,6 +1285,17 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
   removeTempDir(dir)
   const diffSecretBlocked = reviewDiff({ changedFiles: ["src/a.ts"], diff: "+const k = 'sk-123456789012345678901234567890';" })
   const diffClean = reviewDiff({ changedFiles: ["src/a.ts"], diff: "+export const ok = 1;" })
+  const diffSecretRemoved = reviewDiff({
+    changedFiles: ["src/a.ts"],
+    diff: [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1 +1 @@",
+      `-const k = 'sk-${"a".repeat(24)}';`,
+      "+const k = process.env.K;",
+    ].join("\n"),
+  })
   const criteria = generateDefaultAcceptanceCriteria("Fix login", ["Unnamed file check", "Keep auth green", "Keep auth green"])
   const envelope = parseCompletionEnvelope('```completion-envelope\n{"status":"completed","summary":"Fixed","changedFiles":["src/a.ts"],"tests":[{"command":"vitest","passed":true,"exitCode":0}],"criteria":[{"criterion":"tests","satisfied":true}]}\n```')
   const malformed = parseCompletionEnvelope(JSON.stringify({ status: "completed", summary: "ok", changedFiles: [], tests: [{ command: "test", passed: "false", exitCode: 1 }], criteria: [] }))
@@ -1308,6 +1319,7 @@ it.effect('Verification pipeline enforces sentence-end path mining, the commit d
     assert.deepStrictEqual(fsLongerNotMatched, [])
     assert.strictEqual(diffSecretBlocked.passed, false)
     assert.strictEqual(diffClean.passed, true)
+    assert.strictEqual(diffSecretRemoved.passed, true)
     assert.ok(criteria.length >= 3)
     assert.ok(!criteria.some((c) => c.toLowerCase().includes("unnamed file")))
     assert.strictEqual(malformed, undefined)
