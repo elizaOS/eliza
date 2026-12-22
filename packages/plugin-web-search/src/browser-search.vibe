@@ -204,7 +204,7 @@ function extractResultLinks(page: PageFrame): Array<{ title: string; url: string
     if ((url.protocol === "https:" || url.protocol === "http:") && isGoogleHost(url.hostname) && url.pathname === "/url") {
       const destination = url.searchParams.get("q") ?? url.searchParams.get("url")
       if (!destination) continue
-      url = parseUrlSafe(destination)
+      url = /^[/\\]{2}/.test(destination) ? parseUrlSafe(destination, page.url) : parseUrlSafe(destination)
       if (!url) continue
     }
     const ok = usableCitation({
