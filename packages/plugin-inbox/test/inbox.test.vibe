@@ -422,6 +422,9 @@ it.effect(`Page a folder once per message, notice a changed mailbox, and keep ca
   assert.deepEqual(readSavedMailbox(raw, "ana", null, () => true)?.lists.map((list) => [list.key, list.messages.map((message) => message.hasAttachments)]), [[listKey, [true, false, undefined]]])
   assert.isNull(readSavedMailbox(raw, "bo", null, () => true))
   assert.deepEqual(readSavedMailbox(raw, "ana", null, (entry) => entry.key !== listKey)?.lists, [])
+  const oversized = { ...document, bodies: [{ key: "m1", account: "grant-a", at: now, body: { ...body, bodyText: "x".repeat(4 * 1024 * 1024) } }] } as const
+  assert.isFalse(try saveMailbox(store, "oversized-mailbox", oversized, 1, () => 1))
+  assert.isFalse(saved.has("oversized-mailbox"))
   assert.isTrue(try clearMailbox(store, "mailbox", 3, () => 3))
   assert.isFalse(saved.has("mailbox"))
 })

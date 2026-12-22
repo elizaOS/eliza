@@ -353,7 +353,9 @@ effect function exchange(store: SavedMailboxStore, name: string, next: string | 
 
 export effect function saveMailbox(store: SavedMailboxStore, name: string, saved: SavedMailbox, launchEpoch: number, currentEpoch: () => number): boolean!MailStoreFailed {
   if (saved.lists.length + saved.bodies.length > 24) return false
-  return try exchange(store, name, JSON.stringify(saved), launchEpoch, currentEpoch)
+  const raw = JSON.stringify(saved)
+  if (utf8Length(raw) > 4 * 1024 * 1024) return false
+  return try exchange(store, name, raw, launchEpoch, currentEpoch)
 }
 
 export effect function clearMailbox(store: SavedMailboxStore, name: string, launchEpoch: number, currentEpoch: () => number): boolean!MailStoreFailed {
