@@ -746,6 +746,11 @@ it.effect('Bind a credential clipboard lease to its admitting backend, preserve 
   try leaseMissing.switchBackend(1)
   const finishedMissing = try leaseMissing.finish()
 
+  const pEmpty = makePort(0, "/usr/bin/pbcopy")
+  const leaseEmpty = try makeClipboardLease([pEmpty])
+  const admittedEmpty = try leaseEmpty.admit("   ")
+  const emptySecretAfter = try leaseEmpty.activeSecret()
+
   const scopedPort = makePort(0, "/usr/bin/pbcopy")
   const scopedSecretDuring = try Effect.scoped(withScopedClipboardLease([scopedPort], "scoped-secret", (held) => held.activeSecret()))
 
@@ -763,6 +768,9 @@ it.effect('Bind a credential clipboard lease to its admitting backend, preserve 
     assert.strictEqual(finishedMissing?.phase, "LeaseFinished")
     assert.strictEqual(p0Missing.value, "secret-3")
     assert.strictEqual(p1Missing.value, "initial-other")
+    assert.isUndefined(admittedEmpty)
+    assert.isUndefined(emptySecretAfter)
+    assert.strictEqual(pEmpty.value, "initial-other")
     assert.strictEqual(scopedSecretDuring, "scoped-secret")
     assert.strictEqual(scopedPort.value, "")
   })
