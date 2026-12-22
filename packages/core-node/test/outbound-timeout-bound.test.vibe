@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedOutboundTimeoutMs } from "../src/media/outbound.vibe"
+
+it("NaN outbound timeout falls back to the default", () => {
+  assert.strictEqual(boundedOutboundTimeoutMs(Number.NaN), 30_000)
+  assert.strictEqual(boundedOutboundTimeoutMs(Number.POSITIVE_INFINITY), 30_000)
+  assert.strictEqual(boundedOutboundTimeoutMs(undefined), 30_000)
+  assert.strictEqual(boundedOutboundTimeoutMs(5_000), 5_000)
+})
