@@ -219,6 +219,9 @@ function makeHttpContext(origin: string, timeoutMs: number, storage: SignalBacke
   }
 
   const fetchWithAuth = async (method: string, path: string, headers: Record<string, string>, rawBody: string | undefined, signal?: AbortSignal): Promise<Response> => {
+    if (signal?.aborted) {
+      throw new SignalWireError(499, "ABORTED", "Request cancelled.")
+    }
     const auth = buildAuthHeader(state)
     if (auth !== undefined) headers.authorization = auth
     const controller = new AbortController()

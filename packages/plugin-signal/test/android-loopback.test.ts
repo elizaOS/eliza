@@ -1084,3 +1084,24 @@ it('rejects a refused device link instead of fabricating a linked session (spec/
   assert.strictEqual(linkErr.status, 401)
   assert.strictEqual(linkErr.code, "LINK_REJECTED")
 })
+
+it('HTTP Signal backend honours an already-aborted signal without dispatching (spec/signal/conversation.md, "Story: Read and write a Signal conversation safely")', async () => {
+  const originalFetch = globalThis.fetch
+  let fetchCalls = 0
+  globalThis.fetch = () => {
+    fetchCalls += 1
+    return Promise.resolve(new Response(JSON.stringify({ devices: [] }), { status: 200, headers: { "content-type": "application/json" } }))
+  }
+  try {
+    const api = createSignalServiceHttpApi("https://signal.test")
+    const controller = new AbortController()
+    controller.abort()
+    const error = await api.listDevices(controller.signal).then(() => undefined, (cause: unknown) => cause)
+    assert.ok(error instanceof SignalWireError)
+    assert.strictEqual(error.status, 499)
+    assert.strictEqual(error.code, "ABORTED")
+    assert.strictEqual(fetchCalls, 0)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
