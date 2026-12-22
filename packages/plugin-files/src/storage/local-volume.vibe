@@ -157,8 +157,13 @@ export function localVolume(root: string, name = "Internal storage") {
       if (id === undefined) return { path, status: "failed" }
       fs.makeDirectory(paths.join(root, TRASH, "files"), { recursive: true }) catch () => undefined
       fs.makeDirectory(paths.join(root, TRASH, "info"), { recursive: true }) catch () => undefined
-      const journal = try journalOf(id, { name: origin.name, origin: origin.path, directory: origin.directory, size: origin.size, mimeType: origin.mimeType })
-      try orDie(journal.send({ type: "journal", op: "Trash", row, at: try Clock.currentTimeMillis }))
+      const journaled = try Effect.exit(effect {
+        const journal = try journalOf(id, { name: origin.name, origin: origin.path, directory: origin.directory, size: origin.size, mimeType: origin.mimeType })
+        try orDie(journal.send({ type: "journal", op: "Trash", row, at: try Clock.currentTimeMillis }))
+        return journal
+      })
+      if (Exit.isFailure(journaled)) return { path, status: "failed" }
+      const journal = journaled.value
       const moved = try succeeded(fs.rename(at(path), trashFile(id)))
       try orDie(journal.send({ type: "moveToTrash", acknowledged: moved }))
       if (moved) return { path, status: "trashed", to: id }
