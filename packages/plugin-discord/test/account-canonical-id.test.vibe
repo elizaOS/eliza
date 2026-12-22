@@ -2,10 +2,10 @@
 import { assert, it } from "@effect/vitest"
 import { listDiscordAccountIds, listEnabledDiscordAccounts, resolveDiscordAccount } from "../src/accounts.vibe"
 
-function runtimeWithAccounts(accounts: Record<string, unknown>) {
+function runtimeWithAccounts(accounts: Record<string, unknown>, settings: Record<string, string> = {}) {
   return {
     character: { settings: { discord: { accounts } } },
-    getSetting: () => undefined,
+    getSetting: (key: string) => settings[key],
     getSecret: () => undefined,
   } as never
 }
@@ -33,4 +33,19 @@ it('Conflicting spellings of one Discord account id fail closed instead of picki
   assert.isFalse(account.enabled)
   assert.strictEqual(account.token, "")
   assert.strictEqual(account.tokenSource, "none")
+})
+
+it('Conflicting spellings stay disabled even with a pool token for the id (spec/discord/index.md, "Story: Route Discord messages and commands through the account that received them")', () => {
+  const runtime = runtimeWithAccounts(
+    {
+      Work: { enabled: false },
+      work: { token: "second-token" },
+    },
+    { DISCORD_BOT_TOKENS: JSON.stringify({ work: "pool-token" }) },
+  )
+  const account = resolveDiscordAccount(runtime, "work")
+  assert.isFalse(account.enabled)
+  assert.strictEqual(account.token, "")
+  assert.strictEqual(account.tokenSource, "none")
+  assert.deepStrictEqual(listEnabledDiscordAccounts(runtime), [])
 })
