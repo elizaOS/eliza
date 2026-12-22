@@ -1,0 +1,42 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import {
+  resolveActionContexts,
+  resolveProviderContexts,
+} from "../src/utils/context-catalog.vibe"
+import type { Action, AgentContext } from "../src/types/components.vibe"
+
+it.effect('context-catalog trims declared contexts and falls back when declared entries are blank or non-string (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', effect () => {
+  const walletAction = {
+    name: "SEND_TOKEN",
+    contexts: ["   ", "" as AgentContext, 123 as unknown as AgentContext],
+  } as unknown as Action
+  assert.deepStrictEqual(resolveActionContexts(walletAction), ["wallet"])
+
+  const unknownAction = {
+    name: "CUSTOM_ACTION",
+    contexts: ["  \t " as AgentContext],
+  } as unknown as Action
+  assert.deepStrictEqual(resolveActionContexts(unknownAction), ["general"])
+
+  const trimmedAction = {
+    name: "CUSTOM_ACTION",
+    contexts: ["  code  " as AgentContext, "code" as AgentContext, "  "],
+  } as unknown as Action
+  assert.deepStrictEqual(resolveActionContexts(trimmedAction), ["code"])
+
+  assert.deepStrictEqual(
+    resolveProviderContexts({
+      name: "walletPortfolio",
+      contexts: ["   " as AgentContext, null as unknown as AgentContext],
+    }),
+    ["wallet"],
+  )
+  assert.deepStrictEqual(
+    resolveProviderContexts({
+      name: "unknownProvider",
+      contexts: ["  admin " as AgentContext, "admin" as AgentContext],
+    }),
+    ["admin"],
+  )
+})
