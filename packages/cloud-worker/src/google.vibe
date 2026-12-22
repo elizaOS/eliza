@@ -427,13 +427,17 @@ effect function accessFor(env: GoogleEnv, db: Client, account: string, capabilit
   return credentials.access_token
 }
 
+export function boundedGoogleReadMaxBytes(value: number | undefined): number {
+  return value !== undefined && Number.isFinite(value) ? value : 65536
+}
+
 function googleReadApi(access: string, reportOversize = false): GoogleReadApi<ProviderUnavailable | GoogleNotFound | GoogleReadTooLarge, HttpClient.HttpClient> {
   return effect (url: string, maxBytes?: number) => {
     const response = try http(url, { access })
     if (response.status === 404) throw new GoogleNotFound()
     if (!ok(response.status)) throw new ProviderUnavailable()
     if (maxBytes === undefined) return timeout(response.json, "10 seconds") catch effect () => { throw new ProviderUnavailable() }
-    const text = timeout(boundedText(response, maxBytes), "10 seconds") catch effect (failure) => {
+    const text = timeout(boundedText(response, boundedGoogleReadMaxBytes(maxBytes)), "10 seconds") catch effect (failure) => {
       if (reportOversize && failure instanceof ProviderBodyTooLarge) throw new GoogleReadTooLarge()
       throw new ProviderUnavailable()
     }
