@@ -192,7 +192,7 @@ const appleExcludedSleepValues = new Set(["awake", "inbed", "hkcategoryvalueslee
 const googleFitSleepActivities = new Set([72, 109, 110, 111])
 
 function normalizeSourceSegment(raw: string | undefined, fallback: string): string {
-  const cleaned = (raw ?? "").trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "")
+  const cleaned = (raw ?? "").trim().toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "")
   return cleaned === "" ? fallback : cleaned
 }
 
