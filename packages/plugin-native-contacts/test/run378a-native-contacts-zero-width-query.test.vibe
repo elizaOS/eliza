@@ -9,6 +9,7 @@ describe("readNativeContacts zero-width query", () => {
       list: async (ask: { query: string }) => { asked.push(ask.query); return { contacts: [], next: null } },
     }
     try readNativeContacts(device as never, { query: " gra\u200bce\u2066\u2069\u206a\ufe0f ", limit: 10 } as never)
-    try Effect.try(() => assert.deepStrictEqual(asked, ["grace"]))
+    try readNativeContacts(device as never, { query: "mi\u200craj", limit: 10 } as never)
+    try Effect.try(() => assert.deepStrictEqual(asked, ["grace", "mi\u200craj"]))
   })
 })
