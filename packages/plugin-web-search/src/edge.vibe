@@ -166,9 +166,9 @@ module node {
           }
         }
         for (const url of recordUrls) sourceUrls.add(url)
-        if (recordUrls.size === 1 && !recordContainsUnsafeUrl) {
-          const [recordUrl] = recordUrls
-          sourceTextByUrl.set(recordUrl, JSON.stringify(scalarRecord))
+        if (recordUrls.size >= 1 && !recordContainsUnsafeUrl) {
+          const recordText = JSON.stringify(scalarRecord)
+          for (const recordUrl of recordUrls) sourceTextByUrl.set(recordUrl, recordText)
         }
       }
     } catch {

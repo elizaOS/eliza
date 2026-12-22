@@ -398,6 +398,30 @@ describe("Keyless search and public article fetch transport", () => {
   })
 })
 
+describe("webSearchSourceEvidence multi-URL records", () => {
+  it('keeps record evidence for every URL a provider record reports (spec/webSearch/edge.md, "Story: Bound edge provider selection and public article fetches")', () => {
+    const text = JSON.stringify({
+      results: [
+        {
+          url: "https://a.example/x",
+          source_url: "https://b.example/y",
+          title: "T",
+          excerpts: ["E"],
+        },
+      ],
+    })
+    const evidence = webSearchSourceEvidence(text)
+    expect(evidence.sourceUrls.sort()).toEqual(["https://a.example/x", "https://b.example/y"])
+    expect(evidence.sources.map((source) => source.url).sort()).toEqual([
+      "https://a.example/x",
+      "https://b.example/y",
+    ])
+    for (const source of evidence.sources) expect(source.text).toContain('"E"')
+    const digest = compactWebSearchDigest("q", "parallel", text, evidence)
+    expect(digest.results.map((result) => result.snippet)).toEqual(["E", "E"])
+  })
+})
+
 describe("Authorized browser-first web search", () => {
   it('routes provider-specific filters to keyless and honors saved profile precedence (spec/webSearch/index.md, "Story: Search the web through my selected profile")', async () => {
     expect(canSearchInBrowser({ limit: 5, includeAnswer: true })).toBe(true)
