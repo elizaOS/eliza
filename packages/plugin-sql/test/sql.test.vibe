@@ -245,3 +245,33 @@ it.effect(`createPostgresClient wraps pg Pool, pg Client, and connection strings
     await fromUrl.close()
   })
 })
+
+it.effect(`Leave a caller-supplied pg Pool open when its SQL adapter closes (spec/sql/index.md, "An attached SQL adapter serves scoped reads and mutations only while ready and open")`, effect () => {
+  let ended = 0
+  let ledgerRows: Array<{ revision: number; checksum: string }> = []
+  const mockQuery = async (sql: string, _params?: readonly unknown[]) => {
+    if (sql.includes("INSERT INTO eliza_plugin_sql_migrations")) {
+      ledgerRows = [{ revision: 1, checksum: "eliza-sql-core-v1" }]
+      return { rows: [], rowCount: 1 }
+    }
+    if (sql.includes("eliza_plugin_sql_migrations ORDER BY revision")) return { rows: ledgerRows, rowCount: ledgerRows.length }
+    if (sql.includes("pg_extension")) return { rows: [{ matched: 1 }], rowCount: 1 }
+    if (sql.includes("pg_class")) return { rows: [{ matched: 13 }], rowCount: 1 }
+    return { rows: [], rowCount: 0 }
+  }
+  const poolClient = {
+    query: mockQuery,
+    release: () => {},
+  }
+  const fakePool = Object.assign(Object.create(Pool.prototype) as Pool, {
+    query: mockQuery,
+    connect: async () => poolClient as PoolClient,
+    end: async () => { ended += 1 },
+  })
+  const adapter = try openPostgresAdapter({ connection: fakePool, actor: { tenantId: "tenant-pool", agentId: AGENT_A } })
+  try tryPromise(async () => {
+    assert.isTrue(await adapter.isReady())
+    await adapter.close()
+    assert.strictEqual(ended, 0)
+  })
+})
