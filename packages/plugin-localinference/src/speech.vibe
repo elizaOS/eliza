@@ -2,11 +2,12 @@
 import { EngineUnavailable, InferenceEngine } from "./engine.vibe"
 import { decodeWav, encodeWav } from "./wav.vibe"
 
-export error SpeechInputRefused { reason: "empty-text" | "not-wav" | "no-audio" }
+export error SpeechInputRefused { reason: "empty-text" | "malformed-text" | "not-wav" | "no-audio" }
 
 export effect function speakLocally(text: string) {
   const engine = try InferenceEngine
   if (text.trim() === "") throw new SpeechInputRefused({ reason: "empty-text" })
+  if (!text.isWellFormed()) throw new SpeechInputRefused({ reason: "malformed-text" })
   if (!(try engine.speechReady()).synthesis) throw new EngineUnavailable({ capability: "synthesis", reason: "on-device speech synthesis is not ready" })
   return encodeWav(try engine.synthesize(text))
 }
