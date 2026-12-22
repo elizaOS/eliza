@@ -1,0 +1,59 @@
+import { assert, it } from "@effect/vitest"
+import {
+  MediaSelectionRefused,
+  readReviewedMedia,
+  type MediaFence,
+  type MediaId,
+  type PermittedPhotosClient,
+} from "../src/index.vibe"
+
+const mediaId = Brand.nominal<MediaId>()
+const fence: MediaFence = {
+  itemId: "photo42",
+  userScope: "owner",
+  volumeId: "primary",
+  providerRevision: 3,
+  accessEpoch: 7,
+}
+
+function deviceReturning(patch: Record<string, unknown>) {
+  return {
+    libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    readPermitted: async () => ({
+      id: mediaId("photo42"),
+      kind: "image",
+      width: 1200,
+      height: 800,
+      date: 1700000000000,
+      size: 123456,
+      revision: "rev-3",
+      image: "data:image/jpeg;base64,AAAA",
+      ...patch,
+    }),
+  } as unknown as PermittedPhotosClient
+}
+
+const read = (patch: Record<string, unknown>) =>
+  readReviewedMedia({ id: mediaId("photo42"), reviewed: fence, observed: { ...fence } }, deviceReturning(patch))
+
+it.effect("no reviewed media whose dimensions cannot hold is read", effect () => {
+  const zeroWidth = read({ width: 0 }) catch (error) =>
+    error instanceof MediaSelectionRefused ? error.operation : "other"
+  assert.strictEqual(zeroWidth, "ReadMediaBytes")
+
+  const negativeHeight = read({ height: -800 }) catch (error) =>
+    error instanceof MediaSelectionRefused ? "refused" : "other"
+  assert.strictEqual(negativeHeight, "refused")
+
+  const fractionalWidth = read({ width: 1200.5 }) catch (error) =>
+    error instanceof MediaSelectionRefused ? "refused" : "other"
+  assert.strictEqual(fractionalWidth, "refused")
+
+  const notANumberHeight = read({ height: Number.NaN }) catch (error) =>
+    error instanceof MediaSelectionRefused ? "refused" : "other"
+  assert.strictEqual(notANumberHeight, "refused")
+
+  const item = try read({})
+  assert.strictEqual(item.width, 1200)
+  assert.strictEqual(item.height, 800)
+})
