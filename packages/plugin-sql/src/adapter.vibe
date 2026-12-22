@@ -320,7 +320,16 @@ module node {
   export function sqlPairingKeep<T extends {
     readonly id: unknown; readonly channel: unknown; readonly senderId: unknown; readonly createdAt?: unknown
   }>(rows: readonly T[]): T[] {
-    return rows.filter((row) => sqlPairingRow(row))
+    const ids = new Set<string>()
+    const senders = new Set<string>()
+    return rows.filter((row) => {
+      if (!sqlPairingRow(row)) return false
+      const sender = `${row.channel as string}\u0000${row.senderId as string}`
+      if (ids.has(row.id as string) || senders.has(sender)) return false
+      ids.add(row.id as string)
+      senders.add(sender)
+      return true
+    })
   }
   export interface SqlQueryResult<T = Record<string, unknown>> {
     readonly rows: readonly T[]
