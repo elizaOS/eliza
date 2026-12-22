@@ -5,7 +5,7 @@ import { RuntimeBrokerCapabilityRouter } from "../src/capabilities/router.vibe"
 import type { JsonObject, JsonValue } from "../src/types/primitives.vibe"
 
 module node {
-  import type { JsonValue } from "../src/types/primitives.vibe"
+  import type { JsonObject, JsonValue } from "../src/types/primitives.vibe"
 
   /** @throws {never} */
   export function makeToctouLifecycleParams(): { moduleId: string; hook: "init"; endpointId: string } {
@@ -45,8 +45,28 @@ module node {
     })
     return { promise, resolve }
   }
+  /** @throws {never} */
+  export function makeProtoPayload(): JsonObject {
+    return JSON.parse('{"__proto__":{"polluted":true},"safe":1}') as JsonObject
+  }
+
+  /** @throws {never} */
+  export function inspectOwnProto(value: unknown): {
+    readonly hasOwnProto: boolean
+    readonly ownProtoValue: unknown
+    readonly protoIsObjectPrototype: boolean
+    readonly pollutedOnPrototype: unknown
+  } {
+    const obj = value as Record<string, unknown>
+    return {
+      hasOwnProto: Object.hasOwn(obj, "__proto__"),
+      ownProtoValue: Object.getOwnPropertyDescriptor(obj, "__proto__")?.value,
+      protoIsObjectPrototype: Object.getPrototypeOf(obj) === Object.prototype,
+      pollutedOnPrototype: (obj as { polluted?: unknown }).polluted,
+    }
+  }
 }
-import { makeDeferred, makeObjectWithInheritedFields, makeToctouLifecycleParams } from node
+import { inspectOwnProto, makeDeferred, makeObjectWithInheritedFields, makeProtoPayload, makeToctouLifecycleParams } from node
 
 describe('RuntimeBrokerCapabilityRouter hardening (spec/core/capabilityRouting.md, "Story: Route to a local or remote runner")', () => {
   it.live(
@@ -152,6 +172,38 @@ describe('RuntimeBrokerCapabilityRouter hardening (spec/core/capabilityRouting.m
         }
         assert.strictEqual(lifecycleErr instanceof CapabilityError, true)
         assert.strictEqual((lifecycleErr as CapabilityError).code, "CAPABILITY_DECODE_FAILED")
+      }),
+  )
+
+  it.live(
+    'preserves own __proto__ keys as data properties when snapshotting request payloads (spec/core/capabilityRouting.md, "Story: Route to a local or remote runner")',
+    () =>
+      Effect.promise(async () => {
+        let observedBody: unknown
+        const router = new RuntimeBrokerCapabilityRouter({
+          invokeRuntime: async (method, params): Promise<JsonValue | undefined> => {
+            if (method === "plugin.route.call") {
+              observedBody = params?.body
+              return { status: 200 }
+            }
+            return {}
+          },
+        })
+
+        const payload = makeProtoPayload()
+        await router.plugin.callRoute({
+          moduleId: "demo",
+          method: "POST",
+          path: "/items",
+          body: payload,
+        })
+
+        assert.deepStrictEqual(inspectOwnProto(observedBody), {
+          hasOwnProto: true,
+          ownProtoValue: { polluted: true },
+          protoIsObjectPrototype: true,
+          pollutedOnPrototype: undefined,
+        })
       }),
   )
 })

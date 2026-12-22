@@ -130,7 +130,12 @@ module node {
       for (const key of Object.keys(value)) {
         const entry = (value as Record<string, unknown>)[key]
         if (entry !== undefined) {
-          copy[key] = cloneRequestValue(entry, seen)
+          Object.defineProperty(copy, key, {
+            value: cloneRequestValue(entry, seen),
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          })
         }
       }
       return copy
