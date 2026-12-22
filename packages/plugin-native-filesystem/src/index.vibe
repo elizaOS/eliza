@@ -173,12 +173,26 @@ function batchRequest(input: DeviceRootRequest & { readonly paths: readonly stri
   }
 }
 
+function transferLandingsCollide(paths: readonly string[], dest: string): boolean {
+  const destSegments = cleanSegments(dest)
+  if (destSegments === undefined) return true
+  const landings = new Set<string>()
+  for (const path of paths) {
+    const segments = cleanSegments(path)
+    if (segments === undefined || segments.length === 0) return true
+    const landing = [...destSegments, segments[segments.length - 1]].join("/")
+    if (landing === segments.join("/") || landings.has(landing)) return true
+    landings.add(landing)
+  }
+  return false
+}
+
 export effect function moveDeviceFiles(
   input: DeviceRootRequest & { readonly paths: readonly string[]; readonly dest: string; readonly copy?: boolean; readonly reviewed?: readonly string[] },
   device: ElizaFilesPlugin = filesClient(),
 ) {
   const op: FilesystemOperation = input.copy === true ? "DeviceWrite" : "DeviceMove"
-  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path)) && isPathWithinRoot(input.rootPath, input.dest)
+  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path)) && isPathWithinRoot(input.rootPath, input.dest) && !transferLandingsCollide(input.paths, input.dest)
   return try runDeviceRowOperation(op, input, withinRoot, device, () =>
     device.storageTransfer({ ...batchRequest(input), dest: input.dest, copy: input.copy === true }),
   )
