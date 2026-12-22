@@ -30,10 +30,10 @@ module node {
   ].join("\n")
 
   function scoreVector(query: readonly number[], candidate: readonly number[]): number {
-    if (query.length === 0 || query.length !== candidate.length) return -1
+    if (query.length === 0 || query.length !== candidate.length) return Number.NaN
     const dot = query.reduce((sum, val, idx) => sum + val * candidate[idx], 0)
     const mag = Math.hypot(...query) * Math.hypot(...candidate)
-    return mag === 0 ? -1 : dot / mag
+    return mag === 0 ? Number.NaN : dot / mag
   }
 
   function textDistance(a: string, b: string): number {
