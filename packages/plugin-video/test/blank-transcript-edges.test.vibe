@@ -1,6 +1,6 @@
 // spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
 import { assert, it } from "@effect/vitest"
-import { videoTranscriptId, videoTranscriptText, videoTranscriptSegments, videoTranscriptValue } from "../src/index.vibe"
+import { videoTranscriptText, videoTranscriptSegments } from "../src/index.vibe"
 
 it("blank-rendering text reads as unset", () => {
   assert.strictEqual(videoTranscriptText("\u200b"), undefined)
@@ -31,10 +31,11 @@ it("transcribe no video by a blank-rendering transcript or segment", () => {
   assert.strictEqual(videoTranscriptSegments(["Hello ", "\u200b", "world"]), "Hello world")
   assert.strictEqual(videoTranscriptSegments(["line1", "\n", "line2"]), "line1\nline2")
   assert.strictEqual(videoTranscriptSegments(["Hello", " ", "world"]), "Hello world")
-  assert.strictEqual(videoTranscriptValue(" owner "), "owner")
   assert.strictEqual(videoTranscriptSegments(["hello\u200b"]), "hello\u200b")
   assert.strictEqual(videoTranscriptSegments(["\u200bhello"]), "\u200bhello")
   assert.strictEqual(videoTranscriptSegments(["\u200b"]), "")
+  assert.strictEqual(videoTranscriptSegments(["Hello", " \u200b", "world"]), "Hello world")
+  assert.strictEqual(videoTranscriptSegments(["line1", "\u200b\n", "line2"]), "line1\nline2")
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {
@@ -84,12 +85,4 @@ it("dangling selectors strip and visible grapheme extenders survive", () => {
   assert.strictEqual(videoTranscriptText("a\uFE0F\u20DD\u0301"), "a\uFE0F\u20DD\u0301")
   assert.strictEqual(videoTranscriptText("a\uFE0F\u0301\u20DD"), "a\uFE0F\u20DD")
   assert.strictEqual(videoTranscriptText("a\u0301\u200D"), "a\u0301")
-  assert.strictEqual(videoTranscriptId("\u2764\uFE0F"), "\u2764\uFE0F")
-  assert.strictEqual(videoTranscriptId("\u{1F3F3}\uFE0F\u200D\u{1F308}"), "\u{1F3F3}\uFE0F\u200D\u{1F308}")
-  assert.strictEqual(videoTranscriptId("\u2764\uFE0F\u200D\u{1F525}"), "\u2764\uFE0F\u200D\u{1F525}")
-  assert.strictEqual(videoTranscriptId("1\uFE0F\u20E3"), "1\uFE0F\u20E3")
-  assert.strictEqual(videoTranscriptId("\u0915\u094D\u200D"), "\u0915\u094D\u200D")
-  assert.strictEqual(videoTranscriptId("\u0628\u200C\u0627"), "\u0628\u200C\u0627")
-  assert.strictEqual(videoTranscriptId("a\u200Bb"), undefined)
-  assert.strictEqual(videoTranscriptId("\uFE0F"), undefined)
 })

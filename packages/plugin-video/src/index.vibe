@@ -365,56 +365,6 @@ export function videoTranscriptText(value: string | undefined): string | undefin
   return cleaned.replace(VIDEO_TRANSCRIPT_BLANK_RENDERING, "").replace(/\p{M}/gu, "").trim() ? cleaned : undefined
 }
 
-export function videoTranscriptId(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (trimmed === "" || /^\p{M}/u.test(trimmed)) return undefined
-  if (videoTranscriptText(trimmed) !== trimmed) return undefined
-  // Blank-class characters anchored inside a visible grapheme (selector
-  // or extender after a base, keycap/tag sequence, ZWJ/ZWNJ between
-  // letters or after a virama) are part of the visible spelling and
-  // stay; an unanchored blank-rendering character disqualifies the id.
-  const chars = [...trimmed]
-  const blankOnly = new RegExp(`^(?:${VIDEO_TRANSCRIPT_BLANK_RENDERING.source})$`, "u")
-  const isSelectorOrExtender = (char: string) => /^[\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u180B-\u180D\u180F\u034F]$/u.test(char)
-  const isVirama = (char: string) => /^[\u094D\u09CD\u0A4D\u0ACD\u0BCD\u0C4D\u0CCD\u0D4D\u0DCA\u17D1\u17D3\u1B45\uA98B\uA9C0\uAAF6]$/u.test(char)
-  const visibleAt = (index: number) => index >= 0 && index < chars.length && !blankOnly.test(chars[index]) && !/\s/u.test(chars[index])
-  for (let i = 0; i < chars.length; i += 1) {
-    const char = chars[i]
-    if (!blankOnly.test(char)) continue
-    if (isSelectorOrExtender(char) && (visibleAt(i - 1) || /^\p{M}$/u.test(chars[i - 1] ?? ""))) continue
-    if (char === "\u20E3") {
-      let j = i - 1
-      while (j >= 0 && /^\p{M}$/u.test(chars[j])) j -= 1
-      if (j >= 0 && /^[#*0-9]$/u.test(chars[j])) continue
-      return undefined
-    }
-    if (/^[\u{E0020}-\u{E007F}]$/u.test(char) && (chars[i - 1] === "\u{1F3F4}" || /^[\u{E0020}-\u{E007F}]$/u.test(chars[i - 1] ?? ""))) continue
-    if (char === "\u200C" || char === "\u200D") {
-      // A joiner after an anchored selector/mark/extender chain (rainbow
-      // flag, heart-on-fire) is inside the visible grapheme too: walk
-      // back over that chain to its visible base instead of requiring
-      // the immediately preceding character itself to be visible.
-      let j = i - 1
-      while (j >= 0 && (/^\p{M}$/u.test(chars[j]) || isSelectorOrExtender(chars[j]))) j -= 1
-      if ((visibleAt(j) && visibleAt(i + 1)) || (isVirama(chars[i - 1] ?? "") && visibleAt(i - 2))) continue
-      return undefined
-    }
-    return undefined
-  }
-  return trimmed
-}
-
-export function videoTranscriptValue(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const trimmed = value.trim()
-  return trimmed !== "" && videoTranscriptText(trimmed) === trimmed ? trimmed : undefined
-}
-
-export function videoTranscriptExactId(value: unknown): string | undefined {
-  return typeof value === "string" && videoTranscriptId(value) === value.trim() ? value.trim() : undefined
-}
-
 function videoTranscriptTextVisible(text: string): boolean {
   // Visible means visible content remains once blank-rendering edges are
   // stripped: a word carrying an attached zero-width character still
@@ -423,8 +373,15 @@ function videoTranscriptTextVisible(text: string): boolean {
 }
 export function videoTranscriptSegments(segments: readonly unknown[]): string {
   return segments
-    .filter((segment): segment is string =>
-      typeof segment === "string" && (videoTranscriptTextVisible(segment) || /^[ \t\r\n\f\v]+$/.test(segment)))
+    .flatMap((segment): string[] => {
+      if (typeof segment !== "string") return []
+      if (videoTranscriptTextVisible(segment) || /^[ \t\r\n\f\v]+$/.test(segment)) return [segment]
+      // A blank-rendering segment contributes no words, but its whitespace
+      // is still the separator between its neighbours: "Hello" + " \u200b"
+      // + "world" must not join as "Helloworld".
+      const separator = segment.replace(/[^ \t\r\n\f\v]/g, "")
+      return separator === "" ? [] : [separator]
+    })
     .join("")
 }
 export error VideoFailure { reason: string; cause?: unknown }
