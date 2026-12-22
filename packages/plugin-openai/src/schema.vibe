@@ -712,8 +712,8 @@ function attachmentToWirePart(attachment: { data: string | Uint8Array | URL; med
     : attachment.data instanceof Uint8Array
     ? `data:${attachment.mediaType};base64,${bytesToBase64(attachment.data)}`
     : (attachment.mediaType.startsWith("image/") || attachment.mediaType === "application/pdf")
-      && !/^https?:\/\//i.test(attachment.data)
-      && !attachment.data.startsWith("data:")
+      && !/^[A-Za-z][A-Za-z0-9+.-]*:/.test(attachment.data.trim())
+      && /^[A-Za-z0-9+/]+={0,2}$/.test(attachment.data.replace(/\s+/g, ""))
     ? `data:${attachment.mediaType};base64,${attachment.data.replace(/\s+/g, "")}`
     : attachment.data
   if (attachment.mediaType.startsWith("image/")) {

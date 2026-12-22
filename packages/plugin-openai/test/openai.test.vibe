@@ -1216,6 +1216,8 @@ it('Wrap bare-base64 image and PDF attachments as data URLs and pass URL strings
         { data: "iVBORw0KGgo=", mediaType: "image/png" },
         { data: "https://example.com/cat.png", mediaType: "image/png" },
         { data: "data:image/jpeg;base64,abcd", mediaType: "image/jpeg" },
+        { data: "DATA:image/png;base64,abcd", mediaType: "image/png" },
+        { data: "blob:https://example.com/9f2c", mediaType: "image/png" },
         { data: "JVBERi0=", mediaType: "application/pdf", filename: "doc.pdf" },
       ],
     })
@@ -1226,6 +1228,8 @@ it('Wrap bare-base64 image and PDF attachments as data URLs and pass URL strings
       { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } },
       { type: "image_url", image_url: { url: "https://example.com/cat.png" } },
       { type: "image_url", image_url: { url: "data:image/jpeg;base64,abcd" } },
+      { type: "image_url", image_url: { url: "DATA:image/png;base64,abcd" } },
+      { type: "image_url", image_url: { url: "blob:https://example.com/9f2c" } },
       { type: "file", file: { file_data: "data:application/pdf;base64,JVBERi0=", filename: "doc.pdf" } },
     ])
   } finally {
