@@ -437,6 +437,18 @@ it.effect('Move the reminder I just saved: a delay counts from my message, secon
   }
 })
 
+it.effect('Move a repeating reminder after an occurrence settles (spec/assistant/reminders.md, "Story: Move the reminder I just saved"; spec/assistant/reminders.md, "A stated time moves a waiting reminder to that time, and a time already passed changes nothing")', effect () => {
+  const seen = ports()
+  seen.answers.push(check({ clock: "owner_local" }))
+  provide portsLayer(seen) {
+    try createReminder({ ...asked("mv-repeat-1"), plan: { ...plan, title: "Stand-up", due: { kind: "repeat", time: "07:30" } }, text: "remind me every day at 7:30 about stand-up" })
+    const [row] = rowsOf(seen, reminderKind)
+    seen.tasks.set(row.taskId, { ...row, status: "Skipped" })
+    const moved = try moveReminder({ target: "Stand-up", due: { kind: "repeat", time: "08:00" } }, { messageId: "mv-repeat-2", text: "move stand-up to 8", roomId: undefined, askedAt: seen.now })
+    try equal([moved.success, seen.tasks.get(row.taskId)?.trigger], [true, { kind: "cron", expression: "0 8 * * *", tz: "America/New_York" }])
+  }
+})
+
 it.effect(`Hear, rename, skip and snooze the reminders I keep: a list changes nothing, a rename changes only the title of the one reminder named, a day comes at 09:00, a repeat naming every weekday comes every day, a day, a repeat or an even interval is kept on my clock, a few words name one reminder, only a repeating one is skipped, and a snooze lasts until tonight or tomorrow morning (spec/assistant/reminders.md, "Story: Hear and rename the reminders I keep"; spec/assistant/reminders.md, "Listing reminders changes nothing, and a rename changes the title of the one reminder named"; spec/assistant/reminders.md, "A reminder intent is proposed with a plan and what the original message asked"; spec/assistant/reminders.md, "A reminder for a day comes at 09:00 that day, and a repeat at its time on the days it names, or every day when it names none"; spec/assistant/reminders.md, "A reminder repeats on an interval only when the interval divides the hour or the day evenly"; spec/assistant/reminders.md, "Story: Answer or put off a reminder I keep"; spec/assistant/reminders.md, "A skip passes over one occurrence of a repeating reminder, and a reminder that does not repeat is not skipped"; spec/assistant/reminders.md, "A snooze until tonight comes at 20:00, and one until tomorrow morning at 08:00, on the owner's clock"; spec/assistant/names.md, "A title that is the name wins, and otherwise the titles that hold the name's words are the candidates")`, effect () => {
   const seen = ports()
   seen.answers.push(check({}), check({ clock: "owner_local" }), check({ clock: "owner_local" }))
