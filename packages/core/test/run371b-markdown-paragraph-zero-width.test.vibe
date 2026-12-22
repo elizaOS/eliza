@@ -3,6 +3,9 @@ import { paragraphWritten } from "../src/markdown/chunk.vibe"
 
 it("No markdown paragraph renders as nothing", () => {
   assert.isFalse(paragraphWritten("\u200b"))
+  assert.isFalse(paragraphWritten("\u2060"))
+  assert.isFalse(paragraphWritten("\ufe0f"))
+  assert.isFalse(paragraphWritten("\u00ad"))
   assert.isFalse(paragraphWritten("  "))
   assert.isTrue(paragraphWritten("hello"))
 })
