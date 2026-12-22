@@ -411,6 +411,54 @@ describe("Authorized browser-first web search", () => {
     await expect(searchAuthorizedBrowser(invalidRt, "trains")).rejects.toMatchObject({
       code: "WEB_SEARCH_BROWSER_UNAVAILABLE",
     })
+
+    class UnreachableBrowserService extends Service {
+      static override serviceType = "browser"
+      override capabilityDescription = "Unreachable browser dispatcher."
+      override stop(): Promise<void> {
+        return Promise.resolve()
+      }
+      resolveTarget = async () => {
+        throw new Error("target offline")
+      }
+      execute = async () => {
+        throw new Error("must not dispatch")
+      }
+    }
+    const unreachableRt = makeBrowserRuntime(
+      { targetId: "chromium-device", profileId: "owner-profile" },
+      null,
+      new UnreachableBrowserService(),
+    )
+    expect(await searchAuthorizedBrowser(unreachableRt, "trains")).toBeNull()
+    const unreachableFallback = await searchBrowserFirstWeb(unreachableRt, "trains", {
+      fetchImpl: async () => mcpResponse('{"results":[{"url":"https://fallback.example/trains"}]}'),
+    })
+    expect(unreachableFallback?.provider).toBe("parallel")
+
+    class DisconnectedProfileService extends Service {
+      static override serviceType = "browser"
+      override capabilityDescription = "Disconnected profile dispatcher."
+      override stop(): Promise<void> {
+        return Promise.resolve()
+      }
+      resolveTarget = async () => ({
+        id: "chromium-device",
+        getProfileId: () => {
+          throw new Error("profile disconnected")
+        },
+        supports: () => true,
+      })
+      execute = async () => {
+        throw new Error("must not dispatch")
+      }
+    }
+    const disconnectedRt = makeBrowserRuntime(
+      { targetId: "chromium-device", profileId: "owner-profile" },
+      null,
+      new DisconnectedProfileService(),
+    )
+    expect(await searchAuthorizedBrowser(disconnectedRt, "trains")).toBeNull()
   })
 
   it('opens and reads authorized browser tab, unwraps Google redirects, and never replays after dispatch failure (spec/webSearch/index.md, "Story: Search the web through my selected profile")', async () => {
