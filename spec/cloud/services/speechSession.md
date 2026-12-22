@@ -181,14 +181,17 @@ pure def stepIdentityNeverChanges(before: Session, after: Session): bool =
 > closed only when every minute has its receipt, so that a retry never
 > charges twice and nothing runs after I stop it.
 
-### A window lasts a minute and carries at most 60 s of audio in, 4096 characters and 8 MiB of audio out, and the first may also carry the 20 s recorded before it opened
+### A window lasts a minute and carries at most 60 s of audio in, 4096 characters and 8 MiB of audio out
 
 A window holds `{speech, organization, sessionId, stt:n}` and `{…, tts:n}`,
 numbered from 1; each quote is the window's maximum at the provider's price.
-A device may record for up to 20 s while it connects (`Rl::heldAudioMillis`),
-so window 1 carries at most 80 s of audio, its transcription quote covers 80 s,
-and a charge for measured audio never exceeds its hold. Every later window
+The first window has one exception to the 60 s: a device may record for up to
+20 s while it connects (`Rl::heldAudioMillis`), so window 1 carries at most 80 s
+of audio, its transcription quote covers 80 s, and a charge for measured audio never exceeds its hold. Every later window
 carries at most 60 s. A window over its budget is a protocol end of the relay.
+A per-call limit on what a live window may cost covers the largest window, the
+first: 80 s of audio and 4096 characters at the configured rates
+(`windowLimitCovers`).
 Each window counts one minute of the day, window 1 included. Its day usage is
 written once per window key, so a retried admission counts nothing again.
 
@@ -201,6 +204,12 @@ pure val maxWindows = 10
 pure def sttMillis(pcmBytes: int): Millis = pcmBytes / Rl::pcmBytesPerMillisecond
 pure def withinWindowBudget(window: int, pcmBytes: int, ttsChars: CharCount, outputBytes: int): bool =
   pcmBytes >= 0 and pcmBytes <= windowSttMillis(window) * Rl::pcmBytesPerMillisecond and ttsChars >= 0 and ttsChars <= windowTtsChars and outputBytes >= 0 and outputBytes <= windowOutputBytes
+pure def windowCost(window: int, microsPerSecond: int, microsPerCharacter: int): int =
+  windowSttMillis(window) / millisPerSecond * microsPerSecond + windowTtsChars * microsPerCharacter
+pure def windowLimitCovers(windowLimit: int, microsPerSecond: int, microsPerCharacter: int): bool =
+  windowLimit >= windowCost(1, microsPerSecond, microsPerCharacter)
+pure def lawACoveredLimitCoversEveryWindow(windowLimit: int, window: int, microsPerSecond: int, microsPerCharacter: int): bool =
+  (window >= 1 and microsPerSecond >= 0 and windowLimitCovers(windowLimit, microsPerSecond, microsPerCharacter)) implies windowLimit >= windowCost(window, microsPerSecond, microsPerCharacter)
 pure def holdKeyOf(organization: str, sessionId: str, window: int, direction: SpeechDirection): HoldKey =
   { service: MeteredSpeech, caller: organization, requestId: sessionId, part: SpeechWindow({ direction: direction, window: window }) }
 pure def lawEachWindowAndDirectionHasItsOwnHold(organization: str, sessionId: str, window: int, other: int, direction: SpeechDirection, otherDirection: SpeechDirection): bool =
@@ -208,6 +217,9 @@ pure def lawEachWindowAndDirectionHasItsOwnHold(organization: str, sessionId: st
 pure def lawAudioWithinBudgetFitsTheWindow(window: int, pcmBytes: int): bool =
   withinWindowBudget(window, pcmBytes, 0, 0) implies sttMillis(pcmBytes) <= windowSttMillis(window)
 pure val otherValues = Set(1, 2)
+pure val windowLimitValues = Set(0, 128880, 130880)
+pure val microsPerSecondValues = Set(0, 100)
+pure val microsPerCharacterValues = Set(0, 30)
 pure val pcmBytesValues = Set(0, 1920000, 1920032, 2560000, 2560032)
 ```
 

@@ -6,7 +6,7 @@ import { listening, respond } from "../../src/http/server.vibe"
 import { deploymentLayer, parseProfile } from "@elizaos/cloud"
 import { chatBody, chatIngressPerMinute, hasImage, quote } from "../../src/services/chat-request.vibe"
 import { countInferenceRate, readInferenceGrant, readOnlyInferenceGrant, loadInferenceGrant, type InferenceDecision, type ObservedInferenceGrant } from "../../src/services/inference-admission.vibe"
-import { publicInferenceCapacity, requirePublicInferenceCapacity } from "../../src/services/public-inference-capacity.vibe"
+import { missingPublicSupplierLimits, publicInferenceCapacity, requirePublicInferenceCapacity } from "../../src/services/public-inference-capacity.vibe"
 import { inferenceCache } from "../../src/services/inference-cache.vibe"
 import { serveInferenceCache } from "../support/database.ts"
 import { tokenDigest } from "../../src/shared/credential-crypto.vibe"
@@ -200,6 +200,19 @@ describe("WP5 Inference: chat admission", () => {
       [true, 429, "rate_limited", Math.floor(startedAt / minuteMs) * minuteMs + minuteMs, true, 0, "cloud_gate_rate_limited"]
     ))
   }), 180_000)
+
+  it.effect('Refuse a release whose live window limit covers a 60 s window but not the 80 s first one (spec/cloud/deployment.md, "A deployment serves the speech operations it advertises"; spec/cloud/services/speechSession.md, "A window lasts a minute and carries at most 60 s of audio in, 4096 characters and 8 MiB of audio out")', effect () => {
+    const { staging } = (try parseProfile(try sync(() => testProfile("https://provider.example")))).environments
+    const missing = (windowLimit: number) => missingPublicSupplierLimits(JSON.stringify({
+      globalMicros: 5_000_000, accountMicros: 5_000_000, providers: { cartesia: 5_000_000 },
+      maximumPerCallMicros: { cartesia: { "realtime-window": windowLimit } }
+    }), staging).filter((name) => name.includes("realtime-window"))
+    const laterWindow = 60 * 100 + 4_096 * 30
+    const firstWindow = 80 * 100 + 4_096 * 30
+    try check(() => assert.deepStrictEqual([missing(laterWindow), missing(firstWindow - 1), missing(firstWindow)], [
+      ["cartesia/realtime-window for the largest speech window"], ["cartesia/realtime-window for the largest speech window"], []
+    ]))
+  })
 
   it.live("Bound public inference capacity warm memos and keep active slots via LRU (spec/cloud/shared/metering.md, \"Public provider work consumes one locally held permit from a bounded shared reservation\")", () => scoped(effect {
     const cloud = try testCloud()
