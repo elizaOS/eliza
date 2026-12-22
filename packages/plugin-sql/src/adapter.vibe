@@ -717,7 +717,8 @@ module node {
               )
             : attached
           if ((params.componentType || params.componentDataFilter) && matching.length === 0) return []
-          return [entity.id ? { ...entity, components: params.includeAllComponents ? attached : matching } : entity]
+          const hasComponentQuery = Boolean(params.componentType || params.componentDataFilter)
+          return [entity.id ? { ...entity, components: params.includeAllComponents ? attached : hasComponentQuery ? matching : undefined } : entity]
         })
       }
       const offset = params.offset ?? 0

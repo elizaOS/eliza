@@ -31,5 +31,16 @@ it.effect(`A component query returns the components it matched (spec/sql/index.m
 
     const all = await adapter.queryEntities({ agentId: AGENT_A, componentType: "profile", includeAllComponents: true })
     assert.deepStrictEqual(all[0]?.components?.map((c) => c.id), [COMP_1, COMP_2])
+
+    // A query with no component filter keeps the previous contract:
+    // components are only attached for a component query or when
+    // includeAllComponents asks for them. The worldId-only query
+    // enters the component branch and must not gain them either.
+    const plain = await adapter.queryEntities({ agentId: AGENT_A })
+    assert.strictEqual(plain.length, 1)
+    assert.strictEqual(plain[0]?.components, undefined)
+    const byWorld = await adapter.queryEntities({ agentId: AGENT_A, worldId: WORLD_1 })
+    assert.strictEqual(byWorld.length, 1)
+    assert.strictEqual(byWorld[0]?.components, undefined)
   }), orDie(tryPromise(() => adapter.close())))
 })
