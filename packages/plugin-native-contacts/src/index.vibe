@@ -17,6 +17,18 @@ export effect function readNativeContacts(device: AddressBookClient, ask: Contac
   if (!Number.isSafeInteger(maxRows) || !validContactsPage({ maxRows, returnedRows: page.contacts.length, hasContinuation: page.next !== null })) {
     throw new NativeContactsUnavailable()
   }
+  for (const row of page.contacts) {
+    if (!("phones" in row) || !("emails" in row)) continue
+    for (const entries of [row.phones, row.emails]) {
+      const seen = new Set<string>()
+      for (const entry of entries) {
+        if (typeof entry !== "string" || entry.trim() === "" || seen.has(entry)) {
+          throw new NativeContactsUnavailable()
+        }
+        seen.add(entry)
+      }
+    }
+  }
   return page
 }
 
