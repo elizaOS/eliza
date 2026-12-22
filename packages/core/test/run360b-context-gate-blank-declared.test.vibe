@@ -7,4 +7,5 @@ it("A provider gates by no context that renders as nothing", () => {
   assert.deepStrictEqual(resolveProviderContextGate({ name: "run360b-unknown-provider", contexts: ["wallet"] as never }).contexts, ["wallet"])
   assert.isFalse((resolveProviderContextGate({ name: "run360b-unknown-provider", contexts: ["\u200b"] as never }).contexts ?? []).includes("\u200b" as never))
   assert.isFalse((resolveProviderContextGate({ name: "run360b-unknown-provider", contextGate: { contexts: ["   "] } as never }).contexts ?? []).includes("   " as never))
+  assert.deepStrictEqual(resolveProviderContextGate({ name: "run360b-unknown-provider", contexts: ["\u034f", "\u115f", "\u1160", "\u2800", "\uffa0", "wal\u200blet", "wallet"] as never }).contexts, ["wallet"])
 })
