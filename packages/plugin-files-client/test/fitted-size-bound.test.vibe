@@ -8,4 +8,8 @@ it("NaN image fit bounds fall back to the defaults", () => {
   assert.strictEqual(fittedSize(4000, 2000, Number.NaN, Number.NaN).width, 2048)
   assert.strictEqual(fittedSize(4000, 2000, Number.NaN, Number.NaN).height, 1024)
   assert.strictEqual(fittedSize(100, 50, 512, 1).width, 100)
+  assert.strictEqual(boundedImageBound(Number.POSITIVE_INFINITY), Number.POSITIVE_INFINITY)
+  assert.strictEqual(boundedImageBound(Number.NEGATIVE_INFINITY), 2048)
+  assert.strictEqual(fittedSize(4000, 2000, Number.POSITIVE_INFINITY).width, 4000)
+  assert.strictEqual(fittedSize(4000, 2000, Number.POSITIVE_INFINITY).height, 2000)
 })

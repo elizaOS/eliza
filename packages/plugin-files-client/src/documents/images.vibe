@@ -102,7 +102,8 @@ export effect function decodedImage(image: Blob) {
 }
 
 export function boundedImageBound(bound: number): number {
-  return Number.isFinite(bound) ? bound : maxLongSide
+  if (bound === Number.POSITIVE_INFINITY) return bound
+  return Number.isNaN(bound) || bound === Number.NEGATIVE_INFINITY ? maxLongSide : bound
 }
 
 export function boundedImageMinimum(minimum: number): number {
