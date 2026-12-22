@@ -58,13 +58,13 @@ export effect function makePairedRemoteBrowserController(start: RemoteBrowserSta
 
   effect function handleStartReceipt(receipt: PairedStartReceipt, verifier: RemoteEnvelopeVerifier): (RemoteBrowserState | undefined)!! {
     const current = try machine.get()
-    const verified = receipt.commandId === current.commandId && receipt.verified && (try verifier.verifyStart(current.commandId, receipt))
+    const verified = receipt.commandId === current.commandId && receipt.verified && (verifier.verifyStart(current.commandId, receipt) catch () => false)
     return try step({ type: "observeStart", verified })
   }
 
   effect function handleResultEnvelope(envelope: PairedResultEnvelope, verifier: RemoteEnvelopeVerifier): RemoteOutcomeResult!! {
     const current = try machine.get()
-    const envelopeVerified = envelope.commandId === current.commandId && envelope.envelopeVerified && (try verifier.verifyResult(current.commandId, envelope))
+    const envelopeVerified = envelope.commandId === current.commandId && envelope.envelopeVerified && (verifier.verifyResult(current.commandId, envelope) catch () => false)
     const httpOk = envelope.httpStatus === 200
     const parsed = parsePairedResultBody(envelope.rawBody)
     const next = try step({ type: "observeResult", reported: envelope.status, envelopeVerified, httpOk, bodyParsed: parsed.ok })
