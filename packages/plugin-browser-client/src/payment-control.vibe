@@ -81,7 +81,7 @@ function sendsFormControl(element: RenderedControlElement): boolean {
   if (element.submits === true) return true
   const type = (element.type ?? "").toLowerCase()
   if (type === "submit" || type === "image") return true
-  return element.tag.toLowerCase() === "button" && type === "" && typeof element.formIndex === "number" && Number.isInteger(element.formIndex)
+  return element.tag.toLowerCase() === "button" && type !== "button" && type !== "reset" && typeof element.formIndex === "number" && Number.isInteger(element.formIndex)
 }
 
 export function extractPaymentEvidence(

@@ -1123,6 +1123,11 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
   const payEvidence = extractPaymentEvidence({ ref: "pay-1", tag: "button", type: "submit", label: "Pay $19.99", formIndex: 0 }, [], "Order total: $19.99")
   const cjkPayWords = ["支払う", "購入", "支付", "购买", "결제"].map((label) => extractPaymentEvidence({ ref: "pay-cjk", tag: "button", type: "submit", label, formIndex: 0 }, [], "").payWords)
   const repaymentPayWords = extractPaymentEvidence({ ref: "pay-2", tag: "button", type: "button", label: "Repayment schedule", formIndex: 0 }, [], "").payWords
+  const defaultButtonSends = [
+    extractPaymentEvidence({ ref: "pay-3", tag: "button", label: "Pay $19.99", formIndex: 0 }, [], "").sendsForm,
+    extractPaymentEvidence({ ref: "pay-4", tag: "button", type: "reset", label: "Pay $19.99", formIndex: 0 }, [], "").sendsForm,
+    extractPaymentEvidence({ ref: "pay-5", tag: "button", type: "button", label: "Pay $19.99", formIndex: 0 }, [], "").sendsForm,
+  ]
   const normalPage = BrowserPage.initial
   const privatePage = BrowserPage.bePrivate(normalPage)
   const readingQuestion = BrowserReader.handed(true, true, "Committed", "Visible")
@@ -1140,7 +1145,7 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       redacted.ok, slackRedacted, slackKept, prepared?.phase, sent?.attempts, settled?.result,
       remoteDone?.phase, (try goal.state()).rowKind,
       contract?.segments.length, parsedActivity.valid, classifyPaymentCommit(payEvidence),
-      cjkPayWords, repaymentPayWords,
+      cjkPayWords, repaymentPayWords, defaultButtonSends,
       normalPage.kind, privatePage.kind, readingQuestion, readingAloud.state.phase,
       readingLabelOf("a".repeat(119) + "\u{1F600}", "https://example.com/"),
       readingLabelOf("a".repeat(120) + "\u{1F600}", "https://example.com/"),
@@ -1157,7 +1162,7 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
       true, true, true, "Ready", 1, "AcceptedObject",
       "RemoteSucceeded", "absent",
       1, true, true,
-      [true, true, true, true, true], false,
+      [true, true, true, true, true], false, [true, false, false],
       "Normal", "Private", "WithText", "Reading",
       "a".repeat(119) + "\u{1F600}", "a".repeat(120),
       "https://example.com/", "Example",
