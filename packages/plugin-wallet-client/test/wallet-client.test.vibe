@@ -167,3 +167,10 @@ it.effect(`Call every wallet HTTP route with typed decoding and surface refusals
     ))
   }
 })
+
+it.effect(`Read a negative chain amount back exactly (spec/wallet/index.md, "A chain amount compares exactly at every digit")`, effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    [atomicOf("-1.25", 9), atomicOf("-0.05", 2), atomicOf("-0.00", 2), atomicOf("-1.501", 2), atomicOf("1.25", 9)],
+    ["-1250000000", "-5", "0", undefined, "1250000000"],
+  ))
+})
