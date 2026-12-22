@@ -1,0 +1,35 @@
+// spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"; spec/inbox/screen/access.md, "Story: Do only what the grant allows"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"
+//
+// One exact-literal reader for the inbox binding words the client
+// sends: the grant scoping every call, the connection a disconnect
+// names, the message, thread, part, history and draft words a read
+// is bound to, the page token a listing continues from, and the
+// request and review-digest words an operation is prepared,
+// dispatched and read back by. Every one is matched exactly by the
+// far side and issued clean by its producer, so a padded, blank or
+// respelled word (zero-width, NBSP, bidi or control characters)
+// named a grant, connection, message, thread, draft or request
+// that does not exist, or one the far side might strip into a
+// different one. Case and interior spelling are preserved and
+// nothing folds or trims: scoping a call to a grant, disconnecting
+// a connection and dispatching a reviewed operation are granting,
+// so their words read exact-literal only, and a refused word sends
+// nothing rather than being cleaned into the clean word. Search
+// words, subjects, bodies, names and timestamps keep their own
+// handling and stay exact.
+// eslint-disable-next-line no-control-regex -- Inbox binding words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readInboxIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function inboxIdentifierWordsValid(
+  identifiers: readonly (string | undefined)[],
+): boolean {
+  return identifiers.every(
+    (value) => value === undefined || readInboxIdentifierWord(value) === value,
+  )
+}

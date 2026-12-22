@@ -1,0 +1,97 @@
+// spec/inbox/managedRead.md, "Story: Read my managed inbox fresh, and only for me"; spec/inbox/screen/access.md, "Story: Do only what the grant allows"; spec/inbox/drafts.md, "Recovery reads the recorded request and cannot resend it"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  inboxIdentifierWordsValid, managedGmailClient, readInboxIdentifierWord,
+  type ManagedGmailTransport,
+} from "../src/index.vibe"
+
+describe("inbox identifier words", () => {
+  it("reads shipped inbox binding words exactly, case preserved", () => {
+    for (const value of ["grant-a", "m1", "t1", "d1", "p1", "41", "page-1", "r1", "a".repeat(64), "__proto__"]) {
+      assert.strictEqual(readInboxIdentifierWord(value), value)
+    }
+    assert.isTrue(inboxIdentifierWordsValid(["grant-a", undefined, "m1"]))
+    assert.isTrue(inboxIdentifierWordsValid([]))
+  })
+
+  it("refuses padded, blank and respelled inbox binding words instead of aliasing a clean one", () => {
+    for (const value of [" grant-a", "grant-a ", "\tgrant-a", "", " ", "m1\u200b", "\u200b", "\u00a0grant-a", "grant\u00a0-a", "t1\u202e", "d1\u0085", "p1\u0007", "r1\n", "\ufeffgrant-a", "page-1\u2060", "41 42"]) {
+      assert.strictEqual(readInboxIdentifierWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readInboxIdentifierWord(42), undefined)
+    assert.strictEqual(readInboxIdentifierWord(null), undefined)
+    assert.isFalse(inboxIdentifierWordsValid(["grant-a", "m1\u200b"]))
+  })
+
+  it.effect("sends shipped binding words exactly and sends nothing for a padded or respelled one", effect () => {
+    const calls: Array<{ readonly path: string; readonly body?: unknown }> = []
+    const card = {
+      id: "m1", threadId: "t1", subject: "Plan", from: "bo@example.com", to: ["ana@example.com"], cc: [],
+      snippet: "Hi", receivedAt: "2026-11-20T10:00:00.000Z", labels: [], isUnread: true, metadata: { historyId: "41" },
+    }
+    const transport: ManagedGmailTransport = {
+      effect request(path, options) {
+        calls.push({ path, ...(options.body === undefined ? {} : { body: options.body }) })
+        if (path.startsWith("/api/v1/eliza/google/status?")) {
+          return { configured: true, connected: true, reason: "", identity: { email: "ana@example.com", name: "Ana" }, grantedCapabilities: [], connectionId: "grant-a" }
+        }
+        if (path.startsWith("/api/v1/eliza/google/gmail/search?")) {
+          return { messages: [card], nextPageToken: null, syncedAt: "2026-11-20T10:00:00.000Z", mailboxHistoryId: "41", supportsSpamTrash: true }
+        }
+        if (path.startsWith("/api/v1/eliza/google/gmail/read?")) {
+          return { message: card, bodyText: "Hello", bodyHtml: null, bodyHtmlStatus: "none", attachments: [] }
+        }
+        if (path.includes("/operations")) {
+          return {
+            version: 1, providerExactlyOnce: false, review: {},
+            receipt: { requestId: "r1", kind: "mark-read", reviewDigest: "a".repeat(64), state: "prepared", providerResult: null, rejectionCode: null },
+          }
+        }
+        return { ok: true }
+      },
+      effect reviewAttachment(file) {
+        return { name: file.name, mimeType: file.mimeType, size: 3, sha256: "a".repeat(64) }
+      },
+    }
+    const client = managedGmailClient(transport)
+    const status = try client.gmailStatus("grant-a")
+    assert.equal(status.connectionId, "grant-a")
+    assert.include(calls[0]?.path ?? "", "grantId=grant-a")
+    const page = try client.gmailSearch("grant-a", "in:inbox", 25, "page-1")
+    assert.equal(page.messages[0]?.id, "m1")
+    const read = try client.gmailRead("grant-a", "m1")
+    assert.equal(read.message.threadId, "t1")
+    const prepared = try client.gmailPrepareOperation("grant-a", "r1", { kind: "mark-read" })
+    assert.equal(prepared.receipt.requestId, "r1")
+    try client.disconnectGmail("grant-a")
+
+    const sent = calls.length
+    const digest = "a".repeat(64)
+    const refused = [
+      client.gmailStatus(" grant-a"),
+      client.gmailStatus("grant-a\u200b"),
+      client.disconnectGmail(" grant-a "),
+      client.disconnectGmail(""),
+      client.gmailSearch("grant-a\u202e", "in:inbox"),
+      client.gmailSearch("grant-a", "in:inbox", 25, " page-1"),
+      client.gmailRead("grant-a", "m1 "),
+      client.gmailInboxCapabilities("\u00a0grant-a"),
+      client.gmailThread("grant-a", "t1\u200b"),
+      client.gmailThread("grant-a", "t1", { offset: 25, historyId: "41 " }),
+      client.gmailAttachment("grant-a", "m1", "p1\u200b", "41"),
+      client.gmailOpaqueAttachment("grant-a", "m1", "p1", " 41"),
+      client.gmailDrafts("grant-a ", "page-1"),
+      client.gmailDrafts("grant-a", "page-1\u2060"),
+      client.gmailDraftContent("grant-a", "d1\n"),
+      client.gmailPrepareOperation("grant-a", " r1", {}),
+      client.gmailDispatchOperation("grant-a", "r1", `${digest} `, {}),
+      client.gmailDispatchOperation("grant-a\u200b", "r1", digest, {}),
+      client.gmailOperation("grant-a", "r1\u200b"),
+    ]
+    for (const attempt of refused) {
+      const failure = try Effect.flip(attempt)
+      assert.equal(failure._tag, "MailProtocolFailed")
+    }
+    assert.equal(calls.length, sent)
+  })
+})
