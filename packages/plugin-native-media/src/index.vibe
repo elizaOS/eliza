@@ -57,6 +57,13 @@ export effect function readReviewedMedia(
     }),
   )
   try requireMediaFence(input.reviewed, input.observed, operation, item.id === input.id && libraryPermits(access, item.kind), false)
+  const bytesMissing = input.pixels === true && item.kind === "image" && (item.image === undefined || item.image.trim() === "")
+  const durationBroken = item.kind === "video"
+    ? item.duration === undefined || !Number.isFinite(item.duration) || item.duration <= 0
+    : item.duration !== undefined && (!Number.isFinite(item.duration) || item.duration < 0)
+  if (bytesMissing || durationBroken) {
+    throw new MediaSelectionRefused({ operation, itemId: input.reviewed.itemId })
+  }
   return item
 }
 
