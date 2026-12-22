@@ -19,7 +19,9 @@ const PI_HARD_MAX_LINES = 2_000
 const PI_HARD_MAX_BYTES = 51_200
 
 export function boundedOptimizationBound(value: number, fallback: number, cap: number = fallback * 10): number {
-  return Number.isInteger(value) && value > 0 && value <= cap ? value : fallback
+  // Only a non-finite or non-positive bound falls back; a finite bound
+  // is honored, floored, and clamped to the cap instead of reset.
+  return Number.isFinite(value) && value > 0 ? Math.min(Math.floor(value), cap) : fallback
 }
 export const TOOL_OUTPUT_END_MARKER = "[/tool output]"
 export const SPAWN_ACK_FALLBACK = "On it."
