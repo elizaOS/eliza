@@ -307,6 +307,40 @@ describe('Name and track an observed subject with current evidence (spec/vision/
     }
   })
 
+  it('discards a capture invalidated during capture before describing it (spec/vision/index.md, "Story: Control which of my visual sources the assistant can use")', async () => {
+    const runtime = new AgentRuntime({
+      enableAutonomy: false,
+      logLevel: "fatal",
+      settings: { VISION_MODE: "camera", VISION_CAMERA_INPUT: "0" },
+    })
+    runtime.registerDatabaseAdapter({ createLogs: async () => undefined } as never)
+    let modelCalls = 0
+    runtime.registerModel(
+      ModelType.IMAGE_DESCRIPTION,
+      async () => {
+        modelCalls += 1
+        return { title: "Scene", description: "Desk lamp" }
+      },
+      "vision-invalidate-test",
+    )
+    let service: VisionService | undefined
+    service = await VisionService.start(runtime, {
+      captureProvider: async () => {
+        await service?.invalidateSurface({ mode: "VisionOff" })
+        return { dataUrl: SAMPLE_DATA_URL, width: 640, height: 480, controlTable: "" }
+      },
+    })
+    try {
+      const refused = await service.observe("CameraSource", "DescribeScene", false).catch((err: unknown) => err)
+      assert.ok(refused instanceof VisionRefused)
+      assert.strictEqual(modelCalls, 0)
+      assert.strictEqual((await service.state()).phase, "NoCapture")
+    } finally {
+      await service.stop()
+      await runtime.stop()
+    }
+  })
+
   it('resolves macOS, Linux, and Windows screen and camera capture commands including DirectShow dshow (spec/vision/index.md, "VISION captures a still, reads the screen or describes a scene")', async () => {
     const macScreen = resolveCaptureCommand("darwin", "ScreenSource", "0", "/tmp/a.png")
     assert.strictEqual(macScreen.bin, "/usr/sbin/screencapture")
