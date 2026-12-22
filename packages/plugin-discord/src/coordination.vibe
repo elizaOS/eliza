@@ -126,7 +126,11 @@ export class DiscordGroupCoordinator {
     if (prev && compareDiscordSnowflake(messageId, prev.lastHumanMessageId) < 0) return
     this.humanEdges.set(channelId, { channelId, lastHumanMessageId: messageId, lastHumanUserId: userId, observedAt: now })
     for (const slotKey of this.slots.keys()) {
-      if (slotKey === channelId || slotKey.split(":")[1] === channelId) {
+      const anchorAt = slotKey.lastIndexOf(":")
+      const channelAt = anchorAt > 0 ? slotKey.lastIndexOf(":", anchorAt - 1) : -1
+      const slotChannel =
+        channelAt >= 0 ? slotKey.slice(channelAt + 1, anchorAt) : undefined
+      if (slotKey === channelId || slotChannel === channelId) {
         this.stepMachine(slotKey, { type: "recordHumanEdge" })
       }
     }
