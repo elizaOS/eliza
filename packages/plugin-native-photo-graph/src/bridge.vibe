@@ -175,7 +175,11 @@ export effect function scanDeviceScreenshots(
 }
 
 export effect function runPhotoGraphDemoOCR(port: PhotoGraphPlugin = PhotoGraph) {
-  return try nativeReply("ElizaPhotoGraph", "runDemoOCR", PhotoGraphDemoReplySchema, () => port.runDemoOCR())
+  const reply = try nativeReply("ElizaPhotoGraph", "runDemoOCR", PhotoGraphDemoReplySchema, () => port.runDemoOCR())
+  if (!Number.isSafeInteger(reply.indexed) || reply.indexed < 0) {
+    throw new PhotoGraphRefused({ reason: "Photo Graph demo OCR reported an indexed count that is not a whole number of assets." })
+  }
+  return reply
 }
 
 export effect function searchPhotoGraph(query: string, limit = 40, port: PhotoGraphPlugin = PhotoGraph) {
