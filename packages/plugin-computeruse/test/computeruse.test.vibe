@@ -471,7 +471,7 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
 
   it.effect('Execute a bounded sequence of desktop actions in a single LLM turn (spec/computerUse/batching.md, "Story: Execute a bounded sequence of desktop actions in a single LLM turn")', () =>
     effect {
-      const { log, service, runtime } = try makeGradientService({ approvalMode: "full_control", screenshotAfterAction: true })
+      const { log, png, service, runtime } = try makeGradientService({ approvalMode: "full_control", screenshotAfterAction: true })
       const ocrMissing = try promise(() => service.executeDesktopAction({ action: "ocr" }))
       const openInjected = try promise(() => service.executeDesktopAction({ action: "open", target: "https://x.test/&calc" }))
       try Effect.try(() => {
@@ -519,6 +519,25 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(abortBatchRes.success, false)
         assert.strictEqual(abortBatchRes.abortedAtStep, 1)
         assert.strictEqual(abortBatchRes.stepsExecuted, 2)
+      })
+
+      const wideLog: string[] = []
+      const wideService = new ComputerUseService(undefined, {
+        config: { approvalMode: "full_control", maxBatchSteps: 32, screenshotAfterAction: false },
+        driver: makeFakeDriver(png, wideLog),
+      })
+      const clickStep = { action: "click" as const, coordinate: [10, 10] as const }
+      const tooWide = try promise(() => wideService.executeDesktopAction({
+        action: "batch", screenshotAfter: false, steps: Array.from({ length: 17 }, () => clickStep),
+      }))
+      const fullBatch = try promise(() => wideService.executeDesktopAction({
+        action: "batch", screenshotAfter: false, steps: Array.from({ length: 16 }, () => clickStep),
+      }))
+      try Effect.try(() => {
+        assert.deepStrictEqual(
+          [wideService.getConfig().maxBatchSteps, tooWide.success, tooWide.errorCode, fullBatch.success, fullBatch.stepsExecuted, wideLog.length],
+          [16, false, "invalid_batch", true, 16, 16],
+        )
       })
 
       const winRes = try promise(() => windowAction.handler(runtime, makeMessage("list windows"), {} as State, { parameters: { action: "list" } }))

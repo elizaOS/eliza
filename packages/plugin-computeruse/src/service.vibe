@@ -346,7 +346,7 @@ export class ComputerUseService extends Service {
       maxHistoryEntries: options.config?.maxHistoryEntries ?? 24,
       maxRetainedImages: options.config?.maxRetainedImages ?? 2,
       brainImagePolicy: options.config?.brainImagePolicy ?? "on-escalation",
-      maxBatchSteps: options.config?.maxBatchSteps ?? initialBatchMachine.maxSteps,
+      maxBatchSteps: Math.min(options.config?.maxBatchSteps ?? initialBatchMachine.maxSteps, initialBatchMachine.maxSteps),
     }
     this.approvals = new ComputerUseApprovalManager(this.computerConfig.approvalMode)
     this.sessionManager = new ComputerUseSessionManager({ now: options.now })
