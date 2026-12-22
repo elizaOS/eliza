@@ -25,10 +25,12 @@ const native = {
 function interceptedStripe(
   onCustomerCreate: () => Promise<void>,
   onSessionCreate?: () => Promise<void>,
+  onSessionRetrieve?: () => Promise<void>,
 ): { readonly stripe: StripeFake; readonly checkoutSessionCalls: () => number; readonly expireCalls: () => number } {
   const base = createStripeFake()
   let customerFired = false
   let sessionFired = false
+  let retrieveFired = false
   let sessionCreates = 0
   let sessionExpires = 0
   const stripe: StripeFake = {
@@ -44,6 +46,10 @@ function interceptedStripe(
           sessionFired = true
           await onSessionCreate()
         }
+      }
+      if (request.method === "GET" && /^\/v1\/checkout\/sessions\/[^/]+$/.test(request.path) && onSessionRetrieve !== undefined && !retrieveFired) {
+        retrieveFired = true
+        await onSessionRetrieve()
       }
       if (request.method === "POST" && /^\/v1\/checkout\/sessions\/[^/]+\/expire$/.test(request.path)) {
         sessionExpires += 1
@@ -262,6 +268,151 @@ describe("Checkout in-flight native client and credential revocation guards", ()
       reason: "credential_revoked",
       hasCheckoutUrl: false,
       stripeCheckoutSessions: 1,
+      stripeExpires: 1,
+      checkoutStatus: "expired"
+    }))
+  }), 120_000)
+
+  it.live("Disabling the native client while resuming an open checkout refuses the resume, omits checkoutUrl, and expires the session so it cannot be resumed later", () => scoped(effect {
+    let retrieveHook: () => Promise<void> = async () => {}
+    const { stripe, checkoutSessionCalls, expireCalls } = interceptedStripe(async () => {}, undefined, () => retrieveHook())
+    const cloud = try testCloud({ stripe })
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(native), now) }))
+    const caller = try signedCaller(cloud, "checkout-resume-disable")
+    try sql(cloud, "UPDATE device_grants SET client_id = $1 WHERE user_id = $2", [native.clientId, caller.userId])
+
+    const initial = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "checkout-resume-disable-01", presentation: "mobile" },
+      headers: caller.headers
+    })
+    const initialBody = initial.body as { readonly sessionId?: string }
+
+    retrieveHook = async () => {
+      await Effect.runPromise(cloud.inside(cloud.store.transaction((tx: Tx) => disableClient(tx, native.clientId, now + 1000))))
+    }
+
+    const resumed = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "checkout-resume-disable-02", presentation: "mobile" },
+      headers: caller.headers
+    })
+    const resumedBody = resumed.body as { readonly error?: string; readonly checkoutUrl?: string }
+    const rowsAfterDisable = try sql(cloud, "SELECT status FROM checkouts WHERE organization_id = $1", [caller.organizationId])
+
+    // Re-enable the client and confirm the expired session is never resumed
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try updateClient(tx, try decodeRegistration(native), now + 2000) }))
+    const freshAfterReenable = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "checkout-resume-disable-03", presentation: "mobile" },
+      headers: caller.headers
+    })
+    const freshBody = freshAfterReenable.body as { readonly status?: string; readonly sessionId?: string }
+
+    try check(() => assert.deepStrictEqual({
+      initialStatus: initial.status,
+      resumedStatus: resumed.status,
+      resumedError: resumedBody.error,
+      resumedHasCheckoutUrl: resumedBody.checkoutUrl !== undefined,
+      statusAfterDisable: rowsAfterDisable[0]?.status,
+      stripeExpires: expireCalls(),
+      freshStatus: freshAfterReenable.status,
+      freshOpened: freshBody.status,
+      replacedWithNewSession: freshBody.sessionId !== undefined && freshBody.sessionId !== initialBody.sessionId,
+      stripeCheckoutSessions: checkoutSessionCalls()
+    }, {
+      initialStatus: 200,
+      resumedStatus: 403,
+      resumedError: "client_disabled",
+      resumedHasCheckoutUrl: false,
+      statusAfterDisable: "expired",
+      stripeExpires: 1,
+      freshStatus: 200,
+      freshOpened: "open",
+      replacedWithNewSession: true,
+      stripeCheckoutSessions: 2
+    }))
+  }), 120_000)
+
+  it.live("Rotating billingReturn while resuming an open checkout refuses the resume, omits checkoutUrl, and expires the stale session", () => scoped(effect {
+    let retrieveHook: () => Promise<void> = async () => {}
+    const { stripe, expireCalls } = interceptedStripe(async () => {}, undefined, () => retrieveHook())
+    const cloud = try testCloud({ stripe })
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(native), now) }))
+    const caller = try signedCaller(cloud, "checkout-resume-rotate")
+    try sql(cloud, "UPDATE device_grants SET client_id = $1 WHERE user_id = $2", [native.clientId, caller.userId])
+
+    const initial = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "checkout-resume-rotate-01", presentation: "mobile" },
+      headers: caller.headers
+    })
+
+    retrieveHook = async () => {
+      await Effect.runPromise(cloud.inside(cloud.store.transaction(effect (tx: Tx) => {
+        try updateClient(tx, try decodeRegistration({ ...native, billingReturn: movedBillingReturn }), now + 1000)
+      })))
+    }
+
+    const resumed = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "checkout-resume-rotate-02", presentation: "mobile" },
+      headers: caller.headers
+    })
+    const resumedBody = resumed.body as { readonly error?: string; readonly checkoutUrl?: string }
+    const rows = try sql(cloud, "SELECT status FROM checkouts WHERE organization_id = $1", [caller.organizationId])
+    try check(() => assert.deepStrictEqual({
+      initialStatus: initial.status,
+      resumedStatus: resumed.status,
+      resumedError: resumedBody.error,
+      resumedHasCheckoutUrl: resumedBody.checkoutUrl !== undefined,
+      stripeExpires: expireCalls(),
+      checkoutStatus: rows[0]?.status
+    }, {
+      initialStatus: 200,
+      resumedStatus: 409,
+      resumedError: "billing_state_conflict",
+      resumedHasCheckoutUrl: false,
+      stripeExpires: 1,
+      checkoutStatus: "expired"
+    }))
+  }), 120_000)
+
+  it.live("Revoking the caller device key while resuming an open checkout refuses the resume, omits checkoutUrl, and expires the open session", () => scoped(effect {
+    let retrieveHook: () => Promise<void> = async () => {}
+    const { stripe, expireCalls } = interceptedStripe(async () => {}, undefined, () => retrieveHook())
+    const cloud = try testCloud({ stripe })
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(native), now) }))
+    const caller = try signedCaller(cloud, "checkout-resume-revoke")
+    try sql(cloud, "UPDATE device_grants SET client_id = $1 WHERE user_id = $2", [native.clientId, caller.userId])
+
+    const initial = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "checkout-resume-revoke-01", presentation: "mobile" },
+      headers: caller.headers
+    })
+
+    retrieveHook = async () => {
+      await Effect.runPromise(cloud.call("/api/v1/api-keys/current", { method: "DELETE", headers: caller.headers }))
+    }
+
+    const resumed = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "checkout-resume-revoke-02", presentation: "mobile" },
+      headers: caller.headers
+    })
+    const resumedBody = resumed.body as { readonly error?: string; readonly reason?: string; readonly checkoutUrl?: string }
+    const rows = try sql(cloud, "SELECT status FROM checkouts WHERE organization_id = $1", [caller.organizationId])
+    try check(() => assert.deepStrictEqual({
+      initialStatus: initial.status,
+      resumedStatus: resumed.status,
+      resumedError: resumedBody.error,
+      resumedReason: resumedBody.reason,
+      resumedHasCheckoutUrl: resumedBody.checkoutUrl !== undefined,
+      stripeExpires: expireCalls(),
+      checkoutStatus: rows[0]?.status
+    }, {
+      initialStatus: 200,
+      resumedStatus: 401,
+      resumedError: "authentication_required",
+      resumedReason: "credential_revoked",
+      resumedHasCheckoutUrl: false,
       stripeExpires: 1,
       checkoutStatus: "expired"
     }))

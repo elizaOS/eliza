@@ -317,7 +317,28 @@ effect function settledAnswer(stored: StoredCheckout, answer: ReturnType<typeof 
   }
 }
 
-effect function answerCheckout(stored: StoredCheckout, known: StripeCheckoutSession | undefined): CheckoutAnswer!CheckoutAnswerFailure!(Store | StripeContext) {
+interface CheckoutAuthority {
+  readonly caller: Signed
+  readonly authorization: string | undefined
+  readonly presentation: Presentation
+  readonly billingReturn: ReturnUrl
+}
+
+effect function verifyCheckoutAuthority(stored: StoredCheckout, authority: CheckoutAuthority) {
+  const store = try Store
+  const failed = try Effect.match(
+    store.transaction((tx) => recheckCheckoutAuthority(tx, authority.authorization, authority.caller, authority.presentation, authority.billingReturn)),
+    { onFailure: (failure) => failure, onSuccess: () => undefined }
+  )
+  if (failed !== undefined) {
+    if (stored.state.phase === "Open") {
+      try Effect.ignore(replaceLive(stored))
+    }
+    throw failed
+  }
+}
+
+effect function answerCheckout(stored: StoredCheckout, known: StripeCheckoutSession | undefined, authority?: CheckoutAuthority): CheckoutAnswer!CheckoutAnswerFailure!(Store | StripeContext | Deployment) {
   const store = try Store
   const now = try Clock.currentTimeMillis
   const answer = try verdictOf(stored)
@@ -325,7 +346,10 @@ effect function answerCheckout(stored: StoredCheckout, known: StripeCheckoutSess
   const fresh = known?.id === stored.state.sessionId && known.status === "open" ? known : undefined
   const seen = fresh === undefined ? try readSession(stored.state.sessionId) : { kind: "applied", value: fresh } as const
   if (seen.kind !== "applied") throw providerRefusal(seen, now)
-  if (seen.value.status === "open") return try openAnswer(stored, seen.value)
+  if (seen.value.status === "open") {
+    if (authority !== undefined) try verifyCheckoutAuthority(stored, authority)
+    return try openAnswer(stored, seen.value)
+  }
   const after = try store.transaction((tx) => applyCheckoutEvent(tx, seen.value, now))
   if (after === undefined || after.phase === "Open") throw unavailable(now)
   const current = { ...stored, state: after }
@@ -364,7 +388,10 @@ effect function recordReply(tx: Tx, organizationId: string, commandId: string, r
 
 effect function admitted(caller: Signed, authorization: string | undefined, commandId: string, by: Sender<SessionOwner>, digest: string, request: StartRequest, billingReturn: ReturnUrl) {
   const store = try Store
-  const first = try store.transaction((tx) => admit(tx, caller, commandId, by, digest))
+  const first = try store.transaction(effect (tx: Tx) => {
+    try recheckCheckoutAuthority(tx, authorization, caller, request.presentation, billingReturn)
+    return try admit(tx, caller, commandId, by, digest)
+  })
   if (first.kind !== "live" || resumes(first.stored.state, request.planKey, request.presentation, billingReturn)) return first
   try replaceLive(first.stored)
   const second = try store.transaction(effect (tx: Tx) => {
@@ -389,10 +416,11 @@ effect function startCheckout(caller: Signed, authorization: string | undefined,
   const by = receiptOwner(caller, "CheckoutSession")
   const priceId = binding.priceId
   const billingReturn = try store.transaction((tx) => billingReturnOf(tx, caller, request.presentation))
+  const authority: CheckoutAuthority = { caller, authorization, presentation: request.presentation, billingReturn }
   const returns = returnFor(request.presentation, billingReturn)
   const digest = requestDigest({ organizationId, userId, plan, priceId, presentation: wirePresentation[request.presentation], returns })
   const admission = try admitted(caller, authorization, commandId, by, digest, request, billingReturn)
-  if (admission.kind !== "fresh") return try answerCheckout(admission.stored, undefined)
+  if (admission.kind !== "fresh") return try answerCheckout(admission.stored, undefined, authority)
   const customerId = try customerFor(organizationId, admission.customerId)
   const now = try Clock.currentTimeMillis
   const opened = try store.transaction(effect (tx: Tx) => {
@@ -411,7 +439,7 @@ effect function startCheckout(caller: Signed, authorization: string | undefined,
     const sent = try stepCheckout(tx, organizationId, commandId, { event: { type: "send", claimToken: started.receipt.session.currentClaim }, by, now })
     return { kind: "sent", stored: { commandId, organizationId, state: sent } satisfies StoredCheckout } as const
   })
-  if (opened.kind === "existing") return try answerCheckout(opened.stored, undefined)
+  if (opened.kind === "existing") return try answerCheckout(opened.stored, undefined, authority)
   let state = opened.stored.state
   const deadline = staleAt(state.receipt)
   const terms = { organizationId, commandId, customerId, priceId, expiresAt: state.sessionExpiresAt, returns: providerReturns(state.returns, deployment.settings.api) }
@@ -422,13 +450,7 @@ effect function startCheckout(caller: Signed, authorization: string | undefined,
       state = try store.transaction((tx) => recordReply(tx, organizationId, commandId, seen, at))
     }
   })
-  store.transaction((tx) => recheckCheckoutAuthority(tx, authorization, caller, request.presentation, billingReturn)) catch effect (failure) => {
-    if (state.phase === "Open") {
-      replaceLive({ commandId, organizationId, state }) catch effect () => undefined
-    }
-    throw failure
-  }
-  return try answerCheckout({ commandId, organizationId, state }, reply.kind === "applied" ? reply.value : undefined)
+  return try answerCheckout({ commandId, organizationId, state }, reply.kind === "applied" ? reply.value : undefined, authority)
 }
 
 effect function confirmCheckout(caller: Signed, sessionId: string) {
