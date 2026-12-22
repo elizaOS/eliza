@@ -6,6 +6,7 @@ import {
   SlackDraftWire,
   SlackScreenMachine,
   SlackSendOutcomeWire,
+  SlackSignInStartWire,
   SlackUploadFileWire,
   slackAgent,
   slackConversationDeepLink,
@@ -324,5 +325,9 @@ describe('Slack client screen machine, deep links, sections, and agent HTTP clie
     assert.isTrue(Schema.decodeUnknownOption(SlackSendOutcomeWire)({ kind: "unconfirmed" })._tag === "Some")
     assert.isTrue(Schema.decodeUnknownOption(SlackUploadFileWire)({ base64: "", fileName: "a.txt", mimeType: "text/plain" })._tag === "None")
     assert.isTrue(Schema.decodeUnknownOption(SlackActivityPageWire)({ events: [], sequence: 0 })._tag === "Some")
+    assert.isTrue(Schema.decodeUnknownOption(SlackSignInStartWire)({ authorizeUrl: "https://slack.com/oauth/v2/authorize?state=s1", state: "s1", expiresAt: 600 })._tag === "Some")
+    assert.isTrue(Schema.decodeUnknownOption(SlackSignInStartWire)({ authorizeUrl: "http://slack.com/oauth/v2/authorize?state=s1", state: "s1", expiresAt: 600 })._tag === "None")
+    assert.isTrue(Schema.decodeUnknownOption(SlackSignInStartWire)({ authorizeUrl: "javascript:alert(1)", state: "s1", expiresAt: 600 })._tag === "None")
+    assert.isTrue(Schema.decodeUnknownOption(SlackSignInStartWire)({ authorizeUrl: "https://user:pass@slack.com/oauth/v2/authorize", state: "s1", expiresAt: 600 })._tag === "None")
   })
 })
