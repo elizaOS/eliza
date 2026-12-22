@@ -173,13 +173,18 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
   it.effect("keeps the newest device flow published when an older flow is polled (spec/github/deviceFlow.md, \"The owning agent can poll its pending flow only after the provider interval, before expiry\")", () => effect {
     const runtime = recordingRuntime([])
     let challenges = 0
-    const layer = try Effect.try(() => deviceFlowApi((method, url) => {
+    const layer = try Effect.try(() => deviceFlowApi((method, url, body) => {
       if (method === "POST" && url === "https://github.com/login/device/code") {
         challenges += 1
         return { json: challengeJson(`dev-code-${challenges}`, challenges === 1 ? "AAAA-1111" : "BBBB-2222") }
       }
       if (method === "POST" && url === "https://github.com/login/oauth/access_token") {
-        return { json: { error: "authorization_pending" } }
+        return body.includes("dev-code-2")
+          ? { json: { access_token: "token-newer" } }
+          : { json: { error: "authorization_pending" } }
+      }
+      if (method === "GET" && url === "https://api.github.com/user") {
+        return { json: { login: "octocat" } }
       }
       return { status: 404, json: { error: "unexpected" } }
     }))
@@ -192,6 +197,20 @@ describe("GitHub device flow hardening (spec/github/deviceFlow.md, \"Story: Sign
         assert.strictEqual(polled.status, "pending")
         assert.strictEqual(getGitHubDeviceFlowStatus("agent-overwrite")?.flowId, newer.flowId)
         assert.strictEqual(getGitHubDeviceFlowStatus("agent-overwrite")?.userCode, "BBBB-2222")
+      })
+
+      // Once the newest flow completes and clears, polling the superseded
+      // older flow must not republish its stale user code.
+      const completed = try newer.poll(newer.flowId, "agent-overwrite")
+      try Effect.try(() => {
+        assert.strictEqual(completed.status, "complete")
+        assert.strictEqual(getGitHubDeviceFlowStatus("agent-overwrite"), undefined)
+      })
+      try TestClock.adjust("5 seconds")
+      const repolled = try older.poll(older.flowId, "agent-overwrite")
+      try Effect.try(() => {
+        assert.strictEqual(repolled.status, "pending")
+        assert.strictEqual(getGitHubDeviceFlowStatus("agent-overwrite"), undefined)
       })
     }
   })

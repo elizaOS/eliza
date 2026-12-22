@@ -41,6 +41,7 @@ schema GitHubIdentity {
 }
 
 const activeFlows = new Map<string, GitHubDeviceFlowPublicStatus>()
+const latestFlowByAgent = new Map<string, string>()
 
 export function getGitHubDeviceFlowStatus(agentKey: string): GitHubDeviceFlowPublicStatus | undefined {
   return activeFlows.get(agentKey)
@@ -78,8 +79,16 @@ export effect function openGitHubDeviceFlow() {
 
 function recordPublicFlow(agentKey: string, userCode: string, verificationUri: string, state: GithubDeviceFlow, replaceExisting = false): void {
   if (state.phase === "GitHubDevicePending" || state.phase === "GitHubDevicePolling") {
-    const existing = activeFlows.get(agentKey)
-    if (!replaceExisting && existing !== undefined && existing.flowId !== state.binding.flowId) return
+    if (replaceExisting) {
+      latestFlowByAgent.set(agentKey, state.binding.flowId)
+    } else {
+      const latest = latestFlowByAgent.get(agentKey)
+      // A superseded flow must never republish, even after the newest flow
+      // finished and cleared its published status.
+      if (latest !== undefined && latest !== state.binding.flowId) return
+      const existing = activeFlows.get(agentKey)
+      if (existing !== undefined && existing.flowId !== state.binding.flowId) return
+    }
     activeFlows.set(agentKey, {
       flowId: state.binding.flowId,
       userCode,
