@@ -19,6 +19,7 @@ import { workflowOwner } from "../src/owner.auth.vibe"
 import { runtimeWorkflowHost } from "../src/runtime.vibe"
 import { IMPORTED_RUN_STOPPED_TEXT } from "../src/service/import.vibe"
 import { workflowRoutes } from "../src/routes.vibe"
+import { confirmationAnswer } from "../src/request.vibe"
 import type { ManagedGoogleReads } from "../src/service/google.vibe"
 
 module node {
@@ -2302,4 +2303,18 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
     deictic: [false, [], true],
     unfiltered: [true, ["Taco Night Prep"]],
   }))
+})
+
+it.effect(`Hear an affirmed do-not-cancel as the confirmation it is (spec/workflow/lifecycle.md, "Story: Change the workflow I named in my own words")`, effect () => {
+  try Effect.try(() => assert.deepStrictEqual(
+    [
+      confirmationAnswer("yes, don't cancel it"),
+      confirmationAnswer("yes, do not cancel it"),
+      confirmationAnswer("yes, never stop it"),
+      confirmationAnswer("yes, cancel it"),
+      confirmationAnswer("yes, don't"),
+      confirmationAnswer("don't cancel it"),
+    ],
+    ["yes", "yes", "yes", "declined", "declined", "declined"],
+  ))
 })
