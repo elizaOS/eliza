@@ -1069,11 +1069,6 @@ module edge {
           continue
         }
 
-        if (this.config.gate && this.gateDecided) {
-          this.hold()
-          return
-        }
-
         const match = this.findNextStreamFieldStart(final)
         if (!match) {
           return

@@ -55,6 +55,33 @@ it("ordered ResponseSkeletonStreamExtractor consumes boolean and null value span
   }
 })
 
+it("gated unordered ResponseSkeletonStreamExtractor streams every selected field after the gate passes", () => {
+  for (const split of [false, true]) {
+    const streamed: string[] = []
+    const extractor = new ResponseSkeletonStreamExtractor({
+      skeleton: { spans: [] },
+      streamFields: ["text", "note"],
+      unordered: true,
+      gate: (preceding) => preceding?.action === "REPLY",
+      onChunk: (chunk) => {
+        streamed.push(chunk)
+      },
+    })
+    const payload = `{"action":"REPLY","text":"hello","note":"world"}`
+    if (split) {
+      for (const ch of payload) {
+        extractor.push(ch)
+      }
+    } else {
+      extractor.push(payload)
+    }
+    extractor.flush()
+    assert.strictEqual(streamed.join(""), "helloworld")
+    assert.strictEqual(extractor.getValidatedFields().get("text"), "hello")
+    assert.strictEqual(extractor.getValidatedFields().get("note"), "world")
+  }
+})
+
 it("ordered ResponseSkeletonStreamExtractor does not treat identifier prefixes of boolean literals as complete values", () => {
   const streamed: string[] = []
   const extractor = orderedExtractor("ok", "boolean", streamed)
