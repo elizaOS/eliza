@@ -164,3 +164,37 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
     })
   }
 })
+
+it.effect(`Close the database when adapter initialization fails and read padded settings (spec/sqlite/index.md, "Story: Reopen my agent's SQLite database in the owning runtime")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const brokenPath = try tempDbPath("broken.sqlite")
+      const brokenMigration = { revision: 1, sql: "CREATE TABLE eliza_meta (wrong TEXT)" }
+      const firstFailure = try Effect.flip(openSqliteAdapter({ path: brokenPath, agentId: AGENT_A, migrations: [brokenMigration] }))
+      const secondFailure = try Effect.flip(openSqliteAdapter({ path: brokenPath, agentId: AGENT_A, migrations: [brokenMigration] }))
+      const paddedPath = try tempDbPath("padded.sqlite")
+      const padded = try tryPromise(async () =>
+        await sqlitePlugin.adapter!(AGENT_A, {
+          SQLITE_DATABASE_PATH: `  ${paddedPath}  `,
+          SQLITE_PROCESS_KEY: "  padded-host  ",
+          SQLITE_LEASE_GENERATION: "1",
+        }),
+      )
+      try tryPromise(() => padded.close())
+      const reopened = try tryPromise(async () =>
+        await sqlitePlugin.adapter!(AGENT_A, {
+          SQLITE_DATABASE_PATH: paddedPath,
+          SQLITE_PROCESS_KEY: "padded-host",
+          SQLITE_LEASE_GENERATION: "1",
+        }),
+      )
+      try ensuring(tryPromise(async () => {
+        assert.isTrue(await reopened.isReady())
+      }), orDie(tryPromise(() => reopened.close())))
+      try Effect.try(() => {
+        assert.include(firstFailure.reason, "initialization")
+        assert.include(secondFailure.reason, "initialization")
+      })
+    })
+  }
+})
