@@ -817,7 +817,7 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
     const server = await startAnthropicServer((captured, _req, res) => {
       const raw = captured.raw.toString("utf8")
       const hasStructuredOutput = raw.includes("json_schema")
-      const content: unknown[] = [{ type: "text", text: hasStructuredOutput ? JSON.stringify({ goodField: "value" }) : "ok" }]
+      const content: unknown[] = [{ type: "text", text: raw.includes("array shape") ? "[1,2,3]" : hasStructuredOutput ? JSON.stringify({ goodField: "value" }) : "ok" }]
       if (raw.includes("force tool use")) {
         const tools = captured.json?.tools as Array<{ name?: string }> | undefined
         content.unshift({ type: "tool_use", id: "toolu_probe", name: tools?.[0]?.name ?? "unknown", input: { anything: true } })
@@ -842,7 +842,13 @@ describe('Anthropic wire Unicode safety, descriptor-safe tools, strict budgets, 
           properties: { goodField: { type: "string" }, ["bad\uD83D"]: { type: "string", description: "also \uD83D" } },
         },
       })
-      const rawBody = server.requests[0]?.raw.toString("utf8") ?? ""
+      const arrayShapeErr = await handleTextSmall(rt, {
+        prompt: "array shape",
+        responseSchema: { type: "object", properties: { goodField: { type: "string" } } },
+      }).then(() => undefined, (e: unknown) => e)
+      assert.strictEqual(arrayShapeErr instanceof Error, true)
+
+      const rawBody = server.requests.at(-1)?.raw.toString("utf8") ?? ""
       assert.strictEqual(LONE_SURROGATE_ESCAPE.test(rawBody), false)
       assert.strictEqual(rawBody.includes("bad\uFFFD"), true)
 
