@@ -404,6 +404,9 @@ describe("fetchKeylessWebTransport search-control URLs", () => {
     await expect(
       fetchKeylessWebTransport(["https://www.google.com/search?q=a"], { fetchImpl }),
     ).rejects.toThrow("batch bounds")
+    await expect(
+      fetchKeylessWebTransport(["https://www.google.com./search?q=a"], { fetchImpl }),
+    ).rejects.toThrow("batch bounds")
     expect(fetchImpl).not.toHaveBeenCalled()
     const ok = await fetchKeylessWebTransport(["https://www.google.com/about/"], {
       fetchImpl: async () => mcpResponse("about text"),
