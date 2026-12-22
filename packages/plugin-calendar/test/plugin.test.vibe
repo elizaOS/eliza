@@ -1386,3 +1386,44 @@ it.effect(`The managed Google calendar is changed only for its owner account (sp
   try managed.create(owner, source, fields, null, "owner-1")
   assert.strictEqual(writes, 1)
 })
+
+it.effect(`Refuse the second of two overlapping creates checked at the same time (spec/calendar/actions.md, "A chat create or move that overlaps a commitment is refused, naming it")`, effect () => {
+  const rows = new Map<string, unknown>()
+  const documentKey = "calendar:kv:calendar.resident.rows.agent.resident%3Aagent"
+  let reads = 0
+  let wrote = false
+  let releaseGate!: () => void
+  const gate = new Promise<void>((resolve) => { releaseGate = resolve })
+  const cache: CalendarCache = {
+    async getCache<T>(key: string) {
+      const value = rows.get(key)
+      if (key === documentKey) {
+        reads += 1
+        if (reads === 1) await gate
+      }
+      return value as T | undefined
+    },
+    async setCache<T>(key: string, value: T) {
+      if (key === documentKey) wrote = true
+      rows.set(key, value)
+      return true
+    },
+    async deleteCache(key: string) { return rows.delete(key) },
+  }
+  const host = try calendarHost({ cache, agentId: "agent", approvals: () => undefined })
+  const source = try host.writeTarget()
+  assert.notStrictEqual(source, undefined)
+  const create = (title: string, askId: string) => host.change({
+    kind: "create", source: source!, recurrence: null, slotZone: "UTC", askedBy: "owner", askId,
+    fields: { title, description: "", location: "", startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z", isAllDay: false, timeZone: "UTC" },
+  })
+  const first = fork create("First", "slot-first")
+  while (reads === 0) try Effect.yieldNow
+  const second = fork create("Second", "slot-second")
+  for (let i = 0; i < 100 && !wrote; i += 1) try Effect.yieldNow
+  releaseGate()
+  const kinds = [(try join first).kind, (try join second).kind].sort()
+  const found = try host.search({ timeMin: Date.parse("2030-03-04T00:00:00Z"), timeMax: Date.parse("2030-03-05T00:00:00Z") })
+  assert.deepStrictEqual(kinds, ["conflict", "ran"])
+  assert.strictEqual(found?.events.length, 1)
+})

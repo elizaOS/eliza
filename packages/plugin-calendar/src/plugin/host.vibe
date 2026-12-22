@@ -147,6 +147,7 @@ export effect function calendarHost(options: CalendarHostOptions) {
   const providers = try Ref.make(new Map<CalendarProvider, CalendarProviderPort>(managed === undefined ? [["eliza", resident]] : [["eliza", resident], ["google", managed]]))
   const active = try Ref.make<CalendarAccount | undefined>(residentAccount)
   const ledger = try calendarMutationLedger()
+  const serializeChange = (try Semaphore.make(1)).withPermits(1)
   const port = providerMutationPort({ active: () => Ref.get(active), port: (provider) => map(Ref.get(providers), (held) => held.get(provider)) })
 
   effect function register(next: CalendarProviderPort) {
@@ -290,7 +291,7 @@ export effect function calendarHost(options: CalendarHostOptions) {
     return { taken, verdict: writeSlot(checked, targetRead, read?.complete === true, taken.length) }
   }
 
-  effect function change(asked: CalendarChangeRequest): CalendarChangeResult!CalendarLedgerUnavailable {
+  effect function changeNow(asked: CalendarChangeRequest): CalendarChangeResult!CalendarLedgerUnavailable {
     const account = try Ref.get(active)
     if (account === undefined) return { kind: "refused", reason: "no_account" }
     const source = asked.kind === "create" ? asked.source : asked.target.source
@@ -339,7 +340,11 @@ export effect function calendarHost(options: CalendarHostOptions) {
     return filed === undefined ? { kind: "refused", reason: "approvals_unavailable" } : { kind: "queued", request, approvalId: filed.id, notice, overlapsUnchecked }
   }
 
-  effect function executeApproval(record: CalendarApprovalRecord): CalendarLedgerOutcome!! {
+  effect function change(asked: CalendarChangeRequest): CalendarChangeResult!CalendarLedgerUnavailable {
+    return try serializeChange(changeNow(asked))
+  }
+
+  effect function executeApprovalNow(record: CalendarApprovalRecord): CalendarLedgerOutcome!! {
     const held = record.payload
     const change = decodePayload(held.change)
     const digest = held.digest
@@ -350,6 +355,10 @@ export effect function calendarHost(options: CalendarHostOptions) {
     return outcome === undefined
       ? { result: "ChangeUnconfirmed", text: "The calendar ledger could not be read.", failure: { code: "CALENDAR_LEDGER_UNAVAILABLE", retryable: false, acceptance: "unknown" } }
       : ledgerOutcome(outcome)
+  }
+
+  effect function executeApproval(record: CalendarApprovalRecord): CalendarLedgerOutcome!! {
+    return try serializeChange(executeApprovalNow(record))
   }
 
   return {
