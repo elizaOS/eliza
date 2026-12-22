@@ -1,0 +1,96 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  hasVideoRefusedCharacter,
+  readVideoExactWord,
+  readVideoIdentifierWord,
+  readVideoLanguageWord,
+  readVideoSourceWord,
+  videoCaptionBlockWord,
+  videoJsonCaptionStart,
+} from "../src/identifier-words.vibe"
+import { normalizeCaptionText, pinVideoCaption } from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+const timedText = (language: string, ext: string) => ({ ext, url: `https://www.youtube.com/api/timedtext?lang=${language}&fmt=${ext}` })
+const video = (subtitles: Record<string, readonly { ext: string; url: string }[]>, automatic: Record<string, readonly { ext: string; url: string }[]> = {}) => ({ id: "abc", title: "Identifier words", subtitles, automatic_captions: automatic })
+
+describe(`video identifier words (spec/video/index.md, "Story: Read metadata and captions from a video")`, () => {
+  it.effect(`reads shipped source spellings unchanged, keeps shipped ASCII-space padding, and refuses respelled sources instead of cleaning them`, effect {
+    for (const word of ["https://www.youtube.com/watch?v=abc", "https://youtu.be/abc", "/tmp/clip.mp4", "file:///tmp/clip.mp4", "my clip.mp4", "relative/clip.mp4"]) {
+      try equal(readVideoSourceWord(word), word)
+    }
+    try equal(readVideoSourceWord(" https://www.youtube.com/watch?v=abc "), "https://www.youtube.com/watch?v=abc")
+    try equal(readVideoSourceWord(" /tmp/my clip.mp4 "), "/tmp/my clip.mp4")
+    for (const word of ["\u00a0/tmp/clip.mp4\u00a0", "\u00a0file:///tmp/clip.mp4", "file://\t/tmp/clip.mp4", "https://www.you\ttube.com/watch?v=abc", "ht\ntps://youtube.com/", "\thttps://youtube.com/", "/tmp/clip\u200b.mp4", "https://youtube.com/\u202e", "\ufeff/tmp/clip.mp4", "", "   "]) {
+      try equal(readVideoSourceWord(word), undefined)
+    }
+    try equal(readVideoSourceWord(42), undefined)
+    try equal(hasVideoRefusedCharacter("/tmp/clip.mp4"), false)
+    try equal(hasVideoRefusedCharacter("/tmp/clip\u200b.mp4"), true)
+  })
+
+  it.effect(`reads identifier and exact granting words exact-literal only, with clean positive controls`, effect {
+    for (const word of ["20261222", "youtube.com", "www.vimeo.com", "en-GB"]) {
+      try equal(readVideoIdentifierWord(word, 128), word)
+    }
+    for (const word of [" 20261222", "20261222 ", "\u00a020261222", "2026\u200b1222", "", " "]) {
+      try equal(readVideoIdentifierWord(word, 128), undefined)
+    }
+    try equal(readVideoIdentifierWord("x".repeat(129), 128), undefined)
+    try equal(readVideoExactWord("youtube.com", ["youtube.com", "youtu.be"]), "youtube.com")
+    for (const word of ["YouTube.com", " youtube.com", "\u00a0youtube.com", "youtube\u200b.com", "evil.example"]) {
+      try equal(readVideoExactWord(word, ["youtube.com", "youtu.be"]), undefined)
+    }
+  })
+
+  it.effect(`keeps the shipped caption-language case fold and refuses respelled language words when pinning captions`, effect {
+    try equal(readVideoLanguageWord("en"), "en")
+    try equal(readVideoLanguageWord("EN-GB"), "en-gb")
+    for (const word of [" en", "en ", "\u00a0en", "en\u200b", ""]) {
+      try equal(readVideoLanguageWord(word), undefined)
+    }
+    // Clean and case-folded English tracks still pin, en first.
+    try equal(pinVideoCaption(video({ "EN-US": [timedText("en-US", "srt")], EN: [timedText("en", "vtt")] })), { sourceUrl: timedText("en", "vtt").url, formatKind: "WebVtt" })
+    try equal(pinVideoCaption(video({ "en-GB": [timedText("en-GB", "srt")] })), { sourceUrl: timedText("en-GB", "srt").url, formatKind: "Srt" })
+    // A respelled language word never selects its track.
+    try equal(pinVideoCaption(video({ "\u00a0en": [timedText("en", "srt")] })), { sourceUrl: "", formatKind: "ExtractAudio" })
+    try equal(pinVideoCaption(video({ "en\u200b": [timedText("en", "srt")] })), { sourceUrl: "", formatKind: "ExtractAudio" })
+    try equal(pinVideoCaption(video({}, { "\u00a0en": [timedText("en", "json3")] })), { sourceUrl: "", formatKind: "ExtractAudio" })
+  })
+
+  it.effect(`folds respelled caption-block markers protectively so non-spoken lines cannot leak, keeping spoken lines`, effect {
+    try equal(videoCaptionBlockWord("WEBVTT"), "WEBVTT")
+    try equal(videoCaptionBlockWord("NOTE generated"), "NOTE")
+    try equal(videoCaptionBlockWord("NOTE\u00a0generated"), "NOTE")
+    try equal(videoCaptionBlockWord("NOTE\u200bgenerated"), "NOTE")
+    try equal(videoCaptionBlockWord("WEB\u200bVTT"), "WEBVTT")
+    try equal(videoCaptionBlockWord("Hello world"), "Hello")
+    const vtt = [
+      "WEB\u200bVTT",
+      "Kind: captions",
+      "",
+      "NOTE\u200bhidden note",
+      "do not read this",
+      "",
+      "STYLE\u00a0hidden style",
+      "::cue { color: red }",
+      "",
+      "00:00:01.000 --> 00:00:03.000",
+      "Hello welcome",
+      "",
+    ].join("\n")
+    try equal(normalizeCaptionText(vtt), "Hello welcome")
+    const clean = ["WEBVTT", "", "00:00:01.000 --> 00:00:03.000", "Hello welcome", ""].join("\n")
+    try equal(normalizeCaptionText(clean), "Hello welcome")
+  })
+
+  it.effect(`reads the JSON caption marker only after JSON whitespace`, effect {
+    try equal(videoJsonCaptionStart("{\"events\":[]}"), true)
+    try equal(videoJsonCaptionStart(" \t\r\n{\"events\":[]}"), true)
+    try equal(videoJsonCaptionStart("\u00a0{\"events\":[]}"), false)
+    try equal(videoJsonCaptionStart("\ufeff{\"events\":[]}"), false)
+    try equal(videoJsonCaptionStart("WEBVTT"), false)
+    try equal(videoJsonCaptionStart(""), false)
+  })
+})

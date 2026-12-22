@@ -1,0 +1,99 @@
+// spec/video/index.md, "Story: Read metadata and captions from a video"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "Story: Transcribe a video and reuse only completed work"
+//
+// One shared reader for the video identifier words every
+// plugin-video site binds: the HTTPS or local-file source a
+// download, conversion or transcription acts on, the supported
+// page host, the caption language a track is selected by, the
+// upload-date word, and the WebVTT block and JSON-caption markers
+// a caption payload is read by. Their producers issue them clean
+// (shipped spellings: "https://www.youtube.com/watch?v=...",
+// "/tmp/clip.mp4", "file:///tmp/clip.mp4", "en", "en-GB",
+// "20261222", "WEBVTT", "NOTE"), and clean words pass through
+// unchanged. What was not shipped is respelling: an NBSP-padded
+// local path or file:// source trimmed into the clean path, a
+// tab inside an HTTPS host or scheme stripped by URL parsing
+// into the supported host, and an NBSP before a JSON caption
+// brace trimmed into the JSON marker. Granting source words
+// therefore read through this reader and a respelled word is
+// refused rather than cleaned into the clean word. A source
+// keeps only its shipped ASCII-space padding, with interior
+// ASCII spaces kept for local paths ("my clip.mp4"), and the
+// caption language keeps its shipped ASCII case fold ("EN-GB").
+// The protective caption-block reading folds respelling instead
+// and never grants anything: a NOTE, STYLE, REGION or WEBVTT
+// block respelled with invisible or NBSP separators still reads
+// as that block, so its non-spoken lines cannot leak into the
+// transcript. Descriptive caption and transcript text is not an
+// identifier word and is untouched.
+// eslint-disable-next-line no-control-regex -- Video identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+// eslint-disable-next-line no-control-regex -- Source and language words keep only the shipped interior ASCII space; every other control or invisible character is refused.
+const refusedLabelCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readVideoIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function hasVideoRefusedCharacter(value: string): boolean {
+  return refusedLabelCharacter.test(value)
+}
+
+// A granting word from a fixed set reads exact-literal only: no
+// padding and no case fold was shipped for it.
+export function readVideoExactWord(
+  value: unknown,
+  allowed: readonly string[],
+): string | undefined {
+  const word = readVideoIdentifierWord(value, 128)
+  return word !== undefined && allowed.includes(word) ? word : undefined
+}
+
+// A source word (HTTPS URL, file:// URL or local path) keeps
+// only its shipped ASCII-space padding, with interior ASCII
+// spaces kept for local paths; any other respelling is refused
+// rather than cleaned into the granting source, so URL parsing
+// never strips a tab or newline out of the scheme or host and
+// trimming never turns an NBSP-padded path into the clean path.
+export function readVideoSourceWord(value: unknown, limit = 8192): string | undefined {
+  if (typeof value !== "string") return undefined
+  const folded = value.replace(/^ +| +$/gu, "")
+  if (folded === "" || folded.length > limit || refusedLabelCharacter.test(folded)) return undefined
+  return folded
+}
+
+function asciiLower(value: string): string {
+  return value.replace(/[A-Z]/gu, (ch) => ch.toLowerCase())
+}
+
+// The caption language word keeps its shipped ASCII case fold
+// ("EN-GB" selected as English), with no padding shipped; any
+// other respelling is refused rather than matched to a track.
+export function readVideoLanguageWord(value: unknown): string | undefined {
+  const word = readVideoIdentifierWord(value, 128)
+  return word === undefined ? undefined : asciiLower(word)
+}
+
+// Protective only: folds invisible and separator respelling so
+// a respelled caption block still reads as its block word, and
+// never grants anything. The block words themselves stay the
+// shipped uppercase literals.
+export function videoCaptionBlockWord(line: string): string {
+  const invisible = /[\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/gu
+  const separator = /[\u0000-\u0020\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/gu
+  const firstWord = (folded: string) => folded.replace(separator, " ").replace(/^ +| +$/gu, "").split(" ")[0] ?? ""
+  const joined = firstWord(line.replace(invisible, ""))
+  const separated = firstWord(line.replace(invisible, " "))
+  const known = ["WEBVTT", "NOTE", "STYLE", "REGION"]
+  if (known.includes(joined)) return joined
+  if (known.includes(separated)) return separated
+  return joined
+}
+
+// A JSON caption payload starts with "{" after only the JSON
+// whitespace its parser accepts; an NBSP or other respelled
+// padding before the brace is not the JSON marker.
+export function videoJsonCaptionStart(text: string): boolean {
+  return /^[ \t\r\n]*\{/u.test(text)
+}
