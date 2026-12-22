@@ -716,7 +716,7 @@ function hintOf(params: GenerateTextParams): ThinkingHint {
 export function cacheKeyOf(params: GenerateTextParams): string | undefined {
   const cerebras = params.providerOptions?.cerebras
   const key = typeof cerebras === "object" && cerebras !== null ? (cerebras as { promptCacheKey?: unknown }).promptCacheKey : undefined
-  const written = typeof key === "string" ? key.replace(/[\u200b-\u200d\ufeff]/g, "").trim() : ""
+  const written = typeof key === "string" ? key.replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, "").trim() : ""
   return written === "" ? undefined : written
 }
 
