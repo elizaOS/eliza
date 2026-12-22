@@ -21,12 +21,21 @@ import { decodeBase64, reviewMailAttachment, type MailAttachment } from "../docu
 import { freeName, validName } from "./model.vibe"
 import { allocateLibraryId, allocateLibraryRevision, childrenOf, LibraryStore, LIBRARY_ROOT, newId, newRevision, type LibraryRow } from "./library.vibe"
 import { VolumeRefused } from "./volume.vibe"
+import { readFilesBindingWord, readFilesDescriptiveWord, readFilesIdentifierWord } from "../identifier-words.vibe"
 
 const RECEIPTS = "Receipts"
 const RECEIPT_STORE = ".Workflow-receipts"
 const TEXT_TYPES = ["application/json", "application/xml", "application/javascript"]
 
 const refused = (status: VolumeRefused["status"], message: string) => new VolumeRefused({ status, message })
+
+function validReceipt(bytes: Uint8Array | undefined): { fingerprint: string; result: WorkflowSaved } | undefined {
+  const kept = receiptOf(bytes)
+  if (kept === undefined || readFilesBindingWord(kept.fingerprint) === undefined || readFilesIdentifierWord(kept.result.id) === undefined
+    || readFilesIdentifierWord(kept.result.sha256) === undefined) return undefined
+  const name = readFilesDescriptiveWord(kept.result.name, 255)
+  return name === undefined ? undefined : { fingerprint: kept.fingerprint, result: { ...kept.result, name } }
+}
 const unavailable = (failure: { readonly message: string }) => refused("unavailable", failure.message)
 
 export type WorkflowSaved = { readonly id: string; readonly name: string; readonly sha256: string }
@@ -77,7 +86,7 @@ export effect function saveWorkflowAttachment(input: MailAttachment & { readonly
   const outcome = try Effect.result(library.commit((rows) => {
     const kept = receiptRowOf(rows, input.operationId)
     const receipts = childrenOf(rows, LIBRARY_ROOT).find((row) => row.name === RECEIPTS)
-    const answer = attachmentAnswer({ receiptKept: kept !== undefined, fingerprintMatches: receiptOf(kept?.bytes)?.fingerprint === fingerprint,
+    const answer = attachmentAnswer({ receiptKept: kept !== undefined, fingerprintMatches: validReceipt(kept?.bytes)?.fingerprint === fingerprint,
       receiptsIsFolder: receipts === undefined || receipts.directory })
     if (answer !== "SavedNew") return answer
     const folder = receipts ?? folderRow(LIBRARY_ROOT, RECEIPTS, now)
@@ -99,7 +108,7 @@ export effect function saveWorkflowAttachment(input: MailAttachment & { readonly
   const failure = outcome.failure
   if (failure._tag === "LibraryFailed") throw unavailable(failure)
   if (failure.answer === "ReturnedReceipt") {
-    const kept = receiptOf(receiptRowOf(try mapError(library.rows(), unavailable), input.operationId)?.bytes)
+    const kept = validReceipt(receiptRowOf(try mapError(library.rows(), unavailable), input.operationId)?.bytes)
     if (kept !== undefined) return kept.result
   }
   throw refused(failure.answer === "ReceiptsBlocked" ? "exists" : "changed", failure.message)

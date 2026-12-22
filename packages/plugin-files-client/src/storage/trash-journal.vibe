@@ -3,6 +3,7 @@ import { listed, trashItemAnswer, type TrashRecordRead } from "../../gen/files__
 import { batchMax, type FileOutcome } from "../../gen/os__android__files__storage.effect.vibe"
 import type { TrashEntry } from "./model.vibe"
 import { checkSelection, VolumeRefused, type RowOutcome, type RowStatus } from "./volume.vibe"
+import { readFilesIdentifierWord } from "../identifier-words.vibe"
 
 export const TRASH = ".Trash-files"
 
@@ -24,6 +25,7 @@ export effect function trashEach<E, R>(selected: readonly string[], reviewed: re
 }
 
 export function listShown(items: TrashEntry[], id: string, kept: typeof TrashRecord.Type, at: number): void {
+  if (readFilesIdentifierWord(id) === undefined) return
   if (listed(kept.row, at)) items.push({ id, name: kept.name, origin: kept.origin, directory: kept.directory, mimeType: kept.mimeType, size: kept.size, deletedAt: kept.row.deletedAt })
 }
 
@@ -32,12 +34,14 @@ export function recordRead(present: boolean, kept: typeof TrashRecord.Type | und
 }
 
 export function listUnreadable(items: TrashEntry[], id: string, read: TrashRecordRead, resident: boolean): boolean {
+  if (readFilesIdentifierWord(id) === undefined) return true
   if (trashItemAnswer(read, resident) !== "ItemUnreadable") return false
   items.push({ id, name: id, unreadable: true })
   return true
 }
 
 export function unrestorable(id: string, read: TrashRecordRead, resident: boolean): RowOutcome | undefined {
+  if (readFilesIdentifierWord(id) === undefined) return { path: id, status: "failed" }
   const answer = trashItemAnswer(read, resident)
   return answer === "ItemRestorable" ? undefined : { path: id, status: answer === "ItemUnreadable" ? "failed" : "missing" }
 }
@@ -54,5 +58,5 @@ export function newestFirst(items: TrashEntry[]): TrashEntry[] {
 
 export effect function checkErase(ids: readonly string[], confirmed: boolean, invalid: string): void!VolumeRefused {
   if (!confirmed) throw refused("confirmation-required", "Confirm before deleting permanently.")
-  if (ids.length < 1 || ids.length > batchMax || new Set(ids).size !== ids.length) throw refused("invalid", invalid)
+  if (ids.length < 1 || ids.length > batchMax || new Set(ids).size !== ids.length || ids.some((id) => readFilesIdentifierWord(id) === undefined)) throw refused("invalid", invalid)
 }

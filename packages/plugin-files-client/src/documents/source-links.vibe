@@ -38,6 +38,7 @@ import {
   type LinkRef, type SourceDescriptor, type SourceKind, type SourceMime, type SourceStore,
 } from "../../gen/files__sourceReferences.effect.vibe"
 import { decodeBase64, parsedUrl, sha256Hex, utf8 } from browser
+import { readFilesIdentifierWord } from "../identifier-words.vibe"
 export { decodeBase64 }
 
 export const SOURCE_DOCUMENT_TYPES = ["text/plain", "application/pdf", "image/png", "image/jpeg", "image/webp"] as const
@@ -101,9 +102,9 @@ export function documentSourceOf(value: unknown): DocumentSourceLink | undefined
 
 export function recordingSourceOf(value: unknown): RecordingSourceLink | undefined {
   const name = field(value, "name"), noteId = field(value, "noteId"), revision = field(value, "revision")
-  if (field(value, "kind") !== "recording" || field(value, "version") !== 1 || !label(name) || typeof noteId !== "string" || noteId === ""
-    || noteId.length > 128 || control(noteId) || typeof revision !== "string" || !hex64.test(revision)) return undefined
-  return { kind: "recording", version: 1, name, noteId, revision }
+  if (field(value, "kind") !== "recording" || field(value, "version") !== 1 || !label(name) || readFilesIdentifierWord(noteId, 128) === undefined
+    || typeof revision !== "string" || !hex64.test(revision)) return undefined
+  return { kind: "recording", version: 1, name, noteId: noteId as string, revision }
 }
 
 export function webSourceOf(value: unknown, isSensitiveUrl: (url: string) => boolean = () => false): WebSourceLink | undefined {

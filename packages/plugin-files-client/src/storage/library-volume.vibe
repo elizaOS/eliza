@@ -39,6 +39,7 @@ import { downloadsListing, filterMatches, freeName, inCategory, joinPath, listin
 import { allocateLibraryId, deletePlan, insertPlan, LibraryStore, LIBRARY_ROOT, childrenOf, newRevision, placePlan, subtreeOf, type LibraryRow } from "./library.vibe"
 import { ANSWERS, checkErase, decodeRecord, listShown, listUnreadable, newestFirst, recordRead, refused, TRASH, trashEach, unrestorable, type TrashRecord } from "./trash-journal.vibe"
 import { checkSelection, FilesVolume, succeeded, type RowOutcome, type VolumeRefused } from "./volume.vibe"
+import { readFilesIdentifierWord } from "../identifier-words.vibe"
 
 const WALK_LIMIT = 5_000
 const allocateId = mapError(allocateLibraryId, (failure) => refused("unavailable", failure.message))
@@ -443,7 +444,7 @@ export effect function librarySelections() {
   const bound = try Ref.make(new Map<string, { readonly id: string; readonly revision: string }>())
 
   effect function current(selectionId: string, limit: number): (LibraryRow & { readonly bytes: Uint8Array<ArrayBuffer> })!VolumeRefused {
-    const binding = (try Ref.get(bound)).get(selectionId)
+    const binding = readFilesIdentifierWord(selectionId) === undefined ? undefined : (try Ref.get(bound)).get(selectionId)
     const all = try mapError(library.rows(), (failure) => refused("unavailable", failure.message))
     const row = binding === undefined ? undefined : all.find((candidate) => candidate.id === binding.id)
     const readable = selectionReadable({ present: row?.bytes !== undefined, revisionMatches: row?.revision === binding?.revision, bytes: row?.bytes?.byteLength ?? 0, limit })
@@ -495,7 +496,7 @@ export effect function librarySelections() {
       const blob = try Effect.try({ try: () => fileBlob(row.bytes, row.mimeType), catch: () => refused("unavailable", "The file could not be opened.") })
       return { name: row.name, mimeType: row.mimeType, blob }
     },
-    forget: (selectionId: string) => Ref.update(bound, (map) => {
+    forget: (selectionId: string) => readFilesIdentifierWord(selectionId) === undefined ? Effect.void : Ref.update(bound, (map) => {
       const next = new Map(map)
       next.delete(selectionId)
       return next

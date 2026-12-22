@@ -131,7 +131,7 @@ export function nativeVolume(plugin: ElizaFilesPlugin = filesClient()) {
     },
     effect reviewedIdentities(paths) {
       const result = try read(() => plugin.storageReviewedIdentities({ paths }))
-      if (result.reviewed === undefined || result.reviewed.length !== paths.length) throw new VolumeRefused({ status: "changed", message: "Files could not read every reviewed file" })
+      if (result.reviewed === undefined || result.reviewed.length !== paths.length || result.reviewed.some((token) => !/^[A-Za-z0-9_-]{43}$/.test(token))) throw new VolumeRefused({ status: "changed", message: "Files could not read every reviewed file" })
       return result.reviewed
     },
     transfer: (input) => written(input.paths, () => plugin.storageTransfer(input)),

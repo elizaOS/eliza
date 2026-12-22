@@ -1,5 +1,6 @@
 // spec/files/screen/shared.md, "A file has a number, a name, a revision that changes whenever the file does, a kind, its size, and the storage volume it is on"; spec/files/screen/recent.md, "A file Files moved or the Trash took leaves the list, with the access no viewer holds"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { readFilesIdentifierWord } from "../identifier-words.vibe"
 
 export interface FileSpot {
   readonly volume: string
@@ -21,7 +22,7 @@ export service FileHandles {
 const KeptSpots = Schema.fromJsonString(Schema.Array(Schema.Unknown))
 const decodeKept = Schema.decodeUnknownOption(KeptSpots)
 const isSpot = (one: unknown): one is FileSpot =>
-  typeof one === "object" && one !== null && "volume" in one && "path" in one && typeof one.volume === "string" && typeof one.path === "string"
+  typeof one === "object" && one !== null && "volume" in one && "path" in one && readFilesIdentifierWord(one.volume) !== undefined && typeof one.path === "string"
 
 function keptSpots(raw: string | undefined): (FileSpot | null)[] {
   if (raw === undefined) return []
@@ -46,10 +47,11 @@ export function fileHandles(key: string) {
       return effect { try store.set(key, JSON.stringify(next.spots)); return true } catch () => false
     }
     const many = (listing: ReadonlyArray<FileSpot>) => Semaphore.withPermit(writes, Effect.uninterruptible(effect {
-      const known = listing.map((spot) => table.numbers.get(keyed(spot)) ?? 0)
+      const known = listing.map((spot) => readFilesIdentifierWord(spot.volume) === undefined ? 0 : table.numbers.get(keyed(spot)) ?? 0)
       if (known.every((id) => id > 0)) return known
       const next = { spots: [...table.spots], numbers: new Map(table.numbers) }
       const ids = listing.map((spot) => {
+        if (readFilesIdentifierWord(spot.volume) === undefined) return 0
         const address = keyed(spot)
         const known = next.numbers.get(address)
         if (known !== undefined) return known
@@ -65,7 +67,7 @@ export function fileHandles(key: string) {
       of: (spot: FileSpot) => Effect.map(many([spot]), (ids) => ids[0] ?? 0),
       many,
       rename: (handle: number, source: FileSpot, requested: NativeRename!!): HandleRename!! => Semaphore.withPermit(writes, Effect.uninterruptible(effect {
-        if (table.numbers.get(keyed(source)) !== handle) return "Refused"
+        if (readFilesIdentifierWord(source.volume) === undefined || table.numbers.get(keyed(source)) !== handle) return "Refused"
         const answer = try requested
         if (typeof answer === "string") return answer
         if (answer.path === source.path) return "Renamed"

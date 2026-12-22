@@ -1,0 +1,61 @@
+// spec/files/requests.md, "Story: Open the file I asked for, and only from what I was shown"; spec/files/reviewPin.md, "The review pins the identity it displayed, and a stale completion changes nothing"; spec/files/library.md, "Story: Keep my browser files and change each only as I last saw it"
+//
+// One shared reader for the identifier words the Files client
+// binds: proposal, digest, volume, library row, parent,
+// destination, revision, trash, selection, receipt, draft and
+// note words. Each site used to accept any non-empty string for
+// these words on its own, so a padded proposal word opened a
+// separate review entry beside its clean twin, a blank digest
+// pinned a review, blank or invisible volume words were kept as
+// file spots, a padded parent word keyed a separate folder,
+// padded or blank trash words passed the erase check, a blank
+// receipt identity was returned on replay, and padded draft
+// revision and note words were stored as bound. These are
+// granting, targeting or binding words, so they read exact-literal
+// only against the shipped spellings: never trimmed, folded or
+// cleaned into the word they resemble, and a refused word
+// targets, binds or grants nothing. Descriptive words — receipt
+// names and labels — keep their shipped ASCII-space trim through
+// the descriptive reader, which still refuses invisible, control
+// and fullwidth respellings and blank words instead of naming
+// nothing. The receipt fingerprint is a binding word whose
+// shipped spelling is a JSON tuple, so it keeps its internal
+// spaces through the binding reader while padded, blank,
+// invisible, control and fullwidth respellings refuse.
+// eslint-disable-next-line no-control-regex -- Files identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+// eslint-disable-next-line no-control-regex -- Descriptive and binding Files words refuse the same characters except the ASCII space their shipped spellings already handle.
+const refusedDescriptiveCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+
+export function readFilesIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+// Descriptive name and label words keep their shipped handling:
+// ASCII-space trim for the stored word. A blank word or an
+// invisible/control/fullwidth respelling refuses instead of
+// cleaning into a name that presents as reviewed.
+export function readFilesDescriptiveWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string" || value.length > limit) return undefined
+  if (refusedDescriptiveCharacter.test(value)) return undefined
+  const trimmed = value.replace(/^ +| +$/g, "")
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+// Binding words whose shipped spelling carries internal spaces
+// (the receipt fingerprint JSON tuple) read exact-literal apart
+// from that shipped spacing: outer padding, blank, invisible,
+// control and fullwidth respellings refuse.
+export function readFilesBindingWord(value: unknown, limit = 1024): string | undefined {
+  if (typeof value !== "string" || value.length > limit) return undefined
+  if (refusedDescriptiveCharacter.test(value)) return undefined
+  return value.replace(/^ +| +$/g, "") === value && value.length > 0 ? value : undefined
+}
+
+export function filesIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => word === undefined || readFilesIdentifierWord(word, limit) !== undefined)
+}
