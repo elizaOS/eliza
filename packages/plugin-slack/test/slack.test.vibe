@@ -21,11 +21,15 @@ import {
   type SlackConnection,
 } from "../src/index.vibe"
 import { isAllowedSlackUploadUrl } from "../src/user/web.vibe"
+import { slackUserAccounts } from "../src/user/accounts.vibe"
 import { startFakeSlack } from "./fake-slack.ts"
 import { act, call, decoded, hostFor, keptAccounts, offered, ownerTurn, serve } from "./slack-host.ts"
 
 module node {
   import { createServer, type IncomingMessage, type ServerResponse } from "node:http"
+  import { chmodSync, mkdtempSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
   import { once } from "node:events"
   import { Redacted, Schema } from "effect"
   import { AgentRuntime, type IAgentRuntime, type Memory, type UUID } from "@elizaos/core"
@@ -71,6 +75,17 @@ module node {
   }
 
   export const noteBytes = Buffer.from("local note")
+
+  export function seededSlackAccounts(): { dir: string; file: string } {
+    const dir = mkdtempSync(join(tmpdir(), "slack-signout-"))
+    const file = join(dir, "accounts.json")
+    writeFileSync(file, JSON.stringify({ version: 1, teams: 1, muted: [], accounts: [{ team: 1, teamId: "T1", teamName: "Acme", userId: "UOWNER", userName: "owner", credential: 1, connection: 1, access: "xoxp-seeded" }] }))
+    return { dir, file }
+  }
+
+  export function setSlackDirWritable(dir: string, writable: boolean): void {
+    chmodSync(dir, writable ? 0o700 : 0o500)
+  }
 
   export async function outcome(work: () => Promise<unknown>): Promise<"accepted" | "failed"> {
     return work().then(() => "accepted" as const, () => "failed" as const)
@@ -136,7 +151,7 @@ module node {
     return runtime
   }
 }
-import { makeMockFileFetch, noteBytes, outcome, slackApi, slackRuntime, slackToken, type FirstAnswer } from node
+import { makeMockFileFetch, noteBytes, outcome, seededSlackAccounts, setSlackDirWritable, slackApi, slackRuntime, slackToken, type FirstAnswer } from node
 
 const typed = "R&D: is a < b && c > d? (&lt; stays)"
 const wire = "R&amp;D: is a &lt; b &amp;&amp; c &gt; d? (&amp;lt; stays)"
@@ -572,6 +587,20 @@ describe("The owner's own Slack account (spec/slack/accounts.md, \"Story: Connec
       if (left === 0) break
       try sleep("20 millis")
     }
+  }))
+
+  it.live("does not revoke the token when the sign-out removal could not be saved (spec/slack/accounts.md, \"Signing out revokes the token, and a revoked or expired token ends its account\")", () => scoped(effect {
+    const slack = try acquireRelease(promise(() => startFakeSlack()), (started) => sync(() => started.close()))
+    const seeded = seededSlackAccounts()
+    const ports = { web: { api: slack.api, authorize: slack.authorize, http: FetchHttpClient.layer }, file: seeded.file, signInRedirects: new Map<string, string>(), settings: () => ({}), changed: () => Effect.void }
+    const accounts = try slackUserAccounts(ports)
+    assert.deepEqual((try accounts.list()).map((account) => account.accountId), ["T1"])
+    setSlackDirWritable(seeded.dir, false)
+    const signedOut = try accounts.signOut("T1") catch effect (failure) => { setSlackDirWritable(seeded.dir, true); throw failure }
+    setSlackDirWritable(seeded.dir, true)
+    assert.deepEqual({ signedOut, revoked: slack.revoked("xoxp-seeded") }, { signedOut: false, revoked: false })
+    const restarted = try slackUserAccounts(ports)
+    assert.deepEqual((try restarted.list()).map((account) => account.accountId), ["T1"])
   }))
 
   it.live("reads connected workspaces in a scheduled recap and keeps interactive workspace selection (spec/slack/accounts.md, \"Slack search reports partial coverage when matching rows or message text are missing\")", () => scoped(effect {

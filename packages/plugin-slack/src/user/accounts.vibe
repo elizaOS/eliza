@@ -158,11 +158,14 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
   const refreshing = Semaphore.makeUnsafe(1)
   let nonces = 0
 
-  effect function persist(next: Stored) {
+  effect function persist(next: Stored): boolean!! {
     try Ref.set(stored, next)
+    let saved = true
     Effect.try(() => next.accounts.length === 0 && next.muted.length === 0 ? forget(ports.file) : keep(ports.file, seal(JSON.stringify(next), sealing))) catch effect () => {
+      saved = false
       try logWarning("The Slack accounts could not be saved; a restart reads the last saved copy")
     }
+    return saved
   }
 
   effect function registered() {
@@ -189,8 +192,9 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
 
   effect function drop(account: SlackAccount, kind: "ended" | "signedOut", code: string) {
     const now = try Ref.get(stored)
-    try persist({ ...now, accounts: now.accounts.filter((kept) => kept.teamId !== account.teamId), muted: now.muted.filter((key) => !key.startsWith(`${account.teamId}:`)) })
+    const saved = try persist({ ...now, accounts: now.accounts.filter((kept) => kept.teamId !== account.teamId), muted: now.muted.filter((key) => !key.startsWith(`${account.teamId}:`)) })
     try ports.changed({ kind, account, code })
+    return saved
   }
 
   effect function ended(account: SlackAccount, code: string) {
@@ -302,7 +306,7 @@ export effect function slackUserAccounts(ports: SlackAccountsPorts): SlackUserAc
     signOut: effect (accountId) => {
       const account = try find(accountId)
       const step = model.send({ type: "signOut", team: account.team, credential: account.credential }) catch effect () => { throw new SlackNoAccount({ accountId }) }
-      try drop(account, "signedOut", "signed_out")
+      if (!(try drop(account, "signedOut", "signed_out"))) return false
       for (const out of step.out) {
         if (out.tag !== "RevokeSlackToken") continue
         const answer = slackMethod(ports.web, "auth.revoke", {}, account.token, Schema.Struct({ revoked: Schema.Boolean })) catch () => undefined
