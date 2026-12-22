@@ -115,8 +115,13 @@ export function getEmbeddingApiKey(runtime: IAgentRuntime): EmbeddingApiKey | un
   return runtime.getSecret(embeddingApiKey.instance, Schemas.SecretEmbeddingApiKey)
 }
 
+function cleanModelSetting(runtime: IAgentRuntime, key: string): string | undefined {
+  const value = nonEmptySetting(runtime, key)
+  return value !== undefined && /[\u0000-\u001f\u007f-\u009f]/.test(value) ? undefined : value
+}
+
 export function getEmbeddingModel(runtime: IAgentRuntime): string {
-  return nonEmptySetting(runtime, "EMBEDDING_MODEL") ?? DEFAULT_EMBEDDING_MODEL
+  return cleanModelSetting(runtime, "EMBEDDING_MODEL") ?? DEFAULT_EMBEDDING_MODEL
 }
 
 export function getEmbeddingFallbackBaseURL(runtime: IAgentRuntime): string | undefined {
@@ -128,7 +133,7 @@ export function getEmbeddingFallbackApiKey(runtime: IAgentRuntime): EmbeddingApi
 }
 
 export function getEmbeddingFallbackModel(runtime: IAgentRuntime): string {
-  return nonEmptySetting(runtime, "EMBEDDING_FALLBACK_MODEL") ?? getEmbeddingModel(runtime)
+  return cleanModelSetting(runtime, "EMBEDDING_FALLBACK_MODEL") ?? getEmbeddingModel(runtime)
 }
 
 export function hasExplicitDimensions(runtime: IAgentRuntime): boolean {
