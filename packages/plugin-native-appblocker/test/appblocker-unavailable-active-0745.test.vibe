@@ -1,0 +1,44 @@
+import { assert, it } from "@effect/vitest"
+import { getStatus, type AppBlockerPlugin } from "../src/index.vibe"
+
+it.effect("no active block is reported from a status that says the blocker is unavailable", effect () => {
+  const status = (patch: Record<string, unknown>) => ({
+    status: "active",
+    available: true,
+    active: true,
+    platform: "android",
+    engine: "usage-stats-overlay",
+    capabilities: {
+      canSelectApps: true,
+      canBlockApps: true,
+      canScheduleTimedBlocks: true,
+      canUnblockEarly: true,
+      requiresFamilyControls: false,
+      requiresUsageAccess: true,
+      requiresOverlay: true,
+    },
+    blockedCount: 1,
+    blockedPackageNames: ["com.example.social"],
+    endsAt: null,
+    permissionStatus: "granted",
+    canRequest: false,
+    canOpenSettings: false,
+    settingsTarget: null,
+    ...patch,
+  })
+  let reply = status({ status: "unavailable", available: false, engine: "none" })
+  const port = { getStatus: async () => reply } as unknown as AppBlockerPlugin
+
+  const unavailable = try getStatus(port)
+  assert.strictEqual(unavailable.active, false)
+  assert.strictEqual(unavailable.status, "unavailable")
+
+  reply = status({ status: "inactive" })
+  const inactive = try getStatus(port)
+  assert.strictEqual(inactive.active, false)
+
+  reply = status({})
+  const active = try getStatus(port)
+  assert.strictEqual(active.active, true)
+  assert.strictEqual(active.status, "active")
+})
