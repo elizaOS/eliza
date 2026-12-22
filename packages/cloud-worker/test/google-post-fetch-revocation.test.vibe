@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { revokeAllSessions } from "../src/identity/sessions.vibe"
 import { disconnectGrant, scopeFor, type Owner } from "../src/services/google/grant-access.vibe"
 import { check, testCloud } from "./support/cloud.vibe"
+import type { FakeRequest } from "./support/fakes.ts"
 import { mountGoogleCalendar, seedCalendar, seedEvent } from "./support/fakes/google-calendar.ts"
 import { createDriveFakeState, mountGoogleDrive } from "./support/fakes/google-drive.ts"
 import { gmailReads, readableMailbox } from "./support/fakes/google-gmail.ts"
@@ -232,6 +233,93 @@ describe("Google post-fetch grant and caller revocation enforcement", () => {
       assert.deepStrictEqual(fileRes, [401, "authentication_required"])
       assert.deepStrictEqual(contentRes, [401, "authentication_required"])
       assert.deepStrictEqual(createRes, [401, "authentication_required"])
+    })
+  }))
+
+  it.live("refuses Calendar write post-mutation and replay responses when the caller session or Google grant is revoked", () => scoped(effect {
+    const google = try Effect.try(() => googleFakeState())
+    try Effect.try(() => {
+      seedCalendar(google, { id: "own@example.com", summary: "Own", primary: true, accessRole: "owner", timeZone: "UTC" })
+    })
+    const calendarHandler = try Effect.try(() => mountGoogleCalendar(google))
+    let onAfterRequest: ((request: FakeRequest) => Promise<void>) | undefined = undefined
+    const cloud = try testCloud({
+      mount: (fakes) => {
+        fakes.mount("/google/", mountGoogleToken(google))
+        fakes.mount("/google/", async (request) => {
+          const answer = await calendarHandler(request)
+          if (answer !== undefined && onAfterRequest !== undefined) {
+            await onAfterRequest(request)
+          }
+          return answer
+        })
+      }
+    })
+    const now = try Clock.currentTimeMillis
+    const scopes = [...scopeFor("google.basic_identity"), ...scopeFor("google.calendar.read"), ...scopeFor("google.calendar.write")]
+    const lunch = { title: "Lunch", startAt: "2026-12-23T12:00:00Z", endAt: "2026-12-23T13:00:00Z" }
+
+    // 1) Post-mutation session revocation on create
+    const postUser = try signedIn(cloud, "cal-write-post@example.com")
+    const postOwner: Owner = { organizationId: postUser.organizationId, userId: postUser.user.id }
+    const postToken = try Effect.try(() => seedGrant(google, { subject: "subject-cal-write-post", email: "cal-write-post@example.com", scopes }))
+    try cloud.inside(linkedGrant(cloud, postOwner, "cal-write-post-grant", postToken, scopes, now + 600_000))
+    onAfterRequest = async (request) => {
+      if (request.method === "POST" && request.path.endsWith("/events")) {
+        onAfterRequest = undefined
+        const at = await Effect.runPromise(Clock.currentTimeMillis)
+        await Effect.runPromise(cloud.store.transaction((tx) => revokeAllSessions(tx, postOwner.userId, at)))
+      }
+    }
+    const postRevoked = try cloud.call(`${calendarBase}/events`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${postUser.accessToken}`, "idempotency-key": "write-post-revoke-1" },
+      json: lunch
+    })
+
+    // 2) Replay revocation (grant disconnected mid-reread AND session revoked mid-reread)
+    const replayUser = try signedIn(cloud, "cal-write-replay@example.com")
+    const replayOwner: Owner = { organizationId: replayUser.organizationId, userId: replayUser.user.id }
+    const replayToken = try Effect.try(() => seedGrant(google, { subject: "subject-cal-write-replay", email: "cal-write-replay@example.com", scopes }))
+    try cloud.inside(linkedGrant(cloud, replayOwner, "cal-write-replay-grant", replayToken, scopes, now + 600_000))
+    const created = try cloud.call(`${calendarBase}/events`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${replayUser.accessToken}`, "idempotency-key": "write-replay-revoke-1" },
+      json: lunch
+    })
+    onAfterRequest = async (request) => {
+      if (request.method === "GET" && request.path.includes("/events/")) {
+        onAfterRequest = undefined
+        await Effect.runPromise(cloud.inside(disconnectGrant(replayOwner, "cal-write-replay-grant", "owner")))
+      }
+    }
+    const replayGrantRevoked = try cloud.call(`${calendarBase}/events`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${replayUser.accessToken}`, "idempotency-key": "write-replay-revoke-1" },
+      json: lunch
+    })
+
+    // Relink grant, then revoke session mid-replay reread
+    const replayToken2 = try Effect.try(() => seedGrant(google, { subject: "subject-cal-write-replay", email: "cal-write-replay@example.com", scopes }))
+    try cloud.inside(linkedGrant(cloud, replayOwner, "cal-write-replay-grant", replayToken2, scopes, now + 600_000))
+    onAfterRequest = async (request) => {
+      if (request.method === "GET" && request.path.includes("/events/")) {
+        onAfterRequest = undefined
+        const at = await Effect.runPromise(Clock.currentTimeMillis)
+        await Effect.runPromise(cloud.store.transaction((tx) => revokeAllSessions(tx, replayOwner.userId, at)))
+      }
+    }
+    const replaySessionRevoked = try cloud.call(`${calendarBase}/events`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${replayUser.accessToken}`, "idempotency-key": "write-replay-revoke-1" },
+      json: lunch
+    })
+
+    try check(() => {
+      assert.strictEqual(created.status, 201)
+      assert.deepStrictEqual(errorOf(postRevoked), [401, "authentication_required"])
+      assert.deepStrictEqual(errorOf(replayGrantRevoked), [409, "google_reauth_required"])
+      assert.deepStrictEqual(errorOf(replaySessionRevoked), [401, "authentication_required"])
     })
   }))
 })

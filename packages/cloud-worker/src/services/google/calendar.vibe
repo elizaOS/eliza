@@ -647,16 +647,20 @@ function writeRefusal(refusal: Refusal, outcome: Outcome) {
   return json({ ...refusalBody(refusal), outcome }, { status: statusOf(refusal.code) })
 }
 
-effect function answer(grant: Grant, write: Write, event: Card | null) {
+effect function answer(context: RouteContext, grant: Grant, write: Write, event: Card | null) {
   const phase = phaseOf(write.receipt)
   switch (phase) {
     case "succeeded": {
-      if (write.planned.kind === "delete") return json({ ok: true })
+      if (write.planned.kind === "delete") {
+        try requireLiveCalendarAccess(context, grant, "google.calendar.write")
+        return json({ ok: true })
+      }
       const held = write.planned.body
       const reviewed = write.planned.kind === "create" && (held?.recurrence !== undefined || held?.visibility !== undefined)
       const reread = event === null && reviewed ? try lookupWrite(grant, write.planned) : undefined
       if (event === null && reviewed && (reread?.lookup.tag !== "EffectSeen" || reread.event === null)) return writeRefusal(unknownRefusal, "unknown")
       const shown = event ?? reread?.event ?? (try readEvent(grant, write.planned.calendarId, write.planned.eventId))
+      try requireLiveCalendarAccess(context, grant, "google.calendar.write")
       return json({ event: shown }, { status: write.planned.kind === "create" ? 201 : 200, ...(shown.etag === null ? {} : { headers: { etag: shown.etag } }) })
     }
     case "rejected": throw refused(write.rejection ?? "ProviderUnavailable")
@@ -670,15 +674,17 @@ effect function answer(grant: Grant, write: Write, event: Card | null) {
   }
 }
 
-effect function replay(grant: Grant, write: Write) {
+effect function replay(context: RouteContext, grant: Grant, write: Write) {
+  try requireLiveCalendarAccess(context, grant, "google.calendar.write")
   const now = try Clock.currentTimeMillis
   const event = at(write.receipt, now)
   const viewed = event === undefined ? write.receipt : try apply(write.receipt, event, receiptOwner(write.owner, "CalendarEvent"))
-  if (!isUnknown(viewed)) return try answer(grant, write, null)
+  if (!isUnknown(viewed)) return try answer(context, grant, write, null)
   const seen = try lookupWrite(grant, write.planned)
   const store = try Store
   const settled = try store.transaction((tx) => advance(tx, { ...write, etag: seen?.event?.etag ?? write.etag }, [(receipt) => at(receipt, now), resolving(seen)], now))
-  return try answer(grant, settled, seen?.event ?? null)
+  try requireLiveCalendarAccess(context, grant, "google.calendar.write")
+  return try answer(context, grant, settled, seen?.event ?? null)
 }
 
 effect function performWrite(context: RouteContext, owner: Owner, grant: Grant & { readonly scopes: ReadonlyArray<string> }, planned: Planned, digest: string) {
@@ -705,7 +711,7 @@ effect function performWrite(context: RouteContext, owner: Owner, grant: Grant &
     ], claimedAt)
     return { won: true, write }
   })
-  if (!claimed.won) return try replay(grant, claimed.write)
+  if (!claimed.won) return try replay(context, grant, claimed.write)
   const sent = try sendWrite(grant, planned)
   const seen = sent.reply.tag === "Unclear" ? try lookupWrite(grant, planned) : undefined
   const event = sent.event ?? seen?.event ?? null
@@ -716,7 +722,8 @@ effect function performWrite(context: RouteContext, owner: Owner, grant: Grant &
     resolving(seen)
   ], settledAt))
   if (phaseOf(settled.receipt) === "outcome-unknown") try annotateLogs(logWarning("a calendar write has an unknown outcome until it is looked up"), { kind: planned.kind, eventId: planned.eventId })
-  return try answer(grant, settled, event)
+  try requireLiveCalendarAccess(context, grant, "google.calendar.write")
+  return try answer(context, grant, settled, event)
 }
 
 effect function refusingWrite(write: HttpServerResponse.HttpServerResponse!{ readonly _tag: string }!CloudContext) {
