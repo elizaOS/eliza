@@ -1,0 +1,59 @@
+// spec/files/workspace.md, "Story: Keep the agent's working files inside its workspace"; spec/files/workspace.md, "A workspace path is relative, has no parent segment or NUL, and names the root only where a folder is asked for"; spec/files/workspace.md, "A call touches a file only when its real location is inside the workspace, and a write never follows a link"
+//
+// One shared reader for the identifier words every plugin-files
+// workspace site binds: each segment of the relative workspace path
+// a read, write or list acts on, the encoding word that decides how
+// its bytes are read back, and the workspace root those segments
+// resolve under. Their producers issue them clean (shipped
+// spellings: "notes", "today.md", "my notes", "today file.md",
+// "utf8", "base64"), and clean words pass through unchanged, case
+// preserved, interior ASCII spaces in a segment included. What was
+// not shipped is respelling: a blank, padded, NBSP, invisible-
+// character, bidi-control or fullwidth-separator path segment
+// admitted beside the clean segment it aliases, so a write landed
+// in a lookalike file the next clean read never sees, a respelled
+// encoding word handed raw to the filesystem layer, and a respelled
+// root silently resolving the whole workspace somewhere else.
+// Granting identifier words therefore read exact-literal through
+// this reader and a respelled word is refused (the call fails
+// closed) rather than cleaned into the clean word. File content,
+// directory entry names and labels beyond these words are
+// untouched; the device-proposal capability words and the
+// client-contract path words keep their own exact readings.
+// eslint-disable-next-line no-control-regex -- Workspace identifier words refuse C0/C1 controls, DEL, bidi controls, invisible format characters and fullwidth separators instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\uff3c\uff0f\ufff9-\ufffb]/
+
+export function hasFilesRefusedCharacter(value: string): boolean {
+  return refusedIdentifierCharacter.test(value)
+}
+
+// A path segment keeps its shipped interior ASCII spaces; padding,
+// a trailing dot alias, or any refused character names no segment
+// instead of being trimmed into the clean one.
+export function readFilesPathSegmentWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value === "." || value === ".." || value.length > limit) return undefined
+  if (value.startsWith(" ") || value.endsWith(" ") || value.endsWith(".")) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+export function readFilesIdentifierWord(value: unknown, limit = 512): string | undefined {
+  const word = readFilesPathSegmentWord(value, limit)
+  return word === undefined || word.includes(" ") ? undefined : word
+}
+
+// The encoding word grants how bytes are interpreted, so only the
+// two shipped spellings read; a respelled word is refused rather
+// than handed raw to the filesystem layer.
+export function readFilesEncodingWord(value: unknown): "utf8" | "base64" | undefined {
+  const word = readFilesIdentifierWord(value)
+  return word === "utf8" || word === "base64" ? word : undefined
+}
+
+// The root is a host path and keeps its interior ASCII spaces; a
+// blank or respelled root resolves no workspace at all.
+export function readFilesRootWord(value: unknown, limit = 4096): string | undefined {
+  if (typeof value !== "string" || value === "" || value.length > limit) return undefined
+  if (value.trim() === "" || value !== value.trim()) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
