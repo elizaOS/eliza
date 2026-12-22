@@ -1,0 +1,38 @@
+// spec/core/protocols.md, "Story: Share canonical values across hosts and plugins"
+import { assert, it } from "@effect/vitest"
+import { ensureSymlinkPromise } from "../src/utils/filesystem.vibe"
+
+module node {
+  import { mkdtempSync, readlinkSync, writeFileSync } from "node:fs"
+  import { tmpdir } from "node:os"
+  import { join } from "node:path"
+
+  export function scratch(): { readonly target: string; readonly other: string; readonly link: string } {
+    const dir = mkdtempSync(join(tmpdir(), "eliza-symlink-"))
+    const target = join(dir, "target.txt")
+    const other = join(dir, "other.txt")
+    writeFileSync(target, "target")
+    writeFileSync(other, "other")
+    return { target, other, link: join(dir, "nested", "link.txt") }
+  }
+
+  export function linkTarget(link: string): string {
+    return readlinkSync(link)
+  }
+}
+import { linkTarget, scratch } from node
+
+it('ensureSymlinkPromise keeps a link that already points at its target and refuses one that points elsewhere (spec/core/protocols.md, "Story: Share canonical values across hosts and plugins")', async () => {
+  const { target, other, link } = scratch()
+  await ensureSymlinkPromise(target, link)
+  await ensureSymlinkPromise(target, link)
+  assert.strictEqual(linkTarget(link), target)
+  let refused = false
+  try {
+    await ensureSymlinkPromise(other, link)
+  } catch {
+    refused = true
+  }
+  assert.strictEqual(refused, true)
+  assert.strictEqual(linkTarget(link), target)
+})
