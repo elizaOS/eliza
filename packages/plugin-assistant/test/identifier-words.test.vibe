@@ -1,0 +1,53 @@
+// spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/goals.md, "Story: Save the goal I asked for, once"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"; spec/assistant/todos.md, "A displayed t-N reference changes only that item, even when text is shared"; spec/assistant/followups.md, "Story: Remind me about approvals I left open, and stop once I answered"; spec/assistant/billEvidence.md, "Story: Keep the evidence of an owner-submitted bill payment"
+import { assert, it } from "@effect/vitest"
+import {
+  assistantIdentifierWordsValid, readAssistantDescriptiveWord, readAssistantIdentifierWord, readAssistantPatternWord,
+} from "../src/index.vibe"
+import { namedAmong } from "../src/reminders.vibe"
+import { requestOf } from "../src/host.vibe"
+
+it.effect('Assistant identifier words read exact-literal through one shared reader (spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition")', effect () => {
+  // Positive controls: the shipped spellings.
+  for (const word of ["goal-g1-11111111-1111-4111-8111-111111111111", "routine-11111111-1111-4111-8111-111111111111", "task-1", "t-1", "approval-1", "ana", "water", "receipt-1", "room-1", "chat:g1", "template:brush-teeth", "personal-assistant.reminder"]) {
+    assert.strictEqual(readAssistantIdentifierWord(word), word)
+  }
+  assert.strictEqual(readAssistantDescriptiveWord(" Run a MARATHON "), "Run a MARATHON")
+  assert.strictEqual(readAssistantDescriptiveWord("Call the dentist"), "Call the dentist")
+  assert.strictEqual(readAssistantPatternWord("a".repeat(64), /^[a-f0-9]{64}$/, 64), "a".repeat(64))
+  assert.strictEqual(assistantIdentifierWordsValid([["task-1"], [undefined]]), true)
+  // Padded, blank, invisible or respelled words refuse.
+  for (const word of [" task-1", "task-1 ", "\ttask-1\n", "", " ", "task\u200b-1", "\u00a0task-1", "task-1\u202e", "\ufefftask-1", "task 1", "ｔask-1"]) {
+    assert.isUndefined(readAssistantIdentifierWord(word))
+  }
+  for (const word of ["", "   ", "Call\u200b dentist", "Ｃall dentist"]) {
+    assert.isUndefined(readAssistantDescriptiveWord(word))
+  }
+  assert.isUndefined(readAssistantPatternWord("A".repeat(64), /^[a-f0-9]{64}$/, 64))
+  assert.isUndefined(readAssistantPatternWord(` ${"a".repeat(64)}`, /^[a-f0-9]{64}$/, 64))
+  assert.strictEqual(assistantIdentifierWordsValid([[" task-1"]]), false)
+  assert.isUndefined(readAssistantIdentifierWord("x".repeat(129), 128))
+
+  // Named items bind by exact identifier, or by their shipped
+  // descriptive title matching — never by a respelling of either.
+  const items = [{ id: "task-1", title: "Call the dentist" }, { id: "task-2", title: "Call the bank" }]
+  const named = (target: string) => namedAmong(items, target, (item) => item.id, (item) => item.title).map((item) => item.id)
+  assert.deepStrictEqual(named("task-1"), ["task-1"])
+  assert.deepStrictEqual(named(" task-1 "), [])
+  assert.deepStrictEqual(named("task\u200b-1"), [])
+  assert.deepStrictEqual(named("call the dentist"), ["task-1"])
+  assert.deepStrictEqual(named(" Call the Dentist "), ["task-1"])
+  assert.deepStrictEqual(named("Ｃａｌｌ ｔｈｅ ｄｅｎｔｉｓｔ"), [])
+  assert.deepStrictEqual(named(""), [])
+  assert.deepStrictEqual(named("   "), [])
+
+  // A request binds only exact message and room words.
+  const clean = requestOf({ id: "message-1", roomId: "room-1", content: { text: "hi" } } as never)
+  assert.strictEqual(clean.messageId, "message-1")
+  assert.strictEqual(clean.roomId, "room-1")
+  const padded = requestOf({ id: " message-1 ", roomId: " room-1 ", content: { text: "hi" } } as never)
+  assert.strictEqual(padded.messageId, "")
+  assert.isUndefined(padded.roomId)
+  const blank = requestOf({ id: "", roomId: "", content: { text: "hi" } } as never)
+  assert.strictEqual(blank.messageId, "")
+  assert.isUndefined(blank.roomId)
+})

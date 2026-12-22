@@ -1,0 +1,60 @@
+// spec/assistant/reminders.md, "Story: Create the reminder I asked for, and only that"; spec/assistant/goals.md, "Story: Save the goal I asked for, once"; spec/assistant/routines.md, "A creation with an idempotency key creates at most one definition"; spec/assistant/todos.md, "A displayed t-N reference changes only that item, even when text is shared"; spec/assistant/followups.md, "Story: Remind me about approvals I left open, and stop once I answered"; spec/assistant/billEvidence.md, "Story: Keep the evidence of an owner-submitted bill payment"
+//
+// One shared reader for the identifier words the assistant
+// binds: goal, routine, reminder task, to-do reference,
+// approval, bill owner and key, receipt, message, room,
+// idempotency-key, and selected phone source, occurrence and
+// revision words. Each site used to accept any string for
+// these words on its own, so a padded idempotency key created
+// a second routine beside its clean twin, a blank message
+// word bound a goal, reminder and to-do mutation, a padded
+// reminder or to-do reference was trimmed into the item it
+// resembled, blank or padded approval words were kept as
+// follow-ups, a padded bill receipt was returned as the
+// match, and padded room words keyed separate recent-save
+// records. These are granting, targeting or binding words, so
+// they read exact-literal only against the shipped spellings:
+// never trimmed, folded or cleaned into the word they
+// resemble, and a refused word targets, binds or grants
+// nothing. Descriptive title words keep their shipped trim
+// and case handling where the shipped producer already trims
+// or matches case-insensitively, through the descriptive
+// reader, which still refuses invisible, control and
+// fullwidth respellings and blank words instead of naming
+// nothing. Selected phone words keep their shipped patterns
+// through the pattern reader, mirroring the executor exactly.
+// eslint-disable-next-line no-control-regex -- Assistant identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+// eslint-disable-next-line no-control-regex -- Descriptive assistant words refuse the same characters except the ASCII space their shipped spellings already handle.
+const refusedDescriptiveCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+
+export function readAssistantIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+// Descriptive title words keep their shipped handling: the
+// trim their producers already apply. A blank word or an
+// invisible, control or fullwidth respelling refuses instead
+// of cleaning into a title that presents as the owner's.
+export function readAssistantDescriptiveWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string" || value.length > limit) return undefined
+  const trimmed = value.trim()
+  if (trimmed.length === 0 || refusedDescriptiveCharacter.test(trimmed)) return undefined
+  return trimmed
+}
+
+// Protective selected-device words keep the exact shipped
+// pattern their executor already requires, read through the
+// same exact-literal reader instead of a site-local check.
+export function readAssistantPatternWord(value: unknown, pattern: RegExp, limit = 256): string | undefined {
+  const word = readAssistantIdentifierWord(value, limit)
+  return word !== undefined && pattern.test(word) ? word : undefined
+}
+
+export function assistantIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => word === undefined || readAssistantIdentifierWord(word, limit) !== undefined)
+}

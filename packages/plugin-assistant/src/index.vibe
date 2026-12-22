@@ -16,6 +16,7 @@ import { currentTodosProvider, todosAction } from "./todos.vibe"
 import { ownerClockProvider as ownerClockInstance, ownerTimezoneEvaluator as ownerTimezoneInstance } from "../gen/assistant__travel.effect.vibe"
 import { ownerTravelEvaluator } from "./travel.vibe"
 
+export * from "./identifier-words.vibe"
 export { proven, turnResults, type Attempt, type Proven, type TurnResult } from "./replies.vibe"
 export { runtimeLayer, onAgent, type AssistantPorts } from "./host.vibe"
 export { runEvaluators, orderedEntries, type EvaluatorRun } from "./evaluators/runner.vibe"
