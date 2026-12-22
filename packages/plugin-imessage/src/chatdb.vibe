@@ -295,6 +295,13 @@ const SELECT_MESSAGE_COLUMNS = `
 
 const MAX_CHATDB_LIST_LIMIT = 500
 const DEFAULT_CHATDB_LIST_LIMIT = 200
+const DEFAULT_CHATDB_POLL_LIMIT = 50
+
+function boundedChatDbLimit(limit: number | undefined, fallback: number): number {
+  return typeof limit === "number" && Number.isFinite(limit)
+    ? Math.min(MAX_CHATDB_LIST_LIMIT, Math.max(1, Math.trunc(limit)))
+    : fallback
+}
 
 const POLL_SQL = `${SELECT_MESSAGE_COLUMNS} WHERE m.ROWID > ? GROUP BY m.ROWID ORDER BY m.ROWID ASC LIMIT ?`
 const RECENT_SQL = `${SELECT_MESSAGE_COLUMNS} GROUP BY m.ROWID ORDER BY m.ROWID DESC LIMIT ?`
@@ -503,7 +510,7 @@ export async function openChatDb(
       if (closed) return []
       let rows: RawMessageRow[]
       try {
-        rows = db.queryAll(POLL_SQL, [sinceRowId, limit]) as RawMessageRow[]
+        rows = db.queryAll(POLL_SQL, [Number.isFinite(sinceRowId) ? Math.max(0, Math.trunc(sinceRowId)) : 0, boundedChatDbLimit(limit, DEFAULT_CHATDB_POLL_LIMIT)]) as RawMessageRow[]
       } catch (error) {
         return runSync(
           Effect.fail(
@@ -547,10 +554,7 @@ export async function openChatDb(
     listMessages(listOptions = {}): ChatDbMessage[] {
       if (closed) return []
       const chatId = listOptions.chatId?.trim()
-      const limit =
-        typeof listOptions.limit === "number" && Number.isFinite(listOptions.limit)
-          ? Math.min(MAX_CHATDB_LIST_LIMIT, Math.max(1, Math.trunc(listOptions.limit)))
-          : DEFAULT_CHATDB_LIST_LIMIT
+      const limit = boundedChatDbLimit(listOptions.limit, DEFAULT_CHATDB_LIST_LIMIT)
       let rows: RawMessageRow[]
       try {
         rows = chatId
@@ -574,10 +578,7 @@ export async function openChatDb(
       const needle = searchOptions.query.trim().toLowerCase()
       if (!needle) return []
       const chatId = searchOptions.chatId?.trim()
-      const limit =
-        typeof searchOptions.limit === "number" && Number.isFinite(searchOptions.limit)
-          ? Math.min(MAX_CHATDB_LIST_LIMIT, Math.max(1, Math.trunc(searchOptions.limit)))
-          : 50
+      const limit = boundedChatDbLimit(searchOptions.limit, DEFAULT_CHATDB_POLL_LIMIT)
       const scanCap = Math.min(MAX_CHATDB_LIST_LIMIT, Math.max(limit * 4, 100))
       const pattern = `%${escapeSqlLikePattern(needle)}%`
       let rows: RawMessageRow[]
