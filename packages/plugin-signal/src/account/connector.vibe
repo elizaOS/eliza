@@ -4,6 +4,7 @@ import type { ChatKind, SignalChat, SignalMessage } from "@elizaos/plugin-signal
 import { maxReadLimit } from "../../gen/signal__agent.effect.vibe"
 import { signalContext } from "./agent.vibe"
 import type { SignalAccount } from "./service.vibe"
+import { readSignalChatWord, readSignalCursorWord, readSignalMemberWord } from "../identifier-words.ts"
 
 const targetKinds: Readonly<Record<ChatKind, MessageTargetKind>> = {
   DirectChat: "user",
@@ -16,10 +17,13 @@ function bounded(limit: number | undefined): number {
 }
 
 export function signalAccountId(aci: string): string {
-  return `${aci}:signal`
+  // A padded or respelled account word binds no connector
+  // namespace beside the clean one.
+  return readSignalMemberWord(aci) === undefined ? "" : `${aci}:signal`
 }
 
 export function registerSignalAccountConnector(runtime: IAgentRuntime, account: SignalAccount, accountId: string): void {
+  if (accountId === "" || !accountId.endsWith(":signal") || readSignalMemberWord(accountId.slice(0, -":signal".length)) === undefined) return
   const namespace = `signal:${accountId}`
 
   function memoryOf(message: SignalMessage): Memory {
@@ -62,12 +66,15 @@ export function registerSignalAccountConnector(runtime: IAgentRuntime, account: 
     },
     fetchMessages: async (_context, params) => {
       const chat = params.target.channelId
-      if (chat === undefined) return []
+      if (chat === undefined || readSignalChatWord(chat) === undefined) return []
+      if (params.cursor !== undefined && params.cursor !== "" && readSignalCursorWord(params.cursor) === undefined) return []
       const page = await runPromise(account.history(chat, params.cursor ?? "", bounded(params.limit)))
       return page.messages.map(memoryOf)
     },
     searchMessages: async (_context, params) => {
       if (params.query.trim() === "") return []
+      if (params.target?.channelId !== undefined && readSignalChatWord(params.target.channelId) === undefined) return []
+      if (params.cursor !== undefined && params.cursor !== "" && readSignalCursorWord(params.cursor) === undefined) return []
       const page = await runPromise(account.search(params.query.trim(), params.target?.channelId ?? "", params.cursor ?? "", bounded(params.limit)))
       return page.messages.map(memoryOf)
     },

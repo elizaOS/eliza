@@ -19,6 +19,7 @@ import { registerSignalAccountConnector, signalAccountId, unregisterSignalAccoun
 import { signalAccountRoutes } from "./routes.vibe"
 import { openSignalAccount, type SignalAccount, type SignalNoticePort } from "./service.vibe"
 import { androidLoopbackSignalApi, openLocalStore, sealLocalStore } from "./sign-in.egress.vibe"
+import { readSignalServiceUrlWord } from "../identifier-words.ts"
 
 export const signalAccountModuleName = "@elizaos/plugin-signal/account"
 export const signalAccountServiceType = "signal_account"
@@ -26,11 +27,6 @@ export const signalAccountServiceType = "signal_account"
 export interface SignalAccountOptions {
   readonly api?: SignalUserApi
   readonly stateDirectory?: string
-}
-
-function setting(runtime: IAgentRuntime, key: string): string {
-  const value = runtime.getSetting(key)
-  return typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : ""
 }
 
 function storeCipherFor(runtime: IAgentRuntime): SignalStoreCipher | undefined {
@@ -43,12 +39,12 @@ function storeCipherFor(runtime: IAgentRuntime): SignalStoreCipher | undefined {
 }
 
 export function configuredSignalApi(runtime: IAgentRuntime, storage?: SignalBackendStorage): SignalUserApi | undefined {
-  const bridgeUrl = setting(runtime, "ALPHA_SIGNAL_BRIDGE_URL")
+  const bridgeUrl = readSignalServiceUrlWord(runtime.getSetting("ALPHA_SIGNAL_BRIDGE_URL")) ?? ""
   const bridgeToken = runtime.getSecret(signalBridgeToken.instance, SignalSchemas.SecretSignalBridgeToken)
   if (bridgeUrl !== "" && bridgeToken !== undefined) {
     return androidLoopbackSignalApi(bridgeUrl, bridgeToken, undefined, storage)
   }
-  const serviceUrl = setting(runtime, "SIGNAL_SERVICE_URL")
+  const serviceUrl = readSignalServiceUrlWord(runtime.getSetting("SIGNAL_SERVICE_URL")) ?? ""
   if (serviceUrl !== "") {
     return createSignalServiceHttpApi(serviceUrl, undefined, storage)
   }

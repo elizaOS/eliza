@@ -56,6 +56,7 @@ import {
   parseSignalLinkUri,
 } from "./wire.ts"
 
+import { readSignalRecipientWord } from "../identifier-words.ts"
 export { createAndroidLoopbackSignalApi } from "./backend-loopback.ts"
 export type { SignalBackendStorage, SignalStoreCipher } from "./backend-shared.ts"
 
@@ -1027,7 +1028,8 @@ function httpChatMethods(ctx: HttpServiceCtx): Pick<
     },
     chat(chat) { return Promise.resolve(state.chats.get(chat)) },
     async createChat(recipient, title) {
-      const id = recipient.startsWith("aci:") || recipient.startsWith("group:") || recipient === "note:self" ? normalizeWireChatId(recipient) : `aci:${recipient.replace(/[^A-Za-z0-9_-]/g, "")}`
+      const exactRecipient = readSignalRecipientWord(recipient)
+      const id = exactRecipient === undefined ? "aci:unknown" : exactRecipient.startsWith("aci:") || exactRecipient.startsWith("group:") || exactRecipient === "note:self" || exactRecipient.startsWith("+") ? normalizeWireChatId(exactRecipient) : `aci:${exactRecipient}`
       const existing = state.chats.get(id)
       if (existing !== undefined) return existing
       const created: SignalChat = {

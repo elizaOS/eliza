@@ -50,6 +50,9 @@ export {
 } from "./account/service.vibe"
 export { signalAccountRoutes } from "./account/routes.vibe"
 export {
+  readSignalAttachmentWord, readSignalChatWord, readSignalCountWord, readSignalCursorWord, readSignalFilterWord, readSignalIdentifierWord, readSignalInviteLinkWord, readSignalKeyWord, readSignalLinkUriWord, readSignalMemberWord, readSignalPhoneWord, readSignalRecipientWord, readSignalServiceUrlWord, readSignalUsernameWord, signalIdentifierWordsValid,
+} from "./identifier-words.ts"
+export {
   createAndroidLoopbackSignalApi,
   createSignalServiceHttpApi,
   type SignalBackendStorage,
