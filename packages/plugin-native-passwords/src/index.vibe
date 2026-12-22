@@ -3,7 +3,7 @@ export { createPasswordsClient, createTransferClient, passwordsPlugin, passwordT
 export type { PasswordBindingKind, PasswordBinding, PasswordEntrySummary, PasswordAutofillSelection, PasswordsStatus, PasswordGenerateOptions, PasswordSaveInput, PasswordSaveResult, PasswordEditorInput, PasswordEditorResult, PasswordsErrorCode, ElizaPasswordsPlugin, PasswordExportResult, PasswordImportResult, ElizaPasswordTransferPlugin, PasswordsClient, PasswordTransferClient } from "@elizaos/os-bridges"
 export type { VaultAction, VaultAuthority, VaultPayload } from "../gen/nativePasswords.effect.vibe"
 
-import { createPasswordsClient, passwordsPlugin, secretFieldIn } from "@elizaos/os-bridges"
+import { SECRET_FIELD_NAMES, createPasswordsClient, passwordsPlugin, secretFieldIn } from "@elizaos/os-bridges"
 import type { PasswordEditorInput, PasswordEditorResult, PasswordEntrySummary, PasswordsClient, PasswordsStatus } from "@elizaos/os-bridges"
 import { mayReturnVaultPayload, mayUseVault, type VaultAction, type VaultAuthority, type VaultPayload } from "../gen/nativePasswords.effect.vibe"
 
@@ -24,12 +24,28 @@ export function vaultAuthorityFromStatus(
   }
 }
 
+function carriesHiddenSecretField(value: unknown, depth = 0, seen = new Set<object>()): boolean {
+  if (typeof value !== "object" || value === null) return false
+  if (depth > 12) return true
+  if (seen.has(value)) return false
+  seen.add(value)
+  for (const key of [...Object.getOwnPropertyNames(value), ...Object.getOwnPropertySymbols(value)]) {
+    const name = (typeof key === "string" ? key : key.description ?? "").toLowerCase().replace(/[^a-z]/g, "")
+    if (SECRET_FIELD_NAMES.includes(name)) return true
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor === undefined) continue
+    if (!("value" in descriptor)) return true
+    if (carriesHiddenSecretField(descriptor.value, depth + 1, seen)) return true
+  }
+  return false
+}
+
 export effect function guardPublicVaultPayload<A>(
   operation: VaultAction,
   kind: Exclude<VaultPayload, "PlaintextPassword">,
   value: A,
 ): A!VaultOperationRefused {
-  const payload: VaultPayload = secretFieldIn(value) ? "PlaintextPassword" : kind
+  const payload: VaultPayload = secretFieldIn(value) || carriesHiddenSecretField(value) ? "PlaintextPassword" : kind
   if (!mayReturnVaultPayload(payload)) {
     throw new VaultOperationRefused({ operation, reason: "plaintext-payload" })
   }
