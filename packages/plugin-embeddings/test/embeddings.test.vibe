@@ -752,4 +752,36 @@ describe('Confidential inference, bounded fallback, HTTP diagnostics, and cancel
       await server.close()
     }
   })
+  it('refuses vectors a reply names for another model than the configured one (spec/embeddings/index.md, "Story: Embed every input in the configured vector space")', async () => {
+    let replyModel: string | undefined = "some-other-model"
+    const server = await startEmbeddingServer((_captured, _req, res) => {
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({
+        ...(replyModel === undefined ? {} : { model: replyModel }),
+        data: [{ index: 0, embedding: Array.from({ length: 384 }, (_v, i) => (i === 0 ? 1 : 0)) }],
+      }))
+    })
+    try {
+      const { runtime } = makeRuntime({
+        EMBEDDING_BASE_URL: server.baseUrl,
+        EMBEDDING_MODEL: "reviewed-bge",
+        EMBEDDING_DIMENSIONS: "384",
+        EMBEDDING_FALLBACK_BASE_URL: "",
+      })
+      const mismatch = await expectRejects(() => handleTextEmbedding(runtime, "hello"))
+      assert.ok(mismatch instanceof Error && mismatch.message.includes("returned vectors for model some-other-model, expected reviewed-bge"))
+
+      replyModel = "reviewed-bge"
+      assert.strictEqual((await handleTextEmbedding(runtime, "hello")).length, 384)
+
+      replyModel = "reviewed-bge:latest"
+      assert.strictEqual((await handleTextEmbedding(runtime, "hello")).length, 384)
+
+      replyModel = undefined
+      assert.strictEqual((await handleTextEmbedding(runtime, "hello")).length, 384)
+    } finally {
+      await server.close()
+    }
+  })
+
 })
