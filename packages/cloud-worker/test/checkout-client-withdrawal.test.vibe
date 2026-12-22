@@ -1,0 +1,145 @@
+// spec/cloud/billing/checkout.md, "Story: Subscribe once, whichever screen or payer finishes it"; spec/cloud/nativeClients/registry.md, "Story: Admit only a registered native client"
+import { assert, describe, it } from "@effect/vitest"
+import { decodeRegistration, disableClient, registerClient, updateClient } from "../src/native-clients/registry.vibe"
+import type { Tx } from "../src/store/connection.vibe"
+import { signedCaller } from "./support/caller.vibe"
+import { check, sql, testCloud, type StripeFake } from "./support/cloud.vibe"
+import { createStripeFake } from "./support/fakes/stripe.ts"
+
+const web = "https://www.staging.example.com"
+const initialBillingReturn = `${web}/apps/checkout/billing`
+const movedBillingReturn = `${web}/apps/checkout/billing-v2`
+const native = {
+  clientId: "com.example.checkout.app",
+  environment: "staging" as const,
+  displayName: "Checkout App",
+  androidPackage: "com.example.checkout.app",
+  certFingerprints: ["E3:DC:37:EF:3F:94:F0:CB:F5:06:F2:6E:CD:F7:99:99:29:C2:B2:D0:53:D1:63:83:56:91:F7:C9:67:F6:7E:A5"],
+  signInReturn: `${web}/apps/checkout/sign-in`,
+  billingReturn: initialBillingReturn,
+  credentialTtlMs: 30 * 86_400_000,
+  nativeGoogle: false,
+  enabled: true
+}
+
+function interceptedStripe(onCustomerCreate: () => Promise<void>): { readonly stripe: StripeFake; readonly checkoutSessionCalls: () => number } {
+  const base = createStripeFake()
+  let fired = false
+  let sessionCreates = 0
+  const stripe: StripeFake = {
+    ...base,
+    handler: async (request) => {
+      if (request.method === "POST" && request.path === "/v1/customers" && !fired) {
+        fired = true
+        await onCustomerCreate()
+      }
+      if (request.method === "POST" && request.path === "/v1/checkout/sessions") {
+        sessionCreates += 1
+      }
+      return base.handler(request)
+    }
+  }
+  return { stripe, checkoutSessionCalls: () => sessionCreates }
+}
+
+describe("Checkout in-flight native client and credential revocation guards", () => {
+  it.live("Disabling the native client during Stripe customer creation refuses mobile checkout without opening a session", () => scoped(effect {
+    let hook: () => Promise<void> = async () => {}
+    const { stripe, checkoutSessionCalls } = interceptedStripe(() => hook())
+    const cloud = try testCloud({ stripe })
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(native), now) }))
+    const caller = try signedCaller(cloud, "checkout-client-disable")
+    try sql(cloud, "UPDATE device_grants SET client_id = $1 WHERE user_id = $2", [native.clientId, caller.userId])
+
+    hook = async () => {
+      await Effect.runPromise(cloud.inside(cloud.store.transaction((tx: Tx) => disableClient(tx, native.clientId, now + 1000))))
+    }
+
+    const answer = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "checkout-disable-01", presentation: "mobile" },
+      headers: caller.headers
+    })
+    const rows = try sql(cloud, "SELECT key, status FROM checkouts WHERE organization_id = $1", [caller.organizationId])
+    const customers = try sql(cloud, "SELECT customer_id FROM cloud_checkout_customers WHERE organization_id = $1", [caller.organizationId])
+    try check(() => assert.deepStrictEqual({
+      status: answer.status,
+      error: (answer.body as { readonly error?: string }).error,
+      checkoutRows: rows.length,
+      pinnedCustomers: customers.length,
+      stripeCheckoutSessions: checkoutSessionCalls()
+    }, {
+      status: 403,
+      error: "client_disabled",
+      checkoutRows: 0,
+      pinnedCustomers: 0,
+      stripeCheckoutSessions: 0
+    }))
+  }), 120_000)
+
+  it.live("Rotating billingReturn during Stripe customer creation refuses mobile checkout instead of issuing the stale URL", () => scoped(effect {
+    let hook: () => Promise<void> = async () => {}
+    const { stripe, checkoutSessionCalls } = interceptedStripe(() => hook())
+    const cloud = try testCloud({ stripe })
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(native), now) }))
+    const caller = try signedCaller(cloud, "checkout-return-rotate")
+    try sql(cloud, "UPDATE device_grants SET client_id = $1 WHERE user_id = $2", [native.clientId, caller.userId])
+
+    hook = async () => {
+      await Effect.runPromise(cloud.inside(cloud.store.transaction(effect (tx: Tx) => {
+        try updateClient(tx, try decodeRegistration({ ...native, billingReturn: movedBillingReturn }), now + 1000)
+      })))
+    }
+
+    const answer = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "checkout-rotate-01", presentation: "mobile" },
+      headers: caller.headers
+    })
+    const rows = try sql(cloud, "SELECT key, status FROM checkouts WHERE organization_id = $1", [caller.organizationId])
+    try check(() => assert.deepStrictEqual({
+      status: answer.status,
+      error: (answer.body as { readonly error?: string }).error,
+      checkoutRows: rows.length,
+      stripeCheckoutSessions: checkoutSessionCalls()
+    }, {
+      status: 409,
+      error: "billing_state_conflict",
+      checkoutRows: 0,
+      stripeCheckoutSessions: 0
+    }))
+  }), 120_000)
+
+  it.live("Revoking the caller device key during Stripe customer creation refuses checkout without opening a session", () => scoped(effect {
+    let hook: () => Promise<void> = async () => {}
+    const { stripe, checkoutSessionCalls } = interceptedStripe(() => hook())
+    const cloud = try testCloud({ stripe })
+    const now = try Clock.currentTimeMillis
+    try cloud.inside(cloud.store.transaction(effect (tx: Tx) => { try registerClient(tx, try decodeRegistration(native), now) }))
+    const caller = try signedCaller(cloud, "checkout-key-revoke")
+    try sql(cloud, "UPDATE device_grants SET client_id = $1 WHERE user_id = $2", [native.clientId, caller.userId])
+
+    hook = async () => {
+      await Effect.runPromise(cloud.call("/api/v1/api-keys/current", { method: "DELETE", headers: caller.headers }))
+    }
+
+    const answer = try cloud.call("/api/v1/subscriptions/checkout", {
+      json: { planKey: "plus_monthly", idempotencyKey: "checkout-revoke-01", presentation: "mobile" },
+      headers: caller.headers
+    })
+    const rows = try sql(cloud, "SELECT key, status FROM checkouts WHERE organization_id = $1", [caller.organizationId])
+    try check(() => assert.deepStrictEqual({
+      status: answer.status,
+      error: (answer.body as { readonly error?: string }).error,
+      reason: (answer.body as { readonly reason?: string }).reason,
+      checkoutRows: rows.length,
+      stripeCheckoutSessions: checkoutSessionCalls()
+    }, {
+      status: 401,
+      error: "authentication_required",
+      reason: "credential_revoked",
+      checkoutRows: 0,
+      stripeCheckoutSessions: 0
+    }))
+  }), 120_000)
+})
