@@ -609,7 +609,7 @@ module node {
         const insert = db.prepare("INSERT OR IGNORE INTO eliza_participants (id, room_id, entity_id, user_state, metadata, created_at) VALUES (?, ?, ?, NULL, NULL, ?)")
         const find = db.prepare("SELECT id FROM eliza_participants WHERE room_id = ? AND entity_id = ?")
         const ids: Core.UUID[] = []
-        for (const entityId of entityIds) {
+        for (const entityId of new Set(entityIds)) {
           insert.run(randomUUID(), roomId, entityId, Date.now())
           const row = find.get(roomId, entityId)
           if (row && typeof row.id === "string") ids.push(row.id as Core.UUID)
