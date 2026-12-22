@@ -11,7 +11,9 @@ describe("scheduleTaskWake incoherent reply", () => {
     }
     provide elizaTasksMachine() {
       const refused = scheduleTaskWake({ earliestBeginSec: 15, alsoProcessing: true }, port as never) catch (error) => error instanceof TaskScheduleRefused ? "refused" : "other"
-      try Effect.try(() => assert.strictEqual(refused, "refused"))
+      const omitted = { scheduleNext: async () => ({ scheduled: false, identifier: "ai.eliza.tasks.refresh", earliestBeginAtMs: null, reason: "Platform refused background task schedule request.", processingReason: null }) }
+      const refusedOmitted = scheduleTaskWake({ earliestBeginSec: 15, alsoProcessing: true }, omitted as never) catch (error) => error instanceof TaskScheduleRefused ? "refused" : "other"
+      try Effect.try(() => { assert.strictEqual(refused, "refused"); assert.strictEqual(refusedOmitted, "refused") })
     }
   })
 })

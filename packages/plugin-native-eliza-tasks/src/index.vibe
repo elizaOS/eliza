@@ -90,7 +90,7 @@ export effect function scheduleTaskWake(
     throw new InvalidWakeDelay({ delaySeconds })
   }
   const reply = try nativeReply("ElizaTasks", "scheduleNext", ScheduleResult, () => port.scheduleNext(options))
-  if (!reply.scheduled && reply.processingScheduled === true) {
+  if (!reply.scheduled && (reply.processingScheduled === true || (options?.alsoProcessing === true && reply.processingScheduled !== false))) {
     throw new TaskScheduleRefused({ reason: "Platform reported a processing wake from a schedule that scheduled nothing." })
   }
   const alsoProcessing = options?.alsoProcessing === true && reply.processingScheduled !== false
