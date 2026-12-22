@@ -24,6 +24,7 @@ import {
   createIMessageConnectorAccountProvider,
   decodeAttributedBody,
   deleteContact,
+  DeliveryJobTracker,
   formatPhoneNumber,
   handleBlooioRequest,
   handleIMessageRoute,
@@ -670,6 +671,12 @@ async function runDeliverySecurityJourney(): Promise<void> {
     assert.strictEqual(dnsRebindSsrfSend.success, false)
     assert.strictEqual(oversizedSend.success, false)
     assert.strictEqual(emojiChunks.join(""), emojiText)
+    const deliveryTracker = new DeliveryJobTracker()
+    assert.isTrue(deliveryTracker.dispatch("job-1", { type: "beginDelivery", transport: "NativeTransport", plannedChunks: 1, plannedMedia: 0, maxBytes: 1024 }).accepted)
+    assert.isTrue(deliveryTracker.dispatch("job-1", { type: "sendNextChunk" }).accepted)
+    assert.isTrue(deliveryTracker.dispatch("job-1", { type: "cleanupStaging" }).accepted)
+    assert.deepStrictEqual(deliveryTracker.getState("job-1"), new DeliveryJobTracker().getState("job-1"))
+    assert.isTrue(deliveryTracker.dispatch("job-1", { type: "beginDelivery", transport: "NativeTransport", plannedChunks: 1, plannedMedia: 0, maxBytes: 1024 }).accepted)
     assert.strictEqual(formatPhoneNumber("07123456789"), "07123456789")
     assert.strictEqual(formatPhoneNumber("1 (555) 123-4567"), "+15551234567")
     assert.isTrue(isPhoneNumber("+1 (555) 123-4567"))
