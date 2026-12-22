@@ -102,6 +102,7 @@ it.effect(`Sanitize inert mail previews, links, and headers without leaking HTML
   assert.equal(extracted.links.length, 50)
   assert.equal(extracted.omitted, 5)
   assert.equal(linkifyMailText(manyUrls).length, 50)
+  assert.deepEqual(extractMailLinks("See **https://example.com/report** today").links.map((link) => link.href), ["https://example.com/report"])
   assert.isTrue(linkTextMismatch({ href: "https://evil.example/login", text: "https://bank.example/login" }))
   assert.isFalse(linkTextMismatch({ href: "https://sub.bank.example./login", text: "bank.example" }))
 })
