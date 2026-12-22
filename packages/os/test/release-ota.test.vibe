@@ -215,6 +215,66 @@ it.layer(NodeServices.layer)("release OTA manifests, channel doctor, and device 
     },
   )
 
+  it.effect("serves local OTA artifacts whose filenames need URL encoding", () =>
+    effect {
+      const apkBytes = new TextEncoder().encode("fake-signed-apk-payload-for-encoded-name-test-1234567890")
+      const osBytes = new TextEncoder().encode("fake-ab-ota-zip-payload-for-encoded-name-test-1234567890")
+      const server = try startLocalOtaServer({
+        apk: {
+          schema: "grace-update/v1",
+          variant: "tablet",
+          versionCode: 43,
+          versionName: "2.0.1",
+          signerSha256: SIGNER,
+          bytes: apkBytes,
+          filename: "grace update #1.apk",
+        },
+        os: {
+          product: "grace_frankel",
+          device: "frankel",
+          buildFingerprint: "Grace/grace_frankel/frankel:17/CP3A/43:user/release-keys",
+          buildTimestamp: 1_791_158_402,
+          bytes: osBytes,
+          filename: "ota update ?.zip",
+        },
+      })
+      try Effect.ensuring(
+        effect {
+          assert.isTrue(server.apkManifest!.apkUrl.endsWith("/apk/grace%20update%20%231.apk"))
+          assert.isTrue(server.osManifest!.url.endsWith("/os/ota%20update%20%3F.zip"))
+          const doctor = try otaDoctor({
+            apk: {
+              manifestUrl: server.apkManifestUrl!,
+              verifyArtifact: true,
+              checkRange: true,
+              policy: {
+                allowedHosts: [server.host],
+                pinnedSignerSha256: SIGNER,
+                expectedSchema: "grace-update/v1",
+                expectedVariant: "tablet",
+                allowLoopbackHttp: true,
+              },
+            },
+            os: {
+              manifestUrl: server.osManifestUrl!,
+              verifyArtifact: true,
+              checkRange: true,
+              policy: {
+                allowedHosts: [server.host],
+                product: "grace_frankel",
+                device: "frankel",
+                allowLoopbackHttp: true,
+              },
+            },
+          })
+          assert.isTrue(doctor.healthy)
+          assert.strictEqual(server.requests.filter((req) => req.status === 206).length, 2)
+        },
+        Effect.ignore(tryPromise(() => server.close())),
+      )
+    },
+  )
+
   it.effect("stages parameterized verified-boot for pixel10, pixel_tablet, and pixel10a without app hardcoding", () =>
     effect {
       const work = try scratch("verified-boot")
