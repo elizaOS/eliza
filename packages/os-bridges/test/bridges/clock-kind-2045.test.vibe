@@ -1,0 +1,27 @@
+// spec/clock/index.md, "Story: Hear and prioritize ringing alerts"
+import { assert, it } from "@effect/vitest"
+import { clockAlertsClient } from "../../src/bridges/clock-alerts.vibe"
+import type { ClockAlertsPlugin, ClockAlertsProjection } from "../../src/bridges/definitions/clock-alerts.ts"
+
+const failureOf = (work: Promise<unknown>) => work.then(() => "none", (failure: unknown) => typeof failure === "object" && failure !== null && "_tag" in failure ? String(failure._tag) : String(failure))
+
+it.live("no clock projection naming a kind that is neither alarm nor timer is reconciled", () => effect {
+  const reconciled: ClockAlertsProjection[] = []
+  const plugin = { reconcile: async (input: ClockAlertsProjection) => { reconciled.push(input); return { notificationsEnabled: true, exact: true } } } as unknown as ClockAlertsPlugin
+  const clock = clockAlertsClient(plugin)
+  const timer = (kind: string) => ({ kind, id: 1, remoteId: "timer-1", at: 1_700_000_000_000, ringing: false, title: "Tea Eggs", vibrate: true })
+
+  for (const projection of [
+    { alerts: [timer("Alarm")], known: [], ready: true },
+    { alerts: [timer("stopwatch")], known: [], ready: true },
+    { alerts: [timer("")], known: [], ready: true },
+    { alerts: [], known: [{ kind: "Timer", remoteId: "timer-1" }], ready: true },
+  ] as unknown as ClockAlertsProjection[]) {
+    assert.strictEqual(try promise(() => failureOf(clock.reconcile(projection))), "MalformedReply")
+  }
+  assert.deepStrictEqual(reconciled, [])
+
+  const plain: ClockAlertsProjection = { alerts: [{ kind: "timer", id: 1, remoteId: "timer-1", at: 1_700_000_000_000, ringing: false, title: "Tea Eggs", vibrate: true }], known: [{ kind: "alarm", remoteId: "alarm-1" }], ready: true }
+  assert.deepStrictEqual(try promise(() => clock.reconcile(plain)), { notificationsEnabled: true, exact: true })
+  assert.deepStrictEqual(reconciled, [plain])
+})
