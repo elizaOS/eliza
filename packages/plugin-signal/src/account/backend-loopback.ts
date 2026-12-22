@@ -218,6 +218,16 @@ async function requireComposableLoopbackChat(ctx: LoopbackCtx, wire: string, sig
   }
 }
 
+function stagedAttachment(state: LoopbackState, id: string, now = Date.now()): StagedLoopbackAttachment | undefined {
+  const staged = state.stagedAttachments.get(id)
+  if (staged === undefined) return undefined
+  if (now - staged.stagedAt > CACHED_ATTACHMENT_TTL_MS) {
+    state.stagedAttachments.delete(id)
+    return undefined
+  }
+  return staged
+}
+
 function resolveStagedAttachments(state: LoopbackState, attachmentIds: readonly string[]): StagedLoopbackAttachment[] {
   if (attachmentIds.length > MAX_ATTACHMENTS_PER_MESSAGE) {
     throw new SignalWireError(400, "INVALID_ARGUMENT", `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments are allowed per message.`)
@@ -227,7 +237,7 @@ function resolveStagedAttachments(state: LoopbackState, attachmentIds: readonly 
   }
   const resolved: StagedLoopbackAttachment[] = []
   for (const attId of attachmentIds) {
-    const staged = state.stagedAttachments.get(attId)
+    const staged = stagedAttachment(state, attId)
     if (staged === undefined) {
       throw new SignalWireError(404, "ATTACHMENT_NOT_FOUND", "Attachment not found.")
     }
@@ -1618,7 +1628,7 @@ function loopbackMediaAndSyncMethods(ctx: LoopbackCtx): Pick<
       return Promise.resolve(toStagedAttachmentData(staged))
     },
     async getAttachment(id, signal) {
-      const staged = state.stagedAttachments.get(id)
+      const staged = stagedAttachment(state, id)
       if (staged !== undefined) return toStagedAttachmentData(staged)
       const body = await bridgeJson("GET", `/attachments/${encodeURIComponent(id)}`, undefined, signal, mediaTimeout)
       const dataBase64 = readStr(body, "dataBase64")
