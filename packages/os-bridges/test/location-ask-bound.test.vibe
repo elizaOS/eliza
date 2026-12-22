@@ -7,4 +7,8 @@ it("NaN location ask values fall back to the defaults", () => {
   assert.strictEqual(boundedLocationMs(250, 0), 250)
   assert.strictEqual(locationAsk({ maxAge: Number.NaN, timeout: Number.NaN }).timeoutMs, 10_000)
   assert.strictEqual(locationAsk({ maxAge: Number.NaN, timeout: Number.NaN }).maxAgeMs, 0)
+  assert.strictEqual(boundedLocationMs(-1000, 10_000), 10_000)
+  assert.strictEqual(boundedLocationMs(-1, 0), 0)
+  assert.strictEqual(locationAsk({ maxAge: -1, timeout: -1 }).maxAgeMs, 0)
+  assert.strictEqual(locationAsk({ maxAge: -1, timeout: -1 }).timeoutMs, 10_000)
 })
