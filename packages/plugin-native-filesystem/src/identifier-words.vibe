@@ -1,0 +1,81 @@
+// spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"; spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+//
+// One shared reader for the identifier words every device-file
+// request binds: the granted root path and volume word on every
+// operation, the listed or read path, the parent path and child
+// name a directory creation names, and the batch paths,
+// destination path and reviewed words a move, copy or delete
+// names. The words are matched exactly wherever they are compared
+// (target segments against root segments) and issued clean by
+// their producers (shipped spellings: "/Documents",
+// "/Documents/notes.txt", "/Documents/reports", "primary",
+// "reports"), while each site only asked for segment equality —
+// cleanSegments even drops empty and "." segments, so alias
+// spellings read as the same path — and the volume and reviewed
+// words were passed to the bridge unchecked, so a padded, blank
+// or respelled word (zero-width, NBSP, bidi or control
+// characters) respelled the same way on both sides of a
+// comparison listed, read, created, moved or deleted inside a
+// root, on a volume, or under a name that names a different
+// place — or none — and another layer might strip it into the
+// clean word. Case and interior spelling (ordinary interior
+// spaces included) are preserved and nothing folds or trims an
+// identifier word: naming the root, volume, path or child an
+// operation acts on is granting, so its word reads exact-literal
+// only, and a refused word is refused rather than cleaned into
+// the clean word. Status, access and outcome literals keep their
+// own handling.
+// eslint-disable-next-line no-control-regex -- Filesystem identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+const FILESYSTEM_WORD_LIMIT = 256
+const FILESYSTEM_PATH_LIMIT = 1024
+
+export function readFilesystemIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > FILESYSTEM_WORD_LIMIT || refusedIdentifierCharacter.test(value)) return undefined
+  if (value.startsWith(" ") || value.endsWith(" ") || value.includes("/") || value.includes("\\")) return undefined
+  return value
+}
+
+export function readFilesystemPathWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > FILESYSTEM_PATH_LIMIT || refusedIdentifierCharacter.test(value)) return undefined
+  if (value.includes("\\")) return undefined
+  const segments = value.split("/")
+  // A single leading empty segment is the absolute-path marker;
+  // every other segment must be a real, unpadded name, so alias
+  // spellings ("//", "/./", a trailing "/") refuse instead of
+  // reading as the clean path.
+  const names = segments[0] === "" ? segments.slice(1) : segments
+  if (names.length === 0) return undefined
+  for (const name of names) {
+    if (name === "" || name === "." || name === "..") return undefined
+    if (name.startsWith(" ") || name.endsWith(" ")) return undefined
+  }
+  return value
+}
+
+export function filesystemIdentifierWordsValid(
+  identifiers: readonly (string | undefined)[],
+): boolean {
+  return identifiers.every(
+    (value) => value === undefined || readFilesystemIdentifierWord(value) === value,
+  )
+}
+
+export function filesystemPathWordsValid(
+  paths: readonly (string | undefined)[],
+): boolean {
+  return paths.every(
+    (value) => value === undefined || readFilesystemPathWord(value) === value,
+  )
+}
+
+export function filesystemRequestWordsRead(request: {
+  readonly rootPath: string
+  readonly volume?: string
+}): boolean {
+  return readFilesystemPathWord(request.rootPath) === request.rootPath
+    && filesystemIdentifierWordsValid([request.volume])
+}

@@ -1,0 +1,156 @@
+// spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted"; spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant"
+import { assert, it } from "@effect/vitest"
+import {
+  deleteDeviceFiles,
+  filesClient,
+  filesystemIdentifierWordsValid,
+  filesystemPathWordsValid,
+  filesystemRequestWordsRead,
+  listDeviceFiles,
+  makeDeviceDirectory,
+  moveDeviceFiles,
+  readDeviceFile,
+  readFilesystemIdentifierWord,
+  readFilesystemPathWord,
+  type ElizaFilesPlugin,
+  type StorageEntry,
+} from "../src/index.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+function createFakeFilesBridge() {
+  const entries: readonly StorageEntry[] = [
+    { path: "/Documents/notes.txt", name: "notes.txt", directory: false, mimeType: "text/plain", size: 42, modified: 1700000000000 },
+  ]
+  const calls = { list: 0, select: 0, createFolder: 0, transfer: 0, trash: 0 }
+
+  const plugin: ElizaFilesPlugin = {
+    storageState: async () => ({
+      status: "ready",
+      access: "granted",
+      volumes: [{ id: "primary", name: "Internal", primary: true, free: 1000, total: 2000 }],
+    }),
+    storageRequestAccess: async () => ({ status: "ready", access: "granted" }),
+    storageList: async () => {
+      calls.list += 1
+      return { status: "ready", entries, truncated: false }
+    },
+    storageCategory: async () => ({ status: "ready", entries: [], count: 0, bytes: 0, truncated: false, folders: [] }),
+    storageQuery: async () => ({ status: "ready", entries: [] }),
+    storageReviewedIdentities: async () => ({ status: "ready", reviewed: [] }),
+    storageTransfer: async (input) => {
+      calls.transfer += 1
+      return {
+        status: "ready",
+        outcomes: input.paths.map((path) => ({
+          path,
+          status: input.copy ? ("copied" as const) : ("moved" as const),
+          to: `${input.dest}/moved.txt`,
+        })),
+      }
+    },
+    storageRename: async (input) => ({ status: "ready", path: input.path }),
+    storageCreateFolder: async (input) => {
+      calls.createFolder += 1
+      return { status: "ready", path: `${input.parent}/${input.name}` }
+    },
+    storageTrash: async (input) => {
+      calls.trash += 1
+      return { status: "ready", outcomes: input.paths.map((path) => ({ path, status: "trashed" as const, to: "trash:1" })) }
+    },
+    storageTrashList: async () => ({ status: "ready", items: [] }),
+    storageRestore: async () => ({ status: "ready", outcomes: [] }),
+    storageEmptyTrash: async () => ({ status: "ready", count: 0 }),
+    storageShare: async () => ({ status: "opened", count: 1 }),
+    storageOpen: async () => ({ status: "opened", count: 1 }),
+    storageSelect: async () => {
+      calls.select += 1
+      return { status: "selected", action: "files", selectionId: "sel-1", name: "notes.txt", mimeType: "text/plain", canRename: true }
+    },
+    storageWatch: async () => ({ status: "ready" }),
+    storageUnwatch: async () => ({ status: "ready" }),
+    addListener: async () => ({ remove: async () => undefined }),
+  }
+
+  return { client: filesClient(plugin), calls }
+}
+
+it.effect('Filesystem identifier words read exact-literal only (spec/nativeFilesystem/index.md, "Story: Work with device files inside the directory I granted")', effect () => {
+  // Shipped spellings read exactly, case and interior spelling preserved.
+  try equal(readFilesystemPathWord("/Documents"), "/Documents")
+  try equal(readFilesystemPathWord("/Documents/notes.txt"), "/Documents/notes.txt")
+  try equal(readFilesystemPathWord("/Documents/reports"), "/Documents/reports")
+  try equal(readFilesystemPathWord("/My Documents/report final.txt"), "/My Documents/report final.txt")
+  try equal(readFilesystemIdentifierWord("primary"), "primary")
+  try equal(readFilesystemIdentifierWord("reports"), "reports")
+  try equal(readFilesystemIdentifierWord("My Reports"), "My Reports")
+  try equal(filesystemPathWordsValid(["/Documents", "/Documents/notes.txt", undefined]), true)
+  try equal(filesystemIdentifierWordsValid(["primary", "reports", undefined]), true)
+  try equal(filesystemRequestWordsRead({ rootPath: "/Documents", volume: "primary" }), true)
+  try equal(filesystemRequestWordsRead({ rootPath: "/Documents", volume: " primary" }), false)
+  try equal(filesystemRequestWordsRead({ rootPath: "/Docu\u200bments" }), false)
+
+  // Padded, blank, alias and respelled words are refused, never cleaned.
+  for (const word of [" primary", "primary ", "\tprimary", "", " ", "primary\u200b", "\u00a0primary", "pri\u00a0mary", "primary\u202e", "primary\u0085", "\ufeffprimary", "reports/name"]) {
+    try equal(readFilesystemIdentifierWord(word), undefined)
+  }
+  for (const path of ["/Docu\u200bments", "/\u00a0Documents", "/Documents//notes.txt", "/Documents/./notes.txt", "/Documents/notes.txt/", "/Documents/../Secrets", "/Documents/ notes.txt", "/Documents/notes.txt ", "", "/", "/Documents\\notes.txt", "/Documents/notes\u202e.txt"]) {
+    try equal(readFilesystemPathWord(path), undefined)
+  }
+  try equal(readFilesystemIdentifierWord("x".repeat(257)), undefined)
+  try equal(readFilesystemPathWord(`/${"x".repeat(1024)}`), undefined)
+  try equal(readFilesystemIdentifierWord(42), undefined)
+  try equal(readFilesystemPathWord(42), undefined)
+})
+
+it.effect('Clean root, volume, path, name, batch and reviewed words list, read, create, move and delete; respelled words refuse before the operation reaches the bridge (spec/nativeFilesystem/index.md, "A native request stays within the selected root and its operation grant")', effect () => {
+  const clean = createFakeFilesBridge()
+  const listed = try listDeviceFiles({ rootPath: "/Documents", path: "/Documents", volume: "primary" }, clean.client)
+  const read = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt", volume: "primary" }, clean.client)
+  const created = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "reports", volume: "primary" }, clean.client)
+  const moved = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents/reports", reviewed: ["/Documents/notes.txt"], volume: "primary" }, clean.client)
+  const deleted = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/reports/moved.txt"], reviewed: ["/Documents/reports/moved.txt"], volume: "primary" }, clean.client)
+  try equal({
+    listedOutcome: listed.outcome,
+    readOutcome: read.outcome,
+    createdOutcome: created.outcome,
+    createdPath: created.path,
+    movedOutcome: moved.outcome,
+    deletedOutcome: deleted.outcome,
+    calls: clean.calls,
+  }, {
+    listedOutcome: "FileApplied",
+    readOutcome: "FileApplied",
+    createdOutcome: "FileApplied",
+    createdPath: "/Documents/reports",
+    movedOutcome: "FileApplied",
+    deletedOutcome: "FileApplied",
+    calls: { list: 1, select: 1, createFolder: 1, transfer: 1, trash: 1 },
+  })
+
+  // Words respelled the same way on both sides of the segment
+  // comparison name no root, volume, path, child or reviewed file
+  // this package granted, however equal the two sides are.
+  const bad = createFakeFilesBridge()
+  const respelledList = try listDeviceFiles({ rootPath: "/Docu\u200bments", path: "/Docu\u200bments" }, bad.client)
+  const paddedVolumeRead = try readDeviceFile({ rootPath: "/Documents", path: "/Documents/notes.txt", volume: " primary" }, bad.client)
+  const respelledName = try makeDeviceDirectory({ rootPath: "/Documents", parent: "/Documents", name: "reports\u200b" }, bad.client)
+  const aliasDestMove = try moveDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], dest: "/Documents//reports" }, bad.client)
+  const respelledReviewedDelete = try deleteDeviceFiles({ rootPath: "/Documents", paths: ["/Documents/notes.txt"], reviewed: ["/Documents/notes\u200b.txt"] }, bad.client)
+
+  try equal({
+    respelledList: respelledList.outcome,
+    paddedVolumeRead: paddedVolumeRead.outcome,
+    respelledName: respelledName.outcome,
+    aliasDestMove: aliasDestMove.outcome,
+    respelledReviewedDelete: respelledReviewedDelete.outcome,
+    calls: bad.calls,
+  }, {
+    respelledList: "FileDenied",
+    paddedVolumeRead: "FileDenied",
+    respelledName: "FileDenied",
+    aliasDestMove: "FileDenied",
+    respelledReviewedDelete: "FileDenied",
+    calls: { list: 0, select: 0, createFolder: 0, transfer: 0, trash: 0 },
+  })
+})

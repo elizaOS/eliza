@@ -6,6 +6,8 @@ export type { DeviceRootFence, FileEffect, FilesystemOperation } from "../gen/na
 import { filesClient } from "@elizaos/os-bridges"
 import type { ElizaFilesPlugin, FileOutcomeRow, FilesSelection, FilesStatus, StorageEntry } from "@elizaos/os-bridges"
 import { deviceFileOutcome, mayUseDeviceFilesystem, type DeviceRootFence, type FileEffect, type FilesystemOperation } from "../gen/nativeFilesystem.effect.vibe"
+import { filesystemIdentifierWordsValid, filesystemPathWordsValid, filesystemRequestWordsRead, readFilesystemIdentifierWord, readFilesystemPathWord } from "./identifier-words.vibe"
+export { filesystemIdentifierWordsValid, filesystemPathWordsValid, filesystemRequestWordsRead, readFilesystemIdentifierWord, readFilesystemPathWord }
 
 export interface DeviceRootRequest {
   readonly rootPath: string
@@ -90,7 +92,7 @@ effect function checkDeviceFence(
   op: FilesystemOperation,
 ): { readonly fence: DeviceRootFence; readonly allowed: boolean }!! {
   const fence = try resolveDeviceFence(device, withinRoot, input.noFollowTraversal ?? true, input.writable ?? true)
-  return { fence, allowed: mayUseDeviceFilesystem(fence, op) }
+  return { fence, allowed: filesystemRequestWordsRead(input) && mayUseDeviceFilesystem(fence, op) }
 }
 
 effect function runDeviceRowOperation(
@@ -116,7 +118,7 @@ export effect function listDeviceFiles(
   input: DeviceRootRequest & { readonly path: string },
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly entries: readonly StorageEntry[]; readonly truncated: boolean }!! {
-  const { fence, allowed } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path), "DeviceList")
+  const { fence, allowed } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path) && filesystemPathWordsValid([input.path]), "DeviceList")
   if (!allowed) {
     return { outcome: deviceFileOutcome(fence, "DeviceList", "FileDenied"), entries: emptyEntries, truncated: false }
   }
@@ -134,7 +136,7 @@ export effect function readDeviceFile(
   input: DeviceRootRequest & { readonly path: string },
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly selection: FilesSelection | undefined }!! {
-  const { fence, allowed } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path), "DeviceRead")
+  const { fence, allowed } = try checkDeviceFence(device, input, isPathWithinRoot(input.rootPath, input.path) && filesystemPathWordsValid([input.path]), "DeviceRead")
   if (!allowed) {
     return { outcome: deviceFileOutcome(fence, "DeviceRead", "FileDenied"), selection: undefined }
   }
@@ -151,7 +153,7 @@ export effect function makeDeviceDirectory(
   input: DeviceRootRequest & { readonly parent: string; readonly name: string },
   device: ElizaFilesPlugin = filesClient(),
 ): { readonly outcome: FileEffect; readonly path: string | undefined }!! {
-  const withinRoot = isPathWithinRoot(input.rootPath, input.parent) && isSafeChildName(input.name)
+  const withinRoot = isPathWithinRoot(input.rootPath, input.parent) && filesystemPathWordsValid([input.parent]) && isSafeChildName(input.name) && filesystemIdentifierWordsValid([input.name])
   const { fence, allowed } = try checkDeviceFence(device, input, withinRoot, "DeviceMakeDirectory")
   if (!allowed) {
     return { outcome: deviceFileOutcome(fence, "DeviceMakeDirectory", "FileDenied"), path: undefined }
@@ -178,7 +180,7 @@ export effect function moveDeviceFiles(
   device: ElizaFilesPlugin = filesClient(),
 ) {
   const op: FilesystemOperation = input.copy === true ? "DeviceWrite" : "DeviceMove"
-  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path)) && isPathWithinRoot(input.rootPath, input.dest)
+  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path)) && filesystemPathWordsValid([...input.paths, input.dest, ...(input.reviewed ?? [])]) && isPathWithinRoot(input.rootPath, input.dest)
   return try runDeviceRowOperation(op, input, withinRoot, device, () =>
     device.storageTransfer({ ...batchRequest(input), dest: input.dest, copy: input.copy === true }),
   )
@@ -188,7 +190,7 @@ export effect function deleteDeviceFiles(
   input: DeviceRootRequest & { readonly paths: readonly string[]; readonly reviewed?: readonly string[] },
   device: ElizaFilesPlugin = filesClient(),
 ) {
-  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path))
+  const withinRoot = input.paths.length > 0 && input.paths.every((path) => isPathStrictlyWithinRoot(input.rootPath, path)) && filesystemPathWordsValid([...input.paths, ...(input.reviewed ?? [])])
   return try runDeviceRowOperation("DeviceDelete", input, withinRoot, device, () =>
     device.storageTrash(batchRequest(input)),
   )
