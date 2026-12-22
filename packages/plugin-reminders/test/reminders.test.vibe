@@ -777,3 +777,24 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
   ))
 })
+
+it.effect("A reminder rebuilt from its scheduled task keeps the list the task names (spec/reminders/lists.md, \"Story: Keep my reminder lists on the agent\")", () => effect {
+  const { scheduled, phone } = setupActionPhone()
+  const said = try tryPromise(async () => {
+    const list = await phone.call("POST", "/api/reminders/lists", { name: "Errands" })
+    const listId = (list.body.list as { readonly id: string }).id
+    const row = (taskId: string, metadata: Record<string, unknown>): Row => ({
+      taskId, kind: "personal-assistant.reminder", ownerVisible: true, promptInstructions: String(metadata.title),
+      trigger: { kind: "once", atIso: "2026-12-03T14:00:00.000Z" }, metadata,
+      status: "Scheduled", firedAt: undefined, lastDecisionLog: undefined, revision: 1,
+    })
+    scheduled.tasks.set("orphan-1", row("orphan-1", { title: "Buy milk", notes: "oat", listId, priority: "high" }))
+    scheduled.tasks.set("orphan-2", row("orphan-2", { title: "Call mom", listId: "no-such-list" }))
+    const items = bodySnapshot(await phone.call("GET", "/api/reminders")).items
+    return items.map((item) => ({ title: item.title, list: item.listId === listId ? "errands" : item.listId, priority: item.priority }))
+  })
+  try Effect.try(() => assert.deepStrictEqual(said, [
+    { title: "Buy milk", list: "errands", priority: "high" },
+    { title: "Call mom", list: "default", priority: "none" },
+  ]))
+})
