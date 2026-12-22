@@ -36,9 +36,13 @@ interface RawEntry {
 }
 
 function validated({ file, data }: RawEntry): RegistryEntry | RegistryValidationError {
-  const parsed = registryEntrySchema.safeParse(data)
-  if (!parsed.success) return new RegistryValidationError(file, parsed.error)
-  return parsed.data.kind === "connector" ? normalizeConnectorAuth(parsed.data) : parsed.data
+  try {
+    const parsed = registryEntrySchema.safeParse(data)
+    if (!parsed.success) return new RegistryValidationError(file, parsed.error)
+    return parsed.data.kind === "connector" ? normalizeConnectorAuth(parsed.data) : parsed.data
+  } catch (cause) {
+    return new RegistryValidationError(file, cause)
+  }
 }
 
 export effect function loadRegistryFromRawEntries(raws: RawEntry[]) {
@@ -121,7 +125,7 @@ export function indexEntries(entries: RegistryEntry[]): LoadedRegistry {
     bucket.sort(compareEntriesForDisplay)
   }
 
-  return { byId, byKind, byGroup, byNpmName, all: entries }
+  return { byId, byKind, byGroup, byNpmName, all: [...entries] }
 }
 
 function compareEntriesForDisplay(a: RegistryEntry, b: RegistryEntry): number {
@@ -153,14 +157,31 @@ export function getEntryByNpmName(
   return registry.byNpmName.get(npmName)
 }
 
+function pickRuntimeOverlay(overlay: RegistryRuntimeOverlay): RegistryRuntimeOverlay {
+  return {
+    id: overlay.id,
+    enabled: overlay.enabled,
+    configured: overlay.configured,
+    isActive: overlay.isActive,
+    ...(overlay.loadError !== undefined ? { loadError: overlay.loadError } : {}),
+    validationErrors: overlay.validationErrors,
+    validationWarnings: overlay.validationWarnings,
+    ...(overlay.installedVersion !== undefined ? { installedVersion: overlay.installedVersion } : {}),
+    ...(overlay.latestVersion !== undefined ? { latestVersion: overlay.latestVersion } : {}),
+  }
+}
+
 export function mergeWithRuntime(
   entries: RegistryEntry[],
   overlays: RegistryRuntimeOverlay[],
 ): RegistryView[] {
   const overlayById = new Map(overlays.map((o) => [o.id, o]))
   return entries.map((entry) => {
-    const overlay = overlayById.get(entry.id) ?? defaultOverlay(entry.id)
-    return { ...entry, ...overlay }
+    const overlay = overlayById.get(entry.id)
+    return {
+      ...entry,
+      ...(overlay ? pickRuntimeOverlay(overlay) : defaultOverlay(entry.id)),
+    }
   })
 }
 
