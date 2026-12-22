@@ -194,6 +194,12 @@ public final class KnownSecretRedactorTest {
         "my password is lost so please call the front desk at the new sunshine pharmacy",
         "spinning in the sunshine")) assertEquals(unchanged, own(redactor, unchanged));
 
+    KnownSecretRedactor underscored = KnownSecretRedactor.compile(List.of("_hunter2_", "secret1_", "_pass123"));
+    assertEquals("my password is _" + mark + "_", own(underscored, "my password is _HUNTER2_"));
+    assertEquals("my password is " + mark + "_", own(underscored, "my password is SECRET 1_"));
+    assertEquals("my password is _" + mark, own(underscored, "my password is _PASS 123"));
+    assertEquals("my password is HUNTER22", own(underscored, "my password is HUNTER22"));
+
     String page = "Forgot your password? Visit SUNSHINE Pharmacy, 482 913 Main Street, to sign in.";
     assertEquals(page, redactor.redactPassage(new KnownSecretRedactor.Passage(page, false)).redacted());
     assertEquals(page, redactor.redact(page).redacted());

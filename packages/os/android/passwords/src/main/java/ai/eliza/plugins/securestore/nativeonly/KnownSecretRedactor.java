@@ -421,7 +421,7 @@ public final class KnownSecretRedactor {
     Folded said = Folded.of(text);
     scan(spokenNodes, said.text, (from, to) -> {
       int start = said.positions[from], end = said.positions[to - 1] + 1;
-      return hasWordBoundaries(text, start, end) && nearCue(text, start, end, cues) && claim(start, end, blocked, spans);
+      return standsAlone(text, start, end) && nearCue(text, start, end, cues) && claim(start, end, blocked, spans);
     });
   }
 
@@ -492,6 +492,11 @@ public final class KnownSecretRedactor {
     if (start > 0 && isWordChar(text.charAt(start - 1))) return false;
     if (end < text.length() && isWordChar(text.charAt(end))) return false;
     return true;
+  }
+
+  private static boolean standsAlone(String text, int start, int end) {
+    return (start == 0 || !Character.isLetterOrDigit(text.charAt(start - 1)))
+        && (end == text.length() || !Character.isLetterOrDigit(text.charAt(end)));
   }
 
   private static boolean isWordChar(char c) {
