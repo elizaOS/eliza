@@ -1,0 +1,35 @@
+// spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording"; spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation"
+//
+// One shared reader for the talk identifier words every native-talkmode
+// site binds: the conversation word a session carries, the conversation
+// word a listener, browser-speech forwarder or observer was registered
+// under, and the session key a start hands the native side. The words
+// are matched exactly wherever they are compared (session conversation
+// against the word a callback was registered under) and issued clean by
+// their producers (shipped spellings: "talk-1", "talk-2"), while each
+// site only asked the publish predicate for plain equality, so a padded,
+// blank or respelled word (zero-width, NBSP, bidi or control characters)
+// respelled the same way on both sides of a comparison started, spoke,
+// captured and published under an identity that names a different
+// conversation — or none — and another layer might strip it into the
+// clean word. Case and interior spelling are preserved and nothing folds
+// or trims these words: naming the conversation a start, speak, capture
+// or publication acts on is granting, so its word reads exact-literal
+// only, and a refused word is refused rather than cleaned into the clean
+// word. Provider and mode words keep their own handling.
+// eslint-disable-next-line no-control-regex -- Talk identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readTalkIdentifierWord(value: unknown, limit: number): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || value.length > limit || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function talkIdentifierWordsValid(
+  identifiers: readonly (readonly [string | undefined, number])[],
+): boolean {
+  return identifiers.every(
+    ([value, limit]) => value === undefined || readTalkIdentifierWord(value, limit) === value,
+  )
+}

@@ -18,7 +18,9 @@ import type {
   TalkModePlugin,
   TalkModeTranscriptEvent,
 } from "./native-contract.vibe"
+import { talkIdentifierWordsValid } from "./identifier-words.vibe"
 
+export { readTalkIdentifierWord, talkIdentifierWordsValid } from "./identifier-words.vibe"
 export type * from "./native-contract.vibe"
 export { mayPublishTalkEvent, type TalkEvent, type TalkSession } from "../gen/nativeTalkmode.effect.vibe"
 
@@ -31,6 +33,17 @@ module capacitor {
 import { native } from capacitor
 
 export const TalkMode = native
+
+const TALK_WORD_LIMIT = 256
+
+function talkWordsValid(...words: readonly (string | undefined)[]): boolean {
+  return talkIdentifierWordsValid(words.map((word) => [word, TALK_WORD_LIMIT] as const))
+}
+
+function mayPublishTalk(session: TalkSession, conversationId: string, eventKind: TalkEvent): boolean {
+  return talkWordsValid(session.conversationId, conversationId) &&
+    mayPublishTalkEvent(session, conversationId, eventKind)
+}
 
 schema AudioFrame {
   readonly pcm16: string
@@ -98,7 +111,7 @@ effect function callTalkMode<A>(method: string, shape: Schema.ConstraintDecoder<
 
 export function currentTalkListener<T>(session: () => TalkSession, conversationId: string, eventKind: TalkEvent, forward: EventCallback<T>): EventCallback<T> {
   return (value) => {
-    if (mayPublishTalkEvent(session(), conversationId, eventKind)) forward(value)
+    if (mayPublishTalk(session(), conversationId, eventKind)) forward(value)
   }
 }
 
@@ -128,7 +141,7 @@ export function forwardBrowserTalkSpeech(
   const segments = changedSpeechResults(event)
   let delivered = 0
   for (const segment of segments) {
-    if (!mayPublishTalkEvent(session(), conversationId, "TalkTranscript")) continue
+    if (!mayPublishTalk(session(), conversationId, "TalkTranscript")) continue
     forward({
       transcript: segment.transcript,
       isFinal: segment.stability === "FinalSpeech",
@@ -140,7 +153,7 @@ export function forwardBrowserTalkSpeech(
 }
 
 export effect function startTalkMode(session: TalkSession, options?: { config?: TalkModeConfig }, port: TalkModePlugin = TalkMode) {
-  if (!mayPublishTalkEvent(session, session.conversationId, "TalkStateChange")) {
+  if (!talkWordsValid(options?.config?.sessionKey) || !mayPublishTalk(session, session.conversationId, "TalkStateChange")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkStateChange" })
   }
   return try callTalkMode("start", TalkStartReply, () => port.start(options))
@@ -155,14 +168,14 @@ export effect function stopTalkMode(session: TalkSession, port: TalkModePlugin =
 }
 
 export effect function speakTalkMode(session: TalkSession, options: SpeakOptions, port: TalkModePlugin = TalkMode) {
-  if (options.text.trim() === "" || !mayPublishTalkEvent(session, session.conversationId, "TalkPlaybackFrame")) {
+  if (options.text.trim() === "" || !mayPublishTalk(session, session.conversationId, "TalkPlaybackFrame")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkPlaybackFrame" })
   }
   return try callTalkMode("speak", SpeakReply, () => port.speak(options))
 }
 
 export effect function startTalkAudioFrames(session: TalkSession, options?: AudioFrameOptions, port: TalkModePlugin = TalkMode) {
-  if (!mayPublishTalkEvent(session, session.conversationId, "TalkAudioFrame")) {
+  if (!mayPublishTalk(session, session.conversationId, "TalkAudioFrame")) {
     throw new TalkSessionRefused({ conversationId: session.conversationId, eventKind: "TalkAudioFrame" })
   }
   if (options?.sampleRate !== undefined && (!Number.isSafeInteger(options.sampleRate) || options.sampleRate < 8000 || options.sampleRate > 48000)) {
@@ -187,13 +200,13 @@ export effect function isCapturingTalkAudioFrames(port: TalkModePlugin = TalkMod
 
 export effect function observeTalkTranscript(session: () => TalkSession, forward: EventCallback<TalkModeTranscriptEvent>, port: TalkModePlugin = TalkMode) {
   const id = session().conversationId
-  if (!mayPublishTalkEvent(session(), id, "TalkTranscript")) {
+  if (!mayPublishTalk(session(), id, "TalkTranscript")) {
     throw new TalkSessionRefused({ conversationId: id, eventKind: "TalkTranscript" })
   }
   let retired = false
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("transcript", (raw) => {
-      if (retired || !mayPublishTalkEvent(session(), id, "TalkTranscript")) return
+      if (retired || !mayPublishTalk(session(), id, "TalkTranscript")) return
       const parsed = Schema.decodeUnknownOption(TalkTranscriptPayload)(raw)
       if (Option.isNone(parsed)) return
       const report = parsed.value
@@ -211,7 +224,7 @@ export effect function observeTalkAudio(session: () => TalkSession, forward: Eve
   let retired = false
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("audioFrame", (raw) => {
-      if (retired || !mayPublishTalkEvent(session(), id, "TalkAudioFrame")) return
+      if (retired || !mayPublishTalk(session(), id, "TalkAudioFrame")) return
       const parsed = Schema.decodeUnknownOption(AudioFrame)(raw)
       if (Option.isNone(parsed)) return
       const frame = parsed.value
@@ -228,13 +241,13 @@ export effect function observeTalkAudio(session: () => TalkSession, forward: Eve
 
 export effect function observeTalkPlaybackFrames(session: () => TalkSession, forward: EventCallback<TalkModePlaybackFrameEvent>, port: TalkModePlugin = TalkMode) {
   const id = session().conversationId
-  if (!mayPublishTalkEvent(session(), id, "TalkPlaybackFrame")) {
+  if (!mayPublishTalk(session(), id, "TalkPlaybackFrame")) {
     throw new TalkSessionRefused({ conversationId: id, eventKind: "TalkPlaybackFrame" })
   }
   let retired = false
   uninterruptible {
     return try acquireRelease(tryPromise(() => port.addListener("playbackFrame", (raw) => {
-      if (retired || !mayPublishTalkEvent(session(), id, "TalkPlaybackFrame")) return
+      if (retired || !mayPublishTalk(session(), id, "TalkPlaybackFrame")) return
       const parsed = Schema.decodeUnknownOption(PlaybackFrame)(raw)
       if (Option.isNone(parsed)) return
       const frame = parsed.value

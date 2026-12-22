@@ -1,0 +1,114 @@
+// spec/nativeTalkmode/index.md, "Story: Converse by voice without audio from a retired session playing or recording"; spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation"
+import { assert, it } from "@effect/vitest"
+import type { PluginListenerHandle } from "@capacitor/core"
+import type { SpeechRecognitionResultEvent } from "@elizaos/native-plugin-shared-types"
+import {
+  TalkSessionRefused,
+  currentTalkListener,
+  forwardBrowserTalkSpeech,
+  observeTalkAudio,
+  observeTalkPlaybackFrames,
+  observeTalkTranscript,
+  speakTalkMode,
+  startTalkAudioFrames,
+  startTalkMode,
+  type TalkModePlugin,
+  type TalkModeTranscriptEvent,
+  type TalkSession,
+} from "../src/index.vibe"
+import { readTalkIdentifierWord, talkIdentifierWordsValid } from "../src/identifier-words.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const sessionFor = (conversationId: string): TalkSession => ({
+  conversationId,
+  ownerSession: true,
+  active: true,
+  captureLease: true,
+  outputFocus: true,
+  onCall: false,
+})
+
+function makeFakePort() {
+  const calls: string[] = []
+  const handlers = new Map<string, (event: never) => void>()
+  const port = {
+    start: async () => { calls.push("start"); return { started: true } },
+    speak: async () => { calls.push("speak"); return { completed: true, interrupted: false, usedSystemTts: false } },
+    startAudioFrames: async () => { calls.push("startAudioFrames"); return { started: true, sampleRate: 16000, frameSamples: 320, suspendedStt: true } },
+    addListener: async (name: string, handler: (event: never) => void): Promise<PluginListenerHandle> => {
+      handlers.set(name, handler)
+      return { remove: async () => { handlers.delete(name) } }
+    },
+  } as unknown as TalkModePlugin
+  return { port, calls, emit: (name: string, event: unknown) => handlers.get(name)?.(event as never) }
+}
+
+it.effect('Talk identifier words read exact-literal only (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  // Shipped spellings read exactly, case and interior spelling preserved.
+  try equal(readTalkIdentifierWord("talk-1", 256), "talk-1")
+  try equal(readTalkIdentifierWord("talk-2", 256), "talk-2")
+  try equal(readTalkIdentifierWord("Talk-1", 256), "Talk-1")
+  try equal(talkIdentifierWordsValid([["talk-1", 256], [undefined, 256]]), true)
+  try equal(talkIdentifierWordsValid([[" talk-1", 256]]), false)
+
+  // Padded, blank and respelled words are refused, never cleaned.
+  for (const word of [" talk-1", "talk-1 ", "\ttalk-1", "", " ", "talk-1\u200b", "\u00a0talk-1", "talk\u00a01", "talk-1\u202e", "talk-1\u0085", "\ufefftalk-1", "talk 1"]) {
+    try equal(readTalkIdentifierWord(word, 256), undefined)
+  }
+  try equal(readTalkIdentifierWord("x".repeat(257), 256), undefined)
+  try equal(readTalkIdentifierWord(42, 256), undefined)
+})
+
+it.effect('Clean conversation words start, speak, capture and publish; respelled words refuse or drop (spec/nativeTalkmode/index.md, "Capture and playback callbacks belong to the current conversation")', effect () => {
+  const { port, calls, emit } = makeFakePort()
+  const clean = sessionFor("talk-1")
+  const respelled = sessionFor("talk-1\u200b")
+
+  // A conversation word respelled the same way on both sides of the
+  // publish predicate names no conversation this package granted.
+  const badStart = startTalkMode(respelled, undefined, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const badSessionKey = startTalkMode(clean, { config: { sessionKey: " session-1" } }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const badSpeak = speakTalkMode(respelled, { text: "Hello" }, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const badAudio = startTalkAudioFrames(respelled, undefined, port) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const badObserve = Effect.scoped(observeTalkTranscript(() => respelled, () => undefined, port)) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+  const badPlayback = Effect.scoped(observeTalkPlaybackFrames(() => respelled, () => undefined, port)) catch (error) => error instanceof TalkSessionRefused ? error.eventKind : "unexpected"
+
+  const forwarded: string[] = []
+  currentTalkListener(() => respelled, "talk-1\u200b", "TalkTranscript", (value: string) => { forwarded.push(value) })("respelled")
+  currentTalkListener(() => clean, "talk-1", "TalkTranscript", (value: string) => { forwarded.push(value) })("clean")
+
+  const speechEvent: SpeechRecognitionResultEvent = {
+    resultIndex: 0,
+    results: { length: 1, 0: { isFinal: true, 0: { transcript: "check calendar", confidence: 0.92 } } },
+  }
+  const transcripts: TalkModeTranscriptEvent[] = []
+  const deliveredRespelled = forwardBrowserTalkSpeech(() => respelled, "talk-1\u200b", speechEvent, (event) => { transcripts.push(event) })
+  const deliveredClean = forwardBrowserTalkSpeech(() => clean, "talk-1", speechEvent, (event) => { transcripts.push(event) })
+
+  const audio: unknown[] = []
+  try Effect.scoped(effect {
+    try observeTalkAudio(() => respelled, (event) => { audio.push(event) }, port)
+    emit("audioFrame", { pcm16: "AAAA", sampleRate: 16000, channels: 1, samples: 320, rms: 0.25, timestamp: 1000, frameIndex: 0 })
+  })
+
+  // Positive controls: the clean conversation still runs every site.
+  const started = try startTalkMode(clean, { config: { sessionKey: "session-1" } }, port)
+  const spoken = try speakTalkMode(clean, { text: "Hello" }, port)
+  const audioStart = try startTalkAudioFrames(clean, undefined, port)
+
+  try equal({
+    badStart, badSessionKey, badSpeak, badAudio, badObserve, badPlayback,
+    forwarded, deliveredRespelled, deliveredClean,
+    transcriptCount: transcripts.length, audioCount: audio.length,
+    started: started.started, spokenCompleted: spoken.completed, audioStarted: audioStart.started,
+    calls,
+  }, {
+    badStart: "TalkStateChange", badSessionKey: "TalkStateChange", badSpeak: "TalkPlaybackFrame",
+    badAudio: "TalkAudioFrame", badObserve: "TalkTranscript", badPlayback: "TalkPlaybackFrame",
+    forwarded: ["clean"], deliveredRespelled: 0, deliveredClean: 1,
+    transcriptCount: 1, audioCount: 0,
+    started: true, spokenCompleted: true, audioStarted: true,
+    calls: ["start", "speak", "startAudioFrames"],
+  })
+})
