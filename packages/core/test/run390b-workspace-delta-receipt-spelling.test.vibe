@@ -10,7 +10,12 @@ it("A workspace delta reads past its spelling", () => {
   assert.strictEqual(normalizeWorkspaceDeltaReceiptOrThrow(receipt).scope.rootId, before)
   assert.strictEqual(normalizeWorkspaceDeltaReceiptOrThrow({ ...receipt, beforeFingerprint: before.toUpperCase(), afterFingerprint: after.toUpperCase() }).beforeFingerprint, before)
   assert.throws(() => normalizeWorkspaceDeltaReceiptOrThrow({ ...receipt, operation: { kind: "background_shell", handle: "a\nb", status: "exited" } }))
-  assert.strictEqual(readWorkspaceDeltaReceiptOrThrow({ ["workspaceDeltaReceipt\u2069"]: receipt })?.scope.root, "/repo")
+  assert.strictEqual(readWorkspaceDeltaReceiptOrThrow({ ["workspaceDeltaReceipt\u2069"]: receipt })?.scope.root, "/repo\u2066")
+  // Free-form values stay byte-for-byte: a ZWJ path is the workspace observed.
+  assert.deepStrictEqual(
+    deltaValue({ scope: { root: "/repo/\u{1f469}\u200d\u{1f4bb}", kind: "git_worktree\ufe0f" } }),
+    { scope: { root: "/repo/\u{1f469}\u200d\u{1f4bb}", kind: "git_worktree" } },
+  )
   assert.deepStrictEqual(deltaValue({ kind: "exact", ["kind\u2069"]: "decorated" }), { kind: "exact" })
   assert.deepStrictEqual(deltaValue({ ["kind\u2069"]: "decorated", kind: "exact" }), { kind: "exact" })
 })
