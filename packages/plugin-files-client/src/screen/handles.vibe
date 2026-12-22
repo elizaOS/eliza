@@ -32,8 +32,14 @@ const keyed = (spot: FileSpot): string => JSON.stringify([spot.volume, spot.path
 
 function handleTable(spots: (FileSpot | null)[]) {
   const numbers = new Map<string, number>()
-  spots.forEach((spot, at) => { if (spot !== null) numbers.set(keyed(spot), at + 1) })
-  return { spots, numbers }
+  const kept = spots.map((spot, at) => {
+    if (spot === null) return null
+    const address = keyed(spot)
+    if (numbers.has(address)) return null
+    numbers.set(address, at + 1)
+    return spot
+  })
+  return { spots: kept, numbers }
 }
 
 export function fileHandles(key: string) {
