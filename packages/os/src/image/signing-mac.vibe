@@ -6,7 +6,7 @@ module node {
   import type { MacDirective } from "../../gen/os__image__signing.effect.vibe"
 
   export function macName(value: string): boolean {
-    return /^[A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*$/.test(value)
+    return value.split(".").every((label) => /^(?=.*[A-Za-z])[A-Za-z0-9_]+$/.test(label))
   }
 
   function invalid(): never {
@@ -50,10 +50,10 @@ module node {
         current.selectors.push(certificate(value("signature")))
       } else if (current && name === "package" && parent === "signer") {
         scope = value("name")
-        if (!macName(scope) || current.assignments.some((grant) => grant.scope === scope)) invalid()
+        if (!macName(scope) || current.assignments.some((grant) => grant.scope.toLowerCase() === scope.toLowerCase())) invalid()
       } else if (current && name === "seinfo" && (parent === "package" || parent === "signer")) {
         const seinfo = value("value")
-        if (!macName(seinfo) || current.assignments.some((grant) => grant.scope === scope)) invalid()
+        if (!macName(seinfo) || current.assignments.some((grant) => grant.scope.toLowerCase() === scope.toLowerCase())) invalid()
         current.assignments.push({ scope, seinfo })
       } else invalid()
       path.push(name)

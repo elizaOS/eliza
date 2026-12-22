@@ -6,4 +6,8 @@ it("No mac_permissions scope trusts that is only dots", () => {
   assert.isFalse(macName("com..example"))
   assert.isTrue(macName("com.example"))
   assert.throws(() => macDirectives('<policy><signer><package name="."><seinfo value="platform"/></package></signer></policy>'))
+  assert.isFalse(macName("_"))
+  assert.isFalse(macName("com._"))
+  assert.isFalse(macName("123.456"))
+  assert.throws(() => macDirectives('<policy><signer><package name="Com.Example"><seinfo value="platform"/></package><package name="com.example"><seinfo value="platform"/></package></signer></policy>'))
 })
