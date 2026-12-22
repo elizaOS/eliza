@@ -968,6 +968,42 @@ it.live('Send a token under either token program to a wallet that already holds 
   }))))
 })
 
+it.live('Quote no Solana token transfer the mint extensions would change or reject (spec/wallet/index.md, "A review binds the complete immutable wallet operation")', () => effect {
+  const chain = try solanaRunning()
+  const payer = chain.wallet(SOLANA_FUNDED)
+  const payee = chain.wallet(0n)
+  const signer = try promise(() => openSolanaSigner(solanaNetwork(chain), payer.seed))
+  const feeSchedule = { epoch: 0, maximumFee: "1000000", transferFeeBasisPoints: 100 }
+  const zeroSchedule = { epoch: 0, maximumFee: "0", transferFeeBasisPoints: 0 }
+  const cases: readonly (readonly [string, readonly object[]])[] = [
+    ["nonTransferable", [{ extension: "nonTransferable", state: {} }]],
+    ["transferFee", [{ extension: "transferFeeConfig", state: { olderTransferFee: feeSchedule, newerTransferFee: feeSchedule } }]],
+    ["transferHook", [{ extension: "transferHook", state: { authority: null, programId: payee.address } }]],
+    ["paused", [{ extension: "pausableConfig", state: { authority: null, paused: true } }]],
+  ]
+  const refused = try Effect.forEach(cases, effect ([name, extensions]) => {
+    const mint = chain.mint("token2022", 6, extensions)
+    chain.tokenAccount(payer.address, mint, 5_000_000n)
+    chain.tokenAccount(payee.address, mint, 0n)
+    const outcome = try solanaOutcome(() => signer.quote({ asset: { kind: "token", address: mint }, recipient: payee.address, atomicUnits: "1250000" }))
+    return [name, outcome]
+  })
+  const zeroFeeMint = chain.mint("token2022", 6, [{ extension: "transferFeeConfig", state: { olderTransferFee: zeroSchedule, newerTransferFee: zeroSchedule } }])
+  chain.tokenAccount(payer.address, zeroFeeMint, 5_000_000n)
+  chain.tokenAccount(payee.address, zeroFeeMint, 0n)
+  const zeroFeeQuote = try promise(() => signer.quote({ asset: { kind: "token", address: zeroFeeMint }, recipient: payee.address, atomicUnits: "1250000" }))
+  try Effect.try(() => assert.deepStrictEqual({ refused, zeroFeeQuote, sends: chain.sent.length }, {
+    refused: [
+      ["nonTransferable", "This token cannot be transferred"],
+      ["transferFee", "This token withholds a transfer fee, so the recipient would receive less than the reviewed amount"],
+      ["transferHook", "This token runs a transfer hook this wallet cannot call"],
+      ["paused", "Transfers of this token are paused"],
+    ],
+    zeroFeeQuote: { maximumFee: SOLANA_FEE },
+    sends: 0,
+  }))
+})
+
 it.live('Read a Solana account\'s balance and its tokens under both token programs from the chain it was opened on (spec/wallet/index.md, "Story: Inspect wallet holdings and venue quotes before making changes")', () => effect {
   const chain = try solanaRunning()
   const owner = chain.wallet(42_000_000n)

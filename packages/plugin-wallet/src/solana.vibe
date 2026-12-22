@@ -8,7 +8,7 @@ module node {
   import { appendTransactionMessageInstruction, createTransactionMessage, setTransactionMessageFeePayer, setTransactionMessageLifetimeUsingBlockhash, type BlockhashLifetimeConstraint } from "@solana/transaction-messages"
   import { compileTransaction, getBase64EncodedWireTransaction, getSignatureFromTransaction, signTransaction, type Transaction } from "@solana/transactions"
   import type { AssetTransfer, ChainAccount, ChainSigner, TokenFacts, WalletNetwork } from "./chain.vibe"
-  import { jsonRpc } from "./rpc.vibe"
+  import { field, jsonRpc } from "./rpc.vibe"
 
   type Blockhash = BlockhashLifetimeConstraint["blockhash"]
 
@@ -71,7 +71,31 @@ module node {
       const found = (await rpc("getAccountInfo", [mint, jsonParsed], Account)).value
       const data = Schema.decodeUnknownOption(MintData)(found?.data)
       if (found === null || Option.isNone(data) || !tokenPrograms.includes(found.owner)) throw new Error("That address is not a token mint")
-      return { program: found.owner, decimals: data.value.parsed.info.decimals }
+      const extensions = field(field(field(found.data, "parsed"), "info"), "extensions")
+      const extension = (name: string): { readonly present: boolean; readonly state: unknown } => {
+        if (!Array.isArray(extensions)) return { present: false, state: undefined }
+        const entry = extensions.find((candidate) => field(candidate, "extension") === name)
+        return entry === undefined ? { present: false, state: undefined } : { present: true, state: field(entry, "state") }
+      }
+      const fee = extension("transferFeeConfig")
+      const feeOf = (schedule: unknown): boolean => {
+        const basisPoints = field(schedule, "transferFeeBasisPoints")
+        const maximumFee = field(schedule, "maximumFee")
+        return typeof basisPoints === "number" && basisPoints > 0 && maximumFee !== 0 && maximumFee !== "0"
+      }
+      const hook = extension("transferHook")
+      const hookProgram = field(hook.state, "programId")
+      const paused = extension("pausableConfig").state ?? extension("pausable").state
+      const transferRefusal = extension("nonTransferable").present
+        ? "This token cannot be transferred"
+        : fee.present && (feeOf(field(fee.state, "olderTransferFee")) || feeOf(field(fee.state, "newerTransferFee")))
+          ? "This token withholds a transfer fee, so the recipient would receive less than the reviewed amount"
+          : hook.present && typeof hookProgram === "string" && hookProgram !== "" && hookProgram !== systemProgram
+            ? "This token runs a transfer hook this wallet cannot call"
+            : field(paused, "paused") === true
+              ? "Transfers of this token are paused"
+              : undefined
+      return { program: found.owner, decimals: data.value.parsed.info.decimals, transferRefusal }
     }
     const associatedAccount = async (holder: Address, mint: Address, program: Address) => {
       const [account] = await getProgramDerivedAddress({ programAddress: associatedTokenProgram, seeds: [holder, program, mint].map((seed) => getAddressEncoder().encode(seed)) })
@@ -90,7 +114,8 @@ module node {
         }
       }
       const mint = addressOf(transfer.asset.address)
-      const { program, decimals } = await mintOf(mint)
+      const { program, decimals, transferRefusal } = await mintOf(mint)
+      if (transferRefusal !== undefined) throw new Error(transferRefusal)
       const source = await associatedAccount(owner, mint, program)
       const destination = await associatedAccount(recipient, mint, program)
       if (source.units === undefined) throw new Error("This wallet has no account for this token")
