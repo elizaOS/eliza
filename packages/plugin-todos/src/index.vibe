@@ -57,6 +57,8 @@ export function renderTodos(todos: readonly Todo[], includeClosed: boolean): str
   return shown.length === 0 ? "" : ["# Current todos", ...shown.map((todo) => `- ${statusMarks[todo.todoStatus]} ${todo.content} (t-${todo.todoId})`)].join("\n")
 }
 
+const hasControlCharacter = (text: string) => [...text].some((character) => { const code = character.charCodeAt(0); return (code < 32 && code !== 9) || (code >= 127 && code <= 159) })
+
 const loosePunctuation = /(?<![\p{L}\p{N}])#|#(?=[\p{L}\p{N}])|(?!#)\p{P}/gu
 
 export function normalizeTodoText(text: string): string {
@@ -357,6 +359,7 @@ export const todosAction = defineAction(todoActionInstance, {
       withOwnerTodos(tools.runtime, async (service, ownerId) => {
         const content = input.content.trim()
         if (content === "") return { refused: "To-do content cannot be blank." }
+        if (hasControlCharacter(content)) return { refused: "To-do content cannot carry control characters." }
         const key = `${tools.message.id ?? "msg"}:create:${content}`
         const affirmed = isAffirmativeConfirmationReply(tools.message)
         const after = await service.create(ownerId, key, content, affirmed)
@@ -405,6 +408,7 @@ export const todosAction = defineAction(todoActionInstance, {
     Rename: (input, tools) => {
       const renamed = input.content.trim()
       if (renamed === "") return Promise.resolve({ refused: "New to-do text cannot be blank." })
+      if (hasControlCharacter(renamed)) return Promise.resolve({ refused: "New to-do text cannot carry control characters." })
       return runTodoTargetMutation(
         tools.runtime,
         tools.message.id,
