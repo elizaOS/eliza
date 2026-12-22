@@ -1,0 +1,8 @@
+import { assert, it } from "@effect/vitest"
+import { boundedEarlierLimit } from "../src/device-actions/proposal/turn.vibe"
+
+it("NaN earlier limit falls back to 50", () => {
+  assert.strictEqual(boundedEarlierLimit(Number.NaN), 50)
+  assert.strictEqual(boundedEarlierLimit(Number.POSITIVE_INFINITY), 50)
+  assert.strictEqual(boundedEarlierLimit(5), 5)
+})
