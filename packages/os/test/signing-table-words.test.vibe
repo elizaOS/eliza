@@ -1,0 +1,54 @@
+// spec/os/image/signing.md, "Story: Sign a release only with keys I enrolled"; spec/os/image/signing.md, "An unmapped APK, APEX or verified-boot key refuses signing"; spec/os/image/signing.md, "Every certificate signing uses is pinned: the release and platform keys by the channel and descriptor, every other one by the enrollment"
+import { assert, describe, it } from "@effect/vitest"
+import { readSigningTableWord } from "../src/image/signing-table-words.vibe"
+
+const keyMap: Readonly<Record<string, string>> = {
+  "build/make/target/product/security/platform": "platform",
+  "build/make/target/product/security/media": "media",
+  "vendor/example/security/shared": "shared",
+}
+const apexKeys: Readonly<Record<string, { readonly container: string; readonly payload: string }>> = {
+  "com.android.apex.cts.shim.apex": { container: "cts", payload: "cts_payload" },
+  "com.example.module.apex": { container: "module", payload: "module_payload" },
+}
+const pins: Readonly<Record<string, string>> = {
+  "build/make/target/product/security/platform": "a".repeat(64),
+  "vendor/example/security/shared": "b".repeat(64),
+}
+const inherited = ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__"]
+const tables: readonly Readonly<Record<string, unknown>>[] = [keyMap, apexKeys, pins]
+
+describe("signing table words", () => {
+  it("reads every word its table names, exactly as enrolled", () => {
+    assert.strictEqual(readSigningTableWord(keyMap, "build/make/target/product/security/platform"), "platform")
+    assert.strictEqual(readSigningTableWord(keyMap, "build/make/target/product/security/media"), "media")
+    assert.strictEqual(readSigningTableWord(keyMap, "vendor/example/security/shared"), "shared")
+    assert.deepStrictEqual(readSigningTableWord(apexKeys, "com.android.apex.cts.shim.apex"), { container: "cts", payload: "cts_payload" })
+    assert.strictEqual(readSigningTableWord(apexKeys, "com.example.module.apex")?.payload, "module_payload")
+    assert.strictEqual(readSigningTableWord(pins, "build/make/target/product/security/platform"), "a".repeat(64))
+    assert.strictEqual(readSigningTableWord(pins, "vendor/example/security/shared"), "b".repeat(64))
+  })
+
+  it("reads an inherited Object member name as the unmapped word it is, in every table", () => {
+    for (const table of tables) {
+      for (const word of inherited) {
+        assert.strictEqual(readSigningTableWord(table, word), undefined, word)
+      }
+    }
+  })
+
+  it("keeps the callers' unmapped and unpinned fallbacks reachable for inherited and unlisted words alike", () => {
+    for (const word of [...inherited, "unknown", ""]) {
+      assert.strictEqual(readSigningTableWord(keyMap, word) ?? "", "", word)
+      assert.strictEqual(readSigningTableWord(apexKeys, word), undefined, word)
+      assert.strictEqual(readSigningTableWord(apexKeys, word)?.container, undefined, word)
+      assert.strictEqual(readSigningTableWord(pins, word), undefined, word)
+    }
+  })
+
+  it("never trims, case-folds or cleans a word into the one it resembles", () => {
+    for (const word of [" build/make/target/product/security/platform", "build/make/target/product/security/platform ", "BUILD/MAKE/TARGET/PRODUCT/SECURITY/PLATFORM", "Platform", "com.android.apex.cts.shim.APEX", " com.example.module.apex", "\u00a0vendor/example/security/shared", "vendor/example/security/shared\ufeff"]) {
+      for (const table of tables) assert.strictEqual(readSigningTableWord(table, word), undefined, JSON.stringify(word))
+    }
+  })
+})
