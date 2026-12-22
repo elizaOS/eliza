@@ -84,7 +84,7 @@ interface PythonTestSpan {
   inactive?: boolean;
 }
 
-const inactiveMark = /(?:^|,|\[)\s*(?:pytest\.)?mark\.(?:skip\b|xfail\b(?!\(\s*(?:condition\s*=\s*)?False\s*[,)])|skipif\(\s*(?:condition\s*=\s*)?True\s*[,)])/;
+const inactiveMark = /(?:^|,|\[|\()\s*(?:pytest\.)?mark\.(?:skip\b|xfail\b(?!\(\s*(?:condition\s*=\s*)?False\s*[,)])|skipif\(\s*(?:condition\s*=\s*)?True\s*[,)])/;
 const unittestSkip = /^(?:unittest\.)?skip(?:\b|If\(\s*True\s*[,)]|Unless\(\s*False\s*[,)])/;
 const skipsTest = /(?:^|;)\s*(?:(?:pytest\.(?:skip|xfail)|self\.skipTest)\s*\(|raise\s+unittest\.SkipTest\b)/;
 const indentation = (text: string) => text.length - text.trimStart().length;
