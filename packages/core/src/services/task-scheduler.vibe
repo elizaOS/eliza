@@ -6,6 +6,13 @@ import type { IDatabaseAdapter } from "../types/database.vibe"
 import type { UUID } from "../types/primitives.vibe"
 import type { IAgentRuntime } from "../types/runtime.vibe"
 import type { Task } from "../types/task.vibe"
+import {
+  readProcessTaskRegistration,
+  readReturnedTasks,
+  readTaskSchedulerAdapter,
+  readTaskSchedulerRuntime,
+  readTaskSchedulerToken,
+} from "./task-scheduler-words.vibe"
 
 interface TaskServiceLike {
   runTick(tasks: Task[]): Promise<void>
@@ -58,16 +65,23 @@ effect function registerScheduledProcessTask(
   name: string,
   run: (signal: AbortSignal) => Promise<void>,
 ) {
-  if (processTasks.has(name)) {
-    throw new ElizaError("Scheduled process task is already registered", {
-      code: "TASK_SCHEDULER_DUPLICATE_PROCESS_TASK",
-      context: { name },
+  const words = readProcessTaskRegistration(name, run)
+  if (!words) {
+    throw new ElizaError("Scheduled process task words are unreadable", {
+      code: "TASK_SCHEDULER_INVALID_PROCESS_TASK",
+      context: { name: typeof name === "string" ? name : null },
     })
   }
-  const task: ProcessTask = { controller: new AbortController(), run }
-  processTasks.set(name, task)
+  if (processTasks.has(words.name)) {
+    throw new ElizaError("Scheduled process task is already registered", {
+      code: "TASK_SCHEDULER_DUPLICATE_PROCESS_TASK",
+      context: { name: words.name },
+    })
+  }
+  const task: ProcessTask = { controller: new AbortController(), run: words.run }
+  processTasks.set(words.name, task)
   ensureTimer()
-  return (): Promise<void> => runDetached(disposeProcessTask(name, task))
+  return (): Promise<void> => runDetached(disposeProcessTask(words.name, task))
 }
 
 export const registerScheduledProcessTaskOrThrow = thrown(registerScheduledProcessTask)
@@ -192,15 +206,25 @@ effect function tick(generation: number) {
   )
   if (generation !== schedulerGeneration) throw staleGenerationError(generation)
 
+  const returnedTasks = readReturnedTasks(allTasks)
+  if (!returnedTasks) {
+    throw queryFailure(
+      generation,
+      registrations,
+      agentIds,
+      new Error("Task scheduler adapter returned a non-array task list"),
+    )
+  }
+
   const byAgent = new Map<string, { registrationId: number; tasks: Task[] }>()
   const staleRegistrations = new Set<string>()
-  for (const task of allTasks) {
-    const aid = task.agentId ?? ""
-    const registrationId = aid ? registrations.get(aid) : undefined
+  for (const words of returnedTasks) {
+    const aid = words.agentId ?? ""
+    const registrationId = words.readable && aid ? registrations.get(aid) : undefined
     if (!aid || registrationId === undefined) {
       const error = new ElizaError("Task scheduler adapter returned an out-of-scope task", {
         code: "TASK_SCHEDULER_SCOPE_VIOLATION",
-        context: { taskId: task.id, returnedAgentId: aid || null, queriedAgentIds: agentIds },
+        context: { taskId: words.reportedTaskId ?? null, returnedAgentId: words.reportedAgentId, queriedAgentIds: agentIds },
         severity: "fatal",
       })
       for (const [queriedAgentId, queriedRegistrationId] of registrations) {
@@ -220,8 +244,8 @@ effect function tick(generation: number) {
       continue
     }
     const group = byAgent.get(aid)
-    if (group) group.tasks.push(task)
-    else byAgent.set(aid, { registrationId, tasks: [task] })
+    if (group) group.tasks.push(words.task as Task)
+    else byAgent.set(aid, { registrationId, tasks: [words.task as Task] })
   }
 
   for (const [agentIdKey, { registrationId, tasks }] of byAgent) {
@@ -243,6 +267,13 @@ effect function tick(generation: number) {
 }
 
 export function startTaskScheduler(adapterInstance: IDatabaseAdapter): void {
+  if (!readTaskSchedulerAdapter(adapterInstance)) {
+    logger.warn(
+      { src: "service:task_scheduler" },
+      "Task scheduler adapter words unreadable, keeping the current adapter",
+    )
+    return
+  }
   if (timer && adapter === adapterInstance) return
 
   schedulerGeneration += 1
@@ -290,6 +321,13 @@ export function handoffTaskSchedulerAdapter(
   replacementAdapter: IDatabaseAdapter,
 ): Promise<void> {
   if (retiringAdapter === replacementAdapter) return Promise.resolve()
+  if (!readTaskSchedulerAdapter(replacementAdapter)) {
+    logger.warn(
+      { src: "service:task_scheduler" },
+      "Task scheduler replacement adapter words unreadable, keeping the current adapter",
+    )
+    return Promise.resolve()
+  }
   for (const ownership of pendingQueries.values()) {
     if (ownership.adapters.has(retiringAdapter)) {
       ownership.adapters.add(replacementAdapter)
@@ -313,7 +351,15 @@ export function registerTaskSchedulerRuntime(
   runtime: IAgentRuntime,
   taskService: TaskServiceLike,
 ): void {
-  const agentIdKey = runtime.agentId
+  const words = readTaskSchedulerRuntime(runtime, taskService)
+  if (!words) {
+    logger.warn(
+      { src: "service:task_scheduler" },
+      "Task scheduler runtime words unreadable, skipping registration",
+    )
+    return
+  }
+  const agentIdKey = words.agentId
   nextRegistrationId += 1
   registry.set(agentIdKey, {
     runtime,
@@ -327,11 +373,11 @@ export function unregisterTaskSchedulerRuntime(
   agentId: UUID,
   taskService?: TaskServiceLike,
 ): Promise<void> {
-  const agentIdKey = agentId
-  const entry = registry.get(agentIdKey)
+  const agentIdKey = readTaskSchedulerToken(agentId)
+  const entry = agentIdKey ? registry.get(agentIdKey) : undefined
   const owner = taskService ?? entry?.taskService
 
-  if (!taskService || entry?.taskService === taskService) {
+  if (agentIdKey && (!taskService || entry?.taskService === taskService)) {
     registry.delete(agentIdKey)
     dirtyAgents.delete(agentIdKey)
   }
@@ -353,7 +399,8 @@ function drainQueries(
 }
 
 export function markTaskSchedulerDirty(agentId: UUID): void {
-  dirtyAgents.add(agentId)
+  const agentIdKey = readTaskSchedulerToken(agentId)
+  if (agentIdKey) dirtyAgents.add(agentIdKey)
 }
 
 export function getTaskSchedulerAdapter(): IDatabaseAdapter | null {
