@@ -114,6 +114,7 @@ export effect function composeBrief(action: unknown, period: unknown) {
     "A section that could not be read was not checked: say so in one short clause and tell the rest. Do not mention sections that are not given.",
   ].join("\n")
   const data = { kind: kindWords[kind], period: periodWords[covers], zone }
+  if (facts.length === 0) return { success: false, text: "Every brief section is left out, so there is nothing to brief from. Ask me to include a section again.", data: { ...data, outcome: "BRIEF_ALL_SECTIONS_HIDDEN" } } satisfies ActionResult
   const written = ((try Model).complete(system, facts.join("\n\n")) catch () => "").trim()
   if (written === "") return { success: false, text: "The brief could not be written because no model answered.", data: { ...data, outcome: "BRIEF_MODEL_UNAVAILABLE" } } satisfies ActionResult
   return { success: true, text: written, userFacingText: written, verifiedUserFacing: true, data } satisfies ActionResult
