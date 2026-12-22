@@ -443,7 +443,7 @@ function buildZoomSharedMeetingArtifact(input: {
     id: `zoom-stream:${file.source.id ?? `${file.media.id}-${index}`}`,
     kind: "recording",
     mediaRefId: file.media.id,
-    label: file.source.recording_type,
+    label: nonBlank(file.source.recording_type),
   }))
   const streamByFile = new Map(input.files.map((file, index) => [file, sourceStreams[index]]))
   const transcriptSpans: MeetingArtifactTranscriptSpan[] = []
@@ -518,7 +518,7 @@ function buildZoomSharedMeetingArtifact(input: {
       id: `zoom-evidence:${file.source.id ?? `${file.media.id}-${index}`}`,
       kind: "media",
       mediaRefId: file.media.id,
-      description: file.source.recording_type ?? file.media.title,
+      description: nonBlank(file.source.recording_type) ?? file.media.title,
     })),
     provenance: {
       createdAt: new Date().toISOString(),
