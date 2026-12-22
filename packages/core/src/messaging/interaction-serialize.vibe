@@ -9,9 +9,16 @@ import type {
 import { trimEndWhitespace } from "../utils/string-boundaries.vibe"
 import { utf8ByteLength } from "../utils/unicode.vibe"
 
+const TASK_THREAD_ID_RE = /^[a-f0-9-]{8,64}$/
+
 function ownData(obj: unknown, key: string): unknown {
   if (!obj || typeof obj !== "object") return undefined
-  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  let desc: PropertyDescriptor | undefined
+  try {
+    desc = Object.getOwnPropertyDescriptor(obj, key)
+  } catch {
+    return undefined
+  }
   if (!desc || !("value" in desc)) return undefined
   return desc.value
 }
@@ -78,24 +85,53 @@ function serializeForm(block: FormInteraction): string {
 }
 
 function serializeChoice(block: ChoiceInteraction): string {
-  const lines = block.options.map((o) => `${o.value}=${o.label}`).join("\n")
-  const flags = block.allowCustom ? " allow_custom" : ""
-  return `[CHOICE:${block.scope} id=${block.id}${flags}]\n${lines}\n[/CHOICE]`
+  const scope = ownData(block, "scope")
+  const id = ownData(block, "id")
+  const rawOptions = ownData(block, "options")
+  if (typeof scope !== "string" || typeof id !== "string" || !Array.isArray(rawOptions)) {
+    return ""
+  }
+  const lines: string[] = []
+  for (let i = 0; i < rawOptions.length; i += 1) {
+    const opt = ownData(rawOptions, String(i))
+    const value = ownData(opt, "value")
+    const label = ownData(opt, "label")
+    if (typeof value === "string" && typeof label === "string") {
+      lines.push(`${value}=${label}`)
+    }
+  }
+  const flags = ownData(block, "allowCustom") === true ? " allow_custom" : ""
+  return `[CHOICE:${scope} id=${id}${flags}]\n${lines.join("\n")}\n[/CHOICE]`
 }
 
 function serializeFollowups(block: FollowupsInteraction): string {
-  const lines = block.options
-    .map(
-      (o) => `${o.kind === "reply" ? o.payload : `${o.kind}:${o.payload}`}=${o.label}`,
-    )
-    .join("\n")
-  return `[FOLLOWUPS id=${block.id}]\n${lines}\n[/FOLLOWUPS]`
+  const id = ownData(block, "id")
+  const rawOptions = ownData(block, "options")
+  if (typeof id !== "string" || !Array.isArray(rawOptions)) {
+    return ""
+  }
+  const lines: string[] = []
+  for (let i = 0; i < rawOptions.length; i += 1) {
+    const opt = ownData(rawOptions, String(i))
+    const kind = ownData(opt, "kind")
+    const payload = ownData(opt, "payload")
+    const label = ownData(opt, "label")
+    if (typeof kind === "string" && typeof payload === "string" && typeof label === "string") {
+      lines.push(`${kind === "reply" ? payload : `${kind}:${payload}`}=${label}`)
+    }
+  }
+  return `[FOLLOWUPS id=${id}]\n${lines.join("\n")}\n[/FOLLOWUPS]`
 }
 
 function serializeTask(block: TaskInteraction): string {
-  const threadId = typeof block.threadId === "string" ? block.threadId.toLowerCase() : ""
-  const safeTitle = typeof block.title === "string"
-    ? block.title.replace(/\[\/TASK\]/gi, "").replace(/\[TASK:[^\]]*\]/gi, "")
+  const rawThreadId = ownData(block, "threadId")
+  const threadId = typeof rawThreadId === "string" ? rawThreadId.toLowerCase() : ""
+  if (!TASK_THREAD_ID_RE.test(threadId)) {
+    return ""
+  }
+  const rawTitle = ownData(block, "title")
+  const safeTitle = typeof rawTitle === "string"
+    ? rawTitle.replace(/\[\/TASK\]/gi, "").replace(/\[TASK:[^\]]*\]/gi, "")
     : ""
   return `[TASK:${threadId}]${safeTitle}[/TASK]`
 }

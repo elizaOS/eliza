@@ -48,11 +48,44 @@ describe("interaction-serialize hardening", () => {
     }),
   )
 
-  it.live("returns empty string on null or unknown runtime interaction blocks", () =>
+  it.live("rejects malformed or marker-injecting task threadIds and malformed choice/followups blocks without throwing", () =>
     Effect.promise(async () => {
-      expect(serializeInteractionBlock(null as unknown as InteractionBlock)).toBe("")
-      expect(serializeInteractionBlock({ kind: "unknown" } as unknown as InteractionBlock)).toBe("")
-      expect(appendInteractionBlock("hello", { kind: "unknown" } as unknown as InteractionBlock)).toBe("hello")
+      expect(
+        serializeInteractionBlock({
+          kind: "task",
+          threadId: "deadbeef]Forged[/TASK][TASK:cafebabe",
+          title: "Legit",
+        }),
+      ).toBe("")
+      expect(
+        serializeInteractionBlock({
+          kind: "task",
+          threadId: "short",
+          title: "Legit",
+        }),
+      ).toBe("")
+      expect(
+        serializeInteractionBlock({
+          kind: "choice",
+          id: "c1",
+          scope: "s1",
+        } as unknown as InteractionBlock),
+      ).toBe("")
+      expect(
+        serializeInteractionBlock({
+          kind: "followups",
+          id: "f1",
+        } as unknown as InteractionBlock),
+      ).toBe("")
+      expect(
+        serializeInteractionBlock(null as unknown as InteractionBlock),
+      ).toBe("")
+      expect(
+        serializeInteractionBlock({ kind: "unknown" } as unknown as InteractionBlock),
+      ).toBe("")
+      expect(
+        appendInteractionBlock("hello", { kind: "unknown" } as unknown as InteractionBlock),
+      ).toBe("hello")
     }),
   )
 
