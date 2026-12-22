@@ -1,0 +1,48 @@
+// spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"
+//
+// One shared reader for the email identifier words every
+// plugin-calendar site binds: the guests a create or a guest change
+// invites, the attendee addresses an event already holds, and the
+// organizer and account addresses that decide whether the owner
+// organizes an event. Their producers issue them clean (shipped
+// spellings: "ana@example.com", "owner@example.com"), and every
+// shipped reading already folded ASCII space/tab edge padding and
+// letter case, so the reader keeps exactly that fold and no more.
+// What was not shipped is respelling: JavaScript trim() also
+// removes NBSP, BOM and other Unicode spaces, so a respelled guest
+// or organizer was cleaned into the clean address it aliased --
+// inviting that guest, or granting OrganizerRole when a respelled
+// organizer matched the account -- while a zero-width, bidi-control
+// or interior-space address was recorded as a lookalike guest exact
+// matching then treats as a different person, and the routes handed
+// attendee words to the provider raw, blank ones included.
+// Granting email words therefore read through this reader and a
+// respelled, blank or non-address word is refused (the call fails
+// closed, the role stays unknown, the guest is not recorded)
+// rather than cleaned into the clean address. Display names,
+// titles and every other label are untouched; the event, calendar,
+// account and key identifier words keep their own reader.
+// eslint-disable-next-line no-control-regex -- Calendar email words refuse C0/C1 controls, DEL, bidi controls, invisible format characters, non-ASCII whitespace and the fullwidth at-sign instead of aliasing a clean address.
+const refusedEmailCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\uff20\ufff9-\ufffb]/
+
+export function hasCalendarEmailRefusedCharacter(value: string): boolean {
+  return refusedEmailCharacter.test(value)
+}
+
+export function readCalendarEmailWord(value: unknown, limit = 320): string | undefined {
+  if (typeof value !== "string" || value.length > limit) return undefined
+  const word = value.replace(/^[ \t]+|[ \t]+$/g, "").toLowerCase()
+  if (word === "" || word.includes(" ") || word.includes("\t")) return undefined
+  if (refusedEmailCharacter.test(word)) return undefined
+  const parts = word.split("@")
+  if (parts.length !== 2) return undefined
+  const [local, domain] = parts as [string, string]
+  if (local === "" || domain === "" || local.startsWith(".") || local.endsWith(".") || domain.startsWith(".") || domain.endsWith(".")) return undefined
+  return word
+}
+
+export function readCalendarEmailWords(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const words = value.map((entry) => readCalendarEmailWord(entry))
+  return words.some((word) => word === undefined) ? undefined : [...new Set(words as string[])]
+}

@@ -1,0 +1,54 @@
+// spec/calendar/actions.md, "Attendees hear of a change only when the owner asked and the calendar can tell them"; spec/calendar/actions.md, "A new event's guests and a change of guests are the ones the owner's words give"; spec/calendar/actions.md, "Only an invitee answers an invitation, and an invitee's delete is a decline"
+import { assert, describe, it } from "@effect/vitest"
+import type { CalendarEvent } from "@elizaos/plugin-calendar-client"
+import { hasCalendarEmailRefusedCharacter, readCalendarEmailWord, readCalendarEmailWords } from "../src/plugin/email-words.vibe"
+import { guestAddresses, holdsFields, ownerRole } from "../src/plugin/providers.vibe"
+
+const guest = (email: string | null, self = false) => ({ email, displayName: null, responseStatus: "accepted", self, organizer: false, optional: false })
+const event = (extra: Partial<CalendarEvent> = {}): CalendarEvent => ({
+  id: "evt-1", externalId: "evt-1", agentId: "agent", provider: "google", side: "owner", calendarId: "work", title: "Lunch",
+  description: "", location: "", status: "confirmed", startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z",
+  isAllDay: false, timezone: "UTC", htmlLink: null, conferenceLink: null, organizer: { email: "owner@example.com", self: false },
+  attendees: [], metadata: { etag: "v1" }, recurrence: null, recurringEventId: null,
+  syncedAt: "2030-01-01T00:00:00.000Z", updatedAt: "2030-01-01T00:00:00.000Z", connectorAccountId: "acct", grantId: "grant", ...extra,
+})
+
+describe("calendar email identifier words", () => {
+  it("reads shipped guest and organizer addresses, folding only ASCII padding and case", () => {
+    assert.strictEqual(readCalendarEmailWord("ana@example.com"), "ana@example.com")
+    assert.strictEqual(readCalendarEmailWord(" Ana@Example.COM "), "ana@example.com")
+    assert.strictEqual(readCalendarEmailWord("\towner@example.co\t"), "owner@example.co")
+    assert.strictEqual(readCalendarEmailWord("ana+tag@sub.example.com"), "ana+tag@sub.example.com")
+    assert.deepStrictEqual(readCalendarEmailWords(["bob@example.com", " Ana@Example.com ", "bob@example.com"]), ["bob@example.com", "ana@example.com"])
+    assert.deepStrictEqual(readCalendarEmailWords([]), [])
+  })
+
+  it("refuses respelled, blank and non-address words instead of cleaning them into a guest", () => {
+    for (const value of ["\u00a0ana@example.com", "ana@example.com\ufeff", "\u2003ana@example.com", "ana\u200b@example.com", "ana@example.com\u202e", "ana @example.com", "ana@ example.com", "ana\uff20example.com", "ana@example.com\u0007", "", " ", "\u00a0", "ana", "ana@", "@example.com", "ana@@example.com", ".ana@example.com", "ana.@example.com", "ana@.example.com", "ana@example.com."]) {
+      assert.strictEqual(readCalendarEmailWord(value), undefined, JSON.stringify(value))
+    }
+    assert.strictEqual(readCalendarEmailWord(42), undefined)
+    assert.strictEqual(readCalendarEmailWord(null), undefined)
+    assert.strictEqual(readCalendarEmailWords(["ana@example.com", "bob\u200b@example.com"]), undefined)
+    assert.strictEqual(readCalendarEmailWords("ana@example.com"), undefined)
+    assert.strictEqual(hasCalendarEmailRefusedCharacter("ana@example.com"), false)
+    assert.strictEqual(hasCalendarEmailRefusedCharacter("ana\u200b@example.com"), true)
+  })
+
+  it("grants organizer role only on a clean organizer and account match", () => {
+    assert.strictEqual(ownerRole(event(), "owner@example.com"), "OrganizerRole")
+    assert.strictEqual(ownerRole(event(), " Owner@Example.COM "), "OrganizerRole")
+    assert.strictEqual(ownerRole(event({ organizer: { email: "\u00a0owner@example.com\ufeff", self: false } }), "owner@example.com"), "UnknownRole")
+    assert.strictEqual(ownerRole(event(), "\u2003owner@example.com"), "UnknownRole")
+    assert.strictEqual(ownerRole(event(), "other@example.com"), "UnknownRole")
+  })
+
+  it("records only clean guest addresses and holds fields only for clean guests", () => {
+    const held = event({ attendees: [guest(" Ana@Example.com "), guest("bob\u200b@example.com"), guest("owner@example.com", true), guest(null)] })
+    assert.deepStrictEqual(guestAddresses(held), ["ana@example.com"])
+    const fields = { title: "Lunch", description: "", location: "", startAt: "2030-03-04T09:00:00.000Z", endAt: "2030-03-04T10:00:00.000Z", isAllDay: false, timeZone: "UTC" }
+    assert.strictEqual(holdsFields(held, { ...fields, attendees: ["ana@example.com"] }), true)
+    assert.strictEqual(holdsFields(held, { ...fields, attendees: ["\u00a0ana@example.com"] }), false)
+    assert.strictEqual(holdsFields(held, { ...fields, attendees: ["ana@example.com", ""] }), false)
+  })
+})

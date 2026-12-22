@@ -3,6 +3,7 @@ import { cancellationRoute, changedEndMs, clientNoticeRefused } from "../../gen/
 import { type CalendarEvent, FieldsRecord, RecurrenceRecord, WriteScopeRecord } from "@elizaos/plugin-calendar-client"
 import { fieldsSpanValid } from "../mutations/provider-port.vibe"
 import { eventVersion } from "./providers.vibe"
+import { readCalendarEmailWords } from "./email-words.vibe"
 import type { CalendarChangeResult, CalendarFound, CalendarHost, CalendarRefusal } from "./host.vibe"
 
 export interface CalendarRouteInput {
@@ -176,9 +177,11 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         const body = decodeCreate(input.body)
         if (Option.isNone(body)) return refused(400, "CALENDAR_REQUEST_INVALID", "The event needs a title, a start, an end and an idempotency key.")
         const request = body.value
+        const attendees = request.attendees === undefined ? undefined : readCalendarEmailWords(request.attendees)
+        if (request.attendees !== undefined && attendees === undefined) return refused(400, "CALENDAR_FIELDS_INVALID", "The event needs a title and a start before its end.")
         const fields = decodeFields({ title: request.title, description: request.description ?? "", location: request.location ?? "",
           startAt: canonical(request.startAt), endAt: canonical(request.endAt), isAllDay: request.isAllDay ?? false, timeZone: request.timeZone ?? hostZone(),
-          ...(request.attendees === undefined ? {} : { attendees: request.attendees }) })
+          ...(attendees === undefined ? {} : { attendees }) })
         if (Option.isNone(fields) || !fieldsSpanValid(fields.value)) return refused(400, "CALENDAR_FIELDS_INVALID", "The event needs a title and a start before its end.")
         const source = await runPromise(calendar.writeTarget(request.calendarId, request.grantId))
         if (source === undefined) return refused(403, "CALENDAR_NOT_WRITABLE", "There is no calendar this account can write.")
@@ -197,11 +200,13 @@ export function calendarRoutes(host: () => Promise<CalendarHost | undefined>): r
         const start = request.startAt === undefined ? previousStart : Date.parse(request.startAt)
         const end = changedEndMs(previousStart, previousEnd, request.startAt !== undefined, start,
           request.endAt !== undefined, request.endAt === undefined ? previousEnd : Date.parse(request.endAt))
+        const attendees = request.attendees === undefined ? undefined : readCalendarEmailWords(request.attendees)
+        if (request.attendees !== undefined && attendees === undefined) return refused(400, "CALENDAR_FIELDS_INVALID", "The event needs a title and a start before its end.")
         const fields = decodeFields({
           title: request.title ?? event.title, description: request.notes ?? event.description, location: request.location ?? event.location,
           startAt: new Date(start).toJSON(), endAt: new Date(end).toJSON(),
           isAllDay: request.isAllDay ?? event.isAllDay, timeZone: request.timeZone ?? event.timezone ?? hostZone(),
-          ...(request.attendees === undefined ? {} : { attendees: request.attendees }),
+          ...(attendees === undefined ? {} : { attendees }),
         })
         if (Option.isNone(fields) || !fieldsSpanValid(fields.value)) return refused(400, "CALENDAR_FIELDS_INVALID", "The event needs a title and a start before its end.")
         return changed(await runPromise(Effect.option(calendar.change({ kind: "update", target: found, scope: request.recurrenceScope ?? "instance", fields: fields.value,

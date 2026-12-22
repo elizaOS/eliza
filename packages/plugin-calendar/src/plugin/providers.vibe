@@ -4,6 +4,8 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { type CalendarEvent, type CalendarEventFields, type CalendarProvider, type CalendarSourceKey, type CalendarSummary, CalendarWriteNotAccepted, CalendarWriteUnconfirmed, type CalendarAnswerScope, type CalendarInvitationResponse, expandDocumentCalendar, findRow, type InvalidSeriesTime, removeScoped, saveScopedEdit, ScopeMismatch, SeriesChanged, type CalendarRow, type CalendarRowFields, type CalendarWriteScope, CalendarRowRecord, EventRecord, recurrenceLines, rowRecurrence, type CalendarRecurrence } from "@elizaos/plugin-calendar-client"
 import type { OwnerRole } from "../../gen/calendar__actions.effect.vibe"
 import { residentImport, residentImportedRevision } from "../../gen/calendar__residentStore.effect.vibe"
+import { readCalendarEmailWord } from "./email-words.vibe"
+export { hasCalendarEmailRefusedCharacter, readCalendarEmailWord, readCalendarEmailWords } from "./email-words.vibe"
 
 export interface CalendarAccount {
   readonly agentId: string
@@ -41,8 +43,8 @@ export function ownerRole(event: CalendarEvent, accountEmail: string | null): Ow
   if (event.provider === "eliza" || event.organizer?.self === true) return "OrganizerRole"
   const own = event.attendees.find((attendee) => attendee.self)
   if (own !== undefined) return own.organizer ? "OrganizerRole" : "InviteeRole"
-  const organizer = typeof event.organizer?.email === "string" ? event.organizer.email.trim().toLowerCase() : ""
-  return organizer !== "" && organizer === (accountEmail ?? "").trim().toLowerCase() ? "OrganizerRole" : "UnknownRole"
+  const organizer = readCalendarEmailWord(event.organizer?.email)
+  return organizer !== undefined && organizer === readCalendarEmailWord(accountEmail) ? "OrganizerRole" : "UnknownRole"
 }
 
 export function hasOtherAttendees(event: CalendarEvent): boolean {
@@ -64,14 +66,18 @@ export function eventInWindow(event: Pick<CalendarEvent, "startAt" | "endAt">, t
 }
 
 export function guestAddresses(event: CalendarEvent): readonly string[] {
-  return [...new Set(event.attendees.flatMap((attendee) => attendee.self || attendee.email === null ? [] : [attendee.email.trim().toLowerCase()]))].sort()
+  return [...new Set(event.attendees.flatMap((attendee) => {
+    const email = attendee.self ? undefined : readCalendarEmailWord(attendee.email)
+    return email === undefined ? [] : [email]
+  }))].sort()
 }
 
 export function holdsFields(event: CalendarEvent, fields: CalendarEventFields): boolean {
-  const guests = fields.attendees === undefined ? undefined : [...new Set(fields.attendees.map((address) => address.trim().toLowerCase()))].sort()
+  const read = fields.attendees?.map((address) => readCalendarEmailWord(address))
+  const guests = read === undefined ? undefined : read.some((address) => address === undefined) ? null : [...new Set(read as string[])].sort()
   return event.title === fields.title && event.description === fields.description && event.location === fields.location
     && event.isAllDay === fields.isAllDay && Date.parse(event.startAt) === Date.parse(fields.startAt) && Date.parse(event.endAt) === Date.parse(fields.endAt)
-    && (guests === undefined || JSON.stringify(guests) === JSON.stringify(guestAddresses(event)))
+    && (guests === undefined || (guests !== null && JSON.stringify(guests) === JSON.stringify(guestAddresses(event))))
 }
 
 const ImportReceipt = Schema.Struct({
