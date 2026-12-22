@@ -14,9 +14,13 @@ describe("plugin validation guards", () => {
     expect(isValidPluginShape([])).toBe(false);
   });
 
-  it("rejects null or non-object provider and evaluator array entries", () => {
+  it("rejects null, array, or non-object action, service, provider, and evaluator array entries", () => {
     expect(validatePlugin({ name: "demo", providers: [null] }).isValid).toBe(false);
+    expect(validatePlugin({ name: "demo", providers: [[]] }).isValid).toBe(false);
     expect(validatePlugin({ name: "demo", evaluators: ["bad"] }).isValid).toBe(false);
+    expect(validatePlugin({ name: "demo", evaluators: [[]] }).isValid).toBe(false);
+    expect(validatePlugin({ name: "demo", actions: [[]] }).isValid).toBe(false);
+    expect(validatePlugin({ name: "demo", services: [[]] }).isValid).toBe(false);
     expect(validatePlugin({ name: "demo", providers: [{ name: "p", get: async () => ({}) }] }).isValid).toBe(true);
   });
 

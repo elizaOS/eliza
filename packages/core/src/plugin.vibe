@@ -50,7 +50,7 @@ export function validatePlugin(plugin: unknown): {
       errors.push("Plugin actions must be an array")
     } else {
       const invalidActions = pluginObj.actions.filter(
-        (a) => typeof a !== "object" || !a,
+        (a) => typeof a !== "object" || !a || Array.isArray(a),
       )
       if (invalidActions.length > 0) {
         errors.push("Plugin actions must be an array of action objects")
@@ -63,7 +63,9 @@ export function validatePlugin(plugin: unknown): {
       errors.push("Plugin services must be an array")
     } else {
       const invalidServices = pluginObj.services.filter(
-        (s) => typeof s !== "function" && (typeof s !== "object" || !s),
+        (s) =>
+          typeof s !== "function"
+          && (typeof s !== "object" || !s || Array.isArray(s)),
       )
       if (invalidServices.length > 0) {
         errors.push(
@@ -76,7 +78,11 @@ export function validatePlugin(plugin: unknown): {
   if (pluginObj.providers) {
     if (!Array.isArray(pluginObj.providers)) {
       errors.push("Plugin providers must be an array")
-    } else if (pluginObj.providers.some((p) => typeof p !== "object" || !p)) {
+    } else if (
+      pluginObj.providers.some(
+        (p) => typeof p !== "object" || !p || Array.isArray(p),
+      )
+    ) {
       errors.push("Plugin providers must be an array of provider objects")
     }
   }
@@ -84,7 +90,11 @@ export function validatePlugin(plugin: unknown): {
   if (pluginObj.evaluators) {
     if (!Array.isArray(pluginObj.evaluators)) {
       errors.push("Plugin evaluators must be an array")
-    } else if (pluginObj.evaluators.some((e) => typeof e !== "object" || !e)) {
+    } else if (
+      pluginObj.evaluators.some(
+        (e) => typeof e !== "object" || !e || Array.isArray(e),
+      )
+    ) {
       errors.push("Plugin evaluators must be an array of evaluator objects")
     }
   }
