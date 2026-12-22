@@ -1,0 +1,81 @@
+import { assert, describe, it } from "@effect/vitest"
+import { AgentRuntime, type Memory, type State, type UUID } from "@elizaos/core"
+import { XService, xContextProvider, xIdentityProvider } from "../src/index.vibe"
+
+const AGENT_ID = "00000000-0000-0000-0000-000000000001" as UUID
+
+function makeRuntime() {
+  const runtime = new AgentRuntime({
+    character: { name: "ElizaX", bio: ["test"], settings: {} },
+  })
+  const service = new XService(runtime, { allowLoopback: true })
+  Object.assign(service, {
+    listConfiguredAccountIds: () => ["a1"],
+    getAccountStatus: async () => ({
+      accountId: "a1",
+      authMode: "env",
+      configured: true,
+      connected: true,
+      profile: { username: "@alice ", id: "500" },
+      dryRun: false,
+      dmPolicy: "pairing",
+      rateLimitBackoffSec: 0,
+      capabilities: [
+        { capability: "post", available: true },
+        { capability: "post", available: true },
+        { capability: "dm", available: false },
+      ],
+    }),
+    fetchDirectMessagesForAccount: async () => [
+      {
+        id: undefined,
+        agentId: AGENT_ID,
+        entityId: AGENT_ID,
+        roomId: AGENT_ID,
+        content: { text: "hello   there", metadata: { dmEventId: 123, senderId: "  " } },
+      },
+      {
+        id: "123",
+        agentId: AGENT_ID,
+        entityId: AGENT_ID,
+        roomId: AGENT_ID,
+        content: { text: "duplicate", metadata: { dmEventId: "123", senderId: "888" } },
+      },
+    ],
+  })
+  runtime.services.set("x" as never, [service] as never)
+  return runtime
+}
+
+const message = {
+  id: AGENT_ID,
+  agentId: AGENT_ID,
+  entityId: AGENT_ID,
+  roomId: AGENT_ID,
+  content: { text: "" },
+} as Memory
+
+describe("X provider output copies and named rows", () => {
+  it.effect("hands out an identity copy and names each DM row once", () => effect {
+    const runtime = try Effect.try(() => makeRuntime())
+    const first = try promise(() => xIdentityProvider.get(runtime, message, {} as State))
+    const data = first.data as { limits: { maxPostWeightedChars: number }; ops: string[] }
+    data.limits.maxPostWeightedChars = 1
+    data.ops.push("admin")
+    const second = try promise(() => xIdentityProvider.get(runtime, message, {} as State))
+    const context = try promise(() => xContextProvider.get(runtime, message, {} as State))
+    const payload = JSON.parse((context.text ?? "").replace(/^```json\n|\n```$/gu, "")) as {
+      accounts: Array<{ handle?: string; caps: string[] }>
+      recentDms: Array<{ id: string; from: string; t: string }>
+    }
+    try Effect.try(() => {
+      const again = second.data as { limits: { maxPostWeightedChars: number }; ops: string[] }
+      assert.strictEqual(again.limits.maxPostWeightedChars, 280)
+      assert.strictEqual(again.ops.includes("admin"), false)
+      assert.strictEqual(payload.accounts[0]?.handle, "@alice")
+      assert.deepStrictEqual(payload.accounts[0]?.caps, ["post"])
+      assert.deepStrictEqual(payload.recentDms, [{ id: "123", from: "unknown", t: "hello there" }])
+      assert.strictEqual(context.values?.twitterUsername, "alice")
+    })
+  })
+})
