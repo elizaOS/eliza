@@ -52,10 +52,12 @@ const EXTENSIONS: Readonly<Record<string, string>> = {
   xlsx: DOCUMENT_MIME_TYPES[8], ppt: "application/vnd.ms-powerpoint", pptx: DOCUMENT_MIME_TYPES[10],
   odt: DOCUMENT_MIME_TYPES[11], ods: DOCUMENT_MIME_TYPES[12], odp: DOCUMENT_MIME_TYPES[13], rtf: "application/rtf",
   txt: "text/plain", csv: "text/csv", md: "text/markdown", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png",
-  gif: "image/gif", webp: "image/webp", heic: "image/heic", heif: "image/heif", mp4: "video/mp4", m4v: "video/mp4",
-  webm: "video/webm", mov: "video/quicktime", "3gp": "video/3gpp", mkv: "video/x-matroska", mp3: "audio/mpeg",
+  gif: "image/gif", webp: "image/webp", heic: "image/heic", heif: "image/heif", svg: "image/svg+xml",
+  avif: "image/avif", bmp: "image/bmp", tif: "image/tiff", tiff: "image/tiff", mp4: "video/mp4", m4v: "video/mp4",
+  webm: "video/webm", mov: "video/quicktime", "3gp": "video/3gpp", mkv: "video/x-matroska", avi: "video/x-msvideo", mpeg: "video/mpeg", mpg: "video/mpeg", mp3: "audio/mpeg",
   m4a: "audio/mp4", aac: "audio/aac", ogg: "audio/ogg", opus: "audio/ogg", wav: "audio/wav", flac: "audio/flac",
-  amr: "audio/amr", zip: "application/zip", apk: "application/vnd.android.package-archive",
+  amr: "audio/amr", aif: "audio/aiff", aiff: "audio/aiff", wma: "audio/x-ms-wma", zip: "application/zip",
+  apk: "application/vnd.android.package-archive", epub: "application/epub+zip",
 }
 
 export function mimeFromName(name: string): string {
