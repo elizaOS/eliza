@@ -888,6 +888,8 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       const routeDefs = routes.map(({ handler: _, ...route }) => route)
       const appStateAdmission = (target: string) => admitRoute(routeDefs, { method: "GET", target, body: undefined, streamed: false }).tag
       const sandboxPlatform = try promise(() => handleSandboxRoute({ method: "GET", pathname: "/api/sandbox/platform" }, null))
+      const sandboxLookalike = try promise(() => handleSandboxRoute({ method: "GET", pathname: "/api/sandboxevil" }, null))
+      const sandboxStatusNoManager = try promise(() => handleSandboxRoute({ method: "GET", pathname: "/api/sandbox/status" }, null))
       const fakeBackend = new QEMUBackend({
         transport: { send: async () => ({ ok: true }) },
       })
@@ -922,6 +924,9 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
           ["Admitted", "RouteRefused"],
         )
         assert.strictEqual(sandboxPlatform.handled, true)
+        assert.strictEqual(sandboxLookalike.handled, false)
+        assert.strictEqual(sandboxStatusNoManager.handled, true)
+        assert.strictEqual(sandboxStatusNoManager.status, 503)
         assert.strictEqual(sandboxPlatform.status, 200)
         assert.strictEqual(rpcReq.method, "mouse_click")
         assert.strictEqual(computerCapabilitiesProvider.cacheStable, true)
