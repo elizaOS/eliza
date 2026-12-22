@@ -62,4 +62,49 @@ it.layer(NodeServices.layer)("holdings XML comment and protectionLevel parsing",
       assert.strictEqual(protections.get("android.permission.STANDARD_DANGEROUS"), "DangerousPermission")
     })
   })
+
+  it.effect('Count a privileged product launcher only from one Android.mk module (spec/os/image/provisioning.md, "A staged launcher is a privileged product app holding each permission it asks for in a way Android allows")', () => effect {
+    const files = try FileSystem.FileSystem
+    const path = try Path.Path
+    const root = try files.makeTempDirectoryScoped({ prefix: "eliza-holdings-mk-" })
+    const apk = path.join(root, "Launcher.apk")
+    try files.writeFile(apk, new Uint8Array([0x50, 0x4b, 0x05, 0x06]))
+    const cross = path.join(root, "cross")
+    const same = path.join(root, "same")
+    try files.makeDirectory(cross)
+    try files.makeDirectory(same)
+    try files.writeFile(path.join(cross, "Launcher.apk"), new Uint8Array([0x50, 0x4b, 0x05, 0x06]))
+    try files.writeFile(path.join(same, "Launcher.apk"), new Uint8Array([0x50, 0x4b, 0x05, 0x06]))
+    try files.writeFileString(path.join(cross, "Android.mk"), [
+      "LOCAL_PATH := $(call my-dir)",
+      "include $(CLEAR_VARS)",
+      "LOCAL_MODULE := Launcher",
+      "LOCAL_SRC_FILES := Launcher.apk",
+      "include $(BUILD_PREBUILT)",
+      "include $(CLEAR_VARS)",
+      "LOCAL_MODULE := Other",
+      "LOCAL_SRC_FILES := Other.apk",
+      "LOCAL_PRIVILEGED_MODULE := true",
+      "LOCAL_PRODUCT_MODULE := true",
+      "include $(BUILD_PREBUILT)",
+      "",
+    ].join("\n"))
+    try files.writeFileString(path.join(same, "Android.mk"), [
+      "LOCAL_PATH := $(call my-dir)",
+      "include $(CLEAR_VARS)",
+      "LOCAL_MODULE := Launcher",
+      "LOCAL_SRC_FILES := Launcher.apk",
+      "LOCAL_PRIVILEGED_MODULE := true",
+      "LOCAL_PRODUCT_MODULE := true",
+      "include $(BUILD_PREBUILT)",
+      "",
+    ].join("\n"))
+
+    const crossStaged = try stagedHoldings(cross, apk, "example.launcher")
+    const sameStaged = try stagedHoldings(same, apk, "example.launcher")
+    try Effect.try(() => {
+      assert.strictEqual(crossStaged.productPrivApp, false, "privileged and product flags on another module must not stage the launcher as a privileged product app")
+      assert.strictEqual(sameStaged.productPrivApp, true)
+    })
+  })
 })
