@@ -913,6 +913,8 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
       setIosBridge(null, runtime)
       registerOcrProvider(createIosVisionOcrProvider(null, runtime), runtime)
       const axNode = normalizeAndroidAxNode({ id: "1", className: "EditText", text: "secret", bounds: [0, 0, 100, 40], clickable: true, editable: true, password: true })
+      const blankTextNode = normalizeAndroidAxNode({ id: "2", className: "Button", text: "   ", contentDescription: " Save button ", bounds: [0, 0, 100, 40], clickable: true, editable: false })
+      const paddedTextNode = normalizeAndroidAxNode({ id: "3", className: "Button", text: "  Save  ", contentDescription: "Save button", bounds: [0, 0, 100, 40], clickable: true, editable: false })
 
       const capabilities = validateCapabilityMatrix((computerUsePlugin.actions ?? []).map((a) => a.name))
       try Effect.try(() => {
@@ -940,6 +942,8 @@ effect function makeGradientService(config: { readonly approvalMode: "smart_appr
         assert.strictEqual(findIosAppIntent("com.apple.shortcuts.run")?.bundleId, "com.apple.shortcuts")
         assert.strictEqual(selectOcrProvider(runtime), undefined)
         assert.strictEqual(axNode.label, "[REDACTED_SECURE_FIELD]")
+        assert.strictEqual(blankTextNode.label, "Save button")
+        assert.strictEqual(paddedTextNode.label, "Save")
         assert.strictEqual(capabilities.valid, true)
         assert.ok(capabilityMatrixSummary().have >= 20)
         assert.ok(capabilityCoverageByOs().macos.covered >= 20)
