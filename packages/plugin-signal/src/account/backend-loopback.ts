@@ -1194,7 +1194,10 @@ async function handleBridgeEventItem(raw: unknown, ctx: LoopbackCtx): Promise<vo
   const { state, emit, persistOverlays } = ctx
   const rec = asRecord(raw)
   const seq = readNum(rec, "seq")
-  if (seq !== undefined && seq > state.lastEventSeq) state.lastEventSeq = Math.trunc(seq)
+  if (seq !== undefined) {
+    if (!Number.isSafeInteger(seq) || seq <= state.lastEventSeq) return
+    state.lastEventSeq = seq
+  }
   const type = readStr(rec, "type") ?? readStr(rec, "kind") ?? ""
   if (type === "revoked" || type === "disconnected") {
     emit({ kind: "revoked" })
@@ -1211,7 +1214,7 @@ async function handleBridgeEventItem(raw: unknown, ctx: LoopbackCtx): Promise<vo
     return
   }
   if (type === "safety" && wireChat !== "") {
-    if (readStr(rec, "state") === "Verified") return
+    if (readStr(rec, "state") !== "Changed") return
     applyLoopbackOverlay(state, wireChat, { safetyState: "Changed" })
     state.safetyNumbers.delete(wireChat)
     await persistOverlays()
