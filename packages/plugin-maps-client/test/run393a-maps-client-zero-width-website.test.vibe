@@ -10,7 +10,17 @@ describe("place zero-width website", () => {
       attribution: "OpenStreetMap contributors",
       fetchedAt: 1700000000000,
     })
-    try Effect.try(() => assert.strictEqual(kept.website, "https://example.com/cafe"))
+    const joined = try place({
+      providerId: "cloud", id: "place-1", name: "Ferry Building",
+      coordinate: { latitude: 37.7955, longitude: -122.3937 },
+      website: "https://example.com/ca\u200cfe",
+      attribution: "OpenStreetMap contributors",
+      fetchedAt: 1700000000000,
+    })
+    try Effect.try(() => {
+      assert.strictEqual(kept.website, "https://example.com/cafe")
+      assert.strictEqual(joined.website, "https://example.com/ca\u200cfe")
+    })
   })
 
   it.effect("drops an invisible-only website and refuses a scheme the cleaning un-hides", effect () => {
