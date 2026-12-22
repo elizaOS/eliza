@@ -19,6 +19,7 @@ export interface Chain {
   readonly token: string;
   gateway: Gateway;
   automine: boolean;
+  refusesFinalized: boolean;
   symbolEncoding: "string" | "bytes32";
   readonly sent: string[];
   readonly refusals: string[];
@@ -151,7 +152,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     switch (call.method) {
       case "eth_chainId": return { result: toQuantity(chainId) };
       case "eth_blockNumber": return { result: toQuantity(blocks.length - 1) };
-      case "eth_getBlockByNumber": return { result: block(first) };
+      case "eth_getBlockByNumber": return first === "finalized" && state.refusesFinalized ? refuse("finalized block not supported") : { result: block(first) };
       case "eth_getBalance": return { result: toQuantity(balance(String(first))) };
       case "eth_getTransactionCount": return { result: toQuantity(second === "pending" ? pendingNonce(String(first)) : minedNonce(String(first))) };
       case "eth_estimateGas": {
@@ -208,6 +209,7 @@ export async function startChain(chainId = 31337n): Promise<Chain> {
     token,
     gateway: "pass",
     automine: true,
+    refusesFinalized: false,
     symbolEncoding: "string",
     sent: [],
     refusals,
