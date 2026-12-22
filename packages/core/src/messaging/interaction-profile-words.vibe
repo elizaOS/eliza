@@ -1,0 +1,91 @@
+// spec/core/messaging.md, "Story: Dispatch through a selected connector account"; spec/core/connectorRegistries.md, "Target sources replace in place and profile collisions preserve the incumbent"
+//
+// One shared reader for the interaction profile words this module
+// binds: block kinds, form field types, delivery modes, attachment
+// MIME types, and the profile, template, connector and target
+// identifier words. Each site used to accept these words on its
+// own, and the protective sites compared them bare: a form field
+// typed "secret" with an invisible character or padding was not
+// recognised as secret, so the ordinary form was negotiated for
+// native delivery instead of refused to the sensitive-request
+// flow; a respelled block kind fell through every check and then
+// crashed reading its capability; a respelled file/image field
+// type skipped the attachment limits; and profile identifiers
+// were only trimmed, so an identifier rendering as nothing, or
+// carrying bidi controls, was stored and fingerprinted as a real
+// profile, connector or target.
+//
+// Block kinds, field types, delivery modes and MIME types are
+// descriptive words with shipped spellings (the interaction types
+// and the profile mode table), so respelled, padded or
+// case-varied spellings fold to the shipped word. Folding the
+// protective words only ever withholds ordinary delivery: a
+// folded secret kind or field routes to, or is refused to, the
+// sensitive-request flow, and a folded sensitive-request mode is
+// still refused as an ordinary block mode or non-secret fallback.
+// Identifier words keep their case and internal spaces and their
+// existing trim, but an identifier carrying control, bidi or
+// invisible format characters reads refused instead of stored.
+// eslint-disable-next-line no-control-regex -- Interaction profile words strip or refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const invisibleInteractionCharacter = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/g
+// eslint-disable-next-line no-control-regex -- Interaction identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedInteractionCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+function foldedInteractionWord(value: unknown): string {
+  return typeof value === "string"
+    ? value.replace(invisibleInteractionCharacter, "").trim().toLowerCase()
+    : ""
+}
+
+export type InteractionBlockKindWord = "choice" | "form" | "followups" | "task" | "secret"
+
+export function readInteractionBlockKind(value: unknown): InteractionBlockKindWord | undefined {
+  const word = foldedInteractionWord(value)
+  return word === "choice" || word === "form" || word === "followups" || word === "task" || word === "secret"
+    ? word
+    : undefined
+}
+
+export type InteractionFieldTypeWord =
+  | "text"
+  | "number"
+  | "select"
+  | "checkbox"
+  | "secret"
+  | "image"
+  | "file"
+  | "date"
+  | "time"
+  | "datetime"
+
+export function readInteractionFieldType(value: unknown): InteractionFieldTypeWord | undefined {
+  const word = foldedInteractionWord(value)
+  return word === "text" || word === "number" || word === "select" || word === "checkbox"
+    || word === "secret" || word === "image" || word === "file" || word === "date"
+    || word === "time" || word === "datetime"
+    ? word
+    : undefined
+}
+
+export type InteractionDeliveryModeWord = "native" | "conversational" | "signed-hosted" | "sensitive-request"
+
+export function readInteractionDeliveryMode(value: unknown): InteractionDeliveryModeWord | undefined {
+  const word = foldedInteractionWord(value)
+  return word === "native" || word === "conversational" || word === "signed-hosted" || word === "sensitive-request"
+    ? word
+    : undefined
+}
+
+const interactionMimeType = /^(?:\*\/\*|[a-z0-9][a-z0-9!#$&^_.+-]*\/(?:\*|[a-z0-9][a-z0-9!#$&^_.+-]*))$/
+
+export function readInteractionMimeType(value: unknown): string | undefined {
+  const word = foldedInteractionWord(value)
+  return interactionMimeType.test(word) ? word : undefined
+}
+
+export function readInteractionIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const trimmed = value.replace(/^[ \t]+|[ \t]+$/g, "")
+  if (trimmed === "") return undefined
+  return refusedInteractionCharacter.test(trimmed) ? undefined : trimmed
+}

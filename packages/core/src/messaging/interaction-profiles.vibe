@@ -5,6 +5,13 @@ import type { InteractionBlock, InteractionKind } from "../types/interactions.vi
 import { stableStringify } from "../utils/deterministic.vibe"
 import { stringToUuid } from "../utils/string-to-uuid.vibe"
 import { utf8ByteLength } from "../utils/unicode.vibe"
+import {
+  readInteractionBlockKind,
+  readInteractionDeliveryMode,
+  readInteractionFieldType,
+  readInteractionIdentifierWord,
+  readInteractionMimeType,
+} from "./interaction-profile-words.vibe"
 
 export const INTERACTION_PROFILE_VERSION = 1 as const
 export const INTERACTION_BLOCK_KINDS = [
@@ -127,8 +134,8 @@ effect function supportedLimit(supported: boolean, value: number, path: string):
 }
 
 effect function nonEmpty(value: string, path: string): string!ElizaError {
-  const normalized = value.trim()
-  if (!normalized) {
+  const normalized = readInteractionIdentifierWord(value)
+  if (normalized === undefined) {
     throw new ElizaError(`${path} must not be blank.`, {
       code: "INVALID_INTERACTION_CAPABILITY_PROFILE",
       context: { path },
@@ -284,6 +291,25 @@ effect function validateProfileLimits(profile: ConnectorInteractionCapabilityPro
 export effect function normalizeConnectorInteractionCapabilityProfile(
   profile: ConnectorInteractionCapabilityProfile,
 ): ConnectorInteractionCapabilityProfile!ElizaError {
+  profile = {
+    ...profile,
+    blocks: Object.fromEntries(
+      INTERACTION_BLOCK_KINDS.map((kind) => [
+        kind,
+        profile.blocks[kind] && {
+          ...profile.blocks[kind],
+          modes: profile.blocks[kind].modes.map(
+            (mode) => readInteractionDeliveryMode(mode) ?? mode,
+          ),
+        },
+      ]),
+    ) as ConnectorInteractionCapabilityProfile["blocks"],
+    nonSecretFallbacks: profile.nonSecretFallbacks.map(
+      (mode) => readInteractionDeliveryMode(mode) ?? mode,
+    ) as ConnectorInteractionCapabilityProfile["nonSecretFallbacks"],
+    sensitiveFallback: (readInteractionDeliveryMode(profile.sensitiveFallback)
+      ?? profile.sensitiveFallback) as ConnectorInteractionCapabilityProfile["sensitiveFallback"],
+  }
   if (profile.profileVersion !== INTERACTION_PROFILE_VERSION) {
     throw new ElizaError("Unsupported interaction profile version.", {
       code: "INVALID_INTERACTION_CAPABILITY_PROFILE",
@@ -389,8 +415,23 @@ export effect function normalizeConnectorInteractionCapabilityProfile(
       )
     }
   }
+  const mimeTypes = profile.limits.attachments.mimeTypes.map((mime) =>
+    readInteractionMimeType(mime),
+  )
+  if (mimeTypes.some((mime) => mime === undefined)) {
+    throw new ElizaError("Attachment MIME types must be readable MIME words.", {
+      code: "INVALID_INTERACTION_CAPABILITY_PROFILE",
+    })
+  }
   return structuredClone({
     ...profile,
+    limits: {
+      ...profile.limits,
+      attachments: {
+        ...profile.limits.attachments,
+        mimeTypes: [...new Set(mimeTypes as string[])],
+      },
+    },
     profileId: try nonEmpty(profile.profileId, "profileId"),
     connector: {
       source: try nonEmpty(profile.connector.source, "connector.source"),
@@ -553,30 +594,36 @@ function nativeBlockLimitations(
       if (utf8Bytes(block.title) > limits.modals.maxTitleBytes) {
         issues.push("modal title bytes")
       }
-      const attachmentFields = block.fields.filter(
-        (field) => field.type === "file" || field.type === "image",
-      )
+      const attachmentFields = block.fields.filter((field) => {
+        const type = readInteractionFieldType(field.type)
+        return type === "file" || type === "image"
+      })
       if (attachmentFields.length > limits.attachments.maxCount) {
         issues.push("attachment count")
       }
       for (const field of block.fields) {
-        if (field.type === "secret") issues.push("secret field")
+        if (readInteractionFieldType(field.type) === "secret") issues.push("secret field")
         if ((field.options?.length ?? 0) > limits.forms.maxOptionsPerField) {
           issues.push("field option count")
         }
-        if (field.type === "file" || field.type === "image") {
+        const fieldType = readInteractionFieldType(field.type)
+        if (fieldType === "file" || fieldType === "image") {
           if (!limits.attachments.supported) {
             issues.push("attachments unsupported")
           }
           if ((field.maxBytes ?? 0) > limits.attachments.maxBytesEach) {
             issues.push("attachment bytes")
           }
+          const allowedMimeTypes = limits.attachments.mimeTypes.map((mime) =>
+            readInteractionMimeType(mime),
+          )
           if (
-            field.mimeTypes?.some(
-              (mime) =>
-                !limits.attachments.mimeTypes.includes("*/*")
-                && !limits.attachments.mimeTypes.includes(mime),
-            )
+            field.mimeTypes?.some((mime) => {
+              const read = readInteractionMimeType(mime)
+              return read === undefined
+                || (!allowedMimeTypes.includes("*/*")
+                  && !allowedMimeTypes.includes(read))
+            })
           ) {
             issues.push("attachment MIME type")
           }
@@ -678,20 +725,31 @@ export effect function negotiateInteractionDelivery(
   context: InteractionNegotiationContext = {},
 ): NegotiatedInteractionDelivery!ElizaError {
   const profile = try normalizeConnectorInteractionCapabilityProfile(profileValue)
-  if (block.kind === "secret") {
+  const kind = readInteractionBlockKind(block.kind)
+  if (kind === undefined) {
+    throw new ElizaError("Interaction block kind must be a readable block-kind word.", {
+      code: "INVALID_INTERACTION_BLOCK_KIND",
+      context: { kind: block.kind },
+    })
+  }
+  if (kind === "secret") {
     return { mode: "sensitive-request", reason: "sensitive", limitations: [] }
   }
+  const readBlock = { ...block, kind } as InteractionBlock
   if (
-    block.kind === "form"
-    && block.fields.some((field) => field.type === "secret")
+    kind === "form"
+    && readBlock.kind === "form"
+    && readBlock.fields.some(
+      (field) => readInteractionFieldType(field.type) === "secret",
+    )
   ) {
     throw new ElizaError(
       "Secret fields cannot use an ordinary interaction form.",
       { code: "INTERACTION_SENSITIVE_FLOW_REQUIRED" },
     )
   }
-  const modes = profile.blocks[block.kind].modes
-  const limitations = nativeBlockLimitations(block, profile, context)
+  const modes = profile.blocks[kind].modes
+  const limitations = nativeBlockLimitations(readBlock, profile, context)
   const fallbackLimitations = new Set(limitations)
   for (const mode of modes) {
     if (mode === "native") {
@@ -716,7 +774,7 @@ export effect function negotiateInteractionDelivery(
     }
     if (mode === "conversational") {
       const conversationalIssues = conversationalBlockLimitations(
-        block,
+        readBlock,
         profile,
       )
       if (conversationalIssues.length > 0) {
@@ -778,6 +836,7 @@ module edge {
     type ConnectorInteractionCapabilityProfile,
     registerInteractionProfile,
   } from "./interaction-profiles.vibe"
+  import { readInteractionIdentifierWord } from "./interaction-profile-words.vibe"
 
   export class ConnectorInteractionProfileRegistry {
     private readonly profiles = new Map<
@@ -794,7 +853,9 @@ module edge {
 
     /** @throws {never} */
     get(profileId: string): ConnectorInteractionCapabilityProfile | null {
-      const entry = this.profiles.get(profileId)
+      const read = readInteractionIdentifierWord(profileId)
+      if (read === undefined) return null
+      const entry = this.profiles.get(read)
       return entry ? structuredClone(entry.profile) : null
     }
   }
