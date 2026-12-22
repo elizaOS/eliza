@@ -175,12 +175,24 @@ export effect function stopBlock(port: WebsiteBlockerPlugin = WebsiteBlocker) {
   return try nativeReply("ElizaWebsiteBlocker", "stopBlock", StopBlockResult, () => port.stopBlock())
 }
 
+function strongestMatchingRuleLabels(domain: string, rules: readonly string[], mode: WebsiteMode): number {
+  let strongest = -1
+  for (const rule of rules) {
+    if (matchesDomain(domain, rule, mode)) {
+      strongest = Math.max(strongest, normalizeDomain(rule).split(".").length)
+    }
+  }
+  return strongest
+}
+
 export effect function blockWebsite(domain: string, port: WebsiteBlockerPlugin = WebsiteBlocker) {
   const status = try getStatus(port)
   const nowMs = try Clock.currentTimeMillis
   const window = websiteWindow(status.endsAt)
   const mode: WebsiteMode = status.matchMode === "subdomain" ? "IncludeSubdomains" : "ExactDomain"
-  const allowed = status.allowedWebsites.some((rule) => matchesDomain(domain, rule, mode))
+  const allowedLabels = strongestMatchingRuleLabels(domain, status.allowedWebsites, mode)
+  const blockedLabels = strongestMatchingRuleLabels(domain, status.blockedWebsites, mode)
+  const allowed = allowedLabels >= 0 && allowedLabels >= blockedLabels
   let relationship: DomainRelation = "DomainUnrelated"
   for (const rule of status.blockedWebsites) {
     const next = classifyDomainRelation(domain, rule)
