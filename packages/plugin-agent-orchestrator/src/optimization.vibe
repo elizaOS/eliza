@@ -18,8 +18,8 @@ const DEFAULT_MAX_OUTPUT_BYTES = 16_384
 const PI_HARD_MAX_LINES = 2_000
 const PI_HARD_MAX_BYTES = 51_200
 
-export function boundedOptimizationBound(value: number, fallback: number): number {
-  return Number.isInteger(value) && value > 0 ? value : fallback
+export function boundedOptimizationBound(value: number, fallback: number, cap: number = fallback * 10): number {
+  return Number.isInteger(value) && value > 0 && value <= cap ? value : fallback
 }
 export const TOOL_OUTPUT_END_MARKER = "[/tool output]"
 export const SPAWN_ACK_FALLBACK = "On it."

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { boundedOptimizationBound, cleanForChat, compactProgressText } from "../src/optimization.vibe"
+import { boundedOptimizationBound, cleanForChat, compactProgressText, extractCompletionSummary } from "../src/optimization.vibe"
 
 it("NaN output bounds fall back to the defaults", () => {
   assert.strictEqual(boundedOptimizationBound(Number.NaN, 200), 200)
@@ -13,4 +13,8 @@ it("NaN output bounds fall back to the defaults", () => {
   assert.strictEqual(cleanForChat("hello world", -10), "hello world")
   assert.strictEqual(cleanForChat("hello world", 1), "h")
   assert.strictEqual(compactProgressText("hello world", 2), "he")
+  assert.strictEqual(boundedOptimizationBound(1e9, 4000), 4000)
+  assert.strictEqual(cleanForChat("x".repeat(5000), 1e9).length, 4000)
+  assert.strictEqual(extractCompletionSummary("x".repeat(500), 1e9).length, 400)
+  assert.strictEqual(compactProgressText("x".repeat(500), 1e9).length, 160)
 })
