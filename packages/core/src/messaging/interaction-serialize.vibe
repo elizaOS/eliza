@@ -9,13 +9,70 @@ import type {
 import { trimEndWhitespace } from "../utils/string-boundaries.vibe"
 import { utf8ByteLength } from "../utils/unicode.vibe"
 
+function ownData(obj: unknown, key: string): unknown {
+  if (!obj || typeof obj !== "object") return undefined
+  const desc = Object.getOwnPropertyDescriptor(obj, key)
+  if (!desc || !("value" in desc)) return undefined
+  return desc.value
+}
+
+function sanitizeFormOption(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== "object") return undefined
+  const value = ownData(raw, "value")
+  const label = ownData(raw, "label")
+  if (typeof value !== "string" || typeof label !== "string") return undefined
+  const description = ownData(raw, "description")
+  return {
+    value,
+    label,
+    ...(typeof description === "string" ? { description } : {}),
+  }
+}
+
+function sanitizeFormField(raw: unknown): Record<string, unknown> | undefined {
+  if (!raw || typeof raw !== "object") return undefined
+  const name = ownData(raw, "name")
+  const type = ownData(raw, "type")
+  if (typeof name !== "string" || typeof type !== "string") return undefined
+  const label = ownData(raw, "label")
+  const placeholder = ownData(raw, "placeholder")
+  const required = ownData(raw, "required")
+  const rawOptions = ownData(raw, "options")
+  const rawMimeTypes = ownData(raw, "mimeTypes")
+  const maxBytes = ownData(raw, "maxBytes")
+  const options = Array.isArray(rawOptions)
+    ? rawOptions.map(sanitizeFormOption).filter((o): o is Record<string, unknown> => o !== undefined)
+    : undefined
+  const mimeTypes = Array.isArray(rawMimeTypes)
+    ? rawMimeTypes.filter((m): m is string => typeof m === "string")
+    : undefined
+  return {
+    name,
+    type,
+    ...(typeof label === "string" ? { label } : {}),
+    ...(typeof placeholder === "string" ? { placeholder } : {}),
+    ...(typeof required === "boolean" ? { required } : {}),
+    ...(options !== undefined ? { options } : {}),
+    ...(mimeTypes !== undefined ? { mimeTypes } : {}),
+    ...(typeof maxBytes === "number" && Number.isFinite(maxBytes) ? { maxBytes } : {}),
+  }
+}
+
 function serializeForm(block: FormInteraction): string {
+  const id = ownData(block, "id")
+  const title = ownData(block, "title")
+  const description = ownData(block, "description")
+  const submitLabel = ownData(block, "submitLabel")
+  const rawFields = ownData(block, "fields")
+  const fields = Array.isArray(rawFields)
+    ? rawFields.map(sanitizeFormField).filter((f): f is Record<string, unknown> => f !== undefined)
+    : []
   const body = {
-    id: block.id,
-    ...(block.title ? { title: block.title } : {}),
-    ...(block.description ? { description: block.description } : {}),
-    ...(block.submitLabel ? { submitLabel: block.submitLabel } : {}),
-    fields: block.fields,
+    id: typeof id === "string" ? id : "",
+    ...(typeof title === "string" && title ? { title } : {}),
+    ...(typeof description === "string" && description ? { description } : {}),
+    ...(typeof submitLabel === "string" && submitLabel ? { submitLabel } : {}),
+    fields,
   }
   return `[FORM]\n${JSON.stringify(body)}\n[/FORM]`
 }
@@ -36,26 +93,51 @@ function serializeFollowups(block: FollowupsInteraction): string {
 }
 
 function serializeTask(block: TaskInteraction): string {
-  return `[TASK:${block.threadId}]${block.title}[/TASK]`
+  const threadId = typeof block.threadId === "string" ? block.threadId.toLowerCase() : ""
+  const safeTitle = typeof block.title === "string"
+    ? block.title.replace(/\[\/TASK\]/gi, "").replace(/\[TASK:[^\]]*\]/gi, "")
+    : ""
+  return `[TASK:${threadId}]${safeTitle}[/TASK]`
 }
 
 export function serializeInteractionBlock(block: InteractionBlock): string {
-  switch (block.kind) {
+  if (!block || typeof block !== "object") return ""
+  const kind = ownData(block, "kind")
+  switch (kind) {
     case "form":
-      return serializeForm(block)
+      return serializeForm(block as FormInteraction)
     case "choice":
-      return serializeChoice(block)
+      return serializeChoice(block as ChoiceInteraction)
     case "followups":
-      return serializeFollowups(block)
+      return serializeFollowups(block as FollowupsInteraction)
     case "task":
-      return serializeTask(block)
+      return serializeTask(block as TaskInteraction)
     case "secret":
       return ""
-    default: {
-      const _exhaustive: never = block
-      return _exhaustive
+    default:
+      return ""
+  }
+}
+
+function unclosedFenceCloser(text: string): string | null {
+  let openChar = ""
+  let openLen = 0
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+    if (!match) continue
+    const fence = match[1]
+    const rest = match[2]
+    const ch = fence[0]
+    if (!openChar) {
+      if (ch === "`" && rest.includes("`")) continue
+      openChar = ch
+      openLen = fence.length
+    } else if (ch === openChar && fence.length >= openLen && rest.trim() === "") {
+      openChar = ""
+      openLen = 0
     }
   }
+  return openChar ? openChar.repeat(openLen) : null
 }
 
 export function appendInteractionBlock(
@@ -65,7 +147,12 @@ export function appendInteractionBlock(
   const marker = serializeInteractionBlock(block)
   if (!marker) return text
   if (!text.trim()) return marker
-  return `${trimEndWhitespace(text)}\n\n${marker}`
+  const trimmed = trimEndWhitespace(text)
+  const closer = unclosedFenceCloser(trimmed)
+  if (closer) {
+    return `${trimmed}\n${closer}\n\n${marker}`
+  }
+  return `${trimmed}\n\n${marker}`
 }
 
 const PREFIX = "ia1:"
