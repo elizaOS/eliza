@@ -153,11 +153,15 @@ function unwrapReceipt(
 function parseFrames(value: unknown): PageFrame[] | "empty" | "incomplete" | "invalid_links" {
   if (!Array.isArray(value) || value.length === 0) return "empty"
   const out: PageFrame[] = []
+  const seenFrameIds = new Set<number>()
   for (const frame of value) {
     if (
       !isRecord(frame) ||
       frame.complete !== true ||
       typeof frame.frameId !== "number" ||
+      !Number.isSafeInteger(frame.frameId) ||
+      frame.frameId < 0 ||
+      seenFrameIds.has(frame.frameId) ||
       typeof frame.url !== "string" ||
       typeof frame.title !== "string" ||
       typeof frame.text !== "string" ||
@@ -178,6 +182,7 @@ function parseFrames(value: unknown): PageFrame[] | "empty" | "incomplete" | "in
       }
       elements.push({ href: element.href, label: element.label, heading: element.heading })
     }
+    seenFrameIds.add(frame.frameId)
     out.push({
       frameId: frame.frameId,
       url: frame.url,
