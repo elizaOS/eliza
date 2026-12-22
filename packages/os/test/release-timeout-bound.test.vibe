@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedReleaseTimeout } from "../src/release/channel.vibe"
+
+it("NaN release timeout falls back to the default", () => {
+  assert.strictEqual(boundedReleaseTimeout(Number.NaN), 15000)
+  assert.strictEqual(boundedReleaseTimeout(Number.POSITIVE_INFINITY), 15000)
+  assert.strictEqual(boundedReleaseTimeout(undefined), 15000)
+  assert.strictEqual(boundedReleaseTimeout(3000), 3000)
+})
