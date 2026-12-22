@@ -1,0 +1,119 @@
+// spec/telegram/account.md, "Story: Sign in to my Telegram user account"; spec/telegram/chats.md, "Story: Browse and search my Telegram chats"; spec/telegram/conversation.md, "Story: Read and write a Telegram conversation"; spec/telegram/agent.md, "Only the owner's approval of the revision shown sends, and it sends exactly the proposed text to the proposed chat; an approval of anything else sends nothing"
+import { assert, describe, it } from "@effect/vitest"
+import { readTelegramIdentifierWord, telegramIdentifierRefused } from "../src/identifier-words.vibe"
+import { telegramAccountClient, telegramAccountRoot, telegramChatDeepLink, TelegramAccountRefused } from "../src/index.vibe"
+
+describe("telegram identifier words", () => {
+  it("reads shipped Telegram identifiers exactly, case preserved, edge padding folded, blank absent", () => {
+    for (const value of ["user:2001", "chat:3001", "channel:4001", "c1", "h0", "-12345", "bochen", "__proto__", "constructor"]) {
+      assert.strictEqual(readTelegramIdentifierWord(value), value)
+      assert.strictEqual(telegramIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readTelegramIdentifierWord("  user:2001  "), "user:2001")
+    assert.strictEqual(readTelegramIdentifierWord("\tchat:3001\t"), "chat:3001")
+    assert.strictEqual(readTelegramIdentifierWord("   "), undefined)
+    assert.strictEqual(telegramIdentifierRefused("   "), false)
+    assert.strictEqual(telegramIdentifierRefused(""), false)
+    assert.strictEqual(telegramIdentifierRefused(undefined), false)
+  })
+
+  it("refuses respelled Telegram identifiers instead of aliasing a clean one", () => {
+    for (const value of ["user:2001\u200b", "\u200b", "\u00a0user:2001", "chat:\u00a03001", "channel:4001\u202e", "c\u00851", "user:2001\n", "\ufeffbochen", "h0\u2060"]) {
+      assert.strictEqual(readTelegramIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(telegramIdentifierRefused(value), true, JSON.stringify(value))
+    }
+    assert.strictEqual(readTelegramIdentifierWord(42), undefined)
+    assert.strictEqual(readTelegramIdentifierWord(null), undefined)
+  })
+
+  it("links the chat named with padding, never a respelled alias, and keeps the peer-key colon", () => {
+    assert.strictEqual(telegramChatDeepLink("user:2001"), "/telegram/chats/user:2001")
+    assert.strictEqual(telegramChatDeepLink("  user:2001  "), "/telegram/chats/user:2001")
+    assert.notStrictEqual(telegramChatDeepLink("user:2001\u200b"), "/telegram/chats/user:2001")
+    assert.strictEqual(telegramChatDeepLink("chat:3001/extra"), "/telegram/chats/chat:3001%2Fextra")
+    assert.strictEqual(telegramChatDeepLink("chat:3001?x"), "/telegram/chats/chat:3001%3Fx")
+  })
+
+  it.effect("asks for the chat, cursor, revision, media, key, bot and name named with padding, and sends nothing for a respelled or blank one", effect () => {
+    const calls: Array<{ readonly method: "GET" | "POST"; readonly path: string; readonly body?: unknown }> = []
+    const client = telegramAccountClient({
+      effect request(method, path, body) {
+        calls.push({ method, path, ...(body === undefined ? {} : { body }) })
+        if (path.includes("/chats")) return { status: 200, body: { chats: [], folders: [], cursor: "c1", found: 0, unread: 0, mentions: 0, now: 100 } }
+        if (path.includes("/photo")) return { status: 200, body: {} }
+        if (path.includes("/media")) return { status: 200, body: {} }
+        if (path.includes("/history")) return { status: 200, body: { messages: [], cursor: "h1", unread: 0, readUpTo: 10 } }
+        if (path.includes("/search")) return { status: 200, body: { messages: [], chats: [], cursor: "s1" } }
+        if (path.includes("/forward")) return { status: 200, body: { outcome: "delivered", messages: [] } }
+        if (path.includes("/pin")) return { status: 200, body: { outcome: "delivered", chat: "user:2001", message: 102, pinned: true } }
+        if (path.includes("/bot-callback")) return { status: 200, body: { alert: false } }
+        if (path.includes("/bot-commands")) return { status: 200, body: { commands: [] } }
+        if (path.includes("/web-app")) return { status: 200, body: { url: "https://mini.example.test/app" } }
+        if (path.includes("/read")) return { status: 200, body: { chat: "user:2001", unread: 0, readUpTo: 102 } }
+        if (path.includes("/mute")) return { status: 200, body: { outcome: "delivered", chat: "user:2001", muteUntil: 0 } }
+        if (path.includes("/profile")) return { status: 200, body: { chat: "user:2001", kind: "DirectMessage", title: "Bo Chen" } }
+        if (path.includes("/resolve")) return { status: 200, body: { id: 2001, firstName: "Bo", username: "bochen" } }
+        if (path.endsWith("/front")) return { status: 200, body: { chat: "user:2001" } }
+        return { status: 200, body: { outcome: "delivered" } }
+      },
+    })
+
+    try client.chats({ cursor: "  c0  " })
+    try client.chatPhoto("  user:2001  ", "  -12345  ")
+    try client.messageMedia("\tuser:2001\t", 102, "  m1  ")
+    try client.history("  user:2001  ", "  h0  ", 20)
+    try client.search("noon", "  user:2001  ", "  s0  ")
+    try client.send("  user:2001  ", "  hello  ", "  k1  ")
+    try client.sendMedia({ chat: "  user:2001  ", kind: "photo", mime: "image/jpeg", base64: "AAAA", key: "  k2  " })
+    try client.edit("  user:2001  ", 102, "edited")
+    try client.remove("  user:2001  ", [102])
+    try client.react("  user:2001  ", 102, "👍")
+    try client.forward({ fromChat: "  chat:3001  ", toChat: "\tuser:2001\t", messages: [102] })
+    try client.pin({ chat: "  user:2001  ", message: 102 })
+    try client.botCallback({ chat: "  user:2001  ", message: 102, data: "abcd" })
+    try client.botCommands("  user:2001  ")
+    try client.requestWebApp({ chat: "  user:2001  ", bot: "  bochen_bot  " })
+    try client.markRead("  user:2001  ", 102)
+    try client.mute("  user:2001  ", true)
+    try client.profile("  user:2001  ")
+    try client.resolve("  bochen  ")
+    try client.front("  user:2001  ")
+
+    const sentBefore = calls.length
+    const refused = [
+      try Effect.flip(client.history("user:2001\u200b")),
+      try Effect.flip(client.history("   ")),
+      try Effect.flip(client.chats({ cursor: "c0\u200b" })),
+      try Effect.flip(client.search("noon", "user:2001\u00a0")),
+      try Effect.flip(client.send("user:2001", "hello", "k1\u202e")),
+      try Effect.flip(client.forward({ fromChat: "chat:3001", toChat: "  ", messages: [102] })),
+      try Effect.flip(client.resolve("\u200bbochen")),
+      try Effect.flip(client.front("user:2001\u2060")),
+    ]
+
+    try Effect.try(() => {
+      const paths = calls.map((c) => `${c.method} ${c.path}`)
+      assert.include(paths, `GET ${telegramAccountRoot}/chats?cursor=c0`)
+      assert.include(paths, `GET ${telegramAccountRoot}/photo?chat=user%3A2001&revision=-12345`)
+      assert.include(paths, `GET ${telegramAccountRoot}/media?chat=user%3A2001&message=102&id=m1`)
+      assert.include(paths, `GET ${telegramAccountRoot}/history?chat=user%3A2001&cursor=h0&limit=20`)
+      assert.include(paths, `GET ${telegramAccountRoot}/search?query=noon&chat=user%3A2001&cursor=s0`)
+      assert.include(paths, `GET ${telegramAccountRoot}/bot-commands?chat=user%3A2001`)
+      assert.include(paths, `GET ${telegramAccountRoot}/profile?chat=user%3A2001`)
+      assert.include(paths, `GET ${telegramAccountRoot}/resolve?name=bochen`)
+      const bodies = calls.map((c) => c.body)
+      assert.deepInclude(bodies, { chat: "user:2001", text: "  hello  ", key: "k1" })
+      assert.deepInclude(bodies, { chat: "user:2001", kind: "photo", mime: "image/jpeg", base64: "AAAA", key: "k2" })
+      assert.deepInclude(bodies, { chat: "user:2001", message: 102, text: "edited" })
+      assert.deepInclude(bodies, { chat: "user:2001", messages: [102] })
+      assert.deepInclude(bodies, { fromChat: "chat:3001", toChat: "user:2001", messages: [102] })
+      assert.deepInclude(bodies, { chat: "user:2001", bot: "bochen_bot" })
+      assert.deepInclude(bodies, { chat: "user:2001" })
+      assert.strictEqual(calls.length, sentBefore)
+      for (const failure of refused) {
+        assert.instanceOf(failure, TelegramAccountRefused)
+        assert.strictEqual(failure.code, "TELEGRAM_INVALID_IDENTIFIER")
+      }
+    })
+  })
+})

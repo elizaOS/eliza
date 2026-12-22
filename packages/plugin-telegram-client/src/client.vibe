@@ -3,6 +3,7 @@ import {
   AccountEventWire, BotCallbackAnswerWire, BotCommandsWire, ChangeWire, ChatPageWire, ChatPhotoReplyWire, DecisionWire, ForwardResultWire, MeProfileWire, MessageMediaReplyWire, MessagePageWire, MuteWire, PeerProfileWire, PersonWire, PinResultWire, ProposalsWire, ReadWire, SearchPageWire, StatusWire, WebAppWire,
   type AccountEvent, type Change, type ChatFilter, type ChatPage, type Marked, type MessagePage, type Muted, type Person, type Proposals, type SearchPage, type Status, type TelegramBotCallbackAnswer, type TelegramBotCommands, type TelegramChatPhoto, type TelegramForwardResult, type TelegramMediaData, type TelegramMeProfile, type TelegramPeerProfile, type TelegramPinResult, type TelegramProfilePhotoUpload, type TelegramSendMediaKind, type TelegramSendMediaMime, type TelegramWebApp,
 } from "./wire.schema.vibe"
+import { readTelegramIdentifierWord, telegramIdentifierRefused } from "./identifier-words.vibe"
 
 export const telegramAccountRoot = "/api/telegram/account"
 export const telegramAccountEvent = "telegram:account"
@@ -135,6 +136,9 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     return (Schema.decodeUnknownEffect(schema)(reply.body) catch effect () => { throw new TelegramAccountInvalid({ path }) })
   }
   const status = (path: string, body: unknown = {}) => call(StatusWire, "POST", path, body)
+  const invalidIdentifier = () => Effect.fail(new TelegramAccountRefused({ status: 0, code: "TELEGRAM_INVALID_IDENTIFIER", message: "The Telegram identifier could not be read." }))
+  const optionalId = (value: string | undefined): string | undefined | null =>
+    value === undefined ? undefined : telegramIdentifierRefused(value) ? null : readTelegramIdentifierWord(value)
   return {
     status: () => call(StatusWire, "GET", "/status"),
     sendPhone: (phone) => status("/sign-in/phone", { phone }),
@@ -144,28 +148,115 @@ export function telegramAccountClient(transport: TelegramAccountTransport): Tele
     qr: () => status("/sign-in/qr"),
     backToPhone: () => status("/sign-in/back"),
     signOut: () => status("/sign-out"),
-    chats: (asked) => call(ChatPageWire, "GET", `/chats${query({ filter: asked.filter, folder: asked.folderId, query: asked.query, cursor: asked.cursor, limit: asked.limit })}`),
-    chatPhoto: (chat, revision) => Effect.map(call(ChatPhotoReplyWire, "GET", `/photo${query({ chat, revision })}`), (reply) => reply.photo),
-    messageMedia: (chat, message, id) => Effect.map(call(MessageMediaReplyWire, "GET", `/media${query({ chat, message, id })}`), (reply) => reply.media),
-    history: (chat, cursor, limit) => call(MessagePageWire, "GET", `/history${query({ chat, cursor, limit })}`),
-    search: (text, chat, cursor, limit) => call(SearchPageWire, "GET", `/search${query({ query: text, chat, cursor, limit })}`),
-    send: (chat, text, key, replyTo) => call(ChangeWire, "POST", "/send", { chat, text, key, ...(replyTo === undefined ? {} : { replyTo }) }),
-    sendMedia: (input) => call(ChangeWire, "POST", "/send-media", input),
-    edit: (chat, message, text) => call(ChangeWire, "POST", "/edit", { chat, message, text }),
-    remove: (chat, messages) => call(ChangeWire, "POST", "/delete", { chat, messages }),
-    react: (chat, message, emoji) => call(ChangeWire, "POST", "/react", { chat, message, emoji }),
-    forward: (input) => call(ForwardResultWire, "POST", "/forward", input),
-    pin: (input) => call(PinResultWire, "POST", "/pin", input),
-    botCallback: (input) => call(BotCallbackAnswerWire, "POST", "/bot-callback", input),
-    botCommands: (chat) => call(BotCommandsWire, "GET", `/bot-commands${query({ chat })}`),
-    requestWebApp: (input) => call(WebAppWire, "POST", "/web-app", input),
-    markRead: (chat, upTo) => call(ReadWire, "POST", "/read", { chat, upTo }),
-    mute: (chat, muted) => call(MuteWire, "POST", "/mute", { chat, muted }),
-    profile: (chat, offset, limit) => call(PeerProfileWire, "GET", `/profile${query({ chat, offset, limit })}`),
+    chats: (asked) => {
+      const cursor = optionalId(asked.cursor)
+      return cursor === null
+        ? invalidIdentifier()
+        : call(ChatPageWire, "GET", `/chats${query({ filter: asked.filter, folder: asked.folderId, query: asked.query, cursor, limit: asked.limit })}`)
+    },
+    chatPhoto: (chat, revision) => {
+      const chatId = readTelegramIdentifierWord(chat)
+      const revisionId = readTelegramIdentifierWord(revision)
+      return chatId === undefined || revisionId === undefined
+        ? invalidIdentifier()
+        : Effect.map(call(ChatPhotoReplyWire, "GET", `/photo${query({ chat: chatId, revision: revisionId })}`), (reply) => reply.photo)
+    },
+    messageMedia: (chat, message, id) => {
+      const chatId = readTelegramIdentifierWord(chat)
+      const mediaId = readTelegramIdentifierWord(id)
+      return chatId === undefined || mediaId === undefined
+        ? invalidIdentifier()
+        : Effect.map(call(MessageMediaReplyWire, "GET", `/media${query({ chat: chatId, message, id: mediaId })}`), (reply) => reply.media)
+    },
+    history: (chat, cursor, limit) => {
+      const chatId = readTelegramIdentifierWord(chat)
+      const cursorId = optionalId(cursor)
+      return chatId === undefined || cursorId === null
+        ? invalidIdentifier()
+        : call(MessagePageWire, "GET", `/history${query({ chat: chatId, cursor: cursorId, limit })}`)
+    },
+    search: (text, chat, cursor, limit) => {
+      const chatId = optionalId(chat)
+      const cursorId = optionalId(cursor)
+      return chatId === null || cursorId === null
+        ? invalidIdentifier()
+        : call(SearchPageWire, "GET", `/search${query({ query: text, chat: chatId, cursor: cursorId, limit })}`)
+    },
+    send: (chat, text, key, replyTo) => {
+      const chatId = readTelegramIdentifierWord(chat)
+      const keyId = readTelegramIdentifierWord(key)
+      return chatId === undefined || keyId === undefined
+        ? invalidIdentifier()
+        : call(ChangeWire, "POST", "/send", { chat: chatId, text, key: keyId, ...(replyTo === undefined ? {} : { replyTo }) })
+    },
+    sendMedia: (input) => {
+      const chatId = readTelegramIdentifierWord(input.chat)
+      const keyId = optionalId(input.key)
+      return chatId === undefined || keyId === null
+        ? invalidIdentifier()
+        : call(ChangeWire, "POST", "/send-media", { ...input, chat: chatId, ...(keyId === undefined ? { key: undefined } : { key: keyId }) })
+    },
+    edit: (chat, message, text) => {
+      const chatId = readTelegramIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(ChangeWire, "POST", "/edit", { chat: chatId, message, text })
+    },
+    remove: (chat, messages) => {
+      const chatId = readTelegramIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(ChangeWire, "POST", "/delete", { chat: chatId, messages })
+    },
+    react: (chat, message, emoji) => {
+      const chatId = readTelegramIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(ChangeWire, "POST", "/react", { chat: chatId, message, emoji })
+    },
+    forward: (input) => {
+      const fromChat = readTelegramIdentifierWord(input.fromChat)
+      const toChat = readTelegramIdentifierWord(input.toChat)
+      return fromChat === undefined || toChat === undefined
+        ? invalidIdentifier()
+        : call(ForwardResultWire, "POST", "/forward", { ...input, fromChat, toChat })
+    },
+    pin: (input) => {
+      const chatId = readTelegramIdentifierWord(input.chat)
+      return chatId === undefined ? invalidIdentifier() : call(PinResultWire, "POST", "/pin", { ...input, chat: chatId })
+    },
+    botCallback: (input) => {
+      const chatId = readTelegramIdentifierWord(input.chat)
+      return chatId === undefined ? invalidIdentifier() : call(BotCallbackAnswerWire, "POST", "/bot-callback", { ...input, chat: chatId })
+    },
+    botCommands: (chat) => {
+      const chatId = readTelegramIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(BotCommandsWire, "GET", `/bot-commands${query({ chat: chatId })}`)
+    },
+    requestWebApp: (input) => {
+      const chatId = readTelegramIdentifierWord(input.chat)
+      const botId = optionalId(input.bot)
+      return chatId === undefined || botId === null
+        ? invalidIdentifier()
+        : call(WebAppWire, "POST", "/web-app", { ...input, chat: chatId, ...(botId === undefined ? { bot: undefined } : { bot: botId }) })
+    },
+    markRead: (chat, upTo) => {
+      const chatId = readTelegramIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(ReadWire, "POST", "/read", { chat: chatId, upTo })
+    },
+    mute: (chat, muted) => {
+      const chatId = readTelegramIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(MuteWire, "POST", "/mute", { chat: chatId, muted })
+    },
+    profile: (chat, offset, limit) => {
+      const chatId = readTelegramIdentifierWord(chat)
+      return chatId === undefined ? invalidIdentifier() : call(PeerProfileWire, "GET", `/profile${query({ chat: chatId, offset, limit })}`)
+    },
     updateMeProfile: (input) => call(MeProfileWire, "POST", "/me/profile", input),
-    resolve: (name) => call(PersonWire, "GET", `/resolve${query({ name })}`),
+    resolve: (name) => {
+      const nameId = readTelegramIdentifierWord(name)
+      return nameId === undefined ? invalidIdentifier() : call(PersonWire, "GET", `/resolve${query({ name: nameId })}`)
+    },
     contacts: () => call(Schema.Array(PersonWire), "GET", "/contacts"),
-    effect front(chat) { try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat }) },
+    effect front(chat) {
+      const chatId = readTelegramIdentifierWord(chat)
+      if (chatId === undefined) throw new TelegramAccountRefused({ status: 0, code: "TELEGRAM_INVALID_IDENTIFIER", message: "The Telegram identifier could not be read." })
+      try call(Schema.Struct({ chat: Schema.String }), "POST", "/front", { chat: chatId })
+    },
     proposals: () => call(ProposalsWire, "GET", "/proposals"),
     approve: (id, revision) => call(DecisionWire, "POST", "/proposals/approve", { id, revision }),
     decline: (id) => call(DecisionWire, "POST", "/proposals/decline", { id }),
@@ -180,7 +271,7 @@ export function readAccountEvent(frame: unknown): AccountEvent | undefined {
 }
 
 export function telegramChatDeepLink(chat: string): string {
-  return `/telegram/chats/${chat}`
+  return `/telegram/chats/${encodeURIComponent(readTelegramIdentifierWord(chat) ?? chat).replaceAll("%3A", ":")}`
 }
 
 export function telegramProposalDeepLink(proposal: number): string {
