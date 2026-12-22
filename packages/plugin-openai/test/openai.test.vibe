@@ -972,6 +972,19 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
         },
         "malformed research": { id: "resp_bad", status: "completed", output: "not-an-array" },
         "queued research": { id: "resp_queued", status: "queued", output: null },
+        "mcp research": {
+          id: "resp_mcp",
+          status: "completed",
+          output: [{
+            id: "mcp_1",
+            type: "mcp_tool_call",
+            status: "completed",
+            server_label: "docs",
+            name: "search",
+            arguments: "{\"query\":\"eliza\"}",
+            output: "{\"hits\":2}",
+          }],
+        },
       }
       const requested = req.json?.input
       if (typeof requested === "string" && requested in replies) {
@@ -1090,6 +1103,17 @@ it('Embeddings, images, audio transcription/TTS, deep research, and lazy BPE tok
     assert.strictEqual(research.text, "Deep synthesis.")
     assert.strictEqual(research.annotations.length, 1)
     assert.strictEqual(research.outputItems.length, 2)
+
+    const mcpResearch = await handleResearch(rt, { input: "mcp research" })
+    assert.deepStrictEqual(mcpResearch.outputItems, [{
+      id: "mcp_1",
+      status: "completed",
+      type: "mcp_tool_call",
+      serverLabel: "docs",
+      toolName: "search",
+      arguments: { query: "eliza" },
+      result: "{\"hits\":2}",
+    }])
 
     const mixed = await handleResearch(rt, { input: "mixed research", tools: [{ type: "file_search", vectorStoreIds: ["vs_1"] }] })
     const reported = { url: "https://example.com/report?x=1", title: "Example Report", startIndex: 0, endIndex: 16 }
