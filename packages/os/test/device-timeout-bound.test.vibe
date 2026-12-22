@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDeviceBound } from "../src/image/device.vibe"
+
+it("NaN device timeouts fall back to the defaults", () => {
+  assert.strictEqual(boundedDeviceBound(Number.NaN, 600000), 600000)
+  assert.strictEqual(boundedDeviceBound(Number.POSITIVE_INFINITY, 2000), 2000)
+  assert.strictEqual(boundedDeviceBound(undefined, 120000), 120000)
+  assert.strictEqual(boundedDeviceBound(5000, 120000), 5000)
+})
