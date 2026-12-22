@@ -443,7 +443,11 @@ effect function observeMessages(
 }
 
 export function boundedMessagesLimit(value: number | undefined, fallback: number): number {
-  return value !== undefined && Number.isFinite(value) ? value : fallback
+  // A fractional or non-positive limit is refused downstream as
+  // invalid-limit just like NaN, so only a positive safe integer is
+  // passed through; anything else applies the bounded default page.
+  // Large safe integers still reach the downstream page check.
+  return value !== undefined && Number.isSafeInteger(value) && value >= 1 ? value : fallback
 }
 
 export function messagesClient(plugin: MessagesNativePlugin = messagesPlugin(), journal: ActionJournalPlugin = actionJournalPlugin()): MessagesClient {

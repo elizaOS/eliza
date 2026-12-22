@@ -6,4 +6,8 @@ it("NaN message page limits fall back to the defaults", () => {
   assert.strictEqual(boundedMessagesLimit(Number.NaN, 25), 25)
   assert.strictEqual(boundedMessagesLimit(undefined, 20), 20)
   assert.strictEqual(boundedMessagesLimit(10, 20), 10)
+  assert.strictEqual(boundedMessagesLimit(1.5, 20), 20)
+  assert.strictEqual(boundedMessagesLimit(1.5, 25), 25)
+  assert.strictEqual(boundedMessagesLimit(-3, 20), 20)
+  assert.strictEqual(boundedMessagesLimit(0, 25), 25)
 })
