@@ -20,11 +20,18 @@ module edge {
     }
   }
   /** @throws {never} */
+  export function utcMsOf(year: number, monthIndex: number, day: number, hour = 0, minute = 0, second = 0): number {
+    const at = new Date(0)
+    at.setUTCFullYear(year, monthIndex, day)
+    at.setUTCHours(hour, minute, second, 0)
+    return at.getTime()
+  }
+  /** @throws {never} */
   export function utcOffsetAt(ms: number, timeZone: string): number | undefined {
     const parts = zoneParts(ms, timeZone)
     if (parts === undefined) return undefined
     const second = new Date(ms).getUTCSeconds()
-    return Date.UTC(parts.year, parts.month - 1, parts.day, Math.floor(parts.minute / 60), parts.minute % 60, second) - ms
+    return utcMsOf(parts.year, parts.month - 1, parts.day, Math.floor(parts.minute / 60), parts.minute % 60, second) - ms
   }
   /** @throws {never} */
   export function isoOf(ms: number): string {
@@ -32,7 +39,7 @@ module edge {
     return Number.isNaN(at.getTime()) ? new Date(0).toISOString() : at.toISOString()
   }
 }
-import { isoOf, utcOffsetAt, zoneParts } from edge
+import { isoOf, utcMsOf, utcOffsetAt, zoneParts } from edge
 
 export { isoOf }
 
@@ -79,13 +86,13 @@ export function civilDayNumber(text: string): number {
 }
 
 function dayOfWeek(date: CivilDate): number {
-  return new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay()
+  return new Date(utcMsOf(date.year, date.month - 1, date.day)).getUTCDay()
 }
 
 export function addCivilDays(text: string, days: number): string {
   const date = parseCivilDate(text)
   if (date === undefined) return text
-  const shifted = new Date(Date.UTC(date.year, date.month - 1, date.day + days))
+  const shifted = new Date(utcMsOf(date.year, date.month - 1, date.day + days))
   return formatCivilDate({ year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1, day: shifted.getUTCDate() })
 }
 
@@ -110,7 +117,7 @@ export function civilToEpochMs(dueDate: string, dueMinute: number | null, timeZo
   const date = parseCivilDate(dueDate)
   if (date === undefined) return null
   const minute = dueMinute === null ? unalertedMinute : clamp(dueMinute, 0, 1439)
-  const wall = Date.UTC(date.year, date.month - 1, date.day, Math.floor(minute / 60), minute % 60)
+  const wall = utcMsOf(date.year, date.month - 1, date.day, Math.floor(minute / 60), minute % 60)
   const wallOffset = utcOffsetAt(wall, timeZone)
   if (wallOffset === undefined) return wall
   const first = wall - wallOffset
