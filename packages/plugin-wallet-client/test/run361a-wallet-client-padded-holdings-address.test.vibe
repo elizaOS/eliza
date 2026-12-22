@@ -15,6 +15,12 @@ describe("createWalletClient padded holdings address", () => {
     const seen: string[] = []
     const fakeHttp = HttpClient.make((req) => effect {
       seen.push(req.url)
+      if (req.url.includes("spend")) return HttpClientResponse.fromWeb(req, jsonResponse({
+        service: "inference", family: "evm", chainId: "1", asset: "native",
+        spentToday: "100", reservedToday: "0",
+        remaining: { globalRequest: "500", serviceRequest: "250", globalDay: "900", serviceDay: "400" },
+        autonomousTradesToday: 1,
+      }, 200))
       return HttpClientResponse.fromWeb(req, jsonResponse({
         account: { family: "evm", address: "0xA1" },
         holdings: [{ family: "evm", chainId: "1", asset: "native", symbol: "ETH", decimals: 18, atomicUnits: "1000" }],
@@ -24,7 +30,13 @@ describe("createWalletClient padded holdings address", () => {
     provide Layer.succeed(HttpClient.HttpClient, fakeHttp) {
       const client = createWalletClient({ baseUrl: "https://agent.local" })
       try client.holdings({ family: " evm ", address: " 0xA1 " } as never)
-      try Effect.try(() => assert.deepStrictEqual(seen, ["https://agent.local/api/wallet/holdings?family=evm&account=0xA1"]))
+      try client.spendRoom({ family: " evm ", asset: " native ", service: " inference " } as never)
+      try client.holdings({ family: " ", address: " " } as never)
+      try Effect.try(() => assert.deepStrictEqual(seen, [
+        "https://agent.local/api/wallet/holdings?family=evm&account=0xA1",
+        "https://agent.local/api/wallet/spend-room?family=evm&asset=native&service=inference",
+        "https://agent.local/api/wallet/holdings?family=&account=",
+      ]))
     }
   })
 })

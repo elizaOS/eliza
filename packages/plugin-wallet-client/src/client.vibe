@@ -95,9 +95,9 @@ export function createWalletClient(options: WalletClientOptions = {}): WalletCli
     review: (id) => request("POST", walletPaths.review(id), WalletReview, {}),
     decide: (id, decision) => request("POST", walletPaths.decide(id), WalletDecided, decision),
     spendRoom: (query) => {
-      const params = [`family=${encodeURIComponent(query.family)}`]
-      if (query.asset !== undefined) params.push(`asset=${encodeURIComponent(query.asset)}`)
-      if (query.service !== undefined) params.push(`service=${encodeURIComponent(query.service)}`)
+      const params = [`family=${encodeURIComponent(query.family.trim())}`]
+      if (query.asset !== undefined) params.push(`asset=${encodeURIComponent(query.asset.trim())}`)
+      if (query.service !== undefined) params.push(`service=${encodeURIComponent(query.service.trim())}`)
       return request("GET", `${walletPaths.spendRoom}?${params.join("&")}`, WalletSpendRoom)
     },
     previewOperation: (input) => request("POST", walletPaths.previewOperation, WalletOperationPreviewResponse, input),
