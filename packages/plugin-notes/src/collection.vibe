@@ -315,7 +315,7 @@ function trashFacts(entry: TrashedNote, retentionOn: boolean, sharedAudio: boole
 }
 
 export effect function restoreIn(document: NotesDocument, request: { readonly id: string; readonly expectedRevision: number; readonly deletedAt?: string }, at: Instant, retentionOn: boolean): Change<StickyNote>!NotesRefused {
-  const entry = document.trash.find((row) => row.note.id === request.id)
+  const entry = document.trash.find((row) => row.note.id === request.id && row.deletedAt === request.deletedAt)
   const evidence = {
     currentOwner: true, canUpdate: true, activeId: document.notes.some((note) => note.id === request.id),
     matchesDeletion: entry !== undefined && request.deletedAt === entry.deletedAt,
