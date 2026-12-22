@@ -37,13 +37,13 @@ type RequestStatus = Waiting | PickerOpen | AskingAndroid | Saving | DialogAccep
   | PermissionAnswered({ answer: PermissionAnswer }) | Saved | SaveFailed | Dispatched | NoHandler | Dismissed
 type PageRequest = { id: int, surface: str, gen: int, kind: RequestKind, status: RequestStatus }
 type Picker = PickerIdle | PickerFor({ request: int })
-type OpenBrowser = NoBrowser | BrowserFor({ surface: str, gen: int })
-type PageRequests = { host: L::SurfaceHost, requests: List[PageRequest], issued: int, picker: Picker, browser: OpenBrowser }
+type OpenBrowser = { surface: str, gen: int }
+type PageRequests = { host: L::SurfaceHost, requests: List[PageRequest], issued: int, picker: Picker, browsers: List[OpenBrowser] }
 type PageNotice = Asked({ surface: str, request: int, kind: RequestKind }) | PermissionWithdrawn({ surface: str, request: int })
   | Started({ surface: str, href: str }) | DownloadFinished({ surface: str, request: int, saved: bool })
   | BrowserOpened({ surface: str, href: str }) | BrowserClosed({ surface: str })
 type PageChange = { state: PageRequests, out: List[PageNotice] }
-pure val initial: PageRequests = { host: L::initial, requests: List(), issued: 0, picker: PickerIdle, browser: NoBrowser }
+pure val initial: PageRequests = { host: L::initial, requests: List(), issued: 0, picker: PickerIdle, browsers: List() }
 pure val maxWaiting = 4
 pure def active(st: RequestStatus): bool = st == Waiting or st == PickerOpen or st == AskingAndroid
 pure def shownOnly(kind: RequestKind): bool = kind != OtherApp and kind != BlockedSignIn
@@ -308,8 +308,14 @@ provider, says whether the device has another browser
 page would open (`openUrl`). `openIdentityProvider` opens that page in the
 person's other browser, with its own storage: the website that asked, never
 the provider's own address, since a sign-in finished there would return to
-a website that never started it. An address the app itself asked for is the
-website when it is a sign-in page. Either settles `Dispatched`, or
+a website that never started it. That website is the one the app asked for
+while its load is still under way (at its secure address, when it was tried
+there), and otherwise the page shown: a load that ended without a page, a
+move within the page, a leave-page dialog I refused and a link I tapped all
+leave it to the page shown. An address the app itself asked for is the
+website when it is a sign-in page. `openUrl` is null when that page cannot
+be opened; opening it is then refused (`PAGE_NOT_OPENABLE`) and the request
+stays held. Either settles `Dispatched`, or
 `NoHandler` when nothing can open it (`EXTERNAL_APP_UNAVAILABLE`,
 `IDENTITY_BROWSER_UNAVAILABLE`); the page stays where it is.
 
@@ -330,33 +336,36 @@ pure def sometimesNoAppForLink(s: PageRequests): bool = s.requests.some(r => r.k
 `openPageInBrowser` names only the surface. The shell opens its last shown
 HTTPS page, the page that failed to load after it, or, when nothing was
 shown, the address it was asked to open;
-while a refused sign-in page waits, the page its request names; and a site
-without a secure version at its `http` address. The browser
+while a refused sign-in page waits, the page its request names and never
+another; and a site without a secure version at its `http` address. The browser
 keeps its own sign-ins and gets only the address: no cookie, form or page
 content. A page under a security block, the host app's own page and an
 address with a user name are refused (`PAGE_NOT_OPENABLE`). The browser is
 named outright, never this app, a WebView test shell or a chooser: the
 person's default, before one that can show the page beside the app, before
 any other. It opens beside the app where there is room and over it where
-there is not. When the person closes it, `browserClosed` is reported once
-for a surface that is still open, so the app can load the page again.
+there is not. Several may be open at once. When the person closes one,
+`browserClosed` is reported once to the surface that opened it, if that is
+still open, so the app can load the page again.
 
 ```quint
 pure def genOf(host: L::SurfaceHost, id: str): int = host.surfaces.foldl(0, (g, x) => if (x.id == id) x.gen else g)
 pure def opensOutside(x: L::NativeSurface, id: str): bool = x.id == id and x.page.result != L::PageBlocked
 pure def mayLeave(host: L::SurfaceHost, id: str): bool = host.surfaces.some(x => opensOutside(x, id))
 pure def openInBrowser(id: str, s: PageRequests, found: bool): PageChange =
-  if (found) { state: { ...s, browser: BrowserFor({ surface: id, gen: genOf(s.host, id) }) },
+  if (found) { state: { ...s, browsers: s.browsers.append({ surface: id, gen: genOf(s.host, id) }) },
     out: s.host.surfaces.select(x => opensOutside(x, id)).listMap(x => BrowserOpened({ surface: id, href: x.page.href })) }
   else { state: s, out: List() }
 pure def canOpenPageInBrowser(s: PageRequests, realm: L::Realm, id: str, found: bool): bool = L::owns(s.host, realm, id) and mayLeave(s.host, id)
 pure def openPageInBrowser(s: PageRequests, realm: L::Realm, id: str, found: bool): PageChange = openInBrowser(id, s, found)
-pure def openedFor(s: PageRequests, x: L::NativeSurface): bool = s.browser == BrowserFor({ surface: x.id, gen: x.gen })
-pure def canBrowserClosed(s: PageRequests): bool = s.browser != NoBrowser
-pure def browserClosed(s: PageRequests): PageChange =
-  { state: { ...s, browser: NoBrowser }, out: s.host.surfaces.select(x => openedFor(s, x)).listMap(x => BrowserClosed({ surface: x.id })) }
+pure def openedFor(b: OpenBrowser, x: L::NativeSurface): bool = b.surface == x.id and b.gen == x.gen
+pure def closingOf(host: L::SurfaceHost, b: OpenBrowser): List[PageNotice] =
+  host.surfaces.select(x => openedFor(b, x)).listMap(x => BrowserClosed({ surface: x.id }))
+pure def canBrowserClosed(s: PageRequests, position: int): bool = position >= 0 and position < s.browsers.length()
+pure def browserClosed(s: PageRequests, position: int): PageChange =
+  { state: { ...s, browsers: s.browsers.removeAt(position) }, out: closingOf(s.host, s.browsers.nthOr(position, { surface: "", gen: 0 })) }
 pure def stepABrowserOpensOnlyForThePageIChose(before: PageRequests, via: str, after: PageRequests, out: List[PageNotice]): bool =
-  (after.browser == before.browser or via == "openPageInBrowser" or via == "openIdentityProvider" or via == "browserClosed") and
+  (after.browsers == before.browsers or via == "openPageInBrowser" or via == "openIdentityProvider" or via == "browserClosed") and
   out.every(n => match n {
     | BrowserOpened(o) => (via == "openPageInBrowser" or via == "openIdentityProvider") and
         before.host.surfaces.some(x => opensOutside(x, o.surface) and x.page.href == o.href)
@@ -364,10 +373,14 @@ pure def stepABrowserOpensOnlyForThePageIChose(before: PageRequests, via: str, a
   })
 pure def stepAClosedBrowserIsReportedToAnOpenSurface(before: PageRequests, via: str, after: PageRequests, out: List[PageNotice]): bool =
   out.every(n => match n {
-    | BrowserClosed(c) => via == "browserClosed" and after.browser == NoBrowser and
-        after.host.surfaces.some(x => x.id == c.surface and openedFor(before, x))
+    | BrowserClosed(c) => via == "browserClosed" and
+        after.host.surfaces.some(x => x.id == c.surface and before.browsers.some(b => openedFor(b, x)))
     | _ => true
-  }) and (via == "browserClosed" and before.host.surfaces.some(x => openedFor(before, x)) implies out.length() > 0)
-pure def sometimesBrowserOpenForAPage(s: PageRequests): bool = s.host.surfaces.some(x => openedFor(s, x))
-pure def sometimesBrowserOutlivesItsPage(s: PageRequests): bool = s.browser != NoBrowser and not(s.host.surfaces.some(x => openedFor(s, x)))
+  }) and (via == "browserClosed" implies after.browsers.length() + 1 == before.browsers.length() and
+    before.browsers.some(b => out == closingOf(before.host, b)))
+pure val positionValues = Set(0, 1)
+pure def sometimesBrowserOpenForAPage(s: PageRequests): bool = s.host.surfaces.some(x => s.browsers.some(b => openedFor(b, x)))
+pure def sometimesBrowserOutlivesItsPage(s: PageRequests): bool = s.browsers.some(b => not(s.host.surfaces.some(x => openedFor(b, x))))
+pure def sometimesTwoBrowsersOpenForOnePage(s: PageRequests): bool =
+  s.host.surfaces.some(x => s.browsers.select(b => openedFor(b, x)).length() >= 2)
 ```

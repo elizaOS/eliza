@@ -1,14 +1,20 @@
 lemma OpenInBrowserBridge(id: string, s: PageRequests, found: bool)
   ensures openInBrowser(id, s, found) ==
     (if found then
-       PageChange(s.(browser := BrowserFor(id, genOf(s.host, id))), (var s_map := ProofLib.Filter((x: os__browser__surface__lifecycle_NativeSurface) => opensOutside(x, id), s.host.surfaces); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; BrowserOpened(id, x.page.href))))
+       PageChange(s.(browsers := s.browsers + [OpenBrowser(id, genOf(s.host, id))]), (var s_map := ProofLib.Filter((x: os__browser__surface__lifecycle_NativeSurface) => opensOutside(x, id), s.host.surfaces); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; BrowserOpened(id, x.page.href))))
      else
        PageChange(s, []))
 {}
 
-lemma BrowserClosedBridge(s: PageRequests)
-  ensures browserClosed(s) ==
-    PageChange(s.(browser := NoBrowser), (var s_map := ProofLib.Filter((x: os__browser__surface__lifecycle_NativeSurface) => openedFor(s, x), s.host.surfaces); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; BrowserClosed(x.id))))
+lemma ClosingBridge(host: os__browser__surface__lifecycle_SurfaceHost, b: OpenBrowser)
+  ensures closingOf(host, b) ==
+    (var s_map := ProofLib.Filter((x: os__browser__surface__lifecycle_NativeSurface) => openedFor(b, x), host.surfaces); seq(|s_map|, i_map requires 0 <= i_map < |s_map| => var x := s_map[i_map]; BrowserClosed(x.id)))
+{}
+
+lemma BrowserClosedBridge(s: PageRequests, position: int)
+  requires 0 <= position < |s.browsers|
+  ensures browserClosed(s, position) ==
+    PageChange(s.(browsers := s.browsers[..position] + s.browsers[position + 1..]), closingOf(s.host, s.browsers[position]))
 {}
 
 lemma OpenedNotices(id: string, s: PageRequests, found: bool)
@@ -713,30 +719,33 @@ lemma openPageInBrowser_ensures(s: PageRequests, realm: os__browser__surface__li
   }
 }
 
-lemma browserClosed_ensures(s: PageRequests)
-  ensures (inv(s) ==> canBrowserClosed(s) ==> alwaysHeldRequestsAreOnSurfacesThatMayHoldThem(browserClosed(s).state))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> alwaysRequestIdsAreIssuedOnce(browserClosed(s).state))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> alwaysOneAtATimeKindsWaitAlone(browserClosed(s).state))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> alwaysOutcomeFitsItsKind(browserClosed(s).state))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> alwaysAnOpenPickerServesItsRequest(browserClosed(s).state))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> alwaysASaveRunsOnlyWhileItsSurfaceIsOpen(browserClosed(s).state))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> stepOnlyAHeldRequestIsReported(s, "browserClosed", browserClosed(s).state, browserClosed(s).out))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> stepEveryOutcomeIsItsAnswerOrAnEnding(s, "browserClosed", browserClosed(s).state))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> stepRequestsAreNeverForgotten(s, browserClosed(s).state))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "browserClosed", browserClosed(s).state, browserClosed(s).out))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> stepGrantFollowsMyGrantAndAndroid(s, "browserClosed", browserClosed(s).state))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> stepABrowserOpensOnlyForThePageIChose(s, "browserClosed", browserClosed(s).state, browserClosed(s).out))
-  ensures (inv(s) ==> canBrowserClosed(s) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "browserClosed", browserClosed(s).state, browserClosed(s).out))
+lemma browserClosed_ensures(s: PageRequests, position: int)
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysHeldRequestsAreOnSurfacesThatMayHoldThem(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysRequestIdsAreIssuedOnce(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysOneAtATimeKindsWaitAlone(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysOutcomeFitsItsKind(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysAnOpenPickerServesItsRequest(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> alwaysASaveRunsOnlyWhileItsSurfaceIsOpen(browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepOnlyAHeldRequestIsReported(s, "browserClosed", browserClosed(s, position).state, browserClosed(s, position).out))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepEveryOutcomeIsItsAnswerOrAnEnding(s, "browserClosed", browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepRequestsAreNeverForgotten(s, browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepEndedPermissionsAreWithdrawnBeforeTheStart(s, "browserClosed", browserClosed(s, position).state, browserClosed(s, position).out))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepGrantFollowsMyGrantAndAndroid(s, "browserClosed", browserClosed(s, position).state))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepABrowserOpensOnlyForThePageIChose(s, "browserClosed", browserClosed(s, position).state, browserClosed(s, position).out))
+  ensures (inv(s) ==> canBrowserClosed(s, position) ==> stepAClosedBrowserIsReportedToAnOpenSurface(s, "browserClosed", browserClosed(s, position).state, browserClosed(s, position).out))
 {
-  if inv(s) && canBrowserClosed(s) {
-    var after := browserClosed(s);
-    BrowserClosedBridge(s);
-    var p := (x: os__browser__surface__lifecycle_NativeSurface) => openedFor(s, x);
+  if inv(s) && canBrowserClosed(s, position) {
+    var after := browserClosed(s, position);
+    BrowserClosedBridge(s, position);
+    var b := s.browsers[position];
+    var p := (x: os__browser__surface__lifecycle_NativeSurface) => openedFor(b, x);
     forall x
-      ensures x in ProofLib.Filter(p, s.host.surfaces) <==> x in s.host.surfaces && openedFor(s, x)
+      ensures x in ProofLib.Filter(p, s.host.surfaces) <==> x in s.host.surfaces && openedFor(b, x)
     {
       ProofLib.FilterMember(p, s.host.surfaces, x);
     }
+    ClosingBridge(s.host, b);
+    assert b in s.browsers && after.out == closingOf(s.host, b);
     RequestsNeverForgotten(s, after.state);
     NoEndedPermissions(s, "browserClosed", after.state, after.out);
   }

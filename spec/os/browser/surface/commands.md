@@ -31,7 +31,8 @@ and cancels its waiting dialog, since a held dialog would block the load. `goBac
 `reloadSurface` and `stopLoading` end any pending approval, and
 `stopLoading` also ends the page's history observation while keeping the
 dialog. `navigate` loads with GET, puts the page
-on the address's origin and ends a security block (`lifecycle.md`).
+on the address's origin and, once that page starts, ends a security block
+(`lifecycle.md`).
 
 ```quint
 import lifecycle as L from "./lifecycle"

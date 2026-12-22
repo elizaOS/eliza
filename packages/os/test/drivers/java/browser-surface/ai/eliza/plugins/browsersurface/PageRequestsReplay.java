@@ -98,7 +98,7 @@ public final class PageRequestsReplay {
     private final List<Request> requests = new ArrayList<>();
     private long issued;
     private long picker;
-    private Surface browserFor;
+    private final List<Surface> browsers = new ArrayList<>();
     private final BrowserDownloadPolicy.History downloads = new BrowserDownloadPolicy.History();
     private final List<String> out = new ArrayList<>();
 
@@ -111,7 +111,7 @@ public final class PageRequestsReplay {
         requests.clear();
         issued = 0;
         picker = 0;
-        browserFor = null;
+        browsers.clear();
         downloads.clear();
     }
 
@@ -226,7 +226,7 @@ public final class PageRequestsReplay {
 
     private void openInBrowser(Surface x, boolean found) {
         if (!found) return;
-        browserFor = x;
+        browsers.add(x);
         out.add("{\"tag\":\"BrowserOpened\",\"surface\":" + quote(x.id) + ",\"href\":" + quote(x.href) + "}");
     }
 
@@ -372,9 +372,10 @@ public final class PageRequestsReplay {
                 openInBrowser(surface(id), (Boolean) e.get("found"));
             }
             case "browserClosed" -> {
-                if (browserFor == null) return false;
-                if (surfaces.contains(browserFor)) out.add("{\"tag\":\"BrowserClosed\",\"surface\":" + quote(browserFor.id) + "}");
-                browserFor = null;
+                long position = (Long) e.get("position");
+                if (position < 0 || position >= browsers.size()) return false;
+                Surface opener = browsers.remove((int) position);
+                if (surfaces.contains(opener)) out.add("{\"tag\":\"BrowserClosed\",\"surface\":" + quote(opener.id) + "}");
             }
             default -> throw new IllegalArgumentException("unknown event " + type);
         }
@@ -389,11 +390,11 @@ public final class PageRequestsReplay {
         for (Surface x : surfaces) shown.add(x.json());
         for (Request r : requests) held.add(r.json());
         String pick = picker == 0 ? "{\"tag\":\"PickerIdle\"}" : "{\"tag\":\"PickerFor\",\"request\":" + picker + "}";
-        String browser = browserFor == null ? "{\"tag\":\"NoBrowser\"}"
-                : "{\"tag\":\"BrowserFor\",\"surface\":" + quote(browserFor.id) + ",\"gen\":" + browserFor.gen + "}";
+        List<String> open = new ArrayList<>();
+        for (Surface x : browsers) open.add("{\"surface\":" + quote(x.id) + ",\"gen\":" + x.gen + "}");
         return "{\"host\":{\"support\":" + support + ",\"leases\":[" + String.join(",", realms) + "],\"surfaces\":[" + String.join(",", shown)
                 + "],\"issued\":" + surfacesIssued + ",\"keyboard\":{\"visible\":false,\"height\":0}},\"requests\":[" + String.join(",", held)
-                + "],\"issued\":" + issued + ",\"picker\":" + pick + ",\"browser\":" + browser + "}";
+                + "],\"issued\":" + issued + ",\"picker\":" + pick + ",\"browsers\":[" + String.join(",", open) + "]}";
     }
 
     private String answer(String line) {
