@@ -99,12 +99,12 @@ export function normalizeOrigin(url: string): { key: string; https: string | nul
       return null;
     }
   } else {
-    const scp = spelled.match(/^[^@/]+@([^:/]+):(.+?)$/);
+    const scp = spelled.match(/^[^@/]+@([^:/]+)[:/](.+?)$/);
     if (!scp) return null;
     host = scp[1];
     repoPath = scp[2];
   }
-  const cleanPath = (repoPath ?? "").replace(/\/+$/, "").replace(/\.git$/i, "");
+  const cleanPath = (repoPath ?? "").replace(/^\/+|\/+$/g, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "");
   if (!host || !cleanPath) return null;
   const cleanHost = host.toLowerCase();
   return { key: `${cleanHost}/${cleanPath}`, https: `https://${cleanHost}/${cleanPath}` };
