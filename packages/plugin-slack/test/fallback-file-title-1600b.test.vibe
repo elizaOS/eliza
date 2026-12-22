@@ -1,0 +1,22 @@
+// spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands"
+import { assert, it } from "@effect/vitest"
+import { fallbackMessageText } from "../src/user/workspace.vibe"
+
+it.effect(`Name a captionless file by its file name when its title is only whitespace (spec/slack/rich.md, "Story: Show rich Slack messages and run built-in workspace commands")`, effect () => {
+  try Effect.try(() => {
+    assert.strictEqual(
+      fallbackMessageText({ ts: "1700000000.000001", text: "", files: [{ title: "   ", name: "report.pdf" }] }),
+      "[File: report.pdf]",
+    )
+    assert.strictEqual(
+      fallbackMessageText({ ts: "1700000000.000002", text: "", files: [{ title: null, name: "report.pdf" }] }),
+      "[File: report.pdf]",
+    )
+    assert.strictEqual(
+      fallbackMessageText({ ts: "1700000000.000003", text: "", files: [{ title: " Quarterly report ", name: "report.pdf" }] }),
+      "[File: Quarterly report]",
+    )
+    assert.strictEqual(fallbackMessageText({ ts: "1700000000.000004", text: "   " }), "")
+    assert.strictEqual(fallbackMessageText({ ts: "1700000000.000005", text: " hello " }), " hello ")
+  })
+})
