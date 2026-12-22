@@ -110,7 +110,8 @@ function deadlineInterval(endsAt: string | null): AppBlockInterval {
 export effect function getStatus(port: AppBlockerPlugin = AppBlocker) {
   const raw = try nativeReply("ElizaAppBlocker", "getStatus", BlockStatus, () => port.getStatus())
   const nowMs = try Clock.currentTimeMillis
-  if (raw.active && appBlockInForce(deadlineInterval(raw.endsAt), nowMs)) return raw
+  const blockCanHold = raw.status === "active" && raw.available && raw.engine !== "none"
+  if (raw.active && blockCanHold && appBlockInForce(deadlineInterval(raw.endsAt), nowMs)) return raw
   return { ...raw, active: false, status: raw.status === "active" ? "inactive" : raw.status }
 }
 
