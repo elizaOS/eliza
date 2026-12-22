@@ -589,6 +589,8 @@ async function runBlooioLoopbackJourney(): Promise<void> {
     assert.strictEqual(sendOk.success, true)
     assert.strictEqual(sendOk.messageId, "blooio-msg-1")
     assert.strictEqual(server.sentRequests[0].idempotencyKey, "k-1-0")
+    assert.strictEqual(server.sentRequests[0].body.from, "+15550001111")
+    assert.strictEqual(server.sentRequests[0].body.to, "+15552223333")
     assert.strictEqual(sendMediaBlocked.success, false)
 
     const webResp = await handleBlooioRequest(
