@@ -1,7 +1,7 @@
 // spec/blocker/index.md, "Story: Block distractions for a chosen interval"; spec/blocker/index.md, "A requested app is named by the id its device installed, whatever its letter case"; spec/blocker/index.md, "Observations and expiry callbacks only affect the matching generation"
 import { Machine, installedAppId, stored, type BlockKind, type FocusBlock } from "../gen/blocker.effect.vibe"
-import { AppBlocker, applyAppBlock, type AppBlockerPlugin } from "@elizaos/capacitor-appblocker"
-import { WebsiteBlocker, applyWebsiteBlock, type WebsiteBlockerPlugin } from "@elizaos/capacitor-websiteblocker"
+import { AppBlocker, AppBlockSelectionRefused, applyAppBlock, getInstalledApps, getStatus as getAppStatus, unblockApps, type AppBlockerPlugin } from "@elizaos/capacitor-appblocker"
+import { WebsiteBlocker, WebsiteBlockSelectionRefused, applyWebsiteBlock, getStatus as getWebsiteStatus, stopBlock, type WebsiteBlockerPlugin } from "@elizaos/capacitor-websiteblocker"
 import type { Sender } from "../gen/_machine.ts"
 import * as From from "./senders.auth.vibe"
 
@@ -35,17 +35,16 @@ export function createNativeFocusBackend(app: AppBlockerPlugin = AppBlocker, web
       const current = try nativeFocusStatus(block.blockKind, app, website)
       if (!current.active) return true
       if (!matchesTargets(current.targets, block.targets)) return false
-      const result = try tryPromise({
-        try: () => block.blockKind === "ApplicationBlock" ? app.unblockApps() : website.stopBlock(),
-        catch: () => new FocusBackendFailed({ operation: "clear", reason: "device refused to clear focus" }),
-      })
+      const result = (block.blockKind === "ApplicationBlock" ? unblockApps(app) : stopBlock(website)) catch effect (failure) => {
+        if (failure instanceof AppBlockSelectionRefused || failure instanceof WebsiteBlockSelectionRefused) return { success: false }
+        throw new FocusBackendFailed({ operation: "clear", reason: "device refused to clear focus" })
+      }
       return result.success
     },
     effect installedApps() {
-      const listed = try tryPromise({
-        try: () => app.getInstalledApps(),
-        catch: () => new FocusBackendFailed({ operation: "read", reason: "installed apps are unavailable" }),
-      })
+      const listed = getInstalledApps(app) catch effect () => {
+        throw new FocusBackendFailed({ operation: "read", reason: "installed apps are unavailable" })
+      }
       return listed.apps.map((installed) => installed.packageName)
     },
   }
@@ -81,17 +80,16 @@ function matchesTargets(seen: readonly string[], expected: readonly string[]): b
 }
 
 effect function nativeFocusStatus(kind: BlockKind, app: AppBlockerPlugin, website: WebsiteBlockerPlugin) {
-  return try tryPromise({
-    try: async () => {
-      if (kind === "ApplicationBlock") {
-        const status = await app.getStatus()
-        return { active: status.active, targets: status.blockedPackageNames }
-      }
-      const status = await website.getStatus()
-      return { active: status.active, targets: status.blockedWebsites }
-    },
-    catch: () => new FocusBackendFailed({ operation: "read", reason: "device focus status is unavailable" }),
-  })
+  if (kind === "ApplicationBlock") {
+    const status = getAppStatus(app) catch effect () => {
+      throw new FocusBackendFailed({ operation: "read", reason: "device focus status is unavailable" })
+    }
+    return { active: status.active, targets: status.blockedPackageNames }
+  }
+  const status = getWebsiteStatus(website) catch effect () => {
+    throw new FocusBackendFailed({ operation: "read", reason: "device focus status is unavailable" })
+  }
+  return { active: status.active, targets: status.blockedWebsites }
 }
 
 export interface FocusRequest {
