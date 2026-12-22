@@ -23,7 +23,7 @@ function hasControlChar(value: string): boolean {
 }
 
 function isUncOrNetworkPath(value: string): boolean {
-  return value.startsWith("\\\\") || value.startsWith("//")
+  return /^[\\/]{2}/.test(value)
 }
 
 function isLikelyPath(value: string): boolean {

@@ -8,6 +8,8 @@ describe("exec-safety security hardening", () => {
       const unsafe = [
         "\\\\attacker.example\\share\\payload.exe",
         "//attacker.example/share/payload",
+        "\\/attacker.example/share/payload.exe",
+        "/\\attacker.example\\share\\payload.exe",
         "C:\\Windows\\System32\\%COMSPEC%",
         "C:\\Program Files\\Node\\node^exe",
         "/usr/bin/node#evil",
