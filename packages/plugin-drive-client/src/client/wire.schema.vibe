@@ -119,12 +119,27 @@ export const DriveSharedDriveListWire = Schema.Struct({
   nextPageToken: Schema.optionalKey(Schema.NullOr(Text)),
 })
 
+function quotaBytes(value: number | string | null | undefined): number | undefined {
+  if (value === null || value === undefined) return undefined
+  if (typeof value === "string" && value.trim() === "") return Number.NaN
+  return typeof value === "number" ? value : Number(value)
+}
+
 export const DriveStorageQuotaWire = Schema.Struct({
   limit: Schema.optionalKey(Schema.NullOr(Schema.Union([Schema.Number, Text]))),
   usage: Schema.optionalKey(Schema.Union([Schema.Number, Text])),
   usageInDrive: Schema.optionalKey(Schema.Union([Schema.Number, Text])),
   usageInDriveTrash: Schema.optionalKey(Schema.Union([Schema.Number, Text])),
-})
+}).check(Schema.makeFilter((quota) => {
+  const limit = quotaBytes(quota.limit)
+  const usage = quotaBytes(quota.usage)
+  const drive = quotaBytes(quota.usageInDrive)
+  const trash = quotaBytes(quota.usageInDriveTrash)
+  const counts = [limit, usage, drive, trash].filter((value) => value !== undefined)
+  return counts.every((value) => Number.isInteger(value) && value >= 0)
+    && (usage === undefined || drive === undefined || drive <= usage)
+    && (drive === undefined || trash === undefined || trash <= drive)
+}))
 
 export const DriveAboutWire = Schema.Struct({
   user: Schema.optionalKey(Schema.NullOr(DriveUserWire)),
