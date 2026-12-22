@@ -1249,3 +1249,16 @@ it.effect('Decode a list filter only by text and kind, and refuse the rest (spec
     try refusedReason({ type: "notes_list_filter", text: "g".repeat(200) + " " }),
   ], ["Unexpected Notes field", "Invalid note kind", "Empty Notes filter", "Invalid Notes text"])
 })
+
+it.effect('Refuse a Notes edit carrying two edit forms instead of silently dropping one (spec/notes/records.md, "Story: Keep my notes as one collection the agent edits only as I asked")', effect () => {
+  const notes = notesOver(fixture())
+  const made = try notes.create({ content: "Groceries\n- milk" })
+  const id = made.value.note.id
+  assert.equal(try code(notes.update({ id }, { content: "Shopping\n- eggs", title: "Other" }, made.snapshot.revision)), "NOTES_VALIDATION_FAILED")
+  assert.equal(try code(notes.update({ id }, {
+    textEdit: { field: "body", oldText: "milk", newText: "oat milk" },
+    content: "Shopping\n- eggs",
+  }, made.snapshot.revision)), "NOTES_VALIDATION_FAILED")
+  const after = try notes.snapshot()
+  assert.deepEqual([after.revision, after.notes[0]?.title, after.notes[0]?.body], [made.snapshot.revision, "Groceries", "\n- milk"])
+})
