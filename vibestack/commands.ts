@@ -83,12 +83,14 @@ export function parseInitArgs(args: string[]): { dir?: string; options: InitOpti
       if (!value || !INIT_LANGS.has(value)) {
         throw new Error(`init: --lang must be one of ${[...INIT_LANGS].join(", ")} (got ${value ?? "nothing"})`);
       }
+      if (options.lang) throw new Error(`init: --lang given twice (${options.lang}, then ${value})`);
       options.lang = value as TargetLang;
     } else if (arg === "--mode" || arg.startsWith("--mode=")) {
       const value = arg === "--mode" ? args[++i] : arg.slice("--mode=".length);
       if (value !== "vibelang" && value !== "typescript" && value !== "specs-only") {
         throw new Error(`init: --mode must be vibelang, typescript, or specs-only (got ${value ?? "nothing"})`);
       }
+      if (options.mode) throw new Error(`init: --mode given twice (${options.mode}, then ${value})`);
       options.mode = value as VibestackMode;
     } else if (arg === "--exclude" || arg.startsWith("--exclude=")) {
       const value = arg === "--exclude" ? args[++i] : arg.slice("--exclude=".length);
