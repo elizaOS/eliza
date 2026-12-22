@@ -1220,3 +1220,36 @@ it.live('Enforce real owner presence, exact per-request and daily spend limits, 
     }))
   }
 }, 60_000)
+
+it.live('Serializes a token request with switching the wallet off, so no request lands while it is off (spec/wallet/custody.md, "The owner switches the wallet off and on, and off means nothing is read or signed")', () => effect {
+  provide NodeServices.layer {
+    const { wallet, chain } = try world()
+    let release = () => {}
+    chain.viewGate = new Promise<void>((resolve) => { release = resolve })
+    const asking = runPromise(Effect.exit(wallet.ask(
+      { family: "EvmWallet", token: chain.token, recipient: chain.recipient, amount: "1" }, "OwnerAsks",
+    )))
+    try promise(() => new Promise((resolve) => setTimeout(resolve, 100)))
+    let switched = false
+    const switching = runPromise(Effect.exit(wallet.switchTo(false))).then((exit) => { switched = true; return exit })
+    try promise(() => new Promise((resolve) => setTimeout(resolve, 100)))
+    const switchedWhileAsking = switched
+    release()
+    const asked = try promise(() => asking)
+    try promise(() => switching)
+    const offStatus = try wallet.status()
+    try wallet.switchTo(true)
+    const waiting = try wallet.requests()
+    try Effect.try(() => assert.deepStrictEqual({
+      switchedWhileAsking,
+      asked: asked._tag,
+      custody: offStatus.custody,
+      waiting: waiting.map((request) => request.amount),
+    }, {
+      switchedWhileAsking: false,
+      asked: "Success",
+      custody: "off",
+      waiting: ["1"],
+    }))
+  }
+}, 60_000)
