@@ -157,6 +157,11 @@ function getServiceClassLabel(serviceClass: RuntimeServiceClass): string {
     || "anonymous service class"
 }
 
+// eslint-disable-next-line no-control-regex
+export function connectorSourceText(value: string): string {
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}\u0000-\u001f\u007f-\u009f]/gu, "").trim()
+}
+
 export function warnOnDuplicateServiceTypeRegistration(
   runtime: Pick<IAgentRuntime, "logger" | "agentId">,
   serviceType: ServiceTypeName | string,
@@ -219,7 +224,7 @@ function releaseConnectorKey(
   accountId: string | undefined,
 ): void {
   const sameKey = (connector: { source: string; accountId?: string }) =>
-    connector.source === source && connector.accountId === accountId
+    connectorSourceText(connector.source) === connectorSourceText(source) && connector.accountId === accountId
   const defaultMessageKey = kind === "messageConnectors" && !accountId
   const owners = [
     ...getPluginOwnershipStore(runtime).values(),
@@ -230,7 +235,7 @@ function releaseConnectorKey(
     const index = other[kind].findIndex(sameKey)
     if (index >= 0) other[kind].splice(index, 1)
     const sourceIndex = defaultMessageKey
-      ? other.sendHandlerSources.indexOf(source)
+      ? other.sendHandlerSources.findIndex((entry) => connectorSourceText(entry) === connectorSourceText(source))
       : -1
     if (sourceIndex >= 0) other.sendHandlerSources.splice(sourceIndex, 1)
   }
@@ -242,7 +247,7 @@ function claimConnector(
   registration: MessageConnectorRegistration | PostConnectorRegistration,
   ownership: PluginOwnership | null,
 ): void {
-  const source = registration.source.trim()
+  const source = connectorSourceText(registration.source)
   const accountId = normalizeConnectorAccountId(registration.accountId)
     ?? normalizeConnectorAccountId(registration.account?.accountId)
   const sameKey = (connector: { source: string; accountId?: string }) =>
@@ -257,14 +262,15 @@ function claimSendHandlerSource(
   source: string,
   ownership: PluginOwnership | null,
 ): void {
+  const cleaned = connectorSourceText(source)
   releaseConnectorKey(
     runtime,
     ownership,
     "messageConnectors",
-    source,
+    cleaned,
     undefined,
   )
-  if (ownership) pushUniqueString(ownership.sendHandlerSources, source)
+  if (ownership) pushUniqueString(ownership.sendHandlerSources, cleaned)
 }
 
 function pushUniqueRef<T extends object>(items: T[], item: T): void {
@@ -536,7 +542,7 @@ effect function stopOwnedServices(
 
   const serviceGroups = new Map<string, RuntimeServiceClass[]>()
   for (const ownedService of ownership.services) {
-    const groupKey = ownedService.serviceType
+    const groupKey = connectorSourceText(ownedService.serviceType)
     const nextGroup = serviceGroups.get(groupKey) ?? []
     nextGroup.push(ownedService.serviceClass)
     serviceGroups.set(groupKey, nextGroup)
@@ -546,7 +552,10 @@ effect function stopOwnedServices(
   const classOwners = getServiceClassOwners(runtime)
   for (const [serviceType, ownedClasses] of serviceGroups) {
     const key = serviceType as ServiceTypeName
-    const currentClasses = runtime.serviceTypes.get(key) ?? []
+    const actualKeys = [...new Set([...runtime.serviceTypes.keys(), ...runtime.services.keys()])].filter(
+      (entry) => connectorSourceText(entry) === serviceType,
+    )
+    const currentClasses = actualKeys.flatMap((entry) => runtime.serviceTypes.get(entry) ?? [])
     if (currentClasses.length === 0) {
       continue
     }
@@ -555,10 +564,9 @@ effect function stopOwnedServices(
     const remainingClasses = currentClasses.filter(
       (serviceClass) => !ownedClassSet.has(serviceClass),
     )
+    for (const entry of actualKeys) runtime.serviceTypes.delete(entry)
     if (remainingClasses.length > 0) {
       runtime.serviceTypes.set(key, remainingClasses)
-    } else {
-      runtime.serviceTypes.delete(key)
     }
 
     const ownedInstances = ownedClasses.flatMap((ownedClass) => {
@@ -566,17 +574,16 @@ effect function stopOwnedServices(
       runtime.serviceInstancesByClass.delete(ownedClass)
       return instance ? [instance] : []
     })
-    const instances = (runtime.services.get(key) ?? []).filter(
+    const instances = actualKeys.flatMap((entry) => runtime.services.get(entry) ?? []).filter(
       (instance) => !ownedInstances.includes(instance),
     )
+    for (const entry of actualKeys) runtime.services.delete(entry)
     if (instances.length > 0) {
       runtime.services.set(key, instances)
-    } else {
-      runtime.services.delete(key)
     }
 
     const startFailures = try forEach(
-      inFlightServiceStarts(runtime, key, ownedClasses),
+      actualKeys.flatMap((entry) => inFlightServiceStarts(runtime, entry, ownedClasses)),
       (start) => option(flip(foreign(() => start))),
     )
     for (const failure of startFailures) {
@@ -593,6 +600,11 @@ effect function stopOwnedServices(
     } else if ((runtime.serviceTypes.get(key)?.length ?? 0) > 0) {
       runtime.serviceRegistrationStatus.set(key, "pending")
     } else {
+      for (const entry of actualKeys) {
+        runtime.serviceRegistrationStatus.delete(entry)
+        runtime.servicePromises.delete(entry)
+        runtime.servicePromiseHandlers.delete(entry)
+      }
       runtime.serviceRegistrationStatus.delete(key)
       runtime.servicePromises.delete(key)
       runtime.servicePromiseHandlers.delete(key)
