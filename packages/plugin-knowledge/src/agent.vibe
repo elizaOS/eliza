@@ -44,8 +44,8 @@ function maybeFlag(value: MaybeFlag): boolean {
   return value.tag === "SomeFlag" ? value.given : false
 }
 
-function maybeScope(value: MaybeScopeInput): DocumentScope {
-  return value.tag === "SomeScopeInput" ? scopeFromInput(value.given) : "OwnerDocument"
+function maybeScope(value: MaybeScopeInput): DocumentScope | undefined {
+  return value.tag === "SomeScopeInput" ? scopeFromInput(value.given) : undefined
 }
 
 function maybeAudience(value: MaybeAudience): string[] {
