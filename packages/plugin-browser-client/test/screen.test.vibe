@@ -1119,6 +1119,20 @@ it.effect(`Drive client-side browser screen kinds, page load/private/reading hel
   const contract = parseGoalContract("Read the price", {
     segments: [{ text: "Read the price", role: "requirement", kind: "read", condition: "Price visible" }],
   })
+  try Effect.try(() => {
+    assert.strictEqual(parseGoalContract("\u200b", {
+      segments: [{ text: "\u200b", role: "requirement", kind: "read", condition: "Price visible" }],
+    }), undefined)
+    assert.strictEqual(parseGoalContract("\u200c", {
+      segments: [{ text: "\u200c", role: "requirement", kind: "read", condition: "Price visible" }],
+    }), undefined)
+    assert.strictEqual(parseGoalContract("\u00ad", {
+      segments: [{ text: "\u00ad", role: "requirement", kind: "read", condition: "Price visible" }],
+    }), undefined)
+    assert.strictEqual(parseGoalContract("\u{E0000}", {
+      segments: [{ text: "\u{E0000}", role: "requirement", kind: "read", condition: "Price visible" }],
+    }), undefined)
+  })
   const parsedActivity = parseBrowserActivity({ events: [], overflow: false, captureGap: false })
   const payEvidence = extractPaymentEvidence({ ref: "pay-1", tag: "button", type: "submit", label: "Pay $19.99", formIndex: 0 }, [], "Order total: $19.99")
   const cjkPayWords = ["支払う", "購入", "支付", "购买", "결제"].map((label) => extractPaymentEvidence({ ref: "pay-cjk", tag: "button", type: "submit", label, formIndex: 0 }, [], "").payWords)
