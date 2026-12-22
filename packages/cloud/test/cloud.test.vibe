@@ -689,3 +689,45 @@ it.effect('Speech session, SSE streaming, identity/device sign-out, error decodi
     secretLeaked: false,
   })
 })
+
+it.effect('A Google answer naming another message, operation or event is refused, not handed over as the one asked for (spec/cloud/services/google/mailOperations.md, "Story: Change or send from my mailbox once, as I reviewed it"; spec/cloud/services/google/mailRead.md, "Story: Read my mail through the grant I chose"; spec/cloud/services/google/calendar.md, "Story: Read my calendar for a window")', effect () => {
+  const card = {
+    id: "msg_other", threadId: "thr_1", subject: "Schedule", from: "ada@example.com", to: ["me@example.com"], cc: [],
+    snippet: "Hello", receivedAt: "2026-06-01T09:00:00.000Z", labels: ["INBOX"], isUnread: true, isImportant: false,
+    likelyReplyNeeded: false, triageScore: 10, triageReason: "fyi", metadata: { historyId: "1001" },
+  }
+  const operation = {
+    version: 1,
+    receipt: {
+      requestId: "req_other", kind: "trash", reviewDigest: "b".repeat(64), state: "prepared",
+      providerResult: null, rejectionCode: null, createdAt: "2026-06-01T10:00:00.000Z", dispatchedAt: null, finishedAt: null,
+    },
+    providerExactlyOnce: false,
+  }
+  const event = {
+    externalId: "ev_other", calendarId: "primary", title: "Standup", description: "", location: "", status: "confirmed",
+    startAt: "2026-06-01T10:00:00Z", endAt: "2026-06-01T10:30:00Z", isAllDay: false,
+    organizer: null, attendees: [], metadata: {},
+  }
+  const recorded: RecordedRequest[] = []
+  const client = createCloudClient({
+    baseUrl: "https://api.example.com",
+    credential: () => "eliza_mobile_services",
+    fetch: scriptedFetch(recorded, (request) => {
+      if (request.path === "/api/v1/eliza/google/gmail/read") {
+        return jsonResponse({ message: card, bodyText: "Hello", bodyHtml: null, bodyHtmlStatus: "none", attachments: [] })
+      }
+      if (request.path.startsWith("/api/v1/eliza/google/gmail/inbox-v1/operations")) return jsonResponse(operation)
+      if (request.path === "/api/v1/eliza/google/calendar/events/ev_1") return jsonResponse({ event })
+      return jsonResponse({ error: "not_found" }, { status: 404 })
+    }),
+  })
+  const proposal = { kind: "archive" as const, messageId: "msg_1", expectedHistoryId: "1001" }
+  const refused = (answer: unknown) => answer instanceof CloudError && answer.failure.tag === "CloudProviderIssue"
+  const read = try Effect.promise(() => client.gmailRead({ grantId: "conn_1", messageId: "msg_1" }).catch((error: unknown) => error))
+  const prepared = try Effect.promise(() => client.gmailPrepare({ grantId: "conn_1", requestId: "req_1", proposal }).catch((error: unknown) => error))
+  const dispatched = try Effect.promise(() => client.gmailDispatch({ grantId: "conn_1", requestId: "req_1", reviewDigest: "a".repeat(64), proposal }).catch((error: unknown) => error))
+  const receipt = try Effect.promise(() => client.gmailReceipt({ grantId: "conn_1", requestId: "req_1" }).catch((error: unknown) => error))
+  const fetched = try Effect.promise(() => client.calendarEvent({ calendarId: "primary", eventId: "ev_1" }).catch((error: unknown) => error))
+  assert.deepStrictEqual([refused(read), refused(prepared), refused(dispatched), refused(receipt), refused(fetched)], [true, true, true, true, true])
+})
