@@ -4,15 +4,24 @@
  * lets a surface id be created again, where the below-host input router goes, what a
  * paused page does with its dialogs and with taps, and how a tapped new window is requested.
  */
-// spec/os/index.md, "Protected sign-in opens in a new temporary browser profile"; spec/os/browser/surface/lifecycle.md, "Story: Let the page take input only where and when I can see it"
+// spec/os/browser/surface/commands.md, "Story: Drive a page only as the app asks"; spec/os/browser/surface/pageRequests.md, "Story: Leave the page for another app or a full browser only when I choose"; spec/os/browser/surface/lifecycle.md, "Story: Hear once when a page closed by itself, and what it shows"; spec/os/index.md, "Protected sign-in opens in a new temporary browser profile"; spec/os/browser/surface/lifecycle.md, "Story: Let the page take input only where and when I can see it"
 package ai.eliza.plugins.browsersurface
 
+import android.accessibilityservice.AccessibilityService
+import android.app.Activity
+import android.app.Instrumentation
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.SafeBrowsingResponse
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -24,6 +33,7 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginResult
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -34,6 +44,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +55,17 @@ class SurfaceBridgeInstrumentedTest {
         override fun onCreate(savedInstanceState: Bundle?) {
             registerPlugin(ElizaSurfaceManagerPlugin::class.java)
             super.onCreate(savedInstanceState)
+        }
+    }
+
+    class Sheet : Activity() {
+        override fun onCreate(savedInstanceState: Bundle?) {
+            super.onCreate(savedInstanceState)
+            opened += this
+        }
+
+        companion object {
+            val opened = CopyOnWriteArrayList<Sheet>()
         }
     }
 
@@ -70,15 +92,21 @@ class SurfaceBridgeInstrumentedTest {
 
     @Before
     fun start() {
+        Sheet.opened.clear()
         server = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         Thread {
             while (!server.isClosed) {
                 val socket = try { server.accept() } catch (_: Exception) { break }
                 socket.use {
                     val path = it.getInputStream().bufferedReader().readLine()?.split(" ")?.getOrNull(1) ?: "/"
-                    val body = (if (path == "/opener") OPENER else "<!doctype html><title>Page ${path.trim('/')}</title><p>$path</p>").toByteArray()
+                    val body = (when (path) {
+                        "/opener" -> OPENER
+                        "/film" -> FILM
+                        else -> "<!doctype html><title>Page ${path.trim('/')}</title><p>$path</p>"
+                    }).toByteArray()
+                    val status = if (path == "/sign-in") "302 Found\r\nLocation: ${SecureSites.SIGN_IN}" else "200 OK"
                     it.getOutputStream().write(
-                        ("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ${body.size}\r\n" +
+                        ("HTTP/1.1 $status\r\nContent-Type: text/html\r\nContent-Length: ${body.size}\r\n" +
                             "Connection: close\r\n\r\n").toByteArray() + body,
                     )
                 }
@@ -153,9 +181,11 @@ class SurfaceBridgeInstrumentedTest {
         }
     }
 
-    private fun create(layer: String, intercept: Boolean = false, answers: Boolean = false, path: String = "/page") = call("createSurface") {
+    private fun create(layer: String, intercept: Boolean = false, answers: Boolean = false, path: String = "/page", url: String = "$origin$path",
+        textZoom: Int? = null) = call("createSurface") {
         put("id", SURFACE)
-        put("url", "$origin$path")
+        put("url", url)
+        textZoom?.let { put("textZoom", it) }
         put("process", "shared")
         put("storage", "shared")
         put("layer", layer)
@@ -403,8 +433,454 @@ class SurfaceBridgeInstrumentedTest {
         }
     }
 
+    private fun refused(method: String, data: JSObject.() -> Unit): String =
+        answer(send(method, data = data)).optString("error").also { assertTrue("$method was accepted", it.isNotEmpty()) }
+
+    private fun quiet(listener: String, waitMs: Long = 2_000): Boolean {
+        SystemClock.sleep(waitMs)
+        val waiting = generateSequence { replies.results.poll() }.toList()
+        replies.results.addAll(waiting)
+        return waiting.none { it.first == listener }
+    }
+
+    // spec/os/browser/surface/commands.md, "A page keeps the text size it was created with or last given, its sound changes only as the app asks, and leaving full screen is reported once"
+    @Test
+    fun aPageStartsAtTheAppsTextSizeAndOnlyItsOwnRealmChangesIt() {
+        val loaded = listen("navigationChanged")
+        create("above-host", textZoom = 150)
+        place()
+        call("presentSurface") { put("id", SURFACE) }
+        assertEquals(150, navigationChanged(loaded, "/page").getInt("textZoom"))
+        val site = site()
+        val height = "document.querySelector('p').offsetHeight"
+        val large = js(site, height).toInt()
+        call("setTextZoom") { put("id", SURFACE).put("percent", 100) }
+        val end = SystemClock.uptimeMillis() + 10_000
+        while (js(site, height).toInt() >= large) {
+            check(SystemClock.uptimeMillis() < end) { "the text did not shrink from $large" }
+            SystemClock.sleep(100)
+        }
+        for (method in listOf("setTextZoom", "setMuted", "exitFullscreen", "openPageInBrowser")) {
+            refused(method) { put("id", SURFACE).put("percent", 200).put("muted", true).put("session", "s0") }
+            refused(method) { put("id", "no-such-surface").put("percent", 200).put("muted", true) }
+        }
+        refused("setTextZoom") { put("id", SURFACE).put("percent", 301) }
+        val state = call("getSurfaceState") { put("id", SURFACE) }
+        assertEquals(100, state.getInt("textZoom"))
+        assertFalse(state.getBoolean("muted"))
+        if (call("getEngineState") {}.getBoolean("mute")) {
+            call("setMuted") { put("id", SURFACE).put("muted", true) }
+            assertTrue(call("getSurfaceState") { put("id", SURFACE) }.getBoolean("muted"))
+        }
+    }
+
+    // spec/os/browser/surface/commands.md, "A page keeps the text size it was created with or last given, its sound changes only as the app asks, and leaving full screen is reported once"
+    @Test
+    fun theAppEndsAPagesFullScreenOnceAndThePageIsTold() {
+        val loaded = listen("navigationChanged")
+        val changed = listen("fullscreenChanged")
+        create("above-host", path = "/film")
+        place()
+        call("presentSurface") { put("id", SURFACE) }
+        navigationChanged(loaded, "/film")
+        val site = site()
+        instrumentation.waitForIdleSync()
+        tap(site, 0.5f)
+        assertTrue(reply(changed).getBoolean("active"))
+        call("exitFullscreen") { put("id", SURFACE) }
+        assertFalse(reply(changed).getBoolean("active"))
+        val end = SystemClock.uptimeMillis() + 10_000
+        while (js(site, "String(document.fullscreenElement)") != "\"null\"") {
+            check(SystemClock.uptimeMillis() < end) { "the page still fills the screen" }
+            SystemClock.sleep(100)
+        }
+        call("exitFullscreen") { put("id", SURFACE) }
+        assertTrue("a page that does not fill the screen reports nothing", quiet(changed))
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "Another app opens only for the held link I tapped, and for a refused sign-in page the website that asked opens in a full browser only when I choose"
+    @Test
+    fun aSignInAddressLoadsNothingAndIsRequestedWhereverASurfaceIsGivenIt() {
+        val asked = listen("identityProviderRequested")
+        val loaded = listen("navigationChanged")
+        val address = "https://accounts.google.com/o/oauth2/v2/auth?client_id=test"
+        create("above-host", url = address)
+        val first = reply(asked)
+        assertEquals(address, first.getString("url"))
+        assertEquals(address, first.getString("openUrl"))
+        assertFalse(first.getBoolean("userGesture"))
+        assertTrue(call("getSurfaceState") { put("id", SURFACE) }.isNull("currentUrl"))
+        if (!first.getBoolean("browserAvailable")) {
+            assertTrue(refused("openIdentityProvider") { put("id", SURFACE).put("requestId", first.getString("requestId")) }
+                .contains("IDENTITY_BROWSER_UNAVAILABLE"))
+            assertTrue(refused("openPageInBrowser") { put("id", SURFACE) }.contains("BROWSER_UNAVAILABLE"))
+        }
+        create("above-host")
+        navigationChanged(loaded, "/page")
+        create("above-host", url = address)
+        assertEquals(address, reply(asked).getString("url"))
+        assertEquals("$origin/page", call("getSurfaceState") { put("id", SURFACE) }.getString("currentUrl"))
+        call("destroySurface") { put("id", SURFACE) }
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"
+    @Test
+    fun aFailedPageOpensInTheOtherBrowserAndItsClosingIsReportedOnce() {
+        val loaded = listen("navigationChanged")
+        val closed = listen("browserClosed")
+        create("above-host")
+        navigationChanged(loaded, "/page")
+        assertTrue(refused("openPageInBrowser") { put("id", SURFACE) }.contains("PAGE_NOT_OPENABLE"))
+        call("navigate") { put("id", SURFACE).put("url", "https://127.0.0.2/shop") }
+        val failed = generateSequence { reply(loaded) }.first { !it.isNull("pageError") }
+        assertEquals("https://127.0.0.2/shop", failed.getString("currentUrl"))
+        val opened = answer(send("openPageInBrowser") { put("id", SURFACE) })
+        if (opened.optString("error").contains("BROWSER_UNAVAILABLE")) return
+        assertEquals(opened.toString(), "dispatched", opened.optString("status"))
+        fun front() = ParcelFileDescriptor.AutoCloseInputStream(
+            instrumentation.uiAutomation.executeShellCommand("dumpsys activity activities")).bufferedReader().readText()
+            .lines().firstOrNull { "topResumedActivity" in it }.orEmpty()
+        val end = SystemClock.uptimeMillis() + 60_000
+        while (activity.packageName in front()) {
+            check(SystemClock.uptimeMillis() < end) { "no other browser came to the front" }
+            SystemClock.sleep(500)
+        }
+        val left = mutableSetOf<String>()
+        while (true) {
+            val screen = front()
+            if (activity.packageName in screen) break
+            check(SystemClock.uptimeMillis() < end) { "the other browser did not close: $screen" }
+            SystemClock.sleep(1_000)
+            if (screen.isNotEmpty() && front() == screen && left.add(screen)) {
+                instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+            }
+        }
+        assertEquals(SURFACE, reply(closed).getString("id"))
+        assertTrue("one closing is reported once", quiet(closed))
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
+    @Test
+    fun aSiteWithoutASecureVersionStopsAtItsHttpAddress() {
+        val loaded = listen("navigationChanged")
+        fun stopped(): JSONObject {
+            while (true) {
+                val event = reply(loaded)
+                if (event.optBoolean("insecureOnly")) return event
+            }
+        }
+        create("above-host", url = "http://127.0.0.2/shop")
+        val refusedSecurely = stopped()
+        assertEquals("http://127.0.0.2/shop", refusedSecurely.getString("currentUrl"))
+        assertEquals(BrowserSurfaceRequests.INSECURE_ONLY, refusedSecurely.getString("pageError"))
+        assertFalse(refusedSecurely.getBoolean("securityBlocked"))
+        call("navigate") { put("id", SURFACE).put("url", "$origin/page") }
+        assertFalse(navigationChanged(loaded, "/page").getBoolean("insecureOnly"))
+        call("navigate") { put("id", SURFACE).put("url", "http://127.0.0.2:${server.localPort}/shop") }
+        assertEquals("http://127.0.0.2:${server.localPort}/shop", stopped().getString("currentUrl"))
+    }
+
+    private fun browserLaunches(run: (List<String>) -> Unit) {
+        val opened = CopyOnWriteArrayList<String>()
+        val monitor = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_VIEW) return null
+                opened += intent.dataString.orEmpty()
+                intent.setPackage(null).setClassName(instrumentation.context, Sheet::class.java.name)
+                return null
+            }
+        }
+        instrumentation.addMonitor(monitor)
+        try { run(opened) } finally { instrumentation.removeMonitor(monitor) }
+    }
+
+    private fun closeSheet(nth: Int = 0) {
+        val end = SystemClock.uptimeMillis() + 20_000
+        while (Sheet.opened.size <= nth) {
+            check(SystemClock.uptimeMillis() < end) { "no other browser was opened" }
+            SystemClock.sleep(100)
+        }
+        val sheet = Sheet.opened.removeAt(nth)
+        onMain { sheet.finish() }
+    }
+
+    private fun state() = call("getSurfaceState") { put("id", SURFACE) }
+
+    private fun arrived(listener: String, matches: (JSONObject) -> Boolean): JSONObject = generateSequence { reply(listener) }.first(matches)
+
+    private fun openPage(url: String) = call("navigate") { put("id", SURFACE).put("url", url) }
+
+    private fun openInBrowser(method: String, requestId: String? = null, id: String = SURFACE) =
+        assertEquals("dispatched", call(method) { put("id", id); requestId?.let { put("requestId", it) } }.getString("status"))
+
+    // spec/os/browser/surface/pageRequests.md, "Another app opens only for the held link I tapped, and for a refused sign-in page the website that asked opens in a full browser only when I choose"
+    @Test
+    fun aWebsiteThatSendsMeToARefusedSignInPageIsWhatOpensInTheBrowser() = SecureSites(instrumentation.context).use { sites ->
+        val asked = listen("identityProviderRequested")
+        val loaded = listen("navigationChanged")
+        val closed = listen("browserClosed")
+        create("above-host", url = "http://shop.site.test/leave")
+        val fresh = reply(asked)
+        assertEquals(SecureSites.SIGN_IN, fresh.getString("url"))
+        assertEquals("https://shop.site.test/leave", fresh.getString("openUrl"))
+        assumeTrue("this device has another browser", fresh.getBoolean("browserAvailable"))
+        browserLaunches { opened ->
+            openInBrowser("openIdentityProvider", fresh.getString("requestId"))
+            closeSheet()
+            assertEquals(SURFACE, reply(closed).getString("id"))
+            openInBrowser("openPageInBrowser")
+            closeSheet()
+            reply(closed)
+            place()
+            call("presentSurface") { put("id", SURFACE) }
+            openPage("https://shop.site.test/page")
+            navigationChanged(loaded, "/page")
+            openPage("http://store.site.test/leave")
+            assertEquals("https://store.site.test/leave", reply(asked).getString("openUrl"))
+            openInBrowser("openPageInBrowser")
+            closeSheet()
+            reply(closed)
+            instrumentation.waitForIdleSync()
+            tap(site(), 0.5f)
+            val tapped = reply(asked)
+            assertEquals("https://shop.site.test/page", tapped.getString("openUrl"))
+            assertTrue(tapped.getBoolean("userGesture"))
+            assertEquals(listOf("https://shop.site.test/leave", "https://shop.site.test/leave", "https://store.site.test/leave"), opened)
+        }
+        assertTrue(sites.requests.toString(), sites.requests.none { "google" in it })
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "Another app opens only for the held link I tapped, and for a refused sign-in page the website that asked opens in a full browser only when I choose"
+    @Test
+    fun aLoadThatEndedWithoutAPageIsNotTheWebsiteThatAsked() = SecureSites(instrumentation.context).use { sites ->
+        val asked = listen("identityProviderRequested")
+        val loaded = listen("navigationChanged")
+        val dialogs = listen("dialogRequested")
+        create("above-host", answers = true, url = "https://shop.site.test/page")
+        place()
+        call("presentSurface") { put("id", SURFACE) }
+        navigationChanged(loaded, "/page")
+        val site = site()
+        instrumentation.waitForIdleSync()
+        tap(site, 0.5f)
+        assertEquals("https://shop.site.test/page", reply(asked).getString("openUrl"))
+        js(site, "onbeforeunload=event=>event.preventDefault()")
+        openPage("https://store.site.test/page")
+        val leaving = reply(dialogs)
+        assertEquals("beforeunload", leaving.getString("kind"))
+        call("answerDialog") { put("id", SURFACE).put("dialogId", leaving.getString("dialogId")).put("accept", false) }
+        js(site, "onbeforeunload=null")
+        tap(site, 0.5f)
+        assertEquals("https://shop.site.test/page", reply(asked).getString("openUrl"))
+
+        openPage("https://store.site.test/nothing")
+        val end = SystemClock.uptimeMillis() + 20_000
+        while ("store.site.test/nothing" !in sites.requests) {
+            check(SystemClock.uptimeMillis() < end) { "the empty answer was never requested" }
+            SystemClock.sleep(100)
+        }
+        SystemClock.sleep(1_000)
+        tap(site, 0.5f)
+        assertEquals("https://shop.site.test/page", reply(asked).getString("openUrl"))
+
+        openPage("https://shop.site.test/page#part")
+        while (js(site, "location.hash") != "\"#part\"") {
+            check(SystemClock.uptimeMillis() < end + 20_000) { "the page did not move to its part" }
+            SystemClock.sleep(100)
+        }
+        js(site, "history.pushState(null,'','/later')")
+        tap(site, 0.5f)
+        assertEquals("https://shop.site.test/later", reply(asked).getString("openUrl"))
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"
+    @Test
+    fun aSignInPageNoWebsiteAskedForOpensNoOtherPage() = SecureSites(instrumentation.context).use {
+        val asked = listen("identityProviderRequested")
+        val loaded = listen("navigationChanged")
+        create("above-host", path = "/sign-in")
+        val waiting = reply(asked)
+        assertTrue(waiting.isNull("openUrl"))
+        val refusal = refused("openIdentityProvider") { put("id", SURFACE).put("requestId", waiting.getString("requestId")) }
+        assertTrue(refusal, refusal.contains("PAGE_NOT_OPENABLE"))
+        openPage("https://shop.site.test/page")
+        navigationChanged(loaded, "/page")
+        openPage("$origin/sign-in")
+        val second = reply(asked)
+        assertTrue(second.isNull("openUrl"))
+        assertEquals(waiting.getBoolean("browserAvailable"), second.getBoolean("browserAvailable"))
+        assertTrue(refused("openPageInBrowser") { put("id", SURFACE) }.contains("PAGE_NOT_OPENABLE"))
+        assertTrue(refused("openIdentityProvider") { put("id", SURFACE).put("requestId", second.getString("requestId")) }.contains("PAGE_NOT_OPENABLE"))
+        assertTrue(refused("openPageInBrowser") { put("id", SURFACE) }.contains("PAGE_NOT_OPENABLE"))
+    }
+
+    // spec/os/browser/surface/pageRequests.md, "The page I see or the one that failed opens in one named other browser only when I choose, and its closing is reported"
+    @Test
+    fun eachBrowserIsReportedClosedToTheSurfaceThatOpenedIt() = SecureSites(instrumentation.context).use {
+        val loaded = listen("navigationChanged")
+        val closed = listen("browserClosed")
+        val asked = listen("identityProviderRequested")
+        val other = "other-surface"
+        try {
+            create("above-host", url = SecureSites.SIGN_IN)
+            assumeTrue("this device has another browser", reply(asked).getBoolean("browserAvailable"))
+            for ((id, page) in listOf(SURFACE to "one", other to "two")) {
+                call("createSurface") {
+                    put("id", id).put("url", "https://shop.site.test/$page").put("process", "shared").put("storage", "shared")
+                }
+                arrived(loaded) { it.getString("id") == id && it.optString("currentUrl").endsWith("/$page") && it.optInt("progress") == 100 }
+            }
+            browserLaunches { opened ->
+                openInBrowser("openPageInBrowser")
+                openInBrowser("openPageInBrowser", id = other)
+                assertEquals(listOf("https://shop.site.test/one", "https://shop.site.test/two"), opened)
+                closeSheet(1)
+                quiet(closed)
+                assertFalse("the first browser is still open", replies.results.any { it.first == closed && it.second.getString("id") == SURFACE })
+                closeSheet()
+                assertEquals(setOf(SURFACE, other), setOf(reply(closed).getString("id"), reply(closed).getString("id")))
+                assertTrue("each closing is reported once", quiet(closed))
+            }
+        } finally {
+            call("destroySurface") { put("id", other) }
+        }
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
+    @Test
+    fun aSiteWhoseSecureServerDropsTheConnectionOrIsNotItsOwnStopsAsInsecureOnly() = SecureSites(instrumentation.context).use {
+        val loaded = listen("navigationChanged")
+        create("above-host", url = "http://hosting.test/shop")
+        val sites = listOf("http://hosting.test/shop", "http://reset.test/shop", "http://closed.test", "http://shop.site.test/empty",
+            "http://shop.site.test/insecure", "http://my_shop.test/{id}?q=a|b")
+        for ((index, address) in sites.withIndex()) {
+            if (index > 0) openPage(address)
+            val stopped = arrived(loaded) { it.optString("currentUrl") == address && it.optBoolean("insecureOnly") }
+            assertEquals(BrowserSurfaceRequests.INSECURE_ONLY, stopped.getString("pageError"))
+            assertFalse(stopped.getBoolean("securityBlocked"))
+        }
+        openPage("https://hosting.test/shop")
+        val blocked = arrived(loaded) { it.optString("currentUrl") == "https://hosting.test/shop" }
+        assertTrue(blocked.toString(), blocked.getBoolean("securityBlocked"))
+        assertFalse(blocked.getBoolean("insecureOnly"))
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A page's load state is reported as it was when sent, and a refused certificate is a security block that only a new address ends in this host model"
+    @Test
+    fun aBlockedPageStaysBlockedUntilItLoadsCleanlyOrAnotherPageStarts() = SecureSites(instrumentation.context).use { sites ->
+        val loaded = listen("navigationChanged")
+        val asked = listen("identityProviderRequested")
+        val address = "https://mend.site.test/page"
+        create("above-host", url = address)
+        place()
+        call("presentSurface") { put("id", SURFACE) }
+        arrived(loaded) { it.optBoolean("securityBlocked") && it.optInt("progress") == 100 }
+        fun stillBlocked() {
+            assertTrue(refused("openPageInBrowser") { put("id", SURFACE) }.contains("PAGE_NOT_OPENABLE"))
+            val now = state()
+            assertTrue(now.toString(), now.getBoolean("securityBlocked"))
+            assertEquals(address, now.getString("currentUrl"))
+        }
+        call("reloadSurface") { put("id", SURFACE) }
+        stillBlocked()
+        call("stopLoading") { put("id", SURFACE) }
+        stillBlocked()
+        openPage(SecureSites.SIGN_IN)
+        val waiting = reply(asked)
+        stillBlocked()
+        assertTrue(refused("openIdentityProvider") { put("id", SURFACE).put("requestId", waiting.getString("requestId")) }.contains("PAGE_NOT_OPENABLE"))
+        call("reloadSurface") { put("id", SURFACE) }
+        SystemClock.sleep(3_000)
+        stillBlocked()
+        replies.results.clear()
+        sites.mended = true
+        call("reloadSurface") { put("id", SURFACE) }
+        val clean = arrived(loaded) { !it.getBoolean("securityBlocked") }
+        assertEquals(address, clean.getString("currentUrl"))
+        assertTrue(clean.isNull("pageError"))
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A page flagged unsafe is a security block with no way past it, and a site without a secure version stops as insecure-only"
+    @Test
+    fun aFlaggedPageOrOneWithAFlaggedFrameIsBlockedAndOpensNowhere() {
+        val loaded = listen("navigationChanged")
+        create("above-host")
+        place()
+        call("presentSurface") { put("id", SURFACE) }
+        navigationChanged(loaded, "/page")
+        fun blockedAt(address: String) {
+            val blocked = arrived(loaded) { it.getBoolean("securityBlocked") }
+            assertEquals(address, blocked.getString("currentUrl"))
+            assertEquals(BrowserSurfaceRequests.FLAGGED_UNSAFE, blocked.getString("pageError"))
+            assertTrue(refused("openPageInBrowser") { put("id", SURFACE) }.contains("PAGE_NOT_OPENABLE"))
+            assertTrue(state().getBoolean("securityBlocked"))
+        }
+        repeat(2) {
+            openPage(FLAGGED)
+            blockedAt(FLAGGED)
+            quiet(loaded)
+            assertEquals(FLAGGED, state().getString("currentUrl"))
+            replies.results.clear()
+        }
+        openPage("$origin/next")
+        assertFalse(arrived(loaded) { it.optString("currentUrl").endsWith("/next") }.getBoolean("securityBlocked"))
+        quiet(loaded)
+        replies.results.clear()
+
+        val site = site()
+        var reported: Boolean? = null
+        val frame = object : WebResourceRequest {
+            override fun getUrl() = Uri.parse("https://flagged.test/frame")
+            override fun isForMainFrame() = false
+            override fun isRedirect() = false
+            override fun hasGesture() = false
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
+        onMain {
+            site.webViewClient.onSafeBrowsingHit(site, frame, WebViewClient.SAFE_BROWSING_THREAT_MALWARE, object : SafeBrowsingResponse() {
+                override fun showInterstitial(allowReporting: Boolean) = throw AssertionError("the page offered a way past")
+                override fun proceed(report: Boolean) = throw AssertionError("the frame was opened anyway")
+                override fun backToSafety(report: Boolean) { reported = report }
+            })
+        }
+        assertEquals(false, reported)
+        blockedAt("$origin/next")
+        call("reloadSurface") { put("id", SURFACE) }
+        assertFalse(arrived(loaded) { !it.getBoolean("securityBlocked") }.getBoolean("securityBlocked"))
+    }
+
+    // spec/os/browser/surface/lifecycle.md, "A surface is created with an explicit process and storage policy the device honours, and each id and generation names one surface"
+    @Test
+    fun creatingASurfaceAgainKeepsThePageItAlreadyAskedFor() = SecureSites(instrumentation.context).use { sites ->
+        val loaded = listen("navigationChanged")
+        val asked = listen("identityProviderRequested")
+        create("above-host", url = "http://shop.site.test/page")
+        navigationChanged(loaded, "/page")
+        val site = site()
+        js(site, "window.typed='kept'")
+        create("above-host", url = "http://shop.site.test/page")
+        quiet(loaded)
+        assertEquals("\"kept\"", js(site, "window.typed"))
+        assertEquals(1, sites.requests.count { it == "shop.site.test/page" })
+        create("above-host", url = SecureSites.SIGN_IN)
+        val waiting = reply(asked).getString("requestId")
+        create("above-host", url = SecureSites.SIGN_IN)
+        assertTrue("one sign-in page is requested once", quiet(asked))
+        browserLaunches {
+            val held = answer(send("openIdentityProvider") { put("id", SURFACE).put("requestId", waiting) })
+            assertFalse(held.toString(), held.optString("error").contains("IDENTITY_PROVIDER_NOT_PENDING"))
+            if (held.optString("status") == "dispatched") closeSheet()
+        }
+        create("above-host", url = "https://store.site.test/page")
+        assertEquals("https://store.site.test/page", arrived(loaded) { it.optString("currentUrl").contains("store") }.getString("currentUrl"))
+    }
+
     private companion object {
         const val SURFACE = "bridge-surface"
+        const val FLAGGED = "chrome://safe-browsing/match?type=malware"
+        const val FILM = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Page film</title>" +
+            "<button onclick=\"document.documentElement.requestFullscreen()\" style=\"position:fixed;inset:0;width:100%;height:100%\">film</button>"
         const val OPENER = "<!doctype html><meta name=viewport content=\"width=device-width\"><title>Page opener</title>" +
             "<a href=\"/link-popup\" target=\"_blank\" style=\"position:fixed;left:0;top:0;width:100%;height:50%\">link</a>" +
             "<button onclick=\"window.open('/script-popup')\" style=\"position:fixed;left:0;top:50%;width:100%;height:50%\">script</button>"

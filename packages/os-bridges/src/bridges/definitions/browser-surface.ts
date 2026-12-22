@@ -47,6 +47,7 @@ interface SurfaceCreateBase extends SurfaceOwnerOptions {
   answersRequests?: boolean;
   profileKey?: string;
   layer?: SurfaceLayer;
+  textZoom?: number;
 }
 
 export type CreateSurfaceOptions = SurfaceCreateBase &
@@ -144,6 +145,19 @@ export interface IdentityProviderRequestedEvent extends SurfaceIdOptions {
   requestId: string;
   provider: "google" | "facebook";
   url: string;
+  openUrl: string | null;
+  userGesture: boolean;
+  browserAvailable: boolean;
+}
+
+export type BrowserClosedEvent = SurfaceIdOptions;
+
+export interface SurfaceEngineState {
+  packageName: string | null;
+  version: string | null;
+  multiProfile: boolean;
+  isolatedWorlds: boolean;
+  mute: boolean;
 }
 
 export interface SurfaceCrashedEvent extends SurfaceIdOptions {
@@ -229,6 +243,9 @@ export interface SurfaceState {
   progress?: number;
   pageError?: string | null;
   securityBlocked?: boolean;
+  insecureOnly?: boolean;
+  textZoom?: number | null;
+  muted?: boolean;
   pageScale?: number | null;
 }
 
@@ -310,6 +327,9 @@ export interface ElizaSurfaceManagerPlugin {
   ): Promise<void>;
   openIdentityProvider(
     options: SurfaceIdOptions & { requestId: string },
+  ): Promise<{ status: "dispatched" }>;
+  openPageInBrowser(
+    options: SurfaceIdOptions,
   ): Promise<{ status: "dispatched" }>;
   openExternalLink(
     options: SurfaceIdOptions & { url: string },
@@ -458,6 +478,10 @@ export interface ElizaSurfaceManagerPlugin {
     listener: (event: IdentityProviderRequestedEvent) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
+    eventName: "browserClosed",
+    listener: (event: BrowserClosedEvent) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
     eventName: "surfaceCrashed",
     listener: (event: SurfaceCrashedEvent) => void,
   ): Promise<PluginListenerHandle>;
@@ -472,6 +496,10 @@ export interface ElizaSurfaceManagerPlugin {
   presentSurface(options: PresentSurfaceOptions): Promise<void>;
   pauseSurface(options: SurfaceIdOptions): Promise<void>;
   resumeSurface(options: SurfaceIdOptions): Promise<void>;
+  exitFullscreen(options: SurfaceIdOptions): Promise<void>;
+  setTextZoom(options: SurfaceIdOptions & { percent: number }): Promise<void>;
+  setMuted(options: SurfaceIdOptions & { muted: boolean }): Promise<void>;
+  getEngineState(): Promise<SurfaceEngineState>;
   destroySurface(options: SurfaceIdOptions): Promise<void>;
   getSurfaceState(options: SurfaceIdOptions): Promise<SurfaceState>;
   listSurfaceStates(options: SurfaceOwnerOptions): Promise<SurfaceStateList>;

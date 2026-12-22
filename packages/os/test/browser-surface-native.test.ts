@@ -68,4 +68,21 @@ it('Answer current page requests only once, reject stale answers and respect the
   expect((await page.observe(key)).requests.map((request) => request.status)).toEqual([
     { tag: "PermissionAnswered", answer: "Denied" }, { tag: "Saved" }, { tag: "Dispatched" }, { tag: "DialogCancelled" },
   ]);
+  await page.dispatch(key, { type: "pageAsks", id, kind: "BlockedSignIn" });
+  expect(await page.dispatch(key, { type: "openIdentityProvider", id, realm, request: 5, found: true })).toBe("accepted");
+  expect(await page.observeOutput?.(key)).toEqual([{ tag: "BrowserOpened", surface: id, href: "https://example.test" }]);
+  expect(await page.dispatch(key, { type: "openPageInBrowser", id, realm, found: true })).toBe("accepted");
+  expect(await page.dispatch(key, { type: "browserClosed", position: 2 })).toBe("refused");
+  for (const position of [1, 0]) {
+    expect(await page.dispatch(key, { type: "browserClosed", position })).toBe("accepted");
+    expect(await page.observeOutput?.(key)).toEqual([{ tag: "BrowserClosed", surface: id }]);
+  }
+  expect(await page.dispatch(key, { type: "browserClosed", position: 0 })).toBe("refused");
+  expect(await page.dispatch(key, { type: "openPageInBrowser", id, realm: { ...realm, session: "other" }, found: true })).toBe("refused");
+  await page.dispatch(key, { type: "openPageInBrowser", id, realm, found: false });
+  expect((await page.observe(key)).browsers).toEqual([]);
+  await page.dispatch(key, { type: "openPageInBrowser", id, realm, found: true });
+  await page.dispatch(key, { type: "destroySurface", id, realm });
+  await page.dispatch(key, { type: "browserClosed", position: 0 });
+  expect(await page.observeOutput?.(key)).toEqual([]);
 }, 180_000);
