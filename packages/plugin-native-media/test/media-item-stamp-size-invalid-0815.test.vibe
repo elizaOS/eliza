@@ -1,0 +1,59 @@
+import { assert, it } from "@effect/vitest"
+import {
+  MediaSelectionRefused,
+  readReviewedMedia,
+  type MediaFence,
+  type MediaId,
+  type PermittedPhotosClient,
+} from "../src/index.vibe"
+
+const mediaId = Brand.nominal<MediaId>()
+const fence: MediaFence = {
+  itemId: "photo42",
+  userScope: "owner",
+  volumeId: "primary",
+  providerRevision: 3,
+  accessEpoch: 7,
+}
+
+function deviceReturning(patch: Record<string, unknown>) {
+  return {
+    libraryAccess: async () => ({ scope: "full", images: "full", videos: "full" }),
+    readPermitted: async () => ({
+      id: mediaId("photo42"),
+      kind: "image",
+      width: 1200,
+      height: 800,
+      date: 1700000000000,
+      size: 123456,
+      revision: "rev-3",
+      image: "data:image/jpeg;base64,AAAA",
+      ...patch,
+    }),
+  } as unknown as PermittedPhotosClient
+}
+
+const read = (patch: Record<string, unknown>) =>
+  readReviewedMedia({ id: mediaId("photo42"), reviewed: fence, observed: { ...fence } }, deviceReturning(patch))
+
+it.effect("no reviewed media stamped or sized at a value that cannot hold is read", effect () => {
+  const beforeEpoch = read({ date: -5 }) catch (error) =>
+    error instanceof MediaSelectionRefused ? error.operation : "other"
+  assert.strictEqual(beforeEpoch, "ReadMediaBytes")
+
+  const fractionalDate = read({ date: 1700000000000.5 }) catch (error) =>
+    error instanceof MediaSelectionRefused ? "refused" : "other"
+  assert.strictEqual(fractionalDate, "refused")
+
+  const negativeSize = read({ size: -1 }) catch (error) =>
+    error instanceof MediaSelectionRefused ? "refused" : "other"
+  assert.strictEqual(negativeSize, "refused")
+
+  const notANumberSize = read({ size: Number.NaN }) catch (error) =>
+    error instanceof MediaSelectionRefused ? "refused" : "other"
+  assert.strictEqual(notANumberSize, "refused")
+
+  const item = try read({})
+  assert.strictEqual(item.date, 1700000000000)
+  assert.strictEqual(item.size, 123456)
+})
