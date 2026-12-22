@@ -31,6 +31,7 @@ module node {
       closeRetiresGeneration: source.includes("connectionGeneration += 1"),
       closeSettlesConnect: source.includes("connecting?.resume(throwing:"),
       closeSettlesPending: source.includes("request.reject("),
+      replacedConnectSettled: source.includes("replaced?.resume(throwing:"),
     }
   }
 }
@@ -200,5 +201,6 @@ it.effect('The iOS gateway retires a replaced socket generation and settles its 
     closeRetiresGeneration: true,
     closeSettlesConnect: true,
     closeSettlesPending: true,
+    replacedConnectSettled: true,
   })
 })

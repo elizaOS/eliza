@@ -321,6 +321,13 @@ extension GatewayPlugin {
     private func establishConnection(url: URL, options: JSObject) async throws -> JSObject {
         connectionGeneration += 1
         let generation = connectionGeneration
+        // A second connect before the previous handshake settles would
+        // overwrite connectContinuation and leak that promise forever
+        // (the generation guards stop its error/timeout closures from
+        // resuming it), so settle the replaced waiter first.
+        let replaced = connectContinuation
+        connectContinuation = nil
+        replaced?.resume(throwing: NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: "Connection replaced"]))
         // Create URL session with delegate
         let config = URLSessionConfiguration.default
         urlSession = URLSession(configuration: config, delegate: nil, delegateQueue: nil)
