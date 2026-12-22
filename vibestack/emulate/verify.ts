@@ -117,6 +117,7 @@ function classifyVolatileString(value: string, key?: string): VolatileKind | und
   if (ISO_DATE_RE.test(value)) return "iso-date";
   if (REQUEST_ID_RE.test(value)) return "request-id";
   const lowerKey = key?.toLowerCase();
+  if (value.trim() === "") return undefined;
   if (lowerKey === "nonce") return "nonce";
   if (lowerKey === "signature" || lowerKey === "sig") return "signature";
   return undefined;
