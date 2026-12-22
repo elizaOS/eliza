@@ -381,7 +381,7 @@ module node {
       if (
         isBlockedHostname(url.hostname) ||
         isPrivateIpAddress(url.hostname) ||
-        ((url.hostname === "www.google.com" || url.hostname === "google.com") &&
+        (["www.google.com", "google.com"].includes(url.hostname.replace(/\.$/, "")) &&
           ["/search", "/preferences", "/advanced_search", "/url"].includes(url.pathname))
       ) {
         allCanonicalPublic = false
