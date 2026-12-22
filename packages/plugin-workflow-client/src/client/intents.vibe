@@ -2,6 +2,7 @@
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { recoveryDecision, type RecoveryDecision } from "../../gen/workflow__intents.effect.vibe"
 import { workflowUuid } from "../contract/phone.vibe"
+import { readWorkflowIdentifierWord, workflowIdentifierWordsValid } from "../identifier-words.vibe"
 
 export interface WorkflowIntentOwner { readonly origin: string; readonly ownerId: string; readonly agentId: string }
 export interface WorkflowIntentArchive { readonly entries: Readonly<Record<string, string>> }
@@ -17,6 +18,11 @@ export interface WorkflowIntentBackend {
 }
 
 export function workflowIntentKey(owner: WorkflowIntentOwner, id: string, keyPrefix = DEFAULT_WORKFLOW_INTENT_PREFIX): string {
+  // A refused owner or intent word never keys the clean twin's
+  // entry: it keys a refused entry the store will not admit.
+  if (!workflowIdentifierWordsValid([[owner.origin], [owner.ownerId], [owner.agentId], [id]])) {
+    return `${workflowIntentOwnerPrefix(owner, keyPrefix)}refused:${JSON.stringify(id)}`
+  }
   return keyPrefix + JSON.stringify([owner.origin, owner.ownerId, owner.agentId, id])
 }
 
@@ -45,6 +51,9 @@ export interface WorkflowIntentStore {
 }
 
 export effect function workflowIntentStore(owner: WorkflowIntentOwner, backend: WorkflowIntentBackend, options: { readonly keyPrefix?: string; readonly onChange?: () => void } = {}) {
+  if (!workflowIdentifierWordsValid([[owner.origin], [owner.ownerId], [owner.agentId]])) {
+    throw new WorkflowIntentUnreadable({ reason: "Workflow intent owner identity refused" })
+  }
   const keyPrefix = options.keyPrefix ?? DEFAULT_WORKFLOW_INTENT_PREFIX
   const ownerPrefix = workflowIntentOwnerPrefix(owner, keyPrefix)
   const epoch = try Ref.make(0)
@@ -52,6 +61,17 @@ export effect function workflowIntentStore(owner: WorkflowIntentOwner, backend: 
 
   effect function check(key: string): void!WorkflowIntentUnreadable {
     if (!key.startsWith(ownerPrefix)) throw new WorkflowIntentUnreadable({ reason: "Workflow intent belongs to another agent" })
+    const suffix = ":lifecycle"
+    const body = key.endsWith(suffix) ? key.slice(keyPrefix.length, -suffix.length) : key.slice(keyPrefix.length)
+    let parts: unknown
+    try {
+      parts = JSON.parse(body)
+    } catch {
+      throw new WorkflowIntentUnreadable({ reason: "Workflow intent identity refused" })
+    }
+    if (!Array.isArray(parts) || parts.length !== 4 || !workflowIdentifierWordsValid(parts.map((part) => [part] as const))) {
+      throw new WorkflowIntentUnreadable({ reason: "Workflow intent identity refused" })
+    }
   }
 
   effect function validate(archive: WorkflowIntentArchive): Record<string, string>!WorkflowIntentUnreadable {
@@ -110,7 +130,7 @@ export effect function workflowIntentStore(owner: WorkflowIntentOwner, backend: 
       return Object.keys((try Ref.get(cached)) ?? {}).filter((key) => key.endsWith(suffix)).flatMap((key) => {
         try {
           const parts: unknown = JSON.parse(key.slice(keyPrefix.length, -suffix.length))
-          return Array.isArray(parts) && parts.length === 4 && typeof parts[3] === "string" ? [parts[3]] : []
+          return Array.isArray(parts) && parts.length === 4 && readWorkflowIdentifierWord(parts[3]) !== undefined ? [parts[3] as string] : []
         } catch {
           return []
         }

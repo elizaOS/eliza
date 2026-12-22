@@ -1,6 +1,7 @@
 // spec/workflow/notices.md, "A notice opens only its own run, at its own version, of a workflow still present"; spec/workflow/notices.md, "A pending approval is offered again only while its run is unchanged and unsettled"; spec/workflow/notices.md, "A finished result is offered only for its own run, while its owner is current, under one identity per scope, run and version"; spec/workflow/approvals.md, "Device steps require the exact reviewed scope and enrolled device"
 import { openNotice, resultDecision, resultIdentity, resumesApprovalNotice } from "../../gen/workflow__notices.effect.vibe"
 import { workflowSha } from "../contract/phone.vibe"
+import { readWorkflowIdentifierWord, workflowIdentifierWordsValid } from "../identifier-words.vibe"
 import type { WorkflowPhoneReview } from "../contract/device.vibe"
 import { type WorkflowApproval, type WorkflowApprovalReceipt, type WorkflowClient, type WorkflowClientError, type WorkflowRequest, type WorkflowRun, workflowHttpError } from "./workflow-client.vibe"
 
@@ -70,6 +71,7 @@ export effect function workflowNoticeOffers(request: WorkflowRequest): WorkflowN
       const row = Option.getOrUndefined(readWorkflowRow(entry))
       if (row === undefined) continue
       const { workflowId, runId, versionId } = row.data
+      if (!workflowIdentifierWordsValid([[workflowId, 128], [runId, 128], [versionId, 128], ["proposalId" in row.data ? row.data.proposalId : undefined, 256]])) continue
       if ("expiresAt" in row) approvals.push({ kind: "approval", workflowId, runId, versionId, proposalId: row.data.proposalId, expiresAt: row.expiresAt })
       else results.push({ workflowId, runId, versionId, title: row.title, body: row.body })
     }
@@ -109,10 +111,15 @@ export effect function workflowResultNoticeIdentity(route: WorkflowNoticeRoute):
 }
 
 export function workflowApprovalProposalId(approval: Pick<WorkflowApproval, "nodeId" | "iteration">): string {
-  return `${approval.nodeId}:${approval.iteration}`
+  return readWorkflowIdentifierWord(approval.nodeId, 200) === undefined ? "" : `${approval.nodeId}:${approval.iteration}`
+}
+
+function routeWordsValid(route: WorkflowNoticeRoute): boolean {
+  return workflowIdentifierWordsValid([[route.scope], [route.origin], [route.ownerId], [route.agentId], [route.workflowId, 128], [route.runId, 128], [route.versionId, 128]])
 }
 
 export effect function openWorkflowNotice(client: WorkflowClient, route: WorkflowNoticeRoute): WorkflowNoticeTarget!! {
+  if (!routeWordsValid(route)) return { kind: "unavailable", reason: "unreadable" } as const
   return (effect {
     const definition = try client.detail(route.workflowId)
     const run = definition.removed ? undefined : try client.receipt(route.runId, route.workflowId)
@@ -142,6 +149,7 @@ export function workflowNoticeReads(client: WorkflowClient): WorkflowNoticeReads
 }
 
 export function workflowRunDeepLink(route: Pick<WorkflowNoticeRoute, "workflowId" | "runId" | "versionId">): string {
+  if (!workflowIdentifierWordsValid([[route.workflowId, 128], [route.runId, 128], [route.versionId, 128]])) return ""
   return `eliza://workflows/runs/${encodeURIComponent(route.runId)}?workflowId=${encodeURIComponent(route.workflowId)}&versionId=${encodeURIComponent(route.versionId)}`
 }
 
@@ -153,6 +161,7 @@ export function parseWorkflowRunDeepLink(link: string): Pick<WorkflowNoticeRoute
 export interface SuspendedWorkflowApprovalNotice { readonly id: string; readonly bindingHash: string; readonly expiresAt: number; readonly route: WorkflowNoticeRoute }
 
 export effect function revalidateWorkflowApprovalNotice(notice: SuspendedWorkflowApprovalNotice, reads: WorkflowNoticeReads, valid: () => boolean): ("resume" | "withdraw" | "stale")!WorkflowClientError {
+  if (!routeWordsValid(notice.route) || readWorkflowIdentifierWord(notice.id) === undefined || readWorkflowIdentifierWord(notice.bindingHash) === undefined) return "withdraw"
   if (!valid()) return "stale"
   const route = notice.route
   const current = try reads.detail(route.workflowId)
@@ -183,6 +192,7 @@ const RESULT_DECISION = { OfferResult: "offer", WithdrawResult: "withdraw", Stal
 
 // spec/workflow/notices.md, "A finished result is offered only for its own run, while its owner is current, under one identity per scope, run and version"
 export effect function revalidateWorkflowResultNotice(route: WorkflowNoticeRoute, reads: WorkflowNoticeReads, valid: () => boolean): ("offer" | "withdraw" | "stale")!WorkflowClientError {
+  if (!routeWordsValid(route)) return "withdraw"
   if (!valid()) return "stale"
   const definition = try reads.detail(route.workflowId)
   if (!valid()) return "stale"

@@ -6,6 +6,7 @@ import {
 } from "../contract/phone.vibe"
 import { parseWorkflowPhoneReview, type WorkflowDeviceScopeError, type WorkflowPhoneReview } from "../contract/device.vibe"
 import { HOSTED_DIGEST_METADATA_KEY } from "../contract/digest.vibe"
+import { readWorkflowDescriptiveWord, readWorkflowIdentifierWord, workflowIdentifierWordsValid } from "../identifier-words.vibe"
 
 export const WORKFLOW_ENGINE = "eliza-typed"
 export const WORKFLOW_PHONE_SPEC_METADATA_KEY = "elizaPhoneWorkflowSpec"
@@ -120,7 +121,7 @@ export function workflowHttpError(status: number, body: unknown): WorkflowHttpEr
   const fields: Record<string, string> = {}
   for (const key of identityKeys) {
     const value = data[key]
-    if (typeof value === "string" && value.length > 0 && value.length <= 200) fields[key] = value
+    if (readWorkflowIdentifierWord(value, 200) !== undefined) fields[key] = value as string
   }
   const error = data.error
   const clarification = status === 422 && typeof error === "string" && error.startsWith("Workflow needs clarification: ") && error.length <= 1100 && !error.includes("\0") ? { clarification: error } : {}
@@ -139,6 +140,21 @@ effect function obj(value: unknown): Bag!WorkflowResponseInvalid {
 effect function str(value: unknown): string!WorkflowResponseInvalid {
   if (typeof value !== "string" || value === "") return try invalid("Invalid workflow field")
   return value
+}
+
+effect function ident(value: unknown, limit = 256): string!WorkflowResponseInvalid {
+  const word = readWorkflowIdentifierWord(value, limit)
+  if (word === undefined) return try invalid("Invalid workflow identifier")
+  return word
+}
+
+effect function descriptive(value: unknown, limit = 512): string!WorkflowResponseInvalid {
+  if (readWorkflowDescriptiveWord(value, limit) === undefined) return try invalid("Invalid workflow name")
+  return value as string
+}
+
+effect function requireWords(words: ReadonlyArray<readonly [unknown, number?]>): void!WorkflowResponseInvalid {
+  if (!workflowIdentifierWordsValid(words)) try invalid("Invalid workflow identifier")
 }
 
 function refusedWith(error: WorkflowHttpError, code: string, identity: Partial<Record<"workflowId" | "submissionId" | "mutationId" | "expectedVersionId", string>>): boolean {
@@ -192,7 +208,7 @@ effect function reconciliation(value: unknown): (WorkflowRunReconciliation | und
 export function typedStepsText(value: unknown, runId: string): string | undefined {
   if (!Array.isArray(value) || value.length !== 1) return undefined
   const item: unknown = value[0]
-  return typeof item === "object" && item !== null && "nodeId" in item && item.nodeId === "typed-steps" && "runId" in item && item.runId === runId
+  return readWorkflowIdentifierWord(runId) !== undefined && typeof item === "object" && item !== null && "nodeId" in item && item.nodeId === "typed-steps" && "runId" in item && item.runId === runId
     && "text" in item && typeof item.text === "string" ? item.text : undefined
 }
 
@@ -223,11 +239,11 @@ export effect function parseRemoteWorkflow(value: unknown): RemoteWorkflow!Workf
   const parsedSteps: { label: string; description?: string }[] = []
   for (const raw of steps) {
     const step = try obj(raw)
-    parsedSteps.push({ label: try str(step.label), ...(typeof step.description === "string" ? { description: step.description } : {}) })
+    parsedSteps.push({ label: try descriptive(step.label), ...(typeof step.description === "string" ? { description: step.description } : {}) })
   }
   return {
-    id: try str(p.id), name: try str(p.name), description: typeof p.description === "string" ? p.description : "", active: p.active, removed: removed === true,
-    triggerCleanup: p.triggerCleanup === "pending" ? "pending" : "complete", versionId: try str(p.versionId),
+    id: try ident(p.id), name: try descriptive(p.name), description: typeof p.description === "string" ? p.description : "", active: p.active, removed: removed === true,
+    triggerCleanup: p.triggerCleanup === "pending" ? "pending" : "complete", versionId: try ident(p.versionId),
     ...storedPhoneSpec(metadata[WORKFLOW_PHONE_SPEC_METADATA_KEY]),
     ...(typeof metadata[WORKFLOW_HOSTED_DIGEST_METADATA_KEY] === "string" ? { hostedDigest: true } : {}),
     steps: parsedSteps,
@@ -237,8 +253,8 @@ export effect function parseRemoteWorkflow(value: unknown): RemoteWorkflow!Workf
 export effect function parseWorkflowRun(value: unknown): WorkflowRun!WorkflowClientError {
   const p = try obj(value)
   if (typeof p.finished !== "boolean") return try invalid("Invalid execution")
-  const id = try str(p.id)
-  const workflowId = try str(p.workflowId)
+  const id = try ident(p.id)
+  const workflowId = try ident(p.workflowId)
   const events = p.events ?? []
   if (!Array.isArray(events)) return try invalid("Invalid execution events")
   const error = typeof p.error === "object" && p.error !== null ? p.error as Bag : undefined
@@ -248,10 +264,10 @@ export effect function parseWorkflowRun(value: unknown): WorkflowRun!WorkflowCli
   for (const raw of events.slice(-100)) {
     const e = try obj(raw)
     if (e.runId !== id || e.workflowId !== workflowId) return try invalid("Execution event identity mismatch")
-    parsedEvents.push({ type: (try str(e.type)).slice(0, 120), at: try str(e.timestamp), ...(typeof e.nodeId === "string" ? { node: e.nodeId.slice(0, 200) } : {}) })
+    parsedEvents.push({ type: (try str(e.type)).slice(0, 120), at: try str(e.timestamp), ...(e.nodeId === undefined ? {} : { node: try ident(e.nodeId, 200) }) })
   }
   return {
-    id, workflowId, status: try str(p.status), startedAt: try str(p.startedAt), finished: p.finished, versionId: try str(p.workflowVersionId),
+    id, workflowId, status: try str(p.status), startedAt: try str(p.startedAt), finished: p.finished, versionId: try ident(p.workflowVersionId),
     ...(typeof p.stoppedAt === "string" ? { stoppedAt: p.stoppedAt } : {}),
     ...(typeof error?.message === "string" ? { error: error.message.slice(0, 2000) } : {}),
     ...(p.output === undefined ? {} : { output: workflowOutput(p.output, id, hostedDigestInput(p.input)) }),
@@ -278,14 +294,13 @@ export effect function parseWorkflowApprovalReceipt(value: unknown, run: Pick<Wo
       const field = a[key]
       if (typeof field !== "string" || field.length > maximum) return try invalid("Unsupported approval field")
     }
-    const nodeId = a.nodeId as string
-    if (nodeId === "") return try invalid("Missing approval node")
+    const nodeId = try ident(a.nodeId, 200)
     const presented = (["title", "summary", "operation", "target", "account"] as const).every((key) => (a[key] as string).trim() !== "")
     approvals.push({
       runId: run.id, workflowId: run.workflowId, workflowVersionId: run.versionId, nodeId, iteration, requestDigest: a.requestDigest, status: a.status,
       title: a.title as string, summary: a.summary as string, operation: a.operation as string, target: a.target as string, account: a.account as string,
       supported: a.supported && presented,
-      ...(typeof a.decidedBy === "string" ? { decidedBy: a.decidedBy } : {}),
+      ...(readWorkflowIdentifierWord(a.decidedBy) !== undefined ? { decidedBy: a.decidedBy as string } : {}),
       ...(typeof a.decidedAt === "string" ? { decidedAt: a.decidedAt } : {}),
       ...(typeof a.expiresAt === "number" && Number.isSafeInteger(a.expiresAt) ? { expiresAt: a.expiresAt } : {}),
     })
@@ -391,7 +406,7 @@ effect function metadataResult(value: unknown, id: string, version: string, muta
   const p = try obj(value)
   if (p.workflowId !== id || p.previousVersionId !== version || p.mutationId !== mutationId || typeof p.name !== "string" || p.name.trim() === ""
     || p.name.length > 200 || typeof p.description !== "string" || p.description.length > 4000 || typeof p.active !== "boolean") return try invalid("Metadata receipt mismatch")
-  return { workflowId: id, previousVersionId: version, mutationId, versionId: try str(p.versionId), name: p.name, description: p.description, active: p.active, appliedAt: try str(p.appliedAt) }
+  return { workflowId: id, previousVersionId: version, mutationId, versionId: try ident(p.versionId), name: p.name, description: p.description, active: p.active, appliedAt: try str(p.appliedAt) }
 }
 
 effect function lifecycleResult(value: unknown, id: string, version: string, mutationId: string, operation: "remove" | "restore"): (WorkflowLifecycleReceipt | null)!WorkflowClientError {
@@ -400,11 +415,12 @@ effect function lifecycleResult(value: unknown, id: string, version: string, mut
   if (p.receipt === null) return null
   const r = try obj(p.receipt)
   if (r.workflowId !== id || r.previousVersionId !== version || r.mutationId !== mutationId || r.operation !== operation) return try invalid("Lifecycle receipt mismatch")
-  return { workflowId: id, previousVersionId: version, mutationId, operation, versionId: try str(r.versionId), appliedAt: try str(r.appliedAt) }
+  return { workflowId: id, previousVersionId: version, mutationId, operation, versionId: try ident(r.versionId), appliedAt: try str(r.appliedAt) }
 }
 
 function workflowExtensions(request: WorkflowRequest, path: (...segments: readonly string[]) => string) {
   effect function revisions(id: string) {
+    try requireWords([[id]])
     const data = try obj(try request(path("workflows", id, "revisions"), undefined))
     if (!Array.isArray(data.revisions)) return try invalid("Invalid revisions list")
     const entries: WorkflowRevisionSummary[] = []
@@ -414,20 +430,22 @@ function workflowExtensions(request: WorkflowRequest, path: (...segments: readon
       const steps: { label: string }[] = []
       for (const s of stepsRaw) steps.push({ label: try str((try obj(s)).label) })
       entries.push({
-        versionId: try str(r.versionId), name: try str(r.name), description: typeof r.description === "string" ? r.description : "",
-        specDigest: try str(r.specDigest), createdAt: try str(r.createdAt), reason: typeof r.reason === "string" ? r.reason : "", steps,
+        versionId: try ident(r.versionId), name: try descriptive(r.name), description: typeof r.description === "string" ? r.description : "",
+        specDigest: try ident(r.specDigest), createdAt: try str(r.createdAt), reason: typeof r.reason === "string" ? r.reason : "", steps,
       })
     }
-    return { currentVersionId: try str(data.currentVersionId), revisions: entries }
+    return { currentVersionId: try ident(data.currentVersionId), revisions: entries }
   }
 
   effect function restoreRevision(id: string, versionId: string) {
+    try requireWords([[id], [versionId]])
     const workflow = try parseRemoteWorkflow(try request(path("workflows", id, "revisions", versionId, "restore"), {}))
     if (workflow.id !== id) return try invalid("Workflow identity changed")
     return workflow
   }
 
   effect function evaluationSamples(id: string) {
+    try requireWords([[id]])
     const data = try obj(try request(path("workflows", id, "evaluation-samples"), undefined))
     if (data.workflowId !== id || !Array.isArray(data.samples) || typeof data.sampleCount !== "number") return try invalid("Invalid evaluation suite")
     const samples: WorkflowEvaluationSample[] = []
@@ -435,7 +453,7 @@ function workflowExtensions(request: WorkflowRequest, path: (...segments: readon
       const s = try obj(raw)
       if (typeof s.passed !== "boolean") return try invalid("Invalid evaluation sample")
       samples.push({
-        executionId: try str(s.executionId), workflowVersionId: try str(s.workflowVersionId),
+        executionId: try ident(s.executionId), workflowVersionId: try ident(s.workflowVersionId),
         input: typeof s.input === "object" && s.input !== null && !Array.isArray(s.input) ? s.input as Bag : {},
         output: s.output ?? null, status: try str(s.status), passed: s.passed,
         ...(typeof s.tokensUsed === "number" ? { tokensUsed: s.tokensUsed } : {}),
@@ -446,13 +464,14 @@ function workflowExtensions(request: WorkflowRequest, path: (...segments: readon
     const summary = summaryRaw !== undefined && typeof summaryRaw.passRate === "number" && typeof summaryRaw.totalTokens === "number" && typeof summaryRaw.totalModelCalls === "number"
       ? { passRate: summaryRaw.passRate, totalTokens: summaryRaw.totalTokens, totalModelCalls: summaryRaw.totalModelCalls } : undefined
     return {
-      workflowId: id, workflowName: try str(data.workflowName), workflowVersionId: try str(data.workflowVersionId),
+      workflowId: id, workflowName: try descriptive(data.workflowName), workflowVersionId: try ident(data.workflowVersionId),
       generatedAt: try str(data.generatedAt), sampleCount: data.sampleCount, samples, engine: try str(data.engine),
       ...(summary === undefined ? {} : { summary }),
     }
   }
 
   effect function signal(runId: string, workflowId: string, signalName: string, payload?: unknown) {
+    try requireWords([[runId], [workflowId], [signalName]])
     const data = try obj(try request(path("executions", runId, "signals", signalName), payload === undefined ? {} : { payload }))
     const found = try parseWorkflowRun(data.execution)
     if (found.id !== runId || found.workflowId !== workflowId) return try invalid("Signal execution identity mismatch")
@@ -463,32 +482,35 @@ function workflowExtensions(request: WorkflowRequest, path: (...segments: readon
     const calls: { id: string; method: string }[] = []
     for (const raw of rawCalls) {
       const c = try obj(raw)
-      calls.push({ id: try str(c.id), method: try str(c.method) })
+      calls.push({ id: try ident(c.id), method: try ident(c.method) })
     }
     return calls
   }
 
   effect function generateCode(prompt: string, workflowId?: string) {
+    try requireWords([[workflowId]])
     const data = try obj(try request(path("workflows", "generate"), workflowId === undefined ? { prompt } : { prompt, workflowId }))
     if (typeof data.ok !== "boolean" || !Array.isArray(data.diagnostics) || !Array.isArray(data.calls)) return try invalid("Invalid generated draft")
     const calls = try parseGeneratedCalls(data.calls)
     return {
-      name: try str(data.name), description: typeof data.description === "string" ? data.description : "", source: try str(data.source),
-      sourceDigest: try str(data.sourceDigest), ok: data.ok, diagnostics: data.diagnostics.map(String), calls, compilerRevision: try str(data.compilerRevision),
+      name: try descriptive(data.name), description: typeof data.description === "string" ? data.description : "", source: try str(data.source),
+      sourceDigest: try ident(data.sourceDigest), ok: data.ok, diagnostics: data.diagnostics.map(String), calls, compilerRevision: try ident(data.compilerRevision),
     }
   }
 
   effect function generatedSource(id: string) {
+    try requireWords([[id]])
     const data = try obj(try request(path("workflows", id, "source"), undefined))
     if (data.workflowId !== id || typeof data.reviewed !== "boolean" || !Array.isArray(data.calls)) return try invalid("Invalid generated source")
     const calls = try parseGeneratedCalls(data.calls)
     return {
-      workflowId: id, versionId: try str(data.versionId), source: try str(data.source), sourceDigest: try str(data.sourceDigest),
-      compiledDigest: try str(data.compiledDigest), compilerRevision: try str(data.compilerRevision), calls, reviewed: data.reviewed,
+      workflowId: id, versionId: try ident(data.versionId), source: try str(data.source), sourceDigest: try ident(data.sourceDigest),
+      compiledDigest: try ident(data.compiledDigest), compilerRevision: try ident(data.compilerRevision), calls, reviewed: data.reviewed,
     }
   }
 
   effect function reviewGenerated(id: string, expectedVersionId: string, sourceDigest: string) {
+    try requireWords([[id], [expectedVersionId], [sourceDigest]])
     const data = try obj(try request(path("workflows", id, "review"), { expectedVersionId, sourceDigest }))
     if (data.workflowId !== id || data.versionId !== expectedVersionId || data.sourceDigest !== sourceDigest || data.reviewed !== true) {
       return try invalid("Generated review confirmation mismatch")
@@ -568,6 +590,7 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function savePhone(spec: PhoneWorkflowSpec, catalog: PhoneWorkflowCatalog, expected: PhoneWorkflowSaveExpectation) {
+    try requireWords([[expected.mutationId], [expected.workflowId], [expected.versionId], [expected.specDigest], [expected.compilerRevision]])
     const target = expected.workflowId === undefined ? path("phone", "workflows") : path("workflows", expected.workflowId, "phone-spec")
     const body = {
       spec, catalogRevision: catalog.catalogRevision, compilerRevision: catalog.compilerRevision, mutationId: expected.mutationId,
@@ -590,11 +613,13 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function approvals(run: WorkflowRun) {
+    try requireWords([[run.id], [run.workflowId], [run.versionId]])
     if (!(try status()).approvals) return null
     return try parseWorkflowApprovalReceipt(try request(path("executions", run.id, "approvals"), undefined), run)
   }
 
   effect function decideApproval(run: WorkflowRun, approval: WorkflowApproval, approved: boolean) {
+    try requireWords([[run.id], [run.workflowId], [run.versionId], [approval.nodeId, 200], [approval.requestDigest]])
     if (approval.runId !== run.id || approval.workflowVersionId !== run.versionId || approval.workflowId !== run.workflowId || approval.status !== "pending"
       || (approved && !approval.supported)) return try invalid("Approval is not reviewable")
     const body = { approved, expectedVersionId: run.versionId, requestDigest: approval.requestDigest }
@@ -605,8 +630,9 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function changeMetadata(id: string, version: string, nameInput: string, description: string, beforeSubmit: (mutationId: string) => void!WorkflowClientError) {
+    try requireWords([[id], [version]])
     if (!(try status()).metadata) return try invalid("Metadata editing unavailable")
-    const name = nameInput.trim()
+    const name = readWorkflowDescriptiveWord(nameInput, 200) ?? ""
     if (name === "" || name.length > 200 || description.length > 4000) return try invalid("Invalid workflow metadata")
     const mutationId = try workflowUuid()
     try beforeSubmit(mutationId)
@@ -620,6 +646,7 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function reconcileMetadata(id: string, version: string, mutationId: string) {
+    try requireWords([[id], [version]])
     if (!(try status()).metadata) return try invalid("Metadata reconciliation unavailable")
     if (!uuidV4.test(mutationId)) return try invalid("Invalid metadata mutation")
     const data = try obj(try request(path("workflows", id, "metadata-mutations", mutationId), undefined))
@@ -641,6 +668,7 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function lifecycle(id: string, version: string, operation: "remove" | "restore", beforeSubmit: (mutationId: string) => void!WorkflowClientError) {
+    try requireWords([[id], [version]])
     if (!(try status()).lifecycle) return try invalid("Reviewed removal unavailable")
     const mutationId = try workflowUuid()
     try beforeSubmit(mutationId)
@@ -654,6 +682,7 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function reconcileLifecycle(id: string, version: string, mutationId: string, operation: "remove" | "restore") {
+    try requireWords([[id], [version]])
     if (!(try status()).lifecycle || !uuidV4.test(mutationId)) return try invalid("Invalid lifecycle reconciliation")
     return try lifecycleResult(try request(path("workflows", id, "lifecycle-mutations", mutationId), undefined), id, version, mutationId, operation)
   }
@@ -668,12 +697,14 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function detail(id: string) {
+    try requireWords([[id]])
     const workflow = try parseRemoteWorkflow(try request(path("workflows", id), undefined))
     if (workflow.id !== id) return try invalid("Workflow identity changed")
     return workflow
   }
 
   effect function pause(id: string, version?: string) {
+    try requireWords([[id], [version]])
     let exact = false
     if (version !== undefined) {
       if ((try detail(id)).versionId !== version) throw new WorkflowPauseRejected()
@@ -689,6 +720,7 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function activate(id: string, version: string) {
+    try requireWords([[id], [version]])
     if ((try detail(id)).versionId !== version) return try invalid("Workflow changed. Review it again before enabling.")
     const exact = (try status()).typedSchedules
     const response = (request(path("workflows", id, "activate"), exact ? { expectedVersionId: version } : {}) catch effect (error) => {
@@ -712,6 +744,7 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function run(id: string, version: string, beforeSubmit: (submissionId: string) => void!WorkflowClientError) {
+    try requireWords([[id], [version]])
     if ((try detail(id)).versionId !== version) return try invalid("Workflow changed. Review it again before running.")
     if (!(try ready()).submissions) return try invalid("Agent does not support submission reconciliation")
     const submissionId = try workflowUuid()
@@ -720,12 +753,14 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function resubmit(id: string, version: string, submissionId: string) {
+    try requireWords([[id], [version]])
     if (!(try ready()).submissions) return try invalid("Agent does not support submission reconciliation")
     if (!uuidV4.test(submissionId)) return try invalid("Invalid retained submission")
     return try submit(id, version, submissionId)
   }
 
   effect function reconcile(id: string, version: string, submissionId: string) {
+    try requireWords([[id], [version]])
     if (!(try ready()).submissions) return try invalid("Agent does not support submission reconciliation")
     if (!uuidV4.test(submissionId)) return try invalid("Invalid retained submission")
     const data = try obj(try request(path("workflows", id, "submissions", submissionId), undefined))
@@ -737,6 +772,7 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function executions(id: string) {
+    try requireWords([[id]])
     const data = try obj(try request(path("workflows", id, "executions"), undefined))
     if (!Array.isArray(data.executions)) return try invalid("Invalid execution list")
     const runs: WorkflowRun[] = []
@@ -749,6 +785,7 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function receipt(id: string, workflowId: string) {
+    try requireWords([[id], [workflowId]])
     const data = try obj(try request(path("executions", id), undefined))
     const found = try parseWorkflowRun(data.execution)
     if (found.id !== id || found.workflowId !== workflowId) return try invalid("Execution identity mismatch")
@@ -756,6 +793,7 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function cancel(id: string, workflowId: string) {
+    try requireWords([[id], [workflowId]])
     const current = try receipt(id, workflowId)
     if (current.finished) return current
     const data = try obj(try request(path("executions", id, "cancel"), {}))
@@ -765,6 +803,7 @@ export function workflowClient(request: WorkflowRequest, options: WorkflowClient
   }
 
   effect function phoneReview(run: Pick<WorkflowRun, "id" | "workflowId" | "versionId">) {
+    try requireWords([[run.id], [run.workflowId], [run.versionId]])
     return try parseWorkflowPhoneReview(try request(path("executions", run.id, "phone-review"), undefined), run, normalize)
   }
 

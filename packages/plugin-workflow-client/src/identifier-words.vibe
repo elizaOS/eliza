@@ -1,0 +1,50 @@
+// spec/workflow/index.md, "A saved request and an admitted execution preserve their separate identities"; spec/workflow/notices.md, "A notice opens only its own run, at its own version, of a workflow still present"; spec/workflow/intents.md, "Story: Preserve the owner’s pending action across transport uncertainty"
+//
+// One shared reader for the identifier words the workflow client
+// binds: workflow, run, version, node, proposal, owner, agent,
+// origin, scope, intent, submission, mutation, account, calendar,
+// source, installation, enrollment, client and revision words.
+// Each parser used to accept any non-empty string for these
+// words on its own, so a padded workflow, version, run or node
+// word parsed as a separate identity beside its clean twin, a
+// blank workflow name read as a name, padded or invisible
+// account and calendar identities were stored as bound, padded
+// notice route and proposal words were offered, and a padded
+// intent owner word opened a separate intent namespace. These
+// are granting, targeting or binding words, so they read
+// exact-literal only against the shipped spellings: never
+// trimmed, folded or cleaned into the word they resemble, and a
+// refused word targets, binds or grants nothing. Descriptive
+// words — workflow names, labels, titles and message text — keep
+// their shipped ASCII-space trim through the descriptive reader,
+// which still refuses invisible, control and fullwidth
+// respellings and blank words instead of naming nothing.
+// eslint-disable-next-line no-control-regex -- Workflow identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+// eslint-disable-next-line no-control-regex -- Descriptive workflow words refuse the same characters except the ASCII space their shipped trim already handles.
+const refusedDescriptiveCharacter = /[\u0000-\u001f\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb\uff01-\uff5e]/
+const identifierWord = /^[A-Za-z0-9][A-Za-z0-9._:@=-]*$/
+
+export function readWorkflowIdentifierWord(value: unknown, limit = 256): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value.length === 0 || value.length > limit) return undefined
+  if (refusedIdentifierCharacter.test(value)) return undefined
+  return identifierWord.test(value) ? value : undefined
+}
+
+// Descriptive name and label words keep their shipped handling:
+// ASCII-space trim for the stored word. A blank word or an
+// invisible/control/fullwidth respelling refuses instead of
+// cleaning into a name that presents as reviewed.
+export function readWorkflowDescriptiveWord(value: unknown, limit = 512): string | undefined {
+  if (typeof value !== "string" || value.length > limit) return undefined
+  if (refusedDescriptiveCharacter.test(value)) return undefined
+  const trimmed = value.replace(/^ +| +$/g, "")
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
+export function workflowIdentifierWordsValid(
+  words: ReadonlyArray<readonly [unknown, number?]>,
+): boolean {
+  return words.every(([word, limit]) => word === undefined || readWorkflowIdentifierWord(word, limit) !== undefined)
+}
