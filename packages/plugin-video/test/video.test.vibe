@@ -141,6 +141,8 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       pinVideoCaption(video({}, { en: [], "en-GB": [timedText("en-GB", "json3")] })),
       pinVideoCaption(video({}, { "en-US": [timedText("en-US", "json3")], en: [timedText("en", "json3")] })),
       pinVideoCaption(video({}, { fr: [timedText("fr", "json3")] })),
+      pinVideoCaption(video({ eng: [timedText("eng", "srt")] }, englishAsr)),
+      pinVideoCaption(video({}, { eng: [timedText("eng", "json3")] })),
     ]
     assert.deepStrictEqual(pinned, [
       { sourceUrl: timedText("en-GB", "srt").url, formatKind: "Srt" },
@@ -153,6 +155,8 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
       { sourceUrl: timedText("en-GB", "json3").url, formatKind: "JsonCaptions" },
       { sourceUrl: timedText("en", "json3").url, formatKind: "JsonCaptions" },
       { sourceUrl: "", formatKind: "ExtractAudio" },
+      { sourceUrl: timedText("eng", "srt").url, formatKind: "Srt" },
+      { sourceUrl: timedText("eng", "json3").url, formatKind: "JsonCaptions" },
     ])
   })
 
@@ -190,6 +194,7 @@ describe("Read metadata and captions from a video (spec/video/index.md, \"Story:
     assert.strictEqual(normalizeCaptionText(vtt.split("\n").join("\r")), "Hello & welcome 42 Turn left --> then right")
     assert.strictEqual(normalizeCaptionText(srt), "First line 42")
     assert.strictEqual(normalizeCaptionText("WEBVTT\nKind: captions\nLanguage: en\n"), "")
+    assert.strictEqual(normalizeCaptionText("1\n00:00:01,000-->00:00:03,000\nNo spaces\n\n2\n00:00:03,000 -->00:00:05,000\nOne space\n"), "No spaces One space")
   })
 
   it('Read captionless audio through the bounded media guard and transition to VideoJobFailed on error (spec/video/index.md, "Media and caption sources have separate byte limits"; spec/video/index.md, "Manual English captions outrank automatic English captions and audio"; spec/video/index.md, "A stable source and format own the metadata download or conversion result")', async () => {
