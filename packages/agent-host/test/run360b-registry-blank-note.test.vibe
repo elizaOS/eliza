@@ -4,6 +4,9 @@ import { Effect } from "effect"
 
 it("No message note sends that renders as nothing", async () => {
   const runtime = {} as never
-  await Effect.runPromise(registerDeviceProposalFamily(runtime, { name: "blank-notes", types: [], forms: [], now: () => ["   ", "\u200b", "\u2060"] } as never))
+  await Effect.runPromise(registerDeviceProposalFamily(runtime, { name: "blank-notes", types: [], forms: [], now: () => ["   ", "\u200b", "\u2060", "\u034f", "\ufe0f"] } as never))
   assert.strictEqual(messageNote(runtime, {} as never), undefined)
+  const dupRuntime = {} as never
+  await Effect.runPromise(registerDeviceProposalFamily(dupRuntime, { name: "dup-notes", types: [], forms: [], now: () => ["a", "\u200ba"] } as never))
+  assert.strictEqual(messageNote(dupRuntime, {} as never), "a")
 })
