@@ -90,7 +90,7 @@ it("exact enum spellings are not cleaned before validation", () => {
   assert.deepStrictEqual(todoClearValuesVisible([{ todoId: 9, content: "Ship it", todoStatus: "\u200bTodoPending" }] as never), [])
 })
 
-it("clear counts include invisible to-dos so preview, deletion, and remaining agree", () => {
+it("clear values count visible to-dos while totals cover the deletion set", () => {
   const before = [
     { todoId: 1, content: "Ship it", todoStatus: "TodoPending" },
     { todoId: 2, content: "\u2800", todoStatus: "TodoPending" },
@@ -98,7 +98,8 @@ it("clear counts include invisible to-dos so preview, deletion, and remaining ag
     { todoId: 4, content: "Keep", todoStatus: "TodoCompleted" },
   ] as never
   const after = [before[3]] as never
-  assert.strictEqual(todoClearPreviewCount([1, 2, 3], before), 3)
-  assert.deepStrictEqual(todoClearConfirmCounts(before, after, true), { clearedCount: 3, remainingCount: 1 })
-  assert.deepStrictEqual(todoClearConfirmCounts(before, before, false), { clearedCount: 0, remainingCount: 4 })
+  assert.strictEqual(todoClearPreviewCount([1, 2, 3], before), 1)
+  assert.deepStrictEqual(todoClearConfirmCounts(before, after, true), { clearedCount: 1, remainingCount: 1 })
+  assert.deepStrictEqual(todoClearConfirmCounts(before, before, false), { clearedCount: 0, remainingCount: 2 })
+  assert.deepStrictEqual(todoClearValuesVisible([{ todoId: 9, content: "Later", todoStatus: "TodoBanana" }] as never), [])
 })

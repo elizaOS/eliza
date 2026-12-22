@@ -525,17 +525,19 @@ export function todoClearValuesVisible(todos: readonly Todo[]): Todo[] {
   return todos.flatMap((todo) => {
     const content = todoClearValuesText(todo.content)
     if (content === undefined) return []
-    if (todoClearValuesId(todo.todoStatus) !== todo.todoStatus || /\p{M}/u.test(todo.todoStatus)) return []
+    if (todo.todoStatus !== "TodoPending" && todo.todoStatus !== "TodoInProgress" && todo.todoStatus !== "TodoCompleted" && todo.todoStatus !== "TodoCancelled") return []
     return [{ ...todo, content }]
   })
 }
 
 export function todoClearPreviewCount(previewIds: readonly number[], todos: readonly Todo[]): number {
-  return todos.filter((todo) => previewIds.includes(todo.todoId)).length
+  return todoClearValuesVisible(todos.filter((todo) => previewIds.includes(todo.todoId))).length
 }
 
 export function todoClearConfirmCounts(before: readonly Todo[], after: readonly Todo[], affirmed: boolean): { readonly clearedCount: number; readonly remainingCount: number } {
-  return { clearedCount: affirmed ? before.length - after.length : 0, remainingCount: after.length }
+  const visibleBefore = todoClearValuesVisible(before).length
+  const visibleAfter = todoClearValuesVisible(after).length
+  return { clearedCount: affirmed ? visibleBefore - visibleAfter : 0, remainingCount: visibleAfter }
 }
 
 export const todosAction = defineAction(todoActionInstance, {
@@ -637,20 +639,22 @@ export const todosAction = defineAction(todoActionInstance, {
         if (!before.clearPreviewed) {
           const previewed = await service.previewClear(ownerId, key)
           const previewCount = todoClearPreviewCount(previewed.previewIds, before.todos)
+          const totalPreviewCount = before.todos.filter((todo) => previewed.previewIds.includes(todo.todoId)).length
           return {
-            asked: `This clears ${previewCount} to-dos. Reply yes to confirm.`,
+            asked: `This clears ${totalPreviewCount} to-dos (${previewCount} visible). Reply yes to confirm.`,
             values: { previewCount },
-            data: { outcome: "preview", count: previewCount },
+            data: { outcome: "preview", count: totalPreviewCount },
           }
         }
         const affirmed = (input.confirmed.tag === "SomeFlag" && input.confirmed.given) || isAffirmativeConfirmationReply(tools.message)
         const after = await service.confirmClear(ownerId, key, affirmed)
         const { clearedCount, remainingCount } = todoClearConfirmCounts(before.todos, after.todos, affirmed)
+        const totalClearedCount = affirmed ? before.todos.length - after.todos.length : 0
         return {
           filed: [] as const,
-          text: affirmed ? `Cleared ${clearedCount} to-dos.` : "Kept your to-do list as it was.",
+          text: affirmed ? `Cleared ${totalClearedCount} to-dos (${clearedCount} visible).` : "Kept your to-do list as it was.",
           values: { clearedCount, remainingCount },
-          data: { outcome: affirmed ? "cleared" : "cancelled", remaining: remainingCount },
+          data: { outcome: affirmed ? "cleared" : "cancelled", remaining: after.todos.length },
         }
       }),
   },
