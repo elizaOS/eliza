@@ -217,7 +217,8 @@ export function hostedDigests(service: WorkflowService) {
       output: { scheduledAt: new Date(scheduledAt).toISOString(), ...output }, values: {}, results: [], next: 0, allowed: false, approvals: [], events: [],
       hostedDigest: provenance(spec, source, scheduledAt),
     }
-    if (try db(store.insertRun(entry, at))) try service.persist(entry)
+    try db(store.insertRun(entry, at))
+    try service.persist(entry)
   }
 
   effect function liveText(source: DigestSourceRecord, spec: DigestSpec, at: number): string!WorkflowRefused {
