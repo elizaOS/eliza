@@ -198,7 +198,8 @@ export effect function observeTalkTranscript(session: () => TalkSession, forward
       if (Option.isNone(parsed)) return
       const report = parsed.value
       if (report.transcript.trim() === "") return
-      forward(report.source === undefined ? { ...report } : { ...report, source: report.source.trim() })
+      if (report.source !== undefined && report.source !== report.source.trim()) return
+      forward({ ...report })
     })), (listener) => effect {
       retired = true
       tryPromise(() => listener.remove()) catch () => undefined

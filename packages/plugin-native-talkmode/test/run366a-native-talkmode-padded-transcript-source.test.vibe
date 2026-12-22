@@ -19,6 +19,8 @@ describe("observeTalkTranscript padded source", () => {
       try observeTalkTranscript(() => session, (event) => { seen.push(event.source) }, port as never)
       handler?.({ transcript: "hello", isFinal: true, source: " mic " } as never)
     })
+    handler?.({ transcript: "hello", isFinal: true, source: "mic" } as never)
+    handler?.({ transcript: "hello", isFinal: true, source: "   " } as never)
     try Effect.try(() => assert.deepStrictEqual(seen, ["mic"]))
   })
 })
