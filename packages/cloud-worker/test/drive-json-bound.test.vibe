@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedDriveJsonMaxBytes } from "../src/services/google/drive-http.vibe"
+
+it("NaN Drive JSON maximum falls back to the default cap", () => {
+  assert.strictEqual(boundedDriveJsonMaxBytes(Number.NaN), 4 * 1024 * 1024)
+  assert.strictEqual(boundedDriveJsonMaxBytes(Number.POSITIVE_INFINITY), 4 * 1024 * 1024)
+  assert.strictEqual(boundedDriveJsonMaxBytes(undefined), 4 * 1024 * 1024)
+  assert.strictEqual(boundedDriveJsonMaxBytes(1024), 1024)
+})
