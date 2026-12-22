@@ -7,4 +7,7 @@ it("No test duration reads from a time that is not one", () => {
   assert.strictEqual(parseJunitXml(xml("1.2"))[0]?.durationMs, 1200)
   assert.strictEqual(parseJunitXml(xml("1.0E-4"))[0]?.durationMs, 0)
   assert.strictEqual(parseJunitXml(xml(".5"))[0]?.durationMs, 500)
+  assert.strictEqual(parseJunitXml(xml("+1.2"))[0]?.durationMs, 1200)
+  assert.strictEqual(parseJunitXml(xml("1.2e1"))[0]?.durationMs, 12000)
+  assert.strictEqual(parseJunitXml(xml("1e999"))[0]?.durationMs, 0)
 })
