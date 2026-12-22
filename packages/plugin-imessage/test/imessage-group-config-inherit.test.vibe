@@ -1,0 +1,50 @@
+// spec/imessage/index.md, "iMessage direct and group access differ, and passive connectors send no automatic reply"
+import { assert, it } from "@effect/vitest"
+import type { IAgentRuntime } from "@elizaos/core"
+import { isIMessageMentionRequired, resolveIMessageGroupConfig } from "../src/accounts.vibe"
+
+function makeRuntime(imessage: Record<string, unknown>): IAgentRuntime {
+  return {
+    character: { settings: { imessage } },
+    getSetting: () => undefined,
+  } as never
+}
+
+it("Inherit global group fields an account group override leaves unset", () => {
+  const runtime = makeRuntime({
+    groups: {
+      room1: { enabled: true, requireMention: true, systemPrompt: "global prompt" },
+      room2: { requireMention: true },
+    },
+    accounts: {
+      main: {
+        groups: {
+          room1: { enabled: false },
+          room2: { skills: ["triage"] },
+          room3: { requireMention: false },
+        },
+      },
+    },
+  })
+
+  const room1 = resolveIMessageGroupConfig(runtime, "main", "room1")
+  assert.deepStrictEqual(room1, {
+    enabled: false,
+    requireMention: true,
+    systemPrompt: "global prompt",
+  })
+  assert.isTrue(isIMessageMentionRequired({ accountConfig: {}, groupConfig: room1 }))
+
+  const room2 = resolveIMessageGroupConfig(runtime, "main", "room2")
+  assert.deepStrictEqual(room2, { requireMention: true, skills: ["triage"] })
+
+  assert.deepStrictEqual(resolveIMessageGroupConfig(runtime, "main", "room3"), {
+    requireMention: false,
+  })
+  assert.deepStrictEqual(resolveIMessageGroupConfig(runtime, "other", "room1"), {
+    enabled: true,
+    requireMention: true,
+    systemPrompt: "global prompt",
+  })
+  assert.isUndefined(resolveIMessageGroupConfig(runtime, "main", "missing"))
+})
