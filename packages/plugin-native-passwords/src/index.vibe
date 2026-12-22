@@ -58,7 +58,9 @@ export effect function listVaultMetadata(
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "ListVaultMetadata")
   const entries = try tryPromise(() => device.list())
-  return try guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", entries)
+  const stamped = entries.filter((entry) => Number.isSafeInteger(entry.revision) && entry.revision >= 0 &&
+    Number.isSafeInteger(entry.updatedAt) && entry.updatedAt >= 0)
+  return try guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", stamped)
 }
 
 export effect function openVaultEditor(
