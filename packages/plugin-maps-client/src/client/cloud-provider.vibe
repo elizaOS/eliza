@@ -4,6 +4,7 @@ import { cloudReadMayReturn, cloudReadMayStart, initial as neverConnected, machi
 import { canRequest, initial as unpaused, machineOver as requestsOver, type MapRequests } from "../../gen/maps__requests.effect.vibe"
 import { initial as unattributed, machineOver as attributionOver } from "../../gen/maps__attribution.effect.vibe"
 import { boundedText, coordinate, MapsFailure, place, route, type Coordinate, type MapsDiagnostics, type MapsProvider, type Place, type ProviderConfig, type Route, type TravelMode } from "./contracts.vibe"
+import { readMapsIdentifierWord } from "./identifier-words.vibe"
 
 module browser {
   /** @throws {never} */
@@ -298,6 +299,10 @@ export effect function cloudMaps(configure: (config: ProviderConfig, provider?: 
       const offer = answer.value
       if (!offer.available) {
         if (try settle(started.attempt, "CoverageUnavailable")) diagnostics = { configured: true, error: "unconfigured", message: "Cloud Maps is not available yet." }
+        return
+      }
+      if (readMapsIdentifierWord(offer.providerId, 80) !== offer.providerId || readMapsIdentifierWord(offer.revision, 100) !== offer.revision) {
+        if (try settle(started.attempt, "CoverageUnavailable")) diagnostics = { configured: true, error: "invalid-response", message: unusableMapsAnswer }
         return
       }
       if (!(try settle(started.attempt, "ValidCoverage"))) return

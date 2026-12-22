@@ -1,0 +1,122 @@
+// spec/maps/cloudConnection.md, "Maps requests and tiles retain the captured account through completion"; spec/maps/navigation.md, "A valid agent request prepares a route and never turns on guidance itself"; spec/maps/savedPlaces.md, "A saved list is changed only when it reads back, and a change counts only once it is confirmed"
+import { assert, it } from "@effect/vitest"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { configuredProvider, MapsFailure, place, route, unavailableCapabilities, type MapsProvider, type ProviderConfig } from "../src/client/contracts.vibe"
+import { mapsIdentifierWordsValid, readMapsIdentifierWord } from "../src/client/identifier-words.vibe"
+import { savedPlaces } from "../src/client/saved-places.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+
+const provider = "openstreetmap"
+const start = { latitude: 37.7749, longitude: -122.4194 }
+const ferry = { latitude: 37.7955, longitude: -122.3937 }
+const fetchedAt = 1_700_000_000_000
+
+const shippedPlace = {
+  providerId: provider, id: "node/1", name: "Ferry Building", coordinate: ferry,
+  attribution: "OpenStreetMap contributors", fetchedAt,
+}
+const shippedRoute = {
+  providerId: provider, id: "route-1", from: start, to: ferry, mode: "drive",
+  geometry: [start, ferry], distanceMeters: 3200, durationSeconds: 600,
+  attribution: "OpenStreetMap contributors", fetchedAt, traffic: "none",
+  steps: [{ instruction: "Head northeast on Market Street", coordinate: start, distanceMeters: 2000, maneuver: "depart" }],
+}
+
+function fakeProvider(providerId: string): MapsProvider {
+  return {
+    providerId,
+    connectionId: "conn_0123456789abcdef",
+    search: effect () => [],
+    detail: effect () => null,
+    route: effect () => { throw new MapsFailure({ code: "unavailable", message: "unused" }) },
+    routes: effect () => [],
+  }
+}
+
+function config(providerId: string, revision: string): ProviderConfig {
+  return {
+    status: "configured", providerId, connectionId: "conn_0123456789abcdef", revision,
+    capabilities: unavailableCapabilities,
+  }
+}
+
+it.effect('Maps provider, place, route, revision and saved-place identifier words read exact-literal only (spec/maps/cloudConnection.md, "Maps requests and tiles retain the captured account through completion"; spec/maps/savedPlaces.md, "A saved list is changed only when it reads back, and a change counts only once it is confirmed")', effect () => {
+  // Shipped spellings read exactly, case and interior spelling preserved.
+  try equal(readMapsIdentifierWord(provider, 80), provider)
+  try equal(readMapsIdentifierWord("node/1", 512), "node/1")
+  try equal(readMapsIdentifierWord("route-1", 512), "route-1")
+  try equal(readMapsIdentifierWord("2026-11", 100), "2026-11")
+  try equal(readMapsIdentifierWord("OpenStreetMap", 80), "OpenStreetMap")
+  try equal(mapsIdentifierWordsValid([[provider, 80], ["node/1", 512], [undefined, 80]]), true)
+  try equal(mapsIdentifierWordsValid([[` ${provider}`, 80]]), false)
+
+  // Padded, blank and respelled words are refused, never cleaned.
+  for (const word of [` ${provider}`, `${provider} `, `\t${provider}`, "", " ", `${provider}\u200b`, `\u00a0${provider}`, "open\u00a0streetmap", `${provider}\u202e`, `${provider}\u0085`, `\ufeff${provider}`, "open streetmap"]) {
+    try equal(readMapsIdentifierWord(word, 80), undefined)
+  }
+  try equal(readMapsIdentifierWord("x".repeat(81), 80), undefined)
+  try equal(readMapsIdentifierWord(42, 80), undefined)
+
+  // Shipped place and route answers still read under their provider.
+  const readPlace = try place(shippedPlace, provider)
+  const readRoute = try route(shippedRoute, provider)
+  try equal([readPlace.providerId, readPlace.id, readRoute.providerId, readRoute.id], [provider, "node/1", provider, "route-1"])
+
+  // A respelled provider, place or route word refuses the whole answer,
+  // even when the expected provider is respelled the same way.
+  const refused: string[] = []
+  for (const answer of [
+    { ...shippedPlace, providerId: ` ${provider}` },
+    { ...shippedPlace, id: "node/1\u200b" },
+    { ...shippedPlace, id: " node/1" },
+    { ...shippedPlace, id: "" },
+  ]) {
+    refused.push(place(answer, provider) catch (error) => error instanceof MapsFailure ? "place-refused" : "other")
+  }
+  refused.push(place({ ...shippedPlace, providerId: `${provider}\u200b` }, `${provider}\u200b`) catch (error) => error instanceof MapsFailure ? "place-refused" : "other")
+  for (const answer of [
+    { ...shippedRoute, providerId: `${provider}\u00a0` },
+    { ...shippedRoute, id: "route-1 " },
+    { ...shippedRoute, id: "\u202eroute-1" },
+  ]) {
+    refused.push(route(answer, provider) catch (error) => error instanceof MapsFailure ? "route-refused" : "other")
+  }
+  refused.push(route({ ...shippedRoute, providerId: ` ${provider}` }, ` ${provider}`) catch (error) => error instanceof MapsFailure ? "route-refused" : "other")
+  try equal(refused, [
+    "place-refused", "place-refused", "place-refused", "place-refused", "place-refused",
+    "route-refused", "route-refused", "route-refused", "route-refused",
+  ])
+
+  // The configured connection is granted only under clean words.
+  const granted = try configuredProvider(config(provider, "2026-11"), fakeProvider(provider))
+  try equal(granted.providerId, provider)
+  const ungranted: string[] = []
+  for (const [configProvider, revision, boundProvider] of [
+    [` ${provider}`, "2026-11", ` ${provider}`],
+    [provider, "2026-11\u200b", provider],
+    [provider, " 2026-11", provider],
+    [`${provider}\u202e`, "2026-11", `${provider}\u202e`],
+  ] as const) {
+    ungranted.push(configuredProvider(config(configProvider, revision), fakeProvider(boundProvider)) catch (error) => error instanceof MapsFailure ? "unavailable" : "other")
+  }
+  try equal(ungranted, ["unavailable", "unavailable", "unavailable", "unavailable"])
+
+  // A saved place files only under clean provider and provider-place words.
+  provide KeyValueStore.layerMemory {
+    const saved = try savedPlaces("maps/saved-identifier-words")
+    const home = try saved.save({ label: "Ferry Building", coordinate: ferry, providerId: provider, providerPlaceId: "node/1" })
+    try equal([home.providerId, home.providerPlaceId], [provider, "node/1"])
+    const unsaved: string[] = []
+    for (const input of [
+      { label: "Padded provider", coordinate: ferry, providerId: ` ${provider}`, providerPlaceId: "node/2" },
+      { label: "Respelled place", coordinate: ferry, providerId: provider, providerPlaceId: "node/2\u200b" },
+      { label: "Blank place", coordinate: ferry, providerId: provider, providerPlaceId: "" },
+    ]) {
+      unsaved.push(saved.save(input) catch (error) => error instanceof MapsFailure ? "invalid-response" : "other")
+    }
+    try equal(unsaved, ["invalid-response", "invalid-response", "invalid-response"])
+    const listed = try saved.list()
+    try equal(listed.map((entry) => entry.providerPlaceId), ["node/1"])
+  }
+})

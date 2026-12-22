@@ -2,6 +2,7 @@
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { maySaveTo, savedChangeDone, savedPlacesLimit } from "../../gen/maps__savedPlaces.effect.vibe"
 import { boundedText, Coordinate, MapsFailure } from "./contracts.vibe"
+import { readMapsIdentifierWord } from "./identifier-words.vibe"
 
 module browser {
   /** @throws {never} */
@@ -12,7 +13,7 @@ module browser {
 import { freshId } from browser
 
 const Label = Schema.String.check(Schema.makeFilter((value: string) => boundedText(value, 300)))
-const Identity = Schema.Struct({ providerId: Schema.String.check(Schema.makeFilter((value: string) => boundedText(value, 80))), providerPlaceId: Schema.String.check(Schema.makeFilter((value: string) => boundedText(value, 512))) })
+const Identity = Schema.Struct({ providerId: Schema.String.check(Schema.makeFilter((value: string) => readMapsIdentifierWord(value, 80) === value)), providerPlaceId: Schema.String.check(Schema.makeFilter((value: string) => readMapsIdentifierWord(value, 512) === value)) })
 
 export const SavedPlace = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{1,80}$/)),

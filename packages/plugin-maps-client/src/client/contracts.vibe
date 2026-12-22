@@ -7,6 +7,7 @@ module browser {
   }
 }
 import { webAddress } from browser
+import { readMapsIdentifierWord } from "./identifier-words.vibe"
 
 // eslint-disable-next-line no-control-regex -- Maps display text allows tab and line breaks and rejects the listed C0 controls.
 const controlCharacters = /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/
@@ -20,6 +21,9 @@ const displayText = { source: /^[^\u0000-\u0008\u000b\u000c\u000e-\u001f]*\S[^\u
 const isoInstant = { source: /^20[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1[0-9]|2[0-8])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$/.source, flags: "" }
 const Text = (limit: number) => Schema.String.check(Schema.makeFilter((value: string) => boundedText(value, limit), {
   arbitraryConstraint: { maxLength: limit, patterns: [displayText] },
+}))
+const IdentifierText = (limit: number) => Schema.String.check(Schema.makeFilter((value: string) => readMapsIdentifierWord(value, limit) === value, {
+  arbitraryConstraint: { maxLength: limit, patterns: [{ source: "^[A-Za-z0-9][A-Za-z0-9:._/-]*$", flags: "" }] },
 }))
 const Between = (minimum: number, maximum: number) => Schema.Finite.check(Schema.isBetween({ minimum, maximum }))
 const Meters = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0))
@@ -62,8 +66,8 @@ export type ProviderConfig =
 export const placeCategoryLimit = 32
 
 const PlaceWire = Schema.Struct({
-  providerId: Text(80),
-  id: Text(512),
+  providerId: IdentifierText(80),
+  id: IdentifierText(512),
   name: Text(300),
   coordinate: Coordinate,
   address: Schema.optionalKey(Text(1000)),
@@ -113,8 +117,8 @@ export const RouteStep = Schema.Struct({
 export type RouteStep = typeof RouteStep.Type
 
 export const Route = Schema.Struct({
-  providerId: Text(80),
-  id: Text(512),
+  providerId: IdentifierText(80),
+  id: IdentifierText(512),
   from: Coordinate,
   to: Coordinate,
   mode: TravelMode,
@@ -164,7 +168,7 @@ function categoriesOf(labels: readonly unknown[]): string[] {
 export effect function place(value: unknown, expectedProvider?: string): Place!MapsFailure {
   const wire = try mapError(decodePlaceWire(value), () => invalid("The place identity or provenance is invalid."))
   const now = try Clock.currentTimeMillis
-  if (wire.fetchedAt > now + 60_000 || (expectedProvider !== undefined && wire.providerId !== expectedProvider)) {
+  if (wire.fetchedAt > now + 60_000 || (expectedProvider !== undefined && (readMapsIdentifierWord(expectedProvider, 80) !== expectedProvider || wire.providerId !== expectedProvider))) {
     throw invalid("The place identity or provenance is invalid.")
   }
   const { categories, ...fields } = wire
@@ -179,13 +183,16 @@ export effect function transitDetails(value: unknown): TransitDetails!MapsFailur
 
 export effect function route(value: unknown, expectedProvider?: string): Route!MapsFailure {
   const planned = try mapError(Schema.decodeUnknownEffect(Route)(value), () => invalid("The Maps route response is invalid."))
-  if (expectedProvider !== undefined && planned.providerId !== expectedProvider) throw invalid("The Maps route response is invalid.")
+  if (expectedProvider !== undefined && (readMapsIdentifierWord(expectedProvider, 80) !== expectedProvider || planned.providerId !== expectedProvider)) throw invalid("The Maps route response is invalid.")
   return planned
 }
 
 export effect function configuredProvider(config: ProviderConfig, provider?: MapsProvider): MapsProvider!MapsFailure {
   if (config.status === "unconfigured") throw new MapsFailure({ code: "unconfigured", message: "Connect a Maps provider to search places and plan routes." })
-  if (provider === undefined || !boundedText(config.revision, 100) || !/^conn_[A-Za-z0-9_-]{16,}$/.test(config.connectionId)
+  if (provider === undefined || readMapsIdentifierWord(config.providerId, 80) !== config.providerId
+    || readMapsIdentifierWord(config.revision, 100) !== config.revision
+    || readMapsIdentifierWord(provider.providerId, 80) !== provider.providerId
+    || !/^conn_[A-Za-z0-9_-]{16,}$/.test(config.connectionId)
     || provider.connectionId !== config.connectionId || provider.providerId !== config.providerId) {
     throw new MapsFailure({ code: "unavailable", message: "The configured Maps connection is unavailable." })
   }
