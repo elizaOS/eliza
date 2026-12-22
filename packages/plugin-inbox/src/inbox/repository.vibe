@@ -328,6 +328,8 @@ export class InboxRepository {
   snoozeUntil(id: string, snoozedUntil: string): boolean {
     const entry = this.store.entries.get(id)
     if (!entry) return false
+    const untilMs = Date.parse(snoozedUntil)
+    if (!Number.isFinite(untilMs) || untilMs <= Date.now()) return false
     const stepped = Effect.runSync(this.store.session.step({ type: "snoozeEntry", key: this.queueKey(entry) }))
     if (stepped === undefined) return false
     this.store.entries.set(id, { ...entry, snoozedUntil, updatedAt: new Date().toISOString() })
