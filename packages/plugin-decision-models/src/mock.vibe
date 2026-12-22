@@ -46,6 +46,18 @@ function tokenize(value: unknown): string[] {
   return raw.filter((token) => !STOP_WORDS.has(token))
 }
 
+const INFLECTION_SUFFIXES: ReadonlySet<string> = new Set([
+  "s", "es", "d", "ed", "ing", "er", "ers", "est", "ly", "ness", "ue", "ues",
+])
+
+function isInflectedVariant(left: string, right: string): boolean {
+  const shorter = left.length <= right.length ? left : right
+  const longer = left.length <= right.length ? right : left
+  if (!longer.startsWith(shorter)) return false
+  const suffix = longer.slice(shorter.length)
+  return INFLECTION_SUFFIXES.has(suffix) || (shorter.length >= 5 && shorter.length / longer.length >= 0.8)
+}
+
 function overlapScore(stateTokens: ReadonlySet<string>, targetTokens: readonly string[]): number {
   if (targetTokens.length === 0 || stateTokens.size === 0) return 0
   let hits = 0
@@ -57,7 +69,7 @@ function overlapScore(stateTokens: ReadonlySet<string>, targetTokens: readonly s
       hits += 1
     } else if (token.length >= 4) {
       for (const stateToken of stateTokens) {
-        if (stateToken.length >= 4 && (stateToken.startsWith(token) || token.startsWith(stateToken))) {
+        if (stateToken.length >= 4 && isInflectedVariant(stateToken, token)) {
           hits += 0.65
           break
         }
