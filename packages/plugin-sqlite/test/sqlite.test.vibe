@@ -109,6 +109,10 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
           await adapter.patchComponents([{ componentId: COMP_1, ops: [{ op: "set", path: "tags.0", value: "science" }, { op: "set", path: "tags.length", value: 0 }] }])
           const [patchedComp] = await adapter.getComponentsByIds([COMP_1])
           assert.deepStrictEqual(patchedComp?.data, { visits: 3, tags: ["science", "math"] })
+          await adapter.patchComponents([{ componentId: COMP_1, ops: [{ op: "set", path: "items", value: [{ name: "old", scores: [1, 2] }, { name: "keep" }] }, { op: "set", path: "groups", value: [["a"], ["b"]] }] }])
+          await adapter.patchComponents([{ componentId: COMP_1, ops: [{ op: "set", path: "tags.2", value: "appended" }, { op: "push", path: "tags.2", value: "x" }, { op: "set", path: "items.0.name", value: "new" }, { op: "increment", path: "items.0.scores.1", value: 3 }, { op: "push", path: "groups.0", value: "c" }, { op: "remove", path: "tags.1" }] }])
+          const [boundaryComp] = await adapter.getComponentsByIds([COMP_1])
+          assert.deepStrictEqual(boundaryComp?.data, { visits: 3, tags: ["science"], items: [{ name: "new", scores: [1, 5] }, { name: "keep" }], groups: [["a", "c"], ["b"]] })
 
           await adapter.ensureEmbeddingDimension(3)
           const seededMemories = [

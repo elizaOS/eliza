@@ -85,7 +85,7 @@ module node {
       const field = parts[parts.length - 1]
       if (Array.isArray(cursor)) {
         const index = arrayIndex(field)
-        if (index === undefined || index > cursor.length) continue
+        if (index === undefined || index >= cursor.length) continue
         switch (patch.op) {
           case "set":
             cursor[index] = patch.value
