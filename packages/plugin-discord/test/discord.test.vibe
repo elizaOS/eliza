@@ -645,6 +645,19 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
     debouncer.enqueue({ id: "m2", channelId: "c1", content: "there", mentions: { users: new Map() }, reference: null } as never)
     debouncer.destroy()
 
+    const coalesceRuntime = try makeRuntime({ DISCORD_COALESCE_MAX_BATCH: "2", DISCORD_DEBOUNCE_MS: "60000" })
+    assert.strictEqual(getDiscordSettings(coalesceRuntime).coalesceMaxBatch, 2)
+    const coalesceFlushed: string[][] = []
+    const coalesceService = new DiscordService(coalesceRuntime)
+    const coalesceDebouncer = coalesceService.getOrCreateDebouncer("default", (msgs) => {
+      coalesceFlushed.push(msgs.map((m) => m.id))
+    })
+    coalesceDebouncer.enqueue({ id: "c1", channelId: "chan", content: "one", mentions: { users: new Map() }, reference: null } as never)
+    assert.deepStrictEqual(coalesceFlushed, [])
+    coalesceDebouncer.enqueue({ id: "c2", channelId: "chan", content: "two", mentions: { users: new Map() }, reference: null } as never)
+    assert.deepStrictEqual(coalesceFlushed, [["c1", "c2"]])
+    coalesceDebouncer.destroy()
+
     const reacted: string[] = []
     const removed: string[] = []
     const reactionCtrl = createStatusReactionController({

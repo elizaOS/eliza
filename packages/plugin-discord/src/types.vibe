@@ -190,6 +190,7 @@ export interface DiscordSettings {
   readonly stalenessThreshold: number
   readonly debounceMs: number
   readonly coalesceEnabled: boolean
+  readonly coalesceMaxBatch: number
   readonly syncProfile: boolean
   readonly voiceTranscripts: boolean
   readonly guilds?: Readonly<Record<string, DiscordGuildEntry>>
