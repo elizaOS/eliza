@@ -74,8 +74,9 @@ export interface IMessageAutoEnableContext {
 }
 
 function isFalseFlag(value: string | undefined): boolean {
-  const normalized = value?.trim().toLowerCase()
+  const normalized = value?.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufe00-\ufe0f\ufeff]/gu, "").trim().toLowerCase()
   return normalized === "0" || normalized === "false" || normalized === "no" || normalized === "off"
+    || normalized === "disabled" || normalized === "disable" || normalized === "n"
 }
 
 export function shouldEnableIMessage(ctx: IMessageAutoEnableContext): boolean {

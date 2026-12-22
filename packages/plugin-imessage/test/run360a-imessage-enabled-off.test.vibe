@@ -6,6 +6,10 @@ describe("shouldEnableIMessage off spelling", () => {
     try Effect.try(() => {
       assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "off" }, config: {} }))
       assert.isTrue(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "on" }, config: {} }))
+      assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "disabled" }, config: {} }))
+      assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "disable" }, config: {} }))
+      assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "n" }, config: {} }))
+      assert.isFalse(shouldEnableIMessage({ env: { IMESSAGE_ENABLED: "o\u200bff" }, config: {} }))
     })
   })
 })
