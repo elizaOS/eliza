@@ -1134,4 +1134,47 @@ describe('X Plugin end-to-end journeys (spec/x/index.md, "Story: Read recent X d
       },
     )
   })
+
+  it.live('Mentions exclude the account own posts (spec/x/engagement.md, "Story: Guard timeline and mention pagination against repeated cursors and engage each tweet at most once")', () =>
+    effect {
+      const queries: string[] = []
+      const server = try promise(() =>
+        startLoopbackXServer((req: RecordedXRequest) => {
+          if (req.path === "/2/users/me") {
+            return { body: { data: { id: "500", username: "agent_x", name: "Agent X" } } }
+          }
+          if (req.path === "/2/tweets/search/recent") {
+            queries.push(req.query.query ?? "")
+            return {
+              body: {
+                data: [
+                  { id: "201", text: "@agent_x hello", author_id: "700", created_at: "2026-01-02T00:00:00Z" },
+                  { id: "202", text: "@agent_x note to self", author_id: "500", created_at: "2026-01-02T00:01:00Z" },
+                ],
+                includes: { users: [{ id: "700", username: "alice", name: "Alice" }, { id: "500", username: "agent_x", name: "Agent X" }] },
+              },
+            }
+          }
+          return { status: 404, body: {} }
+        }),
+      )
+      try ensuring(
+        effect {
+          const { runtime } = makeRuntime({
+            TWITTER_AUTH_MODE: "env", TWITTER_API_KEY: "k", TWITTER_API_SECRET_KEY: "s",
+            TWITTER_ACCESS_TOKEN: "t", TWITTER_ACCESS_TOKEN_SECRET: "ts",
+            TWITTER_API_BASE_URL: server.baseUrl,
+          })
+          const service = new XService(runtime, { allowLoopback: true })
+          const postService = try promise(() => service.getPostService())
+          const mentions = try promise(() => postService.getMentions(AGENT_ID, { limit: 5 }))
+          try Effect.try(() => {
+            assert.deepStrictEqual(mentions.map((m) => m.id), ["201"])
+            assert.strictEqual(queries[0], "@agent_x -from:agent_x")
+          })
+        },
+        promise(() => server.close()),
+      )
+    },
+  )
 })
