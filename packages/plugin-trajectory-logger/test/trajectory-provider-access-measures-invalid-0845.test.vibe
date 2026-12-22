@@ -1,0 +1,19 @@
+import { assert, it } from "@effect/vitest"
+import { TrajectoryLoggerService } from "../src/index.vibe"
+
+it.effect("no provider access is recorded lasting or counting tokens at a value that cannot hold", effect () => {
+  const service = new TrajectoryLoggerService(undefined, { maxActive: 2, maxCompleted: 2 })
+  const runId = service.startTrajectory("agent-1", { trajectoryId: "turn-1", source: "chat" })
+  const stepId = service.startStep(runId, { timestamp: 1000 })
+
+  service.logProviderAccess({ stepId, providerName: "A", purpose: "read", durationMs: -5, tokenCount: -1, runId })
+  service.logProviderAccess({ stepId, providerName: "B", purpose: "read", durationMs: Number.NaN, tokenCount: 1.5, runId })
+  service.logProviderAccess({ stepId, providerName: "C", purpose: "read", durationMs: 12, tokenCount: 42, runId })
+
+  const accesses = service.getTrajectory(runId)?.steps[0]?.providerAccesses ?? []
+  assert.deepStrictEqual(accesses.map((access) => [access.durationMs, access.tokenCount]), [
+    [undefined, undefined],
+    [undefined, undefined],
+    [12, 42],
+  ])
+})
