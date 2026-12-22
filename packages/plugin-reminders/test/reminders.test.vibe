@@ -9,7 +9,7 @@ import { importReminder, overdueReminders, reminderRecordsStore, ReminderRecords
 import { remindersAction, remindersProvider, remindersRoutes } from "../src/agent.vibe"
 import { remindersBook, type Book, type ReminderTasks } from "../src/follow.vibe"
 import { remindersStore } from "../src/store.vibe"
-import { createItem, createList, emptyReminders } from "../src/document.vibe"
+import { addCivilDays, createItem, createList, emptyReminders, isWeekend } from "../src/document.vibe"
 
 module node {
   import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -775,5 +775,12 @@ it.effect("Capping a reminder title, notes or list name does not split an astral
   try Effect.try(() => assert.deepStrictEqual(
     [item.title, item.notes, list.name],
     ["a".repeat(239), "b".repeat(1999), "c".repeat(79)],
+  ))
+})
+
+it.effect("Shifting a civil day keeps a year below 100 in its own century (spec/reminders/recurrence.md, \"Story: Repeat reminders cleanly across months and leap years\")", () => effect {
+  try Effect.try(() => assert.deepStrictEqual(
+    [addCivilDays("0099-12-31", 1), addCivilDays("0001-01-01", 1), addCivilDays("0004-02-28", 1), isWeekend("0001-01-06"), isWeekend("0001-01-01")],
+    ["0100-01-01", "0001-01-02", "0004-02-29", true, false],
   ))
 })
