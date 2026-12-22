@@ -1189,7 +1189,11 @@ export async function parseRequest(
   req: IncomingMessage,
   options?: { readonly maxBodyBytes?: number; readonly defaultNamespace?: string },
 ): Promise<ParsedRequest> {
-  const maxBodyBytes = options?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const requestedMaxBodyBytes = options?.maxBodyBytes;
+  const maxBodyBytes =
+    requestedMaxBodyBytes !== undefined && Number.isFinite(requestedMaxBodyBytes) && requestedMaxBodyBytes >= 0
+      ? requestedMaxBodyBytes
+      : DEFAULT_MAX_BODY_BYTES;
   const defaultNamespace = options?.defaultNamespace ?? DEFAULT_NAMESPACE;
   const url = new URL(req.url ?? "/", "http://127.0.0.1");
   const query: Record<string, string> = {};
