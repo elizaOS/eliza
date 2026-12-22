@@ -206,9 +206,9 @@ export const HALLUCINATION_PHRASES: ReadonlySet<string> = new Set(
 export function isHallucination(text: string): boolean {
   if (!text?.trim()) return true
   const trimmed = text.trim()
-  const lower = trimmed.toLowerCase()
+  const lower = trimmed.toLowerCase().replace(/\s+/g, " ").replace(/^[\s"'“”‘’¡¿(\[]+/, "").replace(/[\s"'“”‘’)\]]+$/, "")
   if (HALLUCINATION_PHRASES.has(lower)) return true
-  const stripped = lower.replace(/[.!?…]+$/g, "").replace(/\.{2,}$/g, "")
+  const stripped = lower.replace(/[.!?…,;:]+$/g, "")
   if (stripped !== lower) {
     if (
       HALLUCINATION_PHRASES.has(stripped) ||
