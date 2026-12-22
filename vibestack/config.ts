@@ -1192,14 +1192,29 @@ export function expandWorkspacePattern(root: string, pattern: string): string[] 
     return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
   };
   let frontier = [""];
-  for (const part of parts) {
+  for (const [partIndex, part] of parts.entries()) {
     const next: string[] = [];
     const hasWild = part.includes("*");
     const re = hasWild ? new RegExp(`^${part.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", "[^/]*")}$`) : undefined;
     for (const rel of frontier) {
       const base = rel ? path.resolve(rootAbs, rel) : rootAbs;
       if (!withinRoot(base)) continue;
-      if (!hasWild) {
+      if (part === "**") {
+        // Globstar spans zero or more directories: the frontier itself and
+        // every directory below it (dot/target subtrees stay excluded).
+        const walk = (dirRel: string): void => {
+          if (dirRel && !next.includes(dirRel)) next.push(dirRel);
+          let entries: fs.Dirent[];
+          try { entries = fs.readdirSync(dirRel ? path.resolve(rootAbs, dirRel) : rootAbs, { withFileTypes: true }); } catch { return; }
+          for (const entry of entries) {
+            if (!entry.isDirectory() || entry.name.startsWith(".") || entry.name === "target") continue;
+            const candidate = dirRel ? `${dirRel}/${entry.name}` : entry.name;
+            if (withinRoot(path.resolve(rootAbs, candidate))) walk(candidate);
+          }
+        };
+        if (rel && partIndex < parts.length - 1 && !next.includes(rel)) next.push(rel);
+        walk(rel);
+      } else if (!hasWild) {
         const candidate = rel ? `${rel}/${part}` : part;
         const candAbs = path.resolve(rootAbs, candidate);
         if (withinRoot(candAbs) && fs.statSync(candAbs, { throwIfNoEntry: false })?.isDirectory()) next.push(candidate);
