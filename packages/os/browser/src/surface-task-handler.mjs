@@ -28,12 +28,22 @@ export function surfaceMainFrame(value) {
 
 function plainKeys(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const plain = {};
-  for (const [key, entry] of Object.entries(value)) plain[surfaceText(key)] = entry;
+  const plain = Object.create(null);
+  for (const [key, entry] of Object.entries(value)) {
+    const name = surfaceText(key);
+    if (Object.hasOwn(plain, name) && plain[name] !== entry)
+      throw failure("INVALID_REQUEST", `Duplicate surface field ${name}.`);
+    plain[name] = entry;
+  }
   return plain;
 }
 
-function plainMessage(raw) {
+export function surfaceErrorCode(error) {
+  const raw = error?.kind && !error.code ? error.kind : error?.code;
+  return raw ? surfaceText(raw).toUpperCase().replace(/[\s-]+/g, "_") : undefined;
+}
+
+export function plainMessage(raw) {
   const message = plainKeys(raw);
   if (!message || typeof message !== "object") return message;
   if (typeof message.type === "string") message.type = surfaceType(message.type);
@@ -440,8 +450,8 @@ export function createSurfaceTaskHandler({
         }
         return await run(message, signal);
       } catch (error) {
-        if (error?.kind && !error.code) error.code = surfaceText(error.kind).toUpperCase().replace(/[\s-]+/g, "_");
-        else if (error?.code) error.code = surfaceText(error.code).toUpperCase().replace(/[\s-]+/g, "_");
+        const code = surfaceErrorCode(error);
+        if (code) error.code = code;
         throw error;
       }
     };

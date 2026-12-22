@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest"
-import { createSurfaceTaskHandler, surfaceId, surfaceMainFrame, surfaceText, surfaceType } from "../browser/src/surface-task-handler.mjs"
+import { createSurfaceTaskHandler, plainMessage, surfaceErrorCode, surfaceId, surfaceMainFrame, surfaceText, surfaceType } from "../browser/src/surface-task-handler.mjs"
 
 it("A surface task reads past its spelling", async () => {
   assert.strictEqual(surfaceType(" Current_Page\u2066 "), "current-page")
@@ -15,4 +15,8 @@ it("A surface task reads past its spelling", async () => {
   const handler = createSurfaceTaskHandler({ getPage: async () => page, listPages: async () => [page], control: async () => ({}), cleanup: async () => {}, isCurrent: () => true } as never)
   const current = await handler({ type: " Current_Page\ufe0f ", id: " req-1\u2066 " } as never)
   assert.deepStrictEqual(current, { tabId: "page-1", origin: "https://example.com", title: "Example" })
+  assert.throws(() => plainMessage({ command: { subaction: "snapshot", [" subaction\u2066"]: "click" } }))
+  assert.throws(() => plainMessage({ type: "task-bind", [" type\u2066"]: "current-page" }))
+  assert.strictEqual(surfaceErrorCode({ kind: "stale page" }), "STALE_PAGE")
+  assert.strictEqual(surfaceErrorCode({ code: "invalid-request" }), "INVALID_REQUEST")
 })
