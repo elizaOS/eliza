@@ -152,6 +152,8 @@ it.effect(`Enforce combined outgoing and forwarded attachment bounds and opaque 
   const opaque = try reviewOpaqueAttachment({ name: "doc.pdf", mimeType: "application/pdf", dataBase64: "QUJD" })
   assert.equal(opaque.size, 3)
   assert.equal(opaque.opaque, true)
+  const parameterized = try reviewOpaqueAttachment({ name: "notes.txt", mimeType: "text/plain; charset=utf-8", dataBase64: "QUJD" })
+  assert.equal(parameterized.mimeType, "text/plain")
 })
 
 it.effect(`Bind mail handoff to exact revision and fit suggestions whole into draft targets (${story.handoffOne}; ${story.handoffDraft})`, effect () => {
