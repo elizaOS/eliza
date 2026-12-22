@@ -2307,6 +2307,7 @@ it.live(`Workflow search strips edge punctuation and NoMatches instructs listing
 it.effect(`Answer a linked-cloud reply with a bodyless or unusable status without throwing (spec/cloud/services/google/connection.md, "Story: Connect my Google account with the access I chose")`, effect () => {
   const replies = [
     { kind: "answered", status: 204, body: null },
+    { kind: "answered", status: 205, body: null },
     { kind: "answered", status: 304, body: null },
     { kind: "answered", status: 999, body: { ok: true } },
     { kind: "answered", status: 200, body: { ok: true } },
@@ -2319,6 +2320,7 @@ it.effect(`Answer a linked-cloud reply with a bodyless or unusable status withou
   }
   try check(() => assert.deepStrictEqual(seen, [
     { status: 204, text: "" },
+    { status: 205, text: "" },
     { status: 304, text: "" },
     { status: 502, text: JSON.stringify({ error: "bad-status" }) },
     { status: 200, text: JSON.stringify({ ok: true }) },

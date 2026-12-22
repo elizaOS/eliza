@@ -107,7 +107,7 @@ module node {
       if (!Number.isInteger(reply.status) || reply.status < 200 || reply.status > 599) {
         return new Response(JSON.stringify({ error: "bad-status" }), { status: 502, headers: { "content-type": "application/json" } })
       }
-      const noBody = reply.status === 204 || reply.status === 304
+      const noBody = reply.status === 204 || reply.status === 205 || reply.status === 304
       return new Response(noBody ? null : JSON.stringify(reply.body ?? null), { status: reply.status, headers: { "content-type": "application/json" } })
     }
   }
