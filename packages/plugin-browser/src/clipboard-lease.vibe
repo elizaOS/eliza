@@ -29,9 +29,10 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
   const built = try Layer.buildWithScope(Lease.machine(start), scope)
   const machine = Context.get(built, Lease.Machine)
   const ports = new Map<number, ClipboardBackendPort>(backends.map((backend) => [backend.port, backend]))
+  const serialize = (try Semaphore.make(1)).withPermits(1)
   let heldSecret: string | undefined
 
-  effect function step(event: ClipboardLeaseEvent): (ClipboardLeaseState | undefined)!! {
+  effect function stepNow(event: ClipboardLeaseEvent): (ClipboardLeaseState | undefined)!! {
     return effect {
       const next = try machine.send(event)
       if (event.type === "finishLease") heldSecret = undefined
@@ -39,38 +40,47 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
     } catch () => undefined
   }
 
+  effect function step(event: ClipboardLeaseEvent): (ClipboardLeaseState | undefined)!! {
+    return try serialize(stepNow(event))
+  }
+
   effect function receive(input: unknown): (ClipboardLeaseState | undefined)!! {
-    return effect {
+    return try serialize(effect {
       const next = try machine.receive(input)
       if (next.phase === "LeaseFinished") heldSecret = undefined
       return next
-    } catch () => undefined
+    } catch () => undefined)
   }
 
   effect function admit(secret: string): (ClipboardLeaseState | undefined)!! {
+    return try serialize(effect {
     const current = try machine.get()
     const backend = ports.get(current.current)
-    const next = try step({ type: "admitLease" })
+    const next = try stepNow({ type: "admitLease" })
     if (next === undefined) return undefined
     heldSecret = secret
     if (backend !== undefined && (try backend.isAvailable())) {
       try backend.write(secret)
     }
     return next
+    })
   }
 
   effect function observeNewerCopy(value: string): (ClipboardLeaseState | undefined)!! {
+    return try serialize(effect {
     const current = try machine.get()
-    const next = try step({ type: "copyNewer" })
+    const next = try stepNow({ type: "copyNewer" })
     if (next === undefined) return undefined
     const bound = ports.get(current.bound)
     if (bound !== undefined && (try bound.isAvailable())) {
       try bound.write(value)
     }
     return next
+    })
   }
 
   effect function finish(): (ClipboardLeaseState | undefined)!! {
+    return try serialize(effect {
     const current = try machine.get()
     if (current.phase !== "LeaseActive") return undefined
     const bound = ports.get(current.bound)
@@ -81,7 +91,8 @@ export effect function makeClipboardLease(backends: readonly ClipboardBackendPor
       }
     }
     heldSecret = undefined
-    return try step({ type: "finishLease" })
+    return try stepNow({ type: "finishLease" })
+    })
   }
 
   return {
