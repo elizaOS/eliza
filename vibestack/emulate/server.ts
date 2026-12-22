@@ -1068,7 +1068,10 @@ export class FaultArmory {
       path: rule.path,
       namespace: rule.namespace ? sanitizeNamespace(rule.namespace) : undefined,
       status,
-      retryAfter: rule.retryAfter,
+      retryAfter:
+        rule.retryAfter !== undefined && Number.isInteger(rule.retryAfter) && rule.retryAfter >= 0
+          ? rule.retryAfter
+          : undefined,
       ...(headers ? { headers } : {}),
       body: rule.body,
       remaining: Math.max(0, remaining),
