@@ -96,7 +96,11 @@ function inferErrorKind(error: unknown): string | undefined {
     }
     return sanitizeToken(error.name)
   }
-  return typeof error === "string" ? sanitizeToken(error) : undefined
+  if (typeof error !== "string") return undefined
+  const message = error.toLowerCase()
+  if (message.includes("timeout") || message.includes("timed out")) return "timeout"
+  const trimmed = error.trim()
+  return /^[a-z0-9][a-z0-9_-]*$/i.test(trimmed) ? sanitizeToken(trimmed) : undefined
 }
 
 export const defaultIntegrationSeverityPolicy: IntegrationSeverityPolicy = (

@@ -514,6 +514,25 @@ it.live(
     span.failure({ error: new Error("late") })
     assert.strictEqual(logged.length, 1)
 
+    const stringLogged: Array<{ readonly severity: string; readonly line: string }> = []
+    const stringSink = {
+      info: (msg: string) => stringLogged.push({ severity: "info", line: msg }),
+      warn: (msg: string) => stringLogged.push({ severity: "warn", line: msg }),
+    }
+    createIntegrationTelemetrySpan({ boundary: "marketplace", operation: "sync" }, { sink: stringSink })
+      .failure({ error: "request timed out for token abc123secret" })
+    createIntegrationTelemetrySpan({ boundary: "cloud", operation: "sync" }, { sink: stringSink })
+      .failure({ error: "auth failed for token abc123secret" })
+    createIntegrationTelemetrySpan({ boundary: "cloud", operation: "sync" }, { sink: stringSink })
+      .failure({ error: "runtime_unavailable" })
+    assert.strictEqual(stringLogged.length, 3)
+    assert.strictEqual(stringLogged[0]?.severity, "info")
+    assert.isTrue(stringLogged[0]?.line.includes('"errorKind":"timeout"'))
+    assert.strictEqual(stringLogged[1]?.severity, "warn")
+    assert.isFalse(stringLogged[1]?.line.includes("errorKind"))
+    assert.isTrue(stringLogged[2]?.line.includes('"errorKind":"runtime_unavailable"'))
+    assert.isFalse(stringLogged.some((entry) => entry.line.includes("abc123secret")))
+
     const queue = try Effect.try({ try: () => new RoomHandlerQueue(), catch: (cause) => new Foreign({ cause }) })
     const seq: number[] = []
     try host(() =>
