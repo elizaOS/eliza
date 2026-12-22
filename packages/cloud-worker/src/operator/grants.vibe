@@ -28,11 +28,24 @@ effect function termOf(flags: OperatorFlags): Term!OperatorUsageInvalid {
   return days === undefined ? defaultTerm : { tag: "TermDays", days }
 }
 
+const expiryShape = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)$/
+
+export function grantExpiryAt(text: string): number | undefined {
+  const fields = expiryShape.exec(text)
+  if (fields === null) return undefined
+  const month = Number(fields[2]) - 1
+  const day = Number(fields[3])
+  const writtenDay = new Date(Date.UTC(2000 + Number(fields[1]) % 400, month, day))
+  if (writtenDay.getUTCMonth() !== month || writtenDay.getUTCDate() !== day) return undefined
+  const at = Date.parse(text)
+  return Number.isFinite(at) ? at : undefined
+}
+
 effect function expiryOf(flags: OperatorFlags): (number | undefined)!OperatorUsageInvalid {
   const text = flags.values("expires-at")[0]
   if (text === undefined) return undefined
-  const at = Date.parse(text)
-  if (Number.isNaN(at)) throw new OperatorUsageInvalid({ problem: "--expires-at must be a date and time such as 2027-01-31T00:00:00Z" })
+  const at = grantExpiryAt(text)
+  if (at === undefined) throw new OperatorUsageInvalid({ problem: "--expires-at must be a date and time such as 2027-01-31T00:00:00Z" })
   return at
 }
 
