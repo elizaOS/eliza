@@ -1,6 +1,6 @@
 // spec/clock/index.md, "Story: Hear and prioritize ringing alerts"; spec/os/android/bridge.md, "Story: Report a device change only as Android confirmed it"
-import { decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
-import type { ClockAlertsAccess, ClockAlertsClient, ClockAlertsPlugin, ClockAlertTap } from "./definitions/clock-alerts.ts"
+import { MalformedReply, decoded, nativeCall, nativeReply, settled } from "./bridge.vibe"
+import type { ClockAlertsAccess, ClockAlertsClient, ClockAlertsPlugin, ClockAlertsProjection, ClockAlertTap } from "./definitions/clock-alerts.ts"
 
 export type * from "./definitions/clock-alerts.ts"
 
@@ -33,9 +33,17 @@ effect function openAccess(name: string, plugin: ClockAlertsPlugin, access: Cloc
   return try nativeCall(name, "requestPermissions", () => plugin.requestPermissions({ permissions: ["notifications"] }))
 }
 
+effect function reconcile(name: string, plugin: ClockAlertsPlugin, projection: ClockAlertsProjection) {
+  for (const alert of projection.alerts) {
+    if (alert.kind === "alarm" && alert.zone.split("/").some((segment) => segment === "" || segment === "." || segment === ".."))
+      throw new MalformedReply({ plugin: name, method: "reconcile", issue: "A clock alarm zone must name a zone in every segment." })
+  }
+  return try nativeReply(name, "reconcile", Delivery, () => plugin.reconcile(projection))
+}
+
 export function clockAlertsClient(plugin: ClockAlertsPlugin = clockAlertsPlugin(), name = "ElizaClockAlerts"): ClockAlertsClient {
   return {
-    reconcile: (projection) => settled(nativeReply(name, "reconcile", Delivery, () => plugin.reconcile(projection))),
+    reconcile: (projection) => settled(reconcile(name, plugin, projection)),
     pendingTap: () => settled(pendingTap(name, plugin)),
     consumeTap: (token) => settled(nativeCall(name, "consumeTap", () => plugin.consumeTap({ token }))).then(() => undefined),
     openAccess: (access) => settled(openAccess(name, plugin, access)).then(() => undefined),
