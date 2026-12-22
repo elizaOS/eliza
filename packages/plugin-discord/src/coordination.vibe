@@ -86,12 +86,20 @@ export class DiscordGroupCoordinator {
   private readonly humanEdges = new Map<string, HumanEdgeRecord>()
   private readonly receipts: CoordinationReceipt[] = []
   private readonly maxReceipts = 256
+  private readonly botReplyBudget: number
+
+  constructor(botReplyBudget: number = DEFAULT_BOT_REPLY_BUDGET) {
+    this.botReplyBudget = Number.isSafeInteger(botReplyBudget)
+      ? Math.max(1, Math.min(10, botReplyBudget))
+      : DEFAULT_BOT_REPLY_BUDGET
+  }
 
   private slotOf(slotKey: string): CoordinationSlot {
     const existing = this.slots.get(slotKey)
     if (existing) return existing
-    this.slots.set(slotKey, initialCoord)
-    return initialCoord
+    const fresh: CoordinationSlot = { ...initialCoord, botReplyBudget: this.botReplyBudget }
+    this.slots.set(slotKey, fresh)
+    return fresh
   }
 
   private emit(receipt: CoordinationReceipt): void {
@@ -115,10 +123,13 @@ export class DiscordGroupCoordinator {
 
   recordHumanEdge(channelId: string, messageId: string, userId: string, now = Date.now()): void {
     const prev = this.humanEdges.get(channelId)
-    if (!prev || compareDiscordSnowflake(messageId, prev.lastHumanMessageId) >= 0) {
-      this.humanEdges.set(channelId, { channelId, lastHumanMessageId: messageId, lastHumanUserId: userId, observedAt: now })
+    if (prev && compareDiscordSnowflake(messageId, prev.lastHumanMessageId) < 0) return
+    this.humanEdges.set(channelId, { channelId, lastHumanMessageId: messageId, lastHumanUserId: userId, observedAt: now })
+    for (const slotKey of this.slots.keys()) {
+      if (slotKey === channelId || slotKey.split(":")[1] === channelId) {
+        this.stepMachine(slotKey, { type: "recordHumanEdge" })
+      }
     }
-    this.stepMachine(channelId, { type: "recordHumanEdge" })
   }
 
   getHumanEdge(channelId: string): HumanEdgeRecord | undefined {

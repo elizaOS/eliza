@@ -77,6 +77,7 @@ import {
   resolveDiscordShouldRequireMention,
   resolveGuildManagementGates,
   shouldEnable,
+  speakerLeaseId,
   transformCommandToDiscordApi,
   validateGuildTemplate,
   BUILT_IN_GUILD_TEMPLATES,
@@ -1247,4 +1248,21 @@ describe("Batch inbound bursts, drain turns, coordinate leases, and manage guild
       assert.strictEqual(asciiSummary, `DISCORD_MESSAGE(send ch=1): ${"a".repeat(132)}`)
     })
   })
+})
+
+describe("Coordinate multi-bot speaker leases (spec/discord/coordination.md, \"Story: Coordinate multi-bot speaker leases and token-bound account disable policy\")", () => {
+  it.effect("A fresh human message resets the reply budget of the channel's speaker-lease slot, and the configured budget bounds it", () => effect {
+    try Effect.try(() => {
+      const coord = new DiscordGroupCoordinator(2)
+      const slot = speakerLeaseId("default", "222222222222222222", "333333333333333333")
+      assert.strictEqual(coord.claimLease(slot, "bot-a", 10_000, 1000).outcome, "won")
+      assert.isTrue(coord.releaseLease(slot, "bot-a", 2000))
+      assert.isFalse(coord.shouldSuppressBotReply(slot))
+      assert.strictEqual(coord.claimLease(slot, "bot-a", 10_000, 3000).outcome, "won")
+      assert.isTrue(coord.releaseLease(slot, "bot-a", 4000))
+      assert.isTrue(coord.shouldSuppressBotReply(slot))
+      coord.recordHumanEdge("222222222222222222", "444444444444444444", "human-1", 5000)
+      assert.isFalse(coord.shouldSuppressBotReply(slot))
+    })
+  }))
 })
