@@ -179,8 +179,11 @@ function batchRequest(input: DeviceRootRequest & { readonly paths: readonly stri
       // one that was reviewed. Paths themselves are never rewritten.
       reviewed: input.reviewed.map((identity) => {
         const cleaned = identity.replace(reviewedIdentityStrip, "").trim()
-        const matchesPath = input.paths.some((path) => path.replace(reviewedIdentityStrip, "").trim() === cleaned)
-        return matchesPath ? cleaned : identity
+        // Send the exact target path verbatim, so a native exact-match
+        // confirms the file actually being changed; a cleaned identity
+        // that matches no path is sent raw and confirms nothing.
+        const exact = input.paths.find((path) => path.replace(reviewedIdentityStrip, "").trim() === cleaned)
+        return exact ?? identity
       }),
     }),
   }

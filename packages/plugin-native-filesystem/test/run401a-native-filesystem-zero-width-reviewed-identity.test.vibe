@@ -27,7 +27,7 @@ describe("device file zero-width reviewed identity", () => {
       reviewed: ["/Documents/no\u{1d173}tes\u{1bca0}.txt"],
     }, device as never)
     try Effect.try(() => assert.deepStrictEqual(sent, [
-      { paths: ["/Documents/no\u200btes.txt"], reviewed: ["/Documents/notes.txt"] },
+      { paths: ["/Documents/no\u200btes.txt"], reviewed: ["/Documents/no\u200btes.txt"] },
       { paths: ["/Documents/other.txt"], reviewed: ["/Documents/notes\u2066.txt"] },
       { paths: ["/Documents/notes.txt"], reviewed: ["/Documents/notes.txt"] },
     ]))
