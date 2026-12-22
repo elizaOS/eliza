@@ -289,7 +289,7 @@ describe('Slack client screen machine, deep links, sections, and agent HTTP clie
     assert.strictEqual((try client.users("T1", "bob")).length, 1)
     assert.strictEqual(try client.openDirect("T1", "U2"), "DBOB")
     assert.deepStrictEqual(try client.send("T1", { channel: "C1", text: "hi" }), { kind: "sent", ts: "1700.2" })
-    assert.strictEqual((try client.uploadFile("T1", "C1", { base64: "dGVzdA==", fileName: "note.txt", mimeType: "text/plain" })).fileId, "F1")
+    assert.strictEqual((try client.uploadFile("T1", "C1", { base64: "dGVz\ndA==\r\n", fileName: "note.txt", mimeType: "text/plain" })).fileId, "F1")
     try client.edit("T1", "C1", "1700.2", "edited")
     try client.remove("T1", "C1", "1700.2")
     try client.react("T1", "C1", "1700.2", "thumbsup", true)
@@ -306,6 +306,7 @@ describe('Slack client screen machine, deep links, sections, and agent HTTP clie
     assert.isTrue(api.sent.every((req) => req.authorization === "Bearer tok-1"))
     assert.isTrue(api.sent.some((req) => req.path === "/api/slack/accounts/T1/conversations?section=unread&query=gen&cursor=0"))
     assert.isTrue(api.sent.some((req) => req.path === "/api/slack/activity?after=0&account=T1&channel=C1"))
+    assert.isTrue(api.sent.some((req) => req.path === "/api/slack/accounts/T1/channels/C1/files" && (req.body as { base64?: string } | undefined)?.base64 === "dGVzdA=="))
 
     const captureFailure = (work: unknown!SlackAgentFailed) =>
       Effect.match(work, {
