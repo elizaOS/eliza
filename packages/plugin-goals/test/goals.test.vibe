@@ -214,6 +214,18 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       query: new Map([["filter", "archived"]]),
       body: undefined,
     }))
+    try directory.upsertGoal({
+      ownerId,
+      goalId: "goal-paused-1",
+      title: "Learn Japanese",
+      goalStatus: "GoalPaused",
+      goalReview: "AtRisk",
+    })
+    const routePaused = try tryPromise(() => listRoute!.handler({
+      parameters: new Map(),
+      query: new Map([["filter", "paused"]]),
+      body: undefined,
+    }))
     const routeBadFilter = try tryPromise(() => listRoute!.handler({
       parameters: new Map(),
       query: new Map([["filter", "invalid"]]),
@@ -241,6 +253,11 @@ describe("Goals directory views and check-in history (spec/goals/index.md, \"Sto
       assert.strictEqual(routeConflict.status, 409)
       assert.strictEqual(routeBadBody.status, 400)
       assert.strictEqual(routeArchived.status, 200)
+      assert.strictEqual(routePaused.status, 200)
+      assert.deepStrictEqual(
+        (routePaused.body as { goals: readonly GoalViewRow[] }).goals.map((goal) => goal.goalId),
+        ["goal-paused-1"],
+      )
       assert.strictEqual(routeBadFilter.status, 400)
       assert.strictEqual(routeHistory.status, 200)
     })
