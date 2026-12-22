@@ -164,6 +164,11 @@ function shapeSignature(node: ShapeNode): string {
   }
 }
 
+function setShapeField(fields: Record<string, ShapeNode>, key: string, value: ShapeNode): void {
+  // A JSON payload can carry an own "__proto__" key; plain assignment would set the prototype and drop the field.
+  Object.defineProperty(fields, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
 function mergeShapes(a: ShapeNode, b: ShapeNode): ShapeNode {
   if (a.kind === "unknown") return b;
   if (b.kind === "unknown") return a;
@@ -186,9 +191,9 @@ function mergeShapes(a: ShapeNode, b: ShapeNode): ShapeNode {
       for (const key of [...keys].sort()) {
         const left = a.fields[key];
         const right = b.fields[key];
-        if (left && right) fields[key] = mergeShapes(left, right);
-        else if (left) fields[key] = mergeShapes(left, { kind: "null" });
-        else if (right) fields[key] = mergeShapes({ kind: "null" }, right);
+        if (left && right) setShapeField(fields, key, mergeShapes(left, right));
+        else if (left) setShapeField(fields, key, mergeShapes(left, { kind: "null" }));
+        else if (right) setShapeField(fields, key, mergeShapes({ kind: "null" }, right));
       }
       return { kind: "object", fields };
     }
@@ -236,7 +241,7 @@ export function extractShape(value: unknown, options?: ExtractShapeOptions): Sha
         const lower = fieldKey.toLowerCase();
         if (ignore.has(lower)) continue;
         if (stripVolatileKeys && DEFAULT_VOLATILE_KEYS.has(lower)) continue;
-        fields[fieldKey] = visit((val as Record<string, unknown>)[fieldKey], fieldKey);
+        setShapeField(fields, fieldKey, visit((val as Record<string, unknown>)[fieldKey], fieldKey));
       }
       return { kind: "object", fields };
     }
@@ -283,7 +288,7 @@ function stripIgnoredFromNode(node: ShapeNode, ignore: ReadonlySet<string>, stri
       const lower = k.toLowerCase();
       if (ignore.has(lower)) continue;
       if (stripVolatileKeys && DEFAULT_VOLATILE_KEYS.has(lower)) continue;
-      fields[k] = stripIgnoredFromNode(v, ignore, stripVolatileKeys);
+      setShapeField(fields, k, stripIgnoredFromNode(v, ignore, stripVolatileKeys));
     }
     return { kind: "object", fields };
   }
