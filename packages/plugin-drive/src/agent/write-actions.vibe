@@ -109,6 +109,7 @@ async function runWrite<A>(client: ManagedDriveClient, grant: ReadableDriveAccou
   }), signal)
   if (!outcome) return stoppedWrite(dispatched)
   if (outcome.kind === "ok") return { value: outcome.value }
+  if (acknowledged && outcome.kind === "refused") return stoppedWrite(true)
   const failure = outcome.kind === "failed" ? classifyDriveError(outcome.error) : undefined
   if (failedDriveWriteNeedsCheck(dispatched, acknowledged, failure === "offline" || failure === "service-unavailable")) {
     return stoppedWrite(true)

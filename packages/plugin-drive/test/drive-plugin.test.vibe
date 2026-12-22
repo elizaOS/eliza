@@ -693,6 +693,27 @@ it.effect(`A failed Drive step after creation requires checking before retry (sp
   }
 })
 
+it.effect(`A Drive write acknowledged before its grant is revoked requires checking before retry (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
+  const server = createFakeDriveServer()
+  const agent = "drive-acknowledged-revoked"
+  const cloud = new FakeCloudLinkService(async (request): Promise<CloudLinkReply> => {
+    const reply = await server.handler(request)
+    if (request.path === "/api/v1/eliza/google/drive/files" && request.method === "POST") {
+      server.state.accounts = [{ ...server.state.accounts[0]!, connected: false, grantedCapabilities: [] }]
+    }
+    return reply
+  })
+  const runtime = try createDriveRuntime(agent, cloud)
+  const result = try promise(() => approvedWrite(runtime, ownerMessage(agent), driveEditAction, { action: "create_slide", title: "Reviewed" }))
+  assert.equal(server.state.calls.filter(call => call.method === "POST" && call.path === "/api/v1/eliza/google/drive/files").length, 1)
+  assert.isFalse(result?.success)
+  assert.equal(result?.data?.failure, "in-doubt")
+  assert.isFalse(result?.continueChain)
+  assert.isTrue(result?.verifiedUserFacing)
+  assert.include(result?.userFacingText ?? "", "Check Drive")
+  assert.isUndefined(result?.data?.file)
+})
+
 it.effect(`A lost first Drive reply can conceal a saved file or a sharing notification (spec/drive/index.md, "Agent Drive operations enforce owner-only disclosure, CloudLink driveChanges consent, and non-bypassable owner approval for every write and high-risk action")`, effect () => {
   for (const scenario of ["lost", "malformed", "server", "share", "preflight", "denied", "limited"]) {
     const server = createFakeDriveServer()
