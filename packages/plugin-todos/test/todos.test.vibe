@@ -205,3 +205,22 @@ it.effect(`Keep symbols significant in to-do text matching (spec/assistant/todos
     assert.strictEqual(normalizeTodoText("Upgrade to C#11"), normalizeTodoText("Upgrade to C 11"))
   })
 })
+
+it.effect(`Keep the first TodosService registered for a runtime when another is constructed (spec/todos/index.md, "Story: Read my to-do list from the dashboard or the agent")`, effect () => {
+  const runtime = makeRuntime("owner-2")
+  const first = new TodosService(runtime)
+  const msg: Memory = {
+    id: "00000000-0000-0000-0000-000000000625" as UUID,
+    entityId: ENTITY_ID,
+    roomId: ROOM_ID,
+    content: { text: "show" },
+  }
+
+  try tryPromise(async () => {
+    await first.create("owner-2", "keep-1", "Keep this list")
+    const second = new TodosService(runtime)
+    void second
+    const ctx = await currentTodosProvider.get(runtime, msg, { values: {}, data: {}, text: "" })
+    assert.include(ctx.text ?? "", "Keep this list (t-1)")
+  })
+})
