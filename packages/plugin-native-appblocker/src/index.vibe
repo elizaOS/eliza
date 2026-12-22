@@ -143,9 +143,9 @@ export effect function unblockApps(port: AppBlockerPlugin = AppBlocker) {
 }
 
 function cleanedAppToken(token: string): string {
-  // tokenData is opaque native data: never rewritten. Only a
-  // blank-after-trim token counts as absent; exact tokens dedupe.
-  return token.trim() === "" ? "" : token
+  // tokenData is opaque native data: never rewritten. A token that
+  // renders as nothing counts as absent; exact tokens dedupe.
+  return token.replace(/[\u00ad\u034f\u061c\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]/gu, "").trim() === "" ? "" : token
 }
 
 export effect function selectApps(port: AppBlockerPlugin = AppBlocker) {

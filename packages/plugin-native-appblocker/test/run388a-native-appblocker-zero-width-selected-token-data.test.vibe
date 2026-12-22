@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { selectApps } from "../src/index.vibe"
 
 describe("selectApps zero-width token data", () => {
-  it.effect("returns each selected app once under the token its zero-width characters hide", effect () => {
+  it.effect("returns each selected app once under its exact token, blank-rendering absent", effect () => {
     const port = {
       getStatus: async () => ({
         available: true, active: false, status: "inactive", platform: "ios",
@@ -32,6 +32,7 @@ describe("selectApps zero-width token data", () => {
       assert.strictEqual(selected.apps.length, 5)
       assert.strictEqual(selected.apps[0]?.tokenData, "tok\u200b-1\u2066\u2069\u206a\ufe0f")
       assert.strictEqual(selected.apps[1]?.tokenData, "tok-1")
+      assert.strictEqual(selected.apps[3]?.tokenData, "")
       assert.deepStrictEqual(selected.apps.map((app) => app.displayName), ["App 1", "App 1 renamed", "App 2", "App 3", "App 4"])
     })
   })
