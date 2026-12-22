@@ -1,0 +1,9 @@
+import { assert, it } from "@effect/vitest"
+import { boundedWorkerBodyLimit } from "../src/worker-platform.vibe"
+
+it("NaN request body limit falls back to refusing", () => {
+  assert.strictEqual(boundedWorkerBodyLimit(Number.NaN), 0)
+  assert.strictEqual(boundedWorkerBodyLimit(Number.POSITIVE_INFINITY), 0)
+  assert.strictEqual(boundedWorkerBodyLimit(undefined), 0)
+  assert.strictEqual(boundedWorkerBodyLimit(8704), 8704)
+})

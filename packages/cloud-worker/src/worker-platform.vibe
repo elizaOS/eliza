@@ -14,7 +14,12 @@ module edge {
 
   export const cacheDeadline = () => AbortSignal.timeout(2500)
 
-  export async function limitedBody(request: Pick<Request, "body">, limit: number): Promise<Uint8Array | null> {
+  export function boundedWorkerBodyLimit(limit: number | undefined): number {
+    return limit !== undefined && Number.isFinite(limit) ? limit : 0
+  }
+
+  export async function limitedBody(request: Pick<Request, "body">, limit?: number): Promise<Uint8Array | null> {
+    const boundedLimit = boundedWorkerBodyLimit(limit)
     const reader = request.body?.getReader()
     if (!reader) return new Uint8Array()
     const chunks: Uint8Array[] = []
@@ -24,7 +29,7 @@ module edge {
         const part = await reader.read()
         if (part.done) break
         length += part.value.byteLength
-        if (length > limit) {
+        if (length > boundedLimit) {
           await reader.cancel()
           return null
         }
@@ -58,6 +63,6 @@ module edge {
   }
 }
 
-import { cacheDeadline, limitedBody, safeIntegerTypes, withRequestBody, workerFetch, WorkerHeaders, WorkerRequest, WorkerResponse } from edge
+import { boundedWorkerBodyLimit, cacheDeadline, limitedBody, safeIntegerTypes, withRequestBody, workerFetch, WorkerHeaders, WorkerRequest, WorkerResponse } from edge
 
-export { cacheDeadline, limitedBody, safeIntegerTypes, withRequestBody, workerFetch, WorkerHeaders, WorkerRequest, WorkerResponse }
+export { boundedWorkerBodyLimit, cacheDeadline, limitedBody, safeIntegerTypes, withRequestBody, workerFetch, WorkerHeaders, WorkerRequest, WorkerResponse }
