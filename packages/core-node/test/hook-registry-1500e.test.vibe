@@ -1,0 +1,45 @@
+// spec/core/hookService.md, "Registration identities, event membership and live metadata are separate"
+import { assert, it } from "@effect/vitest"
+import { EventType, type IAgentRuntime } from "@elizaos/core"
+import { HookService } from "../src/services/hook.vibe"
+
+it('HookService keeps the registration it was given, however the caller later edits the arrays and copies it handed back (spec/core/hookService.md, "Registration identities, event membership and live metadata are separate")', () => {
+  const runtime = Object.assign(Object.create(null) as object, {
+    logger: { debug: () => undefined },
+    registerEvent: () => undefined,
+    unregisterEvent: () => undefined,
+  }) as IAgentRuntime
+  const hooks = new HookService(runtime)
+  const events = [EventType.HOOK_TOOL_BEFORE, EventType.HOOK_TOOL_BEFORE]
+  const requires = { config: ["features.enabled"] }
+  const config: Record<string, unknown> = { features: { enabled: true } }
+  hooks.setConfig(config)
+  const id = hooks.register(events, () => undefined, { name: "guard", priority: 3, requires })
+
+  events.push(EventType.HOOK_TOOL_AFTER)
+  requires.config.push("features.missing")
+  config.features = { enabled: false }
+  const handedBack = hooks.getHook(id)
+  if (handedBack) {
+    handedBack.metadata.enabled = false
+    handedBack.metadata.priority = -99
+    handedBack.metadata.events.push(EventType.HOOK_TOOL_AFTER)
+    handedBack.metadata.requires?.config?.push("features.missing")
+  }
+  const snapshot = hooks.getSnapshot()
+  snapshot.hooks[0]?.events.push(EventType.HOOK_TOOL_AFTER)
+  const listed = hooks.getAllHooks()
+  if (listed[0]) listed[0].metadata.enabled = false
+  const byEvent = hooks.getHooksByEvent(EventType.HOOK_TOOL_BEFORE)
+  if (byEvent[0]) byEvent[0].metadata.enabled = false
+
+  const kept = hooks.getHook(id)
+  assert.deepStrictEqual(kept?.metadata.events, [EventType.HOOK_TOOL_BEFORE])
+  assert.deepStrictEqual(kept?.metadata.requires, { config: ["features.enabled"] })
+  assert.strictEqual(kept?.metadata.enabled, true)
+  assert.strictEqual(kept?.metadata.priority, 3)
+  assert.deepStrictEqual(hooks.getSnapshot().hooks[0]?.events, [EventType.HOOK_TOOL_BEFORE])
+  assert.isTrue(hooks.checkEligibility(id).eligible)
+  assert.isTrue(hooks.unregister(id))
+  assert.deepStrictEqual(hooks.getHooksByEvent(EventType.HOOK_TOOL_BEFORE), [])
+})
