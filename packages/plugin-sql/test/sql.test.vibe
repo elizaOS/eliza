@@ -100,6 +100,12 @@ it.effect(`Attach an embedded PGlite adapter and keep it open across CRUD, vecto
       await tx.setCaches([{ key: "tx-still-open", value: "ok" }])
     })
     assert.strictEqual((await adapter.getCaches<string>(["tx-still-open"])).get("tx-still-open"), "ok")
+
+    await adapter.createMemories([{ tableName: "notes", memory: { id: "00000000-0000-0000-0000-000000000152" as UUID, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "keep me" }, createdAt: 30 } }])
+    const publishConflict = await adapter.publishMessageContentSegments({ mode: "create", parent: { id: "00000000-0000-0000-0000-000000000152" as UUID, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "overwrite" }, createdAt: 31 }, segments: [] })
+    assert.strictEqual(publishConflict.status, "conflict")
+    const [kept] = await adapter.getMemoriesByIds(["00000000-0000-0000-0000-000000000152" as UUID], "notes")
+    assert.strictEqual(kept?.content.text, "keep me")
   }), orDie(tryPromise(() => adapter.close())))
 })
 

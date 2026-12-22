@@ -1199,6 +1199,7 @@ module node {
         this.assertAgent(isCreate ? input.parent.agentId : input.agentId)
         const [current] = await this.getMemoriesByIds([targetId], "messages")
         if (isCreate && current) return { status: "conflict" }
+        if (isCreate && (await this.getMemoriesByIds([targetId])).length > 0) return { status: "conflict" }
         const obsoleteIds = isCreate ? [] : input.removeSegmentIds
         if (!isCreate) {
           if (!current) return { status: "not_found" }

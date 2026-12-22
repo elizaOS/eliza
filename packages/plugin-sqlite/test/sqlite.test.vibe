@@ -144,6 +144,13 @@ it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart reco
           }
           assert.isTrue(rolledBack)
           assert.isUndefined((await adapter.getCaches<string>(["tx-key"])).get("tx-key"))
+
+          const noteId = "00000000-0000-0000-0000-000000000052" as UUID
+          await adapter.createMemories([{ tableName: "notes", memory: { id: noteId, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "keep me" }, createdAt: 60 } }])
+          const publishConflict = await adapter.publishMessageContentSegments({ mode: "create", parent: { id: noteId, agentId: AGENT_A, entityId: ENTITY_1, roomId: ROOM_1, worldId: WORLD_1, content: { text: "overwrite" }, createdAt: 61 }, segments: [] })
+          assert.strictEqual(publishConflict.status, "conflict")
+          const [kept] = await adapter.getMemoriesByIds([noteId], "notes")
+          assert.strictEqual(kept?.content.text, "keep me")
         })
       }, orDie(tryPromise(() => adapter.close())))
 
