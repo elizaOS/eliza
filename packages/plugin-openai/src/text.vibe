@@ -119,6 +119,7 @@ const streamFrameSchema = Schema.Struct({
   choices: Schema.Array(Schema.Struct({
     delta: Schema.Struct({
       content: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      refusal: Schema.optionalKey(Schema.NullOr(Schema.String)),
       reasoning: Schema.optionalKey(Schema.NullOr(Schema.String)),
       tool_calls: Schema.optionalKey(Schema.NullOr(Schema.Array(streamToolCallDeltaSchema))),
     }),
@@ -132,6 +133,7 @@ const chatResponseSchema = Schema.Struct({
   choices: Schema.NonEmptyArray(Schema.Struct({
     message: Schema.Struct({
       content: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      refusal: Schema.optionalKey(Schema.NullOr(Schema.String)),
       reasoning: Schema.optionalKey(Schema.NullOr(Schema.String)),
       tool_calls: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.Unknown))),
     }),
@@ -345,6 +347,7 @@ function isTerminalCompleteFinish(reason: string | null | undefined): boolean {
 
 interface StreamState {
   text: string
+  refusal: string
   outputBytesRemaining: number
   reason: string | undefined
   usage: TokenUsage | undefined
@@ -469,6 +472,11 @@ effect function processStreamFrame(args: {
         try publishStreamPiece(model, attempt, state)
       }
     }
+    const refusal = choice.delta.refusal
+    if (refusal != null && refusal !== "") {
+      try retainStreamOutput(state, streamOutputBytes(refusal))
+      state.refusal += refusal
+    }
     const delta = choice.delta.content
     if (delta == null || delta === "") continue
     if (progressGuard) {
@@ -530,6 +538,13 @@ effect function finalizeStreamState(args: {
   const { runtime, params, modelType, target, model, attempt, state, toolSlots, reverseToolNameMap, restoreText, needsSchema, retryState, textSnapshots } = args
   if (state.usage) {
     emitModelUsageEvent(runtime, modelType, params.prompt ?? "", state.usage, target.specEndpoint.modelId, retryState, target.provider)
+  }
+  if (state.refusal.trim() !== "") {
+    throw new OpenAiFailure({
+      reason: `OpenAI refused the request: ${state.refusal.trim()}`,
+      retryable: false,
+      code: "MODEL_REFUSAL",
+    })
   }
   const incomplete = checkOutputComplete({
     finishReason: state.reason,
@@ -630,7 +645,7 @@ effect function openStreamingAttempt(args: AttemptExecutionBase & { readonly cer
   const textSnapshots = try Queue.sliding<string, OpenAiFailure | ElizaError | Cause.Done>(1)
   const progressGuard = cerebrasMode && needsSchema ? createStructuredOutputProgressTracker() : undefined
   const toolSlots = new Map<number, AccumulatedToolCall>()
-  const state: StreamState = { text: "", outputBytesRemaining: STREAM_OUTPUT_LIMIT_BYTES, reason: undefined, usage: undefined, done: false, publishedFirst: false }
+  const state: StreamState = { text: "", refusal: "", outputBytesRemaining: STREAM_OUTPUT_LIMIT_BYTES, reason: undefined, usage: undefined, done: false, publishedFirst: false }
   const publishCurrentText = effect () => { try Queue.offer(textSnapshots, state.text) }
 
   const pumpFrames = effect (stopOnVisible: boolean) => {
@@ -730,6 +745,13 @@ effect function runCompleteAttempt(
     throw new OpenAiFailure({
       reason: `OpenAI did not complete its response (finish_reason=${choice.finish_reason ?? "none"}).`,
       retryable: false,
+    })
+  }
+  if (choice.message.refusal != null && choice.message.refusal.trim() !== "") {
+    throw new OpenAiFailure({
+      reason: `OpenAI refused the request: ${choice.message.refusal.trim()}`,
+      retryable: false,
+      code: "MODEL_REFUSAL",
     })
   }
   const toolCalls = parseWireToolCalls(choice.message.tool_calls ?? undefined, reverseToolNameMap)
