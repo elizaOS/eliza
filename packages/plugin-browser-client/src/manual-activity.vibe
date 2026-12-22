@@ -141,5 +141,5 @@ export function buildManualActivityQuestionKey(
 }
 
 export function explainedGapIdentity(epoch: number, documentId: string, gapId: string): string {
-  return `${epoch}:${documentId}:${gapId}`
+  return JSON.stringify([epoch, documentId, gapId])
 }
