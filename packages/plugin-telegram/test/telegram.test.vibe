@@ -430,6 +430,14 @@ it.live('Sign in with a code and the two-factor password, browse and read, send 
     assert.deepStrictEqual((await run(phone.chats({ filter: "folder", folderId: 2 }))).chats.map((chat) => chat.chat), ["chat:3001", "channel:4001"])
     assert.deepStrictEqual((await run(phone.chats({ filter: "archived" }))).chats.map((chat) => [chat.chat, chat.archived]), [["user:2002", true]])
     assert.deepStrictEqual((await run(phone.chats({ query: "release" }))).chats.map((chat) => chat.chat), ["channel:4002"])
+    const searchPage1 = await run(phone.chats({ query: "e", limit: 2 }))
+    assert.notStrictEqual(searchPage1.cursor, "")
+    const searchPage2 = await run(phone.chats({ query: "e", limit: 2, cursor: searchPage1.cursor }))
+    assert.deepStrictEqual(
+      [...searchPage1.chats, ...searchPage2.chats].map((chat) => chat.chat),
+      ["user:2001", "channel:4001", "channel:4002", "user:777000"],
+    )
+    assert.strictEqual(searchPage2.cursor, "")
     while (await runPromise(list.can({ type: "loadMore" }))) await runPromise(list.send({ type: "loadMore" }))
     const paged = await runPromise(list.view())
     assert.deepStrictEqual([paged.chats.map((chat) => chat.chat), paged.state.pages, paged.state.spent.length], [["user:2001", "chat:3001", "channel:4002", "channel:4001", "user:777000"], 3, 2])
