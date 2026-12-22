@@ -77,7 +77,18 @@
     }
   }
 
-  function dispatchAction(action, current) {
+  async function dispatchAction(action, current, url) {
+    if (action.kind === "extract") {
+      if (!current()) return "refused";
+      const capture = await captureSnapshot("manual", url).catch(() => null);
+      if (!capture?.snapshot || !current()) return "refused";
+      try {
+        const res = await ext.runtime.sendMessage({ type: "capture_page", ...capture.snapshot });
+        return res?.ok === true ? "dispatched" : "refused";
+      } catch {
+        return "unknown";
+      }
+    }
     let apply;
     try {
       apply = actionEffect(action, current);
@@ -98,7 +109,7 @@
       const reply = await ext.runtime.sendMessage({ type: "claim_action", url, document: instance });
       if (reply?.ok !== true || !reply.action || !reply.scope) return;
       const action = reply.action;
-      const outcome = current() ? dispatchAction(action, current) : "refused";
+      const outcome = current() ? await dispatchAction(action, current, url) : "refused";
       const receipt = await ext.runtime.sendMessage({
         type: "finish_action", scope: reply.scope, document: instance, id: action.id, claim: action.claim, outcome
       });
