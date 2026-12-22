@@ -18,4 +18,7 @@ it("No fstab rewrites that mounts one partition twice", async () => {
   assert.isTrue((await Effect.runPromise(rewriteFstabAvbOwners(fstab, "test"))).includes("avb=vbmeta_system"))
   assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(rewriteFstabAvbOwners(fstab.replace("vendor /vendor", "vendor /system"), "test"))))
   assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(rewriteFstabAvbOwners(`${fstab}\ncache /system ext4 ro`, "test"))))
+  assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(rewriteFstabAvbOwners(`${fstab}\ncache /system/ ext4 ro`, "test"))))
+  assert.isTrue(Exit.isFailure(await Effect.runPromiseExit(rewriteFstabAvbOwners(`${fstab}\ncache //cache ext4 ro\ncache /data ext4 ro`, "test"))))
+  assert.isTrue(Exit.isSuccess(await Effect.runPromiseExit(rewriteFstabAvbOwners(`${fstab}\n/dev/block/by-name/swap1 none swap defaults\n/dev/block/by-name/swap2 none swap defaults`, "test"))))
 })

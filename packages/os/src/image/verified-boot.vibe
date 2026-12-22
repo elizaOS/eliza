@@ -69,6 +69,7 @@ const MOUNT_OWNERS: ReadonlyMap<string, string> = new Map([
 export effect function rewriteFstabAvbOwners(content: string, sourceLabel: string) {
   const seen = new Set<string>()
   const mounts = new Set<string>()
+  const parts = new Set<string>()
   const out: string[] = []
   for (const line of content.split("\n")) {
     const fields = /^\s*([^#\s]+)\s+(\S+)/.exec(line)
@@ -77,8 +78,8 @@ export effect function rewriteFstabAvbOwners(content: string, sourceLabel: strin
       out.push(line)
       continue
     }
-    const mount = fields?.[2]
-    if (mount !== undefined) {
+    const mount = fields?.[2]?.replace(/\/{2,}/g, "/").replace(/\/+$/, "") || fields?.[2]
+    if (mount !== undefined && mount !== "none" && mount !== "swap") {
       if (mounts.has(mount)) {
         throw new VerifiedBootStagingRefused({ target: sourceLabel, message: `Duplicate mount point ${mount} in ${sourceLabel}` })
       }
@@ -86,6 +87,12 @@ export effect function rewriteFstabAvbOwners(content: string, sourceLabel: strin
     }
     const slash = block.lastIndexOf("/")
     const part = slash < 0 ? block : block.slice(slash + 1)
+    if (part !== "none" && part !== "swap") {
+      if (parts.has(part)) {
+        throw new VerifiedBootStagingRefused({ target: sourceLabel, message: `Duplicate partition ${part} in ${sourceLabel}` })
+      }
+      parts.add(part)
+    }
     const owner = MOUNT_OWNERS.get(part)
     if (owner === undefined) {
       out.push(line)
