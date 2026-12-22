@@ -8,7 +8,7 @@ export const COMMIT_PATTERN_MAX_LENGTH = 4096;
 
 /** Hosts supply storage, page lookup and cleanup; model/page data cannot bind tasks. */
 export function selectorWritten(value) {
-  return value.replace(/[\u00ad\u034f\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/gu, "").trim().length > 0;
+  return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180e\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8\u{e0100}-\u{e01ef}]/gu, "").replace(/[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f]/gu, "").trim().length > 0;
 }
 
 export function createTaskBindings({
