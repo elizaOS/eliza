@@ -1,0 +1,12 @@
+// spec/openai/index.md, "An attempt can change upstream only before publishing any output"
+import { assert, it } from "@effect/vitest"
+import { sanitizeFunctionNameForCerebras } from "../src/index.vibe"
+
+it("keeps a Cerebras wire function name within the 64 character limit", () => {
+  const longName = "lookup_customer_account_billing_history_and_recent_invoice_details_v2"
+  const wireName = sanitizeFunctionNameForCerebras(longName)
+  assert.strictEqual(wireName.length, 64)
+  assert.strictEqual(wireName, longName.slice(0, 64))
+  assert.strictEqual(sanitizeFunctionNameForCerebras("search.web"), "search_web")
+  assert.strictEqual(sanitizeFunctionNameForCerebras("short_name-1"), "short_name-1")
+})
