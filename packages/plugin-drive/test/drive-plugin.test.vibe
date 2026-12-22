@@ -7,13 +7,14 @@ module node {
     readonly method: string
     readonly url: string
     readonly authorization: string | undefined
+    readonly range: string | undefined
   }
 
   /** @throws {never} */
   export function driveBrokerHttp(answer: () => { readonly status: number; readonly body: string }) {
     const sent: DriveBrokerSent[] = []
     const client = HttpClient.make((request, url) => {
-      sent.push({ method: request.method, url: url.href, authorization: request.headers.authorization })
+      sent.push({ method: request.method, url: url.href, authorization: request.headers.authorization, range: request.headers.range })
       const reply = answer()
       return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(reply.body, {
         status: reply.status,
@@ -859,6 +860,10 @@ it.effect(`Drive reads route through the device broker when named, never fall ba
   assert.equal(accounts.length, 1)
   assert.deepEqual(sent.map((s) => [s.method, s.url, s.authorization]), [["GET", `${endpoint}${accountsPath}`, `Bearer ${bearer}`]])
   assert.isFalse(sent.some((s) => s.url.includes(bearer)), "bearer never appears in URL")
+
+  brokerReply = { status: 200, body: "{}" }
+  try driveBrokerTransport(endpoint, heldBearer, http).request("/api/v1/eliza/google/drive/files/file_4/content?rangeStart=0&rangeEnd=65535", { method: "GET", headers: { Range: "bytes=0-65535" } })
+  assert.equal(sent.at(-1)?.range, "bytes=0-65535", "a broker read forwards the Range header the Drive client set")
 
   const writeWithoutCloud = try Effect.result(driveBrokerTransport(endpoint, heldBearer, http).request("/api/v1/eliza/google/drive/files", { method: "POST", body: { name: "Doc" } }))
   assert.isTrue(Result.isFailure(writeWithoutCloud) && writeWithoutCloud.failure instanceof DriveChangesDisabled)
