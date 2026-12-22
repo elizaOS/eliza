@@ -24,6 +24,7 @@ import type { WorkflowDraftOptions, WorkflowHost, WorkflowWorkerConnection } fro
 import type { TokenUsage } from "@elizaos/core"
 import type { Sender } from "../../gen/_machine.ts"
 import { importSavedWorkflows } from "./import.vibe"
+import { readWorkflowDigestWord, readWorkflowIdentifierWord, readWorkflowMutationWord, readWorkflowSignalWord, readWorkflowUuidWord, readWorkflowVersionWord } from "../identifier-words.ts"
 
 export const PHONE_CATALOG_REVISION = "phone-workflow-catalog-6"
 export const PHONE_COMPILER_REVISION = "typed-workflow-engine-1"
@@ -51,9 +52,8 @@ export function versionId(version: number): string {
 }
 
 export function versionOf(id: unknown): number | undefined {
-  if (typeof id !== "string") return undefined
-  const found = /^v([1-9][0-9]{0,14})$/.exec(id)
-  return found === null ? undefined : Number(found[1])
+  const word = readWorkflowVersionWord(id)
+  return word === undefined ? undefined : Number(word.slice(1))
 }
 
 effect function refuse(status: number, message: string, identity: Omit<ConstructorParameters<typeof WorkflowRefused>[0], "status" | "message"> = {}): never!WorkflowRefused {
@@ -425,6 +425,7 @@ function workflowRows(
   }
 
   effect function definitionOf(id: string): StoredDefinition!WorkflowRefused {
+    if (readWorkflowIdentifierWord(id) === undefined) return try refuse(404, "Workflow not found", { workflowId: id })
     const found = try db(store.definition(id))
     if (found === undefined || found.row.owner !== owner) return try refuse(404, "Workflow not found", { workflowId: id })
     return found
@@ -458,6 +459,7 @@ function workflowRows(
   }
 
   effect function receiptOf(mutationId: string): (ReceiptRow["data"] | undefined)!WorkflowRefused {
+    if (readWorkflowMutationWord(mutationId) === undefined && readWorkflowIdentifierWord(mutationId, 128) === undefined) return undefined
     const found = try db(store.receipt(mutationId))
     return found === undefined || found.owner !== owner ? undefined : found.data
   }
@@ -468,6 +470,7 @@ function workflowRows(
   }
 
   effect function runOf(runId: string): RunRow!WorkflowRefused {
+    if (readWorkflowIdentifierWord(runId) === undefined) return try refuse(404, "Execution not found")
     const found = try db(store.run(runId))
     if (found === undefined || found.owner !== owner) return try refuse(404, "Execution not found")
     return found
@@ -1067,7 +1070,7 @@ function workflowRuns(
     const p = try body(input, ["input", "submissionId", "expectedVersionId"])
     const submissionId = p.submissionId
     const expected = versionOf(p.expectedVersionId)
-    if (typeof submissionId !== "string" || submissionId === "" || submissionId.length > 128 || expected === undefined) return try refuse(400, "Exact reviewed submission required")
+    if (readWorkflowIdentifierWord(submissionId, 128) === undefined || expected === undefined) return try refuse(400, "Exact reviewed submission required")
     const runInput = p.input ?? {}
     if (typeof runInput !== "object" || runInput === null || Array.isArray(runInput) || phoneWorkflowBytes(runInput) > 65536) return try refuse(400, "Invalid run input")
     if (host.worker === undefined) return try refuse(503, "No verified workflow worker is installed")
@@ -1078,6 +1081,7 @@ function workflowRuns(
 
   effect function submission(id: string, submissionId: string) {
     const current = try definitionOf(id)
+    if (readWorkflowIdentifierWord(submissionId, 128) === undefined) return { submissionId, execution: null }
     const found = A.readSubmission(try project(current.row), owner, submissionId)
     return { submissionId, execution: found.reply === "ExistingRun" ? runView(try runOf(`${id}-r${found.replyRun}`)) : null }
   }
@@ -1117,8 +1121,8 @@ function workflowContinuations(
 
   effect function decide(runId: string, nodeId: string, iteration: number, input: unknown) {
     const p = try body(input, ["approved", "expectedVersionId", "requestDigest"])
-    if (typeof p.approved !== "boolean" || typeof p.requestDigest !== "string" || !/^[a-f0-9]{64}$/.test(p.requestDigest)
-      || typeof p.expectedVersionId !== "string" || p.expectedVersionId === "" || p.expectedVersionId.length > 200 || !Number.isSafeInteger(iteration) || iteration < 0) {
+    if (typeof p.approved !== "boolean" || readWorkflowDigestWord(p.requestDigest) === undefined
+      || readWorkflowVersionWord(p.expectedVersionId) === undefined || readWorkflowSignalWord(nodeId) === undefined || !Number.isSafeInteger(iteration) || iteration < 0) {
       return try refuse(400, "Exact reviewed approval identity required")
     }
     const wants: P.ApprovalState = p.approved ? "ApprovedRequest" : "DeniedRequest"
@@ -1181,7 +1185,7 @@ function workflowContinuations(
 
   effect function signal(runId: string, name: string, input: unknown) {
     const p = try body(input ?? {}, ["payload"])
-    if (name.trim() === "" || name.length > 200 || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(name)) return try refuse(400, "Signal name is required")
+    if (readWorkflowSignalWord(name) === undefined) return try refuse(400, "Signal name is required")
     if (phoneWorkflowBytes(p.payload ?? null) > 65536) return try refuse(413, "Signal payload is too large")
     const at = iso(try now)
     const received = try updateRun(runId, effect (row) => {
@@ -1282,15 +1286,16 @@ function workflowSchedules(
   }
 
   effect function fire(metadata: Readonly<Record<string, unknown>>, digestFire: (row: DefinitionRow, armVersion: number, scheduledAt: number) => void!WorkflowRefused): void!! {
-    if (typeof metadata.runId === "string" && typeof metadata.wakeId === "number") {
-      const runId = metadata.runId
+    const metadataRunId = readWorkflowIdentifierWord(metadata.runId)
+    if (metadataRunId !== undefined && typeof metadata.wakeId === "number") {
+      const runId = metadataRunId
       const wakeId = metadata.wakeId
       return void (wake(runId, wakeId) catch effect (error) => try log("workflow wakeup could not resume its run", runId, error))
     }
-    const workflowId = metadata.workflowId
+    const workflowId = readWorkflowIdentifierWord(metadata.workflowId)
     const armVersion = metadata.armVersion
     const scheduledAt = metadata.scheduledAt
-    if (typeof workflowId !== "string" || typeof armVersion !== "number" || typeof scheduledAt !== "number") return
+    if (workflowId === undefined || typeof armVersion !== "number" || typeof scheduledAt !== "number") return
     void (effect {
       const current = try definitionOf(workflowId)
       if (current.row.origin === "digest") try digestFire(current.row, armVersion, scheduledAt)
@@ -1310,8 +1315,8 @@ function workflowDefinitions(
   effect function save(input: unknown, workflowId?: string) {
     const p = try body(input, ["spec", "catalogRevision", "compilerRevision", "mutationId", ...(workflowId === undefined ? [] : ["expectedVersionId"])])
     const mutationId = p.mutationId
-    if (typeof mutationId !== "string" || !uuidV4.test(mutationId)) return try refuse(400, "Invalid typed mutation identity")
-    if (workflowId !== undefined && (typeof p.expectedVersionId !== "string" || p.expectedVersionId === "" || p.expectedVersionId.length > 100)) {
+    if (readWorkflowUuidWord(mutationId) === undefined) return try refuse(400, "Invalid typed mutation identity")
+    if (workflowId !== undefined && readWorkflowVersionWord(p.expectedVersionId) === undefined) {
       return try refuse(400, "Expected workflow version is required")
     }
     const notApplied = { code: "WORKFLOW_TYPED_NOT_APPLIED", mutationId, ...(workflowId === undefined ? {} : { workflowId, expectedVersionId: p.expectedVersionId as string }) }
@@ -1357,7 +1362,7 @@ function workflowDefinitions(
   }
 
   effect function saveReceipt(mutationId: string) {
-    if (!uuidV4.test(mutationId)) return try refuse(400, "Invalid typed mutation identity")
+    if (readWorkflowUuidWord(mutationId) === undefined) return try refuse(400, "Invalid typed mutation identity")
     const prior = try receiptOf(mutationId)
     return { mutationId, receipt: prior?.kind === "typed" ? prior.receipt : null }
   }
@@ -1397,7 +1402,7 @@ function workflowDefinitions(
   effect function metadata(id: string, input: unknown) {
     const p = try body(input, ["mutationId", "expectedVersionId", "name", "description"])
     const mutationId = p.mutationId
-    if (typeof mutationId !== "string" || !uuidV4.test(mutationId)) return try refuse(400, "Invalid metadata mutation")
+    if (readWorkflowUuidWord(mutationId) === undefined) return try refuse(400, "Invalid metadata mutation")
     const name = typeof p.name === "string" ? p.name.trim() : ""
     const description = typeof p.description === "string" ? p.description : undefined
     if (name === "" || name.length > 200 || description === undefined || description.length > 4000 || description.includes("\0") || name.includes("\0")) return try refuse(400, "Invalid workflow metadata")
@@ -1428,7 +1433,7 @@ function workflowDefinitions(
   }
 
   effect function metadataReceipt(id: string, mutationId: string) {
-    if (!uuidV4.test(mutationId)) return try refuse(400, "Invalid metadata mutation")
+    if (readWorkflowUuidWord(mutationId) === undefined) return try refuse(400, "Invalid metadata mutation")
     const prior = try receiptOf(mutationId)
     const receipt = prior?.kind === "metadata" && (prior.receipt as Bag).workflowId === id ? prior.receipt : null
     return { mutationId, receipt }
@@ -1437,7 +1442,7 @@ function workflowDefinitions(
   effect function lifecycle(id: string, input: unknown) {
     const p = try body(input, ["mutationId", "expectedVersionId", "operation"])
     const mutationId = p.mutationId
-    if (typeof mutationId !== "string" || !uuidV4.test(mutationId) || (p.operation !== "remove" && p.operation !== "restore")) return try refuse(400, "Invalid lifecycle request")
+    if (readWorkflowUuidWord(mutationId) === undefined || (p.operation !== "remove" && p.operation !== "restore")) return try refuse(400, "Invalid lifecycle request")
     const operation = p.operation
     const notApplied = { code: "WORKFLOW_LIFECYCLE_NOT_APPLIED", workflowId: id, mutationId, ...(typeof p.expectedVersionId === "string" ? { expectedVersionId: p.expectedVersionId } : {}) }
     const result = try lock(effect {
@@ -1461,7 +1466,7 @@ function workflowDefinitions(
   }
 
   effect function lifecycleReceipt(id: string, mutationId: string) {
-    if (!uuidV4.test(mutationId)) return try refuse(400, "Invalid lifecycle mutation")
+    if (readWorkflowUuidWord(mutationId) === undefined) return try refuse(400, "Invalid lifecycle mutation")
     const prior = try receiptOf(mutationId)
     return { mutationId, receipt: prior?.kind === "lifecycle" && (prior.receipt as Bag).workflowId === id ? prior.receipt : null }
   }
@@ -1476,6 +1481,7 @@ function workflowDefinitions(
 
   effect function restoreRevision(id: string, wanted: string) {
     const current = try definitionOf(id)
+    if (readWorkflowVersionWord(wanted) === undefined) return try refuse(404, `Workflow revision not found: ${id}/${wanted}`, { workflowId: id })
     const revision = current.row.revisions.find((candidate) => versionId(candidate.version) === wanted)
     if (revision === undefined) return try refuse(404, `Workflow revision not found: ${id}/${wanted}`, { workflowId: id })
     if (current.row.origin === "digest") return try refuse(409, "Digests are changed in the digest settings", { workflowId: id })

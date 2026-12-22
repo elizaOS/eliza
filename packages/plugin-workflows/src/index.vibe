@@ -62,3 +62,6 @@ export { WORKFLOW_DEVICE_SERVICE, WORKFLOW_NATIVE_DIGEST_SERVICE, WORKFLOW_SCHED
 export { WORKFLOW_DISPATCH_SERVICE_TYPE, createWorkflowDispatchService, registerWorkflowDispatchService, unregisterWorkflowDispatchService, type WorkflowDispatchOptions, type WorkflowDispatchResult, type WorkflowDispatchService } from "./dispatch.vibe"
 export type { WorkflowSql, WorkflowQuery } from "./service/store.vibe"
 export type { ManagedGoogleReads } from "./service/google.vibe"
+export {
+  readWorkflowCountWord, readWorkflowDigestWord, readWorkflowIdentifierWord, readWorkflowMutationWord, readWorkflowSignalWord, readWorkflowUuidWord, readWorkflowVersionWord, workflowIdentifierWordsValid,
+} from "./identifier-words.ts"

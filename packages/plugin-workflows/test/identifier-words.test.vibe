@@ -1,0 +1,39 @@
+// spec/workflow/admission.md, "One owner, workflow, submission, version and input survive a retry"; spec/workflow/lifecycle.md, "A retained mutation has the same receipt after later definition changes"
+import { assert, it } from "@effect/vitest"
+import { createWorkflowDispatchService } from "../src/dispatch.vibe"
+import { versionOf } from "../src/service/workflows.vibe"
+import { readWorkflowCountWord, readWorkflowDigestWord, readWorkflowIdentifierWord, readWorkflowMutationWord, readWorkflowSignalWord, readWorkflowUuidWord, readWorkflowVersionWord, workflowIdentifierWordsValid } from "../src/identifier-words.ts"
+
+it.effect("workflow identifier words read exact-literal through one shared reader", () => effect {
+  const uuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+  const sha = "a".repeat(64)
+  // Positive controls: the shipped spellings.
+  assert.strictEqual(readWorkflowIdentifierWord("wf-1"), "wf-1")
+  assert.strictEqual(readWorkflowIdentifierWord(`${uuid}-r2`), `${uuid}-r2`)
+  assert.strictEqual(readWorkflowIdentifierWord("dispatch:k-seed"), "dispatch:k-seed")
+  assert.strictEqual(readWorkflowIdentifierWord("schedule:3:1730000000000"), "schedule:3:1730000000000")
+  assert.strictEqual(readWorkflowVersionWord("v3"), "v3")
+  assert.strictEqual(readWorkflowMutationWord(uuid), uuid)
+  assert.strictEqual(readWorkflowMutationWord(sha), sha)
+  assert.strictEqual(readWorkflowUuidWord(uuid), uuid)
+  assert.strictEqual(readWorkflowDigestWord(sha), sha)
+  assert.strictEqual(readWorkflowSignalWord("approved.now"), "approved.now")
+  assert.strictEqual(readWorkflowCountWord("25"), "25")
+  assert.strictEqual(workflowIdentifierWordsValid([["wf-1"], [undefined]]), true)
+  // Padded, blank, invisible or respelled words refuse.
+  for (const word of [" wf-1", "wf-1 ", "\twf-1\n", "", " ", "wf\u200b-1", "\u00a0wf-1", "wf-1\u202e", "\ufeffwf-1", "wf 1", "wf!"]) assert.isUndefined(readWorkflowIdentifierWord(word))
+  for (const word of [" v3", "V3", "v0", "v03", "v3 "]) assert.isUndefined(readWorkflowVersionWord(word))
+  for (const word of [` ${uuid}`, uuid.toUpperCase(), ` ${sha}`, sha.toUpperCase()]) assert.isUndefined(readWorkflowMutationWord(word))
+  for (const word of [" approved", "approved ", "approved!", ".approved"]) assert.isUndefined(readWorkflowSignalWord(word))
+  for (const word of [" 25", "+25", "025", "0", "2.5"]) assert.isUndefined(readWorkflowCountWord(word))
+  assert.strictEqual(workflowIdentifierWordsValid([[" wf-1"]]), false)
+  // Public operations: respelled words bind nothing, clean spellings work.
+  assert.strictEqual(versionOf("v3"), 3)
+  assert.isUndefined(versionOf(" v3 "))
+  assert.isUndefined(versionOf("V3"))
+  const dispatch = createWorkflowDispatchService(() => undefined)
+  const padded = tryPromise(() => dispatch.execute(" wf-1 "))
+  assert.deepStrictEqual(padded, { ok: false, error: "workflow id required" })
+  const clean = tryPromise(() => dispatch.execute("wf-1"))
+  assert.deepStrictEqual(clean, { ok: false, error: "workflow service not registered" })
+})
