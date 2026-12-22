@@ -56,7 +56,11 @@ let activeFactory: AsyncContextStorageFactory = hostAsyncContextStorageFactory()
 let generation = 0
 
 function storageClass(factory: AsyncContextStorageFactory): object | null {
-  const prototype: unknown = Object.getPrototypeOf(factory<unknown>())
+  const instance: unknown = factory<unknown>()
+  if (instance === null || (typeof instance !== "object" && typeof instance !== "function")) {
+    return null
+  }
+  const prototype: unknown = Object.getPrototypeOf(instance)
   return typeof prototype === "object" && prototype !== null && prototype !== Object.prototype ? prototype : null
 }
 
@@ -73,8 +77,10 @@ export function createAsyncContextStorage<T>(): AsyncContextStorage<T> {
   let inner: AsyncContextStorage<T> = activeFactory<T>()
   const current = (): AsyncContextStorage<T> => {
     if (made !== generation) {
-      made = generation
-      inner = activeFactory<T>()
+      const targetGeneration = generation
+      const nextInner = activeFactory<T>()
+      inner = nextInner
+      made = targetGeneration
     }
     return inner
   }
