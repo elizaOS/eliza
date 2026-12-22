@@ -223,15 +223,38 @@ effect function heldTranscription<R>(context: RouteContext, quote: number, opera
   const caller = signed(context.caller)
   if (caller === undefined) throw refused("AuthenticationRequired")
   const ticket = try dispatchInference(context, caller, speechHoldKey(caller.organizationId, newId()), quote, "transcription", operation)
-  const answer = call(effect {
-    try ticket.beforeProviderStart
-    if (operation) try takeProviderCapacity(context.inference, operation)
-  }) catch effect (failure) => {
-    if (failure instanceof Refused) throw failure
-    try ticket.finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
+  let phase: "prepared" | "started" | "settled" = "prepared"
+  const finish = (outcome: Settlement) => Effect.uninterruptible(effect {
+    if (phase === "settled") return
+    phase = "settled"
+    try ticket.finish(outcome)
+  })
+  const beforeStart = effect {
+    ticket.beforeProviderStart catch effect (failure) => {
+      phase = "settled"
+      throw failure
+    }
+    if (operation) {
+      takeProviderCapacity(context.inference, operation) catch effect (failure) => {
+        phase = "settled"
+        throw failure
+      }
+    }
+    phase = "started"
+  }
+  const run = Effect.onInterrupt(
+    call(beforeStart),
+    () => Effect.ignore(finish(phase === "started" ? { kind: "unknown" } : { kind: "release" }))
+  )
+  const answer = run catch effect (failure) => {
+    if (failure instanceof Refused) {
+      if (phase !== "settled") try Effect.ignore(finish(phase === "started" ? { kind: "unknown" } : { kind: "release" }))
+      throw failure
+    }
+    try finish(meteredOf(settlementOf(true, replyOfFailure(failure), 0)))
     throw providerRefusal(failure, try Clock.currentTimeMillis)
   }
-  try ticket.finish(meteredOf(settlementOf(true, "ProviderAnswered", measure(answer))))
+  try finish(meteredOf(settlementOf(true, "ProviderAnswered", measure(answer))))
   return answer
 }
 

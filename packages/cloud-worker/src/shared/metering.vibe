@@ -10,7 +10,7 @@ import { creditAvailable, readFunds, stepFunds, type FundsFailure } from "../bil
 import { laneFor, type FundingLane, type MapsFunding } from "../billing/policy.vibe"
 import type { WireAllowanceState } from "@elizaos/cloud"
 import { refused, type Refused, wireName } from "../http/refusal.vibe"
-import { recheckAccess, type Signed } from "../http/request-auth.vibe"
+import { recheckAccessIn, type Signed } from "../http/request-auth.vibe"
 import { type Loaded, loadRow, machineRows, type RowConflict, RowCorrupt, stepLoadedRow, stepRow } from "../store/rows.vibe"
 import { Store, type Row, type StoreFailure, toInt, toText, type Tx } from "../store/connection.vibe"
 import { requestDigest } from "./dispatch-once.vibe"
@@ -265,10 +265,10 @@ export effect function markDispatched(key: string): Hold!MeteringFailure!Store {
 
 // spec/cloud/services/speech.md, "Batch speech uses its organization request key and the applicable standard limit"
 export effect function dispatchSynthesisRepeat(authorization: string | undefined, caller: Signed, parent: Extract<HoldTicket, { replayed: true }>, quote: number) {
-  try recheckAccess(authorization, caller, "ServiceAccess")
   const store = try Store
   return try store.transaction(effect (tx: Tx) => {
     try tx.query("SELECT id FROM organizations WHERE id = $1 FOR UPDATE", [caller.organizationId])
+    try recheckAccessIn(tx, authorization, caller, "ServiceAccess")
     const now = try Clock.currentTimeMillis
     const key = { ...parent.hold.key, caller: caller.organizationId }
     if (key.service !== "MeteredSpeech" || key.part.tag !== "WholeRequest") throw refused("IdempotencyConflict")
@@ -832,10 +832,10 @@ export effect function releaseSpeechDay(input: SpeechDayIdentity & { readonly ac
 
 export effect function dispatchWhileStanding(authorization: string | undefined, caller: Signed, ticket: Extract<HoldTicket, { replayed: false }>) {
   const standing = effect {
-    try recheckAccess(authorization, caller, "ServiceAccess")
     const store = try Store
     try store.transaction(effect (tx: Tx) => {
       const { row, loaded } = try loadedHoldRow(tx, ticket.key)
+      try recheckAccessIn(tx, authorization, caller, "ServiceAccess")
       const now = try Clock.currentTimeMillis
       const lane = try laneFor(tx, caller.organizationId, ticket.hold.key.service, now, caller.userId)
       if (lane !== ticket.lane) throw refused("BillingStateConflict")

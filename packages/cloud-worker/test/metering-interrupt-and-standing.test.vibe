@@ -1,0 +1,173 @@
+import { assert, describe, it } from "@effect/vitest"
+import { addCredits } from "../src/billing/funds.vibe"
+import { authenticate, signed } from "../src/http/request-auth.vibe"
+import { areas, respond } from "../src/http/server.vibe"
+import { revokeAllSessions } from "../src/identity/sessions.vibe"
+import { dispatchSynthesisRepeat, dispatchWhileStanding, reserve, settle, type HoldKey } from "../src/shared/metering.vibe"
+import { Store } from "../src/store/connection.vibe"
+import { signedCaller } from "./support/caller.vibe"
+import { check, sql, testCloud } from "./support/cloud.vibe"
+import { signedIn } from "./support/identity-fixture.ts"
+import { googleMapsFake } from "./support/maps-fake.ts"
+import { recordingForm } from "./support/recording.ts"
+
+module node {
+  /** @throws {never} */
+  export function makeWebRequest(url: string, init: RequestInit): Request {
+    return new Request(url, init)
+  }
+}
+import { makeWebRequest } from node
+
+const app = respond(areas.flatMap((each) => each.routes))
+
+describe("Metering interrupt settlement and atomic standing rechecks", () => {
+  it.live("settles a dispatched STT hold immediately when the request fiber is interrupted mid-transcription", () => scoped(effect {
+    const reached = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const cloud = try testCloud({
+      mount: (fakes) => {
+        fakes.mount("/speech/", async (request) => {
+          if (request.method === "POST" && request.path === "/stt") {
+            reached.resolve()
+            await release.promise
+            return { status: 200, body: { text: "hello", duration: 1, words: [] } }
+          }
+          return undefined
+        })
+      }
+    })
+    try acquireRelease(Effect.void, () => Effect.sync(() => release.resolve()))
+    const caller = try signedCaller(cloud, "stt-abort")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 1_000_000, requestKey: "stt-abort-fund" }))
+    const form = try Effect.try(() => recordingForm({}))
+    const req = try Effect.try(() => HttpServerRequest.fromWeb(makeWebRequest(`${cloud.url}/api/v1/voice/stt`, {
+      method: "POST",
+      headers: caller.headers,
+      body: form
+    })))
+    const fiber = try forkChild(cloud.inside(scoped(provideService(app, HttpServerRequest.HttpServerRequest, req))))
+    try Effect.promise(() => reached.promise)
+    try Fiber.interrupt(fiber)
+
+    const rows = try sql(cloud, "SELECT service, phase FROM holds WHERE organization_id = $1", [caller.organizationId])
+    try check(() => {
+      assert.deepStrictEqual(rows.map((r) => [r.service, r.phase]), [["speech", "settled"]])
+    })
+  }))
+
+  it.live("settles a dispatched Maps hold and records lost status immediately when the request fiber is interrupted mid-request", () => scoped(effect {
+    const maps = try Effect.try(() => googleMapsFake())
+    const reached = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    try Effect.try(() => maps.script({
+      kind: "hold",
+      wait: () => {
+        reached.resolve()
+        return release.promise
+      }
+    }))
+    const cloud = try testCloud({ mount: (fakes) => fakes.mount("/maps/", maps.handler) })
+    try acquireRelease(Effect.void, () => Effect.sync(() => release.resolve()))
+    const caller = try signedCaller(cloud, "maps-abort")
+    try cloud.inside(addCredits({ organizationId: caller.organizationId, amount: 1_000_000, requestKey: "maps-abort-fund" }))
+    const req = try Effect.try(() => HttpServerRequest.fromWeb(makeWebRequest(`${cloud.url}/api/v1/maps/geocode`, {
+      method: "POST",
+      headers: { ...caller.headers, "content-type": "application/json", "idempotency-key": "maps-abort-1" },
+      body: JSON.stringify({ query: "Brandenburger Tor" })
+    })))
+    const fiber = try forkChild(cloud.inside(scoped(provideService(app, HttpServerRequest.HttpServerRequest, req))))
+    try Effect.promise(() => reached.promise)
+    try Fiber.interrupt(fiber)
+
+    const holds = try sql(cloud, "SELECT service, phase FROM holds WHERE organization_id = $1", [caller.organizationId])
+    const reqs = try sql(cloud, "SELECT r.status FROM maps_requests r JOIN holds h ON h.key = r.hold_key WHERE h.organization_id = $1", [caller.organizationId])
+    try check(() => {
+      assert.deepStrictEqual(holds.map((r) => [r.service, r.phase]), [["maps", "settled"]])
+      assert.deepStrictEqual(reqs.map((r) => r.status), ["lost"])
+    })
+  }))
+
+  it.live("rechecks caller standing atomically inside the committing transaction in dispatchWhileStanding and dispatchSynthesisRepeat", () => scoped(effect {
+    const cloud = try testCloud()
+    const first = try signedIn(cloud, "atomic-standing-1@example.com")
+    const second = try signedIn(cloud, "atomic-standing-2@example.com")
+    const third = try signedIn(cloud, "atomic-standing-3@example.com")
+    for (const user of [first, second, third]) {
+      try cloud.inside(addCredits({ organizationId: user.organizationId, amount: 1_000_000, requestKey: `fund-${user.organizationId}` }))
+    }
+
+    const callerOne = signed(try cloud.inside(authenticate(`Bearer ${first.accessToken}`, "ServiceAccess", false)))
+    if (callerOne === undefined) return try Effect.die("expected signed callerOne")
+    const keyOne: HoldKey = { service: "MeteredSpeech", requestId: "standing-1", caller: first.organizationId, part: { tag: "WholeRequest" } }
+    const ticketOne = try cloud.inside(reserve(callerOne, keyOne, 1000))
+    if (ticketOne.replayed) return try Effect.die("expected fresh hold")
+
+    let txCountOne = 0
+    const interceptStoreOne: typeof Store.Service = {
+      ...cloud.store,
+      transaction: (body) => effect {
+        txCountOne += 1
+        if (txCountOne === 2) {
+          const at = try Clock.currentTimeMillis
+          try Effect.orDie(cloud.store.transaction((tx) => revokeAllSessions(tx, first.user.id, at)))
+        }
+        return try cloud.store.transaction(body)
+      }
+    }
+    const standingExit = try cloud.inside(Effect.exit(effect {
+      provide Store = interceptStoreOne {
+        return try dispatchWhileStanding(`Bearer ${first.accessToken}`, callerOne, ticketOne)
+      }
+    }))
+    const [holdOne] = try sql(cloud, "SELECT phase FROM holds WHERE key = $1", [ticketOne.key])
+
+    const callerTwo = signed(try cloud.inside(authenticate(`Bearer ${second.accessToken}`, "ServiceAccess", false)))
+    if (callerTwo === undefined) return try Effect.die("expected signed callerTwo")
+    const keyTwo: HoldKey = { service: "MeteredSpeech", requestId: "repeat-1", caller: second.organizationId, part: { tag: "WholeRequest" } }
+    const parentFresh = try cloud.inside(reserve(callerTwo, keyTwo, 1000))
+    if (parentFresh.replayed) return try Effect.die("expected fresh parent hold")
+    try cloud.inside(dispatchWhileStanding(`Bearer ${second.accessToken}`, callerTwo, parentFresh))
+    try cloud.inside(settle(parentFresh.key, { kind: "known", actual: 1000 }))
+    const parentReplay = try cloud.inside(reserve(callerTwo, keyTwo, 1000))
+    if (!parentReplay.replayed) return try Effect.die("expected replayed parent hold")
+
+    let txCountTwo = 0
+    const interceptStoreTwo: typeof Store.Service = {
+      ...cloud.store,
+      transaction: (body) => effect {
+        txCountTwo += 1
+        if (txCountTwo === 2) {
+          const at = try Clock.currentTimeMillis
+          try Effect.orDie(cloud.store.transaction((tx) => revokeAllSessions(tx, second.user.id, at)))
+        }
+        return try cloud.store.transaction(body)
+      }
+    }
+    const repeatExit = try cloud.inside(Effect.exit(effect {
+      provide Store = interceptStoreTwo {
+        return try dispatchSynthesisRepeat(`Bearer ${second.accessToken}`, callerTwo, parentReplay, 1000)
+      }
+    }))
+
+    const callerThree = signed(try cloud.inside(authenticate(`Bearer ${third.accessToken}`, "ServiceAccess", false)))
+    if (callerThree === undefined) return try Effect.die("expected signed callerThree")
+    const keyThree: HoldKey = { service: "MeteredSpeech", requestId: "standing-3", caller: third.organizationId, part: { tag: "WholeRequest" } }
+    const ticketThree = try cloud.inside(reserve(callerThree, keyThree, 1000))
+    if (ticketThree.replayed) return try Effect.die("expected fresh hold")
+    const revokeAt = try Clock.currentTimeMillis
+    try cloud.store.transaction((tx) => revokeAllSessions(tx, third.user.id, revokeAt))
+    const revokedStanding = try cloud.inside(Effect.exit(dispatchWhileStanding(`Bearer ${third.accessToken}`, callerThree, ticketThree)))
+    const [holdThree] = try sql(cloud, "SELECT phase FROM holds WHERE key = $1", [ticketThree.key])
+
+    try check(() => {
+      assert.strictEqual(txCountOne, 1)
+      assert.isTrue(Exit.isSuccess(standingExit))
+      assert.strictEqual(holdOne?.phase, "dispatched")
+      assert.strictEqual(txCountTwo, 1)
+      assert.isTrue(Exit.isSuccess(repeatExit))
+      assert.isTrue(Exit.isFailure(revokedStanding))
+      assert.strictEqual(holdThree?.phase, "released")
+    })
+  }))
+})
