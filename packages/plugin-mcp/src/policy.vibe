@@ -66,7 +66,14 @@ const BLOCKED_FLAGS_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = 
 )
 
 const BLOCKED_FIRST_POSITIONAL_BY_COMMAND: Readonly<Record<string, ReadonlySet<string>>> = {
-  deno: new Set(["eval", "repl"]),
+  // A stdio MCP server is a long-lived protocol process (`deno run`/`deno serve`).
+  // Other Deno subcommands run package tasks, execute test/bench code, install or
+  // compile programs, or rewrite files, so none of them can be the server.
+  deno: new Set([
+    "add", "audit", "bench", "cache", "check", "clean", "compile", "completions",
+    "doc", "eval", "fmt", "info", "init", "install", "jupyter", "lint", "lsp",
+    "outdated", "publish", "remove", "repl", "task", "test", "types", "upgrade",
+  ]),
 }
 
 const BLOCKED_METADATA_HOSTS = new Set(["metadata.google.internal", "metadata.goog", "100.100.100.200"])

@@ -415,6 +415,8 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
       nodeRequire: { transport: "StdioTransport", command: "node", args: ["--require=./hook.js", "server.js"] },
       pythonInline: { transport: "StdioTransport", command: "python3", args: ["-c", "print(1)"] },
       denoEval: { transport: "StdioTransport", command: "deno", args: ["eval", "1+1"] },
+      denoTask: { transport: "StdioTransport", command: "deno", args: ["task", "serve"] },
+      denoFmt: { transport: "StdioTransport", command: "deno", args: ["fmt"] },
       disabledSrv: { transport: "StdioTransport", command: "node", args: ["server.js"], enabled: false },
       plainHttp: { transport: "HttpTransport", url: "http://mcp.example.com/rpc" },
       credHttp: { transport: "HttpTransport", url: "https://user:secret@mcp.example.com/rpc" },
@@ -437,6 +439,8 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
   const requireResult = try attempt("nodeRequire", "StdioTransport")
   const pythonResult = try attempt("pythonInline", "StdioTransport")
   const denoResult = try attempt("denoEval", "StdioTransport")
+  const denoTaskResult = try attempt("denoTask", "StdioTransport")
+  const denoFmtResult = try attempt("denoFmt", "StdioTransport")
   const disabledResult = try attempt("disabledSrv", "StdioTransport")
   const flagDisabledResult = try attempt("safeHttps", "HttpTransport", false)
   const plainHttpResult = try attempt("plainHttp", "HttpTransport")
@@ -454,6 +458,8 @@ it.effect('Connection policy blocks disallowed stdio commands, dangerous flags, 
     assert.strictEqual(requireResult.admitted, false)
     assert.strictEqual(pythonResult.admitted, false)
     assert.strictEqual(denoResult.admitted, false)
+    assert.strictEqual(denoTaskResult.admitted, false)
+    assert.strictEqual(denoFmtResult.admitted, false)
     assert.strictEqual(disabledResult.admitted, false)
     assert.strictEqual(flagDisabledResult.admitted, false)
     assert.strictEqual(plainHttpResult.admitted, false)
