@@ -16,7 +16,7 @@ describe("Safari zero-width captured page title", () => {
     const reply = try searchSafariMemory("", 30, port as never)
     try Effect.try(() => assert.deepStrictEqual(
       reply.pages.map((page) => [page.title, page.summary, page.url, page.domain]),
-      [["Example Page[31m", "A pagesummary", "https://example.com/", "example.com"]],
+      [["Example Page\ufe0f", "A pagesummary", "https://example.com/", "example.com"]],
     ))
   })
 })
