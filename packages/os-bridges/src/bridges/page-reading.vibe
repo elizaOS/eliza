@@ -2,6 +2,7 @@
 import { askReviewFor, canAskSupport, enabled, excerptLimit, initial, step, type Event, type ReadingLease, type ReadingPhase, type SupportAnswer, type SupportProbe } from "../../gen/os__browser__tabHost__reading.effect.vibe"
 import { isWebAddress } from "../browser/address.ts"
 import { rejectionCode } from "./bridge.vibe"
+import { credentialInputType } from "./browser-words.vibe"
 
 export const READING_UNSUPPORTED = "reading-unsupported"
 export const ISOLATED_WORLD_UNAVAILABLE = "isolated-world-unavailable"
@@ -95,7 +96,7 @@ function attribute(element: ReadableNode, name: string): string {
 }
 
 function credentialInput(element: ReadableNode): boolean {
-  return attribute(element, "type").toLowerCase() === "password" || CREDENTIAL_FIELD.test(INPUT_LABELS.map((name) => normalized(attribute(element, name))).join(" "))
+  return credentialInputType(attribute(element, "type")) || CREDENTIAL_FIELD.test(INPUT_LABELS.map((name) => normalized(attribute(element, name))).join(" "))
 }
 
 function articleRoot(root: ReadableNode): ReadableNode | undefined {

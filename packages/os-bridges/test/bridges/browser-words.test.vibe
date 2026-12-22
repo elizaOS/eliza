@@ -1,0 +1,66 @@
+import { assert, describe, it } from "@effect/vitest"
+import {
+  ariaHiddenWord,
+  browserWordIs,
+  credentialInputType,
+  hiddenStyleWords,
+  privateTabMarker,
+  readBrowserWord,
+  readableBrowserLabel,
+  readableBrowserLink,
+} from "../../src/bridges/browser-words.vibe"
+
+describe("Browser protective words", () => {
+  it("reads the shipped spellings as themselves", () => {
+    assert.strictEqual(readBrowserWord("true"), "true")
+    assert.strictEqual(privateTabMarker(true), true)
+    assert.strictEqual(privateTabMarker("true"), true)
+    assert.strictEqual(credentialInputType("password"), true)
+    assert.strictEqual(hiddenStyleWords({ display: "none" }), true)
+    assert.strictEqual(hiddenStyleWords({ visibility: "hidden" }), true)
+    assert.strictEqual(ariaHiddenWord("true"), true)
+    assert.strictEqual(readableBrowserLabel("Garden journal"), "Garden journal")
+    assert.strictEqual(readableBrowserLink("https://example.com/a?b=c"), true)
+  })
+
+  it("a protective word spelled with padding, case or invisible characters still protects", () => {
+    for (const word of [" true ", "TRUE", "\u00a0True\u00a0", "tr\u200bue", "\ufefftrue\u202e"]) {
+      assert.strictEqual(privateTabMarker(word), true, JSON.stringify(word))
+      assert.strictEqual(ariaHiddenWord(word), true, JSON.stringify(word))
+    }
+    for (const word of [" password ", "PASSWORD", "pass\u200bword", "\u00a0Password"]) {
+      assert.strictEqual(credentialInputType(word), true, JSON.stringify(word))
+    }
+    assert.strictEqual(hiddenStyleWords({ display: " NONE " }), true)
+    assert.strictEqual(hiddenStyleWords({ display: "no\u200bne" }), true)
+    assert.strictEqual(hiddenStyleWords({ visibility: "Hidden " }), true)
+    assert.strictEqual(browserWordIs(" true ", "true"), true)
+  })
+
+  it("a word that names nothing protects nothing extra and grants nothing", () => {
+    for (const word of ["", " ", "\u00a0", "\u200b", "false", "yes", "tru e", "trueish", 1, 0, null, undefined, ["true"]]) {
+      assert.strictEqual(privateTabMarker(word), false, JSON.stringify(word))
+      assert.strictEqual(ariaHiddenWord(word), false, JSON.stringify(word))
+    }
+    assert.strictEqual(privateTabMarker(false), false)
+    for (const word of ["", "text", "pass word", "passwords", null, 42]) {
+      assert.strictEqual(credentialInputType(word), false, JSON.stringify(word))
+    }
+    assert.strictEqual(hiddenStyleWords(undefined), false)
+    assert.strictEqual(hiddenStyleWords({}), false)
+    assert.strictEqual(hiddenStyleWords({ display: "block", visibility: "visible" }), false)
+    assert.strictEqual(hiddenStyleWords({ display: "noneish" }), false)
+    assert.isUndefined(readBrowserWord(""))
+    assert.isUndefined(readBrowserWord("two words"))
+    assert.isUndefined(readBrowserWord(42))
+  })
+
+  it("a saved label or followed link carrying control or bidi characters does not pass as written", () => {
+    assert.strictEqual(readableBrowserLabel("Bank\u202egnp"), "Bank gnp")
+    assert.strictEqual(readableBrowserLabel("a\u200bb"), "a b")
+    assert.strictEqual(readableBrowserLabel("a\u0007b"), "a b")
+    for (const url of ["", "https://example.com/a\u200bb", "https://example.com/\u202eevil", "https://example.com/\u0007", 42, null]) {
+      assert.strictEqual(readableBrowserLink(url), false, JSON.stringify(url))
+    }
+  })
+})

@@ -1,0 +1,50 @@
+// One reader for the browser bridges' protective words: the private-tab
+// marker, the credential input type, hidden style and aria-hidden words,
+// saved tab titles and followed-link addresses. A protective word spelled
+// with padding, case or invisible characters still protects; a word that
+// names nothing protects nothing extra and grants nothing. Granting and
+// identity words elsewhere stay exact and never pass through here.
+const INVISIBLE = /[\p{Cc}\p{Cf}]/gu
+const UNREADABLE = /[\p{Cc}\p{Cf}]/u
+
+/** A descriptive word: trimmed, lowercased, invisible characters removed; blank, interior-spaced or non-string reads as no word. */
+export function readBrowserWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(INVISIBLE, "").trim().toLowerCase()
+  return word === "" || /\s/.test(word) ? undefined : word
+}
+
+/** Whether a value spells one protective word, however padded or cased. */
+export function browserWordIs(value: unknown, word: string): boolean {
+  return readBrowserWord(value) === word
+}
+
+/** The saved-session private marker: literal true, or the word "true" however spelled. Anything else is not private. */
+export function privateTabMarker(value: unknown): boolean {
+  return value === true || browserWordIs(value, "true")
+}
+
+/** A credential input type, however padded or cased. */
+export function credentialInputType(value: unknown): boolean {
+  return browserWordIs(value, "password")
+}
+
+/** A node hidden by its style words, however padded or cased. */
+export function hiddenStyleWords(style: { readonly display?: string; readonly visibility?: string } | undefined): boolean {
+  return browserWordIs(style?.display, "none") || browserWordIs(style?.visibility, "hidden")
+}
+
+/** An aria-hidden word that hides, however padded or cased; "false" and unreadable words do not. */
+export function ariaHiddenWord(value: unknown): boolean {
+  return browserWordIs(value, "true")
+}
+
+/** A saved label with control, format and bidi characters read as spaces, so a title cannot render as something else. */
+export function readableBrowserLabel(value: string): string {
+  return value.replace(INVISIBLE, " ")
+}
+
+/** A followed-link address with no control, format or bidi characters hiding inside it. */
+export function readableBrowserLink(value: unknown): value is string {
+  return typeof value === "string" && value !== "" && !UNREADABLE.test(value)
+}

@@ -1,6 +1,7 @@
 // spec/os/browser/tabHost/storage.md, "An address is saved only when it is a web address of at most 4,096 units, and bookmarked only over HTTPS"; spec/os/browser/tabHost/storage.md, "A saved session keeps the first valid row of each tab and address"; spec/os/browser/tabHost/storage.md, "A visit time is kept only for a kept history address, as a positive whole number of milliseconds"; spec/os/browser/tabHost/storage.md, "A snapshot offers the codec at most eight normal tabs whose address is known"; spec/os/browser/tabHost/storage.md, "Saved tabs replace only an untouched single new tab, and otherwise only history is merged"
 import { bookmarkAddress, maxSavedHistory, maxSavedTabs, mayKeepTab, normalizeSession, restoreSession, retainedVisitTimes, savedAddress, snapshotSession, validNormalTabAddresses, type NormalTabs, type SavedSession, type SavedTab as SessionRow, type VisitTime } from "../../gen/os__browser__tabHost__storage.effect.vibe"
 import { webAddress } from "../browser/address.ts"
+import { privateTabMarker, readableBrowserLabel } from "./browser-words.vibe"
 
 export interface BrowsingLimits {
   readonly tabs: number
@@ -68,7 +69,7 @@ function list(value: unknown): readonly unknown[] {
 }
 
 function savedTitle(value: unknown): string {
-  return text(value).replace(CONTROLS, " ").slice(0, DEFAULT_BROWSING_LIMITS.title).trim()
+  return readableBrowserLabel(text(value).replace(CONTROLS, " ")).slice(0, DEFAULT_BROWSING_LIMITS.title).trim()
 }
 
 function titledRow(id: string, url: string, title: unknown, privateTab: boolean): TitledRow {
@@ -89,7 +90,7 @@ function timed(hrefs: readonly string[], times: VisitTime[]): { readonly visitTi
 function savedSession(record: unknown, native = false): { readonly session: SavedSession; readonly rows: readonly TitledRow[]; readonly times: VisitTime[] } {
   const rows = list(field(record, "tabs")).map((tab) => {
     const privateTab = field(tab, "private")
-    const markedPrivate = privateTab === true || (typeof privateTab === "string" && privateTab.toLowerCase() === "true")
+    const markedPrivate = privateTabMarker(privateTab)
     return titledRow(text(field(tab, "id")), text(field(tab, "url")), field(tab, "title"), native && markedPrivate)
   })
   return { session: { history: list(field(record, "history")).map((url) => webAddress(text(url))), tabs: rows.map((titled) => titled.row), selected: text(field(record, "cur")) }, rows, times: visitTimes(record) }
