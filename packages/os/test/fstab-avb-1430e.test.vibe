@@ -1,0 +1,31 @@
+// spec/os/image/product.md, "Story: Compose my product from a pinned device profile"
+import { assert, it } from "@effect/vitest"
+import * as NodeServices from "@effect/platform-node/NodeServices"
+import { rewriteFstabAvbOwners } from "../src/image/verified-boot.vibe"
+
+const FSTAB = [
+  "system /system ext4 ro avb=vbmeta,logical,first_stage_mount",
+  "system_dlkm /system_dlkm ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+  "system_ext /system_ext ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+  "product /product ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+  "vendor /vendor ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+  "vendor_dlkm /vendor_dlkm ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+  "/dev/block/by-name/boot /boot emmc defaults,avb=vbmeta,slotselect",
+  "/dev/block/by-name/init_boot /init_boot emmc defaults,avb=vbmeta,slotselect",
+].join("\n") + "\n"
+
+it.layer(NodeServices.layer)("fstab AVB owner rewrite", (it) => {
+  it.effect("rewrites an avb flag that opens its flags field and counts no avb text in a comment", () =>
+    effect {
+      const rewritten = try rewriteFstabAvbOwners(FSTAB, "test")
+      assert.isTrue(rewritten.includes("system /system ext4 ro avb=vbmeta_system,logical"))
+      assert.isTrue(rewritten.includes("avb=vbmeta_vendor"))
+      const commentOnly = FSTAB.replace(
+        "vendor /vendor ext4 ro,barrier=1,avb=vbmeta,logical,first_stage_mount",
+        "vendor /vendor ext4 ro,barrier=1,avb=vbmeta_system,logical,first_stage_mount # stock had ,avb=vbmeta",
+      )
+      const refused = try rewriteFstabAvbOwners(commentOnly, "test") catch () => "refused"
+      assert.strictEqual(refused, "refused")
+    },
+  )
+})
