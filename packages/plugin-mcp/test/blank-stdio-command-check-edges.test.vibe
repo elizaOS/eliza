@@ -34,6 +34,11 @@ it("let no blank-rendering stdio command evade argument validation", () => {
   assert.notStrictEqual(validateStdioArgs("no\u200bde", ["--eval", "process.exit()"]), undefined)
   assert.notStrictEqual(validateStdioArgs("\u200bdeno", ["eval", "Deno.exit()"]), undefined)
   assert.strictEqual(validateStdioArgs("node", ["server.js"]), undefined)
+  assert.notStrictEqual(validateStdioArgs("node", ["--ev\u200bal", "process.exit()"]), undefined)
+  assert.notStrictEqual(validateStdioArgs("node", ["\u200b--eval", "process.exit()"]), undefined)
+  assert.notStrictEqual(validateStdioArgs("deno", ["ev\u200bal", "Deno.exit()"]), undefined)
+  assert.notStrictEqual(validateStdioArgs("deno", ["\u200beval", "Deno.exit()"]), undefined)
+  assert.notStrictEqual(validateStdioArgs("deno", ["\u200b", "eval", "Deno.exit()"]), undefined)
 })
 
 it("dangling selectors strip and visible grapheme extenders survive", () => {

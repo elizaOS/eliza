@@ -269,9 +269,13 @@ export function isAllowedStdioCommand(command: string, allowedCommands: readonly
   return allowedCommands.some((allowed) => normalizeMcpCommand(allowed) === normalized)
 }
 
+function visibleStdioArg(arg: string): string {
+  return (mcpStdioCommandCheckText(arg) ?? "").replace(MCP_STDIO_COMMAND_CHECK_BLANK_RENDERING, "")
+}
+
 function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<string>): string | undefined {
   for (const arg of args) {
-    const trimmed = arg.trim()
+    const trimmed = visibleStdioArg(arg)
     for (const flag of blockedFlags) {
       if (trimmed === flag || trimmed.startsWith(`${flag}=`)) return flag
       if (/^-[A-Za-z]$/.test(flag) && trimmed.startsWith(flag) && trimmed.length > flag.length) return flag
@@ -282,7 +286,7 @@ function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<stri
 
 function firstPositionalArg(args: readonly string[]): string | undefined {
   for (const arg of args) {
-    const trimmed = arg.trim()
+    const trimmed = visibleStdioArg(arg)
     if (trimmed !== "" && !trimmed.startsWith("-")) return trimmed.toLowerCase()
   }
   return undefined
