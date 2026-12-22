@@ -5,4 +5,8 @@ it("NaN chat limit falls back to the default", () => {
   assert.strictEqual(boundedChatListLimit(Number.NaN), 25)
   assert.strictEqual(boundedChatListLimit(Number.POSITIVE_INFINITY), 25)
   assert.strictEqual(boundedChatListLimit(10), 10)
+  assert.strictEqual(boundedChatListLimit(0), 25)
+  assert.strictEqual(boundedChatListLimit(-1), 25)
+  assert.strictEqual(boundedChatListLimit(2.5), 25)
+  assert.strictEqual(boundedChatListLimit(1e9), 25)
 })
