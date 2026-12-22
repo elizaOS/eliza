@@ -115,6 +115,8 @@ export function parseBrowserActivity(raw: unknown): ParsedBrowserActivity {
 export function canonicalAddressWithoutFragment(address: string): string | undefined {
   const parsed = URL.parse(address.trim())
   if (parsed === null) return undefined
+  parsed.username = ""
+  parsed.password = ""
   parsed.hash = ""
   return parsed.href
 }
