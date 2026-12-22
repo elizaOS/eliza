@@ -178,11 +178,13 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
   }
 
   async function apply(sessionId: string, session: LiveSession, edges: readonly Edge[], pcm: readonly Uint8Array[], closing: boolean, soFar: boolean, signal: AbortSignal): Promise<Answer> {
-    if (edges.includes("speech-start") && session.segment === undefined) {
+    const hadSegment = session.segment !== undefined
+    const openSegment = () => {
       turns += 1
       session.segment = { turnId: `turn-${turns}-${now()}`, chunks: [], kept: 0, newest: [], newestSamples: 0, received: 0 }
       publish(sessionId, { phase: "speech-start", turnId: session.segment.turnId })
     }
+    if (edges.includes("speech-start") && session.segment === undefined) openSegment()
     for (const bytes of pcm) {
       session.framesReceived += 1
       const segment = session.segment
@@ -199,6 +201,9 @@ export function liveAsrRoutes(runtime: AgentRuntime, now: () => number = Date.no
     if (segment !== undefined && (ended || closing)) {
       session.segment = undefined
       publish(sessionId, { phase: "speech-end", turnId: segment.turnId })
+      const successor = !closing && ended && edges.lastIndexOf("speech-start") > edges.lastIndexOf("speech-end") &&
+        (hadSegment || edges.indexOf("speech-start") < edges.lastIndexOf("speech-end"))
+      if (successor) openSegment()
       try {
         final = await recognise(sessionId, segment, now(), signal)
       } catch (cause: unknown) {
