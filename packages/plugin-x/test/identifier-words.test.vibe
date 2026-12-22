@@ -1,0 +1,71 @@
+// spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"; spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state"
+import { assert, describe, it } from "@effect/vitest"
+import { isValidOAuthState, resolveRequestedXAccountId } from "../src/auth.vibe"
+import { readXConfigWord, readXHandleWord, readXIdentifierWord, readXProtectiveWord, xIdentifierWordsValid } from "../src/identifier-words.vibe"
+import { checkTwitterDmAccess, normalizeXReceiptId, resolveTwitterDmPolicy } from "../src/security.vibe"
+
+const equal = <A>(actual: A, expected: A) => Effect.try(() => assert.deepStrictEqual(actual, expected))
+const runtimeStub = { getSetting: () => undefined } as never
+
+describe(`X identifier words (spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates")`, () => {
+  it.effect(`reads shipped identifier spellings unchanged and refuses padded, blank or respelled words instead of cleaning them`, effect {
+    for (const word of ["default", "12345", "42", "acct-1", "state-1", "code-1"]) {
+      try equal(readXIdentifierWord(word, 128), word)
+    }
+    try equal(xIdentifierWordsValid([["12345", 128], [undefined, 128], ["42", 128]]), true)
+    try equal(xIdentifierWordsValid([[" 12345", 128]]), false)
+    for (const word of [" 12345", "12345 ", "\t12345", "", " ", "   ", "12\u200b345", "\u00a012345\u00a0", "12345\u202e", "\ufeff12345", "acct-1\n"]) {
+      try equal(readXIdentifierWord(word, 128), undefined)
+    }
+    try equal(readXIdentifierWord("x".repeat(129), 128), undefined)
+    try equal(readXIdentifierWord(42, 128), undefined)
+    try equal(readXHandleWord("@alice"), "alice")
+    try equal(readXHandleWord("alice"), "alice")
+    try equal(readXHandleWord("42"), "42")
+    for (const handle of [" @alice ", "@ alice", "@@alice", "@", "alice!", "aaaaaaaaaaaaaaaa", "\u200balice"]) {
+      try equal(readXHandleWord(handle), undefined)
+    }
+    // Protective fold: a respelled settled identifier still keys the
+    // settled entry; blank-ish folds to nothing for exact fallback.
+    try equal(readXProtectiveWord(" 777 "), "777")
+    try equal(readXProtectiveWord("\u200b777\u00a0"), "777")
+    try equal(readXProtectiveWord("   "), undefined)
+    try equal(readXProtectiveWord("\u200b"), undefined)
+  })
+
+  it.effect(`keeps the shipped config fold and refuses tab, newline or NBSP respelled granting words`, effect {
+    // Positive controls: shipped spellings, including ASCII-space
+    // padded uppercase config, read as before.
+    try equal(resolveTwitterDmPolicy(" DISABLED "), "disabled")
+    try equal(resolveTwitterDmPolicy("open"), "open")
+    try equal(readXConfigWord(" oauth ", ["env", "oauth", "broker"]), "oauth")
+    try equal(readXConfigWord("Post", ["post", "reply"]), "post")
+    for (const policy of ["\u00a0open", "\topen", "open\n", "\u200bopen", "o\u200bpen"]) {
+      try equal(resolveTwitterDmPolicy(policy), "pairing")
+    }
+    try equal(resolveTwitterDmPolicy("bogus"), "pairing")
+    try equal(resolveTwitterDmPolicy(""), "pairing")
+  })
+
+  it.effect(`refuses padded account, receipt, sender and OAuth words through the public operations`, effect {
+    try equal(resolveRequestedXAccountId(runtimeStub, undefined, "acct-1"), "acct-1")
+    try equal(resolveRequestedXAccountId(runtimeStub, undefined, " acct-1 "), "default")
+    try equal(normalizeXReceiptId("98765"), "98765")
+    try equal(normalizeXReceiptId(" 98765 "), undefined)
+    try equal(normalizeXReceiptId("\u200b98765"), undefined)
+    try equal(isValidOAuthState("state-1", "state-1", "code-1", "verifier-1"), true)
+    try equal(isValidOAuthState("state-1", " state-1 ", "code-1", "verifier-1"), false)
+    try equal(isValidOAuthState("state-1", "state-1", " code-1 ", "verifier-1"), false)
+    try equal(isValidOAuthState("state-1", "state-1", "code-1", " verifier-1 "), false)
+    const cleanOpen = try Effect.tryPromise(() => checkTwitterDmAccess(runtimeStub, { policy: "open", senderId: "42", username: "alice" }))
+    const respelledOpen = try Effect.tryPromise(() => checkTwitterDmAccess(runtimeStub, { policy: "open", senderId: " 42 ", username: "alice" }))
+    const allowlisted = try Effect.tryPromise(() => checkTwitterDmAccess(runtimeStub, { policy: "allowlist", senderId: "42", allowedSenders: new Set(["42"]) }))
+    const respelledAllowlisted = try Effect.tryPromise(() => checkTwitterDmAccess(runtimeStub, { policy: "allowlist", senderId: "\u00a042\u00a0", allowedSenders: new Set(["42"]) }))
+    try Effect.try(() => {
+      assert.strictEqual(cleanOpen.allowed, true)
+      assert.strictEqual(respelledOpen.allowed, false)
+      assert.strictEqual(allowlisted.allowed, true)
+      assert.strictEqual(respelledAllowlisted.allowed, false)
+    })
+  })
+})

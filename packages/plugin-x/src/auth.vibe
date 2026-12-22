@@ -30,6 +30,7 @@ import {
   type XAuthMode,
   type XAuthState,
 } from "../gen/x__auth.effect.vibe"
+import { readXConfigWord, readXIdentifierWord } from "./identifier-words.vibe"
 import {
   assertPublicXEndpoint,
   resolveCloudApiKeyForXEndpoint,
@@ -227,9 +228,7 @@ export function resolveDefaultXAccountId(
     state?.TWITTER_ACCOUNT_ID ??
     getXSetting(runtime, "TWITTER_DEFAULT_ACCOUNT_ID") ??
     getXSetting(runtime, "TWITTER_ACCOUNT_ID")
-  return typeof candidate === "string" && candidate.trim().length > 0
-    ? candidate.trim()
-    : X_DEFAULT_ACCOUNT_ID
+  return readXIdentifierWord(candidate, 128) ?? X_DEFAULT_ACCOUNT_ID
 }
 
 export function resolveRequestedXAccountId(
@@ -237,12 +236,10 @@ export function resolveRequestedXAccountId(
   state?: TwitterClientState,
   requestedAccountId?: unknown,
 ): string {
-  if (typeof requestedAccountId === "string" && requestedAccountId.trim().length > 0) {
-    return requestedAccountId.trim()
-  }
-  if (typeof state?.accountId === "string" && state.accountId.trim().length > 0) {
-    return state.accountId.trim()
-  }
+  const requested = readXIdentifierWord(requestedAccountId, 128)
+  if (requested !== undefined) return requested
+  const fromState = readXIdentifierWord(state?.accountId, 128)
+  if (fromState !== undefined) return fromState
   return resolveDefaultXAccountId(runtime, state)
 }
 
@@ -256,14 +253,15 @@ function parseAccountsJson(runtime: IAgentRuntime): Map<string, Record<string, u
       for (const item of parsed) {
         if (item && typeof item === "object" && !Array.isArray(item)) {
           const rec = item as Record<string, unknown>
-          const id = typeof rec.accountId === "string" ? rec.accountId.trim() : typeof rec.id === "string" ? rec.id.trim() : ""
+          const id = readXIdentifierWord(rec.accountId, 128) ?? readXIdentifierWord(rec.id, 128) ?? ""
           if (id) map.set(id, rec)
         }
       }
     } else if (parsed && typeof parsed === "object") {
       for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
         if (value && typeof value === "object" && !Array.isArray(value)) {
-          map.set(id.trim(), value as Record<string, unknown>)
+          const key = readXIdentifierWord(id, 128)
+          if (key !== undefined) map.set(key, value as Record<string, unknown>)
         }
       }
     }
@@ -282,8 +280,7 @@ function readRecordString(rec: Record<string, unknown>, keys: readonly string[])
 }
 
 function normalizeAuthMode(raw: unknown): TwitterAuthMode | undefined {
-  if (typeof raw !== "string") return undefined
-  const lower = raw.trim().toLowerCase()
+  const lower = readXConfigWord(raw, ["env", "oauth", "broker"])
   return lower === "env" || lower === "oauth" || lower === "broker" ? lower : undefined
 }
 
@@ -399,10 +396,10 @@ export function isValidOAuthState(
   codeVerifier: string | undefined,
 ): boolean {
   return xOAuthCallbackValid(
-    expectedState.trim(),
-    (receivedState ?? "").trim(),
-    typeof code === "string" && code.trim().length > 0,
-    typeof codeVerifier === "string" && codeVerifier.trim().length > 0,
+    readXIdentifierWord(expectedState, 512) ?? "",
+    readXIdentifierWord(receivedState, 512) ?? "",
+    readXIdentifierWord(code, 2048) !== undefined,
+    readXIdentifierWord(codeVerifier, 512) !== undefined,
   )
 }
 

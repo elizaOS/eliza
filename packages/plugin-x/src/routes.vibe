@@ -1,6 +1,7 @@
 // spec/x/auth.md, "Writes never retry and credentials stay confined to verified endpoints and matching OAuth state"; spec/x/index.md, "Direct requests, discovered items and autonomous actions use their own policy gates"; spec/x/index.md, "The X connector service is reached through its declared service key"
 import { getConnectorAccountManager, serviceOf, type IAgentRuntime } from "@elizaos/core"
 import { createOAuthState, createXConnectorAccountProvider } from "./auth.vibe"
+import { readXIdentifierWord } from "./identifier-words.vibe"
 import { xServiceKey } from "./service.vibe"
 import type { XRoute, XRouteRequest, XRouteResponse } from "./types.vibe"
 
@@ -34,6 +35,10 @@ function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined
 }
 
+function asIdentifierString(value: unknown, limit: number): string | undefined {
+  return readXIdentifierWord(value, limit)
+}
+
 export async function handleXRoute(
   runtime: IAgentRuntime,
   req: XRouteRequest,
@@ -53,7 +58,7 @@ export async function handleXRoute(
 
   try {
     if (method === "GET" && pathname === "/api/x/status") {
-      const accountId = asString(req.query?.accountId)
+      const accountId = asIdentifierString(req.query?.accountId, 128)
       const status = await service.getAccountStatus(accountId)
       return { status: 200, body: { ok: true, status } }
     }
@@ -71,11 +76,11 @@ export async function handleXRoute(
       const now = Date.now()
       const state = createOAuthState()
       const flow = {
-        id: asString(body.flowId) ?? `flow-${now}`,
+        id: asIdentifierString(body.flowId, 128) ?? `flow-${now}`,
         provider: "x",
         state,
         redirectUri: asString(body.redirectUri),
-        accountId: asString(body.accountId),
+        accountId: asIdentifierString(body.accountId, 128),
         status: "pending" as const,
         createdAt: now,
         updatedAt: now,
@@ -112,8 +117,8 @@ export async function handleXRoute(
         return { status: 501, body: { ok: false, error: "OAuth callback unsupported." } }
       }
       const manager = getConnectorAccountManager(runtime)
-      const code = asString(body.code)
-      const receivedState = asString(body.state)
+      const code = asIdentifierString(body.code, 2048)
+      const receivedState = asIdentifierString(body.state, 512)
       if (!receivedState) {
         return { status: 400, body: { ok: false, code: "X_OAUTH_FLOW_INVALID", error: "Missing OAuth state." } }
       }
@@ -154,25 +159,25 @@ export async function handleXRoute(
     if (method === "POST" && pathname === "/api/x/posts") {
       const text = asString(body.text)
       if (!text) return { status: 400, body: { ok: false, error: "text is required." } }
-      const post = await service.createPostForAccount(asString(body.accountId), {
+      const post = await service.createPostForAccount(asIdentifierString(body.accountId, 128), {
         text,
-        inReplyTo: asString(body.inReplyTo),
-        quotedPostId: asString(body.quotedPostId),
+        inReplyTo: asIdentifierString(body.inReplyTo, 128),
+        quotedPostId: asIdentifierString(body.quotedPostId, 128),
         checkDuplicate: body.checkDuplicate === true,
       })
       return { status: 200, body: { ok: true, post } }
     }
     if (method === "POST" && pathname === "/api/x/dms") {
       const text = asString(body.text)
-      const participantId = asString(body.participantId)
-      const conversationId = asString(body.conversationId)
+      const participantId = asIdentifierString(body.participantId, 128)
+      const conversationId = asIdentifierString(body.conversationId, 128)
       if (!text || (!participantId && !conversationId)) {
         return {
           status: 400,
           body: { ok: false, error: "text and participantId or conversationId are required." },
         }
       }
-      const result = await service.sendDirectMessageForAccount(asString(body.accountId), {
+      const result = await service.sendDirectMessageForAccount(asIdentifierString(body.accountId, 128), {
         participantId,
         conversationId,
         text,
