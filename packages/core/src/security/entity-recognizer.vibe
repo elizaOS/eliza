@@ -44,21 +44,6 @@ export function entitySource(value: string): string {
   return value.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufffb\u{e0001}\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]/gu, "")
 }
 
-export function entityValue(value: unknown): unknown {
-  if (typeof value === "string") return entityText(value)
-  if (Array.isArray(value)) return value.map((item) => entityValue(item))
-  if (typeof value === "object" && value !== null) {
-    const plain: Record<string, unknown> = {}
-    for (const [key, item] of Object.entries(value as Record<string, unknown>)) plain[entityText(key)] = entityValue(item)
-    return plain
-  }
-  return value
-}
-
-export function entityName(value: unknown): string {
-  return typeof value === "string" ? entityText(value) : ""
-}
-
 export const SECRET_PII_ENTITY_KINDS: ReadonlySet<string> = new Set([
   "api_key",
   "password",
