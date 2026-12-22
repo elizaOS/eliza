@@ -31,7 +31,7 @@ module node {
     return {
       sizeHelper: source.includes("private func isValidCanvasSize(width: Int, height: Int) -> Bool"),
       createAndResizeGuarded: source.split("guard isValidCanvasSize(width: width, height: height) else").length === 3,
-      areaBounded: source.includes("width <= (Int.max / 4) / height"),
+      areaBounded: source.includes("width <= (2_147_483_647 / 4) / height"),
     }
   }
 }

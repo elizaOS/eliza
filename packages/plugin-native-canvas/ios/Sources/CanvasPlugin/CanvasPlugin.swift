@@ -69,7 +69,7 @@ public class ElizaCanvasPlugin: CAPPlugin, CAPBridgedPlugin {
     // byte count fits the bitmap limit. Zero/negative/huge sizes reached
     // UIGraphics and the image renderer unchecked on iOS.
     private func isValidCanvasSize(width: Int, height: Int) -> Bool {
-        width > 0 && height > 0 && width <= (Int.max / 4) / height
+        width > 0 && height > 0 && width <= (2_147_483_647 / 4) / height
     }
 
     @objc func create(_ call: CAPPluginCall) {
