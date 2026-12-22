@@ -1696,6 +1696,27 @@ it.effect('End a run whose worker stops answering (spec/workflow/execution.md, "
   ]))
 })
 
+const recoveringSource = `import type { WorkflowContext } from "eliza-workflow"
+export default async function (ctx: WorkflowContext) {
+  try {
+    return await ctx.step("boom", () => { throw new Error("step exploded") })
+  } catch {
+    return "recovered"
+  }
+}
+`
+
+it.live('Let generated code catch a step failure and recover (spec/workflow/generated.md, "Each call is journaled once, replays its recorded result, and diverges when its arguments change")', effect () => {
+  const rig = try harness()
+  const created = try rig.request("/api/workflow/workflows", { name: "Recovering", description: "Recovers", source: recoveringSource, mutationId: "55555555-5555-4555-8555-555555555555" })
+  const receipt = (created as { readonly receipt: { readonly workflowId: string; readonly versionId: string; readonly sourceDigest: string } }).receipt
+  try rig.request(`/api/workflow/workflows/${receipt.workflowId}/review`, { expectedVersionId: receipt.versionId, sourceDigest: receipt.sourceDigest })
+  const on = try rig.client.activate(receipt.workflowId, receipt.versionId)
+  const run = try rig.client.run(receipt.workflowId, on.versionId, () => succeed(undefined))
+  const done = try settled(rig.client, run)
+  try check(() => assert.deepStrictEqual([done.status, done.output], ["finished", "recovered"], done.error))
+})
+
 const countingSource = `import type { WorkflowContext } from "eliza-workflow"
 export default async function (ctx: WorkflowContext) {
   await ctx.sleep("pause", 1)
