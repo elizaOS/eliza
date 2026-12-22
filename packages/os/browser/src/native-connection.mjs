@@ -33,12 +33,14 @@ export function nativeNumber(value) {
 export function plainFrame(frame) {
   if (!frame || typeof frame !== "object" || Array.isArray(frame)) return frame;
   const plain = Object.create(null);
+  const typeEntry = Object.entries(frame).find(([key]) => nativeText(key) === "type");
+  const receipt = typeof typeEntry?.[1] === "string" && ["chunk", "chunk-ack"].includes(nativeType(typeEntry[1]));
   for (const [key, value] of Object.entries(frame)) {
     const name = nativeText(key);
     const entry = name === "type" && typeof value === "string" ? nativeType(value)
       : (name === "nonce" || name === "profileId") && typeof value === "string" ? nativeId(value)
-      : (name === "index" || name === "count") ? nativeNumber(value) : value;
-    if ((name === "index" || name === "count") && !Number.isSafeInteger(entry))
+      : receipt && (name === "index" || name === "count") ? nativeNumber(value) : value;
+    if (receipt && (name === "index" || name === "count") && !Number.isSafeInteger(entry))
       throw new BridgeError("INVALID_REQUEST", `Native frame field ${name} is not a whole number.`);
     if (Object.hasOwn(plain, name) && plain[name] !== entry) throw new BridgeError("INVALID_REQUEST", `Duplicate native frame field ${name}.`);
     plain[name] = entry;

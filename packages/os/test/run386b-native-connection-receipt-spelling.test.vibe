@@ -16,6 +16,10 @@ it("A native connection reads past its spelling", async () => {
   assert.throws(() => plainFrame({ type: "chunk", index: "1.5" }))
   assert.throws(() => plainFrame({ type: "chunk", count: 2.5 }))
   assert.strictEqual(plainFrame({ type: "chunk", index: "1_0" }).index, 10)
+  assert.strictEqual(plainFrame({ type: "chunk-ack", index: "1_0" }).index, 10)
+  assert.throws(() => plainFrame({ type: "chunk-ack", index: "1.5" }))
+  assert.deepStrictEqual(plainFrame({ type: "command", index: "1.5", count: "two" }), { type: "command", index: "1.5", count: "two" })
+  assert.deepStrictEqual(plainFrame({ index: "1.5" }), { index: "1.5" })
   let created = 0
   const browser = { alarms: { get: async () => ({ periodInMinutes: "0.5\ufe0f" }), create: async () => { created += 1 }, onAlarm: { addListener: () => {} } } }
   const connection = new NativeConnection({ browser, nativeHost: "host", hello: async () => ({ profileId: "profile-1" }), onCommand: async () => {}, report: () => {} } as never)
