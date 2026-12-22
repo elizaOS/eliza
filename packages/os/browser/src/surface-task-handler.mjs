@@ -47,7 +47,6 @@ export function plainMessage(raw) {
   const message = plainKeys(raw);
   if (!message || typeof message !== "object") return message;
   if (typeof message.type === "string") message.type = surfaceType(message.type);
-  if (typeof message.id === "string") message.id = surfaceId(message.id);
   if (message.guidance && typeof message.guidance === "object") {
     message.guidance = plainKeys(message.guidance);
     if (typeof message.guidance.kind === "string") message.guidance.kind = surfaceType(message.guidance.kind);
@@ -56,10 +55,7 @@ export function plainMessage(raw) {
   if (message.command && typeof message.command === "object") {
     message.command = plainKeys(message.command);
     if (typeof message.command.subaction === "string") message.command.subaction = surfaceType(message.command.subaction);
-    if (typeof message.command.id === "string") message.command.id = surfaceId(message.command.id);
     if (typeof message.command.direction === "string") message.command.direction = surfaceType(message.command.direction);
-    if (typeof message.command.selector === "string") message.command.selector = surfaceText(message.command.selector);
-    if (typeof message.command.expectedSelector === "string") message.command.expectedSelector = surfaceText(message.command.expectedSelector);
   }
   return message;
 }
@@ -340,7 +336,7 @@ export function createSurfaceTaskHandler({
       };
     }
     const observation = observations.get(surfaceId(page.id));
-    const match = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):0:(\d+)$/.exec(surfaceText(command.selector ?? ""));
+    const match = /^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}):0:(\d+)$/.exec(command.selector ?? "");
     if (
       !observation?.page.isCurrent() ||
       !match ||
