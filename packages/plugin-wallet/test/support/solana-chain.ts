@@ -18,7 +18,7 @@ export interface SolanaChain {
   /** @throws {never} */
   wallet(lamports: bigint): SolanaWallet
   /** @throws {never} */
-  mint(program: TokenProgram, decimals: number): string
+  mint(program: TokenProgram, decimals: number, initialized?: boolean): string
   /** @throws {never} */
   tokenAccount(owner: string, mint: string, amount: bigint, associated?: boolean): string
   /** @throws {never} */
@@ -34,7 +34,7 @@ export interface SolanaChain {
 
 interface Call { readonly id: unknown; readonly method: string; readonly params: readonly unknown[] }
 interface Answer { readonly result?: unknown; readonly error?: { readonly code: number; readonly message: string } }
-interface Mint { readonly program: PublicKey; readonly decimals: number }
+interface Mint { readonly program: PublicKey; readonly decimals: number; readonly initialized: boolean }
 interface TokenAccount { readonly program: PublicKey; readonly mint: string; readonly owner: string; amount: bigint }
 type Transfer =
   | { readonly kind: "native"; readonly from: string; readonly to: string; readonly lamports: bigint }
@@ -147,7 +147,7 @@ export async function startSolanaChain(): Promise<SolanaChain> {
     const tokenAccount = tokenAccounts.get(address)
     if (mint !== undefined) {
       return {
-        data: { program: mint.program.equals(programs.token) ? "spl-token" : "spl-token-2022", space: 82, parsed: { type: "mint", info: { decimals: mint.decimals, isInitialized: true, mintAuthority: null, freezeAuthority: null } } },
+        data: { program: mint.program.equals(programs.token) ? "spl-token" : "spl-token-2022", space: 82, parsed: { type: "mint", info: { decimals: mint.decimals, isInitialized: mint.initialized, mintAuthority: null, freezeAuthority: null } } },
         executable: false, lamports: 1461600, owner: mint.program.toBase58(), space: 82,
       }
     }
@@ -216,9 +216,9 @@ export async function startSolanaChain(): Promise<SolanaChain> {
       balances.set(keys.publicKey.toBase58(), lamports)
       return { seed: keys.secretKey.slice(0, 32), address: keys.publicKey.toBase58() }
     },
-    mint: (program, decimals) => {
+    mint: (program, decimals, initialized = true) => {
       const address = fresh()
-      mints.set(address, { program: programs[program], decimals })
+      mints.set(address, { program: programs[program], decimals, initialized })
       return address
     },
     tokenAccount: (owner, mint, amount, associated = true) => {
