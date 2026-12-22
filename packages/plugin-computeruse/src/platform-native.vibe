@@ -24,7 +24,7 @@ module node {
   const commandExistsCache = new Map<string, boolean>()
 
   export function boundedNativeTimeoutMs(timeoutMs: number | undefined): number {
-    return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : 10_000
+    return timeoutMs === undefined || !Number.isFinite(timeoutMs) || timeoutMs < 0 ? 10_000 : timeoutMs
   }
 
   /** @throws {never} */
