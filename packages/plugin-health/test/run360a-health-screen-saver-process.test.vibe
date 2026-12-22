@@ -6,6 +6,9 @@ describe("classifyScreenSignal screen_saver process", () => {
     try Effect.try(() => {
       assert.strictEqual(classifyScreenSignal({ processName: "screen_saver" }), "ScreenBlank")
       assert.strictEqual(classifyScreenSignal({ processName: "notes" }), "UnconfirmedUse")
+      assert.strictEqual(classifyScreenSignal({ processName: "screen_saver.exe" }), "ScreenBlank")
+      assert.strictEqual(classifyScreenSignal({ processName: "C:\\Windows\\screen-saver" }), "ScreenBlank")
+      assert.strictEqual(classifyScreenSignal({ processName: "screen saver" }), "ScreenBlank")
     })
   })
 })
