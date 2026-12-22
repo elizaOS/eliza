@@ -22,6 +22,13 @@ module node {
     return readdirSync(dir)
   }
 
+  export function replaceArtifactBaseWithLink(directory: string, target: string): string {
+    const base = path.dirname(directory)
+    rmSync(base, { recursive: true, force: true })
+    symlinkSync(target, base, "junction")
+    return base
+  }
+
   export function restoreTmpEnvAndRemove(tmpRoot: string): void {
     for (const key of ["TMPDIR", "TEMP", "TMP"]) {
       if (savedTmpEnv[key] === undefined) delete process.env[key]
@@ -30,7 +37,7 @@ module node {
     rmSync(tmpRoot, { recursive: true, force: true })
   }
 }
-import { listNames, plantPredictableArtifactLink, restoreTmpEnvAndRemove } from node
+import { listNames, plantPredictableArtifactLink, replaceArtifactBaseWithLink, restoreTmpEnvAndRemove } from node
 import { assert, describe, it } from "@effect/vitest"
 import { deleteShellOutputArtifact, persistShellOutputArtifact } from "../src/lib/artifacts.vibe"
 
@@ -49,7 +56,18 @@ describe("shell output artifacts (spec/codingTools/shellSession.md, \"Leased out
       assert.notInclude(artifact.directory, `eliza-coding-tools-artifacts/${artifact.handle}`)
       assert.deepStrictEqual(listNames(planted.target), [])
     })
-    try promise(() => deleteShellOutputArtifact({ runtime, conversationId: "conv-1", handle: artifact.handle }))
+    const staleBase = replaceArtifactBaseWithLink(artifact.directory, planted.target)
+    const second = try promise(() => persistShellOutputArtifact({
+      runtime,
+      conversationId: "conv-1",
+      stdout: "again\n",
+      stderr: "",
+    }))
+    try Effect.try(() => {
+      assert.notInclude(second.directory, `${staleBase}/`)
+      assert.deepStrictEqual(listNames(planted.target), [])
+    })
+    try promise(() => deleteShellOutputArtifact({ runtime, conversationId: "conv-1", handle: second.handle }))
     restoreTmpEnvAndRemove(planted.tmpRoot)
   })
 })

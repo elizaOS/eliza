@@ -13,17 +13,27 @@ module node {
 
   export async function ensureArtifactBaseDir(): Promise<string> {
     const tmp = tmpdir()
-    if (!artifactBase || artifactBase.tmp !== tmp) {
-      const dir = fs.mkdtemp(path.join(tmp, "eliza-coding-tools-artifacts-")).then(async (created) => {
-        await fs.chmod(created, 0o700).catch(() => undefined)
-        return created
-      })
-      artifactBase = { tmp, dir }
-      dir.catch(() => {
-        if (artifactBase?.dir === dir) artifactBase = undefined
-      })
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (!artifactBase || artifactBase.tmp !== tmp) {
+        const dir = fs.mkdtemp(path.join(tmp, "eliza-coding-tools-artifacts-")).then(async (created) => {
+          await fs.chmod(created, 0o700).catch(() => undefined)
+          return created
+        })
+        artifactBase = { tmp, dir }
+        dir.catch(() => {
+          if (artifactBase?.dir === dir) artifactBase = undefined
+        })
+      }
+      const cached = artifactBase
+      const dir = await cached.dir
+      const stat = await fs.lstat(dir).catch(() => undefined)
+      if (stat?.isDirectory() && !stat.isSymbolicLink()) return dir
+      // The cached base was deleted or replaced (for example a link
+      // planted at its now-known path): never resurrect or follow it,
+      // mint a fresh randomized base instead.
+      if (artifactBase === cached) artifactBase = undefined
     }
-    return artifactBase.dir
+    throw new Error("artifact base unavailable")
   }
 
   export async function writeArtifactFile(dir: string, fileName: string, content: string): Promise<string> {
