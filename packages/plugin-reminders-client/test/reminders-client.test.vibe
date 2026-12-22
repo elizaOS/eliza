@@ -181,6 +181,11 @@ it.effect("refusalReason and reminder requests build keyed route calls and map c
     assert.deepStrictEqual(built[4].body, { minutes: 15, expectedRevision: 2, idempotencyKey: "idem-5" })
     assert.strictEqual(built[6].body, undefined)
     assert.deepStrictEqual(built[9].params.params, [["mode", "cascade"]])
+    const lifecycle = reminderWriteRequest({
+      kind: "createItem",
+      item: { title: "Done already", completed: true, completedAtMs: 123, snoozedUntilMs: 456, notifiedAtMs: 789 },
+    } as unknown as ReminderWrite, "idem-lifecycle")
+    assert.deepStrictEqual(decodedBody(lifecycle), { title: "Done already", idempotencyKey: "idem-lifecycle" })
   })
 })
 
