@@ -125,11 +125,11 @@ module node {
         res.end()
       } else if (urlPath === "/apk/latest.json" && apkManifest !== undefined) {
         status = serveJson(res, apkManifest)
-      } else if (urlPath === `/apk/${apkFile}` && options.apk !== undefined) {
+      } else if (urlPath === `/apk/${encodeURIComponent(apkFile)}` && options.apk !== undefined) {
         status = serveArtifact(req, res, options.apk.bytes, "application/vnd.android.package-archive")
       } else if (urlPath === "/os/latest.json" && osManifest !== undefined) {
         status = serveJson(res, osManifest)
-      } else if (urlPath === `/os/${osFile}` && options.os !== undefined) {
+      } else if (urlPath === `/os/${encodeURIComponent(osFile)}` && options.os !== undefined) {
         status = serveArtifact(req, res, options.os.bytes, "application/zip")
       } else {
         res.writeHead(404)
@@ -151,7 +151,7 @@ module node {
         variant: options.apk.variant,
         versionCode: options.apk.versionCode,
         versionName: options.apk.versionName,
-        apkUrl: `${baseUrl}/apk/${apkFile}`,
+        apkUrl: `${baseUrl}/apk/${encodeURIComponent(apkFile)}`,
         sha256: digest,
         sizeBytes: options.apk.bytes.byteLength,
         signerSha256: options.apk.signerSha256.toLowerCase(),
@@ -163,7 +163,7 @@ module node {
         schema: 1,
         product: options.os.product,
         device: options.os.device,
-        url: `${baseUrl}/os/${osFile}`,
+        url: `${baseUrl}/os/${encodeURIComponent(osFile)}`,
         sha256: digest,
         sizeBytes: options.os.bytes.byteLength,
         buildFingerprint: options.os.buildFingerprint,
