@@ -67,6 +67,7 @@ import {
   resolveDefaultDiscordAccountId,
   resolveDiscordAccount,
   type DiscordAccountClientState,
+  type DiscordLiveSettings,
 } from "./accounts.vibe"
 import {
   AttachmentManager,
@@ -124,6 +125,7 @@ export interface DiscordConnection {
   readonly dmMode: DiscordPolicy["dmMode"]
   readonly groupMode: DiscordPolicy["groupMode"]
   readonly requireMention: boolean
+  readonly liveSettings?: DiscordLiveSettings
   readonly replyMode: "DiscordTagStale" | "DiscordSkipStale" | "DiscordIgnoreStale"
   readonly replyThreshold: number
   readonly allowAutoThreads: boolean
@@ -352,7 +354,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
   effect function inbound(message: Message) {
     const bot = client.user
     const messageService = runtime.messageService
-    if (bot === null || message.author.bot || !messageService || message.system) return
+    if (bot === null || message.author.id === bot.id || (message.author.bot && config.liveSettings?.shouldIgnoreBotMessages !== false) || !messageService || message.system) return
     const prior = (sequence.get(message.channelId) ?? 0) + 1
     sequence.set(message.channelId, prior)
     const thread = try Effect.orDie(Effect.try({
@@ -389,7 +391,7 @@ export effect function connectDiscordAccount(runtime: IAgentRuntime, config: Dis
       actorAllowed: config.directSenderIds.has(message.author.id) || inCoreAllowlist,
       admin: isAdmin,
       paired: dmAccess?.allowed === true,
-      channelAddressing: config.requireMention ? "DiscordRequireMention" : "DiscordDoNotRequireMention",
+      channelAddressing: (config.liveSettings?.shouldRespondOnlyToMentions ?? config.requireMention) ? "DiscordRequireMention" : "DiscordDoNotRequireMention",
       guildAddressing: "DiscordDefaultMention",
       botAutoThread: config.allowAutoThreads && thread?.ownerId === bot.id,
     }
@@ -722,6 +724,10 @@ export class DiscordService extends Service {
         account,
         client: null,
         settings,
+        liveSettings: {
+          shouldRespondOnlyToMentions: settings.shouldRespondOnlyToMentions,
+          shouldIgnoreBotMessages: settings.shouldIgnoreBotMessages,
+        },
         ...(settings.allowedChannelIds ? { allowedChannelIds: [...settings.allowedChannelIds] } : {}),
         ...(settings.listenChannelIds ? { listenChannelIds: [...settings.listenChannelIds] } : {}),
         dynamicChannelIds: new Set(),
@@ -743,6 +749,7 @@ export class DiscordService extends Service {
           dmMode: settings.dmPolicy === "open" ? "DiscordDmOpen" : settings.dmPolicy === "disabled" ? "DiscordDmDisabled" : settings.dmPolicy === "allowlist" ? "DiscordDmAllowlist" : "DiscordDmPairing",
           groupMode: settings.groupPolicy === "open" ? "DiscordGroupOpen" : settings.groupPolicy === "disabled" ? "DiscordGroupDisabled" : "DiscordGroupAllowlist",
           requireMention: settings.shouldRespondOnlyToMentions,
+          liveSettings: state.liveSettings,
           replyMode: settings.stalenessBehavior === "skip" ? "DiscordSkipStale" : settings.stalenessBehavior === "ignore" ? "DiscordIgnoreStale" : "DiscordTagStale",
           replyThreshold: settings.stalenessThreshold,
           allowAutoThreads: settings.allowAutoThreads,
@@ -788,6 +795,14 @@ export class DiscordService extends Service {
     const state = this.pool.get(accountId)
     if (!state) return null
     state.settings = { ...state.settings, [key]: value }
+    if (state.liveSettings) {
+      state.liveSettings[key] = value
+    } else {
+      state.liveSettings = {
+        shouldRespondOnlyToMentions: state.settings.shouldRespondOnlyToMentions,
+        shouldIgnoreBotMessages: state.settings.shouldIgnoreBotMessages,
+      }
+    }
     return state.settings
   }
 
@@ -814,15 +829,31 @@ export class DiscordService extends Service {
       existing.client = client
       existing.connected = true
       existing.epoch += 1
-      if (settings) existing.settings = settings
+      if (settings) {
+        existing.settings = settings
+        if (existing.liveSettings) {
+          existing.liveSettings.shouldRespondOnlyToMentions = settings.shouldRespondOnlyToMentions
+          existing.liveSettings.shouldIgnoreBotMessages = settings.shouldIgnoreBotMessages
+        } else {
+          existing.liveSettings = {
+            shouldRespondOnlyToMentions: settings.shouldRespondOnlyToMentions,
+            shouldIgnoreBotMessages: settings.shouldIgnoreBotMessages,
+          }
+        }
+      }
       return
     }
     const resolved = resolveDiscordAccount(this.runtime as IAgentRuntime, id)
+    const attachedSettings = settings ?? getDiscordSettings(this.runtime as IAgentRuntime, resolved.config)
     this.pool.set(id, {
       accountId: id,
       account: resolved,
       client,
-      settings: settings ?? getDiscordSettings(this.runtime as IAgentRuntime, resolved.config),
+      settings: attachedSettings,
+      liveSettings: {
+        shouldRespondOnlyToMentions: attachedSettings.shouldRespondOnlyToMentions,
+        shouldIgnoreBotMessages: attachedSettings.shouldIgnoreBotMessages,
+      },
       dynamicChannelIds: new Set(),
       clientReadyPromise: null,
       loginFailed: false,

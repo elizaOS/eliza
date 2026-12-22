@@ -37,11 +37,17 @@ export interface DiscordDisabledAccountPolicy {
 
 export type DiscordAccountPolicy = Record<string, DiscordDisabledAccountPolicy>
 
+export interface DiscordLiveSettings {
+  shouldRespondOnlyToMentions: boolean
+  shouldIgnoreBotMessages: boolean
+}
+
 export interface DiscordAccountClientState {
   readonly accountId: string
   readonly account: ResolvedDiscordAccount
   client: DiscordJsClient | null
   settings: DiscordSettings
+  liveSettings?: DiscordLiveSettings
   allowedChannelIds?: string[]
   listenChannelIds?: string[]
   readonly dynamicChannelIds: Set<string>

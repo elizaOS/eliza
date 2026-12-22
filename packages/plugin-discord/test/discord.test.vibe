@@ -306,6 +306,23 @@ describe("Keep Discord replies useful as the conversation moves on (spec/discord
     })
   })
 
+  it.effect("Applies mention and ignore-bots toggles to the live connection settings object (spec/discord/index.md, \"Account DM and guild rules decide admission before an agent turn\")", () => effect {
+    const runtime = try makeRuntime({})
+    const service = new DiscordService(runtime)
+    service.attachClientForAccount("default", {} as never)
+    const live = service.pool.get("default")?.liveSettings
+    const mentionBefore = live?.shouldRespondOnlyToMentions
+    const ignoreBotsBefore = live?.shouldIgnoreBotMessages
+    service.updateAccountSetting("default", "shouldRespondOnlyToMentions", !(mentionBefore ?? true))
+    service.updateAccountSetting("default", "shouldIgnoreBotMessages", !(ignoreBotsBefore ?? true))
+    try Effect.try(() => {
+      assert.isDefined(live)
+      assert.strictEqual(live?.shouldRespondOnlyToMentions, !(mentionBefore ?? true))
+      assert.strictEqual(live?.shouldIgnoreBotMessages, !(ignoreBotsBefore ?? true))
+      assert.strictEqual(service.pool.get("default")?.liveSettings, live)
+    })
+  })
+
   it.effect("Clips read-history and search message content at 240 chars without splitting an astral character (spec/discord/index.md, \"Outbound payload limits enforce message length and attachment bounds\")", () => effect {
     const astralContent = "x".repeat(239) + "\u{1F600}"
     const asciiContent = "y".repeat(300)
