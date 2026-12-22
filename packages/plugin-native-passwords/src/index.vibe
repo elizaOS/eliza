@@ -6,10 +6,13 @@ export type { VaultAction, VaultAuthority, VaultPayload } from "../gen/nativePas
 import { createPasswordsClient, passwordsPlugin, secretFieldIn } from "@elizaos/os-bridges"
 import type { PasswordEditorInput, PasswordEditorResult, PasswordEntrySummary, PasswordsClient, PasswordsStatus } from "@elizaos/os-bridges"
 import { mayReturnVaultPayload, mayUseVault, type VaultAction, type VaultAuthority, type VaultPayload } from "../gen/nativePasswords.effect.vibe"
+import { readVaultEntryIdentifierWord } from "./identifier-words.vibe"
+
+export { readVaultEntryIdentifierWord, vaultEntryIdentifierWordsValid } from "./identifier-words.vibe"
 
 export const ElizaPasswords = passwordsPlugin()
 
-export error VaultOperationRefused { operation: VaultAction; reason: "authority" | "plaintext-payload" }
+export error VaultOperationRefused { operation: VaultAction; reason: "authority" | "plaintext-payload" | "entry-identity" }
 
 export function vaultAuthorityFromStatus(
   status: PasswordsStatus,
@@ -42,6 +45,12 @@ effect function requireVaultAuthority(authority: VaultAuthority, operation: Vaul
   }
 }
 
+effect function requireVaultEntryIdentifier(operation: VaultAction, id: string): void!VaultOperationRefused {
+  if (readVaultEntryIdentifierWord(id) === undefined) {
+    throw new VaultOperationRefused({ operation, reason: "entry-identity" })
+  }
+}
+
 export effect function readVaultStatus(
   options: { readonly appOwner: boolean },
   device: PasswordsClient = createPasswordsClient(),
@@ -58,6 +67,9 @@ export effect function listVaultMetadata(
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "ListVaultMetadata")
   const entries = try tryPromise(() => device.list())
+  for (const entry of entries) {
+    try requireVaultEntryIdentifier("ListVaultMetadata", entry.id)
+  }
   return try guardPublicVaultPayload("ListVaultMetadata", "PublicVaultMetadata", entries)
 }
 
@@ -67,7 +79,16 @@ export effect function openVaultEditor(
 ): PasswordEditorResult!(VaultOperationRefused | Cause.UnknownError) {
   const status = try tryPromise(() => device.status())
   try requireVaultAuthority(vaultAuthorityFromStatus(status, options), "OpenVaultEditor")
+  if (options.input !== undefined) {
+    try requireVaultEntryIdentifier("OpenVaultEditor", options.input.entryId)
+  }
   const result = try tryPromise(() => device.openEditor(options.input))
+  if (result.status === "saved") {
+    try requireVaultEntryIdentifier("OpenVaultEditor", result.id)
+    if (options.input !== undefined && result.id !== options.input.entryId) {
+      throw new VaultOperationRefused({ operation: "OpenVaultEditor", reason: "entry-identity" })
+    }
+  }
   return try guardPublicVaultPayload("OpenVaultEditor", "VaultReceipt", result)
 }
 
@@ -81,6 +102,7 @@ export effect function removeVaultEntry(
     expectedRevisionMatches: options.expectedRevision === options.currentRevision,
   })
   try requireVaultAuthority(authority, "RemoveVaultEntry")
+  try requireVaultEntryIdentifier("RemoveVaultEntry", options.id)
   try tryPromise(() => device.remove(options.id, options.expectedRevision))
   return { removed: true as const, id: options.id, revision: options.expectedRevision }
 }
@@ -111,6 +133,7 @@ effect function runNativeAffordance<R>(
   const status = try tryPromise(() => device.status())
   const authority = vaultAuthorityFromStatus(status, { appOwner: options.appOwner, nativeAffordance: options.nativeAffordance })
   try requireVaultAuthority(authority, operation)
+  try requireVaultEntryIdentifier(operation, options.id)
   const receipt = try tryPromise(invoke)
   return try guardPublicVaultPayload(operation, "VaultReceipt", receipt)
 }

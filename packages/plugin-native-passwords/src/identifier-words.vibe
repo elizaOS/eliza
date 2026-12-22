@@ -1,0 +1,32 @@
+// spec/nativePasswords/index.md, "Story: Manage saved passwords without revealing them to the application renderer"
+//
+// One shared reader for the vault entry identifier word every
+// native-passwords site binds: a listed entry's id, the editor's
+// entryId and saved receipt id, and the id remove, reveal and copy
+// act on. The word is matched exactly by the device side and issued
+// clean by its producer (shipped spelling: "entry-1"), and the bridge
+// only length-checks it, so a padded, blank or respelled word
+// (zero-width, NBSP, bidi or control characters) listed, edited,
+// removed, revealed or copied an entry that does not exist, or one
+// another layer might strip into a different one. Case and interior
+// spelling are preserved and nothing folds or trims an identifier
+// word: naming the entry a reveal, copy or removal will act on is
+// granting, so its word reads exact-literal only, and a refused word
+// is refused rather than cleaned into the clean word. Labels,
+// usernames and bindings keep their own handling and stay exact.
+// eslint-disable-next-line no-control-regex -- Vault entry identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean word.
+const refusedIdentifierCharacter = /[\u0000-\u0020\u007f-\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readVaultEntryIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  if (value === "" || refusedIdentifierCharacter.test(value)) return undefined
+  return value
+}
+
+export function vaultEntryIdentifierWordsValid(
+  identifiers: readonly (string | undefined)[],
+): boolean {
+  return identifiers.every(
+    (value) => value === undefined || readVaultEntryIdentifierWord(value) === value,
+  )
+}
