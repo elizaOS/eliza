@@ -1405,8 +1405,12 @@ function safeBinArgs(executable: string, args: readonly string[]): boolean {
     case "rg":
       return !hasFlag("--hostname-bin", "--pre", "--pre-glob", "--search-zip", "-z") && !hasShortFlag("z")
     case "jq":
-      return !hasFlag("--null-input", "--rawfile", "--slurpfile", "-n") && !hasShortFlag("n")
-        && !args.some((arg) => /(^|[^A-Za-z0-9_])(env|inputs?|__loc__)([^A-Za-z0-9_]|$)/.test(arg))
+      // `$ENV`/`env` dump the process environment, `input(s)` and the
+      // file-loading flags read files the caller never named as operands,
+      // and `include`/`import` load modules from the library path.
+      return !hasFlag("--argfile", "--from-file", "--library-path", "--null-input", "--rawfile", "--slurpfile", "-f", "-L", "-n")
+        && !hasShortFlag("f") && !hasShortFlag("L") && !hasShortFlag("n")
+        && !args.some((arg) => /(^|[^A-Za-z0-9_])(ENV|env|import|include|inputs?|modulemeta|__loc__|__progname)([^A-Za-z0-9_]|$)/.test(arg))
     case "sort":
       return !hasFlag("--compress-program", "--output", "-o")
         && !args.some((arg) => /^-[A-Za-z]*o/.test(arg))

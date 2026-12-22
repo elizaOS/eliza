@@ -1548,8 +1548,9 @@ it.effect('WEB_FETCH / CODING_WEB_SEARCH enforce HTTPS-only SSRF rules, HTML rea
           "git -c core.pager=id log", "git checkout -- file.txt", "git diff --output=patch.txt",
           "rg --pre id needle src", "jq -n env", "sort -o names.txt names.txt", "uniq in.txt out.txt",
           "git grep -Oid needle", "git grep -Oevil needle", "rg -zn needle src", "rg -iz needle src", "uniq - out.txt",
+          "jq '$ENV' file", "jq --argfile cfg config.json . file", "jq -f prog.jq file", "jq -L lib 'include \"x\"; .' file",
         ].map((cmd) => execSvc.analyzeCommand(cmd).safeBin),
-        [true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false],
+        [true, true, true, true, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false],
       )
 
       const summaryRedacted = shellAction.summarize?.({ success: true, text: "ok" }, { command: "curl -H 'Bearer sk-proj-supersecretvalue1234567890' https://example.com" }) ?? ""
