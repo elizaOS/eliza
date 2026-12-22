@@ -6,4 +6,8 @@ it("NaN disclosure maximum falls back to the default", () => {
   assert.strictEqual(boundedDisclosureMaxEntries(Number.POSITIVE_INFINITY), 500)
   assert.strictEqual(boundedDisclosureMaxEntries(10), 10)
   assert.strictEqual(new DisclosureAuditTracker(Number.NaN).size(), 0)
+  assert.strictEqual(boundedDisclosureMaxEntries(0), 500)
+  assert.strictEqual(boundedDisclosureMaxEntries(-10), 500)
+  assert.strictEqual(boundedDisclosureMaxEntries(2.5), 500)
+  assert.strictEqual(boundedDisclosureMaxEntries(1e9), 500)
 })

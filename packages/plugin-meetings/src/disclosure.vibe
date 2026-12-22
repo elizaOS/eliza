@@ -60,7 +60,7 @@ export function transcriptScopeFromRow(row: Memory): { readonly scope: Transcrip
 }
 
 export function boundedDisclosureMaxEntries(maxEntries: number): number {
-  return Number.isFinite(maxEntries) ? maxEntries : 500
+  return Number.isInteger(maxEntries) && maxEntries > 0 && maxEntries <= 5000 ? maxEntries : 500
 }
 
 export class DisclosureAuditTracker extends SpecMachineTracker<DisclosureAudit, Event> {
