@@ -378,6 +378,10 @@ extension GatewayPlugin {
             // Store continuation for response; only the reply to this exact
             // request id may complete the handshake.
             self.authenticated = false
+            if let pending = self.connectContinuation {
+                self.connectContinuation = nil
+                pending.resume(throwing: NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: "Connection superseded"]))
+            }
             self.connectRequestId = id
             self.connectContinuation = continuation
 
@@ -391,7 +395,7 @@ extension GatewayPlugin {
                 }
 
                 webSocket?.send(.string(jsonString)) { [weak self] error in
-                    if let error = error {
+                    if let error = error, self?.connectRequestId == id {
                         self?.connectContinuation?.resume(throwing: error)
                         self?.connectContinuation = nil
                         self?.connectRequestId = nil
@@ -401,7 +405,7 @@ extension GatewayPlugin {
 
                 // Set timeout
                 DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-                    if self?.connectContinuation != nil {
+                    if self?.connectRequestId == id, self?.connectContinuation != nil {
                         self?.connectContinuation?.resume(throwing: NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: "Connection timeout"]))
                         self?.connectContinuation = nil
                         self?.connectRequestId = nil
@@ -591,6 +595,10 @@ extension GatewayPlugin {
         webSocket = nil
         authenticated = false
         connectRequestId = nil
+        if let pending = connectContinuation {
+            connectContinuation = nil
+            pending.resume(throwing: error ?? NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: "Connection closed"]))
+        }
 
         // Reject all pending requests
         for (_, pending) in pendingRequests {
@@ -640,6 +648,10 @@ extension GatewayPlugin {
     private func closeConnection() {
         authenticated = false
         connectRequestId = nil
+        if let pending = connectContinuation {
+            connectContinuation = nil
+            pending.resume(throwing: NSError(domain: "GatewayPlugin", code: -1, userInfo: [NSLocalizedDescriptionKey: "Connection closed"]))
+        }
         webSocket?.cancel(with: .goingAway, reason: nil)
         webSocket = nil
         urlSession?.invalidateAndCancel()
