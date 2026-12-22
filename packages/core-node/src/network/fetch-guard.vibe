@@ -46,6 +46,7 @@ export type GuardedFetchResult = {
 
 error FetchUnavailable { message: string }
 error UnpinnedLookup { message: string }
+error PinnedWithoutLookup { message: string }
 error PinnedTransportUnavailable { message: string; cause: unknown }
 error InvalidUrl { message: string; cause?: unknown }
 error MissingRedirectLocation { message: string }
@@ -312,6 +313,16 @@ export effect function fetchWithSsrfGuard(params: GuardedFetchOptions) {
   const pinnedFetch: PinnedFetch | undefined = pinnedFetchImpl
     ? (request) => foreign(() => pinnedFetchImpl(request))
     : nodeDefaults?.pinnedFetch
+
+  if (pinnedFetchImpl && !lookupFn) {
+    throw new PinnedWithoutLookup({
+      message: "SSRF guard: a pinnedFetchImpl was provided without a lookupFn. "
+        + "Refusing to fall back to the unpinned fetcher — the pinned transport "
+        + "can only connect to screened addresses a lookupFn produces, so it "
+        + "would never be called and DNS would resolve unpinned, re-introducing "
+        + "a DNS-rebinding race. Provide a lookupFn alongside the pinnedFetchImpl.",
+    })
+  }
 
   if (lookupFn && !pinnedFetch) {
     throw new UnpinnedLookup({
