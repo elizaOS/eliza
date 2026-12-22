@@ -107,7 +107,7 @@ effect function civilMidnight(instant: number, timeZone: string): number!GoogleC
 export effect function googleCalendarReadEvent(event: GoogleCalendarEvent, calendar: GoogleCalendarSource): GoogleCalendarReadEvent!GoogleCalendarInvalidResponse {
   let begin = Date.parse(event.startAt)
   let end = Date.parse(event.endAt)
-  if (!Number.isFinite(begin) || !Number.isFinite(end) || end <= begin) throw new GoogleCalendarInvalidResponse()
+  if (!Number.isFinite(begin) || !Number.isFinite(end) || end < begin) throw new GoogleCalendarInvalidResponse()
   const timeZone = event.timezone ?? calendar.timeZone
   if (event.isAllDay) {
     if (timeZone === null) throw new GoogleCalendarInvalidResponse()
@@ -268,7 +268,7 @@ export class GoogleCalendarReader {
         if (event.calendarId !== chosen.calendarId || seen.has(event.externalId)) throw new GoogleCalendarInvalidResponse()
         seen.add(event.externalId)
         const row = try googleCalendarReadEvent(event, calendar)
-        if (row.begin < end && row.end > start) events.push(row)
+        if (row.begin === row.end ? row.begin >= start && row.begin < end : row.begin < end && row.end > start) events.push(row)
       }
       events.sort((left, right) => left.begin - right.begin || left.id.localeCompare(right.id))
       return { status: "ready", calendar, events, syncedAt: feed.syncedAt, truncated: false } as GoogleCalendarRead

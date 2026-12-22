@@ -7,7 +7,7 @@ import {
   CalendarAgentChanges, CalendarAgentSenders, CalendarDeletions, CalendarEditor, CalendarLink, CalendarPhoneActions, CalendarPresentation, CalendarReminderReopen, CalendarScreen, CalendarSharing, CalendarWriting,
   agentEventFields, androidWindowOf, boundIn, calendarCapabilities, calendarOperation, calendarOperationWords, calendarSubjectOf, changeRequestAsAsked, changeRequestComplete,
   changeRequestRevision, civilDay, createChangeRequestsStore, createInspections, createShownStore, decodeChangeRequest, deletionScope, eventFormOf, executeCalendarOnPhone, feedParams, feedRow, feedRows, filedBy,
-  filedRequests, localWallTime, matchesSearch, minutesOf, monthStart, newEventForm, numbersStartAt, numbersUnreadAt, phoneRow, pickOf, readHolds, readWindow, reminderSpan, repeatText, reviewedReadsMachine,
+  filedRequests, googleCalendarReadEvent, localWallTime, matchesSearch, minutesOf, monthStart, newEventForm, numbersStartAt, numbersUnreadAt, phoneRow, pickOf, readHolds, readWindow, reminderSpan, repeatText, reviewedReadsMachine,
   sameSubject, scopeOf, searchWords, shiftDays, subjectAdmitted, subjectDay, wallDateTime, wallSpan, weekStart, writeSeen,
 } from "../src/index.vibe"
 
@@ -742,5 +742,19 @@ describe("Agent calendar reads, readbacks, request status, Google link and delet
       CalendarSharing.deleteConfirmed(true, "Question", true),
       CalendarSharing.deleteConfirmed(false, "Yes", true),
     ]).toEqual(["Delete “Dentist”", true, true, false, false, false])
+  })
+})
+
+describe("Google Calendar reads", () => {
+  it.effect(`Read a zero-duration timed Google event as the instant it names (spec/calendar/managedFeed.md, "The resident accepts only a whole Cloud answer for the exact selected calendar")`, effect () => {
+    const row = try googleCalendarReadEvent({
+      externalId: "instant", calendarId: "primary", title: "Checkpoint", description: "", location: "", status: "confirmed",
+      startAt: "2026-11-24T09:00:00.000Z", endAt: "2026-11-24T09:00:00.000Z", isAllDay: false, timezone: "UTC",
+      htmlLink: null, conferenceLink: null, organizer: null, metadata: {}, attendees: [],
+    }, {
+      id: "google:grant:primary", name: "Primary", account: "owner@example.com", connectionId: "grant",
+      providerCalendarId: "primary", timeZone: "UTC", primary: true, source: "google", readOnly: true,
+    })
+    expect([row.begin, row.end]).toEqual([Date.UTC(2026, 10, 24, 9), Date.UTC(2026, 10, 24, 9)])
   })
 })
