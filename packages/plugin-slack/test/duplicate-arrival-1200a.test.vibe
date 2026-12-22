@@ -1,0 +1,41 @@
+// spec/slack/activity.md, "A new message raises a notice for a direct message, a mention or a reply in the owner's thread"
+import { assert, it } from "@effect/vitest"
+import { slackActivity } from "../src/user/activity.vibe"
+
+it.effect("the same Slack message delivered twice is counted and recorded once (spec/slack/activity.md, \"A new message raises a notice for a direct message, a mention or a reply in the owner's thread\")", () => effect {
+  const notes: string[] = []
+  const notices: string[] = []
+  const published: string[] = []
+  const message = { ts: "1700000000.000000", user: "UBOB", text: "<@UOWNER> reply", thread_ts: "1699999999.000000" }
+  const conversation = { id: "C1", kind: "channel" as const, name: "general", activity: 0 }
+  const activity = slackActivity({
+    web: {} as never,
+    every: "20 seconds",
+    accounts: {
+      effect eventsUrl() { return undefined },
+      effect get() { return { userId: "UOWNER" } },
+      effect muted() { return false },
+    } as never,
+    workspaces: {
+      effect recent() { return [conversation] },
+      effect rawSince() { return [message] },
+      effect conversation() { return conversation },
+      effect ownerInThread() { return true },
+      effect noteActivity(_accountId: string, channel: string, ts: string) { notes.push(`${channel}:${ts}`) },
+      effect userName() { return "Bob Stone" },
+      effect info() { return undefined },
+      effect lastRead() { return "0" },
+      effect countSome() { return 0 },
+    } as never,
+    effect notify(input) { notices.push(input.title) },
+    effect withdraw() {},
+    effect publish(event) { published.push(event.kind) },
+  })
+  try activity.tick("T1")
+  try activity.tick("T1")
+  assert.deepStrictEqual({ notes, notices, published }, {
+    notes: ["C1:1700000000.000000"],
+    notices: ["Bob Stone replied in a thread in #general"],
+    published: ["message"],
+  })
+})
