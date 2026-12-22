@@ -24,8 +24,12 @@ module node {
     | { readonly kind: "OtherFile" }
     | { readonly kind: "OpaqueGitlink" }
 
+  function requireByteBudget(maximum: number): void {
+    if (!Number.isSafeInteger(maximum) || maximum <= 0) throw new Error("An artifact needs a positive safe byte budget")
+  }
+
   async function artifactDigests(file: string, maximum: number) {
-    if (!Number.isSafeInteger(maximum) || maximum <= 0) throw new Error("An artifact hash needs a positive safe byte budget")
+    requireByteBudget(maximum)
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
       const before = await handle.stat({ bigint: true })
@@ -66,12 +70,14 @@ module node {
     const root = await realpath(directory)
     const file = checkoutPath(root, entry.path)
     if (entry.mode === "SubmoduleEntry") return { kind: "OpaqueGitlink" }
+    requireByteBudget(maximum)
     try {
       requireInside(root, await realpath(dirname(file)))
       const before = await lstat(file, { bigint: true })
       if (before.isFile()) return { kind: "RegularFile", ...await artifactDigests(file, maximum) }
       if (before.isSymbolicLink()) {
         const bytes = new Uint8Array(await readlink(file, { encoding: "buffer" }))
+        if (bytes.length > maximum) throw new Error(`Not a bounded regular artifact: ${file}`)
         const after = await lstat(file, { bigint: true })
         const target = new Uint8Array(await readlink(file, { encoding: "buffer" }))
         if (!after.isSymbolicLink() || before.ino !== after.ino || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs || bytes.length !== target.length || bytes.some((value, index) => value !== target[index])) throw new Error("A committed source link changed during observation")
@@ -88,6 +94,7 @@ module node {
   }
 
   export async function readArtifact(file: string, maximum: number): Promise<ArtifactBytes> {
+    requireByteBudget(maximum)
     const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW)
     try {
       const before = await handle.stat({ bigint: true })
