@@ -345,6 +345,9 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
       const badSpaceBody = JSON.stringify({ appId: "chat-app-1", spaceId: "spaces/unlisted", eventId: "evt-901", text: "Nope" })
       const badSpaceSig = signGoogleChatPayload(badSpaceBody, chatKey)
       const badSpaceErr = (verifyGoogleChatWebhook({ installation: "chat-app-1", allowedSpaces: ["spaces/team"] }, badSpaceBody, badSpaceSig, chatKey)) catch (err) => err._tag
+      const blankEventBody = JSON.stringify({ appId: "chat-app-1", spaceId: "spaces/team", eventId: "   ", text: "No identity" })
+      const blankEventSig = signGoogleChatPayload(blankEventBody, chatKey)
+      const blankEventErr = (verifyGoogleChatWebhook({ installation: "chat-app-1", allowedSpaces: ["spaces/team"] }, blankEventBody, blankEventSig, chatKey)) catch (err) => err._tag
       const webhookRoute = googleWorkspaceRoutes.find((route) => route.path === "/api/google-workspace/chat/webhook")!
       const okRes = try tryPromise(() => webhookRoute.handler({ body: validBody, headers: { "x-google-chat-signature": validSig } }, runtime))
       const badRes = try tryPromise(() => webhookRoute.handler({ body: validBody, headers: { "x-google-chat-signature": "0".repeat(64) } }, runtime))
@@ -353,6 +356,7 @@ describe('Google Workspace journeys (spec/googleWorkspace/index.md, "Story: Use 
         assert.strictEqual(verified.text, "Hello team")
         assert.strictEqual(badSigErr, "ChatDeliveryRefused")
         assert.strictEqual(badSpaceErr, "ChatDeliveryRefused")
+        assert.strictEqual(blankEventErr, "ChatDeliveryRefused")
         assert.strictEqual(okRes.status, 200)
         assert.strictEqual(badRes.status, 403)
       })
