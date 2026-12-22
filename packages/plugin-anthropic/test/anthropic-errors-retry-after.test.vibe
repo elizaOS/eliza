@@ -1,6 +1,6 @@
 // spec/anthropic/index.md, "Provider errors classify retryability and failover without retrying credit or auth failures"
 import { assert, it } from "@effect/vitest"
-import { parseAnthropicHttpError } from "../src/errors.vibe"
+import { classifyAnthropicErrorKind, isRetryableModelError, parseAnthropicHttpError } from "../src/errors.vibe"
 import { rateLimitedResponse } from node
 
 module node {
@@ -91,4 +91,19 @@ it.effect("parseAnthropicHttpError reads RFC 850 two-digit years under the RFC 9
 
   const midMonthLeap = try failureOf({ "retry-after": "Mon, 15 Jun 2099 23:59:60 GMT" })
   assert.strictEqual(midMonthLeap.retryAfterMs, undefined, `expected no retryAfterMs for a leap second outside month end`)
+})
+
+it.effect("classifyAnthropicErrorKind reads the provider message an error body carries", effect () => {
+  const overloaded = {
+    message: "Request failed",
+    responseBody: JSON.stringify({ error: { message: "Overloaded" } }),
+  }
+  assert.strictEqual(classifyAnthropicErrorKind(overloaded), "OverloadedError")
+  assert.strictEqual(isRetryableModelError(overloaded), true)
+  const timedOut = {
+    message: "Request failed",
+    data: { error: { message: "Request timed out" } },
+  }
+  assert.strictEqual(classifyAnthropicErrorKind(timedOut), "TimeoutError")
+  assert.strictEqual(isRetryableModelError(timedOut), true)
 })
