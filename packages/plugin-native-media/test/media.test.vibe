@@ -23,12 +23,16 @@ const mediaRevision = Brand.nominal<MediaRevision>()
 const editSessionId = Brand.nominal<EditSessionId>()
 const editOperationId = Brand.nominal<EditOperationId>()
 
-function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }) {
+function createFakePhotosBridge(access: LibraryAccess = { scope: "full", images: "full", videos: "full" }, laterAccess?: LibraryAccess) {
   const calls = { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 }
   const replaceFlags: boolean[] = []
+  let accessChecks = 0
 
   const plugin: PhotosPlugin = {
-    libraryAccess: async () => access,
+    libraryAccess: async () => {
+      accessChecks += 1
+      return accessChecks > 1 && laterAccess !== undefined ? laterAccess : access
+    },
     watchLibrary: async ({ active }) => ({ active }),
     openLibrarySettings: async () => undefined,
     requestLibraryAccess: async () => access,
@@ -230,5 +234,43 @@ it.effect('Provider revision drift, user scope mismatch, missing owner review, o
     deniedTrash: "TrashMedia",
     calls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
     deniedCalls: { readPermitted: 0, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
+  })
+})
+
+it.effect('Access revoked while the native read is in flight refuses the reviewed bytes instead of returning them under the stale access snapshot (spec/nativeMedia/index.md, "Media bytes and mutations need the same selection fence as the review")', effect () => {
+  const revoked = createFakePhotosBridge(
+    { scope: "full", images: "full", videos: "full" },
+    { scope: "denied", images: "denied", videos: "denied" },
+  )
+  const imagesRevoked = createFakePhotosBridge(
+    { scope: "full", images: "full", videos: "full" },
+    { scope: "full", images: "denied", videos: "full" },
+  )
+  const id = mediaId("photo42")
+
+  const revokedRead = readReviewedMedia({
+    id,
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    pixels: true,
+  }, revoked.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  const imagesRevokedRead = readReviewedMedia({
+    id,
+    reviewed: reviewedFence,
+    observed: { ...reviewedFence },
+    pixels: true,
+  }, imagesRevoked.client) catch (error) => error instanceof MediaSelectionRefused ? error.operation : "unexpected"
+
+  try equal({
+    revokedRead,
+    imagesRevokedRead,
+    revokedCalls: revoked.calls,
+    imagesRevokedCalls: imagesRevoked.calls,
+  }, {
+    revokedRead: "ReadMediaBytes",
+    imagesRevokedRead: "ReadMediaBytes",
+    revokedCalls: { readPermitted: 1, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
+    imagesRevokedCalls: { readPermitted: 1, saveEdit: 0, setTrashed: 0, deletePermittedTrash: 0 },
   })
 })
