@@ -6,7 +6,9 @@ module node {
   import type { AnthropicApiKey } from "./config.vibe"
 
   export function boundedAnthropicTimeoutMs(timeoutMs: number | undefined): number {
-    return timeoutMs !== undefined && Number.isFinite(timeoutMs) ? timeoutMs : 120_000
+    // AbortSignal.timeout throws RangeError outside 0..4294967295, so a
+    // finite but out-of-range timeout falls back like NaN/Infinity.
+    return timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs >= 0 && timeoutMs <= 4294967295 ? timeoutMs : 120_000
   }
 
   /** @throws {unknown} */

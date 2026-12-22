@@ -6,4 +6,7 @@ it("NaN fetch timeout falls back to the default", () => {
   assert.strictEqual(boundedAnthropicTimeoutMs(Number.POSITIVE_INFINITY), 120000)
   assert.strictEqual(boundedAnthropicTimeoutMs(undefined), 120000)
   assert.strictEqual(boundedAnthropicTimeoutMs(5000), 5000)
+  assert.strictEqual(boundedAnthropicTimeoutMs(-1), 120000)
+  assert.strictEqual(boundedAnthropicTimeoutMs(1e15), 120000)
+  assert.strictEqual(boundedAnthropicTimeoutMs(4294967295), 4294967295)
 })
