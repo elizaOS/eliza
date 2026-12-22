@@ -1,0 +1,31 @@
+// spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics"; spec/pty/policy.md, "Store sessions belong to the operator, not to a self-reported client"; spec/pty/policy.md, "The chat action reads, waits and resizes within fixed bounds"
+//
+// One reader for PTY session identifier words. Settings, spawn
+// kind, flags and the allowed directory were trimmed in places,
+// while every session identifier matched exactly -- so a padded
+// session id read, wrote, resized and stopped nothing (the chat
+// action and the HTTP routes reported it not found, the console
+// bridge dropped the write), even though it named the live
+// session the operator was looking at, and a blank route id was
+// looked up instead of refused as missing. Edge space/tab
+// padding folds, as the existing trims did; case and interior
+// spelling are preserved (session ids are random UUIDs, issued
+// clean); blank reads as absent; a respelled word (zero-width,
+// NBSP, bidi or control characters) is refused rather than
+// cleaned into the clean identifier, so it never aliases another
+// session for a write, resize or stop. Terminal input, output,
+// labels and credentials keep their own handling and stay exact.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- PTY session identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean session.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readPtySessionIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(asciiPadding, "")
+  if (word === "" || refusedIdentifierCharacter.test(word)) return undefined
+  return word
+}
+
+export function ptySessionIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readPtySessionIdentifierWord(value) === undefined
+}

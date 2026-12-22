@@ -11,6 +11,7 @@ module node {
     type PtySpawnResolver,
     type SentAndWaited,
   } from "./session-store.vibe"
+  import { readPtySessionIdentifierWord } from "./identifier-words.vibe"
   import type { StoreDriver } from "./senders.auth.vibe"
   import type {
     BoundedOutputOptions,
@@ -97,12 +98,12 @@ module node {
     }
 
     async stopSession(sessionId: string, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
-      return this.store.stop(sessionId, by)
+      return this.store.stop(readPtySessionIdentifierWord(sessionId) ?? sessionId, by)
     }
 
     /** @throws {ElizaError} */
     resizeSession(sessionId: string, cols: number, rows: number, by: StoreDriver): PoolProof<"resizePoolSession"> {
-      return this.store.resize(sessionId, cols, rows, by)
+      return this.store.resize(readPtySessionIdentifierWord(sessionId) ?? sessionId, cols, rows, by)
     }
 
     /** @throws {never} */
@@ -112,21 +113,25 @@ module node {
 
     /** @throws {never} */
     hasSession(sessionId: string): boolean {
-      return this.store.has(sessionId)
+      const id = readPtySessionIdentifierWord(sessionId)
+      return id !== undefined && this.store.has(id)
     }
 
     /** @throws {never} */
     getBufferedOutput(sessionId: string): { readonly output: string; readonly bufferStartOffset: number; readonly totalChars: number } | undefined {
-      return this.store.getBufferedOutput(sessionId)
+      const id = readPtySessionIdentifierWord(sessionId)
+      return id === undefined ? undefined : this.store.getBufferedOutput(id)
     }
 
     /** @throws {never} */
     readOutput(sessionId: string, opts?: BoundedOutputOptions): BoundedOutputResult | undefined {
-      return this.store.readBoundedOutput(sessionId, opts)
+      const id = readPtySessionIdentifierWord(sessionId)
+      return id === undefined ? undefined : this.store.readBoundedOutput(id, opts)
     }
 
     async sendAndWait(sessionId: string, input: string, by: StoreDriver, opts?: SendAndWaitOptions): Promise<SentAndWaited | undefined> {
-      return this.store.sendAndWait(sessionId, input, by, opts)
+      const id = readPtySessionIdentifierWord(sessionId)
+      return id === undefined ? undefined : this.store.sendAndWait(id, input, by, opts)
     }
 
     async stop(): Promise<void> {

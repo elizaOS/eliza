@@ -82,6 +82,7 @@ module node {
   import { Effect, Exit } from "effect"
   import { apply, type Rejected } from "../gen/pty__policy.effect.vibe"
   import { bunTruePtySpawn, isBunRuntime } from "./bun-pty-spawn.vibe"
+  import { readPtySessionIdentifierWord } from "./identifier-words.vibe"
   import { spawnWithCredentials } from "./child-environment.egress.vibe"
   import { routeOperator, type StoreDriver } from "./senders.auth.vibe"
   import { formatBoundedTail, scheduleEffectTimer, type PoolProof, type PtySessionStoreOptions, type PtySpawnResolver, type PtyTimerHandle, type SentAndWaited } from "./session-store.vibe"
@@ -258,7 +259,8 @@ module node {
     /** @throws {never} */
     writeRaw(sessionId: string, data: string): void {
       try {
-        this.store?.write(sessionId, data, routeOperator)
+        const id = readPtySessionIdentifierWord(sessionId)
+        if (id !== undefined) this.store?.write(id, data, routeOperator)
       } catch (error) {
         logger.warn({ error, sessionId }, "[plugin-pty] console write refused")
       }
@@ -267,7 +269,8 @@ module node {
     /** @throws {never} */
     resize(sessionId: string, cols: number, rows: number): void {
       try {
-        this.store?.resize(sessionId, cols, rows, routeOperator)
+        const id = readPtySessionIdentifierWord(sessionId)
+        if (id !== undefined) this.store?.resize(id, cols, rows, routeOperator)
       } catch (error) {
         logger.warn({ error, sessionId }, "[plugin-pty] console resize refused")
       }
@@ -275,13 +278,13 @@ module node {
 
     /** @throws {never} */
     emitOutput(sessionId: string, data: string): void {
-      const payload: SessionOutputEvent = { sessionId, data }
+      const payload: SessionOutputEvent = { sessionId: readPtySessionIdentifierWord(sessionId) ?? sessionId, data }
       this.emitter.emit("session_output", payload)
     }
 
     /** @throws {never} */
     emitExit(sessionId: string, exitCode: number | null): void {
-      const payload: SessionExitEvent = { sessionId, exitCode }
+      const payload: SessionExitEvent = { sessionId: readPtySessionIdentifierWord(sessionId) ?? sessionId, exitCode }
       this.emitter.emit("session_exit", payload)
     }
   }
@@ -439,7 +442,9 @@ module node {
     }
 
     /** @throws {ElizaError} */
-    write(sessionId: string, data: string, by: StoreDriver): PoolProof<"writePoolSession"> {
+    write(rawSessionId: string, data: string, by: StoreDriver): PoolProof<"writePoolSession"> {
+      const sessionId = readPtySessionIdentifierWord(rawSessionId)
+      if (sessionId === undefined) throw sessionNotFound(rawSessionId)
       const session = this.liveSession(sessionId)
       const written = this.settle(apply(this.poolState, { type: "writePoolSession", sessionId }, by), sessionExited(sessionId))
       this.touch(sessionId)
@@ -452,7 +457,9 @@ module node {
     }
 
     /** @throws {ElizaError} */
-    resize(sessionId: string, cols: number, rows: number, by: StoreDriver): PoolProof<"resizePoolSession"> {
+    resize(rawSessionId: string, cols: number, rows: number, by: StoreDriver): PoolProof<"resizePoolSession"> {
+      const sessionId = readPtySessionIdentifierWord(rawSessionId)
+      if (sessionId === undefined) throw sessionNotFound(rawSessionId)
       const session = this.liveSession(sessionId)
       this.assertGeometry(cols, rows, { sessionId })
       const resized = this.settle(apply(this.poolState, { type: "resizePoolSession", sessionId }, by), sessionExited(sessionId))
@@ -497,7 +504,9 @@ module node {
       return this.waitForExit(session, STOP_FORCE_WAIT_MS)
     }
 
-    async stop(sessionId: string, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
+    async stop(rawSessionId: string, by: StoreDriver): Promise<PoolProof<"stopPoolSession">> {
+      const sessionId = readPtySessionIdentifierWord(rawSessionId)
+      if (sessionId === undefined) throw sessionNotFound(rawSessionId)
       const session = this.sessions.get(sessionId)
       if (!session) throw sessionNotFound(sessionId)
       const killSucceeded = session.info.exited || (await this.terminate(sessionId, session))
@@ -528,17 +537,22 @@ module node {
 
     /** @throws {never} */
     has(sessionId: string): boolean {
-      return this.sessions.has(sessionId)
+      const id = readPtySessionIdentifierWord(sessionId)
+      return id !== undefined && this.sessions.has(id)
     }
 
     /** @throws {never} */
-    getBufferedOutput(sessionId: string): { readonly output: string; readonly bufferStartOffset: number; readonly totalChars: number } | undefined {
+    getBufferedOutput(rawSessionId: string): { readonly output: string; readonly bufferStartOffset: number; readonly totalChars: number } | undefined {
+      const sessionId = readPtySessionIdentifierWord(rawSessionId)
+      if (sessionId === undefined) return undefined
       const session = this.sessions.get(sessionId)
       return session && { output: session.outputBuffer, bufferStartOffset: session.bufferStartOffset, totalChars: session.totalOutputChars }
     }
 
     /** @throws {never} */
-    readBoundedOutput(sessionId: string, opts: BoundedOutputOptions = {}): BoundedOutputResult | undefined {
+    readBoundedOutput(rawSessionId: string, opts: BoundedOutputOptions = {}): BoundedOutputResult | undefined {
+      const sessionId = readPtySessionIdentifierWord(rawSessionId)
+      if (sessionId === undefined) return undefined
       const session = this.sessions.get(sessionId)
       if (!session) return undefined
       const requestedCursor = opts.cursor ?? 0
@@ -561,7 +575,9 @@ module node {
       }
     }
 
-    async sendAndWait(sessionId: string, input: string, by: StoreDriver, opts: SendAndWaitOptions = {}): Promise<SentAndWaited | undefined> {
+    async sendAndWait(rawSessionId: string, input: string, by: StoreDriver, opts: SendAndWaitOptions = {}): Promise<SentAndWaited | undefined> {
+      const sessionId = readPtySessionIdentifierWord(rawSessionId)
+      if (sessionId === undefined) return undefined
       const session = this.sessions.get(sessionId)
       if (!session) return undefined
       let matcher: RegExp | undefined

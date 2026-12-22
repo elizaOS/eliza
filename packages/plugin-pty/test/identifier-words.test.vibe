@@ -1,0 +1,146 @@
+// spec/pty/policy.md, "Sessions respect capacity, unique ids, and safe stop semantics"; spec/pty/policy.md, "Store sessions belong to the operator, not to a self-reported client"; spec/pty/policy.md, "The chat action reads, waits and resizes within fixed bounds"
+import { assert, describe, it } from "@effect/vitest"
+import { ptySessionIdentifierRefused, readPtySessionIdentifierWord } from "../src/identifier-words.vibe"
+import { PtyConsoleBridge, PtySessionStore } from "../src/session-store.vibe"
+import { PtyService } from "../src/service.vibe"
+import { routeOperator } from "../src/senders.auth.vibe"
+import type { PtyHandle, PtySpawn, PtySpawnResolver } from "../src/types.vibe"
+
+module node {
+  import type { PtyHandle, PtySpawn, PtySpawnResolver } from "../src/types.vibe"
+
+  export class FakePty implements PtyHandle {
+    readonly pid = 4242
+    readonly written: string[] = []
+    readonly resized: Array<[number, number]> = []
+    killed = false
+    private readonly dataListeners: Array<(data: string) => void> = []
+    private readonly exitListeners: Array<(event: { exitCode: number; signal?: number }) => void> = []
+
+    /** @throws {never} */
+    write(data: string): void {
+      this.written.push(data)
+    }
+
+    /** @throws {never} */
+    resize(cols: number, rows: number): void {
+      this.resized.push([cols, rows])
+    }
+
+    /** @throws {never} */
+    kill(): void {
+      this.killed = true
+      for (const listener of this.exitListeners) listener({ exitCode: 0 })
+    }
+
+    /** @throws {never} */
+    onData(listener: (data: string) => void): { dispose(): void } {
+      this.dataListeners.push(listener)
+      return { dispose: () => void 0 }
+    }
+
+    /** @throws {never} */
+    onExit(listener: (event: { exitCode: number; signal?: number }) => void): { dispose(): void } {
+      this.exitListeners.push(listener)
+      return { dispose: () => void 0 }
+    }
+
+    /** @throws {never} */
+    emitData(data: string): void {
+      for (const listener of this.dataListeners) listener(data)
+    }
+  }
+
+  export function makeFakeSpawn(): { resolver: PtySpawnResolver; ptys: FakePty[] } {
+    const ptys: FakePty[] = []
+    const spawn: PtySpawn = () => {
+      const pty = new FakePty()
+      ptys.push(pty)
+      return pty
+    }
+    return { resolver: () => Promise.resolve(spawn), ptys }
+  }
+
+  /** @throws {never} */
+  export function cwd(): string {
+    return process.cwd()
+  }
+}
+import { cwd, makeFakeSpawn } from node
+
+describe("pty session identifier words", () => {
+  it("reads shipped session identifiers exactly, case preserved, edge padding folded, blank absent", () => {
+    for (const value of ["3f9a1c2e-1111-4000-8000-000000000001", "session-1", "Session-1", "__proto__", "constructor"]) {
+      assert.strictEqual(readPtySessionIdentifierWord(value), value)
+      assert.strictEqual(ptySessionIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readPtySessionIdentifierWord("  session-1  "), "session-1")
+    assert.strictEqual(readPtySessionIdentifierWord("\tsession-1\t"), "session-1")
+    assert.strictEqual(readPtySessionIdentifierWord("   "), undefined)
+    assert.strictEqual(ptySessionIdentifierRefused("   "), false)
+    assert.strictEqual(ptySessionIdentifierRefused(""), false)
+    assert.strictEqual(ptySessionIdentifierRefused(undefined), false)
+  })
+
+  it("refuses respelled session identifiers instead of aliasing a clean one", () => {
+    for (const value of ["session-1\u200b", "\u200b", "\u00a0session-1", "session\u00a0-1", "session-1\u202e", "session\u0085-1", "session\u0007-1", "session-1\n", "\ufeffsession-1", "session-1\u2060"]) {
+      assert.strictEqual(readPtySessionIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(ptySessionIdentifierRefused(value), true, JSON.stringify(value))
+    }
+    assert.strictEqual(readPtySessionIdentifierWord(42), undefined)
+    assert.strictEqual(readPtySessionIdentifierWord(null), undefined)
+  })
+
+  it("reads, writes, resizes and stops the session named with padding, never a respelled alias", async () => {
+    const fake = makeFakeSpawn()
+    const bridge = new PtyConsoleBridge()
+    const store = new PtySessionStore(bridge, fake.resolver, { allowedRoot: cwd(), idleTimeoutMs: 0 })
+    const info = await store.start({ command: "bun", args: [], cwd: cwd(), kind: "eliza-code" })
+    fake.ptys[0]!.emitData("ready> ")
+    assert.strictEqual(store.has(`  ${info.sessionId}  `), true)
+    assert.strictEqual(store.has(`${info.sessionId}\u200b`), false)
+    assert.strictEqual(store.has("   "), false)
+    assert.strictEqual(store.getBufferedOutput(`\t${info.sessionId}\t`)?.output, "ready> ")
+    assert.strictEqual(store.getBufferedOutput(`${info.sessionId}\u200b`), undefined)
+    const read = store.readBoundedOutput(` ${info.sessionId} `)
+    assert.strictEqual(read?.sessionId, info.sessionId)
+    assert.strictEqual(read?.output, "ready> ")
+    assert.strictEqual(store.readBoundedOutput(`\u00a0${info.sessionId}`), undefined)
+    bridge.writeRaw(`  ${info.sessionId}  `, "ls\r")
+    bridge.writeRaw(`${info.sessionId}\u200b`, "must-not-write\r")
+    bridge.resize(` ${info.sessionId} `, 100, 40)
+    bridge.resize(`${info.sessionId}\u202e`, 80, 24)
+    assert.deepStrictEqual(fake.ptys[0]!.written, ["ls\r"])
+    assert.deepStrictEqual(fake.ptys[0]!.resized, [[100, 40]])
+    store.write(`\t${info.sessionId}\t`, "pwd\r", routeOperator)
+    assert.deepStrictEqual(fake.ptys[0]!.written, ["ls\r", "pwd\r"])
+    assert.throws(() => store.write(`${info.sessionId}\u200b`, "nope\r", routeOperator))
+    assert.throws(() => store.resize("   ", 80, 24, routeOperator))
+    const sent = await store.sendAndWait(` ${info.sessionId} `, "echo hi\r", routeOperator, { waitMs: 50, idleMs: 10 })
+    assert.strictEqual(sent?.sessionId, info.sessionId)
+    assert.strictEqual(await store.sendAndWait(`${info.sessionId}\u2060`, "nope\r", routeOperator), undefined)
+    await assert.rejects(() => store.stop(`${info.sessionId}\u200b`, routeOperator))
+    assert.strictEqual(store.has(info.sessionId), true)
+    await store.stop(`  ${info.sessionId}  `, routeOperator)
+    assert.strictEqual(store.has(info.sessionId), false)
+    assert.strictEqual(fake.ptys[0]!.killed, true)
+  })
+
+  it("service reads and stops by the folded session identifier, never a respelled one", async () => {
+    const fake = makeFakeSpawn()
+    const svc = new PtyService(undefined, fake.resolver, { allowedRoot: cwd(), idleTimeoutMs: 0 })
+    const info = await svc.startSession({ command: "bun", args: [], cwd: cwd(), kind: "eliza-code" })
+    fake.ptys[0]!.emitData("ready> ")
+    assert.strictEqual(svc.hasSession(` ${info.sessionId} `), true)
+    assert.strictEqual(svc.hasSession(`${info.sessionId}\u200b`), false)
+    assert.strictEqual(svc.readOutput(`\t${info.sessionId}\t`)?.sessionId, info.sessionId)
+    assert.strictEqual(svc.readOutput("   "), undefined)
+    assert.strictEqual(svc.getBufferedOutput(` ${info.sessionId} `)?.output, "ready> ")
+    svc.resizeSession(` ${info.sessionId} `, 90, 30, routeOperator)
+    assert.deepStrictEqual(fake.ptys[0]!.resized, [[90, 30]])
+    await assert.rejects(() => svc.stopSession(`${info.sessionId}\u00a0`, routeOperator))
+    await svc.stopSession(`  ${info.sessionId}  `, routeOperator)
+    assert.strictEqual(svc.hasSession(info.sessionId), false)
+    await svc.stop()
+  })
+})

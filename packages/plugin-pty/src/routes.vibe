@@ -19,6 +19,7 @@ module node {
     resolveElizaCodeBin,
     resolveElizaCodeCloudTuple,
   } from "./eliza-code-spec.vibe"
+  import { readPtySessionIdentifierWord } from "./identifier-words.vibe"
   import { routeOperator } from "./senders.auth.vibe"
   import { ptyServiceKey, type PtyService } from "./service.vibe"
   import type { PtyLocalRoute, PtyRoute, PtyRouteContext, PtyRouteInput, PtyRouteResult, PtySpawnSpec } from "./types.vibe"
@@ -299,8 +300,8 @@ module node {
     if (rejection) return { ok: false, response: rejection }
     const svc = getService(ctx)
     if (!svc) return { ok: false, response: json(503, { error: "PTY_SERVICE is not available." }) }
-    const id = ctx.params?.id
-    if (!id) return { ok: false, response: json(400, { error: "Missing session id." }) }
+    const id = readPtySessionIdentifierWord(ctx.params?.id)
+    if (id === undefined) return { ok: false, response: json(400, { error: "Missing session id." }) }
     return { ok: true, svc, id }
   }
 
