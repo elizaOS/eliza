@@ -38,11 +38,13 @@ it.effect('A stdio MCP server loads no env, options, or packages from a file or 
     servers: {
       bunServer: { transport: "StdioTransport", command: "bun", args: ["server.ts"] },
       bunNoEnv: { transport: "StdioTransport", command: "bun", args: ["--no-env-file", "server.ts"] },
+      bunScriptArgNoEnv: { transport: "StdioTransport", command: "bun", args: ["server.ts", "--no-env-file"] },
       nodeServer: { transport: "StdioTransport", command: "node", args: ["server.js"] },
     },
   })
   const bunConnection = try policy.admit({ serverId: "bunServer", serverEpoch: 1, transport: "StdioTransport", enabled: true })
   const bunNoEnvConnection = try policy.admit({ serverId: "bunNoEnv", serverEpoch: 1, transport: "StdioTransport", enabled: true })
+  const bunScriptArgConnection = try policy.admit({ serverId: "bunScriptArgNoEnv", serverEpoch: 1, transport: "StdioTransport", enabled: true })
   const nodeConnection = try policy.admit({ serverId: "nodeServer", serverEpoch: 1, transport: "StdioTransport", enabled: true })
   try Effect.try(() => {
     for (const [command, args] of refused) {
@@ -53,6 +55,7 @@ it.effect('A stdio MCP server loads no env, options, or packages from a file or 
     }
     assert.deepStrictEqual(bunConnection?.kind === "stdio" ? bunConnection.args : [], ["--no-env-file", "server.ts"])
     assert.deepStrictEqual(bunNoEnvConnection?.kind === "stdio" ? bunNoEnvConnection.args : [], ["--no-env-file", "server.ts"])
+    assert.deepStrictEqual(bunScriptArgConnection?.kind === "stdio" ? bunScriptArgConnection.args : [], ["--no-env-file", "server.ts", "--no-env-file"])
     assert.deepStrictEqual(nodeConnection?.kind === "stdio" ? nodeConnection.args : [], ["server.js"])
   })
 })

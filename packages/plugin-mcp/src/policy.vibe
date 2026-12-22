@@ -95,6 +95,16 @@ function findBlockedFlag(args: readonly string[], blockedFlags: ReadonlySet<stri
   return undefined
 }
 
+function hasLeadingNoEnvFile(args: readonly string[]): boolean {
+  for (const arg of args) {
+    const trimmed = arg.trim()
+    if (trimmed === "") continue
+    if (trimmed === "--no-env-file") return true
+    if (!trimmed.startsWith("-")) return false
+  }
+  return false
+}
+
 function firstPositionalArg(args: readonly string[]): string | undefined {
   for (const arg of args) {
     const trimmed = arg.trim()
@@ -188,7 +198,7 @@ export function createMcpConnectionPolicy(options: McpConnectionPolicyOptions): 
           throw new McpRefused({ serverId: server.serverId, reason: argRejection })
         }
         const filtered = filterMcpEnv(config.env ?? {})
-        const admittedArgs = normalizeMcpCommand(config.command) === "bun" && !args.some((arg) => arg.trim() === "--no-env-file")
+        const admittedArgs = normalizeMcpCommand(config.command) === "bun" && !hasLeadingNoEnvFile(args)
           ? ["--no-env-file", ...args]
           : [...args]
         return { kind: "stdio", command: config.command.trim(), args: admittedArgs, env: filtered.env }
