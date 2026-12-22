@@ -1,0 +1,47 @@
+// spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/trash.md, "Trash restores the exact deleted ID against the current revision"; spec/notes/records.md, "A creation the client names is made once, and every record is one bounded note"
+//
+// One reader for the Notes client identifier words: the note id
+// and the creation id a save names, the deleted entry a trash
+// erase reviews, the operation, note and audio ids on a recording
+// cleanup receipt, and the note and audio ids a saved origin
+// links back to. Every one matched exactly, so a note named with
+// edge padding was asked for under a padded id that does not
+// exist (and a mutation that did land was then refused for
+// returning a different target), a padded creation id missed the
+// clean creation's deduplication, a blank one was sent as an
+// empty field, and a respelled one (zero-width, NBSP, bidi or
+// control characters) was sent or stored as-is for the far side
+// to strip or miss. Note and creation words fold edge space/tab
+// padding and preserve case and interior spelling (ids are
+// issued clean); blank reads as absent. The reviewed trash
+// entry, the cleanup receipt and the saved origin are
+// exact-literal instead: they authorise an erase, prove audio is
+// gone and bind a link, so a padded or respelled spelling is
+// refused rather than cleaned into the clean entry, receipt or
+// origin, and no respelled identifier ever aliases another note,
+// creation, operation or recording. Capability words stay an
+// exact set, and titles, bodies, colours and other params keep
+// their own handling and stay exact.
+const asciiPadding = /^[ \t]+|[ \t]+$/g
+// eslint-disable-next-line no-control-regex -- Notes identifier words refuse C0/C1 controls, DEL, bidi controls and invisible format characters instead of aliasing a clean identifier.
+const refusedIdentifierCharacter = /[\u0000-\u001f\u007f-\u009f\u00a0\u00ad\u061c\u1680\u180e\u2000-\u200f\u2028\u2029\u202a-\u202e\u202f\u205f\u2060-\u2064\u2066-\u206f\u3000\ufeff\ufff9-\ufffb]/
+
+export function readNotesIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const word = value.replace(asciiPadding, "")
+  if (word === "" || refusedIdentifierCharacter.test(word)) return undefined
+  return word
+}
+
+export function notesIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readNotesIdentifierWord(value) === undefined
+}
+
+export function readNotesExactIdentifierWord(value: unknown): string | undefined {
+  if (typeof value !== "string" || value === "" || value.replace(asciiPadding, "") !== value) return undefined
+  return refusedIdentifierCharacter.test(value) ? undefined : value
+}
+
+export function notesExactIdentifierRefused(value: unknown): boolean {
+  return typeof value === "string" && value.replace(asciiPadding, "") !== "" && readNotesExactIdentifierWord(value) === undefined
+}

@@ -3,6 +3,9 @@ import { initial as initialNoteView, machineOver as noteViewOver, type Event as 
 import { sameJson } from "./json-equality.vibe"
 import { NoteRow, Revision, TrashRow } from "./records.schema.vibe"
 import type { NoteJson, NotesSnapshot, NotesTrashErase, NotesTrashRecordingCleanup, StickyNote } from "./types.vibe"
+import { notesIdentifierRefused, readNotesExactIdentifierWord, readNotesIdentifierWord } from "./identifier-words.vibe"
+
+export { notesExactIdentifierRefused, notesIdentifierRefused, readNotesExactIdentifierWord, readNotesIdentifierWord } from "./identifier-words.vibe"
 
 module browser {
   /** @throws {never} */
@@ -15,6 +18,43 @@ import { sha256 } from browser
 import { encode, run } from "./json.vibe"
 
 export error NotesClientRefused { message: string }
+
+function invalidIdentifier(): NotesClientRefused {
+  return new NotesClientRefused({ message: "Notes identifier is blank, padded or respelled where an exact identifier is required." })
+}
+
+function cleanedParams(params: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (params === undefined) return undefined
+  const cleaned: Record<string, unknown> = { ...params }
+  for (const key of ["id", "creationId"] as const) {
+    const value = params[key]
+    if (typeof value !== "string") continue
+    if (notesIdentifierRefused(value)) throw invalidIdentifier()
+    const read = readNotesIdentifierWord(value)
+    if (read === undefined) delete cleaned[key]
+    else cleaned[key] = read
+  }
+  return cleaned
+}
+
+function exactIdentifier(value: string): string {
+  const read = readNotesExactIdentifierWord(value)
+  if (read === undefined) throw invalidIdentifier()
+  return read
+}
+
+function exactErase(review: NotesTrashErase): NotesTrashErase {
+  return review.scope === "entry" ? { ...review, id: exactIdentifier(review.id) } : review
+}
+
+function exactReceipt(receipt: NotesTrashRecordingCleanup): NotesTrashRecordingCleanup {
+  return {
+    ...receipt,
+    operationId: exactIdentifier(receipt.operationId),
+    noteId: exactIdentifier(receipt.noteId),
+    audioId: exactIdentifier(receipt.audioId),
+  }
+}
 
 export interface NotesTransport {
   fetch<T = unknown>(
@@ -130,11 +170,12 @@ export function createNotesClient(api: NotesTransport) {
     async interact(capability: string, params?: Record<string, unknown>, signal?: AbortSignal): Promise<NotesInteractResult> {
       signal?.throwIfAborted()
       if (!NOTES_CAPABILITY_IDS.has(capability)) throw new NotesClientRefused({ message: `Notes does not support capability "${capability}".` })
-      const value = await request("/api/notes/interact", { capability, ...(params === undefined ? {} : { params }) }, signal, { skipResume: true })
-      return run(brokerResult(value, capability, params))
+      const cleaned = cleanedParams(params)
+      const value = await request("/api/notes/interact", { capability, ...(cleaned === undefined ? {} : { params: cleaned }) }, signal, { skipResume: true })
+      return run(brokerResult(value, capability, cleaned))
     },
     async eraseTrash(review: NotesTrashErase, signal?: AbortSignal): Promise<{ erased: number; recordingCleanup: NotesTrashRecordingCleanup[]; state: NotesSnapshot }> {
-      const result = await run(erasedOf(await data("/api/notes/trash/erase", review, signal)))
+      const result = await run(erasedOf(await data("/api/notes/trash/erase", exactErase(review), signal)))
       return {
         erased: result.erased,
         recordingCleanup: result.recordingCleanup.map((entry) => ({ ...entry })),
@@ -145,7 +186,7 @@ export function createNotesClient(api: NotesTransport) {
       return (await run(cleanupsOf(await data("/api/notes/trash/recordings", undefined, signal)))).map((entry) => ({ ...entry }))
     },
     async completeTrashRecordingCleanup(receipt: NotesTrashRecordingCleanup, signal?: AbortSignal): Promise<boolean> {
-      return (await run(acknowledgedOf(await data("/api/notes/trash/recordings/complete", receipt, signal)))).acknowledged
+      return (await run(acknowledgedOf(await data("/api/notes/trash/recordings/complete", exactReceipt(receipt), signal)))).acknowledged
     },
   }
 }
@@ -295,6 +336,10 @@ function controlFree(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max && !hasControlChar(value)
 }
 
+function exactOriginIdentifier(value: unknown): value is string {
+  return controlFree(value, 128) && readNotesExactIdentifierWord(value) === value
+}
+
 const hexRevision = /^[a-f0-9]{64}$/
 
 export function noteOriginOf(value: unknown): NoteOrigin | undefined {
@@ -302,7 +347,7 @@ export function noteOriginOf(value: unknown): NoteOrigin | undefined {
   const noteId = "noteId" in value ? value.noteId : undefined
   const audioId = "audioId" in value ? value.audioId : undefined
   const revision = "revision" in value ? value.revision : undefined
-  return controlFree(noteId, 128) && controlFree(audioId, 128) && typeof revision === "string" && hexRevision.test(revision)
+  return exactOriginIdentifier(noteId) && exactOriginIdentifier(audioId) && typeof revision === "string" && hexRevision.test(revision)
     ? { version: 1, noteId, audioId, revision } : undefined
 }
 
@@ -310,7 +355,7 @@ export function recordNoteOriginOf(value: unknown): RecordNoteOrigin | undefined
   if (typeof value !== "object" || value === null || !("version" in value) || value.version !== 2) return undefined
   const noteId = "noteId" in value ? value.noteId : undefined
   const revision = "revision" in value ? value.revision : undefined
-  return controlFree(noteId, 128) && typeof revision === "string" && hexRevision.test(revision) ? { version: 2, noteId, revision } : undefined
+  return exactOriginIdentifier(noteId) && typeof revision === "string" && hexRevision.test(revision) ? { version: 2, noteId, revision } : undefined
 }
 
 export function noteLinkOf(value: unknown): NoteLink | undefined {
@@ -326,7 +371,8 @@ export async function recordNoteOriginFor(note: { id: string; title?: unknown; b
 }
 
 export function noteOriginKey(kind: NoteOriginKind, id: string): string {
-  return `${kind}:${kind === "event" ? id.replace(/:occ:-?\d+$/, "") : id}`
+  const named = readNotesIdentifierWord(id) ?? id
+  return `${kind}:${kind === "event" ? named.replace(/:occ:-?\d+$/, "") : named}`
 }
 
 export function resolveNoteLink(value: unknown, notes: readonly unknown[]): NoteLinkResolution {

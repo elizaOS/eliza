@@ -1,0 +1,163 @@
+// spec/notes/client.md, "Story: Read and save a note under the current connection"; spec/notes/trash.md, "Trash restores the exact deleted ID against the current revision"
+import { assert, describe, it } from "@effect/vitest"
+import {
+  NotesClientRefused,
+  createNotesClient,
+  noteLinkOf,
+  noteOriginKey,
+  notesExactIdentifierRefused,
+  notesIdentifierRefused,
+  readNotesExactIdentifierWord,
+  readNotesIdentifierWord,
+  recordNoteOriginOf,
+  resolveNoteLink,
+  type StickyNote,
+} from "../src/index.vibe"
+
+const sampleNote: StickyNote = {
+  id: "note-1",
+  title: "Shopping",
+  body: "milk",
+  color: "yellow",
+  createdAt: "2026-12-01T00:00:00.000Z",
+  updatedAt: "2026-12-01T00:00:00.000Z",
+}
+const snapshot = { notes: [sampleNote], revision: 2, trash: [] }
+const revision = "a".repeat(64)
+const operationId = "123e4567-e89b-42d3-a456-426614174000"
+
+interface Call {
+  readonly path: string
+  readonly body: unknown
+}
+
+function recordingClient(): { readonly client: ReturnType<typeof createNotesClient>; readonly calls: Call[] } {
+  const calls: Call[] = []
+  const client = createNotesClient({
+    async fetch<T>(path: string, init: { body?: string }): Promise<T> {
+      calls.push({ path, body: init.body === undefined ? undefined : JSON.parse(init.body) as unknown })
+      if (path === "/api/notes/interact") {
+        return { requestId: "req-1", success: true, result: { success: true, text: "ok", state: snapshot, data: { note: sampleNote } } } as T
+      }
+      if (path === "/api/notes/trash/erase") return { success: true, data: { erased: 1, recordingCleanup: [], state: snapshot } } as T
+      return { success: true, data: { acknowledged: true } } as T
+    },
+  })
+  return { client, calls }
+}
+
+async function caught(run: () => Promise<unknown>): Promise<unknown> {
+  try {
+    await run()
+  } catch (error) {
+    return error
+  }
+  return undefined
+}
+
+describe("notes identifier words", () => {
+  it("reads shipped Notes identifiers exactly, case preserved, edge padding folded, blank absent", () => {
+    for (const value of ["note-1", "creation-1", "audio-1", operationId, "__proto__", "constructor"]) {
+      assert.strictEqual(readNotesIdentifierWord(value), value)
+      assert.strictEqual(notesIdentifierRefused(value), false)
+    }
+    assert.strictEqual(readNotesIdentifierWord("  note-1  "), "note-1")
+    assert.strictEqual(readNotesIdentifierWord("\tcreation-1\t"), "creation-1")
+    assert.strictEqual(readNotesIdentifierWord("   "), undefined)
+    assert.strictEqual(notesIdentifierRefused("   "), false)
+    assert.strictEqual(notesIdentifierRefused(""), false)
+    assert.strictEqual(notesIdentifierRefused(undefined), false)
+  })
+
+  it("reads reviewed, receipt and origin words exact-literal, never folded", () => {
+    for (const value of ["note-1", "audio-1", operationId, "__proto__", "constructor"]) {
+      assert.strictEqual(readNotesExactIdentifierWord(value), value)
+      assert.strictEqual(notesExactIdentifierRefused(value), false)
+    }
+    for (const value of ["  note-1  ", "\taudio-1\t", "note-1\u200b", "\u00a0note-1", `${operationId}\u202e`]) {
+      assert.strictEqual(readNotesExactIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(notesExactIdentifierRefused(value), true, JSON.stringify(value))
+    }
+    assert.strictEqual(readNotesExactIdentifierWord("   "), undefined)
+    assert.strictEqual(notesExactIdentifierRefused("   "), false)
+    assert.strictEqual(notesExactIdentifierRefused(undefined), false)
+  })
+
+  it("refuses respelled Notes identifiers instead of aliasing a clean one", () => {
+    for (const value of ["note-1\u200b", "\u200b", "\u00a0note-1", "note\u00a0-1", "creation-1\u202e", "audio\u0085-1", "note-1\n", "\ufeffnote-1", "creation-1\u2060"]) {
+      assert.strictEqual(readNotesIdentifierWord(value), undefined, JSON.stringify(value))
+      assert.strictEqual(notesIdentifierRefused(value), true, JSON.stringify(value))
+    }
+    assert.strictEqual(readNotesIdentifierWord(42), undefined)
+    assert.strictEqual(readNotesIdentifierWord(null), undefined)
+    assert.strictEqual(readNotesExactIdentifierWord(42), undefined)
+  })
+
+  it("saves against the note and creation named with padding, other params exact", async () => {
+    const { client, calls } = recordingClient()
+    const updated = await client.interact("update-note", { id: "  note-1  ", title: "  Shopping  ", content: "  oat milk  ", expectedRevision: 1 })
+    const created = await client.interact("create-note", { creationId: "\tcreation-1\t", title: "  New  ", body: "  text  ", color: "rose" })
+    assert.strictEqual(updated.target?.id, "note-1")
+    assert.strictEqual(created.target?.id, "note-1")
+    assert.deepStrictEqual(calls, [
+      { path: "/api/notes/interact", body: { capability: "update-note", params: { id: "note-1", title: "  Shopping  ", content: "  oat milk  ", expectedRevision: 1 } } },
+      { path: "/api/notes/interact", body: { capability: "create-note", params: { creationId: "creation-1", title: "  New  ", body: "  text  ", color: "rose" } } },
+    ])
+  })
+
+  it("reads a blank note or creation identifier as absent, never as an empty field", async () => {
+    const { client, calls } = recordingClient()
+    await client.interact("create-note", { id: "   ", creationId: "", title: "New", body: "text", color: "slate" })
+    assert.deepStrictEqual(calls, [
+      { path: "/api/notes/interact", body: { capability: "create-note", params: { title: "New", body: "text", color: "slate" } } },
+    ])
+  })
+
+  it("erases and acknowledges only the exact reviewed entry and receipt named", async () => {
+    const { client, calls } = recordingClient()
+    const erased = await client.eraseTrash({ scope: "entry", expectedRevision: 2, id: "note-1", deletedAt: "2026-12-02T00:00:00.000Z" })
+    const acknowledged = await client.completeTrashRecordingCleanup({ operationId, noteId: "note-1", audioId: "audio-1", deletedAt: "2026-12-02T00:00:00.000Z" })
+    assert.strictEqual(erased.erased, 1)
+    assert.strictEqual(acknowledged, true)
+    assert.deepStrictEqual(calls, [
+      { path: "/api/notes/trash/erase", body: { scope: "entry", expectedRevision: 2, id: "note-1", deletedAt: "2026-12-02T00:00:00.000Z" } },
+      { path: "/api/notes/trash/recordings/complete", body: { operationId, noteId: "note-1", audioId: "audio-1", deletedAt: "2026-12-02T00:00:00.000Z" } },
+    ])
+  })
+
+  it("refuses padded reviewed and receipt words and respelled save identifiers before any request is built", async () => {
+    const { client, calls } = recordingClient()
+    const refused: readonly (() => Promise<unknown>)[] = [
+      () => client.interact("update-note", { id: "note-1\u200b", title: "Shopping" }),
+      () => client.interact("create-note", { creationId: "creation-1\u202e", title: "New", body: "text", color: "rose" }),
+      () => client.interact("  update-note  ", { id: "note-1" }),
+      () => client.eraseTrash({ scope: "entry", expectedRevision: 2, id: "  note-1  ", deletedAt: "2026-12-02T00:00:00.000Z" }),
+      () => client.eraseTrash({ scope: "entry", expectedRevision: 2, id: "note-1\u2060", deletedAt: "2026-12-02T00:00:00.000Z" }),
+      () => client.completeTrashRecordingCleanup({ operationId: ` ${operationId} `, noteId: "note-1", audioId: "audio-1", deletedAt: "2026-12-02T00:00:00.000Z" }),
+      () => client.completeTrashRecordingCleanup({ operationId, noteId: " note-1 ", audioId: "audio-1", deletedAt: "2026-12-02T00:00:00.000Z" }),
+      () => client.completeTrashRecordingCleanup({ operationId, noteId: "note-1", audioId: "audio-1\u00a0", deletedAt: "2026-12-02T00:00:00.000Z" }),
+    ]
+    for (const run of refused) {
+      assert.ok((await caught(run)) instanceof NotesClientRefused)
+    }
+    assert.strictEqual(calls.length, 0)
+  })
+
+  it("links only an exact saved origin, and keys a padded origin name clean", () => {
+    assert.deepStrictEqual(recordNoteOriginOf({ version: 2, noteId: "note-1", revision }), { version: 2, noteId: "note-1", revision })
+    assert.deepStrictEqual(noteLinkOf({ version: 1, noteId: "note-1", audioId: "audio-1", revision }), { version: 1, noteId: "note-1", audioId: "audio-1", revision })
+    for (const value of [
+      { version: 2, noteId: "  note-1  ", revision },
+      { version: 2, noteId: "note-1\u200b", revision },
+      { version: 1, noteId: "note-1", audioId: " audio-1 ", revision },
+      { version: 1, noteId: "\ufeffnote-1", audioId: "audio-1", revision },
+    ]) {
+      assert.strictEqual(noteLinkOf(value), undefined, JSON.stringify(value))
+      assert.strictEqual(resolveNoteLink(value, [sampleNote]).status, "missing")
+    }
+    assert.strictEqual(resolveNoteLink({ version: 2, noteId: "note-1", revision }, [sampleNote]).status, "found")
+    assert.strictEqual(noteOriginKey("event", "  event-1:occ:2  "), "event:event-1")
+    assert.strictEqual(noteOriginKey("reminder", "\treminder-1\t"), "reminder:reminder-1")
+    assert.strictEqual(noteOriginKey("event", "event-1\u200b"), "event:event-1\u200b")
+  })
+})
