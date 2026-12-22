@@ -66,6 +66,18 @@ it.effect(`Stale and mismatched leases are refused after fencing (spec/sqlite/in
   }
 })
 
+it.effect(`Blank SQLITE_PROCESS_KEY setting falls back to the default host key (spec/sqlite/index.md, "A file opens for its bound agent only under a current process lease")`, effect () => {
+  provide NodeServices.layer {
+    try scoped(effect {
+      const databasePath = try tempDbPath("blank-key.sqlite")
+      const first = try tryPromise(async () => await sqlitePlugin.adapter!(AGENT_A, { SQLITE_DATABASE_PATH: databasePath, SQLITE_PROCESS_KEY: "  " }))
+      try orDie(tryPromise(() => first.close()))
+      const reopened = try tryPromise(async () => await sqlitePlugin.adapter!(AGENT_A, { SQLITE_DATABASE_PATH: databasePath, SQLITE_PROCESS_KEY: "" }))
+      try orDie(tryPromise(() => reopened.close()))
+    })
+  }
+})
+
 it.effect(`Full IDatabaseAdapter CRUD, cosine search, rollback, and restart recovery (spec/sqlite/index.md, "A SQLite session fences competing writers with monotonic leases and atomic transactions")`, effect () => {
   provide NodeServices.layer {
     try scoped(effect {
