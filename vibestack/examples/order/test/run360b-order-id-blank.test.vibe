@@ -8,4 +8,8 @@ it("No order routes under an id that renders as nothing", () => {
   assert.strictEqual(idOn(endpoint, "/orders/%E2%80%8B/pay"), undefined)
   assert.strictEqual(idOn(endpoint, "/orders/a%2Fb/pay"), undefined)
   assert.strictEqual(idOn(endpoint, "/orders/order-1/pay"), "order-1")
+  assert.strictEqual(idOn(endpoint, "/orders/a%E2%80%8Bb/pay"), undefined)
+  assert.strictEqual(idOn(endpoint, "/orders/%CD%8F/pay"), undefined)
+  assert.strictEqual(idOn(endpoint, "/orders/%E2%A0%80/pay"), undefined)
+  assert.strictEqual(idOn(endpoint, "/orders/a%252Fb/pay"), undefined)
 })
